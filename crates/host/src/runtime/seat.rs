@@ -1,3 +1,4 @@
+use super::left::LeftFor;
 use super::*;
 use ducktape_locale::{Both, Phrase, Tongue, phrase};
 use noded_client::words;
@@ -16,6 +17,7 @@ pub(super) struct Mounted {
     pub(super) closed: Option<Closed>,
     pub(super) replacing: Option<(u64, Prep)>,
     pub(super) outdated: Option<Failure>,
+    pub(super) put_by: Option<PutBy>,
 }
 
 /// What a seat does with its drawn view across more than one turn: the view does not turn meanwhile, and `Mounted::closed` waits for the step's end.
@@ -31,17 +33,23 @@ pub(super) enum Step {
     Leaving,
 }
 
+/// Where a pane that stays open leaves its state while the app may end without a word (`Seat::put_by`).
+pub(super) struct PutBy {
+    pub(super) path: PathBuf,
+    pub(super) asked: bool,
+}
+
 /// What a pane that closed during a step leaves to the step's end (`step_ended`).
 #[derive(Default)]
 pub(super) struct Closed {
-    pub(super) state_goes_to: Option<PathBuf>,
+    pub(super) state_goes_to: Option<LeftFor>,
     pub(super) seat_goes_back: Option<(Arc<Network>, &'static str)>,
 }
 
 /// A closed pane's view and where its state goes.
 pub(super) struct Leaving {
     alive: Arc<()>,
-    path: PathBuf,
+    to: LeftFor,
 }
 
 pub(super) struct Parked {
@@ -72,6 +80,7 @@ impl Mounted {
             closed: None,
             replacing: None,
             outdated: None,
+            put_by: None,
         }))
     }
 
@@ -198,15 +207,15 @@ impl Mounted {
 
     /// The pane closed: its drawn view's state goes to `path`, now for `leave_in` to carry out, or as the step that runs
     /// ends. The seat holds this from the close on, so giving it back waits for the state.
-    pub(super) fn leave_state(&mut self, path: PathBuf) -> Option<Leaving> {
+    pub(super) fn leave_state(&mut self, to: LeftFor) -> Option<Leaving> {
         if self.step.is_some() {
-            self.closed.get_or_insert_default().state_goes_to = Some(path);
+            self.closed.get_or_insert_default().state_goes_to = Some(to);
             self.wake.send_replace(());
             return None;
         }
         let alive = self.drawn_and_unfaulted()?;
         self.step = Some(Step::Leaving);
-        Some(Leaving { alive, path })
+        Some(Leaving { alive, to })
     }
 
     /// A seat that was left, stepped back to its listing and code for the next pane; whether it has any.
@@ -221,6 +230,17 @@ impl Mounted {
             _ => return false,
         }
         true
+    }
+
+    fn starts_again(&mut self) {
+        let Slot::Ready(view) = &mut self.slot else {
+            return;
+        };
+        let Some(code) = view.code.take() else {
+            return;
+        };
+        self.leave();
+        self.slot = Slot::Compiled(code);
     }
 
     pub(super) fn retire(&mut self) {
@@ -648,7 +668,7 @@ async fn step_ended(mounted: Arc<Mutex<Mounted>>) {
             let mut locked = lock(&mounted);
             locked.step = None;
             let mut closed = locked.closed.take().unwrap_or_default();
-            let leaving = (closed.state_goes_to.take()).and_then(|path| locked.leave_state(path));
+            let leaving = (closed.state_goes_to.take()).and_then(|to| locked.leave_state(to));
             if leaving.is_some() {
                 locked.closed = Some(std::mem::take(&mut closed));
             }
@@ -694,13 +714,18 @@ pub(super) fn mounted(
     if instance != 0 {
         network.opens(program);
     }
+    let snapshot = lock(&network.connection).clone();
+    let session = network.props.borrow().clone();
+    let a_state_waits = super::left::waits(&snapshot, program, instance, &session);
     let mut registry = lock(&network.seats);
     let seat = registry.remove(&(program, 0)).unwrap_or_else(Mounted::seat);
     registry.insert((program, instance), seat.clone());
-    let snapshot = lock(&network.connection).clone();
     let listing = network.roster.program_listing(program);
     let code = listing.code();
     let mut locked = lock(&seat);
+    if a_state_waits && locked.step.is_none() {
+        locked.starts_again();
+    }
     locked.instance = instance;
     if let Slot::Ready(view) = &mut locked.slot {
         view.placed_in(instance);
@@ -1547,7 +1572,7 @@ pub(super) async fn swap_in(mounted: Arc<Mutex<Mounted>>, program: &'static str)
 }
 
 pub(super) async fn start_in(mounted: Arc<Mutex<Mounted>>, program: &'static str) {
-    let (pending, instance, props) = {
+    let (pending, instance) = {
         let mut locked = lock(&mounted);
         let Some(pending) = locked.to_start.take() else {
             return;
@@ -1555,7 +1580,7 @@ pub(super) async fn start_in(mounted: Arc<Mutex<Mounted>>, program: &'static str
         if pending.generation != locked.generation {
             return;
         }
-        (pending, locked.instance, locked.props.clone())
+        (pending, locked.instance)
     };
     let Parked {
         code,
@@ -1569,7 +1594,8 @@ pub(super) async fn start_in(mounted: Arc<Mutex<Mounted>>, program: &'static str
     let start = async {
         let on = asked_of.current();
         let fresh = View::seated_from(program, instance, &code, &shown, &on, &mut timing).await?;
-        left = super::left::found(&on, program, instance, &props);
+        let session = on.on.session_past_the_keys_opening().await;
+        left = super::left::found(&on, program, instance, &session).await;
         let state = left.as_ref().map(|left| left.state.clone());
         fresh.started_from(state, &shown, &mut timing).await
     };
@@ -1605,8 +1631,11 @@ pub(super) async fn start_in(mounted: Arc<Mutex<Mounted>>, program: &'static str
     );
     let took_its_state_up =
         locked.generation == generation && locked.drawn_and_unfaulted().is_some();
-    if let Some(left) = left.filter(|_| took_its_state_up) {
+    if let Some(left) = left.filter(|_| took_its_state_up)
+        && let Slot::Ready(view) = &mut locked.slot
+    {
         left.taken_up();
+        view.from = Some(left);
     }
     rail_moved();
     locked.wake.send_replace(());
@@ -1632,11 +1661,17 @@ pub(super) async fn keep_in(mounted: Arc<Mutex<Mounted>>) {
         if locked.step.is_some() {
             return;
         }
-        let Slot::Ready(view) = &mut locked.slot else {
+        let Mounted { slot, put_by, .. } = &mut *locked;
+        let Slot::Ready(view) = slot else {
             return;
         };
-        if !view.keep_due() {
+        let put_by = (put_by.as_mut()).filter(|put_by| !put_by.asked);
+        let due = view.keep_due() || (put_by.is_some() && view.may_be_asked());
+        if !due {
             return;
+        }
+        if let Some(put_by) = put_by {
+            put_by.asked = true;
         }
         let asked = (view.begin_keep(), view.alive.clone());
         locked.step = Some(Step::Keeping);
@@ -1645,19 +1680,26 @@ pub(super) async fn keep_in(mounted: Arc<Mutex<Mounted>>) {
     let landed = super::view::next(&landing).await;
     {
         let mut locked = lock(&mounted);
-        if let Slot::Ready(view) = &mut locked.slot
+        let Mounted { slot, put_by, .. } = &mut *locked;
+        if let Slot::Ready(view) = slot
             && Arc::ptr_eq(&view.alive, &alive)
         {
             match landed {
                 death @ Landed::Fault(Fault::Runner(_)) => view.parked = Some(death),
-                landed => view.kept_landed(landed),
+                landed => {
+                    let state = view.kept_landed(landed);
+                    if let (Some(put_by), Some(state)) = (put_by, state) {
+                        put_by.asked = true;
+                        LeftFor::NextStart(put_by.path.clone()).keep(state);
+                    }
+                }
             }
         }
     }
     step_ended(mounted).await;
 }
 
-async fn left_at(mounted: &Arc<Mutex<Mounted>>, Leaving { alive, path }: Leaving) {
+async fn left_at(mounted: &Arc<Mutex<Mounted>>, Leaving { alive, to }: Leaving) {
     let alive = &alive;
     let in_flight = left_view(&mut lock(mounted), alive)
         .filter(|view| view.ticking())
@@ -1682,7 +1724,7 @@ async fn left_at(mounted: &Arc<Mutex<Mounted>>, Leaving { alive, path }: Leaving
         let landed = super::view::next(&landing).await;
         let state = left_view(&mut lock(mounted), alive).and_then(|view| view.left_landed(landed));
         if let Some(state) = state {
-            super::left::keep(path, state);
+            to.keep(state);
         }
     }
 }
@@ -1761,6 +1803,7 @@ pub(super) fn swapped(
     }
     fresh.frame_rev = old.frame_rev + 1;
     fresh.carried = crate::runtime::kernel::carried(old);
+    fresh.from = old.from.take();
     let left = old.farewell.take();
     fresh.farewell = fresh.farewell.take().or(left);
     let mut pictures = std::mem::take(&mut old.pictures);
@@ -1885,7 +1928,7 @@ mod report;
 mod standin;
 
 #[cfg(feature = "ui")]
-pub use entity::{Backgrounded, Placed, Seat, serve_starts};
+pub use entity::{Backgrounded, MayEnd, Placed, Seat, serve_starts};
 #[cfg(feature = "ui")]
 pub use frames::{Framed, MOST_NESTED, Opener};
 

@@ -97,7 +97,9 @@ programs and then moves the pin here.
   is the place the view names in `host.showing`. With no such view, or one that
   names no places, the phone shows its own Home. Whichever of the two is the
   dock's first root carries the network drawer. The view hears the phone's Back
-  before the phone does.
+  before the phone does. Until a node answers, the role is read off the program
+  list this device kept (`Rail::slotted`), so the app opens on that view with no
+  node in reach, on the phone at the place it was left at (`Kept::main`).
 - **Host and view runner.** `crates/view-runner` is the contract between the
   host and whatever runs a view's code (wasmtime, JavaScriptCore, the page's
   WebAssembly); its README holds the rules every runner keeps.
@@ -377,6 +379,18 @@ line in the log. It holds why, said once, in a sentence a person can act on
 (`Failure::said`, `ProgramList::why`), of the network they know; the
 transport's own words go to the log. That a network is away is said once.
 
+The window the app opens with has the app's own mark over it, in the middle,
+while what this device kept of the network's programs is read
+(`Roster::recalls`), which asks no node. Then the screen is uncovered under it
+from the top down, so its rows come one after another whatever program draws
+them, and the mark goes to where the mark stands in that screen (`MarkStands`,
+`crates/host/src/render/opening.rs`): the network's tile on the rail or in the
+phone's header where programs are listed, or the middle of a screen that waits
+for the node, which it leaves for that tile once they are listed. What wears
+the mark says where (`Landing`). Only the drawing takes time: the screen takes
+presses from the frame it is there, whether the node answers or not, and nothing
+waits for the mark.
+
 While no program is listed yet, the app's own mark stands in the programs'
 place, in the middle of the desk or of the phone's Home
 (`crates/host/src/render/app_mark.rs`). It breathes alone while the app waits
@@ -442,6 +456,25 @@ landed, failed or lost its pane. A close ends what runs for the pane
 (`Mounted::leave`) and stays on its seat (`Mounted::closed`) until the seat is
 given back: the view's state is asked first (`Mounted::leave_state`), or as the
 step that runs ends.
+
+What a pane showed outlives the app the same way. The quit hook asks every
+open view's state (`Seats::quit`) and waits until it is on disk. A phone ends
+an app behind without a word, so there each view is asked as the app loses the
+front (`MayEnd`, `Seat::put_by`), and what was kept is forgotten when it is in
+front again. The next launch reopens the route it was at, and its view starts
+from that state, whether or not a node answers. The state waits until a view
+starts from it, however many times the app goes before that, and until that view
+draws it is still what the pane leaves (`View::from`, `Seat::holds`). Its copy on
+disk ends only once the view drew with the app in front (`Seat::drew_in_front`)
+or its pane closed, so an app that ends between the two opens with it again. A
+state is a pane's to take up: one made ahead for no pane (`Preload::Seat`) takes
+none, and starts again for the pane that claims it where a state waits
+(`Mounted::starts_again`). Whose state it is, is known before a node answers: the
+account a node last named for this device's key is kept with the network
+(`NetworkRecord::account`, and its `Holder`, the key it was named for and its
+name), and both the key to open and the account it holds stand on it until a node
+names one again. No view starts while that key is still opening
+(`On::session_past_the_keys_opening`), since until then it could be anyone's.
 
 ## Updates
 

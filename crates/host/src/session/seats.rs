@@ -13,8 +13,9 @@
 //! same session and has what it asks routed as a pane's.
 use super::rail::Opening;
 use super::{Account, Notifications, Rail, Session, Trails};
-use crate::runtime::{Intent, Network, Opener, Placed, Seat, Turn};
+use crate::runtime::{Intent, MayEnd, Network, Opener, Placed, Seat, Turn};
 use futures::StreamExt as _;
+use futures::future::LocalBoxFuture;
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Context, Entity, EventEmitter, Subscription, Task,
 };
@@ -115,6 +116,7 @@ impl Seats {
             _observing: vec![
                 cx.observe(session, |this, _, cx| this.props_moved(cx)),
                 cx.observe(account, |this, _, cx| this.props_moved(cx)),
+                cx.observe_global::<MayEnd>(|this, cx| this.may_end(cx.global::<MayEnd>().0, cx)),
                 cx.observe_global::<crate::locale::Languages>(|this, cx| this.key_moved(cx)),
             ],
             session: session.clone(),
@@ -129,6 +131,21 @@ impl Seats {
         this.props = this.encode(cx);
         this.network.set_props(this.props.clone());
         this
+    }
+
+    pub fn quit(&self, cx: &mut App) -> Vec<LocalBoxFuture<'static, ()>> {
+        (self.map.values())
+            .flat_map(|routed| routed.seat.update(cx, |seat, cx| seat.quit(cx)))
+            .collect()
+    }
+
+    fn may_end(&self, may_end: bool, cx: &mut App) {
+        for routed in self.map.values() {
+            routed.seat.update(cx, |seat, cx| match may_end {
+                true => seat.put_by(cx),
+                false => seat.in_front_again(cx),
+            });
+        }
     }
 
     fn notifier_said(&mut self, program: &'static str, intent: Intent, cx: &mut Context<Self>) {

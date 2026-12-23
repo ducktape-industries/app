@@ -61,7 +61,7 @@ pub(crate) fn console(
     let at_login = launch.at_login();
     windows.update(cx, |windows, cx| {
         if !at_login {
-            windows.open(super::WindowKind::Console, None, None, cx);
+            windows.open_with_the_mark(cx);
         }
         windows.started(connect, launch, cx);
     });

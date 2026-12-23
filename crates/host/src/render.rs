@@ -61,6 +61,8 @@ mod layout;
 mod measure;
 mod moving;
 pub use measure::measure_text;
+mod opening;
+pub use opening::{Landing, MarkStands, OpeningMark};
 mod page_motion;
 mod picture_resources;
 mod pictures;

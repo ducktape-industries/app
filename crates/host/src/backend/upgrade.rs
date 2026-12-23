@@ -43,6 +43,25 @@ pub async fn moved_key(
     Ok(account.map(|_| moved))
 }
 
+pub async fn key_to_open(
+    client: &RpcClient,
+    seat: &NetworkSeat,
+    keyring: &str,
+    keys: &NetworkKeys,
+) -> Result<Option<Arc<dyn Signer>>, Phrase> {
+    let named = super::networks::named_key(seat.chain());
+    let is_named = |key: &&Arc<dyn Signer>| named == Some(hex_encode(&key.public_key()));
+    if let Some(moved) = keys.moved.as_ref().filter(is_named) {
+        return Ok(Some(moved.clone()));
+    }
+    let reader = seat.query_signer();
+    let asked = account_key(client, seat.network(), keyring, keys, &*reader).await;
+    match keys.classical.as_ref().filter(is_named) {
+        Some(classical) => asked.or_else(|_| Ok(Some(classical.clone()))),
+        None => asked,
+    }
+}
+
 pub async fn account_key(
     client: &RpcClient,
     network: &str,
@@ -221,6 +240,46 @@ mod tests {
             Step::Done
         );
         assert_eq!(step(&[other], &classical, &moved), Step::Gone);
+    }
+
+    fn signer(seed: u64) -> Arc<dyn Signer> {
+        use commonware_cryptography::Signer as _;
+        Arc::new(commonware_cryptography::ed25519::PrivateKey::from_seed(
+            seed,
+        ))
+    }
+
+    #[tokio::test]
+    async fn a_key_a_node_named_opens_while_no_node_answers() {
+        const GENESIS: [u8; 32] = [7; 32];
+        let (classical, moved) = (signer(1), signer(2));
+        let public = |key: &Arc<dyn Signer>| hex_encode(&key.public_key());
+        let keys = NetworkKeys {
+            classical: Some(classical.clone()),
+            moved: Some(moved.clone()),
+            ..NetworkKeys::default()
+        };
+        let node = crate::backend::RecentEndpoint {
+            url: "http://a".into(),
+            network: "home".into(),
+            founded: 1,
+            genesis: Some(GENESIS),
+            signed_in: false,
+        };
+        assert!(crate::backend::note_endpoint(node, None));
+        let chain = crate::runtime::chain_named("home", &GENESIS);
+        let seat = crate::backend::KeySeats::default().of(&chain, "home");
+        let away = crate::backend::rpc_client("");
+        assert!(key_to_open(&away, &seat, "home", &keys).await.is_err());
+        for named in [&moved, &classical] {
+            let holder = crate::backend::Holder {
+                key: public(named),
+                name: "eddy".into(),
+            };
+            crate::backend::note_account("http://a", Some((18, holder)));
+            let opened = key_to_open(&away, &seat, "home", &keys).await;
+            assert_eq!(opened.unwrap().map(|key| public(&key)), Some(public(named)));
+        }
     }
 
     #[test]

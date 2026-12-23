@@ -229,7 +229,10 @@ impl Chrome {
         }
         let mark = worn(network, ink).into_any_element();
         let mark = breathing(mark, tile.reached_for && drawn.motion, window, cx);
-        (div().relative().top(px(-hop)).child(mark)).into_any_element()
+        (div().relative().top(px(-hop)))
+            .child(mark)
+            .child(self.landing.in_its_place())
+            .into_any_element()
     }
 
     fn network_tile(

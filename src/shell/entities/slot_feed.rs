@@ -2,7 +2,7 @@
 //! rail, which of its programs have no door of their own, and its notification centre's unread items, published to `runtime::slot` as their slices
 //! move (never a block); and what each console's slot seats: the `sidebar` role, in Sidebar layout.
 //! A network covered in its console keeps its slot's view, which hears of no window of its own.
-use super::{Derived, Nets, Prefs, Slice, Windows};
+use super::{Derived, Nets, Prefs, Reads, Slice, Windows};
 use crate::runtime::{WindowKey, slot};
 use crate::shell::WindowKind;
 use crate::ui::layout::Layout;
@@ -65,8 +65,9 @@ impl SlotFeed {
             let session = net.session.clone();
             let chain_id = cx
                 .new(|cx| Derived::new(move |reads| reads.read(&session).get().chain.clone(), cx));
-            let chain = net.chain.clone();
-            let role = cx.new(|cx| Derived::new(move |reads| sidebar_of(reads.read(&chain)), cx));
+            let (chain, rail) = (net.chain.clone(), net.rail.clone());
+            let role = move |reads: &Reads| sidebar_of(reads.read(&chain), reads.read(&rail));
+            let role = cx.new(|cx| Derived::new(role, cx));
             heard.push(cx.observe(&chain_id, |this, _, cx| this.publish(cx)));
             heard.push(cx.observe(&role, |this, _, cx| this.publish(cx)));
             heard.push(cx.observe(&net.rail, |this, _, cx| this.publish(cx)));
@@ -91,7 +92,7 @@ impl SlotFeed {
         };
         for net in nets {
             let chain = net.session.read(cx).get().chain.clone();
-            let sidebar = sidebar_of(net.chain.read(cx));
+            let sidebar = sidebar_of(net.chain.read(cx), net.rail.read(cx));
             let mut shown = Vec::new();
             for own in owned.iter().filter(|own| own.net == net) {
                 let console = own.kind == WindowKind::Console;

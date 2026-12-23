@@ -28,7 +28,7 @@ pub mod consent;
 pub mod devices;
 mod kernel;
 mod keys;
-mod left;
+pub(crate) mod left;
 pub(crate) mod notifier;
 pub mod notify;
 mod owners;
@@ -65,7 +65,7 @@ pub use roster::{
 };
 pub use seat::{Back, Failure};
 #[cfg(feature = "ui")]
-pub use seat::{Backgrounded, Framed, MOST_NESTED, Opener, Placed, Seat, serve_starts};
+pub use seat::{Backgrounded, Framed, MOST_NESTED, MayEnd, Opener, Placed, Seat, serve_starts};
 
 pub(crate) use owners::owners as memory_owners;
 use roster::{Connection, code_digest, networks, rail_moved};
@@ -85,14 +85,22 @@ use kernel::handle;
 /// session's close (`kernel::live::quit`) and on each view's farewell
 /// (`kernel::farewells`), then `kept` dropped. The
 /// returned future is the wait; gpui gives it `SHUTDOWN_TIMEOUT` (200 ms).
-pub fn quitting(center: &notify::CenterHandle, kept: impl Sized) -> impl Future<Output = ()> {
+pub fn quitting(
+    center: &notify::CenterHandle,
+    left: Vec<futures::future::LocalBoxFuture<'static, ()>>,
+    kept: impl Sized,
+) -> impl Future<Output = ()> {
     center.lock().flush();
     let drained = kernel::drain();
     let live = kernel::live::quit();
     let farewells = kernel::farewells();
     drop(kept);
     async move {
-        futures::future::join3(drained, live, farewells).await;
+        let left = async {
+            futures::future::join_all(left).await;
+            kernel::drain().await;
+        };
+        futures::future::join4(drained, live, farewells, left).await;
     }
 }
 

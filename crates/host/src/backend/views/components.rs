@@ -46,16 +46,24 @@ impl Components {
                 "the programs role answered no section index".into(),
             ));
         };
-        let layouts = page
-            .items
-            .into_iter()
-            .map(|entry| (entry.code, entry.layout))
-            .collect();
-        *self
-            .layouts
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = layouts;
+        let layouts = page.items.into_iter();
+        self.take_layouts(layouts.map(|entry| (entry.code, entry.layout)));
         Ok(())
+    }
+
+    pub(super) fn root(&self) -> &std::path::Path {
+        &self.root
+    }
+
+    pub(super) fn layouts_now(&self) -> Vec<(BlobId, SectionLayout)> {
+        let layouts = self.layouts.lock().unwrap_or_else(|p| p.into_inner());
+        (layouts.iter())
+            .map(|(code, layout)| (*code, layout.clone()))
+            .collect()
+    }
+
+    pub(super) fn take_layouts(&self, layouts: impl IntoIterator<Item = (BlobId, SectionLayout)>) {
+        *self.layouts.lock().unwrap_or_else(|p| p.into_inner()) = layouts.into_iter().collect();
     }
 
     /// The section index holds `code`, read now where it does not: a connection just made has none

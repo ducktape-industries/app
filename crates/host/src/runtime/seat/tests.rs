@@ -1,4 +1,4 @@
-use super::super::roster::read_roster;
+use super::super::roster::{list_kept, read_roster};
 use super::*;
 
 /// The table on [`Mounted::reload_due`], row by row.
@@ -1279,6 +1279,71 @@ fn a_list_that_was_read_stands_through_a_read_that_fails() {
     network.roster.asked_again();
     assert_eq!(network.roster.list(), ProgramList::Read);
     assert!(network.roster.program_listing("read-once").read());
+}
+
+#[test]
+fn a_network_taken_up_again_lists_what_its_node_listed_until_the_node_answers() {
+    use crate::runtime::ProgramList;
+    const KEPT: &str = "seat-tests-kept";
+    const OTHER: &str = "seat-tests-not-kept";
+    let packed = packed(KEPT, "Kept", &[]);
+    let (code, view) = (packed.entry.code, packed.view);
+    let node = FakeNode::new(vec![packed.entry], Vec::new(), vec![packed.code]).by_section();
+    node.network.opens(KEPT);
+    let read = |asked_of: &Connection, roster: &Roster, registry: &Registry| {
+        handle().block_on(read_roster(asked_of.clone(), roster, registry))
+    };
+    let kept_seat = |registry: &Registry| {
+        let seat = lock(registry)[&(KEPT, 0)].clone();
+        wait_for_seat(&seat, |seat| !seat.slot.loading());
+        seat
+    };
+    let (roster, registry) = (Roster::default(), Registry::default());
+    assert!(roster.recalls());
+    handle().block_on(list_kept(&node.asked_of, &roster, &registry));
+    assert!(roster.lock().is_empty(), "nothing was kept yet");
+    assert_eq!(roster.list(), ProgramList::Coming);
+    assert!(!roster.recalls(), "it waits for the node, not this device");
+    assert!(read(&node.asked_of, &roster, &registry).is_some());
+    kept_seat(&registry);
+
+    let mut asked_of = node.asked_of.clone();
+    let components = crate::backend::views::Components::new(
+        asked_of.client.clone().unwrap(),
+        &asked_of.chain,
+        false,
+    );
+    asked_of.components = Some(Arc::new(components));
+    let (roster, registry) = (Roster::default(), Registry::default());
+    let other = Mounted::seat();
+    lock(&registry).insert((OTHER, 7602), other.clone());
+    handle().block_on(list_kept(&asked_of, &roster, &registry));
+    assert!(roster.lists(KEPT) && !roster.recalls());
+    assert_eq!(
+        roster.list(),
+        ProgramList::Coming,
+        "the node is still asked"
+    );
+    let seat = kept_seat(&registry);
+    assert!(landed(&lock(&seat)).starts_with("compiled Kept"));
+    assert_eq!(node.lengths_read_of(&code), [view], "its code was here");
+    assert!(lock(&other).slot.loading(), "it waits for the node's list");
+
+    node.held.lock().unwrap().renames_failing = 1;
+    assert!(read(&asked_of, &roster, &registry).is_none());
+    assert_ne!(roster.list(), ProgramList::Read);
+    assert!(roster.lists(KEPT));
+    assert!(landed(&lock(&seat)).starts_with("compiled Kept"));
+    assert!(matches!(lock(&other).slot, Slot::Failed(..)));
+
+    let generation = lock(&seat).generation;
+    assert!(read(&asked_of, &roster, &registry).is_some());
+    assert_eq!(roster.list(), ProgramList::Read);
+    assert_eq!(
+        lock(&seat).generation,
+        generation,
+        "the same code loads once"
+    );
 }
 
 #[test]

@@ -204,7 +204,7 @@ pub fn tab(
     let me = heading.me.clone();
     let (face, name, under) = match me.clone() {
         Some((number, name)) => (
-            name.clone(),
+            home::person(&name, 40.).debug_selector(|| "account/face".into()),
             Words::as_is(name),
             t.says(
                 format!("account {number} · {}", heading.network),
@@ -212,7 +212,7 @@ pub fn tab(
             ),
         ),
         None => (
-            String::new(),
+            home::avatar("", 40., palette),
             t.says("No account yet", "아직 계정이 없습니다"),
             Words::as_is(heading.network.clone()),
         ),
@@ -231,7 +231,7 @@ pub fn tab(
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(home::avatar(&face, 40., palette)),
+                .child(face),
         )
         .child(
             div()

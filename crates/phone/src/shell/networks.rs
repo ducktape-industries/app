@@ -67,7 +67,8 @@ pub(super) fn header(
     let reached_for = heading.reached_for() && !awaits_the_mark;
     let its_mark = match awaits_the_mark {
         true => ducktape_host::render::mark_place(px(look::SMALL_BUTTON), palette.border()),
-        false => mark(name, heading.mark.as_ref(), look::SMALL_BUTTON, palette),
+        false => mark(name, heading.mark.as_ref(), look::SMALL_BUTTON, palette)
+            .child(shown.landing.in_its_place()),
     };
     let its_mark = breathing(its_mark.into_any_element(), reached_for, window, cx);
     let title = div()

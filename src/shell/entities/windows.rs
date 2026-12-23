@@ -117,6 +117,7 @@ pub(crate) struct Windows {
     /// The macOS Window menu's Keep on Top check, as last set: the front
     /// window's state (`sync_menu`).
     menu_on_top: bool,
+    opens_with_the_mark: bool,
     menu_tongue: Option<ducktape_host::locale::Tongue>,
     /// The pop-outs' windows, derived (`popped_moved`): the console's
     /// chrome lists them.
@@ -307,6 +308,7 @@ impl Windows {
             linked: BTreeMap::new(),
             slot_feed: None,
             menu_on_top: false,
+            opens_with_the_mark: false,
             menu_tongue: None,
             popped: cx.new(|_| Slice::new(Popped::default())),
             #[cfg(not(target_arch = "wasm32"))]
@@ -1075,6 +1077,15 @@ impl Windows {
         self.open_at(&home, kind, at.map(Placement::windowed), min, cx)
     }
 
+    pub(crate) fn open_with_the_mark(&mut self, cx: &mut Context<Self>) -> WindowKey {
+        self.opens_with_the_mark = true;
+        self.open(WindowKind::Console, None, None, cx)
+    }
+
+    pub(crate) fn is_the_first(&mut self) -> bool {
+        std::mem::take(&mut self.opens_with_the_mark)
+    }
+
     fn open_at(
         &mut self,
         net: &Net,
@@ -1203,6 +1214,8 @@ impl Windows {
         };
         let root = super::RootSources {
             screen: net.screen.clone(),
+            desk: desk.clone(),
+            rail: net.rail.clone(),
             overlays: overlays.clone(),
             prefs: self.common.prefs.clone(),
             account: net.account.clone(),
@@ -1234,6 +1247,7 @@ impl Windows {
             }
             .derive(cx),
             stands: super::Stands::default(),
+            landing: Default::default(),
             programs: super::ProgramsSources {
                 rail: net.rail.clone(),
                 session: net.session.clone(),

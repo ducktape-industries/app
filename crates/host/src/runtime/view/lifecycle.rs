@@ -419,7 +419,11 @@ impl View {
 
     pub fn keep_due(&self) -> bool {
         let due = self.kept.as_ref().is_some_and(|kept| kept.due(self.ticks));
-        due && !self.ticking && self.fault.is_none()
+        due && self.may_be_asked()
+    }
+
+    pub fn may_be_asked(&self) -> bool {
+        !self.ticking && self.fault.is_none()
     }
 
     pub fn begin_keep(&mut self) -> async_channel::Receiver<Landed> {
@@ -459,14 +463,15 @@ impl View {
         }
     }
 
-    pub fn kept_landed(&mut self, landed: Landed) {
+    pub fn kept_landed(&mut self, landed: Landed) -> Option<Vec<u8>> {
         let taken = match self.snapshot_landed(landed) {
             Ok(Snapshot::Taken(state)) => Some(state),
             Ok(Snapshot::Refused(_)) | Err(_) => None,
         };
         if let Some(kept) = &mut self.kept {
-            kept.answered(taken);
+            kept.answered(taken.clone());
         }
+        taken
     }
 
     /// The host's facts this drawn view holds, for its replacement to draw
@@ -509,7 +514,7 @@ impl View {
             return Handover::Has(self.last_kept());
         }
         if self.ticks == 0 {
-            return Handover::Has(None);
+            return Handover::Has(self.from.as_ref().map(|left| left.state.clone()));
         }
         if let Some(fault) = self.fault.clone() {
             state_dropped(self.program, Some(to), "view_stopped", &fault);
@@ -682,6 +687,7 @@ impl View {
             frame_reports: _,
             display_diagnostics: _,
             installed_generation: _,
+            from: _,
             frame_rev: _,
             touched: _,
             node_commands: _,
@@ -1098,6 +1104,7 @@ impl View {
             frame_reports: Default::default(),
             display_diagnostics: Default::default(),
             installed_generation: None,
+            from: None,
             frame_rev: 0,
             touched: Touched::Whole,
             node_commands: Default::default(),

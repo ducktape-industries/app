@@ -1,16 +1,18 @@
-//! What a shell tells the view in its network's `sidebar` slot, the same from the desktop's windows
-//! and the phone's stack: the program in the role, the rail and which of its programs have no door
-//! of their own, the notification centre's unread items, and a pane coming to show an item.
+//! What a shell tells the view in its network's `sidebar` slot, the same from the desktop's windows and the phone's
+//! stack: the program in the role, read off the kept program list until a node answers, the rail and which of its
+//! programs have no door of their own, the notification centre's unread items, and a pane coming to show an item.
 use super::{Chain, Notifications, Rail};
 use crate::runtime::{Door, RailRow, Ships, intern, slot};
 use view_wire::methods::{
     SlotDoorless, SlotRail, SlotRow, SlotShowing, SlotUnread, SlotUnreadItem,
 };
 
-pub fn sidebar_of(chain: &Chain) -> Option<&'static str> {
-    (chain.node.as_ref())
-        .and_then(|node| node.roles.bound(slot::ROLE).ok())
-        .map(|program| intern(program))
+pub fn sidebar_of(chain: &Chain, rail: &Rail) -> Option<&'static str> {
+    let Some(node) = &chain.node else {
+        return rail.slotted();
+    };
+    let program = node.roles.bound(slot::ROLE).ok()?;
+    Some(intern(program))
 }
 
 pub fn publish_rail(chain: &str, rail: &Rail) {

@@ -172,6 +172,9 @@ pub(super) struct View {
     pub frame_reports: wire::SanitizeReport,
     pub display_diagnostics: display_diagnostics::DisplayDiagnostics,
     pub installed_generation: Option<u64>,
+    /// The left state it started from, until it drew with the app in front: before its first frame, this is the state
+    /// its pane has.
+    pub from: Option<super::left::Left>,
     /// Bumped when `frame.root` changes: the widget rebuilds when it sees a
     /// number it has not rendered.
     pub frame_rev: u64,

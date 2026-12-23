@@ -59,7 +59,7 @@ use ducktape_host::history::Arrival;
 use ducktape_host::kept::Keeper;
 use ducktape_host::locale::{Both, Phrase, Tongue, Words, phrase};
 use ducktape_host::motion::{self, Shown, Slide, Tween};
-use ducktape_host::render::{RowEnds, Uncovers, ViewTree};
+use ducktape_host::render::{Landing, MarkStands, OpeningMark, RowEnds, Uncovers, ViewTree};
 use ducktape_host::runtime::notify::{self, Entry, Opened as Banner, Permission};
 use ducktape_host::runtime::{self, Back, ItemAsked, Placed, consent, create};
 use ducktape_host::session::{
@@ -415,6 +415,13 @@ fn bring_back(stack: &Entity<Stack>, record: &stack::Kept, cx: &mut App) {
     for (program, instance, route) in routes {
         ducktape_host::runtime::route_to(&network, program, instance, route);
     }
+    wake_main(stack, &network, cx);
+}
+
+fn wake_main(stack: &Entity<Stack>, network: &runtime::Network, cx: &mut App) {
+    if let Some((program, instance, place)) = stack.update(cx, |stack, _| stack.main_wakes()) {
+        runtime::route_to(network, program, instance, place);
+    }
 }
 
 fn keep(stack: &Entity<Stack>, cx: &mut App) {
@@ -480,7 +487,7 @@ pub fn open_window(cx: &mut App) {
         return;
     };
     let opened = gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-        cx.new(|cx| Root::new(shared, stack, window, cx))
+        cx.new(|cx| Root::new(shared, stack, window, cx).with_the_mark())
     });
     match opened {
         Ok((handle, root)) => {
@@ -852,6 +859,8 @@ pub struct Root {
     sheet_drag: Option<sheet::Drag>,
     consent_height: Rc<Cell<Option<gpui_kit::Pixels>>>,
     controls: RowEnds,
+    landing: Landing,
+    opening: Option<OpeningMark>,
     /// Draws so far: a test tells a still window from one a timer redraws.
     #[cfg(test)]
     renders: usize,
@@ -873,10 +882,12 @@ impl Root {
         let focus = search.read(cx).focus_handle(cx);
         let sidebar = cx.new(|cx| {
             let (session, chain) = (shared.session.clone(), shared.chain.clone());
+            let rail = shared.rail.clone();
             Derived::new(
                 move |reads| {
                     let here = reads.read(&session).get().chain.clone();
-                    (here, slot_feed::sidebar_of(reads.read(&chain)))
+                    let sidebar = slot_feed::sidebar_of(reads.read(&chain), reads.read(&rail));
+                    (here, sidebar)
                 },
                 cx,
             )
@@ -1015,6 +1026,8 @@ impl Root {
             sheet_drag: None,
             consent_height: Rc::default(),
             controls: running::controls(cx.weak_entity()),
+            landing: Landing::default(),
+            opening: None,
             #[cfg(test)]
             renders: 0,
             _subscriptions: subscriptions,
@@ -1022,6 +1035,11 @@ impl Root {
         root.read_storage(cx);
         root.main_moved(cx);
         root
+    }
+
+    fn with_the_mark(mut self) -> Self {
+        self.opening = Some(OpeningMark::new(self.landing.clone()));
+        self
     }
 
     fn now(cx: &App) -> rt::time::Instant {
@@ -1647,7 +1665,8 @@ impl Root {
     }
 
     fn main_moved(&mut self, cx: &mut Context<Self>) {
-        let sidebar = slot_feed::sidebar_of(self.shared.chain.read(cx));
+        let (chain, rail) = (&self.shared.chain, &self.shared.rail);
+        let sidebar = slot_feed::sidebar_of(chain.read(cx), rail.read(cx));
         let was = self.stack.read(cx).main();
         let now = self.stack.update(cx, |stack, cx| {
             let now = stack.seat_main(sidebar);
@@ -1663,6 +1682,7 @@ impl Root {
         if let Some((program, instance)) = now {
             runtime::slot::seat(&chain, program, instance, slot::WINDOW);
         }
+        wake_main(&self.stack, &self.shared.net.network, cx);
         self.places_moved(cx);
         self.publish_window(cx);
         slot_feed::publish_rail(&chain, self.shared.rail.read(cx));
@@ -2765,6 +2785,7 @@ impl Root {
     ) -> gpui_kit::Div {
         let shown = home::Shown {
             network_title: self.network_keys.title.clone(),
+            landing: self.landing.clone(),
             heading: self.drawn.heading(cx).clone(),
             rows: self.drawn.rows(cx).to_vec(),
             badges: self.drawn.badges(cx).clone(),
@@ -2878,6 +2899,7 @@ impl Render for Root {
             .flex_col()
             .bg(palette.background())
             .text_color(palette.foreground()));
+        self.opening.take_if(|_| joining);
         if joining {
             let join = div()
                 .flex_1()
@@ -2943,6 +2965,21 @@ impl Render for Root {
         if let Some(open) = networks_open {
             root = root.child(self.networks(open, frame.width, edges, palette, window, cx));
         }
+        let rail = self.shared.rail.read(cx);
+        let mark = match page {
+            _ if rail.recalls() => MarkStands::OverTheWindow,
+            Page::Root(Tab::Home) if rail.rows().is_empty() => MarkStands::InTheMiddle,
+            Page::Root(Tab::Home | Tab::Main) => MarkStands::InItsPlace,
+            _ => MarkStands::Nowhere,
+        };
+        root = root.children(OpeningMark::over(
+            &mut self.opening,
+            mark,
+            palette.background(),
+            true,
+            window,
+            cx,
+        ));
         let room = viewport.height - edges.top;
         let sheet = motion::idiom().sheet;
         let sheets = (sheet, sheet);
@@ -3597,6 +3634,10 @@ mod tests {
             cx.debug_bounds("account/add-device").is_none(),
             "Add a device with no account to approve for"
         );
+        assert!(
+            cx.debug_bounds("account/face").is_none(),
+            "a face with no account to wear it"
+        );
         click("account/share-log", cx);
         assert_eq!(
             english(
@@ -3609,6 +3650,10 @@ mod tests {
         );
         seed_found(&shared, Some("A1F3 09C2"), false, cx);
         run_out(cx);
+        assert!(
+            cx.debug_bounds("account/face").is_some(),
+            "the account wears no face made from its name"
+        );
         for (row, sheet) in [
             ("account/add-device", Sheet::AddDevice),
             ("account/add-network", Sheet::Switch),
@@ -4543,6 +4588,50 @@ mod tests {
         stack
             .read_with(cx, |stack, _| stack.main())
             .expect("the sidebar view seated")
+    }
+
+    #[gpui_kit::test]
+    fn with_no_node_yet_the_phone_opens_on_the_kept_main_view_at_the_place_it_was_left(
+        cx: &mut TestAppContext,
+    ) {
+        const SIDEBAR: &str = "phone-main-kept";
+        let (root, stack, cx) = phone(cx);
+        let shared = root.read_with(cx, |root, _| root.shared.clone());
+        let network = &shared.net.network;
+        let places = "desk icons/house.svg Desk,workspace icons/folder.svg Workspace,";
+        let lines = [("name", "Sidebar"), ("places", places)];
+        ducktape_host::runtime::seat_started_for_test(network, SIDEBAR, &lines);
+        let kept = stack::Kept {
+            tab: Tab::Main,
+            main: Some(stack::KeptOpen {
+                program: SIDEBAR.into(),
+                showing: Some("workspace".into()),
+            }),
+            ..stack::Kept::default()
+        };
+        cx.update(|_, cx| bring_back(&stack, &kept, cx));
+        let slotted = abi::Roles::from_iter([(ducktape_host::runtime::slot::ROLE, SIDEBAR)]);
+        network.roster().bind(Some(slotted));
+        let lists = |roster: Roster, cx: &mut VisualTestContext| {
+            (shared.rail).update(cx, |rail, cx| rail.read_off(roster, cx));
+            run_out(cx);
+        };
+        lists(Roster::listing(&[SIDEBAR, PROGRAM]), cx);
+        assert!(shared.chain.read_with(cx, |chain, _| chain.node.is_none()));
+        let (program, main) = main_of(&stack, cx);
+        assert_eq!(program, SIDEBAR);
+        let at = stack.read_with(cx, |stack, _| {
+            (stack.tab(), stack.place().map(str::to_owned))
+        });
+        assert_eq!(at, (Tab::Main, Some("workspace".to_owned())));
+        assert_eq!(
+            ducktape_host::runtime::take_route(network, SIDEBAR, main).as_deref(),
+            Some("workspace"),
+            "the view was not told where it was left"
+        );
+        lists(Roster::default(), cx);
+        let main = stack.read_with(cx, |stack, _| stack.main());
+        assert_eq!(main, None, "nothing is listed, and a main view stands");
     }
 
     #[gpui_kit::test]

@@ -66,6 +66,13 @@ pub(in crate::shell) fn open_console(
     })
 }
 
+pub(in crate::shell) fn open_app(
+    seed: impl Into<Seed>,
+    cx: &mut TestAppContext,
+) -> (Entities, WindowKey, Entity<WindowRoot>, VisualTestContext) {
+    open_with(seed, cx, |windows, cx| windows.open_with_the_mark(cx))
+}
+
 pub(in crate::shell) fn open_live(
     seed: impl Into<Seed>,
     program: &'static str,

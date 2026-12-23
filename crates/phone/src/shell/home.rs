@@ -17,9 +17,9 @@ use ducktape_host::session::{Cleared, Link, Notifications};
 use gpui_kit::component::RoleOverride;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::{
-    AnyElement, App, Context, Div, Entity, FontWeight, InteractiveElement as _, IntoElement,
+    AnyElement, App, Context, Div, Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement,
     ListAlignment, ListOffset, ListSizingBehavior, ListState, MotionRound, PaintMotion, PaintPose,
-    ParentElement as _, Pixels, PlayedExt as _, Role, SharedString, Stateful,
+    ParentElement as _, Pixels, PlayedExt as _, Rgba, Role, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, Subscription, Window, accesskit, div, list, px,
     relative, svg,
 };
@@ -38,6 +38,7 @@ pub const ON_THIS_NETWORK: Both<&'static str> =
 #[derive(Clone)]
 pub(super) struct Shown {
     pub(super) network_title: gpui_kit::FocusHandle,
+    pub(super) landing: ducktape_host::render::Landing,
     pub(super) heading: Heading,
     pub(super) rows: Vec<RailRow>,
     pub(super) badges: BTreeMap<&'static str, i64>,
@@ -126,6 +127,23 @@ pub fn avatar(name: &str, side: f32, palette: Palette) -> Div {
                 .text_color(palette.muted())
                 .child(initial(name)),
         )
+}
+
+/// A person's round face at `side`: the pattern their name makes, as every view draws it.
+pub fn person(name: &str, side: f32) -> Div {
+    let drawn = design::pattern(name, 0.5);
+    let [ground, ink] =
+        [drawn.ground, drawn.ink].map(|[r, g, b, a]| Hsla::from(Rgba { r, g, b, a }));
+    let shapes = svg()
+        .data(drawn.shapes.as_bytes())
+        .size_full()
+        .text_color(ink);
+    div()
+        .size(px(side))
+        .flex_none()
+        .rounded_full()
+        .bg(ground)
+        .child(shapes)
 }
 
 fn root_header(title: Words, caption: Words, palette: Palette) -> Div {
@@ -666,7 +684,14 @@ pub fn home(
                 None => t.says("Connecting", "연결하는 중"),
             };
             let words = why.map(|why| why_not_listed(why, palette, cx));
-            let mark = ducktape_host::render::mark_in_the_middle(said, words, true, window, cx);
+            let mark = ducktape_host::render::mark_in_the_middle(
+                said,
+                words,
+                &shown.landing,
+                true,
+                window,
+                cx,
+            );
             body.flex().flex_col().child(mark)
         }
     };

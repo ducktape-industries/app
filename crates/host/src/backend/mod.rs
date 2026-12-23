@@ -68,7 +68,7 @@ pub fn device_invite(_: &str) -> Option<(Vec<u8>, String)> {
 #[cfg(any(test, feature = "test-support"))]
 pub use networks::records_of;
 pub use networks::{
-    NetworkPlace, NetworkRecord, NodeRecord, RecentEndpoint, add_networks, forget_endpoint,
+    Holder, NetworkPlace, NetworkRecord, NodeRecord, RecentEndpoint, add_networks, forget_endpoint,
     has_address, keyring_of, load_verification, move_network, named, networks, networks_in,
     note_account, note_endpoint, placed, recent_endpoints, recent_of, save_halo_on,
     save_verification, without_networks,

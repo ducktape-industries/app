@@ -1,7 +1,7 @@
 //! This device's secrets: one store at the top of the host, kept through the shell's `contract::Secrets`, each
 //! named under its network, the key seated there and the program whose view keeps it, and carried (`carry`) to
 //! that name from the ones this device's other signing key and the program's former ids gave it, by one instance
-//! of the app at a time.
+//! of the app at a time. What the host keeps for itself is named `host-secret:` and what it is for.
 
 use ducktape_locale::Both;
 use noded_client::words::{because, why};

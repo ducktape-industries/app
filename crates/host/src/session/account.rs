@@ -33,7 +33,6 @@ pub type Secret = zeroize::Zeroizing<String>;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AccountState {
     pub key: backend::KeySeat,
-    /// `None` not asked yet; `Some(None)` no account; `Some(Some(..))` found.
     pub account: Option<Option<(u64, String)>>,
     /// A sign-in call is out (any step's); a second submit is ignored.
     pub busy: bool,
@@ -91,7 +90,7 @@ pub enum Standing {
     SignedOut,
     /// The key is open and the node says it holds no account.
     NoAccount,
-    /// The key's account: its number and name.
+    /// The key's account, its number and name, as a node last named it.
     Account(u64, String),
 }
 
@@ -398,11 +397,17 @@ impl Account {
             return self.resolve(cx);
         }
         let shown = self.state.signer_key().to_owned();
+        let kept = match (&key, &self.guest) {
+            (backend::KeySeat::Open(key), None) => {
+                (self.known.read(cx).get()).account_of(self.seat.chain(), key)
+            }
+            _ => None,
+        };
         self.edit(
             |state| {
                 state.key = key.clone();
                 if state.signer_key() != shown {
-                    state.account = None;
+                    state.account = kept.map(Some);
                 }
             },
             cx,
@@ -795,8 +800,11 @@ impl Account {
             cx.notify();
         }
         if self.guest.is_none() {
-            let number = account.as_ref().map(|(number, _)| *number);
-            (self.known.clone()).update(cx, |known, cx| known.note_account(node, number, cx));
+            let named = account.clone().map(|(number, name)| {
+                let key = key.to_owned();
+                (number, backend::Holder { key, name })
+            });
+            (self.known.clone()).update(cx, |known, cx| known.note_account(node, named, cx));
         }
         let was_presumed = self.state.presumed_signed_in;
         self.edit(|state| state.presumed_signed_in = false, cx);

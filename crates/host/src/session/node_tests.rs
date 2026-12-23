@@ -1133,6 +1133,47 @@ fn a_presumed_desk_whose_key_holds_no_account_goes_to_the_account_step(cx: &mut 
 }
 
 #[gpui_kit::test]
+fn a_network_whose_node_is_away_stands_on_the_account_last_named_there(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    const SAVED: &str = "http://127.0.0.1:44";
+    saved(SAVED, true, [0; 32]);
+    let opened = |answers: bool, cx: &mut TestAppContext| {
+        let session = cx.update(session);
+        let (source, _) = source(move |_| match answers {
+            true => Ok(status(7)),
+            false => Err(noded_client::Error::Unreachable(
+                ducktape_locale::Phrase::as_is("the node is away"),
+            )),
+        });
+        session.update(cx, |session, cx| {
+            session.connect_through(SAVED.into(), source, cx)
+        });
+        cx.run_until_parked();
+        let (_, account, _) = session.read_with(cx, |session, _| session.parts());
+        (session, account)
+    };
+    let named = |account: &Entity<super::Account>, cx: &TestAppContext| {
+        account.read_with(cx, |account, _| account.get().account.clone())
+    };
+    let eddy = Some((18, "eddy".to_owned()));
+    let (_answered, account) = opened(true, cx);
+    let key = account.read_with(cx, |account, _| account.get().signer_key().to_owned());
+    account.update(cx, |account, cx| {
+        account.resolved(SAVED, &key, eddy.clone(), cx)
+    });
+    let (away, account) = opened(false, cx);
+    assert_eq!(named(&account, cx), Some(eddy));
+    assert!(on_desk(screen(&away, cx)));
+    account.update(cx, |account, cx| account.resolved(SAVED, &key, None, cx));
+    let (_again, account) = opened(false, cx);
+    assert_eq!(
+        named(&account, cx),
+        None,
+        "an account the node no longer names"
+    );
+}
+
+#[gpui_kit::test]
 fn the_account_held_on_a_network_is_known_after_a_restart_until_it_is_deleted(
     cx: &mut TestAppContext,
 ) {
@@ -1160,7 +1201,8 @@ fn the_account_held_on_a_network_is_known_after_a_restart_until_it_is_deleted(
     });
     let (_restarted, account) = started(cx);
     let held = account.read_with(cx, |account, _| account.get().account.clone());
-    assert_eq!(held, None, "nobody has answered yet");
+    let mina = Some((4, "mina".to_owned()));
+    assert_eq!(held, Some(mina), "as last named, nobody has answered yet");
     assert_eq!(last(&account, cx), Some(4));
     account.update(cx, |account, cx| account.deleted(SAVED, cx));
     assert_eq!(last(&account, cx), None, "a new account may be named here");

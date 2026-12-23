@@ -281,10 +281,7 @@ impl NetworkSeat {
             };
             let held = [&keys.classical, &keys.moved].into_iter().flatten();
             seat.seat_device_keys(held.map(|key| hex_encode(&key.public_key())).collect());
-            let reader = seat.query_signer();
-            let opened =
-                super::upgrade::account_key(&client, seat.network(), &keyring, &keys, &*reader)
-                    .await;
+            let opened = super::upgrade::key_to_open(&client, &seat, &keyring, &keys).await;
             (opened, Some(keys))
         })
     }

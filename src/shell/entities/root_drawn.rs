@@ -1,8 +1,10 @@
 //! What one window's root lays out and keys by, derived at the top: the screen, whether a dialog
-//! holds the keys, the ink, the chrome's side and width, whether the desk waits on the key, and
-//! whether a network the app holds takes an ask.
+//! holds the keys, the ink, the chrome's side and width, whether the desk waits on the key,
+//! where the app's mark stands in it, and whether a network the app holds takes an ask.
 use super::nets::AskedNets;
-use super::{Account, Overlay, Overlays, Prefs, Screen, Slice};
+use super::{Account, Desk, Overlay, Overlays, Prefs, Rail, Screen, Slice};
+use crate::runtime::ProgramList;
+use ducktape_host::render::MarkStands;
 use ducktape_host::session::{Derived, Reads};
 use gpui_kit::{App, AppContext as _, Entity};
 
@@ -14,6 +16,8 @@ pub(crate) struct RootDrawn {
     pub(crate) settings: bool,
     pub(crate) layout: crate::backend::Layout,
     pub(crate) dark: bool,
+    pub(crate) motion: bool,
+    pub(crate) mark: MarkStands,
     pub(crate) sidebar_width: Option<f32>,
     pub(crate) waits_on_key: bool,
     pub(crate) asks: bool,
@@ -23,6 +27,8 @@ pub(crate) struct RootDrawn {
 #[derive(Clone)]
 pub(crate) struct RootSources {
     pub(crate) screen: Entity<Slice<Screen>>,
+    pub(crate) desk: Entity<Desk>,
+    pub(crate) rail: Entity<Rail>,
     pub(crate) overlays: Entity<Overlays>,
     pub(crate) prefs: Entity<Slice<Prefs>>,
     pub(crate) account: Entity<Account>,
@@ -33,15 +39,34 @@ impl RootSources {
     fn drawn(&self, reads: &Reads) -> RootDrawn {
         let prefs = reads.read(&self.prefs).get();
         let open = reads.read(&self.overlays).get();
+        let waits_on_key = reads.read(&self.account).get().desk_waits_on_key();
         RootDrawn {
             on_desk: *reads.read(&self.screen).get() == Screen::Desk,
             overlaid: open.is_some(),
             settings: matches!(open, Some(Overlay::Settings(_))),
             layout: prefs.layout_or_default(),
             dark: prefs.dark(),
+            motion: prefs.motion,
+            mark: self.mark(waits_on_key, reads),
             sidebar_width: prefs.sidebar_width,
-            waits_on_key: reads.read(&self.account).get().desk_waits_on_key(),
+            waits_on_key,
             asks: !reads.read(&self.asked_nets).get().is_empty(),
+        }
+    }
+
+    fn mark(&self, waits_on_key: bool, reads: &Reads) -> MarkStands {
+        let rail = reads.read(&self.rail);
+        if rail.recalls() {
+            return MarkStands::OverTheWindow;
+        }
+        let unlisted = rail.rows().is_empty() && rail.list() != ProgramList::Read;
+        if !unlisted || waits_on_key {
+            return MarkStands::InItsPlace;
+        }
+        let desk = reads.read(&self.desk).get();
+        match desk.front().is_none() || desk.unread() {
+            true => MarkStands::InTheMiddle,
+            false => MarkStands::InItsPlace,
         }
     }
 

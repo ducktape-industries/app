@@ -1,19 +1,76 @@
-//! A pane's view state past its instance: the snapshot its view handed over as the pane left,
-//! kept beside its program's store and taken up by the next instance seated on the same route,
-//! while the shell keeps view snapshots on disk (`Limits::snapshot_to_disk`).
+//! A pane's view state past its instance: the snapshot its view handed over, kept beside its program's store for the
+//! next pane opened on the same route. What a pane that closed left lasts no longer than the app runs, and each start
+//! clears it; what stands open as the app goes is kept sealed until a pane starts from it (`former`).
 use std::collections::HashMap;
-use std::path::PathBuf;
-use std::sync::{Mutex, OnceLock};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use sha2::{Digest, Sha256};
 
 use super::{Connection, lock};
 
-type Writing = Mutex<HashMap<PathBuf, Vec<u8>>>;
+mod former;
+#[cfg(test)]
+mod tests;
+#[cfg(test)]
+pub(crate) use tests::{a_key_every_test_shares, an_older_build_left};
 
-fn writing() -> &'static Writing {
-    static WRITING: OnceLock<Writing> = OnceLock::new();
-    WRITING.get_or_init(Mutex::default)
+pub(super) const THIS_RUN: &str = "run";
+const IN_TURN: &str = "left";
+
+type States = Mutex<HashMap<PathBuf, State>>;
+
+/// Who a state is left for.
+pub(super) enum LeftFor {
+    ThisRun(PathBuf),
+    NextStart(PathBuf),
+}
+
+impl LeftFor {
+    pub(super) fn keep(self, state: Vec<u8>) {
+        match self {
+            Self::ThisRun(path) => keep(path, state),
+            Self::NextStart(path) => former::keep(path, state),
+        }
+    }
+}
+
+#[derive(Clone)]
+enum State {
+    Unwritten(Arc<()>, Arc<Vec<u8>>),
+    Written(Arc<()>),
+}
+
+impl State {
+    fn is_of(&self, leave: &Arc<()>) -> bool {
+        match self {
+            Self::Unwritten(its, _) | Self::Written(its) => Arc::ptr_eq(its, leave),
+        }
+    }
+}
+
+fn states() -> &'static States {
+    static STATES: OnceLock<States> = OnceLock::new();
+    STATES.get_or_init(Mutex::default)
+}
+
+pub(crate) fn settle_former_runs() {
+    if !crate::contract::os().limits().snapshot_to_disk {
+        return;
+    }
+    let store = super::store::device_store();
+    former::seal_in_turn(store.clone());
+    super::kernel::in_order(IN_TURN, move || {
+        for folder in super::store::left_folders(&store, THIS_RUN) {
+            if let Err(error) = std::fs::remove_dir_all(&folder) {
+                tracing::warn!(target: "ducktape::app", path = %folder.display(), %error, "the view states a former run left are still there");
+            }
+        }
+    });
+}
+
+pub(super) fn app_came_back(path: PathBuf) {
+    former::forget(path, former::Former::StoodOpen);
 }
 
 pub(super) fn located(
@@ -30,57 +87,137 @@ pub(super) fn located(
 }
 
 pub(super) fn keep(path: PathBuf, state: Vec<u8>) {
-    lock(writing()).insert(path.clone(), state.clone());
-    let name = path.to_string_lossy().into_owned();
-    super::kernel::in_turn(&name, move || async move {
-        let left = state.clone();
-        let _ = crate::disk::change(&path, move |_| Ok(Some(left.clone()))).await;
-        let mut writing = lock(writing());
-        let still_this_state = writing.get(&path) == Some(&state);
-        if still_this_state {
-            writing.remove(&path);
+    let (leave, state) = (Arc::new(()), Arc::new(state));
+    let mut states_now = lock(states());
+    let unwritten = State::Unwritten(leave.clone(), state.clone());
+    states_now.insert(path.clone(), unwritten);
+    super::kernel::in_turn(IN_TURN, move || async move {
+        let left = move |_: Option<&[u8]>| Ok(Some(state.to_vec()));
+        if crate::disk::change(&path, left).await.is_err() {
+            return;
+        }
+        let mut states_now = lock(states());
+        if (states_now.get(&path)).is_some_and(|state| state.is_of(&leave)) {
+            states_now.insert(path, State::Written(leave));
         }
     });
 }
 
-/// A left state the next instance starts from: it stays kept until that instance took it up.
+/// Who left a state.
+enum LeftBy {
+    ThisRun(Arc<()>),
+    Former(former::Former),
+}
+
+/// A left state the next instance starts from.
 pub(super) struct Left {
-    path: PathBuf,
+    pub(super) path: PathBuf,
+    by: LeftBy,
     pub(super) state: Vec<u8>,
 }
 
 impl Left {
-    /// The seat holds an instance started from this state: it is forgotten, unless a newer one was left meanwhile.
-    pub(super) fn taken_up(self) {
-        let Self { path, state } = self;
-        let mut writing = lock(writing());
-        if writing.get(&path) == Some(&state) {
-            writing.remove(&path);
+    /// The seat holds an instance started from this state, and no other starts from it. A former run's copy lies on
+    /// disk until it `ended`.
+    pub(super) fn taken_up(&self) {
+        let path = self.path.clone();
+        let leave = match &self.by {
+            LeftBy::ThisRun(leave) => leave,
+            LeftBy::Former(former) => return former::take_up(path, *former),
+        };
+        let mut states_now = lock(states());
+        if (states_now.get(&path)).is_some_and(|state| state.is_of(leave)) {
+            states_now.remove(&path);
+            super::kernel::in_turn(IN_TURN, move || async move {
+                let _ = crate::disk::change(&path, |_| Ok(None)).await;
+            });
         }
-        drop(writing);
-        let name = path.to_string_lossy().into_owned();
-        super::kernel::in_turn(&name, move || async move {
-            let newer = move |kept: Option<&[u8]>| {
-                Ok(kept.filter(|kept| *kept != state).map(<[u8]>::to_vec))
-            };
-            let _ = crate::disk::change(&path, newer).await;
-        });
+    }
+
+    pub(super) fn lies_on_disk(&self) -> bool {
+        matches!(self.by, LeftBy::Former(_))
+    }
+
+    /// The instance started from this state drew with the app in front, or its pane closed.
+    pub(super) fn ended(self) {
+        if let LeftBy::Former(former) = self.by {
+            former::forget(self.path, former);
+        }
     }
 }
 
-pub(super) fn found(
+fn opens_on(
+    connection: &Connection,
+    program: &'static str,
+    instance: u64,
+    props: &Option<Vec<u8>>,
+) -> Option<PathBuf> {
+    let waiting = connection
+        .on
+        .get()
+        .and_then(|network| super::route_waiting(&network, program, instance));
+    let is_a_pane = instance != 0;
+    located(connection, program, &waiting.unwrap_or_default(), props).filter(|_| is_a_pane)
+}
+
+pub(super) fn waits(
+    connection: &Connection,
+    program: &'static str,
+    instance: u64,
+    props: &Option<Vec<u8>>,
+) -> bool {
+    let Some(path) = opens_on(connection, program, instance, props) else {
+        return false;
+    };
+    former::waits(&path) || lock(states()).contains_key(&path)
+}
+
+pub(super) async fn found(
     connection: &Connection,
     program: &'static str,
     instance: u64,
     props: &Option<Vec<u8>>,
 ) -> Option<Left> {
-    let waiting = connection
-        .on
-        .get()
-        .and_then(|network| super::route_waiting(&network, program, instance));
-    let path = located(connection, program, &waiting.unwrap_or_default(), props)?;
-    let being_written = lock(writing()).get(&path).cloned();
-    let state =
-        being_written.or_else(|| crate::contract::os().disk().read(&path).ok().flatten())?;
-    Some(Left { path, state })
+    let path = opens_on(connection, program, instance, props)?;
+    if let Some((former, state)) = former::read(&path).await {
+        let by = LeftBy::Former(former);
+        return Some(Left { path, by, state });
+    }
+    let (leave, state) = left_in_this_run(&path)?;
+    let by = LeftBy::ThisRun(leave);
+    Some(Left { path, by, state })
+}
+
+pub(super) fn of_this_run(
+    connection: &Connection,
+    program: &'static str,
+    instance: u64,
+    props: &Option<Vec<u8>>,
+) -> Option<(PathBuf, Vec<u8>)> {
+    let path = opens_on(connection, program, instance, props)?;
+    let (_, state) = left_in_this_run(&path).filter(|_| !former::waits(&path))?;
+    Some((path, state))
+}
+
+fn left_in_this_run(path: &Path) -> Option<(Arc<()>, Vec<u8>)> {
+    let state = lock(states()).get(path).cloned()?;
+    Some(match state {
+        State::Unwritten(leave, state) => (leave, Arc::unwrap_or_clone(state)),
+        State::Written(leave) => {
+            let written = crate::contract::os().disk().read(path);
+            (leave, written.ok().flatten()?)
+        }
+    })
+}
+
+#[cfg(test)]
+pub(crate) fn settled() {
+    for queue in [IN_TURN, former::IN_TURN] {
+        let (tell, told) = std::sync::mpsc::channel();
+        super::kernel::in_order(queue, move || {
+            let _ = tell.send(());
+        });
+        told.recv()
+            .expect("the jobs before this one ran, and then it did");
+    }
 }

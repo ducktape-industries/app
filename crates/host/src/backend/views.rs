@@ -23,7 +23,9 @@
 //! (`Roster::rail`), the manifest inside the view names the tab.
 
 mod components;
+mod kept;
 pub use components::{Component, Components, Lifted};
+pub use kept::Kept;
 
 use abi::BlobId;
 
@@ -35,7 +37,7 @@ pub const VIEW_SECTION: &str = "ducktape.view";
 pub const NOTIFY_SECTION: &str = "ducktape.notify";
 
 /// One roster entry, as the rail lists it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, borsh::BorshSerialize, borsh::BorshDeserialize)]
 pub struct Program {
     pub name: String,
     pub code: BlobId,

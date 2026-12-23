@@ -61,6 +61,9 @@ pub struct Kept {
     pub pushed: Vec<String>,
     /// Every program open, the latest first.
     pub open: Vec<KeptOpen>,
+    /// The view in the `sidebar` role, and the place it showed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub main: Option<KeptOpen>,
 }
 
 /// A program open, as kept.
@@ -100,6 +103,7 @@ pub struct Stack {
     next: u64,
     showing: BTreeMap<&'static str, String>,
     main: Option<Main>,
+    main_left: Option<KeptOpen>,
 }
 
 impl Default for Stack {
@@ -111,6 +115,7 @@ impl Default for Stack {
             next: 1,
             showing: BTreeMap::new(),
             main: None,
+            main_left: None,
         }
     }
 }
@@ -191,6 +196,13 @@ impl Stack {
             })
         });
         self.main()
+    }
+
+    pub(crate) fn main_wakes(&mut self) -> Option<(&'static str, u64, String)> {
+        let main = self.main.as_mut()?;
+        let left = (self.main_left).take_if(|left| left.program == main.program)?;
+        main.showing = left.showing.clone();
+        Some((main.program, main.instance, left.showing?))
     }
 
     /// The program on top, `None` at a tab root.
@@ -411,6 +423,7 @@ impl Stack {
         self.open.clear();
         self.showing.clear();
         self.main = None;
+        self.main_left = None;
         self.tab = Tab::Home;
     }
 
@@ -450,6 +463,11 @@ impl Stack {
             program: opened.program.to_owned(),
             showing: self.showing.get(opened.program).cloned(),
         });
+        let main = (self.main.as_ref()).filter(|main| main.showing.is_some());
+        let main = main.map(|main| KeptOpen {
+            program: main.program.to_owned(),
+            showing: main.showing.clone(),
+        });
         Kept {
             tab: self.tab,
             pushed: {
@@ -463,6 +481,7 @@ impl Stack {
                 pushed
             },
             open: open.collect(),
+            main: main.or_else(|| self.main_left.clone()),
         }
     }
 
@@ -498,6 +517,7 @@ impl Stack {
             }
         }
         self.tab = kept.tab;
+        self.main_left = kept.main.clone();
         let pushed: Vec<u64> = pushed
             .into_iter()
             .filter_map(|program| self.instance(program))
@@ -730,6 +750,31 @@ mod tests {
         let older: Kept =
             serde_json::from_str(r#"{"pushed":["chat"]}"#).expect("a record missing fields");
         assert_eq!((older.tab, older.open.len()), (Tab::Home, 0));
+    }
+
+    #[test]
+    fn the_main_view_is_kept_with_its_place_and_wakes_there_once_it_is_seated() {
+        let mut stack = Stack::default();
+        let (_, main) = stack.seat_main(Some("sidebar")).expect("seated");
+        assert_eq!(stack.kept().main, None, "it names no place");
+        assert!(stack.set_showing(main, "workspace"));
+        let kept = stack.kept();
+
+        let mut next = Stack::default();
+        assert!(next.take_up(&kept).is_empty());
+        assert_eq!(next.main_wakes(), None, "not seated yet");
+        assert_eq!(next.kept(), kept, "kept on until it is seated");
+        let (program, main) = next.seat_main(Some("sidebar")).expect("seated");
+        let woken = Some((program, main, "workspace".to_owned()));
+        assert_eq!(next.main_wakes(), woken);
+        assert_eq!(next.place(), Some("workspace"));
+        assert_eq!(next.main_wakes(), None, "handed out twice");
+        assert_eq!(next.kept(), kept);
+
+        let mut other = Stack::default();
+        other.take_up(&kept);
+        other.seat_main(Some("another"));
+        assert_eq!(other.main_wakes(), None, "another program's place");
     }
 
     #[test]

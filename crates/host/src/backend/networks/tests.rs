@@ -150,6 +150,17 @@ fn a_record_that_does_not_read_is_dropped_and_the_rest_stand() {
 }
 
 #[test]
+fn a_record_kept_with_its_account_alone_stands_and_names_no_holder() {
+    let read = networks_in(&serde_json::json!({ "networks": [
+        { "network": "home", "account": 18, "nodes": [{ "url": "http://a" }] },
+    ] }));
+    let [home] = &read[..] else {
+        panic!("dropped: {read:?}");
+    };
+    assert_eq!((home.account, &home.holder), (Some(18), &None));
+}
+
+#[test]
 fn two_networks_of_one_name_keep_their_own_settings_and_forget_leaves_nothing() {
     reach("http://a", "home", A);
     reach("http://b", "home", B);
@@ -160,7 +171,7 @@ fn two_networks_of_one_name_keep_their_own_settings_and_forget_leaves_nothing() 
         words.insert("chat".into(), "Allow".into());
     }));
     note_picture(&A, Some([9; 32]));
-    note_account("http://a", Some(4));
+    note_account("http://a", Some(eddy()));
     let other = networks().pop().unwrap();
     let untouched = NetworkRecord {
         network: "home".into(),
@@ -191,10 +202,18 @@ fn two_networks_of_one_name_keep_their_own_settings_and_forget_leaves_nothing() 
     );
 }
 
+fn eddy() -> (u64, Holder) {
+    let holder = Holder {
+        key: "aa".into(),
+        name: "eddy".into(),
+    };
+    (18, holder)
+}
+
 #[test]
 fn every_node_of_a_network_shares_its_account_and_a_reconnect_keeps_it() {
     reach("http://a", "home", A);
-    note_account("http://a", Some(4));
+    note_account("http://a", Some(eddy()));
     reach("http://a2", "home", A);
     reach("http://b", "home", B);
     let signed_in: Vec<bool> = recent_endpoints()
@@ -202,6 +221,16 @@ fn every_node_of_a_network_shares_its_account_and_a_reconnect_keeps_it() {
         .map(|node| node.signed_in)
         .collect();
     assert_eq!(signed_in, [false, true, true]);
+    let accounts: Vec<Option<(u64, Holder)>> = (networks().into_iter())
+        .map(|record| record.account.zip(record.holder))
+        .collect();
+    assert_eq!(accounts, [Some(eddy()), None]);
+    note_account("http://a2", None);
+    assert!(
+        networks()
+            .iter()
+            .all(|record| !record.signed_in && record.account.is_none())
+    );
 }
 
 #[test]

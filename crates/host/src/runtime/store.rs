@@ -493,7 +493,7 @@ pub(super) fn signer_of(props: &[u8]) -> Option<String> {
     session_of(props).map(|session| session.signer)
 }
 
-fn device_store() -> PathBuf {
+pub(super) fn device_store() -> PathBuf {
     crate::backend::dirs().config.join("store")
 }
 
@@ -511,7 +511,27 @@ pub(super) fn left_beside(chain: &str, program: &str, props: &Option<Vec<u8>>) -
         (false, true, _) => network,
         (false, false, Some(number)) => accounts(&network, number),
     };
-    Some(folder.join(format!("{}.left", escaped(program))))
+    let kind = super::left::THIS_RUN;
+    Some(folder.join(format!("{}.{kind}", escaped(program))))
+}
+
+pub(super) fn left_folders(store: &Path, kind: &str) -> Vec<PathBuf> {
+    let mut homes = folders_in(store);
+    let accounts = homes.iter().map(|network| network.join("accounts"));
+    let accounts: Vec<PathBuf> = accounts.flat_map(|of| folders_in(&of)).collect();
+    homes.extend(accounts);
+    let folders = homes.iter().flat_map(|home| folders_in(home));
+    folders
+        .filter(|folder| folder.extension().is_some_and(|its| its == kind))
+        .collect()
+}
+
+fn folders_in(folder: &Path) -> Vec<PathBuf> {
+    let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
+    entries
+        .map(|entry| entry.path())
+        .filter(|path| path.is_dir())
+        .collect()
 }
 
 fn located(store: &Path, chain: &str, seat: Seat, program: &str) -> File {

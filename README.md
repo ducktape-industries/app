@@ -261,11 +261,16 @@ newest Linux archive of each channel.
   and notifiers. A program without a view stays off the rail. Section/range
   support must be active on the node; unavailable metadata is an error,
   not a silent full-program download in trust mode.
-  A roster that can't be read is said once, where its programs would stand (the
-  middle of the desk, the phone's Home), with its reason and **Try again**, and
-  is read again at the next block; until one is, the panes that show a program
-  are kept and not drawn. Once one was read, a later read that fails leaves the
-  programs it listed.
+  What a node lists is kept beside its section cache (`backend/views/kept.rs`: the
+  programs and their code, the roles, the renames, the section index), one record per
+  chain and node. A network taken up again lists its programs from that before its node
+  answers, and while it cannot be reached; the node's own list takes its place, and only
+  a program whose code moved loads again.
+  A roster that can't be read, where none was kept either, is said once, where its
+  programs would stand (the middle of the desk, the phone's Home), with its reason
+  and **Try again**, and is read again at the next block; until one is, the panes
+  that show a program are kept and not drawn. Once one was read, a later read that
+  fails leaves the programs it listed.
 - **Relay.** A view asks through the kernel contract (`crates/host/src/runtime/kernel.rs`),
   every method a type in `view_wire::methods`, written in the wire's own codec (MessagePack; a view
   built below `BODIES_LEVEL` writes borsh, turned at the host's edge, and `host.methods` is borsh for
@@ -454,7 +459,7 @@ tracking are [docs/ax.md](docs/ax.md) and [docs/perf/](docs/perf/README.md).
 | `crates/found` | `ducktape-found` answers the node in a terminal or one answer per run. Begin with `--found <network> --user <your-name>`; then answer each question at the `--at` it printed with `--answer`, `--answer-env <VARIABLE>` for a secret such as an API key, or `--choose`. A page to open is printed, and in a terminal its loopback return is caught on this computer or its code pasted. The founder's key stays in the workspace's wallet. A recoverable stop offers `--restart`, or `--at` with `--open-desk` to leave the greeting behind. |
 | `crates/view-runner` | the contract between the host and what runs a view's code (`ViewRunner`, `ViewInstance`, `Landing`, `Fault`), with no runtime or window in it, so a runner depends on it and not on the host; its README holds the rules every runner keeps, and `ducktape_host::contract` re-exports it |
 | `crates/host-web` | the browser's view runner: that contract over the page's own `WebAssembly` through js-sys, each view metered by `crates/view-meter`, tested in headless Chrome (`crates/host-web/src/page/tests.rs`) |
-| `crates/host/src/backend/views.rs` | roster → connection-owned view/notifier components and verified blobs |
+| `crates/host/src/backend/views.rs`, `views/kept.rs` | roster → connection-owned view/notifier components and verified blobs; what a node last listed, kept on this device |
 | `crates/host/src/backend/session.rs` | the seated key (any `noded_client::Signer`), its frames, preferences |
 | `crates/host/src/backend/live.rs`, `crates/host/src/runtime/kernel/live.rs` | the live session with the node's relay (core's `live-wire`: QUIC, or the websocket) and the `live.*` methods over it |
 | `crates/host/src/runtime/devices.rs` | the views the person let use the camera or microphone, by network and program: a view that draws a camera or microphone piece, or opens a voice call, is asked for once through the consent card (`runtime/consent.rs`), the allow kept in `prefs.json` (`view_devices`) and a refusal not kept, and a grant removed closes what it opened at once |

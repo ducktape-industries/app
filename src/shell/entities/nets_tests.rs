@@ -329,6 +329,42 @@ fn the_console_seats_each_networks_sidebar_on_it_as_it_switches_there_and_back(
     assert_the_sidebar_is_seated_on(&two.a, &two.app, two.console, cx);
 }
 
+#[gpui_kit::test]
+fn a_console_seats_the_sidebar_its_kept_list_names_until_a_node_answers(cx: &mut TestAppContext) {
+    const KEPT: &str = "nets-kept-sidebar";
+    const SAID: &str = "nets-said-sidebar";
+    let (app, console, a) = on_a("nets-kept-seed", cx);
+    app.prefs.update(cx, |prefs, cx| {
+        prefs.set_layout(crate::backend::Layout::Sidebar, cx)
+    });
+    let no_node = |cx: &mut TestAppContext| {
+        a.chain
+            .update(cx, |chain, cx| _ = chain.set(Default::default(), cx));
+        cx.run_until_parked();
+    };
+    let seated = |cx: &TestAppContext| {
+        app.windows.read_with(cx, |windows, cx| {
+            let own = windows.own(console).expect("the console");
+            own.sidebar.read(cx).hosted().map(|hosted| hosted.program)
+        })
+    };
+    no_node(cx);
+    let kept = abi::Roles::from_iter([(slot::ROLE, KEPT)]);
+    a.network.roster().bind(Some(kept));
+    list(&a, &[KEPT, "nets-kept-chat"], cx);
+    cx.run_until_parked();
+    assert_eq!(seated(cx), Some(KEPT));
+    assert_the_sidebar_is_seated_on(&a, &app, console, cx);
+    bind_the_sidebar(&a, SAID, cx);
+    cx.run_until_parked();
+    assert_eq!(seated(cx), Some(SAID), "a node answered");
+    no_node(cx);
+    a.rail
+        .update(cx, |rail, cx| rail.read_off(Default::default(), cx));
+    cx.run_until_parked();
+    assert_eq!(seated(cx), None, "nothing is listed");
+}
+
 /// B in front on its desk beside A, `popped` in a pop-out of A's, and both list [`LINKED`].
 fn noticed(popped: &'static str, cx: &mut TestAppContext) -> Two {
     let two = two(popped, cx);

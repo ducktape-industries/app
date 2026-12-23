@@ -5,7 +5,8 @@
 //! the node's breath (`StatusDot`). Before the desk the console draws its
 //! launcher screen (`LauncherLayer`) and the figure over the well that
 //! screen lays out. What the window says (`Notices`) stands over the desk or
-//! the launcher, which begins under it.
+//! the launcher, which begins under it. The console the app opens with has the
+//! app's mark over it, on its way to where it stands (`render::OpeningMark`).
 //! Every cached layer under it hits while nothing it observes moved (P6):
 //! a change of the dot draws the dot, this root and the thin uncached views
 //! under it (the chrome, the pane layer, the pane views), and no cached
@@ -26,6 +27,7 @@ use super::{
 };
 use crate::a11y::Named as _;
 use crate::render::deferred::HOST_BAND;
+use ducktape_host::render::OpeningMark;
 use gpui_kit::{
     AnyView, AppContext as _, Context, Entity, FocusHandle, IntoElement, ParentElement as _,
     Render, StyleRefinement, Styled as _, Subscription, Window, deferred, div, px,
@@ -53,6 +55,7 @@ pub(in crate::shell) struct WindowRoot {
     pub(in crate::shell) overlay_layer: Option<Entity<OverlayLayer>>,
     /// The launcher screens (the console only).
     launcher: Option<Entity<LauncherLayer>>,
+    opening: Option<OpeningMark>,
     stage: Option<super::super::spin::FigureStage>,
     notices: Notices,
     stands: Stands,
@@ -115,6 +118,8 @@ impl WindowRoot {
             );
             cx.new(|cx| OverlayLayer::new(app, key, &own, menu, window, cx))
         });
+        let first = console && app.windows.update(cx, |windows, _| windows.is_the_first());
+        let opening = first.then(|| OpeningMark::new(own.landing.clone()));
         let launcher = console.then(|| cx.new(|cx| LauncherLayer::new(&app, key, window, cx)));
         let stage = (launcher.as_ref()).map(|launcher| launcher.read(cx).stage.clone());
         let dot = (console || view).then(|| cx.new(|cx| StatusDot::new(key, &own, cx)));
@@ -154,6 +159,7 @@ impl WindowRoot {
             panes,
             overlay_layer,
             launcher,
+            opening,
             stage,
             notices,
             stands,
@@ -261,6 +267,11 @@ impl WindowRoot {
         self.launcher.as_ref().expect("the console has a launcher")
     }
 
+    #[cfg(test)]
+    pub(in crate::shell) fn opens(&self) -> bool {
+        self.opening.is_some()
+    }
+
     /// The console's dialogs: a test's way to where their keys go.
     #[cfg(test)]
     pub(in crate::shell) fn dialogs(&self) -> &Entity<OverlayLayer> {
@@ -304,6 +315,15 @@ impl Render for WindowRoot {
             self.settings_layer(drawn.settings, window, cx);
         }
         let ink = ink::Ink::of(ducktape_host::theme::chosen(cx), drawn.dark);
+        self.opening.take_if(|_| launcher);
+        let opening = OpeningMark::over(
+            &mut self.opening,
+            drawn.mark,
+            ink.bg,
+            drawn.motion,
+            window,
+            cx,
+        );
         let wide = sidebar_width_of(drawn.sidebar_width, window);
         let desk = self.kind == WindowKind::Console && !launcher;
         let left = match (desk, drawn.layout) {
@@ -405,6 +425,7 @@ impl Render for WindowRoot {
                             .filter(|_| console_chrome || headless)
                             .map(|dot| deferred(dot).with_priority(HOST_BAND - 1)),
                     )
+                    .children(opening.map(|opening| deferred(opening).with_priority(HOST_BAND - 1)))
                     .into_any_element()
             }
         };

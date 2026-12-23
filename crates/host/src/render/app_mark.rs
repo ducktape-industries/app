@@ -1,12 +1,13 @@
 //! The app's own mark as both shells stand it in the middle of a screen that has nothing to show, still over why the
 //! network cannot be reached, its own place outlined and empty meanwhile; and the breath every mark of a network takes
 //! while the network is asked for. Its shapes are `assets/icon.svg`'s, painted in the file's units.
+use super::opening::Landing;
 use crate::a11y;
 use gpui_kit::accesskit::Live;
 use gpui_kit::{
     AnyElement, App, Bounds, Div, Hsla, InteractiveElement as _, IntoElement as _, MotionRound,
     PaintMotion, PaintPose, ParentElement as _, PathBuilder, Pixels, PlayedExt as _, Role,
-    Stateful, Styled as _, Window, canvas, div, point, px, rgb,
+    Stateful, Styled as _, Window, canvas, div, fill, point, px, rgb,
 };
 use std::rc::Rc;
 use std::time::Duration;
@@ -29,7 +30,7 @@ const FREE_END: [[f32; 2]; 4] = [
 ];
 
 const IN_THE_MIDDLE: f32 = 84.;
-const ABOVE_THE_MIDDLE: f32 = 34.;
+pub(super) const ABOVE_THE_MIDDLE: f32 = 34.;
 const OVER_THE_WORDS: f32 = 28.;
 
 const BREATH: Duration = Duration::from_millis(2400);
@@ -39,11 +40,14 @@ const BREATH_DEEP: f32 = 0.045;
 pub fn mark_in_the_middle(
     said: crate::locale::Words,
     words: Option<AnyElement>,
+    landing: &Landing,
     moves: bool,
     window: &Window,
     cx: &App,
 ) -> Stateful<Div> {
-    let mark = app_mark(px(IN_THE_MIDDLE)).debug_selector(|| "app-mark".to_owned());
+    let mark = app_mark(px(IN_THE_MIDDLE))
+        .debug_selector(|| "app-mark".to_owned())
+        .child(landing.in_the_middle());
     let breathes = words.is_none() && moves;
     let mark = breathing(mark.into_any_element(), breathes, window, cx);
     let under = words.map(|words| {
@@ -92,16 +96,17 @@ pub fn mark_place(side: Pixels, line: Hsla) -> Div {
 }
 
 fn app_mark(side: Pixels) -> Div {
-    let ink = canvas(|_, _, _| (), |at, _, window, _| paint_ink(at, window)).size_full();
-    div()
-        .size(side)
-        .flex_none()
-        .rounded(side * (CORNER / TILE))
-        .bg(rgb(YELLOW))
-        .child(ink)
+    let painted = canvas(
+        |_, _, _| (),
+        |at, (), window, _| paint_mark(at, 1., 1., window),
+    );
+    div().size(side).flex_none().child(painted.size_full())
 }
 
-fn paint_ink(tile: Bounds<Pixels>, window: &mut Window) {
+pub(super) fn paint_mark(tile: Bounds<Pixels>, drawn_out: f32, shown: f32, window: &mut Window) {
+    let [yellow, ink] = [YELLOW, INK].map(|ink| Hsla::from(rgb(ink)).opacity(shown));
+    let corner = tile.size.width * (CORNER / TILE);
+    window.paint_quad(fill(tile, yellow).corner_radii(corner));
     let unit = tile.size.width / TILE;
     let at = |[x, y]: [f32; 2]| tile.origin + point(unit * (x - TILE_FROM), unit * (y - TILE_FROM));
     let ring = |[outer, inner]: [f32; 2]| {
@@ -117,12 +122,17 @@ fn paint_ink(tile: Bounds<Pixels>, window: &mut Window) {
         ring
     };
     let mut free_end = PathBuilder::fill();
-    free_end.add_polygon(&FREE_END.map(at), true);
+    let end = |[x, y]: [f32; 2]| at([HUB[0] + (x - HUB[0]) * drawn_out, y]);
+    free_end.add_polygon(&FREE_END.map(end), true);
     for shape in [ring(TAPE), free_end, ring(CORE)] {
         if let Ok(shape) = shape.build() {
-            window.paint_path(shape, rgb(INK));
+            window.paint_path(shape, ink);
         }
     }
+}
+
+fn breathed(round: f32) -> f32 {
+    1. + BREATH_DEEP * (round * std::f32::consts::TAU).sin()
 }
 
 fn breath(at: Bounds<Pixels>, window: &Window) -> PaintMotion {
@@ -133,10 +143,7 @@ fn breath(at: Bounds<Pixels>, window: &Window) -> PaintMotion {
         delay: Duration::ZERO,
         essential: false,
         within: at.dilate(at.size.width * BREATH_DEEP),
-        pose: Rc::new(move |round| {
-            let deep = (round * std::f32::consts::TAU).sin();
-            PaintPose::about(middle, [0.; 2], 1. + BREATH_DEEP * deep, 0.)
-        }),
+        pose: Rc::new(move |round| PaintPose::about(middle, [0.; 2], breathed(round), 0.)),
     }
 }
 

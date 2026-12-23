@@ -18,6 +18,7 @@ use super::super::{WindowKey, WindowKind, WindowRoot, chord_label};
 use crate::a11y::Control as _;
 use crate::runtime::{ProgramList, RailRow, Ships};
 use ducktape_host::locale::{Tongue, Words};
+use ducktape_host::render::Landing;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -72,6 +73,7 @@ pub(in crate::shell) struct EmptyPane {
     programs: Observed<Derived<ProgramsDrawn>>,
     pane: Option<Observed<Derived<StripDrawn>>>,
     place: Place,
+    landing: Landing,
     _observing: [Subscription; 3],
 }
 
@@ -181,6 +183,7 @@ impl EmptyPane {
             programs: Observed::new(&own.programs, cx),
             pane,
             place,
+            landing: own.landing,
             _observing: observing,
         }
     }
@@ -324,8 +327,15 @@ impl EmptyPane {
             None => t.says("Connecting", "연결하는 중"),
         };
         let words = why.map(|why| self.why_unread(why, ink, t));
-        ducktape_host::render::mark_in_the_middle(said, words, programs.motion, window, cx)
-            .into_any_element()
+        ducktape_host::render::mark_in_the_middle(
+            said,
+            words,
+            &self.landing,
+            programs.motion,
+            window,
+            cx,
+        )
+        .into_any_element()
     }
 
     fn why_unread(&self, (why, next): (Words, Words), ink: &Ink, t: Tongue) -> AnyElement {

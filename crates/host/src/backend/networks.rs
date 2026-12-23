@@ -56,12 +56,22 @@ pub struct NetworkRecord {
     pub signed_in: bool,
     /// The account it last held there, by its number.
     pub account: Option<u64>,
+    /// The key that account was named for, and its name.
+    pub holder: Option<Holder>,
     pub halo_off: bool,
     /// The person's word on each program's notices.
     pub notices: BTreeMap<String, String>,
     /// The programs a pane of this device ever opened there.
     pub opened: BTreeSet<String>,
     pub nodes: Vec<NodeRecord>,
+}
+
+/// Whose this device is on a network until a node there answers: the key its nodes last named an
+/// account for, and that account's name.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Holder {
+    pub key: String,
+    pub name: String,
 }
 
 /// One node of a network, and how this device reaches it.
@@ -302,7 +312,10 @@ fn add(records: &mut Vec<NetworkRecord>, more: Vec<NetworkRecord>) {
         match known {
             Some(at) => {
                 records[at].signed_in |= record.signed_in;
-                records[at].account = records[at].account.or(record.account);
+                if records[at].account.is_none() {
+                    records[at].account = record.account;
+                    records[at].holder = record.holder.take();
+                }
                 records[at].nodes.append(&mut record.nodes);
             }
             None => records.push(record),
@@ -366,7 +379,9 @@ fn note(records: &mut Vec<NetworkRecord>, entry: RecentEndpoint, verify: Option<
     let record = &mut records[to];
     let renamed = record.network != entry.network || record.founded != entry.founded;
     record.signed_in = entry.signed_in | (record.signed_in & !renamed);
-    record.account = record.account.filter(|_| !renamed);
+    if renamed {
+        (record.account, record.holder) = (None, None);
+    }
     record.network = entry.network;
     record.founded = entry.founded;
     record.genesis = record.genesis.or(entry.genesis);
@@ -374,12 +389,12 @@ fn note(records: &mut Vec<NetworkRecord>, entry: RecentEndpoint, verify: Option<
 }
 
 /// This device's key holds `account` on the network of the node at `url`, or none there.
-pub fn note_account(url: &str, account: Option<u64>) {
+pub fn note_account(url: &str, account: Option<(u64, Holder)>) {
     let url = url.to_owned();
     edit_networks(move |records| {
         for record in records.iter_mut().filter(|record| record.holds(&url)) {
             record.signed_in = account.is_some();
-            record.account = account;
+            (record.account, record.holder) = account.clone().unzip();
         }
     });
 }
@@ -455,6 +470,11 @@ pub(crate) fn save_notices(
     change: impl Fn(&mut BTreeMap<String, String>) + Send + Sync + 'static,
 ) -> bool {
     on_chain(chain, move |record| change(&mut record.notices))
+}
+
+pub(super) fn named_key(chain: &str) -> Option<String> {
+    let record = (networks().into_iter()).find(|record| record.is_chain(chain))?;
+    record.holder.map(|holder| holder.key)
 }
 
 pub(crate) fn load_opened(chain: &str) -> BTreeSet<String> {

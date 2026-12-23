@@ -61,6 +61,7 @@ pub struct Rail {
     badges: BTreeMap<&'static str, i64>,
     roster: Roster,
     list: ProgramList,
+    recalls: bool,
     network: Arc<Network>,
     session: WeakEntity<Session>,
     _drain: Task<()>,
@@ -108,6 +109,7 @@ impl Rail {
             rows: rows(&network, &roster, cx.asset_source().as_ref()),
             badges: BTreeMap::new(),
             list: roster.list(),
+            recalls: roster.recalls(),
             roster,
             network,
             session: session.downgrade(),
@@ -200,12 +202,20 @@ impl Rail {
             .map(|row| row.program)
     }
 
+    pub(super) fn slotted(&self) -> Option<&'static str> {
+        self.roster.slotted()
+    }
+
     pub fn rows(&self) -> &[RailRow] {
         &self.rows
     }
 
     pub fn list(&self) -> ProgramList {
         self.list
+    }
+
+    pub fn recalls(&self) -> bool {
+        self.recalls
     }
 
     /// Nothing is listed because the read of it failed: the app's mark stands in the programs' place.
@@ -250,11 +260,11 @@ impl Rail {
     /// The rows read off the roster again; notifies only when they moved.
     pub fn refresh(&mut self, cx: &mut Context<Self>) -> bool {
         let rows = rows(&self.network, &self.roster, cx.asset_source().as_ref());
-        let list = self.roster.list();
-        if (&rows, list) == (&self.rows, self.list) {
+        let (list, recalls) = (self.roster.list(), self.roster.recalls());
+        if (&rows, list, recalls) == (&self.rows, self.list, self.recalls) {
             return false;
         }
-        (self.rows, self.list) = (rows, list);
+        (self.rows, self.list, self.recalls) = (rows, list, recalls);
         cx.notify();
         true
     }

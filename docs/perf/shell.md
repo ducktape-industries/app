@@ -157,7 +157,10 @@ for the next frame from the render that draws a motion while it runs and
 never after: a phone's, under a pointer the levels a view marks as
 pages itself (the sidebar's), and in both the notification list a person
 has just emptied (`Emptied::moment`, `crates/host/src/emptied.rs`), which
-the Animations switch holds too. Opened empty, that list asks for none.
+the Animations switch holds too. Opened empty, that list asks for none. The
+mark the app opens with (`render::OpeningMark`) asks for its frames the same
+way, while its free end is drawn out and on its way to where it stands;
+standing, it asks for none.
 The mark that steps out of its tile as a node refuses the app, and home at Try
 again (`src/shell/layers/chrome/refused.rs`), draws the chrome for each frame of
 its way, under a second, and none at rest. The rows are drawn moving, and the

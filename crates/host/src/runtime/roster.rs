@@ -93,6 +93,13 @@ impl On {
         self.0.upgrade()
     }
 
+    pub(super) async fn session_past_the_keys_opening(&self) -> Option<Vec<u8>> {
+        let mut key = self.get()?.key.subscribe();
+        let opening = wire::encode(&wire::methods::KeyState::Opening);
+        let _ = key.wait_for(|key| key.as_ref() != Some(&opening)).await;
+        self.get()?.props.borrow().clone()
+    }
+
     /// `ask` of its node (`None` while it is connected to none), asked again each time the network is reached after a
     /// node could not be asked: it answers what a node said, or that its network went.
     pub(super) async fn asked<T, F>(
@@ -710,6 +717,8 @@ struct Bound {
     serves_files: std::collections::HashMap<abi::BlobId, bool>,
     due: Due,
     listed: Listed,
+    /// What this device kept of the list was read, whether it held one.
+    recalled: bool,
 }
 
 /// Whether a node listed the network's programs since it was connected.
@@ -847,6 +856,14 @@ impl Roster {
         Some(intern(program))
     }
 
+    pub(crate) fn slotted(&self) -> Option<&'static str> {
+        let bound = self.bound();
+        let roles = bound.roles.as_ref()?;
+        let program = intern(roles.bound(crate::runtime::slot::ROLE).ok()?);
+        drop(bound);
+        Some(program).filter(|program| self.lists(program))
+    }
+
     pub(super) fn renamed_from(&self, program: &str) -> Vec<String> {
         self.bound()
             .renames
@@ -903,13 +920,25 @@ impl Roster {
         roster
     }
 
+    /// A roster this device kept nothing for, its node still asked: a test's.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn awaited() -> Self {
+        let roster = Self::default();
+        roster.bound().recalled = true;
+        roster
+    }
+
     /// Lists what `listed` lists, as a node's read would: a test's.
     #[cfg(any(test, feature = "test-support"))]
     pub fn relist_from(&self, listed: &Roster) {
         let programs = listed.lock().clone();
         relist(self, programs);
-        let said = listed.bound().listed.clone();
-        self.bound().listed = said;
+        let (said, recalled) = {
+            let bound = listed.bound();
+            (bound.listed.clone(), bound.recalled)
+        };
+        let mut bound = self.bound();
+        (bound.listed, bound.recalled) = (said, recalled);
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -922,6 +951,7 @@ impl Roster {
         let mut bound = self.bound();
         bound.due = Due::Unknown;
         bound.listed = Listed::Asked;
+        bound.recalled = false;
         drop(bound);
         relist(self, Vec::new());
     }
@@ -936,9 +966,9 @@ impl Roster {
     pub(super) fn program_listing(&self, program: &str) -> ProgramListing {
         let listed = self.bound().listed.clone();
         match (listed, self.code(program)) {
-            (Listed::Asked | Listed::AskedAgain, _) => ProgramListing::NotRead,
-            (Listed::Failed(failure), _) => ProgramListing::Unread(failure),
-            (Listed::Read, Some((code, bare))) => ProgramListing::Code(code, bare),
+            (_, Some((code, bare))) => ProgramListing::Code(code, bare),
+            (Listed::Asked | Listed::AskedAgain, None) => ProgramListing::NotRead,
+            (Listed::Failed(failure), None) => ProgramListing::Unread(failure),
             (Listed::Read, None) => ProgramListing::Absent,
         }
     }
@@ -952,6 +982,14 @@ impl Roster {
             Listed::Failed(Failure::HashMismatch(_)) => ProgramList::Mismatched,
             Listed::Failed(_) => ProgramList::Unread,
         }
+    }
+
+    pub fn recalls(&self) -> bool {
+        let awaits_it = {
+            let bound = self.bound();
+            !bound.recalled && matches!(bound.listed, Listed::Asked)
+        };
+        awaits_it && self.lock().is_empty()
     }
 
     /// A view's code could not be asked for: the next block reads the list again, and so asks for it again.
@@ -969,8 +1007,10 @@ impl Roster {
         }
         bound.listed = Listed::Failed(failure.clone());
         drop(bound);
-        for seat in registry.values() {
-            lock(seat).list_unread(&failure);
+        for ((program, _), seat) in registry.iter() {
+            if !self.lists(program) {
+                lock(seat).list_unread(&failure);
+            }
         }
         drop(registry);
         rail_moved();
@@ -985,6 +1025,26 @@ impl Roster {
 
     fn was_read(&self) -> bool {
         matches!(self.bound().listed, Listed::Read)
+    }
+
+    fn lists_nothing_yet(&self) -> bool {
+        !self.was_read() && self.lock().is_empty()
+    }
+
+    fn kept(&self) -> crate::backend::views::Kept {
+        let programs = self.lock().clone();
+        let bound = self.bound();
+        let judged = |program: &crate::backend::views::Program| {
+            let serves = bound.serves_files.get(&program.code)?;
+            Some((program.code, *serves))
+        };
+        let serves_files = programs.iter().filter_map(judged).collect();
+        crate::backend::views::Kept {
+            roles: bound.roles.clone(),
+            renames: bound.renames.clone(),
+            serves_files,
+            programs,
+        }
     }
 
     pub fn serves_files(&self, program: &str) -> bool {
@@ -1306,6 +1366,7 @@ fn spawn_roster_read(
     let spawned = rt::task::worker("roster", async move {
         use futures::FutureExt as _;
         let read = std::panic::AssertUnwindSafe(async {
+            list_kept(&asked_of, &network.roster, &network.seats).await;
             let read = read_roster(asked_of.clone(), &network.roster, &network.seats).await;
             if let Some(programs) = read {
                 network.notifiers.reconcile(&asked_of, &programs);
@@ -1377,6 +1438,44 @@ pub(super) async fn read_roster(
     }
 }
 
+/// What a read of a network's programs answered, or what an earlier one's answer was kept as.
+struct Answered {
+    programs: Vec<crate::backend::views::Program>,
+    roles: Option<abi::Roles>,
+    renames: Option<Vec<(String, String)>>,
+    due: Option<Due>,
+}
+
+pub(super) async fn list_kept(asked_of: &Connection, roster: &Roster, registry: &Registry) {
+    list_recalled(asked_of, roster, registry).await;
+    if !asked_of.stale() {
+        roster.bound().recalled = true;
+        rail_moved();
+    }
+}
+
+async fn list_recalled(asked_of: &Connection, roster: &Roster, registry: &Registry) {
+    let Some(components) = asked_of.components.as_ref() else {
+        return;
+    };
+    if !roster.lists_nothing_yet() {
+        return;
+    }
+    let Some(kept) = components.recall().await else {
+        return;
+    };
+    roster.bound().serves_files.extend(kept.serves_files);
+    let answered = Answered {
+        programs: kept.programs,
+        roles: kept.roles,
+        renames: Some(kept.renames),
+        due: None,
+    };
+    if let Some(loads) = list(asked_of, roster, registry, answered) {
+        super::seat::read_ahead(loads);
+    }
+}
+
 /// The programs `asked_of`'s node lists, put on `roster` and their loads begun; `None` when its node was left meanwhile.
 async fn programs_read(
     asked_of: Connection,
@@ -1435,37 +1534,65 @@ async fn programs_read(
         }
         false => None,
     };
-    let loads = {
-        let node_since_left = asked_of.stale();
-        if node_since_left {
-            return Ok(None);
+    let answered = Answered {
+        programs: programs.clone(),
+        roles,
+        renames,
+        due: Some(due),
+    };
+    let Some(loads) = list(&asked_of, roster, registry, answered) else {
+        return Ok(None);
+    };
+    super::seat::read_ahead(loads);
+    if let Some(components) = &asked_of.components {
+        components.keep(roster.kept()).await;
+    }
+    Ok(Some(programs))
+}
+
+fn list(
+    asked_of: &Connection,
+    roster: &Roster,
+    registry: &Registry,
+    answered: Answered,
+) -> Option<Vec<Load>> {
+    let Answered {
+        programs,
+        roles,
+        renames,
+        due,
+    } = answered;
+    let node_since_left = asked_of.stale();
+    if node_since_left {
+        return None;
+    }
+    let (first_listing, said) = (!roster.was_read(), roster.list());
+    let mut bound = roster.bound();
+    if let Some(roles) = roles {
+        bound.asked_of = due.map(|_| asked_of.rev);
+        bound.roles = Some(roles);
+    }
+    if let Some(renames) = renames {
+        let moved = bound.renames != renames;
+        if moved {
+            super::notify::carry_permissions(&asked_of.chain, &renames);
         }
-        let mut bound = roster.bound();
-        if let Some(roles) = roles {
-            bound.asked_of = Some(asked_of.rev);
-            bound.roles = Some(roles);
+        bound.renames = renames;
+    }
+    drop(bound);
+    let mut registry = lock(registry);
+    let names: Vec<&'static str> = programs.iter().map(|p| intern(&p.name)).collect();
+    for renamed in registry
+        .keys()
+        .copied()
+        .filter(|(program, _)| roster.current(program) != *program)
+        .collect::<Vec<_>>()
+    {
+        if let Some(seat) = registry.remove(&renamed) {
+            registry.insert((intern(&roster.current(renamed.0)), renamed.1), seat);
         }
-        if let Some(renames) = renames {
-            let moved = bound.renames != renames;
-            if moved {
-                super::notify::carry_permissions(&asked_of.chain, &renames);
-            }
-            bound.renames = renames;
-        }
-        bound.due = due;
-        drop(bound);
-        let mut registry = lock(registry);
-        let names: Vec<&'static str> = programs.iter().map(|p| intern(&p.name)).collect();
-        for renamed in registry
-            .keys()
-            .copied()
-            .filter(|(program, _)| roster.current(program) != *program)
-            .collect::<Vec<_>>()
-        {
-            if let Some(seat) = registry.remove(&renamed) {
-                registry.insert((intern(&roster.current(renamed.0)), renamed.1), seat);
-            }
-        }
+    }
+    if due.is_some() {
         for gone in registry
             .keys()
             .copied()
@@ -1479,58 +1606,61 @@ async fn programs_read(
                 registry.remove(&gone);
             }
         }
-        let previous = {
-            let mut listed = roster.lock();
-            if asked_of.stale() {
-                return Ok(None);
-            }
-            std::mem::replace(&mut *listed, programs.clone())
-        };
-        let first_listing = !roster.was_read();
-        roster.bound().listed = Listed::Read;
-        if previous != programs {
-            listing_moved();
+    }
+    let previous = {
+        let mut listed = roster.lock();
+        if asked_of.stale() {
+            return None;
         }
-        let mut loads = Vec::new();
-        for program in &names {
-            if !registry.keys().any(|(name, _)| name == program) {
-                registry.insert((*program, 0), Mounted::seat());
-            }
-        }
-        for ((program, _), seat) in registry.iter() {
-            let Some(listed) = programs.iter().find(|listed| listed.name == *program) else {
-                continue;
-            };
-            let mut locked = lock(seat);
-            let same_code = previous
-                .iter()
-                .any(|old| old.name == listed.name && old.code == listed.code);
-            let asked_of_this_node = locked.generation > 0 && locked.rev == asked_of.rev;
-            let code = code_digest(&listed.code);
-            if !locked.reload_due(same_code, asked_of_this_node, code) {
-                continue;
-            }
-            locked.rev = asked_of.rev;
-            if first_listing {
-                locked.listed();
-            }
-            let generation = locked.start();
-            if !same_code && !locked.slot.loading() {
-                locked.replacing = Some((generation, Prep::Reading));
-            }
-            loads.push(Load {
-                program,
-                seat: seat.clone(),
-                generation,
-                asked_of: asked_of.clone(),
-                code: Some((listed.code, listed.bare)),
-            });
-        }
-        loads.sort_by_key(|load| names.iter().position(|name| *name == load.program));
-        loads
+        std::mem::replace(&mut *listed, programs.clone())
     };
-    super::seat::read_ahead(loads);
-    Ok(Some(programs))
+    if let Some(due) = due {
+        let mut bound = roster.bound();
+        bound.due = due;
+        bound.listed = Listed::Read;
+    }
+    if previous != programs {
+        listing_moved();
+    } else if roster.list() != said {
+        rail_moved();
+    }
+    let mut loads = Vec::new();
+    for program in &names {
+        if !registry.keys().any(|(name, _)| name == program) {
+            registry.insert((*program, 0), Mounted::seat());
+        }
+    }
+    for ((program, _), seat) in registry.iter() {
+        let Some(listed) = programs.iter().find(|listed| listed.name == *program) else {
+            continue;
+        };
+        let mut locked = lock(seat);
+        let same_code = previous
+            .iter()
+            .any(|old| old.name == listed.name && old.code == listed.code);
+        let asked_of_this_node = locked.generation > 0 && locked.rev == asked_of.rev;
+        let code = code_digest(&listed.code);
+        if !locked.reload_due(same_code, asked_of_this_node, code) {
+            continue;
+        }
+        locked.rev = asked_of.rev;
+        if first_listing {
+            locked.listed();
+        }
+        let generation = locked.start();
+        if !same_code && !locked.slot.loading() {
+            locked.replacing = Some((generation, Prep::Reading));
+        }
+        loads.push(Load {
+            program,
+            seat: seat.clone(),
+            generation,
+            asked_of: asked_of.clone(),
+            code: Some((listed.code, listed.bare)),
+        });
+    }
+    loads.sort_by_key(|load| names.iter().position(|name| *name == load.program));
+    Some(loads)
 }
 
 /// What a link names, as far as the app can tell without the chain in

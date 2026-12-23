@@ -157,6 +157,7 @@ pub(crate) struct WindowEntities {
     pub(crate) dot_drawn: Entity<Derived<DotDrawn>>,
     pub(crate) toast: Entity<Derived<ToastDrawn>>,
     pub(crate) stands: Stands,
+    pub(crate) landing: ducktape_host::render::Landing,
     pub(crate) programs: Entity<Derived<ProgramsDrawn>>,
     pub(crate) help: Entity<Derived<HelpDrawn>>,
     pub(crate) dark: Entity<Derived<bool>>,

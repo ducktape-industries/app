@@ -213,6 +213,60 @@ fn the_mark_in_its_tile_breathes_only_while_its_node_is_reached_for(cx: &mut Tes
 }
 
 #[gpui_kit::test]
+fn the_app_opens_with_its_mark_which_goes_to_the_networks_place_once_its_programs_are_listed(
+    cx: &mut TestAppContext,
+) {
+    use crate::runtime::Roster;
+    use crate::shell::layers::tests::{open_app, set_motion};
+    use ducktape_host::render::MarkStands;
+    let mut seed = sidebar(&[], &[]);
+    seed.roster = Default::default();
+    let (app, key, view, mut native) = open_app(seed, cx);
+    native.update(|_, cx| cx.set_reduce_motion(false));
+    set_motion(&app, true, &mut native);
+    let opens = |native: &mut VisualTestContext| native.update(|_, cx| view.read(cx).opens());
+    let frames = |native: &mut VisualTestContext| {
+        for _ in 0..10 {
+            let clock = native.executor().clone();
+            clock.advance_clock(std::time::Duration::from_millis(100));
+            native.update(|window, cx| window.simulate_next_frame(cx));
+            native.update(drawn);
+        }
+    };
+    frames(&mut native);
+    let stands = |roster: Option<Roster>, native: &mut VisualTestContext| {
+        if let Some(roster) = roster {
+            (app.rail).update(native, |rail, cx| rail.read_off(roster, cx));
+        }
+        native.update(drawn);
+        native.update(|_, cx| {
+            let windows = app.windows.read(cx);
+            let own = windows.own(key).unwrap();
+            let stands = own.root.read(cx).get().mark;
+            (stands, own.landing.at(stands))
+        })
+    };
+    let over_the_window = (MarkStands::OverTheWindow, None);
+    assert_eq!(stands(None, &mut native), over_the_window);
+    assert!(opens(&mut native), "what was kept is still read");
+
+    let (awaited, middle) = stands(Some(Roster::awaited()), &mut native);
+    assert_eq!(awaited, MarkStands::InTheMiddle);
+    assert_eq!(middle, native.debug_bounds("app-mark"));
+    frames(&mut native);
+    assert!(opens(&mut native), "the node is still asked");
+
+    let (listed, lands) = stands(Some(Roster::listing(&["side-chat"])), &mut native);
+    assert_eq!(listed, MarkStands::InItsPlace);
+    let lands = lands.expect("the network's place was laid out");
+    let (x, wide) = (f32::from(lands.origin.x), f32::from(lands.size.width));
+    assert_eq!((x, wide), ((RAIL - 36.) / 2., 36.));
+    assert!(opens(&mut native), "it is on its way");
+    frames(&mut native);
+    assert!(!opens(&mut native));
+}
+
+#[gpui_kit::test]
 fn the_desk_and_the_dot_follow_the_sidebar(cx: &mut TestAppContext) {
     use crate::backend::Layout;
     let (view, mut native) = open(sidebar(&[], &[]), cx);

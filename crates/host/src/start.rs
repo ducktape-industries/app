@@ -64,6 +64,7 @@ fn started(boot: Boot, process: Process, cx: &mut App) -> (Host, Inbound) {
         unkept,
     } = process;
     contract::install(boot.os);
+    crate::runtime::left::settle_former_runs();
     contract::install_runner(boot.runner);
     crate::runtime::notify::on_open(boot.open);
     // the device's own rows, whichever network comes
@@ -107,6 +108,12 @@ fn drain(
                     // A scene the OS took back (iOS reclaims a background
                     // app's scene) is behind as well: in front again only
                     // when a scene comes to the front.
+                    let may_end = !matches!(
+                        phase,
+                        gpui_kit::AppLifecyclePhase::Active
+                            | gpui_kit::AppLifecyclePhase::Foreground
+                    );
+                    cx.update(|cx| crate::runtime::MayEnd::said(may_end, cx));
                     let backgrounded = matches!(
                         phase,
                         gpui_kit::AppLifecyclePhase::Background
@@ -187,6 +194,37 @@ mod tests {
         cx.run_until_parked();
         let standing = (host.shared.toast).read_with(cx, |toast, _| toast.standing().clone());
         assert!(standing.is_empty(), "another test's file was told here");
+    }
+
+    #[gpui_kit::test]
+    fn a_start_leaves_no_view_state_a_former_run_or_an_older_build_kept_as_it_was(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        contract::testing::snapshot_to_disk_for_test(true);
+        crate::runtime::left::a_key_every_test_shares();
+        let network = crate::backend::dirs().config.join("store/an-old-net");
+        let account = network.join("accounts/7");
+        let left = [
+            network.join("files.left/a-folder"),
+            account.join("conversations.left/a-room"),
+            account.join("conversations.run/a-room"),
+        ];
+        let sealed = [
+            network.join("files.sealed/a-folder"),
+            account.join("conversations.sealed/a-room"),
+        ];
+        let store = account.join("conversations.borsh");
+        for file in left.iter().chain([&store]) {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, b"words").unwrap();
+        }
+        let _started = started_on_its_own(cx);
+        crate::runtime::left::settled();
+        contract::testing::snapshot_to_disk_for_test(false);
+        let as_it_was: Vec<_> = left.iter().filter(|file| file.exists()).collect();
+        assert!(as_it_was.is_empty(), "{as_it_was:?}");
+        assert!(sealed.iter().all(|file| file.exists()), "words were lost");
+        assert!(store.exists(), "what a view keeps in its store stays");
     }
 
     /// What `start` installs and spawns: a banner click opens through the

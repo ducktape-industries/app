@@ -925,7 +925,9 @@ pub struct Limits {
     /// desktop: wasmtime runs in this process); true for the iPhone's JSC page.
     pub revives: bool,
     /// Whether a pane's view snapshot is kept on disk as the pane leaves, beside its program's
-    /// store, for the next instance seated on its route to restore (`runtime::left`).
+    /// store, for the next pane opened on its route in the same run of the app to restore; a start
+    /// clears what a former run left. What stands open as the app goes is kept sealed for the next
+    /// start (`runtime::left`).
     pub snapshot_to_disk: bool,
 }
 

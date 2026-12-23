@@ -4,6 +4,7 @@
 use super::Seat;
 use crate::runtime::{AuthoredPath, Intent, Network, Turn};
 use crate::session::TextSize;
+use futures::future::LocalBoxFuture;
 use gpui_kit::{AnyWindowHandle, App, AppContext as _, Context, Entity, Subscription};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
@@ -361,6 +362,24 @@ impl Frames {
             frame
                 .seat
                 .update(cx, |seat, cx| seat.set_web_covered(covered, cx));
+        }
+    }
+
+    pub(super) fn quit(&self, cx: &mut App) -> Vec<LocalBoxFuture<'static, ()>> {
+        (self.seated.values())
+            .flat_map(|frame| frame.seat.update(cx, |seat, cx| seat.quit(cx)))
+            .collect()
+    }
+
+    pub(super) fn put_by(&self, cx: &mut App) {
+        for frame in self.seated.values() {
+            frame.seat.update(cx, |seat, cx| seat.put_by(cx));
+        }
+    }
+
+    pub(super) fn in_front_again(&self, cx: &mut App) {
+        for frame in self.seated.values() {
+            frame.seat.update(cx, |seat, cx| seat.in_front_again(cx));
         }
     }
 

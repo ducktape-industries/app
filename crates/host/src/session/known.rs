@@ -65,6 +65,12 @@ impl KnownState {
         (self.networks.iter()).find(|record| record.chain().as_deref() == Some(chain))
     }
 
+    pub fn account_of(&self, chain: &str, key: &str) -> Option<(u64, String)> {
+        let record = self.of_chain(chain)?;
+        let holder = (record.holder.as_ref()).filter(|holder| holder.key == key)?;
+        Some((record.account?, holder.name.clone()))
+    }
+
     /// Whether the person has everything the node at `url` answers verified.
     pub fn verifies(&self, url: &str) -> bool {
         (self.node(url))
@@ -134,7 +140,12 @@ impl Known {
         kept | verify.is_none()
     }
 
-    pub fn note_account(&mut self, url: &str, account: Option<u64>, cx: &mut Context<Self>) {
+    pub fn note_account(
+        &mut self,
+        url: &str,
+        account: Option<(u64, backend::Holder)>,
+        cx: &mut Context<Self>,
+    ) {
         backend::note_account(url, account);
         self.reread(cx);
     }

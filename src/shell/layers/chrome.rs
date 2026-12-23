@@ -36,6 +36,7 @@ use super::super::{
 use crate::a11y::Control as _;
 use ducktape_host::locale::{Tongue, Words};
 use ducktape_host::motion;
+use ducktape_host::render::Landing;
 use ducktape_host::session::{Cleared, Link, Standing};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -136,6 +137,7 @@ pub(in crate::shell) struct Chrome {
     notifications: Entity<Notifications>,
     overlays: Entity<Overlays>,
     stands: Stands,
+    landing: Landing,
     prefs: Entity<Slice<Prefs>>,
     dot: Entity<DotSlot>,
     pub(in crate::shell) menu: FocusHandle,
@@ -214,6 +216,7 @@ impl Chrome {
             notifications,
             overlays: own.overlays.clone(),
             stands: own.stands.clone(),
+            landing: own.landing.clone(),
             prefs,
             dot: own.dot.clone(),
             windows: app.windows,

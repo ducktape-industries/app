@@ -30,6 +30,8 @@ mod test_support;
 use super::notice::Notice;
 use super::standin::{Standin, stage_words};
 use super::*;
+use futures::FutureExt as _;
+use futures::future::LocalBoxFuture;
 use gpui_kit::{AnyWindowHandle, App, Context, Entity, EventEmitter, Subscription};
 
 const NOT_CONNECTED: Both<&str> = Both::new(
@@ -37,14 +39,37 @@ const NOT_CONNECTED: Both<&str> = Both::new(
     "노드에 연결되어 있지 않습니다.",
 );
 
-/// The app is in the background (`Signal::Lifecycle`, SPEC §4.3): no seat
-/// turns, so no call into a view is begun; replies and clock items wait in
-/// the views, and every seat turns once the app is in front again. A
-/// global of the app's, set by `start`'s drain; the desktop never sends
-/// the phase.
+/// The app is in the background (SPEC §4.3): no seat turns until it is in front again, and no view is called but as `MayEnd` asked.
 pub struct Backgrounded(pub bool);
 
 impl gpui_kit::Global for Backgrounded {}
+
+/// Whether the app is off a phone's front, which may end it there: `start`'s drain says so ahead of `Backgrounded`.
+pub struct MayEnd(pub bool);
+
+impl gpui_kit::Global for MayEnd {}
+
+impl MayEnd {
+    pub fn said(may_end: bool, cx: &mut App) {
+        let before = cx.try_global::<Self>().is_some_and(|before| before.0);
+        if may_end == before {
+            return;
+        }
+        cx.set_global(Self(may_end));
+    }
+}
+
+/// The state a pane has for the next one on its place.
+enum Holds {
+    /// Its drawn view's, which is asked for it.
+    Drawn(PathBuf),
+    /// The one its view starts from, no frame of it drawn yet.
+    Undrawn {
+        path: PathBuf,
+        state: Vec<u8>,
+        on_disk: bool,
+    },
+}
 
 /// Whether the app is in the background (`Backgrounded`).
 fn parked_where_it_revives(
@@ -138,7 +163,6 @@ pub(in crate::runtime) fn begin_start(mounted: Arc<Mutex<Mounted>>, program: &'s
 }
 
 fn start_here(mounted: &Arc<Mutex<Mounted>>, program: &'static str, cx: &mut App) -> bool {
-    use futures::FutureExt as _;
     if lock(mounted).to_start.is_none() {
         return false;
     }
@@ -1016,34 +1040,125 @@ impl Seat {
     }
 
     fn leave(&mut self, cx: &mut App) {
-        let mut locked = lock(&self.mounted);
-        let props = locked.props.clone();
-        let generation = self.generation;
-        let Slot::Ready(view) = &mut locked.slot else {
-            return;
-        };
-        let owns = generation == view.seated_generation()
-            && (self.alive.as_ref()).is_some_and(|alive| Arc::ptr_eq(alive, &view.alive));
-        let has_a_state = owns && view.ticks > 0 && view.fault.is_none();
-        let leaves_its_state = has_a_state && !backgrounded(cx);
-        if !leaves_its_state {
+        self.forget_what_was_put_by();
+        if backgrounded(cx) {
             return;
         }
-        let route = view.showing.clone().unwrap_or_default();
-        let located = crate::runtime::left::located(&view.connection, view.program, &route, &props);
-        let Some(path) = located else {
+        if let Some(left) = self.left(LeftFor::ThisRun) {
+            cx.spawn(async move |_: &mut gpui_kit::AsyncApp| left.await)
+                .detach();
+        }
+        if let Slot::Ready(view) = &mut lock(&self.mounted).slot
+            && let Some(from) = view.from.take()
+        {
+            from.ended();
+        }
+    }
+
+    fn drew_in_front(&self, cx: &App) {
+        let may_end = cx.try_global::<MayEnd>().is_some_and(|may_end| may_end.0);
+        if may_end {
             return;
+        }
+        if let Slot::Ready(view) = &mut lock(&self.mounted).slot
+            && view.ticks > 0
+            && let Some(from) = view.from.take()
+        {
+            from.ended();
+        }
+    }
+
+    fn left(&mut self, to: fn(PathBuf) -> LeftFor) -> Option<impl Future<Output = ()> + use<>> {
+        let mut locked = lock(&self.mounted);
+        let path = match self.holds(&locked)? {
+            Holds::Drawn(path) => path,
+            Holds::Undrawn {
+                path,
+                state,
+                on_disk,
+            } => {
+                match to(path) {
+                    LeftFor::NextStart(_) if on_disk => {}
+                    to => to.keep(state),
+                }
+                return None;
+            }
         };
-        let leaving = locked.leave_state(path);
+        let leaving = locked.leave_state(to(path));
         drop(locked);
         self._landing = None;
         self.in_flight = None;
-        let Some(leaving) = leaving else {
+        Some(leave_in(self.mounted.clone(), leaving?))
+    }
+
+    fn holds(&self, locked: &Mounted) -> Option<Holds> {
+        let Slot::Ready(view) = &locked.slot else {
+            let on = lock(&self.network.connection).clone();
+            let (program, pane) = (self.program(), self.instance);
+            let waits = crate::runtime::left::of_this_run(&on, program, pane, &locked.props);
+            return waits.map(|(path, state)| Holds::Undrawn {
+                path,
+                state,
+                on_disk: false,
+            });
+        };
+        let owns = self.generation == view.seated_generation()
+            && (self.alive.as_ref()).is_some_and(|alive| Arc::ptr_eq(alive, &view.alive));
+        let drew = owns && view.ticks > 0;
+        if !drew {
+            return view.from.as_ref().map(|from| Holds::Undrawn {
+                path: from.path.clone(),
+                state: from.state.clone(),
+                on_disk: from.lies_on_disk(),
+            });
+        }
+        if view.fault.is_some() {
+            return None;
+        }
+        let route = view.showing.clone().unwrap_or_default();
+        crate::runtime::left::located(&view.connection, view.program, &route, &locked.props)
+            .map(Holds::Drawn)
+    }
+
+    pub(crate) fn quit(&mut self, cx: &mut App) -> Vec<LocalBoxFuture<'static, ()>> {
+        let mut left = self.frames.quit(cx);
+        left.extend((self.left(LeftFor::NextStart)).map(|left| left.boxed_local()));
+        left
+    }
+
+    pub(crate) fn put_by(&mut self, cx: &mut App) {
+        self.frames.put_by(cx);
+        let mut locked = lock(&self.mounted);
+        let already = locked.put_by.is_some();
+        let Some(holds) = self.holds(&locked).filter(|_| !already) else {
             return;
         };
+        let (path, asked) = match holds {
+            Holds::Drawn(path) => (path, false),
+            Holds::Undrawn { on_disk: true, .. } => return,
+            Holds::Undrawn { path, state, .. } => {
+                LeftFor::NextStart(path.clone()).keep(state);
+                (path, true)
+            }
+        };
+        locked.put_by = Some(PutBy { path, asked });
+        drop(locked);
         let mounted = self.mounted.clone();
-        cx.spawn(async move |_: &mut gpui_kit::AsyncApp| leave_in(mounted, leaving).await)
+        cx.spawn(async move |_: &mut gpui_kit::AsyncApp| keep_in(mounted).await)
             .detach();
+    }
+
+    pub(crate) fn in_front_again(&mut self, cx: &mut App) {
+        self.frames.in_front_again(cx);
+        self.forget_what_was_put_by();
+        self.drew_in_front(cx);
+    }
+
+    fn forget_what_was_put_by(&self) {
+        let put_by = lock(&self.mounted).put_by.take();
+        if let Some(put_by) = put_by.filter(|put_by| put_by.asked) {
+            crate::runtime::left::app_came_back(put_by.path);
+        }
     }
 
     fn hide_view(&mut self, cx: &mut App) -> Vec<Intent> {
@@ -1341,17 +1456,21 @@ impl Seat {
     }
 
     fn after_turn(&self, cx: &mut Context<Self>) {
-        let (swap, keep) = {
+        self.drew_in_front(cx);
+        let (swap, keep, puts_by) = {
             let locked = lock(&self.mounted);
             match &locked.slot {
                 Slot::Ready(view) if locked.step.is_none() => {
                     let swap_ready = locked.swap.is_some() && !view.has_input_to_answer();
+                    let wanted = (locked.put_by.as_ref()).is_some_and(|put_by| !put_by.asked);
+                    let puts_by = wanted && view.may_be_asked();
                     (
                         swap_ready && !view.ticking(),
-                        locked.swap.is_none() && view.keep_due(),
+                        locked.swap.is_none() && (view.keep_due() || puts_by),
+                        puts_by,
                     )
                 }
-                _ => (false, false),
+                _ => (false, false, false),
             }
         };
         if swap {
@@ -1359,10 +1478,7 @@ impl Seat {
         } else if keep {
             let mounted = self.mounted.clone();
             cx.spawn(async move |_, cx| {
-                // no call is begun in the background (a frame that landed
-                // there finished its turn here): the turn in front again
-                // comes back
-                if !cx.update(|cx| backgrounded(cx)) {
+                if puts_by || !cx.update(|cx| backgrounded(cx)) {
                     keep_in(mounted).await;
                 }
             })

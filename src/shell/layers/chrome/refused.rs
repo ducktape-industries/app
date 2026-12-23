@@ -237,7 +237,8 @@ impl Chrome {
         }
         let height = tall(CARD);
         let in_the_card = rests && stepped.out;
-        let mark = stepped.mark(pose, now, ink);
+        let mark =
+            (stepped.mark(pose, now, ink)).map(|mark| mark.child(self.landing.in_its_place()));
         let words = (pose.words != Pose::AT_HOME.words)
             .then(|| self.refused_words(&stepped.refused, pose.words, ink, Tongue::of(cx)));
         Some(Room {

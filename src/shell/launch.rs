@@ -329,9 +329,13 @@ fn booted(
     // the only strong handles to the entities and the tray: they live
     // until the app quits
     let mut kept = Some((tray, entities));
-    cx.on_app_quit(move |_| {
+    cx.on_app_quit(move |cx| {
         // the one hook every quit path reaches
-        let drained = crate::runtime::quitting(crate::runtime::notify::center(), kept.take());
+        let nets = (kept.as_ref()).map(|(_, entities)| entities.nets.read(cx).held());
+        let left = (nets.into_iter().flatten())
+            .flat_map(|net| net.seats.update(cx, |seats, cx| seats.quit(cx)))
+            .collect();
+        let drained = crate::runtime::quitting(crate::runtime::notify::center(), left, kept.take());
         crate::perf::summary();
         drained
     })
