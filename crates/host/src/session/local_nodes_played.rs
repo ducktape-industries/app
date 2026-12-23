@@ -8,9 +8,10 @@ use ducktape_locale::Phrase;
 use futures::channel::oneshot;
 use gpui_kit::{AppContext as _, Entity, TestAppContext};
 
-use super::super::{Prefs, Slice};
+use super::super::{Prefs, Slice, telling};
 use super::{LocalNodes, NodeRun};
 use crate::contract::{Fetched, Kept, LocalNode, NodeEnd, Release, Started};
+use crate::runtime::notify::CenterHandle;
 
 const ADDRESS: &str = "http://127.0.0.1:8545";
 const NEVER_ANSWERED: &str = "never answered";
@@ -123,6 +124,19 @@ impl LocalNode for Played {
         self.ask(format!("keep {} {stopped}", workspace.display()));
         Box::pin(std::future::ready(Ok(())))
     }
+
+    fn keep_key_untold(
+        &self,
+        workspace: PathBuf,
+        untold: bool,
+    ) -> rt::Fut<'static, Result<(), Phrase>> {
+        self.ask(format!("untold {} {untold}", workspace.display()));
+        Box::pin(std::future::ready(Ok(())))
+    }
+
+    fn node_key(&self, workspace: &Path) -> PathBuf {
+        workspace.join("identity.key")
+    }
 }
 
 fn started(workspace: &str) -> Started {
@@ -140,6 +154,7 @@ fn kept(workspace: &str, stopped: bool) -> Kept {
         workspace: PathBuf::from(workspace),
         network: Ok(None),
         stopped,
+        key_untold: false,
     }
 }
 
@@ -280,4 +295,44 @@ fn a_founding_on_a_newer_ducktape_restarts_the_node_waiting_there_and_hears_the_
     played.started("/a");
     cx.run_until_parked();
     assert_eq!(held.try_recv(), Ok(Some(Ok(started("/a")))));
+}
+
+#[gpui_kit::test]
+fn a_founder_is_told_to_copy_the_nodes_key_once_and_only_when_another_computer_joins(
+    cx: &mut TestAppContext,
+) {
+    let (played, nodes) = launched(cx);
+    played.found(Ok(Vec::new()));
+    cx.run_until_parked();
+    assert_eq!(played.asked(), ["workspaces", "give"]);
+    let pond = ("pond".to_owned(), 7);
+    let founded = |key_untold| Kept {
+        network: Ok(Some(pond.clone())),
+        key_untold,
+        ..kept("/a", false)
+    };
+    nodes.update(cx, |nodes, cx| nodes.founded("/a".into(), cx));
+    cx.run_until_parked();
+    assert_eq!(played.asked(), ["untold /a true", "workspaces"]);
+    played.found(Ok(vec![founded(true), kept("/b", false)]));
+    cx.run_until_parked();
+
+    let center = CenterHandle::default();
+    let told = |network: &(String, u64), members: usize, cx: &mut TestAppContext| {
+        cx.update(|cx| telling::members_heard(&nodes, &center, network, members, cx));
+        cx.run_until_parked();
+        let center = center.lock();
+        let rows = center.entries("");
+        rows.map(|row| row.tag.clone()).collect::<Vec<String>>()
+    };
+    assert!(told(&pond, 1, cx).is_empty(), "told while it is alone");
+    let refounded = ("pond".to_owned(), 8);
+    assert!(told(&refounded, 2, cx).is_empty(), "told of another pond");
+    assert!(played.asked().is_empty());
+    let row = ["node-key/pond//a/identity.key"];
+    assert_eq!(told(&pond, 2, cx), row);
+    assert_eq!(played.asked(), ["untold /a false"]);
+    center.lock().withdraw_host(row[0]);
+    assert!(told(&pond, 3, cx).is_empty(), "told twice");
+    assert!(played.asked().is_empty());
 }

@@ -10,6 +10,7 @@ mod key;
 mod passkeys;
 pub mod secrets;
 
+use crate::shell::Shell;
 pub use banners::{ask, ask_on_first_gesture, bannered, hear, permission};
 use ducktape_host::contract::{
     ArtifactFrames, Artifacts, Banners, Dirs, Files, KeyKind, KeyLevel, KeyRefusal, KeyStorage,
@@ -36,10 +37,11 @@ pub struct WebOs {
     dirs: Dirs,
     disk: disk::WebDisk,
     reader: Arc<dyn noded_client::Signer>,
+    shell: Shell,
 }
 
 impl WebOs {
-    pub fn new(disk: disk::WebDisk) -> Self {
+    pub fn new(disk: disk::WebDisk, shell: Shell) -> Self {
         let root = PathBuf::from("/web");
         Self {
             dirs: Dirs {
@@ -52,6 +54,7 @@ impl WebOs {
             },
             disk,
             reader: Arc::new(reader_key()),
+            shell,
         }
     }
 }
@@ -197,11 +200,11 @@ impl OsServices for WebOs {
     }
 
     fn artifacts(&self) -> Option<&dyn Artifacts> {
-        touch_is_the_primary_pointer().then_some(&artifacts::WebArtifacts as &dyn Artifacts)
+        (self.shell == Shell::Phone).then_some(&artifacts::WebArtifacts as &dyn Artifacts)
     }
 
     fn artifact_frames(&self) -> Option<&dyn ArtifactFrames> {
-        (!touch_is_the_primary_pointer()).then_some(&artifacts::WebArtifacts as &dyn ArtifactFrames)
+        (self.shell == Shell::Desk).then_some(&artifacts::WebArtifacts as &dyn ArtifactFrames)
     }
 
     fn passkeys(&self) -> Option<&dyn Passkeys> {
@@ -261,7 +264,7 @@ impl OsServices for WebOs {
             device_label: "Browser",
             device_noun: Both::new("browser", "브라우저"),
             local_network_page: None,
-            one_layout: touch_is_the_primary_pointer(),
+            one_layout: self.shell == Shell::Phone,
             floats: false,
             motion: ducktape_host::motion::IOS,
             os_asks_notices: true,
@@ -340,8 +343,8 @@ mod tests {
     #[wasm_bindgen_test]
     async fn two_tabs_binding_one_name_to_two_chains_seat_two_keys() {
         idb::open().await.expect("IndexedDB opens");
-        let first_tab = WebOs::new(disk::WebDisk::load().await.expect("a mirror"));
-        let second_tab = WebOs::new(disk::WebDisk::load().await.expect("a mirror"));
+        let first_tab = WebOs::new(disk::WebDisk::load().await.expect("a mirror"), Shell::Desk);
+        let second_tab = WebOs::new(disk::WebDisk::load().await.expect("a mirror"), Shell::Desk);
         let first = seated(&first_tab, [1; 32]).await;
         let second = seated(&second_tab, [2; 32]).await;
         assert_ne!(first, second, "one key crossed two chains");

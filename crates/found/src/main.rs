@@ -6,7 +6,7 @@ use std::io::{IsTerminal as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use ducktape_founding::{self as founding, Consent, Heard, Said};
+use ducktape_founding::{self as founding, Consent, FOUNDED_ALREADY, Heard, Said};
 use node_seal::channel::Asking;
 use noded_client::Client;
 use noded_client::wire::setup::{InputKind, Progress};
@@ -16,6 +16,10 @@ use ducktape_found::consent::{self, Kept};
 use ducktape_found::decide::{self, Answer, At, Given, Shown, Step};
 
 const WAITS_ON_AN_ANSWER: u8 = 3;
+const ANOTHER_WAY: &str =
+    "Or choose another way, by its id where --choose takes it, or by none to see them again:";
+
+const WORDS_COME: &str = "The founder key's 24 recovery words print once, on stderr, when it is made: they are for the founder's eyes only.";
 const CLOSE_TAB: &str = "<!doctype html><meta charset=\"utf-8\"><title>ducktape</title><p>Back in ducktape. You can close this tab.</p>";
 
 /// The founding procedure a node runs, answered as the app answers it.
@@ -104,6 +108,7 @@ enum Then {
     Answered(At, Answer),
     Consented(String),
     Restarting,
+    StartingOver,
     Ended(Ended),
 }
 
@@ -149,11 +154,7 @@ async fn found(args: Args) -> Result<Ended, String> {
         .map_err(english)?;
     loop {
         let setup = match heard {
-            Heard::Over => {
-                let kept = consent::kept(&run.workspace)?;
-                let ours = consent::founded_through(&kept, &run.node).map(Kept::consent);
-                return Ok(over(ours.as_ref()));
-            }
+            Heard::Over => return run.founded().await,
             Heard::State(setup) => setup,
         };
         if founding::moved(shown, &setup) {
@@ -178,7 +179,7 @@ async fn found(args: Args) -> Result<Ended, String> {
             Step::Name(named) => Then::Heard(run.tell(standing, Said::Name(named)).await?),
             Step::Key { network, founded } => {
                 let password = opened(&mut password, run.terminal)?;
-                let kept = consent::made(&run.workspace, &run.node, network, founded, password)?;
+                let kept = consent::made(&run.workspace, network, founded, password, show_words)?;
                 let key = consent::signer(&run.workspace, &kept, password)?;
                 Then::Heard(run.tell(standing, founding::keyed(key.as_ref())).await?)
             }
@@ -200,13 +201,7 @@ async fn found(args: Args) -> Result<Ended, String> {
                     Then::Ended(Ended::WaitsOnAnAnswer)
                 }
             },
-            Step::Done => {
-                println!(
-                    "The founding is done. The network's node answers at {}.",
-                    run.node
-                );
-                Then::Ended(Ended::Done)
-            }
+            Step::Done => Then::Ended(run.founded().await?),
             Step::Stop(why) => Then::Ended(Ended::Stopped(why)),
         };
         heard = match then {
@@ -228,6 +223,10 @@ async fn found(args: Args) -> Result<Ended, String> {
                 given.found = Some(network);
                 Heard::State(setup)
             }
+            Then::StartingOver => {
+                given = Given::default();
+                run.tell(standing, Said::Restart).await?
+            }
             Then::Restarting => {
                 given.restart = false;
                 run.tell(standing, Said::Restart).await?
@@ -244,13 +243,30 @@ impl Run {
             .map_err(english)
     }
 
+    async fn founded(&self) -> Result<Ended, String> {
+        let status = self.client.status().await;
+        let status = status.map_err(|error| error.to_string())?;
+        let kept = consent::kept(&self.workspace)?;
+        match consent::founder(&kept, &status.network, status.time) {
+            Some(kept) => {
+                println!("{}", consent::closing(&self.workspace, kept, &self.node));
+                Ok(Ended::Done)
+            }
+            None => Ok(Ended::Stopped(english(FOUNDED_ALREADY.into()))),
+        }
+    }
+
     fn print_waiting(&self, waits: &Shown<'_>, at: At) {
         let again = &self.again;
         match waits {
-            Shown::Details => {
+            Shown::Details(refused) => {
+                if let Some(why) = refused {
+                    println!("{}", english(why.said()));
+                }
                 println!(
                     "Name the network and yourself, with DUCKTAPE_PASSWORD set to the founder's wallet's password:\n  {again} --found <network> --user <your-name>"
                 );
+                println!("{WORDS_COME}");
             }
             Shown::Stopped(why) => {
                 println!(
@@ -287,11 +303,13 @@ impl Run {
                         println!(
                             "Answer with the address the browser ended on, or the code the page shows:\n  {again} --at {at} --answer '<address or code>'"
                         );
+                        println!("{ANOTHER_WAY}\n  {again} --at {at} --choose ''");
                     }
                     InputKind::Secret => {
                         println!(
                             "Answer with the environment variable holding it:\n  {again} --at {at} --answer-env <VARIABLE>"
                         );
+                        println!("{ANOTHER_WAY}\n  {again} --at {at} --choose ''");
                     }
                     InputKind::ModelAccount { .. } => println!("{}", decide::OLDER_NODE),
                 }
@@ -304,6 +322,7 @@ impl Run {
                 println!(
                     "To found {network}, with DUCKTAPE_PASSWORD set to the wallet's password:\n  {again} --found '{network}'"
                 );
+                println!("{WORDS_COME}");
             }
             Shown::Failed(why) => {
                 println!("The founding stopped: {why}");
@@ -315,7 +334,10 @@ impl Run {
 
 async fn asked(waits: &Shown<'_>, at: At) -> Result<Then, String> {
     match waits {
-        Shown::Details => {
+        Shown::Details(refused) => {
+            if let Some(why) = refused {
+                println!("{}", english(why.said()));
+            }
             let network = prompt("Network name: ")?;
             let user = prompt("Your name: ")?;
             let yes = prompt(&format!(
@@ -367,9 +389,12 @@ async fn asked(waits: &Shown<'_>, at: At) -> Result<Then, String> {
                     };
                     Answer::Chosen(chosen)
                 }
-                InputKind::Open { url, back } => Answer::Text(returned(url, back).await?),
-                InputKind::Secret => Answer::Text(
-                    rpassword::prompt_password("answer: ").map_err(|error| error.to_string())?,
+                InputKind::Open { url, back } => pasted(returned(url, back).await?),
+                InputKind::Secret => pasted(
+                    rpassword::prompt_password(
+                        "answer (nothing and Enter, to choose another way): ",
+                    )
+                    .map_err(|error| error.to_string())?,
                 ),
                 InputKind::ModelAccount { .. } => return Err(decide::OLDER_NODE.to_owned()),
             };
@@ -388,10 +413,17 @@ async fn asked(waits: &Shown<'_>, at: At) -> Result<Then, String> {
             println!("The founding stopped: {why}");
             let typed = prompt("Run it again from where it stopped? [y/N] ")?;
             match typed.eq_ignore_ascii_case("y") {
-                true => Ok(Then::Restarting),
+                true => Ok(Then::StartingOver),
                 false => Ok(Then::Ended(Ended::Stopped((*why).to_owned()))),
             }
         }
+    }
+}
+
+fn pasted(text: String) -> Answer {
+    match text.trim().is_empty() {
+        true => Answer::Chosen(Vec::new()),
+        false => Answer::Text(text),
     }
 }
 
@@ -420,7 +452,9 @@ async fn returned(url: &str, back: &str) -> Result<String, String> {
         );
     }
     println!("Open this page: {url}");
-    println!("Then paste the address the browser ended on, or the code the page shows.");
+    println!(
+        "Then paste the address the browser ended on, or the code the page shows. Nothing and Enter chooses another way."
+    );
     let typed = rt::task::blocking(read_line);
     let (Some(loopback), Some(Ok(listener))) = (loopback, bound) else {
         return joined(typed.await);
@@ -467,11 +501,13 @@ fn english(why: Phrase) -> String {
     why.of(Tongue::English).to_string()
 }
 
-fn over(used: Option<&Consent>) -> Ended {
-    match founding::over(used) {
-        Ok(_) => Ended::Done,
-        Err(why) => Ended::Stopped(english(why)),
-    }
+fn show_words(words: &str) -> Result<(), String> {
+    writeln!(
+        std::io::stderr(),
+        "The founder key's 24 recovery words, shown this once:\n\n  {words}\n\n\
+         Write them down and keep them private. Whoever has them has the account, and nothing else brings it back."
+    )
+    .map_err(|error| error.to_string())
 }
 
 fn given(args: &Args) -> Result<Given, String> {
@@ -505,7 +541,8 @@ fn answer_of(args: &Args) -> Result<Option<Answer>, String> {
         return Ok(Some(Answer::Text(text)));
     }
     if !args.choose.is_empty() {
-        return Ok(Some(Answer::Chosen(args.choose.clone())));
+        let ids = args.choose.iter().filter(|id| !id.is_empty());
+        return Ok(Some(Answer::Chosen(ids.cloned().collect())));
     }
     Ok(None)
 }
@@ -565,10 +602,13 @@ fn prompt(asked: &str) -> Result<String, String> {
 
 fn read_line() -> Result<String, String> {
     let mut typed = String::new();
-    std::io::stdin()
+    let read = std::io::stdin()
         .read_line(&mut typed)
         .map_err(|error| error.to_string())?;
-    Ok(typed.trim().to_owned())
+    match read {
+        0 => Err("The input closed before an answer.".to_owned()),
+        _ => Ok(typed.trim().to_owned()),
+    }
 }
 
 fn joined(read: Result<Result<String, String>, rt::task::Lost>) -> Result<String, String> {

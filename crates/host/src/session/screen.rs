@@ -11,10 +11,8 @@ pub enum Screen {
     Unlock {
         awaiting: bool,
     },
-    /// A new recovery key's words, then (`quiz`) the three typed back.
-    Phrase {
-        quiz: Option<[usize; 3]>,
-    },
+    /// A new recovery key's words, then the three `AccountState::quiz` asks back.
+    Phrase,
     Recover {
         retype: Option<Retype>,
     },

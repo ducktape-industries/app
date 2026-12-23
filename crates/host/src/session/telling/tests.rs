@@ -89,3 +89,102 @@ fn an_only_key_that_may_be_cleared_is_told_until_the_account_has_another(cx: &mu
     assert_eq!(hears(true, cx), 1, "said twice");
     assert_eq!(hears(false, cx), 0);
 }
+
+fn arrived(node: Option<&str>) -> Arrived {
+    Arrived {
+        network: "pond".to_owned(),
+        node: node.map(Into::into),
+    }
+}
+
+#[gpui_kit::test]
+fn a_founders_notice_stands_alone_whatever_a_browser_says_of_its_storage(cx: &mut TestAppContext) {
+    let (shared, center) = shared(cx);
+    let hears = |may_go: bool, cx: &mut TestAppContext| {
+        (shared.account).update(cx, |_, cx| cx.emit(AccountEvent::OnlyKeyMayGo(may_go)));
+        cx.run_until_parked();
+        let told = rows(&center).into_iter().map(|(tag, _)| tag);
+        told.collect::<Vec<String>>()
+    };
+    assert_eq!(hears(true, cx), [only_key("")]);
+    let founding = &shared.net.founding;
+    founding.update(cx, |_, cx| cx.emit(arrived(None)));
+    cx.run_until_parked();
+    for may_go in [true, false, true] {
+        assert_eq!(hears(may_go, cx), [founder_key("")], "may go: {may_go}");
+    }
+}
+
+#[gpui_kit::test]
+fn a_founders_only_key_is_told_by_where_the_node_runs_until_another_key_is_made(
+    cx: &mut TestAppContext,
+) {
+    for (node, said) in [
+        (None, only_here("pond")),
+        (Some("/nodes/pond"), only_this_computer("pond")),
+    ] {
+        let (shared, center) = shared(cx);
+        let founding = &shared.net.founding;
+        for _ in 0..2 {
+            founding.update(cx, |_, cx| cx.emit(arrived(node)));
+            cx.run_until_parked();
+            let body = said[1].of(Tongue::English).to_string();
+            assert_eq!(rows(&center), [(founder_key(""), body)]);
+        }
+        let quiet = (shared.toast).read_with(cx, |toast, _| {
+            toast.standing().is_empty() & toast.passing().is_empty()
+        });
+        assert!(quiet, "said over the desk as it opens");
+        (shared.account).update(cx, |_, cx| cx.emit(AccountEvent::OnlyKeyMayGo(false)));
+        cx.run_until_parked();
+        let stands = rows(&center).len();
+        assert_eq!(stands, 1, "a device that keeps its keys is no second key");
+        (shared.account).update(cx, |account, cx| account.recovery_key_added(Ok(()), cx));
+        cx.run_until_parked();
+        assert!(rows(&center).is_empty(), "told after it was done");
+    }
+}
+
+#[gpui_kit::test]
+async fn a_nodes_key_is_settled_by_its_own_copy_alone_which_this_person_alone_reads(
+    cx: &mut TestAppContext,
+) {
+    cx.executor().allow_parking();
+    let (shared, center) = shared(cx);
+    let dir = tempfile::tempdir().unwrap();
+    let key = dir.path().join("identity.key");
+    std::fs::write(&key, "05".repeat(32)).unwrap();
+    post(&center, &node_key("pond", &key), worth_a_copy("pond"));
+    let nodes = &shared.common.local_nodes;
+    nodes.update(cx, |_, cx| {
+        cx.emit(KeySettled(key.with_file_name("other.key")))
+    });
+    cx.run_until_parked();
+    assert_eq!(rows(&center).len(), 1, "another node's key");
+    let copy = dir.path().join("copy.key");
+    let to = [
+        None,
+        Some(dir.path().join("gone/copy.key")),
+        Some(copy.clone()),
+    ];
+    let mut saves = Vec::new();
+    for to in to {
+        let copying = nodes.update(cx, |nodes, cx| nodes.copy_key("pond", key.clone(), cx));
+        cx.simulate_new_path_selection(|_| to);
+        let saved = copying.await.map_err(|_| "refused");
+        cx.run_until_parked();
+        saves.push((saved, rows(&center).len()));
+    }
+    assert_eq!(
+        saves,
+        [(Ok(false), 1), (Err("refused"), 1), (Ok(true), 0)],
+        "cancelled, refused and saved"
+    );
+    assert_eq!(std::fs::read(&copy).unwrap(), std::fs::read(&key).unwrap());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = std::fs::metadata(&copy).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+}

@@ -221,6 +221,7 @@ flowchart LR
   Halo --> Prefs
   Rail --> Wakes
   LocalNodes --> Prefs
+  Founding --> LocalNodes
   Toast --> Session
   Toast --> Account
   subgraph Desktop

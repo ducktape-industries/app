@@ -1,6 +1,6 @@
-//! The launcher's last step: how Ducktape sits on this device's screen, programs across the
-//! top, down the side or each in a window of its own, asked once before the desk (`Screen::Layout`).
-//! The pick stays on the layer until Continue saves it (`Account::layout_chosen`).
+//! How Ducktape sits on this device's screen, programs across the top, down the side or each in a window of its
+//! own: picked while a founding's last wait lasts, where a press saves it, or asked once before the desk
+//! (`Screen::Layout`), where the pick stays on the layer until Continue saves it (`Account::layout_chosen`).
 
 use super::super::super::ink::{self, *};
 use super::{Footer, LauncherLayer, LauncherScreen};
@@ -11,6 +11,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::rc::Rc;
 
+type Pick = Rc<dyn Fn(Layout, &mut App)>;
+
 impl LauncherLayer {
     pub(super) fn layout_step(&self, window: &mut Window, cx: &Context<Self>) -> AnyElement {
         let t = ducktape_host::locale::Tongue::of(cx);
@@ -18,7 +20,6 @@ impl LauncherLayer {
             ducktape_host::theme::chosen(cx),
             self.prefs.read(cx).get().dark(),
         );
-        let picked = self.layout;
         let this = cx.weak_entity();
         let pick = Rc::new(move |layout: Layout, cx: &mut App| {
             let _ = this.update(cx, |this, cx| {
@@ -36,68 +37,15 @@ impl LauncherLayer {
                 }
             })
         };
-        let at = LAYOUTS
-            .iter()
-            .position(|layout| *layout == picked)
-            .unwrap_or_default();
-        let cards = LAYOUTS.map(|layout| {
-            let key = layouts::name(layout, ducktape_host::locale::Tongue::English);
-            let (name, line) = (layouts::name(layout, t), layouts::shows(layout, t));
-            let on = layout == picked;
-            let pick = pick.clone();
-            let card = div()
-                .id(SharedString::from(format!("layout-cards/{key}")))
-                .control(Role::RadioButton, name.clone())
-                .aria_description(line.clone())
-                .aria_toggled(on.into())
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap(px(8.))
-                .p(px(if on { 11.5 } else { 12. }))
-                .pb(px(if on { 13.5 } else { 14. }))
-                .border(px(if on { 1.5 } else { 1. }))
-                .border_color(if on { ink.ink } else { ink.strong })
-                .cursor_pointer()
-                .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-                .on_click(move |_, _, cx| pick(layout, cx))
-                .child(thumbnail(layout, &ink))
-                .child(
-                    sans(400, 15.)
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .child(radio(on, &ink))
-                        .child(name),
-                )
-                .child(
-                    sans(400, 13.)
-                        .line_height(px(13. * 1.5))
-                        .text_color(ink.muted)
-                        .child(line),
-                );
-            crate::a11y::roving_item(card, on.then_some(&self.layout_stop), ink.ink)
-        });
         let enter = go.clone();
-        let group = crate::a11y::roving(
-            div()
-                .id("layout-cards")
-                .control(Role::RadioGroup, t.says("Screen layout", "화면 배치")),
-            &self.layout_stop,
-            accesskit::Orientation::Horizontal,
-            [at, LAYOUTS.len()],
-            move |to, _, cx| pick(LAYOUTS[to], cx),
-        )
-        .on_key_down(move |event, _, cx| {
-            if event.keystroke.key == "enter" && !event.keystroke.modifiers.modified() {
-                cx.stop_propagation();
-                enter(cx);
-            }
-        })
-        .flex()
-        .gap(px(12.))
-        .children(cards);
+        let group =
+            self.layouts(Some(self.layout), pick, t, &ink)
+                .on_key_down(move |event, _, cx| {
+                    if event.keystroke.key == "enter" && !event.keystroke.modifiers.modified() {
+                        cx.stop_propagation();
+                        enter(cx);
+                    }
+                });
         let go = ink::button(
             "layout-continue",
             t.says("Continue", "계속"),
@@ -113,10 +61,7 @@ impl LauncherLayer {
                 now: None,
                 footer: Footer {
                     nudge: Some(
-                        t.says(
-                            "Change it any time in Settings, Appearance.",
-                            "설정의 모양에서 언제든 바꿀 수 있습니다.",
-                        ),
+                        changed_in(t),
                     ),
                     actions: vec![go],
                     ..Footer::default()
@@ -139,6 +84,106 @@ impl LauncherLayer {
             cx,
         )
     }
+
+    pub(super) fn arranging(&self, cx: &App, ink: &Ink) -> AnyElement {
+        let t = ducktape_host::locale::Tongue::of(cx);
+        let prefs = self.prefs.entity().clone();
+        let pick = Rc::new(move |layout: Layout, cx: &mut App| {
+            prefs.update(cx, |prefs, cx| prefs.set_layout(layout, cx))
+        });
+        let picked = self.prefs.read(cx).get().layout;
+        let asked = t.says(
+            "Pick a screen layout while you wait",
+            "기다리는 동안 화면 배치를 고르세요",
+        );
+        let asked = div()
+            .flex()
+            .flex_wrap()
+            .items_baseline()
+            .justify_between()
+            .gap_x(px(12.))
+            .child(label("layout-asked", asked, ink))
+            .child(note("layout-later", changed_in(t), ink.muted));
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .child(asked)
+            .child(self.layouts(picked, pick, t, ink))
+            .into_any_element()
+    }
+
+    fn layouts(
+        &self,
+        picked: Option<Layout>,
+        pick: Pick,
+        t: ducktape_host::locale::Tongue,
+        ink: &Ink,
+    ) -> Stateful<Div> {
+        let at = LAYOUTS
+            .iter()
+            .position(|layout| Some(*layout) == picked)
+            .unwrap_or_default();
+        let cards = LAYOUTS.map(|layout| {
+            let key = layouts::name(layout, ducktape_host::locale::Tongue::English);
+            let (name, line) = (layouts::name(layout, t), layouts::shows(layout, t));
+            let on = Some(layout) == picked;
+            let stop = (LAYOUTS[at] == layout).then_some(&self.layout_stop);
+            let pick = pick.clone();
+            let card = div()
+                .id(SharedString::from(format!("layout-cards/{key}")))
+                .control(Role::RadioButton, name.clone())
+                .aria_description(line.clone())
+                .aria_toggled(on.into())
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .p(px(if on { 11.5 } else { 12. }))
+                .pb(px(if on { 13.5 } else { 14. }))
+                .border(px(if on { 1.5 } else { 1. }))
+                .border_color(if on { ink.ink } else { ink.strong })
+                .cursor_pointer()
+                .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                .on_click(move |_, _, cx| pick(layout, cx))
+                .child(thumbnail(layout, ink))
+                .child(
+                    sans(400, 15.)
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(radio(on, ink))
+                        .child(name),
+                )
+                .child(
+                    sans(400, 13.)
+                        .line_height(px(13. * 1.5))
+                        .text_color(ink.muted)
+                        .child(line),
+                );
+            crate::a11y::roving_item(card, stop, ink.ink)
+        });
+        crate::a11y::roving(
+            div()
+                .id("layout-cards")
+                .control(Role::RadioGroup, t.says("Screen layout", "화면 배치")),
+            &self.layout_stop,
+            accesskit::Orientation::Horizontal,
+            [at, LAYOUTS.len()],
+            move |to, _, cx| pick(LAYOUTS[to], cx),
+        )
+        .flex()
+        .gap(px(12.))
+        .children(cards)
+    }
+}
+
+fn changed_in(t: ducktape_host::locale::Tongue) -> ducktape_host::locale::Words {
+    t.says(
+        "Change it any time in Settings, Appearance.",
+        "설정의 모양에서 언제든 바꿀 수 있습니다.",
+    )
 }
 
 fn radio(on: bool, ink: &Ink) -> Div {

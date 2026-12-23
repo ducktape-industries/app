@@ -467,6 +467,7 @@ mod tests {
             .await
             .expect("IndexedDB opens");
         let disk = super::super::disk::WebDisk::load().await.expect("a mirror");
-        assert!(super::super::WebOs::new(disk).files().is_some());
+        let os = super::super::WebOs::new(disk, crate::shell::Shell::Desk);
+        assert!(os.files().is_some());
     }
 }

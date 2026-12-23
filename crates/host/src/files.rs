@@ -116,6 +116,15 @@ impl Picked for InMemory {
     }
 }
 
+pub fn downloads() -> PathBuf {
+    let home = std::env::home_dir().unwrap_or_default();
+    let downloads = home.join("Downloads");
+    match downloads.is_dir() {
+        true => downloads,
+        false => home,
+    }
+}
+
 pub fn open_paths(paths: Vec<PathBuf>) -> Result<Vec<Opened>, String> {
     let mut files = Vec::with_capacity(paths.len());
     for path in paths {

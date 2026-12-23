@@ -36,13 +36,7 @@ fn the_launcher_size_agrees_with_the_screen_drawn(cx: &mut TestAppContext) {
         (Screen::Connect, "connect"),
         (Screen::Unlock { awaiting: false }, "sign-in"),
         (Screen::Unlock { awaiting: true }, "sign-in"),
-        (Screen::Phrase { quiz: None }, "recovery"),
-        (
-            Screen::Phrase {
-                quiz: Some([0, 1, 2]),
-            },
-            "recovery-check",
-        ),
+        (Screen::Phrase, "recovery"),
         (Screen::Recover { retype: None }, "recover"),
         (
             Screen::Account {
@@ -64,7 +58,7 @@ fn the_launcher_size_agrees_with_the_screen_drawn(cx: &mut TestAppContext) {
         for bits in 0..6u8 {
             let mut seed = Seed::boot();
             seed.screen = *screen;
-            if matches!(screen, Screen::Phrase { .. }) {
+            if *screen == Screen::Phrase {
                 seed.phrase = words();
             }
             if let Screen::Account {

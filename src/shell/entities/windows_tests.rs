@@ -364,27 +364,75 @@ fn an_only_keys_notice_opens_the_making_of_a_recovery_key(cx: &mut TestAppContex
         (app.notifications).read_with(cx, |notifications, _| notifications.rows_where(only_key))
     };
     let shows_words = |cx: &mut TestAppContext| {
-        (app.screen).read_with(cx, |screen, _| {
-            matches!(screen.get(), Screen::Phrase { quiz: None })
-        })
+        (app.screen).read_with(cx, |screen, _| matches!(screen.get(), Screen::Phrase))
     };
     let rows = told(true, cx);
     assert_eq!(rows.len(), 1);
-    app.windows.update(cx, |windows, cx| {
-        windows.open_notice(&windows.home().clone(), &rows[0], None, cx)
-    });
-    cx.run_until_parked();
+    let open = |cx: &mut TestAppContext| {
+        app.windows.update(cx, |windows, cx| {
+            windows.open_notice(&windows.home().clone(), &rows[0], None, cx)
+        });
+        cx.run_until_parked();
+    };
+    let words = |cx: &mut TestAppContext| {
+        (app.account).read_with(cx, |account, _| {
+            account.phrase().map(|phrase| phrase.as_str().to_owned())
+        })
+    };
+    open(cx);
     assert!(!shows_words(cx), "before the account here is known");
     (app.account).update(cx, |account, cx| {
         account.resolved("", "", Some((7, "ada".into())), cx)
     });
     assert!(shows_words(cx));
     (app.account).update(cx, |account, cx| account.phrase_cancel(cx));
-    app.windows.update(cx, |windows, cx| {
-        windows.open_notice(&windows.home().clone(), &rows[0], None, cx)
-    });
+    open(cx);
     assert!(shows_words(cx), "opened once alone");
+    let shown = words(cx);
+    assert!(shown.is_some());
+    open(cx);
+    assert_eq!(words(cx), shown, "the words on the paper were replaced");
+    (app.account).update(cx, |account, cx| account.phrase_cancel(cx));
+    assert!(!shows_words(cx), "no way out of the words");
     assert!(told(false, cx).is_empty());
+}
+
+#[gpui_kit::test]
+fn what_a_founder_is_owed_opens_from_its_notice(cx: &mut TestAppContext) {
+    use crate::runtime::notify::{Entry, wall};
+    use ducktape_host::session::{Arrived, Screen};
+    let (app, _) = console(cx);
+    let arrived = Arrived {
+        network: "pond".to_owned(),
+        node: None,
+    };
+    app.net.founding.update(cx, |_, cx| cx.emit(arrived));
+    let key = "node-key/pond//nodes/pond/identity.key";
+    app.common
+        .center
+        .lock()
+        .post_host(Phrase::as_is("Copy it"), Phrase::default(), key, wall());
+    cx.run_until_parked();
+    let open = |of: &str, cx: &mut TestAppContext| {
+        let tagged = |entry: &Entry| entry.tag.starts_with(of);
+        let rows = app
+            .notifications
+            .read_with(cx, |notifications, _| notifications.rows_where(tagged));
+        assert_eq!(rows.len(), 1, "{of}");
+        app.windows.update(cx, |windows, cx| {
+            windows.open_notice(&windows.home().clone(), &rows[0], None, cx)
+        });
+        cx.run_until_parked();
+    };
+    assert!(!cx.did_prompt_for_new_path());
+    open("node-key/", cx);
+    assert!(cx.did_prompt_for_new_path(), "nowhere asked for the copy");
+    (app.account).update(cx, |account, cx| {
+        account.resolved("", "", Some((7, "ada".into())), cx)
+    });
+    open("founder-key/", cx);
+    let shown = (app.screen).read_with(cx, |screen, _| *screen.get());
+    assert_eq!(shown, Screen::Phrase);
 }
 
 /// Two windows of one program: a link from outside them (a notice,

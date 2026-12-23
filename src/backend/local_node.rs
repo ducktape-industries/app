@@ -15,6 +15,7 @@ use noded_client::words::{because, failed_at};
 use super::no_home;
 
 const STOPPED: &str = "stopped-in-app";
+const KEY_UNTOLD: &str = "key-untold";
 const LOCAL: &str = "local";
 const WORKSPACES: &str = "nodes";
 const SIGNED_RELEASE: &str = "release.signed.json";
@@ -146,7 +147,7 @@ impl LocalNode for Released {
         stopped: bool,
     ) -> rt::Fut<'static, Result<(), Phrase>> {
         Box::pin(async move {
-            rt::task::blocking(move || kept_stopped(&workspace, stopped))
+            rt::task::blocking(move || marked(&workspace, STOPPED, stopped))
                 .await
                 .map_err(|_| {
                     phrase(
@@ -155,6 +156,27 @@ impl LocalNode for Released {
                     )
                 })?
         })
+    }
+
+    fn keep_key_untold(
+        &self,
+        workspace: PathBuf,
+        untold: bool,
+    ) -> rt::Fut<'static, Result<(), Phrase>> {
+        Box::pin(async move {
+            rt::task::blocking(move || marked(&workspace, KEY_UNTOLD, untold))
+                .await
+                .map_err(|_| {
+                    phrase(
+                        "keeping what the node's key is owed did not finish",
+                        "노드 키의 사본을 권할지 남기는 작업을 마치지 못했습니다.",
+                    )
+                })?
+        })
+    }
+
+    fn node_key(&self, workspace: &Path) -> PathBuf {
+        node_home::Workspace::at(workspace).identity_path()
     }
 }
 
@@ -233,6 +255,7 @@ fn kept(held: Held) -> Kept {
     let Held { workspace, network } = held;
     Kept {
         stopped: workspace.join(STOPPED).exists(),
+        key_untold: workspace.join(KEY_UNTOLD).exists(),
         network,
         workspace,
     }
@@ -458,9 +481,9 @@ fn workspaces_in(ducktape_home: &Path) -> Result<Vec<PathBuf>, Phrase> {
         .collect())
 }
 
-fn kept_stopped(workspace: &Path, stopped: bool) -> Result<(), Phrase> {
-    let mark = workspace.join(STOPPED);
-    let kept = match stopped {
+fn marked(workspace: &Path, mark: &str, holds: bool) -> Result<(), Phrase> {
+    let mark = workspace.join(mark);
+    let kept = match holds {
         true => std::fs::write(&mark, b""),
         false => match std::fs::remove_file(&mark) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -657,20 +680,25 @@ mod tests {
     }
 
     #[test]
-    fn a_stop_the_person_made_is_kept_in_its_workspace_until_they_start_it_again() {
+    fn a_workspace_keeps_each_mark_until_it_is_taken_away() {
         let ducktape_home = tempfile::tempdir().unwrap();
         let workspace = ducktape_home.path().to_path_buf();
-        let stopped = || {
+        let kept = || {
             let workspace = workspace.clone();
             let network = Ok(Some(("duckpond".to_owned(), 7)));
-            kept(Held { workspace, network }).stopped
+            let kept = kept(Held { workspace, network });
+            (kept.stopped, kept.key_untold)
         };
-        assert!(!stopped());
-        kept_stopped(&workspace, true).unwrap();
-        assert!(stopped());
-        kept_stopped(&workspace, false).unwrap();
-        assert!(!stopped());
-        kept_stopped(&workspace, false).unwrap();
+        assert_eq!(kept(), (false, false));
+        marked(&workspace, STOPPED, true).unwrap();
+        assert_eq!(kept(), (true, false));
+        marked(&workspace, KEY_UNTOLD, true).unwrap();
+        assert_eq!(kept(), (true, true));
+        marked(&workspace, STOPPED, false).unwrap();
+        assert_eq!(kept(), (false, true));
+        marked(&workspace, STOPPED, false).unwrap();
+        marked(&workspace, KEY_UNTOLD, false).unwrap();
+        assert_eq!(kept(), (false, false));
     }
 
     fn holding(at: &str, network: Result<Option<(&str, u64)>, Phrase>) -> Held {

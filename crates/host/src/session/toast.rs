@@ -49,10 +49,14 @@ impl Toast {
                 | SessionEvent::Connected { .. }
                 | SessionEvent::NotReached { .. } => {}
             }),
-            cx.subscribe(account, |this, _, event: &AccountEvent, cx| {
-                if let AccountEvent::Done(said) = event {
-                    this.done(said.clone(), cx);
-                }
+            cx.subscribe(account, |this, _, event: &AccountEvent, cx| match event {
+                AccountEvent::Done(said) => this.done(said.clone(), cx),
+                AccountEvent::Failed(said) => this.failed(said.clone(), cx),
+                AccountEvent::Welcome
+                | AccountEvent::Approved
+                | AccountEvent::Deleted
+                | AccountEvent::OnlyKeyMayGo(_)
+                | AccountEvent::WordsWritten => {}
             }),
         ];
         self.followed.push((session.downgrade(), heard));

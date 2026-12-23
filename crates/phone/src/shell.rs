@@ -459,7 +459,7 @@ fn log_os_notices(cx: &mut App) {
 fn banner_opened(opened: Banner, _activation: Option<String>) {
     match opened {
         Banner::Link { link, .. } => crate::os::link(link),
-        Banner::Updates | Banner::RecoveryKey { .. } => {}
+        Banner::Updates | Banner::RecoveryKey { .. } | Banner::NodeKey { .. } => {}
     }
 }
 
@@ -939,9 +939,11 @@ impl Root {
                     }
                     AccountEvent::Approved
                     | AccountEvent::Done(_)
+                    | AccountEvent::Failed(_)
                     | AccountEvent::Welcome
                     | AccountEvent::Deleted
-                    | AccountEvent::OnlyKeyMayGo(_) => {}
+                    | AccountEvent::OnlyKeyMayGo(_)
+                    | AccountEvent::WordsWritten => {}
                 },
             ),
             cx.subscribe(
@@ -2012,7 +2014,7 @@ impl Root {
             Some(Banner::Updates) => _ = ducktape_host::contract::os().take_update(),
             Some(Banner::RecoveryKey { chain, .. }) => self.make_recovery_key(&chain, cx),
             Some(Banner::Link { link, .. }) => self.take_link(link, cx),
-            None => {}
+            Some(Banner::NodeKey { .. }) | None => {}
         }
     }
 

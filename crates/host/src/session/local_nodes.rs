@@ -1,14 +1,16 @@
 //! This computer's nodes as the app shows them: each workspace's node started apart from the app,
-//! watched to its end, and started again or left stopped by why it ended. The binary a node runs is
-//! its workspace's own: the app gives a founding one and changes it for no network.
+//! watched to its end, and started again or left stopped by why it ended; whose founder has yet to be told to copy
+//! its key; and that copy saved, which settles the key (`KeySettled`) as its node's removal does. The binary a node
+//! runs is its workspace's own: the app gives a founding one and changes it for no network.
 use ducktape_locale::{Both, Phrase};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use futures::StreamExt as _;
 use futures::channel::{mpsc, oneshot};
-use gpui_kit::{App, Context, Entity, Global, Task};
+use gpui_kit::{App, Context, Entity, EventEmitter, Global, Task};
+use noded_client::words::{because, failed_at, own};
 
 use super::{Prefs, Slice, spawn_on_runtime};
 use crate::contract::{Kept, LocalNode, NodeEnd, Release, Started};
@@ -351,6 +353,10 @@ struct NodesOfThisApp(Entity<LocalNodes>);
 
 impl Global for NodesOfThisApp {}
 
+pub struct KeySettled(pub PathBuf);
+
+impl EventEmitter<KeySettled> for LocalNodes {}
+
 pub struct LocalNodes {
     local: Option<&'static dyn LocalNode>,
     runs: BTreeMap<PathBuf, NodeRun>,
@@ -363,6 +369,7 @@ pub struct LocalNodes {
     unnamed: BTreeMap<PathBuf, Phrase>,
     ungiven: Option<Phrase>,
     giving: Option<Task<()>>,
+    keys_untold: BTreeSet<PathBuf>,
     login: Option<Result<bool, Phrase>>,
     login_call: Option<Task<()>>,
     rereading: Option<Task<()>>,
@@ -393,6 +400,7 @@ impl LocalNodes {
             unnamed: BTreeMap::new(),
             ungiven: None,
             giving: None,
+            keys_untold: BTreeSet::new(),
             login: None,
             login_call: None,
             rereading: None,
@@ -507,10 +515,39 @@ impl LocalNodes {
             return;
         };
         let reading = local.workspaces();
-        self.rereading = Some(spawn_on_runtime(cx, reading, |this, kept, cx| {
-            this.listed(kept);
-            cx.notify();
-        }));
+        self.rereading = Some(spawn_on_runtime(cx, reading, Self::read_again));
+    }
+
+    fn read_again(&mut self, kept: Result<Vec<Kept>, Phrase>, cx: &mut Context<Self>) {
+        self.listed(kept);
+        cx.notify();
+    }
+
+    pub fn founded(&mut self, workspace: PathBuf, cx: &mut Context<Self>) {
+        let Some(local) = self.local else {
+            return;
+        };
+        let kept = async move {
+            local.keep_key_untold(workspace, true).await?;
+            local.workspaces().await
+        };
+        spawn_on_runtime(cx, kept, Self::read_again).detach();
+    }
+
+    pub fn untold_key(&self, network: &(String, u64)) -> Option<(PathBuf, PathBuf)> {
+        let local = self.local?;
+        let workspace = (self.keys_untold.iter())
+            .find(|workspace| self.networks.get(*workspace) == Some(network))?;
+        Some((workspace.clone(), local.node_key(workspace)))
+    }
+
+    pub fn key_told(&mut self, workspace: PathBuf, cx: &mut Context<Self>) {
+        let Some(local) = self.local else {
+            return;
+        };
+        self.keys_untold.remove(&workspace);
+        let keeping = local.keep_key_untold(workspace, false);
+        spawn_on_runtime(cx, keeping, |_, _, _| {}).detach();
     }
 
     fn read_login(&mut self, cx: &mut Context<Self>) {
@@ -601,6 +638,8 @@ impl LocalNodes {
             Ok(kept) => {
                 self.networks = networks_of(&kept);
                 self.unnamed = unnamed_of(&kept);
+                let untold = kept.iter().filter(|one| one.key_untold);
+                self.keys_untold = untold.map(|one| one.workspace.clone()).collect();
                 self.unlisted = None;
                 kept
             }
@@ -621,6 +660,7 @@ impl LocalNodes {
                 self.runs.remove(&workspace);
                 self.networks.remove(&workspace);
                 self.unnamed.remove(&workspace);
+                self.keys_untold.remove(&workspace);
                 self.watching.remove(&workspace);
                 self.calls.remove(&workspace);
                 self.telling.remove(&workspace);
@@ -639,7 +679,7 @@ impl LocalNodes {
             Command::Stop => self.stop_now(workspace, cx),
             Command::KeepStopped(stopped) => self.keep_stopped(workspace, stopped, cx),
             Command::Tell(started) => self.tell(workspace, started),
-            Command::Removed(removed) => self.answer_removal(workspace, removed),
+            Command::Removed(removed) => self.answer_removal(workspace, removed, cx),
         }
     }
 
@@ -694,12 +734,58 @@ impl LocalNodes {
         }
     }
 
-    fn answer_removal(&mut self, workspace: &Path, removed: Result<(), Phrase>) {
+    pub fn copy_key(
+        &mut self,
+        network: &str,
+        key: PathBuf,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<bool, Phrase>> {
+        let name = format!("{network}-identity.key");
+        let prompt = cx.prompt_for_new_path(&crate::files::downloads(), Some(&name));
+        cx.spawn(async move |this, cx| {
+            let to = match prompt.await {
+                Err(_) | Ok(Ok(None)) => return Ok(false),
+                Ok(Err(error)) => return Err(uncopied(&own(error))),
+                Ok(Ok(Some(to))) => to,
+            };
+            let from = key.clone();
+            let copying = rt::task::blocking(move || copied(&from, &to));
+            copying
+                .await
+                .map_err(|error| uncopied(&own(error)))?
+                .map_err(|why| uncopied(&why))?;
+            let _ = this.update(cx, |_, cx| cx.emit(KeySettled(key)));
+            Ok(true)
+        })
+    }
+
+    fn answer_removal(
+        &mut self,
+        workspace: &Path,
+        removed: Result<(), Phrase>,
+        cx: &mut Context<Self>,
+    ) {
+        if let (Ok(()), Some(local)) = (&removed, self.local) {
+            cx.emit(KeySettled(local.node_key(workspace)));
+        }
         let removers = self.removing.remove(workspace).unwrap_or_default();
         for done in removers {
             let _ = done.send(removed.clone());
         }
     }
+}
+
+fn copied(key: &Path, to: &Path) -> Result<(), Phrase> {
+    let bytes = std::fs::read(key).map_err(|error| failed_at(key.display(), error))?;
+    noded_client::fs::atomic_write(to, &bytes, true).map_err(|error| failed_at(to.display(), error))
+}
+
+fn uncopied(why: &Phrase) -> Phrase {
+    because(
+        "The node's key was not copied",
+        "노드 키의 사본을 저장하지 못했습니다",
+        why,
+    )
 }
 
 const NO_LOCAL_NODE: Both<&str> = Both::new(

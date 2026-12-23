@@ -31,7 +31,7 @@ use super::super::spin::{FigureStage, Spin};
 use super::super::{WindowKey, theme};
 use super::fields::NativeInput;
 use ducktape_host::locale::{Tongue, Words};
-use ducktape_host::session::{Part, Stage, Step, Waiting};
+use ducktape_host::session::{InputKind, Stage, Step, Waiting};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -40,6 +40,7 @@ mod connect;
 mod founding;
 mod key;
 mod layout;
+mod made;
 mod recovery;
 mod walk;
 
@@ -51,12 +52,18 @@ const FIGURE_W: f32 = 300.;
 
 const _: () = assert!(LAUNCHER_SIZE.0 >= FIGURE_W + COLUMN_MIN);
 
+fn narrow(window: &Window) -> bool {
+    f32::from(window.viewport_size().width) < FIGURE_W + COLUMN_MIN
+}
+
 type Back = (&'static str, Words, Box<dyn Fn(&mut App)>);
 
 fn rail(walked: &walk::Walk, now: Option<Words>, ink: &Ink, t: Tongue) -> Stateful<Div> {
-    let phases = walk::phases(t).into_iter().enumerate().map(|(nth, phase)| {
-        let here = nth == walked.at;
-        let (mark, color, weight) = match nth.cmp(&walked.at) {
+    let at = walked.path.iter().position(|phase| *phase == walked.at);
+    let at = at.unwrap_or_default();
+    let phases = walked.path.iter().enumerate().map(|(nth, phase)| {
+        let (here, phase) = (nth == at, phase.name(t));
+        let (mark, color, weight) = match nth.cmp(&at) {
             std::cmp::Ordering::Less => (icon("icons/circle-check.svg", ink.ok), ink.ink, 400),
             std::cmp::Ordering::Equal => (icon("icons/circle-dot.svg", ink.ink), ink.ink, 600),
             std::cmp::Ordering::Greater => (icon("icons/circle.svg", ink.faint), ink.muted, 400),
@@ -65,30 +72,7 @@ fn rail(walked: &walk::Walk, now: Option<Words>, ink: &Ink, t: Tongue) -> Statef
             Some(network) => Words::as_is(format!("{phase} · {network}")),
             None => phase,
         };
-        let steps: &[Step] = match here {
-            true => walked.steps,
-            false => &[],
-        };
-        let rows = steps.iter().enumerate().map(|(row, step)| {
-            let (color, weight) = named(step.progress, ink);
-            div()
-                .id(SharedString::from(format!("flow/{nth}/{row}")))
-                .flex()
-                .items_baseline()
-                .gap(px(10.))
-                .pl(px(28.))
-                .child(
-                    progress_mark(step.progress, 13., ink)
-                        .debug_selector(move || format!("flow/{nth}/{row}/mark")),
-                )
-                .child(
-                    sans(weight, 13.)
-                        .debug_selector(move || format!("flow/{nth}/{row}/label"))
-                        .text_color(color)
-                        .child(step.title.clone()),
-                )
-        });
-        let now = now.clone().filter(|_| here && steps.is_empty());
+        let now = now.clone().filter(|_| here);
         div()
             .id(SharedString::from(format!("flow/{nth}")))
             .flex()
@@ -103,7 +87,6 @@ fn rail(walked: &walk::Walk, now: Option<Words>, ink: &Ink, t: Tongue) -> Statef
                     .child(sans(weight, 15.).text_color(color).child(name)),
             )
             .children(now.map(|now| sans(400, 13.).pl(px(28.)).text_color(ink.muted).child(now)))
-            .children(rows)
     });
     div()
         .id("flow")
@@ -126,37 +109,6 @@ fn row(title: Words, caption: Words, progress: Progress) -> Step {
         about: String::new(),
         parts: Vec::new(),
     }
-}
-
-fn part_list(parts: &[Part], ink: &Ink) -> Option<AnyElement> {
-    if parts.is_empty() {
-        return None;
-    }
-    let rows = parts.iter().enumerate().map(|(nth, part)| {
-        let (color, weight) = named(part.progress, ink);
-        div()
-            .id(SharedString::from(format!("part/{nth}")))
-            .flex()
-            .items_baseline()
-            .gap(px(10.))
-            .child(
-                progress_mark(part.progress, 14., ink)
-                    .debug_selector(move || format!("part/{nth}/mark")),
-            )
-            .child(
-                sans(weight, 14.)
-                    .debug_selector(move || format!("part/{nth}/label"))
-                    .text_color(color)
-                    .child(part.title.clone()),
-            )
-    });
-    let list = div()
-        .id("parts")
-        .flex()
-        .flex_col()
-        .gap(px(8.))
-        .children(rows);
-    Some(list.into_any_element())
 }
 
 fn progress(label: Words, steps: &[Step], ink: &Ink, t: Tongue) -> AnyElement {
@@ -202,10 +154,13 @@ fn progress_mark(progress: Progress, size: f32, ink: &Ink) -> Div {
         Progress::Waiting => ink.faint,
         Progress::Failed => ink.danger,
     };
-    sans(400, size).child(match walk::mark(progress) {
-        Some(glyph) => on_the_line(icon(glyph, lit)),
-        None => on_the_line(spinner("mark", lit)),
-    })
+    let mark = match progress {
+        Progress::Done => icon("icons/circle-check.svg", lit).into_any_element(),
+        Progress::Running => spinner("mark", lit),
+        Progress::Waiting => icon("icons/circle.svg", lit).into_any_element(),
+        Progress::Failed => icon("icons/circle-x.svg", lit).into_any_element(),
+    };
+    sans(400, size).child(on_the_line(mark))
 }
 
 fn step_rows<'a>(steps: &'a [Step], ink: &'a Ink) -> impl Iterator<Item = AnyElement> + 'a {
@@ -253,7 +208,7 @@ struct Footer {
 }
 
 impl Footer {
-    fn draw(self, ink: &Ink, wrap: bool) -> Option<Div> {
+    fn draw(self, ink: &Ink, wrap: bool, narrow: bool) -> Option<Div> {
         let Footer {
             back,
             links,
@@ -275,42 +230,52 @@ impl Footer {
             )
         });
         let nudge = nudge.map(|nudge| sans(400, 13.).text_color(ink.muted).child(nudge));
+        let (above, beside) = match narrow {
+            true => (nudge, None),
+            false => (None, nudge),
+        };
+        let row = div()
+            .flex()
+            .when(wrap, |row| row.flex_wrap())
+            .items_center()
+            .gap(px(16.))
+            .children(back)
+            .child(
+                div()
+                    .flex()
+                    .when(wrap, |row| row.flex_wrap().min_w_0())
+                    .items_center()
+                    .gap(px(20.))
+                    .children(links),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .justify_end()
+                    .children(beside),
+            )
+            .child(
+                div()
+                    .flex()
+                    .when(wrap, |row| row.flex_wrap().min_w_0().justify_end())
+                    .items_center()
+                    .gap(px(12.))
+                    .children(actions),
+            );
         Some(
             div()
                 .flex_shrink_0()
                 .flex()
-                .when(wrap, |row| row.flex_wrap())
-                .items_center()
-                .gap(px(16.))
+                .flex_col()
+                .gap(px(12.))
                 .px(px(40.))
                 .py(px(16.))
                 .border_t_1()
                 .border_color(ink.line)
-                .children(back)
-                .child(
-                    div()
-                        .flex()
-                        .when(wrap, |row| row.flex_wrap().min_w_0())
-                        .items_center()
-                        .gap(px(20.))
-                        .children(links),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .justify_end()
-                        .children(nudge),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .when(wrap, |row| row.flex_wrap().min_w_0().justify_end())
-                        .items_center()
-                        .gap(px(12.))
-                        .children(actions),
-                ),
+                .children(above)
+                .child(row),
         )
     }
 }
@@ -330,7 +295,7 @@ fn figure(screen: Screen) -> Figure {
     match screen {
         Screen::Connect | Screen::Founding | Screen::Layout | Screen::Desk => Figure::Roll,
         Screen::Unlock { .. } => Figure::Ring,
-        Screen::Phrase { .. } | Screen::Recover { .. } => Figure::Card,
+        Screen::Phrase | Screen::Recover { .. } => Figure::Card,
         Screen::Account { .. } => Figure::Pair,
     }
 }
@@ -345,6 +310,7 @@ pub(in crate::shell) struct Fields {
     pub(in crate::shell) setup_code: NativeInput,
     network_name: NativeInput,
     founder_name: NativeInput,
+    search: NativeInput,
     pub(in crate::shell) answer: NativeInput,
     pub(in crate::shell) secret: NativeInput,
     pub(in crate::shell) pasted: NativeInput,
@@ -368,7 +334,10 @@ pub(in crate::shell) struct LauncherLayer {
     layout: crate::backend::Layout,
     layout_stop: FocusHandle,
     asked: Option<u64>,
-    _subscriptions: [Subscription; 5],
+    quiz: Option<[usize; 3]>,
+    choices: founding::Choices,
+    arranging: bool,
+    _subscriptions: [Subscription; 6],
 }
 
 impl LauncherLayer {
@@ -416,7 +385,12 @@ impl LauncherLayer {
             NativeInput::new(
                 Words::default(),
                 false,
-                typed,
+                |this: &mut Self, _: String, cx: &mut Context<Self>| {
+                    let answers = this.answers(cx);
+                    this.account
+                        .entity()
+                        .update(cx, |account, cx| account.recovery_words_typed(answers, cx));
+                },
                 |this: &mut Self, cx| {
                     let answers = this.answers(cx);
                     this.account
@@ -434,9 +408,14 @@ impl LauncherLayer {
             cx.notify();
         };
         let unentered = |_: &mut Self, _: &mut Context<Self>| {};
-        let confirm = |this: &mut Self, cx: &mut Context<Self>| {
-            let submit = this.confirm_details();
-            submit(cx);
+        let confirm = |this: &mut Self, cx: &mut Context<Self>| this.enter_names(cx);
+        let answered = |field: fn(&Fields) -> &NativeInput| {
+            move |this: &mut Self, cx: &mut Context<Self>| {
+                let text = field(&this.fields).state.read(cx).value().to_string();
+                this.founding
+                    .entity()
+                    .update(cx, |founding, cx| founding.answer_text(text, cx));
+            }
         };
         let fields = Fields {
             endpoint: NativeInput::new(
@@ -488,7 +467,7 @@ impl LauncherLayer {
                 t.says("The address the node printed", "노드가 출력한 주소"),
                 false,
                 founding_typed,
-                unentered,
+                confirm,
                 window,
                 cx,
             ),
@@ -516,11 +495,19 @@ impl LauncherLayer {
                 window,
                 cx,
             ),
+            search: NativeInput::new(
+                t.says("Search", "검색"),
+                false,
+                founding_typed,
+                unentered,
+                window,
+                cx,
+            ),
             answer: NativeInput::new(
                 Words::default(),
                 false,
                 founding_typed,
-                unentered,
+                answered(|fields| &fields.answer),
                 window,
                 cx,
             ),
@@ -528,7 +515,7 @@ impl LauncherLayer {
                 Words::default(),
                 true,
                 founding_typed,
-                unentered,
+                answered(|fields| &fields.secret),
                 window,
                 cx,
             ),
@@ -536,7 +523,7 @@ impl LauncherLayer {
                 Words::default(),
                 false,
                 founding_typed,
-                unentered,
+                answered(|fields| &fields.pasted),
                 window,
                 cx,
             ),
@@ -555,7 +542,13 @@ impl LauncherLayer {
             cx.observe_in(&founding, window, |this, founding, window, cx| {
                 this.founding_moved(&founding, window, cx)
             }),
+            cx.observe_in(&account, window, |this, account, window, cx| {
+                this.account_moved(&account, window, cx)
+            }),
         ];
+        if shown == Screen::Connect {
+            founding.update(cx, |founding, cx| founding.recall(cx));
+        }
         Self {
             screen: Observed::new(&screen, cx),
             session: Observed::new(&session, cx),
@@ -574,6 +567,9 @@ impl LauncherLayer {
             layout: Default::default(),
             layout_stop: cx.focus_handle().tab_stop(true),
             asked: None,
+            quiz: None,
+            choices: founding::Choices::new(cx),
+            arranging: false,
             _subscriptions: subscriptions,
         }
     }
@@ -649,6 +645,10 @@ impl LauncherLayer {
         if was == Screen::Desk {
             self.draw_figure(cx);
         }
+        if now == Screen::Connect {
+            let founding = self.founding.entity().clone();
+            founding.update(cx, |founding, cx| founding.recall(cx));
+        }
         let fields = &self.fields;
         for field in [
             &fields.password,
@@ -681,38 +681,74 @@ impl LauncherLayer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let asked = match &founding.read(cx).get().stage {
-            Stage::Attached(attached) => attached
-                .heard
-                .as_ref()
-                .map(|heard| (heard.seen, heard.waiting.clone())),
-            _ => None,
-        };
-        if let Some((seen, waiting)) = asked {
-            let new_question = self.asked != Some(seen);
-            if new_question {
-                self.asked = Some(seen);
-                self.fields.secret.wipe(window, cx);
-                self.fields.pasted.wipe(window, cx);
-                let default = match waiting {
-                    Waiting::Input(input) => match input.kind {
-                        ducktape_host::session::InputKind::Text { default } => Some(default),
-                        _ => None,
-                    },
-                    _ => None,
-                };
-                if let Some(default) = default {
-                    self.fields.answer.set(default, window, cx);
-                }
+        let state = founding.read(cx).get();
+        let waits = walk::in_the_last_stage(state);
+        let stage = state.stage.clone();
+        let asks_layout = !ducktape_host::contract::os().facts().one_layout;
+        let unset = self.prefs.read(cx).get().layout.is_none();
+        self.arranging = waits & (self.arranging | (asks_layout & unset));
+        if stage == Stage::Closed {
+            let fields = &self.fields;
+            for field in [
+                &fields.network_name,
+                &fields.founder_name,
+                &fields.setup_endpoint,
+                &fields.setup_code,
+            ] {
+                field.wipe(window, cx);
             }
         }
-        let fresh = matches!(
-            founding.read(cx).get().stage,
-            Stage::Closed | Stage::Where | Stage::Address
-        );
-        if fresh {
-            self.fields.network_name.wipe(window, cx);
-            self.fields.founder_name.wipe(window, cx);
+        let Stage::Attached(attached) = stage else {
+            return;
+        };
+        let Some(heard) = attached.heard else {
+            return;
+        };
+        let asks = self.asked != Some(heard.seen);
+        if asks {
+            self.asked = Some(heard.seen);
+            self.fields.secret.wipe(window, cx);
+            self.fields.pasted.wipe(window, cx);
+        }
+        if let Some(choosing) = attached.choosing.first() {
+            if self.choices.asked_afresh(choosing) {
+                self.fields.search.wipe(window, cx);
+            }
+            let query = self.fields.search.state.read(cx).value().trim().to_owned();
+            self.choices.follow(choosing, &query, asks);
+        }
+        if !asks {
+            return;
+        }
+        let Waiting::Input(input) = heard.waiting else {
+            return;
+        };
+        let typed = match input.kind {
+            InputKind::Text { default } => {
+                self.fields.answer.set(default, window, cx);
+                &self.fields.answer
+            }
+            InputKind::Secret => &self.fields.secret,
+            _ => return,
+        };
+        typed.focus(window, cx);
+    }
+
+    fn account_moved(
+        &mut self,
+        account: &Entity<Account>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let quiz = account.read(cx).get().quiz;
+        if std::mem::replace(&mut self.quiz, quiz) == quiz {
+            return;
+        }
+        for word in &self.fields.words {
+            word.wipe(window, cx);
+        }
+        if quiz.is_some() {
+            self.fields.words[0].focus(window, cx);
         }
     }
 
@@ -733,11 +769,10 @@ impl LauncherLayer {
         );
         let founding = self.founding.read(cx).get();
         let t = Tongue::of(cx);
-        let walked = match *self.screen.read(cx).get() {
-            Screen::Founding => walk::shown(founding, t),
-            _ => None,
+        let (walked, made) = match *self.screen.read(cx).get() {
+            Screen::Founding => (Some(walk::shown(founding)), walk::made(founding, t)),
+            _ => (None, Vec::new()),
         };
-        let label = walked.as_ref().map_or(label, |walked| walked.tag(t));
         let wrap = walked.is_some();
         let walked = walked.map(|walked| rail(&walked, now, &ink, t));
         let titlebar = theme::traffic_lights(window).map(|lights| {
@@ -771,17 +806,20 @@ impl LauncherLayer {
         let picture = picture
             .child(
                 div()
+                    .relative()
                     .flex_1()
                     .min_h_0()
                     .flex()
                     .items_center()
                     .justify_center()
                     .bg(ink.surface)
-                    .child(self.stage.well()),
+                    .child(self.stage.well())
+                    .children(made::taped(&made, &ink)),
             )
             .children(walked)
             .child(tag("caption", caption, &ink));
         let column = div()
+            .flex_grow_1()
             .flex_shrink_0()
             .pt(px(28.))
             .px(px(40.))
@@ -810,10 +848,12 @@ impl LauncherLayer {
                     .id("launcher-body")
                     .flex_1()
                     .min_h_0()
+                    .flex()
+                    .flex_col()
                     .overflow_y_scroll()
                     .child(column),
             ))
-            .children(footer.draw(&ink, wrap));
+            .children(footer.draw(&ink, wrap, narrow(window)));
         div()
             .id("launcher")
             .size_full()
@@ -827,10 +867,7 @@ impl LauncherLayer {
                     .flex_1()
                     .min_h_0()
                     .flex()
-                    .when(
-                        f32::from(window.viewport_size().width) >= FIGURE_W + COLUMN_MIN,
-                        |row| row.child(picture),
-                    )
+                    .when(!narrow(window), |row| row.child(picture))
                     .child(reading),
             )
             .into_any_element()
@@ -853,8 +890,7 @@ impl Render for LauncherLayer {
         let screen = match shown {
             Screen::Connect => self.connect(window, cx),
             Screen::Unlock { .. } => self.unlock(window, cx),
-            Screen::Phrase { quiz: None } => self.phrase(window, cx),
-            Screen::Phrase { quiz: Some(asked) } => self.phrase_check(asked, window, cx),
+            Screen::Phrase => self.phrase(window, cx),
             Screen::Recover { retype } => self.recover(retype, window, cx),
             Screen::Account { .. } => self.account_step(window, cx),
             Screen::Founding => self.founding_screen(window, cx),
@@ -885,7 +921,7 @@ fn closing(children: impl IntoIterator<Item = AnyElement>, ink: &Ink) -> Div {
 
 #[cfg(test)]
 mod tests {
-    use super::{Ink, Part, Progress, Tongue, Words, part_list, rail, row, step_rows, walk};
+    use super::{Ink, Progress, Words, row, step_rows};
     use gpui_kit::{
         Context, IntoElement, ParentElement as _, Pixels, Render, Styled as _, TestAppContext,
         VisualTestContext, Window, div, px, size,
@@ -908,28 +944,7 @@ mod tests {
                     Progress::Running,
                 ),
             ];
-            let parts = [
-                Part {
-                    title: "Your agents".into(),
-                    progress: Progress::Done,
-                },
-                Part {
-                    title: "Creating the network".into(),
-                    progress: Progress::Running,
-                },
-            ];
-            let walked = walk::Walk {
-                at: 0,
-                steps: &steps,
-                network: Some("franklin"),
-            };
-            let english = Tongue::English;
-            div()
-                .flex()
-                .flex_col()
-                .child(rail(&walked, None, &ink, english))
-                .children(part_list(&parts, &ink))
-                .children(step_rows(&steps, &ink))
+            div().flex().flex_col().children(step_rows(&steps, &ink))
         }
     }
 
@@ -958,29 +973,10 @@ mod tests {
         let mut native = VisualTestContext::from_window(window.into(), cx);
         native.update(|window, cx| window.simulate_next_frame(cx));
         native.run_until_parked();
-        let rows = [
-            (
-                "the walk",
-                ["flow/0/0/mark", "flow/0/0/label"],
-                ["flow/0/1/mark", "flow/0/1/label"],
-            ),
-            (
-                "a step's parts",
-                ["part/0/mark", "part/0/label"],
-                ["part/1/mark", "part/1/label"],
-            ),
-            (
-                "a screen's steps",
-                ["step/0/mark", "step/0/label"],
-                ["step/1/mark", "step/1/label"],
-            ),
-        ];
-        for (place, [done_mark, done_label], [running_mark, running_label]) in rows {
-            assert_eq!(
-                against_its_label(&mut native, running_mark, running_label),
-                against_its_label(&mut native, done_mark, done_label),
-                "in {place}, the running mark stands where the done glyph does and its label starts where the done one does"
-            );
-        }
+        assert_eq!(
+            against_its_label(&mut native, "step/1/mark", "step/1/label"),
+            against_its_label(&mut native, "step/0/mark", "step/0/label"),
+            "the running mark stands where the done glyph does and its label starts where the done one does"
+        );
     }
 }

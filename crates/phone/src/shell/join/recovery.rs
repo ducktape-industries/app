@@ -1,9 +1,11 @@
-//! The recovery key on a touch screen, over the host's own account steps: the words typed to add this device, or
-//! once more on the account (`Step::Recover`), and a new key's words shown once, then three of them asked back
-//! (`Step::Phrase`).
+//! The recovery words on a touch screen, over the host's own account steps: an account's words typed to
+//! add this device, or once more on the account (`Step::Recover`), and a new key's to write down and check
+//! in place (`Step::Phrase`).
 
 use super::*;
 use ducktape_host::backend::Retype;
+
+const HIDDEN: &str = "\u{2022}\u{2022}\u{2022}\u{2022}";
 
 pub(super) struct Fields {
     phrase: Entity<InputState>,
@@ -40,8 +42,13 @@ impl Fields {
             subscriptions.push(cx.subscribe_in(
                 word,
                 window,
-                |this, _, event: &InputEvent, window, cx| {
-                    typed(this, event, Join::confirm, window, cx)
+                |this, _, event: &InputEvent, window, cx| match event {
+                    InputEvent::Change => {
+                        let answers = this.answers(cx);
+                        let account = this.shared.account.clone();
+                        account.update(cx, |account, cx| account.recovery_words_typed(answers, cx))
+                    }
+                    _ => typed(this, event, Join::confirm, window, cx),
                 },
             ));
         }
@@ -81,9 +88,12 @@ impl Join {
             .update(cx, |account, cx| account.recover_with(phrase, cx));
     }
 
+    fn answers(&self, cx: &App) -> [String; 3] {
+        std::array::from_fn(|nth| self.recovery.words[nth].read(cx).value().to_string())
+    }
+
     fn confirm(&mut self, cx: &mut Context<Self>) {
-        let answers: [String; 3] =
-            std::array::from_fn(|nth| self.recovery.words[nth].read(cx).value().to_string());
+        let answers = self.answers(cx);
         self.shared
             .account
             .update(cx, |account, cx| account.recovery_key_confirm(answers, cx));
@@ -106,10 +116,7 @@ impl Join {
 
     pub(super) fn recovery_moved(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let recovering = self.shown(cx) == Some(Step::Recover);
-        let quizzing = matches!(
-            *self.shared.screen.read(cx).get(),
-            Screen::Phrase { quiz: Some(_) }
-        );
+        let quizzing = self.shared.account.read(cx).get().quiz.is_some();
         let left = [(&self.recovery.phrase, recovering)]
             .into_iter()
             .chain(self.recovery.words.iter().map(|word| (word, quizzing)))
@@ -263,14 +270,81 @@ impl Join {
 
     pub(super) fn phrase_step(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let palette = look::palette(cx);
-        let quiz = match *self.shared.screen.read(cx).get() {
-            Screen::Phrase { quiz } => quiz,
-            _ => None,
+        let t = Tongue::of(cx);
+        let account = self.shared.account.read(cx).get();
+        let checking = account.quiz.is_some();
+        let title = match checking {
+            true => t.says("Fill in the three blanks", "빈칸 세 개를 채우세요"),
+            false => t.says("Write these words down", "이 단어들을 적어 두세요"),
         };
-        let body = match quiz {
-            None => self.phrase_sheet(palette, cx),
-            Some(asked) => self.phrase_quiz(asked, window, palette, cx),
+        let says = match (checking, account.recovery.open_messages) {
+            (true, _) => t.says(
+                "Look at your paper and fill in the three blanks. It finishes by itself once they are right.",
+                "적어 둔 종이를 보고 빈칸 세 개를 채우세요. 다 맞으면 저절로 끝납니다.",
+            ),
+            (false, true) => t.says(
+                "Write them on paper, in order. Whoever has these words can get into your account and open its old encrypted messages.",
+                "순서대로 종이에 적으세요. 이 단어를 가진 사람은 누구나 내 계정에 들어와 예전 암호화 메시지까지 열 수 있습니다.",
+            ),
+            (false, false) => t.says(
+                "Write them on paper, in order. Whoever has these words can get into your account.",
+                "순서대로 종이에 적으세요. 이 단어를 가진 사람은 누구나 내 계정에 들어올 수 있습니다.",
+            ),
         };
+        let act = match checking {
+            true => {
+                let again = t.says("See the words again", "단어 다시 보기");
+                button("join/phrase-show", again, Kind::Quiet, None, false, palette).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.shared
+                            .account
+                            .update(cx, |account, cx| account.phrase_show_again(cx))
+                    }),
+                )
+            }
+            false => {
+                let written = t.says("I wrote them down", "적어 두었습니다");
+                button(
+                    "join/phrase-done",
+                    written,
+                    Kind::Primary,
+                    None,
+                    false,
+                    palette,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.shared
+                        .account
+                        .update(cx, |account, cx| account.phrase_written_down(cx))
+                }))
+            }
+        };
+        let later = button(
+            "join/phrase-cancel",
+            t.says("Not now", "나중에"),
+            Kind::Quiet,
+            None,
+            false,
+            palette,
+        )
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.shared
+                .account
+                .update(cx, |account, cx| account.phrase_cancel(cx))
+        }));
+        let body = div()
+            .p(px(look::GUTTER))
+            .flex()
+            .flex_col()
+            .gap(px(look::gap::LG))
+            .child(
+                look::text(look::BIG_TITLE, FontWeight::MEDIUM, palette.foreground()).child(title),
+            )
+            .child(look::text(look::SECONDARY, FontWeight::NORMAL, palette.muted()).child(says))
+            .child(self.words_grid(window, palette, cx))
+            .children(self.words_status(palette, cx))
+            .child(act.w_full())
+            .child(later);
         let session = self.shared.session.read(cx).get();
         let header = header(session, palette, cx);
         div()
@@ -290,200 +364,120 @@ impl Join {
             )
     }
 
-    fn phrase_sheet(&self, palette: Palette, cx: &mut Context<Self>) -> Div {
+    fn words_grid(&self, window: &Window, palette: Palette, cx: &App) -> Stateful<Div> {
         let t = Tongue::of(cx);
-        let words: Vec<String> = self
-            .shared
-            .account
-            .read(cx)
+        let account = self.shared.account.read(cx);
+        let quiz = account.get().quiz;
+        let words: Vec<String> = account
             .phrase()
             .map(|phrase| phrase.split_whitespace().map(str::to_owned).collect())
             .unwrap_or_default();
-        let network = self.shared.session.read(cx).get().network.clone();
-        let open_messages = self.shared.account.read(cx).get().recovery.open_messages;
         let half = words.len().div_ceil(2).max(1);
-        let columns = words.chunks(half).enumerate().map(|(column, chunk)| {
-            div()
-                .flex_1()
-                .flex()
-                .flex_col()
-                .children(chunk.iter().enumerate().map(move |(row, word)| {
-                    div()
-                        .flex()
-                        .items_baseline()
-                        .gap(px(look::gap::MD))
-                        .py(px(look::gap::XS))
-                        .child(
-                            look::text(look::CAPTION, FontWeight::NORMAL, palette.muted())
-                                .font_family(ducktape_host::fonts::FAMILY_MONO)
-                                .w(px(24.))
-                                .child(format!("{}", column * half + row + 1)),
-                        )
-                        .child(
-                            look::text(look::BODY, FontWeight::NORMAL, palette.foreground())
-                                .child(word.clone()),
-                        )
-                }))
-        });
-        let sheet = div()
-            .id("join/phrase-words")
-            .control(Role::Group, t.says("Recovery key", "복구 키"))
-            .flex()
-            .gap(px(look::gap::LG))
-            .children(columns);
-        let done = button(
-            "join/phrase-done",
-            t.says("I wrote them down", "적어 두었습니다"),
-            Kind::Primary,
-            None,
-            false,
-            palette,
-        )
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.shared
-                .account
-                .update(cx, |account, cx| account.phrase_written_down(cx))
-        }));
-        let later = button(
-            "join/phrase-cancel",
-            t.says("Not now", "나중에"),
-            Kind::Quiet,
-            None,
-            false,
-            palette,
-        )
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.shared
-                .account
-                .update(cx, |account, cx| account.phrase_cancel(cx))
-        }));
+        let columns: Vec<Div> = words
+            .chunks(half)
+            .enumerate()
+            .map(|(column, chunk)| {
+                let cells = chunk.iter().enumerate();
+                let cells: Vec<Div> = cells
+                    .map(|(row, word)| {
+                        self.word(column * half + row, word, quiz, window, palette, cx)
+                    })
+                    .collect();
+                div().flex_1().min_w_0().flex().flex_col().children(cells)
+            })
+            .collect();
         div()
-            .p(px(look::GUTTER))
+            .id("join/phrase-words")
+            .control(Role::Group, t.says("Recovery words", "복구 단어"))
             .flex()
-            .flex_col()
             .gap(px(look::gap::LG))
-            .child(
-                look::text(look::BIG_TITLE, FontWeight::MEDIUM, palette.foreground())
-                    .child(t.says("Write these down", "이 단어들을 적어 두세요")),
-            )
-            .child(
-                look::text(look::SECONDARY, FontWeight::NORMAL, palette.muted()).child(
-                    match open_messages {
-                        true => t.says(
-                            format!(
-                                "In order, on paper. With them a new device joins your {network} \
-                                 account and opens your old encrypted messages when no other is at \
-                                 hand — and so can anyone holding them."
-                            ),
-                            format!(
-                                "순서대로 종이에 적으세요. 다른 기기가 없을 때 이 단어로 새 기기가 {network} 계정에 \
-                                 들어와 예전 암호화 메시지까지 열 수 있고, 단어를 가진 누구라도 그렇게 할 수 있습니다."
-                            ),
-                        ),
-                        false => t.says(
-                            format!(
-                                "In order, on paper. With them a new device joins your {network} \
-                                 account when no other is at hand — and so can anyone holding them."
-                            ),
-                            format!(
-                                "순서대로 종이에 적으세요. 다른 기기가 없을 때 이 단어로 새 기기가 {network} 계정에 \
-                                 들어올 수 있고, 단어를 가진 누구라도 그렇게 할 수 있습니다."
-                            ),
-                        ),
-                    },
-                ),
-            )
-            .child(sheet)
-            .child(
-                look::text(look::CAPTION, FontWeight::NORMAL, palette.muted())
-                    .child(t.says(
-                        "Nobody can recover them for you.",
-                        "누구도 대신 찾아 줄 수 없습니다.",
-                    )),
-            )
-            .child(done.w_full())
-            .child(later)
+            .children(columns)
     }
 
-    fn phrase_quiz(
+    fn word(
         &self,
-        asked: [usize; 3],
+        nth: usize,
+        word: &str,
+        quiz: Option<[usize; 3]>,
         window: &Window,
         palette: Palette,
-        cx: &mut Context<Self>,
+        cx: &App,
     ) -> Div {
-        let t = Tongue::of(cx);
-        let account = self.shared.account.read(cx).get();
-        let busy = account.busy;
-        let problem = (!account.error.is_empty()).then(|| account.error.of(t).clone());
-        let [a, b, c] = asked.map(|nth| nth + 1);
+        let number = look::text(look::CAPTION, FontWeight::NORMAL, palette.muted())
+            .font_family(ducktape_host::fonts::FAMILY_MONO)
+            .w(px(24.))
+            .flex_none()
+            .child((nth + 1).to_string());
+        let cell = div()
+            .min_h(px(look::HIT))
+            .flex()
+            .items_center()
+            .gap(px(look::gap::SM))
+            .child(number);
+        let blank = quiz.and_then(|asked| asked.iter().position(|asked| *asked == nth));
+        let Some(blank) = blank else {
+            let (said, color) = match quiz {
+                Some(_) => (HIDDEN.to_owned(), palette.muted()),
+                None => (word.to_owned(), palette.foreground()),
+            };
+            return cell.child(look::text(look::BODY, FontWeight::NORMAL, color).child(said));
+        };
         let ids = [
             "join/phrase-word-1",
             "join/phrase-word-2",
             "join/phrase-word-3",
         ];
-        let rows: Vec<Div> = (0..3)
-            .map(|nth| {
-                let word = &self.recovery.words[nth];
-                let focused = word.read(cx).focus_handle(cx).is_focused(window);
-                field(
-                    word,
-                    Keyboard::default(),
-                    ids[nth],
-                    t.says(
-                        format!("Word {}", asked[nth] + 1),
-                        format!("{}번째 단어", asked[nth] + 1),
-                    ),
-                    false,
-                    focused,
-                    false,
-                    palette,
-                )
-                .child(TextInput::element(&self.recovery.word_keys[nth]))
-            })
-            .collect();
-        let mut confirm = button(
-            "join/phrase-check",
-            t.says("Confirm", "확인"),
-            Kind::Primary,
-            None,
-            busy,
-            palette,
-        );
-        if !busy {
-            confirm = confirm.on_click(cx.listener(|this, _, _, cx| this.confirm(cx)));
-        }
-        let again = button(
-            "join/phrase-show",
-            t.says("See the words again", "단어 다시 보기"),
-            Kind::Quiet,
-            None,
+        let input = &self.recovery.words[blank];
+        let focused = input.read(cx).focus_handle(cx).is_focused(window);
+        let typed = field_box(
+            input,
+            Keyboard::default(),
+            ids[blank],
+            Tongue::of(cx).says(format!("Word {}", nth + 1), format!("{}번째 단어", nth + 1)),
+            false,
+            focused,
             false,
             palette,
+        );
+        let keys = TextInput::element(&self.recovery.word_keys[blank]);
+        cell.child(div().flex_1().min_w_0().child(typed).child(keys))
+    }
+
+    fn words_status(&self, palette: Palette, cx: &mut Context<Self>) -> Option<Div> {
+        let t = Tongue::of(cx);
+        let account = self.shared.account.read(cx);
+        let state = account.get();
+        if state.busy {
+            let adding = t.says(
+                "Adding the words to your account…",
+                "내 계정에 복구 단어를 더하는 중…",
+            );
+            return Some(
+                look::text(look::SECONDARY, FontWeight::NORMAL, palette.muted()).child(adding),
+            );
+        }
+        if state.error.is_empty() {
+            return None;
+        }
+        let problem = notice("join/problem", state.error.of(t).clone(), palette);
+        let again = account.words_match(&self.answers(cx)).then(|| {
+            button(
+                "join/phrase-check",
+                t.says("Try again", "다시 시도"),
+                Kind::Small,
+                None,
+                false,
+                palette,
+            )
+            .on_click(cx.listener(|this, _, _, cx| this.confirm(cx)))
+        });
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(look::gap::SM))
+                .child(problem)
+                .children(again),
         )
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.shared
-                .account
-                .update(cx, |account, cx| account.phrase_show_again(cx))
-        }));
-        div()
-            .p(px(look::GUTTER))
-            .flex()
-            .flex_col()
-            .gap(px(look::gap::LG))
-            .child(
-                look::text(look::BIG_TITLE, FontWeight::MEDIUM, palette.foreground())
-                    .child(t.says("Now, three of them", "이제 그중 세 단어")),
-            )
-            .child(
-                look::text(look::SECONDARY, FontWeight::NORMAL, palette.muted()).child(t.says(
-                    format!("Type words {a}, {b} and {c} from your paper."),
-                    format!("종이에 적은 {a}, {b}, {c}번째 단어를 입력하세요."),
-                )),
-            )
-            .children(rows)
-            .children(problem.map(|problem| notice("join/problem", problem, palette)))
-            .child(confirm.w_full())
-            .child(again)
     }
 }

@@ -7,6 +7,7 @@ use super::super::super::theme;
 use super::super::fields::TextField;
 use super::{Footer, LauncherLayer, LauncherScreen, closing, row, step_rows};
 use crate::a11y::Control as _;
+use ducktape_host::session::Entry;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -166,10 +167,21 @@ impl LauncherLayer {
                 .children(rows)
                 .into_any_element()
         });
+        let set_up = match self.founding.read(cx).entry() {
+            Entry::New => t.says("Set up a new node", "새 노드 설정"),
+            Entry::GoOn(None) => t.says(
+                "Go on founding your network",
+                "만들던 네트워크 이어서 만들기",
+            ),
+            Entry::GoOn(Some(network)) => t.says(
+                format!("Go on founding {network}"),
+                format!("{network} 이어서 만들기"),
+            ),
+        };
         let set_up = closing(
             [ink::link_running(
                 "set-up-node",
-                t.says("Set up a new node", "새 노드 설정"),
+                set_up,
                 self.on_founding(Founding::open),
                 false,
                 &ink,

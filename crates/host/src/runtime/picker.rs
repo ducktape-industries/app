@@ -280,13 +280,7 @@ pub(super) fn mount(view: &mut View, cx: &mut Context<Seat>) {
             kernel::spawn_keep(view, id, save, files);
             continue;
         }
-        let home = std::env::home_dir().unwrap_or_default();
-        let downloads = home.join("Downloads");
-        let folder = match downloads.is_dir() {
-            true => downloads,
-            false => home,
-        };
-        let prompt = cx.prompt_for_new_path(&folder, Some(&save.name));
+        let prompt = cx.prompt_for_new_path(&crate::files::downloads(), Some(&save.name));
         kernel::spawn_save(view, id, save, async move {
             match prompt.await {
                 Err(_) => Ok(None),

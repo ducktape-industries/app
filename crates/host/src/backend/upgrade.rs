@@ -152,6 +152,8 @@ async fn start(
         None => made_key(keyring).await?,
     };
     let (classical_key, moved_key) = (classical.public_key(), moved.public_key());
+    let pair = [&classical_key, &moved_key];
+    seat.seat_device_keys(pair.map(|key| hex_encode(key)).to_vec());
     let held = account_by_number(client, seat.network(), account, &*seat.query_signer()).await?;
     match step(held.keys(), &classical_key, &moved_key) {
         Step::Gone => {
@@ -195,8 +197,6 @@ async fn start(
         }
         Step::Remove => remove(client, seat.network(), account, classical).await?,
     }
-    let pair = [classical.public_key(), moved.public_key()];
-    seat.seat_device_keys(pair.iter().map(|key| hex_encode(key)).collect());
     seat.seat_key(moved).await;
     Ok(())
 }

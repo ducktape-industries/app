@@ -60,9 +60,9 @@ pub fn step(screen: Screen) -> Option<Step> {
         #[cfg(feature = "recovery")]
         Screen::Recover { .. } => Some(Step::Recover),
         #[cfg(feature = "recovery")]
-        Screen::Phrase { .. } => Some(Step::Phrase),
+        Screen::Phrase => Some(Step::Phrase),
         #[cfg(not(feature = "recovery"))]
-        Screen::Phrase { .. } | Screen::Recover { .. } => Some(Step::Node),
+        Screen::Phrase | Screen::Recover { .. } => Some(Step::Node),
         Screen::Connect | Screen::Unlock { .. } | Screen::Founding | Screen::Layout => {
             Some(Step::Node)
         }
@@ -162,7 +162,9 @@ impl Join {
             cx.observe_in(&shared.screen, window, |this, _, window, cx| {
                 this.screen_moved(window, cx)
             }),
-            cx.observe(&shared.account, |this, _, cx| this.account_moved(cx)),
+            cx.observe_in(&shared.account, window, |this, _, window, cx| {
+                this.account_moved(window, cx)
+            }),
             cx.observe(&shared.session, |_, _, cx| cx.notify()),
         ];
         let mut join = Self {
@@ -362,11 +364,15 @@ impl Join {
         cx.notify();
     }
 
-    fn account_moved(&mut self, cx: &mut Context<Self>) {
+    fn account_moved(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let code = &self.shared.account.read(cx).get().link_code;
         if !code.is_empty() && self.code.as_ref().is_none_or(|(shown, _)| shown != code) {
             self.code = Some((code.clone(), SystemTime::now()));
         }
+        #[cfg(feature = "recovery")]
+        self.recovery_moved(window, cx);
+        #[cfg(not(feature = "recovery"))]
+        let _ = window;
         cx.notify();
     }
 
@@ -1071,6 +1077,30 @@ pub(super) fn field(
     problem: bool,
     palette: Palette,
 ) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .child(
+            look::text(look::CAPTION, FontWeight::NORMAL, palette.muted())
+                .mb(px(look::gap::XS))
+                .child(label.clone()),
+        )
+        .child(field_box(
+            input, keys, id, label, mono, focused, problem, palette,
+        ))
+}
+
+#[allow(clippy::too_many_arguments, reason = "one box, every field")]
+pub(super) fn field_box(
+    input: &Entity<InputState>,
+    keys: Keyboard,
+    id: &'static str,
+    label: Words,
+    mono: bool,
+    focused: bool,
+    problem: bool,
+    palette: Palette,
+) -> Stateful<Div> {
     let (edge, thick) = match (problem, focused) {
         (true, _) => (palette.danger(), 2.),
         (false, true) => (palette.foreground(), 2.),
@@ -1082,40 +1112,30 @@ pub(super) fn field(
     };
     let focus = input.clone();
     div()
+        .id(id)
+        .debug_selector(move || id.to_owned())
+        .control(Role::Group, label)
+        .min_h(px(look::CONTROL))
         .flex()
-        .flex_col()
+        .items_center()
+        .px(px(look::gap::LG - (thick - 1.)))
+        .border(px(thick))
+        .border_color(edge)
+        .bg(palette.background())
+        .on_click(move |_, window, cx| {
+            if focus.read(cx).focus_handle(cx).is_focused(window) {
+                keyboard(window, Some(keys));
+            } else {
+                focus.update(cx, |input, cx| input.focus(window, cx));
+            }
+        })
         .child(
-            look::text(look::CAPTION, FontWeight::NORMAL, palette.muted())
-                .mb(px(look::gap::XS))
-                .child(label.clone()),
-        )
-        .child(
-            div()
-                .id(id)
-                .debug_selector(move || id.to_owned())
-                .control(Role::Group, label)
-                .min_h(px(look::CONTROL))
-                .flex()
-                .items_center()
-                .px(px(look::gap::LG - (thick - 1.)))
-                .border(px(thick))
-                .border_color(edge)
-                .bg(palette.background())
-                .on_click(move |_, window, cx| {
-                    if focus.read(cx).focus_handle(cx).is_focused(window) {
-                        keyboard(window, Some(keys));
-                    } else {
-                        focus.update(cx, |input, cx| input.focus(window, cx));
-                    }
-                })
-                .child(
-                    Input::new(input)
-                        .appearance(false)
-                        .font_family(face)
-                        .text_size(px(role.size()))
-                        .py_0()
-                        .px_0(),
-                ),
+            Input::new(input)
+                .appearance(false)
+                .font_family(face)
+                .text_size(px(role.size()))
+                .py_0()
+                .px_0(),
         )
 }
 

@@ -198,7 +198,7 @@ fn sign_in_screens_keep_secret_fields_out_of_the_ax_value(cx: &mut TestAppContex
             account.seed(state, Some(words), None, cx);
         });
     });
-    set_screen(&view, Screen::Phrase { quiz: None }, &mut native);
+    set_screen(&view, Screen::Phrase, &mut native);
     let nodes = native.update(draw);
     let sheet = nodes
         .as_array()

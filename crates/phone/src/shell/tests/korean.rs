@@ -148,10 +148,7 @@ fn every_join_step_speaks_korean(cx: &mut TestAppContext) {
         Screen::Connect,
         Screen::Unlock { awaiting: false },
         Screen::Unlock { awaiting: true },
-        Screen::Phrase { quiz: None },
-        Screen::Phrase {
-            quiz: Some([0, 1, 2]),
-        },
+        Screen::Phrase,
         Screen::Recover { retype: None },
         Screen::Recover {
             retype: Some(Retype::OpenMessages),

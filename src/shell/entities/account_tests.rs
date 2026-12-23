@@ -41,8 +41,7 @@ fn step(screen: Screen) -> &'static str {
         Screen::Connect => "Connect",
         Screen::Unlock { awaiting: false } => "Unlock",
         Screen::Unlock { awaiting: true } => "Unlock/awaiting",
-        Screen::Phrase { quiz: None } => "Phrase",
-        Screen::Phrase { quiz: Some(_) } => "Phrase/quiz",
+        Screen::Phrase => "Phrase",
         Screen::Recover { .. } => "Recover",
         Screen::Account {
             step: AccountStep::Name,
@@ -67,6 +66,18 @@ fn fresh(cx: &mut TestAppContext) -> (Entity<Account>, Entity<Slice<Screen>>) {
 
 fn shown(screen: &Entity<Slice<Screen>>, cx: &mut TestAppContext) -> &'static str {
     step(screen.read_with(cx, |screen, _| *screen.get()))
+}
+
+fn stands(
+    account: &Entity<Account>,
+    screen: &Entity<Slice<Screen>>,
+    cx: &mut TestAppContext,
+) -> &'static str {
+    let asked = account.read_with(cx, |account, _| account.get().quiz.is_some());
+    match (shown(screen, cx), asked) {
+        ("Phrase", true) => "Phrase/quiz",
+        (step, _) => step,
+    }
 }
 
 fn state(account: &Entity<Account>, cx: &mut TestAppContext) -> super::AccountState {
@@ -481,7 +492,8 @@ fn every_onboarding_transition(cx: &mut TestAppContext) {
                 "Desk" if !picked => "Layout",
                 then => then,
             };
-            assert_eq!(shown(&screen, cx), then, "{name}, layout picked: {picked}");
+            let stands = stands(&account, &screen, cx);
+            assert_eq!(stands, then, "{name}, layout picked: {picked}");
         }
     }
 }
@@ -948,7 +960,7 @@ fn a_key_this_device_moves_keeps_the_recovery_words_and_only_another_key_signs_i
     };
     seated(0xcd, cx);
     assert_eq!(
-        shown(&screen, cx),
+        stands(&account, &screen, cx),
         "Phrase/quiz",
         "the words left the screen as they were written down"
     );

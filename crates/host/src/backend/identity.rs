@@ -7,6 +7,7 @@
 
 use ducktape_locale::{Phrase, phrase};
 use identity::Op;
+use noded_client::hex::hex_encode;
 pub use noded_client::identity::Holds;
 use noded_client::identity::{Invited, node_error, rejected};
 use noded_client::landing::{Landed, Landing, land};
@@ -59,14 +60,20 @@ pub async fn holds(
     noded_client::identity::holds(client, network, key, last, &*signer).await
 }
 
-pub async fn keys_held(
+pub async fn key_elsewhere(
     client: &RpcClient,
     seat: &NetworkSeat,
     account: u64,
-) -> Result<usize, Phrase> {
-    let (network, signer) = (seat.network(), seat.query_signer());
-    let held = noded_client::identity::account_by_number(client, network, account, &*signer);
-    Ok(held.await?.keys().len())
+    signer: &str,
+) -> Result<bool, Phrase> {
+    let (network, reader) = (seat.network(), seat.query_signer());
+    let held = noded_client::identity::account_by_number(client, network, account, &*reader);
+    Ok(elsewhere(held.await?.keys(), &seat.device_keys(), signer))
+}
+
+fn elsewhere(held: &[identity::Key], device: &[String], signer: &str) -> bool {
+    let here = |key: &String| key == signer || device.contains(key);
+    held.iter().any(|key| !here(&hex_encode(&key.key)))
 }
 
 pub async fn foreign(
@@ -223,5 +230,26 @@ async fn settled(
             "네트워크의 답이 돌아오지 않아 이미 처리됐을 수도 있습니다. 다시 시도하기 전에 확인해 주세요.",
         ))),
         Landed::Unsigned(unsigned) => Err(Unlanded::Refused(unsigned.0)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_key_that_moves_on_this_device_is_no_key_elsewhere() {
+        let key = |byte: u8| identity::Key {
+            scheme: abi::Scheme::Ed25519,
+            key: vec![byte; 32],
+            label: None,
+            added_at: 0,
+        };
+        let named = |byte: u8| hex_encode(&[byte; 32]);
+        let device = [named(1), named(2)];
+        assert!(!elsewhere(&[key(1)], &[], &named(1)));
+        let stopped_halfway = [key(1), key(2)];
+        assert!(!elsewhere(&stopped_halfway, &device, &named(1)));
+        assert!(elsewhere(&[key(2), key(3)], &device, &named(2)));
     }
 }

@@ -175,6 +175,8 @@ pub const HOST: &str = "ducktape";
 
 /// The first part of the tag of the host's notice that an account has one key, its chain after it.
 pub(crate) const ONLY_KEY: &str = "only-key/";
+pub(crate) const FOUNDER_KEY: &str = "founder-key/";
+pub(crate) const NODE_KEY: &str = "node-key/";
 
 pub(super) const DEVICE_ROW_ID_BIT: u64 = 1 << 63;
 
@@ -225,7 +227,14 @@ impl Entry {
     /// The chain whose account the host's notice says has one key, which opens the making of a recovery key there.
     pub fn opens_recovery_key(&self) -> Option<&str> {
         let tag = self.host().then_some(self.tag.as_str())?;
-        tag.strip_prefix(ONLY_KEY)
+        let only_key = tag.strip_prefix(ONLY_KEY);
+        only_key.or_else(|| tag.strip_prefix(FOUNDER_KEY))
+    }
+
+    pub fn opens_node_key(&self) -> Option<(&str, &Path)> {
+        let tag = self.host().then_some(self.tag.as_str())?;
+        let (network, key) = tag.strip_prefix(NODE_KEY)?.split_once('/')?;
+        Some((network, Path::new(key)))
     }
 }
 
@@ -667,8 +676,12 @@ impl Center {
 
     /// The host's row under `tag` taken out: what it said holds no more.
     pub fn withdraw_host(&mut self, tag: &str) {
+        self.withdraw_host_where(|entry| entry.tag == tag)
+    }
+
+    pub(crate) fn withdraw_host_where(&mut self, over: impl Fn(&Entry) -> bool) {
         let before = self.device.len();
-        self.device.retain(|entry| entry.tag != tag);
+        self.device.retain(|entry| !over(entry));
         if self.device.len() != before {
             self.device_moved();
         }

@@ -3,7 +3,7 @@
 
 use std::fmt;
 
-use ducktape_founding::{Consent, Next, Press, named, next};
+use ducktape_founding::{Consent, Next, Press, Unnamed, named, next};
 use ducktape_locale::Tongue;
 use noded_client::wire::Waiting;
 use noded_client::wire::setup::{Input, InputKind, Named, Reply};
@@ -57,7 +57,7 @@ pub struct Given {
 /// What the person is shown when the founding waits on them.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Shown<'a> {
-    Details,
+    Details(Option<Unnamed>),
     Stopped(&'a str),
     /// A question.
     Input(&'a Input),
@@ -116,9 +116,9 @@ pub fn step<'a>(waiting: &'a Waiting, at: At, held: &'a [Consent], given: &'a Gi
         Next::Begin => match (given.found.as_deref(), given.user.as_deref()) {
             (Some(network), Some(user)) => match named(network, user) {
                 Ok(named) => Step::Name(named),
-                Err(why) => Step::Stop(why.of(Tongue::English).to_string()),
+                Err(why) => Step::Show(Shown::Details(Some(why))),
             },
-            _ => Step::Show(Shown::Details),
+            _ => Step::Show(Shown::Details(None)),
         },
         Next::Stopped(why) => Step::Show(Shown::Stopped(why)),
         Next::OpenDesk => Step::OpenDesk,
@@ -165,9 +165,10 @@ fn answered<'a>(input: &'a Input, at: At, given: &'a Given) -> Option<Step<'a>> 
             InputKind::Text { .. } | InputKind::Open { .. } | InputKind::Secret,
             Answer::Text(text),
         ) => Some(Step::Reply(Reply::Text(text.clone()))),
-        (InputKind::Choose { .. }, Answer::Chosen(ids)) => {
-            Some(Step::Reply(Reply::Chosen(ids.clone())))
-        }
+        (
+            InputKind::Choose { .. } | InputKind::Open { .. } | InputKind::Secret,
+            Answer::Chosen(ids),
+        ) => Some(Step::Reply(Reply::Chosen(ids.clone()))),
         _ => None,
     }
 }
@@ -267,7 +268,7 @@ mod tests {
     }
 
     #[test]
-    fn a_page_and_a_secret_are_answered_as_text_for_their_own_state_only() {
+    fn a_page_and_a_secret_take_text_or_another_way_for_their_own_state_only() {
         let back = "http://127.0.0.1:1455/auth/callback?code=7&state=s";
         let page = asked(InputKind::Open {
             url: "https://example.com/authorize".to_owned(),
@@ -283,9 +284,13 @@ mod tests {
         let later = At { seen: 4, ..AT };
         let shown = step(&secret, later, &[], &keyed);
         assert!(matches!(shown, Step::Show(Shown::Input(_))));
-        let chosen = answering(AT, Answer::Chosen(vec!["claude".to_owned()]));
+        let another = vec!["claude".to_owned()];
+        let chosen = answering(AT, Answer::Chosen(another.clone()));
+        let replied = Step::Reply(Reply::Chosen(another));
+        assert_eq!(step(&page, AT, &[], &chosen), replied);
+        assert_eq!(step(&secret, AT, &[], &chosen), replied);
         assert!(matches!(
-            step(&page, AT, &[], &chosen),
+            step(&text(), AT, &[], &chosen),
             Step::Show(Shown::Input(_))
         ));
     }
@@ -318,12 +323,19 @@ mod tests {
             (named.network.as_str(), named.name.as_str()),
             ("pond", "Ada")
         );
-        let shown = Step::Show(Shown::Details);
+        let shown = Step::Show(Shown::Details(None));
         assert_eq!(step(&start, AT, &[], &naming(Some("pond"), None)), shown);
         assert_eq!(step(&start, AT, &[], &naming(None, Some("Ada"))), shown);
         let unnamed = naming(Some("pond"), Some(" "));
         let blank = step(&start, AT, &[], &unnamed);
-        assert_eq!(blank, Step::Stop("Enter your name first.".to_owned()));
+        let asked_again = |why| Step::Show(Shown::Details(Some(why)));
+        assert_eq!(blank, asked_again(Unnamed::Founder));
+        let refused = naming(Some("My Net"), Some("Ada"));
+        assert_eq!(
+            step(&start, AT, &[], &refused),
+            asked_again(Unnamed::Label),
+            "a name the node would refuse is asked again"
+        );
     }
 
     #[test]
@@ -405,7 +417,10 @@ mod tests {
             Step::Show(Shown::Stopped("full"))
         );
         assert_eq!(step(&stopped, later, &[], &open), Step::OpenDesk);
-        assert_eq!(step(&start, later, &[], &open), Step::Show(Shown::Details));
+        assert_eq!(
+            step(&start, later, &[], &open),
+            Step::Show(Shown::Details(None))
+        );
     }
 
     #[test]

@@ -2,6 +2,7 @@
 //! the node; a page that holds no account shows the launcher's account step, where one is created or this browser is linked.
 //! Its service worker (`www/sw.js`), which feeds videos, is registered as the page starts; `push` registers its own.
 
+use crate::shell::Shell;
 use ducktape_host::contract::{Boot, Inbound, OsServices, Signal};
 use ducktape_host::session::Shared;
 use ducktape_web_store::idb::{self, Update};
@@ -167,6 +168,7 @@ fn renderer() -> gpui_kit::web::WebBackendPreference {
 
 async fn boot() {
     let setup = crate::node::setup_asked();
+    let shell = Shell::of(crate::os::touch_is_the_primary_pointer(), setup.is_some());
     let node = match setup {
         Some(_) => Some(crate::node::origin()),
         None => crate::node::served().await,
@@ -190,13 +192,15 @@ async fn boot() {
     platform.on_graphics_unavailable(|error| show_stopped(&format!("{error:#}")));
     let http = Arc::new(platform.fetch_http_client());
     let application = Application::with_platform(platform).with_http_client(http);
-    let application = match crate::os::touch_is_the_primary_pointer() {
-        true => application.with_assets(ducktape_phone::assets::PhoneAssets(Box::new(
+    let application = match shell {
+        Shell::Phone => application.with_assets(ducktape_phone::assets::PhoneAssets(Box::new(
             crate::icons::PageIcons,
         ))),
-        false => application.with_assets(crate::icons::PageIcons),
+        Shell::Desk => application.with_assets(crate::icons::PageIcons),
     };
-    let handle = application.run_embedded(move |cx: &mut App| launch(node, path, disk, setup, cx));
+    let os = crate::os::WebOs::new(disk, shell);
+    let handle =
+        application.run_embedded(move |cx: &mut App| launch(node, path, os, setup, shell, cx));
     APP.with(|app| *app.borrow_mut() = Some(handle));
 }
 
@@ -229,8 +233,9 @@ fn follow_visibility(inbound: Inbound) {
 fn launch(
     node: Option<String>,
     path: String,
-    disk: crate::os::disk::WebDisk,
+    os: crate::os::WebOs,
     setup: Option<String>,
+    shell: Shell,
     cx: &mut App,
 ) {
     gpui_kit::init(cx);
@@ -246,7 +251,7 @@ fn launch(
         );
     }
     ducktape_host::theme::configure_native_theme(cx);
-    let os: Arc<dyn OsServices> = Arc::new(crate::os::WebOs::new(disk));
+    let os: Arc<dyn OsServices> = Arc::new(os);
     ducktape_host::contract::install(os.clone());
     let links = opened_by(&path);
     let node =
@@ -257,14 +262,14 @@ fn launch(
         open: |_, _| {},
     };
     let device = Arc::new(crate::push::Browser);
-    let (shared, inbound) = match crate::os::touch_is_the_primary_pointer() {
-        true => {
+    let (shared, inbound) = match shell {
+        Shell::Phone => {
             let started = ducktape_phone::shell::started(boot.os, boot.runner, device, node, cx);
             ducktape_phone::shell::open_window(cx);
             links.into_iter().for_each(ducktape_phone::os::link);
             started
         }
-        false => {
+        Shell::Desk => {
             let opened = ducktape_app::desk(boot, node.clone(), links, cx);
             if let (Some(code), Some(node)) = (setup, node) {
                 set_up_by_the_link(&opened.0, node, code, cx);

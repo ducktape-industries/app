@@ -248,6 +248,35 @@ async fn add_words(
     account: u64,
     recovery: &dyn Signer,
 ) -> Result<(), Phrase> {
+    let held = || account_of(client, seat, recovery.public_key());
+    let add = admit_words(client, seat, device, account, recovery);
+    added(account, held, add).await
+}
+
+async fn added<H>(
+    account: u64,
+    held: impl Fn() -> H,
+    add: impl Future<Output = Result<(), Phrase>>,
+) -> Result<(), Phrase>
+where
+    H: Future<Output = Result<Option<u64>, Phrase>>,
+{
+    let Err(refused) = add.await else {
+        return Ok(());
+    };
+    match held().await {
+        Ok(Some(holder)) if holder == account => Ok(()),
+        _ => Err(refused),
+    }
+}
+
+async fn admit_words(
+    client: &RpcClient,
+    seat: &NetworkSeat,
+    device: Vec<u8>,
+    account: u64,
+    recovery: &dyn Signer,
+) -> Result<(), Phrase> {
     let admitted = admission(
         client,
         seat.network(),
@@ -446,6 +475,20 @@ mod tests {
         assert!(words_of_phrase("not words").is_err());
         assert!(!is_a_recovery_phrase("not words"));
         assert_eq!(join::fingerprint(&Signer::public_key(&a.moved)).len(), 9);
+    }
+
+    #[tokio::test]
+    async fn words_whose_answer_was_lost_are_added_once_the_account_holds_them_and_never_on_another()
+     {
+        let refused = || Err(Phrase::as_is("spent"));
+        let tries = async |holder: Option<u64>, add: Result<(), Phrase>| {
+            let held = || std::future::ready(Ok(holder));
+            added(7, held, std::future::ready(add)).await
+        };
+        assert_eq!(tries(None, Ok(())).await, Ok(()));
+        assert_eq!(tries(Some(7), refused()).await, Ok(()), "landed after all");
+        assert_eq!(tries(None, refused()).await, refused());
+        assert_eq!(tries(Some(9), refused()).await, refused());
     }
 
     #[test]

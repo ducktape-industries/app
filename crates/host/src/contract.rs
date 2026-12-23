@@ -449,6 +449,15 @@ pub trait LocalNode: Send + Sync {
         workspace: PathBuf,
         stopped: bool,
     ) -> rt::Fut<'static, Result<(), Phrase>>;
+    /// Keeps that the person has yet to be told what a copy of the key of the node in `workspace`
+    /// is for, or that they were.
+    fn keep_key_untold(
+        &self,
+        workspace: PathBuf,
+        untold: bool,
+    ) -> rt::Fut<'static, Result<(), Phrase>>;
+    /// The file that holds the key of the node in `workspace`, the one that votes for its network.
+    fn node_key(&self, workspace: &std::path::Path) -> PathBuf;
 }
 
 /// Opening the app at login, which the OS keeps: its record is the setting.
@@ -482,6 +491,9 @@ pub struct Kept {
     pub network: Result<Option<(String, u64)>, Phrase>,
     /// The person stopped its node; it stays stopped until they start it.
     pub stopped: bool,
+    /// Its node founded the network, and the person has yet to be told to copy its key, which
+    /// helps once another computer holds the network too.
+    pub key_untold: bool,
 }
 
 /// What `ducktape start` printed.

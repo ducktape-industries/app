@@ -12,6 +12,8 @@ mod os;
 mod page;
 #[cfg(target_family = "wasm")]
 mod push;
+#[cfg(any(test, target_family = "wasm"))]
+mod shell;
 #[cfg(target_family = "wasm")]
 mod tab;
 #[cfg(target_family = "wasm")]

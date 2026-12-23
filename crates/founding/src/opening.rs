@@ -19,7 +19,7 @@ pub enum Arrival {
 
 pub struct Lookup<'a> {
     pub chain: &'a str,
-    pub signer: &'a str,
+    pub signers: &'a [String],
     pub account: Option<bool>,
     pub failure: Option<&'a Phrase>,
 }
@@ -32,7 +32,7 @@ impl Opening {
         chain: String,
         previous: Option<&Self>,
     ) -> Result<Self, Phrase> {
-        let consented = network == consent.network && founded == consent.founded;
+        let consented = consent.is_for(network, founded);
         let changed = previous.is_some_and(|old| old.chain != chain);
         let wrong = !consented || changed || chain.is_empty();
         if wrong {
@@ -63,10 +63,10 @@ impl Opening {
         if let Some(error) = lookup.failure {
             return Arrival::Stopped(error.clone());
         }
-        if lookup.signer.is_empty() {
+        if lookup.signers.is_empty() {
             return Arrival::Waiting;
         }
-        if lookup.signer != self.signer {
+        if !lookup.signers.contains(&self.signer) {
             return Arrival::Stopped(phrase(
                 "This device opened a different key from the founder's.",
                 "이 기기가 창립자 키가 아닌 다른 키를 열었습니다.",
@@ -106,17 +106,19 @@ mod tests {
             chain: "pond-a".into(),
             signer: "05".into(),
         };
-        let read = |chain, signer, account, failure| {
+        let read_as = |signers: &[&str], chain, account, failure| {
+            let signers: Vec<String> = signers.iter().map(|key| (*key).to_owned()).collect();
             opening.arrival(
                 Some("pond-a"),
                 Lookup {
                     chain,
-                    signer,
+                    signers: &signers,
                     account,
                     failure,
                 },
             )
         };
+        let read = |chain, signer, account, failure| read_as(&[signer], chain, account, failure);
         assert_eq!(read("pond-b", "05", Some(true), None), Arrival::Waiting);
         assert!(matches!(
             read("pond-a", "06", Some(true), None),
@@ -130,5 +132,9 @@ mod tests {
         );
         assert_eq!(read("pond-a", "05", Some(false), None), Arrival::NoAccount);
         assert_eq!(read("pond-a", "05", Some(true), None), Arrival::Desk);
+        let moved = read_as(&["05", "06"], "pond-a", Some(true), None);
+        assert_eq!(moved, Arrival::Desk, "the founder's device moved its key");
+        let unseated = read_as(&[], "pond-a", Some(true), None);
+        assert_eq!(unseated, Arrival::Waiting);
     }
 }

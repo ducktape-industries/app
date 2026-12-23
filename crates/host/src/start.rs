@@ -156,6 +156,7 @@ mod tests {
             Opened::Link { .. } => "link",
             Opened::Updates => "updates",
             Opened::RecoveryKey { .. } => "recovery key",
+            Opened::NodeKey { .. } => "node key",
         });
     }
 

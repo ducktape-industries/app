@@ -14,7 +14,7 @@
 //! show, and go with them.
 //!
 //! What other entities do for it follows through events: a notice
-//! (`AccountEvent::Done`, `Toast`), Help opened greeted for a new
+//! (`AccountEvent::Done` or `Failed`, `Toast`), Help opened greeted for a new
 //! account or a network's founder (`Welcome`, `Windows`), "Add a device…" closing once approved
 //! (`Approved`, `Windows`), an account whose one key this device may clear
 //! (`OnlyKeyMayGo`, `telling`).
@@ -40,6 +40,8 @@ pub struct AccountState {
     /// a phrase, the account, a passkey, "Add a device…". Cleared by the
     /// next keystroke or try.
     pub error: Phrase,
+    /// Which of a new recovery key's words are asked back.
+    pub quiz: Option<[usize; 3]>,
     /// "Add a device…": the joining key's fingerprint, once found.
     pub approve: Option<String>,
     /// The code this device waits under for another to approve it.
@@ -52,6 +54,7 @@ pub struct AccountState {
     pub guest_signs_with_home_key: bool,
     pub askable: Option<AskableAgents>,
     pub recovery: backend::RecoveryWords,
+    pub recovery_made: bool,
     pub keys_kept: KeysKept,
 }
 
@@ -145,6 +148,7 @@ pub struct Visit {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AccountEvent {
     Done(Phrase),
+    Failed(Phrase),
     /// A new account, or a founder once the team started: Help opens on
     /// the desk, in front, greeting it.
     Welcome,
@@ -154,6 +158,13 @@ pub enum AccountEvent {
     Deleted,
     /// Whether the account's one key is on a device that may clear it.
     OnlyKeyMayGo(bool),
+    /// A founder wrote the recovery words down, before there is an account to add them to.
+    WordsWritten,
+}
+
+struct KeyMove {
+    ended: async_channel::Receiver<()>,
+    _moving: Task<()>,
 }
 
 #[derive(PartialEq)]
@@ -168,6 +179,7 @@ pub struct Account {
     prefs: Entity<Slice<Prefs>>,
     known: Entity<Known>,
     phrase: Option<Secret>,
+    phrase_from: Screen,
     client: backend::RpcClient,
     keys: backend::KeySeats,
     seat: backend::NetworkSeat,
@@ -178,15 +190,15 @@ pub struct Account {
     call: Option<Task<()>>,
     link: Option<Task<()>>,
     passkey: Option<Task<()>>,
-    key_move: Option<Task<()>>,
+    key_move: Option<KeyMove>,
     recovery_read: Option<Task<()>>,
     key_moved_from: String,
     opened_keys: Option<crate::contract::NetworkKeys>,
     unanswered: Option<Unanswered>,
     guest: Option<Visit>,
     holds_key: bool,
-    /// A key of this device and whether its account has it alone, once its keys are counted.
-    one_key: Option<(String, bool)>,
+    /// The key this device signs with, and whether its account holds one that is not this device's, once read.
+    elsewhere: Option<(String, bool)>,
     recovery_key_due: bool,
 }
 
@@ -209,6 +221,7 @@ impl Account {
             prefs,
             known,
             phrase: None,
+            phrase_from: Screen::Desk,
             client: backend::rpc_client(""),
             seat: keys.of("", ""),
             keys,
@@ -226,7 +239,7 @@ impl Account {
             unanswered: None,
             guest: None,
             holds_key: false,
-            one_key: None,
+            elsewhere: None,
             recovery_key_due: false,
         }
     }
@@ -414,6 +427,7 @@ impl Account {
         );
         if self.state.signer_key() != shown {
             self.unanswered = None;
+            self.put_words_away(cx);
         }
         match key {
             backend::KeySeat::Open(_) => self.opened(cx),
@@ -433,8 +447,22 @@ impl Account {
         else {
             return false;
         };
+        self.signing_beside(shown).contains(seated)
+    }
+
+    fn signing_beside(&self, key: &str) -> Vec<String> {
         let device = self.seat.device_keys();
-        [shown, seated].iter().all(|key| device.contains(key))
+        match device.iter().any(|held| held == key) {
+            true => device,
+            false => vec![key.to_owned()],
+        }
+    }
+
+    pub(super) fn signers(&self) -> Vec<String> {
+        match self.state.signer_key() {
+            "" => Vec::new(),
+            seated => self.signing_beside(seated),
+        }
     }
 
     /// Everything that belonged to the network being left: its seated key
@@ -460,7 +488,7 @@ impl Account {
         self.seat.unseat(cx.entity_id().as_u64());
         self.seat = self.keys.of("", "");
         self.keyring.clear();
-        self.one_key = None;
+        self.elsewhere = None;
         self.recovery_key_due = false;
         self.approve_code.clear();
         self.approve_found = None;
@@ -532,12 +560,20 @@ impl Account {
         self.tell_an_only_key(cx);
     }
 
-    fn tell_an_only_key(&mut self, cx: &mut Context<Self>) {
+    fn key_elsewhere(&self) -> Option<bool> {
         let seated = self.state.signer_key();
-        let counted = self.one_key.as_ref().filter(|(key, _)| key == seated);
-        let may_go = match (self.state.keys_kept, counted.map(|(_, one)| *one)) {
-            (KeysKept::Kept, _) | (_, Some(false)) => false,
-            (KeysKept::MayGo, Some(true)) => true,
+        let read = self.elsewhere.as_ref().filter(|(key, _)| key == seated);
+        read.map(|(_, elsewhere)| *elsewhere)
+    }
+
+    pub(super) fn holds_key_elsewhere(&self) -> bool {
+        self.key_elsewhere() == Some(true)
+    }
+
+    fn tell_an_only_key(&mut self, cx: &mut Context<Self>) {
+        let may_go = match (self.state.keys_kept, self.key_elsewhere()) {
+            (KeysKept::Kept, _) | (_, Some(true)) => false,
+            (KeysKept::MayGo, Some(false)) => true,
             (KeysKept::Asking, _) | (KeysKept::MayGo, None) => return,
         };
         cx.emit(AccountEvent::OnlyKeyMayGo(may_go));
@@ -863,25 +899,30 @@ impl Account {
         let work = async move {
             backend::upgrade::move_key(&client, &seat, &keyring, account, opened_keys).await
         };
-        self.key_move = Some(spawn_on_runtime(cx, work, move |this, moved, cx| {
+        let (move_runs_while_held, ended) = async_channel::bounded::<()>(1);
+        let moving = spawn_on_runtime(cx, work, move |this, moved, cx| {
+            drop(move_runs_while_held);
             if let Err(error) = moved {
                 tracing::info!(target: "ducktape::app", error = %error.of(Tongue::English), "this device stays on its classical key")
             }
-            this.count_keys(account, cx);
+            this.look_elsewhere(account, cx);
             this.read_recovery_words(cx);
-        }));
+        });
+        self.key_move = Some(KeyMove {
+            ended,
+            _moving: moving,
+        });
     }
 
-    fn count_keys(&mut self, account: u64, cx: &mut Context<Self>) {
-        if self.state.keys_kept == KeysKept::Kept {
-            return;
-        }
+    fn look_elsewhere(&mut self, account: u64, cx: &mut Context<Self>) {
         let (client, seat) = (self.client(), self.seat.clone());
         let key = self.state.signer_key().to_owned();
-        let work = async move { backend::identity::keys_held(&client, &seat, account).await };
-        spawn_on_runtime(cx, work, |this, held, cx| match held {
-            Ok(held) => {
-                this.one_key = Some((key, held == 1));
+        let signer = key.clone();
+        let work =
+            async move { backend::identity::key_elsewhere(&client, &seat, account, &signer).await };
+        spawn_on_runtime(cx, work, |this, elsewhere, cx| match elsewhere {
+            Ok(elsewhere) => {
+                this.elsewhere = Some((key, elsewhere));
                 this.tell_an_only_key(cx);
             }
             Err(error) => {
@@ -943,15 +984,32 @@ impl Account {
     /// "Make a recovery key…": its words, to write down.
     pub fn recovery_key_start(&mut self, phrase: Secret, cx: &mut Context<Self>) {
         let _timed = timed();
+        let from = self.screen(cx);
+        let shown = self.phrase.is_some() & matches!(from, Screen::Phrase | Screen::Founding);
+        if shown {
+            return;
+        }
+        self.words_shown(phrase, cx);
+        if from != Screen::Phrase {
+            self.phrase_from = from;
+            self.show(Screen::Phrase, cx)
+        }
+    }
+
+    /// The words of a founding under way, drawn on its own screen, which the account does not hold yet.
+    pub fn words_shown(&mut self, phrase: Secret, cx: &mut Context<Self>) {
+        if self.phrase.as_ref() == Some(&phrase) {
+            return;
+        }
         self.clear_error(cx);
         self.phrase = Some(phrase);
+        self.edit(|state| state.quiz = None, cx);
         cx.notify();
-        self.show(Screen::Phrase { quiz: None }, cx);
     }
 
     pub fn phrase_cancel(&mut self, cx: &mut Context<Self>) {
         let _timed = timed();
-        if matches!(self.screen(cx), Screen::Phrase { .. }) {
+        if self.screen(cx) == Screen::Phrase {
             self.drop_call(cx);
         }
         self.leave_phrase(cx);
@@ -962,7 +1020,7 @@ impl Account {
         let _timed = timed();
         if let Some(phrase) = &self.phrase {
             let quiz = Some(quiz_positions(phrase.split_whitespace().count()));
-            self.show(Screen::Phrase { quiz }, cx);
+            self.edit(|state| state.quiz = quiz, cx);
         }
         self.clear_error(cx);
     }
@@ -972,24 +1030,25 @@ impl Account {
     /// lands it); `None` when they do not match, the step saying so.
     pub fn phrase_check(&mut self, answers: [String; 3], cx: &mut Context<Self>) -> Option<Secret> {
         let _timed = timed();
-        let (Screen::Phrase { quiz: Some(asked) }, Some(phrase)) = (self.screen(cx), &self.phrase)
-        else {
-            return None;
-        };
-        if self.state.busy {
-            return None;
-        }
-        if !quiz_matches(phrase, asked, &answers) {
-            self.fail(
-                ducktape_locale::phrase(
-                    "Those words don't match your phrase. Check them, or show the phrase again.",
-                    "단어가 맞지 않습니다. 확인하거나 단어를 다시 보세요.",
-                ),
-                cx,
+        let asked = self.phrase.clone().filter(|_| self.state.quiz.is_some());
+        let adding = self.state.busy & (self.screen(cx) != Screen::Founding);
+        let phrase = asked.filter(|_| !adding)?;
+        if !self.words_match(&answers) {
+            let wrong = ducktape_locale::phrase(
+                "Those words are not the ones you were shown. Look at your paper, or see the words again.",
+                "보여 드린 단어와 다릅니다. 종이를 확인하거나 단어를 다시 보세요.",
             );
+            self.fail(wrong, cx);
             return None;
         }
-        Some(phrase.clone())
+        Some(phrase)
+    }
+
+    pub fn words_match(&self, answers: &[String; 3]) -> bool {
+        match (&self.phrase, self.state.quiz) {
+            (Some(phrase), Some(asked)) => quiz_matches(phrase, asked, answers),
+            _ => false,
+        }
     }
 
     pub fn recovery_key_added(&mut self, added: Result<(), Phrase>, cx: &mut Context<Self>) {
@@ -998,34 +1057,49 @@ impl Account {
         self.edit(|state| state.busy = false, cx);
         match added {
             Ok(()) => {
-                self.one_key = Some((self.state.signer_key().to_owned(), false));
-                self.tell_an_only_key(cx);
+                self.words_added(cx);
                 self.leave_phrase(cx);
                 cx.emit(AccountEvent::Done(phrase(
                     "Recovery key added. Keep the paper somewhere safe.",
                     "복구 키를 추가했습니다. 종이를 안전한 곳에 보관하세요.",
                 )));
             }
-            Err(error) => self.fail(error, cx),
+            Err(error) => match self.phrase.is_some() {
+                true => self.fail(error, cx),
+                false => cx.emit(AccountEvent::Failed(noded_client::words::because(
+                    "The recovery key was not added",
+                    "복구 키를 추가하지 못했습니다",
+                    &error,
+                ))),
+            },
         }
+    }
+
+    pub fn words_added(&mut self, cx: &mut Context<Self>) {
+        self.edit(|state| state.recovery_made = true, cx);
+        self.elsewhere = Some((self.state.signer_key().to_owned(), true));
+        self.tell_an_only_key(cx);
     }
 
     /// "See the words again": the sheet, and the quiz starts over.
     pub fn phrase_show_again(&mut self, cx: &mut Context<Self>) {
         let _timed = timed();
-        if matches!(self.screen(cx), Screen::Phrase { .. }) {
-            self.show(Screen::Phrase { quiz: None }, cx);
-        }
+        self.edit(|state| state.quiz = None, cx);
         self.clear_error(cx);
     }
 
     fn leave_phrase(&mut self, cx: &mut Context<Self>) {
-        if matches!(self.screen(cx), Screen::Phrase { .. }) {
-            self.show(Screen::Desk, cx);
+        if self.screen(cx) == Screen::Phrase {
+            self.show(self.phrase_from, cx);
         }
+        self.put_words_away(cx);
+    }
+
+    pub fn put_words_away(&mut self, cx: &mut Context<Self>) {
         if self.phrase.take().is_some() {
             cx.notify();
         }
+        self.edit(|state| state.quiz = None, cx);
         self.clear_error(cx);
     }
 
@@ -1093,17 +1167,53 @@ impl Account {
     }
 
     #[cfg(feature = "recovery")]
+    pub fn recovery_words_typed(&mut self, answers: [String; 3], cx: &mut Context<Self>) {
+        self.clear_error(cx);
+        if self.words_match(&answers) {
+            self.recovery_key_confirm(answers, cx);
+        }
+    }
+
+    #[cfg(feature = "recovery")]
     pub fn recovery_key_confirm(&mut self, answers: [String; 3], cx: &mut Context<Self>) {
         let Some(phrase) = self.phrase_check(answers, cx) else {
             return;
         };
-        let (client, network) = (self.client(), self.seat.clone());
-        let work =
-            async move { backend::recovery::add_recovery_key(&client, &network, &phrase).await };
-        let call = spawn_on_runtime(cx, work, |this, added, cx| {
+        if self.screen(cx) == Screen::Founding {
+            return cx.emit(AccountEvent::WordsWritten);
+        }
+        let adding = self.adding_words(phrase);
+        let call = spawn_on_runtime(cx, adding, |this, added, cx| {
             this.recovery_key_added(added, cx)
         });
         self.begin_call(call, cx);
+    }
+
+    pub fn adding_words(&self, phrase: Secret) -> rt::Fut<'static, Result<(), Phrase>> {
+        let moving = self.key_move.as_ref().map(|moving| moving.ended.clone());
+        let add = self.add_words(phrase);
+        Box::pin(async move {
+            if let Some(ended) = moving {
+                let _ = ended.recv().await;
+            }
+            add.await
+        })
+    }
+
+    #[cfg(feature = "recovery")]
+    fn add_words(&self, phrase: Secret) -> rt::Fut<'static, Result<(), Phrase>> {
+        let (client, seat) = (self.client(), self.seat.clone());
+        Box::pin(async move { backend::recovery::add_recovery_key(&client, &seat, &phrase).await })
+    }
+
+    #[cfg(not(feature = "recovery"))]
+    fn add_words(&self, _phrase: Secret) -> rt::Fut<'static, Result<(), Phrase>> {
+        Box::pin(async {
+            Err(phrase(
+                "This app makes no recovery words.",
+                "이 앱은 복구 단어를 만들지 않습니다.",
+            ))
+        })
     }
 
     #[cfg(feature = "recovery")]
@@ -1682,6 +1792,25 @@ mod tests {
             normalize_bip39_case_and_whitespace("  Canoe\n Pond\tFOREST  "),
             "canoe pond forest"
         );
+    }
+
+    #[cfg(feature = "recovery")]
+    #[gpui_kit::test]
+    fn words_join_only_once_this_devices_own_move_has_ended(cx: &mut gpui_kit::TestAppContext) {
+        use futures::FutureExt as _;
+        let session = cx.update(super::super::tests::session);
+        let (_, account, _) = session.read_with(cx, |session, _| session.parts());
+        let words = || "four words of it".to_owned().into();
+        let mut adding = account.update(cx, |account, cx| {
+            account.seed_network("", "pond", "a keyring");
+            let key = backend::KeySeat::Open("05".repeat(32));
+            account.edit(|state| state.key = key, cx);
+            account.resolved("", &"05".repeat(32), Some((4, "ada".to_owned())), cx);
+            account.adding_words(words())
+        });
+        assert!((&mut adding).now_or_never().is_none(), "the move goes on");
+        cx.run_until_parked();
+        assert!(adding.now_or_never().is_some_and(|added| added.is_err()));
     }
 
     #[test]

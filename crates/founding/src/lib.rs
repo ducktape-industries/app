@@ -13,7 +13,9 @@ use noded_client::{Asked, Client, Error, SignError, Signer, words};
 use serde_json::Value;
 
 pub use account::account;
-pub use next::{Consent, FOUNDED_ALREADY, Next, Press, keyed, moved, named, next, over, signed};
+pub use next::{
+    Consent, FOUNDED_ALREADY, Next, Press, Unnamed, keyed, moved, named, next, over, signed,
+};
 pub use setup::{Heard, Said, asking, tell, watch};
 
 /// The network a step acts on, the key that signs for it and the app's services it reads through.

@@ -38,6 +38,7 @@ pub(super) struct Ink {
     pub(super) warning_ground: Hsla,
     pub(super) ok: Hsla,
     pub(super) agent_ground: Hsla,
+    pub(super) card: Hsla,
 }
 
 impl Ink {
@@ -75,6 +76,10 @@ impl Ink {
             warning_ground: colour(palette.warning_soft),
             ok: colour(palette.success),
             agent_ground: colour(palette.agent_soft),
+            card: colour(match dark {
+                true => palette.surface_raised,
+                false => palette.background,
+            }),
         }
     }
 }
@@ -267,30 +272,42 @@ pub(super) fn radio_mark(picked: bool) -> &'static str {
 pub(super) fn radio_button(
     id: impl Into<ElementId>,
     text: Words,
+    says: Words,
     picked: bool,
     pick: impl Fn(&mut App) + 'static,
     ink: &Ink,
 ) -> AnyElement {
-    let button = sans(500, 15.)
-        .id(id)
-        .control(Role::RadioButton, text.clone())
-        .aria_toggled(picked.into())
-        .h(px(tall(44.)))
-        .px(px(18.))
+    let (lit, weight) = match picked {
+        true => (ink.ink, 600),
+        false => (ink.muted, 500),
+    };
+    let told = div()
+        .min_w_0()
         .flex()
-        .flex_shrink_0()
-        .items_center()
+        .flex_col()
+        .gap(px(2.))
+        .child(sans(weight, 15.).text_color(ink.ink).child(text.clone()))
+        .child(
+            sans(400, 13.)
+                .line_height(px(13. * 1.55))
+                .text_color(ink.muted)
+                .child(says.clone()),
+        );
+    let button = div()
+        .id(id)
+        .control(Role::RadioButton, text)
+        .aria_description(says)
+        .aria_toggled(picked.into())
+        .flex()
+        .items_baseline()
         .gap(px(10.))
-        .border(px(1.5))
-        .border_color(ink.ink)
-        .text_color(ink.ink)
         .cursor_pointer()
         .on_click(move |_, _, cx| {
             cx.stop_propagation();
             pick(cx)
         })
-        .child(icon(radio_mark(picked), ink.ink))
-        .child(text);
+        .child(sans(500, 15.).child(on_the_line(icon(radio_mark(picked), lit))))
+        .child(told);
     crate::a11y::keyboard(button, ink.ring(false)).into_any_element()
 }
 

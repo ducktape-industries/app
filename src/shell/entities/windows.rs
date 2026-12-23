@@ -512,7 +512,11 @@ impl Windows {
                         .update(cx, |overlays, cx| overlays.close(Overlay::Approve, cx));
                 }
             }
-            AccountEvent::Done(_) | AccountEvent::Deleted | AccountEvent::OnlyKeyMayGo(_) => {}
+            AccountEvent::Done(_)
+            | AccountEvent::Failed(_)
+            | AccountEvent::Deleted
+            | AccountEvent::OnlyKeyMayGo(_)
+            | AccountEvent::WordsWritten => {}
         }
     }
 
@@ -3292,6 +3296,27 @@ impl Windows {
         net.account.update(cx, wanted);
     }
 
+    fn copy_node_key(&mut self, network: &str, key: std::path::PathBuf, cx: &mut Context<Self>) {
+        let nodes = self.common.local_nodes.clone();
+        let copying = nodes.update(cx, |nodes, cx| nodes.copy_key(network, key, cx));
+        cx.spawn(async move |this, cx| {
+            let copied = copying.await;
+            let _ = this.update(cx, |this, cx| match copied {
+                Ok(true) => {
+                    let saved = phrase(
+                        "A copy of the node's key is saved.",
+                        "노드 키의 사본을 저장했습니다.",
+                    );
+                    let toast = &this.common.toast;
+                    toast.update(cx, |toast, cx| toast.done(saved, cx));
+                }
+                Ok(false) => {}
+                Err(why) => this.refused(why, cx),
+            });
+        })
+        .detach();
+    }
+
     fn seat_opens(
         &mut self,
         on: &Net,
@@ -3671,6 +3696,10 @@ impl Windows {
             } => self.open_in(chain, &link, opens_in, cx),
             Opened::RecoveryKey { chain, opens_in } => {
                 self.make_recovery_key(&chain, opens_in, cx);
+                None
+            }
+            Opened::NodeKey { network, key } => {
+                self.copy_node_key(&network, key, cx);
                 None
             }
             Opened::Updates => {

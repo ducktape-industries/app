@@ -69,6 +69,10 @@ impl NativeInput {
         }
     }
 
+    pub(in crate::shell) fn focus(&self, window: &mut Window, cx: &mut gpui_kit::App) {
+        self.state.update(cx, |state, cx| state.focus(window, cx));
+    }
+
     pub(in crate::shell) fn focused(&self, window: &Window, cx: &gpui_kit::App) -> bool {
         use gpui_kit::Focusable as _;
         self.state.read(cx).focus_handle(cx).is_focused(window)

@@ -36,15 +36,16 @@ pub use account::{
 };
 pub use chain::Chain;
 pub use founding::{
-    Attached, Choice, Course, Founded, Founding, FoundingState, Heard, Input, InputKind, NodeAt,
-    Part, Progress, Stage, Step, Waiting, courses,
+    Arrived, Attached, Choice, Choosing, Course, Entry, Founded, Founding, FoundingState, Heard,
+    Input, InputKind, NodeAt, Part, Progress, Stage, Step, Unnamed, Waiting, WordsStand, courses,
+    named,
 };
 pub use halo::{
     Halo, HaloState, Hosted, Refused as HaloRefused, Ruled, Run as HaloRun, Slot, Switch,
 };
 pub use known::{Known, KnownState};
 pub use local_nodes::{
-    LocalNodes, LocalNodesShown, NodeRun, Why as StopWhy, forgotten as node_forgotten,
+    KeySettled, LocalNodes, LocalNodesShown, NodeRun, Why as StopWhy, forgotten as node_forgotten,
     removed as node_removed,
 };
 pub use networks::{
@@ -136,6 +137,7 @@ impl Common {
             cx.new(|cx| LocalNodes::new(prefs, cx))
         };
         LocalNodes::keep(local_nodes.clone(), cx);
+        telling::follow_nodes(&local_nodes, center.clone(), cx);
         Self {
             toast,
             prefs,
@@ -218,6 +220,11 @@ impl Net {
             .toast
             .update(cx, |toast, cx| toast.follow(&session, &account, cx));
         telling::follow_account(&account, common.center.clone(), common.toast.clone(), cx);
+        {
+            let (nodes, center) = (&common.local_nodes, common.center.clone());
+            telling::follow_founding(&founding, &account, nodes, center.clone(), cx);
+            telling::follow_members(&chain, &account, nodes, center, cx);
+        }
         let trails = cx.new(|_| Trails::default());
         let seats = {
             let network = network.clone();

@@ -16,6 +16,12 @@ pub struct Consent {
     pub key: Vec<u8>,
 }
 
+impl Consent {
+    pub fn is_for(&self, network: &str, founded: u64) -> bool {
+        self.network == network && self.founded == founded
+    }
+}
+
 /// What the app does next.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Next<'a> {
@@ -85,16 +91,36 @@ impl<'a> Next<'a> {
     }
 }
 
-pub fn named(network: &str, name: &str) -> Result<Named, Phrase> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unnamed {
+    Network,
+    Label,
+    Founder,
+}
+
+impl Unnamed {
+    pub fn said(self) -> Phrase {
+        match self {
+            Self::Network => phrase("Name the network first.", "먼저 네트워크 이름을 지으세요."),
+            Self::Label => phrase(
+                "A network's name is lowercase letters, digits and - only, like my-network.",
+                "네트워크 이름에는 영어 소문자, 숫자, -만 쓸 수 있습니다. 예: my-network",
+            ),
+            Self::Founder => phrase("Enter your name first.", "먼저 이름을 입력하세요."),
+        }
+    }
+}
+
+pub fn named(network: &str, name: &str) -> Result<Named, Unnamed> {
     let (network, name) = (network.trim(), name.trim());
     if network.is_empty() {
-        return Err(phrase(
-            "Name the network first.",
-            "먼저 네트워크 이름을 지으세요.",
-        ));
+        return Err(Unnamed::Network);
+    }
+    if ducklink::network_label(network).is_err() {
+        return Err(Unnamed::Label);
     }
     if name.is_empty() {
-        return Err(phrase("Enter your name first.", "먼저 이름을 입력하세요."));
+        return Err(Unnamed::Founder);
     }
     Ok(Named {
         level: LEVEL,
@@ -337,16 +363,19 @@ mod tests {
             (named.network.as_str(), named.name.as_str()),
             ("pond", "Ada")
         );
-        assert_eq!(
-            super::named(" ", "Ada"),
-            Err(phrase(
-                "Name the network first.",
-                "먼저 네트워크 이름을 지으세요.",
-            ))
-        );
-        assert_eq!(
-            super::named("pond", ""),
-            Err(phrase("Enter your name first.", "먼저 이름을 입력하세요.",))
-        );
+        assert_eq!(super::named(" ", "Ada"), Err(Unnamed::Network));
+        assert_eq!(super::named("pond", ""), Err(Unnamed::Founder));
+    }
+
+    #[test]
+    fn a_name_the_nodes_genesis_would_refuse_is_refused_before_it_is_sent() {
+        for refused in ["My Net", "Pond", "pond_1", "연못", "pond.net"] {
+            assert_eq!(
+                super::named(refused, "Ada"),
+                Err(Unnamed::Label),
+                "{refused}"
+            );
+        }
+        assert!(super::named("my-net-2", "Ada").is_ok());
     }
 }

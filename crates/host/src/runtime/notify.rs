@@ -78,12 +78,12 @@ mod settings;
 #[cfg(test)]
 mod tests;
 
-#[cfg(feature = "ui")]
-pub(crate) use center::ONLY_KEY;
 pub use center::{
     CenterHandle, EntriesRev, Entry, HOST, Notice, NoticeAnswer, NoticeKind, UnreadItem, center,
     wall,
 };
+#[cfg(feature = "ui")]
+pub(crate) use center::{FOUNDER_KEY, NODE_KEY, ONLY_KEY};
 pub use settings::{
     OpensIn, Permission, Settings, carry_permissions, not_now, save_banners, save_in_front,
     save_other_network, set_permission,
@@ -651,6 +651,10 @@ pub enum Opened {
         chain: String,
         opens_in: Option<OpensIn>,
     },
+    NodeKey {
+        network: String,
+        key: std::path::PathBuf,
+    },
 }
 
 /// What opens what a banner click names: the shell's `Boot::open`, which
@@ -707,13 +711,17 @@ pub fn opened(click: Click) -> Option<Opened> {
 }
 
 /// What a row of `chain`'s log opens: the host's update notice Settings ›
-/// Updates, its notice of an only key the making of another, its other
-/// rows nothing; a view's row its link (or its view's seat) on that
-/// chain's network.
+/// Updates, its notices of an only key the making of another and of a
+/// node's key the saving of a copy, its other rows nothing; a view's row
+/// its link (or its view's seat) on that chain's network.
 pub fn row_opens(chain: String, entry: Entry, opens_in: Option<OpensIn>) -> Option<Opened> {
     if let Some(chain) = entry.opens_recovery_key() {
         let chain = chain.to_owned();
         return Some(Opened::RecoveryKey { chain, opens_in });
+    }
+    if let Some((network, key)) = entry.opens_node_key() {
+        let (network, key) = (network.to_owned(), key.to_owned());
+        return Some(Opened::NodeKey { network, key });
     }
     match (entry.opens_updates(), entry.host()) {
         (true, _) => Some(Opened::Updates),

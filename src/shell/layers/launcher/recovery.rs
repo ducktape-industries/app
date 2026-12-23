@@ -1,14 +1,19 @@
-//! The launcher's recovery-key screens: an account's words typed to add this device, or once more on the
-//! account for what they do not do yet (`recover`); a new key's words shown once (`phrase`), then three of
-//! them asked back (`phrase_check`).
+//! The launcher's recovery screens: an account's words typed to add this device, or once more on the account
+//! for what they do not do yet (`recover`), and a new key's words to write down (`phrase`), whose sheet
+//! (`words_sheet`) a founding draws too.
 
 use super::super::super::entities::{Account, Progress};
 use super::super::super::ink::{self, *};
 use super::super::fields::TextField;
-use super::{Footer, LauncherLayer, LauncherScreen, row, step_rows};
+use super::{Footer, LauncherLayer, LauncherScreen, narrow, row, step_rows};
 use crate::a11y::Control as _;
 use ducktape_host::backend::Retype;
+use ducktape_host::locale::{Tongue, Words};
 use gpui_kit::*;
+
+const WORD_H: f32 = 36.;
+
+const HIDDEN: &str = "\u{2022}\u{2022}\u{2022}\u{2022}";
 
 impl LauncherLayer {
     pub(super) fn recover(
@@ -17,7 +22,7 @@ impl LauncherLayer {
         window: &mut Window,
         cx: &App,
     ) -> AnyElement {
-        let t = ducktape_host::locale::Tongue::of(cx);
+        let t = Tongue::of(cx);
         let account = self.account.read(cx).get();
         let ink = Ink::of(
             ducktape_host::theme::chosen(cx),
@@ -128,198 +133,235 @@ impl LauncherLayer {
     }
 
     pub(super) fn phrase(&self, window: &mut Window, cx: &App) -> AnyElement {
-        let t = ducktape_host::locale::Tongue::of(cx);
+        let t = Tongue::of(cx);
         let ink = Ink::of(
             ducktape_host::theme::chosen(cx),
             self.prefs.read(cx).get().dark(),
         );
-        let phrase = self
-            .account
-            .read(cx)
-            .phrase()
-            .map_or("", |phrase| phrase.as_str());
-        let words: Vec<&str> = phrase.split_whitespace().collect();
-        let per_column = words.len().div_ceil(3).max(1);
-        let columns = words.chunks(per_column).enumerate().map(|(column, chunk)| {
-            div()
-                .flex_1()
-                .flex()
-                .flex_col()
-                .children(chunk.iter().enumerate().map(|(row, word)| {
-                    div()
-                        .flex()
-                        .items_baseline()
-                        .gap(px(10.))
-                        .py(px(6.))
-                        .border_b_1()
-                        .border_color(ink.line)
-                        .child(
-                            mono(400, 12.)
-                                .text_color(ink.muted)
-                                .w(px(18.))
-                                .child(format!("{}", column * per_column + row + 1)),
-                        )
-                        .child(sans(400, 15.).child(word.to_string()))
-                }))
-        });
-        let sheet = crate::a11y::private(
-            div()
-                .id("phrase")
-                .control(
-                    Role::Group,
-                    ducktape_host::locale::Words::as_is(phrase.to_owned()),
-                )
-                .flex()
-                .gap(px(24.))
-                .children(columns),
-        );
-        let done = ink::button(
-            "phrase-done",
-            t.says("I wrote them down", "적어 두었습니다"),
-            Kind::Primary,
-            self.on_account(Account::phrase_written_down),
+        let checking = self.account.read(cx).get().quiz.is_some();
+        let (headline, kind) = match checking {
+            true => (
+                t.says("Fill in the three blanks", "빈칸 세 개를 채우세요"),
+                Kind::Secondary,
+            ),
+            false => (
+                t.says("Write these words down", "이 단어들을 적어 두세요"),
+                Kind::Primary,
+            ),
+        };
+        let not_now = ink::button(
+            "phrase-cancel",
+            t.says("Not now", "나중에"),
+            Kind::Secondary,
+            self.on_account(Account::phrase_cancel),
             false,
             &ink,
         );
-        let warning = ink::note(
-            "phrase-warning",
-            t.says(
-                "Nobody can recover them for you.",
-                "누구도 대신 찾아 줄 수 없습니다.",
-            ),
-            ink.muted,
-        );
-        let not_now = link_running(
-            "phrase-cancel",
-            t.says("Not now", "나중에"),
-            self.on_account(Account::phrase_cancel),
-            true,
-            &ink,
-        );
+        let footer = Footer {
+            links: vec![not_now],
+            actions: vec![self.words_act(kind, cx, &ink)],
+            ..Footer::default()
+        };
         self.frame(
             LauncherScreen {
                 id: "recovery",
-                caption: t.says("Twenty-four words, on paper.", "종이에 적은 24단어."),
+                caption: Words::as_is(self.session.read(cx).get().network.clone()),
                 now: None,
-                footer: Footer {
-                    links: vec![not_now],
-                    nudge: Some(t.says("Next: three of them, to check.", "다음: 확인을 위해 그중 세 단어.")),
-                    actions: vec![done],
-                    ..Footer::default()
-                },
-                label: t.says("Recovery key", "복구 키"),
-                headline: t.says("Write these down", "이 단어들을 적어 두세요"),
-                lead: Some({
-                    let network = &self.session.read(cx).get().network;
-                    match self.account.read(cx).get().recovery.open_messages {
-                        true => t.says(
-                            format!("In order, on paper. With them a new device joins your {network} account and opens your old encrypted messages when no other is at hand — and so can anyone holding them."),
-                            format!("순서대로 종이에 적으세요. 다른 기기가 없을 때 이 단어로 새 기기가 {network} 계정에 들어와 예전 암호화 메시지까지 열 수 있고, 단어를 가진 누구라도 그렇게 할 수 있습니다."),
-                        ),
-                        false => t.says(
-                            format!("In order, on paper. With them a new device joins your {network} account when no other is at hand — and so can anyone holding them."),
-                            format!("순서대로 종이에 적으세요. 다른 기기가 없을 때 이 단어로 새 기기가 {network} 계정에 들어올 수 있고, 단어를 가진 누구라도 그렇게 할 수 있습니다."),
-                        ),
-                    }
-                }),
-                body: vec![sheet.into_any_element(), warning.into_any_element()],
+                footer,
+                label: t.says("Recovery words", "복구 단어"),
+                headline,
+                lead: Some(self.words_lead(cx)),
+                body: self.words_sheet(window, cx, &ink).into_iter().collect(),
             },
             window,
             cx,
         )
     }
 
-    pub(super) fn phrase_check(
+    pub(super) fn words_lead(&self, cx: &App) -> Words {
+        let t = Tongue::of(cx);
+        let account = self.account.read(cx).get();
+        match (account.quiz, account.recovery.open_messages) {
+            (Some(_), _) => t.says(
+                "Look at your paper and fill in the three blanks. It finishes by itself once they are right.",
+                "적어 둔 종이를 보고 빈칸 세 개를 채우세요. 다 맞으면 저절로 끝납니다.",
+            ),
+            (None, true) => t.says(
+                "Write them on paper, in order. Whoever has these words can get into your account and open its old encrypted messages.",
+                "순서대로 종이에 적으세요. 이 단어를 가진 사람은 누구나 내 계정에 들어와 예전 암호화 메시지까지 열 수 있습니다.",
+            ),
+            (None, false) => t.says(
+                "Write them on paper, in order. Whoever has these words can get into your account.",
+                "순서대로 종이에 적으세요. 이 단어를 가진 사람은 누구나 내 계정에 들어올 수 있습니다.",
+            ),
+        }
+    }
+
+    pub(super) fn words_act(&self, kind: Kind, cx: &App, ink: &Ink) -> AnyElement {
+        let t = Tongue::of(cx);
+        let account = self.account.read(cx).get();
+        match account.quiz {
+            Some(_) => ink::button(
+                "phrase-show",
+                t.says("See the words again", "단어 다시 보기"),
+                Kind::Secondary,
+                self.on_account(Account::phrase_show_again),
+                Press::from(account.busy),
+                ink,
+            ),
+            None => ink::button(
+                "phrase-done",
+                t.says("I wrote them down", "적어 두었습니다"),
+                kind,
+                self.on_account(Account::phrase_written_down),
+                false,
+                ink,
+            ),
+        }
+    }
+
+    pub(super) fn words_sheet(
         &self,
-        asked: [usize; 3],
         window: &mut Window,
         cx: &App,
-    ) -> AnyElement {
-        let t = ducktape_host::locale::Tongue::of(cx);
-        let account = self.account.read(cx).get();
-        let ink = Ink::of(
-            ducktape_host::theme::chosen(cx),
-            self.prefs.read(cx).get().dark(),
-        );
-        let keys = ["phrase-word-1", "phrase-word-2", "phrase-word-3"];
-        let [a, b, c] = asked.map(|nth| nth + 1);
-        let rows: Vec<_> = (self.fields.words.iter().zip(keys))
-            .zip(asked)
-            .map(|((word, key), nth)| {
-                let input = word.input(
-                    key,
-                    TextField {
-                        label: t.says(format!("Word {}", nth + 1), format!("{}번째 단어", nth + 1)),
-                        private: true,
-                        error: None,
-                        size: 15.,
-                    },
-                    cx,
-                );
-                let focused = word.focused(window, cx);
-                field(
-                    SharedString::from(format!("{key}-label")),
-                    t.says(format!("Word {}", nth + 1), format!("{}번째 단어", nth + 1)),
-                    field_box(input, focused, ink.field, 44., &ink).into_any_element(),
-                    None,
-                    &ink,
-                )
-                .into_any_element()
-            })
-            .collect();
-        let confirming = Vec::from_iter(account.busy.then(|| {
-            row(
-                t.says("Adding the recovery key", "복구 키 추가하는 중"),
-                t.says("Signed by this device", "이 기기가 서명함"),
-                Progress::Running,
-            )
-        }));
-        let form = div()
+        ink: &Ink,
+    ) -> Option<AnyElement> {
+        let t = Tongue::of(cx);
+        let account = self.account.read(cx);
+        let error = &account.get().error;
+        let phrase = account.phrase().map(|phrase| phrase.as_str());
+        let Some(phrase) = phrase else {
+            let failed = !error.is_empty();
+            return failed.then(|| alert("words-error", error.of(t).clone(), ink));
+        };
+        let quiz = account.get().quiz;
+        let words: Vec<&str> = phrase.split_whitespace().collect();
+        let across = match narrow(window) {
+            true => 2,
+            false => 4,
+        };
+        let down = words.len().div_ceil(across).max(1);
+        let columns = words.chunks(down).enumerate().map(|(column, chunk)| {
+            let cells: Vec<_> = chunk
+                .iter()
+                .enumerate()
+                .map(|(row, word)| self.word(column * down + row, word, quiz, window, cx, ink))
+                .collect();
+            div().flex_1().min_w_0().flex().flex_col().children(cells)
+        });
+        let columns: Vec<_> = columns.collect();
+        let name = match quiz {
+            Some(_) => t.says("Recovery words", "복구 단어"),
+            None => Words::as_is(phrase.to_owned()),
+        };
+        let grid = div()
+            .id("phrase")
+            .control(Role::Group, name)
+            .flex()
+            .gap(px(20.))
+            .children(columns);
+        let grid = match quiz {
+            Some(_) => grid,
+            None => crate::a11y::private(grid),
+        };
+        let sheet = div()
             .flex()
             .flex_col()
             .gap(px(14.))
-            .children(rows)
-            .children(
-                (!account.error.is_empty())
-                    .then(|| alert("unlock-error", account.error.of(t).clone(), &ink)),
-            )
-            .children(step_rows(&confirming, &ink));
-        let confirm = ink::button(
-            "phrase-check",
-            t.says("Confirm", "확인"),
-            Kind::Primary,
-            self.check_phrase(),
-            account.busy,
-            &ink,
-        );
-        let again = link_running(
-            "phrase-show",
-            t.says("See the words again", "단어 다시 보기"),
-            self.on_account(Account::phrase_show_again),
-            true,
-            &ink,
-        );
-        let prompt = t.says(
-            format!("Type words {a}, {b} and {c} from your paper."),
-            format!("종이에 적은 {a}, {b}, {c}번째 단어를 입력하세요."),
-        );
-        self.frame(
-            LauncherScreen {
-                id: "recovery-check",
-                caption: t.says("Twenty-four words, on paper.", "종이에 적은 24단어."),
-                now: None,
-                footer: Footer {
-                    links: vec![again],
-                    actions: vec![confirm],
-                    ..Footer::default()
-                },
-                label: t.says("Recovery key · check", "복구 키 · 확인"),
-                headline: t.says("Now, three of them", "이제 그중 세 단어"),
-                lead: Some(prompt),
-                body: vec![form.into_any_element()],
-            },
-            window,
-            cx,
+            .child(grid)
+            .children(self.words_status(cx, ink));
+        Some(sheet.into_any_element())
+    }
+
+    fn word(
+        &self,
+        nth: usize,
+        word: &str,
+        quiz: Option<[usize; 3]>,
+        window: &mut Window,
+        cx: &App,
+        ink: &Ink,
+    ) -> Div {
+        let number = mono(400, 12.)
+            .text_color(ink.muted)
+            .w(px(20.))
+            .flex_none()
+            .child((nth + 1).to_string());
+        let cell = div()
+            .h(px(WORD_H))
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .child(number);
+        let blank = quiz.and_then(|asked| asked.iter().position(|asked| *asked == nth));
+        let Some(blank) = blank else {
+            let shown = match quiz {
+                Some(_) => sans(400, 15.).text_color(ink.muted).child(HIDDEN),
+                None => sans(400, 15.).truncate().child(word.to_owned()),
+            };
+            return cell.border_b_1().border_color(ink.line).child(shown);
+        };
+        let keys = ["phrase-word-1", "phrase-word-2", "phrase-word-3"];
+        let label =
+            Tongue::of(cx).says(format!("Word {}", nth + 1), format!("{}번째 단어", nth + 1));
+        let field = &self.fields.words[blank];
+        let typed = TextField {
+            label,
+            private: true,
+            error: None,
+            size: 15.,
+        };
+        let input = field.input(keys[blank], typed, cx);
+        let focused = field.focused(window, cx);
+        cell.child(
+            field_box(input, focused, ink.field, 38., ink)
+                .px(px(8.))
+                .flex_1()
+                .min_w_0(),
         )
+    }
+
+    fn words_status(&self, cx: &App, ink: &Ink) -> Option<AnyElement> {
+        let t = Tongue::of(cx);
+        let account = self.account.read(cx);
+        let state = account.get();
+        if state.busy {
+            let adding = t.says(
+                "Adding the words to your account",
+                "내 계정에 복구 단어를 더하는 중",
+            );
+            let status = div().id("words-adding").flex().items_center().gap(px(8.));
+            let status = crate::a11y::live(
+                status,
+                Role::Status,
+                accesskit::Live::Polite,
+                adding.clone(),
+            )
+            .child(spinner("adding", ink.muted))
+            .child(sans(400, 13.).text_color(ink.muted).child(adding));
+            return Some(status.into_any_element());
+        }
+        if state.error.is_empty() {
+            return None;
+        }
+        let right = account.words_match(&self.answers(cx));
+        let again = right.then(|| {
+            ink::button(
+                "words-again",
+                t.says("Try again", "다시 시도"),
+                Kind::Small,
+                self.check_phrase(),
+                false,
+                ink,
+            )
+        });
+        let status = div()
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap(px(8.))
+            .child(alert("words-error", state.error.of(t).clone(), ink))
+            .children(again);
+        Some(status.into_any_element())
     }
 }
