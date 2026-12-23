@@ -201,7 +201,7 @@ pub use profiler::*;
 pub use queue::{PriorityQueueReceiver, PriorityQueueSender};
 pub use refineable::*;
 pub use scene::*;
-pub use scroll_gesture::{ScrollOffer, ScrollTake, ScrollTargetId};
+pub use scroll_gesture::{PanWay, ScrollOffer, ScrollTake, ScrollTargetId};
 pub use shared_uri::*;
 use std::{any::Any, future::Future};
 pub use style::*;

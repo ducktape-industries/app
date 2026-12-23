@@ -5,6 +5,7 @@
 //! it moves and saves it once, when it is let go.
 use super::Slice;
 use crate::backend::{self, Appearance, Layout};
+use crate::haptics::Haptics;
 use crate::runtime::notify;
 use ducktape_locale::Both;
 use gpui_kit::Context;
@@ -29,6 +30,7 @@ pub struct Prefs {
     /// AX door open (`ax::follow`). `start` switches the counters on at
     /// launch when it is.
     pub debug: bool,
+    pub haptics: Haptics,
     pub text_size: TextSize,
     pub look: design::Look,
     pub view_bytes: Option<u64>,
@@ -134,6 +136,7 @@ impl Prefs {
             open_groups: backend::load_open_groups(),
             notify: notify::Settings::load(),
             debug: backend::load_debug(),
+            haptics: backend::load_haptics(),
             text_size: TextSize::of_points(backend::load_text_size()),
             look: backend::load_look(),
             view_bytes: backend::load_view_bytes(),
@@ -253,6 +256,14 @@ impl Slice<Prefs> {
         self.edit(|prefs| prefs.debug = on, cx);
     }
 
+    pub fn set_haptics(&mut self, haptics: Haptics, cx: &mut Context<Self>) {
+        let _timed = timed();
+        backend::save_haptics(haptics);
+        crate::haptics::choose(haptics);
+        cx.refresh_windows();
+        self.edit(|prefs| prefs.haptics = haptics, cx);
+    }
+
     pub fn set_text_size(&mut self, size: TextSize, cx: &mut Context<Self>) {
         let _timed = timed();
         backend::save_text_size((!size.is_default()).then(|| size.points()));
@@ -314,6 +325,7 @@ impl Slice<Prefs> {
                 prefs.open_groups = loaded.open_groups;
                 prefs.notify = loaded.notify;
                 prefs.debug = loaded.debug;
+                prefs.haptics = loaded.haptics;
                 prefs.text_size = loaded.text_size;
                 prefs.look = loaded.look;
                 prefs.view_bytes = loaded.view_bytes;
@@ -324,6 +336,7 @@ impl Slice<Prefs> {
         backend::seat_views_in(loaded.view_bytes.unwrap_or_else(backend::device_view_bytes));
         crate::theme::choose(loaded.look, cx);
         crate::runtime::set_debug(loaded.debug);
+        crate::haptics::choose(loaded.haptics);
         cx.set_global(loaded.text_size);
         cx.refresh_windows();
     }

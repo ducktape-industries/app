@@ -34,6 +34,8 @@ mod freedesktop;
 #[cfg(not(target_os = "macos"))]
 use freedesktop as platform;
 mod memory;
+#[cfg(target_os = "macos")]
+mod trackpad;
 
 /// What this device's key is labelled on the account it joins.
 pub(crate) const DEVICE_LABEL: &str = "Desktop";
@@ -351,6 +353,16 @@ impl OsServices for DesktopOs {
                 notes: Vec::new(),
             })
         }))
+    }
+
+    #[cfg(target_os = "macos")]
+    fn feels(&self, haptic: view_wire::methods::Haptic) -> bool {
+        trackpad::feels(haptic)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn haptic(&self, haptic: view_wire::methods::Haptic) {
+        trackpad::play(haptic);
     }
 
     fn memory(&self, regions: bool) -> Option<ducktape_host::memory::OsMemory> {

@@ -628,12 +628,13 @@ impl OverlayLayer {
         let Some(states) = self.states(cx) else {
             return Vec::new();
         };
-        let (appearance, layout, motion, look, every_window) = {
+        let (appearance, layout, motion, haptics, look, every_window) = {
             let prefs = &states.prefs;
             (
                 prefs.appearance,
                 prefs.layout_or_default(),
                 prefs.motion,
+                prefs.haptics,
                 prefs.look,
                 prefs.text_size,
             )
@@ -779,6 +780,27 @@ impl OverlayLayer {
                 ink,
             ),
         ]);
+        if ducktape_host::contract::os().feels(view_wire::methods::Haptic::Catch) {
+            let turned = ducktape_host::haptics::Haptics {
+                on: !haptics.on,
+                ..haptics
+            };
+            page.push(setting(
+                says("Haptics", "떨림"),
+                says(
+                    "The trackpad clicks under your finger at each place it passes as you drag something.",
+                    "무언가를 끌어 옮길 때, 지나는 자리마다 트랙패드가 손끝에 딸깍거립니다.",
+                ),
+                self.switch(
+                    "haptics",
+                    says("Haptics", "떨림"),
+                    haptics.on,
+                    self.on_prefs(move |prefs, cx| prefs.set_haptics(turned, cx)),
+                    ink,
+                ),
+                ink,
+            ));
+        }
         let device_most =
             ducktape_host::session::view_mib(ducktape_host::backend::device_view_bytes());
         let tongue = Tongue::of(cx);

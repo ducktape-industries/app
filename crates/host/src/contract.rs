@@ -206,6 +206,14 @@ pub trait OsServices: Send + Sync + 'static {
     fn take_update(&self) -> bool {
         false
     }
+    /// Whether the person can be made to feel `haptic` by this device, whatever they chose
+    /// (`crate::haptics`); `false`, the default, where nothing in it moves. Any thread.
+    fn feels(&self, _haptic: view_wire::methods::Haptic) -> bool {
+        false
+    }
+    /// Has them feel `haptic` now, asked on the app's own thread and only for one
+    /// [`feels`](Self::feels) says yes to. The OS's own setting for haptics has the last word.
+    fn haptic(&self, _haptic: view_wire::methods::Haptic) {}
     /// The process's memory as the OS counts it, and with `regions` its
     /// breakdown by region; `None` where the shell reads none.
     fn memory(&self, _regions: bool) -> Option<crate::memory::OsMemory> {
@@ -1493,6 +1501,21 @@ pub mod testing {
         SOFT_KEYBOARD.take()
     }
 
+    thread_local! {
+        static HAPTICS: std::cell::RefCell<Vec<view_wire::methods::Haptic>> = const { std::cell::RefCell::new(Vec::new()) };
+        static STILL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    /// The haptics this device played since the last call, oldest first.
+    pub fn haptics_played_for_test() -> Vec<view_wire::methods::Haptic> {
+        HAPTICS.take()
+    }
+
+    /// Whether this device is one that can play no haptic.
+    pub fn still_for_test(is_still: bool) {
+        STILL.set(is_still);
+    }
+
     #[cfg(feature = "ui")]
     thread_local! {
         static TEXT_FRAMES: std::cell::RefCell<Vec<TextFrame>> = const { std::cell::RefCell::new(Vec::new()) };
@@ -1788,6 +1811,14 @@ pub mod testing {
         #[cfg(feature = "ui")]
         fn soft_keyboard(&self, _: &Window, want: SoftKeyboard) {
             SOFT_KEYBOARD.with_borrow_mut(|asked| asked.push(want));
+        }
+
+        fn feels(&self, _: view_wire::methods::Haptic) -> bool {
+            !STILL.get()
+        }
+
+        fn haptic(&self, haptic: view_wire::methods::Haptic) {
+            HAPTICS.with_borrow_mut(|played| played.push(haptic));
         }
 
         #[cfg(feature = "ui")]

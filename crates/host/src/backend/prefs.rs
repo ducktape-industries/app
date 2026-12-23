@@ -4,6 +4,7 @@
 //! (`runtime::notify`) go through [`read_prefs`] and [`edit_prefs`] too.
 
 use crate::disk::{self, Landing};
+use crate::haptics::Haptics;
 
 fn prefs_path() -> std::path::PathBuf {
     super::dirs().config.join("prefs.json")
@@ -254,6 +255,22 @@ pub fn save_debug(on: bool) -> Landing {
     edit_prefs(move |prefs| prefs["debug"] = serde_json::json!(on))
 }
 
+pub fn load_haptics() -> Haptics {
+    let prefs = read_prefs().unwrap_or_default();
+    let first = Haptics::default();
+    Haptics {
+        on: prefs["haptics"].as_bool().unwrap_or(first.on),
+        murmur: prefs["haptics_murmur"].as_bool().unwrap_or(first.murmur),
+    }
+}
+
+pub fn save_haptics(haptics: Haptics) -> Landing {
+    edit_prefs(move |prefs| {
+        prefs["haptics"] = serde_json::json!(haptics.on);
+        prefs["haptics_murmur"] = serde_json::json!(haptics.murmur);
+    })
+}
+
 pub fn load_openh264() -> bool {
     read_prefs().unwrap_or_default()["openh264"]
         .as_bool()
@@ -436,6 +453,17 @@ mod tests {
         assert!(save_look(design::Look::default()).stands());
         assert_eq!(load_look(), design::Look::default());
         assert!(read_prefs().unwrap().get("look").is_none());
+    }
+
+    #[test]
+    fn haptics_are_on_and_the_murmur_off_until_chosen_and_read_back_as_saved() {
+        assert_eq!(load_haptics(), Haptics::default());
+        let quiet = Haptics {
+            on: false,
+            murmur: true,
+        };
+        assert!(save_haptics(quiet).stands());
+        assert_eq!(load_haptics(), quiet);
     }
 
     #[test]

@@ -42,6 +42,38 @@ pub struct ScrollOffer {
     pub restrict_to_axis: bool,
     /// Scrolling both ways, it takes both components of a gesture at once.
     pub concurrent: bool,
+    /// It scrolls nothing and is pulled aside instead ([`PanWay`]). What a finger leaves gliding
+    /// there is no scroll a finger can catch.
+    pub pans: bool,
+}
+
+/// The one way a sideways drag moves an element that scrolls nothing
+/// ([`crate::StatefulInteractiveElement::on_pan`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PanWay {
+    /// Toward the left.
+    Left,
+    /// Toward the right.
+    Right,
+}
+
+impl PanWay {
+    pub(crate) fn offer(self, target: ScrollTargetId) -> ScrollOffer {
+        let offset = match self {
+            Self::Left => point(px(0.), px(0.)),
+            Self::Right => point(px(-1.), px(0.)),
+        };
+        ScrollOffer {
+            target,
+            scrolls_x: true,
+            scrolls_y: false,
+            offset,
+            max: point(px(1.), px(0.)),
+            restrict_to_axis: true,
+            concurrent: false,
+            pans: true,
+        }
+    }
 }
 
 /// The part of each delta of a gesture that its scroller moves by.
@@ -88,6 +120,17 @@ impl ScrollTake {
 struct Latch {
     target: ScrollTargetId,
     take: ScrollTake,
+    pans: bool,
+}
+
+impl Latch {
+    fn new(offer: &ScrollOffer, take: ScrollTake) -> Self {
+        Self {
+            target: offer.target,
+            take,
+            pans: offer.pans,
+        }
+    }
 }
 
 /// One gesture's state across the events that make it. A gesture opens on
@@ -97,8 +140,14 @@ struct Latch {
 #[derive(Default)]
 pub(crate) struct ScrollGesture {
     open: bool,
+    /// The finger is gone and its glide goes on.
+    glides: bool,
     latch: Option<Latch>,
+    /// The latest movement moved its scroller up or down: there was room that way.
+    moved_vertically: bool,
     current: Option<Latch>,
+    /// The event being dispatched is where the finger's gesture became its scroller's.
+    begins: bool,
     offers: Vec<ScrollOffer>,
 }
 
@@ -106,12 +155,25 @@ impl ScrollGesture {
     pub(crate) fn begin(&mut self, phase: TouchPhase) {
         if phase == TouchPhase::Started {
             self.open = true;
+            self.glides = false;
             self.latch = None;
         } else if !self.open {
             self.latch = None;
         }
         self.current = None;
+        self.begins = false;
         self.offers.clear();
+    }
+
+    /// The scroller the gesture is moving up or down.
+    pub(crate) fn scrolls_vertically(&self) -> Option<ScrollTargetId> {
+        self.latch
+            .filter(|_| self.moved_vertically)
+            .map(|latch| latch.target)
+    }
+
+    pub(crate) fn pans(&self) -> bool {
+        self.latch.is_some_and(|latch| latch.pans)
     }
 
     pub(crate) fn offer(&mut self, offer: ScrollOffer) {
@@ -119,8 +181,18 @@ impl ScrollGesture {
     }
 
     pub(crate) fn resolve(&mut self, delta: Point<Pixels>) {
-        if self.latch.is_none() && (delta.x != Pixels::ZERO || delta.y != Pixels::ZERO) {
-            self.latch = pick(self.offers.iter().rev(), delta);
+        if delta.x != Pixels::ZERO || delta.y != Pixels::ZERO {
+            if self.latch.is_none() {
+                self.latch = pick(self.offers.iter().rev(), delta);
+                self.begins = self.open && !self.glides;
+            }
+            self.moved_vertically = self.latch.is_some_and(|latch| {
+                let toward = latch.take.apply(delta).y;
+                let mut offers = self.offers.iter();
+                offers.any(|offer| {
+                    offer.target == latch.target && has_room(offer, Axis::Vertical, toward)
+                })
+            });
         }
         self.current = self.latch;
         self.offers.clear();
@@ -132,10 +204,26 @@ impl ScrollGesture {
             .map(|latch| latch.take)
     }
 
+    /// `event` as the pan `target` hears it, when the gesture is its own: cut to its part of the
+    /// delta, and `Started` where the finger's gesture became the pan's. The window's gesture can
+    /// have started before, without moving: a finger that catches a glide starts one at rest.
+    pub(crate) fn pan(&self, target: ScrollTargetId, event: &ScrollEvent) -> Option<ScrollEvent> {
+        let event = self.take(target)?.event(event);
+        let touch_phase = match event.touch_phase {
+            TouchPhase::Moved if self.begins => TouchPhase::Started,
+            phase => phase,
+        };
+        Some(ScrollEvent {
+            touch_phase,
+            ..event
+        })
+    }
+
     pub(crate) fn end(&mut self, phase: TouchPhase, momentum_follows: bool) {
         self.current = None;
-        if matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled) && !momentum_follows {
-            self.open = false;
+        if matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+            self.glides = momentum_follows;
+            self.open &= momentum_follows;
         }
         if !self.open {
             self.latch = None;
@@ -177,16 +265,10 @@ fn pick<'a>(
             true => ScrollTake::Both,
             false => ScrollTake::Along(axis),
         };
-        return Some(Latch {
-            target: offer.target,
-            take,
-        });
+        return Some(Latch::new(offer, take));
     }
     front_to_back
         .clone()
         .find(|offer| scrolls(offer, across) && !scrolls(offer, axis) && !offer.restrict_to_axis)
-        .map(|offer| Latch {
-            target: offer.target,
-            take: ScrollTake::Across(across),
-        })
+        .map(|offer| Latch::new(offer, ScrollTake::Across(across)))
 }

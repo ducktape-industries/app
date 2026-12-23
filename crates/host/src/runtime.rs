@@ -143,7 +143,7 @@ impl WindowKey {
     }
 }
 
-/// What a view asked the app itself to do: `host.badge`, `host.title`,
+/// What a view asked the app itself to do: `host.badge`, `host.haptic`, `host.title`,
 /// `link.open`, `host.float`, `host.unfloat`, or a `notify.post` that
 /// changed the centre. An `op.submit`
 /// waiting on the person's yes wakes the shell itself (`consent`).
@@ -151,6 +151,8 @@ impl WindowKey {
 pub enum Intent {
     /// `host.badge`: its unread count on the menu bar; 0 or less clears it.
     Badge(i64),
+    /// `host.haptic`: what the reader feels now, asked by a view they see.
+    Haptic(view_wire::methods::Haptic),
     NetworkMark {
         connection: u64,
         picture: Option<[u8; 32]>,

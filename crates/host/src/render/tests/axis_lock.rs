@@ -44,7 +44,7 @@ fn wide_at(native: &mut gpui_kit::VisualTestContext) -> (f32, f32) {
     })
 }
 
-fn finger(
+pub(super) fn finger(
     native: &mut gpui_kit::VisualTestContext,
     phase: gpui_kit::TouchPhase,
     at: gpui_kit::Point<gpui_kit::Pixels>,

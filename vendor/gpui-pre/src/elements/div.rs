@@ -22,8 +22,8 @@ use crate::{
     HitboxBehavior, HitboxId, InspectorElementId, IntoElement, KeyContext, KeyDownEvent,
     KeyUpEvent, KeyboardButton, KeyboardClickEvent, LayoutId, LongPressEvent,
     ModifiersChangedEvent, MouseButton, MouseClickEvent, MouseDownEvent, MouseExitEvent,
-    MouseMoveEvent, MousePressureEvent, MouseUpEvent, Overflow, ParentElement, PinchEvent, Pixels,
-    Point, Render, ScrollEvent, ScrollOffer, ScrollTargetId, SharedString, Size, Style,
+    MouseMoveEvent, MousePressureEvent, MouseUpEvent, Overflow, PanWay, ParentElement, PinchEvent,
+    Pixels, Point, Render, ScrollEvent, ScrollOffer, ScrollTargetId, SharedString, Size, Style,
     StyleRefinement, Styled, Task, TooltipId, TouchPhase, Visibility, Window, WindowControlArea,
     point, px, size,
 };
@@ -1630,6 +1630,22 @@ pub trait StatefulInteractiveElement: InteractiveElement {
         self
     }
 
+    /// Bind the given callback to the scroll gestures that belong to this element, which a
+    /// sideways drag moves one way though it scrolls nothing. It contends for each gesture as a
+    /// scroller with room that way does ([`Window::offer_scroll`]): a scroller inside it with
+    /// room goes first, one around it keeps the gestures up and down, and the callback hears
+    /// neither. The event it is given is cut to its sideways part, and the first of a finger's
+    /// gesture is `Started`, whenever in the window's gesture it became this element's. A finger
+    /// that lands while a glide goes on here catches nothing: it can tap.
+    fn on_pan(
+        mut self,
+        way: PanWay,
+        listener: impl Fn(&ScrollEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.interactivity().pan = Some((way, Box::new(listener)));
+        self
+    }
+
     /// Bind the given callback to click events of this element.
     /// The fluent API equivalent to [`Interactivity::on_click`].
     ///
@@ -1778,6 +1794,8 @@ pub(crate) type FileDropExitListener =
 
 pub(crate) type ScrollListener =
     Box<dyn Fn(&ScrollEvent, DispatchPhase, &Hitbox, &mut Window, &mut App) + 'static>;
+
+pub(crate) type PanListener = Box<dyn Fn(&ScrollEvent, &mut Window, &mut App) + 'static>;
 
 pub(crate) type PinchListener =
     Box<dyn Fn(&PinchEvent, DispatchPhase, &Hitbox, &mut Window, &mut App) + 'static>;
@@ -2067,6 +2085,7 @@ impl Element for Div {
             scroll_handle.scroll_to_active_item();
         }
 
+        let scroller = self.interactivity.scroll_target;
         self.interactivity.prepaint(
             global_id,
             inspector_id,
@@ -2081,19 +2100,21 @@ impl Element for Div {
                 }
 
                 window.with_image_cache(image_cache, |window| {
-                    window.with_element_offset(scroll_offset, |window| {
-                        if let Some(order_fn) = &self.prepaint_order_fn {
-                            let order = order_fn(window, cx);
-                            for idx in order {
-                                if let Some(child) = self.children.get_mut(idx) {
+                    window.with_scroller(scroller, |window| {
+                        window.with_element_offset(scroll_offset, |window| {
+                            if let Some(order_fn) = &self.prepaint_order_fn {
+                                let order = order_fn(window, cx);
+                                for idx in order {
+                                    if let Some(child) = self.children.get_mut(idx) {
+                                        child.prepaint(window, cx);
+                                    }
+                                }
+                            } else {
+                                for child in &mut self.children {
                                     child.prepaint(window, cx);
                                 }
                             }
-                        } else {
-                            for child in &mut self.children {
-                                child.prepaint(window, cx);
-                            }
-                        }
+                        });
                     });
 
                     if let Some(listener) = self.prepaint_listener.as_ref() {
@@ -2199,6 +2220,8 @@ pub struct Interactivity {
     pub(crate) scroll_offset: Option<Rc<RefCell<Point<Pixels>>>>,
     pub(crate) scroll_target: Option<ScrollTargetId>,
     pub(crate) scroll_max: Point<Pixels>,
+    pub(crate) pan: Option<(PanWay, PanListener)>,
+    pub(crate) pan_target: Option<ScrollTargetId>,
     pub(crate) group: Option<SharedString>,
     /// The base style of the element, before any modifications are applied
     /// by focus, active, etc.
@@ -2343,6 +2366,16 @@ impl Interactivity {
                     );
                 }
 
+                if self.pan.is_some()
+                    && let Some(element_state) = element_state.as_mut()
+                {
+                    self.pan_target = Some(
+                        *element_state
+                            .pan_target
+                            .get_or_insert_with(ScrollTargetId::new),
+                    );
+                }
+
                 let style = self.compute_style_internal(None, element_state.as_mut(), window, cx);
                 let layout_id = f(style, window, cx);
                 (layout_id, element_state)
@@ -2475,6 +2508,7 @@ impl Interactivity {
             || !self.click_listeners.is_empty()
             || !self.aux_click_listeners.is_empty()
             || !self.scroll_listeners.is_empty()
+            || self.pan.is_some()
             || self.has_pinch_listeners()
             || !self.back_gesture_listeners.is_empty()
             || self.drag_listener.is_some()
@@ -2888,6 +2922,21 @@ impl Interactivity {
             let hitbox = hitbox.clone();
             window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
                 listener(event, phase, &hitbox, window, cx);
+            })
+        }
+
+        if let (Some((way, listener)), Some(target)) = (self.pan.take(), self.pan_target) {
+            let hitbox = hitbox.clone();
+            window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+                if phase == DispatchPhase::Capture {
+                    if hitbox.should_handle_scroll(window) {
+                        window.offer_scroll(way.offer(target));
+                    }
+                    return;
+                }
+                if let Some(event) = window.pan_event(target, event) {
+                    listener(&event, window, cx);
+                }
             })
         }
 
@@ -3413,6 +3462,7 @@ impl Interactivity {
                             max,
                             restrict_to_axis,
                             concurrent,
+                            pans: false,
                         });
                     }
                     return;
@@ -3668,6 +3718,7 @@ pub struct InteractiveElementState {
     pub(crate) pending_keyboard_down: Option<Rc<RefCell<Option<u64>>>>,
     pub(crate) scroll_offset: Option<Rc<RefCell<Point<Pixels>>>>,
     scroll_target: Option<ScrollTargetId>,
+    pan_target: Option<ScrollTargetId>,
     pub(crate) active_tooltip: Option<Rc<RefCell<Option<ActiveTooltip>>>>,
     long_press_tooltip_active: Option<Rc<Cell<bool>>>,
 }

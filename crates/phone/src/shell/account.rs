@@ -8,6 +8,7 @@ use super::{Root, about, home, join, network, networks, notifications};
 use ducktape_host::a11y::Control as _;
 use ducktape_host::backend::{Appearance, RecoveryWords, Retype, has_address};
 use ducktape_host::contract::{self, KeyLevel, KeyStorage};
+use ducktape_host::haptics::Haptics;
 use ducktape_host::locale::{Both, Phrase, Tongue, Words};
 use ducktape_host::runtime::devices::{self, Allowed};
 use ducktape_host::runtime::{RailRow, intern};
@@ -21,6 +22,7 @@ use gpui_kit::{
     IntoElement, ParentElement as _, Role, SharedString, Stateful, StatefulInteractiveElement as _,
     Styled as _, Subscription, Window, div, px, svg,
 };
+use view_wire::methods::Haptic;
 
 /// What the tab draws from its slices: the heading, the rail's rows and the rest of what it shows.
 #[derive(Clone)]
@@ -500,6 +502,7 @@ pub fn tab(
                 .child(about::section(t.says("Appearance", "모양"), None, palette))
                 .child(appearance(shared, palette, cx))
                 .child(look_rows(shared, palette, cx))
+                .children(haptics_rows(shared, palette, cx))
                 .child(debug)
                 .child(about::section(t.says("Memory", "메모리"), None, palette))
                 .child(view_memory(memory, palette, t))
@@ -520,6 +523,72 @@ pub fn tab(
                 .child(privacy)
                 .child(version),
         )
+}
+
+fn haptics_rows(shared: &Shared, palette: Palette, cx: &mut Context<Root>) -> Vec<Stateful<Div>> {
+    let t = Tongue::of(cx);
+    let phone = ducktape_host::contract::os();
+    let now = shared.prefs.read(cx).get().haptics;
+    let has_a_murmur = now.on && phone.feels(Haptic::Murmur);
+    let every = phone.feels(Haptic::Tap).then(|| {
+        haptics_row(
+            ("account/haptics", "icons/vibrate.svg"),
+            t.says("Haptics", "떨림"),
+            t.says(
+                "A light tap as you send, react or finish something.",
+                "보내거나 반응을 붙이거나 일을 끝낼 때 손끝에 가볍게 톡 합니다.",
+            ),
+            now.on,
+            Haptics { on: !now.on, ..now },
+            palette,
+            cx,
+        )
+    });
+    let murmur = has_a_murmur.then(|| {
+        haptics_row(
+            ("account/haptics/murmur", "icons/activity.svg"),
+            t.says("Feel an answer being written", "답이 써지는 손끝"),
+            t.says(
+                "A faint pulse for as long as an agent writes.",
+                "에이전트의 답이 써지는 동안 아주 옅게 이어집니다.",
+            ),
+            now.murmur,
+            Haptics {
+                murmur: !now.murmur,
+                ..now
+            },
+            palette,
+            cx,
+        )
+    });
+    every.into_iter().chain(murmur).collect()
+}
+
+fn haptics_row(
+    (id, icon): (&'static str, &'static str),
+    name: Words,
+    said: Words,
+    on: bool,
+    turned: Haptics,
+    palette: Palette,
+    cx: &mut Context<Root>,
+) -> Stateful<Div> {
+    row(
+        id,
+        icon,
+        name.clone(),
+        Some(caption(said, palette)),
+        palette,
+    )
+    .control(Role::Switch, name)
+    .aria_toggled(on.into())
+    .active(|style| style.opacity(look::PRESSED))
+    .child(toggle(on, palette))
+    .on_click(cx.listener(move |root, _, _, cx| {
+        root.shared
+            .prefs
+            .update(cx, |prefs, cx| prefs.set_haptics(turned, cx));
+    }))
 }
 
 fn appearance(shared: &Shared, palette: Palette, cx: &mut Context<Root>) -> Div {

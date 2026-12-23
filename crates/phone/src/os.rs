@@ -20,6 +20,7 @@ mod sheets;
 pub mod ios {
     pub(crate) mod artifact;
     pub mod ffi;
+    pub(crate) mod haptics;
     pub(crate) mod pages;
 
     /// Tells gpui_ios the keyboard a field asks for, which its text view
@@ -1045,6 +1046,26 @@ impl OsServices for PhoneOs {
     #[cfg(target_os = "ios")]
     fn videos(&self) -> Option<&dyn ducktape_host::contract::Videos> {
         Some(&Movies)
+    }
+
+    fn feels(&self, _haptic: view_wire::methods::Haptic) -> bool {
+        #[cfg(target_os = "android")]
+        {
+            android::jni::plays_haptics()
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            cfg!(target_os = "ios")
+        }
+    }
+
+    fn haptic(&self, haptic: view_wire::methods::Haptic) {
+        #[cfg(target_os = "ios")]
+        ios::haptics::play(haptic);
+        #[cfg(target_os = "android")]
+        android::jni::play_haptic(haptic);
+        #[cfg(not(any(target_os = "ios", target_os = "android")))]
+        let _ = haptic;
     }
 
     fn memory_limit(&self) -> Option<u64> {

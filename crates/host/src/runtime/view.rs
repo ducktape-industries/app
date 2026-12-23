@@ -208,6 +208,7 @@ pub(super) struct View {
     pub placement: wire::methods::Placement,
     pub placement_change: Option<wire::methods::Placement>,
     pub debug_mode: tokio::sync::watch::Receiver<bool>,
+    pub(crate) haptics: crate::haptics::Heard,
     /// The view's `perf.record` subscriptions, each holding the perf counters on.
     pub record_holds: Vec<(u64, crate::perf::Watching)>,
     /// Whether this platform keeps a window above others: what a

@@ -46,6 +46,7 @@ mod canvas;
 mod code;
 mod commands;
 pub mod deferred;
+mod detent;
 mod floating;
 pub use floating::{Seated, seated};
 mod drawn;

@@ -233,6 +233,13 @@ pub(super) fn answer(
             let on = *view.debug_mode.borrow_and_update();
             view.subscribe(Topic::Debug, id, Some(wire::encode(&on)));
         }
+        (Capability::Host, "felt") => match methods::HostFelt::decode_request(payload) {
+            Ok(haptic) => {
+                let is_felt = methods::HostFelt::encode_reply(&view.haptics.feels(haptic));
+                view.subscribe(Topic::Felt(haptic), id, Some(is_felt));
+            }
+            Err(error) => view.refuse(id, refusal::MALFORMED_REQUEST, error),
+        },
         (Capability::Perf, "views") => match methods::PerfViews::decode_request(payload) {
             Ok(ask) => node::spawn_reply(view, id, async move {
                 Ok(methods::PerfViews::encode_reply(&perf::page(&ask)))
@@ -641,6 +648,15 @@ pub(super) fn answer(
                 refusal::MALFORMED_REQUEST,
                 "`host.badge` carries no count",
             ),
+        },
+        (Capability::Host, "haptic") => match methods::HostHaptic::decode_request(payload) {
+            Ok(haptic) => {
+                if view.visible {
+                    view.intents.push(Intent::Haptic(haptic));
+                }
+                view.reply(id, Ok(Vec::new()));
+            }
+            Err(error) => view.refuse(id, refusal::MALFORMED_REQUEST, error),
         },
         (Capability::Host, "items") => items::follow(view, id, payload),
         (Capability::Host, "item") => items::answered(view, id, payload),

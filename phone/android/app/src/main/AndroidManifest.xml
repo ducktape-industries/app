@@ -5,6 +5,8 @@
     <!-- a view's camera and microphone pieces (crates/av), asked when one first opens -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- what a hand feels (Haptics.kt) -->
+    <uses-permission android:name="android.permission.VIBRATE" />
     <!-- the ring (Ring.kt): a call's notification, and its screen over a locked phone -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />

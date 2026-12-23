@@ -450,6 +450,10 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         }
     }
 
+    fun playsHaptics(): Boolean = Haptics.arePlayed(applicationContext)
+
+    fun playHaptic(haptic: String) = Haptics.play(applicationContext, haptic)
+
     fun openWebPage(url: String) = runOnUiThread {
         try {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE))

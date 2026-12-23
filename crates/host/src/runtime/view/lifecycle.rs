@@ -1,6 +1,7 @@
 use super::*;
 use ducktape_locale::{Phrase, Tongue, Words, phrase};
 use noded_client::words;
+use view_wire::methods::Method as _;
 
 /// Where a replacement's state comes from: in hand (or none), or asked of the drawn view.
 enum Handover {
@@ -706,6 +707,7 @@ impl View {
             placement: _,
             placement_change: _,
             debug_mode: _,
+            haptics: _,
             record_holds: _,
             keeps_above: _,
             floats: _,
@@ -1123,6 +1125,7 @@ impl View {
             placement: Default::default(),
             placement_change: None,
             debug_mode: kernel::debug(),
+            haptics: crate::haptics::heard(),
             record_holds: Vec::new(),
             keeps_above: false,
             floats: crate::contract::os().facts().floats,
@@ -1287,6 +1290,13 @@ impl View {
         }
         let on = *self.debug_mode.borrow_and_update();
         self.publish(super::Topic::Debug, wire::encode(&on));
+    }
+
+    pub fn sync_felt(&mut self) {
+        for (haptic, is_felt) in self.haptics.turned(self.subscribers.felt()) {
+            let is_felt = wire::methods::HostFelt::encode_reply(&is_felt);
+            self.publish(super::Topic::Felt(haptic), is_felt);
+        }
     }
 }
 

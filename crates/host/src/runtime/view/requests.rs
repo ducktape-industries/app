@@ -159,6 +159,7 @@ impl View {
         self.sync_visibility();
         self.sync_placement();
         self.sync_debug();
+        self.sync_felt();
         self.sync_offset(kernel::offset_minutes());
         self.sync_keys();
         self.sync_route();

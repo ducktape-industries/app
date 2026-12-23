@@ -214,6 +214,7 @@ fn wheel_for(
                     max: point(px(0.), reach.max(px(0.))),
                     restrict_to_axis: true,
                     concurrent: false,
+                    pans: false,
                 });
             });
         },

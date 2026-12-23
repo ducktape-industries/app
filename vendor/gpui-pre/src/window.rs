@@ -1293,6 +1293,8 @@ pub struct Window {
     last_input_modality: InputModality,
     touch_gestures: TouchGestureRecognizer,
     scroll_gesture: crate::scroll_gesture::ScrollGesture,
+    /// The scrollers around what is being prepainted, outermost first.
+    scrollers: Vec<crate::ScrollTargetId>,
     touch_prediction_enabled: bool,
     long_press_timer: Option<Task<()>>,
     long_press_capture: Option<EntityId>,
@@ -2239,6 +2241,7 @@ impl Window {
                     .map_or_else(GestureTuning::default, |gestures| gestures.tuning()),
             ),
             scroll_gesture: Default::default(),
+            scrollers: Vec::new(),
             touch_prediction_enabled: true,
             long_press_timer: None,
             long_press_capture: None,
@@ -5650,6 +5653,38 @@ impl Window {
         self.scroll_gesture.take(target)
     }
 
+    /// `event` as the pan `target` hears it: `None` unless the gesture belongs to it.
+    pub(crate) fn pan_event(
+        &self,
+        target: crate::ScrollTargetId,
+        event: &crate::ScrollEvent,
+    ) -> Option<crate::ScrollEvent> {
+        self.scroll_gesture.pan(target, event)
+    }
+
+    /// Prepaints what stands inside the scroller `target`.
+    pub(crate) fn with_scroller<R>(
+        &mut self,
+        target: Option<crate::ScrollTargetId>,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        self.invalidator.debug_assert_prepaint();
+        let around = self.scrollers.len();
+        self.scrollers.extend(target);
+        let result = f(self);
+        self.scrollers.truncate(around);
+        result
+    }
+
+    /// Whether what is being prepainted stands in a scroller that a scroll gesture, or the glide
+    /// it left, is moving up or down. Otherwise the program moved it, or it did not move: another
+    /// element's gesture, a pan's, and a glide that goes on at its scroller's end are no answer.
+    pub fn is_scrolled_by_a_gesture(&self) -> bool {
+        self.scroll_gesture
+            .scrolls_vertically()
+            .is_some_and(|target| self.scrollers.contains(&target))
+    }
+
     /// Register a mouse event listener on the window for the next frame. The type of event
     /// is determined by the first parameter of the given listener. When the next frame is rendered
     /// the listener will be cleared.
@@ -6041,6 +6076,13 @@ impl Window {
         let mut event = event.clone();
         if !self.touch_prediction_enabled {
             event.predicted_position = None;
+        }
+        if event.phase == crate::TouchPhase::Started && self.scroll_gesture.pans() {
+            // A pan's glide moves nothing gpui knows of, so this finger lands on something at
+            // rest, and may tap it.
+            if let Some(stopped) = self.touch_gestures.stop_momentum() {
+                self.dispatch_recognized_touch_gesture(stopped, cx);
+            }
         }
         let recognized_gestures = self.touch_gestures.handle_event(&event);
         if event.phase == crate::TouchPhase::Started

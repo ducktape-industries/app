@@ -15,6 +15,8 @@
 //!   module the runner keeps, a text's spans by capture name.
 //! - [`fonts`], [`theme`], [`a11y`]: faces and fallbacks, the product theme,
 //!   role/name/keyboard helpers for native controls.
+//! - [`haptics`]: what the hand feels: the person's switches, and the one place a haptic is
+//!   played from.
 //! - [`perf`]: the performance journal.
 //! - [`memory`]: the app's memory by owner, beside the OS's own figures
 //!   (`GET /inspect/memory`).
@@ -59,6 +61,7 @@ pub mod files;
 pub mod fonts;
 #[cfg(feature = "ui")]
 pub mod frames;
+pub mod haptics;
 pub mod history;
 pub mod http1;
 #[cfg(feature = "ui")]

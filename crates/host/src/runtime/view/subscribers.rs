@@ -2,6 +2,7 @@
 //! compares it and publishes a move; the table forwards it to every subscriber and keeps no
 //! value. A value handed once goes to the first subscriber alone.
 use super::*;
+use view_wire::methods::Haptic;
 
 /// A piece of the host's shared state a view subscribes to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -11,6 +12,7 @@ pub enum Topic {
     Visible,
     Placement,
     Debug,
+    Felt(Haptic),
     Route,
     Return,
     Answered,
@@ -41,6 +43,13 @@ impl Subscribers {
 
     pub fn first(&self, topic: Topic) -> Option<u64> {
         self.of(topic).first().copied()
+    }
+
+    pub fn felt(&self) -> impl Iterator<Item = Haptic> {
+        self.0.keys().filter_map(|topic| match topic {
+            Topic::Felt(haptic) => Some(*haptic),
+            _ => None,
+        })
     }
 }
 

@@ -22,7 +22,17 @@ Published sources and the Apache-2.0 license retained.
   executor's time (`filter_at`, public here). A region beside a
   scroller that scrolls it (a scroll bar's gutter) offers the scroller's own `ScrollTargetId`
   (`ScrollHandle::scroll_target`, `UniformListScrollHandle::scroll_target`,
-  `ListState::scroll_target`), so the scroller itself moves and nothing else does.
+  `ListState::scroll_target`), so the scroller itself moves and nothing else does. An element that a
+  sideways drag moves though it scrolls nothing (a row pulled aside) contends the same way with
+  `on_pan` and its `PanWay`, so a pull is never split with the list around it or a block that
+  scrolls inside it, and it hears only its own, `Started` first: the window's gesture can have
+  started before without moving, when a finger catches a glide. A finger that lands while a pan's
+  own glide goes on catches nothing (`ScrollOffer::pans`), so it can tap.
+  `Window::is_scrolled_by_a_gesture`, asked while an element is prepainted, says whether a gesture
+  or its glide is moving a scroller around that element up or down, and so tells what a finger
+  moved from what the program did; `div`, `list` and `uniform_list` say what stands in them
+  (`Window::with_scroller`). Tests: ducktape's host `render/tests/pans.rs` and
+  `render/tests/detents.rs`.
 - **A list's reach passes its edge while rows are left.** A `list` knows how far it scrolls only
   from the rows it has measured, an unmeasured row counting as no height, and the published one
   stopped measuring once its rows reached the viewport's bottom plus its overdraw. With no

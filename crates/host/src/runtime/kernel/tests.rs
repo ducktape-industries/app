@@ -2125,6 +2125,71 @@ fn what_a_view_shows_goes_to_its_pane() {
     assert_eq!(view.intents, [Intent::Showing("general".into())]);
 }
 
+fn asks_haptic<M>(view: &mut View, id: u64, haptic: methods::Haptic)
+where
+    M: methods::Method<Request = methods::Haptic>,
+{
+    view.answer(
+        wire::Request {
+            id,
+            kind: M::KIND.into(),
+            payload: M::encode_request(&haptic),
+        },
+        &None,
+    );
+}
+
+#[test]
+fn a_haptic_is_played_for_a_view_the_reader_sees_and_for_no_other() {
+    let mut view = view();
+    asks_haptic::<methods::HostHaptic>(&mut view, 1, methods::Haptic::Done);
+    assert_eq!(refusal_code(&mut view), None);
+    assert!(view.intents.is_empty(), "nobody sees this view");
+    view.set_visible(true);
+    asks_haptic::<methods::HostHaptic>(&mut view, 2, methods::Haptic::Done);
+    assert_eq!(view.intents, [Intent::Haptic(methods::Haptic::Done)]);
+}
+
+#[test]
+fn whether_a_haptic_is_felt_is_told_at_subscribe_and_as_its_own_answer_turns() {
+    use crate::haptics::{Haptics, Heard};
+    let first = Haptics::default();
+    let (switches, heard) = tokio::sync::watch::channel(first);
+    let mut view = view();
+    view.haptics = Heard::of(heard);
+    asks_haptic::<methods::HostFelt>(&mut view, 4, methods::Haptic::Tap);
+    assert!(answered::<bool>(&mut view));
+    asks_haptic::<methods::HostFelt>(&mut view, 5, methods::Haptic::Murmur);
+    assert!(!answered::<bool>(&mut view), "off until turned on");
+    let told = |view: &mut View| -> Vec<(u64, bool)> {
+        view.sync_felt();
+        std::mem::take(&mut view.pending)
+            .into_iter()
+            .map(|event| match event {
+                wire::Event::Response {
+                    id,
+                    result: Ok(bytes),
+                    done: false,
+                } => (id, methods::HostFelt::decode_reply(&bytes).unwrap()),
+                other => panic!("not whether a haptic is felt: {other:?}"),
+            })
+            .collect()
+    };
+    assert!(told(&mut view).is_empty());
+    let murmurs = Haptics {
+        murmur: true,
+        ..first
+    };
+    switches.send_replace(murmurs);
+    assert_eq!(told(&mut view), [(5, true)], "the tap's answer stands");
+    assert!(told(&mut view).is_empty(), "told once");
+    switches.send_replace(Haptics {
+        on: false,
+        ..murmurs
+    });
+    assert_eq!(told(&mut view), [(4, false), (5, false)]);
+}
+
 #[test]
 fn debug_mode_is_told_at_subscribe_and_on_each_change() {
     let mut view = view();

@@ -90,11 +90,13 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
 ] }
 # the appearance chosen in App settings on the app's windows
 # (`os::interface_style`): the keyboard and UIKit's own alerts follow it;
-# a web page handed to the default browser (`os::open_in_the_default_browser`)
+# a web page handed to the default browser (`os::open_in_the_default_browser`);
+# what the hand feels (`os/ios/haptics.rs`)
 objc2 = "0.6"
 objc2-ui-kit = { version = "0.3.2", default-features = false, features = [
-    "std", "block2", "UIApplication", "UIInterface", "UIResponder", "UIScene", "UIView", "UIWindow",
-    "UIWindowScene",
+    "std", "block2", "objc2-core-foundation", "UIApplication", "UIFeedbackGenerator",
+    "UIImpactFeedbackGenerator", "UIInterface", "UINotificationFeedbackGenerator", "UIResponder",
+    "UIScene", "UISelectionFeedbackGenerator", "UIView", "UIWindow", "UIWindowScene",
 ] }
 # the app's memory footprint for debug mode (`os::footprint_bytes`):
 # Mach's `task_info`, which the OS-blind host does not call

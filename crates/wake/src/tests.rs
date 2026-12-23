@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 
 use abi::ProgramId;
-use abi::open::Open;
+use abi::open::{Later as Grown, Open};
 use ducktape_locale::{Phrase, Words as Spoken};
 use futures::SinkExt as _;
 use noded_client::wire::{self, Ask, Change as Block, Status};
@@ -287,6 +287,7 @@ fn told(stands: bool, words: Option<Words>) -> Open<Answered> {
         stands,
         ends: None,
         words: words.map(Open::from),
+        said: Grown(None),
     })
 }
 

@@ -194,6 +194,10 @@ impl ViewTree {
         }
         let wheel = interactivity.on_scroll_wheel.is_some();
         element = self.mark_sideways(element, &style, id.is_some(), wheel, interactivity.pans);
+        let is_a_detent = interactivity.detent && id.is_some();
+        if is_a_detent {
+            element = self.mark_detent(element, &style, &native_id, cx);
+        }
         let motion = interactivity.motion.as_deref();
         if motion.is_some_and(|motion| motion.press.is_some()) && interactivity.active.is_some() {
             element = self.held_while_pressed(element, &native_id, cx);

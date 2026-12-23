@@ -3570,6 +3570,22 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn the_murmurs_own_switch_shows_while_haptics_are_on(cx: &mut TestAppContext) {
+        let (root, _stack, cx) = phone(cx);
+        let prefs = root.read_with(cx, |root, _| root.shared.prefs.clone());
+        click("tab/account", cx);
+        assert!(cx.debug_bounds("account/haptics").is_some());
+        assert!(cx.debug_bounds("account/haptics/murmur").is_some());
+        let first = ducktape_host::haptics::Haptics::default();
+        let off = ducktape_host::haptics::Haptics { on: false, ..first };
+        prefs.update(cx, |prefs, cx| prefs.set_haptics(off, cx));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("account/haptics").is_some());
+        assert!(cx.debug_bounds("account/haptics/murmur").is_none());
+        prefs.update(cx, |prefs, cx| prefs.set_haptics(first, cx));
+    }
+
+    #[gpui_kit::test]
     fn a_view_allowed_the_camera_is_on_the_account_tab_until_it_is_removed(
         cx: &mut TestAppContext,
     ) {
@@ -3624,6 +3640,7 @@ mod tests {
             "appearance/system",
             "appearance/light",
             "appearance/dark",
+            "account/haptics",
             "account/debug",
             "account/privacy",
             "account/version",

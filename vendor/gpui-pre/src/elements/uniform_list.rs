@@ -383,6 +383,7 @@ impl Element for UniformList {
             handle.deferred_scroll_to_item.take()
         });
 
+        let scroller = self.interactivity.scroll_target;
         self.interactivity.prepaint(
             global_id,
             inspector_id,
@@ -514,7 +515,9 @@ impl Element for UniformList {
                                 AvailableSpace::Definite(item_height),
                             );
                             item.layout_as_root(available_space, window, cx);
-                            item.prepaint_at(item_origin, window, cx);
+                            window.with_scroller(scroller, |window| {
+                                item.prepaint_at(item_origin, window, cx);
+                            });
                             frame_state.items.push(item);
                         }
 

@@ -59,6 +59,7 @@
 //! `MainActivity.stopScreen()` on a shared screen's thread,
 //! `MainActivity.pickFiles(multiple)` and `MainActivity.keepFile(path)`
 //! (each blocking until the person answers) on a thread of their own,
+//! `MainActivity.playsHaptics()` and `MainActivity.playHaptic(haptic)` on gm's render thread,
 //! `MainActivity.banner(payload)` on the host's banner queue's, and
 //! `MainActivity.withdrawNotice(chain, tag)`, `MainActivity.showAgain(payload)`
 //! and `MainActivity.allowNotices()` on any.
@@ -1008,4 +1009,45 @@ pub fn open_web_page(url: &str) -> bool {
         tracing::error!(target: "ducktape::phone", %error, "a web page did not reach the system's browser");
     }
     opened.is_ok()
+}
+
+pub fn plays_haptics() -> bool {
+    static PLAYS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *PLAYS.get_or_init(|| {
+        let plays = gpui_mobile::android::jni::with_env(|env| {
+            let activity = gpui_mobile::android::jni::activity(env)?;
+            env.call_method(
+                &activity,
+                jni::jni_str!("playsHaptics"),
+                jni::jni_sig!("()Z"),
+                &[],
+            )
+            .and_then(|plays| plays.z())
+            .map_err(|error| error.to_string())
+        });
+        if let Err(error) = &plays {
+            tracing::error!(target: "ducktape::phone", %error, "whether this phone has a vibrator was not told");
+        }
+        plays.unwrap_or(false)
+    })
+}
+
+pub fn play_haptic(haptic: view_wire::methods::Haptic) {
+    let played = gpui_mobile::android::jni::with_env(|env| {
+        let activity = gpui_mobile::android::jni::activity(env)?;
+        let haptic = env
+            .new_string(format!("{haptic:?}"))
+            .map_err(|error| error.to_string())?;
+        env.call_method(
+            &activity,
+            jni::jni_str!("playHaptic"),
+            jni::jni_sig!("(Ljava/lang/String;)V"),
+            &[JValue::Object(&haptic)],
+        )
+        .map(drop)
+        .map_err(|error| error.to_string())
+    });
+    if let Err(error) = played {
+        tracing::error!(target: "ducktape::phone", %error, "a haptic did not reach the vibrator");
+    }
 }

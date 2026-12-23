@@ -640,16 +640,9 @@ impl TouchGestureRecognizer {
         let mut recognized = SmallVec::new();
         match event.phase {
             TouchPhase::Started => {
-                let caught_fling = if let Some(momentum) = self.momentum.take() {
-                    recognized.push(RecognizedTouchGesture::Scroll(scroll_event(
-                        momentum.position,
-                        Point::default(),
-                        TouchPhase::Ended,
-                    )));
-                    true
-                } else {
-                    false
-                };
+                let stopped = self.stop_momentum();
+                let caught_fling = stopped.is_some();
+                recognized.extend(stopped);
                 if matches!(self.state, TouchGestureState::Idle) {
                     let mut velocity_tracker = VelocityTracker::default();
                     velocity_tracker.push(now, event.position);
@@ -1027,6 +1020,18 @@ impl TouchGestureRecognizer {
 
     pub(crate) fn has_momentum(&self) -> bool {
         self.momentum.is_some()
+    }
+
+    /// Ends the momentum in progress where it is, returning the scroll event that closes its
+    /// stream. A touch that starts with no momentum in progress catches nothing: it is an
+    /// ordinary touch, which can tap.
+    pub(crate) fn stop_momentum(&mut self) -> Option<RecognizedTouchGesture> {
+        let momentum = self.momentum.take()?;
+        Some(RecognizedTouchGesture::Scroll(scroll_event(
+            momentum.position,
+            Point::default(),
+            TouchPhase::Ended,
+        )))
     }
 
     /// Advances post-fling momentum by one frame, returning the scroll step

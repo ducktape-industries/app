@@ -7,8 +7,9 @@ use super::{AuthoredPath, ViewTree};
 use gpui_kit::{
     App, Context, DispatchPhase, Entity, FocusHandle, Global, IntoElement, KeyDownEvent,
     KeyUpEvent, Keystroke, KeystrokeEvent, LongPressEvent, ModifiersChangedEvent, MouseButton,
-    MouseDownEvent, MouseExitEvent, MouseMoveEvent, MousePressureEvent, MouseUpEvent, PinchEvent,
-    ScrollEvent, StatefulInteractiveElement, Subscription, TouchPhase, WeakEntity, Window,
+    MouseDownEvent, MouseExitEvent, MouseMoveEvent, MousePressureEvent, MouseUpEvent, PanWay,
+    PinchEvent, ScrollEvent, StatefulInteractiveElement, Subscription, TouchPhase, WeakEntity,
+    Window,
 };
 use std::sync::Arc;
 use view_wire as wire;
@@ -196,13 +197,18 @@ fn apply_mouse<E: StatefulInteractiveElement>(
         }));
     }
     if let Some(handler) = interactivity.on_scroll_wheel {
-        element = element.on_scroll(cx.listener(move |_, event: &ScrollEvent, _, cx| {
+        let hears = cx.listener(move |_, event: &ScrollEvent, _, cx| {
             cx.emit(wire::Event::ScrollWheel {
                 handler,
                 phase: wire::DispatchPhase::Bubble,
                 event: event.to_wire(),
             });
-        }));
+        });
+        element = match interactivity.pans {
+            None => element.on_scroll(hears),
+            Some(wire::Pans::Left) => element.on_pan(PanWay::Left, hears),
+            Some(wire::Pans::Right) => element.on_pan(PanWay::Right, hears),
+        };
     }
     if let Some(handler) = interactivity.on_pinch {
         element = element.on_pinch(cx.listener(move |_, event: &PinchEvent, _, cx| {

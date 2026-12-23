@@ -331,6 +331,7 @@ impl Seats {
                 .rail
                 .update(cx, |rail, cx| rail.set_badge(program, count, cx)),
             Intent::Title(title) => cx.emit(SeatsEvent::Title(instance, title)),
+            Intent::Haptic(haptic) => crate::haptics::play(haptic),
             Intent::AnswerUnheard(picked) => cx.emit(SeatsEvent::AnswerUnheard(program, picked)),
             Intent::Notified => self
                 .notifications

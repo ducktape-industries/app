@@ -420,6 +420,12 @@ fn only_links_notices_and_host_places_pass_up_from_a_frame() {
     assert!(!stays.iter().any(passes_up_from_a_frame));
 }
 
+#[test]
+fn a_haptic_passes_up_from_a_frame() {
+    let tap = Intent::Haptic(view_wire::methods::Haptic::Tap);
+    assert!(passes_up_from_a_frame(&tap));
+}
+
 #[gpui_kit::test]
 fn a_frame_narrower_than_its_views_window_minimum_tells_the_view_the_frames_width(
     cx: &mut TestAppContext,

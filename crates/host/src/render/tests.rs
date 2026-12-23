@@ -302,6 +302,7 @@ mod axis_lock;
 mod boundary;
 mod code;
 mod consumed_keys;
+mod detents;
 mod dialog_focus;
 mod edit_menu;
 mod element_cost;
@@ -332,6 +333,7 @@ mod moving_pictures;
 mod overlay;
 mod own_keys;
 mod page_motion;
+mod pans;
 #[cfg(target_os = "linux")]
 pub(super) mod picture_pixels;
 mod picture_presentation;

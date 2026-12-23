@@ -4,7 +4,12 @@ use crate::runtime::wire::methods::{self, Method};
 use crate::runtime::wire::{NodeKind, WebCommandKind};
 
 const CATCHES: bool = cfg!(feature = "catch");
-pub(super) const NOT_HOSTED: [&str; 1] = [methods::ChainPack::KIND];
+pub(super) const NOT_HOSTED: [&str; 4] = [
+    methods::ChainPack::KIND,
+    methods::RaiseHostCard::KIND,
+    methods::LowerHostCard::KIND,
+    methods::WatchHostCards::KIND,
+];
 
 pub(super) fn hosted(floats: bool, slotted: bool) -> Vec<String> {
     let floating = ["host.float", "host.unfloat", "host.placement"];
