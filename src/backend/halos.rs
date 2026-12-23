@@ -280,11 +280,7 @@ impl Runs {
             Ok(hold) => hold,
             Err(error) => return unstarted(said(error)),
         };
-        let flags = Settings {
-            http: Some(([127, 0, 0, 1], 0).into()),
-            halo: Some(([0, 0, 0, 0], 0).into()),
-            ..Settings::default()
-        };
+        let flags = flags();
         let bootstrap = Bootstrap {
             owner: Some(asked.owner),
             join: Some(asked.join.clone()),
@@ -312,6 +308,13 @@ impl Runs {
             &workspace, None, &flags, &bootstrap, None, None, None, by, &hold,
         );
         end_of(ran)
+    }
+}
+
+fn flags() -> Settings {
+    Settings {
+        halo: Some(([0, 0, 0, 0], 0).into()),
+        ..Settings::default()
     }
 }
 
@@ -511,6 +514,17 @@ mod tests {
         assert_eq!(told_so_far(&mut first_heard), told);
         assert_eq!(told_so_far(&mut second_heard), told);
         assert_eq!(RUNS.hear(&folder, first, unstopped()), Heard::Fresh);
+    }
+
+    #[test]
+    fn a_halo_takes_the_address_of_its_first_start_at_every_later_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = Workspace::at(dir.path());
+        let started = || node_home::settle_sockets(&workspace, &flags()).unwrap().0;
+        let first = started();
+        assert!(first.ip().is_loopback());
+        assert_ne!(first.port(), 0);
+        assert_eq!(started(), first);
     }
 
     #[test]
