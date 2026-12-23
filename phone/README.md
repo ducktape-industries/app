@@ -123,7 +123,10 @@ second dispatch:
    and the iOS key store's test (`make -C phone ios-store-test`),
    sources `ops/neutral-paths.sh` (the build machine's paths compile as neutral ones, and the archived binary is
    checked to hold none of them), then `make -C phone ios-archive BUILD=<build>`, which builds the phone's library for `aarch64-apple-ios` (its AX door
-   opens only while Debug mode is on) and archives the app unsigned; the app must link WebKit, and `ios/privacy-scan.sh` fails the run if the binary
+   opens only while Debug mode is on) and archives the app unsigned. An unsigned archive has no team, and the export
+   fills the team's prefix into the entitlements alone, so `ios-archive` passes the prefix itself (`IOS_TEAM`) and
+   fails unless the app and its Wake extension name their shared keychain group (`WakeAccessGroup`) under it: iOS
+   refuses an app any other group, and the phone then enrolls for no notices. The app must link WebKit, and `ios/privacy-scan.sh` fails the run if the binary
    reaches a required-reason API that `ios/PrivacyInfo.xcprivacy` does not declare. The only job that runs the
    commit's code; it holds no key. Stable's `publish` and `mirror` do not need it: a failed archive
    holds back TestFlight alone, and the desktop release goes out.
