@@ -797,6 +797,10 @@ impl Client {
         }
     }
 
+    pub async fn pack(&self, asked: &wire::CatalogAsk) -> Result<wire::PackPage> {
+        self.read_post(route::PACK, asked).await
+    }
+
     pub async fn catalog_put(&self, frame: Vec<u8>) -> Result<Submitted> {
         let opening = [&(frame.len() as u32).to_le_bytes()[..], &frame].concat();
         self.post_raw(route::CATALOG_PUT, opening).await

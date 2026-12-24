@@ -426,6 +426,9 @@ pub(super) fn answer(
         (Capability::Chain, "core") => {
             spawn_asked(view, id, payload, node::core, "host_call.chain.core")
         }
+        (Capability::Chain, "packed") => {
+            spawn_asked(view, id, payload, node::pack, "host_call.chain.packed")
+        }
         (Capability::Chain, "slow_blocks") => spawn_asked(
             view,
             id,

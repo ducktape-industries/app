@@ -1,6 +1,6 @@
 //! What the connected node offers its network through the typed Chain methods: its catalog of
-//! first-party apps, and the core its release channel has. What a view adds of them the seated key
-//! puts: a blobs Put the node fills itself, answered once the network holds the bundle.
+//! first-party apps, every blob its pack holds, and the core its release channel has. What a view
+//! adds of them the seated key puts: a blobs Put the node fills itself, answered once held.
 use super::*;
 
 pub(in crate::runtime::kernel) fn catalog(node: Node, ask: Vec<u8>) -> Answered {
@@ -23,22 +23,57 @@ pub(in crate::runtime::kernel) fn catalog(node: Node, ask: Vec<u8>) -> Answered 
     })
 }
 
+pub(in crate::runtime::kernel) fn pack(node: Node, ask: Vec<u8>) -> Answered {
+    Box::pin(async move {
+        let ask = methods::ChainPacked::decode_request(&ask).map_err(malformed)?;
+        let asked = noded::CatalogAsk {
+            after: ask.after,
+            limit: ask.limit,
+        };
+        let page =
+            node.client.pack(&asked).await.map_err(|error| {
+                unknown_to("This node does not say what its pack holds.", error)
+            })?;
+        let page = methods::catalog::PackPage {
+            packed: page.packed.iter().filter_map(packed).collect(),
+            next: page.next,
+        };
+        Ok(methods::ChainPacked::encode_reply(&page))
+    })
+}
+
+fn packed(held: &abi::open::Open<noded::Packed>) -> Option<methods::catalog::Packed> {
+    let read = held.read();
+    if read.is_none() {
+        tracing::warn!(target: "ducktape::app", "a blob this node's pack lists does not read here");
+    }
+    let held = read?;
+    Some(methods::catalog::Packed {
+        name: held.name,
+        kind: held.kind,
+        blob: blob_name(&held.blob),
+        len: held.len,
+    })
+}
+
 pub(in crate::runtime::kernel) fn catalog_put(node: Node, ask: Vec<u8>) -> Answered {
     Box::pin(async move {
         let ask = methods::OpCatalogPut::decode_request(&ask).map_err(malformed)?;
-        let blobs = ask
-            .codes
-            .iter()
-            .map(|code| {
-                Ok(blob::contract::Entry {
-                    id: blob_named(&code.code)?,
-                    kind: ::programs::CODE_KIND.to_owned(),
-                    len: code.len,
-                })
-            })
-            .collect::<Result<Vec<_>, wire::Error>>()?;
-        hold_codes(&node, blobs).await?;
+        let blobs = ask.codes.iter().map(entry);
+        hold_codes(&node, blobs.collect::<Result<_, _>>()?).await?;
         Ok(methods::OpCatalogPut::encode_reply(&()))
+    })
+}
+
+fn entry(code: &methods::catalog::CatalogCode) -> Result<blob::contract::Entry, wire::Error> {
+    let kind = match code.kind.as_str() {
+        "" => ::programs::CODE_KIND,
+        listed => listed,
+    };
+    Ok(blob::contract::Entry {
+        id: blob_named(&code.code)?,
+        kind: kind.to_owned(),
+        len: code.len,
     })
 }
 
@@ -192,6 +227,26 @@ fn blob_name(id: &abi::BlobId) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn a_blob_is_put_under_the_kind_the_view_was_shown_and_as_a_programs_code_where_it_says_none() {
+        let id = abi::BlobId::Sha256([7; 32]);
+        for (said, put) in [("web", "web"), ("program", "program"), ("", "program")] {
+            let code = methods::catalog::CatalogCode {
+                code: blob_name(&id),
+                len: 9,
+                kind: said.into(),
+            };
+            let expected = blob::contract::Entry {
+                id,
+                kind: put.into(),
+                len: 9,
+            };
+            assert_eq!(entry(&code).unwrap(), expected, "{said:?}");
+        }
+    }
+
     #[test]
     fn a_code_name_reads_back_as_the_blob_it_names() {
         let id = abi::BlobId::Sha256([7; 32]);

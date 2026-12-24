@@ -290,14 +290,6 @@ fn a_method_is_reached_only_through_its_declared_capability() {
             );
             continue;
         }
-        if hosted::NOT_HOSTED.contains(kind) {
-            assert_eq!(
-                refused_with(&[family], kind).as_deref(),
-                Some(refusal::UNKNOWN_REQUEST),
-                "{kind} is not hosted"
-            );
-            continue;
-        }
         if family == Capability::Slot {
             assert_eq!(
                 refused_with(&[family], kind).as_deref(),
@@ -1624,10 +1616,7 @@ fn the_routed_kinds_are_exactly_the_methods() {
     }
     let all: std::collections::BTreeSet<String> =
         methods::ALL.iter().map(|kind| (*kind).to_owned()).collect();
-    let unserved: Vec<_> = all
-        .difference(&served)
-        .filter(|kind| !hosted::NOT_HOSTED.contains(&kind.as_str()))
-        .collect();
+    let unserved: Vec<_> = all.difference(&served).collect();
     let unknown: Vec<_> = served.difference(&all).collect();
     assert!(
         unserved.is_empty() && unknown.is_empty(),

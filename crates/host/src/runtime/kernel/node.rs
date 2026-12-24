@@ -17,7 +17,7 @@ mod link;
 mod processing;
 mod storage;
 mod traffic;
-pub(super) use catalog::{catalog, catalog_put, core, core_put};
+pub(super) use catalog::{catalog, catalog_put, core, core_put, pack};
 pub(super) use door::door;
 pub(super) use lane::{lane_call, own_lane};
 pub(super) use link::link_read;
