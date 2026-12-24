@@ -1,6 +1,8 @@
 //! The launcher's frame and the screen inside it agree, over every stage.
 use super::*;
+use ducktape_host::session::Linking;
 use gpui_kit::TestAppContext;
+use noded_client::join::Unjoined;
 
 fn drawn_ids(window: &mut Window, cx: &mut gpui_kit::App) -> std::collections::BTreeSet<String> {
     let nodes = draw(window, cx);
@@ -65,7 +67,7 @@ fn the_launcher_size_agrees_with_the_screen_drawn(cx: &mut TestAppContext) {
                 step: AccountStep::Link,
             } = screen
             {
-                seed.account.link_code = "ABCD-EFGH".into();
+                seed.account.link = Linking::Waiting("ABCD-EFGH".into(), None);
             }
             seed.account.key = match bits {
                 0 => ducktape_host::backend::KeySeat::Closed,
@@ -164,12 +166,50 @@ fn the_code_a_new_device_waits_under_copies(cx: &mut TestAppContext) {
     seed.screen = Screen::Account {
         step: AccountStep::Link,
     };
-    seed.account.link_code = "ABCD-EFGH".into();
+    seed.account.link = Linking::Waiting("ABCD-EFGH".into(), None);
     let (_view, mut native) = open(seed, cx);
     native.update(|window, cx| press("link-waiting", "link-code-copy", window, cx));
     native.run_until_parked();
     let copied = cx.read_from_clipboard().and_then(|item| item.text());
     assert_eq!(copied.as_deref(), Some("ABCD-EFGH"));
+}
+
+#[gpui_kit::test]
+fn the_code_screen_says_why_no_device_joined_in_the_readers_language(cx: &mut TestAppContext) {
+    use crate::shell::entities::{AccountStep, Screen};
+    use crate::shell::layers::tests::Seed;
+    let code = || "ABCD-EFGH".to_owned();
+    let drawn = |nodes: &serde_json::Value, id: &str| {
+        (nodes.as_array().unwrap().iter()).any(|node| node["id"] == id)
+    };
+    for (link, says, korean, ended) in [
+        (
+            Linking::Waiting(code(), Some(Unjoined::Unopened)),
+            "The code typed on the other device doesn't match. Check it and type it there again.",
+            "다른 기기에 입력한 코드가 맞지 않습니다. 확인하고 그 기기에 다시 입력하세요.",
+            false,
+        ),
+        (
+            Linking::Ended(code(), Unjoined::Full),
+            "Too many wrong approvals came for this code. Make a new one.",
+            "이 코드로 잘못된 승인이 너무 많이 왔습니다. 새 코드를 만드세요.",
+            true,
+        ),
+    ] {
+        let mut seed = Seed::boot();
+        seed.screen = Screen::Account {
+            step: AccountStep::Link,
+        };
+        seed.account.link = link;
+        let (_view, mut native) = open(seed, cx);
+        let nodes = native.update(draw);
+        find(&nodes, "Alert", says);
+        assert_eq!(drawn(&nodes, "shell:link-new-code"), ended);
+        assert_eq!(drawn(&nodes, "shell:link-code-copy"), !ended);
+        native.update(|_, cx| ducktape_host::locale::choose(Some("ko"), cx));
+        let nodes = native.update(draw);
+        find(&nodes, "Alert", korean);
+    }
 }
 
 #[gpui_kit::test]

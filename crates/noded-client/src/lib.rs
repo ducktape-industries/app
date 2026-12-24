@@ -1,19 +1,20 @@
 //! A ducktape client's side of a node: the `/v1` surface `noded` serves
 //! ([`wire`], [`Client`]), and the flows onto an account every client runs
 //! the same way: the identity program's asks ([`identity`]), a new device
-//! joining from one already on the account through the auth host's relay
-//! ([`join`], [`relay`]), and the rule that binds a network's keys on this
-//! device to one chain ([`keyring`]). The desktop app and the phone both
-//! link it.
+//! joining from one already on the account over the network itself
+//! ([`join`]), and the rule that binds a network's keys on this device to
+//! one chain ([`keyring`]). The desktop app and the phone both link it.
 //!
-//! Of core it links the crates that say what a client and a node both
-//! speak (`abi`, `node-wire`, `live-wire`) and holds no key. What signs is a
-//! [`Signer`]: a key core's own crates hold (`keyscheme::Signer`, feature
-//! `keyscheme`) or the phone's, which never leaves the phone's key store.
-//! The sentences the flows answer are product copy both apps show.
+//! Of core it links the crates that say what a client, a node and a
+//! joining device all speak (`abi`, `node-wire`, `live-wire`, `device-code`)
+//! and holds no key. What signs is a [`Signer`]: a key core's own crates
+//! hold (`keyscheme::Signer`, feature `keyscheme`) or the phone's, which
+//! never leaves the phone's key store. The sentences the flows answer are
+//! product copy both apps show.
 
 pub mod capabilities;
 pub mod endpoint;
+pub mod form;
 pub mod fs;
 pub mod health;
 pub mod hex;
@@ -23,7 +24,6 @@ pub mod join;
 pub mod keyring;
 pub mod landing;
 mod net;
-pub mod relay;
 mod session;
 #[cfg(not(target_family = "wasm"))]
 pub mod ways;

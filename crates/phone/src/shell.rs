@@ -933,8 +933,6 @@ impl Root {
                 window,
                 |root, _, event: &SeatsEvent, window, cx| root.seats_said(event, window, cx),
             ),
-            // an approval landed: Add a device goes, as the desktop's dialog
-            // closes; the host's notice says so (the `Toast` entity's)
             cx.subscribe(
                 &shared.account,
                 |root, _, event: &AccountEvent, cx| match event {
@@ -3101,9 +3099,10 @@ mod tests {
     mod whole_screen;
     use super::*;
     use ducktape_host::runtime::Roster;
-    use ducktape_host::session::Screen;
+    use ducktape_host::session::{Approving, Screen};
     use gpui_kit::test::TestWindowExt as _;
     use gpui_kit::{TestAppContext, VisualTestContext, point};
+    use noded_client::join::Unjoined;
 
     const PROGRAM: &str = "phone-root-test";
 
@@ -3560,15 +3559,12 @@ mod tests {
         let key = vec![7; 32];
         let state = ducktape_host::session::AccountState {
             account: Some(Some((9, "ada".into()))),
-            approve: approve.map(str::to_owned),
-            error: phrase("The code is wrong.", "코드가 틀렸습니다."),
+            approve: approve.map_or_else(Approving::default, |print| {
+                Approving::Found(print.into(), Some(Unjoined::Unread))
+            }),
             ..Default::default()
         };
-        let request = found.then(|| noded_client::join::Request {
-            network: "testkit".into(),
-            scheme: abi::Scheme::MlDsa65,
-            key,
-        });
+        let request = found.then(|| ducktape_host::session::tests::join_request(key));
         shared
             .account
             .update(cx, |account, cx| account.seed(state, None, request, cx));
@@ -3752,8 +3748,8 @@ mod tests {
             if sheet == Sheet::AddDevice {
                 let state = approve_state(&shared, cx);
                 assert_eq!(
-                    (state.approve, state.error),
-                    (None, Phrase::default()),
+                    state.approve,
+                    Approving::default(),
                     "Add a device opened on the last one's find"
                 );
             }
@@ -3846,26 +3842,45 @@ mod tests {
                 .account
                 .update(cx, |account, cx| account.approve_confirm(cx));
             let state = approve_state(&shared, cx);
-            assert_eq!(state.approve, None, "{way} kept the fingerprint");
+            assert_eq!(
+                state.approve,
+                Approving::default(),
+                "{way} kept the fingerprint"
+            );
             assert!(!state.busy, "{way} kept the request: Approve signed it");
         }
     }
 
-    /// An approval landing closes Add a device, drawn as it was while it
-    /// goes, and the host's notice says so; one landing while Switch
-    /// network is up leaves it.
     #[gpui_kit::test]
-    fn an_approval_closes_add_a_device_and_says_so(cx: &mut TestAppContext) {
+    fn the_new_device_joining_closes_add_a_device_and_says_so(cx: &mut TestAppContext) {
         let (root, _, cx) = phone(cx);
         let shared = root.read_with(cx, |root, _| root.shared.clone());
         show_approve(&root, cx);
         seed_found(&shared, Some("A1F3 09C2"), true, cx);
         run_out(cx);
+        let mut sent = approve_state(&shared, cx);
+        sent.approve = Approving::Sent("A1F3 09C2".into());
+        shared
+            .account
+            .update(cx, |account, cx| account.seed(sent, None, None, cx));
+        run_out(cx);
+        assert_eq!(
+            sheet_up(&root, cx),
+            (Some(Sheet::AddDevice), false),
+            "it closed with the new device still outside"
+        );
+        for id in ["approve/fingerprint", "approve/waiting", "approve/again"] {
+            assert!(cx.debug_bounds(id).is_some(), "{id} not drawn");
+        }
         shared
             .account
             .update(cx, |account, cx| account.approve_done(Ok(()), cx));
         frames(cx);
-        assert_eq!(sheet_up(&root, cx), (None, true), "the approval left it up");
+        assert_eq!(
+            sheet_up(&root, cx),
+            (None, true),
+            "the new device in left it up"
+        );
         assert!(
             cx.debug_bounds("approve/fingerprint").is_some(),
             "the sheet went without what it showed"
@@ -3877,7 +3892,7 @@ mod tests {
                 .toast
                 .read_with(cx, |toast, _| toast.passing().clone()),
         );
-        assert_eq!(notice, "Approved. The new device finishes on its own.");
+        assert_eq!(notice, "The new device is on your account.");
         show_switch(&root, cx);
         shared
             .account
@@ -3886,7 +3901,7 @@ mod tests {
         assert_eq!(
             sheet_up(&root, cx),
             (Some(Sheet::Switch), false),
-            "an approval closed Add a network"
+            "a device joining closed Add a network"
         );
     }
 
@@ -3902,7 +3917,12 @@ mod tests {
         const REFUSED: &str = "A code is 8 letters and digits, like KQ4M-9XPT.";
         let (root, _, cx) = phone(cx);
         let shared = root.read_with(cx, |root, _| root.shared.clone());
-        let error = |cx: &mut VisualTestContext| english(approve_state(&shared, cx).error);
+        let error = |cx: &mut VisualTestContext| {
+            let approve = approve_state(&shared, cx).approve;
+            approve
+                .why()
+                .map_or_else(String::new, |why| english(why.said()))
+        };
         seed_found(&shared, None, false, cx);
         click("tab/account", cx);
         click("account/add-device", cx);

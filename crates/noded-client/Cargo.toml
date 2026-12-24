@@ -1,13 +1,14 @@
 # noded-client — a ducktape client's side of a node: the `/v1` wire, the
 # signed frame, and the flows onto an account (identity, joining from
-# another device through the auth host's relay, the keyring binding).
+# another device, the keyring binding).
 #
 # The desktop app (this repo) and the phone (ducktape-industries/mobile)
 # both link it; the phone by git rev of this repo. Its programs crates sit on
 # the app's ONE programs rev (`[workspace.dependencies]`), so a programs bump
 # is one chain: programs -> app (pin + this crate) -> mobile (pin).
 #
-# Of core it links what a client and a node both say (`abi`, `node-wire`, `live-wire`) and no more
+# Of core it links what a client, a node and a joining device all say (`abi`, `node-wire`,
+# `live-wire`, `device-code`) and no more
 # (no keystore, ducktape-home): a signer is whatever implements `Signer`. `keyscheme` adds the impl
 # for every key core's crates hold (`keyscheme::Signer`), the desktop's and the browser's. It is off
 # by default because keyscheme links commonware-cryptography, which links aws-lc-rs on x86_64 and
@@ -26,6 +27,7 @@ keyscheme = ["dep:keyscheme"]
 
 [dependencies]
 abi.workspace = true
+device-code.workspace = true
 ducktape-locale.workspace = true
 live-wire.workspace = true
 node-wire.workspace = true
@@ -37,8 +39,6 @@ bytes = "1"
 futures.workspace = true
 rt = { package = "ducktape-rt", path = "../rt", features = ["tls"] }
 url = "2"
-sha2.workspace = true
-base64.workspace = true
 serde_json.workspace = true
 rand.workspace = true
 tracing.workspace = true

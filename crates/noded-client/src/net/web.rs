@@ -79,12 +79,6 @@ impl Net {
         self.send(url, "POST", Some(body), headers, false).await
     }
 
-    pub(crate) async fn post_text(&self, url: &str, kind: &str, text: String) -> Result<Answer> {
-        let body = Some(JsValue::from_str(&text));
-        let typed = [("content-type".to_owned(), kind.to_owned())];
-        self.send(url, "POST", body, &typed, false).await
-    }
-
     pub(crate) async fn post_stream(
         &self,
         url: &str,
@@ -284,12 +278,6 @@ pub(crate) struct Answer {
 impl Answer {
     pub(crate) fn status(&self) -> u16 {
         self.response.status()
-    }
-
-    pub(crate) fn said(&self) -> String {
-        format!("{} {}", self.response.status(), self.response.status_text())
-            .trim_end()
-            .to_owned()
     }
 
     pub(crate) fn plain(&self) -> bool {

@@ -8,10 +8,13 @@ use super::{Account, AccountStep, Entities, Screen, Slice};
 use crate::backend;
 use crate::shell::sign_in;
 use crate::ui::layout::{CHAT, EMPTY, HELP};
+use ducktape_host::backend::join::Next;
 use ducktape_host::locale::{Phrase, Tongue};
-use ducktape_host::session::Standing;
+use ducktape_host::session::tests::{join_request, joining};
+use ducktape_host::session::{Approving, Linking, Standing};
 use gpui_kit::{Bounds, Entity, TestAppContext, point, px, size};
 use noded_client::identity::Missed;
+use noded_client::join::Unjoined;
 
 const UNREACHABLE_NODE: &str = "";
 const AB: &str = "abababababababababababababababababababababababababababababababab";
@@ -386,12 +389,26 @@ fn every_onboarding_transition(cx: &mut TestAppContext) {
             |a, cx| a.link_cancel(cx),
             "Account",
         ),
-        ("approved", linking, |a, cx| a.joined(Ok(()), cx), "Desk"),
         (
-            "link expired",
+            "let in",
             linking,
-            |a, cx| a.joined(Err(Phrase::as_is("gone")), cx),
-            "Account",
+            |a, cx| a.link_heard(Ok(Next::Joined(9, "ada".into())), cx),
+            "Desk",
+        ),
+        (
+            "the code typed wrong",
+            linking,
+            |a, cx| {
+                let again = Next::Again(joining(), Unjoined::Unopened);
+                a.link_heard(Ok(again), cx)
+            },
+            "Account/link",
+        ),
+        (
+            "link ended",
+            linking,
+            |a, cx| a.link_heard(Err(Unjoined::Gone), cx),
+            "Account/link",
         ),
         (
             "use a recovery key",
@@ -709,35 +726,93 @@ fn the_rail_reopens_the_step_and_a_created_account_closes_it(cx: &mut TestAppCon
 #[gpui_kit::test]
 fn the_approve_dialog_forgets_what_it_found_when_it_opens_or_closes(cx: &mut TestAppContext) {
     let (account, _) = desk(cx);
-    let found = || {
-        let key = vec![7; 32];
-        let mut state = super::AccountState {
-            approve: Some(noded_client::join::fingerprint(&key)),
-            error: Phrase::as_is("no"),
-            ..Default::default()
-        };
-        state.key = ducktape_host::backend::KeySeat::Open(AB.into());
-        (
-            state,
-            noded_client::join::Request {
-                network: "testkit".into(),
-                scheme: abi::Scheme::MlDsa65,
-                key,
-            },
-        )
-    };
     for close in [Account::approve_open, Account::approve_closed] {
-        let (state, request) = found();
         account.update(cx, |account, cx| {
-            account.seed(state, None, Some(request), cx);
+            seed_found(account, cx);
             close(account, cx);
             account.approve_confirm(cx);
         });
         let state = self::state(&account, cx);
-        assert_eq!(state.approve, None);
-        assert!(state.error.is_empty());
+        assert_eq!(state.approve, Approving::default());
         assert!(!state.busy, "confirmed what was forgotten");
     }
+}
+
+fn seed_found(account: &mut Account, cx: &mut gpui_kit::Context<Account>) -> String {
+    let request = join_request(vec![7; 32]);
+    let print = request.fingerprint();
+    let mut state = account.get().clone();
+    state.approve = Approving::Found(print.clone(), None);
+    account.seed(state, None, Some(request), cx);
+    print
+}
+
+#[gpui_kit::test]
+fn an_approval_waits_for_the_new_device_and_a_code_typed_wrong_is_typed_again(
+    cx: &mut TestAppContext,
+) {
+    let (account, _) = desk(cx);
+    account.update(cx, |account, cx| {
+        let print = seed_found(account, cx);
+        let why = Unjoined::Failed(Phrase::as_is("no"));
+        account.approve_sent(7, Err(why.clone()), cx);
+        assert_eq!(
+            account.get().approve,
+            Approving::Found(print.clone(), Some(why))
+        );
+
+        account.approve_sent(7, Ok(()), cx);
+        assert_eq!(account.get().approve, Approving::Sent(print));
+
+        account.approve_again(cx);
+        assert_eq!(account.get().approve, Approving::default());
+
+        seed_found(account, cx);
+        account.approve_sent(7, Err(Unjoined::Spent), cx);
+        assert_eq!(
+            account.get().approve,
+            Approving::Code(Some(Unjoined::Spent)),
+            "a request that takes no more was left to approve"
+        );
+        account.clear_error(cx);
+        assert_eq!(account.get().approve, Approving::default());
+
+        seed_found(account, cx);
+        account.approve_sent(7, Ok(()), cx);
+        account.approve_done(Err(Unjoined::Stopped), cx);
+        assert_eq!(
+            account.get().approve,
+            Approving::Code(Some(Unjoined::Stopped))
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn a_code_that_ended_stays_until_the_person_asks_for_another(cx: &mut TestAppContext) {
+    let (account, _) = account_step(cx);
+    account.update(cx, |account, cx| {
+        account.link_start(cx);
+        assert_eq!(account.get().link, Linking::Asking);
+
+        let first = joining();
+        let code = first.code();
+        account.link_asked(Ok(first), cx);
+        assert_eq!(account.get().link, Linking::Waiting(code.clone(), None));
+
+        account.link_heard(Err(Unjoined::Full), cx);
+        assert_eq!(account.get().link, Linking::Ended(code, Unjoined::Full));
+
+        account.link_again(cx);
+        assert_eq!(account.get().link, Linking::Asking);
+        account.link_asked(Err(Unjoined::BeforeCodes), cx);
+        assert_eq!(
+            account.get().link,
+            Linking::Ended(String::new(), Unjoined::BeforeCodes)
+        );
+
+        account.link_cancel(cx);
+        assert_eq!(account.get().link, Linking::Off);
+    });
 }
 
 struct NeverLandingCall(std::rc::Rc<std::cell::Cell<bool>>);

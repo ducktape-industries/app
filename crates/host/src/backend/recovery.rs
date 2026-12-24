@@ -11,9 +11,11 @@ use identity::{CONSENT_NAMESPACE, Consent, Key, Op, Query, RecoveryKey, Reply};
 use mls_view::recovery::{Opened, SCHEME, SECRET};
 use noded_client::Signer;
 use noded_client::hex::hex_encode;
-use noded_client::identity::{account_by_number, admission, ask, recovery_keys, recovery_seals};
+use noded_client::identity::{
+    Unlanded, account_by_number, admission, ask, recovery_keys, recovery_seals,
+};
 
-use super::identity::{Unlanded, landed, settled_seated};
+use super::identity::{landed, settled_seated};
 use super::{NetworkSeat, RecoveryWords, Retype, RpcClient};
 use crate::contract::KeyRefusal;
 use crate::secrets::{self, Owner};
@@ -370,7 +372,7 @@ async fn add_device(
 ) -> Result<(), Unlanded> {
     let scheme = seat
         .seated_scheme()
-        .map_err(|refusal| Unlanded::Refused(refusal.0))?;
+        .map_err(|refusal| Unlanded::Unsent(refusal.0))?;
     let admitted = admission(
         client,
         seat.network(),
@@ -380,11 +382,11 @@ async fn add_device(
         &*seat.query_signer(),
     )
     .await
-    .map_err(Unlanded::Refused)?;
+    .map_err(Unlanded::Unsent)?;
     let proof = recovery
         .sign(CONSENT_NAMESPACE, &admitted.preimage())
         .await
-        .map_err(|refused| Unlanded::Refused(refused.0))?;
+        .map_err(|refused| Unlanded::Unsent(refused.0))?;
     let add = Op::AddKey {
         scheme,
         label: Some(crate::contract::os().facts().device_label.into()),
@@ -408,8 +410,8 @@ enum Ended {
 fn ended(unlanded: &Unlanded, on: &Result<Option<u64>, Phrase>, account: u64) -> Ended {
     match (unlanded, on) {
         (_, Ok(Some(on))) if *on == account => Ended::Joined,
-        (Unlanded::Refused(_), Ok(_)) => Ended::Refused,
-        (Unlanded::Refused(_) | Unlanded::Unknown(_), _) => Ended::Unknown,
+        (Unlanded::Refused(_) | Unlanded::Unsent(_), Ok(_)) => Ended::Refused,
+        _ => Ended::Unknown,
     }
 }
 
@@ -641,17 +643,22 @@ mod tests {
 
     #[test]
     fn a_join_lets_go_of_the_opened_keys_only_once_it_is_known_not_to_have_landed() {
-        let refused = Unlanded::Refused(Phrase::as_is("that key is on an account"));
+        let on_an_account = "that key is on an account";
+        let refused = abi::Refusal::new(abi::reason::ALREADY_EXISTS, on_an_account);
+        let refused = Unlanded::Refused(refused);
+        let unsent = Unlanded::Unsent(Phrase::as_is("the key is locked"));
         let unknown = Unlanded::Unknown(Phrase::as_is("the node stopped answering"));
-        for unlanded in [&refused, &unknown] {
+        for unlanded in [&refused, &unsent, &unknown] {
             assert_eq!(ended(unlanded, &Ok(Some(7)), 7), Ended::Joined);
             assert_eq!(
                 ended(unlanded, &Err(Phrase::as_is("away")), 7),
                 Ended::Unknown
             );
         }
-        assert_eq!(ended(&refused, &Ok(None), 7), Ended::Refused);
-        assert_eq!(ended(&refused, &Ok(Some(8)), 7), Ended::Refused);
+        for unlanded in [&refused, &unsent] {
+            assert_eq!(ended(unlanded, &Ok(None), 7), Ended::Refused);
+            assert_eq!(ended(unlanded, &Ok(Some(8)), 7), Ended::Refused);
+        }
         assert_eq!(ended(&unknown, &Ok(None), 7), Ended::Unknown);
     }
 }

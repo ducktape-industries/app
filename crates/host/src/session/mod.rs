@@ -31,8 +31,8 @@ mod trails;
 mod wakes;
 
 pub use account::{
-    Account, AccountEvent, AccountState, AskableAgents, KEY_MAY_GO, KeysKept, Secret, Standing,
-    Visit,
+    Account, AccountEvent, AccountState, Approving, AskableAgents, KEY_MAY_GO, KeysKept, Linking,
+    Secret, Standing, Visit,
 };
 pub use chain::Chain;
 pub use founding::{
@@ -344,6 +344,39 @@ pub mod tests {
             session.heads_through(quiet());
             session
         })
+    }
+
+    fn asked(key: Vec<u8>) -> (noded_client::join::Asker, identity::Asking) {
+        let scheme = abi::Scheme::Ed25519;
+        let asker = noded_client::join::Asker::new(noded_client::join::NewKey {
+            network: b"testkit".to_vec(),
+            scheme,
+            key: key.clone(),
+        });
+        let asking = identity::Asking {
+            request: 5,
+            key,
+            scheme,
+            hello: asker.hello(),
+            answered: 0,
+            takes: 8,
+        };
+        (asker, asking)
+    }
+
+    pub fn join_request(key: Vec<u8>) -> noded_client::join::Request {
+        let (asker, asking) = asked(key);
+        let code = asker.code(5).expect("a place a code names");
+        noded_client::join::Request { code, asking }
+    }
+
+    pub fn joining() -> noded_client::join::Joining {
+        let asked_at = identity::Asked {
+            request: 5,
+            place: 5,
+        };
+        let (asker, _) = asked(vec![7; 32]);
+        noded_client::join::Joining::of(asker, asked_at).expect("a place a code names")
     }
 
     /// Counts `entity`'s notifies while the subscription lives.

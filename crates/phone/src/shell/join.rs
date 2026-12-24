@@ -6,11 +6,12 @@ use super::look::{self, Palette};
 use super::{about, account};
 use ducktape_host::a11y::Control as _;
 use ducktape_host::backend::has_address;
-use ducktape_host::backend::join::JOIN_WAIT;
 use ducktape_host::contract::{Keyboard, SoftKeyboard};
 use ducktape_host::locale::{Both, Phrase, Tongue, Words};
 use ducktape_host::motion::loading_circle;
-use ducktape_host::session::{AccountStep, KEY_MAY_GO, Screen, SessionState, Shared, Typed};
+use ducktape_host::session::{
+    AccountStep, KEY_MAY_GO, Linking, Screen, SessionState, Shared, Typed,
+};
 use ducktape_host::text_input::TextInput;
 use gpui_kit::base::input::InputMode;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -19,11 +20,9 @@ use gpui_kit::{
     AnyElement, App, AppContext as _, Autocapitalize, ClipboardItem, Context, Div, Entity,
     EventEmitter, Focusable as _, FontWeight, HighlightStyle, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, Role, ScrollHandle, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, StyledText, Subscription, Task,
-    TextInputConfiguration, Window, div, px, svg,
+    StatefulInteractiveElement as _, Styled as _, StyledText, Subscription, TextInputConfiguration,
+    Window, div, px, svg,
 };
-use rt::time::SystemTime;
-use std::time::Duration;
 
 #[cfg(feature = "recovery")]
 mod recovery;
@@ -101,8 +100,6 @@ pub struct Join {
     node_keys: Entity<TextInput<InputMode>>,
     name_keys: Entity<TextInput<InputMode>>,
     pub(super) scroll: ScrollHandle,
-    code: Option<(String, SystemTime)>,
-    tick: Option<Task<()>>,
     #[cfg(feature = "recovery")]
     recovery: recovery::Fields,
     _subscriptions: Vec<Subscription>,
@@ -175,8 +172,6 @@ impl Join {
             node_keys,
             name_keys,
             scroll: ScrollHandle::new(),
-            code: None,
-            tick: None,
             #[cfg(feature = "recovery")]
             recovery: recovery::Fields::new(window, cx),
             _subscriptions: subscriptions,
@@ -244,10 +239,7 @@ impl Join {
     }
 
     fn shown(&self, cx: &App) -> Option<Step> {
-        match step(*self.shared.screen.read(cx).get()) {
-            Some(Step::Name) if self.code.is_some() => Some(Step::Code),
-            step => step,
-        }
+        step(*self.shared.screen.read(cx).get())
     }
 
     /// Back on the account step: the code goes back to the name step, its
@@ -261,29 +253,24 @@ impl Join {
         if self.shown(cx) != Some(Step::Code) {
             return self.leave(cx);
         }
-        self.code = None;
-        self.tick = None;
-        self.shared.account.update(cx, |account, cx| {
-            account.link_cancel(cx);
-            account.clear_error(cx);
-        });
+        self.shared
+            .account
+            .update(cx, |account, cx| account.link_cancel(cx));
         cx.notify();
     }
 
     /// The network is left (the name step's Back, a reach's Cancel), and
     /// with it any wait; the address screen comes back, the node in Recent.
     pub fn leave(&mut self, cx: &mut Context<Self>) {
-        self.code = None;
         self.shared
             .session
             .update(cx, |session, cx| session.disconnect(cx));
     }
 
     fn new_code(&mut self, cx: &mut Context<Self>) {
-        self.shared.account.update(cx, |account, cx| {
-            account.link_cancel(cx);
-            account.link_start(cx);
-        });
+        self.shared
+            .account
+            .update(cx, |account, cx| account.link_again(cx));
     }
 
     fn create(&mut self, cx: &mut Context<Self>) {
@@ -328,15 +315,14 @@ impl Join {
     }
 
     fn screen_moved(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !matches!(
+        let name_is_kept = matches!(
             step(*self.shared.screen.read(cx).get()),
             Some(Step::Name | Step::Code)
-        ) {
-            self.code = None;
-            if !self.name.read(cx).value().is_empty() {
-                self.name
-                    .update(cx, |name, cx| name.set_value("", window, cx));
-            }
+        );
+        let name_was_left = !name_is_kept && !self.name.read(cx).value().is_empty();
+        if name_was_left {
+            self.name
+                .update(cx, |name, cx| name.set_value("", window, cx));
         }
         let shown = self.shown(cx);
         for (field, on) in [(&self.node, Step::Node), (&self.name, Step::Name)] {
@@ -345,30 +331,12 @@ impl Join {
                 keyboard(window, None);
             }
         }
-        if shown == Some(Step::Code) {
-            if self.tick.is_none() {
-                self.tick = Some(cx.spawn(async move |this, cx| {
-                    loop {
-                        cx.background_executor().timer(Duration::from_secs(1)).await;
-                        if this.update(cx, |_, cx| cx.notify()).is_err() {
-                            break;
-                        }
-                    }
-                }));
-            }
-        } else {
-            self.tick = None;
-        }
         #[cfg(feature = "recovery")]
         self.recovery_moved(window, cx);
         cx.notify();
     }
 
     fn account_moved(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let code = &self.shared.account.read(cx).get().link_code;
-        if !code.is_empty() && self.code.as_ref().is_none_or(|(shown, _)| shown != code) {
-            self.code = Some((code.clone(), SystemTime::now()));
-        }
         #[cfg(feature = "recovery")]
         self.recovery_moved(window, cx);
         #[cfg(not(feature = "recovery"))]
@@ -857,16 +825,16 @@ impl Join {
         let t = Tongue::of(cx);
         let session = self.shared.session.read(cx).get();
         let account = self.shared.account.read(cx).get();
-        let failure = (!account.error.is_empty()).then(|| account.error.of(t).clone());
-        let (code, made) = match &self.code {
-            Some((code, made)) => (code.clone(), Some(*made)),
-            None => (String::new(), None),
+        let told = account.link.why().map(|why| why.said().of(t).clone());
+        let ended = matches!(account.link, Linking::Ended(..));
+        let waiting = match account.link {
+            Linking::Asking => t.says("Getting a code…", "코드를 받는 중…"),
+            _ => t.says("Waiting for approval…", "승인을 기다리는 중…"),
         };
-        let gone = made.map_or(Duration::ZERO, |made| {
-            SystemTime::now().duration_since(made).unwrap_or_default()
-        });
-        let left = JOIN_WAIT.saturating_sub(gone);
-        let left = left.as_secs();
+        let code = match account.link.code() {
+            "" => None,
+            code => Some(code.to_owned()),
+        };
         let fingerprint = noded_client::hex::hex_decode(account.signer_key())
             .map(|key| noded_client::join::fingerprint(&key))
             .unwrap_or_default();
@@ -887,8 +855,7 @@ impl Join {
             .map(|(at, named)| (at..at + named.len(), bold))
             .collect();
         let words = StyledText::new(said).with_highlights(named);
-        let copy = {
-            let code = code.clone();
+        let copy = code.clone().filter(|_| !ended).map(|code| {
             button(
                 "join/copy",
                 t.says("Copy", "복사"),
@@ -900,7 +867,8 @@ impl Join {
             .on_click(move |_, _, cx| {
                 cx.write_to_clipboard(ClipboardItem::new_string(code.clone()))
             })
-        };
+        });
+        let code = code.unwrap_or_else(|| "…".to_owned());
         let mut boxed = div()
             .flex()
             .flex_col()
@@ -926,7 +894,7 @@ impl Join {
                             .font_family(ducktape_host::fonts::FAMILY_MONO)
                             .child(code),
                     )
-                    .child(copy),
+                    .children(copy),
             )
             .child(div().h(px(1.)).bg(palette.border()))
             .child(
@@ -944,7 +912,7 @@ impl Join {
                             .child(fingerprint),
                     ),
             );
-        if failure.is_some() {
+        if ended {
             boxed = boxed.opacity(0.5);
         }
         let mut body = div()
@@ -963,10 +931,11 @@ impl Join {
                 ),
             )
             .child(look::text(look::SECONDARY, FontWeight::NORMAL, palette.muted()).child(words))
-            .child(boxed);
+            .child(boxed)
+            .children(told.map(|told| notice("join/failure", told, palette)));
         let again = cx.listener(|this, _, _, cx| this.new_code(cx));
-        body = match failure {
-            Some(failure) => body.child(notice("join/failure", failure, palette)).child(
+        body = match ended {
+            true => body.child(
                 button(
                     "join/new-code",
                     t.says("New code", "새 코드"),
@@ -978,7 +947,7 @@ impl Join {
                 .w_full()
                 .on_click(again),
             ),
-            None => body
+            false => body
                 .child(
                     div()
                         .flex()
@@ -986,20 +955,8 @@ impl Join {
                         .gap(px(look::gap::SM))
                         .child(loading_circle(px(16.), palette.muted()))
                         .child(
-                            look::text(look::SECONDARY, FontWeight::NORMAL, palette.muted()).child(
-                                t.says(
-                                    format!(
-                                        "Waiting for approval… {}:{:02} left",
-                                        left / 60,
-                                        left % 60
-                                    ),
-                                    format!(
-                                        "승인을 기다리는 중… {}:{:02} 남음",
-                                        left / 60,
-                                        left % 60
-                                    ),
-                                ),
-                            ),
+                            look::text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
+                                .child(waiting),
                         ),
                 )
                 .child(div().flex_1())
@@ -1156,6 +1113,7 @@ pub(super) fn notice(id: &'static str, said: Words, palette: Palette) -> Statefu
     div()
         .id(id)
         .control(Role::Alert, said.clone())
+        .debug_selector(move || id.to_owned())
         .py(px(look::gap::MD))
         .px(px(look::GUTTER))
         .bg(palette.danger_soft())
@@ -1164,6 +1122,7 @@ pub(super) fn notice(id: &'static str, said: Words, palette: Palette) -> Statefu
 
 pub(super) enum Kind {
     Primary,
+    Secondary,
     Danger,
     Small,
     Quiet,
@@ -1177,7 +1136,7 @@ pub(super) fn button(
     busy: bool,
     palette: Palette,
 ) -> gpui_kit::Stateful<Div> {
-    let wide = matches!(kind, Kind::Primary | Kind::Danger);
+    let wide = matches!(kind, Kind::Primary | Kind::Secondary | Kind::Danger);
     let (height, role, weight, tone, ground, edge) = match kind {
         Kind::Primary => (
             look::PRIMARY,
@@ -1186,6 +1145,14 @@ pub(super) fn button(
             palette.primary_foreground(),
             Some(palette.primary()),
             Some(palette.primary()),
+        ),
+        Kind::Secondary => (
+            look::PRIMARY,
+            look::BODY,
+            FontWeight::MEDIUM,
+            palette.foreground(),
+            None,
+            Some(palette.border_strong()),
         ),
         Kind::Danger => (
             look::PRIMARY,
@@ -1277,7 +1244,10 @@ pub(super) fn keyboard(window: &mut Window, want: Option<Keyboard>) {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+    use ducktape_host::session::tests::joining;
     use gpui_kit::{Modifiers, TestAppContext, VisualTestContext};
+    use noded_client::join::Unjoined;
+    use std::time::Duration;
 
     #[test]
     fn each_screen_draws_as_the_desk_the_name_the_code_or_the_address() {
@@ -1438,7 +1408,7 @@ pub(super) mod tests {
         };
         let shown = |cx: &mut VisualTestContext| join.read_with(cx, |join, cx| join.shown(cx));
         assert_eq!(shown(cx), Some(Step::Name));
-        assert!(account(cx).link_code.is_empty(), "a code came with no tap");
+        assert_eq!(account(cx).link, Linking::Off, "a code came with no tap");
 
         press(cx, "join/create");
         assert_eq!(
@@ -1448,13 +1418,20 @@ pub(super) mod tests {
         assert_eq!(shown(cx), Some(Step::Name));
 
         press(cx, "join/add-phone");
-        until(cx, |cx| join.read_with(cx, |join, _| join.code.is_some()));
         assert_eq!(shown(cx), Some(Step::Code));
-        let first = join.read_with(cx, |join, _| join.code.clone().unwrap().0);
-        join.update(cx, |join, cx| join.new_code(cx));
+        let first = shared.account.update(cx, |account, cx| {
+            let joining = joining();
+            let code = joining.code();
+            account.link_asked(Ok(joining), cx);
+            assert_eq!(account.get().link, Linking::Waiting(code.clone(), None));
+            account.link_heard(Err(Unjoined::Full), cx);
+            code
+        });
         cx.run_until_parked();
-        let second = join.read_with(cx, |join, _| join.code.clone().unwrap().0);
-        assert_ne!(first, second, "New code made no new code");
+        assert_eq!(account(cx).link, Linking::Ended(first, Unjoined::Full));
+        press(cx, "join/new-code");
+        assert_eq!(account(cx).link.code(), "", "New code kept the ended one");
+        assert_eq!(shown(cx), Some(Step::Code));
 
         join.update(cx, |join, cx| join.back(cx));
         cx.run_until_parked();
@@ -1465,7 +1442,7 @@ pub(super) mod tests {
             }
         );
         assert_eq!(shown(cx), Some(Step::Name));
-        assert!(account(cx).link_code.is_empty(), "Back left the wait out");
+        assert_eq!(account(cx).link, Linking::Off, "Back left the wait out");
 
         join.update(cx, |join, cx| join.back(cx));
         cx.run_until_parked();
@@ -1487,38 +1464,45 @@ pub(super) mod tests {
     }
 
     #[gpui_kit::test]
-    fn a_failed_join_stays_on_the_code_until_back_lands_on_a_clear_name_step(
+    fn an_ended_code_and_a_wrong_one_are_said_until_back_lands_on_a_clear_name_step(
         cx: &mut TestAppContext,
     ) {
         let (join, shared, cx) = on_the_account_step(cx);
-        let error = |cx: &mut VisualTestContext| {
+        let link = |cx: &mut VisualTestContext| {
             shared
                 .account
-                .read_with(cx, |account, _| account.get().error.clone())
+                .read_with(cx, |account, _| account.get().link.clone())
         };
         let shown = |cx: &mut VisualTestContext| join.read_with(cx, |join, cx| join.shown(cx));
+        let drawn = |cx: &mut VisualTestContext| {
+            ["join/failure", "join/copy", "join/new-code"].map(|id| cx.debug_bounds(id).is_some())
+        };
         press(cx, "join/add-phone");
-        until(cx, |cx| join.read_with(cx, |join, _| join.code.is_some()));
 
         shared.account.update(cx, |account, cx| {
-            account.joined(Err(Phrase::as_is("This code ran out.")), cx)
+            account.link_asked(Ok(joining()), cx);
+            account.link_heard(Err(Unjoined::Gone), cx);
         });
         cx.run_until_parked();
-        let screen = shared.screen.read_with(cx, |s, _| *s.get());
-        assert_eq!(
-            screen,
-            Screen::Account {
-                step: AccountStep::Name
-            }
-        );
         assert_eq!(shown(cx), Some(Step::Code), "the failure left the code");
-        assert_eq!(error(cx), Phrase::as_is("This code ran out."));
+        assert_eq!(link(cx).why(), Some(&Unjoined::Gone));
+        assert_eq!(drawn(cx), [true, false, true], "an ended code is copied");
+
+        shared.account.update(cx, |account, cx| {
+            let mut state = account.get().clone();
+            let code = state.link.code().to_owned();
+            state.link = Linking::Waiting(code, Some(Unjoined::Unopened));
+            account.seed(state, None, None, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(drawn(cx), [true, true, true], "the wait went on unsaid");
 
         join.update(cx, |join, cx| join.back(cx));
         cx.run_until_parked();
         assert_eq!(shown(cx), Some(Step::Name));
+        assert_eq!(link(cx), Linking::Off);
         assert!(
-            error(cx).is_empty(),
+            cx.debug_bounds("join/failure").is_none(),
             "the join's failure showed on the name step"
         );
     }

@@ -540,6 +540,28 @@ fn add_a_device_opens_with_its_code_field_empty(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn an_approved_device_is_waited_for_and_its_code_may_be_typed_again(cx: &mut TestAppContext) {
+    use ducktape_host::session::Approving;
+    let (app, _, view, mut native) = super::layers::tests::open_console(seeds::desk(), cx);
+    super::layers::tests::show(&view, Some(Overlay::Approve), &mut native);
+    native.update(draw);
+    native.update(|_, cx| {
+        app.account.update(cx, |account, cx| {
+            let mut state = account.get().clone();
+            state.approve = Approving::Sent("A1F3 09C2".into());
+            account.seed(state, None, None, cx);
+        })
+    });
+    let nodes = native.update(draw);
+    find(&nodes, "Label", "A1F3 09C2");
+    find(&nodes, "Label", "Waiting for the new device");
+    find(&nodes, "Button", "Close");
+    native.update(|window, cx| press("approve", "approve-again", window, cx));
+    let nodes = native.update(draw);
+    assert_eq!(find(&nodes, "TextInput", "Code")["value"], "");
+}
+
+#[gpui_kit::test]
 fn the_network_switcher_names_the_network_and_its_menu_marks_the_current_one(
     cx: &mut TestAppContext,
 ) {

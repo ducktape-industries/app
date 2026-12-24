@@ -6,6 +6,7 @@ use ducktape_locale::{Phrase, phrase};
 use futures::StreamExt as _;
 use identity::{Admission, Op, Query, Reply};
 
+use crate::landing::{Landed, Landing, land};
 use crate::wire::{Layer, salt};
 use crate::{Asked, Client, Error, Signer, words};
 
@@ -60,16 +61,26 @@ pub async fn ask(
     query: Query,
     signer: &dyn Signer,
 ) -> Result<Reply, Missed> {
+    Ok(told(client, network, Layer::Preconfirmed, &query, signer).await?)
+}
+
+pub(crate) async fn told(
+    client: &Client,
+    network: &str,
+    layer: Layer,
+    query: &Query,
+    signer: &dyn Signer,
+) -> Result<Reply, Asked> {
     let reply = client
         .role_query(
-            Layer::Preconfirmed,
+            layer,
             signer,
             network.as_bytes(),
             abi::role::IDENTITY,
-            abi::encode(&query),
+            abi::encode(query),
         )
         .await?;
-    Ok(abi::decode(&reply).map_err(|refusal| words::unread(&refusal.sentence))?)
+    abi::decode(&reply).map_err(|refusal| Asked::Node(Error::Decode(refusal)))
 }
 
 /// The account `number` on `network`.
@@ -99,28 +110,28 @@ pub async fn account_of_key(
     key: Vec<u8>,
     signer: &dyn Signer,
 ) -> Result<Option<(u64, String)>, Missed> {
-    let asked = client
-        .role_query(
-            Layer::Preconfirmed,
-            signer,
-            network.as_bytes(),
-            abi::role::IDENTITY,
-            abi::encode(&Query::OfKey { key }),
-        )
-        .await;
-    let reply = match asked {
+    Ok(held(client, network, key, signer).await?)
+}
+
+pub(crate) async fn held(
+    client: &Client,
+    network: &str,
+    key: Vec<u8>,
+    signer: &dyn Signer,
+) -> Result<Option<(u64, String)>, Asked> {
+    let of_key = Query::OfKey { key };
+    let number = match told(client, network, Layer::Preconfirmed, &of_key, signer).await {
+        Ok(Reply::Number(Some(number))) => number,
         Err(Asked::Node(Error::Refused(refusal)))
             if refusal.reason == abi::reason::UNAUTHORIZED =>
         {
             return Ok(None);
         }
-        reply => reply?,
+        Ok(_) => return Ok(None),
+        Err(asked) => return Err(asked),
     };
-    let number = match abi::decode(&reply).map_err(|refusal| words::unread(&refusal.sentence))? {
-        Reply::Number(Some(number)) => number,
-        _ => return Ok(None),
-    };
-    match ask(client, network, Query::Get { number }, signer).await? {
+    let get = Query::Get { number };
+    match told(client, network, Layer::Preconfirmed, &get, signer).await? {
         Reply::Account(Some(account)) => Ok(Some((number, account.card.name))),
         _ => Ok(None),
     }
@@ -366,6 +377,60 @@ pub fn invited(op: Op, invite: Option<Invited>) -> Op {
             proof,
         },
         op => op,
+    }
+}
+
+/// Why an op is not known to have applied.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Unlanded {
+    /// The network turned it down.
+    Refused(abi::Refusal),
+    /// It never left this device.
+    Unsent(Phrase),
+    /// Nothing here can tell whether it applied.
+    Unknown(Phrase),
+}
+
+impl Unlanded {
+    pub fn said(self) -> Phrase {
+        match self {
+            Unlanded::Refused(refusal) => rejected(refusal),
+            Unlanded::Unsent(said) | Unlanded::Unknown(said) => said,
+        }
+    }
+}
+
+pub async fn settled(
+    client: &Client,
+    network: &str,
+    signer: &dyn Signer,
+    op: &Op,
+) -> Result<Vec<u8>, Unlanded> {
+    let target = client
+        .bound(abi::role::IDENTITY)
+        .await
+        .map_err(|error| Unlanded::Unsent(error.said()))?;
+    let landing = Landing::new(network.as_bytes(), &target, abi::encode(op));
+    let landed = land(client, signer, landing)
+        .await
+        .map_err(|error| Unlanded::Unknown(error.said()))?;
+    match landed {
+        Landed::Carried { located, .. } => {
+            match located.tx.receipt.map(|receipt| receipt.outcome) {
+                Some(abi::Outcome::Applied { output }) => Ok(output),
+                Some(abi::Outcome::Rejected(refusal)) => Err(Unlanded::Refused(refusal)),
+                None => Err(Unlanded::Unknown(phrase(
+                    "A block carried the op, but its node keeps no receipt.",
+                    "블록에는 실렸지만 노드가 그 결과를 갖고 있지 않습니다.",
+                ))),
+            }
+        }
+        Landed::Refused { refusal, .. } => Err(Unlanded::Refused(refusal)),
+        Landed::Unknown { .. } => Err(Unlanded::Unknown(phrase(
+            "The network's answer went missing, so this may already be done. Look before you try it again.",
+            "네트워크의 답이 돌아오지 않아 이미 처리됐을 수도 있습니다. 다시 시도하기 전에 확인해 주세요.",
+        ))),
+        Landed::Unsigned(unsigned) => Err(Unlanded::Unsent(unsigned.0)),
     }
 }
 

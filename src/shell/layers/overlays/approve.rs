@@ -6,6 +6,7 @@ use super::super::fields::TextField;
 use super::{OverlayLayer, scrim};
 use crate::a11y::Control as _;
 use crate::shell::entities::{DialogShown, Overlay};
+use ducktape_host::session::Approving;
 use gpui_kit::*;
 
 impl OverlayLayer {
@@ -16,12 +17,37 @@ impl OverlayLayer {
             return div().into_any_element();
         };
         let ink = Ink::of(ducktape_host::theme::chosen(cx), self.dark(cx));
-        let failed = (!account.error.is_empty()).then(|| account.error.of(t).clone());
+        let failed = (account.approve.why()).map(|why| why.said().of(t).clone());
         let error = failed
             .clone()
             .map(|error| alert("approve-error", error, &ink));
+        let print = |fingerprint: &String| {
+            crate::a11y::whole(
+                mono(400, 28.)
+                    .id("approve-fingerprint")
+                    .control(
+                        Role::Label,
+                        ducktape_host::locale::Words::as_is(fingerprint.clone()),
+                    )
+                    .child(fingerprint.clone()),
+            )
+        };
+        let done = matches!(account.approve, Approving::Sent(_));
+        let mut cancel = Some({
+            let overlays = self.overlays.clone();
+            link_running(
+                "approve-cancel",
+                match done {
+                    true => t.says("Close", "닫기"),
+                    false => t.says("Cancel", "취소"),
+                },
+                move |cx| overlays.update(cx, |overlays, cx| overlays.close(Overlay::Approve, cx)),
+                false,
+                &ink,
+            )
+        });
         let (said, fields) = match &account.approve {
-            None => {
+            Approving::Code(_) => {
                 let code = self.approve_code.input(
                     "approve-code",
                     TextField {
@@ -67,7 +93,7 @@ impl OverlayLayer {
                         ))),
                 )
             }
-            Some(fingerprint) => (
+            Approving::Found(fingerprint, _) => (
                 t.says(
                     "Approve only if the new device shows these same characters. It can then write as your account.",
                     "새 기기에 똑같은 글자가 보일 때만 승인하세요. 승인하면 그 기기가 내 계정으로 쓸 수 있습니다.",
@@ -76,12 +102,7 @@ impl OverlayLayer {
                     .flex()
                     .flex_col()
                     .gap(px(16.))
-                    .child(crate::a11y::whole(
-                        mono(400, 28.)
-                            .id("approve-fingerprint")
-                            .control(Role::Label, ducktape_host::locale::Words::as_is(fingerprint.clone()))
-                            .child(fingerprint.clone()),
-                    ))
+                    .child(print(fingerprint))
                     .children(error)
                     .child(div().flex().child(button(
                         "approve-confirm",
@@ -92,16 +113,47 @@ impl OverlayLayer {
                         &ink,
                     ))),
             ),
-        };
-        let cancel = {
-            let overlays = self.overlays.clone();
-            link_running(
-                "approve-cancel",
-                t.says("Cancel", "취소"),
-                move |cx| overlays.update(cx, |overlays, cx| overlays.close(Overlay::Approve, cx)),
-                false,
-                &ink,
-            )
+            Approving::Sent(fingerprint) => (
+                t.says(
+                    "Approved. The new device joins by itself. If it says the code does not match, type the code again.",
+                    "승인했습니다. 새 기기는 저절로 들어옵니다. 새 기기에 코드가 맞지 않는다고 나오면 코드를 다시 입력하세요.",
+                ),
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(16.))
+                    .child(print(fingerprint))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .py(px(12.))
+                            .border_t_1()
+                            .border_b_1()
+                            .border_color(ink.line)
+                            .child(sans(500, 15.).child(ink::words(
+                                "approve-waiting",
+                                t.says("Waiting for the new device", "새 기기를 기다리는 중"),
+                            )))
+                            .child(ink::spinner("approve-waiting-spinner", ink.ink)),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(24.))
+                            .child(button(
+                                "approve-again",
+                                t.says("Type the code again", "코드 다시 입력"),
+                                Kind::Secondary,
+                                move |cx| entity.update(cx, Account::approve_again),
+                                false,
+                                &ink,
+                            ))
+                            .children(cancel.take()),
+                    ),
+            ),
         };
         let inset = self.inset(window, cx);
         scrim(
@@ -127,7 +179,7 @@ impl OverlayLayer {
                     ))
                     .child(ink::note("approve-instruction", said, ink.muted))
                     .child(fields)
-                    .child(cancel)
+                    .children(cancel)
                     .into_any_element()
             },
         )

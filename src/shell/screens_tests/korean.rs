@@ -3,6 +3,7 @@
 //! the same in either language.
 use super::*;
 use ducktape_host::backend::{KeySeat, Retype};
+use ducktape_host::session::Linking;
 
 const AS_IS: [&str; 24] = [
     "Ducktape", "testkit", "far", "ada", "http", "https", "English", "canoe", "pond", "forest",
@@ -43,7 +44,7 @@ fn launcher(screen: Screen, key: KeySeat) -> Seed {
             step: AccountStep::Link
         }
     ) {
-        seed.account.link_code = "ABCD-EFGH".into();
+        seed.account.link = Linking::Waiting("ABCD-EFGH".into(), None);
     }
     seed
 }

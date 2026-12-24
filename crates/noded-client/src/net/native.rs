@@ -157,13 +157,6 @@ impl Net {
         .await
     }
 
-    pub(crate) async fn post_text(&self, url: &str, kind: &str, text: String) -> Result<Answer> {
-        self.sent(url, |client, url| {
-            client.post(url).header("content-type", kind).body(text)
-        })
-        .await
-    }
-
     pub(crate) async fn post_stream(
         &self,
         url: &str,
@@ -491,10 +484,6 @@ pub(crate) struct Answer(reqwest::Response);
 impl Answer {
     pub(crate) fn status(&self) -> u16 {
         self.0.status().as_u16()
-    }
-
-    pub(crate) fn said(&self) -> String {
-        self.0.status().to_string()
     }
 
     pub(crate) fn plain(&self) -> bool {

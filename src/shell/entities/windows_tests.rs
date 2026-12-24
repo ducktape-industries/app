@@ -8,6 +8,7 @@ use crate::shell::WindowKind;
 use crate::ui::layout::{EMPTY, Frame};
 use ducktape_host::contract::testing::{TestHost, host_for_test, windows_asked_for_test};
 use ducktape_host::locale::{Both, Phrase, Tongue};
+use ducktape_host::session::Approving;
 use gpui_kit::{AppContext as _, Bounds, TestAppContext, VisualTestContext, point, px, size};
 
 const DESK: (f32, f32) = (1280., 764.);
@@ -1053,14 +1054,9 @@ fn the_windows_follow_what_opens_over_a_desk(cx: &mut TestAppContext) {
 
     overlays.update(cx, |it, cx| it.open(Overlay::Approve, cx));
     app.account.update(cx, |account, cx| {
-        let key = vec![7; 32];
+        let found = ducktape_host::session::tests::join_request(vec![7; 32]);
         let mut state = account.get().clone();
-        state.approve = Some(noded_client::join::fingerprint(&key));
-        let found = noded_client::join::Request {
-            network: "testkit".into(),
-            scheme: abi::Scheme::MlDsa65,
-            key,
-        };
+        state.approve = Approving::Sent(found.fingerprint());
         account.seed(state, None, Some(found), cx);
     });
     app.account
@@ -1070,9 +1066,13 @@ fn the_windows_follow_what_opens_over_a_desk(cx: &mut TestAppContext) {
     let found = app
         .account
         .read_with(cx, |account, _| account.get().approve.clone());
-    assert_eq!(found, None, "Approve closed and kept what it found");
+    assert_eq!(
+        found,
+        Approving::default(),
+        "Approve closed and kept what it found"
+    );
     let toast = app.toast.read_with(cx, |toast, _| english(toast.passing()));
-    assert!(toast.starts_with("Approved."), "{toast:?}");
+    assert_eq!(toast, "The new device is on your account.");
 }
 
 /// A view's ask waits behind what the person has open: with "Add a

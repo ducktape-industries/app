@@ -1,20 +1,14 @@
-//! Add a device (the desktop's "Add a device…", Expo
-//! `app/account/approve.tsx`), a sheet over the Account tab: the code the
-//! new device shows, typed; the joining key's fingerprint, to compare;
-//! this phone's yes, the consent the host signs for the account and hands
-//! the new device over the relay. The host runs the flow
-//! (`Account::approve_find`, `approve_confirm`); the sheet draws what it
-//! holds, and the field owns the code until Next hands it over, as the
-//! desktop's dialog does. The sheet going, however, forgets what it found
-//! (`Root::set_sheet`); an approval landing closes it, and the host's
-//! notice says so.
+//! "Add a device", a sheet over the Account tab: the new device's code typed, its key's fingerprint
+//! to compare, the approval, and the wait until that device is on the account. The host runs the flow
+//! (`Account::approve_find`, `approve_confirm`, `approve_again`); the sheet draws what it holds.
 
 use super::join::{self, Kind};
 use super::look::{self, Palette};
 use super::{Root, sheet};
 use ducktape_host::a11y::Control as _;
 use ducktape_host::locale::{Tongue, Words};
-use ducktape_host::session::{AccountState, Shared};
+use ducktape_host::motion::loading_circle;
+use ducktape_host::session::{AccountState, Approving, Shared};
 use ducktape_host::text_input::TextInput;
 use gpui_kit::base::input::InputMode;
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -66,9 +60,6 @@ fn find(shared: &Shared, code: &Entity<InputState>, cx: &mut App) {
         .update(cx, |account, cx| account.approve_find(typed, cx));
 }
 
-/// The sheet's content, showing `account` (the host's, or what it held as
-/// the sheet went): its title; the code step until the host found the
-/// joining key, then its fingerprint and Approve; Cancel at the foot.
 pub fn content(
     shared: &Shared,
     account: &AccountState,
@@ -79,7 +70,7 @@ pub fn content(
 ) -> Div {
     let t = Tongue::of(cx);
     let busy = account.busy;
-    let problem = (!account.error.is_empty()).then(|| account.error.of(t).clone());
+    let problem = account.approve.why().map(|why| why.said().of(t).clone());
     let said = |words: Words| {
         look::text(look::SECONDARY, FontWeight::NORMAL, palette.muted()).child(words)
     };
@@ -90,8 +81,9 @@ pub fn content(
         .pt(px(look::gap::BLOCK))
         .px(px(look::SHEET_INSET))
         .pb(px(look::gap::SM));
+    let done = matches!(account.approve, Approving::Sent(_));
     let body = match account.approve.clone() {
-        None => {
+        Approving::Code(_) => {
             let mut next = join::button(
                 "approve/next",
                 t.says("Next", "다음"),
@@ -133,7 +125,7 @@ pub fn content(
             )
             .child(next.w_full())
         }
-        Some(fingerprint) => {
+        Approving::Found(fingerprint, _) => {
             let mut approve = join::button(
                 "approve/confirm",
                 t.says("Approve", "승인"),
@@ -148,39 +140,59 @@ pub fn content(
                     account.update(cx, |account, cx| account.approve_confirm(cx));
                 });
             }
-            let boxed = div()
-                .flex()
-                .flex_col()
-                .gap(px(look::gap::LG))
-                .p(px(look::gap::BLOCK))
-                .border_1()
-                .border_color(palette.border_strong())
-                .child(
-                    look::text(look::EYEBROW, FontWeight::MEDIUM, palette.muted())
-                        .font_family(ducktape_host::fonts::FAMILY_MONO)
-                        .child(t.says("KEY FINGERPRINT", "키 지문")),
-                )
-                .child(
-                    look::text(look::DISPLAY, FontWeight::MEDIUM, palette.foreground())
-                        .id("approve/fingerprint")
-                        .control(Role::Label, Words::as_is(fingerprint.clone()))
-                        .debug_selector(|| "approve/fingerprint".to_owned())
-                        .font_family(ducktape_host::fonts::FAMILY_MONO)
-                        .child(fingerprint),
-                );
             body.child(said(t.says(
                 "Approve only if the new device shows these same characters. It can then write \
                  as your account.",
                 "새 기기에 똑같은 글자가 보일 때만 승인하세요. 승인하면 그 기기가 내 계정으로 쓸 수 있습니다.",
             )))
-            .child(boxed)
+            .child(boxed(fingerprint, palette, t))
             .children(problem.map(|problem| join::notice("approve/failure", problem, palette)))
             .child(approve.w_full())
+        }
+        Approving::Sent(fingerprint) => {
+            let account = shared.account.clone();
+            let again = join::button(
+                "approve/again",
+                t.says("Type the code again", "코드 다시 입력"),
+                Kind::Secondary,
+                None,
+                false,
+                palette,
+            )
+            .on_click(move |_, _, cx| {
+                account.update(cx, |account, cx| account.approve_again(cx));
+            });
+            let waiting = t.says("Waiting for the new device", "새 기기를 기다리는 중");
+            body.child(said(t.says(
+                "Approved. The new device joins by itself. If it says the code does not match, \
+                 type the code again.",
+                "승인했습니다. 새 기기는 저절로 들어옵니다. 새 기기에 코드가 맞지 않는다고 나오면 \
+                 코드를 다시 입력하세요.",
+            )))
+            .child(boxed(fingerprint, palette, t))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(look::gap::SM))
+                    .child(loading_circle(px(16.), palette.muted()))
+                    .child(
+                        look::text(look::BODY, FontWeight::MEDIUM, palette.foreground())
+                            .id("approve/waiting")
+                            .control(Role::Status, waiting.clone())
+                            .debug_selector(|| "approve/waiting".to_owned())
+                            .child(waiting),
+                    ),
+            )
+            .child(again.w_full())
         }
     };
     let cancel = join::button(
         "approve/cancel",
-        t.says("Cancel", "취소"),
+        match done {
+            true => t.says("Close", "닫기"),
+            false => t.says("Cancel", "취소"),
+        },
         Kind::Quiet,
         None,
         false,
@@ -192,4 +204,27 @@ pub fn content(
         .flex_col()
         .child(sheet::title(t.says("Add a device", "기기 추가"), palette))
         .child(body.child(div().flex().justify_center().child(cancel)))
+}
+
+fn boxed(fingerprint: String, palette: Palette, t: Tongue) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(look::gap::LG))
+        .p(px(look::gap::BLOCK))
+        .border_1()
+        .border_color(palette.border_strong())
+        .child(
+            look::text(look::EYEBROW, FontWeight::MEDIUM, palette.muted())
+                .font_family(ducktape_host::fonts::FAMILY_MONO)
+                .child(t.says("KEY FINGERPRINT", "키 지문")),
+        )
+        .child(
+            look::text(look::DISPLAY, FontWeight::MEDIUM, palette.foreground())
+                .id("approve/fingerprint")
+                .control(Role::Label, Words::as_is(fingerprint.clone()))
+                .debug_selector(|| "approve/fingerprint".to_owned())
+                .font_family(ducktape_host::fonts::FAMILY_MONO)
+                .child(fingerprint),
+        )
 }

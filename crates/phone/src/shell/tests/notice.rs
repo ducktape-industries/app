@@ -41,7 +41,7 @@ fn say(root: &Entity<Root>, said: &str, cx: &mut VisualTestContext) {
 }
 
 fn say_done(shared: &Shared, cx: &mut VisualTestContext) {
-    let said = "Approved. The new device finishes on its own.";
+    let said = "The new device is on your account.";
     shared.toast.update(cx, |toast, cx| {
         toast.done(Phrase::as_is(said.to_owned()), cx)
     });

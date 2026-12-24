@@ -1,392 +1,439 @@
-//! Getting a device's key onto an account from another device already on
-//! it. Identity's `AddKey` is signed by the key joining and consented to by
-//! a key already on the account, of any scheme; so any of the account's
-//! keys can let a new one in.
-//!
-//! The new device shows a short code; the person types it on a device
-//! already on the account, compares a fingerprint, and approves. The two
-//! never meet: they pass the request and the consent through the auth
-//! host's relay (`/r/<id>`, one-shot, 300 s), in two slots named from the
-//! code. What rides there is public (a public key, a signature over it): a
-//! forged request is caught by the fingerprint, a forged consent by the
-//! node.
-//!
-//! Two releases of the app read each other's messages: a field is only
-//! ever added, a request that names no `scheme` holds an Ed25519 key, and
-//! a scheme this release can't admit is refused by name, never read as
-//! another. The tests hold each form a release has sent.
+//! A device joining an account from another device already on it, over the network itself: the new
+//! one asks and shows a code, the other answers it with a sealed consent (`device-code` says what
+//! crosses the network), and each hears the other by identity's own changes.
 
-use abi::Scheme;
-use ducktape_locale::{Phrase, phrase};
-use identity::{CONSENT_NAMESPACE, Consent, Op};
-use sha2::{Digest as _, Sha256};
+use abi::open::Open;
+use ducktape_locale::{Phrase, Tongue, phrase};
+use futures::StreamExt as _;
+use identity::{Admission, Asking, CONSENT_NAMESPACE, Consent, Op, Query, Reply};
 
-use crate::hex::{hex_decode, hex_encode};
-use crate::identity::{Invited, admission, invited, submit_signed};
-use crate::relay::{POLL, post, slot, take};
-use crate::{Client, Signer};
+pub use device_code::{Asker, Code, NewKey, fingerprint};
 
-const CROCKFORD_BASE32_ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+use crate::identity::{Unlanded, generation, held, settled, told};
+use crate::wire::Layer;
+use crate::{Asked, Client, Error, Signer, words};
 
-/// A fresh code to type on the other device: 8 characters, 40 bits,
-/// "KQ4M-9XPT".
-pub fn new_code() -> String {
-    let bits: u64 = rand::random::<u64>() >> 24;
-    let chars: String = (0..8)
-        .map(|nth| CROCKFORD_BASE32_ALPHABET[((bits >> (35 - nth * 5)) & 31) as usize] as char)
-        .collect();
-    format!("{}-{}", &chars[..4], &chars[4..])
-}
+const NO_END: u64 = u64::MAX;
 
-/// A typed code as the slots name it: case, spaces and dashes dropped, and
-/// the letters people confuse with digits read as those digits.
-pub fn normalized(code: &str) -> Option<String> {
-    let folded: String = code
-        .chars()
-        .filter(|c| !c.is_whitespace() && *c != '-')
-        .map(|c| match c.to_ascii_uppercase() {
-            'O' => '0',
-            'I' | 'L' => '1',
-            other => other,
-        })
-        .collect();
-    (folded.len() == 8
-        && folded
-            .bytes()
-            .all(|b| CROCKFORD_BASE32_ALPHABET.contains(&b)))
-    .then_some(folded)
-}
-
-/// A key's fingerprint, to compare by eye on both screens: "A1F3 09C2".
-pub fn fingerprint(key: &[u8]) -> String {
-    let digest = Sha256::digest(key);
-    let hex: String = digest[..4]
-        .iter()
-        .map(|byte| format!("{byte:02X}"))
-        .collect();
-    format!("{} {}", &hex[..4], &hex[4..])
-}
-
-/// A new device asking to join: which network, and its key.
+/// Why a device is not on the account.
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Unjoined {
+    /// The network runs an identity from before codes.
+    BeforeCodes,
+    /// The code an approval was sealed under is not this device's.
+    Unopened,
+    /// The account did not take this device's key, and why.
+    Refused(u64, Phrase),
+    /// This device's request took every answer it takes.
+    Full,
+    /// This device's request stands no more.
+    Gone,
+    /// What was typed is no code.
+    NotACode,
+    /// No device waits under the code typed, on this network.
+    NoneWaiting(String),
+    /// The other device's request holds what this app does not know.
+    Unread,
+    /// The other device's request took every answer it takes.
+    Spent,
+    /// The other device's request went before it joined.
+    Stopped,
+    /// The other device joined this account, not the approver's.
+    Elsewhere(u64),
+    /// What the node or the key said.
+    Failed(Phrase),
+}
+
+impl Unjoined {
+    pub fn said(&self) -> Phrase {
+        match self {
+            Unjoined::BeforeCodes => phrase(
+                "This network has to update before a device can be added to an account by a code.",
+                "이 네트워크가 먼저 업데이트되어야 코드로 기기를 계정에 추가할 수 있습니다.",
+            ),
+            Unjoined::Unopened => phrase(
+                "The code typed on the other device doesn't match. Check it and type it there again.",
+                "다른 기기에 입력한 코드가 맞지 않습니다. 확인하고 그 기기에 다시 입력하세요.",
+            ),
+            Unjoined::Refused(account, why) => {
+                let (english, korean) = (why.of(Tongue::English), why.of(Tongue::Korean));
+                phrase(
+                    format!(
+                        "Account {account} did not take this device: {english} Approve it there again."
+                    ),
+                    format!(
+                        "계정 {account}번이 이 기기를 받지 않았습니다: {korean} 그 기기에서 다시 승인하세요."
+                    ),
+                )
+            }
+            Unjoined::Full => phrase(
+                "Too many wrong approvals came for this code. Make a new one.",
+                "이 코드로 잘못된 승인이 너무 많이 왔습니다. 새 코드를 만드세요.",
+            ),
+            Unjoined::Gone => phrase(
+                "This code no longer stands on the network. Make a new one.",
+                "이 코드는 이제 네트워크에 없습니다. 새 코드를 만드세요.",
+            ),
+            Unjoined::NotACode => phrase(
+                "A code is 8 letters and digits, like KQ4M-9XPT.",
+                "코드는 KQ4M-9XPT처럼 영문자와 숫자 8자리입니다.",
+            ),
+            Unjoined::NoneWaiting(network) => phrase(
+                format!(
+                    "No device on {network} is waiting on that code. Check it, and that the app on the new device is up to date."
+                ),
+                format!(
+                    "{network}에 그 코드로 기다리는 기기가 없습니다. 코드를 확인하고, 새 기기의 앱이 최신인지도 확인하세요."
+                ),
+            ),
+            Unjoined::Unread => phrase(
+                "The new device's key is of a kind this app doesn't know. Update this app, then try again.",
+                "새 기기의 키는 이 앱이 모르는 종류입니다. 이 앱을 업데이트한 뒤 다시 시도하세요.",
+            ),
+            Unjoined::Spent => phrase(
+                "Too many wrong approvals came for that code. Make a new one on the new device.",
+                "그 코드로 잘못된 승인이 너무 많이 왔습니다. 새 기기에서 새 코드를 만드세요.",
+            ),
+            Unjoined::Stopped => phrase(
+                "The new device stopped waiting before it joined. Type the code it shows now.",
+                "새 기기가 계정에 들어오기 전에 기다리기를 멈췄습니다. 새 기기에 지금 나온 코드를 입력하세요.",
+            ),
+            Unjoined::Elsewhere(account) => phrase(
+                format!("The new device joined account {account}, not yours."),
+                format!("새 기기가 내 계정이 아니라 계정 {account}번에 들어갔습니다."),
+            ),
+            Unjoined::Failed(said) => said.clone(),
+        }
+    }
+}
+
+/// A new device's request, and how many of its answers were read.
+pub struct Joining {
+    asker: Asker,
+    code: Code,
+    request: u64,
+    read: u32,
+}
+
+/// What a new device hears about its request.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Heard {
+    /// A device on an account let this one in.
+    Consent(Consent),
+    /// Answers came, and the code opens none of them.
+    Unopened,
+    /// This device's key is on an account: its number and name.
+    Joined(u64, String),
+}
+
+impl Joining {
+    pub fn of(asker: Asker, asked: identity::Asked) -> Option<Joining> {
+        let code = asker.code(asked.place)?;
+        Some(Joining {
+            asker,
+            code,
+            request: asked.request,
+            read: 0,
+        })
+    }
+
+    pub fn code(&self) -> String {
+        self.code.to_string()
+    }
+
+    pub fn request(&self) -> u64 {
+        self.request
+    }
+
+    pub async fn heard(
+        &mut self,
+        client: &Client,
+        network: &str,
+        signer: &dyn Signer,
+    ) -> Result<Heard, Unjoined> {
+        until_told(client, async || self.look(client, network, signer).await).await?
+    }
+
+    async fn look(
+        &mut self,
+        client: &Client,
+        network: &str,
+        signer: &dyn Signer,
+    ) -> Result<Option<Result<Heard, Unjoined>>, Asked> {
+        let standing = standing(client, network, self.code.place(), signer).await?;
+        let Some(asking) = still(standing, self.request) else {
+            let account = held(client, network, signer.public_key(), signer).await?;
+            return Ok(Some(match account {
+                Some((number, name)) => Ok(Heard::Joined(number, name)),
+                None => Err(Unjoined::Gone),
+            }));
+        };
+        let unread = self.read < asking.answered;
+        while self.read < asking.answered {
+            let consent = self.opened(client, network, self.read, signer).await?;
+            self.read += 1;
+            if let Some(consent) = consent {
+                return Ok(Some(Ok(Heard::Consent(consent))));
+            }
+        }
+        Ok(match (asking.answered < asking.takes, unread) {
+            (false, _) => Some(Err(Unjoined::Full)),
+            (true, true) => Some(Ok(Heard::Unopened)),
+            (true, false) => None,
+        })
+    }
+
+    async fn opened(
+        &self,
+        client: &Client,
+        network: &str,
+        nth: u32,
+        signer: &dyn Signer,
+    ) -> Result<Option<Consent>, Asked> {
+        let one = Query::AskingAnswers {
+            request: self.request,
+            from: nth,
+            limit: 1,
+        };
+        match told(client, network, Layer::Confirmed, &one, signer).await {
+            Ok(Reply::AskingAnswers(answers)) => Ok(answers
+                .first()
+                .and_then(Open::read)
+                .and_then(|answer| self.asker.open(self.request, &answer.hello, &answer.sealed))),
+            Ok(_) | Err(Asked::Node(Error::Refused(_) | Error::Decode(_))) => Ok(None),
+            Err(asked) => Err(asked),
+        }
+    }
+}
+
+pub async fn ask_to_join(
+    client: &Client,
+    network: &str,
+    signer: &dyn Signer,
+) -> Result<Joining, Unjoined> {
+    let asker = Asker::new(NewKey {
+        network: network.as_bytes().to_vec(),
+        scheme: signer.scheme(),
+        key: signer.public_key(),
+    });
+    let ask = Op::AskToJoin {
+        scheme: signer.scheme(),
+        hello: asker.hello(),
+    };
+    let asked = settled(client, network, signer, &ask)
+        .await
+        .map_err(unlanded)?;
+    abi::open::read(&asked)
+        .and_then(|asked| Joining::of(asker, asked))
+        .ok_or_else(|| Unjoined::Failed(words::misanswered("identity", network)))
+}
+
+pub async fn stop_asking(
+    client: &Client,
+    network: &str,
+    request: u64,
+    signer: &dyn Signer,
+) -> Result<(), Unjoined> {
+    settled(client, network, signer, &Op::StopAsking { request })
+        .await
+        .map(drop)
+        .map_err(unlanded)
+}
+
+/// The request a typed code names: the key it would put on the account.
+#[derive(Clone, PartialEq, Eq)]
 pub struct Request {
-    pub network: String,
-    pub scheme: Scheme,
-    pub key: Vec<u8>,
+    pub code: Code,
+    pub asking: Asking,
 }
 
 impl Request {
-    fn said(&self) -> Result<String, Phrase> {
-        let scheme = match self.scheme {
-            Scheme::Ed25519 => "ed25519",
-            Scheme::MlDsa65 => "ml_dsa65",
-            _ => {
-                return Err(phrase(
-                    "This device's key is of a kind that can't join by a code.",
-                    "이 기기의 키는 코드로 참여할 수 없는 종류입니다.",
-                ));
-            }
-        };
-        let said = serde_json::json!({
-            "network": self.network, "scheme": scheme, "key": hex_encode(&self.key),
-        });
-        Ok(said.to_string())
-    }
-
-    fn read(json: &str) -> Result<Self, Phrase> {
-        let value: serde_json::Value = serde_json::from_str(json).map_err(|_| {
-            phrase(
-                "The new device's request is unreadable.",
-                "새 기기의 요청을 읽을 수 없습니다.",
-            )
-        })?;
-        let named = match value.get("scheme") {
-            None => Some("ed25519"),
-            Some(scheme) => scheme.as_str(),
-        };
-        let scheme = match named {
-            Some("ed25519") => Scheme::Ed25519,
-            Some("ml_dsa65") => Scheme::MlDsa65,
-            _ => {
-                return Err(phrase(
-                    "The new device's key is of a kind this app doesn't know. Update this app, then try again.",
-                    "새 기기의 키는 이 앱이 모르는 종류입니다. 이 앱을 업데이트한 뒤 다시 시도하세요.",
-                ));
-            }
-        };
-        let key = value["key"]
-            .as_str()
-            .and_then(|text| hex_decode(text).ok())
-            .filter(|key| !key.is_empty())
-            .ok_or_else(|| {
-                phrase(
-                    "The new device's request has no key.",
-                    "새 기기의 요청에 키가 없습니다.",
-                )
-            })?;
-        Ok(Self {
-            network: value["network"].as_str().unwrap_or_default().to_owned(),
-            scheme,
-            key,
-        })
+    pub fn fingerprint(&self) -> String {
+        fingerprint(&self.asking.key)
     }
 }
 
-/// Puts `signer`'s key up under `code` on the relay at `relay` (the auth
-/// host's origin), then waits for a device on the account to consent, and
-/// joins with that consent under `label` (how Account lists the key), using up `invite` when the
-/// device came to the node by one.
-pub async fn join_from_device(
+pub async fn find_request(
     client: &Client,
-    relay: &str,
     network: &str,
     code: &str,
     signer: &dyn Signer,
-    label: &str,
-    invite: Option<Invited>,
-) -> Result<(), Phrase> {
-    let code = normalized(code).ok_or_else(malformed)?;
-    let request = Request {
-        network: network.to_owned(),
-        scheme: signer.scheme(),
-        key: signer.public_key(),
-    };
-    post(client, &slot(relay, &code, "request")?, request.said()?).await?;
-    let answer = slot(relay, &code, "consent")?;
-    let json = loop {
-        if let Some(json) = take(client, &answer).await? {
-            break json;
-        }
-        rt::time::sleep(POLL).await;
-    };
-    let consent = parse_consent(&json)?;
-    let add = Op::AddKey {
-        scheme: signer.scheme(),
-        label: Some(label.into()),
-        consent,
-    };
-    let add = invited(add, invite);
-    submit_signed(client, network, &add, signer).await?;
-    Ok(())
+) -> Result<Request, Unjoined> {
+    let code = Code::typed(code).ok_or(Unjoined::NotACode)?;
+    match standing(client, network, code.place(), signer).await {
+        Ok(Some(asking)) => asking
+            .read()
+            .map(|asking| Request { code, asking })
+            .ok_or(Unjoined::Unread),
+        Ok(None) => Err(Unjoined::NoneWaiting(network.to_owned())),
+        Err(asked) => Err(unanswered(asked)),
+    }
 }
 
-fn malformed() -> Phrase {
-    phrase("That code is malformed.", "코드 형식이 올바르지 않습니다.")
-}
-
-pub fn parse_consent(json: &str) -> Result<Consent, Phrase> {
-    let value: serde_json::Value = serde_json::from_str(json).map_err(|_| {
-        phrase(
-            "The other device's answer is unreadable.",
-            "다른 기기의 응답을 읽을 수 없습니다.",
-        )
-    })?;
-    let hex = |field: &str| {
-        value[field]
-            .as_str()
-            .and_then(|text| hex_decode(text).ok())
-            .ok_or_else(|| {
-                phrase(
-                    format!("The other device's answer has no {field}."),
-                    format!("다른 기기의 응답에 {field} 값이 없습니다."),
-                )
-            })
-    };
-    Ok(Consent {
-        key: hex("key")?,
-        account: value["account"].as_u64().ok_or_else(|| {
-            phrase(
-                "The other device's answer names no account.",
-                "다른 기기의 응답에 계정이 없습니다.",
-            )
-        })?,
-        expires_at: value["expires_at"].as_u64().ok_or_else(|| {
-            phrase(
-                "The other device's answer has no deadline.",
-                "다른 기기의 응답에 기한이 없습니다.",
-            )
-        })?,
-        proof: hex("proof")?,
-    })
-}
-
-/// The request a new device put up under `code` on the relay at `relay`,
-/// asked over `client`'s connection. Taking it empties the slot: one code,
-/// one look.
-pub async fn find_request(client: &Client, relay: &str, code: &str) -> Result<Request, Phrase> {
-    let code = normalized(code).ok_or_else(|| {
-        phrase(
-            "A code is 8 letters and digits, like KQ4M-9XPT.",
-            "코드는 KQ4M-9XPT처럼 영문자와 숫자 8자리입니다.",
-        )
-    })?;
-    let json = take(client, &slot(relay, &code, "request")?)
-        .await?
-        .ok_or_else(|| {
-            phrase(
-                "No device is waiting on that code. Check it, or start again on the new device.",
-                "이 코드로 기다리는 기기가 없습니다. 코드를 확인하거나 새 기기에서 다시 시작하세요.",
-            )
-        })?;
-    Request::read(&json)
-}
-
-/// `signer` (a key on `account`) consents to `request`'s key joining, and
-/// hands the consent to the new device under `code` on the relay at
-/// `relay`.
 pub async fn approve(
     client: &Client,
-    relay: &str,
     network: &str,
     account: u64,
-    code: &str,
     request: &Request,
     signer: &dyn Signer,
-) -> Result<(), Phrase> {
-    if request.network != network {
-        let theirs = &request.network;
-        return Err(phrase(
-            format!(
-                "That device is on {theirs}, not {network}. Approve it from a device on {theirs}."
-            ),
-            format!(
-                "그 기기는 {network}이(가) 아니라 {theirs}에 있습니다. {theirs}에 있는 기기에서 승인하세요."
-            ),
-        ));
-    }
-    let code = normalized(code).ok_or_else(malformed)?;
-    let admission = admission(
-        client,
-        network,
-        request.scheme,
-        request.key.clone(),
+) -> Result<(), Unjoined> {
+    let Asking {
+        request: number,
+        key,
+        scheme,
+        hello,
+        ..
+    } = &request.asking;
+    let admission = Admission {
+        network: network.as_bytes().to_vec(),
+        scheme: *scheme,
+        key: key.clone(),
+        generation: generation(client, network, key, signer)
+            .await
+            .map_err(Unjoined::Failed)?,
         account,
-        signer,
-    )
-    .await?;
+        expires_at: NO_END,
+    };
     let proof = signer
         .sign(CONSENT_NAMESPACE, &admission.preimage())
         .await
-        .map_err(|refused| refused.0)?;
-    let consent = serde_json::json!({
-        "account": account,
-        "key": hex_encode(&signer.public_key()),
-        "expires_at": admission.expires_at,
-        "proof": hex_encode(&proof),
-    });
-    post(client, &slot(relay, &code, "consent")?, consent.to_string()).await
+        .map_err(|refused| Unjoined::Failed(refused.0))?;
+    let consent = Consent {
+        key: signer.public_key(),
+        account,
+        expires_at: NO_END,
+        proof,
+    };
+    let asking = NewKey {
+        network: network.as_bytes().to_vec(),
+        scheme: *scheme,
+        key: key.clone(),
+    };
+    let answer = device_code::answer(&request.code, &asking, *number, hello, &consent)
+        .ok_or(Unjoined::Unread)?;
+    let answer = Op::AnswerAsking {
+        request: *number,
+        hello: answer.hello,
+        sealed: answer.sealed,
+    };
+    match settled(client, network, signer, &answer).await {
+        Ok(_) => Ok(()),
+        Err(Unlanded::Refused(refusal)) if refusal.reason == abi::reason::NOT_FOUND => Ok(()),
+        Err(Unlanded::Refused(refusal)) if refusal.reason == abi::reason::WRONG_STATE => {
+            Err(Unjoined::Spent)
+        }
+        Err(failed) => Err(unlanded(failed)),
+    }
+}
+
+pub async fn let_in(
+    client: &Client,
+    network: &str,
+    account: u64,
+    request: &Request,
+    signer: &dyn Signer,
+) -> Result<(), Unjoined> {
+    until_told(client, async || {
+        let place = request.code.place();
+        let standing = standing(client, network, place, signer).await?;
+        let stands = still(standing, request.asking.request).is_some();
+        let on = held(client, network, request.asking.key.clone(), signer).await?;
+        Ok(joined(on.map(|(number, _)| number), stands, account))
+    })
+    .await?
+}
+
+fn joined(on: Option<u64>, stands: bool, account: u64) -> Option<Result<(), Unjoined>> {
+    match (on, stands) {
+        (Some(number), _) if number == account => Some(Ok(())),
+        (Some(number), _) => Some(Err(Unjoined::Elsewhere(number))),
+        (None, true) => None,
+        (None, false) => Some(Err(Unjoined::Stopped)),
+    }
+}
+
+async fn standing(
+    client: &Client,
+    network: &str,
+    place: u64,
+    signer: &dyn Signer,
+) -> Result<Option<Open<Asking>>, Asked> {
+    let at = Query::Asking { place };
+    match told(client, network, Layer::Confirmed, &at, signer).await? {
+        Reply::Asking(asking) => Ok(asking),
+        _ => Err(Asked::Node(Error::Decode(abi::Refusal::new(
+            abi::reason::PROTOCOL,
+            "identity answered something other than a request to join",
+        )))),
+    }
+}
+
+fn still(standing: Option<Open<Asking>>, request: u64) -> Option<Asking> {
+    let asking = standing?.read()?;
+    (asking.request == request).then_some(asking)
+}
+
+async fn until_told<T>(
+    client: &Client,
+    mut look: impl AsyncFnMut() -> Result<Option<T>, Asked>,
+) -> Result<T, Unjoined> {
+    let mut block_time = client.block_time();
+    loop {
+        let opened = match changes(client).await {
+            Ok(mut changes) => loop {
+                match look().await {
+                    Ok(Some(told)) => return Ok(told),
+                    Ok(None) => {}
+                    Err(asked) if lost(&asked) => break false,
+                    Err(asked) => return Err(unanswered(asked)),
+                }
+                if !matches!(changes.next().await, Some(Ok(_))) {
+                    break true;
+                }
+            },
+            Err(error) if error.refused_by_the_node() => {
+                return Err(from_node(&error));
+            }
+            Err(_) => false,
+        };
+        let answered = client.answering(block_time, opened).await;
+        block_time = Some(answered.map_err(|error| from_node(&error))?);
+    }
+}
+
+async fn changes(
+    client: &Client,
+) -> crate::Result<impl futures::Stream<Item = crate::Result<crate::wire::Change>> + Unpin> {
+    let identity = client.bound(abi::role::IDENTITY).await?;
+    client.changed_keys(&identity).await
+}
+
+fn lost(asked: &Asked) -> bool {
+    !matches!(
+        asked,
+        Asked::Unsigned(_) | Asked::Node(Error::Refused(_) | Error::Decode(_))
+    )
+}
+
+fn from_node(error: &Error) -> Unjoined {
+    Unjoined::Failed(error.said())
+}
+
+fn unanswered(asked: Asked) -> Unjoined {
+    match asked {
+        Asked::Node(Error::Refused(refusal)) => unlanded(Unlanded::Refused(refusal)),
+        asked => Unjoined::Failed(asked.said()),
+    }
+}
+
+fn unlanded(unlanded: Unlanded) -> Unjoined {
+    match unlanded {
+        Unlanded::Refused(refusal) if refusal.reason == abi::reason::INVALID_INPUT => {
+            Unjoined::BeforeCodes
+        }
+        unlanded => Unjoined::Failed(unlanded.said()),
+    }
 }
 
 #[cfg(all(test, not(target_family = "wasm")))]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_code_reads_back_however_it_is_typed() {
-        for _ in 0..50 {
-            let code = new_code();
-            assert_eq!(code.len(), 9);
-            let folded = normalized(&code).expect("its own code parses");
-            assert_eq!(
-                normalized(&code.to_lowercase().replace('-', " ")),
-                Some(folded)
-            );
-        }
-        assert_eq!(
-            normalized("kq4m-9xpo"),
-            Some("KQ4M9XP0".into()),
-            "O reads as 0"
-        );
-        assert_eq!(normalized("KQ4M-9XP"), None);
-        assert_eq!(normalized("KQ4M-9XPU"), None, "U is not in the alphabet");
-    }
-
-    /// A relay whose every slot holds `held`.
-    async fn relay_holding(held: String) -> (Client, String) {
-        use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _};
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let relay = format!("http://{}/", listener.local_addr().unwrap());
-        tokio::spawn(async move {
-            let (mut stream, _) = listener.accept().await.unwrap();
-            let (mut lines, mut line) = (tokio::io::BufReader::new(&mut stream), String::new());
-            while lines.read_line(&mut line).await.unwrap() > 2 {
-                line.clear();
-            }
-            let head = format!(
-                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                held.len()
-            );
-            let answer = [head.as_bytes(), held.as_bytes()].concat();
-            stream.write_all(&answer).await.unwrap();
-        });
-        (Client::new(relay.clone()), relay)
-    }
-
-    fn from_before_schemes() -> String {
-        let key = "07".repeat(32);
-        format!(r#"{{"key":"{key}","network":"testkit","v":1}}"#)
-    }
-
-    fn naming_mldsa() -> String {
-        let key = "5a".repeat(1952);
-        format!(r#"{{"key":"{key}","network":"testkit","scheme":"ml_dsa65"}}"#)
-    }
-
-    #[tokio::test]
-    async fn a_request_either_release_put_up_is_found_with_its_keys_scheme() {
-        let sent = |scheme, byte, length| Request {
-            network: "testkit".into(),
-            scheme,
-            key: vec![byte; length],
-        };
-        for (recorded, request) in [
-            (from_before_schemes(), sent(Scheme::Ed25519, 7, 32)),
-            (naming_mldsa(), sent(Scheme::MlDsa65, 0x5a, 1952)),
-        ] {
-            let (client, relay) = relay_holding(recorded).await;
-            let found = find_request(&client, &relay, "KQ4M-9XPT").await;
-            assert_eq!(found, Ok(request));
-        }
-    }
-
-    #[test]
-    fn a_request_is_sent_in_the_form_this_release_records() {
-        let read = |text: &str| serde_json::from_str::<serde_json::Value>(text).unwrap();
-        let said = Request::read(&naming_mldsa()).unwrap().said().unwrap();
-        assert_eq!(read(&said), read(&naming_mldsa()));
-    }
-
-    #[test]
-    fn a_scheme_this_release_does_not_know_is_refused_never_read_as_another() {
-        for unknown in [serde_json::json!("later"), serde_json::Value::Null] {
-            let json = serde_json::json!({ "network": "testkit", "scheme": unknown, "key": "07" });
-            let refused = Request::read(&json.to_string()).unwrap_err();
-            let refused = refused.of(ducktape_locale::Tongue::English);
-            assert!(refused.contains("Update this app"), "{refused}");
-        }
-        assert!(Request::read(r#"{"network":"testkit","scheme":"ml_dsa65"}"#).is_err());
-    }
-
-    #[test]
-    fn a_consent_survives_the_trip() {
-        let json = serde_json::json!({
-            "v": 1, "account": 17, "key": hex_encode(&[1, 2]), "expires_at": 99, "proof": hex_encode(&[3]),
-        })
-        .to_string();
-        let consent = parse_consent(&json).unwrap();
-        assert_eq!((consent.account, consent.expires_at), (17, 99));
-        assert_eq!((&consent.key, &consent.proof), (&vec![1, 2], &vec![3]));
-        let unversioned = r#"{"account":17,"key":"0102","expires_at":99,"proof":"03"}"#;
-        assert_eq!(parse_consent(unversioned), Ok(consent));
-        assert!(parse_consent("{}").is_err());
-    }
-
-    #[test]
-    fn a_non_ascii_key_is_refused_not_a_crash() {
-        let json = serde_json::json!({
-            "account": 17, "key": "a\u{e9}a", "expires_at": 99, "proof": "00",
-        })
-        .to_string();
-        assert!(parse_consent(&json).is_err());
-    }
-}
+mod tests;

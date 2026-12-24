@@ -5,7 +5,7 @@ use ducktape_host::backend::auth_page;
 use ducktape_host::backend::passkey::{Answer, Touch};
 use ducktape_host::contract::Passkeys;
 use ducktape_host::locale::{Phrase, phrase};
-use noded_client::relay::url_encode;
+use noded_client::form::url_encode;
 
 use super::loopback::Listener;
 

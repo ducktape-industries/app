@@ -8,12 +8,12 @@ use super::super::fields::TextField;
 use super::{Footer, LauncherLayer, LauncherScreen, closing, row, step_rows};
 use crate::a11y::Control as _;
 use ducktape_host::locale::{Both, Tongue, Words};
-use ducktape_host::session::KEY_MAY_GO;
+use ducktape_host::session::{KEY_MAY_GO, Linking};
 use gpui_kit::*;
 
 const LINK_WAITING: Both<&str> = Both::new(
-    "On a device already signed in, open the account menu, choose \"Add a device…\" and type the code. Approve there only if it shows the same four-and-four. The code lasts five minutes.",
-    "이미 로그인된 기기에서 계정 메뉴를 열고 \"기기 추가…\"를 고른 뒤 코드를 입력하세요. 같은 네 자리·네 자리가 보일 때만 그 기기에서 승인하세요. 코드는 5분 동안 쓸 수 있습니다.",
+    "On a device already signed in, open the account menu, choose \"Add a device…\" and type the code. Approve there only if it shows the same four-and-four.",
+    "이미 로그인된 기기에서 계정 메뉴를 열고 \"기기 추가…\"를 고른 뒤 코드를 입력하세요. 같은 네 자리·네 자리가 보일 때만 그 기기에서 승인하세요.",
 );
 
 impl LauncherLayer {
@@ -23,7 +23,7 @@ impl LauncherLayer {
         if account.passkey_waiting {
             return self.passkey_waiting(window, cx);
         }
-        if !account.link_code.is_empty() {
+        if account.link != Linking::Off {
             return self.link_waiting(window, cx);
         }
         let ink = Ink::of(
@@ -257,6 +257,8 @@ impl LauncherLayer {
         let fingerprint = noded_client::hex::hex_decode(account.signer_key())
             .map(|key| noded_client::join::fingerprint(&key))
             .unwrap_or_default();
+        let ended = matches!(account.link, Linking::Ended(..));
+        let color = if ended { ink.muted } else { ink.ink };
         let big = |id: &'static str, name: Words, text: String| {
             div()
                 .flex()
@@ -265,27 +267,38 @@ impl LauncherLayer {
                 .child(tag(SharedString::from(format!("{id}-tag")), name, &ink))
                 .child(crate::a11y::whole(
                     mono(400, 28.)
+                        .text_color(color)
                         .id(id)
                         .control(Role::Label, Words::as_is(text.clone()))
                         .child(text),
                 ))
         };
-        let copy = ink::copy_button(
-            "link-code-copy",
-            t.says("Copy", "복사"),
-            account.link_code.clone(),
-            &ink,
-        )
-        .into_any_element();
         let network = self.session.read(cx).get().network.clone();
-        let approval = [row(
-            t.says("Waiting for approval", "승인을 기다리는 중"),
-            t.says(
-                format!("On a device already signed in to {network}"),
-                format!("{network}에 이미 로그인된 기기에서"),
+        let (now, caption) = match account.link {
+            Linking::Asking => (
+                t.says("Getting a code", "코드를 받는 중"),
+                t.says(
+                    format!("From {network} itself"),
+                    format!("{network} 네트워크에서 바로"),
+                ),
             ),
-            Progress::Running,
-        )];
+            _ => (
+                t.says("Waiting for approval", "승인을 기다리는 중"),
+                t.says(
+                    format!("On a device already signed in to {network}"),
+                    format!("{network}에 이미 로그인된 기기에서"),
+                ),
+            ),
+        };
+        let approval = [row(now.clone(), caption, Progress::Running)];
+        let code = match account.link.code() {
+            "" => None,
+            code => Some(code.to_owned()),
+        };
+        let copy = code.clone().filter(|_| !ended).map(|code| {
+            ink::copy_button("link-code-copy", t.says("Copy", "복사"), code, &ink)
+                .into_any_element()
+        });
         let body = vec![
             div()
                 .flex()
@@ -298,9 +311,9 @@ impl LauncherLayer {
                         .child(big(
                             "link-code",
                             t.says("Code", "코드"),
-                            account.link_code.clone(),
+                            code.unwrap_or_else(|| "…".into()),
                         ))
-                        .child(copy),
+                        .children(copy),
                 )
                 .child(big(
                     "link-fingerprint",
@@ -309,7 +322,7 @@ impl LauncherLayer {
                 ))
                 .into_any_element(),
             div()
-                .children(step_rows(&approval, &ink))
+                .children((!ended).then(|| div().children(step_rows(&approval, &ink))))
                 .into_any_element(),
             crate::a11y::live(
                 sans(400, 13.)
@@ -327,26 +340,38 @@ impl LauncherLayer {
                 .flex_col()
                 .gap(px(16.))
                 .children(
-                    (!account.error.is_empty())
-                        .then(|| alert("link-error", account.error.of(t).clone(), &ink)),
+                    (account.link.why())
+                        .map(|why| alert("link-error", why.said().of(t).clone(), &ink)),
                 )
+                .children(ended.then(|| {
+                    div().flex().child(button(
+                        "link-new-code",
+                        t.says("New code", "새 코드"),
+                        Kind::Primary,
+                        self.on_account(Account::link_again),
+                        false,
+                        &ink,
+                    ))
+                }))
                 .into_any_element(),
         ];
         self.frame(
             LauncherScreen {
                 id: "link-waiting",
                 caption: self.node_caption(cx),
-                now: Some(t.says("Waiting for approval", "승인을 기다리는 중")),
+                now: (!ended).then_some(now),
                 footer: Footer {
                     back: Some((
                         "link-back",
                         t.says("Back", "뒤로"),
                         Box::new(self.on_account(Account::link_cancel)),
                     )),
-                    nudge: Some(t.says(
-                        "Moves on by itself once approved.",
-                        "승인되면 저절로 넘어갑니다.",
-                    )),
+                    nudge: (!ended).then(|| {
+                        t.says(
+                            "Moves on by itself once approved.",
+                            "승인되면 저절로 넘어갑니다.",
+                        )
+                    }),
                     ..Footer::default()
                 },
                 label: t.says("Account · another device", "계정 · 다른 기기"),

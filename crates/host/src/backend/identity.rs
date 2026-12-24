@@ -5,12 +5,11 @@
 //! call it directly. A device that came to the node by an invite (`access`)
 //! binds its key with the invited op, which uses the invite up.
 
-use ducktape_locale::{Phrase, phrase};
+use ducktape_locale::Phrase;
 use identity::Op;
 use noded_client::hex::hex_encode;
 pub use noded_client::identity::Holds;
-use noded_client::identity::{Invited, Missed, rejected};
-use noded_client::landing::{Landed, Landing, land};
+use noded_client::identity::{Invited, Missed, Unlanded, settled};
 
 use super::{NetworkSeat, RpcClient};
 
@@ -90,20 +89,6 @@ pub async fn foreign(
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum Unlanded {
-    Refused(Phrase),
-    Unknown(Phrase),
-}
-
-impl Unlanded {
-    pub(super) fn said(self) -> Phrase {
-        match self {
-            Self::Refused(said) | Self::Unknown(said) => said,
-        }
-    }
-}
-
 pub async fn submit_seated(
     client: &RpcClient,
     seat: &NetworkSeat,
@@ -121,7 +106,7 @@ pub(super) async fn settled_seated(
 ) -> Result<Vec<u8>, Unlanded> {
     let signer = seat
         .seated_signer()
-        .map_err(|refusal| Unlanded::Refused(refusal.0))?;
+        .map_err(|refusal| Unlanded::Unsent(refusal.0))?;
     let (op, spends) = invited_op(client, seat, op.clone()).await;
     let output = settled(client, seat.network(), &signer, &op).await?;
     if spends {
@@ -197,40 +182,6 @@ pub(super) async fn landed(
     settled(client, network, signer, op)
         .await
         .map_err(Unlanded::said)
-}
-
-async fn settled(
-    client: &RpcClient,
-    network: &str,
-    signer: &dyn noded_client::Signer,
-    op: &Op,
-) -> Result<Vec<u8>, Unlanded> {
-    let target = client
-        .bound(abi::role::IDENTITY)
-        .await
-        .map_err(|error| Unlanded::Refused(error.said()))?;
-    let landing = Landing::new(network.as_bytes(), &target, abi::encode(op));
-    let landed = land(client, signer, landing)
-        .await
-        .map_err(|error| Unlanded::Unknown(error.said()))?;
-    match landed {
-        Landed::Carried { located, .. } => {
-            match located.tx.receipt.map(|receipt| receipt.outcome) {
-                Some(abi::Outcome::Applied { output }) => Ok(output),
-                Some(abi::Outcome::Rejected(refusal)) => Err(Unlanded::Refused(rejected(refusal))),
-                None => Err(Unlanded::Unknown(phrase(
-                    "A block carried the op, but its node keeps no receipt.",
-                    "블록에는 실렸지만 노드가 그 결과를 갖고 있지 않습니다.",
-                ))),
-            }
-        }
-        Landed::Refused { refusal, .. } => Err(Unlanded::Refused(rejected(refusal))),
-        Landed::Unknown { .. } => Err(Unlanded::Unknown(phrase(
-            "The network's answer went missing, so this may already be done. Look before you try it again.",
-            "네트워크의 답이 돌아오지 않아 이미 처리됐을 수도 있습니다. 다시 시도하기 전에 확인해 주세요.",
-        ))),
-        Landed::Unsigned(unsigned) => Err(Unlanded::Refused(unsigned.0)),
-    }
 }
 
 #[cfg(test)]

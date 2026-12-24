@@ -12,9 +12,9 @@ use keyscheme::KeyScheme;
 #[cfg(feature = "passkey")]
 use sha2::{Digest as _, Sha256};
 
+use noded_client::form::url_encode;
 #[cfg(feature = "passkey")]
 use noded_client::identity::{account_by_number, admission, ask, submit};
-use noded_client::relay::url_encode;
 #[cfg(feature = "passkey")]
 use noded_client::wire::{Body, FRAME_NAMESPACE, Frame, Tip, salt};
 

@@ -198,7 +198,7 @@ fn form_decode(value: &[u8]) -> Vec<u8> {
 mod tests {
     use super::*;
     use keyscheme::testkit;
-    use noded_client::relay::url_encode;
+    use noded_client::form::url_encode;
 
     #[tokio::test]
     async fn the_listener_takes_one_post_on_its_path() {

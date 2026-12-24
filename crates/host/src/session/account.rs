@@ -20,11 +20,12 @@
 //! (`OnlyKeyMayGo`, `telling`).
 
 use super::{AccountStep, Known, Prefs, Screen, Slice, spawn_on_runtime};
-use crate::backend::{self, identity::Holds};
+use crate::backend::{self, identity::Holds, join::Next};
 use crate::contract;
 use ducktape_locale::{Both, Phrase, Tongue, phrase};
 use gpui_kit::{Context, Entity, EventEmitter, Task};
 use noded_client::identity::Missed;
+use noded_client::join::{Joining, Request, Unjoined};
 
 /// A typed secret or a recovery phrase: wiped when it drops, so leaving a
 /// step wipes what it held.
@@ -37,16 +38,11 @@ pub struct AccountState {
     pub account: Option<Option<(u64, String)>>,
     /// A sign-in call is out (any step's); a second submit is ignored.
     pub busy: bool,
-    /// The failure the current sign-in step shows, whichever step: the key,
-    /// a phrase, the account, a passkey, "Add a device…". Cleared by the
-    /// next keystroke or try.
     pub error: Phrase,
     /// Which of a new recovery key's words are asked back.
     pub quiz: Option<[usize; 3]>,
-    /// "Add a device…": the joining key's fingerprint, once found.
-    pub approve: Option<String>,
-    /// The code this device waits under for another to approve it.
-    pub link_code: String,
+    pub approve: Approving,
+    pub link: Linking,
     /// A passkey ceremony is in the browser.
     pub passkey_waiting: bool,
     /// Help greets a new account rather than titling itself.
@@ -74,6 +70,62 @@ pub enum KeysKept {
     Asking,
     /// It may clear them: an account needs another way in than this device's key.
     MayGo,
+}
+
+/// This device asking to be let onto an account by another one.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Linking {
+    #[default]
+    Off,
+    /// The network is asked: its answer is part of the code.
+    Asking,
+    /// Waiting under this code, and why the last approval did not do.
+    Waiting(String, Option<Unjoined>),
+    /// The request ended, and its code with it; no code if it never stood.
+    Ended(String, Unjoined),
+}
+
+impl Linking {
+    pub fn code(&self) -> &str {
+        match self {
+            Linking::Off | Linking::Asking => "",
+            Linking::Waiting(code, _) | Linking::Ended(code, _) => code,
+        }
+    }
+
+    pub fn why(&self) -> Option<&Unjoined> {
+        match self {
+            Linking::Off | Linking::Asking => None,
+            Linking::Waiting(_, why) => why.as_ref(),
+            Linking::Ended(_, why) => Some(why),
+        }
+    }
+}
+
+/// Another device being let onto this account, by its key's fingerprint.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Approving {
+    /// The code is typed, and why the last one did not do.
+    Code(Option<Unjoined>),
+    /// The key the code named, to compare, and why approving it failed.
+    Found(String, Option<Unjoined>),
+    /// Approved, and the new device is on its way onto the account.
+    Sent(String),
+}
+
+impl Default for Approving {
+    fn default() -> Self {
+        Approving::Code(None)
+    }
+}
+
+impl Approving {
+    pub fn why(&self) -> Option<&Unjoined> {
+        match self {
+            Approving::Code(why) | Approving::Found(_, why) => why.as_ref(),
+            Approving::Sent(_) => None,
+        }
+    }
 }
 
 /// The agents harness says `reader` may ask on `network`, as Spotlight's Ask offers them, or
@@ -154,7 +206,7 @@ pub enum AccountEvent {
     /// A new account, or a founder once the team started: Help opens on
     /// the desk, in front, greeting it.
     Welcome,
-    /// Another device approved: its dialog closes.
+    /// The device approved is on the account: its dialog closes.
     Approved,
     /// The account this device held is revoked: `Session` leaves its network.
     Deleted,
@@ -186,11 +238,12 @@ pub struct Account {
     keys: backend::KeySeats,
     seat: backend::NetworkSeat,
     keyring: String,
-    approve_code: String,
-    approve_found: Option<noded_client::join::Request>,
+    approve_found: Option<Request>,
+    let_in: Option<Task<()>>,
     seat_moves: Option<Task<()>>,
     call: Option<Task<()>>,
     link: Option<Task<()>>,
+    link_request: Option<u64>,
     passkey: Option<Task<()>>,
     key_move: Option<KeyMove>,
     recovery_read: Option<Task<()>>,
@@ -228,11 +281,12 @@ impl Account {
             seat: keys.of("", ""),
             keys,
             keyring: String::new(),
-            approve_code: String::new(),
             approve_found: None,
+            let_in: None,
             seat_moves: None,
             call: None,
             link: None,
+            link_request: None,
             passkey: None,
             key_move: None,
             recovery_read: None,
@@ -331,7 +385,15 @@ impl Account {
 
     /// The step's failure goes with the next keystroke in any of its fields.
     pub fn clear_error(&mut self, cx: &mut Context<Self>) {
-        self.edit(|state| state.error.clear(), cx);
+        self.edit(
+            |state| {
+                state.error.clear();
+                if let Approving::Code(why) = &mut state.approve {
+                    *why = None;
+                }
+            },
+            cx,
+        );
     }
 
     /// The step's failure, drawn under its fields.
@@ -407,6 +469,8 @@ impl Account {
         if key == self.state.key {
             return;
         }
+        self.link_request = None;
+        self.end_link(cx);
         if self.moves_to(&key) {
             self.edit(|state| state.key = key, cx);
             return self.resolve(cx);
@@ -483,6 +547,7 @@ impl Account {
         self.recovery_read = None;
         self.call = None;
         self.link = None;
+        self.link_request = None;
         self.passkey = None;
         self.unanswered = None;
         self.phrase = None;
@@ -492,8 +557,8 @@ impl Account {
         self.keyring.clear();
         self.elsewhere = None;
         self.recovery_key_due = false;
-        self.approve_code.clear();
         self.approve_found = None;
+        self.let_in = None;
         let welcome = self.state.welcome;
         self.edit(
             |state| {
@@ -1285,17 +1350,14 @@ impl Account {
         }
     }
 
-    /// "From another device": a code shown, and a wait for one on the
-    /// account to approve it.
     pub fn link_start(&mut self, cx: &mut Context<Self>) {
         let _timed = timed();
         if !matches!(self.screen(cx), Screen::Account { .. }) || self.link.is_some() {
             return;
         }
-        let code = noded_client::join::new_code();
         self.edit(
             |state| {
-                state.link_code = code.clone();
+                state.link = Linking::Asking;
                 state.error.clear();
             },
             cx,
@@ -1307,20 +1369,98 @@ impl Account {
             cx,
         );
         let (client, network) = (self.client(), self.seat.clone());
-        let work = async move { backend::join::join_from_device(&client, &network, &code).await };
-        self.link = Some(spawn_on_runtime(cx, work, |this, joined, cx| {
-            this.joined(joined, cx)
+        let work = async move { backend::join::ask_to_join(&client, &network).await };
+        self.link = Some(spawn_on_runtime(cx, work, |this, asked, cx| {
+            this.link_asked(asked, cx)
         }));
+    }
+
+    pub fn link_asked(&mut self, asked: Result<Joining, Unjoined>, cx: &mut Context<Self>) {
+        let _timed = timed();
+        match asked {
+            Ok(joining) => {
+                self.link_request = Some(joining.request());
+                let code = joining.code();
+                self.edit(|state| state.link = Linking::Waiting(code, None), cx);
+                self.link_wait(joining, cx);
+            }
+            Err(why) => self.link_ended(why, cx),
+        }
+    }
+
+    fn link_wait(&mut self, joining: Joining, cx: &mut Context<Self>) {
+        let (client, network) = (self.client(), self.seat.clone());
+        let work = async move { backend::join::next(&client, &network, joining).await };
+        self.link = Some(spawn_on_runtime(cx, work, |this, next, cx| {
+            this.link_heard(next, cx)
+        }));
+    }
+
+    pub fn link_heard(&mut self, next: Result<Next, Unjoined>, cx: &mut Context<Self>) {
+        let _timed = timed();
+        match next {
+            Ok(Next::Again(joining, why)) => {
+                let code = joining.code();
+                self.edit(|state| state.link = Linking::Waiting(code, Some(why)), cx);
+                self.link_wait(joining, cx);
+            }
+            Ok(Next::Joined(number, name)) => {
+                self.link_request = None;
+                self.end_link(cx);
+                self.joined(Ok(()), cx);
+                cx.emit(AccountEvent::Done(phrase(
+                    format!("This device is on account {name} (#{number}) now."),
+                    format!("이 기기가 {name} 계정(#{number})에 들어왔습니다."),
+                )));
+            }
+            Err(why) => self.link_ended(why, cx),
+        }
+    }
+
+    fn link_ended(&mut self, why: Unjoined, cx: &mut Context<Self>) {
+        self.link = None;
+        self.stop_asking(cx);
+        self.edit(
+            |state| state.link = Linking::Ended(state.link.code().to_owned(), why),
+            cx,
+        );
+    }
+
+    pub fn link_again(&mut self, cx: &mut Context<Self>) {
+        let _timed = timed();
+        if self.state.link == Linking::Asking {
+            return;
+        }
+        self.link = None;
+        self.stop_asking(cx);
+        self.link_start(cx);
     }
 
     pub fn link_cancel(&mut self, cx: &mut Context<Self>) {
         let _timed = timed();
+        self.stop_asking(cx);
         self.end_link(cx);
+    }
+
+    fn stop_asking(&mut self, cx: &mut Context<Self>) {
+        let Some(request) = self.link_request.take() else {
+            return;
+        };
+        let (client, network) = (self.client(), self.seat.clone());
+        let work = async move { backend::join::stop_asking(&client, &network, request).await };
+        spawn_on_runtime(cx, work, |_, stopped, _| {
+            if let Err(why) = stopped {
+                let why = why.said();
+                let why = why.of(Tongue::English);
+                tracing::info!(target: "ducktape::app", %why, "the request to join still stands");
+            }
+        })
+        .detach();
     }
 
     fn end_link(&mut self, cx: &mut Context<Self>) {
         self.link = None;
-        self.edit(|state| state.link_code.clear(), cx);
+        self.edit(|state| state.link = Linking::Off, cx);
         if let Screen::Account {
             step: AccountStep::Link,
         } = self.screen(cx)
@@ -1339,7 +1479,6 @@ impl Account {
         let _timed = timed();
         self.call = None;
         self.edit(|state| state.busy = false, cx);
-        self.end_link(cx);
         match joined {
             Ok(()) => {
                 if matches!(
@@ -1616,30 +1755,19 @@ impl Account {
     /// what the last one held goes.
     pub fn approve_open(&mut self, cx: &mut Context<Self>) {
         let _timed = timed();
-        self.approve_code.clear();
-        self.approve_found = None;
-        self.edit(
-            |state| {
-                state.approve = None;
-                state.error.clear();
-            },
-            cx,
-        );
+        self.forget_approval(cx);
     }
 
-    /// The dialog closed, however: what it found, its failure and its call
-    /// out go.
     pub fn approve_closed(&mut self, cx: &mut Context<Self>) {
         let _timed = timed();
         self.drop_call(cx);
+        self.forget_approval(cx);
+    }
+
+    fn forget_approval(&mut self, cx: &mut Context<Self>) {
         self.approve_found = None;
-        self.edit(
-            |state| {
-                state.approve = None;
-                state.error.clear();
-            },
-            cx,
-        );
+        self.let_in = None;
+        self.edit(|state| state.approve = Approving::default(), cx);
     }
 
     /// The code the new device shows, typed: the joining key it names.
@@ -1648,36 +1776,35 @@ impl Account {
         if self.state.busy {
             return;
         }
-        self.approve_code = code.clone();
         self.edit(
             |state| {
                 state.busy = true;
-                state.error.clear();
+                state.approve = Approving::Code(None);
             },
             cx,
         );
-        let client = self.client();
-        let work = async move { backend::join::find_request(&client, &code).await };
+        let (client, network) = (self.client(), self.seat.clone());
+        let work = async move { backend::join::find_request(&client, &network, &code).await };
         self.call = Some(spawn_on_runtime(cx, work, |this, found, cx| {
             this.approve_found(found, cx)
         }));
     }
 
-    pub fn approve_found(
-        &mut self,
-        found: Result<noded_client::join::Request, Phrase>,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn approve_found(&mut self, found: Result<Request, Unjoined>, cx: &mut Context<Self>) {
         let _timed = timed();
         self.call = None;
         self.edit(|state| state.busy = false, cx);
         match found {
             Ok(request) => {
-                let fingerprint = noded_client::join::fingerprint(&request.key);
+                let fingerprint = request.fingerprint();
+                self.let_in = None;
                 self.approve_found = Some(request);
-                self.edit(|state| state.approve = Some(fingerprint), cx);
+                self.edit(
+                    |state| state.approve = Approving::Found(fingerprint, None),
+                    cx,
+                );
             }
-            Err(error) => self.fail(error, cx),
+            Err(why) => self.type_code(Some(why), cx),
         }
     }
 
@@ -1692,29 +1819,67 @@ impl Account {
         if self.state.busy {
             return;
         }
-        let (code, client, network) = (self.approve_code.clone(), self.client(), self.seat.clone());
+        let (client, network) = (self.client(), self.seat.clone());
         self.edit(|state| state.busy = true, cx);
-        let work = async move {
-            backend::join::approve(&client, &network, account, &code, &request).await
+        let work =
+            async move { backend::join::approve(&client, &network, account, &request).await };
+        self.call = Some(spawn_on_runtime(cx, work, move |this, sent, cx| {
+            this.approve_sent(account, sent, cx)
+        }));
+    }
+
+    pub fn approve_sent(
+        &mut self,
+        account: u64,
+        sent: Result<(), Unjoined>,
+        cx: &mut Context<Self>,
+    ) {
+        let _timed = timed();
+        self.call = None;
+        self.edit(|state| state.busy = false, cx);
+        let Some(request) = self.approve_found.clone() else {
+            return;
         };
-        self.call = Some(spawn_on_runtime(cx, work, |this, done, cx| {
+        let fingerprint = request.fingerprint();
+        let step = match sent {
+            Ok(()) => Approving::Sent(fingerprint),
+            Err(why @ Unjoined::Spent) => return self.type_code(Some(why), cx),
+            Err(why) => Approving::Found(fingerprint, Some(why)),
+        };
+        let approved = matches!(step, Approving::Sent(_));
+        self.edit(|state| state.approve = step, cx);
+        if !approved {
+            return;
+        }
+        let (client, network) = (self.client(), self.seat.clone());
+        let work = async move { backend::join::let_in(&client, &network, account, &request).await };
+        self.let_in = Some(spawn_on_runtime(cx, work, |this, done, cx| {
             this.approve_done(done, cx)
         }));
     }
 
-    pub fn approve_done(&mut self, done: Result<(), Phrase>, cx: &mut Context<Self>) {
+    pub fn approve_again(&mut self, cx: &mut Context<Self>) {
         let _timed = timed();
-        self.call = None;
-        self.edit(|state| state.busy = false, cx);
+        self.type_code(None, cx);
+    }
+
+    fn type_code(&mut self, why: Option<Unjoined>, cx: &mut Context<Self>) {
+        self.approve_found = None;
+        self.edit(|state| state.approve = Approving::Code(why), cx);
+    }
+
+    pub fn approve_done(&mut self, done: Result<(), Unjoined>, cx: &mut Context<Self>) {
+        let _timed = timed();
+        self.let_in = None;
         match done {
             Ok(()) => {
                 cx.emit(AccountEvent::Approved);
                 cx.emit(AccountEvent::Done(phrase(
-                    "Approved. The new device finishes on its own.",
-                    "승인했습니다. 새 기기가 나머지를 스스로 마칩니다.",
+                    "The new device is on your account.",
+                    "새 기기가 내 계정에 들어왔습니다.",
                 )));
             }
-            Err(error) => self.fail(error, cx),
+            Err(why) => self.type_code(Some(why), cx),
         }
     }
 
@@ -1725,7 +1890,7 @@ impl Account {
         &mut self,
         state: AccountState,
         phrase: Option<Secret>,
-        found: Option<noded_client::join::Request>,
+        found: Option<Request>,
         cx: &mut Context<Self>,
     ) {
         self.phrase = phrase;

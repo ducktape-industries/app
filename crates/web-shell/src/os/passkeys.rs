@@ -140,7 +140,7 @@ async fn in_the_auth_window(
     let url = format!(
         "{auth_page}#{}&cb={}",
         touch.fragment(),
-        noded_client::relay::url_encode(&origin)
+        noded_client::form::url_encode(&origin)
     );
     let hearing = Hearing::from(auth_origin)?;
     let window = auth_window(&url)?;
