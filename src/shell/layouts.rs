@@ -4,8 +4,6 @@
 use crate::backend::Layout;
 use ducktape_host::locale::{Tongue, Words};
 
-pub(crate) const LAYOUTS: [Layout; 3] = [Layout::MenuBar, Layout::Sidebar, Layout::Headless];
-
 pub(crate) fn name(layout: Layout, t: Tongue) -> Words {
     match layout {
         Layout::MenuBar => t.says("Menu bar", "메뉴 막대"),
@@ -47,10 +45,11 @@ mod tests {
     #[test]
     fn every_layout_has_its_own_name_and_words_in_each_tongue() {
         for t in [Tongue::English, Tongue::Korean] {
-            for (at, layout) in LAYOUTS.into_iter().enumerate() {
-                for other in &LAYOUTS[at + 1..] {
-                    assert_ne!(name(layout, t), name(*other, t));
-                    assert_ne!(shows(layout, t), shows(*other, t));
+            let layouts = crate::backend::layouts();
+            for (at, &layout) in layouts.iter().enumerate() {
+                for &other in &layouts[at + 1..] {
+                    assert_ne!(name(layout, t), name(other, t));
+                    assert_ne!(shows(layout, t), shows(other, t));
                 }
             }
         }

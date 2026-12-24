@@ -47,6 +47,14 @@ async fn a_host_that_runs_no_node_mints_no_invite() {
     );
 }
 
+#[test]
+fn a_browser_is_told_where_an_invite_is_made() {
+    let browser = makes_no_invite(false);
+    assert!(browser.contains("Ducktape app"), "{browser}");
+    assert!(browser.contains("Add a device"), "{browser}");
+    assert!(!makes_no_invite(true).contains("browser"));
+}
+
 fn status_at(anchor: noded::Tip) -> noded::Status {
     noded::Status {
         network: "test-network".into(),

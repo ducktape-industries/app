@@ -103,15 +103,25 @@ pub enum Layout {
     Headless,
 }
 
+/// The layouts this device offers: a window for each program takes a device
+/// whose panes leave for windows of their own (`OsFacts::floats`).
+pub fn layouts() -> &'static [Layout] {
+    match crate::contract::os().facts().floats {
+        true => &[Layout::MenuBar, Layout::Sidebar, Layout::Headless],
+        false => &[Layout::MenuBar, Layout::Sidebar],
+    }
+}
+
 /// The layout this device picked; none until the launcher's last step
-/// asked (`Screen::Layout`).
+/// asked (`Screen::Layout`), or where it kept one it does not offer.
 pub fn load_layout() -> Option<Layout> {
-    match read_prefs().unwrap_or_default()["layout"].as_str() {
+    let kept = match read_prefs().unwrap_or_default()["layout"].as_str() {
         Some("menu_bar") => Some(Layout::MenuBar),
         Some("sidebar") => Some(Layout::Sidebar),
         Some("headless") => Some(Layout::Headless),
         _ => None,
-    }
+    };
+    kept.filter(|layout| layouts().contains(layout))
 }
 
 pub fn save_layout(layout: Layout) -> Landing {
@@ -432,6 +442,18 @@ mod tests {
         assert!(save_layout(Layout::MenuBar).stands());
         assert_eq!(load_layout(), Some(Layout::MenuBar));
         assert_eq!(read_prefs().unwrap()["layout"], "menu_bar");
+    }
+
+    #[test]
+    fn a_device_of_one_window_offers_no_separate_windows_and_asks_again_where_it_kept_them() {
+        assert!(layouts().contains(&Layout::Headless));
+        assert!(save_layout(Layout::Headless).stands());
+        assert_eq!(load_layout(), Some(Layout::Headless));
+        crate::contract::testing::floats_for_test(false);
+        assert_eq!(layouts(), [Layout::MenuBar, Layout::Sidebar]);
+        assert_eq!(load_layout(), None);
+        assert!(save_layout(Layout::Sidebar).stands());
+        assert_eq!(load_layout(), Some(Layout::Sidebar));
     }
 
     #[test]

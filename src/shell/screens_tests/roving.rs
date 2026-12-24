@@ -202,6 +202,33 @@ fn the_layout_cards_are_one_tab_stop_whose_arrows_pick_and_enter_continues(
     assert_eq!(load_layout(), Some(Layout::Sidebar));
 }
 
+/// A browser's tab: its app is the page's one window.
+#[gpui_kit::test]
+fn a_device_of_one_window_is_offered_no_separate_windows(cx: &mut TestAppContext) {
+    ducktape_host::contract::testing::floats_for_test(false);
+    let (_step, mut native) = open(seeds::layout_step(), cx);
+    native.update(draw);
+    tab_to(&mut native, "shell:layout-cards/Menu bar");
+    arrows(
+        &mut native,
+        &[
+            ("end", "shell:layout-cards/Sidebar"),
+            ("right", "shell:layout-cards/Menu bar"),
+        ],
+    );
+    let settings = Overlay::Settings(SettingsPage::Appearance);
+    let (_settings, mut native) = open((seeds::desk(), settings), cx);
+    native.update(draw);
+    tab_to(&mut native, "shell:layout/Menu bar");
+    arrows(
+        &mut native,
+        &[
+            ("end", "shell:layout/Sidebar"),
+            ("right", "shell:layout/Menu bar"),
+        ],
+    );
+}
+
 #[gpui_kit::test]
 fn the_programs_rail_is_one_tab_stop_whose_arrows_move_the_keys(cx: &mut TestAppContext) {
     let mut seed = seeds::desk();

@@ -6,7 +6,7 @@ use super::super::super::ink::{self, *};
 use super::{Footer, LauncherLayer, LauncherScreen};
 use crate::a11y::Control as _;
 use crate::backend::Layout;
-use crate::shell::layouts::{self, LAYOUTS};
+use crate::shell::layouts;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::rc::Rc;
@@ -120,15 +120,16 @@ impl LauncherLayer {
         t: ducktape_host::locale::Tongue,
         ink: &Ink,
     ) -> Stateful<Div> {
-        let at = LAYOUTS
+        let offered = crate::backend::layouts();
+        let at = offered
             .iter()
             .position(|layout| Some(*layout) == picked)
             .unwrap_or_default();
-        let cards = LAYOUTS.map(|layout| {
+        let cards = offered.iter().map(|&layout| {
             let key = layouts::name(layout, ducktape_host::locale::Tongue::English);
             let (name, line) = (layouts::name(layout, t), layouts::shows(layout, t));
             let on = Some(layout) == picked;
-            let stop = (LAYOUTS[at] == layout).then_some(&self.layout_stop);
+            let stop = (offered[at] == layout).then_some(&self.layout_stop);
             let pick = pick.clone();
             let card = div()
                 .id(SharedString::from(format!("layout-cards/{key}")))
@@ -164,14 +165,15 @@ impl LauncherLayer {
                 );
             crate::a11y::roving_item(card, stop, ink.ink)
         });
+        let cards: Vec<_> = cards.collect();
         crate::a11y::roving(
             div()
                 .id("layout-cards")
                 .control(Role::RadioGroup, t.says("Screen layout", "화면 배치")),
             &self.layout_stop,
             accesskit::Orientation::Horizontal,
-            [at, LAYOUTS.len()],
-            move |to, _, cx| pick(LAYOUTS[to], cx),
+            [at, offered.len()],
+            move |to, _, cx| pick(offered[to], cx),
         )
         .flex()
         .gap(px(12.))

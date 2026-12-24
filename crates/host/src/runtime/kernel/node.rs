@@ -2044,13 +2044,20 @@ pub(super) fn network(node: Node, ask: Vec<u8>) -> Answered {
     })
 }
 
+fn makes_no_invite(reads_access: bool) -> &'static str {
+    match reads_access {
+        true => "This device holds no access info for this node to put in an invite.",
+        false => {
+            "A browser can't make an invite. Add the Ducktape app to your account with \u{201c}Add a device\u{2026}\u{201d}, and make the invite there."
+        }
+    }
+}
+
 pub(super) fn device_invite(node: Node, _: Vec<u8>) -> Answered {
     Box::pin(async move {
         let Some((key, text)) = crate::backend::device_invite(node.client.endpoint()) else {
-            return Err(wire::Error::new(
-                refusal::INVITE_UNSUPPORTED,
-                "This device holds no access info for this node to put in an invite.",
-            ));
+            let said = makes_no_invite(crate::backend::READS_ACCESS);
+            return Err(wire::Error::new(refusal::INVITE_UNSUPPORTED, said));
         };
         Ok(wire::encode(&methods::DeviceInvite { key, text }))
     })

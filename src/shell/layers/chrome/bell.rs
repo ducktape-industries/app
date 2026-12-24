@@ -29,7 +29,7 @@ fn rows_of(count: usize, window: &Window) -> ListState {
 struct Drawn {
     net: Net,
     ink: Ink,
-    marks: Vec<(&'static str, SharedString)>,
+    programs: Vec<Program>,
     now: i64,
     midnight: i64,
     stays: bool,
@@ -162,7 +162,7 @@ impl Chrome {
         let drawn = || Drawn {
             net: self.net.clone(),
             ink: *ink,
-            marks: marks(programs),
+            programs: programs.iter().map(Program::of).collect(),
             now,
             midnight: local_midnight(now),
             stays: self.alone(cx),
@@ -297,7 +297,7 @@ fn row(ix: usize, drawn: &Drawn, cx: &App) -> AnyElement {
     };
     let said = Words::joined([unread, Words::joined([title, body], ": ")], "");
     let age = compact_notification_age(entry.at, drawn.now, t);
-    let about = format!("{age} · {}", source(&entry));
+    let about = format!("{age} · {}", source(&entry, &drawn.programs));
     let shown = crate::a11y::keyboard(
         face(&entry, drawn, t)
             .id(SharedString::from(format!("notif/{id}")))
@@ -329,11 +329,9 @@ fn row(ix: usize, drawn: &Drawn, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-fn source(entry: &Entry) -> String {
-    match entry.tag.is_empty() {
-        true => entry.program.clone(),
-        false => format!("{} · {}", entry.program, entry.tag),
-    }
+fn source(entry: &Entry, programs: &[Program]) -> String {
+    let program = named(programs, &entry.program);
+    program.map_or(&entry.view, |program| &program.name).clone()
 }
 
 fn under_its_day(entry: &Entry, above: Option<i64>, drawn: &Drawn, t: Tongue) -> Div {
@@ -360,7 +358,8 @@ fn under_its_day(entry: &Entry, above: Option<i64>, drawn: &Drawn, t: Tongue) ->
 fn face(entry: &Entry, drawn: &Drawn, t: Tongue) -> Div {
     let (ink, now) = (drawn.ink, drawn.now);
     let (title, body) = entry.said(t);
-    let initial: AnyElement = match mark(&drawn.marks, &entry.program) {
+    let program = named(&drawn.programs, &entry.program);
+    let initial: AnyElement = match program.and_then(|program| program.icon.clone()) {
         Some(icon) => gpui_kit::component::Icon::empty()
             .path(icon)
             .size(px(14.))
@@ -460,32 +459,43 @@ fn face(entry: &Entry, drawn: &Drawn, t: Tongue) -> Div {
                         },
                     ))
                 })
-                .child(mono(400, 11.).text_color(ink.muted).child(source(entry))),
+                .child(
+                    mono(400, 11.)
+                        .text_color(ink.muted)
+                        .child(source(entry, &drawn.programs)),
+                ),
         )
 }
 
-fn marks(rows: &[crate::runtime::RailRow]) -> Vec<(&'static str, SharedString)> {
-    rows.iter()
-        .filter_map(|row| Some((row.program, super::folded_icon(row)?)))
-        .collect()
+struct Program {
+    id: &'static str,
+    name: String,
+    icon: Option<SharedString>,
 }
 
-fn mark(marks: &[(&'static str, SharedString)], program: &str) -> Option<SharedString> {
-    marks
-        .iter()
-        .find(|(at, _)| *at == program)
-        .map(|(_, icon)| icon.clone())
+impl Program {
+    fn of(row: &crate::runtime::RailRow) -> Self {
+        Self {
+            id: row.program,
+            name: super::tab_label(row).into(),
+            icon: super::folded_icon(row),
+        }
+    }
+}
+
+fn named<'a>(programs: &'a [Program], id: &str) -> Option<&'a Program> {
+    programs.iter().find(|program| program.id == id)
 }
 
 #[cfg(test)]
 mod tests {
+    use super::{Entry, Program, named, source};
     use crate::runtime::RailRow;
 
-    #[test]
-    fn a_notice_is_marked_by_the_icon_its_programs_view_declares_or_its_initial() {
-        let row = |program: &'static str, icon: &str| RailRow {
+    fn row(program: &'static str, label: &str, icon: &str) -> Program {
+        Program::of(&RailRow {
             program,
-            label: program.into(),
+            label: label.into(),
             icon: icon.into(),
             tint: view_wire::manifest::Tint::None,
             group: None,
@@ -494,28 +504,41 @@ mod tests {
             ships: crate::runtime::Ships::View,
             prep: crate::runtime::Prep::Settled,
             door: crate::runtime::Door::Rail,
+        })
+    }
+
+    fn rail() -> [Program; 3] {
+        [
+            row("org/pages", "Pages", "icons/file-text.svg"),
+            row("chat", "Chat", "icons/messages-square.svg"),
+            row("unread-manifest", "unread-manifest", ""),
+        ]
+    }
+
+    #[test]
+    fn a_notice_is_marked_by_the_icon_its_programs_view_declares_or_its_initial() {
+        let rail = rail();
+        let icon = |program: &str| named(&rail, program).and_then(|program| program.icon.clone());
+        assert_eq!(icon("org/pages"), Some("icons/file-text.svg".into()));
+        assert_eq!(icon("chat"), Some("icons/messages-square.svg".into()));
+        assert_eq!(icon("unread-manifest"), None, "declares none yet");
+        assert_eq!(icon("not-on-the-rail"), None, "no view here");
+    }
+
+    #[test]
+    fn a_notice_says_the_name_the_rail_gives_its_program_and_never_an_id_or_its_tag() {
+        let rail = rail();
+        let from = |program: &str, view: &str| {
+            let entry = Entry {
+                program: program.into(),
+                view: view.into(),
+                tag: "page/1001/8f2c".into(),
+                ..Entry::default()
+            };
+            source(&entry, &rail)
         };
-        let rows = [
-            row("ducktape-industries/pages", "icons/file-text.svg"),
-            row("ducktape-industries/task", "icons/list-checks.svg"),
-            row("chat", "icons/messages-square.svg"),
-            row("forge", "icons/hammer.svg"),
-            row("unread-manifest", ""),
-        ];
-        let marks = super::marks(&rows);
-        for (program, icon) in [
-            ("ducktape-industries/pages", "icons/file-text.svg"),
-            ("ducktape-industries/task", "icons/list-checks.svg"),
-            ("chat", "icons/messages-square.svg"),
-            ("forge", "icons/hammer.svg"),
-        ] {
-            assert_eq!(super::mark(&marks, program), Some(icon.into()), "{program}");
-        }
-        assert_eq!(
-            super::mark(&marks, "unread-manifest"),
-            None,
-            "declares none yet"
-        );
-        assert_eq!(super::mark(&marks, "not-on-the-rail"), None, "no view here");
+        assert_eq!(from("org/pages", "org/pages"), "Pages");
+        assert_eq!(from("ducktape", "Ducktape"), "Ducktape", "the host's own");
+        assert_eq!(from("not-on-the-rail", "Its view"), "Its view");
     }
 }

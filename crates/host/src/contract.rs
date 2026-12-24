@@ -1031,7 +1031,8 @@ pub struct OsFacts {
     /// A view's pane can leave for a window of its own (`host.float`):
     /// the desktop's. A phone shows one full-screen window, and its views
     /// are refused `host.float`, `host.unfloat` and `host.placement` as
-    /// unknown requests.
+    /// unknown requests; without it no layout of separate windows is
+    /// offered either (`backend::layouts`). A browser's tab is one window.
     pub floats: bool,
     /// How this OS moves a stack's screens and a sheet: [`motion::IOS`],
     /// [`motion::ANDROID`], or the desktop's [`motion::POINTER`], which moves
@@ -1556,6 +1557,17 @@ pub mod testing {
     /// `OsFacts::touch_first` on this test thread from now on.
     pub fn touch_first_for_test(touch: bool) {
         TOUCH_FIRST.set(touch);
+    }
+
+    thread_local! {
+        /// This test thread's `OsFacts::floats`: the desktop's unless a
+        /// test plays a device of one window ([`floats_for_test`]).
+        static FLOATS: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    }
+
+    /// `OsFacts::floats` on this test thread from now on.
+    pub fn floats_for_test(floats: bool) {
+        FLOATS.set(floats);
     }
 
     thread_local! {
@@ -2100,7 +2112,7 @@ pub mod testing {
                     "설정 > 로컬 네트워크",
                 )),
                 one_layout: false,
-                floats: true,
+                floats: FLOATS.get(),
                 motion: MOTION.get(),
                 os_asks_notices: false,
                 // the phone's, which the screen tests play

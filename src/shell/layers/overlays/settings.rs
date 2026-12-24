@@ -360,8 +360,7 @@ impl OverlayLayer {
         let colours = self.segmented_with(
             "look/preset",
             t.says("Colours", "색 구성"),
-            preset_choices,
-            preset_swatches,
+            preset_choices.into_iter().zip(preset_swatches).collect(),
             ink,
             cx,
         );
@@ -394,8 +393,7 @@ impl OverlayLayer {
         let accent = self.segmented_with(
             "look/accent",
             t.says("Accent", "강조 색"),
-            accent_choices,
-            accent_swatches,
+            accent_choices.into_iter().zip(accent_swatches).collect(),
             ink,
             cx,
         );
@@ -698,13 +696,16 @@ impl OverlayLayer {
         let layout = self.segmented(
             "layout",
             says("Layout", "배치"),
-            crate::shell::layouts::LAYOUTS.map(|pick| {
-                (
-                    crate::shell::layouts::name(pick, Tongue::of(cx)),
-                    layout == pick,
-                    self.on_prefs(move |prefs, cx| prefs.set_layout(pick, cx)),
-                )
-            }),
+            crate::backend::layouts()
+                .iter()
+                .map(|&pick| {
+                    (
+                        crate::shell::layouts::name(pick, Tongue::of(cx)),
+                        layout == pick,
+                        self.on_prefs(move |prefs, cx| prefs.set_layout(pick, cx)),
+                    )
+                })
+                .collect::<Vec<_>>(),
             ink,
             cx,
         );
@@ -1065,23 +1066,23 @@ impl OverlayLayer {
         ink::switch(id, name, on, move |cx| flip(cx), ink)
     }
 
-    fn segmented<const N: usize>(
+    fn segmented(
         &mut self,
         id: &str,
         name: Words,
-        choices: [(Words, bool, Pick); N],
+        choices: impl IntoIterator<Item = (Words, bool, Pick)>,
         ink: &Ink,
         cx: &gpui_kit::App,
     ) -> gpui_kit::Stateful<gpui_kit::Div> {
-        self.segmented_with(id, name, choices, [None; N], ink, cx)
+        let choices = choices.into_iter().map(|choice| (choice, None)).collect();
+        self.segmented_with(id, name, choices, ink, cx)
     }
 
-    fn segmented_with<const N: usize>(
+    fn segmented_with(
         &mut self,
         id: &str,
         name: Words,
-        choices: [(Words, bool, Pick); N],
-        swatches: [Option<gpui_kit::Hsla>; N],
+        choices: Vec<((Words, bool, Pick), Option<gpui_kit::Hsla>)>,
         ink: &Ink,
         cx: &gpui_kit::App,
     ) -> gpui_kit::Stateful<gpui_kit::Div> {
@@ -1090,23 +1091,23 @@ impl OverlayLayer {
         let stop = self.stop(id, cx);
         let chosen = choices
             .iter()
-            .position(|(_, on, _)| *on)
+            .position(|((_, on, _), _)| *on)
             .unwrap_or_default();
-        let mut picks = Vec::with_capacity(N);
-        let choices = choices.map(|(label, on, pick)| {
-            picks.push(pick);
-            (label, on)
-        });
+        let chips = choices.iter().any(|(_, swatch)| swatch.is_some());
+        let (choices, swatches): (Vec<_>, Vec<_>) = choices.into_iter().unzip();
+        let (choices, picks): (Vec<_>, Vec<_>) = choices
+            .into_iter()
+            .map(|(label, on, pick)| ((label, on), pick))
+            .unzip();
         let picks = Rc::new(picks);
         let arrows = picks.clone();
-        let chips = swatches.iter().any(Option::is_some);
         crate::a11y::roving(
             div()
                 .id(SharedString::from(id.to_owned()))
                 .control(Role::RadioGroup, name),
             &stop,
             accesskit::Orientation::Horizontal,
-            [chosen, N],
+            [chosen, choices.len()],
             move |to, _, cx| arrows[to](cx),
         )
         .flex()
