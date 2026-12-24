@@ -449,6 +449,12 @@ mod tests {
     }
 
     #[wasm_bindgen_test]
+    fn a_page_names_its_run_so_search_can_list_an_act() {
+        use ducktape_host::runtime::acts::boot;
+        assert_eq!(boot(), boot());
+    }
+
+    #[wasm_bindgen_test]
     fn the_platforms_own_panic_hook_never_replaces_the_one_that_draws_a_stop() {
         let runners = std::panic::take_hook();
         super::draw_panics_on_the_page();

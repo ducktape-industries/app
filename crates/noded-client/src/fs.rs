@@ -129,7 +129,7 @@ pub fn atomic_write(path: &Path, bytes: &[u8], private: bool) -> std::io::Result
         .file_name()
         .ok_or_else(|| std::io::Error::other(Told(phrase("no file name", "파일 이름이 없습니다"))))?
         .to_string_lossy();
-    let pid = std::process::id().to_string();
+    let pid = rt::process::id().to_string();
     let temp = path.with_file_name(format!(".{name}.{}.tmp", crate::ids::fresh_id(&pid)));
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);

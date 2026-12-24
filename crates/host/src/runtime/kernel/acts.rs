@@ -112,7 +112,7 @@ pub fn boot() -> u64 {
     static BOOT: OnceLock<u64> = OnceLock::new();
     *BOOT.get_or_init(|| {
         use std::hash::BuildHasher;
-        std::collections::hash_map::RandomState::new().hash_one(std::process::id())
+        std::collections::hash_map::RandomState::new().hash_one(rt::process::id())
     })
 }
 

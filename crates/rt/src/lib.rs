@@ -1,6 +1,6 @@
 //! The process's runtime where targets differ: the futures and streams a client hands on, time, where a task runs,
 //! what the process knows of itself, natively a TCP socket's unsent bound and a browser's loopback return and with `tls` a client's TLS.
-//! Natively `Send`, tokio's and libc's; in a browser the page's.
+//! Natively `Send`, tokio's and libc's; in a browser the page's, where `ops/web/clippy.toml` refuses the std calls that stop a page.
 
 #[cfg(not(target_family = "wasm"))]
 pub mod net;

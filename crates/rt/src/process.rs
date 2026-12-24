@@ -1,5 +1,5 @@
-//! What the process knows of itself where targets differ: the local time's offset, its pages and how many are resident.
-//! libc's natively; in a browser the page's `Date`, and none of what a page can't see.
+//! What the process knows of itself where targets differ: its number, the local time's offset, its pages and how many are resident.
+//! std's and libc's natively; in a browser a number drawn once a page and its `Date`, and none of what a page can't see.
 
 #[cfg(not(target_family = "wasm"))]
 pub fn id() -> u32 {

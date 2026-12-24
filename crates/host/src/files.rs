@@ -173,9 +173,9 @@ pub fn handles(opened: Vec<Opened>) -> Vec<Box<dyn Picked>> {
 pub fn opening_copies(done: PickDone) -> CopiesDone {
     Box::new(move |copies| match copies {
         Ok(Some(paths)) => {
-            std::thread::spawn(move || {
+            drop(rt::task::blocking(move || {
                 done(open_copies(paths).map(|opened| Some(handles(opened))))
-            });
+            }));
         }
         Ok(None) => done(Ok(None)),
         Err(error) => done(Err(error)),
