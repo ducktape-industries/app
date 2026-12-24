@@ -23,8 +23,6 @@ use tracing::field::{Field, Visit};
 use tracing_subscriber::Layer;
 use tracing_subscriber::layer::Context;
 
-const HALOS: &str = "halos";
-const RELEASED_BINARY: &str = "halo";
 const HALO_NODE: &str = "halo_node";
 
 pub(crate) struct Runs {
@@ -71,7 +69,7 @@ pub(crate) fn here() -> Option<&'static dyn Halos> {
 
 pub(crate) fn folder_of(network: &str, founded: u64) -> Result<PathBuf, String> {
     let home = ducktape_home::root().map_err(said)?;
-    Ok(home.join(HALOS).join(format!("{network}-{founded}")))
+    Ok(ducktape_home::halo_workspace(&home, network, founded))
 }
 
 static LOG: OnceLock<Result<Arc<Kept>, Phrase>> = OnceLock::new();
@@ -260,7 +258,7 @@ impl Runs {
     }
 
     fn ran(&'static self, asked: &HaloAsked, folder: PathBuf, stopped: oneshot::Receiver<()>) {
-        retire_released_binary(&folder);
+        retire_released_binary();
         let run = AssertUnwindSafe(|| self.served(asked, &folder, stopped));
         let end = match catch_unwind(run) {
             Ok(end) => end,
@@ -322,11 +320,11 @@ fn of_halo_node(module: Option<&str>) -> bool {
     module.and_then(|path| path.split("::").next()) == Some(HALO_NODE)
 }
 
-fn retire_released_binary(folder: &Path) {
-    let Some(halos) = folder.parent() else {
+fn retire_released_binary() {
+    let Ok(home) = ducktape_home::root() else {
         return;
     };
-    let released = halos.join(RELEASED_BINARY);
+    let released = ducktape_home::halo_binary(&home);
     match std::fs::remove_file(&released) {
         Ok(()) => {}
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}

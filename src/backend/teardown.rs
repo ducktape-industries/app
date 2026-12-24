@@ -155,7 +155,7 @@ mod tests {
     #[test]
     fn a_folder_is_deleted_once_and_then_reads_as_gone() {
         let dir = tempfile::tempdir().unwrap();
-        let keys = dir.path().join("remotes").join("ending");
+        let keys = ducktape_home::remotes(dir.path()).join("ending");
         std::fs::create_dir_all(&keys).unwrap();
         std::fs::write(keys.join("network-founded"), b"1").unwrap();
         let found = place(What::Keys(keys.clone()));

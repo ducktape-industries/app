@@ -87,7 +87,7 @@ fn refused_on(error: keyring::Error, secret_service: bool) -> KeyRefusal {
 
 fn folder() -> Result<PathBuf, KeyRefusal> {
     ducktape_home::root()
-        .map(|home| home.join("secrets"))
+        .map(|home| ducktape_home::secrets(&home))
         .map_err(super::no_home)
         .map_err(KeyRefusal::NoStore)
 }

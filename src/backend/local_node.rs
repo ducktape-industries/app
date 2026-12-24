@@ -16,8 +16,6 @@ use super::no_home;
 
 const STOPPED: &str = "stopped-in-app";
 const KEY_UNTOLD: &str = "key-untold";
-const LOCAL: &str = "local";
-const WORKSPACES: &str = "nodes";
 const SIGNED_RELEASE: &str = "release.signed.json";
 const ON_THE_SHARED_ONE: Both<&str> = Both::new(
     "its node still runs on the ducktape every network here shared, which cannot say",
@@ -542,18 +540,10 @@ fn home() -> Result<PathBuf, Phrase> {
 }
 
 fn workspaces() -> Result<Vec<PathBuf>, Phrase> {
-    workspaces_in(&ducktape_home::root().map_err(no_home)?)
-}
-
-fn workspaces_in(ducktape_home: &Path) -> Result<Vec<PathBuf>, Phrase> {
-    let local = local_workspace(ducktape_home);
-    let local_is_there = local.is_dir();
-    let made = made_workspaces(ducktape_home)?;
-    Ok(local_is_there
-        .then_some(local)
-        .into_iter()
-        .chain(made)
-        .collect())
+    let ducktape_home = ducktape_home::root().map_err(no_home)?;
+    let nodes = ducktape_home::nodes(&ducktape_home);
+    ducktape_home::made_workspaces(&ducktape_home)
+        .map_err(|error| failed_at(nodes.display(), error))
 }
 
 fn marked(workspace: &Path, mark: &str, holds: bool) -> Result<(), Phrase> {
@@ -569,32 +559,7 @@ fn marked(workspace: &Path, mark: &str, holds: bool) -> Result<(), Phrase> {
 }
 
 fn fresh_in(ducktape_home: &Path) -> PathBuf {
-    ducktape_home
-        .join(WORKSPACES)
-        .join(format!("{:08x}", rand::random::<u32>()))
-}
-
-fn made_workspaces(ducktape_home: &Path) -> Result<Vec<PathBuf>, Phrase> {
-    let folder = ducktape_home.join(WORKSPACES);
-    let unread = |error: std::io::Error| failed_at(folder.display(), error);
-    let entries = match std::fs::read_dir(&folder) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => return Err(unread(error)),
-    };
-    let mut made = Vec::new();
-    for entry in entries {
-        let path = entry.map_err(unread)?.path();
-        if path.is_dir() {
-            made.push(path);
-        }
-    }
-    made.sort();
-    Ok(made)
-}
-
-fn local_workspace(ducktape_home: &Path) -> PathBuf {
-    ducktape_home.join(LOCAL)
+    ducktape_home::nodes(ducktape_home).join(format!("{:08x}", rand::random::<u32>()))
 }
 
 fn own_binary(workspace: &Path) -> PathBuf {
@@ -782,33 +747,13 @@ mod tests {
     #[test]
     fn a_workspace_runs_on_its_own_ducktape_and_one_from_before_on_the_shared_one() {
         let home = tempfile::tempdir().unwrap();
-        let workspace = home.path().join(WORKSPACES).join("a");
+        let workspace = ducktape_home::nodes(home.path()).join("a");
         let shared = home.path().join(".local/bin/ducktape");
         assert_eq!(binary_of(&workspace, home.path()), shared);
         std::fs::create_dir_all(&workspace).unwrap();
         written(b"own", 0o755, &own_binary(&workspace)).unwrap();
         assert_eq!(binary_of(&workspace, home.path()), own_binary(&workspace));
         assert!(!shared.exists());
-    }
-
-    #[test]
-    fn the_workspaces_are_the_local_one_where_it_is_then_each_folder_under_nodes() {
-        let ducktape_home = tempfile::tempdir().unwrap();
-        let root = ducktape_home.path();
-        assert_eq!(workspaces_in(root), Ok(Vec::new()));
-        let made = [
-            root.join(WORKSPACES).join("b"),
-            root.join(WORKSPACES).join("a"),
-        ];
-        for workspace in &made {
-            std::fs::create_dir_all(workspace).unwrap();
-        }
-        std::fs::write(root.join(WORKSPACES).join("stray"), b"").unwrap();
-        let sorted = vec![made[1].clone(), made[0].clone()];
-        assert_eq!(workspaces_in(root), Ok(sorted.clone()));
-        std::fs::create_dir_all(local_workspace(root)).unwrap();
-        let listed = [vec![local_workspace(root)], sorted].concat();
-        assert_eq!(workspaces_in(root), Ok(listed));
     }
 
     #[test]

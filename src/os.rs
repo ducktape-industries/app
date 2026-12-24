@@ -119,7 +119,7 @@ impl DesktopOs {
                 views_override: std::env::var_os("DUCKTAPE_VIEWS_DIR").map(Into::into),
                 // the keyring directories, one per chain in `remotes/` under the
                 // ducktape home: the one source `backend::key_dir` reads too
-                remotes: ducktape_home::root()?.join("remotes"),
+                remotes: ducktape_home::remotes(&ducktape_home::root()?),
                 cache,
             },
             reader: Arc::new(reader_key()),
