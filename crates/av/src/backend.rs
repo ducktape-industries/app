@@ -244,6 +244,9 @@ fn reopened(
 
 pub(crate) trait Source {
     fn next(&mut self, wait: Duration, wanted: bool, mirror: bool) -> Result<Got, Status>;
+
+    /// What stands closer than the lens focuses drawn nearer from farther off, or as before.
+    fn draw_near(&mut self, _near: bool) {}
 }
 
 pub(crate) enum Got {
@@ -350,6 +353,7 @@ pub(crate) fn stream(mut camera: impl Source, to: &impl Pictures) -> Option<End>
         let mirror = feeds
             .first()
             .is_some_and(|feed| feed.mirror.load(Ordering::Relaxed));
+        camera.draw_near(feeds.iter().any(|feed| feed.near.load(Ordering::Relaxed)));
         let got = camera.next(CAMERA_STOP_POLL_INTERVAL, wanted, mirror);
         match got {
             Err(status) => break Some(End::Said(status)),

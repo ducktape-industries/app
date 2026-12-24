@@ -75,8 +75,6 @@ serde.workspace = true
 # `phone/ios/Info.plist`'s
 # and the phone reaches its nodes from anywhere through their coordinators (`reach`)
 ducktape-host = { path = "../host", default-features = false, features = ["av", "live-client", "sockets", "web", "door", "reach"] }
-# a call's voice I/O, whose life the launcher's CallKit call follows
-ducktape-av = { path = "../av" }
 ducktape-host-jsc = { path = "../host-jsc" }
 # the web pieces' pages, in WKWebViews (`os/ios/pages.rs`, `phone/ios/InlinePages.swift`)
 ducktape-web = { path = "../web", features = ["native"] }
@@ -110,6 +108,9 @@ gpui-kit = "=1.1.0"
 # a push read from its network, and a ring followed, on the OS's own threads (`ringing`)
 tokio = { version = "1", features = ["macros", "rt", "sync"] }
 ducktape-host = { path = "../host", default-features = false, features = ["live-client", "sockets"] }
+# the camera an invite's QR code is scanned through (`shell/scan.rs`), and on iOS a call's voice I/O, whose
+# life the launcher's CallKit call follows
+ducktape-av = { path = "../av", features = ["scan"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-pre", "component"] }
@@ -131,14 +132,16 @@ ndk = { version = "0.9", features = ["nativewindow"] }
 ducktape-host = { path = "../host", features = ["av", "web"] }
 # the web pieces' pages, in WebViews (`os/android/pages.rs`, `Pages.kt`)
 ducktape-web = { path = "../web", features = ["native"] }
-ducktape-av = { path = "../av", features = ["capture"] }
 ndk-context = "0.1"
 
 [dev-dependencies]
 # a sealed letter as a network sends it (`ringing`)
 delivery.workspace = true
 push-contract.workspace = true
-ducktape-host = { path = "../host", features = ["test-support"] }
+ducktape-host = { path = "../host", features = ["reach", "test-support"] }
+# an invite signed as a node signs its own (`shell/tests/invites.rs`)
+node-seal = { workspace = true, features = ["reach"] }
+commonware-cryptography.workspace = true
 push = { package = "ducktape-push", path = "../push", features = ["test-support"] }
 gpui-kit = { version = "=1.1.0", features = ["test-support"] }
 ducktape-a11y-platform = { path = "../a11y-platform", features = ["test-support"] }

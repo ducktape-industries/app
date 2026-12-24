@@ -56,6 +56,8 @@ mod projection;
 mod pulse;
 #[cfg(feature = "call")]
 mod route;
+#[cfg(all(feature = "scan", not(target_family = "wasm")))]
+mod scan;
 #[cfg(target_os = "macos")]
 mod sck;
 mod screen;
@@ -121,6 +123,8 @@ pub use meter::Meter;
 #[cfg(target_family = "wasm")]
 pub use movie::movies_fed_by;
 pub use movie::{Movie, MovieBytes, MovieEnd, MoviePiece, PLAYS_VIDEO};
+#[cfg(all(feature = "scan", not(target_family = "wasm")))]
+pub use scan::{Scanned, Scanner};
 pub use sound::Sound;
 #[cfg(not(target_family = "wasm"))]
 pub use speaker::{Stopper, Stopping, play_chime, play_sound, stopping};

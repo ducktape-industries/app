@@ -107,7 +107,7 @@ fn access_to(seed: u64) -> node_seal::reach::Pass {
 
 #[cfg(feature = "reach")]
 fn pasted(pass: &node_seal::reach::Pass) -> String {
-    pass.write().replacen("ducktape-access:", "🦆", 1)
+    pass.linked(publisher::LINKS)
 }
 
 #[cfg(feature = "reach")]
@@ -120,8 +120,6 @@ fn access_info_switches_to_the_node_it_names_and_the_one_in_hand_stays_until_it_
         cx.update(|cx| super::Shared::for_test(Default::default(), Default::default(), cx));
     shared.session.update(cx, |session, cx| {
         session.seed(on_node(), cx);
-        session.set_endpoint(pass.write(), cx);
-        assert!(session.typed(cx).is_none(), "a node's own answer was taken");
         session.set_endpoint(pasted(&pass), cx);
         let typed = session.typed(cx).expect("access info was refused");
         assert!(session.switch_typed(typed, cx));

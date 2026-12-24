@@ -309,8 +309,9 @@ newest Linux archive of each channel.
   entry, nor for its `Block` that blocks someone; the one that hears them again is asked), `program.describe`,
   `chain.status`/`block`/`blocks`/`heads`, `invite.create`,
   `invite.device` (with feature `reach`: this node's signed access info carrying a fresh invite
-  secret for one more device, begun with 🦆 as every access info a person copies and pastes is,
-  which the view then registers with identity `Invite`),
+  secret for one more device, as a link that opens this app: the publisher's `/link/` page with the
+  access info after its `#`, which no web server is sent. The view draws it as a QR code or copies it,
+  and registers the secret's key with identity `Invite`),
   `blob.get` (a blob's body, kept on disk by its id once read), `blob.manifest`, `blob.section` (one custom section of a blob), each read through the host's blob store, `link.open`, `link.catch` (an `https://` page opened in the system browser at a press, answered with the whole address of the one request it makes back to a loopback port on this computer; the desktop only, host feature `catch`, `crates/host/src/browser.rs`; one catch per port: a newer one refuses the older, and a view's catches end with it), `link.window`, `link.pane` (a new pane beside the view, a window of its own in the headless layout; a phone's goes over it), `link.read` (what a `duck://` file or blob holds, a range at a time, off the node its chain names), `host.widget` (a tree
   command), `live.*` (`publish`/`send`/`subscribe`/`tracks`: a view's live
   tracks through the node's relay, off consensus, on one QUIC or websocket

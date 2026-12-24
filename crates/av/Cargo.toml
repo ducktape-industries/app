@@ -66,6 +66,9 @@ call = [
     "objc2-core-media?/CMTime", "objc2-core-media?/CMBase",
 ]
 
+# QR codes read off a camera's pictures (`src/scan.rs`): the phone's shell turns it on
+scan = ["capture", "dep:rxing"]
+
 # what a test reads off a piece (`Camera::let_go`, `Meter::monitor`,
 # `Meter::asked`, `Meter::let_go`): the host's tests turn it on, nothing
 # shipped does
@@ -95,6 +98,8 @@ futures-lite = { version = "2", optional = true }
 gpui-kit = { version = "=1.1.0", optional = true }
 cpal = { version = "=0.18.2", optional = true, features = ["pulseaudio"] }
 sonora = { version = "=0.2.0", optional = true }
+# the QR codes in a picture, pure Rust, one reader on every OS (`src/scan.rs`)
+rxing = { version = "0.9.4", default-features = false, features = ["decoders", "encoding_rs", "qrcode"], optional = true }
 
 # A browser (`src/web.rs`): gpui-kit without `multithreaded`, which a
 # browser build cannot take on stable, and the page's devices, codecs and
@@ -133,7 +138,7 @@ openh264-sys2 = { version = "0.9.9", default-features = false, optional = true }
 objc2 = { version = "0.6", optional = true }
 block2 = { version = "0.6", optional = true }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSString", "NSArray", "NSDictionary", "NSError", "NSNotification", "NSObject", "NSOperation", "NSValue"], optional = true }
-objc2-av-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "dispatch2", "objc2-core-media", "AVCaptureDevice", "AVCaptureInput", "AVCaptureOutputBase", "AVCaptureSession", "AVCaptureSessionPreset", "AVAssetResourceLoader", "AVCaptureVideoDataOutput", "AVError", "AVMediaFormat"], optional = true }
+objc2-av-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "dispatch2", "objc2-core-media", "AVCaptureDevice", "AVCaptureInput", "AVCaptureOutputBase", "AVCaptureSession", "AVCaptureSessionPreset", "AVAssetResourceLoader", "AVCaptureVideoDataOutput", "AVError", "AVMediaFormat", "objc2-core-foundation"], optional = true }
 objc2-core-media = { version = "0.3", default-features = false, features = ["std", "objc2", "objc2-core-video", "CMSampleBuffer", "CMTime"], optional = true }
 objc2-core-video = { version = "0.3", default-features = false, features = ["std", "objc2", "CVBase", "CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVReturn"], optional = true }
 dispatch2 = { version = "0.3", default-features = false, features = ["std", "objc2"], optional = true }
@@ -171,6 +176,8 @@ cc = { version = "1.4", optional = true }
 
 [dev-dependencies]
 gpui-kit = { version = "=1.1.0", features = ["test-support"] }
+# the code a test's camera shows, by the encoder a view draws one with
+qrcodegen = "1.8"
 
 # a test's own pixel buffer, released
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dev-dependencies]

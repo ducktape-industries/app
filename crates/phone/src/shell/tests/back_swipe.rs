@@ -136,7 +136,12 @@ fn all_that_holds_the_swipe_lets_it_go_however_it_ends(cx: &mut TestAppContext) 
         })
     };
     let sheet_closed: Step = |root, cx| root.update(cx, |root, cx| root.close_sheet(cx));
-    let held: [Holds; 5] = [
+    let held: [Holds; 6] = [
+        (
+            "the invite scan",
+            |root, cx| drop(invites::scan(root, cx)),
+            vec![("Back", back)],
+        ),
         (
             "an alert",
             alerted,

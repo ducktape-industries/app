@@ -1,0 +1,318 @@
+//! Scan an invite: the camera over the whole window, a square for the QR code and a sentence under it. Access info read
+//! goes to the join screens as it is, whole or broken; any other code is said to be none, and the camera looks on. Its
+//! colours are the dark appearance's whatever the phone's is, for it is drawn over a picture.
+
+use super::look::{self, Palette};
+use super::{Root, join};
+use ducktape_av::{Kind, Scanned, Scanner, Status};
+use ducktape_host::a11y::{self, Control as _};
+use ducktape_host::locale::{Tongue, Words};
+use gpui_kit::accesskit::Live;
+use gpui_kit::{
+    AppContext as _, Context, Div, Edges, Entity, EventEmitter, FontWeight,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, Role,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px, svg,
+};
+use view_wire::methods::Haptic;
+
+const PALETTE: Palette = Palette::DARK;
+const OF_THE_WINDOW: f32 = 0.72;
+const CORNER: f32 = 28.;
+
+enum Ends {
+    Read(String),
+    Shut,
+}
+
+struct Scan {
+    scanner: Entity<Scanner>,
+    read_another: bool,
+    _heard: [Subscription; 2],
+    _in_front: Subscription,
+}
+
+impl EventEmitter<Ends> for Scan {}
+
+pub(super) fn open(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
+    let scanner = cx.new(Scanner::new);
+    over(root, scanner, window, cx);
+}
+
+pub(super) fn over(
+    root: &mut Root,
+    scanner: Entity<Scanner>,
+    window: &mut Window,
+    cx: &mut Context<Root>,
+) {
+    window.blur(cx);
+    let scan = cx.new(|cx| Scan::through(scanner, window, cx));
+    let ended = cx.subscribe_in(
+        &scan,
+        window,
+        |root, _, ends: &Ends, window, cx| match ends {
+            Ends::Read(access) => root.bring(access, window, cx),
+            Ends::Shut => root.shut_scan(cx),
+        },
+    );
+    root.scan = Some((scan.into(), ended));
+    cx.notify();
+}
+
+impl Scan {
+    fn through(scanner: Entity<Scanner>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let in_front = cx.observe_window_activation(window, |this, window, cx| {
+            let stopped = blocked(&this.scanner.read(cx).state(cx).status, Tongue::of(cx));
+            if window.is_window_active() && stopped.is_some() {
+                this.scanner = cx.new(Scanner::new);
+                this._heard = Self::hears(&this.scanner, cx);
+                cx.notify();
+            }
+        });
+        Self {
+            _heard: Self::hears(&scanner, cx),
+            scanner,
+            read_another: false,
+            _in_front: in_front,
+        }
+    }
+
+    fn hears(scanner: &Entity<Scanner>, cx: &mut Context<Self>) -> [Subscription; 2] {
+        [
+            cx.observe(scanner, |_, _, cx| cx.notify()),
+            cx.subscribe(scanner, |this, _, said: &Scanned, cx| {
+                this.read(&said.0, cx)
+            }),
+        ]
+    }
+
+    fn read(&mut self, said: &str, cx: &mut Context<Self>) {
+        if ducktape_host::backend::holds_access(said) {
+            ducktape_host::haptics::play(Haptic::Done);
+            return cx.emit(Ends::Read(said.to_owned()));
+        }
+        self.read_another = true;
+        cx.notify();
+    }
+
+    fn sought(&self, side: Pixels, t: Tongue) -> Div {
+        let shade = || div().bg(PALETTE.scrim());
+        let said = match self.read_another {
+            false => t.says(
+                "Point the camera at the invite's QR",
+                "초대 QR을 네모 안에 비추세요",
+            ),
+            true => t.says(
+                "This QR is not a Ducktape invite",
+                "이 QR은 Ducktape 초대가 아닙니다",
+            ),
+        };
+        let from = t.says(
+            "A computer on the network makes one under Account › Invites.",
+            "초대는 네트워크에 있는 컴퓨터의 Account › Invites에서 만듭니다.",
+        );
+        let status = a11y::live(
+            div().id("scan/said"),
+            Role::Status,
+            Live::Polite,
+            said.clone(),
+        );
+        div()
+            .absolute()
+            .inset_0()
+            .flex()
+            .flex_col()
+            .child(shade().flex_1())
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .h(side)
+                    .child(shade().flex_1())
+                    .child(square(side))
+                    .child(shade().flex_1()),
+            )
+            .child(
+                shade()
+                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(look::gap::XS))
+                    .pt(px(look::gap::XL))
+                    .px(px(look::gap::XL))
+                    .text_center()
+                    .child(
+                        status.child(
+                            look::text(look::BODY, FontWeight::MEDIUM, PALETTE.foreground())
+                                .child(said),
+                        ),
+                    )
+                    .child(
+                        look::text(
+                            look::SECONDARY,
+                            FontWeight::NORMAL,
+                            PALETTE.foreground().opacity(0.72),
+                        )
+                        .child(from),
+                    ),
+            )
+    }
+}
+
+fn square(side: Pixels) -> Div {
+    let corner = || {
+        let edge = PALETTE.foreground();
+        div().absolute().size(px(CORNER)).border_color(edge)
+    };
+    div()
+        .debug_selector(|| "scan/square".to_owned())
+        .relative()
+        .flex_none()
+        .size(side)
+        .child(corner().top_0().left_0().border_t_4().border_l_4())
+        .child(corner().top_0().right_0().border_t_4().border_r_4())
+        .child(corner().bottom_0().left_0().border_b_4().border_l_4())
+        .child(corner().bottom_0().right_0().border_b_4().border_r_4())
+}
+
+fn blocked(status: &Status, t: Tongue) -> Option<(Words, Words)> {
+    let unusable = || {
+        t.says(
+            "The camera can't be used right now",
+            "지금 카메라를 쓸 수 없습니다",
+        )
+    };
+    Some(match status {
+        Status::Starting | Status::Live => return None,
+        Status::Denied => (
+            t.says(
+                "The camera is off for Ducktape on this phone",
+                "이 휴대폰에서 Ducktape의 카메라가 꺼져 있습니다",
+            ),
+            t.says(
+                "Turn it on in Settings to scan.",
+                "설정에서 켜면 찍을 수 있습니다.",
+            ),
+        ),
+        Status::Busy => (
+            unusable(),
+            t.says(
+                "Another app or a call is using it.",
+                "다른 앱이나 통화가 쓰고 있습니다.",
+            ),
+        ),
+        Status::NoDevice => (
+            unusable(),
+            t.says(
+                "This phone has none that opens.",
+                "이 휴대폰에는 열 수 있는 카메라가 없습니다.",
+            ),
+        ),
+        Status::Gone(why) | Status::Failed(why) => (unusable(), why.of(t).clone()),
+    })
+}
+
+fn refused(status: &Status, (said, why): (Words, Words), t: Tongue) -> Div {
+    let page = ducktape_av::settings_page(Kind::Camera).filter(|_| *status == Status::Denied);
+    let settings = page.map(|page| {
+        let label = t.says("Open settings", "폰 설정 열기");
+        join::button(
+            "scan/settings",
+            label,
+            join::Kind::Small,
+            None,
+            false,
+            PALETTE,
+        )
+        .mt(px(look::gap::LG))
+        .on_click(move |_, _, cx| crate::os::open_settings(page, cx))
+    });
+    let paste = t.says(
+        "Or go back and paste the invite.",
+        "돌아가서 초대를 붙여 넣어도 됩니다.",
+    );
+    let line = |said| look::text(look::SECONDARY, FontWeight::NORMAL, PALETTE.muted()).child(said);
+    let status = a11y::live(
+        div().id("scan/refused"),
+        Role::Status,
+        Live::Polite,
+        said.clone(),
+    );
+    div()
+        .absolute()
+        .inset_0()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(px(look::gap::XS))
+        .px(px(look::gap::XL))
+        .text_center()
+        .child(
+            svg()
+                .path("icons/camera-off.svg")
+                .size(px(CORNER))
+                .mb(px(look::gap::SM))
+                .text_color(PALETTE.muted()),
+        )
+        .child(
+            status.child(
+                look::text(look::BODY, FontWeight::MEDIUM, PALETTE.foreground()).child(said),
+            ),
+        )
+        .children((!why.is_empty()).then(|| line(why)))
+        .child(line(paste))
+        .children(settings)
+}
+
+fn header(safe: &Edges<Pixels>, t: Tongue, cx: &mut Context<Scan>) -> Div {
+    let title = join::SCAN.said(t);
+    let shut = cx.listener(|_, _, _, cx| cx.emit(Ends::Shut));
+    let close = t.says("Close", "닫기");
+    div()
+        .absolute()
+        .top(safe.top)
+        .left(safe.left)
+        .right(safe.right)
+        .h(px(look::HEADER))
+        .flex()
+        .items_center()
+        .px(px(look::gap::SM))
+        .child(
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .flex()
+                .justify_center()
+                .child(
+                    look::text(look::TITLE, FontWeight::MEDIUM, PALETTE.foreground()).child(title),
+                ),
+        )
+        .child(look::hit("scan/close", close, "icons/x.svg", shut, PALETTE))
+}
+
+impl Render for Scan {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = Tongue::of(cx);
+        let safe = ducktape_host::contract::os().insets(window).effective();
+        let viewport = window.viewport_size();
+        let side = viewport.width.min(viewport.height) * OF_THE_WINDOW;
+        let scanner = self.scanner.read(cx);
+        let status = scanner.state(cx).status;
+        let camera = scanner.camera().cloned();
+        let screen = div()
+            .id("scan")
+            .control(Role::Group, join::SCAN.said(t))
+            .relative()
+            .size_full()
+            .bg(PALETTE.background());
+        let screen = match blocked(&status, t) {
+            None => screen
+                .children(camera.map(|camera| div().absolute().inset_0().child(camera)))
+                .child(self.sought(side, t)),
+            Some(why) => screen.child(refused(&status, why, t)),
+        };
+        screen.child(header(&safe, t, cx))
+    }
+}

@@ -1,6 +1,6 @@
-//! How this device reaches a node from anywhere: per node, a halo on this device's own halo key under
-//! the node's chain, asking the node's coordinators to introduce it until the link holds, and a way the
-//! client opens in this process, each stream of which crosses to the node on the `ducktape/halo` lane.
+//! How this device reaches a node from anywhere: per node, a halo on this device's own halo key, asking
+//! the node's coordinators to introduce it until the link holds, and a way the client opens in this
+//! process, each stream of which crosses to the node on the `ducktape/halo` lane.
 use std::collections::HashMap;
 use std::io;
 use std::net::Ipv4Addr;
@@ -366,16 +366,15 @@ fn started(
         io::Error::new(io::ErrorKind::InvalidData, Told(said))
     })?;
     let config = halo::Config {
-        chain: node.access.chain.clone(),
         egress_bytes_per_sec: None,
         udp,
+        connections: Arc::default(),
         reach: halo::Https::shared(),
         queues: halo::Queues::default(),
         admission: None,
-        connections: Arc::default(),
+        lanes: Some(vec![lane()]),
     };
     let halo = Halo::start(context, identity.clone(), config).map_err(io::Error::other)?;
-    halo.plane().lanes(vec![lane()]);
     halo.peer([Seat {
         key: key.clone(),
         halo: None,

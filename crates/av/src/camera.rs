@@ -45,6 +45,29 @@ impl Camera {
         Self::on(feed, lease, fit, cx)
     }
 
+    /// Opens `device` for what is held close to it: filling the element's box, and drawn nearer
+    /// where the system can ([`CameraFeed::near`]).
+    #[cfg(all(feature = "scan", not(target_family = "wasm")))]
+    pub(crate) fn near(device: Option<String>, cx: &mut Context<Self>) -> Self {
+        let feed = Arc::new(CameraFeed::default());
+        feed.near.store(true, Ordering::Relaxed);
+        feed.wanted.store(true, Ordering::Relaxed);
+        let lease = backend::lease_camera(device, feed.clone());
+        Self::on(feed, lease, ObjectFit::Cover, cx)
+    }
+
+    /// The pictures read beside the ones drawn.
+    #[cfg(all(feature = "scan", not(target_family = "wasm")))]
+    pub(crate) fn tap(&self) -> crate::feed::Tap {
+        self.feed.tap()
+    }
+
+    #[cfg(all(test, feature = "scan", not(target_family = "wasm")))]
+    pub(crate) fn fed(feed: Arc<CameraFeed>, cx: &mut Context<Self>) -> Self {
+        let lease = feed.stopping();
+        Self::on(feed, lease, ObjectFit::Cover, cx)
+    }
+
     pub fn screen(fit: ObjectFit, sound: bool, cx: &mut Context<Self>) -> Self {
         let feed = Arc::new(CameraFeed::default());
         feed.wanted.store(true, Ordering::Relaxed);

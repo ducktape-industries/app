@@ -3101,6 +3101,12 @@ impl Windows {
         let addresses = args.iter().filter_map(|arg| Address::read(arg));
         self.held_addresses.extend(addresses);
         let links = args.into_iter().filter(|arg| a_link(arg));
+        let (invites, links): (Vec<_>, Vec<_>) =
+            links.partition(|link| ducktape_host::backend::holds_access(link));
+        for invite in invites {
+            self.join_by(invite, cx);
+        }
+        let links = links.into_iter();
         self.held.extend(links.map(|link| HeldLink {
             on: None,
             link,
@@ -3111,6 +3117,13 @@ impl Windows {
             self.open_up(cx);
         }
         self.open_held(cx);
+    }
+
+    fn join_by(&mut self, access: String, cx: &mut Context<Self>) {
+        self.add(cx);
+        let session = self.home().session.clone();
+        session.update(cx, |session, cx| session.set_endpoint(access, cx));
+        self.connect_typed(&session, cx);
     }
 
     fn open_held(&mut self, cx: &mut Context<Self>) {

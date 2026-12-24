@@ -1,3 +1,3 @@
-"NSCameraUsageDescription" = "Ducktape shows your camera in the views you open that use it.";
+"NSCameraUsageDescription" = "Ducktape scans an invite's QR code with your camera, and shows your camera in the views you open that use it.";
 "NSMicrophoneUsageDescription" = "Ducktape listens to your microphone in the views you open that use it.";
 "NSPhotoLibraryAddUsageDescription" = "Ducktape adds the pictures you save to your photos.";

@@ -173,6 +173,9 @@ pub struct CameraFeed {
     /// The newest picture, not yet shown: the latest wins.
     picture: Mutex<Option<Picture>>,
     pub mirror: AtomicBool,
+    /// Whether the pictures are read for something small held close, which a camera that can draws
+    /// nearer ([`crate::backend::Source::draw_near`]).
+    pub near: AtomicBool,
     /// Whether the piece is being drawn: its pictures are wanted. Off, the
     /// thread still drains the camera but converts nothing (a hidden or
     /// minimised window costs no picture work).

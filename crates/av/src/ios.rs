@@ -31,10 +31,10 @@ use block2::RcBlock;
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::{NSObjectProtocol, ProtocolObject};
 use objc2_av_foundation::{
-    AVCaptureDevice, AVCaptureDeviceDiscoverySession, AVCaptureDevicePosition,
-    AVCaptureDeviceTypeBuiltInUltraWideCamera, AVCaptureDeviceTypeBuiltInWideAngleCamera,
-    AVCaptureSessionInterruptionReason, AVCaptureSessionInterruptionReasonKey,
-    AVCaptureVideoDataOutput,
+    AVCaptureAutoFocusRangeRestriction, AVCaptureDevice, AVCaptureDeviceDiscoverySession,
+    AVCaptureDevicePosition, AVCaptureDeviceTypeBuiltInUltraWideCamera,
+    AVCaptureDeviceTypeBuiltInWideAngleCamera, AVCaptureSessionInterruptionReason,
+    AVCaptureSessionInterruptionReasonKey, AVCaptureVideoDataOutput,
 };
 use objc2_avf_audio::{
     AVAudioSession, AVAudioSessionCategoryOptions, AVAudioSessionCategoryPlayAndRecord,
@@ -135,6 +135,35 @@ fn facing(device: &AVCaptureDevice) -> Facing {
         AVCaptureDevicePosition::Back => Facing::Back,
         _ => Facing::External,
     }
+}
+
+/// How much nearer a code is drawn. An invite's stands about 5 cm wide on a laptop, 61 modules a side, and an iPhone's
+/// back camera focuses from 15 to 25 cm on: there a 1280x720 picture gives a module under three pixels, and at twice
+/// the zoom, which the sensor still resolves, over five.
+const NEARER: f64 = 2.;
+
+pub(crate) fn draw_near(device: &AVCaptureDevice, near: bool) {
+    autoreleasepool(|_| {
+        // SAFETY: the device's documented setters, inside its configuration lock and after the check
+        // each one's documentation names
+        unsafe {
+            if device.lockForConfiguration().is_err() {
+                return;
+            }
+            let (zoom, focus) = match near {
+                true => (
+                    NEARER.min(device.maxAvailableVideoZoomFactor()),
+                    AVCaptureAutoFocusRangeRestriction::Near,
+                ),
+                false => (1., AVCaptureAutoFocusRangeRestriction::None),
+            };
+            device.setVideoZoomFactor(zoom);
+            if device.isAutoFocusRangeRestrictionSupported() {
+                device.setAutoFocusRangeRestriction(focus);
+            }
+            device.unlockForConfiguration();
+        }
+    });
 }
 
 pub(crate) fn upright(output: &AVCaptureVideoDataOutput) {

@@ -144,19 +144,18 @@ async fn home(context: &runtime::Context, internet: &Internet) -> Home {
     };
     let pass = Pass::inviting(access.sign(&node));
     let config = halo::Config {
-        chain: "home-1".to_owned(),
         egress_bytes_per_sec: None,
         udp: behind(Kind::Cone, HOME, internet),
+        connections: Arc::default(),
         reach: halo::Https::shared(),
         queues: halo::Queues::default(),
         admission: Some(Arc::new(Inviting {
             node: node.public_key(),
             invite: pass.invite_key().unwrap(),
         })),
-        connections: Arc::default(),
+        lanes: Some(vec![Lane { id: 3, ..lane() }]),
     };
     let member = Halo::start(&context.child("node"), node.clone(), config).unwrap();
-    member.plane().lanes(vec![Lane { id: 3, ..lane() }]);
     let Ok(asked) = member.plane().streams(halo_lane::LANE, WAITING) else {
         panic!("the lane is bound once");
     };

@@ -242,6 +242,8 @@ pub(crate) struct Camera {
     observers: Vec<Retained<ProtocolObject<dyn NSObjectProtocol>>>,
     frames: mpsc::Receiver<Result<Got, Status>>,
     want: Arc<Want>,
+    #[cfg(target_os = "ios")]
+    near: bool,
     _delegate: Retained<Delegate>,
     _queue: DispatchRetained<DispatchQueue>,
 }
@@ -308,6 +310,8 @@ pub(crate) fn open(id: &str) -> Result<Camera, Status> {
                 observers,
                 frames,
                 want,
+                #[cfg(target_os = "ios")]
+                near: false,
                 _delegate: delegate,
                 _queue: queue,
             };
@@ -331,6 +335,16 @@ impl Source for Camera {
             Ok(got) => got,
             Err(mpsc::RecvTimeoutError::Timeout) => Ok(Got::Nothing),
             Err(mpsc::RecvTimeoutError::Disconnected) => Err(Status::Gone(Phrase::default())),
+        }
+    }
+
+    #[cfg(target_os = "ios")]
+    fn draw_near(&mut self, near: bool) {
+        if self.near != near {
+            self.near = near;
+            // SAFETY: a plain property of the input this camera holds
+            let device = unsafe { self.input.device() };
+            crate::ios::draw_near(&device, near);
         }
     }
 }

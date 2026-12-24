@@ -57,9 +57,17 @@ pub fn dirs() -> &'static crate::contract::Dirs {
 }
 #[cfg(feature = "reach")]
 pub use access::{
-    HeldAccess, access_pasted, device_invite, drop_another, held_access, held_in, note_access,
-    note_proof, open_access, spend_invite,
+    HeldAccess, access_pasted, device_invite, drop_another, held_access, held_in, holds_access,
+    note_access, note_proof, open_access, spend_invite,
 };
+
+/// Whether this build reads access info, so an invite is of use to it.
+pub const READS_ACCESS: bool = cfg!(feature = "reach");
+
+#[cfg(not(feature = "reach"))]
+pub fn holds_access(_: &str) -> bool {
+    false
+}
 
 /// A device holds no access info to hand out without `reach`.
 #[cfg(not(feature = "reach"))]

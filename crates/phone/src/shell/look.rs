@@ -226,6 +226,12 @@ pub struct Palette {
 }
 
 impl Palette {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub const DARK: Self = Self {
+        colours: design::DARK,
+        dark: true,
+    };
+
     /// Whether it is the dark appearance's.
     #[cfg(test)]
     pub fn dark(self) -> bool {

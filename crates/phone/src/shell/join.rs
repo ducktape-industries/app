@@ -5,7 +5,7 @@
 use super::look::{self, Palette};
 use super::{about, account};
 use ducktape_host::a11y::Control as _;
-use ducktape_host::backend::has_address;
+use ducktape_host::backend::{READS_ACCESS, has_address};
 use ducktape_host::contract::{Keyboard, SoftKeyboard};
 use ducktape_host::locale::{Both, Phrase, Tongue, Words};
 use ducktape_host::motion::loading_circle;
@@ -78,6 +78,7 @@ pub(super) fn reaching(host: &str, t: Tongue) -> Words {
 }
 
 const ADD_A_DEVICE: Both<&'static str> = Both::new("Add a device", "기기 추가");
+pub(super) const SCAN: Both<&'static str> = Both::new("Scan an invite QR", "초대 QR 찍기");
 
 pub(super) fn host_of(origin: &str) -> &str {
     origin
@@ -90,6 +91,8 @@ pub(super) fn host_of(origin: &str) -> &str {
 /// and the screen goes back where the reader was (Expo: the chain in hand
 /// answered).
 pub struct Stayed;
+
+pub(super) struct Scans;
 
 /// The join's screens.
 pub struct Join {
@@ -220,6 +223,18 @@ impl Join {
     pub fn open_switch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.start_over(window, cx);
         self.node.update(cx, |node, cx| node.focus(window, cx));
+    }
+
+    pub(super) fn bring(&mut self, access: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let past_the_address = self.shown(cx).is_some_and(|step| step != Step::Node);
+        if past_the_address {
+            self.leave(cx);
+        }
+        window.blur(cx);
+        self.start_over(window, cx);
+        self.node
+            .update(cx, |node, cx| node.set_value(access.to_owned(), window, cx));
+        self.go(cx);
     }
 
     fn switch_to(&mut self, typed: Typed, cx: &mut Context<Self>) {
@@ -409,6 +424,18 @@ impl Join {
                     .child(title)
             }))
             .child(look::text(look::SECONDARY, FontWeight::NORMAL, palette.muted()).child(said))
+            .children(READS_ACCESS.then(|| {
+                let icon = Some("icons/scan-qr-code.svg");
+                button(
+                    "join/scan",
+                    SCAN.said(t),
+                    Kind::Secondary,
+                    icon,
+                    false,
+                    palette,
+                )
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(Scans)))
+            }))
             .child(
                 field(
                     &self.node,
@@ -986,6 +1013,7 @@ impl Join {
 }
 
 impl EventEmitter<Stayed> for Join {}
+impl EventEmitter<Scans> for Join {}
 
 impl Render for Join {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {

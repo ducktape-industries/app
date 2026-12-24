@@ -46,6 +46,8 @@ mod networks;
 mod notice;
 mod notifications;
 mod running;
+#[cfg_attr(target_arch = "wasm32", path = "shell/scan/web.rs")]
+mod scan;
 mod share_log;
 mod sheet;
 mod slot;
@@ -812,7 +814,9 @@ enum Lands {
 /// seats of the programs open, and the sheet over them.
 pub struct Root {
     shared: Shared,
+    window: gpui_kit::AnyWindowHandle,
     join: Entity<join::Join>,
+    scan: Option<(gpui_kit::AnyView, Subscription)>,
     stack: Entity<Stack>,
     sheet: Option<Sheet>,
     /// The consent queue's front, shown over any sheet until it is
@@ -1013,11 +1017,18 @@ impl Root {
         let join = cx.new(|cx| join::Join::new(shared.clone(), window, cx));
         subscriptions
             .push(cx.subscribe(&join, |root, _, _: &join::Stayed, cx| root.close_switch(cx)));
+        subscriptions.push(cx.subscribe_in(
+            &join,
+            window,
+            |root, _, _: &join::Scans, window, cx| scan::open(root, window, cx),
+        ));
         let notices = cx.new(|cx| home::Notices::following(&shared.notifications, cx));
         let drawn = drawn::Drawn::new(&shared, cx);
         let mut root = Self {
             shared,
+            window: window.window_handle(),
             join,
+            scan: None,
             stack,
             sheet: None,
             consent: None,
@@ -1224,6 +1235,20 @@ impl Root {
         self.join
             .update(cx, |join, cx| join.open_switch(window, cx));
         self.show(Sheet::Switch, cx);
+    }
+
+    fn bring(&mut self, access: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.scan = None;
+        if join::step(*self.shared.screen.read(cx).get()).is_none() {
+            self.show(Sheet::Switch, cx);
+        }
+        self.join
+            .update(cx, |join, cx| join.bring(access, window, cx));
+    }
+
+    fn shut_scan(&mut self, cx: &mut Context<Self>) {
+        self.scan = None;
+        cx.notify();
     }
 
     /// Add a device over the Account tab (the desktop's "Add a device…"
@@ -1581,7 +1606,7 @@ impl Root {
     }
 
     fn swipe_shown(&self, page: Option<Page>, cx: &App) -> swipe::Shown {
-        if page.is_none() {
+        if page.is_none() || self.scan.is_some() {
             return swipe::Shown::default();
         }
         let seat = (self.seat_on_screen(cx)).filter(|_| self.pages.is_empty());
@@ -1597,12 +1622,14 @@ impl Root {
         }
     }
 
-    /// Whether the join, or a sheet, the consent sheet or an alert of the
-    /// shell's, is over the stack.
+    /// Whether the join, or anything of the shell's, is over the stack.
     fn covered(&self, cx: &App) -> bool {
-        let covered = self.consent.is_some() || self.alert.is_some() || self.sheet.is_some();
-        let covered = covered || self.drawer.is_some();
-        covered || join::step(*self.shared.screen.read(cx).get()).is_some()
+        self.stands_over() || join::step(*self.shared.screen.read(cx).get()).is_some()
+    }
+
+    fn stands_over(&self) -> bool {
+        let asks = self.consent.is_some() || self.alert.is_some() || self.sheet.is_some();
+        asks || self.drawer.is_some() || self.scan.is_some()
     }
 
     /// The swipe let go short of Back: the screen on top slides back into
@@ -1797,6 +1824,7 @@ impl Root {
         }
         self.sheet = sheet;
         self.sheet_drag = None;
+        self.scan = None;
         cx.notify();
     }
 
@@ -1855,6 +1883,9 @@ impl Root {
     }
 
     fn walk_back(&mut self, cx: &mut Context<Self>) {
+        if self.scan.is_some() {
+            return self.shut_scan(cx);
+        }
         match join::step(*self.shared.screen.read(cx).get()) {
             Some(join::Step::Node) => return crate::os::back_at_root(),
             // iOS's Back is only the swipe, which the account step refuses
@@ -1998,6 +2029,20 @@ impl Root {
     }
 
     fn take_link(&mut self, link: String, cx: &mut Context<Self>) {
+        if ducktape_host::backend::holds_access(&link) {
+            let (root, window) = (cx.weak_entity(), self.window);
+            return cx.defer(move |cx| {
+                let brings = |root: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                    root.bring(&link, window, cx)
+                };
+                window
+                    .update(cx, |_, window, cx| {
+                        root.update(cx, |root, cx| brings(root, window, cx))
+                            .unwrap_or_default()
+                    })
+                    .unwrap_or_default();
+            });
+        }
         let Some(link) = crate::links::incoming(link) else {
             self.refused(phrase("Invalid link", "잘못된 링크입니다"), cx);
             return;
@@ -2325,8 +2370,7 @@ impl Root {
             };
             wanted.insert(instance, (program, place, placed));
         }
-        let covered = self.sheet.is_some() || self.consent.is_some() || self.alert.is_some();
-        let covered = covered || self.drawer.is_some();
+        let covered = self.stands_over();
         let keys = top.or(main).filter(|_| !covered);
         // a page is the phone's own view over the whole app: it shows only for a program drawn
         // with nothing of the shell's over it
@@ -2411,6 +2455,7 @@ impl Root {
             .and_then(|top| self.shared.seats.read(cx).seat(top))
             .and_then(|seat| seat.read(cx).full_bleed(cx));
         let dark = match bled {
+            _ if self.scan.is_some() => true,
             Some(bled) => bled.dark,
             None => gpui_kit::component::Theme::global(cx).is_dark(),
         };
@@ -2420,6 +2465,7 @@ impl Root {
     }
 
     fn screen_moved(&mut self, cx: &mut Context<Self>) {
+        self.scan = None;
         let joining = join::step(*self.shared.screen.read(cx).get()).is_some();
         if joining {
             self.drawn_sheet = None;
@@ -2963,6 +3009,9 @@ impl Render for Root {
             .bg(palette.background())
             .text_color(palette.foreground()));
         self.opening.take_if(|_| joining);
+        if let Some((scan, _)) = &self.scan {
+            return root.child(scan.clone()).children(passing);
+        }
         if joining {
             let join = div()
                 .flex_1()
@@ -3096,6 +3145,7 @@ mod tests {
     mod face;
     #[path = "https.rs"]
     mod https;
+    mod invites;
     mod korean;
     mod moved;
     mod network_drawer;

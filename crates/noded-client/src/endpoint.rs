@@ -7,8 +7,8 @@ pub const ENDPOINT_REFUSAL: Both<&str> = Both::new(
     "노드 주소는 호스트와 선택적인 포트(127.0.0.1:8844)입니다. 앞에 http://나 https://를 붙일 수 있고, 다른 것은 넣을 수 없습니다.",
 );
 
-/// What access info begins with where a person copies and pastes it.
-pub const ACCESS_MARK: &str = "🦆";
+/// What access info shown to a person begins with: no address does.
+const ACCESS_MARK: &str = "🦆";
 
 /// How the URL of a node this device holds no address for ends: only access info reaches it.
 pub const UNADDRESSED: &str = ".invalid";

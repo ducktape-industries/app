@@ -295,6 +295,32 @@ fn an_https_link_opens_in_the_system_browser_once_the_desk_is_up(cx: &mut TestAp
 }
 
 #[gpui_kit::test]
+fn an_opened_invite_goes_to_add_a_network_and_never_to_the_browser(cx: &mut TestAppContext) {
+    let (app, _) = console(cx);
+    app.session.update(cx, |session, cx| {
+        let state = SessionState {
+            connected: true,
+            ..SessionState::default()
+        };
+        session.seed(state, cx)
+    });
+    app.screen
+        .update(cx, |screen, cx| screen.set(super::Screen::Desk, cx));
+    listed(&app, &["browser", "chat"], cx);
+    let broken = format!("{}#DUCKTAPE-ACCESS:AB", publisher::LINKS);
+    let handed = vec![broken.clone()];
+    app.windows
+        .update(cx, |windows, cx| windows.hold_links(handed, cx));
+    cx.run_until_parked();
+    assert_eq!(cx.opened_url(), None);
+    let added = (app.windows).read_with(cx, |windows, _| windows.home().session.clone());
+    assert!(added != app.session, "the network in hand was given it");
+    let state = added.read_with(cx, |session, _| session.get().clone());
+    assert_eq!(state.endpoint, broken);
+    assert!(!state.endpoint_error.is_empty(), "nothing says why");
+}
+
+#[gpui_kit::test]
 fn the_update_notice_opens_settings_on_updates(cx: &mut TestAppContext) {
     let (app, _) = console(cx);
     let token = "mako-banner-7";

@@ -3,31 +3,22 @@
 //! the node's halo, kept with the node in its network's record (`networks`).
 
 use node_seal::reach::{Pass, Unread};
-use noded_client::endpoint::{ACCESS_MARK, UNADDRESSED};
+use noded_client::endpoint::UNADDRESSED;
 
 use super::networks::{
     Access, NetworkRecord, access_of, add_unreached, edit_networks, keep_access, networks,
 };
 
-/// What a node's `/v1/access` and the pass this device keeps begin with ([`Pass::write`]).
-const PASS: &str = "ducktape-access:";
-
-/// The access info a person pasted: a pass, its prefix written [`ACCESS_MARK`]. One written in another
-/// form names that form after the mark. None where the text is none.
+/// The access info a person brought, in any form [`Pass::read`] takes. None where the text is none.
 pub fn access_pasted(text: &str) -> Option<Result<Pass, Unread>> {
-    let marked = text.trim().strip_prefix(ACCESS_MARK)?.trim();
-    Some(match marked.contains(':') {
-        true => Pass::read(marked),
-        false => Pass::read(&format!("{PASS}{marked}")),
-    })
+    match Pass::read(text) {
+        Err(Unread::Prefix) => None,
+        read => Some(read),
+    }
 }
 
-fn copied(pass: &Pass) -> String {
-    let written = pass.write();
-    format!(
-        "{ACCESS_MARK}{}",
-        written.strip_prefix(PASS).unwrap_or(&written)
-    )
+pub fn holds_access(text: &str) -> bool {
+    access_pasted(text).is_some()
 }
 
 /// One node's access info as this device holds it.
@@ -148,12 +139,12 @@ pub(super) fn invite_signs(url: &str, namespace: &[u8], message: &[u8]) -> Optio
     held.pass.invite_signs(namespace, message)
 }
 
-/// A fresh device invite to the node at `url`: its secret's public key, and the text that carries
+/// A fresh device invite to the node at `url`: its secret's public key, and the link that carries
 /// the secret with the node's access info.
 pub fn device_invite(url: &str) -> Option<(Vec<u8>, String)> {
     let held = held_at(&networks(), url)?;
     let pass = Pass::inviting(held.pass.signed);
-    Some((pass.invite_key()?.to_vec(), copied(&pass)))
+    Some((pass.invite_key()?.to_vec(), pass.linked(publisher::LINKS)))
 }
 
 /// The invite the node at `url` was opened with is spent: only its access info stays.

@@ -215,7 +215,7 @@ mod tests {
         let restored =
             wallet::import(elsewhere.path(), "again", Kind::MlDsa65, &shown, PASSWORD).unwrap();
         let key: String = made.key.iter().map(|byte| format!("{byte:02x}")).collect();
-        assert_eq!(restored, key);
+        assert_eq!(restored.pubkey, key);
         super::made(workspace.path(), "pond", 9, PASSWORD, unasked).unwrap();
     }
 

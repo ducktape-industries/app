@@ -15,7 +15,6 @@ use futures::{FutureExt as _, StreamExt as _};
 use gpui_kit::{Context, Entity, EventEmitter, Task};
 #[cfg(feature = "reach")]
 use node_seal::reach::Pass;
-use noded_client::endpoint::ACCESS_MARK;
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -978,7 +977,7 @@ impl Session {
         self.let_go(cx);
         self.edit(
             |state| {
-                let pasted = state.endpoint.trim_start().starts_with(ACCESS_MARK);
+                let pasted = backend::holds_access(&state.endpoint);
                 if backend::has_address(origin) | !pasted {
                     state.endpoint = addressed(origin);
                 }
