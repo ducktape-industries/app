@@ -240,9 +240,8 @@ newest Linux archive of each channel.
   and the contract it speaks; the app reads a node on any contract.
 - **Roster → views.** The programs role supplies the roster and `Sections`
   metadata. By default the app trusts the selected node and requests only
-  `ducktape.view` (which carries a program's notifier beside its view) and,
-  for code packed before that, needed `ducktape.notify` body ranges in one streaming
-  request, resuming a cut at its received offset. The raw section cache is
+  `ducktape.view` body ranges (which carry a program's notifier beside its view) in
+  one streaming request, resuming a cut at its received offset. The raw section cache is
   isolated by chain and node. Successful section bytes remain usable and
   shared in memory when that cache cannot keep them. Compiled views are
   keyed by actual view bytes.
@@ -448,22 +447,25 @@ New to the code? Start with [ARCHITECTURE.md](ARCHITECTURE.md): the app's
 boundary contracts (what crosses between a view and the app, the other
 seams, the entity graph) and the rule for clocks. Inside a component the
 code is the map: each module opens with a header saying what it owns, and
-the table below says where it lives. The plans for accessibility and performance
-tracking are [docs/ax.md](docs/ax.md) and [docs/perf/](docs/perf/README.md).
-
+the table below says where it lives. [docs/ax.md](docs/ax.md) is the rules a
+screen is held to so that a keyboard and a screen reader can use it, and
+[docs/perf/](docs/perf/README.md) what the app measures about itself.
+[docs/moves.md](docs/moves.md) lists what a build still carries over from an
+earlier one, and when each can go.
 
 | Path | What |
 |---|---|
 | `crates/noded-client` | a client of the node's `/v1`, whose messages and signed frame are core's `node-wire` and `abi` crates themselves, and the flows onto an account; shared with the phone; its transport (`crates/noded-client/src/net/`) is reqwest and tokio-tungstenite in a process, where each answer is asked for in brotli and decoded as it streams (a browser decodes its own), its sockets on the TLS `crates/rt/src/tls.rs` decides, the page's fetch and WebSocket in a browser, tested there against `crates/noded-client/tests/web_node.py` (`crates/noded-client/src/net/web/tests.rs`); every follow of a node's programs and every reader of its heads shares one session of this process (`crates/noded-client/src/session.rs`), or a socket each where the node names no `session_follows`; a read's pass goes in the `ducktape-read` header, or among the subprotocols of a browser's socket, which can set no header, and never in a URL, which a proxy logs; natively a base may also have a way, a stream the shell opens to the node in this process through `crates/reach` (`crates/noded-client/src/ways.rs`: the first to answer `/v1/status` carries the base, the address only where its answer names the node key the held access info does, and the two race again once a request over the way fails, the address takes no connection, or a socket opens (the session, before it asks what the node serves), ends or is dropped; `Client::at` asks an address itself, whoever answers there, as founding does) |
 | `crates/reach` | Unix only, behind host feature `reach` (the desktop on macOS and Linux, the iPhone): this device as a halo endpoint, one per node it tends, introduced to the node by a coordinator its signed access info names (`node_seal::reach`), with no relay; each node's link is a way the client opens in this process, with no socket file, and `Reaching` says which step failed when none opens |
 | `crates/rt` | the runtime where targets differ, the one place a runtime target cfg lives: `Fut`, `BoxStream`, `MaybeSend`, time (`sleep`, `timeout`, `Instant`), where a task runs (`task`: `spawn` on the I/O loop as a `Task`, `worker`, `blocking`; natively the `views-kernel` runtime, `handle`) and the process's own facts (`process`: the local offset, pages, resident memory); with `tls`, natively, the TLS every client socket speaks (`crates/rt/src/tls.rs`: rustls on ring with the webpki roots, whatever providers rustls was built with); tested natively and in headless Chrome (`crates/rt/src/task/tests.rs`) |
+| `publisher.env`, `crates/publisher` | who publishes this app: where it looks for updates, the key a release is signed by, the page a passkey belongs to, the site whose links phones open and the Apple team, each written once in `publisher.env`; the crate hands them to the Rust code, and the release scripts and workflow read the file (Another publisher, below) |
 | `crates/locale` | the app's own words in every language it speaks (`Tongue`, `Words`, `Phrase`, `Both`, and `Told`, a refusal of its own on an `io::Error`), below every crate that says something to a person, so that a sentence in one language does not compile; `crates/locale/src/bare.rs` reads out of the sources what no type can hold |
 | `crates/host` | the blind host core the desktop shell and the phone shell share; `crates/host/src/contract.rs` is the one interface a shell implements (directories, the reader key, banners, OS facts, invite minting) |
 | `crates/founding` | The desktop and terminal share the setup transitions. Found names the network and its founder (`Said::Name`) and nothing else: the node's pack asks everything after that, the team's model account included, through its generic questions (text, a choice, a page to open whose loopback return the app catches, a secret), so the app holds no provider's facts. Watch names the level of the setup channel this app reads (`node_wire::setup::LEVEL`), never the pack's: a pack can move without the app. What the founder says names the state it was shown (`SetupAsk::Say`), and the node takes each ask once and closes its answer over it (`node_seal::channel`), so nothing recorded on the way answers a later question. Every ask names the languages its reader wants (`SetupAsk::WatchFor`, `SayFor`), since the node and its pack write their own steps, questions and reasons; those sent with the names are the founding's to its end, and a node that knows no such ask answers 400 and is asked again without them. On request, make the founder key only when the node asks, then sign only for that network and key. The node's pack builds the network and team and waits for chief's greeting. A network's name is refused as it is typed by the rule the node's genesis has (`ducklink::network_label`). The app shows a founding by what its founder does at each moment (`src/shell/layers/launcher/walk.rs`): the names and where the node runs; the recovery words, only where the node is another computer's, since a network this computer holds alone is lost with it; what the pack asks; and the wait, one line and a card for each part the pack has made. A stop shows what the founder has yet to get, which is the failed step's caption, then why. The two keys nothing can bring back are told as notices when keeping them helps: the founder's where it stands nowhere else, the node's once a second computer has joined (`crates/host/src/session/telling.rs`). A single choice with nothing chosen ahead is answered by the press, and what it leads to, a further choice included, opens under it; another press while that is asked is `Reply::Chosen`, which every pack that asks a page or a secret for a way takes. A choice whose id is `node_wire::setup::LATER` stands in the footer, apart from the list. |
 | `crates/found` | `ducktape-found` answers the node in a terminal or one answer per run. Begin with `--found <network> --user <your-name>`; then answer each question at the `--at` it printed with `--answer`, `--answer-env <VARIABLE>` for a secret such as an API key, or `--choose`, which also turns a page or a secret back to another of the ways listed (`--choose ''` lists them again). A page to open is printed, and in a terminal its loopback return is caught on this computer or its code pasted. The founder's key stays in the workspace's wallet; its 24 recovery words print once, on stderr, before the key is used, and a done founding names that wallet and the node's key. A name the node would refuse is asked again. A recoverable stop offers `--restart`, or `--at` with `--open-desk` to leave the greeting behind. |
 | `crates/view-runner` | the contract between the host and what runs a view's code (`ViewRunner`, `ViewInstance`, `Landing`, `Fault`), with no runtime or window in it, so a runner depends on it and not on the host; its README holds the rules every runner keeps, and `ducktape_host::contract` re-exports it |
 | `crates/host-web` | the browser's view runner: that contract over the page's own `WebAssembly` through js-sys, each view metered by `crates/view-meter`, tested in headless Chrome (`crates/host-web/src/page/tests.rs`) |
-| `crates/host/src/backend/views.rs`, `views/kept.rs` | roster → connection-owned view/notifier components and verified blobs; what a node last listed, kept on this device |
+| `crates/host/src/backend/views.rs`, `views/kept.rs` | roster → connection-owned components of a program's code (its view, schema, description and the others `Component` names) and verified blobs; what a node last listed, kept on this device |
 | `crates/host/src/backend/session.rs` | the seated key (any `noded_client::Signer`), its frames, preferences |
 | `crates/host/src/backend/live.rs`, `crates/host/src/runtime/kernel/live.rs` | the live session with the node's relay (core's `live-wire`: QUIC, or the websocket) and the `live.*` methods over it |
 | `crates/host/src/runtime/devices.rs` | the views the person let use the camera or microphone, by network and program: a view that draws a camera or microphone piece, or opens a voice call, is asked for once through the consent card (`runtime/consent.rs`), the allow kept in `prefs.json` (`view_devices`) and a refusal not kept, and a grant removed closes what it opened at once |
@@ -536,8 +538,10 @@ artifact pieces then show links and HTTPS opens in the system browser.
 CI is `.forge/workflows/lint.toml` and `gates.toml`, run once in `main`'s merge line on the
 squash commit a change lands, never on a push to `main`; `lint.toml` also runs on each change opened or
 given a new head: the license every crate states, format, clippy (`-D warnings`, native, the host features and
-the wasm crates) and the unit tests of every library and binary, `cargo test --locked --workspace --lib --bins`,
-then the view-wire scenario replay on its own (the same command with `every_view_wire_scenario
+the wasm crates), what the release-notes and upstream-check scripts say of themselves, and the tests of
+every library, binary and `tests/` folder, `cargo test --locked --workspace --tests`, so a test file runs
+from the day it is written (a manifest's `test = false` leaves out one that needs what no job has, by hand
+then with `--test <name>`), then the view-wire scenario replay on its own (the same command with `every_view_wire_scenario
 -- --ignored`, so it runs from the binaries just built): it reads the kernel's slot feeds, which are
 one per process.
 A unit test the pods sandbox cannot run (it allows no UDP and no unix
@@ -555,8 +559,9 @@ because its machine may build nothing that ships takes both. A job whose output 
 never takes it. Every Linux job
 that builds, here and in the release workflows, runs cargo as the rust toolchain's
 `target-used cargo` and ends with `target-used sweep`, so its cache line keeps
-only the units its build used. The `wasm` job of `gates.toml` also runs the web page's own tests, in a
-headless Chrome (`ops/web/test.sh`).
+only the units its build used. The `wasm` job of `gates.toml` also runs every
+test written for a browser, in a headless Chrome (`ops/web/test.sh`, which finds the crates that hold one
+by their `wasm_bindgen_test`).
 
 In a host layout test a seat can receive a `ListRequest` as soon as its
 window opens. A test view with no more rows to show answers `unchanged`.
@@ -590,6 +595,37 @@ holds one of the build machine's own paths: a panic location or backtrace
 names no one's home folder.
 The phone's TestFlight archive builds on the same Mac release slot and takes the same signer
 (`.forge/workflows/release-stable.toml`'s `testflight` job, `phone/README.md`).
+
+## Another publisher
+
+Someone who builds this app to hand it out under their own name changes who it answers to first,
+or their builds take this publisher's updates and trust this publisher's key.
+
+`publisher.env` holds what a build reads: `DOWNLOADS`, where the app looks for updates and for the
+node it installs; `RELEASE_KEY`, the public half of the key its releases are signed by;
+`AUTH_PAGE`, the page a passkey belongs to; `SITE`, whose links phones open; and `APPLE_TEAM`.
+`tools/dep-gate.sh` refuses a second copy of any of them. A new release key starts a chain of its
+own, so `crates/updater/release-keys.json` goes back to `[]` with it.
+
+These are written where each OS or forge reads them, and change by hand. `git grep` for the name
+finds every place of one:
+
+- **The app's id at Apple and Google, `industries.ducktape.mobile`**, the Mac's app and the phone's
+  alike: `packaging/Info.plist`, `phone/ios/` (`project.yml`, the `Info.plist` and entitlements
+  files, the keychain and pasteboard names in its Swift files) and
+  `phone/android/app/build.gradle.kts`, whose Firebase file is the publisher's own.
+  `phone/ios/Ducktape.entitlements` also names the site whose links open the app.
+- **The desktop's own id, `dev.ducktape.app`**: Linux's desktop entry and the windows that answer to
+  it, and the keychain group and service the device key is kept under (`ops/sign-app-macos.sh`,
+  `src/backend/device_key.rs`, `src/backend/secrets.rs`).
+- **What Apple's testers and reviewers read**: `phone/ios/testflight/external.json`, all of it.
+- **Who signs**: the runner accounts (`runners`) and the `sign:` label in
+  `.forge/workflows/release-stable.toml` and `release-development.toml`, and the signer's keychain
+  (`ops/signer/README.md`).
+- **Where core and the programs are read from**: the `duck://` sources in `Cargo.toml` and
+  `deny.toml`.
+
+Both ids name where an install keeps its device key, so they change only for an app nobody has yet.
 
 ## Slow-block observations
 

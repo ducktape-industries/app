@@ -11,6 +11,7 @@ use crate::ui::layout::{CHAT, EMPTY, HELP};
 use ducktape_host::locale::{Phrase, Tongue};
 use ducktape_host::session::Standing;
 use gpui_kit::{Bounds, Entity, TestAppContext, point, px, size};
+use noded_client::identity::Missed;
 
 const UNREACHABLE_NODE: &str = "";
 const AB: &str = "abababababababababababababababababababababababababababababababab";
@@ -307,7 +308,7 @@ fn every_onboarding_transition(cx: &mut TestAppContext) {
         (
             "not created",
             account_step,
-            |a, cx| a.account_created(Err(Phrase::as_is("refused")), cx),
+            |a, cx| a.account_created(Err(Phrase::as_is("refused").into()), cx),
             "Account",
         ),
         (
@@ -684,19 +685,20 @@ fn the_rail_reopens_the_step_and_a_created_account_closes_it(cx: &mut TestAppCon
     account.update(cx, |account, cx| account.create_account(cx));
     assert_eq!(shown(&screen, cx), "Account");
     account.update(cx, |account, cx| {
-        account.account_created(Err(Phrase::as_is("refused")), cx)
+        account.account_created(Err(Phrase::as_is("refused").into()), cx)
     });
     assert_eq!(shown(&screen, cx), "Account");
     assert!(said(&account, cx).contains("refused"));
     account.update(cx, |account, cx| {
         account.account_created(
-            Err(Phrase::as_is(
-                "error sending request for url (http://127.0.0.1:1/)",
-            )),
+            Err(Missed::Unanswered(Phrase::as_is("reworded upstream"))),
             cx,
         )
     });
-    assert!(!said(&account, cx).contains("url"), "a transport string");
+    assert!(
+        said(&account, cx).starts_with("Can't reach"),
+        "a transport string"
+    );
     account.update(cx, |account, cx| {
         account.account_created(Ok((9, "ada".into())), cx)
     });

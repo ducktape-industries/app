@@ -29,8 +29,7 @@ gpui-mobile = { package = "gpui-pre-mobile", version = "0.1.0" }
 ```
 
 The Rust library name remains `gpui_mobile`, including its native library
-filenames. Existing `use gpui_mobile::...` imports continue to work. Native app
-entry points and build steps are demonstrated in `example/`.
+filenames. Existing `use gpui_mobile::...` imports continue to work.
 
 This is an experimental platform release. Switching to `gpui-pre` does not
 complete mobile IME composition, accessibility, or the mobile lifecycle hooks.
@@ -39,8 +38,8 @@ Custom Android hosts should extend `dev.gpui.mobile.GpuiInputActivity` instead o
 `android.app.NativeActivity` to receive multistage IME composition through a
 native `InputConnection`. Include `GpuiInputActivity.java` and retain the usual
 `android.app.lib_name` metadata. For GPUI file prompts, also package
-`GpuiPathPicker.java` and register its non-exported Activity as shown in the
-example manifest. The picker imports documents into app cache before returning
+`GpuiPathPicker.java` and register its non-exported Activity in the app's
+manifest. The picker imports documents into app cache before returning
 filesystem paths; it does not require broad storage permissions.
 
 ## Quick Start
@@ -50,36 +49,6 @@ filesystem paths; it does not require broad storage permissions.
 - **Rust** 1.75+
 - **iOS**: macOS + Xcode 15+, [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`)
 - **Android**: Android SDK + NDK r25+, [cargo-ndk](https://github.com/nickelc/cargo-ndk) (`cargo install cargo-ndk`)
-
-### Build & Run
-
-```bash
-cd example
-
-# iOS
-./build.sh ios --device        # or --simulator
-./build.sh ios --device --release
-
-# Android
-./build.sh android --device    # or --emulator
-./build.sh android --device --release
-```
-
-### Manual Build
-
-```bash
-# iOS
-rustup target add aarch64-apple-ios
-cd example && cargo build --target aarch64-apple-ios
-cd ios && xcodegen generate --spec project.yml
-xcodebuild -project GpuiExample.xcodeproj -scheme GpuiExample build
-
-# Android
-rustup target add aarch64-linux-android
-cd example
-cargo ndk -t arm64-v8a -P 31 -o android/gradle/app/src/main/jniLibs build
-cd android/gradle && ./gradlew assembleDebug
-```
 
 ## Platform Support
 
@@ -124,20 +93,6 @@ same way:
 [patch.crates-io]
 gpui-pre-wgpu = { git = "https://github.com/longbridge/gpui-mobile" }
 ```
-
-## Screenshots
-
-Running on a Motorola Edge 50 Pro (Android, Vulkan):
-
-| Home | Counter | Settings | About |
-|------|---------|----------|-------|
-| ![Home](screenshots/home.png) | ![Counter](screenshots/counter.png) | ![Settings](screenshots/settings.png) | ![About](screenshots/about.png) |
-
-A demo video is available at [`screenshots/demo.mp4`](screenshots/demo.mp4).
-
-## Example App
-
-The example app includes screens for Home, Counter, About, Settings, Components (Apple Glass + Material Design), Animations, and Shaders.
 
 ## Contributing
 

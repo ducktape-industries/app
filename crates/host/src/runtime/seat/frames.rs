@@ -504,7 +504,8 @@ fn passes_up_from_a_frame(intent: &Intent) -> bool {
         | Intent::Show(_)
         | Intent::Haptic(_)
         | Intent::AnswerUnheard(_)
-        | Intent::Notified => true,
+        | Intent::Notified
+        | Intent::Failed(_) => true,
         Intent::Badge(_)
         | Intent::NetworkMark { .. }
         | Intent::Title(_)

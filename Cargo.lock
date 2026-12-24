@@ -3888,6 +3888,7 @@ dependencies = [
  "ducktape-home",
  "ducktape-host",
  "ducktape-host-web",
+ "ducktape-publisher",
  "ducktape-push",
  "ducktape-rt",
  "ducktape-teardown",
@@ -4126,6 +4127,7 @@ dependencies = [
  "ducktape-av",
  "ducktape-founding",
  "ducktape-locale",
+ "ducktape-publisher",
  "ducktape-reach",
  "ducktape-rt",
  "ducktape-teardown",
@@ -4267,6 +4269,7 @@ dependencies = [
  "ducktape-gpui-ios",
  "ducktape-host",
  "ducktape-host-jsc",
+ "ducktape-publisher",
  "ducktape-push",
  "ducktape-rt",
  "ducktape-wake",
@@ -4293,6 +4296,10 @@ dependencies = [
  "view-wire",
  "zeroize",
 ]
+
+[[package]]
+name = "ducktape-publisher"
+version = "0.1.0"
 
 [[package]]
 name = "ducktape-push"
@@ -4375,6 +4382,7 @@ dependencies = [
 name = "ducktape-updater"
 version = "0.1.0"
 dependencies = [
+ "ducktape-publisher",
  "ed25519-dalek",
  "serde",
  "serde_json",

@@ -8,9 +8,8 @@
 //! behind it (Explorer); they follow the programs.
 //!
 //! A program's NOTIFIER, the headless half that decides its notices, rides
-//! in its view's module (the view's `ducktape.notify.manifest` section), or,
-//! in code packed before that, in a module of its own, the custom section
-//! [`NOTIFY_SECTION`] of the same blob (`runtime::notifier` reads both).
+//! in its view's module (the view's `ducktape.notify.manifest` section,
+//! `runtime::notifier`).
 //!
 //! The packer lifts the view's manifests beside it in that blob
 //! ([`Lifted`]): a program never opened on this device is listed from its
@@ -30,11 +29,10 @@ pub use kept::Kept;
 use abi::BlobId;
 
 use super::RpcClient;
-use super::blobs::{Blob, Fetch, fetch_error, kept_on_disk, read_kept};
+use super::blobs::{Blob, Fetch, fetch_error, read_kept};
 use noded_client::wire::Layer;
 
 pub const VIEW_SECTION: &str = "ducktape.view";
-pub const NOTIFY_SECTION: &str = "ducktape.notify";
 
 /// One roster entry, as the rail lists it.
 #[derive(Clone, Debug, PartialEq, Eq, borsh::BorshSerialize, borsh::BorshDeserialize)]
@@ -242,20 +240,6 @@ pub fn view_in(blob: Blob, bare: bool) -> Option<Blob> {
         true => Some(blob),
         false => blob.part(|body| section(body, VIEW_SECTION)),
     }
-}
-
-/// The notifier inside `code`'s blob, or `None` when the program ships
-/// none (a view-only entry's blob is its view, and carries it the same
-/// way). Every listed program's blob is
-/// asked, to find the few that carry one, and a blob is megabytes, most of
-/// it the view: it is mapped from the cache ([`cached`]) and the notifier
-/// alone handed on, as a part of the map. A cache that cannot keep it (a
-/// full disk) fails the read: a notifier is not worth a whole blob held.
-pub async fn notifier_of(client: &RpcClient, code: &BlobId) -> Result<Option<Blob>, Fetch> {
-    let (blob, _) = kept_on_disk(client, code, || {}).await.map_err(|error| {
-        Fetch::Unreadable(format!("the program's code could not be kept: {error}"))
-    })??;
-    Ok(blob.part(|body| section(body, NOTIFY_SECTION)))
 }
 
 /// The bytes of the custom section `name`, out of a core module or a

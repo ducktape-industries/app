@@ -363,7 +363,7 @@ pub(crate) async fn read_kept(
     }
 }
 
-pub(crate) async fn kept_on_disk(
+async fn kept_on_disk(
     client: &RpcClient,
     code: &BlobId,
     asking: impl FnOnce(),
@@ -599,7 +599,7 @@ pub(in crate::backend) mod tests {
     use super::*;
     use std::sync::{Arc, atomic::AtomicUsize, atomic::Ordering};
 
-    use crate::backend::views::{NOTIFY_SECTION, VIEW_SECTION, section};
+    use crate::backend::views::{VIEW_SECTION, section};
 
     struct BlobNode {
         requests: AtomicUsize,
@@ -1037,24 +1037,24 @@ pub(in crate::backend) mod tests {
         let body = [
             b"\0asm\x01\0\0\0".to_vec(),
             vec![1, 4, 1, 0x60, 0, 0],
-            custom(VIEW_SECTION, &[7; 300]),
-            custom(NOTIFY_SECTION, b"the notifier"),
+            custom("ducktape.schema", &[7; 300]),
+            custom(VIEW_SECTION, b"the view"),
         ]
         .concat();
         let framed = [format!("program {}\0", body.len()).as_bytes(), &body].concat();
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("blob");
         std::fs::write(&path, &framed).unwrap();
-        let notifier = Blob::mapped(&path)
+        let view = Blob::mapped(&path)
             .unwrap()
             .part(unframe)
             .unwrap()
-            .part(|body| section(body, NOTIFY_SECTION))
+            .part(|body| section(body, VIEW_SECTION))
             .unwrap();
-        assert_eq!(&*notifier, b"the notifier");
-        let at = (framed.len() - b"the notifier".len()) as u64;
-        let code = notifier.code();
-        assert_eq!(code.bytes, b"the notifier");
+        assert_eq!(&*view, b"the view");
+        let at = (framed.len() - b"the view".len()) as u64;
+        let code = view.code();
+        assert_eq!(code.bytes, b"the view");
         assert_eq!(code.file, Some((path.as_path(), at)));
         let read = Blob::from(framed.clone()).part(unframe).unwrap();
         assert_eq!(&*read, &body[..]);

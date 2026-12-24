@@ -183,21 +183,13 @@ pub fn networks() -> Vec<NetworkRecord> {
     networks_in(&read_prefs().unwrap_or_default())
 }
 
-/// The networks another prefs file names. A record that does not read is dropped; the rest stand.
+/// The networks `prefs` names. A record that does not read is dropped; the rest stand.
 pub fn networks_in(prefs: &Value) -> Vec<NetworkRecord> {
     match prefs[KEPT].as_array() {
         Some(records) => (records.iter())
             .filter_map(|record| NetworkRecord::deserialize(record).ok())
             .collect(),
         None => former::networks_in(prefs),
-    }
-}
-
-/// Takes the networks out of `prefs`, whichever build wrote it.
-pub fn without_networks(prefs: &mut Value) {
-    former::remove(prefs);
-    if let Some(prefs) = prefs.as_object_mut() {
-        prefs.remove(KEPT);
     }
 }
 
@@ -299,55 +291,26 @@ pub fn recent_of(records: &[NetworkRecord]) -> Vec<RecentEndpoint> {
     nodes.into_iter().map(|(_, node)| node).collect()
 }
 
-/// `more`'s nodes after the ones this device already knows, each URL once, with what `more` keeps
-/// for a network this device knows none of.
-pub fn add_networks(more: Vec<NetworkRecord>) -> Landing {
-    changed(move |records| add(records, more.clone()))
-}
-
-fn add(records: &mut Vec<NetworkRecord>, more: Vec<NetworkRecord>) {
-    let shift = (more.iter().flat_map(|record| &record.nodes))
-        .filter(|node| records.iter().all(|known| !known.holds(&node.url)))
-        .map(|node| node.reached)
-        .max();
-    for node in records.iter_mut().flat_map(|record| &mut record.nodes) {
-        node.reached += shift.unwrap_or_default();
-    }
-    for mut record in more {
-        (record.nodes).retain(|node| records.iter().all(|known| !known.holds(&node.url)));
-        let known = (record.genesis.is_some())
-            .then(|| {
-                records
-                    .iter()
-                    .position(|known| known.genesis == record.genesis)
-            })
-            .flatten();
-        match known {
-            Some(at) => {
-                records[at].signed_in |= record.signed_in;
-                if records[at].account.is_none() {
-                    records[at].account = record.account;
-                    records[at].holder = record.holder.take();
-                }
-                records[at].nodes.append(&mut record.nodes);
-            }
-            None => records.push(record),
-        }
-    }
-}
-
 /// A node opened from access info, not reached yet: a record of its own until it answers.
 #[cfg(feature = "reach")]
 pub(super) fn add_unreached(url: &str, network: &str) {
-    let unreached = NetworkRecord {
+    let (url, network) = (url.to_owned(), network.to_owned());
+    edit_networks(move |records| add(records, &url, &network));
+}
+
+#[cfg(feature = "reach")]
+fn add(records: &mut Vec<NetworkRecord>, url: &str, network: &str) {
+    if records.iter().any(|known| known.holds(url)) {
+        return;
+    }
+    records.push(NetworkRecord {
         network: network.to_owned(),
         nodes: vec![NodeRecord {
             url: url.to_owned(),
             ..NodeRecord::default()
         }],
         ..NetworkRecord::default()
-    };
-    edit_networks(move |records| add(records, vec![unreached.clone()]));
+    });
 }
 
 /// A node answered as one of the network `entry` names: it stands first among the nodes, in the

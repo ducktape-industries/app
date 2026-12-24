@@ -137,17 +137,6 @@ impl Net {
         self.sent(url, |client, url| client.get(url)).await
     }
 
-    pub(crate) async fn get_with(&self, url: &str, headers: &[(String, String)]) -> Result<Answer> {
-        self.sent(url, |client, url| {
-            let mut request = client.get(url);
-            for (name, value) in headers {
-                request = request.header(name.as_str(), value.as_str());
-            }
-            request
-        })
-        .await
-    }
-
     pub(crate) async fn post(&self, url: &str, body: Vec<u8>) -> Result<Answer> {
         self.post_with(url, &[], body).await
     }
@@ -169,22 +158,8 @@ impl Net {
     }
 
     pub(crate) async fn post_text(&self, url: &str, kind: &str, text: String) -> Result<Answer> {
-        self.post_text_with(url, kind, text, &[]).await
-    }
-
-    pub(crate) async fn post_text_with(
-        &self,
-        url: &str,
-        kind: &str,
-        text: String,
-        headers: &[(String, String)],
-    ) -> Result<Answer> {
         self.sent(url, |client, url| {
-            let mut request = client.post(url).header("content-type", kind);
-            for (name, value) in headers {
-                request = request.header(name.as_str(), value.as_str());
-            }
-            request.body(text)
+            client.post(url).header("content-type", kind).body(text)
         })
         .await
     }
@@ -571,10 +546,13 @@ fn plain(headers: &reqwest::header::HeaderMap) -> bool {
 
 impl From<reqwest::Error> for Error {
     fn from(error: reqwest::Error) -> Self {
-        match (error.is_connect(), no_way_out(&error)) {
-            (true, true) => Error::Offline(own(error)),
-            (true, false) => Error::Unreachable(own(error)),
-            (false, _) => Error::Transport(own(with_causes(&error))),
+        let late = phrase("it did not answer in time", "제때 응답하지 않았습니다");
+        match (error.is_connect(), no_way_out(&error), error.is_timeout()) {
+            (true, true, _) => Error::Offline(own(error)),
+            (true, false, true) => Error::Unreachable(late),
+            (true, false, false) => Error::Unreachable(own(error)),
+            (false, _, true) => Error::Transport(late),
+            (false, _, false) => Error::Transport(own(with_causes(&error))),
         }
     }
 }

@@ -85,7 +85,7 @@ pub fn unframe(framed: &[u8]) -> Option<&[u8]> {
     Some(&framed[nul + 1..])
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_family = "wasm")))]
 mod tests {
     use super::*;
 

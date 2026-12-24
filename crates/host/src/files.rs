@@ -1,6 +1,7 @@
 //! The native side of the host's file contract: files opened by path and read a slice at a time, the phones'
 //! picked copies opened and then removed, and a keep written into the cache before the OS shows it.
 use crate::contract::{KeepDone, Parts, PickDone, Picked, Unkeep};
+use ducktape_locale::{Phrase, Tongue, phrase};
 use futures::{FutureExt as _, StreamExt as _};
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
@@ -125,23 +126,34 @@ pub fn downloads() -> PathBuf {
     }
 }
 
-pub fn open_paths(paths: Vec<PathBuf>) -> Result<Vec<Opened>, String> {
+pub fn open_paths(paths: Vec<PathBuf>) -> Result<Vec<Opened>, Phrase> {
     let mut files = Vec::with_capacity(paths.len());
     for path in paths {
         let name = path
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let named = |error: std::io::Error| format!("{name}: {error}");
-        let not_a_file = || format!("{name} is not a file");
-        if !std::fs::metadata(&path).map_err(named)?.is_file() {
-            return Err(not_a_file());
-        }
-        let file = File::open(&path).map_err(named)?;
-        let metadata = file.metadata().map_err(named)?;
-        if !metadata.is_file() {
-            return Err(not_a_file());
-        }
+        let unopened = |error: std::io::Error| {
+            phrase(
+                format!("{name} could not be opened: {error}"),
+                format!("{name}을(를) 열지 못했습니다: {error}"),
+            )
+        };
+        let a_file = |metadata: &std::fs::Metadata| match (metadata.is_file(), metadata.is_dir()) {
+            (true, _) => Ok(()),
+            (false, true) => Err(phrase(
+                format!("{name} is a folder. Only files can be added."),
+                format!("{name}은(는) 폴더입니다. 파일만 넣을 수 있습니다."),
+            )),
+            (false, false) => Err(phrase(
+                format!("{name} is not a file"),
+                format!("{name}은(는) 파일이 아닙니다"),
+            )),
+        };
+        a_file(&std::fs::metadata(&path).map_err(unopened)?)?;
+        let file = File::open(&path).map_err(unopened)?;
+        let metadata = file.metadata().map_err(unopened)?;
+        a_file(&metadata)?;
         files.push(Opened {
             name,
             size: metadata.len(),
@@ -178,7 +190,7 @@ fn open_copies(paths: Vec<PathBuf>) -> Result<Vec<Opened>, String> {
             let _ = std::fs::remove_dir(folder);
         }
     }
-    opened
+    opened.map_err(|why| why.of(Tongue::English).to_string())
 }
 
 pub fn keeping_path(cache: &Path, name: &str) -> PathBuf {

@@ -1,7 +1,6 @@
 use crate::backend::{Layer, RpcClient};
 use ducktape_locale::{Both, Phrase, phrase};
 use futures::StreamExt as _;
-use noded_client::identity::node_error;
 use noded_client::wire::{ANCHOR_WINDOW, salt, sign};
 use noded_client::{Asked, Signer, words};
 use std::sync::Arc;
@@ -233,11 +232,8 @@ pub(super) async fn send(
     if reported(&client, &*signer, &network, &id).await? {
         return Ok(reached);
     }
-    let status = client.status().await.map_err(|error| node_error(&error))?;
-    let mut heads = client
-        .heads_kept()
-        .await
-        .map_err(|error| node_error(&error))?;
+    let status = client.status().await.map_err(|error| error.said())?;
+    let mut heads = client.heads_kept().await.map_err(|error| error.said())?;
     let frame = sign(
         &*signer,
         network.as_bytes(),
@@ -259,7 +255,7 @@ pub(super) async fn send(
             abi::Outcome::Applied { .. } => None,
             abi::Outcome::Rejected(refusal) => Some(words::refused(&refusal.sentence)),
         },
-        Err(error) => Some(node_error(&error)),
+        Err(error) => Some(error.said()),
     };
     if reported(&client, &*signer, &network, &id).await? {
         return Ok(reached);
@@ -268,7 +264,7 @@ pub(super) async fn send(
         return Err(error);
     }
     while let Some(head) = heads.next().await {
-        let head = head.map_err(|error| node_error(&error))?;
+        let head = head.map_err(|error| error.said())?;
         if reported(&client, &*signer, &network, &id).await? {
             return Ok(reached);
         }

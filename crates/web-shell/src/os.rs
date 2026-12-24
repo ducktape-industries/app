@@ -258,7 +258,6 @@ impl OsServices for WebOs {
     fn facts(&self) -> OsFacts {
         OsFacts {
             mac_modifiers: false,
-            rss_unit: 1,
             touch_first: touch_is_the_primary_pointer(),
             os_edits_touched_text: false,
             device_label: "Browser",
@@ -279,10 +278,6 @@ impl OsServices for WebOs {
             revives: false,
             snapshot_to_disk: false,
         }
-    }
-
-    fn bundled_view(&self, _: &abi::BlobId) -> Option<Vec<u8>> {
-        None
     }
 
     fn mint_invite(&self, _: MintInvite) -> Option<Minted> {

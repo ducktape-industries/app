@@ -72,11 +72,13 @@ fn a_pick_that_cannot_be_opened_is_refused_by_its_name_alone() {
     let Err(gone) = open_paths(vec![dir.path().join("gone.txt")]) else {
         panic!("a missing file opened");
     };
-    assert!(gone.starts_with("gone.txt: "), "{gone}");
+    let gone = gone.of(Tongue::English);
+    assert!(gone.starts_with("gone.txt could not be opened: "), "{gone}");
     let Err(folder) = open_paths(vec![dir.path().to_path_buf()]) else {
         panic!("a folder opened");
     };
-    assert!(folder.ends_with(" is not a file"), "{folder}");
+    let folder = folder.of(Tongue::English);
+    assert!(folder.contains(" is a folder. "), "{folder}");
 }
 
 #[test]

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # A fake node for noded-client's browser tests (src/net/web/tests.rs): each request's path names what it answers.
-import base64, hashlib, sys
+# It listens where the system lets it and prints that address.
+import base64, hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 KEPT = {}
@@ -92,6 +93,6 @@ class Node(BaseHTTPRequestHandler):
         self.until_closed()
 
 
-server = ThreadingHTTPServer(('127.0.0.1', int(sys.argv[1])), Node)
-print('listening', flush=True)
+server = ThreadingHTTPServer(('127.0.0.1', 0), Node)
+print(f'http://127.0.0.1:{server.server_port}', flush=True)
 server.serve_forever()

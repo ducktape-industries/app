@@ -1,7 +1,9 @@
 #!/bin/sh
-# Runs the tests of the page and of what the browser keeps for it in headless Chrome: the lock's
-# wasm-bindgen test runner over Chrome for Testing's headless shell and its driver, each fetched once
-# under $CARGO_HOME's cache at the version and digest named here.
+# Runs every test written for a browser (each crate that holds a wasm_bindgen_test) in headless Chrome: the
+# lock's wasm-bindgen test runner over Chrome for Testing's headless shell and its driver, each fetched once
+# under $CARGO_HOME's cache at the version and digest named here. noded-client's ask the fake node this
+# starts, whose address they are built with ($NODED_FAKE). The system hands it its port: a job's sandbox lets
+# it reach no other port of its own machine.
 set -eu
 root=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$root"
@@ -46,6 +48,18 @@ cat > "$kept/webdriver.json" << J
 {"goog:chromeOptions": {"binary": "$kept/chrome-headless-shell-linux64/chrome-headless-shell",
  "args": ["--headless", "--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu", "--disable-popup-blocking"]}}
 J
-for crate in web-shell web-store; do cp "$kept/webdriver.json" "crates/$crate/webdriver.json"; done
-trap 'rm -f crates/web-shell/webdriver.json crates/web-store/webdriver.json' EXIT
-${CARGO_TEST:-cargo} test --locked --target wasm32-unknown-unknown -p ducktape-web-shell -p ducktape-web-store --lib "$@"
+said=$(mktemp -d)
+mkfifo "$said/node"
+python3 crates/noded-client/tests/web_node.py > "$said/node" &
+node=$!
+trap 'kill "$node" 2> /dev/null || true; rm -rf "$said" crates/*/webdriver.json' EXIT
+read -r NODED_FAKE < "$said/node" || { echo "the fake node did not start" >&2; exit 1; }
+export NODED_FAKE
+echo "fake node at $NODED_FAKE"
+packages=
+for crate in $(grep -rl --include='*.rs' 'wasm_bindgen_test' crates | cut -d/ -f2 | sort -u); do
+  cp "$kept/webdriver.json" "crates/$crate/webdriver.json"
+  packages="$packages -p $(sed -n 's/^name = "\(.*\)"$/\1/p' "crates/$crate/Cargo.toml" | head -1)"
+done
+# shellcheck disable=SC2086
+${CARGO_TEST:-cargo} test --locked --target wasm32-unknown-unknown $packages --lib --no-fail-fast "$@"

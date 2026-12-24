@@ -166,7 +166,8 @@ pub async fn join_from_device(
         consent,
     };
     let add = invited(add, invite);
-    submit_signed(client, network, &add, signer).await.map(drop)
+    submit_signed(client, network, &add, signer).await?;
+    Ok(())
 }
 
 fn malformed() -> Phrase {
@@ -276,7 +277,7 @@ pub async fn approve(
     post(client, &slot(relay, &code, "consent")?, consent.to_string()).await
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_family = "wasm")))]
 mod tests {
     use super::*;
 
@@ -300,7 +301,6 @@ mod tests {
         assert_eq!(normalized("KQ4M-9XPU"), None, "U is not in the alphabet");
     }
 
-    #[cfg(not(target_family = "wasm"))]
     /// A relay whose every slot holds `held`.
     async fn relay_holding(held: String) -> (Client, String) {
         use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _};
@@ -332,7 +332,6 @@ mod tests {
         format!(r#"{{"key":"{key}","network":"testkit","scheme":"ml_dsa65"}}"#)
     }
 
-    #[cfg(not(target_family = "wasm"))]
     #[tokio::test]
     async fn a_request_either_release_put_up_is_found_with_its_keys_scheme() {
         let sent = |scheme, byte, length| Request {

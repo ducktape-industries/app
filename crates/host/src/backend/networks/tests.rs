@@ -116,7 +116,7 @@ fn a_known_network_claims_its_key_directory_ahead_of_one_met_under_its_name() {
             { "url": "http://a", "network": "settled", "founded": 1, "genesis": "01".repeat(32) },
         ]);
     });
-    let landed = add_networks(Vec::new());
+    let landed = changed(|_| {});
     assert!(landed.stands(), "the records were not written");
     let of = |genesis: &[u8; 32]| block_on(keyring_of("settled".into(), 1, *genesis)).unwrap();
     assert_eq!(
@@ -295,23 +295,6 @@ fn reaching_moves_a_node_first_and_no_network_on_the_rail() {
 }
 
 #[test]
-fn another_profiles_networks_stand_after_this_ones_and_a_shared_chain_takes_its_nodes() {
-    reach("http://a", "home", A);
-    let more = records_of(vec![
-        node("http://a", "home", Some(A)),
-        node("http://a2", "home", Some(A)),
-        node("http://b", "far", Some(B)),
-    ]);
-    assert!(add_networks(more).stands());
-    assert_eq!(rail(), [("home".into(), 2), ("far".into(), 1)]);
-    assert_eq!(
-        urls()[0],
-        "http://a",
-        "this one's last node is no longer the last"
-    );
-}
-
-#[test]
 fn a_row_names_its_network_and_host() {
     let row = node("http://127.0.0.1:36817", "testkit", None);
     assert_eq!(row.label(), "testkit · 127.0.0.1:36817");
@@ -324,18 +307,15 @@ fn a_change_made_again_over_its_own_work_leaves_the_records_as_they_are() {
         node("http://a", "home", Some(A)),
         node("http://b", "beta", Some(B)),
     ]);
-    let more = records_of(vec![
-        node("http://far", "far", Some(FAR)),
-        node("http://a", "home", Some(A)),
-    ]);
     let mut twice = |what: &str, change: &dyn Fn(&mut Vec<NetworkRecord>)| {
         change(&mut records);
         let once = records.clone();
         change(&mut records);
         assert_eq!(records, once, "{what}");
     };
-    twice("another profile's networks", &|records| {
-        add(records, more.clone())
+    #[cfg(feature = "reach")]
+    twice("a node access info names", &|records| {
+        add(records, "https://far.invalid", "far")
     });
     let reached = |url: &'static str, network: &'static str, genesis| {
         move |records: &mut Vec<NetworkRecord>| {
@@ -349,20 +329,18 @@ fn a_change_made_again_over_its_own_work_leaves_the_records_as_they_are() {
 
 #[test]
 fn a_node_reached_stands_first_though_another_shared_its_place() {
-    let mut records = vec![NetworkRecord {
-        network: "home".into(),
-        genesis: Some(A),
+    let tied = [("http://a", "home", A), ("http://b", "beta", B)];
+    let mut records = Vec::from(tied.map(|(url, network, genesis)| NetworkRecord {
+        network: network.into(),
+        genesis: Some(genesis),
         nodes: vec![NodeRecord {
-            url: "http://unreached".into(),
+            url: url.into(),
+            reached: 1,
             ..NodeRecord::default()
         }],
         ..NetworkRecord::default()
-    }];
-    add(
-        &mut records,
-        records_of(vec![node("http://b", "beta", Some(B))]),
-    );
-    for (url, network, genesis) in [("http://unreached", "home", A), ("http://b", "beta", B)] {
+    }));
+    for (url, network, genesis) in tied {
         note(&mut records, node(url, network, Some(genesis)), None);
         assert_eq!(recent_of(&records)[0].url, url);
     }

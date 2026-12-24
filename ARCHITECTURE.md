@@ -7,7 +7,7 @@ its code, where each module opens with a header saying what it owns;
 change that moves what a sentence here names fixes the sentence in the same
 change (AGENTS.md, Docs move with the code).
 
-The accessibility plan is [docs/ax.md](docs/ax.md) and performance tracking
+What accessibility holds, and how it is judged, is [docs/ax.md](docs/ax.md) and performance tracking
 is [docs/perf/](docs/perf/README.md).
 
 ## The app is a blind host

@@ -12,7 +12,7 @@ case "${SIGNER_ENV_CHANNEL:-}" in
 esac
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 source "$here/r2.sh"
-mirror=$publisher/$folder
+mirror=$DOWNLOADS/$folder
 platforms=(linux-x86_64 linux-aarch64 macos-aarch64)
 staged="$(dirname "$out")/mirrored"
 mkdir -p "$staged" "$out"

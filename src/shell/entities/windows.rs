@@ -681,88 +681,6 @@ impl Windows {
         self.compositor_sizes = true;
     }
 
-    /// What moving an earlier release's data in said: a copy that still
-    /// runs keeps its network, and a network that moved in opens again.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn moved(&mut self, moved: crate::migrate::Moved, cx: &mut Context<Self>) {
-        self.take_move(moved, cx);
-        let front = self.home().clone();
-        (self.nets).update(cx, |nets, cx| nets.sync_recent(&front, cx));
-    }
-
-    /// A move taken up before the launch connects anything, so the first
-    /// connections know which networks a copy holds and which come back.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn take_move(&mut self, moved: crate::migrate::Moved, cx: &mut Context<Self>) {
-        use crate::migrate::Moved;
-        (self.common.known.clone()).update(cx, |known, cx| known.reread(cx));
-        match moved {
-            Moved::Held { profile, socket } => {
-                (self.nets).update(cx, |nets, _| nets.copy_held(profile, socket));
-            }
-            Moved::Freed { profile, open } => {
-                (self.nets).update(cx, |nets, _| nets.copy_freed(&profile));
-                if let Some(open) = open {
-                    self.moved_open(open, cx);
-                }
-            }
-            Moved::Open(open) => self.moved_open(open, cx),
-        }
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    fn moved_open(&mut self, open: crate::migrate::Open, cx: &mut Context<Self>) {
-        let node = (open.node.clone()).or_else(|| {
-            let windows = open.windows.as_ref()?;
-            windows.get("node")?.as_str().map(str::to_owned)
-        });
-        let windows = open
-            .windows
-            .and_then(|windows| serde_json::from_value::<Arrangement>(windows).ok());
-        if let Some(arrangement) = windows {
-            self.kept.keep(&open.chain, arrangement);
-        }
-        if let Some(node) = node {
-            (self.nets).update(cx, |nets, _| nets.reopen(&open.chain, node));
-        }
-    }
-
-    /// What a copy that still runs is handed: a link, or nothing to come
-    /// forward. One it can't take is said once.
-    fn hand_to_copy(
-        &mut self,
-        socket: Option<std::path::PathBuf>,
-        args: Vec<String>,
-        cx: &mut Context<Self>,
-    ) {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let launch = crate::shell::Launch {
-                args,
-                ..crate::shell::Launch::default()
-            };
-            let handed = cx.background_executor().spawn(async move {
-                let socket = socket.ok_or_else(|| phrase("it has no socket", "소켓이 없습니다"))?;
-                crate::profile::hand_over(&socket, &launch)
-            });
-            cx.spawn(async move |this, cx| {
-                let Err(reason) = handed.await else {
-                    return;
-                };
-                let reason = reason.of(ducktape_host::locale::Tongue::English);
-                tracing::warn!(target: "ducktape::app", event = "copy_unhanded", %reason, "the copy an earlier release opened separately took nothing");
-                let said = phrase(
-                    "This network is held by an old window. Close that window and it opens here.",
-                    "예전 창이 이 네트워크를 쓰고 있습니다. 그 창을 닫으면 여기서 열립니다.",
-                );
-                let _ = this.update(cx, |this, cx| this.refused(said, cx));
-            })
-            .detach();
-        }
-        #[cfg(target_arch = "wasm32")]
-        let _ = (socket, args, cx);
-    }
-
     /// A network open on screen as the app started connected: its console
     /// comes back with its kept windows, and its windows are kept from here.
     fn reopened(&mut self, net: &Net, chain: &str, cx: &mut Context<Self>) {
@@ -850,10 +768,6 @@ impl Windows {
             self.open_link_into(&home, link, Opens::Desk(None), cx);
             return None;
         };
-        if let Some(socket) = self.nets.read(cx).copy_of(&chain) {
-            self.hand_to_copy(socket, vec![link.to_owned()], cx);
-            return None;
-        }
         let net = (self.nets).update(cx, |nets, cx| nets.known_by_chain(&chain, cx));
         let Some(net) = net else {
             self.refused(not_kept_here(&chain), cx);
@@ -916,9 +830,6 @@ impl Windows {
         let Some(chain) = self.chain_of_node(&node, cx) else {
             return;
         };
-        if let Some(socket) = self.nets.read(cx).copy_of(&chain) {
-            return self.hand_to_copy(socket, Vec::new(), cx);
-        }
         self.try_nothing(cx);
         let net = (self.nets).update(cx, |nets, cx| nets.kept(chain, node, cx));
         self.switch_console_to(&net, OpensIn::NewWindow, cx);
@@ -2951,22 +2862,13 @@ impl Windows {
         launch: crate::shell::Launch,
         cx: &mut Context<Self>,
     ) {
-        let copied = |node: &String| {
-            let chain = self.chain_of_node(node, cx);
-            chain
-                .and_then(|chain| self.nets.read(cx).copy_of(&chain))
-                .is_some()
-        };
         let in_front = self.nets.read(cx).in_front();
         let named = connect.is_some();
         let front = match &connect {
             Some(node) => self.chain_of_node(node, cx),
             None => in_front.as_ref().map(|(chain, _)| chain.clone()),
         };
-        let connect = connect
-            .or_else(|| in_front.map(|(_, node)| node))
-            .filter(|node| !copied(node));
-        let front = front.filter(|_| connect.is_some());
+        let connect = connect.or_else(|| in_front.map(|(_, node)| node));
         self.launch_front = front.clone().filter(|_| !named);
         self.waits_to_be_opened = launch.at_login();
         let home = self.home().clone();
@@ -2977,8 +2879,7 @@ impl Windows {
         self.hold_links(launch.args, cx);
     }
 
-    /// A launch's `--node <url>`: that node's network in its own console
-    /// (an earlier release's restart names the network it was opened for so).
+    /// A launch's `--node <url>`: that node's network in its own console.
     fn open_node_of(&mut self, args: &[String], cx: &mut Context<Self>) {
         let at = args.iter().position(|arg| arg == "--node");
         if let Some(node) = at.and_then(|at| args.get(at + 1)) {

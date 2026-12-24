@@ -484,7 +484,7 @@ impl View {
         if self.built_before_bodies() {
             self.older.answered(&mut events);
         }
-        let bytes = match self.notifier.is_some() {
+        let bytes = match self.notifier {
             true => notifier::answers(events, level),
             false => wire::encode(&events),
         };
@@ -514,7 +514,7 @@ impl View {
         }
         tracing::debug!(target: "ducktape::perf", program = self.program,
             used = self.fuel_used());
-        let headless = self.notifier.is_some();
+        let headless = self.notifier;
         let level = super::level(&self.listing.wire);
         let outcome = answer.and_then(|frame| {
             perf::record(key, "frame_bytes", frame.bytes.len() as u64);

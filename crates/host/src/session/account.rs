@@ -24,6 +24,7 @@ use crate::backend::{self, identity::Holds};
 use crate::contract;
 use ducktape_locale::{Both, Phrase, Tongue, phrase};
 use gpui_kit::{Context, Entity, EventEmitter, Task};
+use noded_client::identity::Missed;
 
 /// A typed secret or a recovery phrase: wiped when it drops, so leaving a
 /// step wipes what it held.
@@ -1552,7 +1553,7 @@ impl Account {
 
     pub fn account_created(
         &mut self,
-        created: Result<(u64, String), Phrase>,
+        created: Result<(u64, String), Missed>,
         cx: &mut Context<Self>,
     ) {
         let _timed = timed();
@@ -1771,21 +1772,23 @@ fn normalize_bip39_case_and_whitespace(raw: &str) -> String {
         .join(" ")
 }
 
-fn account_error(network: &str, error: Phrase) -> Phrase {
-    let said = error.of(Tongue::English);
-    if said.contains("error sending request") {
-        return phrase(
+fn account_error(network: &str, missed: Missed) -> Phrase {
+    match missed {
+        Missed::Unanswered(_) => phrase(
             format!("Can't reach {network}'s node right now. Try again in a moment."),
             format!("지금 {network}의 노드에 연결할 수 없습니다. 잠시 후 다시 시도하세요."),
-        );
-    }
-    phrase(
-        format!("{network} didn't create the account. {said}"),
-        format!(
-            "{network}이(가) 계정을 만들지 않았습니다. {}",
-            error.of(Tongue::Korean)
         ),
-    )
+        Missed::Otherwise(why) => phrase(
+            format!(
+                "{network} didn't create the account. {}",
+                why.of(Tongue::English)
+            ),
+            format!(
+                "{network}이(가) 계정을 만들지 않았습니다. {}",
+                why.of(Tongue::Korean)
+            ),
+        ),
+    }
 }
 
 #[cfg(test)]

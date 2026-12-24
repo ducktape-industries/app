@@ -9,7 +9,7 @@ ticks sit in one row. Times are µs; `fuel.*` are fuel units.
 | Stage | Kind | Where | What it measures |
 |---|---|---|---|
 | `fetch` | samples | `View::load` (`crates/host/src/runtime/view/lifecycle.rs`) | reading the view's bytes |
-| `fetch.bundle`, `fetch.disk`, `fetch.node` | counter | same | where they came from: the views bundled with the app, the disk cache or the node |
+| `fetch.disk`, `fetch.node` | counter | same | where they came from: the disk cache or the node |
 | `view_bytes` | gauge | same | the bytes' size |
 | `compile` | samples | same, around `View::prepare` | preparing the code |
 | `compile.memory`, `compile.disk`, `compile.cold` | counter | same, from the prepared code's `CodeSource` | an in-process cache hit, a disk-cache hit or a cold compile |

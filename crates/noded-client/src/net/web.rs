@@ -58,11 +58,7 @@ impl Net {
     }
 
     pub(crate) async fn get(&self, url: &str) -> Result<Answer> {
-        self.get_with(url, &[]).await
-    }
-
-    pub(crate) async fn get_with(&self, url: &str, headers: &[(String, String)]) -> Result<Answer> {
-        self.send(url, "GET", None, headers, false).await
+        self.send(url, "GET", None, &[], false).await
     }
 
     pub(crate) async fn post(&self, url: &str, body: Vec<u8>) -> Result<Answer> {
@@ -80,20 +76,9 @@ impl Net {
     }
 
     pub(crate) async fn post_text(&self, url: &str, kind: &str, text: String) -> Result<Answer> {
-        self.post_text_with(url, kind, text, &[]).await
-    }
-
-    pub(crate) async fn post_text_with(
-        &self,
-        url: &str,
-        kind: &str,
-        text: String,
-        headers: &[(String, String)],
-    ) -> Result<Answer> {
-        let mut sent = vec![("content-type".to_owned(), kind.to_owned())];
-        sent.extend_from_slice(headers);
         let body = Some(JsValue::from_str(&text));
-        self.send(url, "POST", body, &sent, false).await
+        let typed = [("content-type".to_owned(), kind.to_owned())];
+        self.send(url, "POST", body, &typed, false).await
     }
 
     pub(crate) async fn post_stream(

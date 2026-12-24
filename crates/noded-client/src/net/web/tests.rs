@@ -1,6 +1,5 @@
 //! The browser half against a fake node (`tests/web_node.py`, at `NODED_FAKE` when built), in Chrome
-//! through wasm-bindgen-test-runner: `cargo test --target wasm32-unknown-unknown -p noded-client --lib`.
-//! Every wasm32 build of these tests, a `clippy --tests` included, needs `NODED_FAKE` set; any address does for clippy.
+//! through wasm-bindgen-test-runner: `ops/web/test.sh net::web` starts both.
 
 use crate::wire::{PartPut, Submitted};
 use crate::{Client, Error, hex::hex_encode, net::Net};
@@ -11,7 +10,10 @@ use wasm_bindgen_test::{wasm_bindgen_test, wasm_bindgen_test_configure};
 
 wasm_bindgen_test_configure!(run_in_browser);
 
-const NODE: &str = env!("NODED_FAKE");
+const NODE: &str = env!(
+    "NODED_FAKE",
+    "run these through ops/web/test.sh, which starts the fake node; to lint them any address does"
+);
 const ID: BlobId = BlobId::Sha256([0; 32]);
 
 fn answering(bytes: &[u8]) -> Client {

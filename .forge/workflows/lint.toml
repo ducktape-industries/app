@@ -7,7 +7,8 @@ change = ["opened", "updated"]
 # the TestFlight archive runs (tools/dep-gate.sh) after its own test (tools/dep-gate-test.sh), the clock
 # gate (tools/clock-gate.sh, ARCHITECTURE.md Time) after its own, the license every crate states
 # (tools/check-licenses.py), the release jobs and the signer's tools over stubs
-# (ops/signer/signer-tools-test.py), then format and lint. forge runs them on each change opened or given
+# (ops/signer/signer-tools-test.py), a stable release's notes (ops/release-notes-test.py), the report on
+# the forks (tools/upstream-check-test.py), then format and lint. forge runs them on each change opened or given
 # a new head, so its author sees a red before asking to merge, and again in main's merge line on the
 # change's squash, a required status. A newer head ends the older head's run. The job runs cargo as
 # the rust toolchain's `target-used cargo` and ends with `target-used sweep`, so its cache line keeps
@@ -29,6 +30,8 @@ if [ -n "$hits" ]; then printf '%s\\n' "$hits"; echo 'a test names the live node
     "tools/clock-gate.sh",
     "python3 tools/check-licenses.py",
     "python3 ops/signer/signer-tools-test.py",
+    "python3 ops/release-notes-test.py",
+    "python3 tools/upstream-check-test.py",
     "cargo fmt --all --check",
     "target-used cargo clippy --locked --workspace --all-targets -- -D warnings",
     "target-used sweep",

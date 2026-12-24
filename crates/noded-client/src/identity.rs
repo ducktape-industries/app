@@ -13,13 +13,53 @@ use crate::{Asked, Client, Error, Signer, words};
 pub const CONSENT_TTL_MS: u64 = 15 * 60 * 1000;
 const RECOVERY_PAGE: u64 = 100;
 
+/// Why identity did not do or answer what it was asked, to the person: nothing answered at the node,
+/// which a later try may mend, or anything else.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Missed {
+    Unanswered(Phrase),
+    Otherwise(Phrase),
+}
+
+impl From<Phrase> for Missed {
+    fn from(why: Phrase) -> Self {
+        Self::Otherwise(why)
+    }
+}
+
+impl From<Error> for Missed {
+    fn from(error: Error) -> Self {
+        match error.unanswered() {
+            true => Self::Unanswered(error.said()),
+            false => Self::Otherwise(error.said()),
+        }
+    }
+}
+
+impl From<Asked> for Missed {
+    fn from(asked: Asked) -> Self {
+        match asked {
+            Asked::Unsigned(refused) => refused.0.into(),
+            Asked::Node(error) => error.into(),
+        }
+    }
+}
+
+impl From<Missed> for Phrase {
+    fn from(missed: Missed) -> Self {
+        match missed {
+            Missed::Unanswered(why) | Missed::Otherwise(why) => why,
+        }
+    }
+}
+
 /// `query` asked of identity, in a query frame `signer` signs.
 pub async fn ask(
     client: &Client,
     network: &str,
     query: Query,
     signer: &dyn Signer,
-) -> Result<Reply, Phrase> {
+) -> Result<Reply, Missed> {
     let reply = client
         .role_query(
             Layer::Preconfirmed,
@@ -28,9 +68,8 @@ pub async fn ask(
             abi::role::IDENTITY,
             abi::encode(&query),
         )
-        .await
-        .map_err(Asked::said)?;
-    abi::decode(&reply).map_err(|refusal| words::unread(&refusal.sentence))
+        .await?;
+    Ok(abi::decode(&reply).map_err(|refusal| words::unread(&refusal.sentence))?)
 }
 
 /// The account `number` on `network`.
@@ -59,7 +98,7 @@ pub async fn account_of_key(
     network: &str,
     key: Vec<u8>,
     signer: &dyn Signer,
-) -> Result<Option<(u64, String)>, Phrase> {
+) -> Result<Option<(u64, String)>, Missed> {
     let asked = client
         .role_query(
             Layer::Preconfirmed,
@@ -75,7 +114,7 @@ pub async fn account_of_key(
         {
             return Ok(None);
         }
-        reply => reply.map_err(Asked::said)?,
+        reply => reply?,
     };
     let number = match abi::decode(&reply).map_err(|refusal| words::unread(&refusal.sentence))? {
         Reply::Number(Some(number)) => number,
@@ -262,11 +301,9 @@ pub async fn admission(
 /// consent's end, so this device's clock has no say in it. A key on no account
 /// yet may read it too.
 async fn chain_time(client: &Client) -> Result<u64, Phrase> {
-    let mut heads = (client.heads_kept().await).map_err(|error| node_error(&error))?;
+    let mut heads = (client.heads_kept().await).map_err(|error| error.said())?;
     match heads.next().await {
-        Some(head) => head
-            .map(|head| head.time)
-            .map_err(|error| node_error(&error)),
+        Some(head) => head.map(|head| head.time).map_err(|error| error.said()),
         None => Err(phrase(
             "the node closed the connection before it named a block",
             "노드가 블록을 알리기 전에 연결을 닫았습니다.",
@@ -280,16 +317,9 @@ pub async fn submit_signed(
     network: &str,
     op: &Op,
     signer: &dyn Signer,
-) -> Result<Vec<u8>, Phrase> {
-    let anchor = client
-        .status()
-        .await
-        .map_err(|error| node_error(&error))?
-        .anchor();
-    let target = client
-        .bound(abi::role::IDENTITY)
-        .await
-        .map_err(|error| node_error(&error))?;
+) -> Result<Vec<u8>, Missed> {
+    let anchor = client.status().await?.anchor();
+    let target = client.bound(abi::role::IDENTITY).await?;
     let frame = crate::wire::sign(
         signer,
         network.as_bytes(),
@@ -339,14 +369,11 @@ pub fn invited(op: Op, invite: Option<Invited>) -> Op {
     }
 }
 
-pub async fn submit(client: &Client, frame: Vec<u8>) -> Result<Vec<u8>, Phrase> {
-    let receipt = client
-        .preconfirm(frame)
-        .await
-        .map_err(|error| node_error(&error))?;
+pub async fn submit(client: &Client, frame: Vec<u8>) -> Result<Vec<u8>, Missed> {
+    let receipt = client.preconfirm(frame).await?;
     match receipt.outcome {
         abi::Outcome::Applied { output } => Ok(output),
-        abi::Outcome::Rejected(refusal) => Err(rejected(refusal)),
+        abi::Outcome::Rejected(refusal) => Err(rejected(refusal).into()),
     }
 }
 
@@ -357,27 +384,7 @@ pub fn rejected(refusal: abi::Refusal) -> Phrase {
             "이 기기의 키는 이미 계정에 속해 있습니다. 대신 잠금을 해제하세요.",
         );
     }
-    late(&refusal.sentence).unwrap_or_else(|| words::refused(&refusal.sentence))
-}
-
-pub fn node_error(error: &Error) -> Phrase {
-    late(&error.to_string()).unwrap_or_else(|| error.said())
-}
-
-fn late(sentence: &str) -> Option<Phrase> {
-    if sentence.contains("expired") {
-        return Some(phrase(
-            "That took too long and the consent expired. Try again.",
-            "너무 오래 걸려 동의가 만료됐습니다. 다시 시도하세요.",
-        ));
-    }
-    if sentence.contains("timed out") {
-        return Some(phrase(
-            "The node did not answer in time. Retry in a moment.",
-            "노드가 제때 응답하지 않았습니다. 잠시 후 다시 시도하세요.",
-        ));
-    }
-    None
+    words::refused(&refusal.sentence)
 }
 
 #[cfg(all(test, not(target_family = "wasm")))]
@@ -671,7 +678,7 @@ mod tests {
         )
         .await;
         let lookup = account_of_key(&client, "testkit", vec![1], &FixedSigner).await;
-        assert_eq!(lookup, Err(words::refused("out of fuel")));
+        assert_eq!(lookup, Err(words::refused("out of fuel").into()));
         let client = node_answering_with_status_and_content_type(
             "503 Service Unavailable",
             PLAIN,
@@ -794,9 +801,9 @@ mod tests {
             scheme: abi::Scheme::Ed25519,
         };
         let submitted = submit_signed(&client, "testkit", &create, &Refusing).await;
-        assert_eq!(submitted, Err(locked()));
+        assert_eq!(submitted, Err(locked().into()));
         let asked = ask(&client, "testkit", Query::Get { number: 1 }, &Refusing).await;
-        assert!(matches!(asked, Err(sentence) if sentence == locked()));
+        assert!(matches!(asked, Err(missed) if missed == locked().into()));
     }
 
     #[test]
@@ -807,11 +814,39 @@ mod tests {
                 .of(Tongue::English)
                 .starts_with("This device's key already belongs")
         );
-        let expired = abi::Refusal::new("unauthorized", "the consent has expired");
-        assert!(
-            rejected(expired)
-                .of(Tongue::English)
-                .contains("consent expired")
+        let expired = abi::Refusal::new(abi::reason::UNAUTHORIZED, "the invite has expired");
+        assert_eq!(
+            rejected(expired),
+            words::refused("the invite has expired"),
+            "a sentence picked by a word in the program's"
         );
+    }
+
+    #[test]
+    fn what_was_missed_says_whether_anything_answered() {
+        let silent = [
+            Error::Unreachable(words::own("reworded upstream")),
+            Error::Offline(words::own("reworded upstream")),
+            Error::Transport(words::own("Failed to fetch")),
+        ];
+        for error in silent {
+            assert!(matches!(Missed::from(error), Missed::Unanswered(_)));
+        }
+        let answered = [
+            Error::Refused(abi::Refusal::new(
+                abi::reason::TRAP,
+                "error sending request",
+            )),
+            Error::Decode(abi::Refusal::new(abi::reason::TRAP, "timed out")),
+            Error::Failed {
+                status: 503,
+                sentence: "the session expired".into(),
+            },
+            Error::NotANode { status: 301 },
+        ];
+        for error in answered {
+            let said = error.said();
+            assert_eq!(Missed::from(error), Missed::Otherwise(said));
+        }
     }
 }

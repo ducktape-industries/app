@@ -476,7 +476,7 @@ struct Wanted {
 
 impl Wanted {
     fn of(view: &View) -> Self {
-        let waits = crate::contract::os().facts().feeds_wait_for_screen && view.notifier.is_none();
+        let waits = crate::contract::os().facts().feeds_wait_for_screen && !view.notifier;
         Self {
             front: view.in_front.clone(),
             on_screen: waits.then(|| view.on_screen.subscribe()),

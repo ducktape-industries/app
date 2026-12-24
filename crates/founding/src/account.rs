@@ -1,9 +1,8 @@
 //! The founder's own account: the one its key holds, named as asked; made with the invite the
 //! device came to the node by, when it came by one.
 
-use ducktape_locale::Phrase;
 use identity::Op;
-use noded_client::identity::{Invited, account_of_key, invited, submit_signed};
+use noded_client::identity::{Invited, Missed, account_of_key, invited, submit_signed};
 use noded_client::words;
 
 use crate::Node;
@@ -12,7 +11,7 @@ pub async fn account(
     node: &Node<'_>,
     name: &str,
     invite: Option<Invited>,
-) -> Result<(u64, String), Phrase> {
+) -> Result<(u64, String), Missed> {
     let name = name.trim();
     let key = node.signer.public_key();
     match account_of_key(node.client, node.network, key, node.signer).await? {

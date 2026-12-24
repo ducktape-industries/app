@@ -41,7 +41,7 @@ WAKE_XCCONFIG = libs="$$(sed -n 's/^note: native-static-libs: //p' $(IOS_OUT)/wa
 IOS_APP := $(ROOT)/phone/ios/build/derived/Build/Products/Debug-iphonesimulator/Ducktape.app
 IOS_ARCHIVE := $(ROOT)/phone/ios/build/Ducktape.xcarchive
 IOS_ARCHIVED_APP := $(IOS_ARCHIVE)/Products/Applications/Ducktape.app
-IOS_TEAM := 8464KRUNQG
+include $(ROOT)/publisher.env
 BUILD ?= 1
 
 IOS_SIM_PLATFORM = $$(xcrun --sdk iphonesimulator --show-sdk-platform-path)
@@ -135,12 +135,12 @@ ios-archive:
 	cd $(ROOT)/phone/ios && xcodegen generate --quiet
 	cd $(ROOT)/phone/ios && xcodebuild -project Ducktape.xcodeproj -scheme Ducktape -sdk iphoneos \
 		-configuration Release -destination 'generic/platform=iOS' -derivedDataPath build/derived -jobs 4 -quiet \
-		archive -archivePath $(IOS_ARCHIVE) CODE_SIGNING_ALLOWED=NO AppIdentifierPrefix=$(IOS_TEAM). CURRENT_PROJECT_VERSION=$(BUILD)
+		archive -archivePath $(IOS_ARCHIVE) CODE_SIGNING_ALLOWED=NO AppIdentifierPrefix=$(APPLE_TEAM). CURRENT_PROJECT_VERSION=$(BUILD)
 	for plist in $(IOS_ARCHIVED_APP)/Info.plist $(IOS_ARCHIVED_APP)/PlugIns/Wake.appex/Info.plist \
 		$(IOS_ARCHIVED_APP)/PlugIns/Widgets.appex/Info.plist; do \
 		group="$$(plutil -extract WakeAccessGroup raw "$$plist")" || exit 1; \
-		case "$$group" in $(IOS_TEAM).*) ;; *) \
-			echo "$$plist names the keychain group $$group, which team $(IOS_TEAM) does not sign for"; exit 1;; \
+		case "$$group" in $(APPLE_TEAM).*) ;; *) \
+			echo "$$plist names the keychain group $$group, which team $(APPLE_TEAM) does not sign for"; exit 1;; \
 		esac; \
 	done
 	# an unsigned archive carries no entitlements, and the export signs the app

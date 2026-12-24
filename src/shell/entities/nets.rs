@@ -55,7 +55,6 @@ pub(crate) struct Nets {
     held: Vec<Held>,
     windows: Option<(WeakEntity<Windows>, [Subscription; 2])>,
     open: OpenNetworks,
-    copies: BTreeMap<String, Option<std::path::PathBuf>>,
     slice: Entity<Slice<Vec<Net>>>,
     asked: Entity<AskedNets>,
     _known: Subscription,
@@ -87,7 +86,6 @@ impl Nets {
             held: Vec::new(),
             windows: None,
             open: OpenNetworks::load(),
-            copies: BTreeMap::new(),
             slice,
             asked,
             _known: known,
@@ -140,29 +138,6 @@ impl Nets {
         let asked = (self.held.iter()).find(|held| held.asked_for.as_deref() == Some(chain));
         let bound = || (self.held.iter()).find(|held| is_bound_to(&held.net, chain, cx));
         asked.or_else(bound).map(|held| held.net.clone())
-    }
-
-    pub(crate) fn copy_of(&self, chain: &str) -> Option<Option<std::path::PathBuf>> {
-        #[cfg(not(target_arch = "wasm32"))]
-        let profile = crate::profile::of_chain(chain).ok()?;
-        #[cfg(target_arch = "wasm32")]
-        let profile = chain.to_owned();
-        self.copies.get(&profile).cloned()
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn copy_held(&mut self, profile: String, socket: Option<std::path::PathBuf>) {
-        self.copies.insert(profile, socket);
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn copy_freed(&mut self, profile: &str) {
-        self.copies.remove(profile);
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn reopen(&mut self, chain: &str, node: String) {
-        self.open.reopen(chain, node);
     }
 
     pub(crate) fn in_front(&self) -> Option<(String, String)> {
@@ -261,13 +236,12 @@ impl Nets {
         self.sync_recent(launch, cx);
     }
 
-    pub(crate) fn sync_recent(&mut self, front: &Net, cx: &mut Context<Self>) {
+    fn sync_recent(&mut self, front: &Net, cx: &mut Context<Self>) {
         if front.session.read(cx).get().connecting {
             return;
         }
         for (chain, node) in self.kept_networks(cx) {
-            let held = self.copy_of(&chain).is_some() | self.of_chain(&chain, cx).is_some();
-            if !held {
+            if self.of_chain(&chain, cx).is_none() {
                 self.connect_kept(chain, node, cx);
             }
         }

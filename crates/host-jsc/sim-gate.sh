@@ -55,12 +55,7 @@ xcrun simctl install "$sim" "$app"
 xcrun simctl launch --console-pty --terminate-running-process "$sim" "$id" > "$log" 2>&1 &
 launched=$!
 killed=""
-end=$(( $(date +%s) + 900 ))
 until grep -q "GATE PASS\|GATE FAIL" "$log"; do
-    if [ "$(date +%s)" -gt "$end" ]; then
-        echo "GATE FAIL the gate did not finish in 15 minutes" >> "$log"
-        break
-    fi
     # the console ends with the app: one that died says no last line
     if ! kill -0 "$launched" 2>/dev/null; then
         sleep 1

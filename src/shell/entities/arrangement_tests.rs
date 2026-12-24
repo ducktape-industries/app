@@ -539,57 +539,6 @@ fn a_network_left_by_disconnecting_is_open_no_more(cx: &mut TestAppContext) {
     );
 }
 
-#[gpui_kit::test]
-fn a_network_an_old_copy_holds_is_handed_to_it_and_one_freed_opens_here(cx: &mut TestAppContext) {
-    use crate::migrate::{Moved, Open};
-    use crate::runtime::notify::Opened;
-    cx.executor().allow_parking();
-    let (app, _) = launched(HOME, cx);
-    let chain = ducklink::ChainId::of("moved", &[0; 32])
-        .unwrap()
-        .to_string();
-    let profile = crate::profile::of_chain(&chain).unwrap();
-    app.windows.update(cx, |windows, cx| {
-        let held = Moved::Held {
-            profile: profile.clone(),
-            socket: None,
-        };
-        windows.moved(held, cx)
-    });
-    let link = ducklink::mint(&chain, "chat", &[]).unwrap();
-    let banner = super::windows::Posted::Banner(
-        Opened::Link {
-            chain: Some(chain.clone()),
-            link,
-            opens_in: None,
-        },
-        None,
-    );
-    app.windows
-        .update(cx, |windows, cx| windows.posted(banner, cx));
-    cx.run_until_parked();
-    let toast = app.toast.read_with(cx, |toast, _| toast.standing().clone());
-    let toast = toast.of(ducktape_host::locale::Tongue::English);
-    assert!(toast.contains("held by an old window"), "{toast:?}");
-
-    let open = Open {
-        chain: chain.clone(),
-        node: Some("http://127.0.0.1:9".into()),
-        windows: None,
-    };
-    app.windows.update(cx, |windows, cx| {
-        let freed = Moved::Freed {
-            profile,
-            open: Some(open),
-        };
-        windows.moved(freed, cx)
-    });
-    assert!(
-        open_now(&app, cx).contains(&chain),
-        "the network freed does not open again"
-    );
-}
-
 const NODE: &str = "http://127.0.0.1:9";
 
 fn unconnected(cx: &mut TestAppContext) -> Entities {
@@ -608,21 +557,9 @@ fn recent_held(app: &Entities, cx: &TestAppContext) -> usize {
 
 #[gpui_kit::test]
 fn a_launch_connects_home_before_any_recent_network(cx: &mut TestAppContext) {
-    use crate::migrate::{Moved, Open};
+    kept_open(&[(HOME, NODE, 0)]);
     let app = unconnected(cx);
-    app.windows.update(cx, |windows, cx| {
-        let open = Open {
-            chain: HOME.into(),
-            node: Some(NODE.into()),
-            windows: None,
-        };
-        windows.take_move(Moved::Open(open), cx);
-    });
-    assert_eq!(
-        recent_held(&app, cx),
-        0,
-        "a move taken before the launch connected"
-    );
+    assert_eq!(recent_held(&app, cx), 0, "connected before the launch");
     app.windows.update(cx, |windows, cx| {
         windows.started(Some(NODE.into()), crate::profile::Launch::default(), cx);
     });
@@ -635,39 +572,6 @@ fn a_launch_connects_home_before_any_recent_network(cx: &mut TestAppContext) {
         .session
         .read_with(cx, |session, _| session.get().reaching.clone());
     assert_eq!(reaching, NODE);
-}
-
-#[gpui_kit::test]
-fn a_launch_leaves_the_network_an_old_copy_holds_to_it(cx: &mut TestAppContext) {
-    use crate::migrate::{Moved, Open};
-    let app = unconnected(cx);
-    let chain = ducklink::ChainId::of("moved", &[0; 32])
-        .unwrap()
-        .to_string();
-    let profile = crate::profile::of_chain(&chain).unwrap();
-    app.windows.update(cx, |windows, cx| {
-        let held = Moved::Held {
-            profile,
-            socket: None,
-        };
-        windows.take_move(held, cx);
-        let open = Open {
-            chain: chain.clone(),
-            node: Some(NODE.into()),
-            windows: None,
-        };
-        windows.take_move(Moved::Open(open), cx);
-        windows.started(Some(NODE.into()), crate::profile::Launch::default(), cx);
-    });
-    assert_eq!(
-        recent_held(&app, cx),
-        0,
-        "a Recent Net was made for the copy's network"
-    );
-    let connecting = app
-        .session
-        .read_with(cx, |session, _| session.get().connecting);
-    assert!(!connecting, "home connected the copy's network");
 }
 
 fn started(
@@ -843,12 +747,10 @@ fn a_relaunch_opens_the_networks_open_at_quit_never_one_reached_in_the_backgroun
     cx_a: &mut TestAppContext,
     cx_b: &mut TestAppContext,
 ) {
+    kept_open(&[(NEVER_BACK, NEVER_BACK_NODE, 0)]);
     let (before, console) = launched(SHOWN, cx_a);
     on_node(&before, SHOWN, SHOWN_NODE, cx_a);
     seeded(&before, console, cx_a);
-    before.nets.update(cx_a, |nets, _| {
-        nets.reopen(NEVER_BACK, NEVER_BACK_NODE.into())
-    });
     let background = before.nets.update(cx_a, |nets, cx| {
         nets.kept(NOT_SHOWN.into(), NOT_SHOWN_NODE.into(), cx)
     });

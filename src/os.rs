@@ -309,8 +309,6 @@ impl OsServices for DesktopOs {
     fn facts(&self) -> OsFacts {
         OsFacts {
             mac_modifiers: cfg!(target_os = "macos"),
-            // `getrusage`'s `ru_maxrss`: bytes on macOS, kibibytes elsewhere
-            rss_unit: if cfg!(target_os = "macos") { 1 } else { 1024 },
             touch_first: false,
             os_edits_touched_text: false,
             device_label: DEVICE_LABEL,
@@ -336,11 +334,6 @@ impl OsServices for DesktopOs {
             revives: false,
             snapshot_to_disk: true,
         }
-    }
-
-    /// The desktop ships no view: every one is the network's.
-    fn bundled_view(&self, _: &abi::BlobId) -> Option<Vec<u8>> {
-        None
     }
 
     /// By the validator node of this network the machine runs; none such refuses inside `mint`.

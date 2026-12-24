@@ -75,16 +75,20 @@ impl FromStr for Sha {
     }
 }
 
-pub(crate) fn hex_to_array<const N: usize>(text: &str) -> Option<[u8; N]> {
-    let has_expected_length = text.len() == N * 2;
-    if !has_expected_length {
+pub(crate) const fn hex_to_array<const N: usize>(text: &str) -> Option<[u8; N]> {
+    let text = text.as_bytes();
+    if text.len() != N * 2 {
         return None;
     }
     let mut bytes = [0u8; N];
-    for (index, pair) in text.as_bytes().chunks_exact(2).enumerate() {
-        let high = hex_nibble(pair[0])?;
-        let low = hex_nibble(pair[1])?;
+    let mut index = 0;
+    while index < N {
+        let pair = (hex_nibble(text[index * 2]), hex_nibble(text[index * 2 + 1]));
+        let (Some(high), Some(low)) = pair else {
+            return None;
+        };
         bytes[index] = (high << 4) | low;
+        index += 1;
     }
     Some(bytes)
 }
@@ -98,7 +102,7 @@ pub(crate) fn bytes_to_hex(bytes: &[u8]) -> String {
     text
 }
 
-fn hex_nibble(character: u8) -> Option<u8> {
+const fn hex_nibble(character: u8) -> Option<u8> {
     match character {
         b'0'..=b'9' => Some(character - b'0'),
         b'a'..=b'f' => Some(character - b'a' + 10),

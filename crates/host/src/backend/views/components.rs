@@ -1,5 +1,5 @@
-//! Connection-owned view/notifier sources and their separately namespaced raw section cache.
-use super::{NOTIFY_SECTION, RpcClient, VIEW_SECTION};
+//! Connection-owned program-section sources and their separately namespaced raw section cache.
+use super::{RpcClient, VIEW_SECTION};
 use crate::backend::blobs::{self, Blob, Fetch};
 use abi::BlobId;
 use ducktape_locale::phrase;
@@ -89,7 +89,6 @@ impl Components {
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Component {
     View,
-    Notifier,
     Schema,
     Describe,
     Warning,
@@ -105,7 +104,6 @@ impl Component {
     fn name(self) -> &'static str {
         match self {
             Self::View => VIEW_SECTION,
-            Self::Notifier => NOTIFY_SECTION,
             Self::Schema => program::schema::SECTION,
             Self::Describe => describe::SECTION,
             Self::Warning => describe::WARNING_SECTION,

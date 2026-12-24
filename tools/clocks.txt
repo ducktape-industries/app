@@ -10,7 +10,7 @@
 2 crates/av/src/wayland.rs Capture: a camera or a screen that stops sending tells nobody, so the wait for its next picture ends and the silence is counted (`crates/av/src/backend.rs`); and pictures are taken no faster than the screen is shared at.
 2 crates/av/src/web/media.js Connection: sound is placed on the browser's own audio clock, and pictures leave no faster than the line's rung allows.
 2 crates/av/src/x11.rs Capture: X11 does not say when a picture changed, so the screen is read at the rate it is shared at.
-3 crates/host-jsc/sim-gate.sh The simulator gate asks simctl, which tells nothing, whether the app is up, and gives up on a simulator that never says.
+2 crates/host-jsc/sim-gate.sh The simulator gate asks simctl, which tells nothing, whether the app is up.
 2 crates/host/src/ax.rs The accessibility door's caller says in its request how long it waits (`deadline_ms`).
 1 crates/host/src/backend/join.rs Connection: the relay holds a join code five minutes, and says so on its page.
 6 crates/host/src/backend/live/client.rs Connection: the live session's keep-alive and idle limits, how long a UDP path may stay silent before the websocket stands, and the close a quitting app sends first.

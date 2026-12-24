@@ -18,21 +18,6 @@ use std::path::PathBuf;
 
 const APP: &str = "ducktape";
 const CONFIG: [&str; 3] = ["XDG_CONFIG_HOME", ".config", "Library/Application Support"];
-const PROFILES: &str = "profiles";
-
-fn a_profile(name: &str) -> Result<(), String> {
-    match a_profile_name(name) {
-        true => Ok(()),
-        false => Err(format!(
-            "{name:?} is no profile name: letters, digits, '-', '_' and '.', and no '.' first"
-        )),
-    }
-}
-
-fn a_profile_name(name: &str) -> bool {
-    let allowed = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.');
-    !name.is_empty() && !name.starts_with('.') && name.chars().all(allowed)
-}
 
 pub(crate) fn config_dir() -> Result<PathBuf, String> {
     let [var, linux, macos] = CONFIG;
@@ -64,35 +49,6 @@ pub(crate) fn state_dir() -> Result<PathBuf, String> {
 
 pub(crate) fn cache_dir() -> Result<PathBuf, String> {
     platform_dir("XDG_CACHE_HOME", ".cache", "Library/Caches")
-}
-
-/// The profiles an earlier release kept under the config folder, one for each network it opened
-/// separately.
-pub(crate) fn profile_names() -> Vec<String> {
-    let Ok(read) = config_dir().and_then(|config| {
-        std::fs::read_dir(config.join(PROFILES)).map_err(|error| error.to_string())
-    }) else {
-        return Vec::new();
-    };
-    let names = read.filter_map(|entry| entry.ok()?.file_name().into_string().ok());
-    names.filter(|name| a_profile_name(name)).collect()
-}
-
-/// A profile's folders, each install folder's once: config first, cache last.
-pub(crate) fn profile_dirs(profile: &str) -> Result<Vec<PathBuf>, String> {
-    a_profile(profile)?;
-    let installs = [config_dir()?, data_dir()?, state_dir()?, cache_dir()?];
-    Ok(profiles_of(installs, profile))
-}
-
-fn profiles_of(installs: [PathBuf; 4], profile: &str) -> Vec<PathBuf> {
-    let mut dirs: Vec<PathBuf> = Vec::new();
-    for dir in installs.map(|dir| dir.join(PROFILES).join(profile)) {
-        if !dirs.contains(&dir) {
-            dirs.push(dir);
-        }
-    }
-    dirs
 }
 
 pub fn app_log_files() -> Result<Launches, String> {
@@ -166,31 +122,5 @@ mod tests {
         let homeless = resolve_override_or_platform_home(None, None, "XDG_CONFIG_HOME", ".config")
             .unwrap_err();
         assert!(homeless.contains("XDG_CONFIG_HOME"), "{homeless}");
-    }
-
-    #[test]
-    fn a_profiles_folders_are_each_install_folders_once() {
-        let support = PathBuf::from("/Users/p/Library/Application Support/ducktape");
-        let logs = PathBuf::from("/Users/p/Library/Logs/ducktape");
-        let caches = PathBuf::from("/Users/p/Library/Caches/ducktape");
-        let installs = [
-            support.clone(),
-            support.clone(),
-            logs.clone(),
-            caches.clone(),
-        ];
-        let profile = |dir: &PathBuf| dir.join("profiles").join("home-net-3f2a");
-        assert_eq!(
-            profiles_of(installs, "home-net-3f2a"),
-            vec![profile(&support), profile(&logs), profile(&caches)]
-        );
-    }
-
-    #[test]
-    fn a_profile_name_is_one_plain_folder_name() {
-        assert!(a_profile_name("duckpond-725bcad1"));
-        for refused in ["", ".", "..", ".hidden", "a/b", "a b"] {
-            assert!(!a_profile_name(refused), "{refused:?}");
-        }
     }
 }

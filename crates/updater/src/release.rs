@@ -1,6 +1,6 @@
 //! The release signature: an ed25519 key signs `RELEASE_NS ‖ manifest bytes`, so it means a release and nothing else.
 //! All it binds is inside the signed body (`channel` and `sequence` too); where the files are served from is not trusted.
-//! [`RELEASE_KEY`] is never edited: a new key takes over through a signed handover ([`crate::keys`]).
+//! [`RELEASE_KEY`] is the publisher's (`publisher.env`) and never edited under installs that are out: a new key takes over through a signed handover ([`crate::keys`]).
 
 use std::fmt;
 use std::str::FromStr;
@@ -20,10 +20,10 @@ pub const NODE_RELEASE_NS: &[u8] = b"ducktape:node-release";
 
 pub const HANDOVER_NS: &[u8] = b"ducktape:release-key-handover";
 
-pub const RELEASE_KEY: PublicKey = PublicKey([
-    0x37, 0x21, 0x17, 0x18, 0x04, 0x41, 0x1e, 0x59, 0x32, 0x81, 0x78, 0xff, 0x23, 0x46, 0x8b, 0xd7,
-    0x57, 0x3b, 0x9c, 0x15, 0xc8, 0xdb, 0xaf, 0x63, 0x12, 0xb5, 0x46, 0x11, 0x27, 0x73, 0xda, 0x87,
-]);
+pub const RELEASE_KEY: PublicKey = PublicKey(
+    hex_to_array(publisher::RELEASE_KEY)
+        .expect("publisher.env names no release key: 64 hex digits"),
+);
 
 /// A release-signing public key: 32 raw ed25519 bytes, hex on the wire.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -269,11 +269,8 @@ mod tests {
     }
 
     #[test]
-    fn the_pinned_key_is_the_release_jobs_public_half() {
-        assert_eq!(
-            RELEASE_KEY.to_string(),
-            "3721171804411e59328178ff23468bd7573b9c15c8dbaf6312b546112773da87"
-        );
+    fn the_pinned_key_is_the_publishers() {
+        assert_eq!(RELEASE_KEY.to_string(), publisher::RELEASE_KEY);
     }
 
     #[test]

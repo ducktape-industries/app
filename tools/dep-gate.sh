@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # The dependency-direction gate (wasm-mobile SPEC §3.4): the host core names
 # no shell, OS, or runtime crate other than wasmtime; the phone shell names
-# no desktop; no wasmtime on iOS; at most one gpui-pre fork rev; one programs rev; bans and
+# no desktop; no wasmtime on iOS; one publisher; one programs rev; bans and
 # licenses; no program's own crate outside tests. Every row prints PASS or FAIL with what it found; a row whose
 # command errors (a file it cannot read, a tool that fails) prints FAIL, never
 # an empty, passing result, and a FAIL fails the script. Rows whose subject
-# does not exist yet (the phone crate, the views lock) say SKIP.
+# does not exist yet (the phone crate) say SKIP.
 #
 # The gates workflow's first job runs it after tools/dep-gate-test.sh, and the
 # TestFlight archive before it builds; by hand, from the repository root:
@@ -138,17 +138,20 @@ else
     pass "the workspace describe entry enables no host feature"
 fi
 
-# Row 5: at most one fork rev across the gpui-pre [patch.crates-io] entries;
-# none when gpui-pre comes from crates.io.
-if ! revs=$(hits grep -E '(github\.com/ducktape-industries|duck://duckpond-725bcad1/forge)/gpui-pre"' Cargo.toml | hits grep -oE 'rev = "[0-9a-f]+"' | sort -u | wc -l); then
-    fail "Cargo.toml could not be read for gpui-pre fork revs"
-elif [ "$revs" -le 1 ]; then
-    pass "$revs gpui-pre fork rev in Cargo.toml (at most one)"
+# Row 5: who publishes is said in publisher.env alone. A copy of an address, the key or the team elsewhere
+# would keep naming us in a build another publisher made. What Apple's testers and reviewers are told is
+# one publisher's from its first word to its last, and no build reads it.
+if ! said=$(hits sed -n 's/^[A-Z_]*=//p' publisher.env) || [ -z "$said" ]; then
+    fail "publisher.env could not be read for who publishes"
+elif ! copies=$(printf '%s\n' "$said" | hits git grep -lF -f - -- ':!publisher.env' ':!*.md' ':!phone/ios/testflight/external.json' ':!vendor/'); then
+    fail "the sources could not be read for copies of publisher.env (git grep failed)"
+elif [ -z "$copies" ]; then
+    pass "publisher.env alone says who publishes"
 else
-    fail "$revs gpui-pre fork revs in Cargo.toml"
+    fail "a value of publisher.env stands elsewhere too; read it from there: $(printf '%s ' $copies)"
 fi
 
-# Row 6: one programs rev in every programs entry (and the views lock).
+# Row 6: one programs rev in every programs entry.
 if ! revs=$(hits grep -E '(github\.com/ducktape-industries|duck://duckpond-725bcad1/forge)/programs"' Cargo.toml crates/*/Cargo.toml | hits grep -oE 'rev = "[0-9a-f]+"' | sort -u); then
     fail "the manifests could not be read for programs revs"
 elif ! count=$(printf '%s\n' "$revs" | hits grep -c .); then
@@ -157,20 +160,6 @@ elif [ "$count" -eq 1 ]; then
     pass "one programs rev across every manifest ($(printf '%s' "$revs" | grep -oE '[0-9a-f]{8}' | head -1))"
 else
     fail "$count programs revs across the manifests: $(printf '%s ' $revs)"
-fi
-if [ -f phone/views.lock ]; then
-    manifest_revs=$(printf '%s\n' "$revs" | sed -n 's/^rev = "\([0-9a-f]*\)"$/\1/p')
-    if ! lock_revs=$(hits grep -oE '[0-9a-f]{40}' phone/views.lock | sort -u); then
-        fail "phone/views.lock could not be read"
-    elif [ -z "$lock_revs" ]; then
-        fail "phone/views.lock names no programs rev"
-    elif [ "$lock_revs" = "$manifest_revs" ]; then
-        pass "phone/views.lock is at the manifests' programs rev"
-    else
-        fail "phone/views.lock names $(printf '%s ' $lock_revs)where the manifests name $(printf '%s ' $manifest_revs)"
-    fi
-else
-    skip "phone/views.lock does not exist yet (row 6, lock half)"
 fi
 
 # Row 7: bans and licenses.

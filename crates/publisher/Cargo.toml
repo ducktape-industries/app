@@ -1,0 +1,9 @@
+# ducktape-publisher: who publishes this app, `publisher.env` at the repository's root, as constants for every crate
+# that names one of its addresses, its release key or its Apple team.
+
+[package]
+name = "ducktape-publisher"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish = false

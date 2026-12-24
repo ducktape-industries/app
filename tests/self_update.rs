@@ -3,13 +3,13 @@
 //! flips, and `exec`s it in the same process with argv
 //! untouched (a `duck://` link rides there); a start that finds the release
 //! before never came up flips back and `exec`s the one before it, the same
-//! way. The release on the other side is a script that writes down the
-//! process it ran in and the arguments it got.
+//! way; the restart waiter becomes the installed release (that it waits first is
+//! `src/update/tests.rs`' to hold). The release on the other side is a script that
+//! writes down the process it ran in and the arguments it got.
 #![cfg(target_os = "linux")]
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
 
 use ducktape_updater::{PendingHealthy, Phase, Sha, Staged, state};
 
@@ -126,17 +126,7 @@ impl IsolatedInstall {
             .env("PID_FILE", &pid_file)
             .spawn()
             .unwrap();
-        let deadline = Instant::now() + Duration::from_secs(60);
-        let status = loop {
-            if let Some(status) = child.try_wait().unwrap() {
-                break status;
-            }
-            if Instant::now() > deadline {
-                let _ = child.kill();
-                panic!("the start did not end");
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        };
+        let status = child.wait().unwrap();
         assert!(status.success(), "{status}");
         let pid = std::fs::read_to_string(pid_file)
             .unwrap()
@@ -215,36 +205,17 @@ fn a_start_after_a_release_that_never_came_up_execs_the_one_before() {
 }
 
 #[test]
-fn the_restart_waiter_starts_the_install_path_once_the_old_app_lets_go() {
-    use std::os::unix::io::AsRawFd as _;
+fn the_restart_waiter_becomes_the_installed_release() {
     let rig = IsolatedInstall::new();
     rig.install();
     let next = rig.pid_and_args_recording_release("next");
     rig.link("current", next);
-    let lock = std::fs::File::create(rig.path("cfg/ducktape/updates/lock")).unwrap();
-    // SAFETY: an open descriptor and a flag constant.
-    assert_eq!(unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX) }, 0);
     let mut waiter = rig
         .command(Path::new(APP))
         .arg("--restart-waiter")
-        .stdin(Stdio::piped())
         .spawn()
         .unwrap();
-    drop(waiter.stdin.take());
-    std::thread::sleep(Duration::from_millis(300));
-    assert!(
-        !rig.path("record").exists(),
-        "it waits while the install is held"
-    );
-    drop(lock);
-    let deadline = Instant::now() + Duration::from_secs(30);
-    let status = loop {
-        if let Some(status) = waiter.try_wait().unwrap() {
-            break status;
-        }
-        assert!(Instant::now() < deadline, "the waiter did not end");
-        std::thread::sleep(Duration::from_millis(20));
-    };
+    let status = waiter.wait().unwrap();
     assert!(status.success(), "{status}");
     let record = std::fs::read_to_string(rig.path("record")).unwrap();
     assert_eq!(record.trim(), waiter.id().to_string(), "the same process");

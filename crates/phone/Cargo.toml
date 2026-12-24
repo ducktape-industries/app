@@ -34,6 +34,7 @@ call = ["ducktape-host/call", "ducktape-av/call"]
 recovery = ["ducktape-host/recovery"]
 
 [dependencies]
+publisher = { package = "ducktape-publisher", path = "../publisher" }
 ducktape-artifact-fence.workspace = true
 # the host's runner is the phone's own pick (`os::runner`): wasmtime below,
 # JavaScriptCore on iOS, where no wasmtime is linked
@@ -42,7 +43,6 @@ noded-client = { path = "../noded-client" }
 mldsa.workspace = true
 zeroize.workspace = true
 rt = { package = "ducktape-rt", path = "../rt" }
-# `abi::BlobId`, which `OsServices::bundled_view` names
 abi.workspace = true
 design.workspace = true
 tracing.workspace = true

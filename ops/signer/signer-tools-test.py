@@ -165,7 +165,7 @@ for platform, path in archives:
     data = Path(path).read_bytes()
     sha = hashlib.sha256(data).hexdigest()
     name = f"Release-{platform}-{sha}.tar.gz"
-    artifacts[platform] = {"sha256": sha, "size": len(data), "url": f"https://dl.ducktape.industries/app/{name}"}
+    artifacts[platform] = {"sha256": sha, "size": len(data), "url": f"https://downloads.test/app/{name}"}
     (out / name).write_bytes(data)
     names.append(name)
     files.append({"path": f"{flags['--record'].rstrip('/')}/{sha}/{name}", "from": f"{out.name}/{name}"})
@@ -174,7 +174,7 @@ for platform, path in installers:
     data = Path(path).read_bytes()
     sha = hashlib.sha256(data).hexdigest()
     name = f"Release-{platform}-{sha}.{path.rsplit('.', 1)[1]}"
-    signed_installers[platform] = {"sha256": sha, "size": len(data), "url": f"https://dl.ducktape.industries/app/{name}"}
+    signed_installers[platform] = {"sha256": sha, "size": len(data), "url": f"https://downloads.test/app/{name}"}
     (out / name).write_bytes(data)
     names.append(name)
 manifest = {"schema": 1, "channel": channel, "sequence": int(flags["--sequence"]), "artifacts": artifacts}
@@ -198,6 +198,7 @@ class Rig:
         for tool in ("developer-id.sh", "release-manifest.sh", "r2-mirror.sh", "download-page.py", "ducktape-mirror.sh", "testflight.sh",
                      "r2.sh", "announce.sh", "announce.py"):
             shutil.copy(HERE / tool, self.repo / "ops" / "signer" / tool)
+        (self.repo / "publisher.env").write_text("# who\nDOWNLOADS=https://downloads.test\nSITE=https://site.test\nAPPLE_TEAM=TEAM123\n")
         sign = self.repo / "ops" / "sign-app-macos.sh"
         sign.write_text(LOGGING + "\nlog('sign-app-macos', profile=Path(os.environ['DUCKTAPE_PROVISIONING_PROFILE']).read_text())\n"
                         "Path(sys.argv[2]).write_text('dmg')\n(Path(sys.argv[1]) / 'Contents' / 'signed').write_text('yes')\n")
@@ -337,7 +338,7 @@ class ReleaseWorkflows(unittest.TestCase):
             ids = {job["id"] for job in jobs}
             for job in jobs:
                 asked = [value for value in job.get("env", {}).values() if "://" in value]
-                elsewhere = [url for url in asked if not url.startswith("https://dl.ducktape.industries/")]
+                elsewhere = [url for url in asked if not url.startswith("https://downloads.test/")]
                 self.assertEqual(elsewhere, [], f"{workflow}'s {job['id']}: a release serves every network, so only the mirror it publishes to is asked")
                 self.assertLessEqual(set(job.get("needs", [])), ids, f"{workflow}'s {job['id']} needs a job that is not there")
 
@@ -527,7 +528,7 @@ class Mirror(unittest.TestCase):
             self.assertIn(f'href="{manifest["artifacts"][platform]["url"]}"', text)
         self.assertIn(manifest["artifacts"]["macos-aarch64"]["sha256"], text)
         self.assertIn('id="app-development"', text, "the other channel, as the mirror holds it")
-        self.assertIn(f'href="https://dl.ducktape.industries/app/Ducktape-{"ab" * 32}-macos-aarch64.tar.gz"', text,
+        self.assertIn(f'href="https://downloads.test/app/Ducktape-{"ab" * 32}-macos-aarch64.tar.gz"', text,
                       "a channel file published before urls, linked by the mirror's name")
 
     def test_the_page_leaves_out_a_channel_whose_archives_do_not_answer(self):
@@ -540,7 +541,7 @@ class Mirror(unittest.TestCase):
 
     def test_the_page_lists_the_node_release_by_the_urls_its_release_json_names(self):
         self.rig.published("stable")
-        url = "https://dl.ducktape.industries/ducktape/ducktape-linux-x86_64"
+        url = "https://downloads.test/ducktape/ducktape-linux-x86_64"
         node = {"commit": "dde292a4" * 5, "time": 1792400000, "binaries": {"linux-x86_64": {"url": url, "sha256": "cd" * 32, "size": 9}}}
         ran = self.rig.run("r2-mirror.sh", SIGNER_ENV_CHANNEL="stable", STUB_MIRRORED="1792499999", STUB_NODE_RELEASE=json.dumps(node))
         self.assertEqual(ran.returncode, 0, said(ran))
@@ -558,8 +559,8 @@ class Mirror(unittest.TestCase):
         self.assertEqual(ran.returncode, 0, said(ran))
         text = Path(self.rig.entries("aws")[3]["argv"][2]).read_text()
         for platform in DUCKTAPE_PLATFORMS:
-            self.assertIn(f'href="https://dl.ducktape.industries/ducktape/ducktape-{platform}"', text)
-            self.assertIn(f'href="https://dl.ducktape.industries/ducktape/development/ducktape-{platform}"', text)
+            self.assertIn(f'href="https://downloads.test/ducktape/ducktape-{platform}"', text)
+            self.assertIn(f'href="https://downloads.test/ducktape/development/ducktape-{platform}"', text)
 
     def test_a_failed_upload_leaves_the_channel_file_unsent_so_a_rerun_mirrors_it_all(self):
         self.rig.published("stable")
@@ -640,7 +641,7 @@ class DucktapeMirror(unittest.TestCase):
         for platform in DUCKTAPE_PLATFORMS:
             for kind, key in (("ducktape", "binaries"), ("halo", "halo"), ("ducktape-found", "found")):
                 body = (self.rig.inputs / platform / f"{kind}-{platform}").read_bytes()
-                named = {"url": f"https://dl.ducktape.industries/ducktape/{kind}-{platform}",
+                named = {"url": f"https://downloads.test/ducktape/{kind}-{platform}",
                          "sha256": hashlib.sha256(body).hexdigest(), "size": len(body)}
                 if kind != "ducktape-found":
                     named["blob"] = hashlib.sha256(f"core {len(body)}".encode() + b"\0" + body).hexdigest()
@@ -966,7 +967,7 @@ class TestFlight(unittest.TestCase):
 
 
 def channel_file(sequence):
-    artifacts = {"macos-aarch64": {"sha256": "ab" * 32, "size": 1, "url": f"https://dl.ducktape.industries/app/Release-{sequence}.tar.gz"}}
+    artifacts = {"macos-aarch64": {"sha256": "ab" * 32, "size": 1, "url": f"https://downloads.test/app/Release-{sequence}.tar.gz"}}
     release = {"display": "0.1.0+c0ffeec"}
     return json.dumps({"manifest": json.dumps({"sequence": sequence, "release": release, "artifacts": artifacts}), "signature": "00"})
 

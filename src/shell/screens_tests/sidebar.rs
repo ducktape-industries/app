@@ -1,6 +1,6 @@
 //! The sidebar (SPEC §5): the column seats the sidebar role's view and draws
-//! no rows of its own; where its dot and its menus land. Its audit is
-//! `gate.rs`' rows, a dialog over it `root_tests.rs`'.
+//! no rows of its own; where its dot and its menus land. A dialog over it is
+//! `root_tests.rs`'.
 use super::*;
 use crate::shell::PaneMessage;
 use crate::shell::entities::Entities;

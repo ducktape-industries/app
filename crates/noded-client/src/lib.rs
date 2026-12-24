@@ -23,7 +23,6 @@ pub mod join;
 pub mod keyring;
 pub mod landing;
 mod net;
-pub mod oauth;
 pub mod relay;
 mod session;
 #[cfg(not(target_family = "wasm"))]
@@ -162,6 +161,14 @@ impl Error {
         }
     }
 
+    /// Nothing came back that a node or anything else wrote, whatever words the transport has for it.
+    pub fn unanswered(&self) -> bool {
+        matches!(
+            self,
+            Error::Unreachable(_) | Error::Offline(_) | Error::Transport(_)
+        )
+    }
+
     pub fn refused_by_the_node(&self) -> bool {
         matches!(self, Error::Refused(_))
     }
@@ -180,7 +187,7 @@ impl Asked {
     pub fn said(self) -> Phrase {
         match self {
             Asked::Unsigned(refused) => refused.0,
-            Asked::Node(error) => identity::node_error(&error),
+            Asked::Node(error) => error.said(),
         }
     }
 
@@ -787,10 +794,6 @@ impl Client {
         self.post_raw(route::CATALOG_PUT, opening).await
     }
 
-    pub async fn consent(&self, frame: Vec<u8>) -> Result<wire::Consented> {
-        self.post_raw(route::CONSENT, frame).await
-    }
-
     pub async fn lane_call(&self, call: &wire::LaneCall) -> Result<Vec<u8>> {
         self.read_post(route::LANE_CALL, call).await
     }
@@ -1166,10 +1169,10 @@ pub(crate) fn refusal(status: u16, plain: bool, body: &[u8]) -> Error {
 
 /// A key that signs with fixed bytes, for the tests that read a frame's
 /// shape, not its proof.
-#[cfg(test)]
+#[cfg(all(test, not(target_family = "wasm")))]
 pub(crate) struct FixedSigner;
 
-#[cfg(test)]
+#[cfg(all(test, not(target_family = "wasm")))]
 impl Signer for FixedSigner {
     fn scheme(&self) -> abi::Scheme {
         abi::Scheme::Ed25519

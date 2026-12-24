@@ -13,7 +13,7 @@ use keyscheme::KeyScheme;
 use sha2::{Digest as _, Sha256};
 
 #[cfg(feature = "passkey")]
-use noded_client::identity::{account_by_number, admission, ask, node_error, submit};
+use noded_client::identity::{account_by_number, admission, ask, submit};
 use noded_client::relay::url_encode;
 #[cfg(feature = "passkey")]
 use noded_client::wire::{Body, FRAME_NAMESPACE, Frame, Tip, salt};
@@ -330,12 +330,12 @@ pub async fn create_account(
     let anchor = client
         .status()
         .await
-        .map_err(|error| node_error(&error))?
+        .map_err(|error| error.said())?
         .anchor();
     let target = client
         .bound(abi::role::IDENTITY)
         .await
-        .map_err(|error| node_error(&error))?;
+        .map_err(|error| error.said())?;
     let body = passkey_body(&passkey, network, anchor, &target, abi::encode(&add));
     let assertion = asserted(
         keyscheme::webauthn_challenge(FRAME_NAMESPACE, &body.preimage()),
@@ -348,7 +348,8 @@ pub async fn create_account(
             "방금 만든 패스키가 아닙니다. 새로 만든 것을 고르세요.",
         )
     })?;
-    submit(client, frame.encode()).await.map(drop)
+    submit(client, frame.encode()).await?;
+    Ok(())
 }
 
 #[cfg(feature = "passkey")]
@@ -429,7 +430,7 @@ fn passkey_frame(body: Body, assertion: &Assertion) -> Option<Frame> {
 
 #[cfg(feature = "passkey")]
 async fn genesis_of(client: &RpcClient, seat: &NetworkSeat) -> Result<[u8; 32], Phrase> {
-    let status = (client.status().await).map_err(|error| node_error(&error))?;
+    let status = (client.status().await).map_err(|error| error.said())?;
     super::networks::told_apart(&status.network, &status.genesis)?;
     match crate::runtime::chain_of(&status) == seat.chain() {
         true => Ok(status.genesis),

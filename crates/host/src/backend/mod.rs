@@ -68,10 +68,9 @@ pub fn device_invite(_: &str) -> Option<(Vec<u8>, String)> {
 #[cfg(any(test, feature = "test-support"))]
 pub use networks::records_of;
 pub use networks::{
-    Holder, NetworkPlace, NetworkRecord, NodeRecord, RecentEndpoint, add_networks, forget_endpoint,
-    has_address, keyring_of, load_verification, move_network, named, networks, networks_in,
-    note_account, note_endpoint, placed, recent_endpoints, recent_of, save_halo_on,
-    save_verification, without_networks,
+    Holder, NetworkPlace, NetworkRecord, NodeRecord, RecentEndpoint, forget_endpoint, has_address,
+    keyring_of, load_verification, move_network, named, networks, networks_in, note_account,
+    note_endpoint, placed, recent_endpoints, recent_of, save_halo_on, save_verification,
 };
 pub(crate) use networks::{load_opened, moves as network_moves, save_notices, save_opened};
 #[cfg(feature = "ui")]
@@ -98,12 +97,12 @@ pub use spotlight_recent::{RecentRow, SpotlightRecent, load_spotlight_recent, no
 
 use std::path::Path;
 
-use ducktape_locale::{Phrase, Tongue, phrase};
+use ducktape_locale::{Phrase, Tongue};
 use view_wire::methods::refusal;
 
 /// The live auth page. Its host IS the RP ID every passkey is scoped to,
 /// and its relay carries a device join.
-pub const AUTH_PAGE: &str = "https://auth.ducktape.industries/";
+pub use publisher::AUTH_PAGE;
 
 /// The auth page this build talks to: `DUCKTAPE_AUTH_PAGE`, else the live one.
 pub fn auth_page() -> String {
@@ -166,31 +165,11 @@ pub fn refused(error: noded_client::Error) -> view_wire::Error {
     }
 }
 
-/// A sentence for the person, off what reading this device's key answered.
-pub fn user_error(message: String) -> Phrase {
-    let password_refused = message.contains("corrupt or wrong password");
-    if password_refused {
-        return phrase("Wrong password.", "암호가 틀렸습니다.");
-    }
-    if message.contains("`ducktape ") {
-        return phrase(
-            "This device's key needs attention: try again, or read without a key.",
-            "이 기기의 키를 확인해야 합니다. 다시 시도하거나 키 없이 읽으세요.",
-        );
-    }
-    phrase(
-        format!("This device's key could not be read: {message}"),
-        format!("이 기기의 키를 읽지 못했습니다: {message}"),
-    )
-}
-
 /// A sentence for a connection attempt that never reached a node at
-/// `host`: the common shapes are `noded_client::words::unreachable`'s, in
-/// this device's noun; any other is `noded_client::identity::node_error`'s.
+/// `host`, in this device's noun, or what the node there said.
 pub fn connect_error(host: &Phrase, error: &noded_client::Error) -> Phrase {
     let device = crate::contract::os().facts().device_noun.into();
-    noded_client::words::unreachable(host, &error.to_string(), &device)
-        .unwrap_or_else(|| noded_client::identity::node_error(error))
+    noded_client::words::unreachable(host, error, &device).unwrap_or_else(|| error.said())
 }
 
 /// Reads a device file through `parse`. A missing file is `Ok(None)`. A file
@@ -229,22 +208,4 @@ pub fn unreadable_for_test(path: &Path) -> bool {
         );
     }
     refused
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn user_error_never_lets_a_cli_command_through() {
-        assert_eq!(
-            *user_error("no wallet — run `ducktape wallet new <name>` first".into())
-                .of(Tongue::English),
-            "This device's key needs attention: try again, or read without a key."
-        );
-        assert_eq!(
-            *user_error("corrupt or wrong password".into()).of(Tongue::Korean),
-            "암호가 틀렸습니다."
-        );
-    }
 }

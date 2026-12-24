@@ -139,11 +139,6 @@ pub trait OsServices: Send + Sync + 'static {
     fn facts(&self) -> OsFacts;
     /// Values that differ by device and have a measured owner (SPEC §4.5).
     fn limits(&self) -> Limits;
-    /// The view section the app ships for the roster's blob `blob` (the
-    /// phone's `views.lock`, SPEC §4.7), read on a loader thread in place
-    /// of a fetch. `None` on the desktop, which ships no view. The roster
-    /// decides what runs: a miss is a fetch, never a refusal.
-    fn bundled_view(&self, blob: &::abi::BlobId) -> Option<Vec<u8>>;
     /// `invite.create`: mint with the node key of a node THIS device runs
     /// (the desktop reads it out of the node's workspace). `None` on a host
     /// that runs no node: the kernel refuses `invite_unsupported` with
@@ -670,7 +665,7 @@ pub trait Files: Send + Sync {
         Box::new(|| {})
     }
     /// The files a drop delivered as `paths` where the shell holds them; `None` opens them from disk.
-    fn dropped(&self, paths: &[PathBuf]) -> Option<Result<Vec<Box<dyn Picked>>, String>> {
+    fn dropped(&self, paths: &[PathBuf]) -> Option<Result<Vec<Box<dyn Picked>>, Phrase>> {
         let _ = paths;
         None
     }
@@ -921,9 +916,6 @@ pub struct OsFacts {
     /// reads (`render::key_os`), take the Command key as the primary
     /// modifier (macOS) or Control (everywhere else).
     pub mac_modifiers: bool,
-    /// What `getrusage`'s `ru_maxrss` counts in: bytes on macOS, kibibytes
-    /// elsewhere.
-    pub rss_unit: u64,
     /// Touch is the primary pointer: targets, long presses, no hover.
     pub touch_first: bool,
     /// The OS's own text interaction owns touch editing in the focused
@@ -1174,7 +1166,7 @@ pub fn install(os: Arc<dyn OsServices>) {
 }
 
 /// What Ducktape keeps about a person, where, and how to have it removed.
-pub const PRIVACY_POLICY: &str = "https://ducktape.industries/privacy/";
+pub use publisher::PRIVACY_POLICY;
 
 /// Opens a web page outside the app: by the installed services where they
 /// open it, else by the platform.
@@ -1970,7 +1962,6 @@ pub mod testing {
         fn facts(&self) -> OsFacts {
             OsFacts {
                 mac_modifiers: false,
-                rss_unit: 1024,
                 touch_first: TOUCH_FIRST.get(),
                 os_edits_touched_text: OS_EDITS_TOUCHED_TEXT.get(),
                 device_label: "Test",
@@ -1996,10 +1987,6 @@ pub mod testing {
                 revives: REVIVES.get(),
                 snapshot_to_disk: SNAPSHOT_TO_DISK.get(),
             }
-        }
-
-        fn bundled_view(&self, _: &::abi::BlobId) -> Option<Vec<u8>> {
-            None
         }
 
         fn mint_invite(&self, _: MintInvite) -> Option<Minted> {

@@ -43,8 +43,7 @@ pub(crate) mod teardown;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use app_dirs::{
-    app_log_files, app_log_path, cache_dir, config_dir, config_is_default, data_dir, profile_dirs,
-    profile_names,
+    app_log_files, app_log_path, cache_dir, config_dir, config_is_default, data_dir,
 };
 pub(crate) use ducktape_host::backend::*;
 #[cfg(not(target_arch = "wasm32"))]

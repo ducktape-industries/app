@@ -84,9 +84,8 @@ keeps metered code under, and moves with every change to what the pass
 makes, so an older pass's code is never served.
 
 Map: `src/lib.rs` is the rewrite; `accepts.rs` is the rule a module must
-pass; `main.rs` is the command
-(`view-meter <in.wasm> <out.wasm> <view_bytes>`); `tests/` is the runner
-equivalence gate against wasmtime (SPEC §13.3 (a)).
+pass; `tests/` is the runner equivalence gate against wasmtime
+(SPEC §13.3 (a)).
 
 The rewrite streams: it never holds the module as a tree. A first read
 keeps the few small sections the pass adds to and meters each body,

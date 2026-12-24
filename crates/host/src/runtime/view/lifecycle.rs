@@ -1,4 +1,5 @@
 use super::*;
+use crate::contract::Entries;
 use ducktape_locale::{Phrase, Tongue, Words, phrase};
 use noded_client::words;
 use view_wire::methods::Method as _;
@@ -34,8 +35,7 @@ impl View {
     /// A view comes from the roster's `code` for `program` on the connected
     /// node — nothing else, so with no node there is nothing to load yet,
     /// and no file is ever opened for it unless the developer's override
-    /// ([`override_views_from`]) supplies one, or the app ships it
-    /// (`OsServices::bundled_view`, read in place of a fetch). A seat no
+    /// ([`override_views_from`]) supplies one. A seat no
     /// pane holds yet (instance 0) stops at the compiled code under
     /// `Preload::Compile`: `Compiled`, its manifest read, nothing
     /// instantiated or run; the pane that claims it starts that code
@@ -124,25 +124,18 @@ impl View {
         let key = crate::perf::Key::View { program, instance };
         let show = |stage: Slot| lock(mounted).show(generation, stage);
         let fetched = Instant::now();
-        let bundled = crate::contract::os().bundled_view(&blob);
-        let bytes = match bundled {
-            // the app ships the view section this blob holds: no fetch
-            Some(view_bytes) => Ok(Some((view_bytes.into(), "bundle"))),
-            None => {
-                let fetching = || {
-                    show(Slot::Fetching {
-                        received: 0,
-                        total: None,
-                    })
-                };
-                match &asked_of.components {
-                    Some(components) => {
-                        let view = crate::backend::views::Component::View;
-                        components.one(blob, bare, view, |_| fetching()).await
-                    }
-                    None => crate::backend::views::view_of(client, &blob, bare, fetching).await,
-                }
+        let fetching = || {
+            show(Slot::Fetching {
+                received: 0,
+                total: None,
+            })
+        };
+        let bytes = match &asked_of.components {
+            Some(components) => {
+                let view = crate::backend::views::Component::View;
+                components.one(blob, bare, view, |_| fetching()).await
             }
+            None => crate::backend::views::view_of(client, &blob, bare, fetching).await,
         };
         timing.fetch = fetched.elapsed();
         crate::perf::record(key, "fetch", timing.fetch.as_micros() as u64);
@@ -165,7 +158,6 @@ impl View {
         crate::perf::count(
             key,
             match from {
-                "bundle" => "fetch.bundle",
                 "disk" => "fetch.disk",
                 _ => "fetch.node",
             },
@@ -319,7 +311,7 @@ impl View {
             view.listing.clone(),
             shown,
             connection.clone(),
-            None,
+            false,
         )
         .await
         .map_err(Failure::Refused)?;
@@ -1028,7 +1020,7 @@ impl View {
         };
         let seat = SeatId(program, 0);
         now(Self::seated(
-            seat, runner, code, listing, shown, connection, None,
+            seat, runner, code, listing, shown, connection, false,
         ))
     }
 
@@ -1048,17 +1040,16 @@ impl View {
         listing: Listing,
         shown: &str,
         connection: Connection,
-        notifier: Option<crate::contract::Entries>,
+        notifier: bool,
     ) -> Result<Self, Phrase> {
-        let (land, landing) = match notifier {
-            Some(_) => Landing::channel(),
-            None => Landing::reading_frames(),
+        let (entries, (land, landing)) = match notifier {
+            true => (Entries::Notifier, Landing::channel()),
+            false => (Entries::View, Landing::reading_frames()),
         };
         #[cfg(feature = "door")]
         let call = crate::runtime::seat::past_a_slice::Call::of(instance);
         #[cfg(feature = "door")]
         let land = land.watched(call.clone());
-        let entries = notifier.unwrap_or(crate::contract::Entries::View);
         runner.instantiate(code, SeatId(program, instance), entries, land);
         let running = match landing.recv().await {
             Ok(Landed::Seated(running)) => running,

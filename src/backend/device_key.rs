@@ -583,7 +583,7 @@ mod keychain {
     use security_framework_sys::keychain_item::{SecItemAdd, SecItemCopyMatching, SecItemDelete};
     use zeroize::Zeroizing;
 
-    const RELEASE_SIGNING_TEAM: &str = "8464KRUNQG";
+    const RELEASE_SIGNING_TEAM: &str = publisher::APPLE_TEAM;
 
     #[link(name = "LocalAuthentication", kind = "framework")]
     unsafe extern "C" {}

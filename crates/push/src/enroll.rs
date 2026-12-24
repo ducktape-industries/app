@@ -222,7 +222,7 @@ pub(crate) async fn reach(url: String) -> Settled<Reached> {
     };
     let found = identity::account_of_key(&client, network, key.clone(), &*reader)
         .await
-        .map_err(Failed::Missed)?;
+        .map_err(|missed| Failed::Missed(missed.into()))?;
     Ok(Reached {
         account: found.map(|(number, _)| number),
         key: hex_encode(&key),

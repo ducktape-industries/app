@@ -1,6 +1,7 @@
 //! The browser's file dialogs: a pick through a hidden file input answering handles over each `File`, read a slice
 //! at a time from its stream, and a keep folding its parts into one `Blob` that a download link hands the person.
 use ducktape_host::contract::{Files, KeepDone, Parts, PickDone, Picked, Unkeep};
+use ducktape_host::locale::{Phrase, phrase};
 use futures::channel::oneshot;
 use futures::future::Either;
 use futures::{FutureExt as _, StreamExt as _};
@@ -264,14 +265,20 @@ impl Files for WebFiles {
         }
     }
 
-    fn dropped(&self, paths: &[PathBuf]) -> Option<Result<Vec<Box<dyn Picked>>, String>> {
+    fn dropped(&self, paths: &[PathBuf]) -> Option<Result<Vec<Box<dyn Picked>>, Phrase>> {
         Some(
             paths
                 .iter()
                 .map(|path| {
                     gpui_kit::web::take_dropped_file(path)
                         .map(|file| Box::new(WebPicked::held(file)) as Box<dyn Picked>)
-                        .ok_or_else(|| format!("{} is no longer held", path.display()))
+                        .ok_or_else(|| {
+                            let name = path.file_name().unwrap_or_default().to_string_lossy();
+                            phrase(
+                                format!("{name} could not be opened. Drop it again."),
+                                format!("{name}을(를) 열지 못했습니다. 다시 끌어다 놓으세요."),
+                            )
+                        })
                 })
                 .collect(),
         )

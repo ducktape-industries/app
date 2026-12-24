@@ -94,5 +94,5 @@ pub(crate) fn of(base: &str) -> Option<Held> {
         .cloned()
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_family = "wasm")))]
 mod tests;

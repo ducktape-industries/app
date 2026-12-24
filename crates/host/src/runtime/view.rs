@@ -258,10 +258,10 @@ pub(super) struct View {
     /// A replacement's first tree is in `frame` with its requests still
     /// to dispatch — the first redraw does that, without another tick.
     pub staged: bool,
-    /// A program's notifier, not a pane's view (`runtime::notifier`), and
-    /// the entries it is seated by: no tree, ticked with answers and
-    /// answering a turn (`wire::notifier`), never on the window thread.
-    pub(crate) notifier: Option<crate::contract::Entries>,
+    /// A program's notifier, not a pane's view (`runtime::notifier`): no
+    /// tree, ticked with answers and answering a turn (`wire::notifier`),
+    /// never on the window thread.
+    pub(crate) notifier: bool,
     /// The route this view last named as the one it shows (`host.showing`),
     /// which `host.screen` lists while the view is on screen.
     pub(crate) showing: Option<String>,

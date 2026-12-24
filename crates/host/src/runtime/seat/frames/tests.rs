@@ -397,7 +397,7 @@ fn a_frame_out_of_sight_is_hidden_keeps_its_seat_and_shows_it_again_until_its_em
 }
 
 #[test]
-fn only_links_notices_and_host_places_pass_up_from_a_frame() {
+fn only_links_notices_failures_and_host_places_pass_up_from_a_frame() {
     let passes = [
         Intent::OpenLink("l".into()),
         Intent::OpenWindow("l".into()),
@@ -405,6 +405,7 @@ fn only_links_notices_and_host_places_pass_up_from_a_frame() {
         Intent::OpenPaneInFront("l".into()),
         Intent::OpenArtifact("l".into()),
         Intent::Notified,
+        Intent::Failed(ducktape_locale::Phrase::as_is("f")),
     ];
     let stays = [
         Intent::Badge(1),

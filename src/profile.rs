@@ -1,6 +1,5 @@
 //! The one running app: the copy holding `<config>/lock`. A later launch hands its arguments
-//! to it over a socket named for the config folder in a short private directory, and a copy an
-//! earlier release opened separately is reached the same way under its profile; a launch the OS
+//! to it over a socket named for the config folder in a short private directory; a launch the OS
 //! made at login finds the app already running and leaves it as it is.
 
 use std::fs::{File, TryLockError};
@@ -17,11 +16,9 @@ use tracing::{info, warn};
 
 const TARGET: &str = "ducktape::app";
 const LOCK: &str = "lock";
-const TAKEN: &[u8] = b"taken";
-const TAKEN_WHOLE: &[u8] = b"taken whole";
+const TAKEN: &[u8] = b"taken whole";
 pub(crate) const READY: &[u8] = b"ready";
 pub(crate) const READY_FD: &str = "DUCKTAPE_READY_FD";
-pub(crate) const PROFILE_FLAG: &str = "--profile";
 
 static HELD: Mutex<Vec<File>> = Mutex::new(Vec::new());
 static READY_PIPE: Mutex<Option<File>> = Mutex::new(None);
@@ -72,21 +69,9 @@ fn own_args() -> Vec<String> {
         .collect()
 }
 
-fn launch_args(args: Vec<String>) -> Vec<String> {
-    let mut rest = Vec::new();
-    let mut args = args.into_iter();
-    while let Some(arg) = args.next() {
-        match arg.as_str() {
-            PROFILE_FLAG => _ = args.next(),
-            _ => rest.push(arg),
-        }
-    }
-    rest
-}
-
 pub(crate) fn launch() -> Launch {
     Launch {
-        args: launch_args(own_args()),
+        args: own_args(),
         activation: ACTIVATION
             .into_iter()
             .find_map(|name| std::env::var(name).ok().filter(|token| !token.is_empty())),
@@ -98,17 +83,6 @@ pub(crate) fn claim(launch: &Launch) -> Result<Claim, String> {
     let config = crate::backend::config_dir()?;
     let sockets = sockets_dir().map_err(|why| why.of(Tongue::English).to_string())?;
     claim_at(&config, &sockets, launch).map_err(|error| format!("{}: {error}", config.display()))
-}
-
-pub(crate) fn of_chain(chain: &str) -> Result<String, String> {
-    chain
-        .parse::<ducklink::ChainId>()
-        .map(|chain| chain.authority())
-        .map_err(|refused| format!("{chain:?} is no chain: {refused}"))
-}
-
-pub(crate) fn socket_of_profile(config: &Path) -> Option<PathBuf> {
-    Some(socket_of(config, &sockets_dir().ok()?))
 }
 
 pub(crate) fn take_ready_pipe() {
@@ -217,45 +191,22 @@ pub(crate) fn claim_at(config: &Path, sockets: &Path, launch: &Launch) -> std::i
     }
 }
 
-pub(crate) fn hand_over(socket: &Path, launch: &Launch) -> Result<(), Phrase> {
-    let said = match ask(socket, launch)? {
-        said if said == TAKEN => ask(socket, &launch.args)?,
-        said => said,
-    };
-    match said == TAKEN || said == TAKEN_WHOLE {
-        true => Ok(()),
-        false => Err(phrase(
-            "it did not take this launch",
-            "이번 실행을 받지 않았습니다",
-        )),
-    }
-}
-
-fn ask(socket: &Path, asked: &impl serde::Serialize) -> Result<Vec<u8>, Phrase> {
+fn hand_over(socket: &Path, launch: &Launch) -> Result<(), Phrase> {
     let mut stream = UnixStream::connect(socket).map_err(|error| words::why(&error))?;
-    let asked = serde_json::to_vec(asked).map_err(|error| words::why(&error.into()))?;
+    let asked = serde_json::to_vec(launch).map_err(|error| words::why(&error.into()))?;
     let mut said = Vec::new();
     stream
         .write_all(&asked)
         .and_then(|()| stream.shutdown(Shutdown::Write))
         .and_then(|()| stream.read_to_end(&mut said))
         .map_err(|error| words::why(&error))?;
-    Ok(said)
-}
-
-fn read_launch(asked: &[u8]) -> Option<(Launch, &'static [u8])> {
-    if let Ok(launch) = serde_json::from_slice::<Launch>(asked) {
-        return Some((launch, TAKEN_WHOLE));
+    match said == TAKEN {
+        true => Ok(()),
+        false => Err(phrase(
+            "it did not take this launch",
+            "이번 실행을 받지 않았습니다",
+        )),
     }
-    let args = serde_json::from_slice::<Vec<String>>(asked).ok()?;
-    Some((
-        Launch {
-            args,
-            activation: None,
-            notice: None,
-        },
-        TAKEN,
-    ))
 }
 
 fn listen(socket: &Path) -> Result<UnixListener, Phrase> {
@@ -331,13 +282,13 @@ fn serve_on(listener: &UnixListener, deliver: &dyn Fn(Launch) -> bool) {
         if stream.read_to_end(&mut asked).is_err() {
             continue;
         }
-        let Some((launch, answer)) = read_launch(&asked) else {
+        let Ok(launch) = serde_json::from_slice::<Launch>(&asked) else {
             warn!(target: TARGET, event = "profile_unread", bytes = asked.len(), "a later launch said what this copy can't read: the console comes forward, and the launch is not taken");
             deliver(Launch::default());
             continue;
         };
         if deliver(launch) {
-            let _ = stream.write_all(answer);
+            let _ = stream.write_all(TAKEN);
         }
     }
 }
@@ -357,20 +308,6 @@ mod tests {
     fn serving(profile: &Profile, deliver: impl Fn(Launch) -> bool + Send + 'static) {
         let listener = profile.listener.as_ref().unwrap().try_clone().unwrap();
         std::thread::spawn(move || serve_on(&listener, &deliver));
-    }
-
-    #[test]
-    fn a_chain_opened_apart_is_named_by_its_link_spelling_and_a_non_chain_by_nothing() {
-        for spelled in ["duckpond#725bcad1", "duckpond-725bcad1"] {
-            assert_eq!(of_chain(spelled).as_deref(), Ok("duckpond-725bcad1"));
-        }
-        assert_eq!(
-            of_chain("my-net#0a1b2c3d").as_deref(),
-            Ok("my-net-0a1b2c3d")
-        );
-        for refused in ["", "duckpond", "../x#725bcad1"] {
-            assert!(of_chain(refused).is_err(), "{refused:?}");
-        }
     }
 
     #[test]
@@ -419,55 +356,13 @@ mod tests {
 
     #[test]
     #[ignore = "needs a unix socket, which the pods sandbox refuses: integration.toml runs it"]
-    fn an_earlier_releases_launch_hands_its_link_over() {
-        let (config, sockets) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        let first = held(claim_at(config.path(), sockets.path(), &Launch::default()).unwrap());
-        let (arrived, arrivals) = std::sync::mpsc::channel();
-        serving(&first, move |launch| arrived.send(launch).is_ok());
-        let socket = socket_of(config.path(), sockets.path());
-        assert_eq!(said(&socket, br#"["duck://garage/chat"]"#), TAKEN);
-        let launch = arrivals.recv().unwrap();
-        assert_eq!(launch.args, ["duck://garage/chat"]);
-        assert_eq!(launch.activation, None);
-    }
-
-    #[test]
-    #[ignore = "needs a unix socket, which the pods sandbox refuses: integration.toml runs it"]
-    fn a_launch_hands_its_link_to_an_earlier_release() {
-        let (config, sockets) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        let first = held(claim_at(config.path(), sockets.path(), &Launch::default()).unwrap());
-        let (arrived, arrivals) = std::sync::mpsc::channel();
-        let listener = first.listener.as_ref().unwrap().try_clone().unwrap();
-        std::thread::spawn(move || {
-            for stream in listener.incoming() {
-                let mut stream = stream.unwrap();
-                let mut asked = Vec::new();
-                stream.read_to_end(&mut asked).unwrap();
-                let args: Vec<String> = serde_json::from_slice(&asked).unwrap_or_default();
-                arrived.send(args).unwrap();
-                stream.write_all(TAKEN).unwrap();
-            }
-        });
-        let launch = Launch {
-            args: vec!["duck://garage/chat".into()],
-            activation: Some("x_TIME1".into()),
-            notice: None,
-        };
-        let claim = claim_at(config.path(), sockets.path(), &launch).unwrap();
-        assert!(matches!(claim, Claim::HandedOver));
-        assert_eq!(arrivals.recv().unwrap(), Vec::<String>::new());
-        assert_eq!(arrivals.recv().unwrap(), launch.args);
-    }
-
-    #[test]
-    #[ignore = "needs a unix socket, which the pods sandbox refuses: integration.toml runs it"]
     fn a_launch_this_copy_cannot_read_raises_it_and_is_not_taken() {
         let (config, sockets) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let first = held(claim_at(config.path(), sockets.path(), &Launch::default()).unwrap());
         let (arrived, arrivals) = std::sync::mpsc::channel();
         serving(&first, move |launch| arrived.send(launch).is_ok());
         let socket = socket_of(config.path(), sockets.path());
-        assert_ne!(said(&socket, b"{\"args\": 7}"), TAKEN_WHOLE);
+        assert_ne!(said(&socket, b"{\"args\": 7}"), TAKEN);
         assert_eq!(arrivals.recv().unwrap(), Launch::default());
     }
 
@@ -557,19 +452,6 @@ mod tests {
         let file = root.path().join("file");
         std::fs::write(&file, b"").unwrap();
         assert!(own_private(&file, uid).is_err());
-    }
-
-    #[test]
-    fn a_launchs_profile_is_dropped_and_its_node_handed_on_with_its_links() {
-        let args = [
-            PROFILE_FLAG,
-            "duckpond-725bcad1",
-            "--node",
-            "https://n",
-            "duck://x",
-        ];
-        let rest = launch_args(args.map(str::to_owned).to_vec());
-        assert_eq!(rest, ["--node", "https://n", "duck://x"]);
     }
 
     #[test]

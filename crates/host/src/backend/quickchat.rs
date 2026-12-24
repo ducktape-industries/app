@@ -5,7 +5,6 @@
 use super::{NetworkSeat, RpcClient, signed_query};
 use ducktape_locale::{Phrase, phrase};
 use harness::{PageRequest, PageResponse};
-use noded_client::identity::node_error;
 use noded_client::landing::{Landed, Landing, land};
 use noded_client::wire::Layer;
 use noded_client::words;
@@ -109,7 +108,7 @@ pub async fn ask(client: &RpcClient, seat: &NetworkSeat, op: quickchat::Op) -> A
     let landing = Landing::new(network.as_bytes(), quickchat::PROGRAM, abi::encode(&op));
     let landed = match land(client, &signer, landing).await {
         Ok(landed) => landed,
-        Err(error) => return Asked::Refused(node_error(&error)),
+        Err(error) => return Asked::Refused(error.said()),
     };
     let receipt = match landed {
         Landed::Carried { located, .. } => located.tx.receipt,

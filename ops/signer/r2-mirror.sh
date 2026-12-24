@@ -7,7 +7,7 @@ inputs=${1:?the inputs folder the signer hands over}
 out=${2:?the folder the signer keeps}
 channel=${SIGNER_ENV_CHANNEL:?the job names its channel in env CHANNEL}
 source "$(dirname "$0")/r2.sh"
-mirror=$publisher/app
+mirror=$DOWNLOADS/app
 channel_file=$inputs/publish/$channel.json
 [[ -f "$channel_file" ]] || { echo "r2-mirror: the publish job wrote no $channel.json: not mirrored" >&2; exit 1; }
 staged="$(dirname "$out")/mirrored"

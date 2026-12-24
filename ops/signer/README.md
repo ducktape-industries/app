@@ -94,7 +94,7 @@ names, which the signer's config bounds (`publish.app.announce.rooms`).
   `archive` job packed with `ops/testflight-archive.sh` on the Mac release slot, handed over with
   the outputs that job's builder recorded) and refuses to go on without it, before any key is
   read. It unpacks it, takes its build number (`CFBundleVersion`, the commit's committer time) and runs
-  `xcodebuild -exportArchive` with destination `upload`, team `8464KRUNQG` and the notary key, which
+  `xcodebuild -exportArchive` with destination `upload`, `publisher.env`'s `APPLE_TEAM` and the notary key, which
   signs with a cloud-managed distribution certificate (`-allowProvisioningUpdates`; the key's role
   must be Admin, or App Manager with access to those certificates). Then it asks the signer for the tag `testflight/<build>` on
   the commit. TestFlight refuses a build number it already has, so a second run of one commit fails
@@ -154,7 +154,7 @@ Nothing a tool prints names a key; what it prints stays in the signer's own log.
 
 ### Changing the release key
 
-The app pins one key (`RELEASE_KEY`, `crates/updater/src/release.rs`) and never needs a new pin:
+The app pins one key (`RELEASE_KEY`, `publisher.env`) and never needs a new pin:
 `crates/updater/release-keys.json` holds the handovers made since, each signed by the key before
 it. The app, `publish-release` and `sign-node-release` are all built with that file, and every channel file and
 `release.signed.json` carry the whole of it, so an install reaches the newest key at its next check however

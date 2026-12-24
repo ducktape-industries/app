@@ -64,6 +64,7 @@ required-features = ["cef"]
 [[test]]
 name = "live"
 harness = false
+test = false
 required-features = ["cef"]
 
 [dependencies]

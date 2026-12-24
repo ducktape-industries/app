@@ -668,7 +668,6 @@ impl PhoneOs {
     fn facts_of() -> OsFacts {
         OsFacts {
             mac_modifiers: false,
-            rss_unit: if cfg!(target_os = "ios") { 1 } else { 1024 },
             touch_first: true,
             os_edits_touched_text: cfg!(target_os = "ios"),
             device_label: "Phone",
@@ -1217,12 +1216,6 @@ impl OsServices for PhoneOs {
             revives: cfg!(target_os = "ios"),
             snapshot_to_disk: true,
         }
-    }
-
-    /// No view ships in the app yet (the phone's `views.lock`, SPEC §4.7):
-    /// every one is the network's.
-    fn bundled_view(&self, _: &abi::BlobId) -> Option<Vec<u8>> {
-        None
     }
 
     fn mint_invite(&self, _: MintInvite) -> Option<Minted> {

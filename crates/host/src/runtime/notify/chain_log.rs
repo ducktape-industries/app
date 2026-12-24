@@ -667,13 +667,11 @@ impl Carried {
     }
 }
 
-/// A chain's journal on disk: how many records it holds, whether its next write must be whole,
-/// and the old files it takes over once written whole.
+/// A chain's journal on disk: how many records it holds, and whether its next write must be whole.
 struct Journal {
     path: PathBuf,
     records: usize,
     whole_next: bool,
-    moved_from: Vec<PathBuf>,
 }
 
 /// One write of a chain's journal: this instance's records after what the file holds, whichever instance
@@ -682,7 +680,6 @@ pub(super) struct Save {
     path: PathBuf,
     records: Vec<u8>,
     whole: bool,
-    moved_from: Vec<PathBuf>,
 }
 
 impl Save {
@@ -695,14 +692,7 @@ impl Save {
             true => whole_after(&self.path, self.records),
             false => disk::append(&self.path, self.records),
         };
-        if landing.await.is_err() {
-            return;
-        }
-        for moved in &self.moved_from {
-            if let Err(error) = disk::change(moved, |_| Ok(None)).await {
-                tracing::warn!(target: "ducktape::app", path = %moved.display(), %error, "old notification file not removed");
-            }
-        }
+        let _ = landing.await;
     }
 }
 
@@ -742,15 +732,13 @@ impl Log {
         let Some(path) = path else {
             return Log::default();
         };
-        let log = match crate::contract::os().disk().read(&path) {
-            Ok(Some(bytes)) => Ok(Log::replayed(&bytes, &path)),
-            Ok(None) => Log::carried_over(&path),
-            Err(error) => Err(error),
+        let mut log = match crate::contract::os().disk().read(&path) {
+            Ok(kept) => Log::replayed(&kept.unwrap_or_default(), &path),
+            Err(error) => {
+                tracing::warn!(target: "ducktape::app", path = %path.display(), %error, "notification log unreadable, not saving over it");
+                Log::default()
+            }
         };
-        let mut log = log.unwrap_or_else(|error| {
-            tracing::warn!(target: "ducktape::app", path = %path.display(), %error, "notification log unreadable, not saving over it");
-            Log::default()
-        });
         for (_, copy) in &log.carried.copies {
             let pending = log.rows.get(copy.id).is_some_and(|row| {
                 row.filing() == Filing::Posted
@@ -791,41 +779,8 @@ impl Log {
             path: path.to_owned(),
             records,
             whole_next: cut_short > 0 || !ends_on_a_record,
-            moved_from: Vec::new(),
         });
         log
-    }
-
-    fn carried_over(path: &Path) -> std::io::Result<Self> {
-        let (rows_path, carried_path, places_path) = old_paths(path);
-        let rows: Vec<Entry> = old_file(&rows_path)?.unwrap_or_default();
-        let mut log = Log::default();
-        rows.into_iter().for_each(|entry| log.rows.add(entry));
-        let mut moved_from = vec![rows_path];
-        match old_file::<Vec<Entry>>(&carried_path) {
-            Ok(carried) => {
-                (carried.into_iter().flatten()).for_each(|copy| log.carried.push(copy));
-                moved_from.push(carried_path);
-            }
-            Err(error) => left_in_place(&carried_path, &error),
-        }
-        match old_file::<BTreeMap<String, ReadPosition>>(&places_path) {
-            Ok(places) => {
-                for (conversation, position) in places.unwrap_or_default() {
-                    let place = place_of(&conversation, &position);
-                    log.reads.join(&ReadMark::Conversation(place), false);
-                }
-                moved_from.push(places_path);
-            }
-            Err(error) => left_in_place(&places_path, &error),
-        }
-        log.journal = Some(Journal {
-            path: path.to_owned(),
-            records: 0,
-            whole_next: true,
-            moved_from,
-        });
-        Ok(log)
     }
 
     fn apply(&mut self, record: Record) {
@@ -882,11 +837,6 @@ impl Log {
         }
         let outgrown = journal.records + changes.len() > 2 * live;
         let whole = journal.whole_next || outgrown;
-        let taking_over = !journal.moved_from.is_empty();
-        let unkept = match taking_over {
-            true => encoded(&self.every_record()),
-            false => encoded(&changes),
-        };
         let records = match whole {
             true => live,
             false => journal.records + changes.len(),
@@ -894,15 +844,10 @@ impl Log {
         let journal = self.journal.as_mut()?;
         journal.records = records;
         journal.whole_next = false;
-        let moved_from = match whole {
-            true => std::mem::take(&mut journal.moved_from),
-            false => Vec::new(),
-        };
         Some(Save {
             path: journal.path.clone(),
-            records: unkept,
+            records: encoded(&changes),
             whole,
-            moved_from,
         })
     }
 
@@ -1275,24 +1220,6 @@ fn encoded(records: &[Record]) -> Vec<u8> {
         }
     }
     bytes
-}
-
-fn old_file<T: serde::de::DeserializeOwned + 'static>(path: &Path) -> std::io::Result<Option<T>> {
-    crate::backend::read_or_set_aside(path, |bytes| serde_json::from_slice(bytes))
-}
-
-fn left_in_place(path: &Path, error: &std::io::Error) {
-    tracing::warn!(target: "ducktape::app", path = %path.display(), %error, "old notification file unreadable, left in place");
-}
-
-fn old_paths(journal: &Path) -> (PathBuf, PathBuf, PathBuf) {
-    let chain = journal.file_stem().unwrap_or_default().to_string_lossy();
-    let named = |name: String| journal.with_file_name(name);
-    (
-        named(format!("{chain}.json")),
-        named(format!("{chain}@carried.json")),
-        named(format!("{chain}@read.json")),
-    )
 }
 
 pub(crate) fn log_path(network: &str) -> Option<PathBuf> {

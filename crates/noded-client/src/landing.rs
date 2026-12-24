@@ -240,5 +240,5 @@ pub async fn land(client: &Client, signer: &dyn Signer, mut landing: Landing) ->
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_family = "wasm")))]
 mod tests;

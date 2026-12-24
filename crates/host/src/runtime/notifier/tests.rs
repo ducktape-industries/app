@@ -4,9 +4,11 @@ use super::super::seat::tests::{FakeNode, blob_id, packed};
 use super::*;
 use wire::methods::Notification;
 
-/// A notifier's module, its manifest naming it `name`, declaring
-/// `capabilities` (`notify,` and the like) and the target `chat`: its first
-/// turn posts `post`, every later one asks nothing.
+/// A view's module carrying its notifier, as `export_view!` beside
+/// `export_notifier!` builds one: the view's manifest names `{name} view`
+/// and its entries trap if run; the notifier's names `name`, declaring
+/// `capabilities` (`notify,` and the like) and the target `chat`, and its
+/// first turn posts `post`, every later one asks nothing.
 pub(super) fn notifier_posting(name: &str, capabilities: &str, post: &Notification) -> Vec<u8> {
     notifier_asking(name, capabilities, vec![posting(post)])
 }
@@ -17,19 +19,6 @@ fn posting(post: &Notification) -> wire::Request {
         kind: "notify.post".into(),
         payload: wire::encode(post),
     }
-}
-
-/// [`notifier_posting`], its first turn asking `requests`.
-fn notifier_asking(name: &str, capabilities: &str, requests: Vec<wire::Request>) -> Vec<u8> {
-    module_asking(name, capabilities, requests, Entries::View)
-}
-
-/// A view's module carrying its notifier, as `export_view!` beside
-/// `export_notifier!` builds one: the view's manifest names `{name} view`
-/// and its entries trap if run; the notifier's manifest names `name`, and
-/// its first turn posts `post`.
-pub(super) fn view_carrying_notifier_posting(name: &str, post: &Notification) -> Vec<u8> {
-    module_asking(name, "notify,", vec![posting(post)], Entries::Notifier)
 }
 
 #[test]
@@ -63,14 +52,8 @@ fn a_view_is_read_for_a_notifier_only_where_its_lifted_manifest_names_one() {
     assert!(node.lengths_read_of(&codes[1]).contains(&notifies.view));
 }
 
-/// The notifier `name`, entered by `entries`: a module of its own
-/// (`Entries::View`) or a view's module carrying it (`Entries::Notifier`).
-fn module_asking(
-    name: &str,
-    capabilities: &str,
-    requests: Vec<wire::Request>,
-    entries: Entries,
-) -> Vec<u8> {
+/// [`notifier_posting`], its first turn asking `requests`.
+fn notifier_asking(name: &str, capabilities: &str, requests: Vec<wire::Request>) -> Vec<u8> {
     let turn = |requests| {
         let turn = wire::notifier::Turn {
             requests,
@@ -102,37 +85,14 @@ fn module_asking(
         wire::abi::pack(65536, first_len),
         wire::abi::pack(69632, then_len),
     );
-    let (manifests, entry_points) = match entries {
-        Entries::View => (
-            format!(
-                r#"(@custom "{}" "{}")"#,
-                wire::manifest::MANIFEST_SECTION,
-                manifest(name, capabilities)
-            ),
-            format!(
-                r#"(func (export "init"))
-        (func (export "tick") (param i32 i32) (result i64) {tick})"#
-            ),
-        ),
-        Entries::Notifier => (
-            format!(
-                r#"(@custom "{}" "{}")
+    let manifests = format!(
+        r#"(@custom "{}" "{}")
         (@custom "{}" "{}")"#,
-                wire::manifest::MANIFEST_SECTION,
-                manifest(&format!("{name} view"), ""),
-                wire::manifest::NOTIFIER_MANIFEST_SECTION,
-                manifest(name, capabilities)
-            ),
-            format!(
-                r#"(func (export "init") unreachable)
-        (func (export "tick") (param i32 i32) (result i64) unreachable)
-        (func (export "snapshot") (result i64) unreachable)
-        (func (export "restore") (param i32 i32) (result i64) unreachable)
-        (func (export "notify_init"))
-        (func (export "notify_tick") (param i32 i32) (result i64) {tick})"#
-            ),
-        ),
-    };
+        wire::manifest::MANIFEST_SECTION,
+        manifest(&format!("{name} view"), "op,"),
+        wire::manifest::NOTIFIER_MANIFEST_SECTION,
+        manifest(name, capabilities)
+    );
     wat::parse_str(format!(
         r#"(module
         {manifests}
@@ -141,24 +101,19 @@ fn module_asking(
         (data (i32.const 65536) "{first}")
         (data (i32.const 69632) "{then}")
         (func (export "alloc") (param i32) (result i32) i32.const 64)
-        {entry_points})"#
+        (func (export "init") unreachable)
+        (func (export "tick") (param i32 i32) (result i64) unreachable)
+        (func (export "snapshot") (result i64) unreachable)
+        (func (export "restore") (param i32 i32) (result i64) unreachable)
+        (func (export "notify_init"))
+        (func (export "notify_tick") (param i32 i32) (result i64) {tick}))"#
     ))
     .unwrap()
 }
 
-/// A program's code blob carrying `notifier` as its notify section, as a
+/// A program's code blob carrying `view` as its view section, as a
 /// founding packs it: a core module of custom sections.
-pub(super) fn blob_carrying(notifier: &[u8]) -> Vec<u8> {
-    blob_with(crate::backend::views::NOTIFY_SECTION, notifier)
-}
-
-/// A program's code blob carrying `data` as its custom section `name`.
-fn blob_with(name: &str, data: &[u8]) -> Vec<u8> {
-    blob_of(&[(name, data)])
-}
-
-/// A program's code blob carrying each of `sections`, in order.
-fn blob_of(sections: &[(&str, &[u8])]) -> Vec<u8> {
+pub(super) fn blob_carrying(view: &[u8]) -> Vec<u8> {
     fn leb(out: &mut Vec<u8>, mut value: usize) {
         loop {
             let byte = (value & 0x7f) as u8;
@@ -169,17 +124,14 @@ fn blob_of(sections: &[(&str, &[u8])]) -> Vec<u8> {
             }
         }
     }
-    let mut blob = b"\0asm\x01\0\0\0".to_vec();
-    for (name, data) in sections {
-        let name = name.as_bytes();
-        let mut body = Vec::new();
-        leb(&mut body, name.len());
-        body.extend_from_slice(name);
-        body.extend_from_slice(data);
-        blob.push(0);
-        leb(&mut blob, body.len());
-        blob.extend_from_slice(&body);
-    }
+    let name = crate::backend::views::VIEW_SECTION.as_bytes();
+    let mut body = Vec::new();
+    leb(&mut body, name.len());
+    body.extend_from_slice(name);
+    body.extend_from_slice(view);
+    let mut blob = b"\0asm\x01\0\0\0\0".to_vec();
+    leb(&mut blob, body.len());
+    blob.extend_from_slice(&body);
     blob
 }
 
@@ -234,7 +186,8 @@ fn say(program: &str, word: &str) {
 }
 
 /// No pane of the program is open, nor ever was: its notifier, started by
-/// the roster read, posts, and the centre holds one row for it, raised as
+/// the roster read, posts by its own entries (the view's trap if run), and
+/// the centre holds one row for it under the notifier's own name, raised as
 /// one banner, its tag the program's own.
 #[test]
 fn a_notice_with_no_pane_open_is_one_row_and_one_banner() {
@@ -277,64 +230,6 @@ fn a_notice_with_no_pane_open_is_one_row_and_one_banner() {
         "no pane, no seat"
     );
     assert_eq!(notifiers.running(), [program]);
-}
-
-/// The program's notices, posted by the notifier `blob` carries with no
-/// pane open: what the centre holds for it once its banner is raised.
-fn posted_alone(program: &str, blob: Vec<u8>) -> Vec<notify::Entry> {
-    allow(program);
-    let node = FakeNode::new(
-        vec![::programs::Entry {
-            program: program.into(),
-            code: blob_id(&blob),
-            params: Vec::new(),
-        }],
-        Vec::new(),
-        vec![blob.clone()],
-    );
-    let notifiers = Notifiers::default();
-    notifiers.reconcile(&node.asked_of, &[listed(program, &blob)]);
-    let tag = format!("{program}/#general");
-    crate::contract::testing::wait_for_banners(|asked| {
-        asked.iter().any(|banner| banner.tag == tag)
-    });
-    assert_eq!(notifiers.running(), [program]);
-    rows(program)
-}
-
-/// A program whose view's module carries its notifier runs it as the
-/// program's notifier with no pane open: entered by the notifier's
-/// entries (the view's `init` and `tick` trap if run) and named by the
-/// notifier's own manifest, not the view's.
-#[test]
-fn a_notifier_in_its_views_module_posts_with_no_pane_open() {
-    let _serial = serial();
-    let program = "notifier-tests-in-the-view";
-    let view = view_carrying_notifier_posting("In the view", &mention());
-    let blob = blob_with(crate::backend::views::VIEW_SECTION, &view);
-    let rows = posted_alone(program, blob);
-    assert_eq!(rows.len(), 1, "{rows:?}");
-    assert_eq!(
-        (rows[0].view.as_str(), rows[0].title.as_str()),
-        ("In the view", "ada mentioned you")
-    );
-}
-
-/// Code carrying both forms, its view's module with the notifier in it and
-/// an older `ducktape.notify` module, runs the one in its view alone.
-#[test]
-fn code_carrying_both_forms_runs_the_notifier_in_its_view() {
-    let _serial = serial();
-    let program = "notifier-tests-both-forms";
-    let view = view_carrying_notifier_posting("In the view", &mention());
-    let apart = notifier_posting("Apart", "notify,", &mention());
-    let blob = blob_of(&[
-        (crate::backend::views::VIEW_SECTION, &view),
-        (crate::backend::views::NOTIFY_SECTION, &apart),
-    ]);
-    let rows = posted_alone(program, blob);
-    let views: Vec<&str> = rows.iter().map(|row| row.view.as_str()).collect();
-    assert_eq!(views, ["In the view"]);
 }
 
 /// However many roster reads list the program (one each block), one
@@ -454,14 +349,14 @@ fn a_notifier_that_opens_a_socket_starts() {
     let started = handle().block_on(View::notifier(
         "notifier-tests-socket",
         Code::of(&bytes),
-        Entries::View,
         &connection,
     ));
     assert!(started.is_ok(), "{:?}", started.err());
 }
 
 /// A notifier runs with no one in front of it: one declaring what a press
-/// or a yes admits is refused before it starts.
+/// or a yes admits is refused before it starts, by its own manifest and never
+/// by the view's beside it.
 #[test]
 fn a_notifier_declaring_what_needs_a_person_is_refused() {
     let network = crate::runtime::Network::new();
@@ -472,7 +367,6 @@ fn a_notifier_declaring_what_needs_a_person_is_refused() {
             .block_on(View::notifier(
                 "notifier-tests-pushy",
                 Code::of(&bytes),
-                Entries::View,
                 &connection,
             ))
             .err()
@@ -483,52 +377,22 @@ fn a_notifier_declaring_what_needs_a_person_is_refused() {
     let quiet = handle().block_on(View::notifier(
         "notifier-tests-quiet",
         Code::of(&bytes),
-        Entries::View,
         &connection,
     ));
-    assert!(quiet.is_ok(), "{:?}", quiet.err());
-}
-
-/// In a view's module, what the notifier may ask is its own manifest's,
-/// never the view's: one declaring `op` there is refused, whatever the view
-/// beside it declares.
-#[test]
-fn a_notifier_in_its_views_module_is_judged_by_its_own_manifest() {
-    let network = crate::runtime::Network::new();
-    let connection = lock(&network.connection).clone();
-    let pushy = module_asking("Pushy", "notify,op,", Vec::new(), Entries::Notifier);
-    let refused = handle()
-        .block_on(View::notifier(
-            "notifier-tests-pushy-in-view",
-            Code::of(&pushy),
-            Entries::Notifier,
-            &connection,
-        ))
-        .err()
-        .expect("op started");
-    assert!(refused.contains("no one in front of it"), "{refused}");
-    let quiet = module_asking("Quiet", "notify,store,", Vec::new(), Entries::Notifier);
-    let started = handle().block_on(View::notifier(
-        "notifier-tests-quiet-in-view",
-        Code::of(&quiet),
-        Entries::Notifier,
-        &connection,
-    ));
-    let started = started.expect("starts");
-    assert_eq!(started.listing.name, "Quiet");
-    assert_eq!(started.notifier, Some(Entries::Notifier));
+    let quiet = quiet.expect("starts beside a view that declares what needs a person");
+    assert_eq!(quiet.listing.name, "Quiet");
+    assert!(quiet.notifier);
 }
 
 #[test]
 fn a_notifier_whose_own_manifest_cannot_be_read_is_not_started() {
     let network = crate::runtime::Network::new();
     let connection = lock(&network.connection).clone();
-    let broken = module_asking("Broken", "notify", Vec::new(), Entries::Notifier);
+    let broken = notifier_asking("Broken", "notify", Vec::new());
     let refused = handle()
         .block_on(View::notifier(
             "notifier-tests-broken-in-view",
             Code::of(&broken),
-            Entries::Notifier,
             &connection,
         ))
         .err()
@@ -543,31 +407,6 @@ pub(crate) fn serial() -> std::sync::MutexGuard<'static, ()> {
     lock(&SERIAL)
 }
 
-/// A notifier in a blob the cache does not hold yet is streamed off the
-/// node into the cache with no copy of a piece on the loading thread: it
-/// never asks for a block anywhere near the size of a piece the connection
-/// read (here up to ~400 KB; the connection's own setup asks for a few
-/// KB). glibc keeps such a block in the thread's arena once it is freed,
-/// and a set's cold start left megabytes so.
-#[test]
-fn a_cold_notifier_read_holds_no_piece_on_its_thread() {
-    use crate::backend::blobs::kept_path;
-    use crate::backend::views::notifier_of;
-    let notifier = vec![7; 1 << 20];
-    let blob = blob_carrying(&notifier);
-    let code = blob_id(&blob);
-    let _ = std::fs::remove_file(kept_path(&code));
-    let node = FakeNode::new(Vec::new(), Vec::new(), vec![blob]);
-    let client = node.asked_of.client.clone().unwrap();
-    let (read, largest) = largest::watching(|| handle().block_on(notifier_of(&client, &code)));
-    let _ = std::fs::remove_file(kept_path(&code));
-    assert_eq!(read.unwrap().as_deref(), Some(&notifier[..]));
-    assert!(
-        largest < 64 << 10,
-        "the reading thread asked for {largest} bytes at once"
-    );
-}
-
 /// A view read cold, off the node, holds no blob in this process's heap:
 /// the blob is streamed into the cache and mapped there, and the view is
 /// handed on as a part of that map, with where it lies in the file for the
@@ -578,9 +417,9 @@ fn a_cold_notifier_read_holds_no_piece_on_its_thread() {
 #[test]
 fn a_cold_view_read_holds_no_blob_in_the_heap() {
     use crate::backend::blobs::kept_path;
-    use crate::backend::views::{VIEW_SECTION, view_of};
+    use crate::backend::views::view_of;
     let view = vec![7; 2 << 20];
-    let blob = blob_with(VIEW_SECTION, &view);
+    let blob = blob_carrying(&view);
     let id = blob_id(&blob);
     let kept = kept_path(&id);
     let _ = std::fs::remove_file(&kept);
@@ -709,7 +548,7 @@ fn a_new_key_on_the_session_starts_the_notifier_again_under_it() {
     };
     let (props, key) = (node.network.props.subscribe(), node.network.key.subscribe());
     handle().block_on(async {
-        let notifier = View::notifier(program, Code::of(&code), Entries::View, &node.asked_of)
+        let notifier = View::notifier(program, Code::of(&code), &node.asked_of)
             .await
             .unwrap();
         tokio::select! {

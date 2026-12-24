@@ -1,5 +1,5 @@
 //! Whatever opens over the desk takes the keys as it opens, and gives them
-//! back as it closes (docs/ax.md §4 gap 5): the dialogs on a scrim and the
+//! back as it closes (docs/ax.md §3): the dialogs on a scrim and the
 //! menus hanging from the bar alike, and one giving way to the next. A menu
 //! the keys leave closes, and leaves them where they went.
 use super::super::layers::tests::open_now;

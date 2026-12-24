@@ -86,16 +86,6 @@ impl OpenNetworks {
             .map(|(chain, _)| chain.to_owned())
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn reopen(&mut self, chain: &str, node: String) {
-        if self.quitting {
-            return;
-        }
-        let fronted = self.kept.of(chain).map_or(0, |opened| opened.fronted);
-        self.kept.keep(chain, Opened { node, fronted });
-        self.waiting.insert(chain.to_owned());
-    }
-
     pub(crate) fn opened(&mut self, chain: &str, node: String, in_front: bool) {
         if self.quitting {
             return;

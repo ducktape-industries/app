@@ -27,7 +27,7 @@ cat > "$work/options.plist" <<EOF
 <dict>
   <key>method</key><string>app-store-connect</string>
   <key>destination</key><string>upload</string>
-  <key>teamID</key><string>8464KRUNQG</string>
+  <key>teamID</key><string>$APPLE_TEAM</string>
   <key>signingStyle</key><string>automatic</string>
   <key>manageAppVersionAndBuildNumber</key><false/>
   <key>uploadSymbols</key><true/>

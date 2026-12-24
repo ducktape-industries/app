@@ -4,10 +4,10 @@
 //! downloads from the url a manifest names, else from this name.
 //!
 //! ```text
-//! https://dl.ducktape.industries/app/stable.json                        a channel's manifest and its signature
-//! https://dl.ducktape.industries/app/development.json                   the other channel's
-//! https://dl.ducktape.industries/app/Ducktape-<sha256>-<os>-<arch>.tar.gz   one archive per platform
-//! https://dl.ducktape.industries/app/Ducktape-<sha256>-<os>-<arch>.dmg      an installer, where a platform has one
+//! <BASE_URL>stable.json                        a channel's manifest and its signature
+//! <BASE_URL>development.json                   the other channel's
+//! <BASE_URL>Ducktape-<sha256>-<os>-<arch>.tar.gz   one archive per platform
+//! <BASE_URL>Ducktape-<sha256>-<os>-<arch>.dmg      an installer, where a platform has one
 //! ```
 //!
 //! A channel is ONE file ([`crate::SignedManifest`]): an upload replaces
@@ -20,7 +20,7 @@ use crate::sha::Sha;
 
 /// Where every app release file is published: the app's prefix in a
 /// bucket other repos (programs, modules-lab) publish into as well.
-pub const BASE_URL: &str = "https://dl.ducktape.industries/app/";
+pub const BASE_URL: &str = publisher::APP_RELEASES;
 
 /// A release channel: one signed manifest under [`BASE_URL`], its sequence the commit's committer time, one order across every channel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

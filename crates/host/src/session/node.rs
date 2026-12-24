@@ -1292,8 +1292,7 @@ impl Session {
     /// The request of the attempt for the node at `origin` ended with no status: asked once more
     /// where the way opened meanwhile, else said, and the attempt over unless it waits.
     fn unanswered(&mut self, origin: String, error: noded_client::Error, cx: &mut Context<Self>) {
-        use noded_client::Error::{Offline, Transport, Unreachable};
-        let silent = matches!(error, Offline(_) | Transport(_) | Unreachable(_));
+        let silent = error.unanswered();
         if silent && self.take_up(cx) {
             return;
         }

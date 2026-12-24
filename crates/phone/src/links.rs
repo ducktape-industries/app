@@ -1,7 +1,7 @@
-const HTTPS_LINK: &str = "https://ducktape.industries/link/";
+use publisher::LINKS;
 
 pub(crate) fn incoming(link: String) -> Option<String> {
-    if let Some(path) = link.strip_prefix(HTTPS_LINK) {
+    if let Some(path) = link.strip_prefix(LINKS) {
         let canonical = format!("duck://{path}");
         return ducklink::Link::parse(&canonical).ok().map(|_| canonical);
     }

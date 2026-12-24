@@ -3,7 +3,8 @@
 # Prints each tool's absolute bin folder on a line of its own, for PATH; every other word goes to stderr.
 set -euo pipefail
 dir=${1:?the folder the tools go in}
-mirror=https://dl.ducktape.industries/tools
+source "$(dirname "${BASH_SOURCE[0]}")/../publisher.env"
+mirror=$DOWNLOADS/tools
 mkdir -p "$dir/ninja"
 dir=$(cd "$dir" && pwd)
 fetch_pinned() {

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs tools/dep-gate.sh in scratch repositories over a stub cargo: a clean tree passes, a banned crate or a program's own crate fails, a views lock at another rev fails, and a row whose
+# Runs tools/dep-gate.sh in scratch repositories over a stub cargo: a clean tree passes, a banned crate or a program's own crate fails, and a row whose
 # command errors (grep failing, the host source missing or a file of it unreadable) fails rather than passing. `tools/dep-gate-test.sh`
 set -euo pipefail
 gate=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/dep-gate.sh
@@ -9,11 +9,12 @@ failures=0
 
 fixture() {
     local repo=$scratch/$1
-    mkdir -p "$repo/tools" "$repo/crates/host/src" "$repo/stubs" "$repo/broken" "$repo/phone"
+    mkdir -p "$repo/tools" "$repo/crates/host/src" "$repo/stubs" "$repo/broken"
     cp "$gate" "$repo/tools/dep-gate.sh"
     printf '[workspace]\nmembers = ["crates/host"]\n' >"$repo/Cargo.toml"
     printf '[package]\nname = "ducktape-host"\n\n[dependencies]\nprogram = { git = "https://github.com/ducktape-industries/programs", rev = "0123456789abcdef0123456789abcdef01234567" }\n' >"$repo/crates/host/Cargo.toml"
     printf 'pub fn host() {}\n' >"$repo/crates/host/src/lib.rs"
+    printf '# who\nDOWNLOADS=https://downloads.test\nAPPLE_TEAM=TEAM123\n' >"$repo/publisher.env"
     cat >"$repo/stubs/cargo" <<'STUB'
 #!/usr/bin/env bash
 case $1 in
@@ -61,22 +62,23 @@ run_gate clean "$scratch/clean/stubs:$PATH" 'ducktape-host serde'
 check clean 'the gate exits 0' [ "$gate_exit" -eq 0 ]
 check clean 'the host tree row passes' printed clean 'PASS  host tree on x86_64-unknown-linux-gnu (default features) names no shell, OS or runtime crate'
 
-fixture lock-matches
-printf 'programs 0123456789abcdef0123456789abcdef01234567\n' >"$scratch/lock-matches/phone/views.lock"
-run_gate lock-matches "$scratch/lock-matches/stubs:$PATH" 'ducktape-host serde'
-check lock-matches 'the gate exits 0' [ "$gate_exit" -eq 0 ]
-check lock-matches 'the views lock row passes' printed lock-matches "PASS  phone/views.lock is at the manifests' programs rev"
-
-fixture lock-differs
-printf 'programs fedcba9876543210fedcba9876543210fedcba98\n' >"$scratch/lock-differs/phone/views.lock"
-run_gate lock-differs "$scratch/lock-differs/stubs:$PATH" 'ducktape-host serde'
-check lock-differs 'the gate exits 1' [ "$gate_exit" -eq 1 ]
-check lock-differs 'the views lock row names both revs' printed lock-differs 'FAIL  phone/views.lock names fedcba9876543210fedcba9876543210fedcba98 where the manifests name 0123456789abcdef0123456789abcdef01234567 '
-
 fixture banned
 run_gate banned "$scratch/banned/stubs:$PATH" 'ducktape-host tray-icon'
 check banned 'the gate exits 1' [ "$gate_exit" -eq 1 ]
 check banned 'the host tree row names tray-icon' printed banned 'FAIL  host tree on x86_64-unknown-linux-gnu names: tray-icon '
+
+fixture publisher-copied
+printf 'const TEAM: &str = "TEAM123";\n' >"$scratch/publisher-copied/crates/host/src/team.rs"
+git -C "$scratch/publisher-copied" add -A
+run_gate publisher-copied "$scratch/publisher-copied/stubs:$PATH" 'ducktape-host serde'
+check publisher-copied 'the gate exits 1' [ "$gate_exit" -eq 1 ]
+check publisher-copied 'the publisher row names the copy' printed publisher-copied 'FAIL  a value of publisher.env stands elsewhere too; read it from there: crates/host/src/team.rs '
+
+fixture publisher-missing
+rm "$scratch/publisher-missing/publisher.env"
+git -C "$scratch/publisher-missing" add -A
+run_gate publisher-missing "$scratch/publisher-missing/stubs:$PATH" 'ducktape-host serde'
+check publisher-missing 'the publisher row fails as an error' printed publisher-missing 'FAIL  publisher.env could not be read for who publishes'
 
 fixture contract
 run_gate contract "$scratch/contract/stubs:$PATH" 'ducktape-host identity-contract'
@@ -104,7 +106,6 @@ fixture grep-errors
 run_gate grep-errors "$scratch/grep-errors/broken:$scratch/grep-errors/stubs:$PATH" 'ducktape-host serde'
 check grep-errors 'the gate exits 1' [ "$gate_exit" -eq 1 ]
 check grep-errors 'the describe row fails as an error' printed grep-errors 'FAIL  Cargo.toml could not be read for the workspace describe entry'
-check grep-errors 'the gpui-pre row fails as an error' printed grep-errors 'FAIL  Cargo.toml could not be read for gpui-pre fork revs'
 check grep-errors 'the programs rev row fails as an error' printed grep-errors 'FAIL  the manifests could not be read for programs revs'
 check grep-errors 'the render_frame row fails as an error' printed grep-errors 'FAIL  the Rust sources could not be read for render_frame calls (git grep or grep failed)'
 

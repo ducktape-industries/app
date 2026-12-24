@@ -1,5 +1,5 @@
-# Sourced by the signer's tools that write the R2 mirror dl.ducktape.industries serves: `secret NAME` reads the signer's keychain (README.md), `r2_open` reads the mirror's credentials with it, and `r2 <aws words>` runs aws on the bucket.
-publisher=https://dl.ducktape.industries
+# Sourced by the signer's tools that write the R2 mirror `DOWNLOADS` serves (publisher.env, read here): `secret NAME` reads the signer's keychain (README.md), `r2_open` reads the mirror's credentials with it, and `r2 <aws words>` runs aws on the bucket.
+source "$(dirname "${BASH_SOURCE[0]}")/../../publisher.env"
 r2_keychain=()
 if [[ -n "${SIGNER_KEYCHAIN:-}" ]]; then r2_keychain=("$SIGNER_KEYCHAIN"); fi
 secret() {

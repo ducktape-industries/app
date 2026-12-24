@@ -1,5 +1,5 @@
 # The stable release: a Dispatch of "stable" at main's commit builds it once (Linux in a pod; macOS and the phone's unsigned App Store archive as compute runs on the Mac release slot, mac-release), the signer Developer ID signs the Mac app and publishes the release record as tag release/stable/<sequence>, then mirrors it to R2; that release is stable. The desktop release does not wait on the phone archive: a failed archive skips only `testflight`, whose signer tool takes the archive job's kept archive once the release is mirrored, building nothing, signs it through the App Store Connect key, uploads it and tags the commit testflight/<build>.
-# notes (ops/release-notes.py) gathers the `Release note:` lines merged since the stable release the mirror offers now (env OFFERED), so mirror waits on it, and the signer's announce posts them under the release publish signed in the room its env ROOM names once mirror has offered it.
+# notes (ops/release-notes.py) gathers the `Release note:` lines merged since the stable release the mirror offers now (publisher.env's DOWNLOADS), so mirror waits on it, and the signer's announce posts them under the release publish signed in the room its env ROOM names once mirror has offered it.
 # A stable dispatch replaces the whole previous stable run, or reuses a live or passed run at identical inputs; ops/signer/README.md has the signer's half.
 # No job asks a node which contract it runs: a release serves every network, and the node's `/v1` wire only grows (ARCHITECTURE.md, Host and node). The jobs still run on duckpond's forge and fetch `duck://` sources from it.
 name = "release-stable"
@@ -70,10 +70,7 @@ CHANNEL = "stable"
 id = "notes"
 runs-on = ["pods"]
 image = "rust-1.96.1"
-steps = ["git config --global --add safe.directory '*'", "python3 ops/release-notes.py \"$OFFERED\" \"$OUT\""]
-
-[jobs.env]
-OFFERED = "https://dl.ducktape.industries/app/stable.json"
+steps = ["git config --global --add safe.directory '*'", ". ./publisher.env && python3 ops/release-notes.py \"$DOWNLOADS/app/stable.json\" \"$OUT\""]
 
 [[jobs]]
 id = "announce"

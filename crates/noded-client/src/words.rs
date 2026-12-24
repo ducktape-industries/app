@@ -78,14 +78,11 @@ pub fn why(error: &std::io::Error) -> Phrase {
     told(error).unwrap_or_else(|| own(error))
 }
 
-/// A sentence for a connection attempt that did not reach a node at `host`,
-/// for the common shapes of `message`: nothing answered (reqwest's "error
-/// sending request for url (...)"), something answered but not as a node
-/// ([`crate::NOT_A_NODE`]), the connect step's own timeout; `None` for any
-/// other. `device` is what the person calls this device ("phone",
-/// "computer"): the network it is on is this device's.
-pub fn unreachable(host: &Phrase, message: &str, device: &Phrase) -> Option<Phrase> {
-    if message.contains("error sending request") {
+/// A sentence for a connection attempt that did not reach a node at `host`: nothing answered, or
+/// something that is no node did; `None` for a node's own answer. `device` is what the person calls
+/// this device ("phone", "computer"): the network it is on is this device's.
+pub fn unreachable(host: &Phrase, error: &crate::Error, device: &Phrase) -> Option<Phrase> {
+    if error.unanswered() {
         return Some(Phrase::each(|tongue| {
             let (host, device) = (host.of(tongue), device.of(tongue));
             tongue.says(
@@ -100,7 +97,7 @@ pub fn unreachable(host: &Phrase, message: &str, device: &Phrase) -> Option<Phra
             )
         }));
     }
-    if message.contains(crate::NOT_A_NODE) {
+    if matches!(error, crate::Error::NotANode { .. }) {
         return Some(Phrase::each(|tongue| {
             let host = host.of(tongue);
             tongue.says(
@@ -111,23 +108,10 @@ pub fn unreachable(host: &Phrase, message: &str, device: &Phrase) -> Option<Phra
             )
         }));
     }
-    if message.contains("did not answer in time") {
-        return Some(Phrase::each(|tongue| {
-            let host = host.of(tongue);
-            tongue.says(
-                format!(
-                    "{host} has not answered. Check that the node is running, then Connect again."
-                ),
-                format!(
-                    "{host}이(가) 응답하지 않습니다. 노드가 켜져 있는지 확인한 뒤 다시 연결하세요."
-                ),
-            )
-        }));
-    }
     None
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_family = "wasm")))]
 mod tests {
     use super::*;
     use crate::Error;
@@ -179,7 +163,7 @@ mod tests {
     fn a_transport_failure_names_the_node_not_the_raw_error() {
         let sentence = unreachable(
             &own("127.0.0.1:33835"),
-            "error sending request for url (http://127.0.0.1:33835/v1/status)",
+            &Error::Transport(own("Failed to fetch")),
             &phrase("phone", "휴대폰"),
         );
         let sentence = sentence.expect("a sentence for no answer");
@@ -193,7 +177,7 @@ mod tests {
         );
         let other = unreachable(
             &phrase("the node", "이 노드"),
-            &format!("node answered 301: {}", crate::NOT_A_NODE),
+            &Error::NotANode { status: 301 },
             &phrase("computer", "컴퓨터"),
         );
         assert_eq!(

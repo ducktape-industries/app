@@ -63,3 +63,26 @@ fn a_wait_holds_up_no_other_call_and_ends_when_its_caller_leaves(cx: &mut TestAp
     cx.run_until_parked();
     assert!(closed.get(), "the wait outlived its caller");
 }
+
+#[test]
+fn the_rules_are_the_ones_docs_ax_lists() {
+    let listed: Vec<(&str, &str)> = include_str!("../../../../docs/ax.md")
+        .lines()
+        .skip_while(|line| !line.starts_with("### 1.2"))
+        .take_while(|line| !line.starts_with("### 1.3"))
+        .filter(|line| line.starts_with("| AX-"))
+        .map(|line| {
+            let mut cells = line.trim_matches('|').rsplit('|').map(str::trim);
+            let severity = cells.nth(1).expect("a severity");
+            (cells.next_back().expect("an id"), severity)
+        })
+        .collect();
+    let held: Vec<(&str, &str)> = audit::RULES
+        .iter()
+        .map(|rule| match rule.severity {
+            audit::Severity::Error => (rule.id, "error"),
+            audit::Severity::Warn => (rule.id, "warn"),
+        })
+        .collect();
+    assert_eq!(listed, held);
+}

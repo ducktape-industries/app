@@ -12,7 +12,7 @@
 //! program's notifier on its network (`runtime::notifier`) is handed the
 //! same session and has what it asks routed as a pane's.
 use super::rail::Opening;
-use super::{Account, Notifications, Rail, Session, Trails};
+use super::{Account, Notifications, Rail, Session, SessionEvent, Trails};
 use crate::runtime::{Intent, MayEnd, Network, Opener, Placed, Props, Seat, Turn};
 use futures::StreamExt as _;
 use futures::future::LocalBoxFuture;
@@ -335,6 +335,9 @@ impl Seats {
             Intent::Notified => self
                 .notifications
                 .update(cx, |notifications, cx| _ = notifications.refresh(cx)),
+            Intent::Failed(why) => self
+                .session
+                .update(cx, |_, cx| cx.emit(SessionEvent::Failed(why))),
             Intent::Seated => cx.emit(SeatsEvent::Seated(program)),
             Intent::OpenLink(link) => cx.emit(SeatsEvent::OpenLink(program, instance, link)),
             Intent::OpenLinkFrom(link, origin) => {

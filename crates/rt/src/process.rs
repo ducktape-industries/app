@@ -58,7 +58,12 @@ pub fn max_rss() -> Option<u64> {
         }
         usage
     };
-    Some(usage.ru_maxrss as u64)
+    let bytes_each = if cfg!(target_vendor = "apple") {
+        1
+    } else {
+        1024
+    };
+    Some(usage.ru_maxrss as u64 * bytes_each)
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -105,13 +110,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_peak_is_in_bytes_on_every_system() {
+        let touched = vec![1u8; 64 * 1024 * 1024];
+        let peak = max_rss().expect("getrusage answers");
+        assert!(peak >= touched.len() as u64, "{peak}");
+        assert!(peak < 1 << 50, "{peak}");
+    }
+
+    #[test]
     fn touched_pages_read_resident() {
         let size = page_size().expect("a page size");
         let touched = vec![1u8; size * 4];
         let counted = resident(touched.as_ptr(), touched.len()).expect("mincore answers");
         assert!(counted >= (size * 4) as u64, "{counted}");
         assert_eq!(resident(touched.as_ptr(), 0), Some(0));
-        assert!(max_rss().is_some_and(|peak| peak > 0));
     }
 
     #[test]

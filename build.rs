@@ -64,6 +64,7 @@ fn node_release(channel: &str) -> Result<String, String> {
     let top = git_stdout(&["rev-parse", "--show-toplevel"]).ok_or("no git checkout")?;
     let script = std::path::Path::new(&top).join("ops/node-release.sh");
     println!("cargo:rerun-if-changed={}", script.display());
+    println!("cargo:rerun-if-changed={top}/publisher.env");
     let named = Command::new("sh").arg(&script).arg(channel).output();
     let named = named.map_err(|error| format!("{}: {error}", script.display()))?;
     match named.status.success() {

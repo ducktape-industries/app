@@ -103,18 +103,18 @@ pub fn url_encode(value: &str) -> String {
         .collect()
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_family = "wasm")))]
 mod tests {
     use super::*;
 
     #[test]
     fn the_two_sides_of_a_code_are_different_slots() {
-        let page = "https://auth.ducktape.industries/";
+        let page = "https://auth.test/";
         let request = slot(page, "KQ4M9XPT", "request").unwrap();
         let consent = slot(page, "KQ4M9XPT", "consent").unwrap();
         assert_ne!(request, consent);
         let id = request.rsplit('/').next().unwrap();
         assert_eq!(id.len(), 43);
-        assert!(request.starts_with("https://auth.ducktape.industries/r/"));
+        assert!(request.starts_with("https://auth.test/r/"));
     }
 }

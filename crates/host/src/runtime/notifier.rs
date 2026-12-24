@@ -1,9 +1,6 @@
 //! Each program's NOTIFIER: the headless half of its view, which the view's
 //! own module carries beside the view (its `ducktape.notify.manifest`
-//! section and `notify_init`/`notify_tick`), or, in code packed before that,
-//! a module of its own, the `ducktape.notify` section of the code blob
-//! (`backend::views::NOTIFY_SECTION`); which one, and so the entries it is
-//! seated by, is decided here alone ([`carried`]). The programs SDK's
+//! section and `notify_init`/`notify_tick`). The programs SDK's
 //! `view::Notifier`. The program decides there what becomes
 //! a notice, for whom, in what words, under what tag and link, and when it
 //! is taken down; the app runs it and carries what it asks, as it does a
@@ -12,8 +9,8 @@
 //! One runs per program each network lists, whatever panes are
 //! open, on a thread of its own: never on the window thread, never on the
 //! kernel's runtime. It is a [`View`] with no tree (`View::notifier`),
-//! seated by the shell's runner as a view is, by the entries [`carried`]
-//! names (`contract::ViewInstance`: no `snapshot`/`restore`, its tick
+//! seated by the shell's runner as a view is, by `Entries::Notifier`
+//! (`contract::ViewInstance`: no `snapshot`/`restore`, its tick
 //! answering a turn): a
 //! view's manifest and memory budget, its requests routed as
 //! a view's (`View::answer`, the kernel contract), its props the session
@@ -32,7 +29,6 @@
 //!   window thread over its network's intents, to that network's `Seats`.
 use super::*;
 use crate::backend::views::Program;
-use crate::contract::Entries;
 use notify::{Permission, Settings};
 use roster::Network;
 
@@ -264,7 +260,7 @@ async fn load(
     asked_of.client.as_ref()?;
     let gate = loading(code);
     let _loading = gate.lock().await;
-    let (blob, entries) = match carried(code, bare, asked_of).await {
+    let view = match carried(code, bare, asked_of).await {
         Ok(Some(found)) => found,
         Ok(None) => return None,
         Err(error) => {
@@ -272,7 +268,7 @@ async fn load(
             return None;
         }
     };
-    let notifier = View::notifier(program, blob.code(), entries, asked_of).await;
+    let notifier = View::notifier(program, view.code(), asked_of).await;
     if let Err(reason) = &notifier {
         refused(program, reason);
     }
@@ -283,86 +279,45 @@ fn refused(program: &str, reason: &str) {
     tracing::warn!(target: "ducktape::app", program, reason, "notifier not started");
 }
 
-/// Where `code` carries its notifier, with the entries it is seated by: in
-/// its view's own module when that holds the notifier's manifest
-/// (`Entries::Notifier`), else in the module of its own that code packed
-/// before carries as the `ducktape.notify` section (`Entries::View`); none
-/// when it carries neither. Code carrying both runs the view's.
+/// The view's module of `code` that carries its notifier, by the notifier's manifest in it; none when
+/// `code` holds no view, or one with none.
 async fn carried(
     code: &abi::BlobId,
     bare: bool,
     asked_of: &Connection,
-) -> Result<Option<(crate::backend::blobs::Blob, Entries)>, crate::backend::blobs::Fetch> {
-    use crate::backend::views::{Component, section};
-    let components = asked_of.components.as_ref();
-    let in_its_view = components.is_none_or(|components| view_may_notify(components, code));
-    let view = match in_its_view {
-        true => component(code, bare, Component::View, asked_of).await?,
-        false => None,
-    };
-    let in_view = |view: &crate::backend::blobs::Blob| {
-        section(view, view_wire::manifest::NOTIFIER_MANIFEST_SECTION).is_some()
-    };
-    if let Some(view) = view.filter(in_view) {
-        return Ok(Some((view, Entries::Notifier)));
-    }
-    let apart = component(code, false, Component::Notifier, asked_of).await?;
-    Ok(apart.map(|module| (module, Entries::View)))
-}
-
-/// `kind` out of `code`, from the connection's section reader when it has
-/// one, else out of the whole blob.
-async fn component(
-    code: &abi::BlobId,
-    bare: bool,
-    kind: crate::backend::views::Component,
-    asked_of: &Connection,
 ) -> Result<Option<crate::backend::blobs::Blob>, crate::backend::blobs::Fetch> {
-    use crate::backend::views::{Component, notifier_of, view_of};
-    if let Some(components) = &asked_of.components {
-        let read = components.one(*code, bare, kind, |_| {}).await?;
-        return Ok(read.map(|(blob, _)| blob));
-    }
-    let Some(client) = &asked_of.client else {
-        return Ok(None);
+    use crate::backend::views::{Component, section, view_of};
+    let read = match (&asked_of.components, &asked_of.client) {
+        (Some(components), _) if !view_may_notify(components, code) => None,
+        (Some(components), _) => (components.one(*code, bare, Component::View, |_| {})).await?,
+        (None, Some(client)) => view_of(client, code, bare, || {}).await?,
+        (None, None) => None,
     };
-    match kind {
-        Component::View => Ok(view_of(client, code, bare, || {})
-            .await?
-            .map(|(blob, _)| blob)),
-        Component::Notifier => notifier_of(client, code).await,
-        Component::Schema | Component::Describe | Component::Warning | Component::Face => Ok(None),
-    }
+    Ok(read
+        .map(|(view, _)| view)
+        .filter(|view| section(view, view_wire::manifest::NOTIFIER_MANIFEST_SECTION).is_some()))
 }
 
 fn view_may_notify(components: &crate::backend::views::Components, code: &abi::BlobId) -> bool {
     components.lifted(code).is_none_or(|lifted| lifted.notifies)
 }
 
-/// What a notifier's manifest says, and the capabilities it names that this
-/// app does not know: the notifier's own in a view's module
-/// (`ducktape.notify.manifest`), refused when it cannot be read, else its
-/// module's, which `prepare` reads and refuses.
-fn listing(bytes: &[u8], entries: Entries, shown: &str) -> Result<(Listing, Vec<String>), String> {
-    match entries {
-        Entries::View => Ok((manifest_of(bytes), Vec::new())),
-        Entries::Notifier => {
-            let (manifest, unknown) = crate::backend::views::section(
-                bytes,
-                view_wire::manifest::NOTIFIER_MANIFEST_SECTION,
-            )
+/// What the notifier's own manifest in a view's module says
+/// (`ducktape.notify.manifest`), and the capabilities it names that this
+/// app does not know: refused when it cannot be read.
+fn listing(bytes: &[u8], shown: &str) -> Result<(Listing, Vec<String>), String> {
+    let (manifest, unknown) =
+        crate::backend::views::section(bytes, view_wire::manifest::NOTIFIER_MANIFEST_SECTION)
             .and_then(|text| std::str::from_utf8(text).ok())
             .and_then(view_wire::manifest::Manifest::parse_noting)
             .ok_or_else(|| format!("{shown}: the notifier's manifest cannot be read"))?;
-            let listing = Listing {
-                name: manifest.name,
-                capabilities: manifest.capabilities,
-                wire: manifest.wire_id,
-                ..Listing::default()
-            };
-            Ok((listing, unknown))
-        }
-    }
+    let listing = Listing {
+        name: manifest.name,
+        capabilities: manifest.capabilities,
+        wire: manifest.wire_id,
+        ..Listing::default()
+    };
+    Ok((listing, unknown))
 }
 
 /// The load of `code`'s notifier, one at a time.
@@ -383,15 +338,14 @@ impl View {
     /// A notifier refused when its manifest declares what needs a person in
     /// front of it ([`UNATTENDED`]), else checked and prepared as a view's
     /// is (its manifest, its wire), seated by the shell's runner on
-    /// `connection` by `entries`; its own worker starts it ([`drive`]).
+    /// `connection`; its own worker starts it ([`drive`]).
     pub(super) async fn notifier(
         program: &'static str,
         code: Code<'_>,
-        entries: Entries,
         connection: &Connection,
     ) -> Result<Self, String> {
         let shown = format!("{program} notifier");
-        let (listing, unknown) = listing(code.bytes, entries, &shown)?;
+        let (listing, unknown) = listing(code.bytes, &shown)?;
         if !unknown.is_empty() {
             tracing::warn!(target: "ducktape::app", reason = "capability_unknown",
                 "{shown}: the notifier declares {unknown:?}, which this app does not know");
@@ -418,7 +372,7 @@ impl View {
             listing,
             &shown,
             connection.clone(),
-            Some(entries),
+            true,
         )
         .await
         .map_err(|why| why.of(ducktape_locale::Tongue::English).to_string())?;

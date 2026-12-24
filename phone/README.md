@@ -171,7 +171,7 @@ second dispatch:
    sources `ops/neutral-paths.sh` (the build machine's paths compile as neutral ones, and the archived binary is
    checked to hold none of them), then `make -C phone ios-archive BUILD=<build>`, which builds the phone's library for `aarch64-apple-ios` (its AX door
    opens only while Debug mode is on) and archives the app unsigned. An unsigned archive has no team, and the export
-   fills the team's prefix into the entitlements alone, so `ios-archive` passes the prefix itself (`IOS_TEAM`) and
+   fills the team's prefix into the entitlements alone, so `ios-archive` passes the prefix itself (`APPLE_TEAM` of `publisher.env`) and
    fails unless the app and its Wake and Widgets extensions name their shared keychain group (`WakeAccessGroup`) under
    it: iOS refuses an app any other group, and the phone then enrolls for no notices. The app must link WebKit, and `ios/privacy-scan.sh` fails the run if the binary
    reaches a required-reason API that `ios/PrivacyInfo.xcprivacy` does not declare. The only job that runs the
@@ -195,7 +195,7 @@ Apple asks for one. Whom Apple's review may call is typed once into App Store Co
 that person: no upload writes or holds it, and Apple takes no build for review without it.
 A change to the file reaches App Store Connect with the next uploaded build, once the signer's pinned checkout holds it.
 
-Version `0.1.0` (`ios/Info.plist`), bundle id `industries.ducktape.mobile`, team `8464KRUNQG`: the Expo app's App Store
+Version `0.1.0` (`ios/Info.plist`), bundle id `industries.ducktape.mobile`, team `APPLE_TEAM` in `publisher.env`: the Expo app's App Store
 Connect record, so this build replaces it for testers.
 
 ### The key

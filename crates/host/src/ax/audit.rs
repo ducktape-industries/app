@@ -1,4 +1,4 @@
-//! The audit (`docs/ax.md` §1.2, §1.3, §2): the rule table applied to what
+//! The audit (`docs/ax.md`): the rule table applied to what
 //! the door saw. Per-node rules run over every node of every snapshot; walk
 //! rules over the sequence a Tab walk yields. [`audit`] is pure: the
 //! [`Observer`] is the one thing here that touches a window, and it only
@@ -21,7 +21,7 @@ pub enum Severity {
     Warn,
 }
 
-/// One row of the table, as `docs/ax.md` §7 lists it.
+/// One row of the table `docs/ax.md` §1.2 lists.
 #[derive(Debug, Serialize)]
 pub struct Rule {
     pub id: &'static str,

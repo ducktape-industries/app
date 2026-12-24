@@ -5,6 +5,16 @@ wasm_bindgen_test_configure!(run_in_browser);
 
 const PAGE: usize = 65_536;
 
+/// The runner under test, on the page's own `Worker`: wasm-bindgen's test page puts one of its own over it, whose
+/// script hears nothing until it has loaded the worker's, so the first message to each worker is lost.
+fn web_runner() -> WebRunner {
+    let own = "globalThis.Worker = Worker.prototype.constructor";
+    js_sys::Function::new_no_args(own)
+        .call0(&JsValue::NULL)
+        .expect("the page has workers");
+    WebRunner::new()
+}
+
 fn view(more: &str) -> Vec<u8> {
     wat::parse_str(format!(
         r#"(module
@@ -52,12 +62,12 @@ async fn next(landing: &async_channel::Receiver<Landed>) -> Landed {
 
 #[wasm_bindgen_test]
 async fn a_call_that_never_returns_ends_with_its_view() {
-    view_runner::cases::all(&WebRunner::new()).await;
+    view_runner::cases::all(&web_runner()).await;
 }
 
 #[wasm_bindgen_test]
 async fn a_tick_hands_its_events_over_and_lands_the_frame() {
-    let runner = WebRunner::new();
+    let runner = web_runner();
     let hash = [1; 32];
     let held = runner
         .prepare(hash, Code::of(&view(TICKS)), 4 * PAGE)
@@ -87,7 +97,7 @@ async fn a_tick_hands_its_events_over_and_lands_the_frame() {
 
 #[wasm_bindgen_test]
 async fn a_module_carrying_its_notifier_runs_the_entries_its_seat_names() {
-    let runner = WebRunner::new();
+    let runner = web_runner();
     let hash = [9; 32];
     let code = wat::parse_str(view_runner::testing::VIEW_CARRYING_ITS_NOTIFIER).expect("parses");
     let _held = runner
@@ -114,7 +124,7 @@ async fn a_module_carrying_its_notifier_runs_the_entries_its_seat_names() {
 
 #[wasm_bindgen_test]
 async fn a_grow_past_the_view_memory_setting_is_memory() {
-    let runner = WebRunner::new();
+    let runner = web_runner();
     let hash = [2; 32];
     let code = view(
         r#"(func (export "init") (drop (memory.grow (i32.const 8))))
@@ -132,7 +142,7 @@ async fn a_grow_past_the_view_memory_setting_is_memory() {
 
 #[wasm_bindgen_test]
 async fn a_panic_hook_hands_its_first_line_over() {
-    let runner = WebRunner::new();
+    let runner = web_runner();
     let hash = [3; 32];
     let code = view(
         r#"(func (export "init") (call $panicked (i32.const 1024) (i32.const 9)) unreachable)
@@ -160,7 +170,7 @@ async fn a_panic_hook_hands_its_first_line_over() {
 
 #[wasm_bindgen_test]
 async fn a_view_missing_an_export_is_a_fault() {
-    let runner = WebRunner::new();
+    let runner = web_runner();
     let hash = [4; 32];
     let _held = runner
         .prepare(hash, Code::of(&view(r#"(func (export "init"))"#)), 4 * PAGE)
@@ -175,7 +185,7 @@ async fn a_view_missing_an_export_is_a_fault() {
 
 #[wasm_bindgen_test]
 async fn a_module_without_snapshot_and_restore_seats_and_traps_when_asked() {
-    let runner = WebRunner::new();
+    let runner = web_runner();
     let hash = [5; 32];
     let _held = runner
         .prepare(hash, Code::of(&view(TICKS)), 4 * PAGE)
@@ -198,7 +208,7 @@ async fn a_module_without_snapshot_and_restore_seats_and_traps_when_asked() {
 
 #[wasm_bindgen_test]
 async fn snapshot_and_restore_answer_a_result() {
-    let runner = WebRunner::new();
+    let runner = web_runner();
     let hash = [6; 32];
     let code = view(
         r#"(data (i32.const 2048) "\00state\01busy")
@@ -228,7 +238,7 @@ async fn snapshot_and_restore_answer_a_result() {
 
 #[wasm_bindgen_test]
 async fn an_unknown_import_traps_when_called() {
-    let runner = WebRunner::new();
+    let runner = web_runner();
     let hash = [7; 32];
     let code = wat::parse_str(
         r#"(module
@@ -254,7 +264,7 @@ async fn an_unknown_import_traps_when_called() {
 
 #[wasm_bindgen_test]
 async fn code_nothing_holds_is_freed() {
-    let runner = WebRunner::new();
+    let runner = web_runner();
     let hash = [8; 32];
     let held = runner
         .prepare(hash, Code::of(&view(TICKS)), 4 * PAGE)
@@ -284,7 +294,7 @@ async fn code_nothing_holds_is_freed() {
 
 #[wasm_bindgen_test]
 async fn the_runner_refuses_what_the_meter_refuses() {
-    let runner = WebRunner::new();
+    let runner = web_runner();
     let started = wat::parse_str(r#"(module (memory (export "memory") 1) (func $go) (start $go))"#)
         .expect("parses");
     assert!(matches!(
@@ -318,7 +328,7 @@ const IMPORTS: &str = r#"(module
 
 #[wasm_bindgen_test]
 async fn an_op_reads_as_its_describe_module_says_and_a_hostile_one_reads_as_nothing() {
-    let runner = WebRunner::new();
+    let runner = web_runner();
     let describer = |hash: [u8; 32], module: Vec<u8>| runner.describer(hash, Code::of(&module));
     let says_hi = describer([11; 32], wat::parse_str(HI).expect("parses")).await;
     let described = says_hi.expect("taken").describe(vec![1, 2]).await;

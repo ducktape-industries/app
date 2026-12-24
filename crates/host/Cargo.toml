@@ -96,6 +96,7 @@ test-support = ["ui", "door", "catch", "gpui-kit/test-support", "wasmtime", "dep
 
 [dependencies]
 ducktape-locale.workspace = true
+publisher = { package = "ducktape-publisher", path = "../publisher" }
 # without gpui-kit's `multithreaded`, which a browser build cannot take on stable; the app and
 # the phone name gpui-kit with it
 gpui-kit = { version = "=0.8.1", optional = true, default-features = false }

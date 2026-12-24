@@ -8,8 +8,6 @@ mod clock;
 #[cfg(not(target_arch = "wasm32"))]
 mod gateway;
 #[cfg(not(target_arch = "wasm32"))]
-mod migrate;
-#[cfg(not(target_arch = "wasm32"))]
 mod os;
 #[cfg(not(target_arch = "wasm32"))]
 mod profile;

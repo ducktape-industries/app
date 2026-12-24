@@ -205,7 +205,7 @@ mod tests {
     fn a_url_is_signed_but_left_out_of_the_id() {
         let without_url = sample(1, "linux-x86_64", Sha::digest(b"a"));
         let mut manifest = without_url.clone();
-        let url = "https://dl.ducktape.industries/app/a.tar.gz".to_string();
+        let url = "https://downloads.test/app/a.tar.gz".to_string();
         manifest.artifacts.get_mut("linux-x86_64").unwrap().url = Some(url.clone());
         let manifest = manifest.sealed();
         assert_eq!(manifest.canonical_bytes(), without_url.canonical_bytes());
@@ -237,7 +237,7 @@ mod tests {
             Artifact {
                 sha256: Sha::digest(b"image"),
                 size: 7,
-                url: Some("https://dl.ducktape.industries/app/a.dmg".into()),
+                url: Some("https://downloads.test/app/a.dmg".into()),
             },
         );
         let manifest = manifest.sealed();

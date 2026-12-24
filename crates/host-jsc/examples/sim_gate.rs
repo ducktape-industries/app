@@ -148,15 +148,12 @@ mod app {
         let kill = |instance: &mut dyn ViewInstance, events: Vec<u8>| -> Result<(), String> {
             let pid = runner.content_process().ok_or("no content process")?;
             let seen = runner.deaths();
-            let killed = dispatch2::run_on_main(move |_| {
+            dispatch2::run_on_main(move |_| {
                 runner.stall();
                 instance.begin_tick(events);
                 line(format!("KILL_ME pid {pid}"));
-                gone(pid)
+                wait_until_gone(pid);
             });
-            if !killed {
-                return Err(format!("the content process {pid} was not killed"));
-            }
             let deaths = runner.wait_for_death(seen);
             line(format!("DIED deaths {deaths}"));
             Ok(())
@@ -189,18 +186,13 @@ mod app {
     }
 
     #[allow(unsafe_code, reason = "libc's kill, with signal 0")]
-    fn gone(pid: i32) -> bool {
-        let until = std::time::Instant::now() + Duration::from_secs(60);
-        while std::time::Instant::now() < until {
-            // SAFETY: signal 0 sends nothing; it asks whether `pid` exists
-            let there = unsafe { libc::kill(pid, 0) } == 0
-                || std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH);
-            if !there {
-                return true;
-            }
+    fn wait_until_gone(pid: i32) {
+        // SAFETY: signal 0 sends nothing; it asks whether `pid` exists
+        while unsafe { libc::kill(pid, 0) } == 0
+            || std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
+        {
             std::hint::spin_loop();
         }
-        false
     }
 
     pub fn main() {

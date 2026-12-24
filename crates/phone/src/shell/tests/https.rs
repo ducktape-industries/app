@@ -19,7 +19,7 @@ fn https_targets_use_the_existing_phone_route_after_roster_arrival(cx: &mut Test
     });
     run_out(cx);
     let canonical = ducklink::mint(&chain, PROGRAM, &["room", "42"]).unwrap();
-    let https = canonical.replacen("duck://", "https://ducktape.industries/link/", 1);
+    let https = canonical.replacen("duck://", publisher::LINKS, 1);
     root.update(cx, |root, cx| root.take_link(https, cx));
     let waits = root.read_with(cx, |root, _| {
         root.links_waiting_for_the_views
@@ -40,7 +40,8 @@ fn https_targets_use_the_existing_phone_route_after_roster_arrival(cx: &mut Test
         Some("room/42")
     );
     let next = format!(
-        "https://ducktape.industries/link/{}/chat/room/43",
+        "{}{}/chat/room/43",
+        publisher::LINKS,
         chain.replace('#', "-")
     );
     let malformed = next.replace("/chat/", "/../");

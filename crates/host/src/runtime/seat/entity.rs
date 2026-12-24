@@ -1923,14 +1923,22 @@ impl Seat {
         let (drops, alive_drops) = (seat.clone(), alive.clone());
         self._tree_drops = Some(cx.subscribe(
             &tree,
-            move |_, _, dropped: &crate::render::Dropped, _| {
+            move |_, _, dropped: &crate::render::Dropped, cx| {
                 let mut locked = lock(&drops);
                 let Slot::Ready(view) = &mut locked.slot else {
                     return;
                 };
                 if view.seated_generation() == generation && Arc::ptr_eq(&alive_drops, &view.alive)
                 {
-                    picker::dropped(view, dropped.handler, dropped.paths.clone());
+                    let unopened = picker::dropped(view, dropped.handler, dropped.paths.clone());
+                    cx.spawn(async move |this, cx| {
+                        let Ok(why) = unopened.await else {
+                            return;
+                        };
+                        let said = crate::runtime::Turn(vec![Intent::Failed(why)]);
+                        let _ = this.update(cx, |_, cx| cx.emit(said));
+                    })
+                    .detach();
                 }
             },
         ));

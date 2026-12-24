@@ -71,7 +71,7 @@ mod tests {
     use crate::release::testkit::key_pair;
 
     const MAC: &str = "macos-aarch64";
-    const URL: &str = "https://dl.ducktape.industries/ducktape/ducktape-macos-aarch64";
+    const URL: &str = "https://downloads.test/ducktape/ducktape-macos-aarch64";
 
     fn release() -> Vec<u8> {
         let sha256 = Sha::digest(b"ducktape").to_string();
@@ -134,7 +134,7 @@ mod tests {
         let refused = node_binary(anothers.as_bytes(), &keys, 0, MAC);
         assert_eq!(refused, Err(Refusal::BadSignature));
         let changed = signed_node_release(&signer, &keys, release()).file();
-        let changed = changed.replace("dl.ducktape", "dl.other");
+        let changed = changed.replace("downloads.test", "downloads.other");
         let refused = node_binary(changed.as_bytes(), &keys, 0, MAC);
         assert_eq!(refused, Err(Refusal::BadSignature));
         let app_release = SignedManifest {

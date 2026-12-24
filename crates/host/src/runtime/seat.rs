@@ -1141,13 +1141,6 @@ fn read_source(load: &Load, timing: &mut LoadTiming) -> Source {
     };
     timing.started = Some(Instant::now());
     timing.path = "read";
-    if let Some(view) = crate::contract::os().bundled_view(&blob) {
-        return Source::Read(read_listing(
-            load,
-            timing,
-            Ok(Some((view.into(), "bundle"))),
-        ));
-    }
     Source::Node {
         code: blob,
         bare,

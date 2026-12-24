@@ -2494,12 +2494,7 @@ fn compiled_seats_cannot_cross_their_node_or_verification_source() {
 fn only_a_view_the_node_was_asked_for_shows_fetching() {
     let network = crate::runtime::Network::new();
     let view = view_declaring("Fetched", "", Tint::None, "");
-    let reads = [
-        (true, "node"),
-        (false, "node"),
-        (false, "disk"),
-        (false, "bundle"),
-    ];
+    let reads = [(true, "node"), (false, "node"), (false, "disk")];
     for (fetched, from) in reads {
         let seat = Mounted::seat();
         let generation = lock(&seat).start();

@@ -968,6 +968,23 @@ fn a_view_that_draws_widens_the_window_it_came_to(cx: &mut TestAppContext) {
     assert_eq!(width(&mut native), 1002.);
 }
 
+/// What came to nothing in a pane, where its view hears nothing of it (a folder dropped on it), stands
+/// in the app's own notice.
+#[gpui_kit::test]
+fn a_failure_in_a_pane_stands_in_the_apps_notice(cx: &mut TestAppContext) {
+    use crate::runtime::{Intent, Turn};
+    let (app, _, view, mut native) = console(cx);
+    pane(&view, PaneMessage::Select("pane-failure"), &mut native);
+    let why = ducktape_host::locale::Phrase::as_is("Photos is a folder.");
+    native.update(|_, cx| {
+        let instance = view.read(cx).layout(cx).panes[0].instance;
+        let tab = app.seats.read(cx).seat(instance).expect("a seat");
+        tab.update(cx, |_, cx| cx.emit(Turn(vec![Intent::Failed(why.clone())])));
+    });
+    native.run_until_parked();
+    native.update(|_, cx| assert_eq!(app.toast.read(cx).standing(), &why));
+}
+
 /// A window redraws for whatever moved around its panes (a menu, the bar,
 /// the toast). With nothing in the pane changed that redraw must not
 /// render a seated view's tree again: the counts of

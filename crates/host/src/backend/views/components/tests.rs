@@ -43,7 +43,7 @@ async fn trusted_sections_never_satisfy_verified_reads_and_are_authority_scoped(
     assert!(node.asked.lock().unwrap().is_empty());
     assert!(
         reader
-            .one(code, true, Component::Notifier, |_| {})
+            .one(code, true, Component::Face, |_| {})
             .await
             .unwrap()
             .is_none()
@@ -126,7 +126,7 @@ async fn absent_sections_and_invalid_ranges_do_not_download_programs() {
     );
     assert!(
         reader
-            .one(code, true, Component::Notifier, |_| {})
+            .one(code, true, Component::Face, |_| {})
             .await
             .unwrap()
             .is_none()
@@ -157,40 +157,34 @@ async fn absent_sections_and_invalid_ranges_do_not_download_programs() {
 }
 
 #[tokio::test]
-async fn a_failed_bulk_notifier_read_is_shared_by_every_consumer_until_the_next_bulk_attempt() {
+async fn a_failed_bulk_read_is_shared_by_every_consumer_until_the_next_bulk_attempt() {
     let (code, _, offset) = program();
     let (node, client) = Served::serving(&[], ("unused", code), false).await;
-    let reader = Components::new(client, "failed-notifier-batch", false);
+    let reader = Components::new(client, "failed-batch", false);
     reader.layouts.lock().unwrap().insert(
         code,
         SectionLayout::Module(vec![programs::CodeSection {
-            name: NOTIFY_SECTION.into(),
+            name: VIEW_SECTION.into(),
             offset,
             len: 4,
         }]),
     );
     reader
-        .prefetch(&[(code, false), (code, false)], Component::Notifier)
+        .prefetch(&[(code, false), (code, false)], Component::View)
         .await;
     assert_eq!(
-        reader
-            .one(code, false, Component::Notifier, |_| {})
-            .await
-            .err(),
+        reader.one(code, false, Component::View, |_| {}).await.err(),
         Some(Fetch::NotHeld)
     );
     assert_eq!(
-        reader
-            .one(code, false, Component::Notifier, |_| {})
-            .await
-            .err(),
+        reader.one(code, false, Component::View, |_| {}).await.err(),
         Some(Fetch::NotHeld)
     );
     assert_eq!(
         node.ranges.lock().unwrap().as_slice(),
         &[vec![(code, offset, 4)]]
     );
-    reader.prefetch(&[(code, false)], Component::Notifier).await;
+    reader.prefetch(&[(code, false)], Component::View).await;
     assert_eq!(node.ranges.lock().unwrap().len(), 2);
 }
 

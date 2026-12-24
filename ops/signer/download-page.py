@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# The mirror's download page: `download-page.py <staged> <key>=<file>` writes `index.html` in <staged>, in ducktape.industries' look, listing the app's stable and development channel files (each platform's archive, and its installer where one is signed) and the node's release and development release.json by the urls each names.
+# The mirror's download page: `download-page.py <staged> <key>=<file>` writes `index.html` in <staged>, in the publisher's site's look, listing the app's stable and development channel files (each platform's archive, and its installer where one is signed) and the node's release and development release.json by the urls each names.
 # <key> is the document the calling mirror is about to publish, read from <file>; the others are read from the mirror, each left out while one of its links doesn't answer.
 import html
 import json
@@ -8,7 +8,11 @@ import sys
 import time
 from pathlib import Path
 
-MIRROR = "https://dl.ducktape.industries/"
+NAMED = (Path(__file__).resolve().parents[2] / "publisher.env").read_text().splitlines()
+PUBLISHER = dict(line.split("=", 1) for line in NAMED if not line.startswith("#"))
+MIRROR = PUBLISHER["DOWNLOADS"] + "/"
+SITE = PUBLISHER["SITE"]
+HOST = SITE.removeprefix("https://")
 APP = {"macos-aarch64": "Mac (Apple silicon)", "linux-x86_64": "Linux (x86_64)"}
 NODE = {"linux-x86_64": "Linux (x86_64)", "linux-aarch64": "Linux (arm64)", "macos-aarch64": "Mac (Apple silicon)"}
 DOCUMENTS = {
@@ -19,9 +23,9 @@ DOCUMENTS = {
 }
 GROUPS = {
     "app": ("The app", 'For Mac and Linux. Once installed it keeps itself up to date on the channel you pick in Settings › Updates. '
-            'How to install: <a href="https://ducktape.industries/download">ducktape.industries/download</a>.'),
+            f'How to install: <a href="{SITE}/download">{HOST}/download</a>.'),
     "node": ("The node", 'The <code>ducktape</code> binary, which runs a network or joins one. '
-             'How to start one: <a href="https://ducktape.industries/start">ducktape.industries/start</a>.'),
+             f'How to start one: <a href="{SITE}/start">{HOST}/start</a>.'),
 }
 WHEN = "%-d %b %Y, %H:%M UTC"
 
@@ -115,8 +119,8 @@ PAGE = """<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>All builds · ducktape.industries</title>
-<link rel="icon" href="https://ducktape.industries/favicon.svg" type="image/svg+xml">
+<title>All builds · {host}</title>
+<link rel="icon" href="{site}/favicon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono&family=Instrument+Sans:wght@500&display=swap">
@@ -161,14 +165,14 @@ PAGE = """<!doctype html>
 </style>
 </head>
 <body>
-<header><a href="https://ducktape.industries/"><svg viewBox="10 21 101 78" aria-hidden="true"><path fill="#F5B301" fill-rule="evenodd" d="M10 60a39 39 0 1 0 78 0a39 39 0 1 0 -78 0ZM27 60a22 22 0 1 0 44 0a22 22 0 1 0 -44 0Z"/><path fill="#F5B301" d="M49 99L111 99L103 86L49 86Z"/><path fill="currentColor" fill-rule="evenodd" d="M32 60a17 17 0 1 0 34 0a17 17 0 1 0 -34 0ZM40 60a9 9 0 1 0 18 0a9 9 0 1 0 -18 0Z"/></svg>ducktape<span>.industries</span></a><nav><a href="https://ducktape.industries/download">Download</a><a href="https://ducktape.industries/app">Enter app</a></nav></header>
+<header><a href="{site}/"><svg viewBox="10 21 101 78" aria-hidden="true"><path fill="#F5B301" fill-rule="evenodd" d="M10 60a39 39 0 1 0 78 0a39 39 0 1 0 -78 0ZM27 60a22 22 0 1 0 44 0a22 22 0 1 0 -44 0Z"/><path fill="#F5B301" d="M49 99L111 99L103 86L49 86Z"/><path fill="currentColor" fill-rule="evenodd" d="M32 60a17 17 0 1 0 34 0a17 17 0 1 0 -34 0ZM40 60a9 9 0 1 0 18 0a9 9 0 1 0 -18 0Z"/></svg>{name}<span>.{under}</span></a><nav><a href="{site}/download">Download</a><a href="{site}/app">Enter app</a></nav></header>
 <main>
-<p class="eyebrow">dl.ducktape.industries</p>
+<p class="eyebrow">{mirror}</p>
 <h1>All builds</h1>
 <p class="lede">The newest build on each channel. Stable is the release, built once at each stable cut of main; development is built as changes land.</p>
 {groups}
 </main>
-<footer><span>Each link is the one its signed file names.</span><a href="https://ducktape.industries/">ducktape.industries</a></footer>
+<footer><span>Each link is the one its signed file names.</span><a href="{site}/">{host}</a></footer>
 </body>
 </html>
 """
@@ -183,7 +187,7 @@ def main():
     if release is None:
         sys.exit(f"download-page: {path} holds no {key}")
     releases = {name: release if name == key else mirrored(name) for name in DOCUMENTS}
-    (Path(staged) / "index.html").write_text(PAGE.format(groups="".join(groups(releases))))
+    (Path(staged) / "index.html").write_text(PAGE.format(groups="".join(groups(releases)), site=SITE, host=HOST, name=HOST.partition(".")[0], under=HOST.partition(".")[2], mirror=MIRROR.removeprefix("https://").rstrip("/")))
 
 
 if __name__ == "__main__":

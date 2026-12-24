@@ -175,6 +175,9 @@ pub enum Intent {
     Show(view_wire::methods::Place),
     /// A notice was posted: the bell and the permission bar redraw.
     Notified,
+    /// What the person did in the view came to nothing, where the view hears
+    /// nothing of it: said where every failure is.
+    Failed(ducktape_locale::Phrase),
     /// A view was seated in its tab, first or after a new deployment: its
     /// minimum width and the width it asks are known, and the desk widens
     /// a window under them.

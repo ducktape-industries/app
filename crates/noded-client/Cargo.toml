@@ -71,6 +71,8 @@ web-sys = { version = "0.3", features = ["AbortController", "AbortSignal", "Bina
 wasm-streams = "0.4"
 getrandom = { version = "0.2", features = ["js"] }
 
+# the tests of everything but the browser half, each module marked `not(target_family = "wasm")` whole: the
+# browser job builds this crate's tests too, where none of these exist
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
 commonware-cryptography.workspace = true
 mldsa.workspace = true

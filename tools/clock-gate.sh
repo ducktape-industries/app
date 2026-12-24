@@ -31,6 +31,7 @@ clocks() {
             test == 2 && /^}/ { test = 0; next }
             test == 2 { next }
             /^[ \t]*(\/\/|\*|#[^\[])/ { next }
+            { sub(/\.is_timeout\(\)/, "") }
             /fn [a-z_]*(sleep|timeout|interval)[a-z_]*\(/ { next }
             {
                 line = $0

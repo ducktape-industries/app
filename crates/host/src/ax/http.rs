@@ -432,7 +432,7 @@ const USAGE: &str = "usage: ducktape-app ax tree [--window W] [--view V] [--comp
        ducktape-app ax key <keys> [--text T] [--window W] [--no-read]   (keys: tab, shift-tab, enter, ctrl-k …; --no-read: press without reading any tree, answers {}, docs/perf/README.md)
        ducktape-app ax keys [--window W]
        ducktape-app ax drag <x1,y1> <x2,y2> [--id ID] [--steps N] [--window W]   (px; local to ID's bounds when given)
-       ducktape-app ax audit [--window W] [--view V] [--walk] [--launcher]   (docs/ax.md phase 1; --launcher: the shell screen is not the desk)
+       ducktape-app ax audit [--window W] [--view V] [--walk] [--launcher]   (docs/ax.md; --launcher: the shell screen is not the desk)
        ducktape-app ax wait [--role R] [--name N] [--state S] [--in W[/V]] [--gone] [--deadline-ms MS]
        ducktape-app ax perf [--by instance | --reset]   (docs/perf/README.md; Debug mode on; --reset starts a measurement: counters, gpui histograms and frames from now)
        ducktape-app ax perf frames   (the frames since the read before, inside the measurement --reset started)

@@ -497,8 +497,7 @@ fn own_row(program: &'static str, instance: u64) -> Option<serde_json::Value> {
     Some(serde_json::Value::Object(own))
 }
 
-/// RSS peak and current, in bytes, as `rss.peak` and `rss.current`:
-/// `getrusage` gives KiB on Linux and bytes on Apple's systems; the
+/// RSS peak and current, in bytes, as `rss.peak` and `rss.current`: the
 /// current figure is where `/proc/self/statm` is (Linux, Android), none
 /// elsewhere. Nothing while off.
 pub fn sample_rss() {
@@ -508,8 +507,7 @@ pub fn sample_rss() {
     let Some(peak) = rt::process::max_rss() else {
         return;
     };
-    let unit = crate::contract::os().facts().rss_unit;
-    gauge_flagging(Key::Shell, "rss.peak", peak * unit, false);
+    gauge_flagging(Key::Shell, "rss.peak", peak, false);
     if let Some(current) = rt::process::resident_pages() {
         let page = rt::process::page_size().unwrap_or(0) as u64;
         gauge_flagging(Key::Shell, "rss.current", current * page, false);

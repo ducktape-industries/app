@@ -9,7 +9,7 @@ use ducktape_locale::{Phrase, phrase};
 use identity::Op;
 use noded_client::hex::hex_encode;
 pub use noded_client::identity::Holds;
-use noded_client::identity::{Invited, node_error, rejected};
+use noded_client::identity::{Invited, Missed, rejected};
 use noded_client::landing::{Landed, Landing, land};
 
 use super::{NetworkSeat, RpcClient};
@@ -23,7 +23,7 @@ pub async fn create_plain_account(
     client: &RpcClient,
     seat: &NetworkSeat,
     name: &str,
-) -> Result<(u64, String), Phrase> {
+) -> Result<(u64, String), Missed> {
     let scheme = seat.seated_scheme().map_err(|refusal| refusal.0)?;
     let invite = standing_invite(client, seat, scheme).await;
     let spends = invite.is_some();
@@ -208,11 +208,11 @@ async fn settled(
     let target = client
         .bound(abi::role::IDENTITY)
         .await
-        .map_err(|error| Unlanded::Refused(node_error(&error)))?;
+        .map_err(|error| Unlanded::Refused(error.said()))?;
     let landing = Landing::new(network.as_bytes(), &target, abi::encode(op));
     let landed = land(client, signer, landing)
         .await
-        .map_err(|error| Unlanded::Unknown(node_error(&error)))?;
+        .map_err(|error| Unlanded::Unknown(error.said()))?;
     match landed {
         Landed::Carried { located, .. } => {
             match located.tx.receipt.map(|receipt| receipt.outcome) {

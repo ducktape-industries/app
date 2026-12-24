@@ -15,6 +15,7 @@ publish = false
 # `publish-release` signs an app release, `sign-node-release` core's, and
 # `hand-over` prints the next `release-keys.json`.
 [dependencies]
+publisher = { package = "ducktape-publisher", path = "../publisher" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 # sha256: artifact identity and the manifest's `release.sha256_id`.

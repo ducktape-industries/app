@@ -23,12 +23,16 @@ use super::{View, wire};
 #[cfg(any(feature = "ui", test))]
 use crate::contract::Files;
 use crate::contract::Picked;
+#[cfg(any(feature = "ui", test))]
+use ducktape_locale::Tongue;
 #[cfg(feature = "ui")]
 use gpui_kit::{Context, PathPromptOptions};
 use std::collections::HashMap;
 #[cfg(any(feature = "ui", test))]
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+#[cfg(feature = "ui")]
+use {ducktape_locale::Phrase, noded_client::words};
 
 #[derive(Default)]
 pub(super) struct Picker {
@@ -292,41 +296,43 @@ pub(super) fn mount(view: &mut View, cx: &mut Context<Seat>) {
 }
 
 #[cfg(feature = "ui")]
-pub(super) fn dropped(view: &View, handler: u32, paths: Vec<PathBuf>) {
+pub(super) fn dropped(
+    view: &View,
+    handler: u32,
+    paths: Vec<PathBuf>,
+) -> tokio::sync::oneshot::Receiver<Phrase> {
     let held = view.picker.held.clone();
     let shell = crate::contract::os()
         .files()
         .and_then(|files| files.dropped(&paths));
+    let (tell, unopened) = tokio::sync::oneshot::channel();
     kernel::spawn_event(view, async move {
         let opened = match shell {
-            Some(opened) => opened.map_err(fault),
-            None => rt::task::blocking(move || open_paths(paths))
+            Some(opened) => opened,
+            None => rt::task::blocking(move || crate::files::open_paths(paths))
                 .await
-                .unwrap_or_else(|error| Err(fault(error.to_string()))),
+                .unwrap_or_else(|error| Err(words::own(error.to_string())))
+                .map(crate::files::handles),
         };
         match opened {
             Ok(files) => Some(wire::Event::FileDrop {
                 handler,
                 files: held.hold(files),
             }),
-            Err(refusal) => {
-                tracing::warn!(
-                    target: "ducktape::app",
-                    reason = "file_drop_unopened",
-                    error = %refusal.message,
-                    "files dropped on a view were not opened"
-                );
+            Err(why) => {
+                let _ = tell.send(why);
                 None
             }
         }
     });
+    unopened
 }
 
 #[cfg(any(feature = "ui", test))]
 pub(super) fn open_paths(paths: Vec<PathBuf>) -> Result<Vec<Box<dyn Picked>>, wire::Error> {
     crate::files::open_paths(paths)
         .map(crate::files::handles)
-        .map_err(fault)
+        .map_err(|why| fault(why.of(Tongue::English).to_string()))
 }
 
 #[cfg(any(feature = "ui", test))]
@@ -428,6 +434,19 @@ mod tests {
     fn read(held: &Held, file: u64, offset: u64, len: u64) -> Vec<u8> {
         let picked = held.get(file).expect("held");
         run(read_whole(&*picked, offset, len)).expect("read")
+    }
+
+    #[cfg(feature = "ui")]
+    #[test]
+    fn a_folder_dropped_on_a_view_says_so_and_a_file_opens() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("tape.txt");
+        std::fs::write(&file, b"tape").unwrap();
+        let view = kernel::tests::view();
+        let folder = dropped(&view, 3, vec![dir.path().to_path_buf()]);
+        let why = folder.blocking_recv().expect("nothing said");
+        assert!(why.of(Tongue::English).contains(" is a folder. "));
+        assert!(dropped(&view, 3, vec![file]).blocking_recv().is_err());
     }
 
     struct InParts {

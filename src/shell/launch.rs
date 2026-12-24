@@ -108,10 +108,6 @@ fn booted(
     keys::bind(cx);
     keys::menus(false, cx);
     let posted = entities::posted();
-    let (moving, mut moved) = futures::channel::mpsc::unbounded::<crate::migrate::Moved>();
-    let moves = crate::migrate::start(move |one| {
-        let _ = moving.unbounded_send(one);
-    });
     #[cfg(target_os = "macos")]
     crate::backend::login_item::carry_over();
     // the host's stores and the shared entities; what the OS feeds in
@@ -206,18 +202,6 @@ fn booted(
         }
     })
     .detach();
-    let moved_windows = windows.downgrade();
-    cx.spawn(async move |cx: &mut AsyncApp| {
-        while let Some(one) = moved.next().await {
-            if moved_windows
-                .update(cx, |windows, cx| windows.moved(one, cx))
-                .is_err()
-            {
-                break;
-            }
-        }
-    })
-    .detach();
     super::boot::hear(&entities, consent, posted, cx);
     let (tray_windows, tray_item) = (windows.downgrade(), tray.downgrade());
     cx.spawn(async move |cx: &mut AsyncApp| {
@@ -240,11 +224,6 @@ fn booted(
     })
     .detach();
     entities::Windows::forget_closed(&windows, cx);
-    windows.update(cx, |windows, cx| {
-        for one in moves {
-            windows.take_move(one, cx);
-        }
-    });
     first_present(cx);
     match boot {
         Boot::Console => {

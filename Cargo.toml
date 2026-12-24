@@ -161,6 +161,7 @@ default = ["av", "call", "web"]
 ducktape-teardown = { path = "crates/teardown" }
 # whether each network's notices come to this device, for the page that says it; the browser's desk starts the registrar
 push = { package = "ducktape-push", path = "crates/push" }
+publisher = { package = "ducktape-publisher", path = "crates/publisher" }
 # the blind host core, shared with the phone
 rt = { package = "ducktape-rt", path = "crates/rt" }
 # feature `call`: where Cisco's OpenH264 binary is (`codec::cisco`)

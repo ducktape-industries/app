@@ -60,5 +60,7 @@ compares 0 src/lib.rs 'let at = now + LEAD;'
 compares 0 src/lib.rs 'let known = pages > 1;'
 compares 0 src/lib.rs 'fn read(now: Instant) -> Vec<Age> {'
 compares 0 src/lib.rs 'if count > 3 { self.at = Instant::now(); }'
+compares 0 src/lib.rs 'let late = error.is_timeout();'
+compares 1 src/lib.rs 'let kept = tokio::time::timeout(IDLE, next).await.is_err();'
 [ "$failures" = 0 ] && echo 'PASS  tools/clock-gate.sh'
 exit "$failures"
