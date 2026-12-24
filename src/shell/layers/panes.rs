@@ -258,7 +258,8 @@ impl PaneLayer {
                         Body::Memory(cx.new(|cx| MemoryPane::new(&app, &dark, key, cx)))
                     }
                     None if program == layout::SETTINGS => {
-                        let own = app.windows.read(cx).settings_entities(key);
+                        let own = (app.windows)
+                            .update(cx, |windows, cx| windows.settings_entities(key, cx));
                         match own {
                             Some(own) => Body::Settings(cx.new(|cx| {
                                 let menu = cx.focus_handle();

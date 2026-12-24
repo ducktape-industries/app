@@ -989,6 +989,31 @@ fn a_network_pressed_after_a_start_at_login_opens_in_front_of_the_others(
 }
 
 #[gpui_kit::test]
+fn a_row_picked_in_spotlight_after_a_start_at_login_opens_its_network_in_front(
+    cx: &mut TestAppContext,
+) {
+    let (app, behind) = started_at_login(crate::backend::Layout::MenuBar, cx);
+    app.windows
+        .update(cx, |windows, cx| windows.show_spotlight(None, cx));
+    cx.run_until_parked();
+    let alone = keys(&app, cx);
+    assert_eq!(alone.len(), 1, "Spotlight opens alone");
+    let overlays = app.windows.read_with(cx, |windows, _| {
+        windows.own(alone[0]).unwrap().overlays.clone()
+    });
+    let row = super::Picked {
+        chain: Some(LOGIN_BEHIND.into()),
+        spot: super::Spot::Open("files"),
+    };
+    cx.update(|cx| super::actions::picked(&overlays, &app, alone[0], Some(row), cx));
+    cx.run_until_parked();
+    assert!(home(&app, cx) == behind, "the row's network is in front");
+    let opened = keys(&app, cx);
+    assert_eq!(opened.len(), 2, "the other network came back too");
+    assert!(!opened.contains(&alone[0]), "Spotlight closed");
+}
+
+#[gpui_kit::test]
 fn window_mode_windows_wait_for_the_app_to_be_opened_after_a_start_at_login(
     cx_a: &mut TestAppContext,
     cx_b: &mut TestAppContext,

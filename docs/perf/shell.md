@@ -94,7 +94,8 @@ What was done passes over the page and draws none of them.
 A layer or a pane body never reads a whole entity in its render. Each
 draws one slice of the top's state: a `Derived`
 (`crates/host/src/session/slice.rs`) that `Windows::make_own`
-(`src/shell/entities/windows.rs`) makes once per window. Its derive reads
+(`src/shell/entities/windows.rs`) makes once per window; the Settings pane
+has an overlay slice of its own, over the settings open in it. Its derive reads
 entities only through `Reads`, and the slice follows exactly the entities
 its last derive read, so what it reads and what it follows are one list
 (the networks Spotlight lists come and go with it). It derives again

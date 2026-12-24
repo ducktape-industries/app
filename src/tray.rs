@@ -492,7 +492,9 @@ pub(crate) fn picked(pick: Pick, tray: &Entity<Tray>, windows: &Entity<Windows>,
         Pick::Account => windows.update(cx, |windows, cx| windows.show_account(cx)),
         Pick::Settings => windows.update(cx, |windows, cx| windows.open_settings(None, cx)),
         Pick::Lock => net.account.update(cx, |account, cx| account.lock(cx)),
-        Pick::Spotlight => windows.update(cx, |windows, cx| windows.show_spotlight(cx)),
+        Pick::Spotlight => windows.update(cx, |windows, cx| {
+            windows.show_spotlight(windows.front(), cx)
+        }),
         Pick::Window(key) => windows.update(cx, |windows, cx| windows.raise(WindowKey(key), cx)),
         Pick::Notifications => windows.update(cx, |windows, cx| windows.show_notifications(cx)),
         Pick::Row(id) => {

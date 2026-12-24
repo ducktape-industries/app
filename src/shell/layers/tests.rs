@@ -310,7 +310,7 @@ pub(in crate::shell) fn run_picked(
 ) {
     native.update(|_, cx| {
         let (overlays, app) = (view.read(cx).overlays(), view.read(cx).app.clone());
-        entities::actions::picked(&overlays, &app, Some(picked), cx);
+        entities::actions::picked(&overlays, &app, view.read(cx).key, Some(picked), cx);
     });
 }
 
@@ -326,7 +326,7 @@ pub(in crate::shell) fn run_spot(
             chain: Some(chain),
             spot,
         };
-        entities::actions::picked(&overlays, &app, Some(picked), cx);
+        entities::actions::picked(&overlays, &app, view.read(cx).key, Some(picked), cx);
     });
 }
 

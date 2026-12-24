@@ -103,6 +103,7 @@ pub(crate) struct OverlaySources {
     pub(crate) allowed: Entity<Slice<Vec<Allowed>>>,
     pub(crate) keeps_above: bool,
     pub(crate) key: crate::shell::WindowKey,
+    pub(crate) kind: crate::shell::WindowKind,
 }
 
 impl OverlaySources {
@@ -206,6 +207,9 @@ impl OverlaySources {
     }
 
     fn asks_login(&self, reads: &Reads) -> bool {
+        if self.kind != crate::shell::WindowKind::Console {
+            return false;
+        }
         let prefs = reads.read(&self.prefs).get();
         if !reads.read(&self.nodes).asks_login(prefs) {
             return false;
@@ -237,12 +241,16 @@ impl OverlaySources {
             return Some(vec![filled]);
         }
         let windows = reads.read(&self.windows.upgrade()?);
-        let framed = framed(reads.read(&self.desk).get());
+        let arranges = self.kind == crate::shell::WindowKind::Console;
+        let framed = arranges && framed(reads.read(&self.desk).get());
         let known = reads.read(&self.known).get();
         let held = reads.read(&self.held_nets).get();
         let networks = spot_networks(windows, held, known, prefs, reads);
         let t = ducktape_host::locale::read(reads);
-        let offered = offered_on(&networks, windows, prefs, self.keeps_above, framed, t);
+        let over = windows
+            .spotlight_host(Some(self.key))
+            .filter(|_| self.keeps_above);
+        let offered = offered_on(&networks, windows, prefs, over, framed, t);
         let chain_in_front = windows.chain_in_front(reads);
         let mut rows = spotlight.found(offered, &prefs.spotlight_recent, &chain_in_front);
         let bodies = spotlight.bodies(&row_networks(&networks), &rows);
@@ -296,12 +304,12 @@ pub(crate) fn offered_on(
     networks: &[SpotNetwork<'_>],
     windows: &Windows,
     prefs: &Prefs,
-    keeps_above: bool,
+    keeps_above: Option<crate::shell::WindowKey>,
     framed: bool,
     t: ducktape_host::locale::Tongue,
 ) -> Vec<SpotRow> {
     let headless = prefs.layout_or_default() == crate::backend::Layout::Headless;
-    let on_top = keeps_above.then(|| windows.console().is_some_and(|key| windows.on_top(key)));
+    let on_top = keeps_above.map(|key| (key, windows.on_top(key)));
     listed(networks, t, headless, framed, on_top)
 }
 

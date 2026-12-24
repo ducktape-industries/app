@@ -107,9 +107,6 @@ impl WindowRoot {
             cx.new(|cx| Chrome::new(app, key, &own, this, window, cx))
         });
         let menu = chrome.as_ref().map(|chrome| chrome.read(cx).menu.clone());
-        // the dialogs open in the window the app names its console: the
-        // console itself, or a `--live` view's window with no bar to hang
-        // a menu from
         let dialogs = console || alone || app.windows.read(cx).console() == Some(key);
         let overlay_layer = dialogs.then(|| {
             let (app, menu) = (
@@ -173,7 +170,7 @@ impl WindowRoot {
         }
     }
 
-    fn settings_layer(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn popout_dialogs(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
         if !open {
             self.overlay_layer = None;
             return;
@@ -312,7 +309,7 @@ impl Render for WindowRoot {
         let view = matches!(self.kind, WindowKind::View { .. });
         let popout = view && self.app.windows.read(cx).console() != Some(self.key);
         if popout {
-            self.settings_layer(drawn.settings, window, cx);
+            self.popout_dialogs(drawn.dialog, window, cx);
         }
         let ink = ink::Ink::of(ducktape_host::theme::chosen(cx), drawn.dark);
         self.opening.take_if(|_| launcher);

@@ -1,5 +1,5 @@
-//! What opens over the console's desk on a scrim, or alone in a dialog
-//! window of its own: ⌘K's Spotlight
+//! What opens over a window on a scrim (the console's desk, a pop-out's
+//! view), or alone in a dialog window of its own: ⌘K's Spotlight
 //! (`spotlight.rs`), Settings (`settings.rs`) and "Add a device…"
 //! (`approve.rs`), a cached view of its own over the entities it reads,
 //! and with none of them open the ask about opening at login
@@ -24,7 +24,7 @@ use super::super::entities::{
 };
 use super::super::{WindowKey, theme};
 use super::fields::NativeInput;
-use super::{BAR, Inset, chrome_inset, sidebar_width_of};
+use super::{BAR, Inset, chrome_inset, sidebar_width_of, view_inset};
 use ducktape_host::locale::{Both, Phrase, Tongue, Words};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{
@@ -56,7 +56,7 @@ pub(in crate::shell) struct OverlayLayer {
     account: Entity<Account>,
     prefs: Entity<Slice<Prefs>>,
     teardown: Entity<Teardown>,
-    dialog: bool,
+    kind: crate::shell::WindowKind,
     field: Entity<InputState>,
     approve_code: NativeInput,
     launcher_shortcut: NativeInput,
@@ -171,7 +171,10 @@ impl OverlayLayer {
                 this.mode_shown(window, cx)
             }),
         ];
-        cx.defer_in(window, |this, window, cx| this.moved(window, cx));
+        cx.defer_in(window, |this, window, cx| {
+            this.moved(window, cx);
+            this.mode_shown(window, cx);
+        });
         Self {
             drawn: Observed::new(&own.overlay, cx),
             overlays: own.overlays.clone(),
@@ -182,7 +185,7 @@ impl OverlayLayer {
             account,
             prefs,
             teardown: own.net.teardown.clone(),
-            dialog: matches!(own.kind, crate::shell::WindowKind::Dialog(_)),
+            kind: own.kind,
             app,
             key,
             field,
@@ -212,7 +215,7 @@ impl OverlayLayer {
     }
 
     fn inset(&self, window: &Window, cx: &gpui_kit::App) -> Inset {
-        let alone = self.alone | self.dialog;
+        let alone = self.alone | matches!(self.kind, crate::shell::WindowKind::Dialog(_));
         if alone {
             return Inset {
                 top: 0.,
@@ -220,6 +223,9 @@ impl OverlayLayer {
                 menus: 0.,
                 alone: true,
             };
+        }
+        if matches!(self.kind, crate::shell::WindowKind::View { .. }) {
+            return view_inset();
         }
         let framing = self.drawn.read(cx).get().framing.as_ref();
         match framing.filter(|framing| framing.on_desk) {
@@ -324,7 +330,13 @@ impl OverlayLayer {
                         .update(cx, |spotlight, cx| spotlight.filled(cx)),
                     false => state.picked(&self.rows(cx)),
                 };
-                super::super::entities::actions::picked(&self.overlays, &self.app, picked, cx);
+                super::super::entities::actions::picked(
+                    &self.overlays,
+                    &self.app,
+                    self.key,
+                    picked,
+                    cx,
+                );
             }
             SpotlightMode::Ask => self.submit_ask(&state, cx),
         }

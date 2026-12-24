@@ -1428,7 +1428,7 @@ fn search_keeps_the_console_on_top(cx: &mut TestAppContext) {
     let (app, console, view, mut native) = crate::shell::panes_tests::console(cx);
     show(&view, Some(Overlay::Spotlight), &mut native);
     told_above();
-    run_spot(&view, Spot::KeepOnTop, &mut native);
+    run_spot(&view, Spot::KeepOnTop(console), &mut native);
     native.run_until_parked();
     assert!(on_top(&app, console, &native));
     assert_eq!(told_above().len(), 1);
@@ -2000,7 +2000,7 @@ fn headless_spotlight_called_over_another_app_hands_it_back_unless_ours_came_for
         assert_eq!(front, None, "another app is in front");
         let before = keys(cx);
         app.windows
-            .update(cx, |windows, cx| windows.show_spotlight(cx));
+            .update(cx, |windows, cx| windows.show_spotlight(None, cx));
         cx.run_until_parked();
         let key = *keys(cx)
             .iter()
@@ -2039,27 +2039,27 @@ fn headless_spotlight_called_over_another_app_hands_it_back_unless_ours_came_for
 
 #[gpui_kit::test]
 fn search_twice_over_the_console_opens_spotlight_then_closes_it(cx: &mut TestAppContext) {
-    let (app, _) = console(cx);
+    let (app, key) = console(cx);
     let overlays = app.windows.read_with(cx, |windows, _| {
         let console = windows.console().expect("a console");
         windows.own(console).unwrap().overlays.clone()
     });
     app.windows
-        .update(cx, |windows, cx| windows.toggle_spotlight(cx));
+        .update(cx, |windows, cx| windows.toggle_spotlight(key, cx));
     cx.run_until_parked();
     assert_eq!(
         overlays.read_with(cx, |it, _| *it.get()),
         Some(Overlay::Spotlight)
     );
     app.windows
-        .update(cx, |windows, cx| windows.toggle_spotlight(cx));
+        .update(cx, |windows, cx| windows.toggle_spotlight(key, cx));
     cx.run_until_parked();
     assert_eq!(overlays.read_with(cx, |it, _| *it.get()), None);
 }
 
 #[gpui_kit::test]
 fn search_twice_in_headless_opens_the_spotlight_dialog_then_closes_it(cx: &mut TestAppContext) {
-    let (app, _) = console(cx);
+    let (app, key) = console(cx);
     app.screen
         .update(cx, |screen, cx| screen.set(super::Screen::Desk, cx));
     app.prefs.update(cx, |prefs, cx| {
@@ -2067,7 +2067,7 @@ fn search_twice_in_headless_opens_the_spotlight_dialog_then_closes_it(cx: &mut T
     });
     cx.run_until_parked();
     app.windows
-        .update(cx, |windows, cx| windows.toggle_spotlight(cx));
+        .update(cx, |windows, cx| windows.toggle_spotlight(key, cx));
     cx.run_until_parked();
     let spotlight = WindowKind::Dialog(Overlay::Spotlight);
     let overlays = app
@@ -2083,7 +2083,7 @@ fn search_twice_in_headless_opens_the_spotlight_dialog_then_closes_it(cx: &mut T
         Some(Overlay::Spotlight)
     );
     app.windows
-        .update(cx, |windows, cx| windows.toggle_spotlight(cx));
+        .update(cx, |windows, cx| windows.toggle_spotlight(key, cx));
     cx.run_until_parked();
     assert_eq!(overlays.read_with(cx, |it, _| *it.get()), None);
     app.prefs.update(cx, |prefs, cx| {
@@ -2110,12 +2110,12 @@ fn spotlight_is_one_dialog_however_often_it_is_asked(cx: &mut TestAppContext) {
         })
     };
     app.windows
-        .update(cx, |windows, cx| windows.show_spotlight(cx));
+        .update(cx, |windows, cx| windows.show_spotlight(None, cx));
     cx.run_until_parked();
     let first = dialogs(cx);
     assert_eq!(first.len(), 1, "one Spotlight dialog");
     app.windows
-        .update(cx, |windows, cx| windows.show_spotlight(cx));
+        .update(cx, |windows, cx| windows.show_spotlight(None, cx));
     cx.run_until_parked();
     assert_eq!(
         dialogs(cx),
@@ -2153,7 +2153,7 @@ fn headless_spotlight_still_hands_back_after_a_window_of_ours_turned_key_under_i
         .expect("a Settings window");
     let before = keys(cx);
     app.windows
-        .update(cx, |windows, cx| windows.show_spotlight(cx));
+        .update(cx, |windows, cx| windows.show_spotlight(None, cx));
     cx.run_until_parked();
     let spotlight = *keys(cx)
         .iter()
@@ -2197,7 +2197,7 @@ fn headless_spotlight_is_a_window_of_its_own_that_goes_once_closed(cx: &mut Test
     };
     let before = keys(cx);
     app.windows
-        .update(cx, |windows, cx| windows.show_spotlight(cx));
+        .update(cx, |windows, cx| windows.show_spotlight(None, cx));
     cx.run_until_parked();
     let spotlight = *keys(cx)
         .iter()
@@ -2263,7 +2263,7 @@ fn headless_spotlight_lists_a_held_program_once_and_is_as_tall_as_its_rows(
     let spotlight = |cx: &mut TestAppContext| {
         let before = keys(cx);
         app.windows
-            .update(cx, |windows, cx| windows.show_spotlight(cx));
+            .update(cx, |windows, cx| windows.show_spotlight(None, cx));
         cx.run_until_parked();
         *keys(cx)
             .iter()
@@ -2404,7 +2404,7 @@ fn settings_opens_in_a_window_of_its_own_on_every_layouts_desk(cx: &mut TestAppC
         );
         let overlays = app.windows.read_with(cx, |windows, _| {
             let at = settings_window(windows).expect("a Settings window");
-            windows.settings_entities(at).unwrap().overlays.clone()
+            windows.settings_over(at).unwrap().clone()
         });
         overlays.update(cx, |it, cx| {
             it.close(Overlay::Settings(SettingsPage::Updates), cx)
@@ -2591,8 +2591,8 @@ fn headless_opens_each_dialog_in_a_window_of_its_own_and_never_the_console(
                     alone && own.kind == WindowKind::View { program }
                 })
                 .map(|(key, _)| {
-                    let own = windows.settings_entities(*key).unwrap();
-                    (*key, *own.overlays.read(cx).get())
+                    let overlays = windows.settings_over(*key).unwrap();
+                    (*key, *overlays.read(cx).get())
                 })
                 .collect()
         })
@@ -2642,7 +2642,7 @@ fn headless_opens_each_dialog_in_a_window_of_its_own_and_never_the_console(
         "Settings opened from the bell's window did not move to the Settings window"
     );
     let settings_overlays = app.windows.read_with(cx, |windows, _| {
-        windows.settings_entities(window).unwrap().overlays.clone()
+        windows.settings_over(window).unwrap().clone()
     });
     settings_overlays.update(cx, |it, cx| {
         it.close(Overlay::Settings(SettingsPage::Notifications), cx)

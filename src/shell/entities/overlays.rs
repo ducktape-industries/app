@@ -1,8 +1,8 @@
 //! What is open over one window's desk, and the words for it: the dialogs
 //! on a scrim (Spotlight, Settings, Approve), the network switcher and the
 //! bar's menus, and which network Settings › Networks shows the page of.
-//! Only the console's and a dialog window's open anything; a pop-out's stays
-//! shut.
+//! A pop-out's opens Spotlight, pressed there, and Settings where they open
+//! over the window in front; the rest open on the console or in a dialog window.
 //! Its methods are the one writer; it closes itself when the network is
 //! left (its `Session` observer).
 use super::{Session, SessionState};
@@ -93,7 +93,7 @@ pub(crate) enum Spot {
     Help,
     FillWindow,
     HoldWindow,
-    KeepOnTop,
+    KeepOnTop(crate::shell::WindowKey),
     Another(&'static str),
     Notifications,
     Account,
@@ -161,7 +161,7 @@ impl Spot {
             Spot::Help => "help".into(),
             Spot::FillWindow => "fill-window".into(),
             Spot::HoldWindow => "move-window".into(),
-            Spot::KeepOnTop => "keep-on-top".into(),
+            Spot::KeepOnTop(_) => "keep-on-top".into(),
             Spot::Notifications => "notifications".into(),
             Spot::Account => "account".into(),
             Spot::Act(act) => act_key(act.instance, act.key),

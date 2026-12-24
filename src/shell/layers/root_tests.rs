@@ -2,16 +2,17 @@
 //! nothing else (P1, P6 in the app), and the root lays them out as the
 //! window's kind and screen say (docs/perf/shell.md).
 use super::tests::{
-    Seed, frame, line, open_console, pane, polled, pop_out, reconnecting, set_motion, set_screen,
-    toast, tree_renders,
+    Seed, edges, frame, line, open_console, pane, polled, pop_out, popped, reconnecting, run_spot,
+    set_motion, set_screen, toast, tree_renders,
 };
-use super::{BAR, NETWORK_RAIL as RAIL};
+use super::{BAR, NETWORK_RAIL as RAIL, TITLE};
+use crate::runtime::WindowKey;
 use crate::shell::PaneMessage;
 use crate::shell::entities::tests::{source, status};
-use crate::shell::entities::{Overlay, Popover, Screen};
-use crate::shell::panes_tests::{console, draw, ids, settle, window_count};
+use crate::shell::entities::{Entities, Overlay, Popover, Screen, Spot, SpotlightMode};
+use crate::shell::panes_tests::{console, draw, ids, key, settle, window_count};
 use ducktape_host::locale::{Phrase, Words};
-use gpui_kit::{TestAppContext, VisualTestContext};
+use gpui_kit::{TestAppContext, VisualTestContext, px, size};
 
 #[gpui_kit::test]
 fn a_breathing_dot_renders_nothing(cx: &mut TestAppContext) {
@@ -404,40 +405,221 @@ fn a_full_badge_clears_bell_and_status_in_every_layout_and_the_headless_dot_keep
     });
 }
 
+fn spotlight_in(app: &Entities, cx: &TestAppContext) -> Vec<WindowKey> {
+    app.windows.read_with(cx, |windows, cx| {
+        (windows.by_window().iter())
+            .filter(|(_, own)| *own.overlays.read(cx).get() == Some(Overlay::Spotlight))
+            .map(|(key, _)| *key)
+            .collect()
+    })
+}
+
+fn in_front(handle: gpui_kit::AnyWindowHandle, native: &VisualTestContext) -> VisualTestContext {
+    let mut window = VisualTestContext::from_window(handle, native);
+    window.update(|window, _| window.activate_window());
+    settle(&mut window);
+    window
+}
+
+fn front(app: &Entities, cx: &TestAppContext) -> Option<WindowKey> {
+    app.windows.read_with(cx, |windows, _| windows.front())
+}
+
 #[gpui_kit::test]
-fn search_from_a_pop_out_opens_spotlight_on_the_console(cx: &mut TestAppContext) {
-    let (app, key, view, mut native) = console(cx);
+fn search_pressed_in_a_pop_out_opens_and_closes_spotlight_there(cx: &mut TestAppContext) {
+    let (app, console, view, mut native) = console(cx);
     settle(&mut native);
-    let (popped_key, popped_handle, _) = pop_out(&app, key, &view, &mut native);
-    native.update(|_, cx| {
-        popped_handle
-            .update(cx, |_, window, cx| {
-                window.dispatch_action(Box::new(crate::shell::keys::ToggleSpotlight), cx)
-            })
-            .unwrap()
-    });
-    native.run_until_parked();
-    native.update(|_, cx| {
-        let open = |key| {
-            *app.windows
+    let (popped, handle, root) = pop_out(&app, console, &view, &mut native);
+    let mut window = in_front(handle, &native);
+    for closes in ["secondary-k", "escape"] {
+        key(&mut window, "secondary-k");
+        settle(&mut window);
+        assert_eq!(spotlight_in(&app, &window), [popped], "before {closes}");
+        assert_eq!(front(&app, &window), Some(popped), "a window was raised");
+        window.simulate_input("sett");
+        settle(&mut window);
+        let typed = window.update(|window, cx| {
+            let layer = root.read(cx).overlay_layer.clone().expect("its dialogs");
+            let layer = layer.read(cx);
+            assert!(layer.field_focused(window, cx), "the field has no keys");
+            app.windows
                 .read(cx)
-                .own(key)
-                .unwrap()
-                .overlays
+                .spotlight()
                 .read(cx)
                 .get()
-        };
-        assert_eq!(
-            open(key),
-            Some(Overlay::Spotlight),
-            "the console shows no Spotlight"
-        );
-        assert_eq!(
-            open(popped_key),
-            None,
-            "the pop-out holds a Spotlight it cannot draw"
-        );
+                .query
+                .clone()
+        });
+        assert_eq!(typed, "sett");
+        key(&mut window, closes);
+        settle(&mut window);
+        assert_eq!(spotlight_in(&app, &window), [], "{closes} left it open");
+        assert_eq!(front(&app, &window), Some(popped));
+    }
+}
+
+#[gpui_kit::test]
+fn ask_pressed_in_a_pop_out_opens_there(cx: &mut TestAppContext) {
+    const PROGRAM: &str = "pane-ax-test";
+    let mut seed = Seed::boot();
+    seed.roster = Default::default();
+    seed.center = Default::default();
+    seed.session.chain = "asks".into();
+    seed.screen = Screen::Desk;
+    seed.active = Some(PROGRAM);
+    let (app, console, view, mut native) = open_console(seed, cx);
+    let roster =
+        crate::runtime::Roster::listing(&[PROGRAM, ducktape_host::backend::quickchat::PROGRAM]);
+    app.rail
+        .update(&mut native, |rail, cx| rail.read_off(roster, cx));
+    settle(&mut native);
+    let (popped, handle, _) = pop_out(&app, console, &view, &mut native);
+    let mut window = in_front(handle, &native);
+    key(&mut window, "secondary-e");
+    settle(&mut window);
+    assert_eq!(spotlight_in(&app, &window), [popped]);
+    assert_eq!(front(&app, &window), Some(popped), "a window was raised");
+    let mode = app.windows.read_with(&window, |windows, cx| {
+        windows.spotlight().read(cx).get().mode
     });
+    assert_eq!(mode, SpotlightMode::Ask);
+}
+
+#[gpui_kit::test]
+fn spotlight_is_shown_in_one_window_the_last_it_was_asked_over(cx: &mut TestAppContext) {
+    let (app, console, view, mut native) = console(cx);
+    settle(&mut native);
+    let (popped, handle, _) = pop_out(&app, console, &view, &mut native);
+    let console_handle = native.update(|window, _| window.window_handle());
+    let mut over_the_console = in_front(console_handle, &native);
+    key(&mut over_the_console, "secondary-k");
+    assert_eq!(spotlight_in(&app, &native), [console]);
+    let mut window = in_front(handle, &native);
+    key(&mut window, "secondary-k");
+    assert_eq!(spotlight_in(&app, &window), [popped]);
+    app.windows
+        .update(&mut window, |windows, cx| windows.show_spotlight(None, cx));
+    settle(&mut window);
+    assert_eq!(spotlight_in(&app, &window), [console]);
+    assert_eq!(front(&app, &window), Some(console), "a summon raises it");
+}
+
+#[gpui_kit::test]
+fn search_pressed_in_the_settings_window_opens_over_settings(cx: &mut TestAppContext) {
+    let (app, console, _, mut native) = console(cx);
+    settle(&mut native);
+    app.windows
+        .update(&mut native, |windows, cx| windows.open_settings(None, cx));
+    native.run_until_parked();
+    let (settings, handle, _) = popped(&app, console, &mut native);
+    let mut window = in_front(handle, &native);
+    key(&mut window, "secondary-k");
+    settle(&mut window);
+    assert_eq!(spotlight_in(&app, &window), [settings]);
+    edges(&mut window, "spotlight");
+    let shown = app.windows.read_with(&window, |windows, cx| {
+        *windows.settings_over(settings).unwrap().read(cx).get()
+    });
+    assert!(matches!(shown, Some(Overlay::Settings(_))), "{shown:?}");
+    key(&mut window, "escape");
+    settle(&mut window);
+    assert_eq!(spotlight_in(&app, &window), []);
+}
+
+#[gpui_kit::test]
+fn spotlight_fits_every_size_a_pop_out_and_a_float_go_down_to(cx: &mut TestAppContext) {
+    use crate::shell::windows::POPOUT_MIN;
+    let (app, console, view, mut native) = console(cx);
+    settle(&mut native);
+    let (_, handle, root) = pop_out(&app, console, &view, &mut native);
+    let mut window = in_front(handle, &native);
+    key(&mut window, "secondary-k");
+    let float = |wide, tall| (wide, tall + TITLE);
+    for (wide, tall) in [
+        (1280., 800.),
+        (POPOUT_MIN, POPOUT_MIN),
+        float(320., 200.),
+        float(240., 150.),
+    ] {
+        window.simulate_resize(size(px(wide), px(tall)));
+        settle(&mut window);
+        let [left, top, right, bottom] = edges(&mut window, "spotlight");
+        assert!(top >= TITLE as i32, "over the title at {wide} by {tall}");
+        assert!(
+            left >= 0 && right <= wide as i32,
+            "{left}..{right} of {wide}"
+        );
+        assert!(bottom <= tall as i32, "{bottom} of {tall}");
+        let (rows, first) = window.update(|window, cx| {
+            let nodes = super::tests::natives("popped", window, cx);
+            let bounds = |role: &str| {
+                (nodes.as_array().unwrap().iter())
+                    .find(|node| node["role"] == role)
+                    .map(|node| node["bounds"].clone())
+                    .unwrap_or_else(|| panic!("no {role}: {nodes}"))
+            };
+            (bounds("ListBox"), bounds("ListBoxOption"))
+        });
+        let high =
+            |bounds: &serde_json::Value| bounds[3].as_i64().unwrap() - bounds[1].as_i64().unwrap();
+        assert!(
+            high(&rows) >= high(&first),
+            "no whole row at {wide} by {tall}"
+        );
+        let layer =
+            window.update(|_, cx| root.read(cx).overlay_layer.clone().expect("its dialogs"));
+        assert!(window.update(|window, cx| layer.read(cx).field_focused(window, cx)));
+    }
+}
+
+#[gpui_kit::test]
+fn a_pick_over_a_pop_out_shows_where_it_landed(cx: &mut TestAppContext) {
+    const PROGRAM: &str = "root-picked-view";
+    let (app, console, view, mut native) = console(cx);
+    crate::runtime::seat_drawing_for_test(&app.net.network, PROGRAM, 400, line("a line"));
+    settle(&mut native);
+    let (popped, handle, root) = pop_out(&app, console, &view, &mut native);
+    let mut window = in_front(handle, &native);
+    key(&mut window, "secondary-k");
+    run_spot(&root, Spot::KeepOnTop(popped), &mut window);
+    settle(&mut window);
+    let on_top = |key| {
+        app.windows
+            .read_with(&native, |windows, _| windows.on_top(key))
+    };
+    assert!(
+        on_top(popped) && !on_top(console),
+        "this window is the pop-out"
+    );
+    assert_eq!(front(&app, &window), Some(popped));
+    key(&mut window, "secondary-k");
+    run_spot(&root, Spot::Open(PROGRAM), &mut window);
+    settle(&mut window);
+    assert_eq!(spotlight_in(&app, &window), []);
+    assert_eq!(front(&app, &window), Some(console));
+    let shown = native.update(|_, cx| view.read(cx).layout(cx).shown());
+    assert_eq!(shown, Some(PROGRAM));
+}
+
+#[gpui_kit::test]
+fn search_offers_what_acts_on_the_window_it_is_over(cx: &mut TestAppContext) {
+    let (app, console, view, mut native) = console(cx);
+    settle(&mut native);
+    let (popped, handle, root) = pop_out(&app, console, &view, &mut native);
+    let mut window = in_front(handle, &native);
+    key(&mut window, "secondary-k");
+    settle(&mut window);
+    let offered = window.update(|_, cx| {
+        let layer = root.read(cx).overlay_layer.clone().expect("its dialogs");
+        let rows = layer.read(cx).rows(cx);
+        rows.into_iter().map(|row| row.spot).collect::<Vec<_>>()
+    });
+    assert!(offered.contains(&Spot::KeepOnTop(popped)), "{offered:?}");
+    let the_desks = [Spot::FillWindow, Spot::HoldWindow];
+    assert!(
+        !the_desks.iter().any(|spot| offered.contains(spot)),
+        "a pop-out has no desk to arrange: {offered:?}"
+    );
 }
 
 #[gpui_kit::test]

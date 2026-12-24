@@ -2,7 +2,7 @@
 
 use super::super::super::ink::*;
 use super::super::fields;
-use super::{OverlayLayer, card_edge, dialog_fit, scrim};
+use super::{CARD_EDGE, OverlayLayer, card_edge, dialog_fit, scrim};
 use crate::a11y::Control as _;
 use crate::shell::entities::{Overlay, Picked, Spot, SpotlightMode, actions};
 use crate::shell::keys;
@@ -14,6 +14,18 @@ use gpui_kit::*;
 mod ask;
 
 use ask::AskKeys;
+
+const FIELD: f32 = design::height::CONTROL as f32 + 2. * design::spacing::MD as f32;
+const ROW: f32 = design::height::CONTROL as f32 + 2. * design::spacing::XXS as f32;
+const LIST_EDGE: f32 = 6.;
+
+fn a_row_shows_over_the_footer(card_tall: f32) -> bool {
+    card_tall >= 2. * CARD_EDGE + FIELD + 2. * LIST_EDGE + 2. * ROW
+}
+
+fn is_narrower_than_a_pop_out(window: &Window) -> bool {
+    f32::from(window.viewport_size().width) < crate::shell::windows::POPOUT_MIN
+}
 
 #[cfg(target_os = "macos")]
 const SECONDARY: &str = "⌘";
@@ -74,8 +86,9 @@ impl OverlayLayer {
             .and_then(|row| row.network.as_ref())
             .map(|network| (network.label.clone(), network.connected));
         let query = state.query.trim().to_owned();
-        let (runner, entities) = (self.overlays.clone(), self.app.clone());
+        let (runner, entities, key) = (self.overlays.clone(), self.app.clone(), self.key);
         let alone = self.inset(window, cx).alone;
+        let narrow = is_narrower_than_a_pop_out(window);
         let mut list = div()
             .id("spotlight-rows")
             .control(Role::ListBox, t.says("Results", "결과"))
@@ -83,7 +96,7 @@ impl OverlayLayer {
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(&self.spotlight_rows)
-            .py(px(6.));
+            .py(px(LIST_EDGE));
         let mut children = 0;
         let mut at = Vec::with_capacity(count);
         let chords = crate::shell::chords(t);
@@ -103,7 +116,7 @@ impl OverlayLayer {
                     );
                 }
             }
-            let (overlays, app) = (self.overlays.clone(), self.app.clone());
+            let (overlays, app, key) = (self.overlays.clone(), self.app.clone(), self.key);
             let ran = row.picked();
             let held = row.held;
             let picked = nth == pick;
@@ -127,13 +140,11 @@ impl OverlayLayer {
                     .gap(px(design::spacing::LG as f32))
                     .mx(px(design::spacing::XXS as f32))
                     .px(px((design::spacing::BLOCK - design::spacing::XXS) as f32))
-                    .h(px(
-                        design::height::CONTROL as f32 + 2. * design::spacing::XXS as f32
-                    ))
+                    .h(px(ROW))
                     .cursor_pointer()
                     .when(picked, |row| row.bg(ink.raised))
                     .on_click(move |_, _, cx| {
-                        actions::picked(&overlays, &app, Some(ran.clone()), cx)
+                        actions::picked(&overlays, &app, key, Some(ran.clone()), cx)
                     })
                     .child(
                         div()
@@ -165,7 +176,7 @@ impl OverlayLayer {
                             .min_w_0()
                             .truncate()
                             .text_color(ink.muted)
-                            .child(row.meta),
+                            .when(!narrow, |meta| meta.child(row.meta)),
                     )
                     .when(held, |line| {
                         line.child(
@@ -179,16 +190,20 @@ impl OverlayLayer {
                                 .child(t.says("Open window", "열린 창")),
                         )
                     })
-                    .when_some(chord, |line, chord| line.child(keycap(&ink, chord)))
+                    .when_some(chord.filter(|_| !narrow), |line, chord| {
+                        line.child(keycap(&ink, chord))
+                    })
                     .when_some(row.network, |line, network| {
                         line.child(chip(&ink, Words::as_is(network.label)))
                     })
-                    .child(
-                        sans(400, design::type_scale::CAPTION as f32)
-                            .flex_none()
-                            .text_color(ink.muted)
-                            .child(row.kind.of(t).clone()),
-                    ),
+                    .when(!narrow, |line| {
+                        line.child(
+                            sans(400, design::type_scale::CAPTION as f32)
+                                .flex_none()
+                                .text_color(ink.muted)
+                                .child(row.kind.of(t).clone()),
+                        )
+                    }),
             );
         }
         if count == 0 {
@@ -227,10 +242,10 @@ impl OverlayLayer {
         let combo = crate::a11y::inspected(combo, native);
         let popped = alone && cfg!(target_os = "macos");
         let focused = input.read(cx).focus_handle(cx).is_focused(window);
+        let switch =
+            offers_ask.then(|| ask::mode_switch(&ink, state.mode, &self.spotlight, &input, t));
         let header = div()
-            .h(px(
-                design::height::CONTROL as f32 + 2. * design::spacing::MD as f32
-            ))
+            .h(px(FIELD))
             .flex_shrink_0()
             .px(px(16.))
             .flex()
@@ -249,10 +264,9 @@ impl OverlayLayer {
                 )
             })
             .child(div().flex_1().child(field))
-            .children(
-                offers_ask.then(|| ask::mode_switch(&ink, state.mode, &self.spotlight, &input, t)),
-            )
-            .child(keycap(&ink, "esc"));
+            .when(!narrow, |header| {
+                header.children(switch).child(keycap(&ink, "esc"))
+            });
         let header = crate::a11y::around_field(header, focused && !popped, ink.ring(false));
         let ask = ask.filter(|_| asks);
         let ask_keys = AskKeys {
@@ -324,7 +338,7 @@ impl OverlayLayer {
                         ("enter", true) => match another.clone() {
                             Some(spot) => {
                                 cx.stop_propagation();
-                                return actions::picked(&runner, &entities, Some(spot), cx);
+                                return actions::picked(&runner, &entities, key, Some(spot), cx);
                             }
                             None => return,
                         },
@@ -343,7 +357,7 @@ impl OverlayLayer {
                     spotlight.update(cx, |spotlight, cx| spotlight.move_pick(down, count, cx));
                 })
                 .child(combo.child(header).child(body))
-                .children(foot)
+                .children(foot.filter(|_| alone || a_row_shows_over_the_footer(tall)))
                 .into_any_element()
             },
         )
@@ -395,6 +409,7 @@ fn footer(
 ) -> Div {
     let mut does = div()
         .flex()
+        .flex_none()
         .items_center()
         .gap(px(design::spacing::LG as f32));
     for (nth, (verb, keys)) in verbs.into_iter().enumerate() {
@@ -425,9 +440,8 @@ fn footer(
         .flex()
         .items_center()
         .justify_between()
-        .h(px(
-            design::height::CONTROL as f32 + 2. * design::spacing::XXS as f32
-        ))
+        .gap(px(design::spacing::LG as f32))
+        .h(px(ROW))
         .px(px(design::spacing::BLOCK as f32))
         .border_t_1()
         .border_color(ink.line)
@@ -440,6 +454,7 @@ fn footer(
 fn connection(ink: &Ink, network: Option<(String, bool)>) -> Div {
     let named = div()
         .flex()
+        .min_w_0()
         .items_center()
         .gap(px(design::spacing::XS as f32));
     let Some((label, connected)) = network else {
@@ -457,7 +472,7 @@ fn connection(ink: &Ink, network: Option<(String, bool)>) -> Div {
                 .rounded_full()
                 .bg(dot),
         )
-        .child(label)
+        .child(div().min_w_0().truncate().child(label))
 }
 
 fn chip(ink: &Ink, label: Words) -> Div {
@@ -485,7 +500,7 @@ fn lead(spot: &Spot) -> IconName {
         Spot::Act(_) => IconName::PanelLeft,
         Spot::Settings => IconName::Settings,
         Spot::Notifications => IconName::Bell,
-        Spot::FillWindow | Spot::HoldWindow | Spot::KeepOnTop => IconName::PanelLeft,
+        Spot::FillWindow | Spot::HoldWindow | Spot::KeepOnTop(_) => IconName::PanelLeft,
         Spot::Help => IconName::Info,
         Spot::Account | Spot::CreateAccount => IconName::User,
         Spot::Lock => IconName::EyeOff,

@@ -20,7 +20,7 @@ fn opened_as(
     let (app, console, _, _) = open_console(Seed::boot(), cx);
     let own = app
         .windows
-        .read_with(cx, |windows, _| windows.settings_entities(console))
+        .read_with(cx, |windows, _| windows.own(console).cloned())
         .expect("the console's entities");
     let log: Arc<dyn HaloLog> = halos.log.clone();
     let halo = app.net.halo.clone();

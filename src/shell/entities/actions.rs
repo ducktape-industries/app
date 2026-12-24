@@ -5,10 +5,12 @@ use gpui_kit::{App, AsyncApp, Entity};
 
 use super::{ActSpot, Entities, Overlays, Picked, Spot};
 use crate::runtime::acts::Ran;
+use crate::shell::WindowKey;
+use ducktape_host::session::NetworkAction;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn rows(app: &Entities, query: &str, cx: &App) -> Vec<super::SpotRow> {
-    let keeps_above = crate::shell::windows::can_keep_above(cx);
+    let can_keep_above = crate::shell::windows::can_keep_above(cx);
     let (offered, chain_in_front) = ducktape_host::session::read_once(
         |reads| {
             let windows = reads.read(&app.windows);
@@ -20,6 +22,7 @@ pub(crate) fn rows(app: &Entities, query: &str, cx: &App) -> Vec<super::SpotRow>
             let held = reads.read(&app.nets).held();
             let nets = super::overlay_drawn::spot_networks(windows, &held, known, prefs, reads);
             let t = ducktape_host::locale::read(reads);
+            let keeps_above = windows.spotlight_host(None).filter(|_| can_keep_above);
             let offered =
                 super::overlay_drawn::offered_on(&nets, windows, prefs, keeps_above, framed, t);
             (offered, windows.chain_in_front(reads))
@@ -49,6 +52,7 @@ pub(crate) fn chain_named(app: &Entities, label: &str, cx: &App) -> Option<Strin
 pub(crate) fn picked(
     overlays: &Entity<Overlays>,
     app: &Entities,
+    picked_over: WindowKey,
     picked: Option<Picked>,
     cx: &mut App,
 ) {
@@ -67,7 +71,39 @@ pub(crate) fn picked(
             prefs.note_spotlight(picked.chain.as_deref(), &picked.spot.key(), cx)
         });
     }
+    if lands_on_the_console(&picked.spot) {
+        (app.windows).update(cx, |windows, cx| {
+            windows.lands_on_the_console(picked_over, cx)
+        });
+    }
     run(app, picked, cx);
+}
+
+fn lands_on_the_console(spot: &Spot) -> bool {
+    match spot {
+        Spot::Open(_)
+        | Spot::Link(_)
+        | Spot::Help
+        | Spot::Account
+        | Spot::CreateAccount
+        | Spot::Notifications
+        | Spot::Lock
+        | Spot::FillWindow
+        | Spot::HoldWindow
+        | Spot::Network(NetworkAction::Switch(_) | NetworkAction::Add) => true,
+        Spot::Another(_)
+        | Spot::Settings
+        | Spot::Appearance(_)
+        | Spot::KeepOnTop(_)
+        | Spot::Act(_)
+        | Spot::Network(
+            NetworkAction::Manage
+            | NetworkAction::Apart(_)
+            | NetworkAction::Move(..)
+            | NetworkAction::Forget(_)
+            | NetworkAction::Verify(_),
+        ) => false,
+    }
 }
 
 fn asks_first(picked: &Picked) -> bool {
@@ -170,11 +206,9 @@ pub(crate) fn run(app: &Entities, picked: Picked, cx: &mut App) {
                 desk.update(cx, |desk, cx| desk.hold(index, cx));
             }
         }
-        (Spot::KeepOnTop, _) => windows.update(cx, |windows, cx| {
-            if let Some(key) = windows.console() {
-                windows.toggle_on_top(key, cx);
-            }
-        }),
+        (Spot::KeepOnTop(key), _) => {
+            windows.update(cx, |windows, cx| windows.toggle_on_top(key, cx))
+        }
         (Spot::Open(program), Some(net)) => {
             windows.update(cx, |windows, cx| windows.select_view(program, &net, cx))
         }

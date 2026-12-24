@@ -240,7 +240,7 @@ pub(crate) fn listed(
     t: Tongue,
     headless: bool,
     framed: bool,
-    on_top: Option<bool>,
+    on_top: Option<(crate::shell::WindowKey, bool)>,
 ) -> Vec<SpotRow> {
     let row = |kind: Phrase, title: Words, meta: Words, spot, network| SpotRow {
         kind,
@@ -392,7 +392,7 @@ pub(crate) fn listed(
             rows.push(row(COMMAND.into(), title, meta, spot, None));
         }
     }
-    if let Some(on) = on_top {
+    if let Some((key, on)) = on_top {
         let state = match on {
             true => t.says("on", "켜짐"),
             false => t.says("off", "꺼짐"),
@@ -401,7 +401,7 @@ pub(crate) fn listed(
             COMMAND.into(),
             t.says("Keep on top", "항상 위에"),
             t.says(format!("this window, {state}"), format!("이 창, {state}")),
-            Spot::KeepOnTop,
+            Spot::KeepOnTop(key),
             None,
         ));
     }

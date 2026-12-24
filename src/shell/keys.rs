@@ -294,8 +294,8 @@ impl WindowRoot {
     pub(super) fn key_context(&self, cx: &gpui_kit::App) -> KeyContext {
         let drawn = self.drawn.read(cx).get();
         let mut context = context_of(self.kind, self.on_desk(cx), drawn.overlaid);
-        let settings = drawn.settings && matches!(self.kind, WindowKind::View { .. });
-        if settings {
+        let dialog_over_a_view = drawn.dialog && matches!(self.kind, WindowKind::View { .. });
+        if dialog_over_a_view {
             context.add("overlay");
         }
         context
@@ -319,7 +319,7 @@ impl WindowRoot {
                 let at = super::windows::cascade(bounds, display, extent);
                 match program {
                     Some(program) => windows.open_another(program, &net, Some(at), cx),
-                    None => windows.show_spotlight(cx),
+                    None => windows.show_spotlight(Some(key), cx),
                 }
             })
         });
@@ -396,13 +396,17 @@ impl WindowRoot {
                 }),
             )
             .on_action(cx.listener(|this, _: &ToggleSpotlight, _, cx| {
-                let windows = this.app.windows.clone();
-                cx.defer(move |cx| windows.update(cx, |windows, cx| windows.toggle_spotlight(cx)));
+                let (windows, key) = (this.app.windows.clone(), this.key);
+                cx.defer(move |cx| {
+                    windows.update(cx, |windows, cx| windows.toggle_spotlight(key, cx))
+                });
             }))
             .when(asks, |root| {
                 root.on_action(cx.listener(|this, _: &AskSpotlight, _, cx| {
-                    let windows = this.app.windows.clone();
-                    cx.defer(move |cx| windows.update(cx, |windows, cx| windows.ask_spotlight(cx)));
+                    let (windows, key) = (this.app.windows.clone(), this.key);
+                    cx.defer(move |cx| {
+                        windows.update(cx, |windows, cx| windows.ask_spotlight(Some(key), cx))
+                    });
                 }))
             })
             .on_action(cx.listener(|this, _: &OpenSettings, _, cx| {

@@ -29,6 +29,7 @@ pub(super) use artifact_pane::ArtifactPane;
 pub(super) use chrome::SIDEBAR;
 pub(super) use chrome::{
     BAR, Chrome, Inset, NETWORK_RAIL, chrome_inset, sidebar_width, sidebar_width_of, tab_label,
+    view_inset,
 };
 pub(super) use dot::StatusDot;
 #[cfg(test)]

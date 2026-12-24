@@ -233,7 +233,7 @@ fn a_typed_app_comes_first_on_the_network_of_the_window_spotlight_opens_over(
     cx.run_until_parked();
     (two.app.windows).update(cx, |windows, cx| windows.raise(two.popped, cx));
     cx.run_until_parked();
-    (two.app.windows).update(cx, |windows, cx| windows.show_spotlight(cx));
+    (two.app.windows).update(cx, |windows, cx| windows.show_spotlight(None, cx));
     cx.run_until_parked();
     let spotlight = WindowKind::Dialog(super::Overlay::Spotlight);
     let (root, handle) = two.app.windows.read_with(cx, |windows, cx| {

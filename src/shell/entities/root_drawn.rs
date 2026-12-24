@@ -13,7 +13,7 @@ use gpui_kit::{App, AppContext as _, Entity};
 pub(crate) struct RootDrawn {
     pub(crate) on_desk: bool,
     pub(crate) overlaid: bool,
-    pub(crate) settings: bool,
+    pub(crate) dialog: bool,
     pub(crate) layout: crate::backend::Layout,
     pub(crate) dark: bool,
     pub(crate) motion: bool,
@@ -46,7 +46,7 @@ impl RootSources {
         RootDrawn {
             on_desk: *reads.read(&self.screen).get() == Screen::Desk,
             overlaid: open.is_some(),
-            settings: matches!(open, Some(Overlay::Settings(_))),
+            dialog: open.is_some_and(Overlay::covers),
             layout: prefs.layout_or_default(),
             dark: prefs.dark(),
             motion: prefs.motion,

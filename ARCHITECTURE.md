@@ -262,8 +262,17 @@ Several networks are open at once, so nothing pressed in a window is ever
 asked of the network in front. Each press carries its own network (`on`): a
 view's link comes through that network's `Seats`, the chrome, the bell, an
 artifact and the tray hold the `Net` they draw. The one in front stands in
-only where no window was pressed: Spotlight, the command line, a launch's
-links. Which network is in front, which ones show, and which one is being
+only where no window was pressed: the command line, a launch's links. The
+key pressed for Spotlight carries its window the same way: `Windows` opens
+it over that window, whatever the window shows, and closes it there on a
+second press. A summon that names no window (the app's address, the tray)
+opens it over the window in front, else over the front console, which it
+raises. With no console open, and in the Headless layout, that summon opens
+it in a window of its own. It is open over one window at a time, since what
+is typed in it is one state. A row that lands on a console raises the one
+open as it runs, and with none open the row opens it. The rows that arrange
+a desk's windows are offered over the console alone, the one window with a
+desk. Which network is in front, which ones show, and which one is being
 tried for a window are `Windows`' (`src/shell/entities/consoles.rs`) and are
 read there: `Nets` keeps no copy. A network is signed in when its `Screen`
 says so, and a console keeps only the shape its own window was last given.

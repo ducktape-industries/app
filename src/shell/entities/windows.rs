@@ -1089,33 +1089,7 @@ impl Windows {
             held_nets: self.nets.read(cx).slice(),
             known: self.common.known.clone(),
         };
-        let overlay = super::OverlaySources {
-            windows: cx.weak_entity(),
-            held_nets: self.nets.read(cx).slice(),
-            asked_nets: self.nets.read(cx).asked(),
-            spotlight: self.spotlight.clone(),
-            overlays: match is_settings {
-                true => self.settings.clone(),
-                false => overlays.clone(),
-            },
-            desk: desk.clone(),
-            session: net.session.clone(),
-            account: net.account.clone(),
-            prefs: self.common.prefs.clone(),
-            screen: net.screen.clone(),
-            teardown: net.teardown.clone(),
-            halo: net.halo.clone(),
-            nodes: self.common.local_nodes.clone(),
-            rail: net.rail.clone(),
-            notifications: net.notifications.clone(),
-            #[cfg(not(target_arch = "wasm32"))]
-            sessions: self.sessions(),
-            known: self.common.known.clone(),
-            allowed: self.common.allowed.clone(),
-            keeps_above: crate::shell::windows::can_keep_above(cx),
-            key,
-        }
-        .derive(cx);
+        let overlay = self.overlay_drawn((key, kind), net, &desk, &overlays, cx);
         let panes = {
             let sources = super::PaneSources {
                 kind,
@@ -1747,7 +1721,7 @@ impl Windows {
             Address::Memory => self.open_memory(cx),
             Address::HaloLog => self.open_halo_log(cx),
             Address::Settings(page) => self.open_settings(page, cx),
-            Address::Spotlight => self.show_spotlight(cx),
+            Address::Spotlight => self.show_spotlight(self.front, cx),
             Address::AddDevice => {
                 let home = self.home().clone();
                 self.show_add_device(&home, cx)
@@ -1761,12 +1735,53 @@ impl Windows {
         }
     }
 
-    pub(crate) fn settings_entities(&self, key: WindowKey) -> Option<WindowEntities> {
-        let own = self.own(key)?;
+    pub(crate) fn settings_entities(
+        &self,
+        key: WindowKey,
+        cx: &mut Context<Self>,
+    ) -> Option<WindowEntities> {
+        let own = self.own(key)?.clone();
+        let overlay = self.overlay_drawn((key, own.kind), &own.net, &own.desk, &self.settings, cx);
         Some(WindowEntities {
             overlays: self.settings.clone(),
-            ..own.clone()
+            overlay,
+            ..own
         })
+    }
+
+    fn overlay_drawn(
+        &self,
+        (key, kind): (WindowKey, WindowKind),
+        net: &Net,
+        desk: &Entity<Desk>,
+        overlays: &Entity<Overlays>,
+        cx: &mut Context<Self>,
+    ) -> Entity<super::Derived<super::OverlayDrawn>> {
+        super::OverlaySources {
+            windows: cx.weak_entity(),
+            held_nets: self.nets.read(cx).slice(),
+            asked_nets: self.nets.read(cx).asked(),
+            spotlight: self.spotlight.clone(),
+            overlays: overlays.clone(),
+            desk: desk.clone(),
+            session: net.session.clone(),
+            account: net.account.clone(),
+            prefs: self.common.prefs.clone(),
+            screen: net.screen.clone(),
+            teardown: net.teardown.clone(),
+            halo: net.halo.clone(),
+            nodes: self.common.local_nodes.clone(),
+            rail: net.rail.clone(),
+            notifications: net.notifications.clone(),
+            #[cfg(not(target_arch = "wasm32"))]
+            sessions: self.sessions(),
+            known: self.common.known.clone(),
+            allowed: self.common.allowed.clone(),
+            keeps_above: crate::shell::windows::can_keep_above(cx),
+            key,
+            kind,
+        }
+        .derive(cx)
     }
 
     fn close_settings(&mut self, cx: &mut Context<Self>) {
@@ -1889,32 +1904,48 @@ impl Windows {
         &self.spotlight
     }
 
-    pub(crate) fn show_spotlight(&mut self, cx: &mut Context<Self>) {
-        self.show_spotlight_in(SpotlightMode::Search, cx);
+    pub(crate) fn show_spotlight(&mut self, over: Option<WindowKey>, cx: &mut Context<Self>) {
+        self.show_spotlight_in(over, SpotlightMode::Search, cx);
     }
 
     /// ⌘E: Spotlight in Ask, opening it when it is shut.
-    pub(crate) fn ask_spotlight(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn ask_spotlight(&mut self, over: Option<WindowKey>, cx: &mut Context<Self>) {
         let spotlight = self.spotlight.clone();
-        match self.shown_spotlight(cx) {
+        match self.shown_spotlight_for(over, cx) {
             Some(_) => spotlight.update(cx, |spotlight, cx| {
                 spotlight.set_mode(SpotlightMode::Ask, cx)
             }),
-            None => self.show_spotlight_in(SpotlightMode::Ask, cx),
+            None => self.show_spotlight_in(over, SpotlightMode::Ask, cx),
         }
     }
 
-    fn show_spotlight_in(&mut self, mode: SpotlightMode, cx: &mut Context<Self>) {
+    fn show_spotlight_in(
+        &mut self,
+        over: Option<WindowKey>,
+        mode: SpotlightMode,
+        cx: &mut Context<Self>,
+    ) {
+        let host = self.spotlight_host(over);
+        let shown_elsewhere = self.shown_spotlight(cx) != host;
+        if shown_elsewhere & host.is_some() {
+            self.close_spotlight(cx);
+        }
         let spotlight = self.spotlight.clone();
         spotlight.update(cx, |spotlight, cx| spotlight.opened(mode, cx));
-        if self.spotlight_over_the_console() {
-            self.raise_console(cx);
-            if let Some(own) = self.console_own() {
-                own.overlays
+        match host {
+            Some(host) => {
+                if over != Some(host) {
+                    self.raise(host, cx);
+                }
+                self.by_window[&host]
+                    .overlays
                     .update(cx, |overlays, cx| overlays.open(Overlay::Spotlight, cx));
             }
-            return;
+            None => self.show_spotlight_alone(cx),
         }
+    }
+
+    fn show_spotlight_alone(&mut self, cx: &mut Context<Self>) {
         if self.front.is_none() {
             self.spotlight_hands_back_to = windows::front_app();
             if cfg!(target_os = "macos") {
@@ -1939,27 +1970,47 @@ impl Windows {
             .update(cx, |overlays, cx| overlays.open(Overlay::Spotlight, cx));
     }
 
-    pub(crate) fn toggle_spotlight(&mut self, cx: &mut Context<Self>) {
-        match self.shown_spotlight(cx) {
-            Some(overlays) => overlays.update(cx, |it, cx| it.close(Overlay::Spotlight, cx)),
-            None => self.show_spotlight(cx),
+    pub(crate) fn toggle_spotlight(&mut self, over: WindowKey, cx: &mut Context<Self>) {
+        match self.shown_spotlight_for(Some(over), cx) {
+            Some(_) => _ = self.close_spotlight(cx),
+            None => self.show_spotlight(Some(over), cx),
         }
     }
 
-    fn shown_spotlight(&self, cx: &App) -> Option<Entity<Overlays>> {
-        let dialog = WindowKind::Dialog(Overlay::Spotlight);
-        let home = match self.spotlight_over_the_console() {
-            true => self.console_own(),
-            false => self.by_window.values().find(|own| own.kind == dialog),
+    pub(super) fn spotlight_host(&self, over: Option<WindowKey>) -> Option<WindowKey> {
+        if self.headless() {
+            return None;
+        }
+        let a_dialog_alone = |key: &WindowKey| {
+            (self.own(*key)).is_none_or(|own| matches!(own.kind, WindowKind::Dialog(_)))
         };
-        (home.map(|own| own.overlays.clone()))
-            .filter(|overlays| *overlays.read(cx).get() == Some(Overlay::Spotlight))
+        over.filter(|key| !a_dialog_alone(key)).or(self.console())
     }
 
-    /// Closes Spotlight wherever it is shown.
-    pub(crate) fn close_spotlight(&mut self, cx: &mut Context<Self>) {
-        if let Some(overlays) = self.shown_spotlight(cx) {
-            overlays.update(cx, |it, cx| it.close(Overlay::Spotlight, cx));
+    fn shown_spotlight(&self, cx: &App) -> Option<WindowKey> {
+        self.by_window.iter().find_map(|(key, own)| {
+            let shown = *own.overlays.read(cx).get() == Some(Overlay::Spotlight);
+            shown.then_some(*key)
+        })
+    }
+
+    fn shown_spotlight_for(&self, over: Option<WindowKey>, cx: &App) -> Option<WindowKey> {
+        let host = self.spotlight_host(over);
+        (self.shown_spotlight(cx)).filter(|shown| host.is_none_or(|host| host == *shown))
+    }
+
+    fn close_spotlight(&mut self, cx: &mut Context<Self>) -> Option<WindowKey> {
+        let shown = self.shown_spotlight(cx)?;
+        self.by_window[&shown]
+            .overlays
+            .update(cx, |overlays, cx| overlays.close(Overlay::Spotlight, cx));
+        Some(shown)
+    }
+
+    pub(crate) fn lands_on_the_console(&mut self, picked_over: WindowKey, cx: &mut Context<Self>) {
+        let open = self.console().filter(|_| !self.headless());
+        if let Some(console) = open.filter(|console| *console != picked_over) {
+            self.raise(console, cx);
         }
     }
 
@@ -1990,7 +2041,9 @@ impl Windows {
             };
             (windows.common.prefs.clone())
                 .update(cx, |prefs, cx| prefs.note_spotlight(Some(&chain), ASK, cx));
-            windows.close_spotlight(cx);
+            if let Some(asked_over) = windows.close_spotlight(cx) {
+                windows.lands_on_the_console(asked_over, cx);
+            }
             if let Some(link) = asking::link(&chain, quickchat) {
                 windows.open_link(&net, &link, None, cx);
             }
@@ -2029,10 +2082,6 @@ impl Windows {
             chains.push(chain);
         }
         spotlight.update(cx, |spotlight, cx| spotlight.searching(text, chains, cx));
-    }
-
-    fn spotlight_over_the_console(&self) -> bool {
-        !self.headless() & self.console().is_some()
     }
 
     pub(crate) fn bring(&mut self, net: &Net, cx: &mut Context<Self>) {
@@ -2960,7 +3009,7 @@ impl Windows {
         let shows_spotlight =
             self.headless_desk(self.home(), cx) && opens_nothing && !brought_windows_back;
         if shows_spotlight {
-            self.show_spotlight(cx);
+            self.show_spotlight(None, cx);
         }
         if let Some(notice) = launch.notice {
             self.open_notice_row(notice, cx);

@@ -91,6 +91,15 @@ pub(in crate::shell) fn sidebar_fitted(width: f32, room: f32) -> f32 {
     width.clamp(SIDEBAR, beside.max(SIDEBAR))
 }
 
+pub(in crate::shell) fn view_inset() -> Inset {
+    Inset {
+        top: super::TITLE,
+        left: 0.,
+        menus: super::TITLE,
+        alone: false,
+    }
+}
+
 pub(in crate::shell) fn chrome_inset(layout: crate::backend::Layout, sidebar: f32) -> Inset {
     match layout {
         crate::backend::Layout::MenuBar => Inset {
@@ -122,6 +131,7 @@ enum Row {
 
 pub(in crate::shell) struct Chrome {
     windows: Entity<Windows>,
+    key: WindowKey,
     kind: crate::shell::WindowKind,
     sidebar: Entity<SidebarSlot>,
     window: WeakEntity<WindowRoot>,
@@ -195,6 +205,7 @@ impl Chrome {
             cx.observe(&own.frame, |this, _, cx| this.mark_follows(cx)),
         ];
         let mut this = Self {
+            key,
             window: desk_window,
             drawn: own.chrome.clone(),
             tools: Part::new(key, &own.chrome, Self::tools, "renders.chrome", cx),
@@ -377,12 +388,11 @@ impl Chrome {
 
     fn inset(&self, window: &Window, cx: &App) -> Inset {
         if self.in_a_view(cx) {
-            let title = super::TITLE + self.stands.tall();
+            let (inset, notice) = (view_inset(), self.stands.tall());
             return Inset {
-                top: title,
-                left: 0.,
-                menus: title,
-                alone: false,
+                top: inset.top + notice,
+                menus: inset.menus + notice,
+                ..inset
             };
         }
         let bar = &self.drawn.read(cx).get().bar;
@@ -711,12 +721,15 @@ impl Chrome {
 
     fn search(&self, narrow: bool, ink: &Ink, t: Tongue) -> Stateful<Div> {
         let chord = chord_label("K");
+        let (windows, key) = (self.windows.clone(), self.key);
         item(
             "rail-search",
             t.says("Search", "검색"),
             false,
             Some(accesskit::HasPopup::Dialog),
-            Box::new(self.overlaying(|overlays, cx| overlays.open(Overlay::Spotlight, cx))),
+            Box::new(move |cx| {
+                windows.update(cx, |windows, cx| windows.show_spotlight(Some(key), cx))
+            }),
             ink,
         )
         .aria_keyshortcuts(chord.clone())
