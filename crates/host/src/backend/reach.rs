@@ -136,8 +136,9 @@ pub async fn vouched(signer: &dyn noded_client::Signer, node: &[u8; 32]) -> Opti
     Some(proof.write())
 }
 
-/// What a person reads of `reaching`: each coordinator's step that failed, and only what that
-/// coordinator said (spec page 1795990001); nothing while the node is sought or linked.
+/// What a person reads of `reaching`: the node's own refusal alone where one came, whichever
+/// coordinator brought it; else each coordinator's step that failed, and only what that coordinator
+/// said (spec page 1795990001); nothing while the node is sought or linked.
 pub fn unreached(reaching: &Reaching) -> Phrase {
     match reaching {
         Reaching::Seeking | Reaching::Linked => Phrase::default(),
@@ -147,7 +148,9 @@ pub fn unreached(reaching: &Reaching) -> Phrase {
             why,
         ),
         Reaching::Unmet(steps) => Phrase::each(|tongue| {
-            let said = steps.iter().map(|(at, unmet)| match unmet {
+            let declined = steps.iter().find(|(_, unmet)| *unmet == Unmet::Declined);
+            let telling = declined.map_or(steps.as_slice(), std::slice::from_ref);
+            let said = telling.iter().map(|(at, unmet)| match unmet {
                 Unmet::Unreached => tongue.says(
                     format!("Could not reach {at}."),
                     format!("{at}에 연결하지 못했습니다."),
@@ -155,6 +158,12 @@ pub fn unreached(reaching: &Reaching) -> Phrase {
                 Unmet::Unlinked => tongue.says(
                     format!("{at} answered, but this node's key is not linked to it now."),
                     format!("{at}이(가) 응답했지만 지금 이 노드의 키가 연결돼 있지 않습니다."),
+                ),
+                Unmet::Declined => tongue.says(
+                    "The node turned this device down. An invite that was already used or withdrawn \
+                     no longer opens it: make a new one on a device that is signed in there.",
+                    "노드가 이 기기를 받지 않았습니다. 이미 쓰였거나 철회된 초대로는 연결할 수 없습니다. \
+                     그곳에 로그인된 기기에서 새 초대를 만들어 주세요.",
                 ),
                 Unmet::Undialed { inside } => {
                     let why = shut(*inside, tongue);

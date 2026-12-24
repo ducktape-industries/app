@@ -1330,11 +1330,11 @@ impl Session {
             tongue.says(
                 format!(
                     "{who} has not answered yet.{goes_on} An invite that was already used or \
-                     withdrawn gets no answer: make a new one on a device that is signed in there."
+                     withdrawn may get no answer: make a new one on a device that is signed in there."
                 ),
                 format!(
                     "{who}에서 아직 응답이 없습니다.{goes_on} 이미 쓰였거나 철회된 초대에는 응답이 \
-                     오지 않습니다. 그곳에 로그인된 기기에서 새 초대를 만들어 주세요."
+                     오지 않을 수 있습니다. 그곳에 로그인된 기기에서 새 초대를 만들어 주세요."
                 ),
             )
         })

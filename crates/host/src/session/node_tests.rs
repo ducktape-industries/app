@@ -224,6 +224,16 @@ fn a_node_with_no_address_not_reached_is_said_as_its_reach_said_and_promised_onl
     let outside = missed(true, &shut(false), cx);
     assert!(outside.contains("may not allow one"), "{outside}");
     assert!(!outside.contains("Settings"), "{outside}");
+    let turned_down = Reaching::Unmet(vec![
+        (at.clone(), Unmet::Undialed { inside: true }),
+        ("first.example:9100".into(), Unmet::Declined),
+        ("second.example:9100".into(), Unmet::Declined),
+    ]);
+    let turned_down = missed(true, &turned_down, cx);
+    let refusals = turned_down.matches("turned this device down").count();
+    assert_eq!(refusals, 1, "{turned_down}");
+    assert!(turned_down.contains("make a new one"), "{turned_down}");
+    assert!(!turned_down.contains("introduced"), "{turned_down}");
 }
 
 #[cfg(feature = "reach")]
