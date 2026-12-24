@@ -9,12 +9,14 @@ use std::sync::{Arc, Mutex};
 
 use abi::open::{Later as Grown, Open};
 use abi::{BlobId, HashKind, ProgramId};
+use conversations::{Block as Paragraph, SealedPost, group_id};
 use ducktape_locale::{Phrase, Words as Spoken};
 use futures::SinkExt as _;
+use mls_keys::mls_member::Member;
 use noded_client::wire::{self, Ask, Change as Block, Status};
 use notifications_contract::{
     Actor, Cause, Change, Filed, Kind as Told, Notice, Object, Panel, PanelMark, PanelRoom,
-    PanelRow, Picture, Query, ROLE, Reason, Reply, Said as Drawn, Source, Strength,
+    PanelRow, Picture, Query, ROLE, Reason, Reply, Said as Drawn, Sealed, Source, Strength,
     Told as Answered, Words, tables::ENDS,
 };
 use push_contract::Holder;
@@ -776,6 +778,7 @@ async fn a_message_is_drawn_by_who_said_it_where_and_with_what() {
             chunks: photo.to_vec(),
         }),
         answer: Some(vec![7, 1]),
+        sealed: Grown(None),
     };
     let push = carried(43, What::Notice);
     node.says(43, message(true, Some(words()), Some(said())));
@@ -865,6 +868,7 @@ async fn who_said_a_message_stands_while_its_picture_is_still_on_its_way() {
             chunks: vec![photo],
         }),
         answer: None,
+        sealed: Grown(None),
     };
     node.says(43, message(true, Some(words()), Some(said)));
     node.holds_back(photo);
@@ -904,6 +908,7 @@ async fn a_message_whose_network_goes_silent_stands_at_what_it_had_given() {
         text: "is this ready?".into(),
         picture: None,
         answer: None,
+        sealed: Grown(None),
     };
     node.knows(5, "ada", identity::Control::User { keys: Vec::new() });
     node.says(43, message(true, Some(words()), Some(said)));
@@ -932,6 +937,7 @@ async fn a_typed_answer_is_what_its_notice_asks_with_the_words_last() {
             text: "is this ready?".into(),
             picture: None,
             answer,
+            sealed: Grown(None),
         };
         node.says(43, message(true, Some(words()), Some(said)));
     };
@@ -945,6 +951,149 @@ async fn a_typed_answer_is_what_its_notice_asks_with_the_words_last() {
     assert!(answer(&row, 43, "on my way").await.is_err());
     node.says(43, told(true, Some(words())));
     assert!(answer(&row, 43, "on my way").await.is_err());
+}
+
+const ROOM: &str = "dm-5-18";
+
+/// Ada, account 5, in a sealed conversation, and what the person enrolled here lends of it.
+fn talking() -> (Member, Vec<u8>) {
+    let member = |account| Member::new(b"net", account, group_id).unwrap();
+    let (mut ada, mut here) = (member(5), member(18));
+    ada.found(ROOM).unwrap();
+    let package = here.key_package(false).unwrap();
+    let (_, welcome) = ada.propose(ROOM, &[package], &[]).unwrap();
+    ada.settle(ROOM, true).unwrap();
+    here.join(ROOM, &welcome.unwrap()).unwrap();
+    let reader = here.reader(ROOM).unwrap();
+    (ada, reader)
+}
+
+fn said_sealed(ada: &mut Member, text: &str) -> Open<Answered> {
+    let said = SealedPost {
+        message_id: "design-7".into(),
+        blocks: vec![Paragraph::paragraph(text)],
+    };
+    let plain = borsh::to_vec(&said).unwrap();
+    let sealed = Sealed {
+        form: SealedPost::FORM.into(),
+        message: ada.say(ROOM, &plain).unwrap(),
+    };
+    let words = Words {
+        body: "ada: Sent you a message".into(),
+        ..words()
+    };
+    let drawn = Drawn {
+        by: Some(5),
+        room: None,
+        text: "Sent you a message".into(),
+        picture: None,
+        answer: None,
+        sealed: Grown(Some(sealed)),
+    };
+    message(true, Some(words), Some(drawn))
+}
+
+#[tokio::test]
+async fn what_was_said_sealed_shows_the_words_it_opens_to_with_what_the_app_lent() {
+    let node = Node::started().await;
+    let items = enrolled_at(&node.url).await;
+    let (mut ada, reader) = talking();
+    let room = group_id(b"net", ROOM);
+    node.says(43, said_sealed(&mut ada, "is this ready?\nI think so"));
+    let push = carried(43, What::Notice);
+    let shown = async || {
+        let shown = woken(&items, &push, "en").await;
+        (shown.body.as_str().to_owned(), shown.text)
+    };
+    let unopened = ("ada: Sent you a message", "Sent you a message");
+    let unopened = (unopened.0.to_owned(), unopened.1.to_owned());
+    assert_eq!(shown().await, unopened, "nothing was lent");
+
+    let lent = Some(reader.clone());
+    lend(&items, CHAIN, 18, &room, lent).await.unwrap();
+    let (body, text) = shown().await;
+    assert_eq!(body, "ada: is this ready?");
+    assert_eq!(text, "is this ready?\nI think so");
+
+    lend(&items, CHAIN, 18, &room, None).await.unwrap();
+    assert_eq!(shown().await, unopened, "it was taken back");
+}
+
+#[tokio::test]
+async fn a_reader_lent_before_the_device_enrolled_opens_what_comes_once_it_has() {
+    let node = Node::started().await;
+    let items = Kept::default();
+    let (mut ada, reader) = talking();
+    let room = group_id(b"net", ROOM);
+    lend(&items, CHAIN, 18, &room, Some(reader)).await.unwrap();
+    kept(&items, &row(&node.url)).await;
+    node.says(43, said_sealed(&mut ada, "is this ready?"));
+    let shown = woken(&items, &carried(43, What::Notice), "en").await;
+    assert_eq!(shown.body.as_str(), "ada: is this ready?");
+}
+
+/// A store that refuses one write, once it took as many as it is told.
+#[derive(Default)]
+struct RefusesOnce {
+    shelf: Shelf,
+    after: Mutex<Option<usize>>,
+}
+
+impl Store for RefusesOnce {
+    fn get(&self, name: &str) -> Result<Option<Vec<u8>>, Phrase> {
+        self.shelf.get(name)
+    }
+
+    fn set(&self, name: &str, value: &[u8]) -> Result<(), Phrase> {
+        let left = self.after.lock().unwrap().take();
+        if left == Some(0) {
+            return Err(Phrase::as_is("not unlocked yet"));
+        }
+        *self.after.lock().unwrap() = left.map(|left| left - 1);
+        self.shelf.set(name, value)
+    }
+}
+
+const READER: &[u8] = b"a reader";
+
+fn lent_to(shelf: &Shelf, account: u64) -> bool {
+    let held = shelf.get(&format!("push-lent:{CHAIN}:{account}:07"));
+    held.unwrap().as_deref() == Some(READER)
+}
+
+#[tokio::test]
+async fn what_was_lent_goes_with_its_account_whichever_write_the_store_refused() {
+    for refused in 0..4 {
+        let items = OneByOne::<RefusesOnce>::default();
+        let lent = async |account| lend(&items, CHAIN, account, &[7], Some(READER.into())).await;
+        let left = async || take_back(&items, |_, account| account == 18).await;
+        lent(19).await.unwrap();
+        *items.store.after.lock().unwrap() = Some(refused);
+        let done = [lent(18).await, left().await];
+        assert_eq!(done.iter().filter(|done| done.is_err()).count(), 1);
+        left().await.unwrap();
+        let shelf = &items.store.shelf;
+        assert_eq!(
+            [18, 19].map(|account| lent_to(shelf, account)),
+            [false, true]
+        );
+        let listed = shelf.get("push-lent").unwrap().unwrap();
+        let listed: Vec<serde_json::Value> = serde_json::from_slice(&listed).unwrap();
+        assert_eq!(listed.len(), 1, "write {refused}");
+    }
+}
+
+#[tokio::test]
+async fn a_reader_lent_while_the_one_before_it_is_taken_back_is_still_found() {
+    let items = Later::default();
+    let lent = async || lend(&items, CHAIN, 18, &[7], Some(READER.into())).await;
+    let left = async || take_back(&items, |_, account| account == 18).await;
+    lent().await.unwrap();
+    let (taken, again) = tokio::join!(left(), lent());
+    taken.unwrap();
+    again.unwrap();
+    left().await.unwrap();
+    assert!(!lent_to(&items.shelf, 18));
 }
 
 #[tokio::test]

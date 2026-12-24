@@ -524,6 +524,7 @@ fn passes_up_from_a_frame(intent: &Intent) -> bool {
         | Intent::Item(..)
         | Intent::CloseItem(_)
         | Intent::Trails(_)
+        | Intent::Chosen(_)
         | Intent::FrameAsk(..)
         | Intent::FrameAnswer(..)
         | Intent::Create(..)

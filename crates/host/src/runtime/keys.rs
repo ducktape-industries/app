@@ -1,6 +1,7 @@
 //! `key.mls` and `key.mls_turn`: this device's MLS member of each program's groups, kept in that
 //! program's own store file and secrets for its view and the views it frames (mls-keys' `Kept`),
-//! changed only in the asking view's turn and saved as that turn ends.
+//! changed only in the asking view's turn and saved as that turn ends. What it lends of a group goes to
+//! the device's own keeping (`OsServices::lend`).
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -14,6 +15,8 @@ use super::roster::{self, Reader};
 use super::store::{self, File, Whose};
 use super::wire::{self, methods, methods::Capability, methods::refusal};
 use super::{Props, View};
+use crate::contract::{self, Lent};
+use crate::locale::Tongue;
 
 const NAMES: Names = Names {
     device_secret: "seal/device",
@@ -142,6 +145,20 @@ impl Store for Disk {
 
     async fn remove(&self, name: &str) -> Result<(), wire::Error> {
         store::put(&self.file, name, None).await
+    }
+
+    async fn lend(&self, group: Vec<u8>, reader: Option<Vec<u8>>) -> Result<(), wire::Error> {
+        let lent = Lent {
+            chain: self.chain.clone(),
+            account: self.account,
+            group,
+            reader,
+        };
+        contract::os().lend(lent).await.map_err(|refused| {
+            let error = refused.of(Tongue::English);
+            tracing::warn!(target: "ducktape::app", reason = "mls_reader_not_lent", %error, "the device did not keep what a view's member lent, or did not take it back");
+            fault(error)
+        })
     }
 
     async fn shares_turns(&self) -> bool {

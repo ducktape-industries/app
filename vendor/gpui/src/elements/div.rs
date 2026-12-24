@@ -2260,6 +2260,7 @@ pub struct Interactivity {
     pub(crate) scroll_offset: Option<Rc<RefCell<Point<Pixels>>>>,
     pub(crate) scroll_target: Option<ScrollTargetId>,
     pub(crate) scroll_max: Point<Pixels>,
+    pub(crate) first_rest: Pixels,
     pub(crate) pan: Option<(PanWay, PanListener)>,
     pub(crate) pan_target: Option<ScrollTargetId>,
     pub(crate) group: Option<SharedString>,
@@ -2625,9 +2626,14 @@ impl Interactivity {
             // high for the maximum scroll, we round the scroll max to 2 decimal
             // places here.
             let padded_content_size = self.content_size + padding_size;
-            let scroll_max = Point::from(padded_content_size - bounds.size)
+            let mut scroll_max = Point::from(padded_content_size - bounds.size)
                 .map(round_to_two_decimals)
                 .max(&Default::default());
+            let first_rest = (tracked_scroll_handle.as_ref())
+                .map_or(px(0.), |scroll_handle_state| scroll_handle_state.first_rest);
+            if scroll_max.y > px(0.) {
+                scroll_max.y = scroll_max.y.max(first_rest);
+            }
             // Clamp scroll offset in case scroll max is smaller now (e.g., if children
             // were removed or the bounds became larger).
             let mut scroll_offset = scroll_offset.borrow_mut();
@@ -2646,6 +2652,7 @@ impl Interactivity {
             let clamped = *scroll_offset;
             drop(scroll_offset);
             self.scroll_max = scroll_max;
+            self.first_rest = first_rest;
 
             clamped
         } else {
@@ -3484,6 +3491,7 @@ impl Interactivity {
             let scrolls_x = style.overflow.x == Overflow::Scroll;
             let scrolls_y = style.overflow.y == Overflow::Scroll;
             let max = self.scroll_max;
+            let first_rest = self.first_rest;
             let restrict_to_axis = style.restrict_scroll_to_axis;
             let concurrent = style.allow_concurrent_scroll;
             let line_height = window.line_height();
@@ -3501,6 +3509,7 @@ impl Interactivity {
                             restrict_to_axis,
                             concurrent,
                             pans: false,
+                            first_rest,
                             grows: false,
                         });
                     }
@@ -4438,6 +4447,7 @@ struct ScrollHandleState {
     scroll_to_bottom: bool,
     overflow: Point<Overflow>,
     active_item: Option<ScrollActiveItem>,
+    first_rest: Pixels,
 }
 
 #[derive(Default, Debug, Clone, Copy)]
@@ -4479,6 +4489,13 @@ impl ScrollHandle {
     /// Get the maximum scroll offset.
     pub fn max_offset(&self) -> Point<Pixels> {
         self.0.borrow().max_offset
+    }
+
+    /// Says how far from its start the scroller first rests: a finger leaves it at its start or
+    /// at least this far down, whichever is nearer, and it has at least this far to go when it
+    /// scrolls at all.
+    pub fn set_first_rest(&self, distance: Pixels) {
+        self.0.borrow_mut().first_rest = distance;
     }
 
     /// The scroller this handle tracks, as a gesture's [`ScrollOffer`] names it.

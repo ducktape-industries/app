@@ -7451,8 +7451,20 @@ impl Window {
         self.rendered_frame.mouse_listeners = mouse_listeners;
 
         if let Some((phase, source, _)) = scroll {
-            let momentum_follows =
-                source == crate::ScrollSource::Touch && self.touch_gestures.has_momentum();
+            let touch = source == crate::ScrollSource::Touch;
+            let ends = matches!(
+                phase,
+                crate::TouchPhase::Ended | crate::TouchPhase::Cancelled
+            );
+            let glide = self.touch_gestures.momentum_left();
+            if touch
+                && ends
+                && let Some(by) = self.scroll_gesture.settles_by(glide)
+            {
+                let now = cx.background_executor().now();
+                self.touch_gestures.settle_at(self.mouse_position, by, now);
+            }
+            let momentum_follows = touch && self.touch_gestures.has_momentum();
             self.scroll_gesture.end(phase, momentum_follows);
         }
 

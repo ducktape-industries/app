@@ -524,7 +524,8 @@ impl ViewTree {
             Some(lent) => lent.body,
             None => self.body,
         };
-        let body = body.unwrap_or_else(|| window.viewport_size());
+        let mut body = body.unwrap_or_else(|| window.viewport_size());
+        body.height = (body.height - self.under_the_bar()).max(px(0.));
         let (body_width_in_view_pixels, _) = super::zoom::viewport_in_view_pixels(
             f32::from(body.width),
             f32::from(body.height),
@@ -683,6 +684,7 @@ impl ViewTree {
                 self.dialog(path, named, nested, layer, dismiss, node, window, cx)
             }
         };
+        let layer = self.below_the_bar(layer, leaving.is_none());
         self.owned().placed_in_an_outer_layer = true;
         let tree = cx.entity_id();
         let portal = match &self.lent {

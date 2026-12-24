@@ -1,7 +1,8 @@
 //! `slot.*`: what the view seated in a console's sidebar slot hears and hands back: its network's
 //! windows and their panes, the rail and which of its programs have no door of their own, the
 //! notification centre's unread items, the rows Search offers
-//! under Items and what each pane's item sits within. The shell seats it and publishes the first three.
+//! under Items, what each pane's item sits within, and what the person chose about the app itself, which
+//! it carries between their devices. The shell seats it and publishes the first three.
 use super::*;
 use std::collections::BTreeMap;
 
@@ -20,6 +21,7 @@ struct Slot {
     rails: HashMap<String, Watch<methods::SlotRail>>,
     doorless: HashMap<String, Watch<methods::SlotDoorless>>,
     unread: HashMap<String, Watch<methods::SlotUnread>>,
+    choices: Watch<methods::Choices>,
     findable: BTreeMap<(&'static str, u64), Vec<methods::Findable>>,
     opened: Hearers,
     opened_from: HearersFrom,
@@ -101,6 +103,14 @@ pub fn publish_unread(chain: &str, unread: methods::SlotUnread) {
     });
 }
 
+pub fn publish_choices(choices: &methods::Choices) {
+    slot().choices.send_if_modified(|now| {
+        let moved = now != choices;
+        now.clone_from(choices);
+        moved
+    });
+}
+
 pub fn opened(chain: &str, showing: methods::SlotShowing, origin: Option<u64>) {
     let mut slot = slot();
     if let Some(hearers) = slot.opened.get_mut(chain) {
@@ -158,6 +168,16 @@ pub(super) fn set_trails(view: &mut View, id: u64, payload: &[u8]) {
         Ok(handed) => {
             view.intents.push(Intent::Trails(handed.rows));
             view.reply(id, Ok(methods::SetSlotTrails::encode_reply(&())));
+        }
+        Err(error) => view.refuse(id, refusal::MALFORMED_REQUEST, error),
+    }
+}
+
+pub(super) fn take_choices(view: &mut View, id: u64, payload: &[u8]) {
+    match methods::TakeChoices::decode_request(payload) {
+        Ok(taken) => {
+            view.intents.push(Intent::Chosen(taken.choices));
+            view.reply(id, Ok(methods::TakeChoices::encode_reply(&())));
         }
         Err(error) => view.refuse(id, refusal::MALFORMED_REQUEST, error),
     }
@@ -252,52 +272,42 @@ pub(super) fn close(view: &mut View, id: u64, payload: &[u8]) {
     }
 }
 
-pub(super) fn follow_rail(view: &mut View, id: u64) {
-    let mut rail = watch(&mut slot().rails, &view.connection.chain).subscribe();
+fn follow_watched<T: serde::Serialize + Send + Sync + 'static>(
+    view: &mut View,
+    id: u64,
+    mut watched: tokio::sync::watch::Receiver<T>,
+) {
     spawn_host_subscription(view, id, move |mut items| async move {
         loop {
-            let now = rail.borrow_and_update().clone();
-            let delivered = items.send(Ok(wire::encode(&now))).await;
-            if !delivered {
+            let now = wire::encode(&*watched.borrow_and_update());
+            if !items.send(Ok(now)).await {
                 return;
             }
-            if rail.changed().await.is_err() {
+            if watched.changed().await.is_err() {
                 return;
             }
         }
     });
+}
+
+pub(super) fn follow_rail(view: &mut View, id: u64) {
+    let rail = watch(&mut slot().rails, &view.connection.chain).subscribe();
+    follow_watched(view, id, rail);
 }
 
 pub(super) fn follow_doorless(view: &mut View, id: u64) {
-    let mut doorless = watch(&mut slot().doorless, &view.connection.chain).subscribe();
-    spawn_host_subscription(view, id, move |mut items| async move {
-        loop {
-            let now = doorless.borrow_and_update().clone();
-            let delivered = items.send(Ok(wire::encode(&now))).await;
-            if !delivered {
-                return;
-            }
-            if doorless.changed().await.is_err() {
-                return;
-            }
-        }
-    });
+    let doorless = watch(&mut slot().doorless, &view.connection.chain).subscribe();
+    follow_watched(view, id, doorless);
+}
+
+pub(super) fn follow_choices(view: &mut View, id: u64) {
+    let choices = slot().choices.subscribe();
+    follow_watched(view, id, choices);
 }
 
 pub(super) fn follow_unread(view: &mut View, id: u64) {
-    let mut unread = watch(&mut slot().unread, &view.connection.chain).subscribe();
-    spawn_host_subscription(view, id, move |mut items| async move {
-        loop {
-            let now = unread.borrow_and_update().clone();
-            let delivered = items.send(Ok(wire::encode(&now))).await;
-            if !delivered {
-                return;
-            }
-            if unread.changed().await.is_err() {
-                return;
-            }
-        }
-    });
+    let unread = watch(&mut slot().unread, &view.connection.chain).subscribe();
+    follow_watched(view, id, unread);
 }
 
 #[cfg(test)]
@@ -382,6 +392,21 @@ mod tests {
             &methods::SetSlotTrails::encode_request(&handed),
         );
         assert_eq!(view.intents, [Intent::Trails(rows)]);
+    }
+
+    #[test]
+    fn what_other_devices_chose_goes_to_the_shell_as_the_slot_views_intent() {
+        let mut view = crate::runtime::kernel::tests::view();
+        let choices = vec![methods::Choice {
+            name: "language".into(),
+            number: 3,
+            value: "\"ko\"".into(),
+        }];
+        let taken = methods::Choices {
+            choices: choices.clone(),
+        };
+        take_choices(&mut view, 1, &methods::TakeChoices::encode_request(&taken));
+        assert_eq!(view.intents, [Intent::Chosen(choices)]);
     }
 
     #[test]

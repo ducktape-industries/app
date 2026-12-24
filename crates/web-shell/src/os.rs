@@ -14,8 +14,8 @@ use crate::shell::Shell;
 pub use banners::{ask, ask_on_first_gesture, bannered, hear, permission};
 use ducktape_host::contract::{
     ArtifactFrames, Artifacts, Banners, Dirs, Files, KeyKind, KeyLevel, KeyRefusal, KeyStorage,
-    Limits, MintInvite, Minted, NetworkKeys, NewWindow, OsFacts, OsServices, Passkeys, Preload,
-    Secrets, Videos,
+    Lent, Limits, MintInvite, Minted, NetworkKeys, NewWindow, OsFacts, OsServices, Passkeys,
+    Preload, Secrets, Videos,
 };
 use ducktape_host::locale::{Both, Phrase, Tongue, phrase};
 use ducktape_host::memory::{Figure, OsMemory};
@@ -171,6 +171,10 @@ impl OsServices for WebOs {
     fn secrets(&self) -> Option<&dyn Secrets> {
         let sealing = crate::node::page().is_secure_context();
         sealing.then_some(&secrets::WebSecrets as &dyn Secrets)
+    }
+
+    fn lend(&self, lent: Lent) -> rt::Fut<'static, Result<(), Phrase>> {
+        Box::pin(push::lend(&push::Secrets, lent))
     }
 
     fn videos(&self) -> Option<&dyn Videos> {

@@ -235,6 +235,7 @@ pub struct Seat {
     /// the tree mirrors it for a dialog's auto-focus (`keys_grant`).
     keys_free: bool,
     row_ends: Option<crate::render::RowEnds>,
+    bar: Option<crate::render::Bar>,
     /// `MIN_WINDOW_WIDTH` of the seated view; the pane lays out from it.
     min_width: f32,
     fills: bool,
@@ -372,6 +373,7 @@ impl Seat {
             key: None,
             keys_free: false,
             row_ends: None,
+            bar: None,
             min_width: 0.,
             fills: false,
             standin: None,
@@ -921,6 +923,14 @@ impl Seat {
         }
     }
 
+    /// The shell keeps `bar` over the top of this seat's view ([`crate::render::ViewTree::set_bar`]).
+    pub fn set_bar(&mut self, bar: crate::render::Bar, cx: &mut Context<Self>) {
+        self.bar = Some(bar);
+        if let Some(tree) = &self.tree {
+            tree.update(cx, |tree, cx| tree.set_bar(Some(bar), cx));
+        }
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub fn keys_free(&self) -> bool {
         self.keys_free
@@ -1342,7 +1352,7 @@ impl Seat {
                 );
                 return self.show_standin(words.into(), cx);
             }
-            Slot::Failed(failure, _) => {
+            Slot::Failed(failure) => {
                 let standin = Standin::from(&*failure);
                 drop(locked);
                 return self.show_standin(standin, cx);
@@ -1934,10 +1944,11 @@ impl Seat {
         let web_in_sight = self.web_in_sight();
         let text_size = self.placed.text_size;
         let (over_window, screen_past) = (self.placed.over_window, self.placed.screen_past);
-        let row_ends = self.row_ends.clone();
+        let (row_ends, bar) = (self.row_ends.clone(), self.bar);
         tree.update(cx, |tree, cx| {
             tree.set_pictures(pictures);
             tree.set_row_ends(row_ends, cx);
+            tree.set_bar(bar, cx);
             tree.set_web_in_sight(web_in_sight, cx);
             tree.set_text_size(text_size, cx);
             tree.set_over_window(over_window, cx);

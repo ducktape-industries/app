@@ -20,6 +20,8 @@ pub type RowEnds = Rc<dyn Fn(RowEnd, &App) -> AnyElement>;
 pub(super) struct TitleRow {
     pub(super) ends: Option<RowEnds>,
     at: Option<AuthoredPath>,
+    pub(super) bar: Option<stays::Bar>,
+    pub(super) rising: Option<stays::Rising>,
 }
 
 fn first(node: &wire::Node, row: Option<usize>, path: &mut AuthoredPath) -> Option<AuthoredPath> {
@@ -57,7 +59,16 @@ impl ViewTree {
         let was = std::mem::replace(&mut self.title_row.at, at.clone());
         let moved = was != at;
         let rows = [was, at].into_iter().flatten();
-        rows.filter(|_| moved).collect()
+        let mut rows: Vec<_> = rows.filter(|_| moved).collect();
+
+        let rising =
+            (self.title_row.bar).and_then(|_| self.find_rising(&self.root, None, &mut Vec::new()));
+        if self.title_row.rising != rising {
+            let was = std::mem::replace(&mut self.title_row.rising, rising.clone());
+            let found = [was, rising].into_iter().flatten();
+            rows.extend(found.flat_map(stays::Rising::paths));
+        }
+        rows
     }
 
     pub(super) fn row_ends(

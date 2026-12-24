@@ -63,7 +63,13 @@ reader key in them, which reads as the account and signs nothing for it:
   sent. The network is named only on a phone that knows several, by the name the app gives it, which the registrar
   keeps beside the rows. Its words stand first, and who said them and the picture are read side by side over the same
   connection (`wake::message`). iOS shows it once, when all of it came or its some thirty seconds ran out, so whatever
-  the extension waits for holds it back. One that takes an answer has a reply field: the app sends what is typed
+  the extension waits for holds it back. What was said sealed reaches the network as bytes, so the extension opens it
+  itself, with a reader of its conversation the app lent once it had read that conversation (`OsServices::lend`, kept by
+  `crates/wake`'s `lent.rs`). A reader opens what is said until the conversation's keys next change and signs nothing;
+  where none opens it, the notice says who wrote. Each is kept for the account it was lent to, which may be before that
+  account enrolled, until the registrar finds the device is another account there or the network gone from its list.
+  Readers stand in the same Keychain group, which a phone opens from its first unlock after a restart on.
+  One that takes an answer has a reply field: the app sends what is typed
   (`push::answer`, signed with the device's key, so the phone has to be unlocked), with no view of the network open.
   iOS starts the app for it with no window, so the phone's services are installed as the process starts (`os::opened`)
   and not with the shell. What the answer is sent as is the network's to say (`NoticeSaid::answer`), so this app names
@@ -249,8 +255,11 @@ one next goes there too.
 A view that draws a photo whole itself marks the modal (`Interactivity.full_bleed`, view-wire's
 README). The shell tells a program's seat how far the screen goes on past it (`Placed::screen_past`: the
 clock's strip, a notice's under it, the title row, the home bar, the keyboard), the host draws that modal
-over all of it and pads it by the same. The main view stands between the header and the tabs and is told
-nothing, so its modals stay there. `Root::tell_the_bars` is the one place that sets the clock's colour:
+over all of it and pads it by the same. The main view is told nothing of it, and what it opens over
+itself, a modal or a sheet, stays between the header and the tabs. The view itself stands there too, or
+goes on up under the header when its title row rises into it (`TitleRow.rises`, view-wire's README): the
+name of the network and that title are then in one bar, each drawn by its own side
+(`networks::header`, the host's `render/stays.rs`). `Root::tell_the_bars` is the one place that sets the clock's colour:
 the modal's while one is up, else the theme's.
 
 gpui hears one finger, so the launcher reads two with the platform's own recognizer (`App.swift`

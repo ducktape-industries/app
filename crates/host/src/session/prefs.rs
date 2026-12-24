@@ -4,11 +4,12 @@
 //! choice already made notifies nobody. A sidebar drag edits the width as
 //! it moves and saves it once, when it is let go.
 use super::Slice;
-use crate::backend::{self, Appearance, Layout};
+use crate::backend::{self, Appearance, Chosen, Layout};
 use crate::haptics::Haptics;
 use crate::runtime::notify;
 use ducktape_locale::Both;
 use gpui_kit::Context;
+use view_wire::methods::{Choice, Choices};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Prefs {
@@ -33,6 +34,7 @@ pub struct Prefs {
     pub haptics: Haptics,
     pub text_size: TextSize,
     pub look: design::Look,
+    pub choices: Choices,
     pub view_bytes: Option<u64>,
     pub spotlight_recent: backend::SpotlightRecent,
     /// The app asked once whether to open at login, answered either way.
@@ -126,6 +128,7 @@ impl Prefs {
     /// As the prefs file has them; the theme's own word comes with
     /// `Windows::sync_appearance`.
     pub fn load() -> Self {
+        let choices = backend::load_choices();
         Self {
             appearance: backend::load_appearance(),
             system_dark: false,
@@ -138,11 +141,12 @@ impl Prefs {
             debug: backend::load_debug(),
             haptics: backend::load_haptics(),
             text_size: TextSize::of_points(backend::load_text_size()),
-            look: backend::load_look(),
+            look: backend::look_of(&choices),
             view_bytes: backend::load_view_bytes(),
             spotlight_recent: backend::load_spotlight_recent(),
             login_asked: backend::load_login_asked(),
-            language: backend::load_language(),
+            language: backend::language_of(&choices),
+            choices,
             openh264: backend::load_openh264(),
         }
     }
@@ -175,16 +179,43 @@ impl Slice<Prefs> {
 
     pub fn set_look(&mut self, look: design::Look, cx: &mut Context<Self>) {
         let _timed = timed();
-        backend::save_look(look);
-        crate::theme::choose(look, cx);
-        self.edit(|prefs| prefs.look = look, cx);
+        self.choose(Chosen::Look(look), cx);
     }
 
     pub fn set_language(&mut self, language: Option<String>, cx: &mut Context<Self>) {
         let _timed = timed();
-        backend::save_language(language.as_deref());
-        crate::locale::choose(language.as_deref(), cx);
-        self.edit(|prefs| prefs.language = language, cx);
+        self.choose(Chosen::Language(language), cx);
+    }
+
+    fn choose(&mut self, chosen: Chosen, cx: &mut Context<Self>) {
+        if let Some(choice) = chosen.after(&self.get().choices) {
+            self.take_choices(vec![choice], cx);
+        }
+    }
+
+    pub fn take_choices(&mut self, taken: Vec<Choice>, cx: &mut Context<Self>) {
+        let mut next = self.get().clone();
+        for choice in taken {
+            let Some(chosen) = Chosen::of(&choice) else {
+                continue;
+            };
+            if !backend::put(&mut next.choices, &choice) {
+                continue;
+            }
+            match chosen {
+                Chosen::Language(language) => {
+                    crate::locale::choose(language.as_deref(), cx);
+                    next.language = language;
+                }
+                Chosen::Look(look) => {
+                    crate::theme::choose(look, cx);
+                    next.look = look;
+                }
+            }
+            backend::save_choice(choice);
+        }
+        crate::runtime::slot::publish_choices(&next.choices);
+        self.set(next, cx);
     }
 
     pub fn set_openh264(&mut self, on: bool, cx: &mut Context<Self>) {
@@ -327,14 +358,14 @@ impl Slice<Prefs> {
                 prefs.debug = loaded.debug;
                 prefs.haptics = loaded.haptics;
                 prefs.text_size = loaded.text_size;
-                prefs.look = loaded.look;
                 prefs.view_bytes = loaded.view_bytes;
                 prefs.spotlight_recent = loaded.spotlight_recent;
             },
             cx,
         );
         backend::seat_views_in(loaded.view_bytes.unwrap_or_else(backend::device_view_bytes));
-        crate::theme::choose(loaded.look, cx);
+        self.choose(Chosen::Look(loaded.look), cx);
+        self.choose(Chosen::Language(loaded.language), cx);
         crate::runtime::set_debug(loaded.debug);
         crate::haptics::choose(loaded.haptics);
         cx.set_global(loaded.text_size);
@@ -384,6 +415,45 @@ mod tests {
         }
         assert_eq!(view_mib(512 << 20), "512");
         assert_eq!(view_mib(4 << 30), "4096");
+    }
+
+    #[gpui_kit::test]
+    fn a_later_choice_of_another_device_is_this_ones_and_an_earlier_one_moves_nothing(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use gpui_kit::AppContext as _;
+        let prefs = cx.new(|_| Slice::new(Prefs::load()));
+        let language = |cx: &gpui_kit::TestAppContext| {
+            prefs.read_with(cx, |prefs, _| prefs.get().language.clone())
+        };
+        let told = |number, value: &str| Choice {
+            name: "language".into(),
+            number,
+            value: value.into(),
+        };
+        prefs.update(cx, |prefs, cx| prefs.set_language(Some("ko".into()), cx));
+        assert_eq!(
+            prefs.read_with(cx, |prefs, _| prefs.get().choices.choices.clone()),
+            [told(1, "\"ko\"")]
+        );
+        prefs.update(cx, |prefs, cx| {
+            prefs.take_choices(vec![told(0, "\"en\"")], cx)
+        });
+        assert_eq!(language(cx).as_deref(), Some("ko"));
+        prefs.update(cx, |prefs, cx| {
+            prefs.take_choices(vec![told(2, "\"en\"")], cx)
+        });
+        assert_eq!(language(cx).as_deref(), Some("en"));
+        assert_eq!(Prefs::load().language.as_deref(), Some("en"), "and kept");
+        let tongue = cx.update(|cx| ducktape_locale::Tongue::of(cx));
+        assert_eq!(tongue, ducktape_locale::Tongue::English);
+
+        prefs.update(cx, |prefs, cx| prefs.set_language(None, cx));
+        assert_eq!(
+            Prefs::load().choices.choices,
+            [told(3, "null")],
+            "a choice of the device's own language follows what it took in"
+        );
     }
 
     #[gpui_kit::test]

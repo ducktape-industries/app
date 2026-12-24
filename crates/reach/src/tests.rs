@@ -153,6 +153,7 @@ async fn home(context: &runtime::Context, internet: &Internet) -> Home {
             node: node.public_key(),
             invite: pass.invite_key().unwrap(),
         })),
+        connections: Arc::default(),
     };
     let member = Halo::start(&context.child("node"), node.clone(), config).unwrap();
     member.plane().lanes(vec![Lane { id: 3, ..lane() }]);

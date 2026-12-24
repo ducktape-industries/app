@@ -10,7 +10,7 @@ use ducktape_host::a11y::{self, Control as _};
 use ducktape_host::backend::has_address;
 use ducktape_host::locale::{Tongue, Words};
 use ducktape_host::motion::{self, Tween};
-use ducktape_host::render::breathing;
+use ducktape_host::render::{Bar, Risen, breathing};
 use ducktape_host::session::{KnownNetwork, NetworkAction, SWITCHER_TAIL, networks_of};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -53,10 +53,25 @@ pub(super) fn caption(heading: &Heading, on: Words, t: Tongue) -> Words {
     }
 }
 
+/// The header as the bar a view's title row rises into: after the network's mark, the title.
+pub(super) fn bar() -> Bar {
+    Bar {
+        height: px(look::HEADER),
+        lead: px(look::gap::SM + look::gap::SM + look::SMALL_BUTTON + look::gap::LG),
+        words: px(look::TITLE.size()),
+    }
+}
+
+/// The part of the way a title takes into the header by which the network's name is gone from it.
+const NAME_GONE: f32 = 0.45;
+
+/// `risen` is where the title row of the view under it stands, when that view has one that rises
+/// into it. The name gives way to that title, and the row's own controls come up on the right.
 pub(super) fn header(
     shown: &home::Shown,
     caption: Words,
     awaits_the_mark: bool,
+    risen: Option<Risen>,
     palette: Palette,
     window: &Window,
     cx: &Context<Root>,
@@ -89,11 +104,19 @@ pub(super) fn header(
                 .flex_none()
                 .text_color(palette.foreground()),
         );
+    let smooth = |part: f32| {
+        let part = part.clamp(0., 1.);
+        part * part * (3. - 2. * part)
+    };
+    let gone = risen.map_or(0., |risen| smooth(risen.by / NAME_GONE));
     let words = div()
         .flex_1()
         .min_w_0()
         .flex()
         .flex_col()
+        .relative()
+        .top(px(-look::gap::XS * gone))
+        .opacity(1. - gone)
         .child(title)
         .child(
             div()
@@ -119,7 +142,7 @@ pub(super) fn header(
                 format!("네트워크 전환, {name}, {caption}"),
             ),
         )
-        .flex_1()
+        .when(risen.is_none(), |button| button.flex_1())
         .min_w_0()
         .min_h(px(look::HEADER))
         .flex()
@@ -127,7 +150,7 @@ pub(super) fn header(
         .gap(px(look::gap::LG))
         .pl(px(look::gap::SM))
         .child(its_mark)
-        .child(words)
+        .children((gone < 1.).then_some(words))
         .active(|style| style.opacity(look::PRESSED))
         .on_click(cx.listener(|root, _, _, cx| root.open_networks(cx)));
     div()
@@ -135,8 +158,15 @@ pub(super) fn header(
         .flex()
         .items_center()
         .px(px(look::gap::SM))
+        .when(risen.is_some(), |header| {
+            header.pr(px(look::gap::SM + look::HIT))
+        })
         .border_b_1()
-        .border_color(palette.border())
+        .border_color(match risen {
+            Some(Risen { by, alone: true }) => palette.border().opacity(smooth((by - 0.6) / 0.4)),
+            Some(_) => palette.border().opacity(0.),
+            None => palette.border(),
+        })
         .child(a11y::keyboard(button, palette.foreground()))
 }
 

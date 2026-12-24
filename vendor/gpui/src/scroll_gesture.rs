@@ -45,8 +45,26 @@ pub struct ScrollOffer {
     /// It scrolls nothing and is pulled aside instead ([`PanWay`]). What a finger leaves gliding
     /// there is no scroll a finger can catch.
     pub pans: bool,
+    /// How far from its start it first rests ([`crate::ScrollHandle::set_first_rest`]).
+    pub first_rest: Pixels,
     /// It takes a gesture up before a scroller inside it that stands at its start.
     pub grows: bool,
+}
+
+impl ScrollOffer {
+    /// How much further than a finger's scroll goes it comes to rest, once the scroller has moved
+    /// by `delta` and what glides on has moved it by `glide`.
+    fn settles_by(&self, delta: Pixels, glide: Pixels) -> Pixels {
+        let cents = |at: Pixels| (at * 100.).round() / 100.;
+        let left_at = (-self.offset.y - delta).clamp(px(0.), self.max.y);
+        let ends = cents((left_at - glide).clamp(px(0.), self.max.y));
+        let rests = ends <= px(0.) || ends >= self.first_rest;
+        match (rests, ends < self.first_rest / 2.) {
+            (true, _) => px(0.),
+            (false, true) => ends,
+            (false, false) => ends - self.first_rest,
+        }
+    }
 }
 
 /// The way a drag moves an element that scrolls nothing
@@ -85,6 +103,7 @@ impl PanWay {
             restrict_to_axis: true,
             concurrent: false,
             pans: true,
+            first_rest: px(0.),
             grows: self == Self::UpOrDown,
         })
     }
@@ -163,6 +182,9 @@ pub(crate) struct ScrollGesture {
     /// The event being dispatched is where the finger's gesture became its scroller's.
     begins: bool,
     offers: Vec<ScrollOffer>,
+    /// The offer of the scroller the event being dispatched moves, or, while no movement chose
+    /// one, of the one in front that says where it rests.
+    stands: Option<(ScrollOffer, Pixels)>,
 }
 
 impl ScrollGesture {
@@ -209,7 +231,28 @@ impl ScrollGesture {
             });
         }
         self.current = self.latch;
+        let mut front_to_back = self.offers.iter().rev();
+        self.stands = match self.latch {
+            Some(latch) => front_to_back
+                .find(|offer| offer.target == latch.target)
+                .map(|offer| (*offer, latch.take.apply(delta).y)),
+            None => front_to_back
+                .find(|offer| offer.first_rest > Pixels::ZERO)
+                .map(|offer| (*offer, Pixels::ZERO)),
+        };
         self.offers.clear();
+    }
+
+    /// How much further than `glide`, what the finger left gliding, the scroll that ends with the
+    /// event being dispatched comes to rest.
+    pub(crate) fn settles_by(&self, glide: Point<Pixels>) -> Option<Pixels> {
+        let (offer, delta) = self.stands?;
+        let glide = match self.latch {
+            Some(latch) => latch.take.apply(glide).y,
+            None => Pixels::ZERO,
+        };
+        let by = offer.settles_by(delta, glide);
+        (by != Pixels::ZERO).then_some(by)
     }
 
     pub(crate) fn take(&self, target: ScrollTargetId) -> Option<ScrollTake> {
@@ -290,4 +333,88 @@ fn pick<'a>(
         .clone()
         .find(|offer| scrolls(offer, across) && !scrolls(offer, axis) && !offer.restrict_to_axis)
         .map(|offer| Latch::new(offer, ScrollTake::Across(across)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn offer(scrolled: f32, first_rest: f32) -> ScrollOffer {
+        ScrollOffer {
+            target: ScrollTargetId::new(),
+            scrolls_x: false,
+            scrolls_y: true,
+            offset: point(px(0.), px(-scrolled)),
+            max: point(px(0.), px(1000.)),
+            restrict_to_axis: false,
+            concurrent: false,
+            pans: false,
+            first_rest: px(first_rest),
+            grows: false,
+        }
+    }
+
+    fn settles_by(scrolled: f32, delta: f32, glide: f32) -> f32 {
+        f32::from(offer(scrolled, 56.).settles_by(px(delta), px(glide)))
+    }
+
+    #[test]
+    fn a_scroll_left_short_of_the_first_rest_goes_to_the_nearer_end() {
+        assert_eq!(settles_by(20., 0., 0.), 20., "back to its start");
+        assert_eq!(settles_by(40., 0., 0.), -16., "on to its first rest");
+        assert_eq!(
+            settles_by(40., 15., 0.),
+            25.,
+            "by where the last step left it"
+        );
+        assert_eq!(
+            settles_by(300., 0., 270.),
+            -26.,
+            "by where its glide would end"
+        );
+    }
+
+    #[test]
+    fn a_scroll_that_ends_where_it_may_rest_goes_no_further() {
+        for (scrolled, delta, glide) in [
+            (0., 0., 0.),
+            (56., 0., 0.),
+            (55.999, 0., 0.),
+            (300., 0., 0.),
+            (30., 0., -500.),
+            (30., 0., 500.),
+        ] {
+            assert_eq!(settles_by(scrolled, delta, glide), 0., "{scrolled} {glide}");
+        }
+        assert_eq!(offer(20., 0.).settles_by(px(0.), px(0.)), px(0.));
+    }
+
+    #[test]
+    fn a_finger_that_caught_a_glide_and_never_moved_still_lets_it_settle() {
+        let mut gesture = ScrollGesture::default();
+        gesture.begin(TouchPhase::Started);
+        gesture.offer(offer(20., 56.));
+        gesture.resolve(Point::default());
+        gesture.end(TouchPhase::Started, false);
+        gesture.begin(TouchPhase::Ended);
+        gesture.offer(offer(20., 56.));
+        gesture.resolve(Point::default());
+        assert_eq!(gesture.settles_by(Point::default()), Some(px(20.)));
+    }
+
+    #[test]
+    fn a_gesture_beside_the_scroller_leaves_it_where_it_is() {
+        let mut gesture = ScrollGesture::default();
+        gesture.begin(TouchPhase::Started);
+        gesture.offer(offer(20., 56.));
+        let aside = ScrollOffer {
+            scrolls_x: true,
+            scrolls_y: false,
+            max: point(px(100.), px(0.)),
+            ..offer(0., 0.)
+        };
+        gesture.offer(aside);
+        gesture.resolve(point(px(-10.), px(0.)));
+        assert_eq!(gesture.settles_by(point(px(-40.), px(0.))), None);
+    }
 }

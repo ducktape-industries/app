@@ -144,7 +144,7 @@ impl ViewTree {
             styles: self.styles.wire().clone(),
         };
         let (pictures, reader, body) = (self.pictures.clone(), self.reader.clone(), self.body);
-        let ends = self.title_row.ends.clone();
+        let (ends, bar) = (self.title_row.ends.clone(), self.title_row.bar);
         let leaving = cx.new(|cx| {
             let mut tree = ViewTree::new(tree);
             tree.placed = Default::default();
@@ -155,6 +155,7 @@ impl ViewTree {
             tree.variable_lists = variable_lists;
             tree.body = body;
             tree.set_row_ends(ends, cx);
+            tree.set_bar(bar, cx);
             tree
         });
         if !pop {
@@ -313,6 +314,18 @@ impl ViewTree {
             tween: None,
             slide,
         });
+    }
+
+    /// The page beside the one on top while one moves over the other, and how much of it shows:
+    /// all of it at 1.
+    pub(super) fn page_beside(&self, cx: &App) -> Option<(Entity<ViewTree>, f32)> {
+        if let Some(moving) = &self.page_motion {
+            let now = motion::now(cx);
+            let gone = moving.tween.map_or(moving.from, |tween| tween.at(now));
+            return Some((moving.leaving.clone(), (1. - gone).clamp(0., 1.)));
+        }
+        let finger = self.finger.as_ref()?;
+        Some((finger.uncovered.clone(), finger.progress))
     }
 
     /// The page on top, `page` as drawn, moving over or under the page it

@@ -202,6 +202,22 @@ fn a_network_off_the_list_is_left_once_every_listed_node_said_its_chain() {
 }
 
 #[test]
+fn an_account_is_no_longer_here_once_another_is_or_its_network_left_the_list() {
+    let listed = [node("http://a", Some(HOME)), node("http://b2", None)];
+    let gone = |listed: &[Listed], nodes: &BTreeMap<String, Node>| {
+        let here = Here::of(listed, nodes);
+        [(HOME, 15), (HOME, 16), (AWAY, 3)]
+            .map(|(chain, account)| here.is_no_longer(chain, account))
+    };
+    let none = [false, false, false];
+    assert_eq!(gone(&listed, &reached([])), none, "no node said anything");
+    assert_eq!(gone(&listed[..1], &reached([])), [false, false, true]);
+    let now = |account| reached([("http://a", on(HOME, account, "aa"))]);
+    assert_eq!(gone(&listed, &now(Some(15))), [false, true, false]);
+    assert_eq!(gone(&listed, &now(None)), none, "its enrollment stands too");
+}
+
+#[test]
 fn a_node_that_missed_is_asked_again_only_once_something_moved() {
     let listed = [
         node("http://a", Some(HOME)),
@@ -700,6 +716,38 @@ async fn a_push_that_comes_with_the_app_closed_speaks_the_language_chosen_in_it(
         let chosen = wake::opened(&unspoken, "a letter", chosen).await;
         assert_eq!(spoken.body, chosen.body);
     }
+}
+
+#[gpui_kit::test]
+async fn what_was_lent_to_the_account_before_goes_at_the_first_look_the_store_lets_it(
+    cx: &mut TestAppContext,
+) {
+    let (registrar, network, device) = registrar(vec![endpoint(NODE)], cx);
+    let chain = network.chain().unwrap();
+    for account in [3, 4] {
+        let lent = wake::lend(&*device.items, &chain, account, &[7], Some(vec![1]));
+        lent.await.unwrap();
+    }
+    let store = &device.items.store;
+    let lent = || {
+        let kept = store.kept.lock().unwrap();
+        [3, 4].map(|account| kept[&format!("push-lent:{chain}:{account}:07")] == [1])
+    };
+    let looked = |this: &mut Registrar| std::mem::replace(&mut this.reading, Task::ready(()));
+    *store.writes.lock().unwrap() = Some(LOCKED);
+    let look = registrar.update(cx, |this, cx| {
+        this.heard(NODE, Ok(on(&chain, Some(4), "bb")), cx);
+        looked(this)
+    });
+    look.await;
+    assert_eq!(lent(), [true, true]);
+    *store.writes.lock().unwrap() = None;
+    let look = registrar.update(cx, |this, cx| {
+        this.look_again(cx);
+        looked(this)
+    });
+    look.await;
+    assert_eq!(lent(), [false, true]);
 }
 
 #[gpui_kit::test]

@@ -290,3 +290,21 @@ async fn only_a_section_the_disk_lacks_is_told_as_asked_of_the_node() {
         "a disk read was told as a fetch"
     );
 }
+
+#[tokio::test]
+async fn a_list_kept_with_no_faces_this_app_reads_is_still_taken_up() {
+    let client = RpcClient::new("http://kept-with-no-faces");
+    let reader = Components::new(client, "kept-with-no-faces", false);
+    let listed = crate::backend::views::Kept {
+        programs: Vec::new(),
+        roles: None,
+        renames: Vec::new(),
+        serves_files: Vec::new(),
+    };
+    reader.keep(listed).await;
+    assert!(reader.recall().await.is_some());
+    assert!(reader.recall_faces().await.is_empty());
+    std::fs::write(reader.root.join("faces"), b"another app's record").unwrap();
+    assert!(reader.recall().await.is_some());
+    assert!(reader.recall_faces().await.is_empty());
+}

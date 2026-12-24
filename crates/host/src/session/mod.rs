@@ -125,6 +125,7 @@ impl Common {
         crate::theme::choose(look, cx);
         let language = prefs.read(cx).get().language.clone();
         crate::locale::choose(language.as_deref(), cx);
+        crate::runtime::slot::publish_choices(&prefs.read(cx).get().choices);
         let toast = cx.new(|_| Toast::new());
         let known = cx.new(Known::load);
         let names = |known: &Known| names_beside_notices(&known.get().networks);
@@ -235,7 +236,8 @@ impl Net {
         let seats = {
             let network = network.clone();
             let feeds = (&rail, &notifications, &trails);
-            cx.new(|cx| Seats::new(&session, &account, feeds, network, cx))
+            let prefs = &common.prefs;
+            cx.new(|cx| Seats::new(&session, &account, feeds, prefs, network, cx))
         };
         Self {
             network,

@@ -1,10 +1,12 @@
 //! What this device says of its networks where the app is not open, whichever shell shows it. A push's
 //! letter is opened with what the device keeps of each network it enrolled with (`kept`), and what it
-//! told of is read from that network alone (`read`), as what stands there at a glance is (`panels`). A
-//! card of a lock screen is drawn from what the OS keeps with it (`card`).
+//! told of is read from that network alone (`read`), as what stands there at a glance is (`panels`). What was
+//! said sealed is opened here, with what the app lent (`lent`). A card of a lock screen is drawn from what
+//! the OS keeps with it (`card`).
 //! No gpui and no host, so the phone, its iOS extensions and a browser's worker say one push alike.
 mod card;
 mod kept;
+mod lent;
 mod panels;
 mod pictures;
 mod read;
@@ -17,6 +19,7 @@ pub use kept::{
     Change, Items, Network, OneByOne, Sealing, Store, calls, enrolled, item_of, keep, received,
     speaks, tongue, unread, without,
 };
+pub use lent::{lend, take_back};
 pub use panels::{Asks, Face, Glance, Joined, Row, Shown, glance};
 pub use read::{Links, answer, ended, links, reader_key};
 pub use said::{Kind, Woken};
@@ -27,6 +30,7 @@ use std::path::Path;
 use ducktape_locale::Tongue;
 use kept::{arrived, called, read_later, words_read};
 use noded_client::Client;
+use notifications_contract::Told;
 use push_contract::{Letter, Opened, What};
 use said::Voice;
 use serde::Serialize;
@@ -124,13 +128,31 @@ async fn words(items: &dyn Items, client: &Client, heard: &Heard) -> Woken {
                 let error = error.of(Tongue::English);
                 tracing::warn!(target: "ducktape::wake", %error, "a notice read here is not kept as read");
             }
-            Woken::worded(network, change, told.as_ref(), voice)
+            worded(items, network, change, told, voice).await
         }
         Err(error) => {
             let error = error.of(Tongue::English);
             tracing::info!(target: "ducktape::wake", %error, "a notice not read from its network");
             alone
         }
+    }
+}
+
+/// A notice in its network's words, or, of one said sealed, in those it opens to here.
+async fn worded(
+    items: &dyn Items,
+    network: &Network,
+    change: u64,
+    told: Option<Told>,
+    voice: &Voice,
+) -> Woken {
+    let woken = Woken::worded(network, change, told.as_ref(), voice);
+    let Some((sealed, by, item)) = told.as_ref().and_then(said::sealed) else {
+        return woken;
+    };
+    match lent::opened(items, network, &sealed, by, &item).await {
+        Some(words) => woken.opened(words),
+        None => woken,
     }
 }
 
@@ -217,7 +239,7 @@ pub async fn read_again(items: &dyn Items, network: &Network, tongue: Tongue) ->
         if read_later(items, &network.chain, change).await.is_err() {
             break;
         }
-        said.push(Woken::worded(network, change, told.as_ref(), &voice));
+        said.push(worded(items, network, change, told, &voice).await);
     }
     said
 }

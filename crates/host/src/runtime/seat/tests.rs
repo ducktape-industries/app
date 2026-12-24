@@ -1,3 +1,4 @@
+use super::super::faces::Face;
 use super::super::roster::{list_kept, read_roster};
 use super::*;
 
@@ -51,13 +52,13 @@ fn a_seat_is_prepared_by_its_stage_and_by_new_code_on_its_way() {
     assert_eq!(prep(Slot::Loading), Prep::Reading);
     assert_eq!(prep(fetching(1, Some(2))), Prep::Reading);
     assert_eq!(prep(fetching(2, Some(2))), Prep::Waiting);
-    assert_eq!(prep(Slot::Listed(Box::default())), Prep::Waiting);
-    assert_eq!(prep(Slot::Compiling(Box::default())), Prep::Working);
+    assert_eq!(prep(Slot::Listed), Prep::Waiting);
+    assert_eq!(prep(Slot::Compiling), Prep::Working);
     let compiled = || Slot::Compiled(ViewCode::for_test("Held", "", 320));
     for slot in [
         compiled(),
         Slot::Empty,
-        Slot::Failed(Failure::Refused(words::own("x")), None),
+        Slot::Failed(Failure::Refused(words::own("x"))),
     ] {
         assert_eq!(prep(slot), Prep::Settled);
     }
@@ -68,7 +69,7 @@ fn a_seat_is_prepared_by_its_stage_and_by_new_code_on_its_way() {
     for (stage, prep) in [
         (fetching(2, Some(2)), Prep::Waiting),
         (fetching(0, None), Prep::Waiting),
-        (Slot::Compiling(Box::default()), Prep::Working),
+        (Slot::Compiling, Prep::Working),
     ] {
         locked.show(generation, stage);
         assert_eq!(locked.prep(), prep, "the new code's stage");
@@ -105,18 +106,18 @@ fn a_loads_stage_never_steps_back_and_a_new_load_starts_over() {
     let seat = Mounted::seat();
     let mut locked = seat.lock().unwrap();
     let generation = locked.start();
-    locked.show(generation, Slot::Listed(Box::default()));
+    locked.show(generation, Slot::Listed);
     let fetching = Slot::Fetching {
         received: 0,
         total: None,
     };
     locked.show(generation, fetching);
     assert!(
-        matches!(locked.slot, Slot::Listed(_)),
+        matches!(locked.slot, Slot::Listed),
         "the stage stepped back"
     );
-    locked.show(generation, Slot::Compiling(Box::default()));
-    assert!(matches!(locked.slot, Slot::Compiling(_)));
+    locked.show(generation, Slot::Compiling);
+    assert!(matches!(locked.slot, Slot::Compiling));
     locked.start();
     assert!(
         matches!(locked.slot, Slot::Loading),
@@ -333,7 +334,7 @@ fn a_read_that_panics_lands_failed_and_the_batch_flips() {
         wait_for_seat(seat, |seat| !seat.slot.loading());
     }
     assert!(
-        matches!(&lock(&panics).slot, Slot::Failed(failure, _) if failure.to_string().contains("stopped reading")),
+        matches!(&lock(&panics).slot, Slot::Failed(failure) if failure.to_string().contains("stopped reading")),
         "the panic not its failure"
     );
     assert!(matches!(&lock(&beside).slot, Slot::Compiled(code) if code.listing.name == "Beside"));
@@ -462,13 +463,13 @@ fn landed(seat: &Mounted) -> String {
         Slot::Loading => "loading".into(),
         Slot::Fetching { received, total } => format!("fetching {received} of {total:?}"),
         Slot::Read => "read".into(),
-        Slot::Faced(listing) => format!("faced {}", listing.name),
-        Slot::Listed(_) => "listed".into(),
-        Slot::Compiling(_) => "compiling".into(),
+        Slot::Faced => "faced".into(),
+        Slot::Listed => "listed".into(),
+        Slot::Compiling => "compiling".into(),
         Slot::Compiled(code) => format!("compiled {}", code.listing.name),
         Slot::Ready(_) => "ready".into(),
         Slot::Empty => "empty".into(),
-        Slot::Failed(failure, _) => format!("failed: {failure}"),
+        Slot::Failed(failure) => format!("failed: {failure}"),
     }
 }
 
@@ -1212,7 +1213,7 @@ fn programs_that_were_not_read_say_why_until_a_read_lists_them() {
         handle().block_on(read_roster(asked_of, &network.roster, &network.seats))
     };
     let failure = |seat: &Arc<Mutex<Mounted>>| match &lock(seat).slot {
-        Slot::Failed(failure, _) => Some(failure.to_string()),
+        Slot::Failed(failure) => Some(failure.to_string()),
         _ => None,
     };
     let waiting = mounted(network, before, 3);
@@ -1343,6 +1344,105 @@ fn a_network_taken_up_again_lists_what_its_node_listed_until_the_node_answers() 
         lock(&seat).generation,
         generation,
         "the same code loads once"
+    );
+}
+
+#[test]
+fn a_network_taken_up_again_draws_its_rows_from_this_device_before_any_code_is_read() {
+    const SEEN: &str = "seat-tests-kept-face";
+    const VIEWLESS: &str = "seat-tests-kept-viewless";
+    const ICON: &str = "icons/hammer.svg";
+    let unheld = [SEEN, VIEWLESS].map(|program| listed(program, program));
+    let node = FakeNode::new(unheld.into(), Vec::new(), Vec::new()).by_section();
+    let first = node.network.clone();
+    handle().block_on(read_roster(
+        node.asked_of.clone(),
+        &first.roster,
+        &first.seats,
+    ));
+    let view = view_declaring("Kept", ICON, Tint::Orange, "");
+    let said = manifest_text(&view).map(str::to_owned);
+    let components = node.asked_of.components.clone().unwrap();
+    components.keep_faces(vec![(SEEN.into(), said), (VIEWLESS.into(), None)]);
+
+    let again = network_asking(&node.asked_of);
+    let asked_of = lock(&again.connection).clone();
+    handle().block_on(list_kept(&asked_of, &again.roster, &again.seats));
+    let rows = again.rail(&again.roster);
+    let row = |program| rows.iter().find(|row| row.program == program).unwrap();
+    let seen = row(SEEN);
+    assert_eq!(seen.label, "Kept");
+    assert_eq!((seen.icon.as_str(), seen.tint), (ICON, Tint::Orange));
+    assert_eq!(seen.ships, Ships::View);
+    assert_eq!(row(VIEWLESS).ships, Ships::Nothing);
+}
+
+#[test]
+fn a_row_keeps_its_face_over_a_reconnect_and_new_code_until_the_new_code_says_another() {
+    const PROGRAM: &str = "seat-tests-face-stays";
+    let (one, two) = (packed(PROGRAM, "One", &[]), packed(PROGRAM, "Two", &[]));
+    let (updated, two_code) = (two.entry.clone(), two.code);
+    let node = |entry, blobs| FakeNode::new(vec![entry], Vec::new(), blobs).by_section();
+    let first = node(one.entry, vec![one.code]);
+    let without_its_code = node(updated.clone(), Vec::new());
+    let with_its_code = node(updated, vec![two_code]);
+    let network = first.network.clone();
+    let connect = |node: &FakeNode| {
+        let asked_of = {
+            let mut connection = lock(&network.connection);
+            let (rev, on) = (connection.rev + 1, connection.on.clone());
+            *connection = Connection {
+                rev,
+                on,
+                ..node.asked_of.clone()
+            };
+            connection.clone()
+        };
+        handle().block_on(read_roster(asked_of, &network.roster, &network.seats));
+    };
+    let seat = || lock(&network.seats)[&(PROGRAM, 0)].clone();
+    let says = |name: &str| match network.faces.of(PROGRAM) {
+        Some(Face::View { listing, .. }) => listing.name.starts_with(name),
+        _ => false,
+    };
+    let label = || network.rail(&network.roster).remove(0).label;
+
+    connect(&first);
+    wait_for_seat(&seat(), |_| says("One"));
+    let said_first = label();
+    assert!(said_first.starts_with("One"), "{said_first}");
+
+    connect(&without_its_code);
+    assert_eq!(label(), said_first, "its new code is not read yet");
+    let components = without_its_code.asked_of.components.clone().unwrap();
+    let kept = handle().block_on(components.recall_faces());
+    assert_eq!(kept.len(), 1, "the node taken up keeps the faces too");
+
+    let begun = lock(&seat()).generation;
+    connect(&with_its_code);
+    let begun_again = lock(&seat()).generation > begun;
+    assert!(begun_again, "a new connection asks for the code once more");
+    wait_for_seat(&seat(), |_| says("Two"));
+    assert!(label().starts_with("Two"), "{}", label());
+}
+
+#[test]
+fn a_load_that_moved_on_says_nothing_of_its_program() {
+    const PROGRAM: &str = "seat-tests-says-late";
+    let network = crate::runtime::Network::new();
+    let asked_of = lock(&network.connection).clone();
+    let view = view_declaring("Late", "", Tint::None, "");
+    let manifest = manifest_text(&view);
+    let seat = Mounted::seat();
+    let mut locked = lock(&seat);
+    let late = locked.start();
+    let current = locked.start();
+    assert!(!locked.says(late, PROGRAM, &asked_of, manifest));
+    assert!(network.faces.of(PROGRAM).is_none());
+    assert!(locked.says(current, PROGRAM, &asked_of, manifest));
+    assert!(
+        !locked.says(current, PROGRAM, &asked_of, manifest),
+        "said again is no other face"
     );
 }
 
@@ -1560,7 +1660,7 @@ fn loads_that_wait_for_their_code_hold_no_loader() {
         });
     }
     for seat in &seats {
-        wait_for_seat(seat, |seat| matches!(seat.slot, Slot::Compiling(_)));
+        wait_for_seat(seat, |seat| matches!(seat.slot, Slot::Compiling));
     }
     drop(another_compiles);
     for seat in &seats {
@@ -1692,8 +1792,7 @@ fn a_program_never_opened_here_costs_its_face_and_an_opened_one_its_code_ahead()
     for seat in [seat(NEVER), seat(ONCE)] {
         wait_for_seat(&seat, |seat| !seat.slot.loading());
     }
-    let shown = landed(&lock(&seat(NEVER)));
-    assert!(shown.starts_with("faced Never"), "{shown}");
+    assert_eq!(landed(&lock(&seat(NEVER))), "faced");
     let shown = landed(&lock(&seat(ONCE)));
     assert!(shown.starts_with("compiled Once"), "{shown}");
     assert_eq!(node.lengths_read_of(&never_code), [never.face]);
@@ -1704,7 +1803,7 @@ fn a_program_never_opened_here_costs_its_face_and_an_opened_one_its_code_ahead()
     assert_eq!((row.note, row.ships), (None, Ships::View));
     assert_eq!(row.prep, Prep::Settled);
     let pane = mounted(&network, NEVER, 7601);
-    wait_for_seat(&pane, |seat| !matches!(seat.slot, Slot::Faced(_)));
+    wait_for_seat(&pane, |seat| !matches!(seat.slot, Slot::Faced));
     let shown = landed(&lock(&pane));
     assert!(shown.starts_with("compiled Never"), "{shown}");
     assert_eq!(
@@ -1720,14 +1819,11 @@ fn a_pane_left_before_its_code_came_leaves_its_seat_listed() {
     let seat = Mounted::seat();
     let mut locked = lock(&seat);
     locked.instance = 7;
-    locked.slot = Slot::Faced(Box::new(Listing {
-        name: "Left".into(),
-        ..Default::default()
-    }));
+    locked.slot = Slot::Faced;
     let loading = locked.start();
     locked.leave();
     assert!(locked.step_back());
-    assert_eq!(landed(&locked), "faced Left");
+    assert_eq!(landed(&locked), "faced");
     assert_eq!(locked.instance, 0);
     assert_ne!(locked.generation, loading, "its load still lands");
 }
@@ -1785,7 +1881,7 @@ fn an_unopened_program_runs_no_init() {
     });
     start_parked(&seat, "lazy-view");
     assert!(
-        matches!(&lock(&seat).slot, Slot::Failed(failure, _) if failure.to_string().contains("init trapped")),
+        matches!(&lock(&seat).slot, Slot::Failed(failure) if failure.to_string().contains("init trapped")),
         "the claiming pane's load ran init"
     );
     // the fetch kept the blob in the developer's own cache: it goes
@@ -1801,7 +1897,6 @@ fn an_unopened_program_runs_no_init() {
 /// started the view; a view that declares none has none.
 #[test]
 fn a_rail_row_carries_the_icon_and_tint_its_views_manifest_declares() {
-    let network = crate::runtime::Network::new();
     const ICON: &str = "icons/hammer.svg";
     let views = [
         (
@@ -1819,16 +1914,18 @@ fn a_rail_row_carries_the_icon_and_tint_its_views_manifest_declares() {
         .collect();
     let blobs = views.iter().map(|(_, view)| view.clone()).collect();
     let node = FakeNode::new(Vec::new(), listed, blobs);
-    let (roster, seats) = (Roster::default(), Registry::default());
-    handle().block_on(read_roster(node.asked_of.clone(), &roster, &seats));
-    // the rail reads the app's seats: these two are among them while it looks
+    let network = node.network.clone();
+    handle().block_on(read_roster(
+        node.asked_of.clone(),
+        &network.roster,
+        &network.seats,
+    ));
     for (program, _) in &views {
-        let seat = lock(&seats)[&(*program, 0)].clone();
+        let seat = lock(&network.seats)[&(*program, 0)].clone();
         wait_for_seat(&seat, |seat| !seat.slot.loading());
-        lock(&network.seats).insert((*program, 0), seat);
     }
     let icon = |program: &str| {
-        let rows = network.rail(&roster);
+        let rows = network.rail(&network.roster);
         let row = rows.iter().find(|row| row.program == program);
         let row = row.expect("a listed view");
         (row.icon.clone(), row.tint)
@@ -1844,7 +1941,7 @@ fn a_rail_row_carries_the_icon_and_tint_its_views_manifest_declares() {
         "its manifest declares none"
     );
     // a pane claims the seat: the view its load starts is that manifest's
-    let seat = lock(&seats)[&("iconed-view", 0)].clone();
+    let seat = lock(&network.seats)[&("iconed-view", 0)].clone();
     let generation = {
         let mut locked = lock(&seat);
         locked.instance = 7;
@@ -1860,8 +1957,7 @@ fn a_rail_row_carries_the_icon_and_tint_its_views_manifest_declares() {
     start_parked(&seat, "iconed-view");
     assert!(matches!(lock(&seat).slot, Slot::Ready(_)));
     assert_eq!(icon("iconed-view"), (ICON.into(), Tint::Orange), "started");
-    for (program, view) in &views {
-        lock(&network.seats).remove(&(*program, 0));
+    for (_, view) in &views {
         // the fetch kept the blob in the developer's own cache: it goes
         let kept = crate::backend::dirs()
             .cache
@@ -2189,11 +2285,7 @@ fn a_seat_let_go_steps_back_to_its_code_and_stays_listed() {
     );
     assert_eq!(stepped, Some((true, 0)), "not stepped back to its code");
     let row = row.expect("the program left the rail");
-    assert_ne!(
-        row.ships,
-        crate::runtime::Ships::Unknown,
-        "the program let go reads as unread"
-    );
+    assert_eq!(row.note, None, "the program let go reads as on its way");
 }
 
 /// Only a compiled seat out of the very blob a pane asks for is started as
@@ -2449,7 +2541,7 @@ fn a_view_the_read_roster_leaves_out_is_not_listed() {
         .relist_from(&Roster::listing(&["seat-tests-listed-instead"]));
     let seat = mounted(&network, PROGRAM, 8);
     wait_for_seat(&seat, |seat| {
-        matches!(seat.slot, Slot::Failed(Failure::NotListed(_), _))
+        matches!(seat.slot, Slot::Failed(Failure::NotListed(_)))
     });
 }
 
@@ -2485,7 +2577,7 @@ fn a_view_started_on_another_networks_seat_is_on_that_network() {
     let locked = lock(&seat);
     let view = match &locked.slot {
         Slot::Ready(view) => view,
-        Slot::Failed(failure, _) => panic!("the view did not start: {failure}"),
+        Slot::Failed(failure) => panic!("the view did not start: {failure}"),
         _ => panic!("the view did not start"),
     };
     assert_eq!(

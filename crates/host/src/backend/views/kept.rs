@@ -1,10 +1,11 @@
-//! What a node last listed for a network, kept in the section cache beside the view code read from it:
-//! the network's programs open from it before the node answers, and while it cannot be reached.
+//! What a node last listed for a network, and what each program's view last said of itself, kept in the section cache
+//! beside the view code read from it: the network's programs show and open from them before the node answers, and
+//! while it cannot be reached.
 use super::components::Components;
 use super::{BlobId, Program};
 use crate::backend::blobs;
 use borsh::{BorshDeserialize, BorshSerialize};
-use noded_client::fs::Change;
+use noded_client::fs::{Answer, Change};
 use programs::SectionLayout;
 use std::path::Path;
 use std::sync::Arc;
@@ -24,11 +25,25 @@ struct Record {
     layouts: Vec<(BlobId, SectionLayout)>,
 }
 
-const FILE: &str = "listed";
+/// Each program's name and its view's manifest, none for one that ships no view.
+type Faces = Vec<(String, Option<String>)>;
+
+const LISTED: &str = "listed";
+const FACES: &str = "faces";
+
+fn read<T: BorshDeserialize>(path: &Path) -> Option<T> {
+    let kept = crate::contract::os().disk().read(path);
+    abi::decode(&kept.ok().flatten()?).ok()
+}
+
+fn write(path: &Path, record: &impl BorshSerialize) -> Answer<bool> {
+    let record = abi::encode(record);
+    let change: Change = Arc::new(move |_| Ok(Some(record.clone())));
+    crate::contract::os().disk().change(path, false, change)
+}
 
 fn record_in(root: &Path) -> Option<Record> {
-    let kept = crate::contract::os().disk().read(&root.join(FILE));
-    abi::decode(&kept.ok().flatten()?).ok()
+    read(&root.join(LISTED))
 }
 
 pub(super) fn listed_in(root: &Path) -> Option<Kept> {
@@ -38,15 +53,20 @@ pub(super) fn listed_in(root: &Path) -> Option<Kept> {
 impl Components {
     pub async fn keep(&self, listed: Kept) {
         let layouts = self.layouts_now();
-        let path = self.root().join(FILE);
-        let written = rt::task::blocking_on(move || {
-            let record = abi::encode(&Record { listed, layouts });
-            let change: Change = Arc::new(move |_| Ok(Some(record.clone())));
-            crate::contract::os().disk().change(&path, false, change)
-        });
+        let path = self.root().join(LISTED);
+        let written = rt::task::blocking_on(move || write(&path, &Record { listed, layouts }));
         if let Ok(Err(error)) = written.await {
             tracing::warn!(target: "ducktape::app", %error, "what the node listed was not kept");
         }
+    }
+
+    pub fn keep_faces(&self, faces: Faces) {
+        let written = write(&self.root().join(FACES), &faces);
+        drop(rt::task::spawn(async move {
+            if let Err(error) = written.await {
+                tracing::warn!(target: "ducktape::app", %error, "what the programs say of their views was not kept");
+            }
+        }));
     }
 
     pub async fn recall(&self) -> Option<Kept> {
@@ -55,5 +75,11 @@ impl Components {
         let Record { listed, layouts } = record.await.ok().flatten()?;
         self.take_layouts(layouts);
         Some(listed)
+    }
+
+    pub async fn recall_faces(&self) -> Faces {
+        let path = self.root().join(FACES);
+        let faces = blobs::blocking(move || Ok(read::<Faces>(&path)));
+        faces.await.ok().flatten().unwrap_or_default()
     }
 }

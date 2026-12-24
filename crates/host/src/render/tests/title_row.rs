@@ -15,7 +15,7 @@ fn marked(key: &str, back: bool) -> wire::Node {
         id: Some(named_id(key)),
         style: crate::render::test_style(row.style().clone()),
         interactivity: Some(Box::new(wire::Interactivity {
-            title_row: Some(wire::TitleRow { back }),
+            title_row: Some(wire::TitleRow { back, rises: false }),
             ..Default::default()
         })),
         children: vec![words],

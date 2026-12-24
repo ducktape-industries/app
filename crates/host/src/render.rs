@@ -84,6 +84,8 @@ mod sideways;
 pub use page_motion::Uncovers;
 pub use sideways::SidewaysDrag;
 mod sound;
+mod stays;
+pub use stays::{Bar, Risen};
 mod style;
 mod surfaces;
 mod svg_check;

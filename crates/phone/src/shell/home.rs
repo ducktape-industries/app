@@ -68,12 +68,10 @@ impl Drawn {
     }
 }
 
-/// A program's name before its view's manifest names it: its id with a
-/// capital ("chat" -> "Chat"), as the desktop's bar shows it.
 pub fn name_of(row: &RailRow) -> String {
-    match row.note {
-        None => row.label.clone(),
-        Some(_) => {
+    match row.ships {
+        Ships::View => row.label.clone(),
+        Ships::Nothing | Ships::Unknown => {
             let spaced = row.label.replace('-', " ");
             let mut chars = spaced.chars();
             chars.next().map_or(spaced.clone(), |first| {
@@ -719,7 +717,8 @@ pub fn home(
                 .text_color(palette.foreground()),
         )
         .on_click(cx.listener(move |root, _, window, cx| root.filter(!filtering, window, cx)));
-    let header = super::networks::header(&shown, caption, awaits_the_mark, palette, window, cx);
+    let header =
+        super::networks::header(&shown, caption, awaits_the_mark, None, palette, window, cx);
     div()
         .flex_1()
         .min_h_0()
@@ -1591,11 +1590,14 @@ mod tests {
 
     #[test]
     fn a_tile_names_its_program_by_manifest_else_by_id() {
-        assert_eq!(name_of(&row("Chat rooms", None)), "Chat rooms");
-        assert_eq!(
-            name_of(&row("forge-view", Some(Note::Loading))),
-            "Forge view"
-        );
+        for note in [None, Some(Note::Loading), Some(Note::Failed)] {
+            assert_eq!(name_of(&row("npm mirror", note)), "npm mirror");
+        }
+        let unread = RailRow {
+            ships: Ships::Unknown,
+            ..row("forge-view", Some(Note::Loading))
+        };
+        assert_eq!(name_of(&unread), "Forge view");
     }
 
     #[test]
@@ -1666,12 +1668,12 @@ mod tests {
         );
         assert_eq!(
             step(&[("chat", 'K'), ("forge", 'W'), ("none", 'N'), ("trade", 'R')]),
-            at("Preparing 1/2 · Chat"),
+            at("Preparing 1/2 · chat"),
             "grew with a program that started meanwhile"
         );
         assert_eq!(
             step(&[("chat", 'S'), ("forge", 'K'), ("none", 'N'), ("trade", 'R')]),
-            at("Preparing 2/2 · Forge")
+            at("Preparing 2/2 · forge")
         );
         assert_eq!(
             step(&[("chat", 'S'), ("forge", 'S'), ("none", 'N'), ("trade", 'R')]),
@@ -1681,7 +1683,7 @@ mod tests {
         assert_eq!(step(&[("trade", 'S'), ("chat", 'H')]), at("Loading 1/1"));
         assert_eq!(
             step(&[("trade", 'S'), ("chat", 'K')]),
-            at("Preparing 1/1 · Chat")
+            at("Preparing 1/1 · chat")
         );
         assert_eq!(step(&[("trade", 'S'), ("chat", 'S')]), None);
     }

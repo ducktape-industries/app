@@ -684,19 +684,13 @@ fn a_stage_change_and_a_retry_each_turn_the_seat_once(cx: &mut TestAppContext) {
     assert_eq!(notifies.get(), 1);
     assert_eq!(words(&native).as_deref(), Some("Fetching the view — 12 KB"));
 
-    mounted
-        .lock()
-        .unwrap()
-        .show(0, Slot::Listed(Default::default()));
+    mounted.lock().unwrap().show(0, Slot::Listed);
     native.run_until_parked();
     assert_eq!(turns_of(&seat, &native), turns + 2);
     assert_eq!(notifies.get(), 2);
     assert_eq!(words(&native).as_deref(), Some("Opening the view…"));
 
-    mounted
-        .lock()
-        .unwrap()
-        .show(0, Slot::Compiling(Default::default()));
+    mounted.lock().unwrap().show(0, Slot::Compiling);
     native.run_until_parked();
     assert_eq!(turns_of(&seat, &native), turns + 3);
     assert_eq!(notifies.get(), 3);
@@ -3743,13 +3737,10 @@ fn a_crash_ticket_previews_its_message_and_leaves_the_preview_only_by_send_or_ca
     let mounted = mounted_of(&seat, &native);
     mounted.lock().unwrap().show(
         0,
-        Slot::Failed(
-            Failure::Trapped(Stopped {
-                reason: noded_client::words::own("unreachable executed"),
-                vm_dump: "Runner: Wasmtime\nwasm function 7".into(),
-            }),
-            None,
-        ),
+        Slot::Failed(Failure::Trapped(Stopped {
+            reason: noded_client::words::own("unreachable executed"),
+            vm_dump: "Runner: Wasmtime\nwasm function 7".into(),
+        })),
     );
     cx.run_until_parked();
     let progress = |cx: &TestAppContext| {

@@ -176,7 +176,7 @@ pub async fn enrolled(items: &dyn Items) -> Result<Vec<Network>, Phrase> {
 }
 
 /// The bytes of `next`; none where `kept` holds them already.
-fn news(kept: Option<&[u8]>, next: &impl Serialize) -> Result<Option<Vec<u8>>, Phrase> {
+pub(crate) fn news(kept: Option<&[u8]>, next: &impl Serialize) -> Result<Option<Vec<u8>>, Phrase> {
     let next = serde_json::to_vec(next).map_err(unwritten)?;
     Ok((kept != Some(next.as_slice())).then_some(next))
 }
@@ -284,7 +284,7 @@ fn read_at(chain: &str) -> String {
     format!("push-read:{chain}")
 }
 
-fn held<T: DeserializeOwned + Default>(kept: Option<&[u8]>) -> T {
+pub(crate) fn held<T: DeserializeOwned + Default>(kept: Option<&[u8]>) -> T {
     kept.and_then(|kept| serde_json::from_slice(kept).ok())
         .unwrap_or_default()
 }

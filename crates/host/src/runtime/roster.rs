@@ -1,6 +1,7 @@
 //! The networks the app holds, each a [`Network`] bound to one chain: its node [`Connection`],
 //! roster, seats and notifiers; the rail rows drawn from a roster, the loads a connect or a new
 //! block starts, and the reading of a `duck://` link against a roster.
+use super::faces::{Face, Faces};
 use super::*;
 use ducktape_locale::{Phrase, phrase};
 
@@ -201,6 +202,7 @@ pub struct Network {
     pub(super) id: u64,
     pub(super) connection: Mutex<Connection>,
     pub(super) roster: Roster,
+    pub(super) faces: Faces,
     pub(super) seats: Registry,
     pub(super) waiting: super::SeatsWaiting,
     chain: OnceLock<String>,
@@ -265,6 +267,7 @@ impl Network {
             id: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             connection: Mutex::new(Connection::none(0, On::none())),
             roster,
+            faces: Default::default(),
             seats: Registry::default(),
             waiting: Default::default(),
             chain: OnceLock::new(),
@@ -483,7 +486,7 @@ impl Network {
     }
 
     pub fn rail(&self, roster: &Roster) -> Vec<RailRow> {
-        roster.rail_among(&self.seats)
+        roster.rail_among(&self.seats, &self.faces)
     }
 
     pub fn parse_link(&self, roster: &Roster, link: &str) -> Link {
@@ -496,17 +499,27 @@ impl Network {
         }
     }
 
-    pub fn min_width(&self, program: &str) -> Option<f32> {
+    pub(super) fn view_says<T>(&self, program: &str, read: impl Fn(&Listing) -> T) -> Option<T> {
         let seats = lock(&self.seats);
-        seats
-            .iter()
+        let mut theirs = (seats.iter())
             .filter(|((name, _), _)| *name == program)
-            .find_map(|(_, seat)| match &lock(seat).slot {
-                Slot::Ready(view) => Some(view.listing.min_width as f32),
-                Slot::Compiled(view) => Some(view.listing.min_width as f32),
-                Slot::Faced(listing) => Some(listing.min_width as f32),
-                _ => None,
-            })
+            .map(|(_, seat)| lock(seat))
+            .peekable();
+        let mut failed = theirs.peek().is_some();
+        for seat in theirs {
+            if let Some(listing) = seat.slot.listing() {
+                return Some(read(listing));
+            }
+            failed &= matches!(seat.slot, Slot::Failed(_));
+        }
+        match self.faces.of(program) {
+            Some(Face::View { listing, .. }) if !failed => Some(read(&listing)),
+            _ => None,
+        }
+    }
+
+    pub fn min_width(&self, program: &str) -> Option<f32> {
+        self.view_says(program, |listing| listing.min_width as f32)
     }
 
     pub fn width(&self, program: &str) -> Option<f32> {
@@ -518,16 +531,7 @@ impl Network {
     }
 
     fn window_size(&self, program: &str) -> (Option<f32>, Option<f32>) {
-        let seats = lock(&self.seats);
-        let said = seats
-            .iter()
-            .filter(|((name, _), _)| *name == program)
-            .find_map(|(_, seat)| match &lock(seat).slot {
-                Slot::Failed(..) => None,
-                read => read
-                    .listing()
-                    .map(|listing| (listing.width, listing.height)),
-            });
+        let said = self.view_says(program, |listing| (listing.width, listing.height));
         let (width, height) = said.unwrap_or_default();
         (
             width.map(|width| width as f32),
@@ -544,6 +548,8 @@ impl Network {
         for ((name, _), seat) in seats.iter() {
             if *name == program {
                 let code = ViewCode::listed_for_test(program, "", min_width);
+                self.faces
+                    .wear_for_test(program, Some(code.listing.clone()));
                 lock(seat).slot = Slot::Compiled(code);
             }
         }
@@ -551,14 +557,15 @@ impl Network {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn sized_for_test(&self, program: &'static str, width: Option<u32>, height: Option<u32>) {
-        let listing = Box::new(Listing {
+        let listing = Listing {
             name: program.into(),
             width,
             height,
             ..Default::default()
-        });
+        };
+        self.faces.wear_for_test(program, Some(listing));
         let seat = Mounted::seat();
-        lock(&seat).slot = Slot::Listed(listing);
+        lock(&seat).slot = Slot::Listed;
         lock(&self.seats).insert((program, 0), seat);
     }
 
@@ -1260,14 +1267,14 @@ impl RailRow {
     }
 }
 
-/// Whether a program ships a view, as far as this device has read its code.
+/// Whether a program ships a view, as its code last said on this network.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Ships {
-    /// Its code not read yet, or failed before its manifest was read.
+    /// None of its code read yet.
     Unknown,
-    /// Its code read, and it ships no view.
+    /// It ships no view.
     Nothing,
-    /// Its manifest read: it ships a view, drawn, on its way, or failed since.
+    /// It ships a view, drawn, on its way, or failed.
     View,
 }
 
@@ -1293,8 +1300,8 @@ impl Prep {
         match stage {
             Slot::Loading => Prep::Reading,
             Slot::Fetching { received, total } if *total != Some(*received) => Prep::Reading,
-            Slot::Fetching { .. } | Slot::Read | Slot::Listed(_) => Prep::Waiting,
-            Slot::Compiling(_) => Prep::Working,
+            Slot::Fetching { .. } | Slot::Read | Slot::Listed => Prep::Waiting,
+            Slot::Compiling => Prep::Working,
             _ => Prep::Settled,
         }
     }
@@ -1302,22 +1309,16 @@ impl Prep {
 
 fn readiness(slot: &Slot) -> u8 {
     match slot {
-        Slot::Ready(view) if !view.listing.name.is_empty() => 0,
-        Slot::Compiled(view) if !view.listing.name.is_empty() => 1,
-        Slot::Faced(listing) if !listing.name.is_empty() => 1,
-        Slot::Ready(_) | Slot::Compiled(_) | Slot::Faced(_) => 2,
-        Slot::Empty => 3,
-        Slot::Failed(..) => 4,
-        Slot::Loading
-        | Slot::Fetching { .. }
-        | Slot::Read
-        | Slot::Listed(_)
-        | Slot::Compiling(_) => 5,
+        Slot::Ready(_) => 0,
+        Slot::Compiled(_) | Slot::Faced => 1,
+        Slot::Empty => 2,
+        Slot::Failed(_) => 3,
+        Slot::Loading | Slot::Fetching { .. } | Slot::Read | Slot::Listed | Slot::Compiling => 4,
     }
 }
 
 impl Roster {
-    fn rail_among(&self, seats: &Registry) -> Vec<RailRow> {
+    fn rail_among(&self, seats: &Registry, faces: &Faces) -> Vec<RailRow> {
         let _timed = crate::perf::time(crate::perf::Key::Shell, "rail");
         crate::perf::count(crate::perf::Key::Shell, "rail.calls", 1);
         let roles = self.roles();
@@ -1343,24 +1344,24 @@ impl Roster {
                     .filter(|((name, _), _)| *name == program)
                     .min_by_key(|((_, instance), seat)| (readiness(&lock(seat).slot), *instance))
                     .map(|(_, seat)| lock(seat));
-                let slot = seat.as_ref().map(|seat| &seat.slot);
-                let listing = slot.and_then(Slot::listing);
-                let ships = match (slot, listing) {
-                    (_, Some(_)) => Ships::View,
-                    (Some(Slot::Empty), None) => Ships::Nothing,
-                    _ => Ships::Unknown,
-                };
-                let note = match slot {
-                    Some(Slot::Ready(_) | Slot::Compiled(_) | Slot::Faced(_) | Slot::Empty) => None,
-                    Some(Slot::Failed(..)) => Some(Note::Failed),
+                let note = match seat.as_ref().map(|seat| &seat.slot) {
+                    Some(Slot::Ready(_) | Slot::Compiled(_) | Slot::Faced | Slot::Empty) => None,
+                    Some(Slot::Failed(_)) => Some(Note::Failed),
                     _ => Some(Note::Loading),
                 };
+                let prep = seat.as_ref().map_or(Prep::Reading, |seat| seat.prep());
+                drop(seat);
+                let (ships, listing) = match faces.of(program) {
+                    Some(Face::View { listing, .. }) => (Ships::View, Some(listing)),
+                    Some(Face::NoView) => (Ships::Nothing, None),
+                    None => (Ships::Unknown, None),
+                };
+                let listing = listing.as_deref();
                 let label = listing
                     .map(|listing| listing.name.as_str())
                     .filter(|name| !name.is_empty())
                     .unwrap_or_else(|| named(program))
                     .to_owned();
-                let prep = seat.as_ref().map_or(Prep::Reading, |seat| seat.prep());
                 let (icon, tint, description) = listing.map_or_else(Default::default, |listing| {
                     let description = listing.description.clone();
                     (listing.icon.clone(), listing.tint, description)
@@ -1504,6 +1505,10 @@ async fn list_recalled(asked_of: &Connection, roster: &Roster, registry: &Regist
     let Some(kept) = components.recall().await else {
         return;
     };
+    let faces = components.recall_faces().await;
+    if let Some(network) = asked_of.on.get() {
+        network.faces.recall(&asked_of.chain, faces);
+    }
     roster.bound().serves_files.extend(kept.serves_files);
     let answered = Answered {
         programs: kept.programs,
@@ -1588,6 +1593,9 @@ async fn programs_read(
     if let Some(components) = &asked_of.components {
         components.keep(roster.kept()).await;
         if newly_listed {
+            if let Some(network) = asked_of.on.get() {
+                network.faces.keep(&asked_of);
+            }
             let codes = programs.iter().map(|program| program.code);
             let listed = listed_before.into_iter().chain(codes).collect();
             let_go_of_unused(components.clone(), listed);
@@ -1651,6 +1659,14 @@ fn list(
     {
         if let Some(seat) = registry.remove(&renamed) {
             registry.insert((intern(&roster.current(renamed.0)), renamed.1), seat);
+        }
+    }
+    if let Some(network) = asked_of.on.get() {
+        network
+            .faces
+            .follow(&asked_of.chain, |program| roster.current(program));
+        if due.is_some() {
+            network.faces.drop_unlisted(&names);
         }
     }
     if due.is_some() {
@@ -2083,19 +2099,16 @@ mod rail_tests {
     #[test]
     fn a_view_with_no_door_of_its_own_stays_on_the_rail_and_a_link_opens_it() {
         let (doorless, settings) = ("rail-tests-doorless", "rail-tests-doorless-settings");
-        let seat_of = |group: Option<&str>| {
-            let seat = Mounted::seat();
-            lock(&seat).slot = Slot::Listed(Box::new(Listing {
-                name: "Conversations".into(),
-                group: group.map(str::to_owned),
-                doorless: true,
-                ..Default::default()
-            }));
-            seat
+        let listing = |group: Option<&str>| Listing {
+            name: "Conversations".into(),
+            group: group.map(str::to_owned),
+            doorless: true,
+            ..Default::default()
         };
         let network = Network::new();
-        lock(&network.seats).insert((doorless, 0), seat_of(None));
-        lock(&network.seats).insert((settings, 0), seat_of(Some(SETTINGS_GROUP)));
+        let faces = &network.faces;
+        faces.wear_for_test(doorless, Some(listing(None)));
+        faces.wear_for_test(settings, Some(listing(Some(SETTINGS_GROUP))));
         let roster = Roster::listing(&[doorless, settings]);
         let rows = network.rail(&roster);
         let row = |name: &str| rows.iter().find(|row| row.program == name).expect("listed");
@@ -2148,84 +2161,49 @@ mod rail_tests {
     }
 
     #[test]
-    fn a_compiled_seat_is_listed_by_its_manifest_name() {
-        let program = "rail-tests-compiled";
-        let seat = Mounted::seat();
-        lock(&seat).slot = Slot::Compiled(ViewCode::for_test("Compiled view", "", 320));
-        let network = Network::new();
-        lock(&network.seats).insert((program, 0), seat);
-        let row = network
-            .rail(&Roster::listing(&[program]))
-            .into_iter()
-            .find(|row| row.program == program)
-            .expect("listed program appears in the rail");
-        assert_eq!((row.label.as_str(), row.note), ("Compiled view", None));
-        assert_eq!(row.ships, Ships::View);
-    }
-
-    #[test]
-    fn a_program_ships_a_view_once_its_manifest_is_read_and_still_after_it_fails() {
+    fn a_row_ships_what_its_program_last_said_and_stands_where_its_seat_does() {
         let program = "rail-tests-pending";
         let seat = Mounted::seat();
         let network = Network::new();
         lock(&network.seats).insert((program, 0), seat.clone());
-        let row = |seat: &Arc<Mutex<Mounted>>, slot| {
-            lock(seat).slot = slot;
+        let row = |slot| {
+            lock(&seat).slot = slot;
             let row = network.rail(&Roster::listing(&[program])).remove(0);
             (row.ships, row.note, row.prep)
         };
-        let fetching = Slot::Fetching {
-            received: 1,
+        let fetched = |received| Slot::Fetching {
+            received,
             total: Some(2),
         };
-        let loading = Some(Note::Loading);
-        assert_eq!(
-            row(&seat, fetching),
-            (Ships::Unknown, loading, Prep::Reading)
-        );
-        let read = Slot::Fetching {
-            received: 2,
-            total: Some(2),
-        };
-        assert_eq!(row(&seat, read), (Ships::Unknown, loading, Prep::Waiting));
-        assert_eq!(
-            row(&seat, Slot::Empty),
-            (Ships::Nothing, None, Prep::Settled)
-        );
-        let unread = Slot::Failed(Failure::Refused(noded_client::words::own("x")), None);
-        let failed = Some(Note::Failed);
-        assert_eq!(row(&seat, unread), (Ships::Unknown, failed, Prep::Settled));
-        let listing = Listing {
+        let stopped = || Slot::Failed(Failure::Refused(noded_client::words::own("x")));
+        let (loading, failed) = (Some(Note::Loading), Some(Note::Failed));
+        assert_eq!(row(fetched(1)), (Ships::Unknown, loading, Prep::Reading));
+        assert_eq!(row(fetched(2)), (Ships::Unknown, loading, Prep::Waiting));
+        assert_eq!(row(stopped()), (Ships::Unknown, failed, Prep::Settled));
+        network.faces.wear_for_test(program, None);
+        assert_eq!(row(Slot::Loading), (Ships::Nothing, loading, Prep::Reading));
+        assert_eq!(row(Slot::Empty), (Ships::Nothing, None, Prep::Settled));
+        let forge = Listing {
             name: "Forge".into(),
             ..Default::default()
         };
-        let listed = Slot::Listed(Box::new(listing.clone()));
-        assert_eq!(row(&seat, listed), (Ships::View, loading, Prep::Waiting));
-        let since = Slot::Failed(
-            Failure::Refused(noded_client::words::own("x")),
-            Some(Box::new(listing)),
-        );
-        assert_eq!(row(&seat, since), (Ships::View, failed, Prep::Settled));
+        network.faces.wear_for_test(program, Some(forge));
+        assert_eq!(row(Slot::Loading), (Ships::View, loading, Prep::Reading));
+        assert_eq!(row(Slot::Listed), (Ships::View, loading, Prep::Waiting));
+        assert_eq!(row(stopped()), (Ships::View, failed, Prep::Settled));
         let label = network.rail(&Roster::listing(&[program])).remove(0).label;
-        assert_eq!(
-            label, "Forge",
-            "a view failed since keeps its manifest's name"
-        );
+        assert_eq!(label, "Forge", "a view failed since keeps its name");
     }
 
     #[test]
     fn the_rail_lists_the_ordered_views_then_the_rest_then_each_group_by_name() {
-        let listed = |order: Option<u32>, group: Option<&str>| {
-            let seat = Mounted::seat();
-            lock(&seat).slot = Slot::Listed(Box::new(Listing {
-                name: "Listed".into(),
-                order,
-                group: group.map(str::to_owned),
-                ..Default::default()
-            }));
-            seat
+        let listed = |order: Option<u32>, group: Option<&str>| Listing {
+            name: "Listed".into(),
+            order,
+            group: group.map(str::to_owned),
+            ..Default::default()
         };
-        let seats = [
+        let faces = [
             ("rail-order-more", listed(None, Some("More"))),
             ("rail-order-second", listed(Some(2), None)),
             ("rail-order-loose", listed(None, None)),
@@ -2233,8 +2211,8 @@ mod rail_tests {
             ("rail-order-first", listed(Some(1), None)),
         ];
         let network = Network::new();
-        for (program, seat) in &seats {
-            lock(&network.seats).insert((*program, 0), seat.clone());
+        for (program, listing) in faces {
+            network.faces.wear_for_test(program, Some(listing));
         }
         let roster = Roster::listing(&[
             "rail-order-more",
@@ -2261,19 +2239,18 @@ mod rail_tests {
     }
 
     #[test]
-    fn a_listed_seat_is_named_by_its_manifest_and_still_loading() {
+    fn a_row_wears_its_programs_face_at_every_stage_of_its_seat() {
         let program = "rail-tests-listed";
-        let listing = || {
-            Box::new(Listing {
-                name: "Listed view".into(),
-                icon: "icons/hammer.svg".into(),
-                tint: Tint::Orange,
-                description: "What it does".into(),
-                ..Default::default()
-            })
+        let listing = Listing {
+            name: "Listed view".into(),
+            icon: "icons/hammer.svg".into(),
+            tint: Tint::Orange,
+            description: "What it does".into(),
+            ..Default::default()
         };
         let seat = Mounted::seat();
         let network = Network::new();
+        network.faces.wear_for_test(program, Some(listing));
         lock(&network.seats).insert((program, 0), seat.clone());
         let row = |slot: Slot| {
             lock(&seat).slot = slot;
@@ -2283,11 +2260,15 @@ mod rail_tests {
                 .find(|row| row.program == program)
                 .expect("listed program appears in the rail")
         };
-        let rows = [
-            row(Slot::Listed(listing())),
-            row(Slot::Compiling(listing())),
+        let loading = Some(Note::Loading);
+        let stages = [
+            (Slot::Loading, loading),
+            (Slot::Listed, loading),
+            (Slot::Compiling, loading),
+            (Slot::Compiled(ViewCode::for_test("", "", 320)), None),
         ];
-        for row in rows {
+        for (stage, note) in stages {
+            let row = row(stage);
             assert_eq!(
                 (
                     row.label.as_str(),
@@ -2302,15 +2283,15 @@ mod rail_tests {
                     "What it does"
                 )
             );
-            assert_eq!(row.note, Some(Note::Loading));
+            assert_eq!(row.note, note);
         }
     }
 
     #[test]
-    fn a_program_with_two_seats_is_named_by_its_readiest() {
+    fn a_program_with_two_seats_stands_where_its_readiest_does() {
         let program = "rail-tests-two-seats";
-        let named = Mounted::seat();
-        lock(&named).slot = Slot::Compiled(ViewCode::for_test("Nodes", "", 320));
+        let compiled = Mounted::seat();
+        lock(&compiled).slot = Slot::Compiled(ViewCode::for_test("Nodes", "", 320));
         let instances = 1..=16u64;
         let network = Network::new();
         {
@@ -2318,7 +2299,7 @@ mod rail_tests {
             for instance in instances {
                 seats.insert((program, instance), Mounted::seat());
             }
-            seats.insert((program, 9), named);
+            seats.insert((program, 9), compiled);
         }
         let roster = Roster::listing(&[program]);
         let rows: Vec<RailRow> = (0..8)
@@ -2327,7 +2308,7 @@ mod rail_tests {
             .collect();
         assert_eq!(rows.len(), 8);
         for row in rows {
-            assert_eq!((row.label.as_str(), row.note), ("Nodes", None));
+            assert_eq!(row.note, None);
         }
     }
 

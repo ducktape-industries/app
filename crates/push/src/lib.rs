@@ -3,7 +3,8 @@
 //! cards on its own lock screen move by the same enrollment (`cards`). It looks again whenever that can
 //! have changed: the list, the account or the device's address moved, the app came back in front, the
 //! route of the network in hand moved, or a person opened the page that says it. What a person types on
-//! a notice is sent from here too (`answer`), with no window open.
+//! a notice is sent from here too (`answer`), with no window open, and what opens a notice said sealed is
+//! kept here beside what it enrolled (`lend`).
 mod cards;
 mod enroll;
 mod notices;
@@ -15,6 +16,7 @@ pub use notices::{Kind, Notices, Off, Refusal};
 pub use push_contract::{Address, RelayAt};
 pub use wake::{Items, Woken};
 
+use ducktape_host::contract::Lent;
 use ducktape_host::locale::{Languages, Phrase, Tongue, Words};
 use ducktape_host::runtime::{self, Backgrounded, Network, StandingAnswer};
 use ducktape_host::session::{KnownNetwork, Shared, names_beside_notices, networks_of, on_runtime};
@@ -54,6 +56,11 @@ pub trait Device: Send + Sync {
     fn show(&self, woken: Woken);
     /// What takes the person to where they allow notices; none where this device has no such way.
     fn allow(&self) -> Option<Box<dyn Fn()>>;
+}
+
+/// Keeps what the app lent where this device's push handler reads it.
+pub async fn lend(items: &dyn Items, lent: Lent) -> Result<(), Phrase> {
+    wake::lend(items, &lent.chain, lent.account, &lent.group, lent.reader).await
 }
 
 pub async fn answer(items: &dyn Items, id: &str, typed: &str) -> Result<(), Phrase> {
@@ -524,11 +531,22 @@ impl Registrar {
         }
     }
 
-    /// Starts every look and every asking that is due, over the rows this device keeps now.
+    /// Starts every look and every asking that is due, over the rows this device keeps now, once nothing
+    /// lent here to an account it is no longer opens anything.
     fn look(&mut self, cx: &mut Context<Self>) {
         let rows = self.rows.clone();
+        let here = (self.inputs.as_ref()).map(|(listed, _)| Here::of(listed, &self.nodes));
         self.reading = cx.spawn(async move |this, cx| {
-            let read = on_runtime(rows.all()).await;
+            let read = on_runtime(async move {
+                if let Some(here) = here
+                    && let Err(error) = rows.take_back(here).await
+                {
+                    let error = error.of(Tongue::English);
+                    tracing::warn!(target: "ducktape::push", %error, "what was lent to an account this device is no longer is still kept here");
+                }
+                rows.all().await
+            })
+            .await;
             this.update(cx, |this, cx| this.read(read, cx)).ok();
         });
     }
@@ -681,23 +699,52 @@ impl Registrar {
     }
 }
 
+/// Who this device is on the networks in its list, as far as their nodes said.
+struct Here {
+    /// Every listed chain, with this device's account there once a node said one.
+    accounts: BTreeMap<String, Option<u64>>,
+    /// A listed node has not said its chain, so a network not among these may still be that node's.
+    open: bool,
+}
+
+impl Here {
+    fn of(listed: &[Listed], nodes: &BTreeMap<String, Node>) -> Self {
+        let mut here = Here {
+            accounts: BTreeMap::new(),
+            open: false,
+        };
+        for node in listed {
+            let heard = nodes.get(&node.url).and_then(|node| node.reached.as_ref());
+            let Some(chain) = heard.map(|heard| &heard.chain).or(node.chain.as_ref()) else {
+                here.open = true;
+                continue;
+            };
+            let account = here.accounts.entry(chain.clone()).or_default();
+            *account = account.or(heard.and_then(|heard| heard.account));
+        }
+        here
+    }
+
+    fn has_left(&self, chain: &str) -> bool {
+        !self.open && !self.accounts.contains_key(chain)
+    }
+
+    /// Not where a node says it has no account there: its enrollment stands until another takes its place.
+    fn is_no_longer(&self, chain: &str, account: u64) -> bool {
+        match self.accounts.get(chain) {
+            Some(now) => now.is_some_and(|now| now != account),
+            None => self.has_left(chain),
+        }
+    }
+}
+
 /// What each network should keep of this device: an enrollment for every listed network it has an
-/// account on, and none for one that left the list. While a listed node has not said its chain, no
-/// network is taken as gone, for it may be that node's.
+/// account on, and none for one that left the list.
 fn wants(listed: &[Listed], nodes: &BTreeMap<String, Node>, kept: &[wake::Network]) -> Vec<Want> {
     let mut wants: Vec<Want> = Vec::new();
-    let mut chains = BTreeSet::new();
-    let mut all_known = true;
+    let here = Here::of(listed, nodes);
     for node in listed {
         let heard = nodes.get(&node.url).and_then(|node| node.reached.as_ref());
-        let chain = heard.map(|heard| &heard.chain).or(node.chain.as_ref());
-        match chain {
-            Some(chain) => chains.insert(chain.as_str()),
-            None => {
-                all_known = false;
-                continue;
-            }
-        };
         let Some((heard, account)) = heard.and_then(|heard| Some((heard, heard.account?))) else {
             continue;
         };
@@ -712,9 +759,7 @@ fn wants(listed: &[Listed], nodes: &BTreeMap<String, Node>, kept: &[wake::Networ
             });
         }
     }
-    let left = kept
-        .iter()
-        .filter(|row| all_known && !chains.contains(row.chain.as_str()));
+    let left = kept.iter().filter(|row| here.has_left(&row.chain));
     wants.extend(left.map(|row| Want {
         chain: row.chain.clone(),
         account: row.account,

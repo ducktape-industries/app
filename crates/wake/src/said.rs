@@ -1,7 +1,7 @@
 //! What a push says on this device, spelled for its shell: the notice, the ring or the end of either,
 //! its name in the OS's list, and its words. Where no network gives the words, these are the app's.
 use ducktape_locale::{Tongue, Words};
-use notifications_contract::{Object, Said, Source, Told};
+use notifications_contract::{Object, Said, Sealed, Source, Told};
 use serde::Serialize;
 
 use crate::{Network, pictures};
@@ -148,6 +148,20 @@ impl Woken {
         }
     }
 
+    /// `words` in the place of the text its network gave, which only said that something came.
+    pub(crate) fn opened(self, words: String) -> Self {
+        let line = words.lines().next().unwrap_or_default();
+        let body = match self.body.as_str().strip_suffix(self.text.as_str()) {
+            Some(before) => format!("{before}{line}"),
+            None => line.to_owned(),
+        };
+        Woken {
+            body: Words::as_is(body),
+            text: words,
+            ..self
+        }
+    }
+
     fn drawn(self, said: Said) -> Self {
         let by = said.by.map(|account| account.to_string());
         let picture = said.picture.map(|sent| pictures::spelled(&sent.chunks));
@@ -181,6 +195,14 @@ impl Woken {
             ..self
         }
     }
+}
+
+/// What a notice carries sealed, who said it and as what; none of one that stands no more.
+pub(crate) fn sealed(told: &Told) -> Option<(Sealed, u64, String)> {
+    let notice = told.stands.then(|| told.notice.read())??;
+    let said = told.said.0.as_ref()?.1.read()?;
+    let item = notice.change.source.object.id().to_owned();
+    Some((said.sealed.0?, said.by?, item))
 }
 
 pub(crate) fn linked(network: &Network, path: Option<&str>) -> String {

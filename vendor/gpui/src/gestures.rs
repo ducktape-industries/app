@@ -515,6 +515,10 @@ const MAX_FLING_VELOCITY: f32 = 8000.;
 /// of its own.)
 const MOMENTUM_STOP_VELOCITY: f32 = 10.;
 
+/// How long a scroll that comes to rest elsewhere than its finger left it takes at least: what
+/// UIKit gives a bar to come or go (`UINavigationController.hideShowBarDuration`).
+const SETTLE_DURATION: Duration = Duration::from_millis(200);
+
 /// How far back the release-velocity estimate looks. Samples older than this
 /// reflect an earlier part of the gesture, not the speed at release.
 const VELOCITY_WINDOW: Duration = Duration::from_millis(100);
@@ -664,6 +668,22 @@ struct Momentum {
     duration: Duration,
     /// Distance already emitted along `direction`, in pixels.
     emitted_distance: f32,
+    /// How much further up or down than its own curve ends the scroll comes to rest, and how
+    /// much of that is emitted. It goes with the curve from its start to its end, so the two are
+    /// one motion.
+    settles_by: Pixels,
+    settled: Pixels,
+}
+
+impl Momentum {
+    /// The part of `settles_by` that `elapsed` has brought.
+    fn settled_at(&self, elapsed: Duration) -> Pixels {
+        if elapsed >= self.duration {
+            return self.settles_by;
+        }
+        let gone = elapsed.as_secs_f32() / self.duration.as_secs_f32();
+        self.settles_by * (gone * gone * (3. - 2. * gone))
+    }
 }
 
 impl TouchGestureRecognizer {
@@ -934,6 +954,8 @@ impl TouchGestureRecognizer {
                             started_at: now,
                             duration,
                             emitted_distance,
+                            settles_by: Pixels::ZERO,
+                            settled: Pixels::ZERO,
                         });
                     }
                     recognized.push(RecognizedTouchGesture::Scroll(scroll_event(
@@ -1090,6 +1112,37 @@ impl TouchGestureRecognizer {
         )))
     }
 
+    /// How far the momentum in progress still goes.
+    pub(crate) fn momentum_left(&self) -> Point<Pixels> {
+        let Some(momentum) = &self.momentum else {
+            return Point::default();
+        };
+        let physics = self.tuning.scroll_physics;
+        let whole = physics.fling_distance(momentum.speed, momentum.duration);
+        let left = (whole - momentum.emitted_distance).max(0.);
+        point(
+            px(momentum.direction.x * left),
+            px(momentum.direction.y * left),
+        )
+    }
+
+    /// Brings the scroll that began at `position` to rest `by` further than its momentum does, or
+    /// than its finger left it when there is none.
+    pub(crate) fn settle_at(&mut self, position: Point<Pixels>, by: Pixels, now: Instant) {
+        let momentum = self.momentum.get_or_insert(Momentum {
+            position,
+            direction: Point::default(),
+            speed: 0.,
+            started_at: now,
+            duration: SETTLE_DURATION,
+            emitted_distance: 0.,
+            settles_by: Pixels::ZERO,
+            settled: Pixels::ZERO,
+        });
+        momentum.duration = momentum.duration.max(SETTLE_DURATION);
+        momentum.settles_by = by;
+    }
+
     /// Advances post-fling momentum by one frame, returning the scroll step
     /// to dispatch, or `None` when no momentum is in progress. The final step
     /// carries [`TouchPhase::Ended`] to close the synthetic scroll stream.
@@ -1104,10 +1157,12 @@ impl TouchGestureRecognizer {
         // that position until the curve catches up instead of stepping back.
         let step = (distance - momentum.emitted_distance).max(0.);
         momentum.emitted_distance = momentum.emitted_distance.max(distance);
+        let settled = momentum.settled_at(elapsed);
         let delta = point(
             px(momentum.direction.x * step),
-            px(momentum.direction.y * step),
+            px(momentum.direction.y * step) + settled - momentum.settled,
         );
+        momentum.settled = settled;
         let position = momentum.position;
         if elapsed >= momentum.duration {
             self.momentum = None;
@@ -1726,6 +1781,63 @@ mod tests {
         }
         assert_eq!(last_phase, TouchPhase::Ended);
         assert!(recognizer.tick_momentum_at(time).is_none());
+    }
+
+    /// Every step of the momentum in progress, a frame apart from `from`, until it ends.
+    fn glided(recognizer: &mut TouchGestureRecognizer, from: Instant) -> Vec<Pixels> {
+        let mut steps = Vec::new();
+        let mut time = from;
+        while recognizer.has_momentum() {
+            time += Duration::from_millis(16);
+            assert!(steps.len() < 1000, "momentum never stopped");
+            if let Some(RecognizedTouchGesture::Scroll(scroll)) = recognizer.tick_momentum_at(time)
+            {
+                steps.push(scroll.delta.pixel_delta(px(16.)).y);
+            }
+        }
+        steps
+    }
+
+    #[test]
+    fn a_scroll_no_finger_flung_settles_the_whole_way_and_no_further() {
+        let mut recognizer = TouchGestureRecognizer::new(GestureTuning::default());
+        let now = Instant::now();
+        recognizer.settle_at(point(px(100.), px(300.)), px(-20.), now);
+        assert_eq!(recognizer.momentum_left(), Point::default());
+        let steps = glided(&mut recognizer, now);
+        assert!(steps.iter().all(|step| *step <= px(0.)), "{steps:?}");
+        let whole: Pixels = steps.iter().sum();
+        assert!((whole - px(-20.)).abs() < px(0.001), "{whole:?}");
+    }
+
+    #[test]
+    fn a_fling_that_settles_ends_where_it_was_told_in_the_time_it_had() {
+        let flung = |settles_by: Option<Pixels>| {
+            let mut recognizer = TouchGestureRecognizer::new(GestureTuning::default());
+            let now = Instant::now();
+            let touch = TouchId(1);
+            recognizer.handle_event_at(&touch_event(touch, TouchPhase::Started, 100., 300.), now);
+            for step in 1..=5 {
+                recognizer.handle_event_at(
+                    &touch_event(touch, TouchPhase::Moved, 100., 300. - step as f32 * 20.),
+                    now + Duration::from_millis(step * 16),
+                );
+            }
+            let let_go = now + Duration::from_millis(6 * 16);
+            recognizer.handle_event_at(&touch_event(touch, TouchPhase::Ended, 100., 200.), let_go);
+            let left = recognizer.momentum_left().y;
+            if let Some(by) = settles_by {
+                recognizer.settle_at(point(px(100.), px(300.)), by, let_go);
+            }
+            (left, glided(&mut recognizer, let_go))
+        };
+        let (left, alone) = flung(None);
+        let (_, settled) = flung(Some(px(25.)));
+        assert_eq!(alone.len(), settled.len());
+        let went: Pixels = alone.iter().sum();
+        assert!((went - left).abs() < px(0.01), "{went:?} of {left:?}");
+        let went: Pixels = settled.iter().sum();
+        assert!((went - left - px(25.)).abs() < px(0.01), "{went:?}");
     }
 
     #[test]

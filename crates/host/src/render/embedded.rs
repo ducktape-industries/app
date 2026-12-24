@@ -191,6 +191,7 @@ impl ViewTree {
                 portal,
                 body: self.lent.as_ref().map_or(self.body, |lent| lent.body),
                 screen: self.screen.clone(),
+                under_the_bar: self.under_the_bar(),
             }),
             _ => None,
         };
@@ -200,6 +201,7 @@ impl ViewTree {
             self.scrolls
                 .entry(path.clone())
                 .or_insert_with(|| super::layout::Scroller {
+                    stays: Default::default(),
                     handle: ScrollHandle::default(),
                     axis: gpui_base::ScrollbarAxis::Both,
                 })

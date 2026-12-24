@@ -100,9 +100,10 @@ Published sources and the Apache-2.0 license retained.
 - **The window picks the scroller.** The published field takes every scroll over it, so a page and a field in
   it each took their own share of one gesture. The field offers itself to the window (`scroll_offer`,
   `vendor/gpui` README, The window owns each scroll gesture), over its padding as over its text, and moves
-  only by the part it is given. A gesture has one axis there, so two published tests expect less: sideways
-  drift in a gesture that is scrolling a field up or down moves nothing, and a swipe mostly along a table
-  that fits is not the list's around it.
+  only by the part it is given. It may rest wherever it is left (`ScrollOffer::first_rest` is zero). A
+  gesture has one axis there, so two published tests expect less: sideways drift in a gesture that is
+  scrolling a field up or down moves nothing, and a swipe mostly along a table that fits is not the list's
+  around it.
   Files: `src/input/base/state.rs`, `src/input/base/element.rs`, `src/scrollable_mask.rs`.
   Tests: `the_input_frame_scrolls_outside_the_text_hitbox`,
   `a_horizontal_delta_moves_nothing_during_an_acquired_vertical_gesture`,

@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use wake::{Network, Sealing};
 
-use crate::{Address, Device, Kept, Off, Reached, cards};
+use crate::{Address, Device, Here, Kept, Off, Reached, cards};
 
 const READER: &str = "notices on this device";
 pub(crate) const NO_KEY: Both<&str> = Both::new(
@@ -162,6 +162,13 @@ impl Rows {
 
     pub(crate) async fn all(&self) -> Result<Vec<Network>, Phrase> {
         self.with(|items| async move { wake::enrolled(&*items).await })
+            .await
+    }
+
+    /// What was lent here to an account this device is no longer, by `here`, opens nothing any more.
+    pub(crate) async fn take_back(&self, here: Here) -> Result<(), Phrase> {
+        let gone = move |chain: &str, account| here.is_no_longer(chain, account);
+        self.with(move |items| async move { wake::take_back(&*items, gone).await })
             .await
     }
 

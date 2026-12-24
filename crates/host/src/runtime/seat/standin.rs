@@ -64,8 +64,8 @@ pub(super) fn stage_words(slot: &Slot) -> Phrase {
             format!("Fetching the view — {}", size(*received)),
             format!("화면을 받는 중 — {}", size(*received)),
         ),
-        Slot::Listed(_) => phrase("Opening the view…", "화면을 여는 중…"),
-        Slot::Compiling(_) => phrase("Compiling the view…", "화면을 준비하는 중…"),
+        Slot::Listed => phrase("Opening the view…", "화면을 여는 중…"),
+        Slot::Compiling => phrase("Compiling the view…", "화면을 준비하는 중…"),
         _ => phrase("Loading the view…", "화면을 불러오는 중…"),
     }
 }

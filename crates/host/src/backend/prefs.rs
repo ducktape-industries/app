@@ -1,7 +1,8 @@
 //! `prefs.json` in the config directory. Appearance, motion, the layout and
 //! the memory a view and its pictures may hold are read and written here;
-//! the networks this device knows (`networks`) and the notification prefs
-//! (`runtime::notify`) go through [`read_prefs`] and [`edit_prefs`] too.
+//! the networks this device knows (`networks`), the notification prefs
+//! (`runtime::notify`) and what every device of the person's shares
+//! (`choices`) go through [`read_prefs`] and [`edit_prefs`] too.
 
 use crate::disk::{self, Landing};
 use crate::haptics::Haptics;
@@ -88,54 +89,6 @@ pub fn save_appearance(mode: Appearance) -> Landing {
         }
         Appearance::Light => prefs["appearance"] = serde_json::json!("light"),
         Appearance::Dark => prefs["appearance"] = serde_json::json!("dark"),
-    })
-}
-
-pub fn load_language() -> Option<String> {
-    read_prefs().unwrap_or_default()["language"]
-        .as_str()
-        .map(str::to_owned)
-}
-
-pub fn save_language(language: Option<&str>) -> Landing {
-    let language = language.map(str::to_owned);
-    edit_prefs(move |prefs| match &language {
-        Some(tag) => prefs["language"] = serde_json::json!(tag),
-        None => {
-            if let Some(prefs) = prefs.as_object_mut() {
-                prefs.remove("language");
-            }
-        }
-    })
-}
-
-pub fn load_look() -> design::Look {
-    let prefs = read_prefs().unwrap_or_default();
-    let pairs = prefs["look"]
-        .as_object()
-        .into_iter()
-        .flatten()
-        .filter_map(|(name, key)| Some((name.as_str(), key.as_str()?)));
-    design::Look::from_pairs(pairs)
-}
-
-pub fn save_look(look: design::Look) -> Landing {
-    edit_prefs(move |prefs| {
-        let is_original = look == design::Look::default();
-        match (is_original, prefs.as_object_mut()) {
-            (true, Some(prefs)) => {
-                prefs.remove("look");
-            }
-            (true, None) => {}
-            (false, _) => {
-                let keys = look
-                    .pairs()
-                    .into_iter()
-                    .map(|(name, key)| (name.to_owned(), serde_json::json!(key)))
-                    .collect();
-                prefs["look"] = serde_json::Value::Object(keys);
-            }
-        }
     })
 }
 
@@ -438,21 +391,6 @@ mod tests {
         assert!(save_appearance(Appearance::System).stands());
         assert_eq!(load_appearance(), Appearance::System);
         assert!(read_prefs().unwrap().get("appearance").is_none());
-    }
-
-    #[test]
-    fn the_look_reads_back_as_saved_and_the_original_is_no_key() {
-        assert_eq!(load_look(), design::Look::default());
-        let paper = design::Look {
-            preset: design::look::Preset::Paper,
-            accent: design::look::Accent::Blue,
-            ..design::Look::default()
-        };
-        assert!(save_look(paper).stands());
-        assert_eq!(load_look(), paper);
-        assert!(save_look(design::Look::default()).stands());
-        assert_eq!(load_look(), design::Look::default());
-        assert!(read_prefs().unwrap().get("look").is_none());
     }
 
     #[test]

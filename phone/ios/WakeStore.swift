@@ -2,8 +2,9 @@ import Foundation
 import Security
 
 /// What a push wakes this device with (`crates/wake`): Keychain items by name, the records the app's registrar writes
-/// and each network's shown mark the `Wake` notification extension moves, shared through the keychain group
-/// `WakeAccessGroup` names, readable after the first unlock so a locked phone's extension opens them.
+/// and each network's shown mark the `Wake` notification extension moves, and what opens a message said sealed, which
+/// the app lends for each conversation it keeps, shared through the keychain group `WakeAccessGroup` names, readable
+/// after the first unlock so a locked phone's extension opens them.
 enum WakeStore {
   private static let service = "industries.ducktape.mobile.wake"
 

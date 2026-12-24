@@ -70,6 +70,10 @@ impl ViewTree {
         {
             self.pad_past(&mut style, window);
         }
+        let rise = self.row_rise(title_row);
+        if let Some(rise) = &rise {
+            rise.stands_under_the_bar(Arc::make_mut(&mut style));
+        }
         let mut element = div();
         *element.style() = (*style).clone();
         crate::fonts::refine_fallbacks(element.style());
@@ -158,6 +162,10 @@ impl ViewTree {
         element = element.children(back);
         let motion = interactivity.motion.as_deref();
         let light = motion.and_then(|motion| motion.light.as_ref());
+        let scroller = self.scroller(id.is_some(), &style);
+        let mut passing = (scroller.as_ref())
+            .filter(|scroller| scroller.scrolls_down())
+            .map(|scroller| stays::Passing::of(scroller.handle.clone()));
         for (index, child) in children.iter().enumerate() {
             self.sizing = self.held_beside(children, index);
             let words = matches!(child, wire::Node::Text(_));
@@ -166,24 +174,32 @@ impl ViewTree {
                 && child
                     .interactivity()
                     .is_some_and(|i| i.scroll_overlay.is_some());
-            let child = self.node(child, window, cx);
-            element = match page_slot {
-                true => element.child(over_padding(&style.padding, child)),
-                false => element.child(child),
+            let stays = self.keeps_in_sight(child, index);
+            let mut child = self.node(child, window, cx);
+            if let Some(rise) = rise.clone().filter(|_| index == 0) {
+                child = stays::RisingPart {
+                    drawn: child,
+                    rise,
+                    part: stays::Part::Lead,
+                }
+                .into_any_element();
+            }
+            element = match (page_slot, &mut passing) {
+                (true, _) => element.child(over_padding(&style.padding, child)),
+                (false, Some(passing)) => element.child(passing.child(child, stays)),
+                (false, None) => element.child(child),
             };
         }
         element = element.children(more);
         self.sizing = None;
         let mut viewport = None;
-        if let Some(axis) = bar_axis(&style).filter(|_| id.is_some()) {
-            let scroller =
-                (self.scrolls.entry(self.authored_path.clone())).or_insert_with(|| Scroller {
-                    handle: ScrollHandle::default(),
-                    axis,
-                });
-            scroller.axis = axis;
-            let handle = scroller.handle.clone();
-            viewport = scroller.scrolls_down().then(|| handle.clone());
+        if let Some(Scroller { handle, axis, .. }) = scroller {
+            let first_rest = self.first_rest();
+            handle.set_first_rest(first_rest);
+            viewport = passing.is_some().then(|| handle.clone());
+            if let Some(drawn) = self.scrolls.get_mut(&self.authored_path) {
+                drawn.stays = passing.map_or_else(Default::default, |it| it.stays(first_rest));
+            }
             element = element
                 .track_scroll(&handle)
                 .child(over_padding(&style.padding, bar(&handle, axis)));
@@ -229,6 +245,15 @@ impl ViewTree {
             interactivity.active,
             &style,
         );
+        let element = match self.heading_rise().filter(|_| id.is_some()) {
+            Some(rise) => stays::RisingPart {
+                drawn: element,
+                rise,
+                part: stays::Part::Heading(style.text.font_size),
+            }
+            .into_any_element(),
+            None => element,
+        };
         let element = match viewport {
             Some(handle) => deferred::ScrollPage(element, handle).into_any_element(),
             None => element,
@@ -237,6 +262,19 @@ impl ViewTree {
             Some(_) => self.moving_page(element, window, cx),
             None => element,
         }
+    }
+
+    /// What the container being lowered scrolls by, when it is a scroller the view named.
+    fn scroller(&mut self, named: bool, style: &gpui_kit::StyleRefinement) -> Option<Scroller> {
+        let axis = bar_axis(style).filter(|_| named)?;
+        let scroller =
+            (self.scrolls.entry(self.authored_path.clone())).or_insert_with(|| Scroller {
+                handle: ScrollHandle::default(),
+                axis,
+                stays: Default::default(),
+            });
+        scroller.axis = axis;
+        Some(scroller.clone())
     }
 
     /// A zero-paint absolute canvas over the node at `path`, which claims
@@ -281,20 +319,23 @@ impl ViewTree {
         let Some(scroller) = self.scrolls.get(key) else {
             return false;
         };
-        Self::show_row(&scroller.handle, row.top(), row.bottom())
+        self.show_row(key, &scroller.handle, row.top(), row.bottom())
     }
 
-    fn show_row(scroller: &dyn gpui_base::ScrollbarHandle, top: Pixels, bottom: Pixels) -> bool {
-        let view = scroller.viewport_bounds();
-        let by = match top < view.top() || bottom - top > view.size.height {
-            true => view.top() - top,
-            false => (view.bottom() - bottom).min(px(0.)),
-        };
-        if by == px(0.) {
+    fn show_row(
+        &self,
+        key: &[wire::ElementIdWire],
+        scroller: &dyn gpui_base::ScrollbarHandle,
+        top: Pixels,
+        bottom: Pixels,
+    ) -> bool {
+        let stays = (self.scrolls.get(key)).map_or_else(Default::default, |it| it.stays.clone());
+        let offset = scroller.offset();
+        let to = stays.shows(scroller.viewport_bounds(), offset.y, top, bottom);
+        if to == offset.y {
             return false;
         }
-        let offset = scroller.offset();
-        scroller.set_offset(point(offset.x, offset.y + by));
+        scroller.set_offset(point(offset.x, to));
         true
     }
 
@@ -339,7 +380,7 @@ impl ViewTree {
             return;
         };
         let moved = match wanted {
-            Reveal::Row { top, bottom } => Self::show_row(handle, px(top), px(bottom)),
+            Reveal::Row { top, bottom } => self.show_row(key, handle, px(top), px(bottom)),
             Reveal::Field {
                 top,
                 bottom,
@@ -348,8 +389,8 @@ impl ViewTree {
             } => {
                 let fits = px(bottom - top) <= handle.viewport_bounds().size.height;
                 match fits {
-                    true => Self::show_row(handle, px(top), px(bottom)),
-                    false => Self::show_row(handle, px(line_top), px(line_bottom)),
+                    true => self.show_row(key, handle, px(top), px(bottom)),
+                    false => self.show_row(key, handle, px(line_top), px(line_bottom)),
                 }
             }
             Reveal::End => self.follow_end(key),
@@ -435,6 +476,7 @@ impl ViewTree {
 pub(super) struct Scroller {
     pub(super) handle: ScrollHandle,
     pub(super) axis: gpui_base::ScrollbarAxis,
+    pub(super) stays: stays::Stays,
 }
 
 impl Scroller {

@@ -26,6 +26,7 @@ mod clipboard;
 pub mod code;
 pub mod consent;
 pub mod devices;
+mod faces;
 mod kernel;
 mod keys;
 pub(crate) mod left;
@@ -196,6 +197,7 @@ pub enum Intent {
     /// `slot.trails`: what each item the panes of the slot's network show sits within, for their
     /// title strips.
     Trails(Vec<view_wire::methods::Trail>),
+    Chosen(Vec<view_wire::methods::Choice>),
     FrameAsk(Option<u64>, String, Vec<u8>),
     FrameAnswer(u64, Vec<u8>),
     /// `slot.create`: a pane of this program to open for the numbered ask, handed back with `create::hand`.
@@ -494,10 +496,6 @@ fn said_by(text: &str) -> Listing {
         .unwrap_or_default()
 }
 
-fn list_view(program: &'static str, chain: &str, bytes: &[u8]) -> Listing {
-    list_face(program, chain, manifest_text(bytes).unwrap_or_default())
-}
-
 fn list_face(program: &'static str, chain: &str, text: &str) -> Listing {
     use view_wire::manifest;
     let listing = said_by(text);
@@ -516,18 +514,8 @@ fn preload_compiles() -> bool {
     crate::contract::os().limits().preload == crate::contract::Preload::Compile
 }
 
-/// What `program`'s manifest says, once one of its seats on `network` has
-/// read it: the phone's product page (wasm-mobile SPEC §7.2). `None` while
-/// its bytes are coming, when it failed, or ships no view.
 pub fn listing(network: &Network, program: &str) -> Option<Listing> {
-    let registry = lock(&network.seats);
-    registry
-        .iter()
-        .filter(|((name, _), _)| *name == program)
-        .find_map(|(_, seat)| match &lock(seat).slot {
-            Slot::Failed(..) => None,
-            read => read.listing().cloned(),
-        })
+    network.view_says(program, Listing::clone)
 }
 
 static HOST_CLOCK_ORIGIN: std::sync::OnceLock<rt::time::Instant> = std::sync::OnceLock::new();
@@ -584,29 +572,28 @@ pub fn seat_reading_for_test(network: &Network, program: &'static str, read: boo
 /// waiting for a loader, or a loader compiling its code (`compiling`).
 #[cfg(any(test, feature = "test-support"))]
 pub fn seat_listed_for_test(network: &Network, program: &'static str, name: &str, compiling: bool) {
-    let listing = Box::new(Listing {
+    let listing = Listing {
         name: name.into(),
         ..Default::default()
-    });
-    seat_slot_for_test(
-        network,
-        program,
-        match compiling {
-            true => Slot::Compiling(listing),
-            false => Slot::Listed(listing),
-        },
-    );
+    };
+    network.faces.wear_for_test(program, Some(listing));
+    let slot = match compiling {
+        true => Slot::Compiling,
+        false => Slot::Listed,
+    };
+    seat_slot_for_test(network, program, slot);
 }
 
 /// `program`'s seat with its manifest read: named `name`, in `group`.
 #[cfg(any(test, feature = "test-support"))]
 pub fn seat_grouped_for_test(network: &Network, program: &'static str, name: &str, group: &str) {
-    let listing = Box::new(Listing {
+    let listing = Listing {
         name: name.into(),
         group: Some(group.into()),
         ..Default::default()
-    });
-    seat_slot_for_test(network, program, Slot::Listed(listing));
+    };
+    network.faces.wear_for_test(program, Some(listing));
+    seat_slot_for_test(network, program, Slot::Listed);
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -630,11 +617,16 @@ pub fn seat_started_for_test(network: &Network, program: &'static str, lines: &[
 /// `program`'s seat holding the network's word that it ships no view.
 #[cfg(any(test, feature = "test-support"))]
 pub fn seat_empty_for_test(network: &Network, program: &'static str) {
+    network.faces.wear_for_test(program, None);
     seat_slot_for_test(network, program, Slot::Empty);
 }
 
 #[cfg(any(test, feature = "test-support"))]
 fn seat_slot_for_test(network: &Network, program: &'static str, slot: Slot) {
+    if let Some(listing) = slot.listing() {
+        let said = Some(listing.clone());
+        network.faces.wear_for_test(program, said);
+    }
     let seat = Mounted::seat();
     lock(&seat).slot = slot;
     lock(&network.seats).insert((program, 0), seat);
@@ -945,6 +937,8 @@ pub fn name_for_test(network: &Network, program: &str, name: &str) {
             && let Slot::Ready(view) = &mut lock(seat).slot
         {
             view.listing.name = name.into();
+            let said = Some(view.listing.clone());
+            network.faces.wear_for_test(seated, said);
         }
     }
 }
@@ -1076,6 +1070,8 @@ pub fn seat_code_on_for_test(
     for seat in seats {
         let mut locked = seat.lock().unwrap();
         locked.slot = ready();
+        let said = locked.slot.listing().cloned();
+        network.faces.wear_for_test(program, said);
         locked.wake.send_replace(());
     }
 }

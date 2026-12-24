@@ -86,6 +86,19 @@ impl Mounted {
         }))
     }
 
+    pub(super) fn says(
+        &self,
+        generation: u64,
+        program: &'static str,
+        asked_of: &Connection,
+        manifest: Option<&str>,
+    ) -> bool {
+        let network = asked_of.on.get();
+        network
+            .filter(|_| self.generation == generation)
+            .is_some_and(|network| network.faces.say(program, &asked_of.chain, manifest))
+    }
+
     pub(super) fn show(&mut self, generation: u64, stage: Slot) {
         if self.generation != generation {
             return;
@@ -132,8 +145,7 @@ impl Mounted {
     pub(super) fn list_unread(&mut self, failure: &Failure) {
         let waits_for_the_list = self.slot.loading() || matches!(self.slot, Slot::Failed(..));
         if waits_for_the_list {
-            let known = self.slot.listing().cloned().map(Box::new);
-            self.slot = Slot::Failed(failure.clone(), known);
+            self.slot = Slot::Failed(failure.clone());
             self.wake.send_replace(());
         }
     }
@@ -165,8 +177,7 @@ impl Mounted {
             code: failed_on.and(asked_for),
         });
         let Slot::Ready(view) = &self.slot else {
-            let known = self.slot.listing().cloned().map(Box::new);
-            self.slot = Slot::Failed(failure, known);
+            self.slot = Slot::Failed(failure);
             return;
         };
         let drawn = view
@@ -228,7 +239,7 @@ impl Mounted {
                 None => return false,
             },
             Slot::Compiled(code) => code.let_go(),
-            Slot::Faced(_) => {}
+            Slot::Faced => {}
             _ => return false,
         }
         true
@@ -273,12 +284,11 @@ impl Mounted {
         self.to_start = None;
         self.wake.send_replace(());
         let Some((code, shown, asked_of)) = restart else {
-            let known = self.slot.listing().cloned().map(Box::new);
             let why = phrase(
                 "the seated key changed, and this view has no code to start again",
                 "쓰던 키가 바뀌었는데 이 화면을 다시 시작할 코드가 없습니다",
             );
-            self.slot = Slot::Failed(Failure::Refused(why), known);
+            self.slot = Slot::Failed(Failure::Refused(why));
             return true;
         };
         self.slot = Slot::Compiled(code.clone());
@@ -403,13 +413,13 @@ pub(super) enum Slot {
     Loading,
     Fetching { received: u64, total: Option<u64> },
     Read,
-    Faced(Box<Listing>),
-    Listed(Box<Listing>),
-    Compiling(Box<Listing>),
+    Faced,
+    Listed,
+    Compiling,
     Compiled(Box<ViewCode>),
     Ready(Box<View>),
     Empty,
-    Failed(Failure, Option<Box<Listing>>),
+    Failed(Failure),
 }
 
 #[derive(Clone)]
@@ -491,23 +501,15 @@ impl Slot {
     pub(super) fn loading(&self) -> bool {
         matches!(
             self,
-            Slot::Loading
-                | Slot::Fetching { .. }
-                | Slot::Read
-                | Slot::Listed(_)
-                | Slot::Compiling(_)
+            Slot::Loading | Slot::Fetching { .. } | Slot::Read | Slot::Listed | Slot::Compiling
         )
     }
 
     pub(super) fn listing(&self) -> Option<&Listing> {
         match self {
-            Slot::Faced(listing) | Slot::Listed(listing) | Slot::Compiling(listing) => {
-                Some(listing)
-            }
             Slot::Compiled(code) => Some(&code.listing),
             Slot::Ready(view) => Some(&view.listing),
-            Slot::Failed(_, known) => known.as_deref(),
-            Slot::Loading | Slot::Fetching { .. } | Slot::Read | Slot::Empty => None,
+            _ => None,
         }
     }
 }
@@ -732,7 +734,7 @@ pub(super) fn mounted(
     let overridden = view_override(program).is_some();
     let roster_answered = listing.read() || overridden;
     let asked = snapshot.client.is_some() && listing.read() || overridden;
-    let ready_to_load = matches!(locked.slot, Slot::Compiled(_) | Slot::Faced(_));
+    let ready_to_load = matches!(locked.slot, Slot::Compiled(_) | Slot::Faced);
     let components = snapshot.components.clone();
     let reading = !first
         && matches!(
@@ -928,11 +930,21 @@ fn first_claimed_else_one_for_no_pane(
 }
 
 enum Read {
-    View(Box<Listing>),
-    Face(Box<Listing>),
+    View(String),
+    Face(String),
     None,
     Failed(Failure),
     Loader,
+}
+
+impl Read {
+    fn says(&self) -> Option<Option<&str>> {
+        match self {
+            Read::View(manifest) | Read::Face(manifest) => Some(Some(manifest)),
+            Read::None => Some(None),
+            Read::Failed(_) | Read::Loader => None,
+        }
+    }
 }
 
 pub(super) fn read_ahead(mut loads: Vec<Load>) {
@@ -940,26 +952,31 @@ pub(super) fn read_ahead(mut loads: Vec<Load>) {
         return;
     }
     loads.sort_by_key(|load| lock(&load.seat).instance == 0);
-    let network = loads[0].asked_of.on.get();
+    let asked_of = loads[0].asked_of.clone();
+    let network = asked_of.on.get();
     drop(rt::task::spawn(async move {
         let began = Instant::now();
         let shown_and_queued = |read: Vec<(Load, Read, LoadTiming)>| {
             let mut prepare = Vec::new();
+            let mut faces_moved = false;
             {
                 let _rail = network.as_ref().map(|network| lock(&network.seats));
                 for (load, read, timing) in read {
                     if lock(&load.seat).generation != load.generation {
                         continue;
                     }
+                    if let Some(manifest) = read.says() {
+                        faces_moved |= load.says(manifest);
+                    }
                     match read {
-                        Read::View(listing) => {
-                            lock(&load.seat).show(load.generation, Slot::Listed(listing));
+                        Read::View(_) => {
+                            lock(&load.seat).show(load.generation, Slot::Listed);
                             prepare.push(load);
                         }
                         Read::Loader => prepare.push(load),
-                        Read::Face(listing) => load.land(move |_, landed| {
+                        Read::Face(_) => load.land(move |_, landed| {
                             *landed = timing;
-                            Ok(Loaded::Faced(listing))
+                            Ok(Loaded::Faced)
                         }),
                         Read::None => load.land(move |_, landed| {
                             *landed = timing;
@@ -974,6 +991,9 @@ pub(super) fn read_ahead(mut loads: Vec<Load>) {
                         }),
                     }
                 }
+            }
+            if let Some(network) = network.as_ref().filter(|_| faces_moved) {
+                network.faces.keep(&asked_of);
             }
             let views = prepare.len();
             for load in prepare {
@@ -1174,7 +1194,7 @@ fn read_listing(load: &Load, timing: &mut LoadTiming, bytes: ViewBytes) -> Read 
     match bytes {
         Ok(Some((view, from))) => {
             timing.blob = from;
-            let listing = list_view(load.program, &load.asked_of.chain, &view);
+            let manifest = manifest_text(&view).unwrap_or_default().to_owned();
             let size = view.len() as u64;
             drop(view);
             let asked_of_the_node = matches!(lock(&load.seat).slot, Slot::Fetching { .. });
@@ -1185,7 +1205,7 @@ fn read_listing(load: &Load, timing: &mut LoadTiming, bytes: ViewBytes) -> Read 
                 },
                 false => Slot::Read,
             });
-            Read::View(Box::new(listing))
+            Read::View(manifest)
         }
         Ok(None) => {
             let hash = load.code.map(|(code, _)| code_digest(&code));
@@ -1212,18 +1232,18 @@ fn read_face(load: &Load, timing: &mut LoadTiming, bytes: ViewBytes) -> Read {
                 .started
                 .map_or_else(Duration::default, |started| started.elapsed());
             (timing.blob, timing.hash, timing.outcome) = (from, hash, "Faced");
-            let text = std::str::from_utf8(&text).unwrap_or_default();
-            Read::Face(Box::new(list_face(
-                load.program,
-                &load.asked_of.chain,
-                text,
-            )))
+            let manifest = std::str::from_utf8(&text).unwrap_or_default();
+            Read::Face(manifest.to_owned())
         }
         other => read_listing(load, timing, other),
     }
 }
 
 impl Load {
+    fn says(&self, manifest: Option<&str>) -> bool {
+        lock(&self.seat).says(self.generation, self.program, &self.asked_of, manifest)
+    }
+
     async fn until_it_waits_for_code(self) -> Option<rt::Fut<'static, ()>> {
         let waits = Arc::new(AtomicBool::new(false));
         let mut load: Option<rt::Fut<'static, ()>> = Some(Box::pin(self.run(waits.clone())));
@@ -1419,8 +1439,8 @@ fn install(
             *slot = Slot::Compiled(listed);
             return true;
         }
-        Loaded::Faced(listing) => {
-            *slot = Slot::Faced(listing);
+        Loaded::Faced => {
+            *slot = Slot::Faced;
             *outdated = None;
             return true;
         }
@@ -1843,7 +1863,7 @@ pub(super) enum Loaded {
     Unchanged,
     Swap { code: Box<ViewCode>, shown: String },
     Empty,
-    Faced(Box<Listing>),
+    Faced,
     Compiled(Box<ViewCode>),
     Seat { code: Box<ViewCode>, shown: String },
 }

@@ -132,6 +132,7 @@ pub(super) fn told(answer: Option<Vec<u8>>) -> notifications::Told {
         text: "is this ready?".into(),
         picture: None,
         answer,
+        sealed: Later(None),
     };
     let worded = notifications::Worded {
         notice,

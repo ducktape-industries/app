@@ -1064,6 +1064,12 @@ impl OsServices for PhoneOs {
         Some(&PhoneFiles)
     }
 
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    fn lend(&self, lent: ducktape_host::contract::Lent) -> rt::Fut<'static, Result<(), Phrase>> {
+        let items = crate::device::items();
+        Box::pin(async move { push::lend(&*items, lent).await })
+    }
+
     #[cfg(target_os = "ios")]
     fn cards(&self) -> Option<&dyn ducktape_host::contract::Cards> {
         Some(ios::cards::kept()?)

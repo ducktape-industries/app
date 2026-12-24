@@ -372,6 +372,7 @@ fn started(
         reach: halo::Https::shared(),
         queues: halo::Queues::default(),
         admission: None,
+        connections: Arc::default(),
     };
     let halo = Halo::start(context, identity.clone(), config).map_err(io::Error::other)?;
     halo.plane().lanes(vec![lane()]);

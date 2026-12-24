@@ -1,7 +1,7 @@
 # ducktape-wake — what a device says of its networks where the app is not open: the networks it enrolled
-# with, a push's letter opened against them, its notice read from its own network, and the panels each
-# network makes. It links no gpui and no host, so the phone, its iOS extensions and a browser's service
-# worker take it alike.
+# with, a push's letter opened against them, its notice read from its own network, what was said sealed opened
+# with the readers the app lent, and the panels each network makes. It links no gpui and no host, so the phone,
+# its iOS extensions and a browser's service worker take it alike.
 
 [package]
 name = "ducktape-wake"
@@ -21,9 +21,11 @@ commonware-utils = "2026.11.0"
 identity.workspace = true
 notifications-contract.workspace = true
 push-contract.workspace = true
+sealed-notice.workspace = true
 delivery.workspace = true
 ducklink.workspace = true
 store.workspace = true
+rand.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 futures.workspace = true
@@ -31,6 +33,8 @@ tracing.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
 borsh.workspace = true
+conversations.workspace = true
+mls-keys.workspace = true
 tempfile.workspace = true
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "sync"] }
 tokio-tungstenite.workspace = true

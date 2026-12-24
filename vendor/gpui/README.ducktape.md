@@ -72,6 +72,19 @@ Published sources and the Apache-2.0 license retained.
   Tests: `crates/host/src/render/tests/sheet/touch.rs`:
   `a_short_flick_goes_the_way_it_was_thrown`,
   `a_finger_that_stops_before_it_lets_go_throws_nothing`.
+- **A finger's scroll comes to rest where its scroller rests.** `ScrollHandle::set_first_rest` names
+  how far from its start a scroller first rests: at its start or that far, never between (the host's
+  title row, which is under the shell's bar or in it). When a finger leaves it between the two, or what
+  it flung would end there, the window hands the recognizer the way that is left
+  (`ScrollGesture::settles_by`) and the same momentum brings it, over at least `SETTLE_DURATION`: one
+  motion, not a glide and then a second one. A scroller that scrolls at all can go that far, so a page a
+  little longer than its box, or one that shrinks, still rests at one of the two. A wheel or a trackpad,
+  whose system glides for it, settles nothing.
+  Files: `src/scroll_gesture.rs`, `src/gestures.rs`, `src/window.rs`, `src/elements/div.rs`,
+  `src/elements/list.rs`.
+  Tests: `crates/host/src/render/tests/stays.rs`:
+  `a_finger_never_leaves_the_title_between_its_two_places`,
+  `a_page_a_little_longer_than_the_screen_takes_its_title_all_the_way`.
 - **A list's reach passes its edge while rows are left.** A `list` knows how far it scrolls only
   from the rows it has measured, and the published one stops measuring once its rows reach the
   viewport's bottom plus its overdraw. With no overdraw, rows ending exactly on that edge (where its

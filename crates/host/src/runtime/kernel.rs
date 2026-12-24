@@ -686,6 +686,8 @@ pub(super) fn answer(
         (Capability::Slot, "oldest_unread") => reads::oldest(view, id, payload),
         (Capability::Slot, "findable") => slot::set_findable(view, id, payload),
         (Capability::Slot, "trails") => slot::set_trails(view, id, payload),
+        (Capability::Slot, "choices") => slot::follow_choices(view, id),
+        (Capability::Slot, "choices_taken") => slot::take_choices(view, id, payload),
         (Capability::Slot, "listed") => lists::follow_listed::<lists::Flat>(view, id),
         (Capability::Slot, "list") => lists::list::<lists::Flat>(view, id, payload),
         (Capability::Slot, "folder_listed") => lists::follow_listed::<lists::Levels>(view, id),

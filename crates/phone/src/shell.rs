@@ -2311,7 +2311,13 @@ impl Root {
             .map(|(_, instance)| instance);
         if let Some((program, instance)) = stack.main() {
             let shown = main.is_some() || main_slides;
-            let between = (body.0, (body.1 - look::HEADER - look::TAB_BAR).max(0.));
+            let under_the_header =
+                (seats.seat(instance)).is_none_or(|seat| running::risen(&seat, cx).is_none());
+            let header = match under_the_header {
+                true => look::HEADER,
+                false => 0.,
+            };
+            let between = (body.0, (body.1 - header - look::TAB_BAR).max(0.));
             let place = (stack.docks_main()).then_some((handle, Some(between), active && shown));
             let placed = Placed {
                 hidden: !shown,
@@ -2355,8 +2361,9 @@ impl Root {
                     seat.update(cx, |seat, cx| {
                         seat.set_keys_free(free, cx);
                         seat.set_web_covered(covered, cx);
-                        if main_seat != Some(*instance) {
-                            seat.set_row_ends(&controls, cx);
+                        match main_seat == Some(*instance) {
+                            true => seat.set_bar(networks::bar(), cx),
+                            false => seat.set_row_ends(&controls, cx),
                         }
                     });
                 }
@@ -2846,15 +2853,18 @@ impl Root {
                     Some((_, name)) => Words::as_is(name),
                     None => Words::as_is(""),
                 };
-                let header = networks::header(&shown, me, false, palette, window, cx).border_b_0();
+                let risen = seat.as_ref().and_then(|seat| running::risen(seat, cx));
+                let header = networks::header(&shown, me, false, risen, palette, window, cx);
                 let body = running::body(seat.as_ref(), None, palette, cx);
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .flex_col()
-                    .child(header)
-                    .child(div().flex_1().min_h_0().child(body))
+                let body = div().flex_1().min_h_0().child(body);
+                let tab = div().flex_1().min_h_0().flex().flex_col();
+                match risen {
+                    Some(_) => tab
+                        .relative()
+                        .child(body)
+                        .child(header.absolute().top_0().left_0().right_0()),
+                    None => tab.child(header.border_b_0()).child(body),
+                }
             }
             Tab::Home => home::home(
                 shown,
@@ -3092,6 +3102,7 @@ mod tests {
     mod network_page;
     mod notice;
     mod notifications;
+    mod rising_title;
     mod typing;
     mod whole_screen;
     use super::*;
@@ -6293,7 +6304,7 @@ mod tests {
             id: Some(view_wire::ElementIdWire::Name("row".into())),
             style: ducktape_host::render::test_style(style),
             interactivity: Some(Box::new(view_wire::Interactivity {
-                title_row: Some(view_wire::TitleRow { back }),
+                title_row: Some(view_wire::TitleRow { back, rises: false }),
                 ..Default::default()
             })),
             children: vec![view_wire::Node::Container(view_wire::ContainerNode {

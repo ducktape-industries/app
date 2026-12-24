@@ -19,6 +19,7 @@
 mod access;
 pub mod app_log;
 pub mod blobs;
+mod choices;
 pub mod founding;
 pub mod identity;
 pub mod join;
@@ -65,6 +66,7 @@ pub use access::{
 pub fn device_invite(_: &str) -> Option<(Vec<u8>, String)> {
     None
 }
+pub use choices::{Chosen, language_of, load_choices, look_of, put, save_choice};
 #[cfg(any(test, feature = "test-support"))]
 pub use networks::records_of;
 pub use networks::{
@@ -82,15 +84,13 @@ pub use noded_client::wire::{Layer, Status as NodeStatus};
 pub use prefs::prefs_reads;
 pub use prefs::{
     Appearance, Layout, device_view_bytes, edit_prefs, load_appearance, load_debug,
-    load_launcher_shortcut, load_layout, load_login_asked, load_look, load_motion,
-    load_open_groups, load_sidebar_width, load_text_size, load_view_bytes, memory_bounds,
-    read_prefs, save_appearance, save_debug, save_group_open, save_launcher_shortcut, save_layout,
-    save_login_asked, save_look, save_motion, save_sidebar_width, save_text_size, save_view_bytes,
+    load_launcher_shortcut, load_layout, load_login_asked, load_motion, load_open_groups,
+    load_sidebar_width, load_text_size, load_view_bytes, memory_bounds, read_prefs,
+    save_appearance, save_debug, save_group_open, save_launcher_shortcut, save_layout,
+    save_login_asked, save_motion, save_sidebar_width, save_text_size, save_view_bytes,
     seat_views_in, view_bytes,
 };
-pub use prefs::{
-    load_haptics, load_language, load_openh264, save_haptics, save_language, save_openh264,
-};
+pub use prefs::{load_haptics, load_openh264, save_haptics, save_openh264};
 pub use session::{
     KeySeat, KeySeats, NetworkSeat, Opened, Seated, Unopened, signed_query, unsigned,
 };

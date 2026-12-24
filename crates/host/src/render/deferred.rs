@@ -17,6 +17,7 @@ pub(super) struct Lent {
     pub(super) portal: Portal,
     pub(super) body: Option<gpui_kit::Size<Pixels>>,
     pub(super) screen: Option<super::screen::Screen>,
+    pub(super) under_the_bar: Pixels,
 }
 
 pub(super) fn lent() -> Option<Lent> {
@@ -1077,6 +1078,7 @@ mod tests {
             portal: layer.clone(),
             body: None,
             screen: None,
+            under_the_bar: px(0.),
         });
         let frame = cx.new(|_| ViewTree::new(root));
         let id = frame.entity_id();

@@ -133,6 +133,7 @@ impl ViewTree {
                 window,
                 cx,
             );
+            let layer = self.below_the_bar(layer, true);
             let layer = match placed {
                 Some((portal, priority)) => {
                     let lifted = super::pointer::lifted(cx.entity_id(), layer);

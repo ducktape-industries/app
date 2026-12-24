@@ -12,7 +12,7 @@
 //! program's notifier on its network (`runtime::notifier`) is handed the
 //! same session and has what it asks routed as a pane's.
 use super::rail::Opening;
-use super::{Account, Notifications, Rail, Session, SessionEvent, Trails};
+use super::{Account, Notifications, Prefs, Rail, Session, SessionEvent, Slice, Trails};
 use crate::runtime::{Intent, MayEnd, Network, Opener, Placed, Props, Seat, Turn};
 use futures::StreamExt as _;
 use futures::future::LocalBoxFuture;
@@ -95,6 +95,7 @@ pub struct Seats {
     rail: Entity<Rail>,
     notifications: Entity<Notifications>,
     trails: Entity<Trails>,
+    prefs: Entity<Slice<Prefs>>,
     network: Arc<Network>,
     props: Props,
     key: Vec<u8>,
@@ -109,6 +110,7 @@ impl Seats {
         session: &Entity<Session>,
         account: &Entity<Account>,
         (rail, notifications, trails): (&Entity<Rail>, &Entity<Notifications>, &Entity<Trails>),
+        prefs: &Entity<Slice<Prefs>>,
         network: Arc<Network>,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -137,6 +139,7 @@ impl Seats {
             rail: rail.clone(),
             notifications: notifications.clone(),
             trails: trails.clone(),
+            prefs: prefs.clone(),
             network,
         };
         this.key = this.encode_key(cx);
@@ -363,6 +366,9 @@ impl Seats {
             Intent::Trails(rows) => self
                 .trails
                 .update(cx, |trails, cx| trails.set(instance, rows, cx)),
+            Intent::Chosen(choices) => self
+                .prefs
+                .update(cx, |prefs, cx| prefs.take_choices(choices, cx)),
             Intent::Create(ask, made_by) => {
                 let listed = (self.rail.read(cx).rows().iter())
                     .find(|row| row.program == made_by)

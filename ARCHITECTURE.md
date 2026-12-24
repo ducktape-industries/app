@@ -62,7 +62,11 @@ programs and then moves the pin here.
 ## What the app does not know
 
 - **No program by name.** Panes, tabs and labels come from the roster and
-  each view's manifest. The host knows a system program only by its role
+  each view's manifest. What a program's manifest last said is its face
+  (`crates/host/src/runtime/faces.rs`), the network's one record of its name,
+  icon, tint and places: every load of its code says it there, everything that
+  draws a program reads it there, and this device keeps it. A seat says only
+  how far its code has come. The host knows a system program only by its role
   (identity, programs, validators, profile), at the id the node's
   `/v1/status` binds to that role, so a renamed role program is followed
   with no app release. A program renamed while the app runs keeps its seat:
@@ -99,7 +103,7 @@ programs and then moves the pin here.
   `tools/dep-gate.sh` keeps the core free of every shell, OS and key crate.
 - **Shell and sidebar view.** The program in the network's `sidebar` role draws
   the sidebar on the desktop and the main screen on the phone. Both shells tell
-  it windows, openings and unread items through
+  it windows, the rail with each program's face, openings and unread items through
   `crates/host/src/session/slot_feed.rs`. On the phone its manifest's `places`
   are the dock's first cells: a pressed cell is a `host.route`, and the lit cell
   is the place the view names in `host.showing`. With no such view, or one that
@@ -108,6 +112,12 @@ programs and then moves the pin here.
   before the phone does. Until a node answers, the role is read off the program
   list this device kept (`Rail::slotted`), so the app opens on that view with no
   node in reach, on the phone at the place it was left at (`Kept::main`).
+  That view also carries what the person chose about the app itself, its language
+  and its colours, between their devices (`slot.choices`, `slot.choices_taken`).
+  The app owns those choices (`crates/host/src/backend/choices.rs`): it counts
+  each, and takes one of another device only where that one is later, so every
+  network the person opens carries the same ones. Everything else in
+  `prefs.json` stays with the device, and so do these where no sidebar is drawn.
 - **Host and view runner.** `crates/view-runner` is the contract between the
   host and whatever runs a view's code (wasmtime, JavaScriptCore, the page's
   WebAssembly); its README holds the rules every runner keeps.
@@ -225,6 +235,7 @@ flowchart LR
     Seats --> Trails
   end
   Account --> Prefs
+  Seats --> Prefs
   Account --> Known
   Session --> Known
   Halo --> Prefs
@@ -409,7 +420,8 @@ banner, the phone's launcher, the web page's `lang`) the shell keeps the choice
 `OsServices::speaks` hands it, and `OsServices::tongue` answers it for what the
 host says off its window, such as why a file page did not open. A push that comes
 with the app closed is worded by `crates/wake` in the choice the push registrar
-kept for it (`wake::speaks`). Views hear the same languages as the view wire's
+kept for it (`wake::speaks`), and what was said sealed is opened there with what the
+views' members lent (`OsServices::lend`). Views hear the same languages as the view wire's
 `Event::Locale`. Code decides on a state or an id, never on what it says.
 
 A fault's own words (an OS error, a node's answer, what a parser met, a trap)

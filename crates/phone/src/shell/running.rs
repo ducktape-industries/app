@@ -10,7 +10,7 @@
 use super::look::{self, Palette};
 use super::{Root, home};
 use ducktape_host::locale::Tongue;
-use ducktape_host::render::{RowEnd, RowEnds};
+use ducktape_host::render::{Risen, RowEnd, RowEnds};
 use ducktape_host::runtime::{RailRow, Seat};
 use gpui_kit::{
     AnyElement, App, ClickEvent, Context, Div, Entity, FontWeight, InteractiveElement as _,
@@ -53,6 +53,14 @@ pub fn body(
         }
         (None, None) => opening(row, palette, cx),
     }
+}
+
+/// Where the title row that rises into the header stands, in the view this seat shows
+/// ([`body`]), or nothing when what it shows has none.
+pub fn risen(seat: &Entity<Seat>, cx: &App) -> Option<Risen> {
+    let seat = seat.read(cx);
+    let tree = seat.tree().filter(|_| seat.standin().is_none())?;
+    tree.read(cx).risen(cx)
 }
 
 fn opening(row: Option<&RailRow>, palette: Palette, cx: &App) -> AnyElement {

@@ -87,6 +87,11 @@ pub trait OsServices: Send + Sync + 'static {
     /// `store.secret_set`); `None` where this device has none, which a view
     /// hears as `no_secret_store`.
     fn secrets(&self) -> Option<&dyn Secrets>;
+    /// Keeps `lent` where this device words a notice with the app closed, or takes back what it kept
+    /// for that group. Nothing, the default, where no push comes with the app closed (the desktop).
+    fn lend(&self, _lent: Lent) -> rt::Fut<'static, Result<(), Phrase>> {
+        Box::pin(std::future::ready(Ok(())))
+    }
     /// Which key that is, and whether it is linkable to the device, is the
     /// shell's call: the desktop answers a throwaway key made per process.
     /// Not in SPEC §4.2's list: §4.8 leaves the throwaway in the desktop
@@ -227,6 +232,20 @@ pub trait OsServices: Send + Sync + 'static {
     fn memory_limit(&self) -> Option<u64> {
         None
     }
+}
+
+/// What opens what is said sealed in one MLS group of an account, and signs nothing
+/// ([`OsServices::lend`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Lent {
+    /// The network the group is on.
+    pub chain: String,
+    /// Whose member it is.
+    pub account: u64,
+    /// The group's MLS id.
+    pub group: Vec<u8>,
+    /// None takes the group's back.
+    pub reader: Option<Vec<u8>>,
 }
 
 /// A shell's player of video files ([`OsServices::videos`]): the host reads each video's bytes
@@ -1716,6 +1735,21 @@ pub mod testing {
         }
     }
 
+    /// Told off the test's own thread, so each test reads those of its own chain.
+    static LENT: std::sync::Mutex<Vec<Lent>> = std::sync::Mutex::new(Vec::new());
+
+    /// The chain [`OsServices::lend`] refuses here.
+    pub const LENDS_NOTHING: &str = "locked#01";
+
+    /// What [`OsServices::lend`] was told of `chain`, in the order it was.
+    pub fn lent_for_test(chain: &str) -> Vec<Lent> {
+        let lent = LENT.lock().expect("what was lent");
+        (lent.iter())
+            .filter(|lent| lent.chain == chain)
+            .cloned()
+            .collect()
+    }
+
     /// A computer whose node workspace, for every chain, is the one a test names, holding the
     /// places it names and deleting each.
     #[derive(Default)]
@@ -1921,6 +1955,15 @@ pub mod testing {
 
         fn secrets(&self) -> Option<&dyn Secrets> {
             Some(&TestSecrets)
+        }
+
+        fn lend(&self, lent: Lent) -> rt::Fut<'static, Result<(), Phrase>> {
+            if lent.chain == LENDS_NOTHING {
+                let locked = phrase("The phone is locked.", "휴대폰이 잠겨 있습니다.");
+                return Box::pin(std::future::ready(Err(locked)));
+            }
+            LENT.lock().expect("what was lent").push(lent);
+            Box::pin(std::future::ready(Ok(())))
         }
 
         fn reader(&self) -> Arc<dyn noded_client::Signer> {

@@ -4,7 +4,7 @@
 use super::{Chain, Notifications, Rail};
 use crate::runtime::{Door, RailRow, Ships, intern, slot};
 use view_wire::methods::{
-    SlotDoorless, SlotRail, SlotRow, SlotShowing, SlotUnread, SlotUnreadItem,
+    SlotDoorless, SlotFace, SlotRail, SlotRow, SlotShowing, SlotUnread, SlotUnreadItem,
 };
 
 pub fn sidebar_of(chain: &Chain, rail: &Rail) -> Option<&'static str> {
@@ -19,14 +19,22 @@ pub fn publish_rail(chain: &str, rail: &Rail) {
     let views = || (rail.rows().iter()).filter(|row| row.ships == Ships::View);
     slot::publish_doorless(chain, doorless_of(views()));
     let rows = views()
-        .map(|row| SlotRow {
-            program: row.program.to_owned(),
-            label: row.label.clone(),
-            group: row.group.clone(),
-            badge: rail.badge(row.program),
-        })
+        .map(|row| told(row, rail.badge(row.program)))
         .collect();
     slot::publish_rail(chain, SlotRail { rows });
+}
+
+fn told(row: &RailRow, badge: i64) -> SlotRow {
+    SlotRow {
+        program: row.program.to_owned(),
+        label: row.label.clone(),
+        group: row.group.clone(),
+        badge,
+        face: Some(SlotFace {
+            icon: row.icon.clone(),
+            tint: row.tint,
+        }),
+    }
 }
 
 fn doorless_of<'a>(views: impl Iterator<Item = &'a RailRow>) -> SlotDoorless {
@@ -122,6 +130,29 @@ mod tests {
             told(named(Some("general"), Some("Chat")), general()),
             Some((true, String::new(), None))
         );
+    }
+
+    #[test]
+    fn a_program_still_loading_is_told_by_its_name_and_face() {
+        let row = RailRow {
+            program: "tasks",
+            label: "Tasks".into(),
+            icon: "icons/hammer.svg".into(),
+            tint: view_wire::manifest::Tint::Blue,
+            group: None,
+            description: String::new(),
+            note: Some(crate::runtime::Note::Loading),
+            ships: Ships::View,
+            prep: crate::runtime::Prep::Reading,
+            door: Door::Rail,
+        };
+        let face = SlotFace {
+            icon: row.icon.clone(),
+            tint: row.tint,
+        };
+        let told = told(&row, 3);
+        assert_eq!((told.label.as_str(), told.badge), ("Tasks", 3));
+        assert_eq!(told.face, Some(face));
     }
 
     #[test]

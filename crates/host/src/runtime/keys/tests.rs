@@ -9,6 +9,18 @@ fn call(changes: bool) -> Call {
     }
 }
 
+fn disk(chain: &str) -> Disk {
+    Disk {
+        file: store::scratch_file("chat"),
+        chain: chain.into(),
+        signer: "aa".into(),
+        device: Vec::new(),
+        program: "chat",
+        account: 1,
+        was: Vec::new(),
+    }
+}
+
 #[test]
 fn asks_read_as_their_requests() {
     let asked = methods::KeysAsk {
@@ -60,30 +72,14 @@ fn a_view_reaches_its_own_programs_member_alone() {
 fn an_ended_turn_frees_its_holder() {
     let member = Member::default();
     member.seat.blocking_lock().holder = Some(7);
-    let disk = Disk {
-        file: store::scratch_file("chat"),
-        chain: "dev#01".into(),
-        signer: "aa".into(),
-        device: Vec::new(),
-        program: "chat",
-        account: 1,
-        was: Vec::new(),
-    };
+    let disk = disk("dev#01");
     futures::executor::block_on(left(&member, &disk));
     assert_eq!(member.seat.blocking_lock().holder, None);
 }
 
 #[test]
 fn a_value_taken_out_of_the_members_store_is_gone() {
-    let disk = Disk {
-        file: store::scratch_file("chat"),
-        chain: "dev#01".into(),
-        signer: "aa".into(),
-        device: Vec::new(),
-        program: "chat",
-        account: 1,
-        was: Vec::new(),
-    };
+    let disk = disk("dev#01");
     let kept = |name| futures::executor::block_on(disk.kept(name)).unwrap();
     for name in ["mls/a", "mls/b"] {
         futures::executor::block_on(disk.keep(name, vec![1, 2])).unwrap();
@@ -91,4 +87,24 @@ fn a_value_taken_out_of_the_members_store_is_gone() {
     futures::executor::block_on(disk.remove("mls/a")).unwrap();
     assert_eq!(kept("mls/a"), None);
     assert_eq!(kept("mls/b"), Some(vec![1, 2]));
+}
+
+#[test]
+fn what_a_member_lends_is_the_devices_once_it_is_answered_and_a_refusal_is_said() {
+    let locked = disk(contract::testing::LENDS_NOTHING);
+    let disk = disk("lent#01");
+    futures::executor::block_on(async {
+        disk.lend(vec![7], Some(vec![1])).await.unwrap();
+        disk.lend(vec![7], None).await.unwrap();
+        let refused = locked.lend(vec![7], None).await.unwrap_err();
+        assert_eq!(refused.code, refusal::HOST_FAULT);
+    });
+    let lent = |reader| Lent {
+        chain: "lent#01".into(),
+        account: 1,
+        group: vec![7],
+        reader,
+    };
+    let told = contract::testing::lent_for_test("lent#01");
+    assert_eq!(told, [lent(Some(vec![1])), lent(None)]);
 }

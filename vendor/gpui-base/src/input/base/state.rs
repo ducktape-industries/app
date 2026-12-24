@@ -3502,6 +3502,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             restrict_to_axis: true,
             concurrent: false,
             pans: false,
+            first_rest: px(0.),
             grows: false,
         }
     }

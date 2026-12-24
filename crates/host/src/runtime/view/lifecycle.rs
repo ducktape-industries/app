@@ -69,6 +69,12 @@ impl View {
         let logged = |hash: Option<&[u8; 32]>, state: &str, reason: &str| {
             log_source(program, hash, state, generation, reason);
         };
+        let says = |manifest: Option<&str>| {
+            let moved = lock(mounted).says(generation, program, asked_of, manifest);
+            if let Some(network) = asked_of.on.get().filter(|_| moved) {
+                network.faces.keep(asked_of);
+            }
+        };
         let instance = lock(mounted).instance;
         if let Some(path) = view_override(program) {
             let reason = format!("DUCKTAPE_VIEWS_DIR developer override: {}", path.display());
@@ -77,7 +83,7 @@ impl View {
             let bytes = std::fs::read(&path).map_err(|error| {
                 before_any_candidate(Failure::Refused(words::failed_at(&shown, error)))
             })?;
-            list_view(program, &asked_of.chain, &bytes);
+            says(Some(manifest_text(&bytes).unwrap_or_default()));
             let runner = crate::contract::runner();
             // a compile apart reads the developer's file itself
             let code = Code {
@@ -155,6 +161,7 @@ impl View {
             logged(Some(&hash), "Missing", "");
             timing.hash = Some(hash);
             timing.outcome = "Missing";
+            says(None);
             return Ok(Loaded::Empty);
         };
         timing.blob = from;
@@ -177,8 +184,8 @@ impl View {
         }
         // the bytes are here: the rail and Home list the program by its
         // manifest before any of its code is compiled
-        let listing = list_view(program, &asked_of.chain, &view_bytes);
-        show(Slot::Listed(Box::new(listing.clone())));
+        says(Some(manifest_text(&view_bytes).unwrap_or_default()));
+        show(Slot::Listed);
         let outcome: Result<Loaded, Failure> = async {
             // a view drawn of other code: this deployment replaces it, on
             // the seat's own thread once the code is prepared (`Mounted::swap`)
@@ -193,7 +200,7 @@ impl View {
             if swap {
                 timing.path = "swap";
             }
-            show(Slot::Compiling(Box::new(listing)));
+            show(Slot::Compiling);
             let compiled = Instant::now();
             waits_for_code.store(true, Ordering::Relaxed);
             let runner = crate::contract::runner();
@@ -934,7 +941,8 @@ impl View {
         let (code, _held) =
             futures::executor::block_on(prepared).map_err(|failure| failure.to_string())?;
         let mut view = Self::instantiate(network, program, runner, code, shown)?;
-        view.listing = list_view(program, &view.connection.chain, bytes);
+        let manifest = manifest_text(bytes).unwrap_or_default();
+        view.listing = list_face(program, &view.connection.chain, manifest);
         view.init(shown)?;
         Ok(view)
     }
