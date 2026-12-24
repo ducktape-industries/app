@@ -129,9 +129,8 @@ value it moves, and a layer draws only for the entities it observes:
 
 A mark that repeats for as long as it stands (the loading circle,
 `motion::loading_circle`; the status dot's breath while the node is reached for,
-`status_bar::pulse`; the app's mark in the middle and a network's in its place
-while the network is asked for, `render::mark_in_the_middle` and
-`render::breathing`; the phone's ring round a program being prepared)
+`status_bar::pulse`; a network's mark in its place while the network is asked
+for, `render::breathing`; the phone's ring round a program being prepared)
 is painted under a motion the window's scene plays (`PlayedExt::played`,
 `Window::with_motion`, `vendor/gpui-pre/README.ducktape.md`): each display
 frame moves that mark's primitives and presents, and no layer renders. A

@@ -313,13 +313,7 @@ impl EmptyPane {
             .into_any_element()
     }
 
-    fn mark_body(
-        &self,
-        programs: &ProgramsDrawn,
-        ink: &Ink,
-        window: &Window,
-        cx: &App,
-    ) -> AnyElement {
+    fn mark_body(&self, programs: &ProgramsDrawn, ink: &Ink, cx: &App) -> AnyElement {
         let t = Tongue::of(cx);
         let why = programs.why(t);
         let said = match &why {
@@ -327,15 +321,7 @@ impl EmptyPane {
             None => t.says("Connecting", "연결하는 중"),
         };
         let words = why.map(|why| self.why_unread(why, ink, t));
-        ducktape_host::render::mark_in_the_middle(
-            said,
-            words,
-            &self.landing,
-            programs.motion,
-            window,
-            cx,
-        )
-        .into_any_element()
+        ducktape_host::render::mark_in_the_middle(said, words, &self.landing).into_any_element()
     }
 
     fn why_unread(&self, (why, next): (Words, Words), ink: &Ink, t: Tongue) -> AnyElement {
@@ -582,7 +568,7 @@ impl Render for EmptyPane {
         if let Place::Desk { stage, .. } = &self.place {
             if programs.unlisted() {
                 stage.cleared();
-                return self.mark_body(&programs, &ink, window, cx);
+                return self.mark_body(&programs, &ink, cx);
             }
             return Self::desk_body(stage, &programs, &ink, Tongue::of(cx));
         }

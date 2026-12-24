@@ -74,7 +74,7 @@ fn home_whose_programs_were_not_read_says_so_and_reads_them_again(cx: &mut TestA
         cx.update(ducktape_host::render::draw_frame);
         cx.debug_bounds(what)
     };
-    let breathes = |cx: &mut VisualTestContext| {
+    let moves = |cx: &mut VisualTestContext| {
         cx.executor()
             .advance_clock(std::time::Duration::from_millis(300));
         cx.update(|window, cx| window.simulate_motion(cx))
@@ -83,10 +83,7 @@ fn home_whose_programs_were_not_read_says_so_and_reads_them_again(cx: &mut TestA
         at("app-mark/place", cx).is_some(),
         "the network's mark twice"
     );
-    assert!(
-        !breathes(cx),
-        "the mark breathes over why it cannot connect"
-    );
+    assert!(!moves(cx), "the mark moves over why it cannot connect");
     let asked = shared.net.network.checked();
     shared.net.network.deployments_checked();
     shared.rail.update(cx, |rail, cx| _ = rail.refresh(cx));
@@ -99,7 +96,7 @@ fn home_whose_programs_were_not_read_says_so_and_reads_them_again(cx: &mut TestA
     tap("home/again", cx);
     assert_eq!(shared.net.network.checked(), asked + 2);
     assert!(at("home/again", cx).is_none(), "the press shows nothing");
-    assert!(breathes(cx), "the mark is still while it is tried");
+    assert!(!moves(cx), "the mark moves while it is tried");
     assert_eq!(at("app-mark", cx), mark, "the mark moved as the words went");
     shared.rail.update(cx, |rail, cx| {
         rail.read_off(Roster::unlisted("no route"), cx)

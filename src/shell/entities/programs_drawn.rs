@@ -11,7 +11,6 @@ use std::collections::BTreeMap;
 #[derive(Clone, PartialEq)]
 pub(crate) struct ProgramsDrawn {
     pub(crate) dark: bool,
-    pub(crate) motion: bool,
     pub(crate) rows: Vec<RailRow>,
     pub(crate) list: ProgramList,
     pub(crate) badges: BTreeMap<&'static str, i64>,
@@ -45,7 +44,6 @@ impl ProgramsSources {
         let prefs = reads.read(&self.prefs).get();
         ProgramsDrawn {
             dark: prefs.dark(),
-            motion: prefs.motion,
             rows: rail.rows().to_vec(),
             list: rail.list(),
             badges: rail.badges().clone(),

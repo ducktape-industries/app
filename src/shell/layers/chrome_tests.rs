@@ -134,9 +134,7 @@ fn a_desk_whose_programs_were_not_read_says_why_once_and_its_panes_come_back(
 }
 
 #[gpui_kit::test]
-fn a_press_on_try_again_leaves_the_mark_breathing_alone_until_it_failed_again(
-    cx: &mut TestAppContext,
-) {
+fn a_press_on_try_again_leaves_the_mark_alone_until_it_failed_again(cx: &mut TestAppContext) {
     let (app, _, _, mut native) = console(cx);
     listed(&app, Roster::unlisted("no route"), &mut native);
     assert!(!moves(&app, &mut native), "still: it is not being tried");
@@ -153,7 +151,10 @@ fn a_press_on_try_again_leaves_the_mark_breathing_alone_until_it_failed_again(
     assert_eq!(times_away_is_said(&mut native), 0, "{shown:?}");
     assert!(!named(&shown, "Try again"), "{shown:?}");
     assert!(named(&shown, "Connecting"), "{shown:?}");
-    assert!(moves(&app, &mut native), "the press shows nothing");
+    assert!(
+        moves(&app, &mut native),
+        "the dot is still while it is tried"
+    );
     assert_eq!(native.debug_bounds("app-mark"), mark, "the mark moved");
     assert!(!drawn_pane(0, &mut native), "a frame with nothing in it");
     listed(&app, Roster::unlisted("no route"), &mut native);
@@ -162,7 +163,7 @@ fn a_press_on_try_again_leaves_the_mark_breathing_alone_until_it_failed_again(
 }
 
 #[gpui_kit::test]
-fn the_dot_says_what_the_mark_on_the_desk_does(cx: &mut TestAppContext) {
+fn the_dot_says_what_stands_on_the_desk(cx: &mut TestAppContext) {
     let (app, _, _, mut native) = console(cx);
     listed(&app, Roster::unlisted("no route"), &mut native);
     let refused = Link::Disconnected(Phrase::as_is("node answered 403: forbidden"));

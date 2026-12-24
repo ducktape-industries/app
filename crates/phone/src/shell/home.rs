@@ -684,14 +684,7 @@ pub fn home(
                 None => t.says("Connecting", "연결하는 중"),
             };
             let words = why.map(|why| why_not_listed(why, palette, cx));
-            let mark = ducktape_host::render::mark_in_the_middle(
-                said,
-                words,
-                &shown.landing,
-                true,
-                window,
-                cx,
-            );
+            let mark = ducktape_host::render::mark_in_the_middle(said, words, &shown.landing);
             body.flex().flex_col().child(mark)
         }
     };

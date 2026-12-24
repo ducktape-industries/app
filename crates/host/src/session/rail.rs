@@ -228,7 +228,7 @@ impl Rail {
         self.rows.is_empty() && self.list.says_away(link)
     }
 
-    /// `link` as a window says it. Where the mark stands: tried while it breathes, lost while it is still.
+    /// `link` as a window says it. Where the mark stands: tried while it stands alone, lost while it is over why.
     /// In use: whatever the app leaves by itself is one thing, the node reached for again.
     pub fn link_shown(&self, link: &super::Link) -> super::Link {
         use super::Link;

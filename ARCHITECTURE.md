@@ -408,17 +408,16 @@ waits for the mark.
 
 While no program is listed yet, the app's own mark stands in the programs'
 place, in the middle of the desk or of the phone's Home
-(`crates/host/src/render/app_mark.rs`). It breathes alone while the app waits
-for the first read, or for the one a person asked for with Try again
-(`ProgramList::Coming`, `ProgramList::AskedAgain`). Where a read failed it is
-still, over why and Try again; the app's own later reads move nothing there,
-so a screen at rest stays at rest. From that failure until a read lists the
-programs (`Rail::unread`), the network's place on the rail or in the phone's
-header is an empty outline, the bar says nothing, nothing stands over the
-page, and the panes that show a program are off the desk
-(`Layout::on_the_desk`, `src/ui/layout.rs`, which alone answers what is drawn,
-covered and in front). The panes are back once a read lists the programs; the
-app's own (Settings, Help, a file) stay throughout.
+(`crates/host/src/render/app_mark.rs`). It never moves there. It stands alone
+while the app waits for the first read, or for the one a person asked for with
+Try again (`ProgramList::Coming`, `ProgramList::AskedAgain`), and over why and
+Try again where a read failed; the app's own later reads change nothing there.
+From that failure until a read lists the programs (`Rail::unread`), the
+network's place on the rail or in the phone's header is an empty outline, the
+bar says nothing, nothing stands over the page, and the panes that show a
+program are off the desk (`Layout::on_the_desk`, `src/ui/layout.rs`, which
+alone answers what is drawn, covered and in front). The panes are back once a
+read lists the programs; the app's own (Settings, Help, a file) stay throughout.
 
 In use, a node that is away is quiet words beside the network's name or the
 bar's dot and no more: the app reaches for it again by itself, whether the node

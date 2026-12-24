@@ -1,6 +1,6 @@
-//! The app's own mark as both shells stand it in the middle of a screen that has nothing to show, still over why the
-//! network cannot be reached, its own place outlined and empty meanwhile; and the breath every mark of a network takes
-//! while the network is asked for. Its shapes are `assets/icon.svg`'s, painted in the file's units.
+//! The app's own mark as both shells stand it in the middle of a screen that has nothing to show, always still, over
+//! why the network cannot be reached, its own place outlined and empty meanwhile; and the breath a network's mark takes
+//! in its place while the network is asked for. Its shapes are `assets/icon.svg`'s, painted in the file's units.
 use super::opening::Landing;
 use crate::a11y;
 use gpui_kit::accesskit::Live;
@@ -36,20 +36,15 @@ const OVER_THE_WORDS: f32 = 28.;
 const BREATH: Duration = Duration::from_millis(2400);
 const BREATH_DEEP: f32 = 0.045;
 
-/// The mark still over `words`, breathing where there are none, and heard as `said`.
+/// The mark, still, over `words` where there are any, and heard as `said`.
 pub fn mark_in_the_middle(
     said: crate::locale::Words,
     words: Option<AnyElement>,
     landing: &Landing,
-    moves: bool,
-    window: &Window,
-    cx: &App,
 ) -> Stateful<Div> {
     let mark = app_mark(px(IN_THE_MIDDLE))
         .debug_selector(|| "app-mark".to_owned())
         .child(landing.in_the_middle());
-    let breathes = words.is_none() && moves;
-    let mark = breathing(mark.into_any_element(), breathes, window, cx);
     let under = words.map(|words| {
         let hung = div()
             .w_full()
@@ -150,6 +145,56 @@ fn breath(at: Bounds<Pixels>, window: &Window) -> PaintMotion {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui_kit::{Context, Render, TestAppContext};
+
+    enum Shows {
+        InTheMiddle { why: bool },
+        InItsPlace,
+    }
+
+    impl Render for Shows {
+        fn render(
+            &mut self,
+            window: &mut Window,
+            cx: &mut Context<Self>,
+        ) -> impl gpui_kit::IntoElement {
+            let shown = match *self {
+                Shows::InTheMiddle { why } => {
+                    let said = crate::locale::Tongue::English.says("Connecting", "연결하는 중");
+                    let words = why.then(|| div().child("why").into_any_element());
+                    mark_in_the_middle(said, words, &Landing::default()).into_any_element()
+                }
+                Shows::InItsPlace => {
+                    breathing(app_mark(px(36.)).into_any_element(), true, window, cx)
+                }
+            };
+            div().size_full().child(shown)
+        }
+    }
+
+    #[gpui_kit::test]
+    fn the_mark_in_the_middle_never_moves_and_a_networks_does_while_it_is_asked_for(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(gpui_kit::init);
+        cx.update(|cx| cx.set_reduce_motion(false));
+        let (shows, cx) = cx.add_window_view(|_, _| Shows::InItsPlace);
+        cx.update(|window, _| window.activate_window());
+        let mut moves = |what: Shows| {
+            shows.update(cx, |shows, cx| {
+                *shows = what;
+                cx.notify();
+            });
+            cx.run_until_parked();
+            cx.update(crate::render::draw_frame);
+            cx.executor().advance_clock(Duration::from_millis(300));
+            cx.update(|window, cx| window.simulate_motion(cx))
+        };
+        assert!(moves(Shows::InItsPlace));
+        for why in [false, true] {
+            assert!(!moves(Shows::InTheMiddle { why }), "over words: {why}");
+        }
+    }
 
     #[test]
     fn the_mark_is_the_apps_icon() {
