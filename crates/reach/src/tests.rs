@@ -173,11 +173,26 @@ async fn home(context: &runtime::Context, internet: &Internet) -> Home {
     });
     member.coordinate(seats(&pass.signed.access.coordinators));
     member.linked(&meeting.public_key()).await;
+    held(&member, &meeting.public_key()).await;
     Home {
         invite: pass.write(),
         member,
         _coordinator: coordinator,
     }
+}
+
+/// Returns once `meeting` holds its end of `member`'s link: it has answered what `member` asked over
+/// it, for a key linked to nobody. Until then it tells a device that no such node is linked.
+async fn held(member: &Halo, meeting: &PublicKey) {
+    let absent = PrivateKey::from_seed(ABSENT).public_key();
+    member.peer([Seat {
+        key: absent.clone(),
+        halo: None,
+        https: None,
+        validator: false,
+    }]);
+    let answered = member.sought(&absent).await;
+    assert_eq!(answered, Err(vec![(meeting.clone(), Unmet::Unlinked)]));
 }
 
 /// A device that holds nothing of the node but the text of its invite.
@@ -203,6 +218,7 @@ fn invited(home: &Home) -> Node {
 }
 
 const DEVICE: u64 = 3;
+const ABSENT: u64 = 4;
 
 /// How many streams a node's own halo lane keeps waiting unless its owner says otherwise.
 const WAITING: usize = 64;
