@@ -37,7 +37,7 @@ fn doorless_of<'a>(views: impl Iterator<Item = &'a RailRow>) -> SlotDoorless {
     SlotDoorless { programs }
 }
 
-pub fn publish_unread(chain: &str, notifications: &Notifications) {
+pub fn publish_unread(notifications: &Notifications) {
     let items = (notifications.unread_items().into_iter())
         .map(|item| SlotUnreadItem {
             program: item.program,
@@ -47,7 +47,7 @@ pub fn publish_unread(chain: &str, notifications: &Notifications) {
             posted: u64::try_from(item.posted).unwrap_or(0),
         })
         .collect();
-    slot::publish_unread(chain, SlotUnread { items });
+    slot::publish_unread(notifications.chain(), SlotUnread { items });
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

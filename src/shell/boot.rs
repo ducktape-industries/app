@@ -4,6 +4,7 @@
 
 use super::entities::{self, Entities, Posted};
 use super::{Launch, keys};
+use ducktape_host::contract::Signal;
 use futures::StreamExt as _;
 use futures::channel::mpsc::UnboundedReceiver;
 use gpui_kit::AsyncApp;
@@ -21,10 +22,24 @@ pub(crate) fn entities(shared: ducktape_host::session::Shared, cx: &mut gpui_kit
 
 pub(crate) fn hear(
     entities: &Entities,
+    signals: async_channel::Receiver<Signal>,
     mut consent: UnboundedReceiver<()>,
     mut posted: UnboundedReceiver<Posted>,
     cx: &mut gpui_kit::App,
 ) {
+    let nets = entities.nets.downgrade();
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        while let Ok(signal) = signals.recv().await {
+            let Signal::Lifecycle(phase) = signal else {
+                continue;
+            };
+            let told = nets.update(cx, |nets, cx| nets.lifecycle(phase, cx));
+            if told.is_err() {
+                break;
+            }
+        }
+    })
+    .detach();
     let consent_windows = entities.windows.downgrade();
     cx.spawn(async move |cx: &mut AsyncApp| {
         while consent.next().await.is_some() {
@@ -95,7 +110,7 @@ pub(crate) fn web(
     let (host, inbound) = ducktape_host::start::start(boot, cx);
     let shared = host.shared.clone();
     let entities = entities(host.shared, cx);
-    hear(&entities, host.consent, posted, cx);
+    hear(&entities, host.signals, host.consent, posted, cx);
     entities::Windows::forget_closed(&entities.windows, cx);
     let launch = Launch {
         args,

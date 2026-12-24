@@ -723,6 +723,14 @@ impl Carried {
         self.changed.insert(key);
         true
     }
+
+    fn take_of_another(&mut self, chain: &str) -> Vec<Arc<Entry>> {
+        let strays = |(_, copy): &mut (u64, Arc<Entry>)| names_another(&copy.link, chain);
+        let strays = self.copies.extract_if(.., strays);
+        let (keys, strays): (Vec<u64>, Vec<_>) = strays.unzip();
+        self.changed.extend(keys);
+        strays
+    }
 }
 
 /// A chain's journal on disk: how many records it holds, and whether its next write must be whole.
@@ -784,11 +792,19 @@ pub(crate) struct Log {
 }
 
 impl Log {
-    pub(crate) fn of(network: &str) -> Self {
-        Self::read(log_path(network))
+    /// `chain`'s log off the disk, less what was carried into it of another network.
+    pub(crate) fn of(chain: &str, path: Option<PathBuf>) -> Self {
+        let mut log = Self::read(path);
+        for stray in log.carried.take_of_another(chain) {
+            let row = log.rows.get(stray.id);
+            if row.is_some_and(|row| row.link == stray.link) {
+                log.rows.remove(stray.id);
+            }
+        }
+        log
     }
 
-    pub(crate) fn read(path: Option<PathBuf>) -> Self {
+    fn read(path: Option<PathBuf>) -> Self {
         let Some(path) = path else {
             return Log::default();
         };
@@ -1324,6 +1340,11 @@ pub(super) fn message_of(link: &str) -> Option<(String, u64)> {
     let tail: Vec<&str> = link.tail.iter().map(String::as_str).collect();
     let (at, seq) = conversations::link::of(&tail)?;
     Some((conversations::link::path(&at, None).join("/"), seq?))
+}
+
+/// Whether `link` is of another network than `chain`.
+pub(super) fn names_another(link: &str, chain: &str) -> bool {
+    ducklink::Link::parse(link).is_ok_and(|link| link.chain.to_string() != chain)
 }
 
 pub(super) fn read_at(

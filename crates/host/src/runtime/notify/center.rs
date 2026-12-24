@@ -6,7 +6,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
-use super::chain_log::{Banners, Log, message_of, place_of, program_of, read_at};
+use super::chain_log::{
+    Banners, Log, log_path, message_of, names_another, place_of, program_of, read_at,
+};
 use super::reads::Subject;
 use super::settings::{OpensIn, Permission, Settings};
 use crate::runtime::WindowKey;
@@ -53,15 +55,13 @@ pub struct Notice {
 }
 
 impl Notice {
-    /// Its id in a phone OS's list (APNs's collapse id, a local
-    /// notification's identifier, Android's notification tag), whoever
-    /// raises it there: the same tag and link, the same notice, which
-    /// replaces itself; any other stands beside it. Always hashed: 64
-    /// bytes, APNs's limit, and a header value whatever the program's tag
-    /// holds.
+    /// The id its banner stands under in an OS's list, raised by this device:
+    /// the same tag and link of the same network, the same notice, which
+    /// replaces itself; any other stands beside it. Always hashed, so it is
+    /// one short word whatever the program's tag holds.
     pub fn os_id(&self) -> String {
         use sha2::Digest as _;
-        let digest = sha2::Sha256::digest(format!("{}\n{}", self.tag, self.link));
+        let digest = sha2::Sha256::digest(format!("{}\n{}\n{}", self.chain, self.tag, self.link));
         digest.iter().map(|byte| format!("{byte:02x}")).collect()
     }
 
@@ -325,7 +325,7 @@ impl Center {
     /// `chain`'s log held from now on, read off disk the first time.
     pub fn hold(&mut self, chain: &str) {
         if !self.holds(chain) {
-            self.bring_in(chain, Log::of(chain));
+            self.bring_in(chain, Log::of(chain, log_path(chain)));
         }
     }
 
@@ -566,9 +566,12 @@ impl Center {
     /// as new or newer (an earlier read of the OS's notices, or this device's
     /// own run of the notifier since) or is unread and says the same; opened,
     /// that row is read. A blocked program's is dropped, as its post is; so
-    /// is one whose link is no `duck://` link, and one under a tag that is
-    /// not the program's. Written now: no view's redraw follows it. Whether
-    /// the log moved.
+    /// is one whose link is no `duck://` link, one under a tag that is
+    /// not the program's, and one not logged yet whose link is of another
+    /// network than its chain: a notice carried here goes in the log of the
+    /// network it came from alone, and the program's own post is what logs
+    /// one that links elsewhere. Written now: no view's redraw follows it.
+    /// Whether the log moved.
     pub fn carried(&mut self, settings: &Settings, notice: &Notice, at: i64, opened: bool) -> bool {
         let program = notice.program.as_str();
         let chain = notice.chain.as_str();
@@ -610,6 +613,7 @@ impl Center {
                 }
                 log.rows.change(id, |entry| entry.read = true);
             }
+            None if names_another(&notice.link, chain) => return false,
             None => {
                 log.expire(at);
                 let folded = row
@@ -1131,7 +1135,7 @@ impl Center {
 
     #[cfg(test)]
     pub(super) fn open_log(&mut self, network: &str, path: Option<PathBuf>) {
-        self.bring_in(network, Log::read(path));
+        self.bring_in(network, Log::of(network, path));
     }
 
     /// The device's own rows off disk, as the host starts:

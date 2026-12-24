@@ -135,7 +135,7 @@ fn booted(
         cx,
     );
     crate::os::install_inbound(inbound);
-    let consent = host.consent;
+    let (signals, consent) = (host.signals, host.consent);
     let entities = super::boot::entities(host.shared, cx);
     let (tray, mut tray_events) = crate::tray::init(&entities, cx);
     let windows = entities.windows.clone();
@@ -202,7 +202,7 @@ fn booted(
         }
     })
     .detach();
-    super::boot::hear(&entities, consent, posted, cx);
+    super::boot::hear(&entities, signals, consent, posted, cx);
     let (tray_windows, tray_item) = (windows.downgrade(), tray.downgrade());
     cx.spawn(async move |cx: &mut AsyncApp| {
         while let Some(id) = tray_events.next().await {

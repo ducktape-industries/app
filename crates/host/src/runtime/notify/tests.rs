@@ -19,8 +19,10 @@ mod read_parts;
 mod reads;
 
 const CHAIN: &str = "";
-const DEV: &str = "dev";
+const DEV: &str = "test#12345678";
 const POND: &str = "duckpond#725bcad1";
+const POND_MESSAGE: &str =
+    "duck://duckpond-725bcad1/@ducktape-industries/conversations/chat/room/r1/7";
 
 fn post(title: &str, tag: &str) -> Notification {
     Notification {
@@ -419,7 +421,7 @@ fn a_log_cut_short_keeps_every_whole_record_and_is_written_whole_next() {
     assert_eq!(titles(stored_rows(&path)), ["old"]);
 
     let mut reopened = Center::default();
-    reopened.open_log("dev", Some(path.clone()));
+    reopened.open_log(DEV, Some(path.clone()));
     reopened.post(DEV, &silent, "chat", "Chat", post("new", ""), 3);
     flushed(&mut reopened, &path);
     assert_eq!(titles(stored_rows(&path)), ["old", "new"]);
@@ -439,7 +441,7 @@ fn an_unreadable_log_is_not_saved_over() {
     let silent = settings(Some(Permission::Silent));
     let _off = crate::perf::off_for_test();
     let mut center = Center::default();
-    center.open_log("dev", Some(path.clone()));
+    center.open_log(DEV, Some(path.clone()));
     center.post(DEV, &silent, "chat", "Chat", post("old", ""), 1);
     flushed(&mut center, &path);
     if !crate::backend::unreadable_for_test(&path) {
@@ -447,7 +449,7 @@ fn an_unreadable_log_is_not_saved_over() {
     }
 
     let mut reopened = Center::default();
-    reopened.open_log("dev", Some(path.clone()));
+    reopened.open_log(DEV, Some(path.clone()));
     reopened.post(DEV, &silent, "chat", "Chat", post("new", ""), 2);
     flushed(&mut reopened, &path);
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
@@ -475,7 +477,7 @@ fn the_quit_drain_waits_for_a_queued_log_write() {
     let path = dir.path().join("dev.jsonl");
     let _off = crate::perf::off_for_test();
     let mut center = Center::default();
-    center.open_log("dev", Some(path.clone()));
+    center.open_log(DEV, Some(path.clone()));
     let release = crate::runtime::kernel::tests::held(&path.to_string_lossy());
     let silent = settings(Some(Permission::Silent));
     center.post(DEV, &silent, "chat", "Chat", post("last", ""), 1);
@@ -500,7 +502,7 @@ fn quitting_hands_the_log_over_before_it_drains() {
     let path = dir.path().join("dev.jsonl");
     let _off = crate::perf::off_for_test();
     let center = CenterHandle::default();
-    center.lock().open_log("dev", Some(path.clone()));
+    center.lock().open_log(DEV, Some(path.clone()));
     let silent = settings(Some(Permission::Silent));
     center
         .lock()
@@ -1056,7 +1058,7 @@ fn a_carried_notice_is_on_disk_for_the_next_launch() {
     let path = dir.path().join("dev.jsonl");
     let _off = crate::perf::off_for_test();
     let mut center = Center::default();
-    center.open_log("dev", Some(path.clone()));
+    center.open_log(DEV, Some(path.clone()));
     let silent = settings(Some(Permission::Silent));
     let kept = Notice {
         chain: DEV.into(),
@@ -1065,7 +1067,7 @@ fn a_carried_notice_is_on_disk_for_the_next_launch() {
     center.carried(&silent, &kept, 100, true);
     settled(&path);
     let mut relaunched = Center::default();
-    relaunched.open_log("dev", Some(path.clone()));
+    relaunched.open_log(DEV, Some(path.clone()));
     assert_eq!(rows_in(&relaunched, DEV), [("kept".into(), 1, true, 100)]);
     relaunched.post(DEV, &silent, "chat", "Chat", post("kept", "#room"), 160);
     assert_eq!(
@@ -1075,9 +1077,77 @@ fn a_carried_notice_is_on_disk_for_the_next_launch() {
     );
     flushed(&mut relaunched, &path);
     let mut again = Center::default();
-    again.open_log("dev", Some(path));
+    again.open_log(DEV, Some(path));
     again.post(DEV, &silent, "chat", "Chat", post("kept", "#room"), 170);
     assert_eq!(rows_in(&again, DEV), [("kept".into(), 2, false, 170)]);
+}
+
+#[test]
+fn a_carried_notice_goes_in_the_log_of_its_links_network_alone() {
+    let silent = settings(Some(Permission::Silent));
+    let mut center = Center::default();
+    for chain in [DEV, POND] {
+        center.open_log(chain, None);
+    }
+    let mislabelled = Notice {
+        chain: DEV.into(),
+        ..carried("ada mentioned you", "#room", POND_MESSAGE)
+    };
+    for opened in [false, true] {
+        assert!(!center.carried(&silent, &mislabelled, 100, opened));
+    }
+    assert_eq!(rows_in(&center, DEV), []);
+    let labelled = Notice {
+        chain: POND.into(),
+        ..mislabelled
+    };
+    assert!(center.carried(&silent, &labelled, 100, false));
+    let ada = |at| ("ada mentioned you".to_owned(), 1, false, at);
+    assert_eq!(rows_in(&center, POND), [ada(100)]);
+
+    let elsewhere = Notification {
+        link: POND_MESSAGE.into(),
+        ..post("ada mentioned you", "#room")
+    };
+    center.post(DEV, &silent, "chat", "Chat", elsewhere, 160);
+    assert_eq!(
+        rows_in(&center, DEV),
+        [ada(160)],
+        "a program's own notice links to any network"
+    );
+}
+
+#[test]
+fn a_log_opens_without_another_networks_notices_an_older_build_carried_into_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("dev.jsonl");
+    let _off = crate::perf::off_for_test();
+    let silent = settings(Some(Permission::Silent));
+    let mut older = Center::default();
+    older.open_log(POND, Some(path.clone()));
+    for (title, link, at) in [("ada", POND_MESSAGE, 100), ("bob", "", 110)] {
+        let notice = Notice {
+            chain: POND.into(),
+            ..carried(title, title, link)
+        };
+        assert!(older.carried(&silent, &notice, at, false));
+    }
+    let elsewhere = Notification {
+        link: format!("{POND_MESSAGE}0"),
+        ..post("cy", "cy")
+    };
+    older.post(POND, &silent, "chat", "Chat", elsewhere, 120);
+    flushed(&mut older, &path);
+
+    let kept = [("cy".into(), 1, false, 120), ("bob".into(), 1, false, 110)];
+    let mut updated = Center::default();
+    updated.open_log(DEV, Some(path.clone()));
+    assert_eq!(rows_in(&updated, DEV), kept);
+    assert_eq!(updated.unread(DEV), 2);
+    flushed(&mut updated, &path);
+    let mut on_disk = Center::default();
+    on_disk.open_log(POND, Some(path));
+    assert_eq!(rows_in(&on_disk, POND), kept, "the drop is on disk");
 }
 
 #[test]
@@ -1143,7 +1213,7 @@ fn the_hosts_rows_stand_beside_every_chains_in_a_file_of_their_own() {
         (HOST, "update/ready")
     );
 
-    center.open_log("dev", Some(chain.clone()));
+    center.open_log(DEV, Some(chain.clone()));
     let silent = settings(Some(Permission::Silent));
     center.post(DEV, &silent, "chat", "Chat", post("hi", ""), 20);
     assert_eq!(titles(&center, DEV), ["hi", "Ducktape 2 is ready."]);

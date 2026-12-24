@@ -160,6 +160,8 @@ call = ["av", "ducktape-host/call", "dep:ducktape-av", "dep:bzip2", "ducktape-av
 default = ["av", "call", "web"]
 
 [dependencies]
+# what the host hands on to the shell (`Host::signals`)
+async-channel = "2"
 ducktape-teardown = { path = "crates/teardown" }
 # whether each network's notices come to this device, for the page that says it; the browser's desk starts the registrar
 push = { package = "ducktape-push", path = "crates/push" }
@@ -274,7 +276,6 @@ node-home.workspace = true
 [dev-dependencies]
 # a program's words as a card test gives them
 describe.workspace = true
-async-channel = "2"
 # the host core's test helpers (`*_for_test`, `test_style`, the door)
 ducktape-host = { path = "crates/host", features = ["test-support"] }
 view-wire = { workspace = true, features = ["manifest", "scenario"] }

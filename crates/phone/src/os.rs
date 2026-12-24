@@ -483,6 +483,8 @@ pub(crate) fn show(woken: &wake::Woken) {
 thread_local! {
     /// What each [`withdraw_notices`] took out of the OS's list, in a test.
     pub static WITHDRAWN: std::cell::RefCell<Vec<(String, Vec<String>)>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// The payload of each banner this phone raised itself, in a test.
+    pub static BANNERED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 pub(crate) fn os_notices() -> async_channel::Receiver<OsNotice> {
@@ -725,7 +727,7 @@ impl ducktape_host::contract::Artifacts for PhoneArtifacts {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-struct PhoneBanners;
+pub(crate) struct PhoneBanners;
 
 #[cfg(not(target_arch = "wasm32"))]
 struct PhoneFiles;
@@ -839,7 +841,7 @@ impl Banners for PhoneBanners {
             _ => None,
         };
         let front = IN_FRONT.load(Ordering::Relaxed);
-        let Some(payload) = banner_payload(notice, row, &in_hand(), front) else {
+        let Some(payload) = banner_payload(notice, row, front) else {
             return false;
         };
         let show = || show_banner(&payload.to_string());
@@ -869,18 +871,13 @@ fn ring_of(notice: &Notice) -> Option<String> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn banner_payload(
-    notice: &Notice,
-    row: Option<i64>,
-    chain: &str,
-    front: bool,
-) -> Option<serde_json::Value> {
-    if !front || chain.is_empty() {
+fn banner_payload(notice: &Notice, row: Option<i64>, front: bool) -> Option<serde_json::Value> {
+    if !front {
         return None;
     }
     let mut payload = serde_json::json!({
         "kind": "banner",
-        "chain": chain,
+        "chain": notice.chain,
         "program": notice.program,
         "tag": notice.tag,
         "title": notice.title,
@@ -917,6 +914,8 @@ fn show_banner(payload: &str) -> bool {
     #[cfg(not(any(target_os = "ios", target_os = "android")))]
     {
         let _ = payload;
+        #[cfg(test)]
+        BANNERED.with(|bannered| bannered.borrow_mut().push(payload.to_owned()));
         false
     }
 }
@@ -1767,22 +1766,18 @@ mod tests {
             tag: "chat/#room".into(),
             program: "chat".into(),
             link: "duck://garage/chat/room/7".into(),
+            chain: "garage#1".into(),
             ..Notice::default()
         };
-        let payload = banner_payload(&notice, Some(100), "garage#1", true).expect("a banner");
+        let payload = banner_payload(&notice, Some(100), true).expect("a banner");
         let opened = OsNotice::of(&payload.to_string(), 101, false, true).expect("a notice");
-        assert_eq!((opened.notice.chain.as_str(), opened.at), ("garage#1", 100));
-        let carried = Notice {
-            chain: "garage#1".into(),
-            ..notice.clone()
-        };
-        assert_eq!(opened.notice, carried);
+        assert_eq!((&opened.notice, opened.at), (&notice, 100));
         assert_eq!(payload["id"], notice.os_id(), "not the push's id");
         let named = Notice {
             network: "garage".into(),
             ..notice.clone()
         };
-        let named = banner_payload(&named, Some(100), "garage#1", true).expect("a banner");
+        let named = banner_payload(&named, Some(100), true).expect("a banner");
         assert_eq!(
             (&named["title"], &named["network"]),
             (&"ada".into(), &"garage".into())
@@ -1813,21 +1808,16 @@ mod tests {
             Some(101)
         );
 
-        let rowless = banner_payload(&notice, None, "garage#1", true).expect("a banner");
+        let rowless = banner_payload(&notice, None, true).expect("a banner");
         assert_eq!(
             OsNotice::of(&rowless.to_string(), 101, false, true),
             None,
             "a banner with no row opened a row"
         );
         assert_eq!(
-            banner_payload(&notice, Some(100), "garage#1", false),
+            banner_payload(&notice, Some(100), false),
             None,
             "bannered behind"
-        );
-        assert_eq!(
-            banner_payload(&notice, Some(100), "", true),
-            None,
-            "bannered with no chain"
         );
     }
 
@@ -1896,8 +1886,7 @@ mod tests {
             .entries("garage#1")
             .next()
             .map(|row| (row.id, row.at));
-        let ours = raised
-            .and_then(|notice| banner_payload(&notice, row.map(|row| row.1), "garage#1", true));
+        let ours = raised.and_then(|notice| banner_payload(&notice, row.map(|row| row.1), true));
         if ours.is_some() {
             banners.push("ada, this phone's");
         }

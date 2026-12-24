@@ -80,6 +80,7 @@ use crate::runtime::devices::Allowed;
 use crate::runtime::notify::CenterHandle;
 use futures::channel::mpsc;
 use gpui_kit::{App, AppContext as _, AsyncApp, Entity};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 /// What every window draws from, whichever network it shows: the toast,
@@ -250,6 +251,15 @@ impl Net {
             teardown,
             halo,
         }
+    }
+
+    /// The app is on this network no more: its seats are placed nowhere and its node is let go, so nothing
+    /// of it runs on, whatever still holds it.
+    pub fn leave(&self, cx: &mut App) {
+        self.seats
+            .update(cx, |seats, cx| seats.place(BTreeMap::new(), cx));
+        self.session
+            .update(cx, |session, cx| session.disconnect(cx));
     }
 }
 

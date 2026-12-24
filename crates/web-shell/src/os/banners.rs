@@ -91,7 +91,7 @@ impl Banners for WebBanners {
         if permission() != Some(NotificationPermission::Granted) {
             return false;
         }
-        let tag = format!("{}/{}", notice.chain, notice.os_id());
+        let tag = notice.os_id();
         let replaced = STANDING.with(|standing| standing.borrow_mut().remove(&tag));
         if let Some(replaced) = replaced {
             replaced.banner.close();

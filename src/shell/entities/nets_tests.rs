@@ -2021,3 +2021,22 @@ fn a_guest_signs_in_on_the_network_it_visits_from(cx: &mut TestAppContext) {
     });
     assert!(asked, "the home network does not ask for its key");
 }
+
+#[gpui_kit::test]
+fn each_network_held_hears_the_app_go_behind_and_come_back(cx: &mut TestAppContext) {
+    use gpui_kit::AppLifecyclePhase::{Background, Foreground};
+    let Two { app, a, b, .. } = two("nets-lifecycle", cx);
+    let asked = [(a, "nets-a"), (b, "nets-b")].map(|(net, network)| {
+        let (source, asked) = source(move |_| Ok(node(network, 1)));
+        net.session.update(cx, |session, cx| {
+            let connected = session.get().clone();
+            session.seed_connected(connected, source, cx)
+        });
+        asked
+    });
+    for phase in [Background, Foreground] {
+        app.nets.update(cx, |nets, cx| nets.lifecycle(phase, cx));
+    }
+    cx.run_until_parked();
+    assert_eq!(asked.map(|asked| asked.get()), [1, 1]);
+}

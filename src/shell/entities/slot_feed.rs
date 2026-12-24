@@ -104,7 +104,7 @@ impl SlotFeed {
             }
             slot::publish_windows(&chain, front.map(number), shown);
             publish_rail(&chain, net.rail.read(cx));
-            publish_unread(&chain, net.notifications.read(cx));
+            publish_unread(net.notifications.read(cx));
         }
     }
 }

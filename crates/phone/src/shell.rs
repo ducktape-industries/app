@@ -267,12 +267,15 @@ fn withdraw_shown(chain: &str, entries: Vec<Arc<Entry>>, cx: &App) {
 
 /// A chain taken up opens its log: the OS's notices waiting for it go in.
 /// The chain in hand is published for the OS's own threads
-/// ([`crate::os::hold_chain`]) now and on each move of the session.
+/// ([`crate::os::hold_chain`]) now and on each move of the session, while
+/// `shared` is the network in hand.
 fn log_on_connect(shared: &Shared, cx: &mut App) {
     hold_chain(&shared.session, cx);
     cx.observe(&shared.session, |session, cx| {
-        hold_chain(&session, cx);
-        log_os_notices(cx);
+        if cx.global::<Phone>().shared.session == session {
+            hold_chain(&session, cx);
+            log_os_notices(cx);
+        }
     })
     .detach();
 }
@@ -345,7 +348,9 @@ fn hear_stack(shared: &Shared, stack: &Entity<Stack>, cx: &mut App) {
 }
 
 /// The phone holds one network: a node of another chain answering moves it
-/// to a network of that chain, and what held the one before takes it up.
+/// to a network of that chain, what held the one before takes it up, and
+/// the one before is left ([`ducktape_host::session::Net::leave`]): its
+/// programs post nothing here any more, and its pushes say what is new.
 fn hear_moves(shared: &Shared, cx: &mut App) {
     cx.subscribe(&shared.session, |_, there: &Elsewhere, cx| {
         let there = there.clone();
@@ -366,7 +371,7 @@ fn move_to(there: Elsewhere, cx: &mut App) {
     hear_stack(&shared, &stack, cx);
     hear_moves(&shared, cx);
     let phone = cx.global_mut::<Phone>();
-    phone.shared = shared.clone();
+    let left = std::mem::replace(&mut phone.shared, shared.clone()).net;
     phone.registrar = registrar;
     if let Some((handle, root)) = window.and_then(|(handle, root)| Some((handle, root.upgrade()?)))
     {
@@ -377,6 +382,7 @@ fn move_to(there: Elsewhere, cx: &mut App) {
             tracing::warn!(target: "ducktape::phone", %error, "the window did not take up the network it moved to");
         }
     }
+    left.leave(cx);
     net.session.update(cx, |session, cx| match there.answered {
         Some((source, status)) => session.connect_answered_by(there.origin, source, status, cx),
         None => session.connect(there.origin, cx),
@@ -575,8 +581,12 @@ fn handed_on(signal: Signal, cx: &mut App) {
                 root.update(cx, |_, cx| cx.notify());
             }
         }
+        Signal::Lifecycle(phase) => {
+            let session = cx.global::<Phone>().shared.session.clone();
+            session.update(cx, |session, cx| session.lifecycle(phase, cx));
+        }
         // the host consumes these
-        Signal::Lifecycle(_) | Signal::BannerClick(..) | Signal::Edit(_) => {}
+        Signal::BannerClick(..) | Signal::Edit(_) => {}
     }
 }
 
@@ -914,8 +924,8 @@ impl Root {
         let mut subscriptions = vec![
             cx.observe(&shared.rail, |root, _, cx| root.rail_moved(cx)),
             cx.observe(&sidebar, |root, _, cx| root.main_moved(cx)),
-            cx.observe(&shared.notifications, |root, notifications, cx| {
-                slot_feed::publish_unread(&root.chain(cx), notifications.read(cx))
+            cx.observe(&shared.notifications, |_, notifications, cx| {
+                slot_feed::publish_unread(notifications.read(cx))
             }),
             cx.observe(&stack, |root, _, cx| root.publish_window(cx)),
             cx.observe(&shared.screen, |root, _, cx| root.screen_moved(cx)),
@@ -1712,7 +1722,7 @@ impl Root {
         self.places_moved(cx);
         self.publish_window(cx);
         slot_feed::publish_rail(&chain, self.shared.rail.read(cx));
-        slot_feed::publish_unread(&chain, self.shared.notifications.read(cx));
+        slot_feed::publish_unread(self.shared.notifications.read(cx));
     }
 
     fn chain(&self, cx: &App) -> String {
@@ -3093,6 +3103,7 @@ mod tests {
     #[path = "https.rs"]
     mod https;
     mod korean;
+    mod moved;
     mod network_drawer;
     mod network_page;
     mod notice;

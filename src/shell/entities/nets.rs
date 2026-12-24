@@ -7,7 +7,8 @@ use crate::backend::NodeStatus;
 use ducktape_host::backend::{NetworkPlace, quickchat};
 use ducktape_host::session::{Derived, Reads, StatusSource, Visit};
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, EntityId, EventEmitter, Subscription, WeakEntity,
+    App, AppContext as _, AppLifecyclePhase, Context, Entity, EntityId, EventEmitter, Subscription,
+    WeakEntity,
 };
 use std::collections::BTreeMap;
 
@@ -124,6 +125,14 @@ impl Nets {
 
     pub(crate) fn held(&self) -> Vec<Net> {
         self.held.iter().map(|held| held.net.clone()).collect()
+    }
+
+    /// The app went behind or came back: each network held stops asking its node, or asks again.
+    pub(crate) fn lifecycle(&self, phase: AppLifecyclePhase, cx: &mut Context<Self>) {
+        for net in self.held() {
+            net.session
+                .update(cx, |session, cx| session.lifecycle(phase, cx));
+        }
     }
 
     pub(crate) fn slice(&self) -> Entity<Slice<Vec<Net>>> {
@@ -327,9 +336,7 @@ impl Nets {
         }
         self.held_moved(cx);
         for net in gone {
-            net.seats
-                .update(cx, |seats, cx| seats.place(BTreeMap::new(), cx));
-            net.session.update(cx, |session, cx| session.disconnect(cx));
+            net.leave(cx);
             cx.emit(NetsEvent::Dropped(net));
         }
     }

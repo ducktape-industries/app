@@ -6,15 +6,15 @@
 use crate::contract::{self, Boot, Inbound, Signal};
 use crate::disk::Unkept;
 use crate::runtime::notify::CenterHandle;
-use crate::session::{Session, Shared};
+use crate::session::Shared;
 use futures::channel::mpsc::UnboundedReceiver;
-use gpui_kit::{App, AsyncApp, WeakEntity};
+use gpui_kit::{App, AsyncApp};
 use tokio::sync::watch;
 
 /// What a shell draws from after `start`: the entities, the signals the
-/// host does not consume itself (`Back`, `InsetsChanged`, `MemoryWarning`),
-/// handed on for the shell's own windows to act on, and the consent
-/// queue's wake.
+/// host does not consume itself (`Back`, `InsetsChanged`, `MemoryWarning`,
+/// and `Lifecycle`, for the networks the shell holds), handed on for the
+/// shell to act on, and the consent queue's wake.
 pub struct Host {
     /// The entities every shell draws from.
     pub shared: Shared,
@@ -41,11 +41,11 @@ struct Process {
 /// opens the stores
 /// (the notification centre's device rows off disk, the roster the node's
 /// reads fill), makes the entities, and spawns the drain: `Lifecycle` to the
-/// session (the status poll stops in the background and resumes in
-/// front), `BannerClick` to the centre (`notify::clicked`, which opens
-/// through `Boot::open`), the rest to `Host::signals`; and the task that
-/// starts every view a load prepares on this thread
-/// (`runtime::serve_starts`), where every view is seated.
+/// runtime (whether the app is behind) and on to the shell, which tells the
+/// session of each network it holds, `BannerClick` to the centre
+/// (`notify::clicked`, which opens through `Boot::open`), the rest to
+/// `Host::signals`; and the task that starts every view a load prepares on
+/// this thread (`runtime::serve_starts`), where every view is seated.
 pub fn start(boot: Boot, cx: &mut App) -> (Host, Inbound) {
     let process = Process {
         consent: crate::runtime::consent::changes_channel(),
@@ -77,7 +77,7 @@ fn started(boot: Boot, process: Process, cx: &mut App) -> (Host, Inbound) {
     }
     let (inbound, signals) = Inbound::channel();
     let (to_shell, from_host) = async_channel::unbounded();
-    drain(signals, shared.session.downgrade(), to_shell, cx);
+    drain(signals, to_shell, cx);
     // every view a load parks is started on this thread, the seats'
     crate::runtime::serve_starts(cx);
     (
@@ -90,11 +90,10 @@ fn started(boot: Boot, process: Process, cx: &mut App) -> (Host, Inbound) {
     )
 }
 
-/// The one task that drains `Inbound` on the GPUI thread, until the
-/// session is gone.
+/// The one task that drains `Inbound` on the GPUI thread, as long as the
+/// app runs, whichever networks come and go.
 fn drain(
     signals: async_channel::Receiver<Signal>,
-    session: WeakEntity<Session>,
     to_shell: async_channel::Sender<Signal>,
     cx: &mut App,
 ) {
@@ -104,7 +103,8 @@ fn drain(
                 Signal::Lifecycle(phase) => {
                     // seats stop turning in the background and turn again
                     // in front (`Backgrounded`); the node's sockets and polls
-                    // close there and open again in front (`set_in_front`).
+                    // close there and open again in front (`set_in_front`,
+                    // and each network's session, which the shell tells).
                     // A scene the OS took back (iOS reclaims a background
                     // app's scene) is behind as well: in front again only
                     // when a scene comes to the front.
@@ -121,12 +121,7 @@ fn drain(
                     );
                     cx.update(|cx| cx.set_global(crate::runtime::Backgrounded(backgrounded)));
                     crate::runtime::set_in_front(!backgrounded);
-                    if session
-                        .update(cx, |session, cx| session.lifecycle(phase, cx))
-                        .is_err()
-                    {
-                        break;
-                    }
+                    let _ = to_shell.try_send(Signal::Lifecycle(phase));
                 }
                 Signal::BannerClick(click, activation) => {
                     crate::runtime::notify::clicked(click, activation)
@@ -252,10 +247,14 @@ mod tests {
         assert_eq!(*OPENED.lock().unwrap(), vec!["updates", "link"]);
         assert_eq!(backgrounded(cx), Some(true));
         assert!(matches!(host.signals.try_recv(), Ok(Signal::Back)));
+        assert!(matches!(
+            host.signals.try_recv(),
+            Ok(Signal::Lifecycle(gpui_kit::AppLifecyclePhase::Background))
+        ));
         assert!(matches!(host.signals.try_recv(), Ok(Signal::MemoryWarning)));
         assert!(
             host.signals.try_recv().is_err(),
-            "the click or the phase went to the shell too"
+            "the click went to the shell too"
         );
         inbound.send(Signal::Lifecycle(gpui_kit::AppLifecyclePhase::Foreground));
         cx.run_until_parked();
@@ -265,5 +264,25 @@ mod tests {
         inbound.send(Signal::Lifecycle(gpui_kit::AppLifecyclePhase::Disconnected));
         cx.run_until_parked();
         assert_eq!(backgrounded(cx), Some(true));
+    }
+
+    #[gpui_kit::test]
+    fn the_signals_go_on_once_the_network_it_started_on_is_gone(cx: &mut gpui_kit::TestAppContext) {
+        let (
+            Host {
+                shared, signals, ..
+            },
+            inbound,
+        ) = started_on_its_own(cx);
+        drop(shared);
+        cx.run_until_parked();
+        inbound.send(Signal::Lifecycle(gpui_kit::AppLifecyclePhase::Background));
+        inbound.send(Signal::Back);
+        cx.run_until_parked();
+        assert!(matches!(
+            signals.try_recv(),
+            Ok(Signal::Lifecycle(gpui_kit::AppLifecyclePhase::Background))
+        ));
+        assert!(matches!(signals.try_recv(), Ok(Signal::Back)));
     }
 }

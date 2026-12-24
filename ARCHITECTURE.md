@@ -319,7 +319,8 @@ of the one it left beneath the one shown (`Covered`): its views stay seated,
 hidden, and go on hearing, and coming back shows the same ones. They end when
 that window closes, when the network is left or forgotten, or when the layout
 gives every view a window of its own. A phone holds one network, so changing it
-there closes the views of the one left.
+there leaves the one before: its views close, its node is let go and its programs
+stop (`Net::leave`).
 
 A pane nobody sees is not drawn, and nothing else of it stops. Where one pane
 fills the desk (`Layout::covered`), and in a desk or a window that shows nothing,
@@ -334,6 +335,14 @@ sent opens as that tree arrives (`ViewTree::run_placed`), not as it is drawn.
 Where no pane fills the desk every window on it is drawn, under others or not;
 one wholly under others is told only that nobody sees it (`Layout::beneath`,
 `host.visible`), since what came into it is not read yet.
+
+A notice is of one network, from the program that posts it to the row a person
+reads, and carries that network's chain (`Notice::chain`). Whatever raises, files,
+counts, withdraws or opens one asks the notice, never which network is on screen:
+a banner is still in its queue, and an OS still lists it, after the person went to
+another network. What an OS hands back of its list goes in the log of the chain it
+says, and nowhere where its link is of another network (`Center::carried`). A list
+and its heading are read off one `Net`, whose chain never changes.
 
 How far a person read is one record for all of their devices, which the
 notifications role keeps and only those devices open. The notice centre
