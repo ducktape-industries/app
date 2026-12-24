@@ -1,12 +1,14 @@
 //! The one session (`/v1/session`) this process keeps to a node, whichever clients ask: every follow and
-//! every reader of the heads is on it, and it is open while any of them reads. A node that serves no
-//! follows on a session is not asked for one, and each follow of it is a socket of its own.
+//! every reader of the heads is on it, it is opened once for all that wait, and it is open while any of them
+//! reads. A node that serves no follows on a session says so once to all that wait, each then on its own socket.
 use std::collections::HashMap;
 use std::future::poll_fn;
-use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
+use std::pin::pin;
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 
 use ducktape_locale::{Both, Phrase, Tongue};
-use futures::future::{Either, select};
+use futures::channel::oneshot;
+use futures::future::{Either, FutureExt as _, Shared, WeakShared, select};
 use futures::{Stream, StreamExt as _};
 
 use crate::capabilities::{Capabilities, SESSION_FOLLOWS};
@@ -18,8 +20,14 @@ use crate::{Client, Error, Result, refusal, ws};
 
 #[derive(Default)]
 pub(crate) struct Session {
-    open: futures::lock::Mutex<Option<Open>>,
+    stands: Mutex<Stands>,
     pub(crate) lost: Arc<Lost>,
+}
+
+#[derive(Default)]
+struct Stands {
+    open: Option<Open>,
+    opening: Option<WeakShared<Opening>>,
 }
 
 /// The session as it stands, with what its node named when it was opened.
@@ -27,6 +35,17 @@ struct Open {
     follows: Follows,
     loss: Loss,
     capabilities: Capabilities,
+    /// Its reader until something asks on it, since a session nobody reads is over.
+    unasked: Option<Heads>,
+}
+
+/// What everyone who waits for the session is told, held by them alone: it is given up with the last of them.
+type Opening = oneshot::Receiver<Result<Opened>>;
+
+#[derive(Clone)]
+enum Opened {
+    Stands,
+    ServesNone(Capabilities),
 }
 
 /// Where a node of this session tells what is asked of it.
@@ -52,49 +71,94 @@ pub(crate) fn of(base: &str) -> Arc<Session> {
 }
 
 impl Session {
-    /// What `ask` holds on the session: the one that stands, with nothing asked of its node, else one opened
-    /// here once the node has said what it serves, which `client` then knows too. A node that does not say
-    /// is that error, never a node that serves no follows. Which way leads to the node is settled anew
-    /// before it is asked, as for any socket, so an address that moved to something else is not asked alone.
+    /// What `ask` holds on the session: the one that stands, with nothing asked of its node, else the one
+    /// everyone who finds none waits for together, opened once the node has said what it serves, which
+    /// `client` then knows too. A node that does not say is that error to all of them, never a node that
+    /// serves no follows.
     pub(crate) async fn on<Held>(
         &self,
         client: &Client,
         ask: impl Fn(&Follows, &Capabilities) -> Option<Held>,
     ) -> Result<On<Held>> {
-        let holds = |open: &Open| {
+        let holds = |open: &mut Open| {
             let held = ask(&open.follows, &open.capabilities)?;
+            open.unasked = None;
             client.heard_capabilities(open.capabilities.clone());
             Some(On::Session(held, open.loss.clone()))
         };
-        if let Some(held) = self.open.lock().await.as_ref().and_then(holds) {
-            return Ok(held);
-        }
-        client.http().lost(client.endpoint());
-        let capabilities = client.capabilities().await?;
-        if !capabilities.serves(SESSION_FOLLOWS) {
-            return Ok(On::Socket(capabilities));
-        }
-        let mut open = self.open.lock().await;
-        if let Some(held) = open.as_ref().and_then(holds) {
-            return Ok(held);
-        }
-        *open = None;
-        let url = ws(&client.url(route::SESSION));
-        let node = client.http().duplex(&url, None).await?;
-        let opened = Open {
-            follows: Follows::default(),
-            loss: Loss::default(),
-            capabilities,
+        let opening = {
+            let mut stands = self.stands();
+            if let Some(held) = stands.open.as_mut().and_then(holds) {
+                return Ok(held);
+            }
+            stands.opening(client)
         };
-        let held = holds(&opened).ok_or_else(|| Error::Transport(CLOSED.into()))?;
-        drop(rt::task::spawn(driven(
-            node,
-            opened.follows.clone(),
-            opened.loss.clone(),
-        )));
-        *open = Some(opened);
-        Ok(held)
+        let closed = || Error::Transport(CLOSED.into());
+        let opened = opening.await;
+        match opened.unwrap_or_else(|oneshot::Canceled| Err(closed()))? {
+            Opened::Stands => {
+                let held = self.stands().open.as_mut().and_then(holds);
+                held.ok_or_else(closed)
+            }
+            Opened::ServesNone(capabilities) => {
+                client.heard_capabilities(capabilities.clone());
+                Ok(On::Socket(capabilities))
+            }
+        }
     }
+
+    fn stands(&self) -> MutexGuard<'_, Stands> {
+        self.stands.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Stands {
+    /// The opening under way, or one begun here: one that has told its end is not joined.
+    fn opening(&mut self, client: &Client) -> Shared<Opening> {
+        let under_way = self.opening.as_ref().and_then(WeakShared::upgrade);
+        if let Some(opening) = under_way.filter(|opening| opening.peek().is_none()) {
+            return opening;
+        }
+        let (tell, opening) = oneshot::channel();
+        let opening = opening.shared();
+        self.opening = opening.downgrade();
+        drop(rt::task::spawn(opens(client.clone(), tell)));
+        opening
+    }
+}
+
+/// Opens the session for everyone who waits for it, unless the last of them is gone or the way to the node is
+/// told gone, which ends what is opening over it as it ends what is open.
+async fn opens(client: Client, mut tell: oneshot::Sender<Result<Opened>>) {
+    let gone = pin!(client.session.lost.next());
+    let opening = pin!(opened(&client));
+    let told = match select(opening, select(gone, tell.cancellation())).await {
+        Either::Left((told, _)) => told,
+        Either::Right(_) => return,
+    };
+    drop(tell.send(told));
+}
+
+/// Which way leads to the node is settled anew before it is asked, as for any socket, so an address that
+/// moved to something else is not asked alone.
+async fn opened(client: &Client) -> Result<Opened> {
+    client.http().lost(client.endpoint());
+    let capabilities = client.capabilities().await?;
+    if !capabilities.serves(SESSION_FOLLOWS) {
+        return Ok(Opened::ServesNone(capabilities));
+    }
+    let url = ws(&client.url(route::SESSION));
+    let node = client.http().duplex(&url, None).await?;
+    let (follows, loss) = (Follows::default(), Loss::default());
+    let open = Open {
+        unasked: follows.heads(),
+        follows: follows.clone(),
+        loss: loss.clone(),
+        capabilities,
+    };
+    drop(rt::task::spawn(driven(node, follows, loss)));
+    client.session.stands().open = Some(open);
+    Ok(Opened::Stands)
 }
 
 async fn driven((node, mut told): Duplex, follows: Follows, loss: Loss) {

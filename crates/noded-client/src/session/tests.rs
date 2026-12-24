@@ -2,7 +2,8 @@ use super::*;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use futures::SinkExt as _;
-use tokio::io::AsyncWriteExt as _;
+use futures::future::join_all;
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_tungstenite::tungstenite::Message;
 
@@ -15,6 +16,10 @@ const FOLLOWED: usize = 12;
 #[derive(Default)]
 struct Node {
     away: AtomicBool,
+    older: AtomicBool,
+    holds: AtomicBool,
+    held: tokio::sync::Notify,
+    lets_go: tokio::sync::Notify,
     asked: AtomicUsize,
     sessions: AtomicUsize,
     others: AtomicUsize,
@@ -46,6 +51,14 @@ async fn asked(stream: &TcpStream) -> String {
     }
 }
 
+/// Reads the request `stream` holds: a close with it unread resets the connection, and the answer with it.
+async fn taken(stream: &mut TcpStream) {
+    let (mut head, mut byte) = (Vec::new(), [0; 1]);
+    while !head.ends_with(b"\r\n\r\n") && matches!(stream.read(&mut byte).await, Ok(1)) {
+        head.push(byte[0]);
+    }
+}
+
 async fn answering(mut stream: TcpStream, node: Arc<Node>) {
     let line = asked(&stream).await;
     if line.starts_with("GET /v1/capabilities ") {
@@ -53,7 +66,15 @@ async fn answering(mut stream: TcpStream, node: Arc<Node>) {
         if node.away.swap(false, Ordering::SeqCst) {
             return;
         }
-        let served = abi::encode(&capabilities::served());
+        if node.holds.swap(false, Ordering::SeqCst) {
+            node.held.notify_one();
+            node.lets_go.notified().await;
+        }
+        taken(&mut stream).await;
+        let served = match node.older.load(Ordering::SeqCst) {
+            true => abi::encode(&Vec::<String>::new()),
+            false => abi::encode(&capabilities::served()),
+        };
         let head = format!(
             "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
             served.len()
@@ -220,6 +241,97 @@ async fn a_follow_whose_client_is_gone_keeps_the_session_the_next_client_joins_w
     assert_eq!(node.sessions.load(Ordering::SeqCst), 1);
     assert_eq!(node.asked.load(Ordering::SeqCst), 1);
     drop((alone, joined));
+}
+
+type Followed = Result<(crate::Watching, rt::BoxStream<'static, Result<Pushed>>)>;
+
+async fn all_at_once(base: &str) -> Vec<Followed> {
+    let asked = (0..FOLLOWED).map(|asked| async move {
+        let program = format!("program{asked}");
+        Client::new(base).watch(&program, Writes::Every).await
+    });
+    join_all(asked).await
+}
+
+#[tokio::test]
+async fn follows_that_find_no_session_open_it_once_together_and_again_once_it_is_lost() {
+    let (base, node) = serving().await;
+    for opened in 1..=2 {
+        let mut follows = all_at_once(&base).await;
+        assert!(follows.iter().all(Result::is_ok));
+        assert_eq!(node.asked.load(Ordering::SeqCst), opened);
+        assert_eq!(node.sessions.load(Ordering::SeqCst), opened);
+        node.drops.notify_one();
+        for (_, pushed) in follows.iter_mut().flatten() {
+            assert!(matches!(pushed.next().await, Some(Err(_))));
+        }
+    }
+    assert_eq!(node.others.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn a_node_that_serves_no_follows_on_a_session_says_so_once_to_all_that_wait() {
+    let (base, node) = serving().await;
+    node.older.store(true, Ordering::SeqCst);
+    let unopened = all_at_once(&base).await;
+    assert!(unopened.iter().all(Result::is_err), "it takes no socket");
+    assert_eq!(node.asked.load(Ordering::SeqCst), 1);
+    assert_eq!(node.sessions.load(Ordering::SeqCst), 0);
+    assert_eq!(node.others.load(Ordering::SeqCst), FOLLOWED);
+}
+
+#[tokio::test]
+async fn an_opening_that_fails_fails_for_all_that_wait_and_the_next_follow_opens_anew() {
+    let (base, node) = serving().await;
+    node.away.store(true, Ordering::SeqCst);
+    assert!(all_at_once(&base).await.iter().all(Result::is_err));
+    assert_eq!(node.asked.load(Ordering::SeqCst), 1);
+    assert!(all_at_once(&base).await.iter().all(Result::is_ok));
+    assert_eq!(node.asked.load(Ordering::SeqCst), 2);
+    assert_eq!(node.sessions.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn a_follow_given_up_while_the_session_opens_leaves_it_to_the_others_and_the_last_ends_it() {
+    let (base, node) = serving().await;
+    let (first, second) = (Client::new(&base), Client::new(&base));
+    node.holds.store(true, Ordering::SeqCst);
+    let mut given_up = Box::pin(first.watch("chat", Writes::Every));
+    let mut waits = Box::pin(second.watch("forge", Writes::Every));
+    assert!(futures::poll!(&mut given_up).is_pending());
+    assert!(futures::poll!(&mut waits).is_pending());
+    node.held.notified().await;
+    drop(given_up);
+    node.lets_go.notify_one();
+    let mut opened = waits.await.unwrap();
+    assert_eq!(node.asked.load(Ordering::SeqCst), 1);
+    node.drops.notify_one();
+    assert!(matches!(opened.1.next().await, Some(Err(_))));
+
+    node.holds.store(true, Ordering::SeqCst);
+    let mut last = Box::pin(first.watch("chat", Writes::Every));
+    assert!(futures::poll!(&mut last).is_pending());
+    node.held.notified().await;
+    drop(last);
+    assert!(second.watch("forge", Writes::Every).await.is_ok());
+    assert_eq!(node.asked.load(Ordering::SeqCst), 3);
+    assert_eq!(node.sessions.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn a_way_told_gone_ends_the_opening_over_it_and_the_next_follow_is_not_held_by_it() {
+    let (base, node) = serving().await;
+    let client = Client::new(&base);
+    node.holds.store(true, Ordering::SeqCst);
+    let mut opening = Box::pin(client.watch("chat", Writes::Every));
+    assert!(futures::poll!(&mut opening).is_pending());
+    node.held.notified().await;
+    Client::new(&base).way_lost();
+    let ended = opening.await.err();
+    assert!(matches!(ended, Some(Error::Transport(_))), "{ended:?}");
+    assert!(client.watch("chat", Writes::Every).await.is_ok());
+    assert_eq!(node.asked.load(Ordering::SeqCst), 2);
+    assert_eq!(node.sessions.load(Ordering::SeqCst), 1);
 }
 
 #[tokio::test]

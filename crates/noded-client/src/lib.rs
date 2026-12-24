@@ -103,7 +103,7 @@ const READ_IDLE: Duration = Duration::from_secs(30);
 
 pub const NOT_A_NODE: &str = "this address does not answer as a ducktape node";
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum Error {
     /// the node refused: a decoded `Refusal` (HTTP 400)
     Refused(Refusal),

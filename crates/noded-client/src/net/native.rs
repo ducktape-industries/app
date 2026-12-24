@@ -50,7 +50,7 @@ impl Lost {
         *self.0.borrow()
     }
 
-    fn next(&self) -> impl Future<Output = ()> + Send + use<> {
+    pub(crate) fn next(&self) -> impl Future<Output = ()> + Send + use<> {
         let mut told = self.0.subscribe();
         async move {
             if told.changed().await.is_err() {

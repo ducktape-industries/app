@@ -41,6 +41,10 @@ pub(crate) struct Lost;
 
 impl Lost {
     pub(crate) fn tell(&self) {}
+
+    pub(crate) fn next(&self) -> std::future::Pending<()> {
+        std::future::pending()
+    }
 }
 
 #[derive(Clone)]
