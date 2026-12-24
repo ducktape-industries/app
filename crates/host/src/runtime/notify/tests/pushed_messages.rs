@@ -52,7 +52,7 @@ fn read(center: &mut Center, threads: Vec<(u64, u64)>) {
 
 #[test]
 fn a_push_with_no_thread_information_is_not_a_timeline_message() {
-    let mut center = Center::default();
+    let mut center = unsaved(POND);
     assert!(push(&mut center, false));
     let id = center.entries(POND).next().unwrap().id;
     read(&mut center, vec![(3, 9)]);
@@ -76,7 +76,7 @@ fn confirming_a_push_uses_its_own_place_and_keeps_an_explicit_open() {
         (Some(2), false, vec![(2, 8)]),
         (Some(2), true, vec![]),
     ] {
-        let mut center = Center::default();
+        let mut center = unsaved(POND);
         read(&mut center, shown);
         assert!(push(&mut center, opened));
         assert!(file(&mut center, thread).is_none());
@@ -87,7 +87,7 @@ fn confirming_a_push_uses_its_own_place_and_keeps_an_explicit_open() {
 
 #[test]
 fn a_later_push_neither_replaces_a_confirmed_reply_nor_revives_it() {
-    let mut center = Center::default();
+    let mut center = unsaved(POND);
     file(&mut center, Some(2));
     assert!(!push(&mut center, false));
     read(&mut center, vec![]);
@@ -102,7 +102,7 @@ fn a_later_push_neither_replaces_a_confirmed_reply_nor_revives_it() {
 fn posted_acknowledgements_and_same_tag_folds_cannot_claim_a_pending_reply() {
     let silent = settings(Some(Permission::Silent));
     for pushed_first in [true, false] {
-        let mut center = Center::default();
+        let mut center = unsaved(POND);
         if pushed_first {
             assert!(push(&mut center, false));
             assert!(!center.read_tag(POND, "chat", "message/m"));

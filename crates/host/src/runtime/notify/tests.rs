@@ -24,6 +24,12 @@ const POND: &str = "duckpond#725bcad1";
 const POND_MESSAGE: &str =
     "duck://duckpond-725bcad1/@ducktape-industries/conversations/chat/room/r1/7";
 
+fn unsaved(chain: &str) -> Center {
+    let mut center = Center::default();
+    center.open_log(chain, None);
+    center
+}
+
 fn post(title: &str, tag: &str) -> Notification {
     Notification {
         title: title.into(),
@@ -2026,7 +2032,7 @@ fn a_notice_into_a_conversation_alerts_under_the_conversation() {
 
 #[test]
 fn what_is_unread_everywhere_is_every_networks_and_the_devices_own_once() {
-    let mut center = Center::default();
+    let mut center = unsaved("away#0b0b0b0b");
     let silent = settings(Some(Permission::Silent));
     for (chain, tag) in [(CHAIN, "a"), (CHAIN, "b"), ("away#0b0b0b0b", "a")] {
         let about = super::center::About::default();
