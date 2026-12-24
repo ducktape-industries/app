@@ -153,7 +153,7 @@ fn a_farewell_goes_out_when_its_network_let_go_of_its_node_or_went_first() {
     let network = Network::new();
     let mut gone = Stand::on(network.clone());
     gone.leaves(Some(op(&[2]))).unwrap();
-    drop(network);
+    futures::executor::block_on(network.let_go());
     assert!(gone.view.connection.on.get().is_none(), "nothing holds it");
     assert_eq!(gone.sent_once_gone(), [op(&[2])]);
 }

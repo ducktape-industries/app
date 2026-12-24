@@ -852,7 +852,6 @@ async fn serve_put(mut stream: tokio::net::TcpStream, mut put: Put) {
             let head = abi::encode(&head_at(height));
             let head = tokio_tungstenite::tungstenite::Message::Binary(head);
             socket.send(head).await.unwrap();
-            let _ = socket.close(None).await;
         } else if put.carried.is_some() {
             use tokio_tungstenite::tungstenite::Message;
             let receipted = blob::contract::Custody::Receipted(Vec::new());

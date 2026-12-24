@@ -2397,6 +2397,12 @@ impl Network {
         let seat = crate::backend::KeySeats::default().of("on-a-node#1", "on-a-node");
         rt::task::handle().block_on(async { self.take(&node, &seat, false).rev })
     }
+
+    pub(crate) async fn let_go(self: Arc<Self>) {
+        let mut reached = self.reached.subscribe();
+        drop(self);
+        while reached.changed().await.is_ok() {}
+    }
 }
 
 #[cfg(test)]
@@ -2473,7 +2479,7 @@ mod network_tests {
         assert!(on_a.stale(), "a's own work is refused once it left");
         assert!(!on_b.stale(), "b's is not");
         assert_eq!(on_b.current().chain, "b#1");
-        drop(b);
+        b.let_go().await;
         assert!(on_b.stale(), "a network let go stales its work");
     }
 

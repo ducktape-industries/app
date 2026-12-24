@@ -66,18 +66,16 @@ fn answers() -> &'static Mutex<Answers> {
 
 /// Lets go of every module and answer whose code no network lists any more; the roster asks as a listing moves.
 pub(in crate::runtime) fn keep_listed() {
-    let listed: std::collections::HashSet<abi::BlobId> = crate::runtime::roster::networks()
+    let mut modules = modules().lock().expect("describe modules");
+    let mut answers = answers().lock().expect("describe answers");
+    let networks = crate::runtime::roster::networks();
+    let listed: std::collections::HashSet<abi::BlobId> = networks
         .iter()
         .flat_map(|network| network.roster.codes())
         .collect();
-    modules()
-        .lock()
-        .expect("describe modules")
-        .retain(|(code, _), _| listed.contains(code));
-    answers()
-        .lock()
-        .expect("describe answers")
-        .retain(|(code, _), _| listed.contains(code));
+    modules.retain(|(code, _), _| listed.contains(code));
+    answers.retain(|(code, _), _| listed.contains(code));
+    drop((modules, answers));
 }
 
 pub(super) fn describe(node: Node, ask: Vec<u8>) -> Answered {
@@ -521,6 +519,13 @@ pub(super) mod tests {
         let (node, code, cached) = serving(HI);
         let runner = &**crate::contract::runner();
         let network = Network::new();
+        network
+            .roster
+            .list_for_test(crate::backend::views::Program {
+                name: "describe-at-once".into(),
+                code,
+                bare: false,
+            });
         let asking = asking(&node, &network);
         let asked = (0..8).map(|_| module(runner, &asking, code, Component::Describe));
         let asks = futures::future::join_all(asked).await;
@@ -664,6 +669,26 @@ pub(super) mod tests {
         assert_eq!(holds(), (true, true), "let go while it is listed");
         crate::runtime::roster::relist(&network.roster, Vec::new());
         assert_eq!(holds(), (false, false), "kept though no network lists it");
+    }
+
+    #[test]
+    fn a_code_listed_while_others_are_let_go_keeps_its_module() {
+        let network = Network::new();
+        let code = abi::BlobId::Sha256([0xd9; 32]);
+        let mut held = modules().lock().unwrap();
+        let letting_go = std::thread::spawn(keep_listed);
+        network
+            .roster
+            .list_for_test(crate::backend::views::Program {
+                name: "describe-listed-late".into(),
+                code,
+                bare: false,
+            });
+        held.insert((code, Component::Describe), kept(None));
+        drop(held);
+        letting_go.join().unwrap();
+        let modules = modules().lock().unwrap();
+        assert!(modules.contains_key(&(code, Component::Describe)));
     }
 
     #[test]
