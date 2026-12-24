@@ -53,6 +53,7 @@ mod drawn;
 mod embedded;
 pub use embedded::FramePlaced;
 mod frame;
+mod gif_frames;
 pub(crate) mod gpui_of;
 pub use drawn::DrawnStyles;
 mod inputs;

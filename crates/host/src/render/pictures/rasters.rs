@@ -13,9 +13,14 @@ enum Entry {
     Pending {
         _decoding: Task<()>,
         waiting: Vec<WeakEntity<ViewTree>>,
+        replaces: Option<Arc<RenderImage>>,
     },
-    /// Decoded, with the use that drew it last.
-    Drawn { image: Arc<RenderImage>, used: u64 },
+    /// Decoded, with the use that drew it last; a first frame where its `whole` bytes had no room.
+    Drawn {
+        image: Arc<RenderImage>,
+        used: u64,
+        whole: usize,
+    },
     /// Decoded to this many bytes, with no room for them beside the rasters the trees draw.
     Refused { bytes: usize },
     /// Its bytes did not read or decode.
@@ -30,7 +35,7 @@ pub(in crate::render) enum Shown {
     Pending,
     /// Its fallback.
     Failed,
-    /// Nothing held: the tree starts its decode (`Rasters::decoding`).
+    /// Nothing held, or a first frame with room to play: the tree decodes it (`Rasters::decoding`).
     Undecoded,
 }
 
@@ -66,27 +71,6 @@ fn cache_fits(count: usize, used: usize, additional: usize, budget: u64) -> bool
     charged as u64 <= budget
 }
 
-fn raster_len(image: &RenderImage) -> usize {
-    (0..image.frame_count())
-        .filter_map(|frame| image.as_bytes(frame))
-        .map(<[u8]>::len)
-        .sum()
-}
-
-fn first_frame(image: &RenderImage) -> Option<RenderImage> {
-    let is_animated = image.frame_count() > 1;
-    if !is_animated {
-        return None;
-    }
-    let size = image.size(0);
-    let pixels = image::RgbaImage::from_raw(
-        u32::try_from(size.width.0).ok()?,
-        u32::try_from(size.height.0).ok()?,
-        image.as_bytes(0)?.to_vec(),
-    )?;
-    Some(RenderImage::new(vec![image::Frame::new(pixels)]))
-}
-
 impl Rasters {
     pub(in crate::render) fn pixel_budget(budget: u64) -> u64 {
         budget.saturating_sub(ENTRY_BYTES as u64)
@@ -101,9 +85,12 @@ impl Rasters {
     }
 
     pub(super) fn show(&mut self, key: u64, tree: &WeakEntity<ViewTree>, budget: u64) -> Shown {
+        if self.may_play_in_place_of_a_frame_no_tree_draws(key, budget) {
+            return Shown::Undecoded;
+        }
         let refused = match self.entries.get_mut(&key) {
             None => return Shown::Undecoded,
-            Some(Entry::Drawn { image, used }) => {
+            Some(Entry::Drawn { image, used, .. }) => {
                 self.uses += 1;
                 *used = self.uses;
                 return Shown::Drawn(image.clone());
@@ -126,19 +113,37 @@ impl Rasters {
         }
     }
 
+    fn may_play_in_place_of_a_frame_no_tree_draws(&self, key: u64, budget: u64) -> bool {
+        let Some(Entry::Drawn { image, whole, .. }) = self.entries.get(&key) else {
+            return false;
+        };
+        let is_first_frame = image.bytes() < *whole;
+        is_first_frame && !self.is_pinned(key) && self.room_for(*whole, budget)
+    }
+
     pub(super) fn decoding(&mut self, key: u64, decoding: Task<()>, tree: WeakEntity<ViewTree>) {
         #[cfg(test)]
         {
             self.decodes += 1;
         }
         let waiting = vec![tree];
+        let replaces = self.taken(key);
         self.entries.insert(
             key,
             Entry::Pending {
                 _decoding: decoding,
                 waiting,
+                replaces,
             },
         );
+    }
+
+    fn taken(&mut self, key: u64) -> Option<Arc<RenderImage>> {
+        let Some(Entry::Drawn { image, .. }) = self.entries.remove(&key) else {
+            return None;
+        };
+        self.bytes -= image.bytes();
+        Some(image)
     }
 
     pub(in crate::render) fn failed(&mut self, key: u64) {
@@ -151,10 +156,13 @@ impl Rasters {
         landed: Result<RenderImage, String>,
         budget: u64,
     ) -> Landed {
-        let Some(Entry::Pending { waiting, .. }) = self.entries.remove(&key) else {
+        let Some(Entry::Pending {
+            waiting, replaces, ..
+        }) = self.entries.remove(&key)
+        else {
             return Landed::default();
         };
-        let mut evicted = Vec::new();
+        let mut evicted = Vec::from_iter(replaces);
         let entry = match landed {
             Err(reason) => {
                 tracing::warn!(
@@ -165,20 +173,24 @@ impl Rasters {
                 );
                 Entry::Failed
             }
-            Ok(image) => match self.fitting(image, budget, &mut evicted) {
-                Ok(image) => {
-                    self.bytes += raster_len(&image);
-                    self.uses += 1;
-                    Entry::Drawn {
-                        image: Arc::new(image),
-                        used: self.uses,
+            Ok(image) => {
+                let whole = image.bytes();
+                match self.fitting(image, budget, &mut evicted) {
+                    Ok(image) => {
+                        self.bytes += image.bytes();
+                        self.uses += 1;
+                        Entry::Drawn {
+                            image: Arc::new(image),
+                            used: self.uses,
+                            whole,
+                        }
+                    }
+                    Err(bytes) => {
+                        self.log_refusal();
+                        Entry::Refused { bytes }
                     }
                 }
-                Err(bytes) => {
-                    self.log_refusal();
-                    Entry::Refused { bytes }
-                }
-            },
+            }
         };
         self.entries.insert(key, entry);
         Landed { waiting, evicted }
@@ -216,7 +228,7 @@ impl Rasters {
         let (count, held) = (self.entries.iter())
             .filter(|(key, _)| self.is_pinned(**key))
             .filter_map(|(_, entry)| match entry {
-                Entry::Drawn { image, .. } => Some(raster_len(image)),
+                Entry::Drawn { image, .. } => Some(image.bytes()),
                 _ => None,
             })
             .fold((0, 0), |(count, held), bytes| (count + 1, held + bytes));
@@ -229,21 +241,14 @@ impl Rasters {
         budget: u64,
         evicted: &mut Vec<Arc<RenderImage>>,
     ) -> Result<RenderImage, usize> {
-        let whole = raster_len(&image);
-        let held = match self.room_for(whole, budget) {
+        let held = match self.room_for(image.bytes(), budget) {
             true => image,
-            false => {
-                let Some(still) = first_frame(&image) else {
-                    return Err(whole);
-                };
-                let still_bytes = raster_len(&still);
-                if !self.room_for(still_bytes, budget) {
-                    return Err(still_bytes);
-                }
-                still
-            }
+            false => image.into_still(),
         };
-        self.make_room(raster_len(&held), budget, evicted);
+        if !self.room_for(held.bytes(), budget) {
+            return Err(held.bytes());
+        }
+        self.make_room(held.bytes(), budget, evicted);
         Ok(held)
     }
 
@@ -260,10 +265,7 @@ impl Rasters {
             let Some(key) = least_recently_drawn else {
                 return;
             };
-            if let Some(Entry::Drawn { image, .. }) = self.entries.remove(&key) {
-                self.bytes -= raster_len(&image);
-                evicted.push(image);
-            }
+            evicted.extend(self.taken(key));
         }
     }
 
@@ -315,11 +317,8 @@ mod tests {
 
     fn animation(frames: usize) -> RenderImage {
         let frame = |shade: u8| {
-            image::Frame::new(image::RgbaImage::from_pixel(
-                64,
-                64,
-                image::Rgba([shade, 0, 0, 255]),
-            ))
+            let pixels = image::RgbaImage::from_pixel(64, 64, image::Rgba([shade, 0, 0, 255]));
+            image::Frame::from_parts(pixels, 0, 0, image::Delay::from_numer_denom_ms(40, 1))
         };
         RenderImage::new((0..frames).map(|at| frame(at as u8)).collect::<Vec<_>>())
     }
@@ -430,10 +429,7 @@ mod tests {
             held.evicted.is_empty(),
             "the whole animation evicted nothing"
         );
-        assert_eq!(
-            drawn(&rasters, 2).expect("its first frame").frame_count(),
-            1
-        );
+        assert!(!drawn(&rasters, 2).expect("its first frame").moves());
         assert!(
             drawn(&rasters, 3).is_some(),
             "the closed view's raster stays"
@@ -456,34 +452,37 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn an_animation_with_no_room_beside_the_others_is_held_as_its_first_frame(
+    fn an_animation_with_no_room_beside_the_others_is_its_first_frame_until_it_comes_back_to_room(
         cx: &mut gpui_kit::TestAppContext,
     ) {
         let entity = a_tree(cx);
         let tree = entity.downgrade();
-        let budget = (3 * ENTRY_BYTES + 2 * ONE_FRAME) as u64;
+        let whole = animation(3).bytes();
+        let budget = (3 * ENTRY_BYTES + whole) as u64;
         let mut rasters = Rasters::default();
         decoded_as(&mut rasters, 1, Ok(animation(1)), &tree, budget);
         rasters.pin(entity.entity_id(), HashSet::from([1, 2]));
         decoded_as(&mut rasters, 2, Ok(animation(3)), &tree, budget);
-        let held = drawn(&rasters, 2).expect("its first frame is held");
-        assert_eq!(held.frame_count(), 1);
-        assert_eq!(held.as_bytes(0), animation(3).as_bytes(0));
+        let still = drawn(&rasters, 2).expect("its first frame is held");
+        assert_eq!(still.as_bytes(), animation(1).as_bytes());
         assert_eq!(rasters.bytes(), 2 * ONE_FRAME);
-    }
 
-    #[gpui_kit::test]
-    fn an_animation_with_room_is_held_whole(cx: &mut gpui_kit::TestAppContext) {
-        let entity = a_tree(cx);
-        let mut rasters = Rasters::default();
-        decoded_as(
-            &mut rasters,
-            1,
-            Ok(animation(3)),
-            &entity.downgrade(),
-            u64::MAX,
+        rasters.pin(entity.entity_id(), HashSet::from([2]));
+        assert!(
+            matches!(rasters.show(2, &tree, budget), Shown::Drawn(_)),
+            "the frame a tree draws stays"
         );
-        assert_eq!(drawn(&rasters, 1).expect("held").frame_count(), 3);
-        assert_eq!(rasters.bytes(), 3 * ONE_FRAME);
+        rasters.pin(entity.entity_id(), HashSet::from([1]));
+        assert!(
+            matches!(rasters.show(2, &tree, budget), Shown::Drawn(_)),
+            "there is no more room than before"
+        );
+        rasters.unpin(entity.entity_id());
+        assert!(matches!(rasters.show(2, &tree, budget), Shown::Undecoded));
+        let landed = decoded_as(&mut rasters, 2, Ok(animation(3)), &tree, budget);
+        assert!(drawn(&rasters, 2).expect("held").moves());
+        assert_eq!(rasters.bytes(), whole);
+        assert!(landed.evicted.iter().any(|gone| gone.id == still.id));
+        assert!(matches!(rasters.show(2, &tree, budget), Shown::Drawn(_)));
     }
 }

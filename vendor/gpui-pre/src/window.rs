@@ -6,14 +6,15 @@ use crate::Inspector;
 use crate::profiler;
 use crate::{
     Action, AnyDrag, AnyElement, AnyImageCache, AnyTooltip, AnyView, App, AppContext, Arena, Asset,
-    AsyncWindowContext, AvailableSpace, Background, BorderStyle, Bounds, BoxShadow,
+    AsyncWindowContext, AtlasTile, AvailableSpace, Background, BorderStyle, Bounds, BoxShadow,
     Capslock, Context, Corners, CursorHideMode, CursorStyle, Decorations, DevicePixels,
     DispatchActionListener, DispatchNodeId, DispatchTree, DisplayId, Edges, Effect, Entity,
     EntityId, EventEmitter, FileDropEvent, FontId, Global, GlobalElementId, GlyphId, GpuSpecs,
     GroupHitboxes, Hsla, InputHandler, InputPreference, IsZero, KeyBinding, KeyContext,
     KeyDownEvent, KeyEvent,
     Keystroke, KeystrokeEvent, LayoutId, LineLayoutIndex, Modifiers, ModifiersChangedEvent,
-    MonochromeSprite, MouseButton, MouseEvent, MouseMoveEvent, MouseUpEvent, PaintMotion, PaintPose,
+    MonochromeSprite, MotionRound, MouseButton, MouseEvent, MouseMoveEvent, MouseUpEvent, PaintMotion,
+    PaintPose,
     Path, Pixels, PlatformAtlas, PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow,
     Point, PolychromeSprite, Priority, PromptButton, PromptLevel, Quad, Render, RenderGlyphParams,
     RenderImage, RenderImageParams, RenderSvgParams, Replay, ResizeEdge, SMOOTH_SVG_SCALE_FACTOR,
@@ -29,6 +30,7 @@ use crate::{
 
 use crate::gestures::{GestureTuning, RecognizedTouchGesture, TouchGestureRecognizer};
 use crate::interactive::TouchEvent;
+use crate::reel::{self, MovingTiles};
 use anyhow::{Context as _, Result, anyhow};
 use collections::{FxHashMap, FxHashSet};
 use derive_more::{Deref, DerefMut};
@@ -1265,6 +1267,7 @@ pub struct Window {
     is_resizable: bool,
     is_minimizable: bool,
     sprite_atlas: Arc<dyn PlatformAtlas>,
+    moving_tiles: Rc<MovingTiles>,
     text_system: Arc<WindowTextSystem>,
     text_rendering_mode: Rc<Cell<TextRenderingMode>>,
     rem_size: Pixels,
@@ -2220,6 +2223,7 @@ impl Window {
             display_observers: SubscriberSet::new(),
             is_resizable,
             is_minimizable,
+            moving_tiles: Rc::new(MovingTiles::new(sprite_atlas.clone())),
             sprite_atlas,
             text_system,
             text_rendering_mode: cx.text_rendering_mode.clone(),
@@ -3783,7 +3787,7 @@ impl Window {
         });
     }
 
-    fn step_motion(&mut self) {
+    pub(crate) fn step_motion(&mut self) {
         self.has_motion.set(true);
         self.platform_window.schedule_frame();
         self.invalidator.wake_platform();
@@ -4489,6 +4493,10 @@ impl Window {
                 window.with_element_transform(rest.transformation, |window| f(window, cx))
             });
         }
+        self.under_motion(motion, |window| f(window, cx))
+    }
+
+    fn under_motion<R>(&mut self, motion: PaintMotion, f: impl FnOnce(&mut Self) -> R) -> R {
         let through = self.element_transformation();
         let motion = SceneMotion {
             motion: PaintMotion {
@@ -4502,7 +4510,7 @@ impl Window {
         self.next_frame.scene.push_motion(motion);
         self.content_mask_stack
             .push(ContentMask { bounds: unclipped });
-        let result = f(self, cx);
+        let result = f(self);
         self.content_mask_stack.pop();
         self.next_frame.scene.pop_motion();
         result
@@ -5371,33 +5379,52 @@ impl Window {
     }
 
     /// Paint an image into the scene for the next frame at the current z-index.
-    /// This method will panic if the frame_index is not valid
     ///
     /// This method should only be called as part of the paint phase of element drawing.
     /// Paint an image into `bounds`, positioning and scaling it according to `image_bounds`.
     ///
     /// The visible region rendered is `bounds.intersect(&image_bounds)`, with `corner_radii`
-    /// applied to `bounds`.
+    /// applied to `bounds`. An image that moves is painted as the frame it shows, and goes on
+    /// only where [`Self::paint_moving_image`] plays it.
     pub fn paint_image(
         &mut self,
         bounds: Bounds<Pixels>,
         image_bounds: Bounds<Pixels>,
         corner_radii: Corners<Pixels>,
         data: Arc<RenderImage>,
-        frame_index: usize,
         grayscale: bool,
     ) -> Result<()> {
         self.invalidator.debug_assert_paint();
+        if bounds.intersect(&image_bounds).is_empty() {
+            return Ok(());
+        }
+        if data.moves() {
+            let stands = MotionRound::Kept(Rc::new(|_| None));
+            return self.paint_shown_frame(
+                bounds,
+                image_bounds,
+                corner_radii,
+                data,
+                grayscale,
+                stands,
+            );
+        }
+        let Some((_, tile)) = data.tile(&*self.sprite_atlas)? else {
+            return Ok(());
+        };
+        self.paint_tile(bounds, image_bounds, corner_radii, tile, grayscale);
+        Ok(())
+    }
 
+    fn paint_tile(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        image_bounds: Bounds<Pixels>,
+        corner_radii: Corners<Pixels>,
+        tile: AtlasTile,
+        grayscale: bool,
+    ) {
         let visible_bounds = bounds.intersect(&image_bounds);
-        if visible_bounds.size.width <= Pixels::ZERO || visible_bounds.size.height <= Pixels::ZERO {
-            return Ok(());
-        }
-        if image_bounds.size.width <= Pixels::ZERO || image_bounds.size.height <= Pixels::ZERO {
-            return Ok(());
-        }
-
-        let tile = data.tile(frame_index, &*self.sprite_atlas)?;
         let visible_bounds_snapped = self.snap_bounds(visible_bounds);
         let sub_tile = tile.seen_in(visible_bounds, image_bounds);
 
@@ -5418,45 +5445,67 @@ impl Window {
             opacity,
             transformation: self.element_transformation(),
         });
-        Ok(())
     }
 
-    /// Paints a picture of several frames as [`Self::paint_image`] does one, and has the window
-    /// play them from then on as a stepped [`Self::with_motion`]: no view renders, and the window
-    /// sleeps while a frame stands. The first was shown at `since` on [`App::motion_clock`]. Each
-    /// frame enters the sprite atlas as it first shows, and the picture stands still once whoever
-    /// holds it lets it go. This method should only be called during the paint phase.
+    /// Paints an image that moves as [`Self::paint_image`] does, and has the window play it from
+    /// then on as a stepped [`Self::with_motion`]: no view renders, and the window sleeps while a
+    /// frame stands. An image is at one frame wherever it is painted, and goes on from there when
+    /// it is played again. One out of sight is not played, and it stands still once whoever holds
+    /// it lets it go. This method should only be called during the paint phase.
     pub fn paint_moving_image(
         &mut self,
         bounds: Bounds<Pixels>,
         image_bounds: Bounds<Pixels>,
         corner_radii: Corners<Pixels>,
         data: Arc<RenderImage>,
-        since: Duration,
         grayscale: bool,
         cx: &mut App,
     ) -> Result<()> {
+        let clock = self.draw_clock();
+        let Some(playing) = data.reel().map(|reel| reel.lock().play(clock)) else {
+            return self.paint_image(bounds, image_bounds, corner_radii, data, grayscale);
+        };
+        let (window, cx, held) = (self.handle, cx.to_async(), Arc::downgrade(&data));
+        let plays = MotionRound::Kept(Rc::new(move |clock| {
+            let _playing = &playing;
+            reel::go_to(&held.upgrade()?, clock, window, &cx)
+        }));
+        self.paint_shown_frame(bounds, image_bounds, corner_radii, data, grayscale, plays)
+    }
+
+    fn paint_shown_frame(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        image_bounds: Bounds<Pixels>,
+        corner_radii: Corners<Pixels>,
+        data: Arc<RenderImage>,
+        grayscale: bool,
+        round: MotionRound,
+    ) -> Result<()> {
         let seen = bounds.intersect(&image_bounds);
-        let shown = data.frame_at(self.draw_clock().saturating_sub(since));
-        let (atlas, held) = (self.sprite_atlas.clone(), Arc::downgrade(&data));
-        let frame = move |round: f32| {
-            let image = held.upgrade()?;
-            let at = (round * image.frame_count() as f32).round() as usize;
-            let tile = image.tile(at, &*atlas).log_err()?;
+        if seen.intersect(&self.content_mask().bounds).is_empty() {
+            return Ok(());
+        }
+        let (tiles, held) = (self.moving_tiles.clone(), Arc::downgrade(&data));
+        let shown = move || {
+            let tile = tiles.tile(&*held.upgrade()?).log_err()??;
             Some(tile.seen_in(seen, image_bounds))
         };
         let motion = PaintMotion {
-            round: data.round().clone(),
-            delay: since,
+            round,
+            delay: Duration::ZERO,
             essential: false,
             within: seen.scale(self.scale_factor()),
-            pose: Rc::new(move |round| PaintPose {
-                tile: frame(round),
+            pose: Rc::new(move |_| PaintPose {
+                tile: shown(),
                 ..PaintPose::about(Point::default(), [0.; 2], 1., 0.)
             }),
         };
-        self.with_motion(motion, cx, |window, _| {
-            window.paint_image(bounds, image_bounds, corner_radii, data, shown, grayscale)
+        self.under_motion(motion, |window| {
+            if let Some(tile) = window.moving_tiles.tile(&data)? {
+                window.paint_tile(bounds, image_bounds, corner_radii, tile, grayscale);
+            }
+            Ok(())
         })
     }
 
@@ -5485,31 +5534,32 @@ impl Window {
 
     /// Removes an image from the sprite atlas.
     pub fn drop_image(&mut self, data: Arc<RenderImage>) -> Result<()> {
-        for frame_index in 0..data.frame_count() {
-            let params = RenderImageParams {
-                image_id: data.id,
-                frame_index,
-            };
-
-            self.sprite_atlas.remove(&params.clone().into());
+        if data.moves() {
+            self.moving_tiles.drop_image(data.id);
+            return Ok(());
         }
-
+        let params = RenderImageParams {
+            image_id: data.id,
+            frame_index: 0,
+        };
+        self.sprite_atlas.remove(&params.into());
         Ok(())
     }
 
-    /// Returns whether every frame of an image is present in the sprite atlas.
+    /// Returns how many frames of an image are present in the sprite atlas.
     #[cfg(any(test, feature = "test-support"))]
-    pub fn has_image_atlas_entry(&self, data: &RenderImage) -> bool {
-        data.frame_count() > 0
-            && (0..data.frame_count()).all(|frame_index| {
-                self.sprite_atlas.contains(
-                    &RenderImageParams {
-                        image_id: data.id,
-                        frame_index,
-                    }
-                    .into(),
-                )
-            })
+    pub fn image_atlas_entries(&self, data: &RenderImage) -> usize {
+        let Some((shown, _)) = data.shown_frame() else {
+            return 0;
+        };
+        let is_present = |frame_index: &usize| {
+            let params = RenderImageParams {
+                image_id: data.id,
+                frame_index: *frame_index,
+            };
+            self.sprite_atlas.contains(&params.into())
+        };
+        (0..=shown).filter(is_present).count()
     }
 
     /// Add a node to the layout tree for the current frame. Takes the `Style` of the element for which

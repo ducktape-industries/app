@@ -1657,13 +1657,13 @@ fn a_closed_panes_pictures_stay_drawn_for_the_next_view(cx: &mut TestAppContext)
         (index, image)
     });
     assert!(
-        native.update(|window, _| window.has_image_atlas_entry(&image)),
+        native.update(|window, _| window.image_atlas_entries(&image) == 1),
         "the picture painted"
     );
     pane(&view, PaneMessage::Close(index), &mut native);
     frame(&mut native);
     assert!(
-        native.update(|window, _| window.has_image_atlas_entry(&image)),
+        native.update(|window, _| window.image_atlas_entries(&image) == 1),
         "the closed pane's picture left the atlas before another view could draw it"
     );
     let cached = native.update(|_, cx| ducktape_host::render::ViewTree::rasters_for_test(cx));

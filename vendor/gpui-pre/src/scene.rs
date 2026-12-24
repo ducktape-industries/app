@@ -16,7 +16,6 @@ use std::{
     ops::{Add, Range, Sub},
     rc::Rc,
     slice,
-    sync::Arc,
     time::Duration,
 };
 
@@ -115,59 +114,32 @@ impl PaintPose {
 /// How a [`PaintMotion`] goes through its round. A round in steps moves only from one step to the
 /// next: the pose is asked at the step's place among them (the third of four at 0.5), and the
 /// window sleeps while it stands.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub enum MotionRound {
     /// Moving on every frame, this long.
     Smooth(Duration),
     /// This long, in so many equal steps.
     Even(Duration, NonZeroU32),
-    /// In steps that each stand until their time from the round's start; the last ends it.
-    Until(Arc<[Duration]>),
-}
-
-struct Step {
-    at: u128,
-    of: u128,
-    until: u128,
+    /// In steps something else keeps: brought to a clock, it says how long it stands if time ends it.
+    Kept(Rc<dyn Fn(Duration) -> Option<Duration>>),
 }
 
 impl MotionRound {
-    fn lasts(&self) -> u128 {
-        let lasts = match self {
-            Self::Smooth(lasts) | Self::Even(lasts, _) => *lasts,
-            Self::Until(ends) => ends.last().copied().unwrap_or_default(),
+    fn at(&self, clock: Duration, delay: Duration) -> (f64, Option<Duration>) {
+        let (lasts, steps) = match self {
+            Self::Smooth(lasts) => (lasts, None),
+            Self::Even(lasts, steps) => (lasts, Some(u128::from(steps.get()))),
+            Self::Kept(go_to) => return (0., go_to(clock)),
         };
-        lasts.as_nanos().max(1)
-    }
-
-    fn step(&self, into: u128) -> Option<Step> {
-        match self {
-            Self::Smooth(_) => None,
-            Self::Even(_, steps) => {
-                let of = u128::from(steps.get());
-                let at = into * of / self.lasts();
-                Some(Step {
-                    at,
-                    of,
-                    until: (self.lasts() * (at + 1)).div_ceil(of),
-                })
-            }
-            Self::Until(ends) => {
-                let at = ends.partition_point(|end| end.as_nanos() <= into);
-                let until = ends.get(at).map(|end| end.as_nanos());
-                Some(Step {
-                    at: at as u128,
-                    of: ends.len().max(1) as u128,
-                    until: until.unwrap_or(self.lasts()),
-                })
-            }
-        }
-    }
-
-    /// Which step stands so long after a round began.
-    pub(crate) fn step_at(&self, since: Duration) -> usize {
-        let step = self.step(since.as_nanos() % self.lasts());
-        step.map_or(0, |step| step.at as usize)
+        let lasts = lasts.as_nanos().max(1);
+        let into = (clock.as_nanos() + lasts - delay.as_nanos() % lasts) % lasts;
+        let Some(steps) = steps else {
+            return (into as f64 / lasts as f64, Some(Duration::ZERO));
+        };
+        let step = into * steps / lasts;
+        let until = (lasts * (step + 1)).div_ceil(steps);
+        let rests = Duration::from_nanos((until - into) as u64);
+        (step as f64 / steps as f64, Some(rests))
     }
 }
 
@@ -188,26 +160,17 @@ pub struct PaintMotion {
 }
 
 impl PaintMotion {
-    fn into_round(&self, clock: Duration) -> u128 {
-        let lasts = self.round.lasts();
-        (clock.as_nanos() + lasts - self.delay.as_nanos() % lasts) % lasts
-    }
-
     /// Where it stands at a time of [`crate::App::motion_clock`].
     pub fn at(&self, clock: Duration) -> PaintPose {
-        let into = self.into_round(clock);
-        let round = match self.round.step(into) {
-            None => into as f64 / self.round.lasts() as f64,
-            Some(step) => step.at as f64 / step.of as f64,
-        };
+        let (round, _) = self.round.at(clock, self.delay);
         (self.pose)(round as f32)
     }
 
-    /// How long it stays where it stands at `clock`; no time at all when it moves on every frame.
-    fn rests_for(&self, clock: Duration) -> Duration {
-        let into = self.into_round(clock);
-        let step = self.round.step(into);
-        Duration::from_nanos(step.map_or(0, |step| step.until - into) as u64)
+    /// How long it stays where it stands at `clock`: no time at all when it moves on every frame,
+    /// and nothing when time alone does not move it on.
+    fn rests_for(&self, clock: Duration) -> Option<Duration> {
+        let (_, rests) = self.round.at(clock, self.delay);
+        rests
     }
 }
 
@@ -271,11 +234,11 @@ impl Scene {
     }
 
     /// How long until something it plays moves: no time at all while one moves on every frame,
-    /// and nothing when it plays nothing.
+    /// and nothing when time alone moves nothing it plays.
     pub(crate) fn rests_for(&self) -> Option<Duration> {
         let playing = self.moving.iter().flat_map(|moving| &moving.motions);
         playing
-            .map(|motion| self.motions[*motion].motion.motion.rests_for(self.clock))
+            .filter_map(|motion| self.motions[*motion].motion.motion.rests_for(self.clock))
             .min()
     }
 

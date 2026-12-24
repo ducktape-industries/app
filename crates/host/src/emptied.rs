@@ -200,7 +200,7 @@ fn duck(across: Pixels, nod: f32) -> impl IntoElement {
             let sinks = f32::from(across) * scale * LOWEST.sinks * nod;
             let nodding = PaintPose::about(neck, [0., sinks], 1., LOWEST.turns * nod);
             window.with_element_transform(nodding.transformation, |window| {
-                let _ = window.paint_image(bounds, bounds, Corners::default(), picture, 0, false);
+                let _ = window.paint_image(bounds, bounds, Corners::default(), picture, false);
             });
         },
     )

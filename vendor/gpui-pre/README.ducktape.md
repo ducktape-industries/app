@@ -153,14 +153,21 @@ Published sources and the Apache-2.0 license retained.
   test steps them a frame at a time with `advance_clock` and never waits on real time.
 - **A moving picture plays in the scene.** The published animated `img` asked for a frame on every
   frame it drew (`Window::request_animation_frame`), so a GIF on screen re-rendered its whole view
-  at the display's refresh rate whatever its frames' delays. Now its frames are the steps of one
-  round (`RenderImage::round`, `MotionRound::Until`) that the scene plays as below
-  (`Window::paint_moving_image`, `PaintPose::tile`): no view renders, and the window sleeps while a
-  frame stands. A frame enters the sprite atlas as it first shows and stays until the picture is
-  dropped, as it always did, so a long one uploads nothing ahead and a second round nothing at all;
-  the scene holds the picture weakly, so it never puts a dropped one back. In an inactive window or
-  under Reduce Motion it stands at the frame it reached (`Playing::Held`) and goes on from there.
-  Tests: ducktape's host `render/tests/moving_pictures.rs`.
+  at the display's refresh rate whatever its frames' delays, and `RenderImage` held every frame
+  decoded, so what a picture cost in memory grew with how long it ran. Now the scene plays it as
+  below (`Window::paint_moving_image`, `MotionRound::Kept`, `PaintPose::tile`): no view renders,
+  and the window sleeps while a frame stands. `RenderImage::moving` takes the frames as an iterator
+  and holds the one it shows and the next (`src/reel.rs`), which the background executor decodes
+  while the one before it stands; `RenderImage::new` plays frames that are held anyway the same
+  way. A frame that is late leaves the one before it standing and shows as it lands, so a slow
+  machine plays slower and never skips. Late by less than its own delay it still ends when it was
+  to, so the rate a display draws at does not stretch the pace; later than that it stands its
+  whole delay from when it shows, not no time at all. `RenderImage::bytes` is what it
+  holds, however long it runs. A window's atlas keeps the last frame it drew and the one before it
+  (`MovingTiles`). The picture itself is at one frame, so everything that paints it shows that one
+  and one decoder serves them all; the scene holds it weakly, so it never puts a dropped one back.
+  In an inactive window, under Reduce Motion or out of sight it stands where it is, decodes
+  nothing, and goes on from there. Tests: ducktape's host `render/tests/moving_pictures.rs`.
 - **A stepped animation wakes its view at its next step.** The published `AnimationElement` asked
   for a frame on every frame it drew, however its value moved, so a stepped or held animation
   re-rendered its whole view at the display's refresh rate. `Animation::with_steps(n)` declares
@@ -184,7 +191,8 @@ Published sources and the Apache-2.0 license retained.
   what lies outside its clip plays nothing, an inactive window or a hot machine limits its frames,
   and Reduce Motion draws the start of the round of every motion not marked `essential`. Layout
   and hit testing stay at rest, and a surface does not move. A motion that only moves from step to
-  step says so (`MotionRound::Even`, or `Until` where each lasts its own time): while everything a window plays is stepped, the window asks for no frame
+  step says so (`MotionRound::Even`, or `Kept` where something else keeps the steps, as a moving
+  picture does): while everything a window plays is stepped, the window asks for no frame
   and keeps one timer for the next step (`Window::settle_motion`), so a blinking caret costs a
   present a step and no display link in between. `App::motion_clock` is the clock they share, for
   a round that starts at a moment of its own; one that starts as it is laid out or painted takes

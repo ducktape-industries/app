@@ -114,11 +114,11 @@ impl Frame {
         let corners = gpui_kit::Corners::default();
         match self {
             Frame::Image(image) => {
-                let _ = window.paint_image(bounds, bounds, corners, image.clone(), 0, false);
+                let _ = window.paint_image(bounds, bounds, corners, image.clone(), false);
             }
             #[cfg(target_os = "linux")]
             Frame::Texture(image, _) => {
-                let _ = window.paint_image(bounds, bounds, corners, image.clone(), 0, false);
+                let _ = window.paint_image(bounds, bounds, corners, image.clone(), false);
             }
             #[cfg(target_os = "macos")]
             Frame::Surface(buffer) => window.paint_surface(bounds, buffer.clone()),
@@ -127,7 +127,7 @@ impl Frame {
 
     pub(crate) fn size(&self) -> Size<DevicePixels> {
         match self {
-            Frame::Image(image) => image.size(0),
+            Frame::Image(image) => image.size(),
             #[cfg(target_os = "linux")]
             Frame::Texture(_, size) => *size,
             #[cfg(target_os = "macos")]

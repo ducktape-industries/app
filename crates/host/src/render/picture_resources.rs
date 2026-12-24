@@ -1,50 +1,65 @@
 //! Decoding a view's picture (a raster, or an SVG drawn in its own colours) into a gpui
 //! `RenderImage`, bounded by the device's picture memory setting (`backend::memory_bounds`),
 //! what the device viewer is handed of a picture it cannot show itself, and one made small (`file.shrink`).
+use super::gif_frames::GifFrames;
+use super::pictures::Rasters;
 use super::*;
-use image::{AnimationDecoder, ImageDecoder};
+use image::ImageDecoder;
 use resvg::tiny_skia::{Pixmap, Transform};
 
 fn picture_bytes() -> u64 {
     crate::backend::memory_bounds().picture_bytes
 }
 
-fn rgba_fits(width: u32, height: u32, budget: u64) -> bool {
-    (u64::from(width) * u64::from(height)).saturating_mul(4) <= budget
+pub(super) fn rgba_bytes(width: u32, height: u32) -> u64 {
+    (u64::from(width) * u64::from(height)).saturating_mul(4)
+}
+
+pub(super) fn rgba_fits(width: u32, height: u32, budget: u64) -> bool {
+    rgba_bytes(width, height) <= budget
 }
 
 pub(super) fn decode_image(data: &wire::ImageData, fit: Option<RasterFit>) -> Option<RenderImage> {
-    let frames = match data {
+    match data {
         wire::ImageData::Resource(_) | wire::ImageData::Refusal(_) | wire::ImageData::Blobs(_) => {
-            return None;
+            None
         }
         wire::ImageData::Rgba {
             width,
             height,
             pixels,
-        } => vec![image::Frame::new(fitted(
-            image::RgbaImage::from_raw(*width, *height, pixels.clone())?,
-            fit,
-        ))],
-        wire::ImageData::Encoded(bytes) => encoded(bytes, fit)?,
-    };
-    Some(rendered(frames))
+        } => {
+            let pixels = image::RgbaImage::from_raw(*width, *height, pixels.clone())?;
+            Some(rendered(fitted(pixels, fit)))
+        }
+        wire::ImageData::Encoded(bytes) => decoded(bytes, fit),
+    }
 }
 
-fn encoded(bytes: &[u8], fit: Option<RasterFit>) -> Option<Vec<image::Frame>> {
+fn decoded(bytes: &[u8], fit: Option<RasterFit>) -> Option<RenderImage> {
+    let moving = match image::guess_format(bytes) {
+        Ok(image::ImageFormat::Gif) => moving(bytes, fit),
+        _ => None,
+    };
+    moving.or_else(|| encoded(bytes, fit).map(rendered))
+}
+
+fn moving(gif: &[u8], fit: Option<RasterFit>) -> Option<RenderImage> {
+    let frames = GifFrames::new(gif, fit, Rasters::pixel_budget(picture_bytes()))?;
+    let held_beside_frames = frames.held_beside_frames();
+    RenderImage::moving(frames, held_beside_frames)
+}
+
+fn encoded(bytes: &[u8], fit: Option<RasterFit>) -> Option<image::RgbaImage> {
     let budget = picture_bytes();
     let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
         .ok()?;
     if reader.format().is_none() {
-        let pixels = drawn_svg(bytes, fit, budget)?;
-        return Some(vec![image::Frame::new(pixels)]);
+        return drawn_svg(bytes, fit, budget);
     }
     let mut limits = image::Limits::no_limits();
     limits.max_alloc = Some(budget);
-    if reader.format() == Some(image::ImageFormat::Gif) {
-        return animated(bytes, limits, budget, fit);
-    }
     reader.limits(limits);
     let decoder = reader.into_decoder().ok()?;
     let (width, height) = decoder.dimensions();
@@ -54,37 +69,7 @@ fn encoded(bytes: &[u8], fit: Option<RasterFit>) -> Option<Vec<image::Frame>> {
     let pixels = image::DynamicImage::from_decoder(decoder)
         .ok()?
         .into_rgba8();
-    Some(vec![image::Frame::new(fitted(pixels, fit))])
-}
-
-fn animated(
-    bytes: &[u8],
-    limits: image::Limits,
-    budget: u64,
-    fit: Option<RasterFit>,
-) -> Option<Vec<image::Frame>> {
-    let mut decoder = image::codecs::gif::GifDecoder::new(std::io::Cursor::new(bytes)).ok()?;
-    decoder.set_limits(limits).ok()?;
-    let (width, height) = decoder.dimensions();
-    if !rgba_fits(width, height, budget) {
-        return None;
-    }
-    let mut frames = Vec::new();
-    let mut held_bytes = 0u64;
-    for frame in decoder.into_frames() {
-        let Ok(frame) = frame else {
-            break;
-        };
-        let delay = played_delay(frame.delay());
-        let pixels = fitted(frame.into_buffer(), fit);
-        held_bytes = held_bytes.saturating_add(pixels.as_raw().len() as u64);
-        if held_bytes > budget {
-            frames.truncate(1);
-            break;
-        }
-        frames.push(image::Frame::from_parts(pixels, 0, 0, delay));
-    }
-    (!frames.is_empty()).then_some(frames)
+    Some(fitted(pixels, fit))
 }
 
 fn svg_dimensions(
@@ -130,7 +115,7 @@ fn drawn_svg(bytes: &[u8], fit: Option<RasterFit>, budget: u64) -> Option<image:
     let tree = super::svg_check::parse(bytes).ok()?;
     let (width, height) = (tree.size().width(), tree.size().height());
     let available = match fit {
-        Some(fit) if fit.room().laid_out => super::pictures::Rasters::pixel_budget(budget),
+        Some(fit) if fit.room().laid_out => Rasters::pixel_budget(budget),
         _ => budget,
     };
     let (drawn_width, drawn_height) = svg_dimensions(width, height, fit, available)?;
@@ -161,9 +146,8 @@ pub(crate) fn viewer_item(name: String, chunks: Vec<Vec<u8>>) -> (String, Vec<Ve
 }
 
 pub(crate) fn shrunk(bytes: &[u8], columns: u32, rows: u32) -> Result<Vec<[u8; 4]>, &'static str> {
-    let picture = encoded(bytes, None).and_then(|frames| frames.into_iter().next());
+    let picture = encoded(bytes, None);
     let pixels = picture.ok_or("the blobs hold no picture this host can decode")?;
-    let pixels = pixels.into_buffer();
     let (width, height) = pixels.dimensions();
     let fits = (1..=width).contains(&columns) & (1..=height).contains(&rows);
     if !fits {
@@ -210,28 +194,15 @@ fn svg_png(bytes: &[u8]) -> Option<Vec<u8>> {
     Some(png)
 }
 
-fn played_delay(delay: image::Delay) -> image::Delay {
-    let (numerator, denominator) = delay.numer_denom_ms();
-    let at_most_ten_milliseconds = u64::from(numerator) <= 10 * u64::from(denominator);
-    match at_most_ten_milliseconds {
-        true => image::Delay::from_numer_denom_ms(100, 1),
-        false => delay,
+pub(super) fn bgra(mut pixels: image::RgbaImage) -> image::RgbaImage {
+    for pixel in pixels.pixels_mut() {
+        pixel.0.swap(0, 2);
     }
+    pixels
 }
 
-fn rendered(frames: Vec<image::Frame>) -> RenderImage {
-    let frames: Vec<image::Frame> = frames
-        .into_iter()
-        .map(|frame| {
-            let (left, top, delay) = (frame.left(), frame.top(), frame.delay());
-            let mut pixels = frame.into_buffer();
-            for pixel in pixels.pixels_mut() {
-                pixel.0.swap(0, 2);
-            }
-            image::Frame::from_parts(pixels, left, top, delay)
-        })
-        .collect();
-    RenderImage::new(frames)
+fn rendered(pixels: image::RgbaImage) -> RenderImage {
+    RenderImage::new(vec![image::Frame::new(bgra(pixels))])
 }
 
 /// How a blob picture is decoded, by its object fit, within the device pixels its `Room` names.
@@ -299,6 +270,12 @@ pub(super) fn raster_fit(
 }
 
 impl RasterFit {
+    pub(super) fn decoded_sides(self, (width, height): (u32, u32)) -> (u32, u32) {
+        let scale = self.scale(f64::from(width), f64::from(height)).min(1.);
+        let side = |length: u32| ((f64::from(length) * scale).round() as u32).max(1);
+        (side(width), side(height))
+    }
+
     fn room(self) -> Room {
         match self {
             Self::Inside(room) | Self::Covering(room) | Self::Window(room) => room,
@@ -334,7 +311,7 @@ impl RasterFit {
 }
 
 pub(super) fn decode_fitted(bytes: &[u8], fit: RasterFit) -> Option<RenderImage> {
-    encoded(bytes, Some(fit)).map(rendered)
+    decoded(bytes, Some(fit))
 }
 
 pub(crate) fn decode_square(bytes: &[u8], side: u32) -> Option<RenderImage> {
@@ -346,15 +323,11 @@ pub(super) fn decode_sides<const N: usize>(
     sides: [u32; N],
 ) -> Option<[RenderImage; N]> {
     let largest = sides.into_iter().max()?;
-    let still = encoded(bytes, Some(inside(largest)))?.into_iter().next()?;
-    let pixels = still.into_buffer();
-    Some(sides.map(|side| {
-        let pixels = fitted(pixels.clone(), Some(inside(side)));
-        rendered(vec![image::Frame::new(pixels)])
-    }))
+    let pixels = encoded(bytes, Some(inside(largest)))?;
+    Some(sides.map(|side| rendered(fitted(pixels.clone(), Some(inside(side))))))
 }
 
-fn inside(side: u32) -> RasterFit {
+pub(super) fn inside(side: u32) -> RasterFit {
     RasterFit::Inside(Room {
         within: (side, side),
         laid_out: true,
@@ -367,16 +340,14 @@ fn fitted(pixels: image::RgbaImage, fit: Option<RasterFit>) -> image::RgbaImage 
     let Some(fit) = fit else {
         return pixels;
     };
-    let (width, height) = pixels.dimensions();
-    let scale = fit.scale(f64::from(width), f64::from(height));
-    if scale >= 1. {
+    let (width, height) = fit.decoded_sides(pixels.dimensions());
+    if pixels.dimensions() == (width, height) {
         return pixels;
     }
-    let side = |length: u32| ((f64::from(length) * scale).round() as u32).max(1);
     image::imageops::resize(
         &pixels,
-        side(width),
-        side(height),
+        width,
+        height,
         image::imageops::FilterType::Triangle,
     )
 }
@@ -488,19 +459,11 @@ mod resource_limits {
     }
 
     #[test]
-    fn every_frame_of_a_gif_is_decoded_with_its_delay() {
-        let image = decode_image(&wire::ImageData::Encoded(gif(70)), None).unwrap();
-        assert_eq!(image.frame_count(), 2);
-        assert_eq!(image.delay(1), image::Delay::from_numer_denom_ms(70, 1));
-        assert_ne!(image.as_bytes(0), image.as_bytes(1));
-    }
-
-    #[test]
-    fn a_gif_frame_of_ten_milliseconds_or_less_plays_for_a_tenth_of_a_second() {
-        for delay_ms in [0, 10] {
-            let image = decode_image(&wire::ImageData::Encoded(gif(delay_ms)), None).unwrap();
-            assert_eq!(image.delay(0), image::Delay::from_numer_denom_ms(100, 1));
-        }
+    fn a_gif_moves_and_holds_its_file_its_canvas_and_two_frames() {
+        let gif = gif(70);
+        let image = decode_image(&wire::ImageData::Encoded(gif.clone()), None).unwrap();
+        assert!(image.moves());
+        assert_eq!(image.bytes(), gif.len() + 3 * 8 * 4 * 4);
     }
 
     struct Sheet;
@@ -552,7 +515,7 @@ mod resource_limits {
 
     #[test]
     fn increasing_an_svg_box_never_loses_detail_when_a_bucket_exceeds_memory() {
-        let budget = super::super::pictures::Rasters::pixel_budget(64 << 20);
+        let budget = Rasters::pixel_budget(64 << 20);
         let pixels = budget / 4;
         let draw = |within| {
             let fit = RasterFit::Inside(Room {
@@ -600,14 +563,13 @@ mod resource_limits {
     #[test]
     fn an_svg_draws_in_its_own_colours_at_the_box_it_is_shown_in() {
         let image = decode_fitted(BAR, RasterFit::Inside(laid_out((80, 80)))).unwrap();
-        assert_eq!(image.frame_count(), 1);
-        let bytes = image.as_bytes(0).unwrap();
+        let bytes = image.as_bytes().unwrap();
         assert_eq!(bytes.len(), 80 * 40 * 4);
         assert_eq!(&bytes[..4], &[0, 0, 255, 255], "red, in gpui's BGRA");
         let whole = decode_image(&wire::ImageData::Encoded(BAR.to_vec()), None).unwrap();
-        assert_eq!(whole.as_bytes(0).unwrap().len(), 40 * 20 * 4);
+        assert_eq!(whole.as_bytes().unwrap().len(), 40 * 20 * 4);
         let covered = decode_fitted(BAR, RasterFit::Covering(laid_out((16, 16)))).unwrap();
-        assert_eq!(covered.as_bytes(0).unwrap().len(), 32 * 16 * 4);
+        assert_eq!(covered.as_bytes().unwrap().len(), 32 * 16 * 4);
     }
 
     #[test]
@@ -624,7 +586,7 @@ mod resource_limits {
             RasterFit::Window(window),
         ] {
             let image = decode_fitted(BAR, fit).unwrap();
-            assert_eq!(image.as_bytes(0).unwrap().len(), 80 * 40 * 4);
+            assert_eq!(image.as_bytes().unwrap().len(), 80 * 40 * 4);
         }
         let small = Room {
             within: (40, 40),
@@ -632,7 +594,7 @@ mod resource_limits {
         };
         let capped = decode_fitted(BAR, RasterFit::Inside(small)).unwrap();
         assert_eq!(
-            capped.as_bytes(0).unwrap().len(),
+            capped.as_bytes().unwrap().len(),
             40 * 20 * 4,
             "never past the bound"
         );
@@ -664,11 +626,9 @@ mod resource_limits {
     }
 
     #[test]
-    fn a_fitted_gif_keeps_every_frame_each_fitted() {
+    fn a_fitted_gif_moves_at_the_size_it_is_drawn_in() {
         let image = decode_fitted(&gif(70), RasterFit::Inside(laid_out((4, 4)))).unwrap();
-        assert_eq!(image.frame_count(), 2);
-        for frame in 0..2 {
-            assert_eq!(image.as_bytes(frame).unwrap().len(), 4 * 2 * 4);
-        }
+        assert!(image.moves());
+        assert_eq!(image.size(), size(4.into(), 2.into()));
     }
 }

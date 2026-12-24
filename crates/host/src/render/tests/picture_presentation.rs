@@ -291,12 +291,14 @@ fn a_released_tree_leaves_its_rasters_and_their_atlas_tiles_for_the_next_view(
     let [image] = held.as_slice() else {
         panic!("one raster held, held {}", held.len());
     };
-    assert!(native.update(|window, _| window.has_image_atlas_entry(image)));
+    let tiles = |window: &mut Window, _: &mut App| window.image_atlas_entries(image);
+    assert_eq!(native.update(tiles), 1);
 
     let released = host.read_with(&native, |host, _| host.tree.clone());
     native.update(|_, cx| released.update(cx, |tree, cx| tree.release(cx)));
-    assert!(
-        native.update(|window, _| window.has_image_atlas_entry(image)),
+    assert_eq!(
+        native.update(tiles),
+        1,
         "the tile stays while the cache holds its raster"
     );
     assert_eq!(rasters(&mut native).len(), 1);
@@ -325,7 +327,7 @@ fn a_picture_named_by_its_blobs_is_read_once_and_drawn_no_larger_than_the_window
             (f32::from(viewport.height) * scale) as i32,
         )
     });
-    let drawn_at = image.size(0);
+    let drawn_at = image.size();
     assert!(
         (1..=most_w).contains(&drawn_at.width.0) && (1..=most_h).contains(&drawn_at.height.0),
         "a 400x200 picture held at {drawn_at:?} in a {most_w}x{most_h} window"
@@ -361,7 +363,7 @@ fn a_picture_named_by_its_blobs_is_decoded_at_each_size_it_is_drawn_at(
     native.update(crate::render::draw_frame);
     assert_eq!(asked.lock().unwrap().len(), 2, "one read for each size");
     let mut held_sizes: Vec<(i32, i32)> = (rasters(&mut native).iter())
-        .map(|image| (image.size(0).width.0, image.size(0).height.0))
+        .map(|image| (image.size().width.0, image.size().height.0))
         .collect();
     held_sizes.sort();
     let scale = native.update(|window, _| window.scale_factor());
@@ -405,7 +407,7 @@ fn a_picture_named_by_its_blobs_is_decoded_to_cover_its_box_or_at_the_window_by_
     native.update(crate::render::draw_frame);
     assert_eq!(asked.lock().unwrap().len(), 3, "one read for each fit");
     let mut held_sizes: Vec<(i32, i32)> = (rasters(&mut native).iter())
-        .map(|image| (image.size(0).width.0, image.size(0).height.0))
+        .map(|image| (image.size().width.0, image.size().height.0))
         .collect();
     held_sizes.sort();
     let scale = native.update(|window, _| window.scale_factor());

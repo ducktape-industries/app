@@ -149,9 +149,13 @@ frame of the display
 (`a_frame_limit_holds_what_animates_and_no_change_beside_it`,
 `crates/host/src/render/tests/motion.rs`).
 The text caret is played too, in two steps (`MotionRound::Even`), and a
-moving picture, its frames the steps (`MotionRound::Until`): between them
+moving picture, its frames the steps (`MotionRound::Kept`): between them
 the scene has nothing to move, so the window sleeps until the next one is
-due and takes no frame.
+due and takes no frame. A GIF is decoded as it plays, off the UI thread and
+only while it is seen in the window in front
+(`crates/host/src/render/gif_frames.rs`): however long it runs it holds its
+file, its canvas and two frames, and where its box is smaller than itself the
+canvas made that small, redrawn only where a frame changed it.
 Only the Spin figure on a bare desk and the launcher draws its frames
 (`Spin::run`, `src/shell/spin.rs`, at `figure::FPS`), on the host's frame
 clock (`ducktape_host::frames`), kept only while an animation asks for it.

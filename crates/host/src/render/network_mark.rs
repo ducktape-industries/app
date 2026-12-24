@@ -59,13 +59,12 @@ impl Worn {
 impl NetworkMark {
     pub(crate) fn decoded(digest: [u8; 32], bytes: &[u8]) -> Option<Self> {
         let sizes = decode_sides(bytes, SIDES)?.map(Arc::new);
-        let pixels = (sizes.iter()).filter_map(|image| image.as_bytes(0));
         let name = format!(
             "network logo {}",
             noded_client::hex::hex_encode(&digest[..4])
         );
         let held = crate::memory::track(Group::Rasters, name, None);
-        held.set(pixels.map(|pixels| pixels.len() as u64).sum(), None);
+        held.set(sizes.iter().map(|image| image.bytes() as u64).sum(), None);
         Some(Self {
             digest,
             sizes,
@@ -97,8 +96,8 @@ impl NetworkMark {
         let drawn = f32::from(within.size.width) * window.scale_factor();
         let nearest = SIDES.iter().position(|side| *side as f32 >= drawn);
         let image = self.sizes[nearest.unwrap_or(SIDES.len() - 1)].clone();
-        let at = ObjectFit::Contain.get_bounds(within, image.size(0));
-        if let Err(error) = window.paint_image(at, at, Corners::default(), image, 0, false) {
+        let at = ObjectFit::Contain.get_bounds(within, image.size());
+        if let Err(error) = window.paint_image(at, at, Corners::default(), image, false) {
             tracing::warn!(target: "ducktape::app", reason = "network_mark_undrawn", %error, "a network's logo was not drawn");
         }
     }
@@ -173,8 +172,8 @@ mod tests {
     fn a_logo_is_held_still_at_each_size_and_what_is_no_picture_is_none() {
         let logo = NetworkMark::of_shade(7);
         let sides = logo.sizes.each_ref().map(|image| {
-            assert_eq!(image.frame_count(), 1);
-            u32::from(image.size(0).width)
+            assert!(!image.moves());
+            u32::from(image.size().width)
         });
         assert_eq!(sides, SIDES);
         assert!(NetworkMark::decoded([0; 32], b"no picture").is_none());

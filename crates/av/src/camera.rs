@@ -195,9 +195,9 @@ pub(crate) fn drawn(image: Option<Arc<RenderImage>>, fit: &ObjectFit) -> Canvas<
         |_, _, _| {},
         move |bounds, (), window, _| {
             let Some(image) = image else { return };
-            let at = fit.get_bounds(bounds, image.size(0));
+            let at = fit.get_bounds(bounds, image.size());
             window.with_content_mask(Some(ContentMask { bounds }), |window| {
-                let _ = window.paint_image(at, at, Corners::default(), image, 0, false);
+                let _ = window.paint_image(at, at, Corners::default(), image, false);
             });
         },
     )

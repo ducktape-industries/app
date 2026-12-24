@@ -461,8 +461,7 @@ impl Element for SvgGlyph {
                     bounds.center() + point(px(origin.x / scale), px(origin.y / scale)),
                     size(px(extent.width / scale), px(extent.height / scale)),
                 );
-                if let Err(error) = window.paint_image(at, at, Corners::default(), image, 0, false)
-                {
+                if let Err(error) = window.paint_image(at, at, Corners::default(), image, false) {
                     tracing::warn!(
                         target: "ducktape::app",
                         reason = "view_svg_paint_failed",
@@ -648,7 +647,7 @@ mod tests {
     fn a_glyph_takes_the_colour_it_paints_in_through_its_alpha() {
         let plan = plan(parsed(SQUARE), 4., 1., &unturned()).unwrap();
         let image = tinted(&plan, 0x1122_3380).unwrap();
-        let pixels = image.as_bytes(0).unwrap();
+        let pixels = image.as_bytes().unwrap();
         assert_eq!(
             pixels[5 * 4..][..4],
             [0x33, 0x22, 0x11, 0x80],
@@ -768,7 +767,7 @@ mod tests {
     fn in_atlas(id: ImageId, window: &Window) -> bool {
         let mut probe = RenderImage::new(vec![image::Frame::new(image::RgbaImage::new(1, 1))]);
         probe.id = id;
-        window.has_image_atlas_entry(&probe)
+        window.image_atlas_entries(&probe) == 1
     }
 
     struct Churn {
@@ -1115,7 +1114,7 @@ mod tests {
             .update_window(window.into(), |_, window, cx| {
                 window.draw(cx).clear(cx);
                 let decoded = image.clone().get_render_image(window, cx).unwrap();
-                assert!(window.has_image_atlas_entry(&decoded));
+                assert_eq!(window.image_atlas_entries(&decoded), 1);
                 decoded
             })
             .unwrap();
@@ -1131,8 +1130,9 @@ mod tests {
             let pins: Vec<_> = (0..HELD)
                 .map(|source| admit_key(key(source as u64, 2), 0, window, cx).unwrap())
                 .collect();
-            assert!(
-                !window.has_image_atlas_entry(&decoded),
+            assert_eq!(
+                window.image_atlas_entries(&decoded),
+                0,
                 "the evicted picture's tile left the atlas"
             );
             assert!(

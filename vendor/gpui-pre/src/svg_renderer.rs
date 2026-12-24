@@ -371,7 +371,7 @@ mod tests {
         let requested_size = Size::new(DevicePixels(24), DevicePixels(12));
         let image = renderer.render_parsed(&svg, SvgSize::ExactSize(requested_size))?;
 
-        assert_eq!(image.size(0), requested_size);
+        assert_eq!(image.size(), requested_size);
         Ok(())
     }
 
@@ -386,7 +386,7 @@ mod tests {
             SvgSize::Size(Size::new(DevicePixels(24), DevicePixels(24))),
         )?;
 
-        assert_eq!(image.size(0), Size::new(DevicePixels(24), DevicePixels(12)));
+        assert_eq!(image.size(), Size::new(DevicePixels(24), DevicePixels(12)));
         Ok(())
     }
 

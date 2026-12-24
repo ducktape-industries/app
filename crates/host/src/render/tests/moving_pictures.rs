@@ -19,11 +19,36 @@ fn two_frames() -> Vec<u8> {
     encoder.into_inner().unwrap()
 }
 
+fn a_recording_of_446_decoded_megabytes() -> Vec<u8> {
+    let palette = [0, 0, 0, 255, 255, 255];
+    let mut encoder = gif::Encoder::new(Vec::new(), 1240, 620, &palette).unwrap();
+    let mut frame = |left: u16, (width, height): (u16, u16), shade: u8| {
+        let frame = gif::Frame {
+            left,
+            width,
+            height,
+            buffer: vec![shade; usize::from(width) * usize::from(height)].into(),
+            delay: 10,
+            ..gif::Frame::default()
+        };
+        encoder.write_frame(&frame).unwrap();
+    };
+    frame(0, (1240, 620), 0);
+    for at in 1..145 {
+        frame(at * 8, (8, 8), 1);
+    }
+    encoder.into_inner().unwrap()
+}
+
 fn picture() -> wire::Node {
+    picture_of(two_frames(), (30., 6.))
+}
+
+fn picture_of(gif: Vec<u8>, (width, height): (f32, f32)) -> wire::Node {
     wire::Node::Image {
         id: Some(named_id("dots")),
         hash: 1644,
-        data: Some(wire::ImageData::Encoded(two_frames())),
+        data: Some(wire::ImageData::Encoded(gif)),
         label: None,
         image_style: wire::ImageStyle {
             grayscale: false,
@@ -32,7 +57,9 @@ fn picture() -> wire::Node {
         loading: false,
         fallback: false,
         state_children: Vec::new(),
-        style: crate::render::test_style(div().w(px(30.)).h(px(6.)).flex_none().style().clone()),
+        style: crate::render::test_style(
+            div().w(px(width)).h(px(height)).flex_none().style().clone(),
+        ),
         interactivity: Default::default(),
     }
 }
@@ -103,16 +130,27 @@ fn a_moving_picture_plays_and_its_view_renders_nothing(cx: &mut gpui_kit::TestAp
         (3..=4).contains(&changes),
         "two rounds of two frames changed {changes} times"
     );
-    assert!(
-        shown.iter().all(|tile| [shown[0], shown[4]].contains(tile)),
-        "a frame shown again took a new tile"
-    );
     assert!(taken <= 8, "{taken} display frames for four of the picture");
     assert_eq!(
         renders("moving-picture"),
         drawn,
         "a frame of the picture rendered the view around it"
     );
+}
+
+#[gpui_kit::test]
+fn a_gif_far_past_the_picture_memory_plays_at_its_pace(cx: &mut gpui_kit::TestAppContext) {
+    let _perf = crate::perf::on_for_test();
+    let recording = picture_of(a_recording_of_446_decoded_megabytes(), (620., 310.));
+    let mut native = opened(container("root", [recording]), "long-gif", cx);
+    let (shown, _) = played(&mut native);
+    let changes = shown.windows(2).filter(|pair| pair[0] != pair[1]).count();
+    assert_eq!(changes, 15, "a frame every tenth of a second");
+    let [picture] = &native.update(|_, cx| ViewTree::rasters_for_test(cx))[..] else {
+        panic!("one picture is held");
+    };
+    let entries = native.update(|window, _| window.image_atlas_entries(picture));
+    assert_eq!(entries, 2, "frames of it in the atlas");
 }
 
 #[gpui_kit::test]
@@ -162,6 +200,114 @@ fn a_moving_picture_out_of_sight_takes_no_frame(cx: &mut gpui_kit::TestAppContex
     );
     let images = native.update(|window, _| window.painted_images());
     assert!(images.is_empty(), "it was painted out of sight");
+    let held = native.update(|_, cx| ViewTree::rasters_for_test(cx));
+    let (shown, _) = held[0].shown_frame().expect("the picture");
+    assert_eq!(shown, 0, "it went on out of sight");
+}
+
+fn endless(delay: std::time::Duration) -> std::sync::Arc<gpui_kit::RenderImage> {
+    let frames = (0..=u8::MAX).cycle().map(move |shade| {
+        let pixels = image::RgbaImage::from_pixel(2, 2, image::Rgba([shade; 4]));
+        let delay = image::Delay::from_saturating_duration(delay);
+        image::Frame::from_parts(pixels, 0, 0, delay)
+    });
+    std::sync::Arc::new(gpui_kit::RenderImage::moving(frames, 0).unwrap())
+}
+
+fn shown_of(picture: &gpui_kit::RenderImage) -> usize {
+    let (shown, _) = picture.shown_frame().expect("a frame");
+    shown
+}
+
+/// A picture painted three times, the second time by an element that does not play it.
+struct Painted {
+    picture: std::sync::Arc<gpui_kit::RenderImage>,
+}
+
+impl gpui_kit::Render for Painted {
+    fn render(
+        &mut self,
+        _: &mut gpui_kit::Window,
+        _: &mut gpui_kit::Context<Self>,
+    ) -> impl gpui_kit::IntoElement {
+        use gpui_kit::InteractiveElement as _;
+        let picture = || gpui_kit::img(self.picture.clone()).size(px(20.));
+        div()
+            .child(picture().id("first"))
+            .child(picture())
+            .child(picture().id("last"))
+    }
+}
+
+fn painted(
+    picture: &std::sync::Arc<gpui_kit::RenderImage>,
+    cx: &mut gpui_kit::TestAppContext,
+) -> gpui_kit::VisualTestContext {
+    cx.update(gpui_kit::init);
+    let picture = picture.clone();
+    let window = cx.open_window(size(px(200.), px(100.)), |_, _| Painted { picture });
+    let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+    native.update(|_, cx| cx.set_reduce_motion(false));
+    native.update(|window, _| window.activate_window());
+    frames(&native);
+    native
+}
+
+#[gpui_kit::test]
+fn a_picture_is_at_one_frame_wherever_it_is_painted(cx: &mut gpui_kit::TestAppContext) {
+    let picture = endless(TENTH);
+    let mut native = painted(&picture, cx);
+    let first = shown_of(&picture);
+    for next in (first + 1..).take(5) {
+        native.executor().advance_clock(TENTH);
+        frames(&native);
+        let images = native.update(|window, _| window.painted_images());
+        assert_eq!(images.len(), 3);
+        assert!(
+            images.iter().all(|image| image.tile == images[0].tile),
+            "it is at two frames at once"
+        );
+        assert_eq!(shown_of(&picture), next, "each paint moved it on");
+        let entries = native.update(|window, _| window.image_atlas_entries(&picture));
+        assert_eq!(entries, 2);
+    }
+}
+
+#[gpui_kit::test]
+fn a_frame_not_decoded_in_time_shows_as_it_lands(cx: &mut gpui_kit::TestAppContext) {
+    let picture = endless(std::time::Duration::ZERO);
+    let mut native = painted(&picture, cx);
+    let before = shown_of(&picture);
+    native.update(|window, cx| {
+        for _ in 0..5 {
+            window.simulate_motion(cx);
+        }
+    });
+    let while_decoding = shown_of(&picture);
+    assert!(
+        while_decoding <= before + 1,
+        "it showed a frame before it was decoded"
+    );
+    native.run_until_parked();
+    assert!(
+        native.simulate_scheduled_frame(),
+        "the frame that landed woke no window"
+    );
+    assert_eq!(shown_of(&picture), while_decoding + 1);
+}
+
+#[gpui_kit::test]
+fn a_frame_shown_long_after_its_time_stands_its_whole_delay(cx: &mut gpui_kit::TestAppContext) {
+    let picture = endless(TENTH);
+    let native = painted(&picture, cx);
+    let before = shown_of(&picture);
+    native.executor().advance_clock(TENTH * 5);
+    frames(&native);
+    frames(&native);
+    assert_eq!(shown_of(&picture), before + 1, "it flashed past");
+    native.executor().advance_clock(TENTH);
+    frames(&native);
+    assert_eq!(shown_of(&picture), before + 2);
 }
 
 struct SlowDraw {
