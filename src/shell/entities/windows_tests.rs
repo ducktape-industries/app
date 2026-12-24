@@ -3559,7 +3559,7 @@ fn a_launch_handed_a_notice_row_opens_that_row(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_new_account_meets_help_in_front_of_its_rooms(cx: &mut TestAppContext) {
-    const PROGRAM: &str = crate::ui::layout::CHAT;
+    const PROGRAM: &str = "ducktape-industries/chat";
     let (app, console) = console(cx);
     listed(&app, &[PROGRAM], cx);
     app.account.update(cx, |account, cx| account.welcome(cx));

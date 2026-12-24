@@ -154,11 +154,11 @@ fn not_kept() -> Phrase {
 
 impl SessionState {
     /// The state at launch: the last node `known` names in the address
-    /// field (or the default node).
+    /// field, else nothing.
     pub fn booted(known: &KnownState) -> Self {
         let endpoint = (known.recent().first())
             .map(|entry| addressed(&entry.url))
-            .unwrap_or_else(|| noded_client::endpoint::DEFAULT_ENDPOINT.to_owned());
+            .unwrap_or_default();
         Self {
             join_verify: known.verifies(&endpoint),
             endpoint,

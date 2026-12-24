@@ -54,7 +54,6 @@ impl Frame {
 
 pub(crate) const EMPTY: &str = "";
 pub(crate) const HELP: &str = "ducktape:help";
-pub(crate) const CHAT: &str = "chat";
 pub(crate) const MEMORY: &str = "ducktape:memory";
 pub(crate) const ARTIFACT: &str = "ducktape:canvas";
 pub(crate) const SETTINGS: &str = "ducktape:settings";

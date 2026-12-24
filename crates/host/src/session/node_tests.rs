@@ -39,6 +39,12 @@ fn away_with_another_node_at_the_address() -> (Reach, Rc<Cell<usize>>, Rc<Cell<u
     (reach, asked, answered)
 }
 
+#[test]
+fn the_address_is_empty_until_this_device_knows_a_node() {
+    let first = SessionState::booted(&KnownState::default());
+    assert_eq!(first.endpoint, "", "an invite pasted there stands alone");
+}
+
 #[tokio::test]
 async fn a_typed_address_takes_whoever_answers_there_only_as_it_is_first_asked() {
     let (reach, asked, answered) = away_with_another_node_at_the_address();

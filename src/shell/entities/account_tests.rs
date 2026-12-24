@@ -7,7 +7,7 @@ use super::tests::{active, desk_of, programs, session};
 use super::{Account, AccountStep, Entities, Screen, Slice};
 use crate::backend;
 use crate::shell::sign_in;
-use crate::ui::layout::{CHAT, EMPTY, HELP};
+use crate::ui::layout::{EMPTY, HELP};
 use ducktape_host::backend::join::Next;
 use ducktape_host::locale::{Phrase, Tongue};
 use ducktape_host::session::tests::{join_request, joining};
@@ -978,6 +978,69 @@ fn desktop(cx: &mut TestAppContext) -> (Entities, WindowKey) {
     (entities, key)
 }
 
+fn lists(entities: &Entities, programs: &[&str], cx: &mut TestAppContext) {
+    let roster = crate::runtime::Roster::listing(programs);
+    entities
+        .rail
+        .update(cx, |rail, cx| rail.read_off(roster, cx));
+}
+
+#[gpui_kit::test]
+fn a_new_account_on_a_network_without_rooms_opens_on_help_alone(cx: &mut TestAppContext) {
+    let (entities, key) = desktop(cx);
+    lists(&entities, &["files"], cx);
+    entities
+        .account
+        .update(cx, |account, cx| account.welcome(cx));
+    cx.run_until_parked();
+    assert_eq!(programs(&entities, key, cx), [HELP]);
+}
+
+#[gpui_kit::test]
+fn a_new_account_is_greeted_once_its_networks_programs_are_read(cx: &mut TestAppContext) {
+    const ROOMS: &str = "ducktape-industries/chat";
+    let greeted: [(&[&str], &[&str]); 4] = [
+        (&[ROOMS], &[ROOMS, HELP]),
+        (&["files"], &[HELP]),
+        (&["one/chat", "two/chat"], &[HELP]),
+        (&[], &[HELP]),
+    ];
+    for (listed, opens) in greeted {
+        let (entities, key) = desktop(cx);
+        entities
+            .account
+            .update(cx, |account, cx| account.welcome(cx));
+        cx.run_until_parked();
+        assert_eq!(programs(&entities, key, cx), [EMPTY], "{listed:?} unread");
+        lists(&entities, listed, cx);
+        cx.run_until_parked();
+        assert_eq!(programs(&entities, key, cx), opens, "{listed:?}");
+        let front = desk_of(&entities, key, cx).read_with(cx, |desk, _| {
+            let layout = desk.get();
+            layout.panes[layout.focused()].program
+        });
+        assert_eq!(front, HELP, "{listed:?}");
+        let quiet = (entities.toast).read_with(cx, |toast, _| toast.standing().is_empty());
+        assert!(quiet, "{listed:?}: refused a link nobody pressed");
+    }
+}
+
+#[gpui_kit::test]
+fn a_network_left_before_its_programs_are_read_greets_nobody(cx: &mut TestAppContext) {
+    let (entities, key) = desktop(cx);
+    entities
+        .account
+        .update(cx, |account, cx| account.welcome(cx));
+    entities.session.update(cx, |_, cx| {
+        cx.emit(ducktape_host::session::SessionEvent::LeftNetwork)
+    });
+    cx.run_until_parked();
+    lists(&entities, &["files"], cx);
+    cx.run_until_parked();
+    let open = programs(&entities, key, cx);
+    assert!(!open.contains(&HELP), "{open:?}");
+}
+
 #[gpui_kit::test]
 fn a_locked_toast_still_shows(cx: &mut TestAppContext) {
     let (entities, _) = desktop(cx);
@@ -1082,7 +1145,9 @@ fn an_account_whose_keys_are_not_counted_yet_is_told_nothing_of_them(cx: &mut Te
 
 #[gpui_kit::test]
 fn a_new_account_opens_on_help(cx: &mut TestAppContext) {
+    const CHAT: &str = "ducktape-industries/chat";
     let (entities, key) = desktop(cx);
+    lists(&entities, &[CHAT], cx);
     let account = &entities.account;
     let signing_in = |entities: &Entities, cx: &mut TestAppContext| {
         entities.screen.update(cx, |screen, cx| {

@@ -24,7 +24,7 @@ use ducktape_host::backend::search;
 use ducktape_host::contract::NewWindow;
 use ducktape_host::history::Arrival;
 use ducktape_host::locale::{Phrase, phrase};
-use ducktape_host::runtime::Link;
+use ducktape_host::runtime::{Link, ProgramList};
 use ducktape_host::session::{Elsewhere, Identified, Opening, StatusSource};
 use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use futures::{FutureExt as _, StreamExt as _};
@@ -145,6 +145,7 @@ pub(crate) struct Windows {
     desk_seats: Option<Entity<DeskSeats>>,
     held: Vec<HeldLink>,
     held_addresses: Vec<Address>,
+    welcomes: Vec<Net>,
     links_asking_their_item: BTreeMap<u64, (Net, &'static str, String, Opens)>,
     origins: BTreeMap<u64, (Option<String>, u64)>,
     starting: Option<String>,
@@ -244,6 +245,20 @@ fn ready(net: &Net, cx: &App) -> bool {
     settled && Form::of(net, cx) == Form::Desk
 }
 
+fn welcomes_now(net: &Net, cx: &App) -> bool {
+    let rail = net.rail.read(cx);
+    let listed = !rail.rows().is_empty() || rail.list() == ProgramList::Read;
+    listed && Form::of(net, cx) == Form::Desk
+}
+
+fn rooms_of(net: &Net, cx: &App) -> Option<&'static str> {
+    let here = &net.session.read(cx).get().chain;
+    match net.rail.read(cx).opening("duck://chat", here, cx) {
+        Opening::Seat { program, .. } => Some(program),
+        _ => None,
+    }
+}
+
 fn taking(layout: &Layout, program: &'static str, seat: layout::Seat) -> Option<u64> {
     let pane = layout.panes.iter().find(|pane| seat.takes(pane, program));
     pane.map(|pane| pane.instance)
@@ -337,6 +352,7 @@ impl Windows {
             origins: BTreeMap::new(),
             held: Vec::new(),
             held_addresses: Vec::new(),
+            welcomes: Vec::new(),
             starting: None,
             kept: ducktape_host::kept::Keeper::load("windows.json"),
             launch_front: None,
@@ -408,7 +424,10 @@ impl Windows {
                 this.account_said(id, event, cx)
             }),
             cx.observe(&net.screen, move |this, _, cx| this.screen_moved(id, cx)),
-            cx.observe(&net.rail, |this, _, cx| this.open_held(cx)),
+            cx.observe(&net.rail, |this, _, cx| {
+                this.welcome(cx);
+                this.open_held(cx)
+            }),
         ];
         self.heard.insert(id, heard);
     }
@@ -421,6 +440,7 @@ impl Windows {
                 self.let_go(net);
                 self.covered.retain(|covered| covered.seating.net != *net);
                 self.held.retain(|held| held.on.as_ref() != Some(net));
+                self.welcomes.retain(|welcomed| welcomed != net);
                 self.links_asking_their_item.retain(|_, (on, ..)| on != net);
                 cx.notify();
             }
@@ -507,19 +527,9 @@ impl Windows {
             return;
         };
         match event {
-            AccountEvent::Welcome if net == *self.home() => {
-                self.open_view(&net, layout::CHAT, None, cx);
-                self.open_help(cx);
-            }
             AccountEvent::Welcome => {
-                let Some(desk) = self.desk_of(&net) else {
-                    self.own_window_seat(&net, layout::CHAT, None, false, None, cx);
-                    return self.own_window_seat(&net, layout::HELP, None, false, None, cx);
-                };
-                desk.update(cx, |desk, cx| {
-                    desk.open(layout::CHAT, layout::Seat::Any, cx);
-                    desk.open(layout::HELP, layout::Seat::Any, cx);
-                });
+                self.welcomes.push(net);
+                self.welcome(cx);
             }
             AccountEvent::Approved => {
                 let its_own = self.by_window.values().filter(|own| own.net == net);
@@ -535,6 +545,37 @@ impl Windows {
             | AccountEvent::OnlyKeyMayGo(_)
             | AccountEvent::WordsWritten => {}
         }
+    }
+
+    fn welcome(&mut self, cx: &mut Context<Self>) {
+        let (now, later): (Vec<_>, Vec<_>) =
+            (std::mem::take(&mut self.welcomes).into_iter()).partition(|net| welcomes_now(net, cx));
+        self.welcomes = later;
+        for net in now {
+            self.welcome_on(&net, cx);
+        }
+    }
+
+    fn welcome_on(&mut self, net: &Net, cx: &mut Context<Self>) {
+        let rooms = rooms_of(net, cx);
+        if net == self.home() {
+            if let Some(rooms) = rooms {
+                self.open_view(net, rooms, None, cx);
+            }
+            return self.open_help(cx);
+        }
+        let Some(desk) = self.desk_of(net) else {
+            if let Some(rooms) = rooms {
+                self.own_window_seat(net, rooms, None, false, None, cx);
+            }
+            return self.own_window_seat(net, layout::HELP, None, false, None, cx);
+        };
+        desk.update(cx, |desk, cx| {
+            if let Some(rooms) = rooms {
+                desk.open(rooms, layout::Seat::Any, cx);
+            }
+            desk.open(layout::HELP, layout::Seat::Any, cx);
+        });
     }
 
     fn screen_moved(&mut self, id: EntityId, cx: &mut Context<Self>) {
@@ -561,6 +602,7 @@ impl Windows {
         if locked_in_front {
             self.console_comes_up(cx);
         }
+        self.welcome(cx);
         self.open_held(cx);
         self.settle_console(&net, cx);
         cx.notify();
@@ -3699,6 +3741,7 @@ impl Windows {
 
     fn left_network(&mut self, id: EntityId, cx: &mut Context<Self>) {
         let _timed = timed();
+        (self.welcomes).retain(|net| net.session.entity_id() != id);
         let covered =
             (self.covered.iter()).position(|covered| covered.seating.net.session.entity_id() == id);
         if let Some(at) = covered {
@@ -4068,6 +4111,7 @@ impl Windows {
         };
         (self.held).retain(|held| (held.on.as_ref()).is_none_or(|on| stays(on, &held.opens)));
         (self.links_asking_their_item).retain(|_, (on, .., opens)| stays(on, opens));
+        self.welcomes.retain(|net| beside | (net != left));
         (self.nets).update(cx, |nets, cx| nets.passed_over(left, cx));
     }
 
