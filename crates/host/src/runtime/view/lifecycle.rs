@@ -686,6 +686,8 @@ impl View {
             offset_sent: _,
             keys_sent: _,
             locale_sent: _,
+            drawn: _,
+            drawn_sent: _,
             #[cfg(any(test, feature = "test-support"))]
                 ticked_with: _,
             widget_commands: _,
@@ -1102,6 +1104,8 @@ impl View {
             offset_sent: None,
             keys_sent: None,
             locale_sent: None,
+            drawn: true,
+            drawn_sent: true,
             #[cfg(any(test, feature = "test-support"))]
             ticked_with: Vec::new(),
             widget_commands: Vec::new(),

@@ -83,6 +83,7 @@ fn by_the_person(event: &wire::Event) -> Option<Act> {
         | E::Pointer { .. }
         | E::Viewport { .. }
         | E::Offset { .. }
+        | E::Drawn { .. }
         | E::Keys { .. }
         | E::Locale { .. }
         | E::Bounds { .. }

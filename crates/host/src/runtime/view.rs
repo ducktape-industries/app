@@ -156,6 +156,8 @@ pub(super) struct View {
     pub offset_sent: Option<i32>,
     pub keys_sent: Option<bool>,
     pub locale_sent: Option<Vec<String>>,
+    pub drawn: bool,
+    pub drawn_sent: bool,
     /// The events every tick carried, in order, for tests of what a view
     /// knew when it drew.
     #[cfg(any(test, feature = "test-support"))]

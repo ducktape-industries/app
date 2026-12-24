@@ -167,7 +167,8 @@ impl View {
             self.staged = false;
             return Redraw::Ready;
         }
-        let quiet = self.ticks > 0 && !self.frame.busy && self.pending.is_empty();
+        let shows_again = self.drawn && !self.drawn_sent;
+        let quiet = self.ticks > 0 && !self.frame.busy && self.pending.is_empty() && !shows_again;
         if quiet {
             return Redraw::Quiet;
         }
@@ -486,6 +487,10 @@ impl View {
         let level = super::level(&self.listing.wire);
         let mut events = std::mem::take(&mut self.pending);
         events.retain(|event| event.level() <= level);
+        if self.drawn != self.drawn_sent && level >= wire::DRAWN_LEVEL {
+            self.drawn_sent = self.drawn;
+            events.insert(0, wire::Event::Drawn { drawn: self.drawn });
+        }
         if let Some(kept) = &mut self.kept {
             kept.ticked_on(&events);
         }

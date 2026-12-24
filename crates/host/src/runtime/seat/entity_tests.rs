@@ -1289,7 +1289,8 @@ fn a_piece_hears_the_commands_its_view_gave_out_of_sight(cx: &mut TestAppContext
 }
 
 /// A pane nobody sees goes on hearing and its trees are let be; it is drawn from the newest of
-/// them as it comes into sight, its view asked for nothing more.
+/// them as it comes into sight. Its view hears that it rests with the first thing it hears there,
+/// and is asked for a tree as it shows.
 #[gpui_kit::test]
 fn a_pane_out_of_sight_takes_no_tree_in_and_the_newest_as_it_shows(cx: &mut TestAppContext) {
     let network = crate::runtime::Network::new();
@@ -1311,11 +1312,46 @@ fn a_pane_out_of_sight_takes_no_tree_in_and_the_newest_as_it_shows(cx: &mut Test
     assert_eq!(taken(&native), before, "a tree nobody sees was taken in");
     hidden(&seat, false, &mut native);
     assert_eq!(taken(&native), frame_rev_of(&seat, &native));
-    assert_eq!(
-        ticks_of(&seat, &native),
-        ticks + 2,
-        "what it held was asked for again"
-    );
+    let told = |native: &VisualTestContext| -> Vec<Vec<bool>> {
+        let mounted = mounted_of(&seat, native);
+        let locked = mounted.lock().unwrap();
+        let Slot::Ready(view) = &locked.slot else {
+            panic!("seated")
+        };
+        let drawn = |event: &wire::Event| match event {
+            wire::Event::Drawn { drawn } => Some(*drawn),
+            _ => None,
+        };
+        let ticks = view.ticked_with.iter().skip(ticks as usize);
+        ticks
+            .map(|events| events.iter().filter_map(drawn).collect())
+            .collect()
+    };
+    assert_eq!(told(&native), [vec![false], vec![], vec![true]]);
+    hidden(&seat, true, &mut native);
+    hidden(&seat, false, &mut native);
+    assert_eq!(told(&native).len(), 3, "nothing came while it was hidden");
+}
+
+/// A view from before the level is told nothing, and shows the tree it made out of sight.
+#[gpui_kit::test]
+fn an_older_view_out_of_sight_is_asked_for_nothing_as_it_shows(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
+    const PROGRAM: &str = "rests-older";
+    let (seat, _, mut native, _pump) = deferred(&network, cx, PROGRAM, &five_trees());
+    match &mut mounted_of(&seat, &native).lock().unwrap().slot {
+        Slot::Ready(view) => view.listing.wire = (wire::DRAWN_LEVEL - 1).to_string(),
+        _ => panic!("seated"),
+    }
+    draw_now(&mut native);
+    subscribe_props(&seat, &native);
+    hidden(&seat, true, &mut native);
+    nudge(&seat, on_network("one"), &mut native);
+    let ticks = ticks_of(&seat, &native);
+    hidden(&seat, false, &mut native);
+    let taken = seat.read_with(&native, |seat, _| seat.revision);
+    assert_eq!(taken, frame_rev_of(&seat, &native));
+    assert_eq!(ticks_of(&seat, &native), ticks);
 }
 
 #[gpui_kit::test]
