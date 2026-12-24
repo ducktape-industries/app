@@ -19,7 +19,6 @@ use gpui::{
 use ropey::Rope;
 use smallvec::SmallVec;
 use std::{collections::BTreeSet, ops::Range, rc::Rc, time::Duration};
-use web_time::Instant;
 
 use crate::{
     Scrollbar, ScrollbarPlacement, Side,
@@ -319,8 +318,8 @@ fn compose_decoration_collections<'a>(
     (!styles.is_empty()).then_some(styles)
 }
 
-/// How long a frame may spend wrapping after a wrap width change. The lines on screen are
-/// wrapped even past it, and the lines off screen one at least.
+/// How long a frame may spend wrapping after a wrap width change, on the executor's clock. The
+/// lines on screen are wrapped even past it, and the lines off screen one at least.
 const WRAP_BUDGET: Duration = Duration::from_millis(4);
 
 #[cfg(test)]
@@ -416,7 +415,9 @@ impl<M: InputModeKind> InputBaseState<M> {
         }
 
         // The budget counts the lines on screen too, so that a frame's wrapping stays near it.
-        let deadline = Instant::now() + wrap_budget();
+        let clock = cx.background_executor().clone();
+        let deadline = clock.now() + wrap_budget();
+        let out_of_time = || clock.now() >= deadline;
         let anchor = self.scroll_anchor(line_height);
         if width_changed {
             self.display_map.begin_wrap_width(wrap_width, cx);
@@ -449,7 +450,11 @@ impl<M: InputModeKind> InputBaseState<M> {
                 // A range cut short by the deadline ends the frame's wrapping; a range done
                 // gives way to the next. Every frame wraps a line at least.
                 let end = lines.end;
-                if self.display_map.wrap_stale_lines(lines, Some(deadline), cx) < end {
+                if self
+                    .display_map
+                    .wrap_stale_lines(lines, Some(&out_of_time), cx)
+                    < end
+                {
                     break;
                 }
             }
@@ -9632,6 +9637,17 @@ mod tests {
         (0..map.buffer_line_count())
             .map(|line| map.visible_wrap_row_count_for_buffer_line(line))
             .collect()
+    }
+
+    /// The budget is counted on the executor's clock, which stands still in a test: the rows a
+    /// test finds do not depend on how fast its machine wraps.
+    #[gpui::test]
+    fn a_frame_on_a_clock_that_stands_still_wraps_every_line(cx: &mut TestAppContext) {
+        let text = "some words to wrap some words to wrap\n".repeat(20_000);
+        let (editor, window) = decoration_editor(cx, &text, true);
+        let mut cx = VisualTestContext::from_window(window.into(), cx);
+        draw_frame(&mut cx);
+        assert!(!cx.update(|_, cx| editor.read(cx).display_map.has_stale_lines()));
     }
 
     /// After a width change, the lines on screen are wrapped for the new width in the frame

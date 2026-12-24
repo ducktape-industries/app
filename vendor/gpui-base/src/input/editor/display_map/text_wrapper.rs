@@ -10,7 +10,6 @@ use monospace::{MonospaceWidths, is_printable_ascii};
 use std::borrow::Cow;
 use std::ops::Range;
 use std::rc::Rc;
-use web_time::Instant;
 use wrap_width::{MeasuredWrap, WidthRange};
 
 use gpui::{
@@ -912,14 +911,14 @@ impl TextWrapper {
     }
 
     /// Wrap at the current width the lines of `rows` that still wait for it, in order, until
-    /// `deadline` passes, one line at least. A line whose breaks stay the same is only marked
+    /// `out_of_time` says so, one line at least. A line whose breaks stay the same is only marked
     /// as wrapped.
     ///
     /// Returns the row to continue from: `rows.end` once no line of `rows` waits.
     pub(crate) fn wrap_stale_rows(
         &mut self,
         rows: Range<usize>,
-        deadline: Option<Instant>,
+        out_of_time: Option<&dyn Fn() -> bool>,
         cx: &mut App,
     ) -> usize {
         let end = rows.end.min(self.lines_count());
@@ -949,7 +948,7 @@ impl TextWrapper {
                     && row < end
                     && line.generation < generation
                 {
-                    if started && deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+                    if started && out_of_time.is_some_and(|out_of_time| out_of_time()) {
                         runs.push((first, items));
                         return row;
                     }
@@ -3421,7 +3420,7 @@ mod tests {
         cx: &mut App,
     ) -> std::time::Duration {
         let start = std::time::Instant::now();
-        let deadline = web_time::Instant::now() + std::time::Duration::from_millis(4);
+        let out_of_time = || start.elapsed() >= std::time::Duration::from_millis(4);
         wrapper.begin_wrap_width(Some(width), cx);
         if wrapper.has_stale_rows() {
             let line_count = wrapper.lines_count();
@@ -3440,7 +3439,7 @@ mod tests {
                 0..top_line,
             ] {
                 let end = lines.end;
-                if wrapper.wrap_stale_rows(lines, Some(deadline), cx) < end {
+                if wrapper.wrap_stale_rows(lines, Some(&out_of_time), cx) < end {
                     break;
                 }
             }

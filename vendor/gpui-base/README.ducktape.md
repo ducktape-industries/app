@@ -166,6 +166,15 @@ Published sources and the Apache-2.0 license retained.
   gpui-component calls it.
   Files: `src/event.rs`, `src/scroll_bounce.rs`, `src/scrollable_mask.rs`.
   Tests: `horizontal_mask_ends_a_gesture_after_a_pause`, `a_released_edge_returns_by_the_executors_clock`.
+- **Wrapping keeps the executor's time.** After a width change a frame wraps the lines on screen, then the
+  others for as long as its 4 ms last. The published crate counts them on the machine's clock, so on a busy
+  machine a test drew a frame whose lower lines still had the rows of no width, and found other rows than it
+  had set up. They are counted on the executor's clock, the real one in an app and the test's in a test, where
+  a frame wraps every line unless the test leaves it no time (`TEST_WRAP_BUDGET`).
+  Files: `src/input/base/element.rs`, `src/input/editor/display_map/display_map.rs`,
+  `src/input/editor/display_map/wrap_map.rs`, `src/input/editor/display_map/text_wrapper.rs`,
+  `src/input/editor/display_map/text_wrapper/wrap_width/tests.rs`.
+  Tests: `a_frame_on_a_clock_that_stands_still_wraps_every_line`.
 - **A popup stays in its room.** A `Positioner` that names no boundary keeps a popup inside the window; one
   whose trigger lies in a `PopupRoom` keeps it inside that element, the innermost if several, both for
   choosing the side and for clamping. A screen wraps the scrolling body between its fixed bars in one, so a

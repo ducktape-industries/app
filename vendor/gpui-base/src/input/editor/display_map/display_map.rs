@@ -586,16 +586,16 @@ impl DisplayMap {
     }
 
     /// Wrap at the current width the buffer lines of `lines` that wait for it, in order, until
-    /// `deadline` passes, one line at least. Returns the line to continue from: `lines.end`
+    /// `out_of_time` says so, one line at least. Returns the line to continue from: `lines.end`
     /// once none of `lines` waits.
     pub(crate) fn wrap_stale_lines(
         &mut self,
         lines: Range<usize>,
-        deadline: Option<web_time::Instant>,
+        out_of_time: Option<&dyn Fn() -> bool>,
         cx: &mut App,
     ) -> usize {
         let version = self.wrap_map.wrapper().version();
-        let next = self.wrap_map.wrap_stale_rows(lines, deadline, cx);
+        let next = self.wrap_map.wrap_stale_rows(lines, out_of_time, cx);
         if self.wrap_map.wrapper().version() != version {
             // Rows moved in place: the total alone may not show it.
             self.fold_map

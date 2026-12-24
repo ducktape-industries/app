@@ -898,7 +898,7 @@ fn wrap_a_line_per_call(wrapper: &mut TextWrapper, cx: &mut App) -> usize {
             "every call must wrap a line"
         );
         let end = wrapper.lines_count();
-        row = wrapper.wrap_stale_rows(row..end, Some(web_time::Instant::now()), cx);
+        row = wrapper.wrap_stale_rows(row..end, Some(&|| true), cx);
         if row >= end {
             row = 0;
         }

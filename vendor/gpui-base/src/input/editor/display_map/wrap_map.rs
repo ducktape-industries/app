@@ -163,10 +163,10 @@ impl WrapMap {
     pub(super) fn wrap_stale_rows(
         &mut self,
         rows: Range<usize>,
-        deadline: Option<web_time::Instant>,
+        out_of_time: Option<&dyn Fn() -> bool>,
         cx: &mut App,
     ) -> usize {
-        self.wrapper.wrap_stale_rows(rows, deadline, cx)
+        self.wrapper.wrap_stale_rows(rows, out_of_time, cx)
     }
 
     /// Set the wrapping indent mode for continuation lines.
