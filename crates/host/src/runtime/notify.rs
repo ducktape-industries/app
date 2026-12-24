@@ -738,7 +738,7 @@ pub fn row_opens(chain: String, entry: Entry, opens_in: Option<OpensIn>) -> Opti
         (false, true) => None,
         (false, false) => {
             let link = match entry.link.is_empty() {
-                true => format!("duck://{}", entry.program),
+                true => to_the_program(&chain, &entry.program),
                 false => entry.link,
             };
             let chain = Some(chain).filter(|chain| !chain.is_empty());
@@ -749,6 +749,11 @@ pub fn row_opens(chain: String, entry: Entry, opens_in: Option<OpensIn>) -> Opti
             })
         }
     }
+}
+
+fn to_the_program(chain: &str, program: &str) -> String {
+    ducklink::mint(chain, program, &[])
+        .unwrap_or_else(|| format!("duck://{}", super::roster::named(program)))
 }
 
 /// The shell's banners (`OsServices::banners`).

@@ -379,6 +379,17 @@ fn noticed(popped: &'static str, cx: &mut TestAppContext) -> Two {
 /// A notice of [`LINKED`] on `chain`, its banner acted on as the OS says it: the banner itself, or
 /// one of its buttons.
 fn banner(app: &Entities, chain: &str, action: &str, cx: &mut TestAppContext) {
+    let link = format!("duck://{LINKED}/room/7");
+    banner_of(app, chain, (LINKED, link), action, cx);
+}
+
+fn banner_of(
+    app: &Entities,
+    chain: &str,
+    (program, link): (&str, String),
+    action: &str,
+    cx: &mut TestAppContext,
+) {
     use crate::runtime::notify;
     let settings = app
         .prefs
@@ -386,12 +397,12 @@ fn banner(app: &Entities, chain: &str, action: &str, cx: &mut TestAppContext) {
     let post = view_wire::methods::Notification {
         title: "ada".into(),
         body: "mentioned you".into(),
-        link: format!("duck://{LINKED}/room/7"),
+        link,
         ..Default::default()
     };
     let row = {
         let mut center = notify::center().lock();
-        let _ = center.post(chain, &settings, LINKED, "Linked", post, 0);
+        let _ = center.post(chain, &settings, program, "Linked", post, 0);
         let mut logged = center.entries(chain).filter(|entry| !entry.host());
         logged.next().expect("the notice is logged").id
     };
@@ -434,6 +445,23 @@ fn another_networks_notice_opens_in_the_window_in_front(cx: &mut TestAppContext)
     );
     assert_eq!(keys(&two.app, cx), before, "a window opened or closed");
     assert!(shows_linked_in(&two.app, two.console, &two.a, cx));
+}
+
+#[gpui_kit::test]
+fn a_notice_with_no_link_opens_the_program_it_is_of_on_its_network(cx: &mut TestAppContext) {
+    const POPPED: &str = "nets-notice-linkless";
+    const NOTES: &str = "acme/nets-notes";
+    let two = two(POPPED, cx);
+    sign_in_done(&two.b, cx);
+    list(&two.a, &[POPPED, NOTES], cx);
+    list(&two.b, &[POPPED, NOTES], cx);
+    let on_a = chain_of(&two.a, cx);
+    banner_of(&two.app, &on_a, (NOTES, String::new()), "default", cx);
+    let shown = showing(&two.app, NOTES, cx);
+    assert!(
+        matches!(&shown[..], [(at, net, _)] if (*at == two.console) & (*net == two.a)),
+        "the notice's program did not open on A"
+    );
 }
 
 #[gpui_kit::test]

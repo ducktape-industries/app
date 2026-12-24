@@ -1306,10 +1306,11 @@ fn a_post_from_a_view_its_network_moved_past_is_refused() {
 
 #[test]
 fn a_rows_click_opens_its_link_on_its_chains_network() {
-    let chain = "row-click-chain#7";
+    let chain = "row-click-chain#0a0b0c0d";
     let row = {
         let mut center = super::center().lock();
-        center.post(chain, &settings(None), "chat", "Chat", post("a", ""), 0);
+        let linkless = post("a", "");
+        center.post(chain, &settings(None), "acme/notes", "Notes", linkless, 0);
         center.entries(chain).last().expect("logged").id
     };
     for place in [None, Some(OpensIn::ThisWindow), Some(OpensIn::NewWindow)] {
@@ -1318,11 +1319,20 @@ fn a_rows_click_opens_its_link_on_its_chains_network() {
             row,
             opens_in: place,
         });
-        assert!(
-            matches!(
-                &opened,
-                Some(super::Opened::Link { chain: Some(shows), link, opens_in })
-                    if shows == chain && link == "duck://chat" && *opens_in == place
+        let Some(super::Opened::Link {
+            chain: shows,
+            link,
+            opens_in,
+        }) = opened
+        else {
+            panic!("the row opens no link");
+        };
+        assert_eq!(
+            (shows.as_deref(), link.as_str(), opens_in),
+            (
+                Some(chain),
+                "duck://row-click-chain-0a0b0c0d/@acme/notes",
+                place
             ),
             "not opened on its chain's network, in the place pressed"
         );
