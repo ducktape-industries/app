@@ -45,6 +45,10 @@ test = false
 bench = false
 
 [[test]]
+name = "gesture_delegates"
+path = "tests/gesture_delegates.rs"
+
+[[test]]
 name = "text_input"
 path = "tests/text_input.rs"
 harness = false

@@ -33,6 +33,13 @@ into UIKit's frames.
   Files: `src/gpui_platform_ios.rs`, `src/ios.rs`, `src/ios/window.rs`, `src/ios/text_input.rs`,
   `tests/text_input.rs`.
   Tests: `native_protocol_smoke_test`.
+- **No view answers whether a gesture begins.** The Metal view was the back gesture's delegate and said no
+  whenever no element claimed one. But UIKit also asks the view under the finger, by the same
+  `gestureRecognizerShouldBegin:` it asks a delegate, about every recognizer that would take the finger from
+  it (`cancelsTouchesInView`), so that no stopped each one the app put on the window. `BackGestureDelegate` is
+  an object of its own, and a recognizer added here takes such an object too, never a view.
+  Files: `src/ios/window.rs`, `tests/gesture_delegates.rs`, `Cargo.toml`.
+  Tests: `no_view_answers_whether_a_recognizer_begins`.
 - **The keyboard covers only what it overlaps.** The published crate takes the keyboard's whole height off
   the window; here only the part that lies over the window counts, so a window beside or above it (an
   iPad's split or floating keyboard) keeps its room.

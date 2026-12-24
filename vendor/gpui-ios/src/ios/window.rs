@@ -32,7 +32,7 @@ use objc2::{
 };
 use objc2_core_foundation::{CGPoint, CGRect};
 use objc2_foundation::{
-    NSArray, NSNotification, NSNotificationCenter, NSObjectProtocol, NSSet, NSValue,
+    NSArray, NSNotification, NSNotificationCenter, NSObject, NSObjectProtocol, NSSet, NSValue,
 };
 use objc2_quartz_core::CAMetalLayer;
 use objc2_ui_kit::{
@@ -228,16 +228,6 @@ define_class!(
                 .with_window(|window| window.handle_back_gesture(recognizer));
         }
     }
-
-    unsafe impl UIGestureRecognizerDelegate for MetalView {
-        // Only the back-gesture recognizer uses this view as its delegate.
-        #[unsafe(method(gestureRecognizerShouldBegin:))]
-        fn gesture_recognizer_should_begin(&self, recognizer: &UIGestureRecognizer) -> bool {
-            self.ivars()
-                .with_window(|window| window.begin_back_gesture(recognizer))
-                .unwrap_or(false)
-        }
-    }
 );
 
 impl MetalView {
@@ -251,6 +241,32 @@ impl MetalView {
             self.ivars()
                 .with_window(|window| window.handle_touch(&touch, event));
         }
+    }
+}
+
+define_class!(
+    #[unsafe(super = NSObject)]
+    #[thread_kind = MainThreadOnly]
+    #[name = "GPUIBackGestureDelegate"]
+    #[ivars = WindowReference]
+    struct BackGestureDelegate;
+
+    unsafe impl NSObjectProtocol for BackGestureDelegate {}
+
+    unsafe impl UIGestureRecognizerDelegate for BackGestureDelegate {
+        #[unsafe(method(gestureRecognizerShouldBegin:))]
+        fn gesture_recognizer_should_begin(&self, recognizer: &UIGestureRecognizer) -> bool {
+            self.ivars()
+                .with_window(|window| window.begin_back_gesture(recognizer))
+                .unwrap_or(false)
+        }
+    }
+);
+
+impl BackGestureDelegate {
+    fn new(main_thread: MainThreadMarker) -> Retained<Self> {
+        let this = Self::alloc(main_thread).set_ivars(WindowReference::default());
+        unsafe { msg_send![super(this), init] }
     }
 }
 
@@ -278,6 +294,8 @@ pub(crate) struct IosWindowState {
     view: Retained<MetalView>,
     /// UIKit's side of the focused text field: its keyboard, and touch editing inside it
     text_input_view: Retained<TextInputView>,
+    /// Says whether the back gesture begins; its recognizer keeps no hold on it
+    back_gesture_delegate: Retained<BackGestureDelegate>,
     /// Current bounds in pixels
     bounds: Cell<Bounds<Pixels>>,
     /// Scale factor
@@ -429,7 +447,8 @@ impl IosWindow {
                 UIRectEdge::Left
             },
         );
-        back_recognizer.setDelegate(Some(ProtocolObject::from_ref(&*view)));
+        let back_gesture_delegate = BackGestureDelegate::new(main_thread);
+        back_recognizer.setDelegate(Some(ProtocolObject::from_ref(&*back_gesture_delegate)));
         view.addGestureRecognizer(&back_recognizer);
 
         let view_controller = ViewController::new(main_thread);
@@ -456,6 +475,7 @@ impl IosWindow {
             view_controller,
             view,
             text_input_view,
+            back_gesture_delegate,
             bounds: Cell::new(screen_bounds),
             scale_factor: Cell::new(scale_factor),
             input_handler: CallbackSlot::default(),
@@ -496,6 +516,7 @@ impl IosWindow {
         let window = Rc::downgrade(&self.state);
         *self.view_controller.ivars().0.borrow_mut() = window.clone();
         *self.view.ivars().0.borrow_mut() = window.clone();
+        *self.back_gesture_delegate.ivars().0.borrow_mut() = window.clone();
         self.text_input_view.set_window(window);
 
         self.state.register_keyboard_observers();
@@ -896,6 +917,7 @@ impl Drop for IosWindow {
 
         *self.view_controller.ivars().0.borrow_mut() = Weak::new();
         *self.view.ivars().0.borrow_mut() = Weak::new();
+        *self.back_gesture_delegate.ivars().0.borrow_mut() = Weak::new();
         self.text_input_view.set_window(Weak::new());
         self.text_input_view.removeFromSuperview();
     }

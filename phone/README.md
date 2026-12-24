@@ -257,6 +257,10 @@ still draws no other: what a copy says wrong, it says until something else draws
 - how long the finger rested is between two times of its touches (`RestedPan`), so a phone running behind hears a
   swipe late but as a swipe.
 
+UIKit asks the view under the finger too before any of these begins, or the pinch below, since they take the finger
+from it (`gestureRecognizerShouldBegin:`), and its no stops them. gpui's view gives no answer (`vendor/gpui-ios`
+README, No view answers whether a gesture begins).
+
 `crates/phone/src/shell/tests/back_swipe.rs` ends each thing that holds a swipe every way it can end; what can hold
 one next goes there too.
 
