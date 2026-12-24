@@ -361,6 +361,54 @@ fn drag_off(
     followed
 }
 
+fn rolling(words: &str) -> wire::Node {
+    let mut below = gpui_kit::StyleRefinement::default();
+    below.inset.top = Some(gpui_kit::relative(1.).into());
+    let enter = wire::Leg {
+        pose: wire::Pose {
+            style: Some(crate::render::test_style(below)),
+            ..Default::default()
+        },
+        timing: wire::Timing {
+            duration_ms: 200,
+            ..Default::default()
+        },
+        alternate: false,
+    };
+    let mut line = div().relative().top(gpui_kit::relative(0.));
+    wire::Node::Container(view_wire::ContainerNode {
+        id: Some(named_id(words)),
+        style: crate::render::test_style(line.style().clone()),
+        interactivity: Some(Box::new(wire::Interactivity {
+            motion: Some(Box::new(wire::Motion {
+                enter: Some(enter),
+                ..Default::default()
+            })),
+            ..Default::default()
+        })),
+        children: vec![text(&format!("{words}-words"), words)],
+    })
+}
+
+#[gpui_kit::test]
+fn a_line_rolling_in_on_a_page_goes_with_the_finger_between_the_frames_it_asked_for(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    crate::contract::testing::touch_first_for_test(true);
+    let (tree, mut native) = open(cx, page("room", 0));
+    let thread = |line: &str| page_of("thread", 1, vec![rolling(line)]);
+    show(&tree, &mut native, thread("thinking"));
+    later(&tree, &mut native, crate::motion::idiom().push.duration * 2);
+    assert_eq!(left(&mut native, "thinking"), 0.);
+    show(&tree, &mut native, thread("answering"));
+    for progress in [0.25, 0.5] {
+        native.executor().advance_clock(Duration::from_millis(50));
+        assert!(drag(&tree, &mut native, progress));
+        assert_eq!(left(&mut native, "answering"), WIDTH * progress);
+    }
+    crate::contract::testing::touch_first_for_test(false);
+}
+
 fn let_go_short(tree: &Entity<ViewTree>, native: &mut gpui_kit::VisualTestContext) {
     tree.update(native, |tree, cx| tree.drag_page_cancelled(cx));
     native.update(crate::render::draw_frame);

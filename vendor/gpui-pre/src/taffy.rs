@@ -213,7 +213,8 @@ impl TaffyLayoutEngine {
     }
 
     /// Whether the elements asked for the layout as it was kept, node for node, and each measured
-    /// one answers the size it was placed at.
+    /// one answers the size it was placed at. If not, the sizes the engine holds of the measured nodes
+    /// they took are another element's answers, so it asks each of them again.
     pub(crate) fn end_adoption(
         &mut self,
         began: LayingOut,
@@ -224,12 +225,15 @@ impl TaffyLayoutEngine {
         let adoption = mem::replace(&mut self.adoption, began.adoption)
             .expect("an adoption ends where it began");
         self.owner = began.owner;
-        adoption.same
+        let stands = adoption.same
             && adoption.kept.root == root
-            && adoption
-                .measured
-                .into_iter()
-                .all(|node| self.answers_as_settled(node, window, cx))
+            && (adoption.measured.iter()).all(|node| self.answers_as_settled(*node, window, cx));
+        if !stands {
+            for node in adoption.measured {
+                self.taffy.mark_dirty(node).expect(EXPECT_MESSAGE);
+            }
+        }
+        stands
     }
 
     fn answers_as_settled(&mut self, node: NodeId, window: &mut Window, cx: &mut App) -> bool {

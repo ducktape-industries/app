@@ -34,7 +34,7 @@ fn moves() -> wire::Motion {
     }
 }
 
-fn card(colour: gpui_kit::Hsla) -> wire::Node {
+pub(super) fn card(colour: gpui_kit::Hsla) -> wire::Node {
     wire::Node::Container(view_wire::ContainerNode {
         id: Some(named_id("card")),
         style: crate::render::test_style(div().w(px(40.)).h(px(40.)).bg(colour).style().clone()),

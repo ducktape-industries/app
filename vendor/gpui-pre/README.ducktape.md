@@ -85,8 +85,11 @@ Published sources and the Apache-2.0 license retained.
   - `Entity::retained` and `AnyView::retained` are `cached` for a view whose size is its content's
     own. It keeps its layout nodes too, so the layout around it asks it for a size without a
     render. A clean one that has to draw anyway, as when it only moved, renders into the nodes it
-    kept, and takes each measured leaf at the size it settled on. `ViewElement::holding` lets a
-    cached view's drawing hold a value for just as long as it is kept.
+    kept, and takes each measured leaf at the size it settled on. One that comes out otherwise
+    than it was kept, as an animation does when it moves between the frames it asked for, draws
+    once more, and until then the engine asks each measured leaf it took again: a size it holds is
+    the answer of the element that gave it, never of the one that took its node.
+    `ViewElement::holding` lets a cached view's drawing hold a value for just as long as it is kept.
   - What cannot be known until a view is painted (a look its hover changed, an autoscroll that
     took its drawing back) puts it in the window's `again` set, and the window draws once more
     before it presents. That set only grows, so it ends.

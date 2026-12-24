@@ -311,6 +311,53 @@ fn a_retained_view_only_moved_keeps_the_size_the_view_around_gave_it(cx: &mut Te
     assert_eq!(renders([&root, &row], &native), [3, 3]);
 }
 
+fn moved_as_it_comes_out_otherwise(
+    was: &[&'static str],
+    now: &[&'static str],
+    cx: &mut TestAppContext,
+) {
+    let above = Rc::new(Cell::new(10.));
+    let shown = Rc::new(RefCell::new(was.to_vec()));
+    let words = shown.clone();
+    let row = piece(cx, move |_, _| {
+        column().children(words.borrow().iter().map(|words| {
+            div()
+                .flex()
+                .flex_wrap()
+                .child(div().bg(red()).child(*words))
+        }))
+    });
+    let (held, height) = (row.clone(), above.clone());
+    let root = piece(cx, move |_, _| {
+        column()
+            .size_full()
+            .child(boxed(5., height.get()))
+            .child(held.clone().retained())
+    });
+    let mut native = open(&root, cx);
+    above.set(20.);
+    *shown.borrow_mut() = now.to_vec();
+    change(&root, &mut native);
+    let moved = tops_and_opacities_painted_in(red(), &mut native);
+    native.update(|window, _| window.refresh());
+    native.run_until_parked();
+    assert_eq!(moved, tops_and_opacities_painted_in(red(), &mut native));
+    assert_eq!(moved.len(), now.len());
+}
+
+#[gpui_kit::test]
+fn a_view_that_moves_as_one_of_its_texts_changes_its_size_measures_the_others_too(
+    cx: &mut TestAppContext,
+) {
+    moved_as_it_comes_out_otherwise(&["a word", "the rest"], &["another word", "the rest"], cx);
+}
+
+#[gpui_kit::test]
+fn a_view_that_moves_as_it_gains_or_loses_a_text_measures_the_ones_it_has(cx: &mut TestAppContext) {
+    moved_as_it_comes_out_otherwise(&["a word", "the rest"], &["a word", "the rest", "more"], cx);
+    moved_as_it_comes_out_otherwise(&["a word", "the rest"], &["a word"], cx);
+}
+
 #[gpui_kit::test]
 fn a_view_retained_at_two_places_draws_at_both(cx: &mut TestAppContext) {
     let row = piece(cx, |_, _| boxed(10., 10.).bg(red()));
