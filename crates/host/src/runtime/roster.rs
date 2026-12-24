@@ -75,7 +75,7 @@ pub fn key_props(key: Option<&crate::backend::KeySeat>, t: ducktape_locale::Tong
         KeySeat::Open(public) => KeyState::Open(public.clone()),
         KeySeat::Password => KeyState::Password,
         KeySeat::Locked => KeyState::Locked,
-        KeySeat::Failed(sentence) => KeyState::Failed(sentence.of(t).to_string()),
+        KeySeat::Failed(why) => KeyState::Failed(why.said().of(t).to_string()),
     })
 }
 

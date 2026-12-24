@@ -8,8 +8,11 @@ use ducktape_locale::Phrase;
 use futures::channel::oneshot;
 use gpui_kit::{AppContext as _, Entity, TestAppContext};
 
-use super::super::{Prefs, Slice, telling};
-use super::{LocalNodes, NodeRun};
+use super::super::tests::{Heads, heads, session, source};
+use super::super::{
+    Down, Failure, KnownState, Link, Prefs, Renewal, Session, SessionState, Slice, telling,
+};
+use super::{LocalNodes, NodeRun, Removal};
 use crate::contract::{Fetched, Kept, LocalNode, NodeEnd, Release, Started};
 use crate::runtime::notify::CenterHandle;
 
@@ -26,6 +29,7 @@ struct Played {
     starts: Mutex<BTreeMap<PathBuf, Answer<Started>>>,
     stops: Mutex<BTreeMap<PathBuf, Answer<()>>>,
     watches: Mutex<Vec<Answer<NodeEnd>>>,
+    renewals: Mutex<Vec<(Answer<Release>, Fetched)>>,
 }
 
 fn waiting<T: Send + 'static>(
@@ -70,6 +74,17 @@ impl Played {
         let answer = self.watches.lock().unwrap().remove(0);
         let _ = answer.send(Ok(end));
     }
+
+    fn fetched(&self, percent: u8) {
+        let renewals = self.renewals.lock().unwrap();
+        let (_, fetching) = &renewals[0];
+        fetching(percent);
+    }
+
+    fn renewed(&self, renewed: Result<Release, Phrase>) {
+        let (answer, _) = self.renewals.lock().unwrap().remove(0);
+        let _ = answer.send(renewed);
+    }
 }
 
 impl LocalNode for Played {
@@ -92,6 +107,17 @@ impl LocalNode for Played {
         self.ask("give".to_owned());
         let (answer, asked) = oneshot::channel();
         self.gives.lock().unwrap().push(answer);
+        waiting(asked)
+    }
+
+    fn renew(
+        &self,
+        workspace: PathBuf,
+        fetching: Fetched,
+    ) -> rt::Fut<'static, Result<Release, Phrase>> {
+        self.ask(format!("renew {}", workspace.display()));
+        let (answer, asked) = oneshot::channel();
+        self.renewals.lock().unwrap().push((answer, fetching));
         waiting(asked)
     }
 
@@ -335,4 +361,213 @@ fn a_founder_is_told_to_copy_the_nodes_key_once_and_only_when_another_computer_j
     center.lock().withdraw_host(row[0]);
     assert!(told(&pond, 3, cx).is_empty(), "told twice");
     assert!(played.asked().is_empty());
+}
+
+const REFUSES: &str = "the protocol trust record could not be read or installed";
+const UNFETCHED: &str = "no route to the server";
+const SOMEWHERE_ELSE: &str = "http://192.0.2.7:8545";
+
+fn home() -> (String, u64) {
+    ("home-net".to_owned(), 7)
+}
+
+fn holds_home(stopped: bool) -> Kept {
+    Kept {
+        network: Ok(Some(home())),
+        ..kept("/a", stopped)
+    }
+}
+
+fn refuses_its_network() -> NodeEnd {
+    NodeEnd::Failed {
+        said: REFUSES.into(),
+        log: PathBuf::from("/a/service.log"),
+    }
+}
+
+fn failed(renewed: Option<Renewal>) -> Down {
+    Down::Failed(Failure {
+        said: Phrase::as_is(REFUSES),
+        log: Some(PathBuf::from("/a/service.log")),
+        renewed,
+    })
+}
+
+fn launched_with(kept: Kept, cx: &mut TestAppContext) -> (&'static Played, Entity<LocalNodes>) {
+    let (played, nodes) = launched(cx);
+    cx.update(|cx| LocalNodes::keep(nodes.clone(), cx));
+    played.found(Ok(vec![kept]));
+    cx.run_until_parked();
+    (played, nodes)
+}
+
+fn launched_with_a_node_that_refuses(
+    cx: &mut TestAppContext,
+) -> (&'static Played, Entity<LocalNodes>) {
+    let (played, nodes) = launched_with(holds_home(false), cx);
+    played.started("/a");
+    cx.run_until_parked();
+    played.ended(refuses_its_network());
+    cx.run_until_parked();
+    played.asked();
+    (played, nodes)
+}
+
+fn unanswered_on(
+    origin: &str,
+    (network, founded): (String, u64),
+    cx: &mut TestAppContext,
+) -> (Entity<Session>, Heads) {
+    let refused = || {
+        let why = noded_client::words::own("connection refused");
+        noded_client::Error::Unreachable(why)
+    };
+    let session = cx.update(session);
+    let (source, _) = source(move |_| Err(refused()));
+    let (fed, heads) = heads();
+    let state = SessionState {
+        connected: true,
+        connected_rpc: origin.to_owned(),
+        endpoint: origin.to_owned(),
+        network,
+        founded,
+        ..SessionState::booted(&KnownState::load())
+    };
+    session.update(cx, |session, cx| {
+        session.heads_through(fed);
+        session.seed_connected(state, source, cx);
+    });
+    cx.run_until_parked();
+    heads.fail(refused());
+    cx.run_until_parked();
+    (session, heads)
+}
+
+fn link(session: &Entity<Session>, cx: &mut TestAppContext) -> Link {
+    session.read_with(cx, |session, _| session.get().link.clone())
+}
+
+fn press(session: &Entity<Session>, cx: &mut TestAppContext) {
+    session.update(cx, |session, cx| session.poll_now(cx));
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn a_node_that_refuses_its_network_is_said_and_one_press_renews_it_and_opens_the_network(
+    cx: &mut TestAppContext,
+) {
+    let (played, _nodes) = launched_with(holds_home(false), cx);
+    played.started("/a");
+    cx.run_until_parked();
+    let (session, heads) = unanswered_on(ADDRESS, home(), cx);
+    assert_eq!(link(&session, cx), Link::Reconnecting);
+    played.ended(refuses_its_network());
+    cx.run_until_parked();
+    assert_eq!(link(&session, cx), Link::Down(failed(None)));
+    assert!(link(&session, cx).given_up());
+    played.asked();
+
+    press(&session, cx);
+    assert_eq!(played.asked(), ["renew /a"]);
+    played.fetched(42);
+    cx.run_until_parked();
+    assert_eq!(link(&session, cx), Link::Down(Down::Renewing(42)));
+    press(&session, cx);
+    assert!(played.asked().is_empty(), "a press asked for it twice");
+    played.renewed(Ok(Release::Placed));
+    cx.run_until_parked();
+    assert_eq!(played.asked(), ["workspaces", "start /a"]);
+    let starting = Link::Down(Down::Starting(Some(Ok(()))));
+    assert_eq!(link(&session, cx), starting);
+    assert!(!starting.given_up());
+    played.started("/a");
+    cx.run_until_parked();
+    assert_eq!(link(&session, cx), starting, "it has not answered yet");
+    heads.send(9);
+    cx.run_until_parked();
+    assert_eq!(link(&session, cx), Link::Connected);
+}
+
+#[gpui_kit::test]
+fn a_node_its_person_stopped_starts_by_the_press_on_the_ducktape_it_has(cx: &mut TestAppContext) {
+    let (played, _nodes) = launched_with(holds_home(true), cx);
+    let (session, heads) = unanswered_on(ADDRESS, home(), cx);
+    assert_eq!(link(&session, cx), Link::Down(Down::Stopped));
+    played.asked();
+    press(&session, cx);
+    assert_eq!(played.asked(), ["keep /a false", "start /a"]);
+    let starting = Link::Down(Down::Starting(None));
+    assert_eq!(link(&session, cx), starting);
+    played.started("/a");
+    cx.run_until_parked();
+    heads.send(9);
+    cx.run_until_parked();
+    assert_eq!(link(&session, cx), Link::Connected);
+}
+
+#[gpui_kit::test]
+fn a_network_no_node_of_this_computer_holds_is_away_as_before_and_its_press_moves_no_node(
+    cx: &mut TestAppContext,
+) {
+    let (played, _nodes) = launched_with_a_node_that_refuses(cx);
+    let founded_again = ("home-net".to_owned(), 8);
+    for (origin, network) in [(SOMEWHERE_ELSE, home()), (ADDRESS, founded_again)] {
+        let (session, heads) = unanswered_on(origin, network, cx);
+        assert_eq!(link(&session, cx), Link::Reconnecting, "{origin}");
+        heads.cut();
+        cx.run_until_parked();
+        let away = link(&session, cx);
+        assert!(matches!(away, Link::Disconnected(_)), "{away:?}");
+        press(&session, cx);
+        assert!(played.asked().is_empty(), "{origin}");
+        assert_eq!(link(&session, cx), Link::Reconnecting, "{origin}");
+    }
+}
+
+#[gpui_kit::test]
+fn a_node_whose_newest_ducktape_is_not_fetched_starts_on_its_own_and_says_why_if_it_fails_again(
+    cx: &mut TestAppContext,
+) {
+    let (played, nodes) = launched_with_a_node_that_refuses(cx);
+    let down = |cx: &mut TestAppContext| {
+        nodes.read_with(cx, |nodes, _| {
+            nodes.shown().down.get(Path::new("/a")).cloned()
+        })
+    };
+    assert_eq!(down(cx), Some(failed(None)));
+    nodes.update(cx, |nodes, cx| nodes.bring_back("/a".into(), cx));
+    cx.run_until_parked();
+    assert_eq!(played.asked(), ["renew /a"]);
+    played.renewed(Err(Phrase::as_is(UNFETCHED)));
+    cx.run_until_parked();
+    assert_eq!(played.asked(), ["start /a"]);
+    played.started("/a");
+    cx.run_until_parked();
+    assert_eq!(down(cx), None);
+    played.ended(refuses_its_network());
+    cx.run_until_parked();
+    let unfetched = Err(Phrase::as_is(UNFETCHED));
+    assert_eq!(down(cx), Some(failed(Some(unfetched))));
+}
+
+#[gpui_kit::test]
+fn a_node_removed_while_its_newest_ducktape_is_fetched_waits_for_no_download(
+    cx: &mut TestAppContext,
+) {
+    let (played, nodes) = launched_with_a_node_that_refuses(cx);
+    nodes.update(cx, |nodes, cx| nodes.bring_back("/a".into(), cx));
+    cx.run_until_parked();
+    assert_eq!(played.asked(), ["renew /a"]);
+    let (done, mut removed) = oneshot::channel();
+    let workspace = PathBuf::from("/a");
+    nodes.update(cx, |nodes, cx| {
+        nodes.remove(Removal::End { workspace, done }, cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(played.asked(), ["stop /a"]);
+    let let_go = played.renewals.lock().unwrap()[0].0.is_canceled();
+    assert!(let_go, "the download goes on");
+    played.stopped("/a");
+    cx.run_until_parked();
+    assert_eq!(removed.try_recv(), Ok(Some(Ok(()))));
 }

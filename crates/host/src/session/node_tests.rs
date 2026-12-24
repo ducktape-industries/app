@@ -1246,7 +1246,7 @@ fn a_presumed_desk_whose_key_does_not_open_shows_the_key_step_until_sign_in_open
     let answer = |opened: Result<Option<std::sync::Arc<dyn noded_client::Signer>>, Phrase>,
                   cx: &mut TestAppContext| {
         let seat = account.read_with(cx, |account, _| account.seat().clone());
-        seat.answer_open(opened);
+        seat.answer_open(opened.map_err(Into::into));
         account.update(cx, |account, cx| account.seat_moved(cx));
     };
     answer(Err(Phrase::as_is("the system did not hand it over")), cx);

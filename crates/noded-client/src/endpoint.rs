@@ -62,9 +62,35 @@ pub fn host_of(url: &str) -> &str {
     url.split_once("://").map_or(url, |(_, host)| host)
 }
 
+pub fn is_on_this_computer(origin: &str) -> bool {
+    let Ok(url) = url::Url::parse(origin) else {
+        return false;
+    };
+    match url.host() {
+        Some(url::Host::Domain(name)) => name == "localhost",
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+        None => false,
+    }
+}
+
 #[cfg(all(test, not(target_family = "wasm")))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_node_at_a_loopback_address_runs_on_this_computer() {
+        for here in [
+            "http://127.0.0.1:62409",
+            "http://localhost:62409",
+            "http://[::1]:62409",
+        ] {
+            assert!(is_on_this_computer(here), "{here}");
+        }
+        for elsewhere in ["http://192.168.0.7:62409", "https://duckpond.test", ""] {
+            assert!(!is_on_this_computer(elsewhere), "{elsewhere}");
+        }
+    }
 
     #[test]
     fn an_endpoint_is_an_origin_and_nothing_else() {

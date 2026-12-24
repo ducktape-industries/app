@@ -838,6 +838,14 @@ impl Chrome {
             (false, Link::Offline | Link::Disconnected(_)) => {
                 ducktape_host::locale::says(cx, "Node: disconnected", "노드: 연결 끊김")
             }
+            (false, Link::Down(down)) => {
+                let state = ducktape_host::locale::Phrase::each(|tongue| down.state(tongue));
+                ducktape_host::locale::says(
+                    cx,
+                    format!("Node: {}", state.of(Tongue::English).to_lowercase()),
+                    format!("노드: {}", state.of(Tongue::Korean)),
+                )
+            }
         };
         let open = bar.open == Some(Overlay::Menu(Popover::Node));
         let well = {

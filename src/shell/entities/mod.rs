@@ -30,6 +30,7 @@ mod sidebar_slot;
 mod slot_feed;
 mod spotlight;
 mod toast_drawn;
+mod waited;
 mod windows;
 
 pub(crate) use chrome_drawn::{
@@ -73,6 +74,7 @@ pub(crate) use spotlight::{
     SpotlightState, listed,
 };
 pub(crate) use toast_drawn::{Stands, ToastDrawn, ToastSources};
+pub(crate) use waited::{Waited, waited};
 pub(crate) use windows::{OpenedUp, Posted, Raised, Windows, open_banner, posted};
 #[cfg(test)]
 mod account_tests;

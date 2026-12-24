@@ -1,19 +1,19 @@
 //! This computer's nodes as the app shows them: each workspace's node started apart from the app,
 //! watched to its end, and started again or left stopped by why it ended; whose founder has yet to be told to copy
 //! its key; and that copy saved, which settles the key (`KeySettled`) as its node's removal does. The binary a node
-//! runs is its workspace's own: the app gives a founding one and changes it for no network.
+//! runs is its workspace's own: the app exchanges it only for a node that failed, once its person asks for that node back.
 use ducktape_locale::{Both, Phrase};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use futures::StreamExt as _;
 use futures::channel::{mpsc, oneshot};
 use gpui_kit::{App, Context, Entity, EventEmitter, Global, Task};
 use noded_client::words::{because, failed_at, own};
 
-use super::{Prefs, Slice, spawn_on_runtime};
-use crate::contract::{Kept, LocalNode, NodeEnd, Release, Started};
+use super::{Down, Failure, Prefs, Renewal, Slice, spawn_on_runtime};
+use crate::contract::{Fetched, Kept, LocalNode, NodeEnd, Release, Started};
 
 /// Why the app stopped a node, which decides what follows its end.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,6 +42,8 @@ pub enum NodeRun {
     Stopped,
     /// Ended on an error, said here, with the log the node wrote.
     Failed { said: Phrase, log: Option<PathBuf> },
+    /// Its `ducktape` being exchanged for the newest, this much of it fetched in percent; it starts after.
+    Renewing(u8),
 }
 
 /// What Settings shows of this computer's nodes.
@@ -49,6 +51,7 @@ pub enum NodeRun {
 pub struct LocalNodesShown {
     /// Each node whose workspace holds a network, by that network's name and founding time.
     pub of_network: BTreeMap<(String, u64), (PathBuf, NodeRun)>,
+    pub down: BTreeMap<PathBuf, Down>,
     /// Why this computer's workspaces could not be listed, so a node may run here unshown.
     pub unlisted: Option<Phrase>,
     /// Each workspace whose `ducktape` cannot say which network it holds, and why.
@@ -76,6 +79,12 @@ pub enum Event {
     Stop,
     /// The person starts it again.
     Restart,
+    /// The person asks for one that is down back: one they stopped starts, one that failed on the newest `ducktape`.
+    BringBack,
+    /// This much of the newest `ducktape` is fetched, in percent.
+    Fetched(u8),
+    /// The workspace has the newest `ducktape`, or why not.
+    Renewed(Renewal),
     /// Its network is being removed from this computer.
     Remove,
     /// Its workspace was deleted, whether or not the node ended.
@@ -93,6 +102,8 @@ pub enum Command {
     Watch,
     /// Run `stop`.
     Stop,
+    /// Exchange the workspace's `ducktape` for the newest.
+    Renew,
     /// Keep the person's stop across launches, or forget it.
     KeepStopped(bool),
     /// Tell whoever asked it to run how its start went.
@@ -112,6 +123,9 @@ pub fn step(run: Option<&NodeRun>, event: Event) -> Next {
         Event::StopAnswered(answer) => stop_answered(run, answer),
         Event::Stop => asked_to_stop(run),
         Event::Restart => asked_to_restart(run),
+        Event::BringBack => asked_back(run),
+        Event::Fetched(percent) => fetched(run, percent),
+        Event::Renewed(_) => renewed(run),
         Event::Remove => asked_to_remove(run),
         Event::Gone => (None, Vec::new()),
         Event::Given => given(run),
@@ -164,7 +178,8 @@ fn asked_to_run(run: Option<&NodeRun>) -> Next {
         Some(NodeRun::Stopping {
             why: Why::Restart, ..
         })
-        | Some(NodeRun::Starting) => unmoved(run),
+        | Some(NodeRun::Starting)
+        | Some(NodeRun::Renewing(_)) => unmoved(run),
     }
 }
 
@@ -206,7 +221,8 @@ fn ended(run: Option<&NodeRun>, end: Result<NodeEnd, Phrase>) -> Next {
         | Some(NodeRun::Starting)
         | Some(NodeRun::Stopping { .. })
         | Some(NodeRun::Stopped)
-        | Some(NodeRun::Failed { .. }) => unmoved(run),
+        | Some(NodeRun::Failed { .. })
+        | Some(NodeRun::Renewing(_)) => unmoved(run),
     }
 }
 
@@ -265,7 +281,8 @@ fn asked_to_stop(run: Option<&NodeRun>) -> Next {
         None
         | Some(NodeRun::Starting)
         | Some(NodeRun::Stopping { .. })
-        | Some(NodeRun::Stopped) => unmoved(run),
+        | Some(NodeRun::Stopped)
+        | Some(NodeRun::Renewing(_)) => unmoved(run),
     }
 }
 
@@ -277,7 +294,33 @@ fn asked_to_restart(run: Option<&NodeRun>) -> Next {
             let (address, why) = (None, Why::Restart);
             (Some(NodeRun::Stopping { address, why }), Vec::new())
         }
-        None | Some(NodeRun::Stopping { .. }) => unmoved(run),
+        None | Some(NodeRun::Stopping { .. }) | Some(NodeRun::Renewing(_)) => unmoved(run),
+    }
+}
+
+fn asked_back(run: Option<&NodeRun>) -> Next {
+    match run {
+        Some(NodeRun::Stopped) => starting(true),
+        Some(NodeRun::Failed { .. }) => (Some(NodeRun::Renewing(0)), vec![Command::Renew]),
+        None
+        | Some(NodeRun::Starting)
+        | Some(NodeRun::Running { .. })
+        | Some(NodeRun::Stopping { .. })
+        | Some(NodeRun::Renewing(_)) => unmoved(run),
+    }
+}
+
+fn fetched(run: Option<&NodeRun>, percent: u8) -> Next {
+    match run {
+        Some(NodeRun::Renewing(_)) => (Some(NodeRun::Renewing(percent)), Vec::new()),
+        _ => unmoved(run),
+    }
+}
+
+fn renewed(run: Option<&NodeRun>) -> Next {
+    match run {
+        Some(NodeRun::Renewing(_)) => starting(false),
+        _ => unmoved(run),
     }
 }
 
@@ -288,13 +331,17 @@ fn given(run: Option<&NodeRun>) -> Next {
         | Some(NodeRun::Starting)
         | Some(NodeRun::Running { .. })
         | Some(NodeRun::Stopping { .. })
-        | Some(NodeRun::Stopped) => unmoved(run),
+        | Some(NodeRun::Stopped)
+        | Some(NodeRun::Renewing(_)) => unmoved(run),
     }
 }
 
 fn asked_to_remove(run: Option<&NodeRun>) -> Next {
     match run {
-        None | Some(NodeRun::Stopped) | Some(NodeRun::Failed { .. }) => stopping(None, Why::Remove),
+        None
+        | Some(NodeRun::Stopped)
+        | Some(NodeRun::Failed { .. })
+        | Some(NodeRun::Renewing(_)) => stopping(None, Why::Remove),
         Some(NodeRun::Running { address, .. }) => stopping(Some(address.clone()), Why::Remove),
         Some(NodeRun::Stopping { address, .. }) => {
             let removing = NodeRun::Stopping {
@@ -364,6 +411,7 @@ pub struct LocalNodes {
     removing: BTreeMap<PathBuf, Vec<oneshot::Sender<Result<(), Phrase>>>>,
     watching: BTreeMap<PathBuf, Task<()>>,
     calls: BTreeMap<PathBuf, Task<()>>,
+    renewed: BTreeMap<PathBuf, Renewal>,
     networks: BTreeMap<PathBuf, (String, u64)>,
     unlisted: Option<Phrase>,
     unnamed: BTreeMap<PathBuf, Phrase>,
@@ -395,6 +443,7 @@ impl LocalNodes {
             removing: BTreeMap::new(),
             watching: BTreeMap::new(),
             calls: BTreeMap::new(),
+            renewed: BTreeMap::new(),
             networks: BTreeMap::new(),
             unlisted: None,
             unnamed: BTreeMap::new(),
@@ -453,13 +502,45 @@ impl LocalNodes {
             let run = self.runs.get(workspace)?;
             Some((network.clone(), (workspace.clone(), run.clone())))
         });
+        let down = (self.runs.keys())
+            .filter_map(|workspace| Some((workspace.clone(), self.down_in(workspace)?)));
         LocalNodesShown {
             of_network: of_network.collect(),
+            down: down.collect(),
             unlisted: self.unlisted.clone(),
             unnamed: self.unnamed.clone(),
             ungiven: self.ungiven.clone(),
             login: self.login.clone(),
         }
+    }
+
+    fn down_in(&self, workspace: &Path) -> Option<Down> {
+        Some(match self.runs.get(workspace)? {
+            NodeRun::Starting
+            | NodeRun::Stopping {
+                why: Why::Restart, ..
+            } => Down::Starting(self.renewed.get(workspace).cloned()),
+            NodeRun::Renewing(percent) => Down::Renewing(*percent),
+            NodeRun::Stopped => Down::Stopped,
+            NodeRun::Failed { said, log } => Down::Failed(Failure {
+                said: said.clone(),
+                log: log.clone(),
+                renewed: self.renewed.get(workspace).cloned(),
+            }),
+            NodeRun::Running { .. } | NodeRun::Stopping { .. } => return None,
+        })
+    }
+
+    pub fn down(&self, origin: &str, network: &(String, u64)) -> Option<Down> {
+        if !noded_client::endpoint::is_on_this_computer(origin) {
+            return None;
+        }
+        self.down_in(self.holding(network)?)
+    }
+
+    pub fn holding(&self, network: &(String, u64)) -> Option<&PathBuf> {
+        let mut held = self.networks.iter();
+        held.find_map(|(workspace, held)| (held == network).then_some(workspace))
     }
 
     /// Runs the node of the founding in `workspace`: one already there on the `ducktape` this
@@ -489,6 +570,10 @@ impl LocalNodes {
 
     pub fn restart(&mut self, workspace: PathBuf, cx: &mut Context<Self>) {
         self.heard(workspace, Event::Restart, cx);
+    }
+
+    pub fn bring_back(&mut self, workspace: PathBuf, cx: &mut Context<Self>) {
+        self.heard(workspace, Event::BringBack, cx);
     }
 
     pub fn answer_login(&mut self, open_at_login: bool, cx: &mut Context<Self>) {
@@ -651,7 +736,17 @@ impl LocalNodes {
     }
 
     fn heard(&mut self, workspace: PathBuf, event: Event, cx: &mut Context<Self>) {
+        let renewal = match &event {
+            Event::Renewed(renewed) => Some(renewed.clone()),
+            _ => None,
+        };
         let (next, commands) = step(self.runs.get(&workspace), event);
+        if commands.contains(&Command::Start) {
+            match renewal {
+                Some(renewed) => self.renewed.insert(workspace.clone(), renewed),
+                None => self.renewed.remove(&workspace),
+            };
+        }
         match next {
             Some(run) => {
                 self.runs.insert(workspace.clone(), run);
@@ -663,6 +758,7 @@ impl LocalNodes {
                 self.keys_untold.remove(&workspace);
                 self.watching.remove(&workspace);
                 self.calls.remove(&workspace);
+                self.renewed.remove(&workspace);
                 self.telling.remove(&workspace);
             }
         }
@@ -677,6 +773,7 @@ impl LocalNodes {
             Command::Start => self.start(workspace, cx),
             Command::Watch => self.watch(workspace, cx),
             Command::Stop => self.stop_now(workspace, cx),
+            Command::Renew => self.renew(workspace, cx),
             Command::KeepStopped(stopped) => self.keep_stopped(workspace, stopped, cx),
             Command::Tell(started) => self.tell(workspace, started),
             Command::Removed(removed) => self.answer_removal(workspace, removed, cx),
@@ -715,6 +812,38 @@ impl LocalNodes {
         let stopping = local.stop(named.clone());
         let task = spawn_on_runtime(cx, stopping, move |this, stopped, cx| {
             this.heard(named, Event::StopAnswered(stopped), cx)
+        });
+        self.calls.insert(workspace.to_path_buf(), task);
+    }
+
+    fn renew(&mut self, workspace: &Path, cx: &mut Context<Self>) {
+        let Some(local) = self.local else {
+            return;
+        };
+        let (told, mut hearing) = mpsc::unbounded();
+        let fetching: Fetched = Arc::new(move |percent| {
+            let _ = told.unbounded_send(percent);
+        });
+        let renewing = local.renew(workspace.to_path_buf(), fetching);
+        let named = workspace.to_path_buf();
+        cx.spawn(async move |this, cx| {
+            while let Some(percent) = hearing.next().await {
+                let named = named.clone();
+                let heard = this.update(cx, |this, cx| {
+                    this.heard(named, Event::Fetched(percent), cx)
+                });
+                if heard.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+        let named = workspace.to_path_buf();
+        let task = spawn_on_runtime(cx, renewing, move |this, renewed, cx| {
+            if renewed == Ok(Release::Placed) {
+                this.relist(cx);
+            }
+            this.heard(named, Event::Renewed(renewed.map(drop)), cx)
         });
         self.calls.insert(workspace.to_path_buf(), task);
     }
@@ -997,6 +1126,41 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_node_asked_back_starts_once_renewed_whatever_the_renewal_answered() {
+        let failed_run = NodeRun::Failed {
+            said: Phrase::as_is("refused"),
+            log: None,
+        };
+        let asked = step(Some(&failed_run), Event::BringBack);
+        assert_eq!(asked, (Some(NodeRun::Renewing(0)), vec![Command::Renew]));
+        let fetched = step(asked.0.as_ref(), Event::Fetched(42));
+        assert_eq!(fetched, (Some(NodeRun::Renewing(42)), vec![]));
+        for renewed in [Ok(()), Err(Phrase::as_is("no route to the server"))] {
+            let started = step(fetched.0.as_ref(), Event::Renewed(renewed));
+            assert_eq!(started, (Some(NodeRun::Starting), vec![Command::Start]));
+        }
+    }
+
+    #[test]
+    fn a_stopped_node_asked_back_starts_as_it_is_and_one_on_its_way_is_left_to_it() {
+        let started = step(Some(&NodeRun::Stopped), Event::BringBack);
+        let commands = vec![Command::KeepStopped(false), Command::Start];
+        assert_eq!(started, (Some(NodeRun::Starting), commands));
+        let on_their_way = [
+            NodeRun::Starting,
+            running(),
+            stopping(Why::User),
+            NodeRun::Renewing(42),
+        ];
+        for run in on_their_way {
+            assert_eq!(step(Some(&run), Event::BringBack), (Some(run), vec![]));
+        }
+        for late in [Event::Fetched(43), Event::Renewed(Ok(()))] {
+            assert_eq!(step(Some(&running()), late), (Some(running()), vec![]));
+        }
+    }
+
+    #[test]
     fn a_removal_always_asks_the_workspaces_hold_through_stop() {
         let running_one = step(Some(&running()), Event::Remove);
         assert_eq!(
@@ -1007,7 +1171,14 @@ mod tests {
             said: Phrase::as_is("refused"),
             log: None,
         };
-        for run in [None, Some(&NodeRun::Stopped), Some(&failed_run)] {
+        let renewing = NodeRun::Renewing(42);
+        let at_rest = [
+            None,
+            Some(&NodeRun::Stopped),
+            Some(&failed_run),
+            Some(&renewing),
+        ];
+        for run in at_rest {
             let removal = step(run, Event::Remove);
             assert_eq!(removal, (Some(unheard(Why::Remove)), vec![Command::Stop]));
         }

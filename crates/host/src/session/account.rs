@@ -511,8 +511,10 @@ impl Account {
         match key {
             backend::KeySeat::Open(_) => self.opened(cx),
             backend::KeySeat::Password => self.show_presumed_desk(cx),
-            backend::KeySeat::Failed(error) => {
-                self.fail(error, cx);
+            backend::KeySeat::Failed(why) => {
+                if let backend::Unopened::Device(why) = why {
+                    self.fail(why, cx);
+                }
                 self.show_presumed_desk(cx);
             }
             backend::KeySeat::Locked if !shown.is_empty() => self.put_away(cx),
@@ -800,6 +802,9 @@ impl Account {
     }
 
     pub fn resolve_unanswered(&mut self, cx: &mut Context<Self>) {
+        if self.state.key.waits_for_the_node() {
+            self.open_key(false, cx);
+        }
         if self.unanswered.is_some() {
             self.resolve(cx);
         }
@@ -2039,7 +2044,7 @@ mod tests {
             (KeySeat::Locked, ada, Standing::SignedOut),
             (KeySeat::Password, None, Standing::SignedOut),
             (
-                KeySeat::Failed(Phrase::as_is("no")),
+                KeySeat::Failed(Phrase::as_is("no").into()),
                 None,
                 Standing::SignedOut,
             ),

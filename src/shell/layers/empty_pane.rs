@@ -3,8 +3,8 @@
 //! one: the desk itself while no window is on it (a figure, which `PaneLayer`
 //! draws over the well laid out here, and either why
 //! the network has nothing to open or the ways to open something; until its
-//! programs are read, its logo or the app's mark alone, over why and Try again once
-//! they could not be), and an empty window on the desk (one field that finds
+//! programs are read, its logo or the app's mark alone, over why and the press that brings
+//! the network back once they could not be), and an empty window on the desk (one field that finds
 //! a program to open in it).
 
 use super::super::entities::{
@@ -19,6 +19,7 @@ use crate::a11y::Control as _;
 use crate::runtime::{ProgramList, RailRow, Ships};
 use ducktape_host::locale::{Tongue, Words};
 use ducktape_host::render::Landing;
+use ducktape_host::session::{Down, Failure, Link};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -320,25 +321,41 @@ impl EmptyPane {
             Some((why, next)) => Words::joined([why.clone(), next.clone()], ". "),
             None => t.says("Connecting", "연결하는 중"),
         };
-        let words = why.map(|why| self.why_unread(why, ink, t));
+        let words = why.map(|why| self.why_unread(why, &programs.link, ink, t));
         let worn = &programs.worn;
         ducktape_host::render::mark_in_the_middle(said, words, worn, &self.landing)
             .into_any_element()
     }
 
-    fn why_unread(&self, (why, next): (Words, Words), ink: &Ink, t: Tongue) -> AnyElement {
-        let (session, rail) = (self.session.clone(), self.rail.clone());
-        let again = ink::button(
-            "empty-desk/again",
-            t.says("Try again", "다시 시도"),
-            ink::Kind::Small,
-            move |cx| {
+    fn why_unread(
+        &self,
+        (why, next): (Words, Words),
+        link: &Link,
+        ink: &Ink,
+        t: Tongue,
+    ) -> AnyElement {
+        let its_own_words = match link {
+            Link::Down(Down::Failed(failure)) => failed(failure, ink, t),
+            _ => Vec::new(),
+        };
+        let its_node_is_down = matches!(link, Link::Down(_));
+        let again = link.press(t).map(|label| {
+            let (session, rail) = (self.session.clone(), self.rail.clone());
+            let press = move |cx: &mut App| {
                 session.update(cx, |session, cx| session.poll_now(cx));
-                rail.update(cx, |rail, cx| rail.ask_again(cx));
-            },
-            false,
-            ink,
-        );
+                if !its_node_is_down {
+                    rail.update(cx, |rail, cx| rail.ask_again(cx));
+                }
+            };
+            ink::button(
+                "empty-desk/again",
+                label,
+                ink::Kind::Small,
+                press,
+                false,
+                ink,
+            )
+        });
         div()
             .px(px(24.))
             .flex()
@@ -351,7 +368,8 @@ impl EmptyPane {
                     .text_color(ink.muted)
                     .child(next),
             )
-            .child(div().pt(px(16.)).child(again))
+            .children(its_own_words)
+            .children(again.map(|again| div().pt(px(16.)).child(again)))
             .into_any_element()
     }
 
@@ -583,6 +601,16 @@ impl Render for EmptyPane {
             None => div().into_any_element(),
         }
     }
+}
+
+fn failed(failure: &Failure, ink: &Ink, t: Tongue) -> Vec<Div> {
+    let said = ink::note("empty-desk/said", failure.said.of(t).clone(), ink.danger);
+    let more = failure.more(t).into_iter().enumerate();
+    let more = more.map(|(nth, words)| ink::note(("empty-desk/more", nth), words, ink.muted));
+    let lines = [said].into_iter().chain(more);
+    lines
+        .map(|line| line.pt(px(6.)).max_w(px(560.)).text_center())
+        .collect()
 }
 
 fn desk_button(

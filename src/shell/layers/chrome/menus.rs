@@ -30,6 +30,10 @@ impl Chrome {
         let breath = pulse(&states.link, drawn.bar.motion, ink, window, cx);
         let chain = &states.chain;
         let ok = states.link == Link::Connected;
+        let retry = match &states.own_node {
+            Some(down) => down.press().map(|label| label.said(t)),
+            None => (!ok).then(|| t.says("Retry now", "지금 다시 시도")),
+        };
         let placed = crate::backend::placed(&states.network, &states.connected_rpc);
         let now = crate::runtime::notify::wall();
         let (block_age, heard_age) = (now - chain.block_seen, now - chain.heard);
@@ -111,18 +115,7 @@ impl Chrome {
                             .flex()
                             .flex_col()
                             .gap(px(2.))
-                            .child(sans(500, 15.).child(words(
-                                "sync",
-                                match &states.link {
-                                    Link::Connected => t.says("In sync", "동기화됨"),
-                                    Link::Reconnecting => {
-                                        t.says("Reconnecting", "다시 연결하는 중")
-                                    }
-                                    Link::Offline | Link::Disconnected(_) => {
-                                        t.says("Disconnected", "연결 끊김")
-                                    }
-                                },
-                            )))
+                            .child(sans(500, 15.).child(words("sync", how_the_node_is(&states, t))))
                             .child(
                                 mono(400, 12.)
                                     .text_color(ink.muted)
@@ -140,13 +133,9 @@ impl Chrome {
                     .control(Role::Menu, t.says("Node actions", "노드 작업"))
                     .flex()
                     .flex_col()
-                    .children((!ok).then(|| {
-                        self.menu_row(
-                            "node-retry",
-                            t.says("Retry now", "지금 다시 시도"),
-                            self.on_session(Session::poll_now),
-                            ink,
-                        )
+                    .children(retry.map(|label| {
+                        let press = self.on_session(Session::poll_now);
+                        self.menu_row("node-retry", label, press, ink)
                     }))
                     .child(copy)
                     .children(states.view.map(|view| {
@@ -646,6 +635,17 @@ fn ago(seconds: i64, t: Tongue) -> String {
         seconds => (seconds / 86_400, t.says("d", "일")),
     };
     format!("{count}{unit}")
+}
+
+fn how_the_node_is(states: &NodeStates, t: Tongue) -> Words {
+    match (&states.own_node, &states.link) {
+        (Some(down), _) => down.state(t),
+        (None, Link::Connected) => t.says("In sync", "동기화됨"),
+        (None, Link::Reconnecting) => t.says("Reconnecting", "다시 연결하는 중"),
+        (None, Link::Offline | Link::Disconnected(_) | Link::Down(_)) => {
+            t.says("Disconnected", "연결 끊김")
+        }
+    }
 }
 
 pub(super) fn node_words_stand_for(states: &NodeStates, now: i64) -> Option<i64> {

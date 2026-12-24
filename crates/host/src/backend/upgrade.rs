@@ -8,12 +8,12 @@ use std::sync::Arc;
 
 use identity::{CONSENT_NAMESPACE, Consent, Key, Op};
 use noded_client::Signer;
-use noded_client::identity::{account_by_number, account_of_key, admission};
+use noded_client::identity::{Missed, account_by_number, account_of_key, admission};
 
 use noded_client::hex::hex_encode;
 
 use super::identity::landed;
-use super::{NetworkSeat, RpcClient};
+use super::{NetworkSeat, Opened, RpcClient, Unopened};
 use crate::contract::NetworkKeys;
 
 pub async fn network_keys(keyring: &str) -> Result<NetworkKeys, Phrase> {
@@ -35,7 +35,7 @@ pub async fn moved_key(
     network: &str,
     moved: Option<Arc<dyn Signer>>,
     reader: &dyn Signer,
-) -> Result<Option<Arc<dyn Signer>>, Phrase> {
+) -> Result<Option<Arc<dyn Signer>>, Missed> {
     let Some(moved) = moved else {
         return Ok(None);
     };
@@ -48,7 +48,7 @@ pub async fn key_to_open(
     seat: &NetworkSeat,
     keyring: &str,
     keys: &NetworkKeys,
-) -> Result<Option<Arc<dyn Signer>>, Phrase> {
+) -> Opened {
     let named = super::networks::named_key(seat.chain());
     let is_named = |key: &&Arc<dyn Signer>| named == Some(hex_encode(&key.public_key()));
     if let Some(moved) = keys.moved.as_ref().filter(is_named) {
@@ -68,15 +68,16 @@ pub async fn account_key(
     keyring: &str,
     keys: &NetworkKeys,
     reader: &dyn Signer,
-) -> Result<Option<Arc<dyn Signer>>, Phrase> {
+) -> Opened {
     let from_an_earlier_build = keys.classical.is_some() || keys.password_locked;
     if !from_an_earlier_build {
         return match &keys.moved {
             Some(kept) => Ok(Some(kept.clone())),
-            None => made_key(keyring).await.map(Some),
+            None => Ok(Some(made_key(keyring).await?)),
         };
     }
-    let moved = moved_key(client, network, keys.moved.clone(), reader).await?;
+    let moved = moved_key(client, network, keys.moved.clone(), reader).await;
+    let moved = moved.map_err(Unopened::Node)?;
     Ok(moved.or_else(|| keys.classical.clone()))
 }
 
@@ -270,7 +271,11 @@ mod tests {
         let chain = crate::runtime::chain_named("home", &GENESIS);
         let seat = crate::backend::KeySeats::default().of(&chain, "home");
         let away = crate::backend::rpc_client("");
-        assert!(key_to_open(&away, &seat, "home", &keys).await.is_err());
+        let unnamed = key_to_open(&away, &seat, "home", &keys).await;
+        assert!(matches!(
+            unnamed.map(drop),
+            Err(Unopened::Node(Missed::Unanswered(_)))
+        ));
         for named in [&moved, &classical] {
             let holder = crate::backend::Holder {
                 key: public(named),

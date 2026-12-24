@@ -11,7 +11,7 @@ use crate::runtime::notify::EntriesRev;
 use crate::runtime::{Door, RailRow, Seat, Ships};
 use crate::shell::WindowKind;
 use ducktape_host::session::{
-    Derived, KnownNetwork, KnownState, Link, Reads, SessionState, Standing, networks_of,
+    Derived, Down, KnownNetwork, KnownState, Link, Reads, SessionState, Standing, networks_of,
 };
 use gpui_kit::{App, AppContext as _, Entity};
 use std::collections::BTreeMap;
@@ -31,11 +31,11 @@ pub(crate) struct NetworkTile {
 pub(crate) enum Away {
     /// The app reaches for it again by itself.
     ReachedFor,
-    /// It refused the app, and only a person asks it again.
+    /// It refused the app or is not running, and only a person's press brings it back.
     Refused,
 }
 
-/// The network in use once its node refused the app, and its tile, where the rail has one for it.
+/// The network in use once only a person's press brings its node back, and its tile, where the rail has one for it.
 #[derive(Clone, PartialEq)]
 pub(crate) struct Refused {
     pub(crate) tile: Option<(usize, KnownNetwork)>,
@@ -82,6 +82,7 @@ pub(crate) struct Bar {
 #[derive(Clone, PartialEq)]
 pub(crate) struct NodeStates {
     pub(crate) link: Link,
+    pub(crate) own_node: Option<Down>,
     pub(crate) network: String,
     pub(crate) connected_rpc: String,
     pub(crate) networks: Vec<KnownNetwork>,
@@ -203,6 +204,10 @@ impl ChromeSources {
         match rail.link_shown(&session.link) {
             Link::Reconnecting => Some(Away::ReachedFor),
             Link::Disconnected(_) => Some(Away::Refused),
+            Link::Down(down) => Some(match down.waits_for_a_press() {
+                true => Away::Refused,
+                false => Away::ReachedFor,
+            }),
             Link::Connected | Link::Offline => None,
         }
     }
@@ -240,6 +245,10 @@ impl ChromeSources {
                 let session = reads.read(&self.session).get();
                 MenuStates::Node(Box::new(NodeStates {
                     link: reads.read(&self.rail).link_shown(&session.link),
+                    own_node: match &session.link {
+                        Link::Down(down) => Some(down.clone()),
+                        _ => None,
+                    },
                     network: session.network.clone(),
                     connected_rpc: session.connected_rpc.clone(),
                     networks: networks_of(reads.read(&self.known).get(), session),

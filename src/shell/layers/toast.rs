@@ -1,4 +1,4 @@
-//! What a window says of the node and of what a person pressed. A node that refused the app, where the
+//! What a window says of the node and of what a person pressed. A node only a press brings back, where the
 //! window's chrome does not say it, and what failed (until it is dismissed) stand under the title bar, the page
 //! beginning under them; what was done passes over the page, moving nothing and taking no press.
 
@@ -154,17 +154,12 @@ impl Standing {
             )
             .child(pulse(&link, motion, &ink, window, cx))
             .child(text(said))
-            .child(button(
-                "reconnect",
-                t.says("Try again", "다시 시도"),
-                Kind::Small,
-                {
-                    let session = self.session.clone();
-                    move |cx| session.update(cx, |session, cx| session.poll_now(cx))
-                },
-                Press::Ready,
-                &ink,
-            ))
+            .children(link.press(t).map(|label| {
+                let session = self.session.clone();
+                let press =
+                    move |cx: &mut App| session.update(cx, |session, cx| session.poll_now(cx));
+                button("reconnect", label, Kind::Small, press, Press::Ready, &ink)
+            }))
         });
         let failed = (!standing.is_empty()).then(|| {
             let standing = standing.of(t).clone();

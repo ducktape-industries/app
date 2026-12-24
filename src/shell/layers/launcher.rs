@@ -36,6 +36,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 mod account;
+mod away;
 mod connect;
 mod founding;
 mod key;
@@ -189,11 +190,11 @@ fn step_rows<'a>(steps: &'a [Step], ink: &'a Ink) -> impl Iterator<Item = AnyEle
                             .text_color(color)
                             .child(step.title.clone()),
                     )
-                    .child(
+                    .children((!step.caption.is_empty()).then(|| {
                         sans(400, 13.)
                             .text_color(ink.muted)
-                            .child(step.caption.clone()),
-                    ),
+                            .child(step.caption.clone())
+                    })),
             )
             .into_any_element()
     })

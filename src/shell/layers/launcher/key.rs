@@ -1,7 +1,8 @@
 //! The launcher's key screen: this device's key opening, locked, failed, or
-//! behind a password from before. See launcher.rs for key vs account.
+//! behind a password from before. See launcher.rs for key vs account, and
+//! away.rs for the screen while the network, not this device, keeps it waiting.
 
-use super::super::super::entities::{Account, Progress, Screen, Session};
+use super::super::super::entities::{Progress, Screen, Session, waited};
 use super::super::super::ink::{self, *};
 use super::super::fields::TextField;
 use super::{Footer, LauncherLayer, LauncherScreen, progress, row, step_rows};
@@ -19,6 +20,13 @@ impl LauncherLayer {
             self.prefs.read(cx).get().dark(),
         );
         let network = &session.network;
+        let awaiting = matches!(
+            *self.screen.read(cx).get(),
+            Screen::Unlock { awaiting: true }
+        );
+        if let Some(on) = waited(&account.key, &session.link, awaiting) {
+            return self.waiting(on, window, cx);
+        }
         let failed = !account.error.is_empty();
         let password_kept = account.key == KeySeat::Password;
         let locked = account.key == KeySeat::Locked;
@@ -89,10 +97,6 @@ impl LauncherLayer {
         let busy = account.busy;
         let no_key_seated = account.signer_key().is_empty();
         let opening = !(password_kept || locked || failed);
-        let awaiting = matches!(
-            *self.screen.read(cx).get(),
-            Screen::Unlock { awaiting: true }
-        );
         let key_row = |progress| {
             row(
                 t.says("This device's key", "이 기기의 키"),
@@ -154,13 +158,6 @@ impl LauncherLayer {
                 )
             }))
             .children(step_rows(&opening_steps, &ink));
-        let browse = link_running(
-            "browse",
-            t.says("Read without a key", "키 없이 읽기"),
-            self.on_account(Account::browse_without_key),
-            true,
-            &ink,
-        );
         let now = match (opening, awaiting) {
             (false, _) => None,
             (true, false) => Some(t.says("Waiting for the system", "시스템을 기다리는 중")),
@@ -180,7 +177,7 @@ impl LauncherLayer {
                         t.says("Networks", "네트워크"),
                         Box::new(self.on_session(Session::disconnect)),
                     )),
-                    links: vec![browse],
+                    links: vec![self.browse(&ink, t)],
                     nudge: (opening && primary.is_none()).then(|| {
                         t.says(
                             "This screen moves on by itself.",

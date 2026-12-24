@@ -325,7 +325,7 @@ pub(crate) fn send(ask: &Ask) -> Result<Sent, Failure> {
             kept.moved.clone(),
             &*reader,
         ))
-        .map_err(|said| Failure::Key(printed(said)))?;
+        .map_err(|missed| Failure::Key(printed(missed.into())))?;
     let key = match moved {
         Some(key) => key,
         None => open_key(kept, &keyring, &target.url, &status)?,

@@ -1,5 +1,5 @@
-//! What the chrome says of a node that refused the app: beside the bar's dot in words, and in the sidebar by the
-//! network's mark, which steps out of its tile over the rows with why and Try again, and goes home at the press. The
+//! What the chrome says of a node only a press brings back: beside the bar's dot in words, and in the sidebar by the
+//! network's mark, which steps out of its tile over the rows with why and that press, and goes home at it. The
 //! rows are drawn moving; the program among them hears one new height, as they rest under the card or leave it.
 
 use super::network_rail::{TILE, tile_at, worn};
@@ -293,13 +293,12 @@ impl Chrome {
                 .items_center()
                 .justify_end()
                 .opacity(again)
-                .child(self.try_again(ink, t)),
+                .children(self.try_again(&refused.link, ink, t)),
         )
         .child(line(14., ink.ink, why, refuses))
         .child(line(13., ink.muted, kept, stays))
     }
 
-    /// That the node refused the app, beside the bar's dot, with Try again.
     pub(super) fn refused_in_words(&self, bar: &Bar, ink: &Ink, t: Tongue) -> Div {
         let (away, refuses) = bar.link.away(&bar.network, t);
         let stays = Link::stays_here(t);
@@ -317,18 +316,20 @@ impl Chrome {
             .pr(px(8.))
             .whitespace_nowrap()
             .child(said.text_color(ink.muted).child(refuses))
-            .child(self.try_again(ink, t))
+            .children(self.try_again(&bar.link, ink, t))
     }
 
-    fn try_again(&self, ink: &Ink, t: Tongue) -> AnyElement {
-        button(
+    fn try_again(&self, link: &Link, ink: &Ink, t: Tongue) -> Option<AnyElement> {
+        let label = link.press(t)?;
+        let press = self.on_session(Session::poll_now);
+        Some(button(
             "reconnect",
-            t.says("Try again", "다시 시도"),
+            label,
             Kind::Small,
-            self.on_session(Session::poll_now),
+            press,
             Press::Ready,
             ink,
-        )
+        ))
     }
 
     /// Out of its tile as the node refuses, home once it is asked again, and a hop as it is back.

@@ -33,12 +33,14 @@ pub(super) fn trouble(network: &KnownNetwork, session: &SessionState, t: Tongue)
             "Not answering, trying again",
             "응답이 없어 다시 연결하는 중",
         )),
-        Link::Connected | Link::Offline | Link::Disconnected(_) => link.lost().map(|why| {
-            t.says(
-                format!("Disconnected: {}", why.of(Tongue::English)),
-                format!("연결 끊김: {}", why.of(Tongue::Korean)),
-            )
-        }),
+        Link::Connected | Link::Offline | Link::Disconnected(_) | Link::Down(_) => {
+            link.lost().map(|why| {
+                t.says(
+                    format!("Disconnected: {}", why.of(Tongue::English)),
+                    format!("연결 끊김: {}", why.of(Tongue::Korean)),
+                )
+            })
+        }
     }
 }
 

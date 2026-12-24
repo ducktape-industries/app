@@ -75,9 +75,9 @@ fn the_launcher_size_agrees_with_the_screen_drawn(cx: &mut TestAppContext) {
                 2 => ducktape_host::backend::KeySeat::Locked,
                 3 => ducktape_host::backend::KeySeat::Password,
                 4 => ducktape_host::backend::KeySeat::Opening,
-                _ => ducktape_host::backend::KeySeat::Failed(ducktape_host::locale::Phrase::as_is(
-                    "no",
-                )),
+                _ => ducktape_host::backend::KeySeat::Failed(
+                    ducktape_host::locale::Phrase::as_is("no").into(),
+                ),
             };
             let launcher = *screen != Screen::Desk;
             let (_view, mut native) = open(seed, cx);
@@ -241,4 +241,68 @@ fn an_open_that_never_answers_still_offers_unlock(cx: &mut TestAppContext) {
             "{screen:?}: Unlock waited on the open that never answers"
         );
     }
+}
+
+fn on_home_net(link: ducktape_host::session::Link) -> crate::shell::layers::tests::Seed {
+    use ducktape_host::backend::{KeySeat, Unopened};
+    let mut seed = crate::shell::layers::tests::Seed::boot();
+    seed.screen = crate::shell::entities::Screen::Unlock { awaiting: false };
+    let why = ducktape_host::locale::Phrase::as_is("error sending request");
+    let unanswered = noded_client::identity::Missed::Unanswered(why);
+    seed.account.key = KeySeat::Failed(Unopened::Node(unanswered));
+    seed.session.connected = true;
+    seed.session.connected_rpc = "http://127.0.0.1:1".to_owned();
+    seed.session.network = "home-net".to_owned();
+    seed.session.founded = 7;
+    seed.session.link = link;
+    seed
+}
+
+#[gpui_kit::test]
+fn a_key_that_waits_for_a_node_that_failed_here_is_not_blamed_and_one_press_renews_the_node(
+    cx: &mut TestAppContext,
+) {
+    use crate::shell::layers::tests::{drawn, named, open_console, press};
+    use ducktape_host::locale::Phrase;
+    use ducktape_host::session::{Link, NodeRun};
+    let (app, _, _view, mut native) = open_console(on_home_net(Link::Reconnecting), cx);
+    let refuses = "the protocol trust record could not be read or installed";
+    let failed = NodeRun::Failed {
+        said: Phrase::as_is(refuses),
+        log: None,
+    };
+    let workspace = std::path::PathBuf::from("/nodes/a");
+    let nodes = app.common.local_nodes.clone();
+    nodes.update(&mut native, |nodes, cx| {
+        nodes.seed(workspace.clone(), ("home-net".to_owned(), 7), failed, cx)
+    });
+    native.run_until_parked();
+    let shown = native.update(draw);
+    find(&shown, "Alert", refuses);
+    let shown = drawn(&mut native);
+    assert!(named(
+        &shown,
+        "home-net's node on this computer isn't running"
+    ));
+    for untrue_or_useless in ["The key didn't open", "Read without a key", "Try again"] {
+        assert!(!named(&shown, untrue_or_useless), "{untrue_or_useless}");
+    }
+    press("Update and start", &mut native);
+    native.run_until_parked();
+    let run = nodes.read_with(&native, |nodes, _| nodes.runs().get(&workspace).cloned());
+    assert_eq!(run, Some(NodeRun::Renewing(0)));
+    let shown = drawn(&mut native);
+    assert!(named(&shown, "Updating home-net's node"));
+    assert!(!named(&shown, "Update and start"));
+}
+
+#[gpui_kit::test]
+fn a_key_that_waits_for_another_computers_node_says_the_network_is_away(cx: &mut TestAppContext) {
+    use crate::shell::layers::tests::{drawn, named, open_console};
+    use ducktape_host::session::Link;
+    let (_, _, _view, mut native) = open_console(on_home_net(Link::Reconnecting), cx);
+    let shown = drawn(&mut native);
+    assert!(named(&shown, "Can't connect to home-net right now"));
+    assert!(named(&shown, "Try again"));
+    assert!(!named(&shown, "The key didn't open"));
 }

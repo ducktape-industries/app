@@ -1135,6 +1135,7 @@ impl Windows {
                 session: net.session.clone(),
                 rail: net.rail.clone(),
                 screen: net.screen.clone(),
+                account: net.account.clone(),
                 prefs: self.common.prefs.clone(),
             }
             .derive(cx),

@@ -33,7 +33,7 @@ fn answered(
     opened: Result<Option<std::sync::Arc<dyn noded_client::Signer>>, Phrase>,
     cx: &mut gpui_kit::Context<Account>,
 ) {
-    account.seat().answer_open(opened);
+    account.seat().answer_open(opened.map_err(Into::into));
     account.seat_moved(cx);
 }
 

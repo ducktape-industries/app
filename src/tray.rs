@@ -227,6 +227,7 @@ impl Snapshot {
                 Some(t.says("Reconnecting…", "다시 연결하는 중…"))
             }
             (false, true, Link::Disconnected(_)) => Some(t.says("Disconnected", "연결 끊김")),
+            (false, true, Link::Down(down)) => Some(down.state(t)),
             (false, true, Link::Connected) => None,
         };
         let place = match &trouble {

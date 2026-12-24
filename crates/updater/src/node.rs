@@ -1,6 +1,6 @@
-//! The node release a founding installs from: `release.signed.json`, core's `release.json` text, the release key's
-//! signature over it and the handovers that lead to that key, in one file. The server it is read from is trusted for
-//! nothing: the signed text names each platform's binary by its sha256.
+//! The node release a workspace is given its `ducktape` from: `release.signed.json`, core's `release.json` text, the
+//! release key's signature over it and the handovers that lead to that key, in one file. The server it is read from is
+//! trusted for nothing: the signed text names each platform's binary by its sha256.
 
 use std::collections::BTreeMap;
 
@@ -11,16 +11,24 @@ use crate::release::Signature;
 use crate::sha::Sha;
 use crate::verify::{Refusal, SignedManifest};
 
-/// One platform's `ducktape` as a signed release names it.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+/// One platform's `ducktape` as a signed release names it, and that release's time: a later release's is higher.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NodeBinary {
     pub url: String,
     pub sha256: Sha,
+    pub time: u64,
+}
+
+#[derive(Deserialize)]
+struct Named {
+    url: String,
+    sha256: Sha,
 }
 
 #[derive(Deserialize)]
 struct NodeRelease {
-    binaries: BTreeMap<String, NodeBinary>,
+    time: u64,
+    binaries: BTreeMap<String, Named>,
 }
 
 /// `release`, core's `release.json` text, signed as the file `release.signed.json` holds.
@@ -57,10 +65,12 @@ pub fn node_binary(
     }
     let mut release: NodeRelease =
         serde_json::from_slice(&signed.manifest_bytes).map_err(|_| Refusal::MalformedManifest)?;
-    release
+    let Named { url, sha256 } = release
         .binaries
         .remove(platform)
-        .ok_or(Refusal::NoArtifactForPlatform)
+        .ok_or(Refusal::NoArtifactForPlatform)?;
+    let time = release.time;
+    Ok(NodeBinary { url, sha256, time })
 }
 
 #[cfg(test)]
@@ -121,6 +131,7 @@ mod tests {
         let named = node_binary(file.as_bytes(), &keys, 0, MAC).unwrap();
         assert_eq!(named.url, URL);
         assert_eq!(named.sha256, Sha::digest(b"ducktape"));
+        assert_eq!(named.time, 1);
         let missing = node_binary(file.as_bytes(), &keys, 0, "linux-x86_64");
         assert_eq!(missing, Err(Refusal::NoArtifactForPlatform));
     }

@@ -195,7 +195,7 @@ pub(super) fn caption(session: &Heading, on: Words, t: Tongue) -> Words {
                 format!("{network} · reconnecting"),
                 format!("{network} · 다시 연결하는 중"),
             ),
-            Link::Disconnected(_) => t.says(
+            Link::Disconnected(_) | Link::Down(_) => t.says(
                 format!("{network} · disconnected"),
                 format!("{network} · 연결 끊김"),
             ),

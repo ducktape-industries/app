@@ -1,6 +1,6 @@
 //! The ducktape nodes the app runs on this computer, each in a workspace of its own (`nodes/<id>` under the ducktape
 //! home, `local` one founded before) and by that workspace's own `bin/ducktape`: the signed release a founding is given,
-//! which moves itself to each core its network votes for and is never replaced here, so an older core answers a newer app.
+//! kept beside it, which moves itself to each core its network votes for and is exchanged here only as its person asks.
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
@@ -8,7 +8,7 @@ use ducktape_host::contract::{Fetched, Founded, Kept, LocalNode, NodeEnd, Releas
 use ducktape_host::locale::{Both, Phrase, Words, phrase};
 use ducktape_teardown::Found;
 use ducktape_updater::node::{NodeBinary, node_binary};
-use ducktape_updater::{Sha, TrustedKeys};
+use ducktape_updater::{Refusal, Sha, TrustedKeys};
 use noded_client::hex::hex_decode;
 use noded_client::words::{because, failed_at};
 
@@ -68,6 +68,12 @@ struct Released {
     folder: &'static str,
 }
 
+/// A node release: the signed file it is published as, and the `ducktape` that file names for this computer.
+struct Published {
+    file: Vec<u8>,
+    binary: NodeBinary,
+}
+
 static RELEASED: Option<Released> = match (PLATFORM, option_env!("DUCKTAPE_NODE_RELEASE")) {
     (Some(platform), Some(folder)) => Some(Released { platform, folder }),
     _ => None,
@@ -99,8 +105,16 @@ impl LocalNode for Released {
         let (platform, folder) = (self.platform, self.folder);
         Box::pin(async move {
             let client = reqwest::Client::new();
-            let released = released(&client, folder, platform).await?;
-            placed(&client, &released, &own_binary(&workspace), &fetching).await
+            let published = published(&client, folder, platform).await?;
+            let held = own_sha256(&workspace).await?;
+            let is_the_release = held == Some(published.binary.sha256);
+            if is_the_release {
+                return Ok(Release::Held);
+            }
+            let binary = checked(&client, &published.binary, &fetching).await?;
+            made(&workspace).await?;
+            put(&binary, &published.file, &workspace).await?;
+            Ok(Release::Placed)
         })
     }
 
@@ -115,13 +129,35 @@ impl LocalNode for Released {
                 return Ok(without);
             }
             let client = reqwest::Client::new();
-            let released = released(&client, folder, platform).await?;
+            let published = published(&client, folder, platform).await?;
             let unheard: Fetched = std::sync::Arc::new(|_| {});
-            let binary = checked(&client, &released, &unheard).await?;
+            let binary = checked(&client, &published.binary, &unheard).await?;
             for workspace in &without {
-                put(&binary, &own_binary(workspace)).await?;
+                put(&binary, &published.file, workspace).await?;
             }
             Ok(without)
+        })
+    }
+
+    fn renew(
+        &self,
+        workspace: PathBuf,
+        fetching: Fetched,
+    ) -> rt::Fut<'static, Result<Release, Phrase>> {
+        let (platform, folder) = (self.platform, self.folder);
+        Box::pin(async move {
+            let client = reqwest::Client::new();
+            let published = published(&client, folder, platform).await?;
+            let held = own_sha256(&workspace).await?;
+            let kept = kept_release(&workspace, platform).await?;
+            match newer(held, kept.as_ref(), &published.binary) {
+                false => Ok(Release::Held),
+                true => {
+                    let binary = checked(&client, &published.binary, &fetching).await?;
+                    put(&binary, &published.file, &workspace).await?;
+                    Ok(Release::Placed)
+                }
+            }
         })
     }
 
@@ -261,45 +297,55 @@ fn kept(held: Held) -> Kept {
     }
 }
 
-async fn released(
+async fn published(
     client: &reqwest::Client,
     folder: &str,
     platform: &str,
-) -> Result<NodeBinary, Phrase> {
+) -> Result<Published, Phrase> {
     let at = format!("{folder}/{SIGNED_RELEASE}");
     let file = fetched(client, &at).await?;
-    let built = crate::update::own_sequence();
-    node_binary(&file, &TrustedKeys::published(), built, platform).map_err(|refusal| {
+    let binary = named_in(&file, platform).map_err(|refusal| {
         phrase(
             format!("{at} names no ducktape for {platform}: {refusal}"),
             format!("{at}에 {platform}용 ducktape가 없습니다: {refusal}"),
         )
-    })
+    })?;
+    Ok(Published { file, binary })
 }
 
-async fn placed(
-    client: &reqwest::Client,
-    released: &NodeBinary,
-    path: &Path,
-    fetching: &Fetched,
-) -> Result<Release, Phrase> {
+fn named_in(file: &[u8], platform: &str) -> Result<NodeBinary, Refusal> {
+    let built = crate::update::own_sequence();
+    node_binary(file, &TrustedKeys::published(), built, platform)
+}
+
+async fn kept_release(workspace: &Path, platform: &str) -> Result<Option<NodeBinary>, Phrase> {
+    let file = read(own_release(workspace), |file| file).await?;
+    Ok(file.and_then(|file| named_in(&file, platform).ok()))
+}
+
+fn newer(held: Option<Sha>, kept: Option<&NodeBinary>, released: &NodeBinary) -> bool {
+    let is_the_release = held == Some(released.sha256);
+    if is_the_release {
+        return false;
+    }
+    let came_in = kept.filter(|kept| held == Some(kept.sha256));
+    came_in.is_none_or(|kept| kept.time < released.time)
+}
+
+async fn own_sha256(workspace: &Path) -> Result<Option<Sha>, Phrase> {
+    read(own_binary(workspace), |binary| Sha::digest(&binary)).await
+}
+
+async fn read<T: Send + 'static>(path: PathBuf, of: fn(Vec<u8>) -> T) -> Result<Option<T>, Phrase> {
     let named = path.display().to_string();
-    let reading = path.to_path_buf();
-    let held = rt::task::blocking(move || sha256_of(&reading))
+    rt::task::blocking(move || Ok(found(&path)?.map(of)))
         .await
         .map_err(|_| {
             phrase(
                 format!("reading {named} did not finish"),
                 format!("{named} 읽기를 마치지 못했습니다."),
             )
-        })??;
-    let held_is_the_release = held == Some(released.sha256);
-    if held_is_the_release {
-        return Ok(Release::Held);
-    }
-    let binary = checked(client, released, fetching).await?;
-    put(&binary, path).await?;
-    Ok(Release::Placed)
+        })?
 }
 
 async fn checked(
@@ -307,7 +353,7 @@ async fn checked(
     released: &NodeBinary,
     fetching: &Fetched,
 ) -> Result<std::sync::Arc<Vec<u8>>, Phrase> {
-    let NodeBinary { url, sha256 } = released;
+    let NodeBinary { url, sha256, .. } = released;
     let binary = downloaded(client, url, fetching).await?;
     let fetched = Sha::digest(&binary);
     match fetched == *sha256 {
@@ -319,17 +365,39 @@ async fn checked(
     }
 }
 
-async fn put(binary: &std::sync::Arc<Vec<u8>>, path: &Path) -> Result<(), Phrase> {
-    let named = path.display().to_string();
-    let (binary, path) = (binary.clone(), path.to_path_buf());
-    rt::task::blocking(move || written(&binary, &path))
-        .await
-        .map_err(|_| {
-            phrase(
-                format!("writing {named} did not finish"),
-                format!("{named} 쓰기를 마치지 못했습니다."),
-            )
-        })?
+async fn made(workspace: &Path) -> Result<(), Phrase> {
+    let path = workspace.to_path_buf();
+    in_the_workspace(workspace, move || {
+        std::fs::create_dir_all(&path).map_err(|error| failed_at(path.display(), error))
+    })
+    .await
+}
+
+async fn put(
+    binary: &std::sync::Arc<Vec<u8>>,
+    release: &[u8],
+    workspace: &Path,
+) -> Result<(), Phrase> {
+    let (binary, release) = (binary.clone(), release.to_vec());
+    let path = workspace.to_path_buf();
+    in_the_workspace(workspace, move || {
+        written(&binary, 0o755, &own_binary(&path))?;
+        written(&release, 0o644, &own_release(&path))
+    })
+    .await
+}
+
+async fn in_the_workspace(
+    workspace: &Path,
+    write: impl FnOnce() -> Result<(), Phrase> + Send + 'static,
+) -> Result<(), Phrase> {
+    let named = workspace.display();
+    rt::task::blocking(write).await.map_err(|_| {
+        phrase(
+            format!("writing in {named} did not finish"),
+            format!("{named}에 쓰기를 마치지 못했습니다."),
+        )
+    })?
 }
 
 fn misprinted(why: Phrase) -> Phrase {
@@ -526,6 +594,10 @@ fn own_binary(workspace: &Path) -> PathBuf {
     workspace.join("bin").join("ducktape")
 }
 
+fn own_release(workspace: &Path) -> PathBuf {
+    workspace.join("bin").join(SIGNED_RELEASE)
+}
+
 /// The `ducktape` that runs `workspace`: its own, else the one every node here ran on before each had its own.
 fn binary_of(workspace: &Path, home: &Path) -> PathBuf {
     let own = own_binary(workspace);
@@ -535,32 +607,42 @@ fn binary_of(workspace: &Path, home: &Path) -> PathBuf {
     }
 }
 
-fn sha256_of(path: &Path) -> Result<Option<Sha>, Phrase> {
+fn found(path: &Path) -> Result<Option<Vec<u8>>, Phrase> {
     match std::fs::read(path) {
-        Ok(bytes) => Ok(Some(Sha::digest(&bytes))),
+        Ok(bytes) => Ok(Some(bytes)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(failed_at(path.display(), error)),
     }
 }
 
-/// Puts `binary` at `path` whole: a node running the one it takes the place of goes on running that one.
-fn written(binary: &[u8], path: &Path) -> Result<(), Phrase> {
+fn written(bytes: &[u8], mode: u32, path: &Path) -> Result<(), Phrase> {
+    let part = path.with_extension(format!("{:08x}.part", rand::random::<u32>()));
+    let folder = path.parent().unwrap_or(Path::new("/"));
+    let written = there(folder)
+        .and_then(|()| filled(&part, bytes, mode))
+        .and_then(|()| std::fs::rename(&part, path));
+    written.map_err(|error| {
+        let _ = std::fs::remove_file(&part);
+        failed_at(path.display(), error)
+    })
+}
+
+fn there(folder: &Path) -> std::io::Result<()> {
+    match std::fs::create_dir(folder) {
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        made => made,
+    }
+}
+
+fn filled(part: &Path, bytes: &[u8], mode: u32) -> std::io::Result<()> {
     use std::io::Write as _;
     use std::os::unix::fs::OpenOptionsExt as _;
-    let part = path.with_extension("part");
-    let folder = path.parent().unwrap_or(Path::new("/"));
-    let written = std::fs::create_dir_all(folder)
-        .and_then(|()| {
-            std::fs::OpenOptions::new()
-                .write(true)
-                .create(true)
-                .truncate(true)
-                .mode(0o755)
-                .open(&part)
-        })
-        .and_then(|mut file| file.write_all(binary))
-        .and_then(|()| std::fs::rename(&part, path));
-    written.map_err(|error| failed_at(path.display(), error))
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(mode)
+        .open(part)?;
+    file.write_all(bytes)
 }
 
 #[cfg(test)]
@@ -628,16 +710,66 @@ mod tests {
         }
     }
 
+    fn sha256_of(path: &Path) -> Option<Sha> {
+        found(path).unwrap().map(|bytes| Sha::digest(&bytes))
+    }
+
     #[test]
-    fn a_binary_is_put_whole_at_its_place_in_place_of_the_one_there() {
+    fn a_binary_is_put_whole_at_its_place_in_place_of_the_one_there_with_its_release_beside_it() {
         let home = tempfile::tempdir().unwrap();
-        let path = own_binary(home.path());
-        assert_eq!(sha256_of(&path), Ok(None));
-        written(b"old", &path).unwrap();
-        written(b"new", &path).unwrap();
-        assert_eq!(sha256_of(&path), Ok(Some(Sha::digest(b"new"))));
-        let left: Vec<_> = std::fs::read_dir(path.parent().unwrap()).unwrap().collect();
-        assert_eq!(left.len(), 1);
+        let workspace = home.path();
+        assert_eq!(sha256_of(&own_binary(workspace)), None);
+        let give = |binary: &[u8], release: &[u8]| {
+            let binary = std::sync::Arc::new(binary.to_vec());
+            let given = put(&binary, release, workspace);
+            rt::task::handle().block_on(given).unwrap();
+        };
+        give(b"old", b"the release before");
+        give(b"new", b"the release");
+        assert_eq!(sha256_of(&own_binary(workspace)), Some(Sha::digest(b"new")));
+        let release = found(&own_release(workspace)).unwrap();
+        assert_eq!(release.as_deref(), Some(b"the release".as_slice()));
+        let left: Vec<_> = std::fs::read_dir(workspace.join("bin")).unwrap().collect();
+        assert_eq!(left.len(), 2);
+    }
+
+    #[test]
+    fn a_removed_workspace_is_not_made_again_by_a_binary_that_came_late() {
+        let home = tempfile::tempdir().unwrap();
+        let workspace = home.path().join("removed");
+        let binary = std::sync::Arc::new(b"late".to_vec());
+        let given = rt::task::handle().block_on(put(&binary, b"its release", &workspace));
+        assert!(given.is_err());
+        assert!(!workspace.exists());
+    }
+
+    fn release(binary: &[u8], time: u64) -> NodeBinary {
+        NodeBinary {
+            url: "https://downloads.test/ducktape".to_owned(),
+            sha256: Sha::digest(binary),
+            time,
+        }
+    }
+
+    #[test]
+    fn a_ducktape_is_exchanged_for_a_later_release_and_never_for_the_one_it_is_or_an_earlier() {
+        let held = Some(Sha::digest(b"held"));
+        let kept = release(b"held", 20);
+        let newer = |released: &NodeBinary| newer(held, Some(&kept), released);
+        assert!(newer(&release(b"later", 21)));
+        assert!(!newer(&release(b"earlier", 19)));
+        assert!(!newer(&release(b"another of that time", 20)));
+        assert!(!newer(&release(b"held", 21)));
+    }
+
+    #[test]
+    fn a_ducktape_that_is_missing_or_not_of_the_release_kept_beside_it_is_exchanged() {
+        let kept = release(b"given", 20);
+        let earlier = release(b"earlier", 19);
+        let by_hand = Some(Sha::digest(b"put there by hand"));
+        assert!(newer(by_hand, Some(&kept), &earlier));
+        assert!(newer(by_hand, None, &earlier));
+        assert!(newer(None, Some(&kept), &earlier));
     }
 
     #[test]
@@ -646,7 +778,8 @@ mod tests {
         let workspace = home.path().join(WORKSPACES).join("a");
         let shared = home.path().join(".local/bin/ducktape");
         assert_eq!(binary_of(&workspace, home.path()), shared);
-        written(b"own", &own_binary(&workspace)).unwrap();
+        std::fs::create_dir_all(&workspace).unwrap();
+        written(b"own", 0o755, &own_binary(&workspace)).unwrap();
         assert_eq!(binary_of(&workspace, home.path()), own_binary(&workspace));
         assert!(!shared.exists());
     }

@@ -3,8 +3,8 @@
 //! the attempt it belongs to; it writes `Chain` from each head and each status answered.
 
 use super::{
-    Account, AccountEvent, Chain, Known, KnownState, Screen, Slice, Wearer, on_runtime,
-    spawn_on_runtime,
+    Account, AccountEvent, Chain, Down, Known, KnownState, LocalNodes, Screen, Slice, Wearer,
+    on_runtime, spawn_on_runtime,
 };
 use crate::backend;
 use crate::runtime::{Roster, notify};
@@ -69,11 +69,15 @@ pub enum Link {
     Offline,
     /// It refuses this app, or nothing reaches for it until Retry: why.
     Disconnected(Phrase),
+    /// This computer runs it, and it is down: how.
+    Down(Down),
 }
 
 const OFFLINE: Both<&str> = Both::new("this device is offline", "이 기기가 오프라인입니다");
 
 const STOPPED: Both<&str> = Both::new("it stopped answering", "응답이 멈췄습니다");
+
+const NOT_RUNNING: Both<&str> = Both::new("it isn't running", "꺼져 있습니다");
 
 impl Link {
     pub fn after(error: &noded_client::Error) -> Self {
@@ -90,16 +94,31 @@ impl Link {
             Self::Connected | Self::Reconnecting => None,
             Self::Offline => Some(OFFLINE.into()),
             Self::Disconnected(why) => Some(why.clone()),
+            Self::Down(down) => down.waits_for_a_press().then(|| NOT_RUNNING.into()),
         }
     }
 
     /// Nothing reaches for the node until a person asks for it.
     pub fn given_up(&self) -> bool {
-        matches!(self, Self::Disconnected(_))
+        match self {
+            Self::Disconnected(_) => true,
+            Self::Down(down) => down.waits_for_a_press(),
+            Self::Connected | Self::Reconnecting | Self::Offline => false,
+        }
+    }
+
+    pub fn press(&self, t: Tongue) -> Option<Words> {
+        match self {
+            Self::Down(down) => down.press().map(|label| label.said(t)),
+            _ => Some(t.says("Try again", "다시 시도")),
+        }
     }
 
     /// That `network` cannot be reached, then what comes next.
     pub fn away(&self, network: &str, t: Tongue) -> (Words, Words) {
+        if let Self::Down(down) = self {
+            return down.says(network, t);
+        }
         let why = t.says(
             format!("Can't connect to {network} right now"),
             format!("지금 {network}에 연결할 수 없습니다"),
@@ -374,6 +393,10 @@ impl Session {
             _ => {}
         })
         .detach();
+        if let Some(nodes) = LocalNodes::of(cx) {
+            cx.observe(&nodes, |this, _, cx| this.own_node_moved(cx))
+                .detach();
+        }
         Self {
             state: SessionState::booted(known.read(cx).get()),
             known,
@@ -1110,7 +1133,7 @@ impl Session {
     ) {
         self.let_go(cx);
         tracing::debug!(target: "ducktape::app", %error, "status not answered");
-        self.edit(|state| state.link = Link::after(&error), cx);
+        self.lost(Link::after(&error), cx);
         if self.follow.is_none() {
             self.source = Some(source);
             self.start_follow(false, cx);
@@ -1607,8 +1630,50 @@ impl Session {
     fn lost(&mut self, link: Link, cx: &mut Context<Self>) {
         let in_hand = self.state.connected;
         if in_hand {
+            let link = self.own_node(cx).map_or(link, Link::Down);
             self.edit(|state| state.link = link, cx);
         }
+    }
+
+    fn network_in_hand(&self) -> (String, u64) {
+        (self.state.network.clone(), self.state.founded)
+    }
+
+    fn own_node(&self, cx: &gpui_kit::App) -> Option<Down> {
+        let nodes = LocalNodes::of(cx)?;
+        (nodes.read(cx)).down(&self.state.connected_rpc, &self.network_in_hand())
+    }
+
+    fn own_node_moved(&mut self, cx: &mut Context<Self>) {
+        let away = self.state.connected && self.state.link != Link::Connected;
+        if !away {
+            return;
+        }
+        let was_down = matches!(self.state.link, Link::Down(_));
+        match self.own_node(cx) {
+            Some(down) => {
+                self.edit(|state| state.link = Link::Down(down), cx);
+            }
+            None if was_down => self.start_follow(true, cx),
+            None => {}
+        }
+    }
+
+    fn reach_again(&mut self, cx: &mut Context<Self>) {
+        self.edit(|state| state.link = Link::Reconnecting, cx);
+        self.start_follow(true, cx);
+    }
+
+    fn bring_back_its_node(&self, cx: &mut Context<Self>) {
+        let Some(nodes) = LocalNodes::of(cx) else {
+            return;
+        };
+        let network = self.network_in_hand();
+        nodes.update(cx, |nodes, cx| {
+            if let Some(workspace) = nodes.holding(&network).cloned() {
+                nodes.bring_back(workspace, cx);
+            }
+        });
     }
 
     pub fn node_watched(&mut self, open: bool, cx: &mut Context<Self>) {
@@ -1698,15 +1763,15 @@ impl Session {
         }
     }
 
-    /// "Retry now": the node reached for at once, which is what its link says until it answers.
     pub fn poll_now(&mut self, cx: &mut Context<Self>) {
         let _timed = timed();
-        if self.state.connected {
-            let away = self.state.link != Link::Connected;
-            if away {
-                self.edit(|state| state.link = Link::Reconnecting, cx);
-            }
-            self.start_follow(true, cx);
+        if !self.state.connected {
+            return;
+        }
+        match self.state.link {
+            Link::Down(_) => self.bring_back_its_node(cx),
+            Link::Connected => self.start_follow(true, cx),
+            _ => self.reach_again(cx),
         }
     }
 

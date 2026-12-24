@@ -224,7 +224,7 @@ pub(crate) async fn reach(url: String) -> Settled<Reached> {
     let network = &status.network;
     let moved = upgrade::moved_key(&client, network, keys.moved, &*reader)
         .await
-        .map_err(Failed::Missed)?;
+        .map_err(|missed| Failed::Missed(missed.into()))?;
     let Some(key) = moved.or(keys.classical).map(|key| key.public_key()) else {
         return Ok(nobody);
     };

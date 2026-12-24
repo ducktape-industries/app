@@ -10,10 +10,16 @@ use gpui_kit::*;
 type Breath = (Hsla, u64, f32);
 
 fn said_by_the_dot(link: &Link, ink: &Ink) -> (Hsla, Option<Breath>) {
+    let reached_for = (ink.muted, Some((ink.line, 2000, 11.)));
+    let lost = (ink.danger, None);
     match link {
         Link::Connected => (ink.ok, None),
-        Link::Reconnecting => (ink.muted, Some((ink.line, 2000, 11.))),
-        Link::Offline | Link::Disconnected(_) => (ink.danger, None),
+        Link::Reconnecting => reached_for,
+        Link::Offline | Link::Disconnected(_) => lost,
+        Link::Down(down) => match down.waits_for_a_press() {
+            true => lost,
+            false => reached_for,
+        },
     }
 }
 
@@ -64,15 +70,18 @@ pub(super) fn pulse(
 mod tests {
     use super::{Ink, Link, said_by_the_dot};
     use ducktape_host::locale::Phrase;
+    use ducktape_host::session::Down;
 
     #[test]
     fn a_dot_breathes_only_while_the_node_is_reached_for() {
         let ink = Ink::of(Default::default(), false);
         let breathes = |link| said_by_the_dot(&link, &ink).1.is_some();
         assert!(breathes(Link::Reconnecting));
+        assert!(breathes(Link::Down(Down::Starting(None))));
         for still in [
             Link::Connected,
             Link::Offline,
+            Link::Down(Down::Stopped),
             Link::Disconnected(Phrase::as_is("node answered 403: forbidden")),
         ] {
             assert!(!breathes(still.clone()), "{still:?}");

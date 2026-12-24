@@ -415,7 +415,8 @@ pub enum HaloStop {
 
 /// The nodes this computer runs for the app, each by its workspace's own `ducktape`: the signed release a founding is
 /// given, which starts apart from the app, moves itself to each core its network votes for, and is watched to its end by
-/// `ducktape watch` and stopped by `ducktape stop`. The app changes it for no network.
+/// `ducktape watch` and stopped by `ducktape stop`. The app exchanges it only for a node that did not start, as its person
+/// asks for that node back: a network that runs keeps the core its votes chose.
 pub trait LocalNode: Send + Sync {
     /// The workspace a founding here starts its node in: one the app made whose node holds no
     /// network yet, else a new one, so no node that holds a network is started over.
@@ -432,6 +433,14 @@ pub trait LocalNode: Send + Sync {
     /// Gives the release's `ducktape` to each workspace that has none of its own, made when every node here ran on the
     /// one in `~/.local/bin`, and answers which it gave one. It runs from the node's next start.
     fn give_each_its_own(&self) -> rt::Fut<'static, Result<Vec<PathBuf>, Phrase>>;
+    /// Exchanges the `ducktape` of `workspace`, whatever network it holds, for the release's where that is newer, and
+    /// answers `Held` where it is not. A node there runs it from its next start, and becomes the core its network voted
+    /// for all the same.
+    fn renew(
+        &self,
+        workspace: PathBuf,
+        fetching: Fetched,
+    ) -> rt::Fut<'static, Result<Release, Phrase>>;
     /// `ducktape start` in `workspace`: what it printed.
     fn start(&self, workspace: PathBuf) -> rt::Fut<'static, Result<Started, Phrase>>;
     /// `ducktape watch` in `workspace`: how its node ended, once it has.
@@ -470,7 +479,7 @@ pub type Fetched = std::sync::Arc<dyn Fn(u8) + Send + Sync>;
 /// Whether a workspace had the `ducktape` it is given.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Release {
-    /// It had it.
+    /// It had it, or a newer one.
     Held,
     /// It is there now, and a node running there runs an older one until it starts again.
     Placed,

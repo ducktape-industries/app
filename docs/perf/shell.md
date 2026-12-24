@@ -70,7 +70,7 @@ draws the views it is answered otherwise to, never the window. A press draws
 the view it lands in. So a handler that changes what another view shows
 notifies that view's entity, as one on a timer has to.
 
-What failed, or a node that refused the app where the window has no bar or
+What failed, or a node only a press brings back where the window has no bar or
 sidebar to say it in, stands under the title bar (`Notices`) and the page begins
 under it, so nothing a person types in or presses is ever under one. Its height
 is the root's to lay out and is read by every layer under it in that frame

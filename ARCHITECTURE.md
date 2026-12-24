@@ -487,10 +487,11 @@ read lists the programs; the app's own (Settings, Help, a file) stay throughout.
 In use, a node that is away is quiet words beside the network's name or the
 bar's dot and no more: the app reaches for it again by itself, whether the node
 restarts or this device is offline, so a person has nothing to do
-(`Rail::link_shown` makes the two one). One rule tells that from a node that
-refused the app, which only a person asks again (`Link::given_up`): the
-network's mark breathes while the app reaches for the node, and is still, over
-why and Try again (`Link::away`), where it does not. In the sidebar the mark
+(`Rail::link_shown` makes the two one). One rule tells that from a node only a
+person's press brings back (`Link::given_up`), one that refused the app or one
+this computer runs that stopped or failed: the network's mark breathes while the
+app reaches for the node, and is still, over why and that press (`Link::away`,
+`Link::press`), where it does not. In the sidebar the mark
 steps out of its tile to say so over the rows, and goes home at the press
 (`src/shell/layers/chrome/refused.rs`); on the phone's Home it stands under the
 mark in the header. The bar says it beside its dot, which breathes by the same
@@ -499,8 +500,21 @@ rule and is red and still where the node cannot be reached
 that chrome (a pop-out, a dialog, the launcher past Connect) says a refusal over
 its page, under the title bar. A pane that draws its view says nothing of it,
 and one whose own code alone is missing says that it opens by itself. That
-something opens by itself is never said of a node that refused the app, which
-only Try again reaches for. Red is for what a person has to mend.
+something opens by itself is never said of a node only a press brings back. Red
+is for what a person has to mend.
+
+Whether this computer runs the node a session reaches is one fact with one
+owner, `LocalNodes` (`crates/host/src/session/local_nodes.rs`): the session asks
+it (`LocalNodes::down`) for the network at its loopback origin, and
+`Link::Down` is its answer, which a head heard from the node overrules. So the
+key step, the bar, the sidebar, an empty pane and Settings say one thing, in the
+words `crates/host/src/session/down.rs` holds. What brings such a node back is
+one press everywhere (`Session::poll_now`): a stopped node starts as it is; one
+that failed is first given the channel's node, where that is a later release
+than the one it holds (`src/backend/local_node.rs`), and then starts. The app
+replaces a node on that press and at no other time. A key whose opening waited
+for a node (`Unopened::Node`) blames the network and not the key
+(`src/shell/entities/waited.rs`).
 
 The state names the event that leaves it, and no clock is one:
 

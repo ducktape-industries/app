@@ -91,7 +91,9 @@ pub use prefs::{
 pub use prefs::{
     load_haptics, load_language, load_openh264, save_haptics, save_language, save_openh264,
 };
-pub use session::{KeySeat, KeySeats, NetworkSeat, Opened, Seated, signed_query, unsigned};
+pub use session::{
+    KeySeat, KeySeats, NetworkSeat, Opened, Seated, Unopened, signed_query, unsigned,
+};
 #[cfg(any(test, feature = "test-support"))]
 pub use session::{test_seat, test_seats};
 pub use spotlight_recent::{RecentRow, SpotlightRecent, load_spotlight_recent, note_spotlight};

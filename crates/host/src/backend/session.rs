@@ -6,6 +6,7 @@ use ducktape_locale::{Both, Phrase, Tongue};
 use futures::future::Either;
 use noded_client::SignError;
 use noded_client::hex::hex_encode;
+use noded_client::identity::Missed;
 use noded_client::wire::{Frame, Tip, salt, sign};
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
@@ -24,7 +25,36 @@ pub enum KeySeat {
     Open(String),
     Password,
     Locked,
-    Failed(Phrase),
+    Failed(Unopened),
+}
+
+impl KeySeat {
+    pub fn waits_for_the_node(&self) -> bool {
+        matches!(self, Self::Failed(Unopened::Node(Missed::Unanswered(_))))
+    }
+}
+
+/// Why a key asked to open did not.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Unopened {
+    /// This device did not hand it over.
+    Device(Phrase),
+    /// The node did not say which of this device's keys the account holds.
+    Node(Missed),
+}
+
+impl Unopened {
+    pub fn said(&self) -> &Phrase {
+        match self {
+            Self::Device(why) | Self::Node(Missed::Unanswered(why) | Missed::Otherwise(why)) => why,
+        }
+    }
+}
+
+impl From<Phrase> for Unopened {
+    fn from(why: Phrase) -> Self {
+        Self::Device(why)
+    }
 }
 
 #[derive(Default)]
@@ -38,7 +68,7 @@ enum Phase {
     Open(Arc<dyn noded_client::Signer>),
     Password,
     Locked,
-    Failed(Phrase),
+    Failed(Unopened),
 }
 
 impl Phase {
@@ -49,7 +79,7 @@ impl Phase {
             Phase::Open(key) => KeySeat::Open(hex_encode(&key.public_key())),
             Phase::Password => KeySeat::Password,
             Phase::Locked => KeySeat::Locked,
-            Phase::Failed(sentence) => KeySeat::Failed(sentence.clone()),
+            Phase::Failed(why) => KeySeat::Failed(why.clone()),
         }
     }
 }
@@ -207,7 +237,7 @@ pub fn test_seat(network: &str) -> NetworkSeat {
     test_seats().of(network, network)
 }
 
-pub type Opened = Result<Option<Arc<dyn noded_client::Signer>>, Phrase>;
+pub type Opened = Result<Option<Arc<dyn noded_client::Signer>>, Unopened>;
 
 impl NetworkSeat {
     pub fn network(&self) -> &str {
@@ -277,7 +307,7 @@ impl NetworkSeat {
         self.open_with(unlock, async move {
             let keys = match super::upgrade::network_keys(&keyring).await {
                 Ok(keys) => keys,
-                Err(sentence) => return (Err(sentence), None),
+                Err(sentence) => return (Err(sentence.into()), None),
             };
             let held = [&keys.classical, &keys.moved].into_iter().flatten();
             seat.seat_device_keys(held.map(|key| hex_encode(&key.public_key())).collect());
@@ -336,7 +366,7 @@ impl NetworkSeat {
             seat.phase = match opened {
                 Ok(Some(key)) => Phase::Open(key),
                 Ok(None) => Phase::Password,
-                Err(sentence) => Phase::Failed(sentence),
+                Err(why) => Phase::Failed(why),
             };
         }
         self.seats.moved();

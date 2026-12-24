@@ -424,7 +424,7 @@ impl Founding {
         match &self.state.stage {
             Stage::Installing(_) => self.install(cx),
             Stage::Attached(_) => self.watch_again(cx),
-            Stage::Opening(_) => self.open_again(cx),
+            Stage::Opening(_) => self.bring_back(cx),
             Stage::Closed | Stage::Names => {}
         }
     }
@@ -1420,6 +1420,14 @@ impl Founding {
         self.open_again(cx);
     }
 
+    fn bring_back(&mut self, cx: &mut Context<Self>) {
+        let its_node_is_down = matches!(self.session.read(cx).get().link, Link::Down(_));
+        match its_node_is_down {
+            true => (self.session).update(cx, |session, cx| session.poll_now(cx)),
+            false => self.open_again(cx),
+        }
+    }
+
     pub fn open_again(&mut self, cx: &mut Context<Self>) {
         let Stage::Opening(opening) = &self.state.stage else {
             return;
@@ -1531,7 +1539,7 @@ impl Founding {
         let state = account.get();
         let signers = account.signers();
         let failure = match &state.key {
-            crate::backend::KeySeat::Failed(why) => Some(why.clone()),
+            crate::backend::KeySeat::Failed(why) => Some(why.said().clone()),
             crate::backend::KeySeat::Closed
             | crate::backend::KeySeat::Locked
             | crate::backend::KeySeat::Password => Some(phrase(
@@ -1668,14 +1676,14 @@ fn let_go() -> Phrase {
 
 fn unreached(session: &SessionState) -> Option<Phrase> {
     let given_up = !session.connected & !session.connecting;
+    if let Some(why) = session.link.lost() {
+        return Some(phrase(
+            format!("Your node can't be reached: {}.", why.of(Tongue::English)),
+            format!("노드에 연결할 수 없습니다: {}.", why.of(Tongue::Korean)),
+        ));
+    }
     match &session.link {
-        Link::Offline | Link::Disconnected(_) => session.link.lost().map(|why| {
-            phrase(
-                format!("Your node can't be reached: {}.", why.of(Tongue::English)),
-                format!("노드에 연결할 수 없습니다: {}.", why.of(Tongue::Korean)),
-            )
-        }),
-        Link::Reconnecting => Some(phrase(
+        Link::Offline | Link::Disconnected(_) | Link::Reconnecting | Link::Down(_) => Some(phrase(
             "Your node stopped answering. ducktape keeps reaching for it.",
             "노드의 응답이 멈췄습니다. ducktape이 계속 연결을 시도합니다.",
         )),

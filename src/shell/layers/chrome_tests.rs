@@ -11,7 +11,7 @@ use crate::shell::layers::tests::{
 };
 use crate::shell::panes_tests::{console, draw, ids, window_count};
 use ducktape_host::locale::Phrase;
-use ducktape_host::session::{Link, SessionState};
+use ducktape_host::session::{Down, Link, SessionState};
 use gpui_kit::{TestAppContext, VisualTestContext, px, size};
 
 /// A block landing moves nothing the window draws: the root, the chrome and every pane's view
@@ -176,6 +176,28 @@ fn the_dot_says_what_stands_on_the_desk(cx: &mut TestAppContext) {
     press("Try again", &mut native);
     let shown = drawn(&mut native);
     assert!(named(&shown, "Node: reconnecting"), "{shown:?}");
+}
+
+#[gpui_kit::test]
+fn a_node_of_this_computer_that_is_down_is_said_with_the_press_that_brings_it_back(
+    cx: &mut TestAppContext,
+) {
+    let (app, _, _, mut native) = console(cx);
+    listed(&app, Roster::unlisted("no route"), &mut native);
+    linked(&app, Link::Down(Down::Stopped), &mut native);
+    let shown = drawn(&mut native);
+    assert!(named(&shown, "Node: not running"), "{shown:?}");
+    assert!(!named(&shown, "Try again"), "{shown:?}");
+    let asked = app.net.network.checked();
+    press("Start", &mut native);
+    let asked_again = app.net.network.checked();
+    assert_eq!(asked_again, asked, "a node that is down was asked");
+    linked(&app, Link::Down(Down::Renewing(42)), &mut native);
+    let shown = drawn(&mut native);
+    assert!(named(&shown, "Node: updating"), "{shown:?}");
+    for press in ["Start", "Try again", "Update and start"] {
+        assert!(!named(&shown, press), "{press}: {shown:?}");
+    }
 }
 
 #[gpui_kit::test]

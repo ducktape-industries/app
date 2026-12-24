@@ -11,6 +11,7 @@
 
 mod account;
 mod chain;
+mod down;
 mod founding;
 mod halo;
 mod known;
@@ -35,6 +36,7 @@ pub use account::{
     Secret, Standing, Visit,
 };
 pub use chain::Chain;
+pub use down::{Down, Failure, Renewal};
 pub use founding::{
     Arrived, Attached, Choice, Choosing, Course, Entry, Founded, Founding, FoundingState, Heard,
     Input, InputKind, NodeAt, Part, Progress, Stage, Step, Unnamed, Waiting, WordsStand, courses,

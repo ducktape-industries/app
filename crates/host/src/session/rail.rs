@@ -236,6 +236,7 @@ impl Rail {
             (true, _) if asked_again => Link::Reconnecting,
             (true, Link::Connected | Link::Reconnecting) => Link::Offline,
             (false, Link::Offline) => Link::Reconnecting,
+            (false, Link::Down(down)) if !down.waits_for_a_press() => Link::Reconnecting,
             _ => link.clone(),
         }
     }
