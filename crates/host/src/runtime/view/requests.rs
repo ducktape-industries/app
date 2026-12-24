@@ -557,6 +557,7 @@ impl View {
                 let mut previous = self.frame.root.take();
                 let mut accepted = true;
                 self.touched.follow(&frame);
+                self.placed_a_device |= super::places_a_device(&frame);
                 let commanded = revised::carries_commands(&frame);
                 let merging = perf::time(key, "merge");
                 let merged = merge(&mut previous, &mut frame, &self.styles)

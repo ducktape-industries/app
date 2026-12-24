@@ -443,7 +443,7 @@ impl Render for PaneLayer {
         });
         let views = on_the_desk
             .into_iter()
-            .filter(|&index| !layout.covered(index, console))
+            .filter(|&index| !layout.covered(index))
             .enumerate()
             .filter_map(|(rank, index)| {
                 let view = self.views.get(&layout.panes[index].instance)?;

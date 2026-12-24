@@ -304,6 +304,18 @@ that window closes, when the network is left or forgotten, or when the layout
 gives every view a window of its own. A phone holds one network, so changing it
 there closes the views of the one left.
 
+A pane nobody sees is not drawn, and nothing else of it stops. Where one pane
+fills the desk (`Layout::covered`), and in a desk or a window that shows nothing,
+the others keep their view, hear and tell what they do in front (their title and
+place, notices, what a widget command asks), and their trees are let be: the
+newest stays with the view, and the seat takes it in as the pane comes into sight
+(`Seat::rests`), with nothing read again. Two things take a tree in all the same:
+a widget command, which may name a part only the newer tree has, and a device, a
+track, a sound or a page in the pane or a frame in it, from the tree that places
+it until the one that ends it. Where no pane fills the desk every window on it is
+drawn, under others or not; one wholly under others is told only that nobody sees
+it (`Layout::beneath`, `host.visible`), since what came into it is not read yet.
+
 How far a person read is one record for all of their devices, which the
 notifications role keeps and only those devices open. The notice centre
 (`crates/host/src/runtime/notify/`) holds this device's copy of it, and

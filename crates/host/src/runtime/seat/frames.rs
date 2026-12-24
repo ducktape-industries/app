@@ -365,6 +365,10 @@ impl Frames {
         }
     }
 
+    pub(super) fn hold_a_device(&self, cx: &App) -> bool {
+        (self.seated.values()).any(|frame| frame.seat.read(cx).holds_a_device(cx))
+    }
+
     pub(super) fn quit(&self, cx: &mut App) -> Vec<LocalBoxFuture<'static, ()>> {
         (self.seated.values())
             .flat_map(|frame| frame.seat.update(cx, |seat, cx| seat.quit(cx)))

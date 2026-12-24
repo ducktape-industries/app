@@ -68,7 +68,7 @@ that is told to draw everything anew.
 | `draws` | counter | `seat_element` (`src/shell/layers/panes.rs`) | the pane drawing the seat |
 | `renders`, `render` | counter, samples | `ViewTree::render` | the tree rendered again, and that render's time |
 | `owners` | counter | `ViewTree::draw_boundary` (`crates/host/src/render/boundary.rs`) | owners of the tree drawn |
-| `replace` | samples | `Seat::turn` (`crates/host/src/runtime/seat/entity.rs`) | handing a fresh tree to the `ViewTree` |
+| `replace` | samples | `Seat::turn` (`crates/host/src/runtime/seat/entity.rs`) | handing a fresh tree to the `ViewTree`; a pane nobody sees hands over none until it shows (`Seat::rests`) |
 | `tree.arrivals`, `tree.changes` | counter | `crates/host/src/render/rerenders.rs` | trees that reached the renderer, and those that differed from the one before it (its root or an existing style definition; a style table only extended is not a change) |
 | `activations` | counter | `crates/host/src/render/commands.rs` | presses, keys and typing that activated a node |
 | `layout.request`, `layout.solve`, `prepaint`, `paint` | samples | `render::deferred::Layer` (`crates/host/src/render/deferred.rs`) | gpui's passes over the tree |

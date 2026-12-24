@@ -524,18 +524,12 @@ impl ArtifactPane {
     }
 
     fn covered(&self, cx: &App) -> bool {
-        let on_desk = self
-            .windows
-            .read(cx)
-            .by_window()
-            .get(&self.key)
-            .is_some_and(|own| own.kind == crate::shell::WindowKind::Console);
         let layout = self.desk.read(cx).get();
         layout
             .panes
             .iter()
             .position(|pane| pane.instance == self.instance)
-            .is_some_and(|index| layout.covered(index, on_desk))
+            .is_some_and(|index| layout.covered(index))
     }
 }
 

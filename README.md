@@ -278,7 +278,7 @@ newest Linux archive of each channel.
   query the node answers again with each block that moves it, until its end, which every view
   still holding it hears, however late it joined), `program.changes <program>`,
   each of these follows beginning when its view is opened and ending when it is closed or a phone's
-  app is behind another (a covered view goes on hearing, so it is current when it shows), and a view
+  app is behind another (a covered view goes on hearing and only its drawing rests, so it is current when it shows), and a view
   with standing queries alone being sent no key,
   `op.bulk` (several ops signed as one `$bulk` frame that lands whole or not at all; each step is
   asked as `op.submit` asks it, and the steps that ask share one card), `op.farewell` (the one op a

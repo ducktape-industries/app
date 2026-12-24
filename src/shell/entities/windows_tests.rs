@@ -3316,7 +3316,7 @@ fn a_link_to_a_place_in_the_item_a_covered_pane_shows_raises_that_pane(cx: &mut 
     let covered = desk.read_with(&native, |desk, _| {
         let layout = desk.get();
         let at = (layout.panes.iter()).position(|pane| pane.instance == chat);
-        at.is_some_and(|at| layout.covered(at, true))
+        at.is_some_and(|at| layout.covered(at))
     });
     assert!(covered, "the pages pane fills the desk over the chat pane");
     for (from, place) in [("sidebar", "room/1/2"), (PAGES, "room/1/3")] {

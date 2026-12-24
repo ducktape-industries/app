@@ -279,13 +279,12 @@ impl Layout {
         self.filled && self.front() == Some(index)
     }
 
-    pub(crate) fn covered(&self, index: usize, on_desk: bool) -> bool {
-        match (self.filled, on_desk) {
-            _ if !self.on_the_desk(index) => true,
-            (true, _) => self.front() != Some(index),
-            (false, false) => false,
-            (false, true) => self.under_others(index),
-        }
+    pub(crate) fn covered(&self, index: usize) -> bool {
+        !self.on_the_desk(index) || (self.filled && self.front() != Some(index))
+    }
+
+    pub(crate) fn beneath(&self, index: usize) -> bool {
+        !self.filled && self.under_others(index)
     }
 
     fn under_others(&self, index: usize) -> bool {

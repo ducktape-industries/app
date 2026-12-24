@@ -192,9 +192,10 @@ pub struct Seat {
     /// first frame is laid out to its pane. None until the pane's desk is
     /// drawn, and the view is not ticked until then (`turn`).
     body: Option<(f32, f32)>,
-    /// Whether the pane's window is the one in front (`place`): the view
-    /// is on screen (`host.visible`) only then. A pane in a window behind
-    /// another, or in an app the person left, is not being looked at.
+    /// Whether the pane's window is the one in front and the pane is not
+    /// wholly under others there (`place`): the view is on screen
+    /// (`host.visible`) only then. A pane in a window behind another, or in
+    /// an app the person left, is not being looked at.
     in_front: bool,
     /// Where the pane sits beyond its window (`set_placed`).
     placed: Placed,
@@ -224,7 +225,7 @@ pub struct Seat {
     hidden: bool,
     generation: u64,
     alive: Option<Arc<()>>,
-    revision: u64,
+    pub(super) revision: u64,
     props: Option<Props>,
     key: Option<Vec<u8>>,
     /// Whether a view here may move the keys: its pane in front, nothing
@@ -568,6 +569,16 @@ impl Seat {
         let drawn = !self.placed.hidden;
         let shows_in_its_frame = self.in_frame != Some(false);
         drawn && shows_in_its_frame
+    }
+
+    fn rests(&self, view: &View, cx: &App) -> bool {
+        let comes_or_holds_one = view.placed_a_device || self.holds_a_device(cx);
+        self.tree.is_some() && !self.in_sight() && !comes_or_holds_one
+    }
+
+    pub(super) fn holds_a_device(&self, cx: &App) -> bool {
+        let in_its_tree = |tree: &Entity<crate::render::ViewTree>| tree.read(cx).holds_a_device();
+        self.tree.as_ref().is_some_and(in_its_tree) || self.frames.hold_a_device(cx)
     }
 
     fn on_screen(&self, cx: &App) -> bool {
@@ -1602,11 +1613,15 @@ impl Seat {
                 .alive
                 .as_ref()
                 .is_some_and(|alive| Arc::ptr_eq(alive, &view.alive));
-        let fresh = (!same || self.revision != view.frame_rev).then(|| {
+        let commanded = !view.widget_commands.is_empty();
+        let takes_moves = commanded || !self.rests(view, cx);
+        let moved = self.revision != view.frame_rev;
+        let fresh = (!same || (moved && takes_moves)).then(|| {
             let (mut tree, pictures) = view.drawn();
             let fills = tree.fills_its_body();
             view.node_commands.hand(&mut tree.root);
             let touched = view.take_touched().under(0);
+            view.placed_a_device = false;
             (native_root(tree), pictures, view.frame_rev, touched, fills)
         });
         #[cfg(any(test, feature = "test-support"))]

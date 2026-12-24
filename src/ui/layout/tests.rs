@@ -689,7 +689,7 @@ fn a_half_narrower_than_the_window_allows_stays_on_the_desk() {
 }
 
 #[test]
-fn a_window_is_covered_only_where_the_windows_above_it_cover_it_and_its_grips() {
+fn a_window_is_beneath_only_where_the_windows_above_it_cover_it_and_its_grips() {
     let pane = |program, z, x, y, w, h| Pane {
         frame: Some(Frame { x, y, w, h }),
         z,
@@ -705,16 +705,9 @@ fn a_window_is_covered_only_where_the_windows_above_it_cover_it_and_its_grips() 
         false,
         Some(DESK),
     );
-    assert!(
-        layout.covered(0, true),
-        "two windows above cover it between them"
-    );
-    assert!(!layout.covered(1, true));
-    assert!(!layout.covered(2, true), "nothing is above the top window");
-    assert!(
-        !layout.covered(0, false),
-        "a view's own window draws its pane"
-    );
+    assert!(layout.beneath(0), "two windows above cover it between them");
+    assert!(!layout.beneath(1));
+    assert!(!layout.beneath(2), "nothing is above the top window");
     let mut gap = layout.clone();
     gap.panes[2].frame = Some(Frame {
         x: 360.,
@@ -722,7 +715,7 @@ fn a_window_is_covered_only_where_the_windows_above_it_cover_it_and_its_grips() 
         w: 600.,
         h: 500.,
     });
-    assert!(!gap.covered(0, true), "a strip between them shows it");
+    assert!(!gap.beneath(0), "a strip between them shows it");
     let mut grips = layout.clone();
     grips.panes[1].frame = Some(Frame {
         x: 100.,
@@ -730,7 +723,7 @@ fn a_window_is_covered_only_where_the_windows_above_it_cover_it_and_its_grips() 
         w: 250.,
         h: 500.,
     });
-    assert!(!grips.covered(0, true), "its grips past its left edge show");
+    assert!(!grips.beneath(0), "its grips past its left edge show");
     let mut past_the_desk = layout.clone();
     past_the_desk.panes[0].frame = Some(Frame {
         x: 100.,
@@ -745,12 +738,31 @@ fn a_window_is_covered_only_where_the_windows_above_it_cover_it_and_its_grips() 
         h: 500.,
     });
     assert!(
-        past_the_desk.covered(0, true),
+        past_the_desk.beneath(0),
         "what runs past the desk's edge shows nowhere"
     );
     let filled = Layout::restored(layout.panes.clone(), 0, true, Some(DESK));
-    assert!(!filled.covered(0, true), "the window filling the desk");
-    assert!(filled.covered(1, true) && filled.covered(2, true));
+    assert!(!filled.beneath(0), "the window filling the desk");
+}
+
+#[test]
+fn only_a_filled_window_covers_the_others() {
+    let pane = |program, z, x, y, w, h| Pane {
+        frame: Some(Frame { x, y, w, h }),
+        z,
+        ..Pane::new(program)
+    };
+    let panes = vec![
+        pane("harness", 1, 100., 100., 400., 300.),
+        pane("chat", 2, 50., 50., 600., 500.),
+        pane("telegram", 3, 0., 0., DESK.0, DESK.1),
+    ];
+    let covered = |filled| {
+        let layout = Layout::restored(panes.clone(), 1, filled, Some(DESK));
+        [0, 1, 2].map(|index| layout.covered(index))
+    };
+    assert_eq!(covered(false), [false; 3], "windows over it leave it drawn");
+    assert_eq!(covered(true), [true, false, true], "chat fills the desk");
 }
 
 /// Help beneath a program's window, which last had the keys.
@@ -780,10 +792,10 @@ fn a_pane_off_the_desk_covers_nothing_and_has_no_keys_and_is_back_in_front() {
     };
     for filled in [true, false] {
         let mut layout = help_beneath(over, filled);
-        assert!(layout.covered(0, true));
+        assert_eq!(layout.covered(0), filled);
         layout.set_unread(true);
-        assert!(!layout.covered(0, true), "filled: {filled}");
-        assert!(layout.covered(1, true) && layout.covered(1, false));
+        assert!(!layout.covered(0), "filled: {filled}");
+        assert!(layout.covered(1));
         assert_eq!(layout.stacking(), [0]);
         assert_eq!(layout.front(), Some(0), "what a key acts on");
         assert_eq!(layout.under((200., 200.)), Some(0));
@@ -792,7 +804,7 @@ fn a_pane_off_the_desk_covers_nothing_and_has_no_keys_and_is_back_in_front() {
         assert_eq!(layout.panes.len(), 2, "nothing to find a program in");
         layout.set_unread(false);
         assert_eq!(layout.front(), Some(1), "chat is where it was");
-        assert!(layout.covered(0, true) && layout.fills(1) == filled);
+        assert_eq!((layout.covered(0), layout.fills(1)), (filled, filled));
     }
 }
 

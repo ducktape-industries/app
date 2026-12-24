@@ -374,16 +374,7 @@ fn a_busy_view_out_of_sight_finishes_without_a_frame(cx: &mut TestAppContext) {
     crate::runtime::seat_busy_for_test(&network, PROGRAM, 320, 2);
     let (seat, _, mut native) = open(&network, cx, PROGRAM, false);
     assert_eq!(ticks_of(&seat, &native), 1);
-    native.update(|_, cx| {
-        seat.update(cx, |seat, cx| {
-            let hidden = Placed {
-                hidden: true,
-                ..seat.placed()
-            };
-            seat.set_placed(hidden, cx);
-        });
-    });
-    native.run_until_parked();
+    hidden(&seat, true, &mut native);
     assert_eq!(ticks_of(&seat, &native), 3, "every turn it asked for");
 }
 
@@ -1246,29 +1237,111 @@ fn a_piece_hears_the_commands_its_view_gave_out_of_sight(cx: &mut TestAppContext
         .expect("drawn")
         .read_with(&native, |tree, _| tree.media_for_test().1);
     let meter = meters.pop().expect("its microphone piece");
-    let place = |hidden, native: &mut VisualTestContext| {
-        native.update(|_, cx| {
-            seat.update(cx, |seat, cx| {
-                let placed = Placed {
-                    hidden,
-                    ..seat.placed()
-                };
-                seat.set_placed(placed, cx);
-            });
-        });
-        native.run_until_parked();
-    };
-    place(true, &mut native);
+    hidden(&seat, true, &mut native);
     let drawn = root.read_with(&native, |root, _| root.drawn.len());
     nudge(&seat, on_network("one"), &mut native);
     nudge(&seat, on_network("two"), &mut native);
     assert_eq!(ticks_of(&seat, &native), 3, "each frame landed");
     let after = root.read_with(&native, |root, _| root.drawn.len());
     assert_eq!(after, drawn, "and none was drawn");
-    place(false, &mut native);
-    draw_now(&mut native);
     let asked = meter.read_with(&native, |meter, _| meter.asked());
-    assert_eq!(asked, Some(ducktape_av::Ask::Stop));
+    assert_eq!(
+        asked,
+        Some(ducktape_av::Ask::Stop),
+        "a microphone left open out of sight does what its view says"
+    );
+}
+
+/// A pane nobody sees goes on hearing and its trees are let be; it is drawn from the newest of
+/// them as it comes into sight, its view asked for nothing more.
+#[gpui_kit::test]
+fn a_pane_out_of_sight_takes_no_tree_in_and_the_newest_as_it_shows(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
+    const PROGRAM: &str = "rests-hidden";
+    let (seat, _, mut native, _pump) = deferred(&network, cx, PROGRAM, &five_trees());
+    draw_now(&mut native);
+    subscribe_props(&seat, &native);
+    let taken = |native: &VisualTestContext| seat.read_with(native, |seat, _| seat.revision);
+    hidden(&seat, true, &mut native);
+    let (before, ticks) = (taken(&native), ticks_of(&seat, &native));
+    for said in ["one", "two"] {
+        nudge(&seat, on_network(said), &mut native);
+    }
+    assert_eq!(ticks_of(&seat, &native), ticks + 2, "it heard each");
+    assert!(
+        frame_rev_of(&seat, &native) > before,
+        "and drew newer trees"
+    );
+    assert_eq!(taken(&native), before, "a tree nobody sees was taken in");
+    hidden(&seat, false, &mut native);
+    assert_eq!(taken(&native), frame_rev_of(&seat, &native));
+    assert_eq!(
+        ticks_of(&seat, &native),
+        ticks + 2,
+        "what it held was asked for again"
+    );
+}
+
+#[gpui_kit::test]
+fn a_voice_that_comes_out_of_sight_reaches_the_pane(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
+    cx.executor().allow_parking();
+    const PROGRAM: &str = "voice-hidden";
+    let joined = wire::Frame {
+        root: Some(wire::Node::Container(view_wire::ContainerNode {
+            id: Some(wire::ElementIdWire::Name("call".into())),
+            style: crate::render::test_style(div().size_full().style().clone()),
+            interactivity: Default::default(),
+            children: vec![wire::Node::Remote {
+                id: wire::ElementIdWire::Name("voice".into()),
+                style: crate::render::plain_style(),
+                track: wire::methods::LiveTrack {
+                    room: "lobby".into(),
+                    name: "18".into(),
+                },
+                media: wire::RemoteMedia::Audio { output: None },
+                on_state: None,
+            }],
+        })),
+        ..Default::default()
+    };
+    let frames = [keyed("knocking"), joined, keyed("left"), keyed("resting")];
+    crate::runtime::seat_ticking_for_test(&network, PROGRAM, 320, &frames);
+    let live = [wire::methods::Capability::Live];
+    crate::runtime::declare_for_test(&network, PROGRAM, &live);
+    let (seat, _, mut native) = open(&network, cx, PROGRAM, false);
+    draw_now(&mut native);
+    subscribe_props(&seat, &native);
+    hidden(&seat, true, &mut native);
+    let mut taken = |said: &str| {
+        nudge(&seat, on_network(said), &mut native);
+        seat.read_with(&native, |seat, _| seat.revision) == frame_rev_of(&seat, &native)
+    };
+    assert!(taken("one"), "the voice that came was let be");
+    assert!(taken("two"), "the voice that went was let play on");
+    assert!(!taken("three"), "with nothing open the pane rests again");
+}
+
+#[gpui_kit::test]
+fn a_command_given_out_of_sight_runs_against_the_tree_it_names(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
+    const PROGRAM: &str = "commands-hidden";
+    let (seat, _, mut native, _pump) = deferred(&network, cx, PROGRAM, &five_trees());
+    draw_now(&mut native);
+    subscribe_props(&seat, &native);
+    hidden(&seat, true, &mut native);
+    {
+        let mounted = mounted_of(&seat, &native);
+        let mut locked = mounted.lock().unwrap();
+        let Slot::Ready(view) = &mut locked.slot else {
+            panic!("seated")
+        };
+        let target = vec![wire::ElementIdWire::Name("two".into())];
+        (view.widget_commands).push((7, wire::WidgetCommand::Focus { target }));
+    }
+    nudge(&seat, on_network("one"), &mut native);
+    let taken = seat.read_with(&native, |seat, _| seat.revision);
+    assert_eq!(taken, frame_rev_of(&seat, &native));
 }
 
 /// A loader that panics holding a seat's lock poisons it. The window
@@ -1950,6 +2023,19 @@ fn on_network(network: &str) -> Props {
 /// Moves the seat's props: a turn with something to deliver.
 fn nudge(seat: &Entity<Seat>, props: Props, native: &mut VisualTestContext) {
     native.update(|_, cx| seat.update(cx, |seat, cx| seat.set_props(props, cx)));
+    native.run_until_parked();
+}
+
+fn hidden(seat: &Entity<Seat>, hidden: bool, native: &mut VisualTestContext) {
+    native.update(|_, cx| {
+        seat.update(cx, |seat, cx| {
+            let placed = Placed {
+                hidden,
+                ..seat.placed()
+            };
+            seat.set_placed(placed, cx);
+        });
+    });
     native.run_until_parked();
 }
 

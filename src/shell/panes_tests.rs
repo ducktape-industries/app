@@ -2799,6 +2799,48 @@ fn a_pane_is_hidden_under_a_filled_pane_and_in_a_hidden_window(cx: &mut TestAppC
     assert!(!hidden(BACK, &mut native), "its window presented again");
 }
 
+#[gpui_kit::test]
+fn a_pane_wholly_under_another_is_drawn_and_told_nobody_sees_it(cx: &mut TestAppContext) {
+    const OVER: &str = "pane-over-view";
+    const UNDER: &str = "pane-under-view";
+    let (app, _, view, mut native) = console(cx);
+    crate::runtime::seat_for_test(&app.net.network, UNDER, 320);
+    crate::runtime::seat_for_test(&app.net.network, OVER, 320);
+    native.update(|window, _| window.activate_window());
+    pane(&view, PaneMessage::Select(UNDER), &mut native);
+    pane(&view, PaneMessage::Split(OVER), &mut native);
+    let put = |program: &str, (x, y, w, h), native: &mut VisualTestContext| {
+        let index = native.update(|_, cx| {
+            let layout = view.read(cx).layout(cx);
+            (layout.panes.iter()).position(|pane| pane.program == program)
+        });
+        let frame = layout::Frame { x, y, w, h };
+        let to = PaneMessage::Frame(index.expect("the pane opened"), frame);
+        pane(&view, to, native);
+        native.run_until_parked();
+    };
+    let drawn_and_seen = |native: &mut VisualTestContext| {
+        native.update(|_, cx| {
+            let layout = view.read(cx).layout(cx);
+            [UNDER, OVER].map(|program| {
+                let pane = (layout.panes.iter()).find(|pane| pane.program == program);
+                let instance = pane.expect("the pane opened").instance;
+                let seat = app.seats.read(cx).seat(instance).expect("seated");
+                (!seat.read(cx).placed().hidden, seat.read(cx).in_front())
+            })
+        })
+    };
+    put(UNDER, (100., 100., 340., 300.), &mut native);
+    put(OVER, (60., 60., 480., 440.), &mut native);
+    assert_eq!(drawn_and_seen(&mut native), [(true, false), (true, true)]);
+    put(OVER, (200., 60., 480., 440.), &mut native);
+    assert_eq!(
+        drawn_and_seen(&mut native),
+        [(true, true); 2],
+        "part of it shows"
+    );
+}
+
 #[test]
 fn a_panes_link_names_its_program_and_the_route_its_view_shows() {
     use crate::ui::layout::{ARTIFACT, EMPTY, Pane};

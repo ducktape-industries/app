@@ -396,6 +396,73 @@ fn a_frame_out_of_sight_is_hidden_keeps_its_seat_and_shows_it_again_until_its_em
     );
 }
 
+#[gpui_kit::test]
+fn a_frame_with_a_voice_open_goes_as_its_embedder_drops_it_out_of_sight(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
+    cx.executor().allow_parking();
+    const PARENT: &str = "frames-voice-parent";
+    const CHILD: &str = "frames-voice-child";
+    cx.update(gpui_kit::init);
+    let voice = wire::Node::Remote {
+        id: wire::ElementIdWire::Name("voice".into()),
+        style: crate::render::plain_style(),
+        track: wire::methods::LiveTrack {
+            room: "lobby".into(),
+            name: "18".into(),
+        },
+        media: wire::RemoteMedia::Audio { output: None },
+        on_state: None,
+    };
+    crate::runtime::seat_drawing_for_test(&network, CHILD, 320, voice);
+    let live = [wire::methods::Capability::Live];
+    crate::runtime::declare_for_test(&network, CHILD, &live);
+    let trees = [framing(&["test:frames-voice-child"]), framing(&[])];
+    let frames = trees.map(|root| wire::Frame {
+        root: Some(root),
+        ..Default::default()
+    });
+    crate::runtime::seat_ticking_for_test(&network, PARENT, 320, &frames);
+    let window = cx.open_window(size(px(400.), px(300.)), |window, cx| {
+        let seat = cx.new(|cx| Seat::on(network.clone(), PARENT, instance(), cx));
+        let handle = window.window_handle();
+        seat.update(cx, |seat, cx| {
+            seat.set_opener(opener());
+            seat.place(handle, Some((400., 300.)), true, cx);
+        });
+        Root {
+            seat: seat.clone(),
+            _watch: cx.observe(&seat, |_, _, cx| cx.notify()),
+        }
+    });
+    let root = window.root(cx).unwrap();
+    let parent = root.read_with(cx, |root, _| root.seat.clone());
+    let mut native = VisualTestContext::from_window(window.into(), cx);
+    native.run_until_parked();
+    draw_now(&mut native);
+    draw_now(&mut native);
+    let holds =
+        |native: &VisualTestContext| parent.read_with(native, |seat, cx| seat.holds_a_device(cx));
+    assert!(holds(&native), "the frame's voice is open");
+    parent.update(&mut native, |seat, cx| {
+        let hidden = super::super::Placed {
+            hidden: true,
+            ..seat.placed()
+        };
+        seat.set_placed(hidden, cx);
+    });
+    native.run_until_parked();
+    parent.update(&mut native, |seat, cx| {
+        seat.with_view_for_test(|view| view.pending.push(wire::Event::Message(1)));
+        seat.turn(cx);
+    });
+    native.run_until_parked();
+    assert!(
+        shown(&parent, &native).is_empty(),
+        "the frame its view dropped was kept"
+    );
+    assert!(!holds(&native), "and its voice with it");
+}
+
 #[test]
 fn only_links_notices_failures_and_host_places_pass_up_from_a_frame() {
     let passes = [

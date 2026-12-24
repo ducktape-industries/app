@@ -179,6 +179,7 @@ pub(super) struct View {
     /// number it has not rendered.
     pub frame_rev: u64,
     pub touched: Touched,
+    pub placed_a_device: bool,
     pub node_commands: revised::NodeCommands,
     /// What the view built for tooltip routes since the seat last took
     /// them, each with the table of the frame it came in: for the tree the
@@ -641,6 +642,13 @@ pub(super) fn unknowns(frame: &wire::Frame) -> Vec<&str> {
         .chain(tooltips)
         .for_each(|node| walk(node, &mut out));
     out
+}
+
+pub(super) fn places_a_device(frame: &wire::Frame) -> bool {
+    fn gated(node: &wire::Node) -> bool {
+        !node.capabilities().is_empty() || node.children().iter().any(gated)
+    }
+    arriving(frame).any(gated)
 }
 
 pub(super) fn arriving(frame: &wire::Frame) -> impl Iterator<Item = &wire::Node> {

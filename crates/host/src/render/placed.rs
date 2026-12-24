@@ -40,12 +40,20 @@ impl Placed {
         }
     }
 
+    pub(super) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     pub(super) fn has(&self, path: &AuthoredPath, opens: &Opens) -> bool {
         self.0.get(path) == Some(opens)
     }
 }
 
 impl ViewTree {
+    pub(crate) fn holds_a_device(&self) -> bool {
+        !self.placed.is_empty()
+    }
+
     /// Whether the node being drawn is one the tree places, not a copy of it.
     pub(super) fn places(&self, node: &wire::Node) -> bool {
         opens(node).is_some_and(|opens| self.placed.has(&self.authored_path, &opens))
