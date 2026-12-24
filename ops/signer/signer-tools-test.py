@@ -332,9 +332,13 @@ def said(ran):
 
 
 class ReleaseWorkflows(unittest.TestCase):
+    def setUp(self):
+        files = sorted((HERE.parents[1] / ".forge" / "workflows").glob("release-*.toml"))
+        self.workflows = {file.name: tomllib.loads(file.read_text()) for file in files}
+
     def test_no_release_job_asks_a_running_network(self):
-        for workflow in ("release-stable.toml", "release-development.toml"):
-            jobs = tomllib.loads((HERE.parents[1] / ".forge" / "workflows" / workflow).read_text())["jobs"]
+        for workflow, parsed in self.workflows.items():
+            jobs = parsed["jobs"]
             ids = {job["id"] for job in jobs}
             for job in jobs:
                 asked = [value for value in job.get("env", {}).values() if "://" in value]
@@ -342,17 +346,18 @@ class ReleaseWorkflows(unittest.TestCase):
                 self.assertEqual(elsewhere, [], f"{workflow}'s {job['id']}: a release serves every network, so only the mirror it publishes to is asked")
                 self.assertLessEqual(set(job.get("needs", [])), ids, f"{workflow}'s {job['id']} needs a job that is not there")
 
-    def test_the_phone_and_the_desktop_need_no_job_of_each_other(self):
-        jobs = tomllib.loads((HERE.parents[1] / ".forge" / "workflows" / "release-stable.toml").read_text())["jobs"]
-        needs = {job["id"]: job.get("needs", []) for job in jobs}
-
-        def waits(job):
-            return {job}.union(*map(waits, needs[job]))
-
-        self.assertEqual(waits("testflight"), {"testflight", "archive"}, "a build for the phone is out once its archive is signed")
-        self.assertNotIn("archive", waits("announce"), "a failed phone archive holds no desktop release back")
-        shared = [job["id"] for job in jobs if "mac-release" in job["runs-on"]]
-        self.assertEqual(shared[0], "archive", "the Mac release slot takes its jobs one at a time in the file's order, so the phone's few minutes go first")
+    def test_the_phone_waits_on_no_build_of_the_desktops(self):
+        phone, desktop = self.workflows["release-phone.toml"], self.workflows["release-stable.toml"]
+        self.assertEqual(phone["on"], desktop["on"], "one dispatch releases both")
+        self.assertEqual([job["id"] for job in phone["jobs"]], ["archive", "testflight"],
+                         "a run waits for a started run of its file, so a desktop job in the phone's file is one the next phone build waits for")
+        dispatched = [(file, job) for file, parsed in self.workflows.items()
+                      if "stable" in parsed["on"].get("dispatch", []) for job in parsed["jobs"]]
+        steps = [file for file, job in dispatched if job["steps"] == ["testflight"]]
+        self.assertEqual(steps, ["release-phone.toml"], "the phone's upload stands in its own file alone")
+        shared = [(file, job["id"]) for file, job in dispatched if "mac-release" in job["runs-on"]]
+        self.assertEqual(shared[0], ("release-phone.toml", "archive"),
+                         "the Mac release slot takes one build at a time, in the order of the files' names and then of their jobs, so the phone's few minutes go first")
 
 
 class Modes(unittest.TestCase):

@@ -1,0 +1,22 @@
+# The phone's stable release: the Dispatch of "stable" that starts release-stable.toml starts this file too. `archive` builds the phone's unsigned App Store archive as a compute run on the Mac release slot (mac-release), and `testflight`, the signer's tool, signs that kept archive through the App Store Connect key and uploads it, building nothing, then tags the commit testflight/<build>.
+# A run waits only for a started run of its own file (`supersede`, forge-ci's README § Runs), so the phone's jobs stand in a file apart from the desktop's: a stable dispatched while an earlier one still builds for the desktop goes to TestFlight without waiting for that one to end, and a failed job of either leaves the other's to go out.
+# The Mac release slot runs one build at a time, the oldest queued first, and a dispatch queues its files' jobs in the order of the files' names. So this file's name sorts before release-stable.toml, and `archive` (minutes) stands before that file's `macos` (a fat LTO build).
+name = "release-phone"
+
+[on]
+dispatch = ["stable"]
+trigger = false
+supersede = "waiting"
+
+[[jobs]]
+id = "archive"
+runs-on = ["mac-release"]
+image = "rust-1.96.1"
+steps = ["ops/testflight-archive.sh \"$OUT\""]
+
+[[jobs]]
+id = "testflight"
+runs-on = ["sign:dev.ducktape.app"]
+runners = [63]
+needs = ["archive"]
+steps = ["testflight"]

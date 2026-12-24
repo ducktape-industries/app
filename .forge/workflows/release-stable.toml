@@ -1,4 +1,4 @@
-# The stable release: a Dispatch of "stable" at main's commit builds it once (Linux in a pod; macOS and the phone's unsigned App Store archive as compute runs on the Mac release slot, mac-release), the signer Developer ID signs the Mac app and publishes the release record as tag release/stable/<sequence>, then mirrors it to R2; that release is stable. The phone's jobs need none of the desktop's, nor the desktop's any of the phone's: `testflight` needs only `archive`, whose kept archive the signer's tool signs through the App Store Connect key and uploads, building nothing, then tags the commit testflight/<build>, and a failed job of either half leaves the other's to go out. The Mac release slot runs one build at a time, in the order the jobs stand here, so `archive` (minutes) stands before `macos` (a fat LTO build).
+# The desktop's stable release: a Dispatch of "stable" at main's commit builds it once (Linux in a pod, macOS as a compute run on the Mac release slot, mac-release), the signer Developer ID signs the Mac app and publishes the release record as tag release/stable/<sequence>, then mirrors it to R2; that release is stable. The same dispatch starts the phone's release, release-phone.toml, a run of its own that neither waits on this one nor holds it back.
 # notes (ops/release-notes.py) gathers the `Release note:` lines merged since the stable release the mirror offers now (publisher.env's DOWNLOADS), so mirror waits on it, and the signer's announce posts them under the release publish signed in the room its env ROOM names once mirror has offered it.
 # A stable dispatch reuses a live or passed run at identical inputs. Otherwise it waits for a started stable run to end, passed or not, and of those that wait the newest goes (`supersede`, forge-ci's README § Runs); ops/signer/README.md has the signer's half.
 # No job asks a node which contract it runs: a release serves every network, and the node's `/v1` wire only grows (ARCHITECTURE.md, Host and node). The jobs still run on duckpond's forge and fetch `duck://` sources from it.
@@ -23,19 +23,6 @@ steps = ["git config --global --add safe.directory '*'", "ops/release-linux.sh \
 
 [jobs.env]
 DUCKTAPE_CHANNEL = "stable"
-
-[[jobs]]
-id = "archive"
-runs-on = ["mac-release"]
-image = "rust-1.96.1"
-steps = ["ops/testflight-archive.sh \"$OUT\""]
-
-[[jobs]]
-id = "testflight"
-runs-on = ["sign:dev.ducktape.app"]
-runners = [63]
-needs = ["archive"]
-steps = ["testflight"]
 
 [[jobs]]
 id = "macos"

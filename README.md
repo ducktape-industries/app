@@ -582,7 +582,8 @@ the reply, not the elapsed time or a count of frames.
 
 The stable channel (see [Install](#install)) is built on forge by
 `.forge/workflows/release-stable.toml`, a `stable` dispatch at a `main` commit (a cut release is
-stable: nothing promotes it, and TestFlight uploads its phone archive, `phone/README.md`): Linux in a pods check (`ops/release-linux.sh`, whose CEF
+stable: nothing promotes it, and the same dispatch builds the phone's and uploads it to TestFlight in a run of its own,
+`.forge/workflows/release-phone.toml`, `phone/README.md`): Linux in a pods check (`ops/release-linux.sh`, whose CEF
 `ops/cef-linux.sh` fetches into the build cache once per version, resuming a
 cut download, so cef-dll-sys's build script fetches nothing), macOS as a
 compute run on the Mac release slot (`mac-release`, a reserved slot forge alone
@@ -604,7 +605,7 @@ compilers write the cargo home, the checkout, the target dir and `$HOME` as
 holds one of the build machine's own paths: a panic location or backtrace
 names no one's home folder.
 The phone's TestFlight archive builds on the same Mac release slot and takes the same signer
-(`.forge/workflows/release-stable.toml`'s `testflight` job, `phone/README.md`).
+(`.forge/workflows/release-phone.toml`, `phone/README.md`).
 
 ## Another publisher
 
@@ -630,7 +631,7 @@ finds every place of one:
   `src/backend/device_key.rs`, `src/backend/secrets.rs`).
 - **What Apple's testers and reviewers read**: `phone/ios/testflight/external.json`, all of it.
 - **Who signs**: the runner accounts (`runners`) and the `sign:` label in
-  `.forge/workflows/release-stable.toml` and `release-development.toml`, and the signer's keychain
+  `.forge/workflows/release-stable.toml`, `release-phone.toml` and `release-development.toml`, and the signer's keychain
   (`ops/signer/README.md`).
 - **Where core and the programs are read from**: the `duck://` sources in `Cargo.toml` and
   `deny.toml`.

@@ -12,10 +12,11 @@ network, and the node's `/v1` wire only grows, so it goes out whatever any node 
 answers (`signer-tools-test.py` reads the workflows for it). The jobs still run on duckpond's forge and
 fetch `duck://` sources from it. The three signing jobs name `signer-eddy`
 (account 63) as their only runner, so no other account can claim or report them. The fourth tool,
-`testflight.sh`, signs and uploads the phone's TestFlight builds for `release-stable.toml`'s
+`testflight.sh`, signs and uploads the phone's TestFlight builds for `release-phone.toml`'s
 `testflight` job (as soon as its `archive` passed), which names signer-eddy too: it uploads the phone archive
-that job kept, and builds nothing. It needs no job of the desktop's and no desktop job needs `archive`, so neither
-release waits on the other's builds, and a failed one holds back itself alone. The signer takes one job at a time and
+that job kept, and builds nothing. One `stable` dispatch starts that workflow and `release-stable.toml`, each a run of
+its own, so neither release waits for the other's to end, an earlier dispatch's included, and a failed one holds back
+itself alone; what they share is the Mac release slot and this signer. The signer takes one job at a time and
 holds this one until Apple has processed the build; the desktop's first signature is due after the Mac build that
 starts behind the archive, so it waits for Apple only when Apple takes longer than that build. `announce.sh` serves `release-stable.toml`'s `announce` job (after `mirror` and the pods job `notes`,
 `ops/release-notes.py`, which gathers the notes since the stable release the mirror offered before this one, so
@@ -93,7 +94,7 @@ names, which the signer's config bounds (`publish.app.announce.rooms`).
   matched to the one handed-over file whose sha256 it carries: archives and the DMG first (immutable cache)
   and the channel file last, and only when the mirror's `<channel>.json` publishes an older
   sequence.
-- **testflight** takes `inputs/archive/Ducktape.xcarchive.tar.gz` (the one release-stable's
+- **testflight** takes `inputs/archive/Ducktape.xcarchive.tar.gz` (the one release-phone's
   `archive` job packed with `ops/testflight-archive.sh` on the Mac release slot, handed over with
   the outputs that job's builder recorded) and refuses to go on without it, before any key is
   read. It unpacks it, takes its build number (`CFBundleVersion`, the commit's committer time) and runs

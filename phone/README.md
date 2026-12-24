@@ -165,11 +165,13 @@ a new document or a changed served list closes them; Android serves none yet.
 
 ## How a build reaches TestFlight
 
-The phone app is built once, by the stable release (`.forge/workflows/release-stable.toml`, a `stable` dispatch at a
-`main` commit), and the same run's `testflight` job uploads that build as soon as it is archived, with no
-second dispatch and no wait for the desktop's builds, publish or mirror:
+The phone app is built once, by the stable release: a `stable` dispatch at a `main` commit starts
+`.forge/workflows/release-phone.toml` beside the desktop's `release-stable.toml`, and its `testflight` job uploads the
+build as soon as it is archived, with no second dispatch and no wait for the desktop's builds, publish or mirror. A run
+waits only for a started run of its own file (`supersede`, forge-ci's README § Runs), so a stable dispatched while an
+earlier one still builds for the desktop reaches TestFlight without waiting for that one to end:
 
-1. **archive** (release-stable's, a halo compute run on the Mac release slot, `mac-release`): `ops/testflight-archive.sh` takes the commit's committer time
+1. **archive** (a halo compute run on the Mac release slot, `mac-release`): `ops/testflight-archive.sh` takes the commit's committer time
    (`git show -s --format=%ct`) as the build number, as the desktop release's sequence. One commit is always one
    number, a later `main` commit a higher one, all far above the Expo builds' 2 and 3. It runs `tools/dep-gate.sh`
    and the iOS key store's test (`make -C phone ios-store-test`),
@@ -180,9 +182,10 @@ second dispatch and no wait for the desktop's builds, publish or mirror:
    fails unless the app and its Wake and Widgets extensions name their shared keychain group (`WakeAccessGroup`) under
    it: iOS refuses an app any other group, and the phone then enrolls for no notices. The app must link WebKit, and `ios/privacy-scan.sh` fails the run if the binary
    reaches a required-reason API that `ios/PrivacyInfo.xcprivacy` does not declare. The only job that runs the
-   commit's code; it holds no key. It goes first on the Mac release slot, which takes one build at a time, so it waits
-   there only for a build of another run. No desktop job needs it: a failed archive
-   holds back TestFlight alone, and the desktop release goes out.
+   commit's code; it holds no key. The Mac release slot takes one build at a time, the oldest
+   queued first, and a dispatch queues its workflows in the order of their names, so the archive goes before the Mac app
+   of its own dispatch and waits there only for a build queued earlier. A failed archive holds back TestFlight alone, and
+   the desktop release goes out.
 2. **testflight** (the signer, account 63, `sign:dev.ducktape.app`, after `archive`): its `testflight` tool (`ops/signer/README.md`) runs
    nothing of the built commit. It takes the archive the `archive` job kept, as the signer hands it over. `xcodebuild -exportArchive` signs the archive with a cloud-managed distribution
    certificate through the App Store Connect API key (`-allowProvisioningUpdates`) and uploads it, and the signer tags
@@ -212,9 +215,10 @@ distribution certificates); notarization alone works with less.
 
 ### Running it by hand
 
-- Forge `Dispatch` of `stable` at an `app` `main` commit: its `testflight` job uploads once `archive` passes, whatever
-  the desktop's jobs do. A failed upload is that job's rerun, and a failed desktop job is that job's rerun too: a second
-  `Dispatch` of the same commit archives the phone again, and its `testflight` fails on the build number already there.
+- Forge `Dispatch` of `stable` at an `app` `main` commit: release-phone's `testflight` uploads once its `archive` passes,
+  whatever the desktop's jobs do. A failed job, the phone's or the desktop's, is that job's rerun. A second `Dispatch` of
+  the same commit uploads nothing new: a phone run going or passed there answers it, and one that archives again fails on
+  the build number TestFlight already has.
 - On a Mac with Xcode, XcodeGen and the Rust targets: `make -C phone ios-archive BUILD=1` gives
   `phone/ios/build/Ducktape.xcarchive`; Xcode's Organizer (or `xcodebuild -exportArchive`) signs and uploads it.
 
