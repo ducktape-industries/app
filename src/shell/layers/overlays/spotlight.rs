@@ -183,7 +183,6 @@ impl OverlayLayer {
                             sans(500, 11.)
                                 .flex_none()
                                 .px(px(6.))
-                                .rounded(px(4.))
                                 .border_1()
                                 .border_color(ink.line)
                                 .text_color(ink.muted)

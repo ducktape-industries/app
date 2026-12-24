@@ -546,25 +546,25 @@ impl Failure {
         match self {
             Failure::Unreachable(_) => Both::new("Couldn't open this yet", "아직 열지 못했습니다"),
             Failure::NotHeld => Both::new(
-                "The node does not have this view yet",
+                "The node does not have this screen yet",
                 "노드가 이 화면을 아직 갖고 있지 않습니다",
             ),
             Failure::HashMismatch(_) => Both::new(
-                "The bytes do not match the network's code hash",
-                "받은 코드가 네트워크에 적힌 해시와 다릅니다",
+                "What arrived is not what this network lists",
+                "받은 것이 이 네트워크에 올라온 것과 다릅니다",
             ),
             Failure::NotListed(_) => Both::new(
-                "This network does not list this view",
+                "This network does not list this screen",
                 "이 네트워크의 목록에 없는 화면입니다",
             ),
-            Failure::Trapped(_) => Both::new("This view stopped", "이 화면이 멈췄습니다"),
+            Failure::Trapped(_) => Both::new("This screen stopped", "이 화면이 멈췄습니다"),
             Failure::Refused(_) => Both::new(
-                "This view could not be loaded",
+                "This screen could not be loaded",
                 "이 화면을 불러오지 못했습니다",
             ),
             Failure::Wire(_) => Both::new(
-                "This view, built against another wire, stopped",
-                "이 앱과 다른 규격으로 만들어진 화면이 멈췄습니다",
+                "This screen was made for another version of Ducktape and stopped",
+                "Ducktape의 다른 버전에 맞춘 화면이 멈췄습니다",
             ),
         }
     }
@@ -604,14 +604,14 @@ impl Failure {
 
     pub(super) fn left() -> Failure {
         Failure::Refused(phrase(
-            "the view left while its replacement was prepared",
+            "The screen closed while its new version was being prepared",
             "새 버전을 준비하는 사이에 화면이 닫혔습니다",
         ))
     }
 
     pub(super) fn changed() -> Failure {
         Failure::Refused(phrase(
-            "the view changed while its replacement was prepared",
+            "The screen changed while its new version was being prepared",
             "새 버전을 준비하는 사이에 화면이 바뀌었습니다",
         ))
     }

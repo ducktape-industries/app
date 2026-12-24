@@ -56,17 +56,17 @@ pub(super) fn stage_words(slot: &Slot) -> Phrase {
         } => {
             let (received, total) = (size(*received), size(*total));
             phrase(
-                format!("Fetching the view — {received} of {total}"),
-                format!("화면을 받는 중 — {total} 중 {received}"),
+                format!("Fetching the screen · {received} of {total}"),
+                format!("화면을 받는 중 · {total} 중 {received}"),
             )
         }
         Slot::Fetching { received, .. } => phrase(
-            format!("Fetching the view — {}", size(*received)),
-            format!("화면을 받는 중 — {}", size(*received)),
+            format!("Fetching the screen · {}", size(*received)),
+            format!("화면을 받는 중 · {}", size(*received)),
         ),
-        Slot::Listed => phrase("Opening the view…", "화면을 여는 중…"),
-        Slot::Compiling => phrase("Compiling the view…", "화면을 준비하는 중…"),
-        _ => phrase("Loading the view…", "화면을 불러오는 중…"),
+        Slot::Listed => phrase("Opening the screen…", "화면을 여는 중…"),
+        Slot::Compiling => phrase("Getting the screen ready…", "화면을 준비하는 중…"),
+        _ => phrase("Loading the screen…", "화면을 불러오는 중…"),
     }
 }
 
@@ -198,7 +198,6 @@ impl Standin {
                                 .min_h(px(0.))
                                 .overflow_y_scroll()
                                 .p_2()
-                                .rounded(px(4.))
                                 .bg(cx.theme().muted)
                                 .font_family(crate::fonts::FAMILY_MONO)
                                 .child(
@@ -286,13 +285,7 @@ impl Standin {
                 .into_any_element();
         }
         let faint = gpui_kit::hsla(0., 0., 0.5, 0.14);
-        let bar = |width: f32, height: f32| {
-            div()
-                .w(relative(width))
-                .h(px(height))
-                .rounded(px(4.))
-                .bg(faint)
-        };
+        let bar = |width: f32, height: f32| div().w(relative(width)).h(px(height)).bg(faint);
         pane.gap_3()
             .child(bar(0.3, 22.))
             .child(div().text_size(px(12.)).opacity(0.7).child(reason))

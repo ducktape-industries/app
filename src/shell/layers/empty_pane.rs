@@ -44,7 +44,7 @@ fn empty_panes_message(rail: &[RailRow], list: ProgramList, t: Tongue) -> Option
     let nothing_to_open = rail.iter().all(|row| row.ships == Ships::Nothing);
     (list == ProgramList::Read && nothing_to_open).then(|| {
         t.says(
-            "This network runs no program with a view.",
+            "This network has no program with a screen.",
             "이 네트워크에는 화면이 있는 프로그램이 없습니다.",
         )
     })
@@ -721,7 +721,7 @@ mod tests {
         let says = |rail: &[RailRow], list| {
             empty_panes_message(rail, list, Tongue::English).map(String::from)
         };
-        let nothing = Some("This network runs no program with a view.".to_owned());
+        let nothing = Some("This network has no program with a screen.".to_owned());
         let (empty, viewless) = (&[][..], [row("chat", "Chat", true)]);
         assert_eq!(says(empty, ProgramList::Read), nothing);
         assert_eq!(

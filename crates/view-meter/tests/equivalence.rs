@@ -56,7 +56,7 @@ struct PastBudget;
 
 impl std::fmt::Display for PastBudget {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("the view is past the device's view memory setting")
+        f.write_str("this screen is past the device's program memory setting")
     }
 }
 

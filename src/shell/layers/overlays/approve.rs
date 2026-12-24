@@ -33,20 +33,21 @@ impl OverlayLayer {
             )
         };
         let done = matches!(account.approve, Approving::Sent(_));
-        let mut cancel = Some({
+        let cancel = {
             let overlays = self.overlays.clone();
-            link_running(
+            button(
                 "approve-cancel",
                 match done {
                     true => t.says("Close", "닫기"),
                     false => t.says("Cancel", "취소"),
                 },
+                Kind::Secondary,
                 move |cx| overlays.update(cx, |overlays, cx| overlays.close(Overlay::Approve, cx)),
                 false,
                 &ink,
             )
-        });
-        let (said, fields) = match &account.approve {
+        };
+        let (said, fields, act) = match &account.approve {
             Approving::Code(_) => {
                 let code = self.approve_code.input(
                     "approve-code",
@@ -76,21 +77,21 @@ impl OverlayLayer {
                                 .into_any_element(),
                             error,
                             &ink,
-                        ))
-                        .child(div().flex().child(button(
-                            "approve-find",
-                            t.says("Next", "다음"),
-                            Kind::Primary,
-                            {
-                                let code = self.approve_code.state.clone();
-                                move |cx| {
-                                    let code = code.read(cx).value().to_string();
-                                    entity.update(cx, |account, cx| account.approve_find(code, cx))
-                                }
-                            },
-                            account.busy,
-                            &ink,
-                        ))),
+                        )),
+                    button(
+                        "approve-find",
+                        t.says("Next", "다음"),
+                        Kind::Primary,
+                        {
+                            let code = self.approve_code.state.clone();
+                            move |cx| {
+                                let code = code.read(cx).value().to_string();
+                                entity.update(cx, |account, cx| account.approve_find(code, cx))
+                            }
+                        },
+                        account.busy,
+                        &ink,
+                    ),
                 )
             }
             Approving::Found(fingerprint, _) => (
@@ -103,15 +104,15 @@ impl OverlayLayer {
                     .flex_col()
                     .gap(px(16.))
                     .child(print(fingerprint))
-                    .children(error)
-                    .child(div().flex().child(button(
-                        "approve-confirm",
-                        t.says("Approve", "승인"),
-                        Kind::Primary,
-                        move |cx| entity.update(cx, Account::approve_confirm),
-                        account.busy,
-                        &ink,
-                    ))),
+                    .children(error),
+                button(
+                    "approve-confirm",
+                    t.says("Approve", "승인"),
+                    Kind::Primary,
+                    move |cx| entity.update(cx, Account::approve_confirm),
+                    account.busy,
+                    &ink,
+                ),
             ),
             Approving::Sent(fingerprint) => (
                 t.says(
@@ -137,22 +138,15 @@ impl OverlayLayer {
                                 t.says("Waiting for the new device", "새 기기를 기다리는 중"),
                             )))
                             .child(ink::spinner("approve-waiting-spinner", ink.ink)),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(24.))
-                            .child(button(
-                                "approve-again",
-                                t.says("Type the code again", "코드 다시 입력"),
-                                Kind::Secondary,
-                                move |cx| entity.update(cx, Account::approve_again),
-                                false,
-                                &ink,
-                            ))
-                            .children(cancel.take()),
                     ),
+                button(
+                    "approve-again",
+                    t.says("Type the code again", "코드 다시 입력"),
+                    Kind::Secondary,
+                    move |cx| entity.update(cx, Account::approve_again),
+                    false,
+                    &ink,
+                ),
             ),
         };
         let inset = self.inset(window, cx);
@@ -172,14 +166,20 @@ impl OverlayLayer {
                 };
                 card.gap(px(18.))
                     .p(px(24.))
-                    .child(tag(
+                    .child(sans(600, 16.).child(ink::words(
                         "approve-title",
                         t.says("Add a device", "기기 추가"),
-                        &ink,
-                    ))
+                    )))
                     .child(ink::note("approve-instruction", said, ink.muted))
                     .child(fields)
-                    .children(cancel)
+                    .child(
+                        div()
+                            .flex()
+                            .justify_end()
+                            .gap(px(8.))
+                            .child(cancel)
+                            .child(act),
+                    )
                     .into_any_element()
             },
         )

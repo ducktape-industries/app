@@ -58,7 +58,6 @@ impl OverlayLayer {
             .text_color(ink.ink)
             .border_1()
             .border_color(ink.line)
-            .rounded(px(10.))
             .child(sans(600, 16.).child(TITLE.said(t)))
             .child(
                 sans(400, 13.)

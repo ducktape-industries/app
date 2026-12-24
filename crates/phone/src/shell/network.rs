@@ -394,8 +394,8 @@ fn verify(on: bool, palette: Palette, cx: &Context<Root>) -> Stateful<Div> {
     let t = Tongue::of(cx);
     let title = t.says("Verify everything", "모두 직접 확인");
     let said = t.says(
-        "On: download and check full programs. Off: trust this node and load views only.",
-        "켜면 프로그램을 통째로 내려받아 직접 확인합니다. 끄면 이 노드를 믿고 화면만 불러옵니다.",
+        "On: this phone checks everything itself, and downloads more. Off: it trusts this node.",
+        "켜면 이 휴대폰이 모두 직접 확인하고, 더 많이 내려받습니다. 끄면 이 노드를 믿습니다.",
     );
     let said = Some(account::caption(said, palette));
     let icon = "icons/shield-check.svg";

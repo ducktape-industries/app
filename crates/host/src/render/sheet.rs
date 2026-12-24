@@ -624,7 +624,6 @@ impl ViewTree {
                 .w_full()
                 .max_w(px(WIDEST))
                 .max_h(body.height)
-                .rounded(px(8.))
                 .when(crate::contract::os().facts().touch_first, |panel| {
                     panel.child(div().flex_none().h(px(HANDLE_BAND)))
                 });

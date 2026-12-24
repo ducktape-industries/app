@@ -551,7 +551,7 @@ impl Media {
             ))
         } else if open_elsewhere {
             Some(Both::new(
-                "This view has this device open in another piece.",
+                "This screen is already using this device somewhere else.",
                 "이 화면의 다른 곳에서 이미 이 장치를 쓰고 있습니다.",
             ))
         } else {

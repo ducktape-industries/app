@@ -415,8 +415,12 @@ impl Join {
                 ),
             ),
         };
+        let edge = match switching {
+            true => look::SHEET_INSET,
+            false => look::GUTTER,
+        };
         let mut top = div()
-            .p(px(look::GUTTER))
+            .p(px(edge))
             .flex()
             .flex_col()
             .gap(px(look::gap::LG))
@@ -490,8 +494,8 @@ impl Join {
                 )
                 .child(
                     look::text(look::CAPTION, FontWeight::NORMAL, palette.muted()).child(t.says(
-                        "On: check full programs. Off: trust this node and load views only.",
-                        "켜면 프로그램을 통째로 확인합니다. 끄면 이 노드를 믿고 화면만 불러옵니다.",
+                        "On: this phone checks everything itself. Off: it trusts this node.",
+                        "켜면 이 휴대폰이 모두 직접 확인합니다. 끄면 이 노드를 믿습니다.",
                     )),
                 ),
         )

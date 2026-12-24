@@ -670,7 +670,7 @@ fn a_stage_change_and_a_retry_each_turn_the_seat_once(cx: &mut TestAppContext) {
                 .map(|s| s.words.of(ducktape_locale::Tongue::English).clone())
         })
     };
-    assert_eq!(words(&native).as_deref(), Some("Loading the view…"));
+    assert_eq!(words(&native).as_deref(), Some("Loading the screen…"));
 
     mounted.lock().unwrap().show(
         0,
@@ -682,19 +682,22 @@ fn a_stage_change_and_a_retry_each_turn_the_seat_once(cx: &mut TestAppContext) {
     native.run_until_parked();
     assert_eq!(turns_of(&seat, &native), turns + 1);
     assert_eq!(notifies.get(), 1);
-    assert_eq!(words(&native).as_deref(), Some("Fetching the view — 12 KB"));
+    assert_eq!(
+        words(&native).as_deref(),
+        Some("Fetching the screen · 12 KB")
+    );
 
     mounted.lock().unwrap().show(0, Slot::Listed);
     native.run_until_parked();
     assert_eq!(turns_of(&seat, &native), turns + 2);
     assert_eq!(notifies.get(), 2);
-    assert_eq!(words(&native).as_deref(), Some("Opening the view…"));
+    assert_eq!(words(&native).as_deref(), Some("Opening the screen…"));
 
     mounted.lock().unwrap().show(0, Slot::Compiling);
     native.run_until_parked();
     assert_eq!(turns_of(&seat, &native), turns + 3);
     assert_eq!(notifies.get(), 3);
-    assert_eq!(words(&native).as_deref(), Some("Compiling the view…"));
+    assert_eq!(words(&native).as_deref(), Some("Getting the screen ready…"));
 
     // Retry: the load it starts fails at once (no node), so its signal and
     // the install's coalesce into the one turn the retry is

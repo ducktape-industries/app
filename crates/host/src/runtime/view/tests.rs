@@ -564,7 +564,7 @@ fn a_view_on_another_wire_runs_and_its_failure_names_the_node_and_both_wires() {
     let failure = view.failure(own(&fault));
     assert_eq!(
         *failure.title().of(ducktape_locale::Tongue::English),
-        "This view, built against another wire, stopped"
+        "This screen was made for another version of Ducktape and stopped"
     );
     assert_eq!(
         failure.to_string(),
@@ -615,7 +615,7 @@ fn a_view_past_its_memory_in_init_stops_as_that_whatever_wire_it_was_built_at() 
         .expect_err("the grow stopped the view's init");
     assert_eq!(
         *failure.title().of(ducktape_locale::Tongue::English),
-        "This view stopped"
+        "This screen stopped"
     );
     assert!(
         failure.to_string().ends_with(&Fault::Memory.to_string()),
@@ -633,12 +633,12 @@ fn a_view_past_its_memory_stops_as_that_whatever_wire_it_was_built_at() {
     let failure = view.failure(own(&fault));
     assert_eq!(
         *failure.title().of(ducktape_locale::Tongue::English),
-        "This view stopped"
+        "This screen stopped"
     );
     assert_eq!(*failure.said().of(Tongue::English), *fault);
     assert_eq!(
         *failure.said().of(Tongue::Korean),
-        "이 화면이 이 기기의 뷰 메모리 설정을 넘었습니다"
+        "이 화면이 이 기기의 프로그램 메모리 설정을 넘었습니다"
     );
 }
 

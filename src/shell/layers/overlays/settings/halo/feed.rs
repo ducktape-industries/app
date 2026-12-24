@@ -77,7 +77,6 @@ impl RenderOnce for Feed {
         div()
             .flex()
             .flex_col()
-            .rounded(px(6.))
             .border_1()
             .border_color(ink.line)
             .overflow_hidden()

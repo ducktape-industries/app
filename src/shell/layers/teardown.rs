@@ -856,7 +856,6 @@ fn check(
         .flex_shrink_0()
         .border(px(1.5))
         .border_color(ink.strong)
-        .rounded(px(3.))
         .when(on, |mark| mark.bg(ink.ink));
     crate::a11y::keyboard(
         div()

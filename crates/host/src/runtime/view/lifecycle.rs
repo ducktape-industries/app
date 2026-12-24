@@ -789,7 +789,7 @@ impl View {
         if self.past_memory {
             return Failure::Trapped(stopped(phrase(
                 reason.of(Tongue::English).clone(),
-                "이 화면이 이 기기의 뷰 메모리 설정을 넘었습니다",
+                "이 화면이 이 기기의 프로그램 메모리 설정을 넘었습니다",
             )));
         }
         match foreign_wire(&self.listing.wire) {

@@ -2472,7 +2472,7 @@ fn the_window_takes_the_keys_when_its_last_pane_leaves(cx: &mut TestAppContext) 
 }
 
 /// A pane whose seat holds both a tree and a standin draws the standin: a
-/// view that traps after its tree mounted shows "This view stopped" and
+/// view that traps after its tree mounted shows "This screen stopped" and
 /// its Retry, not the frozen tree.
 #[gpui_kit::test]
 fn a_trapped_view_shows_its_standin(cx: &mut TestAppContext) {

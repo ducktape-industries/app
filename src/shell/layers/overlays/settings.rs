@@ -556,7 +556,11 @@ impl OverlayLayer {
         let input = self.view_memory.input(
             "view-memory",
             TextField {
-                label: ducktape_host::locale::says(cx, "View memory, MiB", "뷰 메모리, MiB"),
+                label: ducktape_host::locale::says(
+                    cx,
+                    "Program memory, MiB",
+                    "프로그램 메모리, MiB",
+                ),
                 private: false,
                 error: refused.map(|refused| refused.said(Tongue::of(cx))),
                 size: 13.,
@@ -822,7 +826,7 @@ impl OverlayLayer {
             ducktape_host::session::view_mib(ducktape_host::backend::device_view_bytes());
         let tongue = Tongue::of(cx);
         page.push(setting(
-            tongue.says("View memory", "뷰 메모리"),
+            tongue.says("Program memory", "프로그램 메모리"),
             tongue.says(
                 format!("The most memory one program may use, in MiB. Leave it empty to allow this device's limit, {device_most} MiB. A change applies to programs opened after it; an open program keeps its old limit until you open it again."),
                 format!("프로그램 하나가 쓸 수 있는 최대 메모리(MiB)입니다. 비워 두면 이 기기의 한도인 {device_most} MiB까지 허용합니다. 바꾼 값은 그 뒤에 여는 프로그램부터 적용되고, 열려 있는 프로그램은 다시 열 때까지 이전 한도를 지킵니다."),
@@ -960,15 +964,6 @@ impl OverlayLayer {
                     .child(div().flex_shrink_0().child(control))
             })
             .collect();
-        let section = |id: &'static str, title: Words| {
-            mono(400, 12.)
-                .text_color(ink.muted)
-                .pt(px(24.))
-                .pb(px(8.))
-                .border_b_1()
-                .border_color(ink.line)
-                .child(words(id, title))
-        };
         let mut while_closed = Vec::new();
         if let Some(registrar) = push::Registered::of(cx) {
             let registrar = registrar.read(cx);
@@ -998,9 +993,9 @@ impl OverlayLayer {
         }
         let while_closed = (!while_closed.is_empty())
             .then(|| {
-                section(
-                    "while-closed",
+                networks::eyebrow(
                     t.says("While Ducktape is closed", "Ducktape가 닫혀 있을 때"),
+                    &ink,
                 )
             })
             .into_iter()
@@ -1040,7 +1035,7 @@ impl OverlayLayer {
         .into_iter()
         .chain(other_network)
         .chain(while_closed)
-        .chain([section("views", t.says("Views", "뷰"))])
+        .chain([networks::eyebrow(t.says("Programs", "프로그램"), &ink)])
         .chain(views)
         .collect()
     }
@@ -1438,7 +1433,6 @@ fn copyable(id: &'static str, text: String, label: Words, ink: &Ink) -> gpui_kit
                 .min_w_0()
                 .px(px(12.))
                 .py(px(8.))
-                .rounded(px(6.))
                 .bg(ink.surface)
                 .text_color(ink.ink)
                 .child(text),
@@ -2098,7 +2092,7 @@ mod tests {
         };
         crate::shell::layers::tests::show(&view, Some(page), &mut native);
         assert_eq!(
-            said(&drawn(&mut native), "while-closed"),
+            said(&drawn(&mut native), "While Ducktape is closed"),
             None,
             "a desk that takes no pushes says something of them"
         );
@@ -2121,8 +2115,8 @@ mod tests {
         crate::shell::layers::tests::show(&view, Some(page), &mut native);
         let nodes = drawn(&mut native);
         assert_eq!(
-            said(&nodes, "while-closed").as_deref(),
-            Some("While Ducktape is closed")
+            said(&nodes, "While Ducktape is closed").as_deref(),
+            Some("WHILE DUCKTAPE IS CLOSED")
         );
         let title = "This browser has not allowed Ducktape notifications yet";
         assert_eq!(said(&nodes, title).as_deref(), Some(title));

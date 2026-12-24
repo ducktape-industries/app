@@ -37,7 +37,7 @@ pub(super) struct Shown {
     pub(super) ruler: Ruler,
 }
 
-/// The View memory field as the tab draws it, and in debug mode what each open program costs.
+/// The Program memory field as the tab draws it, and in debug mode what each open program costs.
 pub(super) struct ViewMemory<'a> {
     pub(super) input: &'a Entity<InputState>,
     pub(super) focused: bool,
@@ -187,7 +187,7 @@ fn view_memory(memory: ViewMemory<'_>, palette: Palette, t: Tongue) -> Div {
             memory.input,
             Default::default(),
             "account/view-memory",
-            t.says("View memory, MiB", "뷰 메모리, MiB"),
+            t.says("Program memory, MiB", "프로그램 메모리, MiB"),
             true,
             memory.focused,
             memory.refused.is_some(),
@@ -239,17 +239,8 @@ pub fn tab(
         .flex_none()
         .flex()
         .items_center()
-        .gap(px(look::gap::XXS))
-        .px(px(look::gap::SM))
-        .child(
-            div()
-                .size(px(look::HIT))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(face),
-        )
+        .px(px(look::GUTTER))
+        .child(div().flex_none().child(face))
         .child(
             div()
                 .flex_1()
@@ -677,7 +668,7 @@ fn text_size(
         .gap(px(look::gap::SM))
         .border_b_1()
         .border_color(palette.border())
-        .child(look::text(look::BODY, FontWeight::MEDIUM, palette.foreground()).child(name.clone()))
+        .child(look::text(look::SECONDARY, FontWeight::NORMAL, palette.muted()).child(name.clone()))
         .child(ruler.drawn("account/text-size", name, marks, picks, window, cx))
         .child(
             div()
@@ -728,7 +719,13 @@ fn picker<T: Copy + PartialEq + 'static, const N: usize>(
                 .justify_center()
                 .gap(px(look::gap::XXS))
                 .active(|style| style.opacity(look::PRESSED))
-                .children(swatch.map(|colour| div().size(px(10.)).rounded_full().bg(colour)))
+                .children(swatch.map(|colour| {
+                    div()
+                        .size(px(10.))
+                        .rounded_full()
+                        .bg(colour)
+                        .when(chosen, |dot| dot.border_2().border_color(ink))
+                }))
                 .when(worded, |choice| {
                     choice.child(look::text(look::SECONDARY, weight, ink).child(title.said(t)))
                 });

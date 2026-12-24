@@ -265,7 +265,7 @@ impl std::fmt::Display for Fault {
             Self::Trap(words) | Self::Panicked(words) | Self::Runner(words) => {
                 f.write_str(words.lines().next().unwrap_or(words))
             }
-            Self::Memory => f.write_str("the view is past the device's view memory setting"),
+            Self::Memory => f.write_str("this screen is past the device's program memory setting"),
         }
     }
 }

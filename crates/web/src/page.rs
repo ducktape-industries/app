@@ -410,22 +410,12 @@ fn downloads_bar(rows: &[crate::downloads::Download], cx: &mut Context<Page>) ->
             .items_center()
             .gap_2()
             .child(div().flex_1().min_w_0().truncate().child(row.name.clone()))
-            .child(
-                div()
-                    .w(px(120.))
-                    .h(px(4.))
-                    .rounded_sm()
-                    .bg(colors.muted)
-                    .when_some(fraction, |track, fraction| {
-                        track.child(
-                            div()
-                                .h_full()
-                                .rounded_sm()
-                                .w(relative(fraction))
-                                .bg(colors.progress_bar),
-                        )
-                    }),
-            )
+            .child(div().w(px(120.)).h(px(4.)).bg(colors.muted).when_some(
+                fraction,
+                |track, fraction| {
+                    track.child(div().h_full().w(relative(fraction)).bg(colors.progress_bar))
+                },
+            ))
             .child(div().text_color(colors.muted_foreground).child(said))
             .when(saved, |row| {
                 row.child(
@@ -1085,7 +1075,6 @@ fn opened_pane(opened: &Opened, cx: &mut Context<Page>) -> AnyElement {
         .focusable()
         .cursor_pointer()
         .px_2()
-        .rounded_sm()
         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
             this.opened = None;
             cx.notify();
@@ -1148,7 +1137,6 @@ fn ask_bar(asked: Words, cx: &mut Context<Page>) -> AnyElement {
             .focusable()
             .cursor_pointer()
             .px_2()
-            .rounded_sm()
             .when(allowed, |answer| {
                 answer
                     .bg(colors.primary)
