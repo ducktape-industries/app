@@ -71,6 +71,7 @@ use super::wire::methods::{self, Capability, Delivery, Method as _, Notification
 use super::wire::{self, Error};
 use super::{Intent, Props, View};
 
+mod alerts;
 mod center;
 mod chain_log;
 mod reads;

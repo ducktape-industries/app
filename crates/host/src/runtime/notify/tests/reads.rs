@@ -82,6 +82,10 @@ impl Device {
         taken.expect("it follows the reader")
     }
 
+    fn alerts_seen(&self) -> Vec<u64> {
+        self.center.alerts_seen(DEV, PAGE)
+    }
+
     fn waiting(&self) -> usize {
         self.center.entries(DEV).filter(|row| row.waiting).count()
     }
@@ -456,6 +460,7 @@ fn a_pushed_notice_opened_before_its_change_was_filed_is_told_once_it_is() {
     assert!(phone.owed().is_empty());
     phone.files(&[RELEASE]);
     assert_eq!(phone.unread(), 0);
+    assert_eq!(phone.alerts_seen(), [change]);
     let opened = ReadMark::Notice {
         program: program.into(),
         tag: tag.into(),
@@ -501,4 +506,89 @@ fn a_notice_opened_before_its_networks_log_is_held_is_told_to_the_record() {
     };
     let owed = launched.reads_owed(PRESSED, READER, PAGE).unwrap();
     assert_eq!(owed.marks, [opened]);
+}
+
+fn review_of(change: u64) -> Filed {
+    let (program, item, tag, link, thread, _) = REVIEW;
+    (program, item, tag, link, thread, change)
+}
+
+#[test]
+fn an_alert_is_seen_once_its_person_read_it_on_any_device_and_stays_to_be_told_until_it_is() {
+    let mut laptop = Device::new();
+    laptop.files(&ALL);
+    assert!(laptop.alerts_seen().is_empty());
+    laptop.center.shown(DEV, &room(8, Vec::new()));
+    assert_eq!(laptop.alerts_seen(), [61]);
+    let in_the_thread = ReadMark::Conversation(room(8, vec![(8, 9)]));
+    laptop.takes(1, vec![in_the_thread]);
+    assert_eq!(laptop.alerts_seen(), [61, 62], "read on another device");
+    laptop.center.read_all_of(DEV, "forge", REVIEW.1);
+    laptop.center.mark_all_read(DEV);
+    assert_eq!(laptop.alerts_seen(), [61, 62, 63, 64]);
+
+    laptop.center.clear_read(DEV);
+    laptop.starts_again();
+    assert_eq!(laptop.alerts_seen(), [61, 62, 63, 64]);
+    laptop.center.alerts_told(DEV, &[61, 62, 64]);
+    laptop.starts_again();
+    assert_eq!(laptop.alerts_seen(), [63]);
+}
+
+#[test]
+fn every_alert_in_one_row_is_seen_with_it_and_a_later_one_waits_to_be() {
+    let mut laptop = Device::new();
+    laptop.files(&[REVIEW, review_of(70)]);
+    looks_at(&mut laptop, "forge", REVIEW.1);
+    laptop.files(&[review_of(71)]);
+    assert_eq!((laptop.unread(), laptop.alerts_seen()), (1, vec![63, 70]));
+    laptop.starts_again();
+    looks_at(&mut laptop, "forge", REVIEW.1);
+    assert_eq!(laptop.alerts_seen(), [63, 70, 71]);
+}
+
+#[test]
+fn an_alert_that_came_while_its_person_looked_is_seen() {
+    let mut laptop = Device::new();
+    laptop.center.shown(DEV, &room(8, Vec::new()));
+    (laptop.center).set_front(WindowKey(1), true, DEV, "forge", Some(REVIEW.1.into()));
+    laptop.files(&ALL);
+    assert_eq!(laptop.alerts_seen(), [61, 63]);
+}
+
+#[test]
+fn an_alert_nobody_looked_at_is_not_seen_though_its_row_is_read() {
+    let mut device = Device::new();
+    let over = About {
+        read: true,
+        ..About::default()
+    };
+    device.file(&RELEASE, over.clone());
+    device.files(&[REVIEW]);
+    device.center.read_change(DEV, REVIEW.2);
+    device.files(&[review_of(70)]);
+    device.file(&review_of(71), over);
+    assert_eq!(device.unread(), 0);
+    looks_at(&mut device, "forge", REVIEW.1);
+    device.center.mark_all_read(DEV);
+    assert!(device.alerts_seen().is_empty());
+}
+
+#[test]
+fn an_alert_one_instance_read_is_not_left_unread_by_what_another_wrote_later() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("dev.jsonl");
+    let device = |path: &std::path::Path| Device {
+        center: an_instance(path),
+        path: path.to_owned(),
+        _dir: tempfile::tempdir().unwrap(),
+    };
+    let (mut first, mut second) = (device(&path), device(&path));
+    second.files(&[RELEASE]);
+    second.center.mark_all_read(DEV);
+    second.center.alerts_told(DEV, &[RELEASE.5]);
+    flushed(&mut second.center, &path);
+    first.files(&[RELEASE]);
+    flushed(&mut first.center, &path);
+    assert_eq!(device(&path).alerts_seen(), [RELEASE.5], "told once more");
 }

@@ -225,31 +225,38 @@ fn carry(view: &mut View, id: u64, center: notify::CenterHandle, (reader, chain)
     let mut heard = center.lock().heard();
     let page = attribution::PageRequest::default().limit() as usize;
     spawn_host_subscription(view, id, move |mut items| async move {
-        let mut sent = None;
-        loop {
-            let _seen = *heard.borrow_and_update();
-            let owed = center.lock().reads_owed(&chain, reader, page);
-            let Some(owed) = owed else {
-                return items.last(wire::Error::new(refusal::NO_SESSION, ANOTHER_READER));
-            };
-            if sent.as_ref() != Some(&owed) {
-                let reply = methods::WatchReadsOwed::encode_reply(&owed);
-                if !items.send(Ok(reply)).await {
-                    return;
-                }
-                sent = Some(owed);
-            }
-            tokio::select! {
-                _ = &mut seat => {
-                    let taken = wire::Error::new(refusal::UNKNOWN_REQUEST, NOT_THE_CARRIER);
-                    return items.last(taken);
-                }
-                moved = heard.changed() => {
-                    if moved.is_err() {
+        let telling = super::seen::telling(&center, &chain, reader);
+        let owing = async {
+            let mut sent = None;
+            loop {
+                let _seen = *heard.borrow_and_update();
+                let owed = center.lock().reads_owed(&chain, reader, page);
+                let Some(owed) = owed else {
+                    return items.last(wire::Error::new(refusal::NO_SESSION, ANOTHER_READER));
+                };
+                if sent.as_ref() != Some(&owed) {
+                    let reply = methods::WatchReadsOwed::encode_reply(&owed);
+                    if !items.send(Ok(reply)).await {
                         return;
+                    }
+                    sent = Some(owed);
+                }
+                tokio::select! {
+                    _ = &mut seat => {
+                        let taken = wire::Error::new(refusal::UNKNOWN_REQUEST, NOT_THE_CARRIER);
+                        return items.last(taken);
+                    }
+                    moved = heard.changed() => {
+                        if moved.is_err() {
+                            return;
+                        }
                     }
                 }
             }
+        };
+        tokio::select! {
+            () = owing => {}
+            () = telling => {}
         }
     });
 }

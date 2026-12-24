@@ -314,6 +314,10 @@ follows what is owed carries it there and brings back what the other devices tol
 was closed. Which program's notifier that is, the network says by the views it
 deploys: the app names none, and one carries at a time on a network. That
 another device received a notice says nothing of whether the person read it.
+An alert the person saw here is told by the same carrier to the node their
+network's push role sends from, sealed to that node
+(`crates/host/src/runtime/kernel/seen.rs`): it holds an alert back a while where
+another of their devices is up, and wakes none of them for one they saw.
 
 Two facts decide which networks the desktop holds, each with one owner. The
 networks the device keeps (Recent: each network it joined, until the person
@@ -497,7 +501,7 @@ What a pane left as it closed is there for the next pane at its place, and how
 long depends on the view (`LeftFor::of_a_closed_pane` in
 `crates/host/src/runtime/left.rs`). A view built at wire level 95 or later keeps
 what a person wrote in its own store and never in its state alone; the view
-SDK's README asks that of every view (`crates/sdk/view/README.md` in programs,
+SDK's README asks that of every view (`programs/crates/sdk/view/README.md`,
 "never only in its snapshot"). So its closed panes' states end with the run and
 the next start clears them, and a view that keeps unsent words in its state
 alone loses them at a restart. A view built before level 95 was never asked:

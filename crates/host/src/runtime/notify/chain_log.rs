@@ -14,6 +14,7 @@ use view_wire::methods::{
 
 use crate::disk;
 
+use super::alerts::{Alert, Alerts};
 use super::center::{
     About, CARRIED_KEPT, DEVICE_ROW_ID_BIT, Entry, Filing, Notice, UnreadItem, WEEK,
     notifications_dir, rings,
@@ -68,6 +69,11 @@ enum Record {
     /// A carried copy matched or let go.
     Uncarried {
         key: u64,
+    },
+    /// Where the alert of this change stands; nowhere once it was told, or taken back unseen.
+    Alert {
+        change: u64,
+        stands: Option<Alert>,
     },
 }
 
@@ -128,6 +134,7 @@ pub(super) struct Rows {
     changed: BTreeSet<u64>,
     removed: BTreeMap<u64, Seen>,
     unread: Unread,
+    alerts: Alerts,
 }
 
 type Named = HashMap<(String, String), BTreeSet<u64>>;
@@ -305,7 +312,48 @@ impl Rows {
         if entry.read != read {
             self.unread.tally(entry, key.1, !entry.read);
         }
-        Some(entry.clone())
+        let changed = entry.clone();
+        if changed.read {
+            self.alerts.saw(id);
+        }
+        Some(changed)
+    }
+
+    pub(super) fn file_alert(&mut self, change: u64, id: u64) {
+        self.alerts.put(change, Some(Alert::Unread(id)));
+        self.see_alerts_if_read(id);
+    }
+
+    fn see_alerts_if_read(&mut self, id: u64) {
+        if !self.is_unread(id) {
+            self.alerts.saw(id);
+        }
+    }
+
+    pub(super) fn forget_alerts_if_read(&mut self, id: u64) {
+        if !self.is_unread(id) {
+            self.alerts.forget(id);
+        }
+    }
+
+    pub(super) fn alerts_seen(&self, page: usize) -> Vec<u64> {
+        self.alerts.seen().take(page).collect()
+    }
+
+    pub(super) fn alerts_told(&mut self, changes: &[u64]) {
+        for change in changes {
+            self.alerts.put(*change, None);
+        }
+    }
+
+    fn is_unread(&self, id: u64) -> bool {
+        self.get(id).is_some_and(|row| !row.read)
+    }
+
+    fn see_alerts_another_instance_read(&mut self) {
+        for id in self.alerts.rows() {
+            self.see_alerts_if_read(id);
+        }
     }
 
     pub(super) fn unread(&self) -> usize {
@@ -751,6 +799,8 @@ impl Log {
             }
         }
         log.rows.changed.clear();
+        log.rows.alerts.take_changed();
+        log.rows.see_alerts_another_instance_read();
         log.carried.changed.clear();
         for reads in log.everyones_reads() {
             reads.take_changed();
@@ -813,6 +863,7 @@ impl Log {
             }
             Record::Carried { key, entry } => self.carried.put(key, entry),
             Record::Uncarried { key } => self.carried.drop_copy(key),
+            Record::Alert { change, stands } => self.rows.alerts.put(change, stands),
         }
     }
 
@@ -829,7 +880,8 @@ impl Log {
     pub(super) fn unsaved(&mut self) -> Option<Save> {
         let changes = self.changes();
         let read: usize = self.everyones_reads().map(|reads| reads.records()).sum();
-        let live = self.rows.len() + read + self.starts.len() + self.carried.copies.len();
+        let kept = self.starts.len() + self.carried.copies.len() + self.rows.alerts.len();
+        let live = self.rows.len() + read + kept;
         let journal = self.journal.as_ref()?;
         let nothing_to_write = changes.is_empty() && !journal.whole_next;
         if nothing_to_write {
@@ -875,6 +927,8 @@ impl Log {
                 None => Record::Uncarried { key },
             });
         }
+        let alerts = self.rows.alerts.take_changed().into_iter();
+        records.extend(alerts.map(|(change, stands)| Record::Alert { change, stands }));
         records
     }
 
@@ -896,7 +950,12 @@ impl Log {
                 conversation: conversation.clone(),
                 after,
             });
-        rows.chain(read).chain(starts).chain(carried).collect()
+        let alerts = self.rows.alerts.all();
+        let alerts = alerts.map(|(change, stands)| Record::Alert { change, stands });
+        (rows.chain(read).chain(starts))
+            .chain(carried)
+            .chain(alerts)
+            .collect()
     }
 
     pub(super) fn expire(&mut self, now: i64) {
@@ -906,6 +965,14 @@ impl Log {
         let gone: Vec<u64> = done_with.map(|entry| entry.id).collect();
         for id in gone {
             self.rows.remove(id);
+        }
+    }
+
+    pub(super) fn alert_logged(&mut self, alert: Option<u64>) {
+        match (self.logged, alert) {
+            (Some(row), Some(change)) => self.rows.file_alert(change, row),
+            (Some(row), None) => self.rows.forget_alerts_if_read(row),
+            (None, _) => {}
         }
     }
 

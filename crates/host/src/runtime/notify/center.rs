@@ -458,6 +458,8 @@ impl Center {
             });
         }
         let heard = about.heard;
+        let alerts = !about.read && kind == NoticeKind::Notice;
+        let alert = about.change.filter(|_| alerts);
         let about = About {
             read,
             done,
@@ -483,7 +485,9 @@ impl Center {
         };
         let opens_in = self.offers(settings, &notice);
         let notice = Notice { opens_in, ..notice };
-        let shown = self.log_of(chain).log(program, view, post, about, wall);
+        let log = self.log_of(chain);
+        let shown = log.log(program, view, post, about, wall);
+        log.alert_logged(alert);
         self.touch();
         let stale = until != 0 && until <= seconds;
         let raises_nothing = shown || read || heard || stale;
@@ -829,15 +833,19 @@ impl Center {
         let Some(log) = self.chains.get_mut(chain) else {
             return (Vec::new(), false);
         };
-        let mut programs = BTreeSet::new();
+        let (mut programs, mut filed) = (BTreeSet::new(), Vec::new());
         let changed = log.rows.update(|entry| {
-            let filed = entry.filing() == Filing::Attributed && entry.tag == tag;
-            if filed {
+            let from_it = entry.filing() == Filing::Attributed && entry.tag == tag;
+            if from_it {
                 programs.insert(entry.program.clone());
+                filed.push(entry.id);
             }
             let unseen = !entry.read || entry.waiting;
-            marked_seen(entry, filed && unseen)
+            marked_seen(entry, from_it && unseen)
         });
+        for row in filed {
+            log.rows.forget_alerts_if_read(row);
+        }
         for program in &programs {
             log.until.remove(&format!("{program}/{tag}"));
         }
@@ -984,6 +992,23 @@ impl Center {
         self.touch();
         self.flush_chain(chain);
         Some(banners)
+    }
+
+    pub fn alerts_seen(&self, chain: &str, page: usize) -> Vec<u64> {
+        let log = self.chains.get(chain);
+        log.map_or_else(Vec::new, |log| log.rows.alerts_seen(page))
+    }
+
+    pub fn alerts_told(&mut self, chain: &str, changes: &[u64]) {
+        if let Some(log) = self.chains.get_mut(chain) {
+            log.rows.alerts_told(changes);
+        }
+        self.flush_chain(chain);
+    }
+
+    #[cfg(test)]
+    pub(in crate::runtime) fn alert_seen_for_test(&mut self, chain: &str, change: u64) {
+        self.log_of(chain).rows.file_alert(change, change);
     }
 
     pub fn counts(

@@ -314,6 +314,12 @@ pub(super) fn connected(view: &mut View, id: u64) -> Option<Node> {
     node
 }
 
+pub(super) fn node_of(chain: &str) -> Option<Node> {
+    let network = super::super::roster::of_chain(chain)?;
+    let connection = network.connection.lock();
+    node_on(&connection.unwrap_or_else(|poisoned| poisoned.into_inner()))
+}
+
 /// The node `connection` names, if it names one.
 fn node_on(connection: &super::super::Connection) -> Option<Node> {
     match (&connection.client, &connection.network) {

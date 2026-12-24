@@ -62,6 +62,7 @@ mod lists;
 pub(super) mod reads;
 mod replies;
 pub(super) mod screen;
+mod seen;
 pub mod slot;
 
 use hosted::hosted;

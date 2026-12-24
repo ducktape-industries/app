@@ -190,6 +190,7 @@ ed25519-dalek = "2.2"
 node-seal.workspace = true
 # a secret on its way to a node: an age file sealed to the one-time recipient the node hands out
 delivery.workspace = true
+push-contract.workspace = true
 borsh-json.workspace = true
 rt = { package = "ducktape-rt", path = "../rt", features = ["tls"] }
 view-runner = { path = "../view-runner" }
