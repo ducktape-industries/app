@@ -3598,30 +3598,30 @@ mod tests {
         })
     }
 
-    /// A finger's pan on the sheet as gpui hands it on: every step where it
-    /// began (10 under the panel's top edge), the first past the touch
-    /// slop, each drawn and `gap` apart, then its release.
+    /// A finger on the sheet, 10 under the panel's top edge, that moves by
+    /// each of `steps` and lets go: `gap` before each, and each drawn.
     fn pan(steps: &[f32], gap: std::time::Duration, cx: &mut VisualTestContext) {
-        use gpui_kit::{ScrollDelta, ScrollEvent, ScrollSource, TouchPhase};
+        use gpui_kit::{TouchEvent, TouchId, TouchPhase};
         let panel = cx.debug_bounds("sheet").expect("a sheet up");
-        let at = point(panel.center().x, panel.top() + px(10.));
-        let event = |step: f32, touch_phase| ScrollEvent {
-            position: at,
-            delta: ScrollDelta::Pixels(point(px(0.), px(step))),
-            modifiers: gpui_kit::Modifiers::none(),
-            touch_phase,
-            source: ScrollSource::Touch,
+        let finger = |phase, position, cx: &mut VisualTestContext| {
+            cx.simulate_event(TouchEvent {
+                id: TouchId(1),
+                phase,
+                position,
+                predicted_position: None,
+                force: None,
+            });
         };
-        for (at, &step) in steps.iter().enumerate() {
-            let phase = match at {
-                0 => TouchPhase::Started,
-                _ => TouchPhase::Moved,
-            };
-            cx.simulate_event(event(step, phase));
-            frames(cx);
+        let mut at = point(panel.center().x, panel.top() + px(10.));
+        finger(TouchPhase::Started, at, cx);
+        for &step in steps {
             cx.executor().advance_clock(gap);
+            at.y += px(step);
+            finger(TouchPhase::Moved, at, cx);
+            frames(cx);
         }
-        cx.simulate_event(event(0., TouchPhase::Ended));
+        cx.executor().advance_clock(gap);
+        finger(TouchPhase::Ended, at, cx);
         cx.run_until_parked();
     }
 

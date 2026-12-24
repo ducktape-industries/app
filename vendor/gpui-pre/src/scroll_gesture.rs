@@ -4,7 +4,7 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::{Axis, Pixels, Point, ScrollDelta, ScrollEvent, TouchPhase, point, px};
+use crate::{Axis, Pixels, Point, ScrollDelta, ScrollEvent, ScrollSource, TouchPhase, point, px};
 
 /// Names one scroller across frames, so a gesture stays with it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -45,9 +45,11 @@ pub struct ScrollOffer {
     /// It scrolls nothing and is pulled aside instead ([`PanWay`]). What a finger leaves gliding
     /// there is no scroll a finger can catch.
     pub pans: bool,
+    /// It takes a gesture up before a scroller inside it that stands at its start.
+    pub grows: bool,
 }
 
-/// The one way a sideways drag moves an element that scrolls nothing
+/// The way a drag moves an element that scrolls nothing
 /// ([`crate::StatefulInteractiveElement::on_pan`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PanWay {
@@ -55,24 +57,36 @@ pub enum PanWay {
     Left,
     /// Toward the right.
     Right,
+    /// Down, by a finger: a sheet at its tallest.
+    Down,
+    /// Down or up, by a finger, and up before a scroller inside it that stands at its start: a
+    /// sheet that can still grow.
+    UpOrDown,
 }
 
 impl PanWay {
-    pub(crate) fn offer(self, target: ScrollTargetId) -> ScrollOffer {
-        let offset = match self {
-            Self::Left => point(px(0.), px(0.)),
-            Self::Right => point(px(-1.), px(0.)),
+    /// The offer an element pulled this way makes for a gesture of `source`: a wheel or a trackpad
+    /// pulls a row aside, and moves no sheet.
+    pub(crate) fn offer(self, target: ScrollTargetId, source: ScrollSource) -> Option<ScrollOffer> {
+        let (offset, max) = match self {
+            Self::Left => (point(px(0.), px(0.)), point(px(1.), px(0.))),
+            Self::Right => (point(px(-1.), px(0.)), point(px(1.), px(0.))),
+            Self::Down => (point(px(0.), px(-1.)), point(px(0.), px(1.))),
+            Self::UpOrDown => (point(px(0.), px(-1.)), point(px(0.), px(2.))),
         };
-        ScrollOffer {
+        let upright = matches!(self, Self::Down | Self::UpOrDown);
+        let hears = !upright || source == ScrollSource::Touch;
+        hears.then_some(ScrollOffer {
             target,
-            scrolls_x: true,
-            scrolls_y: false,
+            scrolls_x: !upright,
+            scrolls_y: upright,
             offset,
-            max: point(px(1.), px(0.)),
+            max,
             restrict_to_axis: true,
             concurrent: false,
             pans: true,
-        }
+            grows: self == Self::UpOrDown,
+        })
     }
 }
 
@@ -260,6 +274,11 @@ fn pick<'a>(
         .clone()
         .find(|offer| scrolls(offer, axis) && has_room(offer, axis, toward))
         .or_else(|| front_to_back.clone().find(|offer| scrolls(offer, axis)));
+    let goes_up = axis == Axis::Vertical && toward < Pixels::ZERO;
+    let grown = along
+        .filter(|inner| goes_up && inner.offset.y >= Pixels::ZERO)
+        .and_then(|_| front_to_back.clone().find(|offer| offer.grows));
+    let along = grown.or(along);
     if let Some(offer) = along {
         let take = match offer.concurrent && offer.scrolls_x && offer.scrolls_y {
             true => ScrollTake::Both,

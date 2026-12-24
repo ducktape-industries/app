@@ -1,48 +1,167 @@
-//! The Sheet node: a panel over a scrim, the view's one child inside it.
-//! Under a body narrower than the view says (`docks_below`; a view built before
-//! wire level 95 says none and means `design::width::COMPACT_BELOW`) it docks to the bottom edge at
-//! its first detent, is dragged by its handle between its detents, and a
-//! release nearer the bottom than the first detent dismisses it; with no
-//! detents it is as tall as its child, at most the body, and its one rest
-//! is there. At a wider body it is a centred modal. Either way it covers the view's whole body,
-//! not the box it sits in: the walk builds it where the node is (its ids,
-//! fields and focus keep their paths) and it is drawn over the root
-//! (`deferred::over_tree`). The view owns whether it is open: a dismissal (the scrim, a
-//! drag down, Escape) is the view's `on_dismiss`, and the panel stays at
-//! its first detent until the view's next frame drops it, so a sheet the
-//! view keeps (or opens again) is never left half-closed.
-//!
-//! Under touch a docked sheet moves as the Expo build's (gorhom's
-//! `BottomSheetModal`, `motion::Idiom::sheet`): it slides up by its own height
-//! as it first draws, a release settles at its detent, and one the view
-//! drops goes down as it was last drawn ([`Leaving`]), the scrim fading
-//! with it. A pointer window's sheet does not move.
+//! The Sheet node: a panel over a scrim that covers its view's whole body, docked to the bottom
+//! and dragged between its detents under a body narrower than `docks_below`, a centred modal at a
+//! wider one. The view owns whether it is open: a drag down, the scrim and Escape only ask it.
+use super::sensors::Hand;
 use super::*;
 use crate::motion::{self, Tween};
 use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{TouchDragEvent, TouchPhase};
+use gpui_kit::{PanWay, TouchDragEvent, TouchPhase, TouchThrow};
 
 #[derive(Default)]
 pub(super) struct SheetState {
     rest: usize,
+    /// The heights it rests at, lowest first; its child's alone when it has no detents.
+    rests: Vec<Pixels>,
     drag: Option<Drag>,
-    fit: Option<Pixels>,
-    came: Option<Tween>,
-    settle: Option<(Pixels, Tween)>,
-    drawn: Option<Pixels>,
+    moving: Option<Moving>,
+    drawn: Option<Stance>,
+    moves: bool,
+}
+
+/// How much of a sheet is up from the body's bottom, and how opaque it is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Up {
+    by: Pixels,
+    opacity: f32,
+}
+
+impl Up {
+    fn whole(by: Pixels) -> Self {
+        Self { by, opacity: 1. }
+    }
+}
+
+/// A sheet as it is drawn: its panel is `tall`, and what is not up of it is under the edge.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Stance {
+    up: Up,
+    tall: Pixels,
+}
+
+impl Stance {
+    /// Under its lowest detent it goes down whole, and is squeezed no further.
+    fn standing(up: Up, lowest: Pixels) -> Self {
+        let tall = up.by.max(lowest);
+        Self { up, tall }
+    }
+
+    fn sunk(&self) -> Pixels {
+        self.tall - self.up.by
+    }
+
+    fn shade(&self) -> f32 {
+        let share = f32::from(self.up.by) / f32::from(self.tall).max(1.);
+        self.up.opacity * share.min(1.)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Toward {
+    Rest,
+    /// Down whole, as tall as it was.
+    Gone {
+        tall: Pixels,
+    },
+}
+
+#[derive(Clone, Copy)]
+struct Moving {
+    from: Up,
+    toward: Toward,
+    tween: Tween,
+}
+
+impl Moving {
+    fn coming(from: Option<Up>, cx: &App) -> Self {
+        let tween = Tween::start(motion::idiom().sheet, cx);
+        let opacity = match tween.motion.slides {
+            true => 1.,
+            false => 0.,
+        };
+        let hidden = Up {
+            by: px(0.),
+            opacity,
+        };
+        Self {
+            from: from.unwrap_or(hidden),
+            toward: Toward::Rest,
+            tween,
+        }
+    }
+
+    fn going(from: Stance, cx: &App) -> Self {
+        Self {
+            from: from.up,
+            toward: Toward::Gone { tall: from.tall },
+            tween: Tween::start(motion::idiom().sheet, cx),
+        }
+    }
+
+    fn goes(&self) -> bool {
+        matches!(self.toward, Toward::Gone { .. })
+    }
+
+    fn at(&self, progress: f32, rest: Pixels) -> Up {
+        let slides = self.tween.motion.slides;
+        let to = match (self.toward, slides) {
+            (Toward::Rest, _) => Up::whole(rest),
+            (Toward::Gone { .. }, true) => Up {
+                by: px(0.),
+                opacity: self.from.opacity,
+            },
+            (Toward::Gone { .. }, false) => Up {
+                by: self.from.by,
+                opacity: 0.,
+            },
+        };
+        let from = match slides {
+            true => self.from.by,
+            false => to.by,
+        };
+        Up {
+            by: from + (to.by - from) * progress,
+            opacity: self.from.opacity + (to.opacity - self.from.opacity) * progress,
+        }
+    }
+
+    fn drawn(&self, progress: f32, rest: Pixels, lowest: Pixels) -> Stance {
+        let up = self.at(progress, rest);
+        match self.toward {
+            Toward::Rest => Stance::standing(up, lowest),
+            Toward::Gone { tall } => Stance { up, tall },
+        }
+    }
+}
+
+struct Drag {
+    hand: Hand,
+    up: Pixels,
+    began: Pixels,
+    at: Pixels,
+}
+
+impl Drag {
+    fn up(&self, highest: Pixels) -> Pixels {
+        (self.up - (self.at - self.began)).clamp(px(0.), highest)
+    }
 }
 
 pub(super) struct Leaving {
     node: wire::Node,
     styles: super::DrawnStyles,
     pub(super) path: AuthoredPath,
-    height: Pixels,
-    tween: Tween,
+    moving: Moving,
+}
+
+impl Leaving {
+    fn drawn(&self, progress: f32) -> Stance {
+        self.moving.drawn(progress, px(0.), px(0.))
+    }
 }
 
 impl SheetState {
     pub(super) fn moves(&self) -> bool {
-        self.drawn.is_some()
+        self.moves
     }
 
     pub(super) fn leave(
@@ -52,97 +171,156 @@ impl SheetState {
         path: &AuthoredPath,
         cx: &App,
     ) -> Option<Leaving> {
-        let height = self.drawn?;
-        let now = motion::now(cx);
-        let from = self.came.map_or(1., |came| came.at(now));
+        let drawn = self.drawn?;
+        let under_way = self.moving.filter(Moving::goes);
         Some(Leaving {
             node: node.clone(),
             styles: styles.clone(),
             path: path.clone(),
-            height,
-            tween: Tween::between(from, 0., motion::idiom().sheet, cx),
+            moving: under_way.unwrap_or_else(|| Moving::going(drawn, cx)),
         })
     }
-}
 
-impl SheetState {
     #[cfg(test)]
     pub(super) fn rest(&self) -> usize {
         self.rest
     }
-}
 
-#[derive(Clone, Copy, PartialEq)]
-enum DragInput {
-    Mouse,
-    Touch,
-}
+    fn goes(&self) -> bool {
+        self.moving.as_ref().is_some_and(Moving::goes)
+    }
 
-struct Drag {
-    touch: DragInput,
-    from: Pixels,
-    start: Pixels,
-    now: Pixels,
-}
+    fn grows(&self) -> bool {
+        self.rest + 1 < self.rests.len()
+    }
 
-impl SheetState {
-    fn begin_drag(&mut self, touch: DragInput, from: Pixels, start: Pixels) {
-        self.settle = None;
+    fn highest(&self) -> Pixels {
+        self.rests.last().copied().unwrap_or_default()
+    }
+
+    fn resting(&self) -> Option<Pixels> {
+        self.rests.get(self.rest).or(self.rests.last()).copied()
+    }
+
+    fn measured(&mut self, tall: Pixels) {
+        self.rests = vec![tall];
+        if !self.moves {
+            let up = self.drag.as_ref().map_or(tall, |drag| drag.up(tall));
+            self.drawn = Some(Stance::standing(Up::whole(up), tall));
+        }
+    }
+
+    fn draw(&mut self, comes_from: Option<Up>, window: &Window, cx: &App) -> Option<Stance> {
+        let is_new = self.drawn.is_none() && self.moving.is_none();
+        let has_ended = |moving: &Moving| moving.tween.done(motion::now(cx));
+        self.moving = match self.moving.filter(|_| self.moves) {
+            None => (self.moves && is_new).then(|| Moving::coming(comes_from, cx)),
+            Some(moving) if !has_ended(&moving) => Some(moving),
+            Some(moving) => moving.goes().then(|| Moving::coming(None, cx)),
+        };
+        let moving = (self.moving).map(|moving| (moving, moving.tween.frame(window, cx)));
+        let (rest, lowest) = (self.resting()?, *self.rests.first()?);
+        let standing = |by| Stance::standing(Up::whole(by), lowest);
+        let drawn = match (&self.drag, moving) {
+            (Some(drag), _) => standing(drag.up(self.highest())),
+            (None, Some((moving, progress))) => moving.drawn(progress, rest, lowest),
+            (None, None) => standing(rest),
+        };
+        self.drawn = Some(drawn);
+        self.drawn
+    }
+
+    fn hold(&mut self, hand: Hand, at: Pixels) {
+        let Some(drawn) = self.drawn.filter(|_| !self.goes()) else {
+            return;
+        };
+        self.moving = None;
         self.drag = Some(Drag {
-            touch,
-            from,
-            start,
-            now: start,
+            hand,
+            up: drawn.up.by,
+            began: at,
+            at,
         });
     }
 
-    fn drag_to(&mut self, touch: DragInput, y: Pixels, highest: Pixels, fitted: bool) -> bool {
-        let highest = if fitted {
-            self.fit.unwrap_or(highest)
-        } else {
-            highest
-        };
-        let Some(drag) = self.drag.as_mut().filter(|drag| drag.touch == touch) else {
-            return false;
-        };
-        let now = (drag.start - (y - drag.from)).clamp(px(0.), highest);
-        let moved = now != drag.now;
-        drag.now = now;
-        moved
+    fn held_at(&self, by: Hand) -> Option<Pixels> {
+        let drag = self.drag.as_ref().filter(|drag| drag.hand == by)?;
+        Some(drag.at)
     }
 
-    fn finish_drag(
-        &mut self,
-        touch: DragInput,
-        heights: &[Pixels],
-        moves: bool,
-        cancelled: bool,
-        cx: &App,
-    ) -> Option<bool> {
-        self.drag.as_ref().filter(|drag| drag.touch == touch)?;
-        let drag = self.drag.take()?;
-        let fitted = [self.fit.unwrap_or(drag.start)];
-        let heights = if heights.is_empty() { &fitted } else { heights };
-        let rest = if cancelled {
-            Some(self.rest)
-        } else {
-            snap(drag.now, heights)
+    fn follow(&mut self, hand: Hand, to: Pixels) -> bool {
+        let highest = self.highest();
+        let Some(drag) = self.drag.as_mut().filter(|drag| drag.hand == hand) else {
+            return false;
         };
-        match rest {
-            Some(rest) => {
-                self.rest = rest;
-                let settles = moves && !motion::reduced(cx);
-                if settles {
-                    self.settle = Some((drag.now, Tween::start(motion::idiom().sheet, cx)));
-                }
-                Some(false)
-            }
-            None => {
-                self.rest = 0;
-                Some(true)
-            }
-        }
+        let was = drag.up(highest);
+        drag.at = to;
+        drag.up(highest) != was
     }
+
+    fn give_back(&mut self, hand: Hand, cx: &App) -> bool {
+        let Some(drag) = self.drag.take_if(|drag| drag.hand == hand) else {
+            return false;
+        };
+        self.move_on(drag.up(self.highest()), Toward::Rest, 0., cx);
+        true
+    }
+
+    fn let_go(
+        &mut self,
+        hand: Hand,
+        thrown: Option<TouchThrow>,
+        closes: bool,
+        cx: &App,
+    ) -> Option<LetGo> {
+        let drag = self.drag.take_if(|drag| drag.hand == hand)?;
+        let up = drag.up(self.highest());
+        let (speed, travel) = thrown.map_or((0., px(0.)), |thrown| {
+            (-thrown.velocity.y, -thrown.travel.y)
+        });
+        let rest = lands(up, travel, &self.rests, closes);
+        self.rest = rest.unwrap_or(0);
+        let lowest = self.rests.first().copied().unwrap_or_default();
+        let tall = Stance::standing(Up::whole(up), lowest).tall;
+        let (toward, let_go) = match rest {
+            Some(_) => (Toward::Rest, LetGo::Rests),
+            None => (Toward::Gone { tall }, LetGo::Closes),
+        };
+        self.move_on(up, toward, speed, cx);
+        Some(let_go)
+    }
+
+    fn move_on(&mut self, from: Pixels, toward: Toward, speed: f32, cx: &App) {
+        let to = match toward {
+            Toward::Rest => self.resting().unwrap_or(from),
+            Toward::Gone { .. } => px(0.),
+        };
+        let way = f32::from(to - from);
+        let rests = matches!(toward, Toward::Rest);
+        let stands = rests && (way == 0. || motion::reduced(cx));
+        let speed = match way == 0. {
+            true => 0.,
+            false => speed / way,
+        };
+        self.moving = (self.moves && !stands).then(|| Moving {
+            from: Up::whole(from),
+            toward,
+            tween: Tween::thrown(0., 1., speed, motion::idiom().sheet, cx),
+        });
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum LetGo {
+    Rests,
+    Closes,
+}
+
+/// A docked sheet as its hands know it: where it is, and what asks its view to close it.
+#[derive(Clone)]
+struct Grab {
+    path: AuthoredPath,
+    dismiss: Option<u32>,
 }
 
 const WIDEST: f32 = design::width::COMPACT_BELOW as f32;
@@ -150,7 +328,178 @@ pub(super) const HANDLE_BAND: f32 = 20.;
 const HANDLE: (f32, f32) = (32., 4.);
 const SCRIM: (f32, f32) = (0.4, 0.55);
 
+fn handle(sheet: &Grab, palette: design::Palette, cx: &Context<ViewTree>) -> AnyElement {
+    let (view, dragged) = (cx.entity().downgrade(), sheet.clone());
+    let finger = canvas(
+        |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+        move |_, hitbox, window, _| {
+            window.on_mouse_event(move |event: &TouchDragEvent, phase, window, cx| {
+                if !phase.bubble() {
+                    return;
+                }
+                if event.phase == TouchPhase::Started {
+                    let begins = hitbox.is_hovered(window) && !window.default_prevented();
+                    if !begins {
+                        return;
+                    }
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }
+                let thrown = window.touch_throw();
+                let _ = view.update(cx, |this, cx| {
+                    this.sheet_dragged(&dragged, event, thrown, cx)
+                });
+            });
+        },
+    )
+    .absolute()
+    .inset_0();
+    let pressed = sheet.clone();
+    div()
+        .id(host_id("sheet-handle"))
+        .relative()
+        .child(finger)
+        .flex_none()
+        .h(px(HANDLE_BAND))
+        .w_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor(CursorStyle::ResizeUpDown)
+        .child(
+            div()
+                .w(px(HANDLE.0))
+                .h(px(HANDLE.1))
+                .rounded(px(HANDLE.1 / 2.))
+                .bg(crate::theme::hsla(palette.border_strong)),
+        )
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                this.sheet_held(&pressed, Hand::Pointer, event.position.y);
+            }),
+        )
+        .into_any_element()
+}
+
+fn followed_by_the_pointer(sheet: &Grab, cx: &Context<ViewTree>) -> AnyElement {
+    let (view, sheet) = (cx.entity().downgrade(), sheet.clone());
+    canvas(
+        |_, _, _| (),
+        move |_, _, window, _| {
+            let (moving, moved) = (view.clone(), sheet.clone());
+            window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                if phase != gpui_kit::DispatchPhase::Capture {
+                    return;
+                }
+                let _ = moving.update(cx, |this, cx| {
+                    this.sheet_followed(&moved, Hand::Pointer, event.position.y, cx)
+                });
+            });
+            window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                let is_a_release =
+                    phase == gpui_kit::DispatchPhase::Capture && event.button == MouseButton::Left;
+                if !is_a_release {
+                    return;
+                }
+                let _ = view.update(cx, |this, cx| {
+                    this.sheet_let_go(&sheet, Hand::Pointer, None, cx)
+                });
+            });
+        },
+    )
+    .absolute()
+    .size_0()
+    .into_any_element()
+}
+
 impl ViewTree {
+    fn sheet_held(&mut self, sheet: &Grab, hand: Hand, at: Pixels) {
+        if let Some(state) = self.sheets.get_mut(&sheet.path) {
+            state.hold(hand, at);
+        }
+    }
+
+    fn sheet_followed(&mut self, sheet: &Grab, hand: Hand, to: Pixels, cx: &mut Context<Self>) {
+        let state = self.sheets.get_mut(&sheet.path);
+        if state.is_some_and(|state| state.follow(hand, to)) {
+            self.touch(&sheet.path, cx);
+        }
+    }
+
+    fn sheet_given_back(&mut self, sheet: &Grab, hand: Hand, cx: &mut Context<Self>) {
+        let state = self.sheets.get_mut(&sheet.path);
+        if state.is_some_and(|state| state.give_back(hand, cx)) {
+            self.touch(&sheet.path, cx);
+        }
+    }
+
+    fn sheet_let_go(
+        &mut self,
+        sheet: &Grab,
+        hand: Hand,
+        thrown: Option<TouchThrow>,
+        cx: &mut Context<Self>,
+    ) {
+        let closes = sheet.dismiss.is_some();
+        let state = self.sheets.get_mut(&sheet.path);
+        let Some(let_go) = state.and_then(|state| state.let_go(hand, thrown, closes, cx)) else {
+            return;
+        };
+        let asked = sheet.dismiss.filter(|_| let_go == LetGo::Closes);
+        if let Some(message) = asked {
+            self.activate();
+            cx.emit(wire::Event::Message(message));
+        }
+        self.touch(&sheet.path, cx);
+    }
+
+    fn sheet_dragged(
+        &mut self,
+        sheet: &Grab,
+        event: &TouchDragEvent,
+        thrown: Option<TouchThrow>,
+        cx: &mut Context<Self>,
+    ) {
+        let (hand, at) = (Hand::Finger, event.position.y);
+        match event.phase {
+            TouchPhase::Started => self.sheet_held(sheet, hand, at),
+            TouchPhase::Moved => self.sheet_followed(sheet, hand, at, cx),
+            TouchPhase::Ended => {
+                self.sheet_followed(sheet, hand, at, cx);
+                self.sheet_let_go(sheet, hand, thrown, cx);
+            }
+            TouchPhase::Cancelled => self.sheet_given_back(sheet, hand, cx),
+        }
+    }
+
+    fn sheet_panned(
+        &mut self,
+        sheet: &Grab,
+        event: &gpui_kit::ScrollEvent,
+        thrown: Option<TouchThrow>,
+        cx: &mut Context<Self>,
+    ) {
+        let hand = Hand::Finger;
+        if event.touch_phase == TouchPhase::Started {
+            self.sheet_held(sheet, hand, event.position.y);
+        }
+        let state = self.sheets.get(&sheet.path);
+        let Some(at) = state.and_then(|state| state.held_at(hand)) else {
+            return;
+        };
+        let to = at + event.delta.pixel_delta(px(1.)).y;
+        match event.touch_phase {
+            TouchPhase::Started | TouchPhase::Moved => self.sheet_followed(sheet, hand, to, cx),
+            TouchPhase::Ended => {
+                self.sheet_followed(sheet, hand, to, cx);
+                self.sheet_let_go(sheet, hand, thrown, cx);
+            }
+            TouchPhase::Cancelled => self.sheet_given_back(sheet, hand, cx),
+        }
+    }
+
     pub(super) fn sheet(
         &mut self,
         node: &wire::Node,
@@ -185,51 +534,41 @@ impl ViewTree {
         let compact = f64::from(body_width_in_view_pixels) < docks_below;
         let palette = crate::theme::palette(cx);
         let moves = compact && crate::contract::os().facts().touch_first;
-        let now = motion::now(cx);
         let leaving = self.leaving_at;
         let left = self.leaving.take_if(|_| leaving.is_none());
-        let from = (left.filter(|left| left.path == path)).map_or(0., |left| left.tween.at(now));
-        let mut kept = SheetState::default();
-        let state = match leaving {
-            Some(_) => &mut kept,
-            None => self.sheets.entry(path.clone()).or_default(),
-        };
-        if moves && leaving.is_none() && state.drawn.is_none() && state.came.is_none() {
-            state.came = Some(Tween::between(from, 1., motion::idiom().sheet, cx));
-        }
-        let rest = match detents.len() {
-            0 => None,
-            len => Some(body.height * detents[state.rest.min(len - 1)]),
-        };
-        if state.settle.is_some_and(|(_, tween)| tween.done(now)) {
-            state.settle = None;
-        }
-        let height = match (&state.drag, state.settle, leaving) {
-            (_, _, Some((_, height, _))) => Some(height),
-            (Some(drag), _, None) => Some(drag.now),
-            (None, Some((from, tween)), None) => {
-                let to = rest.or(state.fit).unwrap_or(from);
-                Some(from + (to - from) * tween.frame(window, cx))
-            }
-            (None, None, None) => rest,
-        };
-        if state.came.is_some_and(|came| came.done(now)) {
-            state.came = None;
-        }
-        let shown = match (leaving, state.came) {
-            (Some((progress, _, slides)), _) => Some((progress, slides)),
-            (None, Some(came)) => Some((came.frame(window, cx), came.motion.slides)),
-            (None, None) => None,
-        };
-        let lifted = height.or(state.fit).unwrap_or(body.height);
-        if moves && leaving.is_none() {
-            state.drawn = Some(lifted);
-        }
+        let comes_from = (left.filter(|left| left.path == path))
+            .map(|left| left.drawn(left.moving.tween.at(motion::now(cx))).up);
         let fitted = detents.is_empty();
+        let (drawn, goes, grows) = match leaving {
+            Some(drawn) => (Some(drawn), true, false),
+            None => {
+                let state = self.sheets.entry(path.clone()).or_default();
+                state.moves = moves;
+                if !fitted {
+                    state.rests = detents.iter().map(|share| body.height * *share).collect();
+                }
+                let drawn = state.draw(comes_from, window, cx);
+                (drawn, state.goes(), state.grows())
+            }
+        };
+        let (sunk, shade) = match (drawn, moves) {
+            (Some(drawn), _) => (drawn.sunk(), drawn.shade()),
+            (None, true) => (body.height, 0.),
+            (None, false) => (px(0.), 1.),
+        };
         let named = label.as_deref().is_some_and(|label| !label.is_empty());
         let owns = named || self.lent.is_some();
         let (content, own) = self.in_own_portal(owns, |this| this.node(child, window, cx));
-        let dismiss = leaving.is_none().then_some(*on_dismiss).flatten();
+        let dismiss = (!goes).then_some(*on_dismiss).flatten();
+        let grab = Grab {
+            path: path.clone(),
+            dismiss,
+        };
+        let pulled = moves && !goes;
+        let way = match grows {
+            true => PanWay::UpOrDown,
+            false => PanWay::Down,
+        };
         let mut panel = div()
             .id(host_id("sheet-panel"))
             .relative()
@@ -241,142 +580,13 @@ impl ViewTree {
             .refine_style(&style)
             .occlude();
         if compact {
-            let view = cx.entity().downgrade();
-            let (pressed, moved, released) = (path.clone(), path.clone(), path.clone());
-            let heights: Vec<Pixels> = detents.iter().map(|d| body.height * *d).collect();
-            let highest = heights.last().copied().unwrap_or(body.height);
-            let finish =
-                move |this: &mut ViewTree, touch, cancelled, cx: &mut Context<ViewTree>| {
-                    let Some(state) = this.sheets.get_mut(&released) else {
-                        return;
-                    };
-                    let Some(closed) = state.finish_drag(touch, &heights, moves, cancelled, cx)
-                    else {
-                        return;
-                    };
-                    if let (true, Some(message)) = (closed, dismiss) {
-                        this.activate();
-                        cx.emit(wire::Event::Message(message));
-                    }
-                    this.touch(&released, cx);
-                };
-            let (touched, dragging, ended) = (path.clone(), view.clone(), finish.clone());
-            let touch_capture = canvas(
-                |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
-                move |_, hitbox, window, _| {
-                    let (touched, dragging, ended) =
-                        (touched.clone(), dragging.clone(), ended.clone());
-                    window.on_mouse_event(move |event: &TouchDragEvent, phase, window, cx| {
-                        if !phase.bubble() {
-                            return;
-                        }
-                        if event.phase == TouchPhase::Started {
-                            let begins = hitbox.is_hovered(window) && !window.default_prevented();
-                            if !begins {
-                                return;
-                            }
-                            window.prevent_default();
-                            cx.stop_propagation();
-                        }
-                        let _ = dragging.update(cx, |this, cx| {
-                            let Some(state) = this.sheets.get_mut(&touched) else {
-                                return;
-                            };
-                            let touch = DragInput::Touch;
-                            match event.phase {
-                                TouchPhase::Started => {
-                                    let start = height.or(state.fit).unwrap_or(highest);
-                                    state.begin_drag(touch, event.position.y, start);
-                                }
-                                TouchPhase::Moved => {
-                                    if state.drag_to(touch, event.position.y, highest, fitted) {
-                                        this.touch(&touched, cx);
-                                    }
-                                }
-                                TouchPhase::Ended => {
-                                    state.drag_to(touch, event.position.y, highest, fitted);
-                                    ended(this, touch, false, cx);
-                                }
-                                TouchPhase::Cancelled => ended(this, touch, true, cx),
-                            }
-                        });
-                    });
-                },
-            )
-            .absolute()
-            .inset_0();
-            let grab = div()
-                .id(host_id("sheet-handle"))
-                .relative()
-                .child(touch_capture)
-                .flex_none()
-                .h(px(HANDLE_BAND))
-                .w_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor(CursorStyle::ResizeUpDown)
-                .child(
-                    div()
-                        .w(px(HANDLE.0))
-                        .h(px(HANDLE.1))
-                        .rounded(px(HANDLE.1 / 2.))
-                        .bg(crate::theme::hsla(palette.border_strong)),
-                )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                        cx.stop_propagation();
-                        if let Some(state) = this.sheets.get_mut(&pressed) {
-                            let start = height.or(state.fit).unwrap_or(highest);
-                            state.begin_drag(DragInput::Mouse, event.position.y, start);
-                        }
-                    }),
-                );
-            let capture = canvas(
-                |_, _, _| (),
-                move |_, _, window, _| {
-                    let moving = view.clone();
-                    let moved = moved.clone();
-                    window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
-                        if phase != gpui_kit::DispatchPhase::Capture {
-                            return;
-                        }
-                        let _ = moving.update(cx, |this, cx| {
-                            let Some(state) = this.sheets.get_mut(&moved) else {
-                                return;
-                            };
-                            if state.drag_to(DragInput::Mouse, event.position.y, highest, fitted) {
-                                this.touch(&moved, cx);
-                            }
-                        });
-                    });
-                    let releasing = view.clone();
-                    let finish = finish.clone();
-                    window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
-                        if phase != gpui_kit::DispatchPhase::Capture
-                            || event.button != MouseButton::Left
-                        {
-                            return;
-                        }
-                        let _ = releasing.update(cx, |this, cx| {
-                            finish(this, DragInput::Mouse, false, cx);
-                        });
-                    });
-                },
-            )
-            .absolute()
-            .size_0();
+            let (view, measured) = (cx.entity().downgrade(), path.clone());
             let measure = fitted.then(|| {
-                let view = cx.entity().downgrade();
-                let measured = path.clone();
                 canvas(
                     move |bounds, _, cx| {
                         let _ = view.update(cx, |this, _| {
-                            if let Some(state) = this.sheets.get_mut(&measured)
-                                && state.drag.is_none()
-                            {
-                                state.fit = Some(bounds.size.height);
+                            if let Some(state) = this.sheets.get_mut(&measured) {
+                                state.measured(bounds.size.height);
                             }
                         });
                     },
@@ -385,20 +595,29 @@ impl ViewTree {
                 .absolute()
                 .inset_0()
             });
+            let tall = drawn.map(|drawn| drawn.tall).filter(|_| !fitted);
+            let faded = drawn.map(|drawn| drawn.up.opacity).filter(|it| *it < 1.);
+            let panned = grab.clone();
             panel = panel
                 .w_full()
-                .when_some(height, |panel, height| panel.h(height))
+                .when_some(tall, |panel, tall| panel.h(tall))
                 .max_h(body.height)
                 .flex_none()
                 .border_t_1()
                 .border_color(crate::theme::hsla(palette.border_strong))
-                .child(grab)
-                .child(capture)
-                .children(measure)
-                .when_some(shown, |panel, (progress, slides)| match slides {
-                    true => panel.top(lifted * (1. - progress)),
-                    false => panel.opacity(progress),
-                });
+                .top(sunk)
+                .when_some(faded, |panel, faded| panel.opacity(faded))
+                .when(pulled, |panel| {
+                    panel.on_pan(
+                        way,
+                        cx.listener(move |this, event: &gpui_kit::ScrollEvent, window, cx| {
+                            this.sheet_panned(&panned, event, window.touch_throw(), cx)
+                        }),
+                    )
+                })
+                .child(handle(&grab, palette, cx))
+                .child(followed_by_the_pointer(&grab, cx))
+                .children(measure);
         } else {
             panel = panel
                 .w_full()
@@ -414,19 +633,26 @@ impl ViewTree {
             .child(on_it)
             .child(div().flex_1().min_h_0().child(content))
             .child(off_it)
-            .when(leaving.is_some(), |panel| {
+            .when(goes, |panel| {
                 panel.child(div().absolute().inset_0().occlude())
             });
         let nested = has_named_overlay(child);
-        let faded = shown.map_or(1., |(progress, _)| progress);
         let scrim = div()
             .id(host_id("sheet-scrim"))
             .absolute()
             .inset_0()
             .bg(rgb(0x000000))
             .opacity(match gpui_kit::component::Theme::global(cx).is_dark() {
-                true => SCRIM.1 * faded,
-                false => SCRIM.0 * faded,
+                true => SCRIM.1 * shade,
+                false => SCRIM.0 * shade,
+            })
+            .when(pulled, |scrim| {
+                scrim.on_pan(
+                    way,
+                    cx.listener(move |this, event: &gpui_kit::ScrollEvent, window, cx| {
+                        this.sheet_panned(&grab, event, window.touch_throw(), cx)
+                    }),
+                )
             })
             .role(gpui_kit::Role::Button)
             .aria_label(crate::locale::says(cx, "Close", "닫기"))
@@ -467,7 +693,7 @@ impl ViewTree {
     }
 
     pub(super) fn sheet_leaves(&self, cx: &App) -> bool {
-        let still_leaves = |leaving: &Leaving| !leaving.tween.done(motion::now(cx));
+        let still_leaves = |leaving: &Leaving| !leaving.moving.tween.done(motion::now(cx));
         !self.places.sheet && self.leaving.as_ref().is_some_and(still_leaves)
     }
 
@@ -481,8 +707,7 @@ impl ViewTree {
         }
         let leaves = self.sheet_leaves(cx);
         let mut leaving = self.leaving.take().filter(|_| leaves)?;
-        let progress = leaving.tween.frame(window, cx);
-        let slides = leaving.tween.motion.slides;
+        let going = leaving.drawn(leaving.moving.tween.frame(window, cx));
         let mut path = leaving.path.clone();
         if wire::identity::segment(leaving.node.identity().cloned(), None).is_some() {
             path.pop();
@@ -490,7 +715,7 @@ impl ViewTree {
         let path = std::mem::replace(&mut self.authored_path, path);
         let index = std::mem::take(&mut self.render_index);
         std::mem::swap(&mut self.styles, &mut leaving.styles);
-        self.leaving_at = Some((progress, leaving.height, slides));
+        self.leaving_at = Some(going);
         let drawn = self.lowering(super::boundary::Lowering::Whole, |this| {
             this.node(&leaving.node, window, cx)
         });
@@ -503,27 +728,56 @@ impl ViewTree {
     }
 }
 
-fn snap(height: Pixels, heights: &[Pixels]) -> Option<usize> {
-    let distance = |to: Pixels| f32::from((height - to).abs());
-    let (nearest, by) = heights
-        .iter()
-        .enumerate()
-        .map(|(at, to)| (at, distance(*to)))
-        .min_by(|a, b| a.1.total_cmp(&b.1))?;
-    (by <= distance(px(0.))).then_some(nearest)
+/// Which of its `rests` a sheet let go of at `up` goes to when its throw would carry it `travel`
+/// further up: of the places next to it, the one nearest to where that ends, so that one throw
+/// passes none. Its body's bottom is one when it `closes`, and going there is `None`.
+fn lands(up: Pixels, travel: Pixels, rests: &[Pixels], closes: bool) -> Option<usize> {
+    let bottom = closes.then_some((None, px(0.)));
+    let places = (bottom.into_iter())
+        .chain((rests.iter().enumerate()).map(|(at, height)| (Some(at), *height)));
+    let is_next = |to: Pixels| {
+        let passes = |place: &Pixels| up.min(to) < *place && *place < up.max(to);
+        !rests.iter().any(passes)
+    };
+    let from_its_end = |to: Pixels| f32::from((up + travel - to).abs());
+    let place = places
+        .filter(|(_, to)| is_next(*to))
+        .min_by(|(_, a), (_, b)| from_its_end(*a).total_cmp(&from_its_end(*b)));
+    place.map_or(Some(0), |(rest, _)| rest)
 }
 
 #[cfg(test)]
-mod snap_tests {
+mod lands_tests {
     use super::*;
 
+    const RESTS: [Pixels; 2] = [px(480.), px(800.)];
+
+    fn let_go(up: f32, travel: f32) -> Option<usize> {
+        lands(px(up), px(travel), &RESTS, true)
+    }
+
     #[test]
-    fn a_release_rests_at_the_nearest_detent_or_dismisses() {
-        let heights = [px(480.), px(800.)];
-        assert_eq!(snap(px(470.), &heights), Some(0));
-        assert_eq!(snap(px(700.), &heights), Some(1));
-        assert_eq!(snap(px(250.), &heights), Some(0));
-        assert_eq!(snap(px(230.), &heights), None);
-        assert_eq!(snap(px(0.), &heights), None);
+    fn let_go_still_it_goes_to_the_nearest_detent_or_closes() {
+        assert_eq!(let_go(470., 0.), Some(0));
+        assert_eq!(let_go(700., 0.), Some(1));
+        assert_eq!(let_go(250., 0.), Some(0));
+        assert_eq!(let_go(230., 0.), None);
+        assert_eq!(let_go(0., 0.), None);
+    }
+
+    #[test]
+    fn thrown_it_goes_the_way_it_was_thrown_and_passes_no_detent() {
+        assert_eq!(let_go(500., 200.), Some(1));
+        assert_eq!(let_go(480., 2000.), Some(1));
+        assert_eq!(let_go(780., -200.), Some(0));
+        assert_eq!(let_go(780., -2000.), Some(0));
+        assert_eq!(let_go(460., -300.), None);
+        assert_eq!(let_go(480., -2000.), None);
+        assert_eq!(let_go(40., 2000.), Some(0));
+    }
+
+    #[test]
+    fn a_sheet_nothing_closes_stays_at_its_lowest_detent() {
+        assert_eq!(lands(px(100.), px(-2000.), &RESTS, false), Some(0));
     }
 }

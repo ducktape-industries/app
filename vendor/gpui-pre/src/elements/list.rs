@@ -1712,6 +1712,7 @@ impl Element for List {
                         restrict_to_axis: true,
                         concurrent: false,
                         pans: false,
+                        grows: false,
                     });
                 }
                 return;

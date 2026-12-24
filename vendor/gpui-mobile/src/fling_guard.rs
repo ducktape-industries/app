@@ -378,9 +378,12 @@ mod tests {
             };
 
             // A fast upward swipe, released with velocity: the recognizer is
-            // now coasting.
+            // now coasting. It reads the executor's clock, so the test moves
+            // that clock from one touch to the next.
+            let a_frame = Duration::from_millis(8);
             relay(touch(1, TouchPhase::Started, 50., 400.), cx);
             for step in 1..=6 {
+                cx.executor().advance_clock(a_frame);
                 relay(
                     touch(1, TouchPhase::Moved, 50., 400. - 40. * step as f32),
                     cx,
@@ -390,6 +393,7 @@ mod tests {
             assert_eq!(claimed.get(), 0, "a swipe is a pan, not a drag");
 
             // A contact that lands while it coasts.
+            cx.executor().advance_clock(a_frame);
             relay(touch(2, TouchPhase::Started, 95., 20.), cx);
             relay(touch(2, TouchPhase::Ended, 95., 20.), cx);
             assert_eq!(

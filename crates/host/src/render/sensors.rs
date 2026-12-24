@@ -3,6 +3,7 @@
 //! when they change).
 use super::*;
 use crate::render::native_id;
+use gpui_kit::{TouchDragEvent, TouchPhase};
 
 pub(super) struct SensorState {
     pub(super) told: Option<Bounds<Pixels>>,
@@ -37,7 +38,136 @@ pub(super) fn grip_reach(cursor: CursorStyle) -> (f32, f32) {
     }
 }
 
+/// What holds a thing that is dragged.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Hand {
+    Pointer,
+    Finger,
+}
+
+pub(super) struct Grasp {
+    hand: Hand,
+    at: Point<Pixels>,
+}
+
+/// A resize handle as its hands know it: where it is, and what its view hears of them.
+#[derive(Clone)]
+struct Handle {
+    path: AuthoredPath,
+    on_press: Option<u32>,
+    on_drag: Option<u32>,
+    on_release: Option<u32>,
+    holds: bool,
+}
+
+/// A finger takes a handle by the box its view drew: the grip's reach past it is a pointer's, and
+/// a finger that lands there scrolls what it is on.
+fn finger(
+    handle: Handle,
+    goes_sideways: bool,
+    owner: super::boundary::Standing,
+    cx: &Context<ViewTree>,
+) -> impl IntoElement + use<> {
+    let view = cx.entity().downgrade();
+    canvas(
+        move |bounds, window, _| {
+            let shown = bounds.intersect(&window.content_mask().bounds);
+            let in_sight = shown.size.width > px(0.) && shown.size.height > px(0.);
+            owner.drags_sideways((goes_sideways && in_sight).then_some(SidewaysDrag {
+                bounds: shown,
+                only: None,
+            }));
+            window.insert_hitbox(bounds, HitboxBehavior::Normal)
+        },
+        move |_, hitbox, window, _| {
+            window.on_mouse_event(move |event: &TouchDragEvent, phase, window, cx| {
+                if !phase.bubble() {
+                    return;
+                }
+                if event.phase == TouchPhase::Started {
+                    let begins = hitbox.is_hovered(window) && !window.default_prevented();
+                    if !begins {
+                        return;
+                    }
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }
+                let (hand, at) = (Hand::Finger, event.position);
+                let _ = view.update(cx, |this, cx| match event.phase {
+                    TouchPhase::Started => this.handle_grasped(&handle, hand, at, cx),
+                    TouchPhase::Moved => this.handle_pulled(&handle, hand, at, cx),
+                    TouchPhase::Ended => {
+                        this.handle_pulled(&handle, hand, at, cx);
+                        this.handle_released(&handle, hand, cx);
+                    }
+                    TouchPhase::Cancelled => this.handle_released(&handle, hand, cx),
+                });
+            });
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
 impl ViewTree {
+    fn handle_grasped(
+        &mut self,
+        handle: &Handle,
+        hand: Hand,
+        at: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        self.drags.insert(handle.path.clone(), Grasp { hand, at });
+        if handle.holds {
+            self.holding = Some(Holding::at(handle.path.clone()));
+        }
+        if let Some(message) = handle.on_press {
+            cx.emit(wire::Event::Message(message));
+        }
+    }
+
+    fn handle_pulled(
+        &mut self,
+        handle: &Handle,
+        hand: Hand,
+        to: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        let grasp = self.drags.get_mut(&handle.path);
+        let Some(grasp) = grasp.filter(|grasp| grasp.hand == hand) else {
+            return;
+        };
+        let delta = to - grasp.at;
+        grasp.at = to;
+        if delta == Point::default() {
+            return;
+        }
+        if let Some(holding) = self.held(&handle.path) {
+            holding.moved += delta;
+            self.touch(&handle.path, cx);
+            return;
+        }
+        if let Some(handler) = handle.on_drag {
+            cx.emit(wire::Event::Drag {
+                handler,
+                dx: f32::from(delta.x) as f64,
+                dy: f32::from(delta.y) as f64,
+            });
+        }
+    }
+
+    fn handle_released(&mut self, handle: &Handle, hand: Hand, cx: &mut Context<Self>) {
+        let grasp = self.drags.get(&handle.path);
+        if grasp.is_none_or(|grasp| grasp.hand != hand) {
+            return;
+        }
+        self.drags.remove(&handle.path);
+        self.let_go(&handle.path, handle.on_drag, cx);
+        if let Some(message) = handle.on_release {
+            cx.emit(wire::Event::Message(message));
+        }
+    }
+
     pub(super) fn resize_handle(
         &mut self,
         node: &wire::Node,
@@ -58,63 +188,39 @@ impl ViewTree {
         else {
             unreachable!()
         };
-        let held = hold.is_some();
-        let path = self.authored_path.clone();
-        let press_key = path.clone();
-        let move_key = path.clone();
-        let release_key = path;
-        let press = *on_press;
-        let release = *on_release;
-        let drag = *on_drag;
+        let handle = Handle {
+            path: self.authored_path.clone(),
+            on_press: *on_press,
+            on_drag: *on_drag,
+            on_release: *on_release,
+            holds: hold.is_some(),
+        };
         let view = cx.entity().downgrade();
+        let (pulled, released) = (handle.clone(), handle.clone());
         let capture = canvas(
             |_, _, _| (),
             move |_, _, window, _| {
                 let moving = view.clone();
-                let move_key = move_key.clone();
                 window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
                     if phase != gpui_kit::DispatchPhase::Capture {
                         return;
                     }
-                    let _ = moving.update(cx, |this, cx| {
-                        let Some(previous) = this.drags.get_mut(&move_key) else {
-                            return;
-                        };
-                        if event.pressed_button != Some(MouseButton::Left) {
-                            this.drags.remove(&move_key);
-                            this.let_go(&move_key, drag, cx);
-                            return;
+                    let hand = Hand::Pointer;
+                    let _ = moving.update(cx, |this, cx| match event.pressed_button {
+                        Some(MouseButton::Left) => {
+                            this.handle_pulled(&pulled, hand, event.position, cx)
                         }
-                        let delta = event.position - *previous;
-                        *previous = event.position;
-                        if let Some(holding) = this.held(&move_key) {
-                            holding.moved += delta;
-                            this.touch(&move_key, cx);
-                            return;
-                        }
-                        if let Some(handler) = drag {
-                            cx.emit(wire::Event::Drag {
-                                handler,
-                                dx: f32::from(delta.x) as f64,
-                                dy: f32::from(delta.y) as f64,
-                            });
-                        }
+                        _ => this.handle_released(&pulled, hand, cx),
                     });
                 });
-                let releasing = view.clone();
-                let release_key = release_key.clone();
                 window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
-                    if phase != gpui_kit::DispatchPhase::Capture
-                        || event.button != MouseButton::Left
-                    {
+                    let is_a_release = phase == gpui_kit::DispatchPhase::Capture
+                        && event.button == MouseButton::Left;
+                    if !is_a_release {
                         return;
                     }
-                    let _ = releasing.update(cx, |this, cx| {
-                        let was_dragging = this.drags.remove(&release_key).is_some();
-                        this.let_go(&release_key, drag, cx);
-                        if was_dragging && let Some(message) = release {
-                            cx.emit(wire::Event::Message(message));
-                        }
+                    let _ = view.update(cx, |this, cx| {
+                        this.handle_released(&released, Hand::Pointer, cx)
                     });
                 });
             },
@@ -122,19 +228,16 @@ impl ViewTree {
         .absolute()
         .inset_0();
         let cursor = native_cursor(*cursor);
+        let touch_first = crate::contract::os().facts().touch_first;
+        let goes_sideways = touch_first && grip_reach(cursor).0 > 0.;
+        let finger = finger(handle.clone(), goes_sideways, self.standing(), cx);
         let grip = grip(cursor).capture_any_mouse_down(cx.listener(
             move |this, event: &MouseDownEvent, _, cx| {
                 if event.button != MouseButton::Left {
                     return;
                 }
                 cx.stop_propagation();
-                this.drags.insert(press_key.clone(), event.position);
-                if held {
-                    this.holding = Some(Holding::at(press_key.clone()));
-                }
-                if let Some(message) = press {
-                    cx.emit(wire::Event::Message(message));
-                }
+                this.handle_grasped(&handle, Hand::Pointer, event.position, cx);
             },
         ));
         let element = div()
@@ -144,7 +247,8 @@ impl ViewTree {
             .cursor(cursor)
             .child(self.node(content, window, cx))
             .child(capture)
-            .child(grip);
+            .child(grip)
+            .child(finger);
         let interactivity = interactivity
             .as_deref()
             .unwrap_or(wire::Interactivity::none());

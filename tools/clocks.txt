@@ -32,7 +32,6 @@
 3 crates/noded-client/src/net/native.rs Connection: how long a request may take to connect and may stay silent.
 2 crates/noded-client/src/net/web.rs Connection: how long a request may take to connect and may stay silent.
 1 crates/phone/src/shell/join.rs Screen: the time a join code has left counts down while the code shows.
-1 crates/phone/src/shell/sheet.rs Screen: how fast a finger or a pointer was moving when it let go, which the throw goes on with.
 5 crates/rt/src/time.rs The clocks themselves, native and in a browser; each use stands under its own file.
 2 crates/voice-call/src/native.rs Connection: WebRTC's own timers, and the consent it takes a silent peer to have withdrawn after (RFC 7675).
 1 ops/app-store-connect.swift App Store Connect says that a build is processed only when it is asked or to a public web address, which the signer has none of, so it is asked once a minute until it answers.

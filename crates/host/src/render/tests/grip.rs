@@ -1,6 +1,14 @@
 use super::*;
+use crate::contract::testing::touch_first_for_test;
+use gpui_kit::TouchPhase::{Cancelled, Ended, Moved, Started};
+
+const RELEASED: u32 = 7;
 
 fn split() -> wire::Node {
+    split_by(1., None, None)
+}
+
+fn split_by(line: f32, on_release: Option<u32>, hold: Option<wire::ResizeHold>) -> wire::Node {
     let mut row = div().flex().flex_row().size_full();
     let row = row.style().clone();
     let mut right = container_with_style("right", div().flex_1().h_full().style().clone(), []);
@@ -18,15 +26,15 @@ fn split() -> wire::Node {
                 style: crate::render::plain_style(),
                 interactivity: Default::default(),
                 on_press: None,
-                on_release: None,
+                on_release,
                 on_drag: Some(5),
                 cursor: Some(wire::mouse::Cursor::ResizingHorizontally),
                 content: Box::new(container_with_style(
                     "line",
-                    div().w(px(1.)).h_full().style().clone(),
+                    div().w(px(line)).flex_none().h_full().style().clone(),
                     [],
                 )),
-                hold: None,
+                hold,
             },
             right,
         ],
@@ -235,26 +243,36 @@ fn the_wheel_under_a_grip_scrolls_the_pane_beneath(cx: &mut gpui_kit::TestAppCon
     );
 }
 
-fn held_split() -> wire::Node {
-    let mut root = split();
-    let wire::Node::Container(view_wire::ContainerNode { children, .. }) = &mut root else {
-        unreachable!()
-    };
-    let wire::Node::ResizeHandle {
-        hold, on_release, ..
-    } = &mut children[1]
-    else {
-        unreachable!()
-    };
-    *on_release = Some(7);
-    *hold = Some(wire::ResizeHold {
+fn width_held() -> wire::ResizeHold {
+    wire::ResizeHold {
         side: wire::HoldSide::Before,
         axis: wire::HoldAxis::Width,
         size: 100.,
         min: 50.,
         max: 200.,
-    });
-    root
+    }
+}
+
+fn held_split() -> wire::Node {
+    split_by(1., Some(RELEASED), Some(width_held()))
+}
+
+/// What a view heard of its divider: how far it was dragged, or that it was let go of.
+#[derive(Debug, PartialEq)]
+enum Told {
+    Dragged(f64, f64),
+    Released,
+}
+
+fn told(events: &RefCell<Vec<wire::Event>>) -> Vec<Told> {
+    let of_the_divider = |event: &wire::Event| match event {
+        wire::Event::Drag {
+            handler: 5, dx, dy, ..
+        } => Some(Told::Dragged(*dx, *dy)),
+        wire::Event::Message(RELEASED) => Some(Told::Released),
+        _ => None,
+    };
+    events.borrow().iter().filter_map(of_the_divider).collect()
 }
 
 fn click_at(x: f32, native: &mut gpui_kit::VisualTestContext) {
@@ -292,27 +310,15 @@ fn a_held_divider_draws_its_pane_and_tells_the_view_once(cx: &mut gpui_kit::Test
         native.simulate_mouse_move(to, Some(MouseButton::Left), Default::default());
     }
     native.run_until_parked();
-    let told = |events: &[wire::Event]| -> Vec<(f64, f64, Option<u32>)> {
-        events
-            .iter()
-            .filter_map(|event| match event {
-                wire::Event::Drag {
-                    handler: 5, dx, dy, ..
-                } => Some((*dx, *dy, None)),
-                wire::Event::Message(message) => Some((0., 0., Some(*message))),
-                _ => None,
-            })
-            .collect()
-    };
-    assert_eq!(told(&events.borrow()), [], "a held drag ticks no view");
+    assert_eq!(told(&events), [], "a held drag ticks no view");
     native.simulate_mouse_up(
         point(px(150.5), px(40.)),
         MouseButton::Left,
         Default::default(),
     );
     assert_eq!(
-        told(&events.borrow()),
-        [(50., 0., None), (0., 0., Some(7))],
+        told(&events),
+        [Told::Dragged(50., 0.), Told::Released],
         "one drag of the whole move, then the release"
     );
     events.borrow_mut().clear();
@@ -328,4 +334,124 @@ fn a_held_divider_draws_its_pane_and_tells_the_view_once(cx: &mut gpui_kit::Test
         right_clicked(&events.borrow()),
         "the view's next frame draws its own width again"
     );
+}
+
+struct Phone {
+    tree: Entity<ViewTree>,
+    native: gpui_kit::VisualTestContext,
+    events: Rc<RefCell<Vec<wire::Event>>>,
+    _hears: Subscription,
+}
+
+impl Phone {
+    fn draws(root: wire::Node, cx: &mut gpui_kit::TestAppContext) -> Self {
+        touch_first_for_test(true);
+        cx.update(gpui_kit::init);
+        let window = cx.open_window(size(px(300.), px(80.)), |_, _| ViewTree::new(root));
+        let tree = window.root(cx).unwrap();
+        let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        let (events, _hears) = emitted(&tree, &mut native);
+        native.update(crate::render::draw_frame);
+        Self {
+            tree,
+            native,
+            events,
+            _hears,
+        }
+    }
+
+    fn touches(&mut self, finger: u64, path: &[(gpui_kit::TouchPhase, f32)]) {
+        for (phase, x) in path {
+            self.native.simulate_event(gpui_kit::TouchEvent {
+                id: gpui_kit::TouchId(finger),
+                phase: *phase,
+                position: point(px(*x), px(40.)),
+                predicted_position: None,
+                force: None,
+            });
+            self.native.update(crate::render::draw_frame);
+        }
+    }
+
+    fn told(&self) -> Vec<Told> {
+        told(&self.events)
+    }
+}
+
+impl Drop for Phone {
+    fn drop(&mut self) {
+        touch_first_for_test(false);
+    }
+}
+
+const A_FINGER_WIDE: f32 = 44.;
+
+#[gpui_kit::test]
+fn a_finger_drags_a_handle_from_its_first_move(cx: &mut gpui_kit::TestAppContext) {
+    let mut phone = Phone::draws(split_by(A_FINGER_WIDE, Some(RELEASED), None), cx);
+    phone.touches(1, &[(Started, 110.), (Moved, 113.), (Moved, 150.)]);
+    assert_eq!(
+        phone.told(),
+        [Told::Dragged(3., 0.), Told::Dragged(37., 0.)]
+    );
+    phone.touches(1, &[(Ended, 160.)]);
+    assert_eq!(phone.told()[2..], [Told::Dragged(10., 0.), Told::Released]);
+}
+
+#[gpui_kit::test]
+fn a_finger_drags_a_held_handle_and_its_view_hears_it_once(cx: &mut gpui_kit::TestAppContext) {
+    let held = split_by(A_FINGER_WIDE, Some(RELEASED), Some(width_held()));
+    let mut phone = Phone::draws(held, cx);
+    phone.touches(1, &[(Started, 110.), (Moved, 130.), (Moved, 160.)]);
+    assert_eq!(phone.told(), []);
+    phone.touches(1, &[(Ended, 160.)]);
+    assert_eq!(phone.told(), [Told::Dragged(50., 0.), Told::Released]);
+}
+
+#[gpui_kit::test]
+fn a_finger_beside_a_line_takes_no_hold_of_it(cx: &mut gpui_kit::TestAppContext) {
+    let mut phone = Phone::draws(split_by(1., Some(RELEASED), None), cx);
+    phone.touches(1, &[(Started, 97.), (Moved, 137.), (Ended, 137.)]);
+    assert_eq!(
+        phone.told(),
+        [],
+        "the grip's reach past the line is a pointer's"
+    );
+}
+
+#[gpui_kit::test]
+fn a_cancelled_drag_lets_go_and_a_second_finger_holds_nothing(cx: &mut gpui_kit::TestAppContext) {
+    let mut phone = Phone::draws(split_by(A_FINGER_WIDE, Some(RELEASED), None), cx);
+    phone.touches(1, &[(Started, 110.), (Moved, 130.)]);
+    phone.touches(2, &[(Started, 112.), (Moved, 190.), (Ended, 190.)]);
+    assert_eq!(phone.told(), [Told::Dragged(20., 0.)]);
+    phone.touches(1, &[(Cancelled, 130.)]);
+    assert_eq!(phone.told(), [Told::Dragged(20., 0.), Told::Released]);
+}
+
+#[gpui_kit::test]
+fn a_pointer_that_lost_its_release_lets_go(cx: &mut gpui_kit::TestAppContext) {
+    let mut phone = Phone::draws(split_by(A_FINGER_WIDE, Some(RELEASED), None), cx);
+    let at = |x: f32| point(px(x), px(40.));
+    let (held, native) = (Some(MouseButton::Left), &mut phone.native);
+    native.simulate_mouse_move(at(110.), None, Default::default());
+    native.simulate_mouse_down(at(110.), MouseButton::Left, Default::default());
+    native.simulate_mouse_move(at(130.), held, Default::default());
+    native.simulate_mouse_move(at(140.), None, Default::default());
+    native.simulate_mouse_move(at(150.), None, Default::default());
+    assert_eq!(phone.told(), [Told::Dragged(20., 0.), Told::Released]);
+}
+
+#[gpui_kit::test]
+fn a_handle_dragged_sideways_keeps_the_swipe_back_off_it(cx: &mut gpui_kit::TestAppContext) {
+    let mut phone = Phone::draws(split_by(A_FINGER_WIDE, None, None), cx);
+    let tree = phone.tree.clone();
+    let taken = phone.native.update(|_, cx| tree.read(cx).sideways(cx));
+    let [handle] = taken[..] else {
+        panic!("not one box takes a sideways drag: {taken:?}");
+    };
+    for way in [px(-30.), px(30.)] {
+        assert!(handle.takes(point(px(110.), px(40.)), way));
+        assert!(!handle.takes(point(px(97.), px(40.)), way));
+    }
 }

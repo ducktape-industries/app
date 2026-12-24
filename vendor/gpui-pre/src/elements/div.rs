@@ -1630,13 +1630,15 @@ pub trait StatefulInteractiveElement: InteractiveElement {
         self
     }
 
-    /// Bind the given callback to the scroll gestures that belong to this element, which a
-    /// sideways drag moves one way though it scrolls nothing. It contends for each gesture as a
-    /// scroller with room that way does ([`Window::offer_scroll`]): a scroller inside it with
-    /// room goes first, one around it keeps the gestures up and down, and the callback hears
-    /// neither. The event it is given is cut to its sideways part, and the first of a finger's
-    /// gesture is `Started`, whenever in the window's gesture it became this element's. A finger
-    /// that lands while a glide goes on here catches nothing: it can tap.
+    /// Bind the given callback to the scroll gestures that belong to this element, which a drag
+    /// moves its [`PanWay`] though it scrolls nothing. It contends for each gesture as a scroller
+    /// with room that way does ([`Window::offer_scroll`]): a scroller inside it with room goes
+    /// first (but for the growing [`PanWay::UpOrDown`] names), one around it keeps the gestures
+    /// along the other axis, and the callback hears neither. The event it is given is cut to its
+    /// own axis, and the first of a finger's gesture is `Started`, whenever in the window's
+    /// gesture it became this element's. What the finger threw as it let go is
+    /// [`Window::touch_throw`], read at `Ended`; its glide after that is heard as any `Moved`. A
+    /// finger that lands while a glide goes on here catches nothing: it can tap.
     fn on_pan(
         mut self,
         way: PanWay,
@@ -2936,8 +2938,10 @@ impl Interactivity {
             let hitbox = hitbox.clone();
             window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
                 if phase == DispatchPhase::Capture {
-                    if hitbox.should_handle_scroll(window) {
-                        window.offer_scroll(way.offer(target));
+                    let offer = (way.offer(target, event.source))
+                        .filter(|_| hitbox.should_handle_scroll(window));
+                    if let Some(offer) = offer {
+                        window.offer_scroll(offer);
                     }
                     return;
                 }
@@ -3435,6 +3439,7 @@ impl Interactivity {
                             restrict_to_axis,
                             concurrent,
                             pans: false,
+                            grows: false,
                         });
                     }
                     return;

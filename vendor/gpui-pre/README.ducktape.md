@@ -28,11 +28,27 @@ Published sources and the Apache-2.0 license retained.
   scrolls inside it, and it hears only its own, `Started` first: the window's gesture can have
   started before without moving, when a finger catches a glide. A finger that lands while a pan's
   own glide goes on catches nothing (`ScrollOffer::pans`), so it can tap.
+  A sheet contends so too, by `PanWay::Down` and, while it can still grow, `PanWay::UpOrDown`: a
+  finger alone pulls it (a wheel or a trackpad scrolls what is in it), and what scrolls inside it
+  hands a pull down over once it stands at its start. One that can grow takes a pull up before a
+  scroller inside that stands at its start (`ScrollOffer::grows`), as UIKit's sheet grows to its
+  next detent before its list scrolls.
   `Window::is_scrolled_by_a_gesture`, asked while an element is prepainted, says whether a gesture
   or its glide is moving a scroller around that element up or down, and so tells what a finger
   moved from what the program did; `div`, `list` and `uniform_list` say what stands in them
-  (`Window::with_scroller`). Tests: ducktape's host `render/tests/pans.rs` and
-  `render/tests/detents.rs`.
+  (`Window::with_scroller`). Tests: ducktape's host `render/tests/pans.rs`,
+  `render/tests/detents.rs` and `render/tests/sheet/touch.rs`.
+- **What a finger threw is told as it lets go.** The published recognizer kept a finger's speed to
+  itself, for the glide it plays after a scroll, and left a `TouchDragEvent` with none; so each
+  element that is let go of in motion measured a speed of its own from the moves it heard, and a
+  flick shorter than its sample read as standing still. `Window::touch_throw`, read at the `Ended`
+  of a finger's `ScrollEvent` or `TouchDragEvent`, says the speed the recognizer took for it and
+  how much further a scroller thrown so fast would go (`TouchThrow`), by the same tracker and the
+  same `ScrollPhysics` for both; it is `None` for a finger that had stopped first. The recognizer
+  tells time by `BackgroundExecutor::now`, as the animations do, so a test throws at the speed it
+  means with `advance_clock`. Tests: ducktape's host `render/tests/sheet/touch.rs`
+  (`a_short_flick_goes_the_way_it_was_thrown`,
+  `a_finger_that_stops_before_it_lets_go_throws_nothing`).
 - **A list's reach passes its edge while rows are left.** A `list` knows how far it scrolls only
   from the rows it has measured, an unmeasured row counting as no height, and the published one
   stopped measuring once its rows reached the viewport's bottom plus its overdraw. With no

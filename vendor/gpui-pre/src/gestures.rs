@@ -399,6 +399,17 @@ impl InputEvent for TouchDragEvent {
 impl GestureEvent for TouchDragEvent {}
 impl MouseEvent for TouchDragEvent {}
 
+/// What a finger let go of still carries: the speed it left at, as the
+/// recognizer estimates it from the finger's last movements.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TouchThrow {
+    /// The speed along each axis, in pixels per second.
+    pub velocity: Point<f32>,
+    /// How much further a scroller thrown at that speed goes before it
+    /// stands still, by the platform's own [`ScrollPhysics`].
+    pub travel: Point<Pixels>,
+}
+
 /// A back-navigation gesture, such as the iOS swipe from the leading screen
 /// edge.
 ///
@@ -532,6 +543,8 @@ pub(crate) struct TouchGestureRecognizer {
     tuning: GestureTuning,
     state: TouchGestureState,
     momentum: Option<Momentum>,
+    /// What the touch that just ended carried, until the next touch event.
+    thrown: Option<TouchThrow>,
     last_tap: Option<CompletedTap>,
 }
 
@@ -591,6 +604,44 @@ struct ActiveTouch {
     velocity_tracker: VelocityTracker,
 }
 
+impl ActiveTouch {
+    /// The speed the finger left at as it lifted at `now`, in pixels per
+    /// second. The release contributes no sample: it usually repeats the last
+    /// movement's position with a later timestamp, which would dilute the
+    /// estimate. But a release long after the last movement means the finger
+    /// had already stopped, so nothing is thrown.
+    fn release_velocity(&self, now: Instant) -> Point<f32> {
+        let moving = (self.velocity_tracker.latest_sample_time())
+            .is_some_and(|latest| now.duration_since(latest) <= VELOCITY_ASSUME_STOPPED_GAP);
+        match moving {
+            true => self.velocity_tracker.velocity(),
+            false => Point::default(),
+        }
+    }
+}
+
+/// What the scroll physics make of a release at speed.
+#[derive(Clone, Copy)]
+struct Flight {
+    /// Unit vector of the release velocity.
+    direction: Point<f32>,
+    /// Release speed in pixels per second.
+    speed: f32,
+    duration: Duration,
+    /// How far it goes, in pixels.
+    distance: f32,
+}
+
+impl Flight {
+    fn thrown(self) -> TouchThrow {
+        let along = |by: f32| point(self.direction.x * by, self.direction.y * by);
+        TouchThrow {
+            velocity: along(self.speed),
+            travel: along(self.distance).map(px),
+        }
+    }
+}
+
 struct CompletedTap {
     position: Point<Pixels>,
     time: Instant,
@@ -621,23 +672,43 @@ impl TouchGestureRecognizer {
             tuning,
             state: TouchGestureState::Idle,
             momentum: None,
+            thrown: None,
             last_tap: None,
         }
     }
 
-    pub(crate) fn handle_event(
-        &mut self,
-        event: &TouchEvent,
-    ) -> SmallVec<[RecognizedTouchGesture; 2]> {
-        self.handle_event_at(event, Instant::now())
+    pub(crate) fn thrown(&self) -> Option<TouchThrow> {
+        self.thrown
     }
 
-    fn handle_event_at(
+    /// The flight of what is let go of at `velocity`: `None` when that is too
+    /// slow to throw anything.
+    fn flight(&self, velocity: Point<f32>) -> Option<Flight> {
+        let speed = (velocity.x.powi(2) + velocity.y.powi(2)).sqrt();
+        if speed < self.tuning.min_fling_velocity {
+            return None;
+        }
+        let direction = point(velocity.x / speed, velocity.y / speed);
+        let speed = speed.min(MAX_FLING_VELOCITY);
+        let duration = self.tuning.scroll_physics.fling_duration(speed);
+        if duration.is_zero() {
+            return None;
+        }
+        Some(Flight {
+            direction,
+            speed,
+            duration,
+            distance: self.tuning.scroll_physics.fling_distance(speed, duration),
+        })
+    }
+
+    pub(crate) fn handle_event_at(
         &mut self,
         event: &TouchEvent,
         now: Instant,
     ) -> SmallVec<[RecognizedTouchGesture; 2]> {
         let mut recognized = SmallVec::new();
+        self.thrown = None;
         match event.phase {
             TouchPhase::Started => {
                 let stopped = self.stop_momentum();
@@ -772,6 +843,7 @@ impl TouchGestureRecognizer {
                     self.state = TouchGestureState::LongPressing(touch);
                 }
                 TouchGestureState::TouchDragging(mut touch) if touch.id == event.id => {
+                    touch.velocity_tracker.push(now, event.position);
                     touch.last_position = event.position;
                     recognized.push(RecognizedTouchGesture::TouchDrag(TouchDragEvent {
                         phase: TouchPhase::Moved,
@@ -824,63 +896,45 @@ impl TouchGestureRecognizer {
                     )));
                 }
                 TouchGestureState::Panning { touch, axis } if touch.id == event.id => {
-                    // The release deliberately contributes no velocity
-                    // sample: it usually repeats the last movement's position
-                    // with a later timestamp, which would dilute the
-                    // estimate. But a release long after the last movement
-                    // means the finger had already stopped, so nothing
-                    // flings.
-                    let finger_stopped =
-                        touch
-                            .velocity_tracker
-                            .latest_sample_time()
-                            .is_none_or(|latest| {
-                                now.duration_since(latest) > VELOCITY_ASSUME_STOPPED_GAP
-                            });
-                    let mut velocity = if finger_stopped {
-                        Point::default()
-                    } else {
-                        touch.velocity_tracker.velocity()
-                    };
+                    let mut velocity = touch.release_velocity(now);
                     match axis {
                         Axis::Vertical => velocity.x = 0.,
                         Axis::Horizontal => velocity.y = 0.,
                     }
-                    let speed = (velocity.x.powi(2) + velocity.y.powi(2)).sqrt();
                     let mut release_delta = event.position - touch.emitted_position;
                     lock_delta_to_axis(&mut release_delta, axis);
-                    if speed >= self.tuning.min_fling_velocity {
-                        let direction = point(velocity.x / speed, velocity.y / speed);
-                        let speed = speed.min(MAX_FLING_VELOCITY);
-                        let duration = self.tuning.scroll_physics.fling_duration(speed);
-                        if !duration.is_zero() {
-                            let total_distance =
-                                self.tuning.scroll_physics.fling_distance(speed, duration);
-                            // Prediction may have left the content ahead of
-                            // the raw release position. Emitting that
-                            // correction here would visibly snap the content
-                            // backwards just as the fling launches, so fold
-                            // it into the fling instead: start the curve
-                            // already advanced by the overshoot, keeping the
-                            // total travel exact while staying monotonic.
-                            let overshoot = -(f32::from(release_delta.x) * direction.x
-                                + f32::from(release_delta.y) * direction.y);
-                            let emitted_distance = if overshoot > 0. && overshoot < total_distance {
-                                release_delta +=
-                                    point(px(direction.x * overshoot), px(direction.y * overshoot));
-                                overshoot
-                            } else {
-                                0.
-                            };
-                            self.momentum = Some(Momentum {
-                                position: touch.start_position,
-                                direction,
-                                speed,
-                                started_at: now,
-                                duration,
-                                emitted_distance,
-                            });
-                        }
+                    if let Some(flight) = self.flight(velocity) {
+                        let Flight {
+                            direction,
+                            speed,
+                            duration,
+                            distance,
+                        } = flight;
+                        // Prediction may have left the content ahead of
+                        // the raw release position. Emitting that
+                        // correction here would visibly snap the content
+                        // backwards just as the fling launches, so fold
+                        // it into the fling instead: start the curve
+                        // already advanced by the overshoot, keeping the
+                        // total travel exact while staying monotonic.
+                        let overshoot = -(f32::from(release_delta.x) * direction.x
+                            + f32::from(release_delta.y) * direction.y);
+                        let emitted_distance = if overshoot > 0. && overshoot < distance {
+                            release_delta +=
+                                point(px(direction.x * overshoot), px(direction.y * overshoot));
+                            overshoot
+                        } else {
+                            0.
+                        };
+                        self.thrown = Some(flight.thrown());
+                        self.momentum = Some(Momentum {
+                            position: touch.start_position,
+                            direction,
+                            speed,
+                            started_at: now,
+                            duration,
+                            emitted_distance,
+                        });
                     }
                     recognized.push(RecognizedTouchGesture::Scroll(scroll_event(
                         touch.start_position,
@@ -896,6 +950,8 @@ impl TouchGestureRecognizer {
                     }));
                 }
                 TouchGestureState::TouchDragging(touch) if touch.id == event.id => {
+                    let velocity = touch.release_velocity(now);
+                    self.thrown = self.flight(velocity).map(Flight::thrown);
                     recognized.push(RecognizedTouchGesture::TouchDrag(TouchDragEvent {
                         phase: TouchPhase::Ended,
                         start_position: touch.start_position,
@@ -935,7 +991,7 @@ impl TouchGestureRecognizer {
         recognized
     }
 
-    pub(crate) fn pending_long_press(&self) -> Option<(TouchId, Duration)> {
+    pub(crate) fn pending_long_press(&self, now: Instant) -> Option<(TouchId, Duration)> {
         let TouchGestureState::Pending {
             touch,
             deadline,
@@ -945,7 +1001,7 @@ impl TouchGestureRecognizer {
         else {
             return None;
         };
-        Some((touch.id, deadline.saturating_duration_since(Instant::now())))
+        Some((touch.id, deadline.saturating_duration_since(now)))
     }
 
     pub(crate) fn offer_long_press(&mut self, id: TouchId) -> Option<RecognizedTouchGesture> {
@@ -1037,11 +1093,7 @@ impl TouchGestureRecognizer {
     /// Advances post-fling momentum by one frame, returning the scroll step
     /// to dispatch, or `None` when no momentum is in progress. The final step
     /// carries [`TouchPhase::Ended`] to close the synthetic scroll stream.
-    pub(crate) fn tick_momentum(&mut self) -> Option<RecognizedTouchGesture> {
-        self.tick_momentum_at(Instant::now())
-    }
-
-    fn tick_momentum_at(&mut self, now: Instant) -> Option<RecognizedTouchGesture> {
+    pub(crate) fn tick_momentum_at(&mut self, now: Instant) -> Option<RecognizedTouchGesture> {
         let momentum = self.momentum.as_mut()?;
         let elapsed = now.duration_since(momentum.started_at);
         let distance = self
@@ -2247,11 +2299,17 @@ mod tests {
     fn long_press_offer_is_one_shot_and_specific_to_pending_touch() {
         let mut recognizer = TouchGestureRecognizer::new(GestureTuning::default());
         let touch = TouchId(1);
-        recognizer.handle_event(&touch_event(touch, TouchPhase::Started, 0., 0.));
+        recognizer.handle_event_at(
+            &touch_event(touch, TouchPhase::Started, 0., 0.),
+            Instant::now(),
+        );
 
         assert!(
             recognizer
-                .handle_event(&touch_event(TouchId(2), TouchPhase::Moved, 20., 0.))
+                .handle_event_at(
+                    &touch_event(TouchId(2), TouchPhase::Moved, 20., 0.),
+                    Instant::now()
+                )
                 .is_empty()
         );
         assert!(recognizer.offer_long_press(TouchId(2)).is_none());
@@ -2279,16 +2337,25 @@ mod tests {
     fn claimed_long_press_emits_cancelled_for_its_touch_only() {
         let mut recognizer = TouchGestureRecognizer::new(GestureTuning::default());
         let touch = TouchId(1);
-        recognizer.handle_event(&touch_event(touch, TouchPhase::Started, 4., 5.));
+        recognizer.handle_event_at(
+            &touch_event(touch, TouchPhase::Started, 4., 5.),
+            Instant::now(),
+        );
         assert!(recognizer.offer_long_press(touch).is_some());
         recognizer.resolve_long_press(true);
 
         assert!(
             recognizer
-                .handle_event(&touch_event(TouchId(2), TouchPhase::Cancelled, 9., 9.))
+                .handle_event_at(
+                    &touch_event(TouchId(2), TouchPhase::Cancelled, 9., 9.),
+                    Instant::now()
+                )
                 .is_empty()
         );
-        let cancelled = recognizer.handle_event(&touch_event(touch, TouchPhase::Cancelled, 6., 7.));
+        let cancelled = recognizer.handle_event_at(
+            &touch_event(touch, TouchPhase::Cancelled, 6., 7.),
+            Instant::now(),
+        );
         let [RecognizedTouchGesture::LongPress(cancelled)] = cancelled.as_slice() else {
             panic!("expected cancelled long press, got {cancelled:?}");
         };
@@ -2302,11 +2369,14 @@ mod tests {
         for phase in [TouchPhase::Ended, TouchPhase::Cancelled] {
             let mut recognizer = TouchGestureRecognizer::new(GestureTuning::default());
             let touch = TouchId(1);
-            recognizer.handle_event(&touch_event(touch, TouchPhase::Started, 4., 5.));
+            recognizer.handle_event_at(
+                &touch_event(touch, TouchPhase::Started, 4., 5.),
+                Instant::now(),
+            );
 
             assert!(
                 recognizer
-                    .handle_event(&touch_event(TouchId(2), phase, 9., 9.))
+                    .handle_event_at(&touch_event(TouchId(2), phase, 9., 9.), Instant::now())
                     .is_empty()
             );
             assert!(recognizer.offer_long_press(touch).is_some());
@@ -2318,9 +2388,18 @@ mod tests {
         let mut recognizer = TouchGestureRecognizer::new(GestureTuning::default());
         let completed_touch = TouchId(1);
         let replacement_touch = TouchId(2);
-        recognizer.handle_event(&touch_event(completed_touch, TouchPhase::Started, 0., 0.));
-        recognizer.handle_event(&touch_event(completed_touch, TouchPhase::Cancelled, 0., 0.));
-        recognizer.handle_event(&touch_event(replacement_touch, TouchPhase::Started, 5., 5.));
+        recognizer.handle_event_at(
+            &touch_event(completed_touch, TouchPhase::Started, 0., 0.),
+            Instant::now(),
+        );
+        recognizer.handle_event_at(
+            &touch_event(completed_touch, TouchPhase::Cancelled, 0., 0.),
+            Instant::now(),
+        );
+        recognizer.handle_event_at(
+            &touch_event(replacement_touch, TouchPhase::Started, 5., 5.),
+            Instant::now(),
+        );
 
         assert!(recognizer.offer_long_press(completed_touch).is_none());
         assert!(recognizer.offer_long_press(replacement_touch).is_some());

@@ -8,27 +8,26 @@
 //! sheet going draws what it drew open and takes no press.
 //!
 //! A finger drags the shell's sheets down (UIKit's sheets, gorhom's pan
-//! down to close): the panel follows it, and let go past half its height,
-//! its speed counted as a swipe back's is ([`swipe::crosses`]), it goes on
+//! down to close), from anywhere no list in them has room to scroll back
+//! (`PanWay::Down`): the panel follows it, and let go where a list thrown as
+//! fast would stand past half its height (`Window::touch_throw`), it goes on
 //! down at that speed and closes, else it springs back up. Under Reduce
 //! Motion nothing follows the finger; a release that goes closes it, a
 //! fade. A sheet with a field sits on the keyboard: the bottom inset it is
 //! padded by is the keyboard's while one is up.
 
+use super::Root;
 use super::look::{self, Palette};
-use super::{Root, swipe};
 use ducktape_host::a11y::Control as _;
 use ducktape_host::locale::Words;
 use ducktape_host::motion::{self, Tween};
 use gpui_kit::{
-    AnyElement, App, Context, Div, FontWeight, Hsla, InteractiveElement as _, IntoElement,
+    AnyElement, App, Context, Div, FontWeight, Hsla, InteractiveElement as _, IntoElement, PanWay,
     ParentElement as _, Pixels, Role, ScrollEvent, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, TouchPhase, canvas, div, px, svg,
+    StatefulInteractiveElement as _, Styled as _, TouchPhase, TouchThrow, canvas, div, px, svg,
 };
-use rt::time::Instant;
 use std::cell::Cell;
 use std::rc::Rc;
-use std::time::Duration;
 
 /// A sheet the shell has open over the screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -142,13 +141,13 @@ pub fn frame(
         return scrim.child(panel).into_any_element();
     }
     if at.drags {
-        let pan = |begins| {
-            cx.listener(move |root: &mut Root, event: &ScrollEvent, _, cx| {
-                root.sheet_panned(event, begins, cx)
+        let pan = || {
+            cx.listener(|root: &mut Root, event: &ScrollEvent, window, cx| {
+                root.sheet_panned(event, window.touch_throw(), cx)
             })
         };
-        panel = panel.on_scroll(pan(true));
-        scrim = scrim.on_scroll(pan(false));
+        panel = panel.on_pan(PanWay::Down, pan());
+        scrim = scrim.on_pan(PanWay::Down, pan());
     }
     scrim = scrim
         .occlude()
@@ -248,97 +247,55 @@ fn inked_row(
     row
 }
 
-const SAMPLE: Duration = Duration::from_millis(16);
-
-const RESTED: Duration = Duration::from_millis(40);
-
 /// A finger dragging the sheet: how far down it has come from where the
-/// drag began (points; up is less), its speed down (points per second)
-/// over the last stretch of at least [`SAMPLE`], where that stretch
-/// began, and when it last moved.
+/// drag began (points; up is less).
 #[derive(Clone, Copy, Debug)]
 pub struct Drag {
     down: f32,
-    speed: f32,
-    sampled: (Instant, f32),
-    moved: Instant,
-}
-
-impl Drag {
-    fn new(down: f32, now: Instant) -> Self {
-        Self {
-            down,
-            speed: 0.,
-            sampled: (now, down),
-            moved: now,
-        }
-    }
-
-    fn step(&mut self, step: f32, now: Instant) {
-        self.down += step;
-        if step != 0. {
-            self.moved = now;
-        }
-        let (then, from) = self.sampled;
-        let gone = now.saturating_duration_since(then);
-        if gone >= SAMPLE {
-            self.speed = (self.down - from) / gone.as_secs_f32();
-            self.sampled = (now, self.down);
-        }
-    }
-
-    fn thrown(&self, now: Instant) -> f32 {
-        match now.saturating_duration_since(self.moved) > RESTED {
-            true => 0.,
-            false => self.speed,
-        }
-    }
 }
 
 impl Root {
     pub(super) fn sheet_panned(
         &mut self,
         event: &ScrollEvent,
-        begins: bool,
+        thrown: Option<TouchThrow>,
         cx: &mut Context<Self>,
     ) {
         let step = f32::from(event.delta.pixel_delta(px(1.)).y);
-        let now = motion::now(cx);
         match (event.touch_phase, self.sheet_drag.as_mut()) {
             (TouchPhase::Started, _) => {
                 let up = self
                     .drawn_sheet
                     .as_ref()
                     .is_some_and(|shown| !shown.leaving);
-                if begins && up && step > 0. && !self.sheet_scrolled(cx) {
-                    self.sheet_drag = Some(Drag::new(step, now));
+                if up && step > 0. {
+                    self.sheet_drag = Some(Drag { down: step });
                     cx.notify();
                 }
             }
             (TouchPhase::Moved, Some(drag)) => {
-                drag.step(step, now);
+                drag.down += step;
                 cx.notify();
             }
             (TouchPhase::Ended, Some(drag)) => {
                 drag.down += step;
-                self.sheet_let_go(true, cx);
+                self.sheet_let_go(true, thrown, cx);
             }
-            (TouchPhase::Cancelled, Some(_)) => self.sheet_let_go(false, cx),
+            (TouchPhase::Cancelled, Some(_)) => self.sheet_let_go(false, None, cx),
             (TouchPhase::Moved | TouchPhase::Ended | TouchPhase::Cancelled, None) => {}
         }
     }
 
-    fn sheet_scrolled(&self, cx: &App) -> bool {
-        self.sheet == Some(Sheet::Switch) && self.join.read(cx).scroll.offset().y < px(0.)
-    }
-
-    fn sheet_let_go(&mut self, goes: bool, cx: &mut Context<Self>) {
+    fn sheet_let_go(&mut self, goes: bool, thrown: Option<TouchThrow>, cx: &mut Context<Self>) {
         let Some(drag) = self.sheet_drag.take() else {
             return;
         };
         let height = self.sheet_height.get().map_or(1., f32::from).max(1.);
-        let (down, speed) = (drag.down.max(0.), drag.thrown(motion::now(cx)));
-        let closes = goes && swipe::crosses(down, speed, height);
+        let down = drag.down.max(0.);
+        let (speed, travel) = thrown.map_or((0., 0.), |thrown| {
+            (thrown.velocity.y, f32::from(thrown.travel.y))
+        });
+        let closes = goes && down + travel > height / 2.;
         let from = 1. - (down / height).min(1.);
         if closes {
             self.close_sheet(cx);

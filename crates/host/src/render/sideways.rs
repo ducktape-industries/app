@@ -1,6 +1,7 @@
 //! What takes a sideways drag itself in a tree's last draw, the frames it drew included, for the
 //! phone's swipe from anywhere: a sideways scroller takes the ways it has room left to scroll, a node
-//! hearing the wheel (a finger's pan) the way its `pans` declares, either way when it declares none.
+//! hearing the wheel (a finger's pan) the way its `pans` declares, either way when it declares none,
+//! as does a resize handle that is dragged sideways (`sensors.rs`).
 //! And what hears a pinch, for the two fingers the phone's launcher reads.
 use super::*;
 use gpui_kit::Overflow;

@@ -215,6 +215,7 @@ fn wheel_for(
                     restrict_to_axis: true,
                     concurrent: false,
                     pans: false,
+                    grows: false,
                 });
             });
         },

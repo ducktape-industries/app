@@ -196,18 +196,20 @@ fn a_finger_that_lands_while_a_pulls_glide_goes_on_can_tap(cx: &mut gpui_kit::Te
         (2, Started, 150.),
         (2, Ended, 150.),
     ];
-    row.native.update(|window, cx| {
-        for (finger, phase, x) in flick_then_tap {
-            let touch = gpui_kit::TouchEvent {
-                id: gpui_kit::TouchId(finger),
-                phase,
-                position: point(px(x), px(20.)),
-                predicted_position: None,
-                force: None,
-            };
+    for (finger, phase, x) in flick_then_tap {
+        let a_frame = std::time::Duration::from_millis(8);
+        row.native.executor().advance_clock(a_frame);
+        let touch = gpui_kit::TouchEvent {
+            id: gpui_kit::TouchId(finger),
+            phase,
+            position: point(px(x), px(20.)),
+            predicted_position: None,
+            force: None,
+        };
+        row.native.update(|window, cx| {
             let _ = window.dispatch_event(touch.to_platform_input(), cx);
-        }
-    });
+        });
+    }
     row.native.run_until_parked();
     let by: f32 = row.heard.take().iter().map(|(_, x, _)| x).sum();
     assert!(by < -50., "the row heard its pull: {by}");

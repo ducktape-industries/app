@@ -391,8 +391,8 @@ pub struct ViewTree {
     /// live session they open tracks on (none for a tree no view seats).
     calls: call::Calls,
     live: Option<crate::runtime::HostLive>,
-    /// A resize handle's press position while its drag lasts.
-    drags: HashMap<AuthoredPath, Point<Pixels>>,
+    /// What holds a resize handle, and where, while its drag lasts.
+    drags: HashMap<AuthoredPath, sensors::Grasp>,
     holding: Option<sensors::Holding>,
     sizing: Option<(u64, wire::HoldAxis, f32)>,
     light: Option<wire::Light>,
@@ -411,10 +411,9 @@ pub struct ViewTree {
     sheets: HashMap<AuthoredPath, sheet::SheetState>,
     sheet_portal: deferred::Portal,
     /// Under touch, a sheet the view dropped, going down as it was drawn;
-    /// and while it is walked, how far in it is, its height, whether it
-    /// slides (`sheet.rs`).
+    /// and while it is walked, how much of it is drawn (`sheet.rs`).
     leaving: Option<sheet::Leaving>,
-    leaving_at: Option<(f32, Pixels, bool)>,
+    leaving_at: Option<sheet::Stance>,
     /// The body the view is laid out in, as its seat last told the view
     /// (`Event::Viewport`): its width class docks a sheet or centres it.
     /// `None` before a seat tells it (a tree drawn alone): the window's.
