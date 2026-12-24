@@ -183,22 +183,28 @@ Published sources and the Apache-2.0 license retained.
   rate. `Window::with_motion` (paint phase; `PlayedExt::played` for an element) records what its
   closure paints as a `PaintMotion` of the frame's `Scene`: a round, a delay, a pose at each
   point of the round (`PaintPose`: a transformation, an opacity, one solid colour shown for
-  another wherever it is painted inside, another tile for a picture) and the box it stays within. At each display frame with nothing else to draw,
-  `Scene::advance` moves those primitives where they lie and the window presents: no render, no
-  layout, no paint, and no present when nothing moved (a stepped pose between two steps). A
+  another wherever it is painted inside, another tile for a picture) and the box it stays within.
+  With nothing else to draw, `Scene::advance` moves those primitives where they lie and the window
+  presents: no render, no layout, no paint, and no present when nothing moved (a stepped pose
+  between two steps). What moves smoothly is shown thirty times a second (`SHOWN_A_SECOND`) and
+  never at the display's rate, because a present is the whole window drawn again: at a phone's
+  120 Hz one small mark beside an agent at work had the phone draw its whole screen 120 times a
+  second for as long as the agent worked. A
   cached view's replayed paint keeps its motions, every motion shares the app's animation clock
   (so one that appears joins the round under way, and its delay is where in the round it stands),
   what lies outside its clip plays nothing, an inactive window or a hot machine limits its frames,
   and Reduce Motion draws the start of the round of every motion not marked `essential`. Layout
   and hit testing stay at rest, and a surface does not move. A motion that only moves from step to
   step says so (`MotionRound::Even`, or `Kept` where something else keeps the steps, as a moving
-  picture does): while everything a window plays is stepped, the window asks for no frame
-  and keeps one timer for the next step (`Window::settle_motion`), so a blinking caret costs a
-  present a step and no display link in between. `App::motion_clock` is the clock they share, for
+  picture does). The window asks for no frame and keeps one timer for the next moment something it
+  plays moves (`Window::settle_motion`), so a blinking caret costs a present a step and no display
+  link in between, and marks that move smoothly keep to the same moments of the clock, however many
+  stand. `App::motion_clock` is the clock they share, for
   a round that starts at a moment of its own; one that starts as it is laid out or painted takes
   `Window::draw_clock`, the one time the whole draw is posed at. `Window::simulate_motion` is a display frame in a
-  test, and `VisualTestContext::simulate_scheduled_frame` one the window asked for. Test:
-  ducktape's host `a_caret_blinks_and_its_view_renders_nothing`.
+  test, and `VisualTestContext::simulate_scheduled_frame` one the window asked for. Tests:
+  ducktape's host `a_caret_blinks_and_its_view_renders_nothing` and
+  `a_repeating_motion_shows_thirty_frames_a_second_and_wakes_no_pane`.
 - **A frame limit paces what animates, and never a change.** An inactive window and a hot machine
   space the frames of what animates (`WindowOptions::inactive_frame_interval`, 60 a second under
   `ThermalState::Serious`). The published window spaced its every frame while a next-frame callback

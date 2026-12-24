@@ -3774,12 +3774,10 @@ impl Window {
         moved
     }
 
-    /// Asks for the display's frames while something it plays moves on each of them, and sleeps
-    /// until the next step when everything it plays is stepped.
+    /// Asks for no frame of the display until something the scene plays is due to be shown moving.
     fn settle_motion(&mut self, cx: &App) {
-        let rests = self.rendered_frame.scene.rests_for();
-        self.has_motion.set(rests.is_some_and(|rest| rest.is_zero()));
-        self.motion_step = rests.filter(|rest| !rest.is_zero()).map(|rest| {
+        self.has_motion.set(false);
+        self.motion_step = self.rendered_frame.scene.rests_for().map(|rest| {
             self.spawn(cx, async move |cx| {
                 cx.background_executor().timer(rest).await;
                 cx.update(|window, _| window.step_motion()).ok();

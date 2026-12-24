@@ -111,12 +111,25 @@ impl PaintPose {
     }
 }
 
+/// How often a scene shows what it plays, however fast the display. A mark it plays stands for as
+/// long as what it tells of, and showing it is the whole window drawn again.
+const SHOWN_A_SECOND: u128 = 30;
+
+/// How long until a scene next shows what moves smoothly: the moments are the clock's own, so many
+/// marks are shown moving in the same frame.
+fn until_shown(clock: Duration) -> Duration {
+    let (now, second) = (clock.as_nanos(), Duration::from_secs(1).as_nanos());
+    let next = now * SHOWN_A_SECOND / second + 1;
+    let until = (second * next).div_ceil(SHOWN_A_SECOND) - now;
+    Duration::from_nanos(until as u64)
+}
+
 /// How a [`PaintMotion`] goes through its round. A round in steps moves only from one step to the
 /// next: the pose is asked at the step's place among them (the third of four at 0.5), and the
 /// window sleeps while it stands.
 #[derive(Clone)]
 pub enum MotionRound {
-    /// Moving on every frame, this long.
+    /// Moving each time the scene shows what it plays, this long.
     Smooth(Duration),
     /// This long, in so many equal steps.
     Even(Duration, NonZeroU32),
@@ -134,7 +147,7 @@ impl MotionRound {
         let lasts = lasts.as_nanos().max(1);
         let into = (clock.as_nanos() + lasts - delay.as_nanos() % lasts) % lasts;
         let Some(steps) = steps else {
-            return (into as f64 / lasts as f64, Some(Duration::ZERO));
+            return (into as f64 / lasts as f64, Some(until_shown(clock)));
         };
         let step = into * steps / lasts;
         let until = (lasts * (step + 1)).div_ceil(steps);
@@ -166,8 +179,7 @@ impl PaintMotion {
         (self.pose)(round as f32)
     }
 
-    /// How long it stays where it stands at `clock`: no time at all when it moves on every frame,
-    /// and nothing when time alone does not move it on.
+    /// How long it stays where it stands at `clock`, and nothing when time alone does not move it on.
     fn rests_for(&self, clock: Duration) -> Option<Duration> {
         let (_, rests) = self.round.at(clock, self.delay);
         rests
@@ -233,8 +245,7 @@ impl Scene {
         self.clock
     }
 
-    /// How long until something it plays moves: no time at all while one moves on every frame,
-    /// and nothing when time alone moves nothing it plays.
+    /// How long until something it plays moves, and nothing when time alone moves nothing it plays.
     pub(crate) fn rests_for(&self) -> Option<Duration> {
         let playing = self.moving.iter().flat_map(|moving| &moving.motions);
         playing

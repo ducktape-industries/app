@@ -138,8 +138,10 @@ A mark that repeats for as long as it stands (the loading circle,
 `status_bar::pulse`; a network's mark in its place while the network is asked
 for, `render::breathing`; the phone's ring round a program being prepared)
 is painted under a motion the window's scene plays (`PlayedExt::played`,
-`Window::with_motion`, `vendor/gpui-pre/README.ducktape.md`): each display
-frame moves that mark's primitives and presents, and no layer renders. A
+`Window::with_motion`, `vendor/gpui-pre/README.ducktape.md`): thirty times a
+second, whatever the display's rate and however many marks stand, the window
+moves their primitives and presents, and no layer renders. The rate is held
+there because a present draws the whole window again. A
 new mark that repeats is played the same way, never by a notify a frame:
 `clippy.toml` refuses gpui's own repeating animation and the kit's marks
 built on it.

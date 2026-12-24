@@ -129,8 +129,8 @@ fn mark(pose: wire::Pose, curve: wire::Curve) -> wire::Node {
     })
 }
 
-/// One second of a 120 Hz display: how often the pane was woken, and in how many frames
-/// something on it moved.
+/// One second of a 120 Hz display: how often the pane was woken, and how many frames its window
+/// asked for and showed.
 fn a_second(
     tree: &gpui_kit::Entity<ViewTree>,
     native: &mut gpui_kit::VisualTestContext,
@@ -145,23 +145,27 @@ fn a_second(
     native
         .update(|_, cx| cx.observe(tree, move |_, _| counted.set(counted.get() + 1)))
         .detach();
-    let mut moved = 0;
-    for _ in 0..120 {
-        native
-            .executor()
-            .advance_clock(std::time::Duration::from_micros(8334));
-        native.run_until_parked();
-        native.update(|window, cx| {
-            window.simulate_next_frame(cx);
-            moved += usize::from(window.simulate_motion(cx));
-        });
-    }
-    native.run_until_parked();
-    (woken.get(), moved)
+    native.update(|window, _| window.activate_window());
+    let display_frames = |count: usize| {
+        let before = native.frames_presented();
+        for _ in 0..count {
+            native
+                .executor()
+                .advance_clock(std::time::Duration::from_micros(8334));
+            native.run_until_parked();
+            native.simulate_scheduled_frame();
+        }
+        native.frames_presented() - before
+    };
+    display_frames(4);
+    let shown = display_frames(120);
+    (woken.get(), shown)
 }
 
 #[gpui_kit::test]
-fn a_repeating_motion_plays_without_its_pane_waking(cx: &mut gpui_kit::TestAppContext) {
+fn a_repeating_motion_shows_thirty_frames_a_second_and_wakes_no_pane(
+    cx: &mut gpui_kit::TestAppContext,
+) {
     cx.update(gpui_kit::init);
     let poses = [
         (
@@ -203,14 +207,44 @@ fn a_repeating_motion_plays_without_its_pane_waking(cx: &mut gpui_kit::TestAppCo
             let tree = window.root(cx).unwrap();
             let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
             native.update(crate::render::refresh_and_draw);
-            let (woken, moved) = a_second(&tree, &mut native);
+            let (woken, shown) = a_second(&tree, &mut native);
             assert_eq!(woken, 0, "{name} {steps:?}: the pane woke");
-            match steps {
-                None => assert_eq!(moved, 120, "{name}: every frame moves it"),
-                Some(_) => assert!((9..=11).contains(&moved), "{name}: {moved} steps in 1 s"),
-            }
+            let due = match steps {
+                None => 29..=31,
+                Some(_) => 9..=11,
+            };
+            assert!(due.contains(&shown), "{name} {steps:?}: {shown} in 1 s");
         }
     }
+}
+
+#[gpui_kit::test]
+fn marks_of_different_rounds_are_shown_in_the_same_frames(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(gpui_kit::init);
+    let marks = [800, 1000, 900, 620, 700].map(|lasts| {
+        let turns = wire::Pose {
+            rotate_turns: Some(1.),
+            ..Default::default()
+        };
+        let mut node = mark(turns, wire::Curve::default());
+        let wire::Node::Container(own) = &mut node else {
+            unreachable!("a mark is a container");
+        };
+        own.id = Some(named_id(&format!("mark-{lasts}")));
+        let own = own.interactivity.as_mut().unwrap();
+        let round = own.motion.as_mut().unwrap().repeat.as_mut().unwrap();
+        round.timing.duration_ms = lasts;
+        node
+    });
+    let window = cx.open_window(size(px(300.), px(200.)), |_, _| {
+        ViewTree::new(container("root", marks))
+    });
+    let tree = window.root(cx).unwrap();
+    let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+    native.update(crate::render::refresh_and_draw);
+    let (woken, shown) = a_second(&tree, &mut native);
+    assert_eq!(woken, 0);
+    assert!((29..=31).contains(&shown), "{shown} in 1 s");
 }
 
 #[gpui_kit::test]
@@ -395,7 +429,9 @@ fn a_repeat_plays_on_in_a_pane_the_window_reuses(cx: &mut gpui_kit::TestAppConte
             "it plays on from the reused paint"
         );
     }
-    assert_eq!(a_second(&tree, &mut native), (0, 120));
+    let (woken, shown) = a_second(&tree, &mut native);
+    assert_eq!(woken, 0);
+    assert!((29..=31).contains(&shown), "{shown} in 1 s");
 }
 
 #[gpui_kit::test]
