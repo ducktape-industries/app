@@ -14,7 +14,7 @@ use commonware_cryptography::ed25519::{PrivateKey, PublicKey};
 use commonware_runtime::{Runner as _, Supervisor as _, tokio as runtime};
 use ducktape_locale::{Phrase, phrase};
 pub use halo::Unmet;
-use halo::{Class, Halo, Lane, Seat, UNNUMBERED, Udp};
+use halo::{Class, Door, Halo, Lane, Seat, UNNUMBERED, Udp};
 use node_seal::reach::{Access, Coordinator};
 use noded_client::ways;
 use noded_client::words::{Told, because, own, why};
@@ -223,7 +223,7 @@ async fn reaching(
                 held.remove(&reached.base);
                 let context = context.child("reach").with_attribute("node", named);
                 let (identity, again) = (identity.clone(), reached.again.clone());
-                let kept = kept(context, identity, known, opened, again, socket, report);
+                let kept = kept(context, identity, known, opened, again, sockets, report);
                 reached.task = Some(tokio::spawn(kept));
                 held.insert(reached.base.clone(), reached);
             }
@@ -244,8 +244,19 @@ async fn reaching(
     }
 }
 
-fn socket() -> io::Result<Udp> {
-    Ok(std::net::UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?.into())
+/// What a halo of this device links over: its socket, and the door that dials and is dialed by IPv6.
+struct Sockets {
+    udp: Udp,
+    door: Option<Door>,
+}
+
+fn sockets() -> io::Result<Sockets> {
+    let udp = std::net::UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?;
+    let door = halo::door::beside(udp.local_addr()?)?;
+    Ok(Sockets {
+        udp: udp.into(),
+        door: door.map(Door::from),
+    })
 }
 
 /// The one lane this device opens, by its name: a node tells the number it goes by there. A halo
@@ -272,7 +283,7 @@ async fn kept(
     mut known: watch::Receiver<Node>,
     mut opened: mpsc::UnboundedReceiver<Opening>,
     again: Arc<Notify>,
-    socket: impl Fn() -> io::Result<Udp>,
+    sockets: impl Fn() -> io::Result<Sockets>,
     report: watch::Sender<Reaching>,
 ) {
     let (latest, learned) = (known.clone(), known.clone());
@@ -280,7 +291,7 @@ async fn kept(
     let mut another = move || {
         turn += 1;
         let context = context.child("halo").with_attribute("turn", turn);
-        socket().and_then(|udp| started(&context, &identity, &latest.borrow(), udp))
+        sockets().and_then(|on| started(&context, &identity, &latest.borrow(), on))
     };
     let mut nth = 0;
     let mut begun = another();
@@ -356,7 +367,7 @@ fn started(
     context: &runtime::Context,
     identity: &PrivateKey,
     node: &Node,
-    udp: Udp,
+    on: Sockets,
 ) -> io::Result<Started> {
     let key = PublicKey::decode(Copying(node.access.node.as_slice())).map_err(|_| {
         let said = phrase(
@@ -367,7 +378,8 @@ fn started(
     })?;
     let config = halo::Config {
         egress_bytes_per_sec: None,
-        udp,
+        udp: on.udp,
+        door: on.door,
         connections: Arc::default(),
         reach: halo::Https::shared(),
         queues: halo::Queues::default(),
@@ -422,16 +434,20 @@ async fn tended(
                 return;
             }
         }
-        report.send_replace(Reaching::Linked);
         halo.coordinate(Vec::new());
+        let mut coordinators = asking.coordinators;
         loop {
             tokio::select! {
                 () = halo.unlinked(node) => break,
+                () = met_again(halo, node, &coordinators, report) => {}
                 Ok(()) = known.changed() => {
                     *nth = 0;
-                    halo.prove(node, known.borrow_and_update().proofs.first().cloned());
+                    let learned = known.borrow_and_update();
+                    halo.prove(node, learned.proofs.first().cloned());
+                    coordinators.clone_from(&learned.access.coordinators);
                 }
             }
+            halo.coordinate(Vec::new());
         }
         report.send_replace(Reaching::Seeking);
     }
@@ -476,6 +492,35 @@ async fn met(
         }
         let named = unmet.iter().map(|(key, step)| (at(key), *step));
         report.send_replace(Reaching::Unmet(named.collect()));
+        let _ = changes.changed().await;
+    }
+}
+
+async fn met_again(
+    halo: &Halo,
+    node: &PublicKey,
+    coordinators: &[Coordinator],
+    report: &watch::Sender<Reaching>,
+) {
+    let mut strayed = std::pin::pin!(halo.strayed(node));
+    tokio::select! {
+        biased;
+        () = &mut strayed => {}
+        () = std::future::ready(()) => {
+            report.send_if_modified(|now| {
+                std::mem::replace(now, Reaching::Linked) != Reaching::Linked
+            });
+            strayed.await;
+        }
+    }
+    report.send_replace(Reaching::Seeking);
+    halo.coordinate(seats(coordinators));
+    loop {
+        let mut changes = halo.link_changes(node);
+        changes.borrow_and_update();
+        if halo.sought(node).await.is_ok() {
+            return;
+        }
         let _ = changes.changed().await;
     }
 }

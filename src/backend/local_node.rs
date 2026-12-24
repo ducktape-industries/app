@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
-use ducktape_host::contract::{Fetched, Founded, Kept, LocalNode, NodeEnd, Release, Started};
+use ducktape_host::contract::{Door, Fetched, Founded, Kept, LocalNode, NodeEnd, Release, Started};
 use ducktape_host::locale::{Both, Phrase, Words, phrase};
 use ducktape_teardown::Found;
 use ducktape_updater::node::{NodeBinary, node_binary};
@@ -213,6 +213,13 @@ impl LocalNode for Released {
 
     fn node_key(&self, workspace: &Path) -> PathBuf {
         node_home::Workspace::at(workspace).identity_path()
+    }
+
+    fn door(&self, address: String, settled: bool) -> rt::Fut<'static, Option<Door>> {
+        Box::pin(async move {
+            let node = ducktape_host::backend::address_client(address);
+            Door::said(node.halo_door(settled).await.ok()??)
+        })
     }
 }
 

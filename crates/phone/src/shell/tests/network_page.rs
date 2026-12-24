@@ -3,9 +3,10 @@
 use super::*;
 use ducktape_host::backend::{NodeStatus, RecentEndpoint};
 use ducktape_host::session::tests::{source, status};
-use ducktape_host::session::{Chain, SessionState, StatusSource};
+use ducktape_host::session::{Chain, Direct, SessionState, StatusSource};
 use futures::FutureExt as _;
 use join::tests::until;
+use noded_client::wire::{HaloDoor, OnRouter};
 use std::cell::RefCell;
 
 const NORTH: &str = "http://127.0.0.1:1";
@@ -297,6 +298,60 @@ fn the_node_in_use_opens_the_view_of_the_validators_role(cx: &mut TestAppContext
     click(NORTHS, cx);
     click(NORTH_ROW, cx);
     assert!(matches!(page(&root, cx), Page::Program(NODES, _)));
+}
+
+#[gpui_kit::test]
+fn the_node_in_use_says_how_this_phone_reaches_it_and_what_its_router_did(cx: &mut TestAppContext) {
+    const UNADDRESSED: &str = "https://ab.cd.invalid";
+    const LINK: &str = "network/link";
+    const ROUTER: &str = "network/router";
+    let (root, shared, cx) = on_north(cx);
+    let node = RecentEndpoint {
+        network: "north".into(),
+        url: UNADDRESSED.into(),
+        genesis: Some([1; 32]),
+        ..Default::default()
+    };
+    (shared.known).update(cx, |known, cx| known.note(node, None, cx));
+    let asked = Rc::new(Cell::new(0));
+    let count = asked.clone();
+    let door = move || {
+        count.set(count.get() + 1);
+        let router = OnRouter::Open { port: 40_001 };
+        let door = HaloDoor {
+            port: 50_060,
+            router: abi::open::Open::of(&router),
+        };
+        async move { Ok(Some(door)) }.boxed_local()
+    };
+    (shared.session).update(cx, |session, _| session.door_through(door));
+    let reached = |url: &str, direct: Option<Direct>, cx: &mut VisualTestContext| {
+        let state = SessionState {
+            connected_rpc: url.into(),
+            direct,
+            ..session(&shared, cx)
+        };
+        (shared.session).update(cx, |session, cx| session.seed(state, cx));
+        run_out(cx);
+        [LINK, ROUTER].map(|id| drawn(id, cx))
+    };
+    reached(UNADDRESSED, Some(Direct::Absent), cx);
+    click(NORTHS, cx);
+    let unheard = reached(UNADDRESSED, Some(Direct::Absent), cx);
+    assert_eq!((unheard, asked.get()), ([true, false], 0));
+    root.update(cx, |root, cx| root.back(cx));
+    run_out(cx);
+    reached(UNADDRESSED, Some(Direct::Open), cx);
+    click(NORTHS, cx);
+    until(cx, |cx| drawn(ROUTER, cx));
+    assert_eq!(asked.get(), 1, "opening the page asks the node once");
+    let gone = reached(UNADDRESSED, Some(Direct::Barred), cx);
+    assert_eq!(gone, [true, true], "what the node last said went with it");
+    let none = reached(UNADDRESSED, None, cx);
+    assert_eq!(none, [false, false], "a node reached by no link of its own");
+    let answers_at_its_address = reached(NORTH, Some(Direct::Barred), cx);
+    assert_eq!(answers_at_its_address, [false, false]);
+    assert_eq!(reached(NORTH, Some(Direct::Open), cx), [true, false]);
 }
 
 #[gpui_kit::test]

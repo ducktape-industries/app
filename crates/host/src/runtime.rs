@@ -48,7 +48,9 @@ mod view;
 #[cfg(feature = "call")]
 pub(crate) use kernel::live::Subscribed;
 pub use kernel::live::{HostLive, HostPublication, HostSubscription, TrackHeard};
-pub use kernel::{Sent, artifact, civil, day, local_offset, send_landed, set_debug, set_in_front};
+pub use kernel::{
+    Sent, artifact, civil, day, local_offset, minute, send_landed, set_debug, set_in_front,
+};
 pub use kernel::{StandingAnswer, Writes, standing_answer, writes};
 // the web view cleans a page's title as a window's (render/web.rs), the
 // av pieces a device's name (render/av.rs)

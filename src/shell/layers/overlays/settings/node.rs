@@ -1,12 +1,14 @@
 //! Settings › Networks' section for this computer's node of a network, which the app runs apart
-//! from itself (its state, Stop, Restart or what brings it back, and why it failed), and the switch that has the
-//! OS open the app at login.
+//! from itself (its state, Stop, Restart or what brings it back, why it failed, and the port devices come in
+//! by from outside), and the switch that has the OS open the app at login.
 use super::networks::eyebrow;
 use super::setting;
 use crate::shell::ink::{self, Ink, sans};
+use ducktape_host::contract::Door;
 use ducktape_host::locale::{Both, Tongue, Words};
 use ducktape_host::session::{Down, LocalNodes, LocalNodesShown, NodeRun, StopWhy};
 use gpui_kit::*;
+use noded_client::wire::OnRouter;
 use std::path::{Path, PathBuf};
 
 const LOGIN: Both<&str> = Both::new("Open Ducktape at login", "로그인할 때 Ducktape 열기");
@@ -94,6 +96,7 @@ pub(super) fn section(
     workspace: &Path,
     run: &NodeRun,
     down: Option<&Down>,
+    door: Option<&Door>,
     ink: &Ink,
     t: Tongue,
 ) -> Div {
@@ -150,7 +153,96 @@ pub(super) fn section(
         let more = failure.more(t).into_iter();
         rows.extend(more.map(|more| sans(400, 13.).text_color(ink.muted).py(px(8.)).child(more)));
     }
+    rows.extend(door.map(|door| way_in(door, ink, t)));
     div().flex().flex_col().children(rows)
+}
+
+fn way_in(door: &Door, ink: &Ink, t: Tongue) -> Div {
+    let color = match door.router {
+        OnRouter::Asking => ink.muted,
+        _ => ink.ink,
+    };
+    let (title, details) = said_of(door, t);
+    let line = |said: Words| sans(400, 13.).text_color(ink.muted).child(said);
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(2.))
+        .py(px(12.))
+        .child(sans(500, 14.).text_color(color).child(title))
+        .children(details.into_iter().map(line))
+}
+
+const STILL_REACHED: Both<&str> =
+    Both::new("Most places still connect.", "대개는 그래도 이어집니다.");
+
+fn said_of(door: &Door, t: Tongue) -> (Words, Vec<Words>) {
+    let port = door.port;
+    let still = STILL_REACHED.said(t);
+    let by_hand = t.says(
+        format!(
+            "Where one doesn't, forward UDP {port} to this computer in your router's settings."
+        ),
+        format!(
+            "이어지지 않는 곳이 있으면 공유기 설정에서 UDP {port}번을 이 컴퓨터로 보내 주세요."
+        ),
+    );
+    match &door.router {
+        OnRouter::Open { port } => (
+            t.says(
+                "Your router opened a way in from outside",
+                "공유기가 밖에서 들어오는 문을 열었습니다",
+            ),
+            vec![t.says(
+                format!("Your devices outside come straight in at UDP {port}. A device this node doesn't know gets nothing."),
+                format!("밖에 있는 내 기기가 UDP {port}번으로 바로 들어옵니다. 모르는 기기는 아무것도 받지 못합니다."),
+            )],
+        ),
+        OnRouter::Asking => (
+            t.says(
+                "Asking your router for a way in",
+                "공유기에 문을 열어 달라고 묻는 중",
+            ),
+            Vec::new(),
+        ),
+        OnRouter::Unneeded => (
+            t.says(
+                "Open to the outside by itself",
+                "밖에서 바로 들어올 수 있습니다",
+            ),
+            vec![t.says(
+                format!("This computer has an internet address of its own, so no router is asked. A firewall has to let UDP {port} in."),
+                format!("이 컴퓨터는 자기 인터넷 주소가 있어 공유기에 묻지 않습니다. 방화벽을 쓰면 UDP {port}번을 열어 주세요."),
+            )],
+        ),
+        OnRouter::Refused { why } => (
+            t.says(
+                "Your router opened no way in",
+                "공유기가 문을 열어 주지 않았습니다",
+            ),
+            vec![
+                Words::joined([still, by_hand], " "),
+                t.says(format!("Reason: {why}"), format!("이유: {why}")),
+            ],
+        ),
+        OnRouter::Behind => (
+            t.says(
+                "Another router stands before yours",
+                "공유기 앞에 공유기가 하나 더 있습니다",
+            ),
+            vec![t.says(
+                format!("It belongs to your building or carrier, so yours can open no way in. {still}"),
+                format!("건물이나 통신사의 것이라, 내 공유기로는 밖에서 들어오는 문을 열 수 없습니다. {still}"),
+            )],
+        ),
+        OnRouter::Unasked => (
+            t.says("Your router isn't asked", "공유기에 묻지 않습니다"),
+            vec![t.says(
+                format!("node.toml says router_port = false. {still} {by_hand}"),
+                format!("node.toml에 router_port = false로 적혀 있습니다. {still} {by_hand}"),
+            )],
+        ),
+    }
 }
 
 fn state(run: &NodeRun, ink: &Ink, t: Tongue) -> (Words, Option<Words>, Hsla) {

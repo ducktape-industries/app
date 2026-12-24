@@ -36,6 +36,7 @@ mod about;
 mod account;
 mod approve;
 mod debug;
+mod direct;
 mod drawn;
 mod group;
 mod home;

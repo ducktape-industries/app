@@ -7,13 +7,14 @@ use std::sync::Mutex;
 use ducktape_locale::Phrase;
 use futures::channel::oneshot;
 use gpui_kit::{AppContext as _, Entity, TestAppContext};
+use noded_client::wire::OnRouter;
 
 use super::super::tests::{Heads, heads, session, source};
 use super::super::{
     Down, Failure, KnownState, Link, Prefs, Renewal, Session, SessionState, Slice, telling,
 };
 use super::{LocalNodes, NodeRun, Removal};
-use crate::contract::{Fetched, Kept, LocalNode, NodeEnd, Release, Started};
+use crate::contract::{Door, Fetched, Kept, LocalNode, NodeEnd, Release, Started};
 use crate::runtime::notify::CenterHandle;
 
 const ADDRESS: &str = "http://127.0.0.1:8545";
@@ -29,6 +30,7 @@ struct Played {
     starts: Mutex<BTreeMap<PathBuf, Answer<Started>>>,
     stops: Mutex<BTreeMap<PathBuf, Answer<()>>>,
     watches: Mutex<Vec<Answer<NodeEnd>>>,
+    doors: Mutex<Vec<(String, oneshot::Sender<Option<Door>>)>>,
     renewals: Mutex<Vec<(Answer<Release>, Fetched)>>,
 }
 
@@ -68,6 +70,12 @@ impl Played {
     fn stopped(&self, workspace: &str) {
         let answer = self.stops.lock().unwrap().remove(Path::new(workspace));
         let _ = answer.unwrap().send(Ok(()));
+    }
+
+    fn door_said(&self, door: Option<Door>) -> String {
+        let (asked, answer) = self.doors.lock().unwrap().remove(0);
+        let _ = answer.send(door);
+        asked
     }
 
     fn ended(&self, end: NodeEnd) {
@@ -162,6 +170,13 @@ impl LocalNode for Played {
 
     fn node_key(&self, workspace: &Path) -> PathBuf {
         workspace.join("identity.key")
+    }
+
+    fn door(&self, address: String, settled: bool) -> rt::Fut<'static, Option<Door>> {
+        let (answer, asked) = oneshot::channel();
+        let named = format!("{address} {settled}");
+        self.doors.lock().unwrap().push((named, answer));
+        Box::pin(async move { asked.await.ok().flatten() })
     }
 }
 
@@ -361,6 +376,44 @@ fn a_founder_is_told_to_copy_the_nodes_key_once_and_only_when_another_computer_j
     center.lock().withdraw_host(row[0]);
     assert!(told(&pond, 3, cx).is_empty(), "told twice");
     assert!(played.asked().is_empty());
+}
+
+#[gpui_kit::test]
+fn a_running_node_says_what_became_of_its_routers_port_once_the_router_answered(
+    cx: &mut TestAppContext,
+) {
+    let (played, nodes) = launched(cx);
+    played.found(Ok(vec![kept("/a", false)]));
+    cx.run_until_parked();
+    played.started("/a");
+    cx.run_until_parked();
+    let said = |router| {
+        let door = Door {
+            port: 50060,
+            router,
+        };
+        Some(door)
+    };
+    let shown = |cx: &mut TestAppContext| {
+        cx.run_until_parked();
+        let doors = nodes.read_with(cx, |nodes, _| nodes.shown().doors);
+        doors.get(Path::new("/a")).cloned()
+    };
+    assert_eq!(shown(cx), None);
+    assert_eq!(
+        played.door_said(said(OnRouter::Asking)),
+        format!("{ADDRESS} false")
+    );
+    assert_eq!(shown(cx), said(OnRouter::Asking));
+    let open = said(OnRouter::Open { port: 40001 });
+    assert_eq!(played.door_said(open.clone()), format!("{ADDRESS} true"));
+    assert_eq!(shown(cx), open);
+    nodes.update(cx, |nodes, cx| nodes.reread(cx));
+    cx.run_until_parked();
+    assert_eq!(played.door_said(open.clone()), format!("{ADDRESS} false"));
+    assert_eq!(shown(cx), open);
+    nodes.update(cx, |nodes, cx| nodes.stop("/a".into(), cx));
+    assert_eq!(shown(cx), None, "a node that stops has no way in");
 }
 
 const REFUSES: &str = "the protocol trust record could not be read or installed";

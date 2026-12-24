@@ -6,7 +6,7 @@ use std::task::{Context, Poll};
 use halo::Verdict;
 use halo::nat::{Internet, Kind, Router};
 use node_seal::reach::{Pass, Proof};
-use noded_client::ways::{Carried, Opener as _};
+use noded_client::ways::Opener as _;
 use quinn::udp::{RecvMeta, Transmit};
 use quinn::{AsyncUdpSocket, UdpPoller};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -83,6 +83,7 @@ const MEETING: Ipv4Addr = Ipv4Addr::new(203, 0, 113, 1);
 const HOME: Ipv4Addr = Ipv4Addr::new(198, 51, 100, 7);
 const AWAY: Ipv4Addr = Ipv4Addr::new(192, 0, 2, 9);
 const SILENT: Ipv4Addr = Ipv4Addr::new(192, 0, 2, 10);
+const ELSEWHERE: Ipv4Addr = Ipv4Addr::new(192, 0, 2, 11);
 
 struct Inviting {
     node: PublicKey,
@@ -111,7 +112,7 @@ impl halo::Admission for Inviting {
 
 fn behind(kind: Kind, public: Ipv4Addr, internet: &Internet) -> Udp {
     let router = Router::new(kind, public, internet);
-    Udp::Abstract(router.behind(HALO).unwrap())
+    router.behind(HALO).unwrap().into()
 }
 
 fn bytes(key: &PrivateKey) -> [u8; 32] {
@@ -146,6 +147,7 @@ async fn home(context: &runtime::Context, internet: &Internet) -> Home {
     let config = halo::Config {
         egress_bytes_per_sec: None,
         udp: behind(Kind::Cone, HOME, internet),
+        door: None,
         connections: Arc::default(),
         reach: halo::Https::shared(),
         queues: halo::Queues::default(),
@@ -235,7 +237,11 @@ fn away(
     let context = context.child("device");
     let again: Arc<Notify> = Arc::default();
     let leaves = again.clone();
-    let kept = kept(context, device, known, opened, leaves, socket, report);
+    let sockets = move || {
+        let udp = socket()?;
+        Ok(Sockets { udp, door: None })
+    };
+    let kept = kept(context, device, known, opened, leaves, sockets, report);
     tokio::spawn(kept);
     Away {
         opener: Ways(opens),
@@ -245,11 +251,29 @@ fn away(
     }
 }
 
-async fn answered(way: &mut Box<dyn Carried>) {
-    way.write_all(b"asked").await.unwrap();
+async fn streamed(halo: &Halo, node: &PublicKey) -> impl AsyncRead + AsyncWrite + Unpin {
+    let plane = halo.plane();
+    let stream = plane.open(halo_lane::LANE, node, Class::Client, &[]);
+    match stream.await {
+        Ok(stream) => Box::pin(stream),
+        Err(error) => panic!("no stream opens over the link: {error}"),
+    }
+}
+
+async fn answered(way: &mut (impl AsyncRead + AsyncWrite + Unpin)) {
+    asked(way).await.unwrap();
+}
+
+async fn asked(way: &mut (impl AsyncRead + AsyncWrite + Unpin)) -> io::Result<()> {
+    way.write_all(b"asked").await?;
     let mut answer = [0; 6];
-    way.read_exact(&mut answer).await.unwrap();
+    way.read_exact(&mut answer).await?;
     assert_eq!(&answer, b"answer");
+    Ok(())
+}
+
+fn lost(ended: &io::Error) -> Option<&quinn::ConnectionError> {
+    std::error::Error::source(ended)?.downcast_ref()
 }
 
 #[test]
@@ -297,7 +321,7 @@ fn a_device_turned_down_by_one_proof_is_let_in_by_the_next_it_holds() {
         let port = AtomicU64::new(HALO.into());
         let socket = move || {
             let port = port.fetch_add(1, Ordering::Relaxed);
-            Ok(Udp::Abstract(router.behind(port.try_into().unwrap())?))
+            Ok(router.behind(port.try_into().unwrap())?.into())
         };
         let mut node = invited(&home);
         node.proofs.insert(0, b"spent".to_vec());
@@ -317,7 +341,7 @@ fn a_device_back_from_sleep_reaches_its_node_by_a_new_halo() {
         let away = away(&context, invited(&home), move || {
             let host = Router::new(Kind::Cone, AWAY, &internet).behind(HALO)?;
             asks.send(host.clone()).unwrap();
-            Ok(Udp::Abstract(host))
+            Ok(host.into())
         });
         let first = asked.recv().await.unwrap();
         let mut before = away.opener.open().await.unwrap();
@@ -329,6 +353,75 @@ fn a_device_back_from_sleep_reaches_its_node_by_a_new_halo() {
         asked.recv().await.unwrap();
         assert_eq!(before.read(&mut [0]).await.unwrap(), 0);
         answered(&mut away.opener.open().await.unwrap()).await;
+    });
+}
+
+#[test]
+fn a_device_that_moved_to_another_network_is_linked_from_there_before_its_old_link_ends() {
+    runtime::Runner::default().start(|context| async move {
+        let internet = Internet::default();
+        let home = home(&context, &internet).await;
+        let host = Router::new(Kind::Cone, AWAY, &internet)
+            .behind(HALO)
+            .unwrap();
+        let on = Sockets {
+            udp: host.clone().into(),
+            door: None,
+        };
+        let device = PrivateKey::from_seed(DEVICE);
+        let known = invited(&home);
+        let (halo, node) = started(&context.child("device"), &device, &known, on).unwrap();
+        let (_learned, mut known) = watch::channel(known);
+        let (report, mut reported) = watch::channel(Reaching::Seeking);
+        let moved = async {
+            reported.wait_for(linked).await.unwrap();
+            let mut way = streamed(&halo, &node).await;
+            answered(&mut way).await;
+            let elsewhere = Router::new(Kind::Cone, ELSEWHERE, &internet);
+            host.moves_behind(&elsewhere).unwrap();
+            let went_along = asked(&mut way).await;
+            let Err(ended) = went_along else {
+                return;
+            };
+            let replaced = Some(&quinn::ConnectionError::LocallyClosed);
+            assert_eq!(lost(&ended), replaced, "no other link took its place");
+            reported.wait_for(linked).await.unwrap();
+            answered(&mut streamed(&halo, &node).await).await;
+        };
+        let mut nth = 0;
+        tokio::select! {
+            () = tended(&halo, &node, &mut known, &mut nth, &report) => {
+                panic!("the node turned this device down");
+            }
+            () = moved => {}
+        }
+    });
+}
+
+#[test]
+fn a_device_that_moved_seeks_its_node_while_its_old_link_still_counts() {
+    runtime::Runner::default().start(|context| async move {
+        let internet = Internet::default();
+        let home = home(&context, &internet).await;
+        let host = Router::new(Kind::Cone, AWAY, &internet)
+            .behind(HALO)
+            .unwrap();
+        let nowhere = Router::new(Kind::Cone, ELSEWHERE, &Internet::default());
+        let moving = host.clone();
+        let mut away = away(&context, invited(&home), move || Ok(host.clone().into()));
+        let mut way = away.opener.open().await.unwrap();
+        answered(&mut way).await;
+        away.reported.wait_for(linked).await.unwrap();
+        moving.moves_behind(&nowhere).unwrap();
+        let sought = away.reported.wait_for(|now| !linked(now)).await.unwrap();
+        assert_eq!(*sought, Reaching::Seeking);
+        let mut read = [0];
+        let ended = tokio::select! {
+            biased;
+            _ = way.read(&mut read) => true,
+            () = std::future::ready(()) => false,
+        };
+        assert!(!ended, "it was said to be linked until that link ended");
     });
 }
 
@@ -422,7 +515,10 @@ fn a_device_whose_socket_was_taken_back_reaches_its_node_by_another() {
         let away = away(&context, invited(&home), move || {
             asks.send(()).unwrap();
             Ok(match turns.fetch_add(1, Ordering::Relaxed) {
-                0 => Udp::Abstract(Arc::new(TakenBack)),
+                0 => {
+                    let routes = Router::new(Kind::Cone, SILENT, &internet).behind(HALO)?;
+                    Udp::Abstract(Arc::new(TakenBack), routes)
+                }
                 _ => behind(Kind::Cone, AWAY, &internet),
             })
         });

@@ -814,6 +814,15 @@ impl Client {
         format!("{}{route}", self.base)
     }
 
+    pub async fn halo_door(&self, settled: bool) -> Result<Option<wire::HaloDoor>> {
+        let route = match settled {
+            true => route::HALO_DOOR_SETTLED,
+            false => route::HALO_DOOR,
+        };
+        let door: Option<abi::open::Open<wire::HaloDoor>> = self.fetch(route).await?;
+        Ok(door.and_then(|door| door.read()))
+    }
+
     async fn fetch<T: BorshDeserialize>(&self, route: &str) -> Result<T> {
         answered(self.http.get(&self.url(route))).await
     }

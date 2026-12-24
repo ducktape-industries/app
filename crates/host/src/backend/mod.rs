@@ -20,6 +20,7 @@ mod access;
 pub mod app_log;
 pub mod blobs;
 mod choices;
+mod door;
 pub mod founding;
 pub mod identity;
 pub mod join;
@@ -75,6 +76,7 @@ pub fn device_invite(_: &str) -> Option<(Vec<u8>, String)> {
     None
 }
 pub use choices::{Chosen, language_of, load_choices, look_of, put, save_choice};
+pub use door::{HeardDoor, note_door};
 #[cfg(any(test, feature = "test-support"))]
 pub use networks::records_of;
 pub use networks::{

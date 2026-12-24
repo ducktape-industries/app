@@ -1165,6 +1165,11 @@ pub(super) fn day(ms: u64, t: Tongue) -> Words {
     ducktape_host::runtime::day(u64::try_from(local).unwrap_or(0), t)
 }
 
+pub(super) fn minute(seconds: i64, t: Tongue) -> Words {
+    let local = seconds.saturating_add(ducktape_host::runtime::local_offset(seconds));
+    ducktape_host::runtime::minute(u64::try_from(local).unwrap_or(0), t)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

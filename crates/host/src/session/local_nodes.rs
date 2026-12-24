@@ -10,10 +10,11 @@ use std::sync::{Arc, OnceLock};
 use futures::StreamExt as _;
 use futures::channel::{mpsc, oneshot};
 use gpui_kit::{App, Context, Entity, EventEmitter, Global, Task};
+use noded_client::wire::OnRouter;
 use noded_client::words::{because, failed_at, own};
 
 use super::{Down, Failure, Prefs, Renewal, Slice, spawn_on_runtime};
-use crate::contract::{Fetched, Kept, LocalNode, NodeEnd, Release, Started};
+use crate::contract::{Door, Fetched, Kept, LocalNode, NodeEnd, Release, Started};
 
 /// Why the app stopped a node, which decides what follows its end.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,6 +52,7 @@ pub enum NodeRun {
 pub struct LocalNodesShown {
     /// Each node whose workspace holds a network, by that network's name and founding time.
     pub of_network: BTreeMap<(String, u64), (PathBuf, NodeRun)>,
+    pub doors: BTreeMap<PathBuf, Door>,
     pub down: BTreeMap<PathBuf, Down>,
     /// Why this computer's workspaces could not be listed, so a node may run here unshown.
     pub unlisted: Option<Phrase>,
@@ -113,6 +115,13 @@ pub enum Command {
 }
 
 type Next = (Option<NodeRun>, Vec<Command>);
+
+fn running_at(run: &NodeRun) -> Option<String> {
+    match run {
+        NodeRun::Running { address, .. } => Some(address.clone()),
+        _ => None,
+    }
+}
 
 pub fn step(run: Option<&NodeRun>, event: Event) -> Next {
     match event {
@@ -411,6 +420,8 @@ pub struct LocalNodes {
     removing: BTreeMap<PathBuf, Vec<oneshot::Sender<Result<(), Phrase>>>>,
     watching: BTreeMap<PathBuf, Task<()>>,
     calls: BTreeMap<PathBuf, Task<()>>,
+    doors: BTreeMap<PathBuf, Door>,
+    asking_doors: BTreeMap<PathBuf, Task<()>>,
     renewed: BTreeMap<PathBuf, Renewal>,
     networks: BTreeMap<PathBuf, (String, u64)>,
     unlisted: Option<Phrase>,
@@ -443,6 +454,8 @@ impl LocalNodes {
             removing: BTreeMap::new(),
             watching: BTreeMap::new(),
             calls: BTreeMap::new(),
+            doors: BTreeMap::new(),
+            asking_doors: BTreeMap::new(),
             renewed: BTreeMap::new(),
             networks: BTreeMap::new(),
             unlisted: None,
@@ -506,6 +519,7 @@ impl LocalNodes {
             .filter_map(|workspace| Some((workspace.clone(), self.down_in(workspace)?)));
         LocalNodesShown {
             of_network: of_network.collect(),
+            doors: self.doors.clone(),
             down: down.collect(),
             unlisted: self.unlisted.clone(),
             unnamed: self.unnamed.clone(),
@@ -593,6 +607,45 @@ impl LocalNodes {
         self.read_login(cx);
         self.relist(cx);
         self.give(cx);
+        for workspace in self.runs.keys().cloned().collect::<Vec<_>>() {
+            self.ask_door(workspace, false, cx);
+        }
+    }
+
+    fn ask_door(&mut self, workspace: PathBuf, settled: bool, cx: &mut Context<Self>) {
+        let (Some(local), Some(NodeRun::Running { address, .. })) =
+            (self.local, self.runs.get(&workspace))
+        else {
+            self.doors.remove(&workspace);
+            self.asking_doors.remove(&workspace);
+            return;
+        };
+        let asking = local.door(address.clone(), settled);
+        let named = workspace.clone();
+        let task = spawn_on_runtime(cx, asking, move |this, door, cx| {
+            this.heard_door(named, settled, door, cx)
+        });
+        self.asking_doors.insert(workspace, task);
+    }
+
+    fn heard_door(
+        &mut self,
+        workspace: PathBuf,
+        settled: bool,
+        door: Option<Door>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(door) = door else {
+            self.doors.remove(&workspace);
+            cx.notify();
+            return;
+        };
+        let asked_again = !settled && door.router == OnRouter::Asking;
+        self.doors.insert(workspace.clone(), door);
+        if asked_again {
+            self.ask_door(workspace, true, cx);
+        }
+        cx.notify();
     }
 
     fn relist(&mut self, cx: &mut Context<Self>) {
@@ -736,6 +789,7 @@ impl LocalNodes {
     }
 
     fn heard(&mut self, workspace: PathBuf, event: Event, cx: &mut Context<Self>) {
+        let was = self.runs.get(&workspace).and_then(running_at);
         let renewal = match &event {
             Event::Renewed(renewed) => Some(renewed.clone()),
             _ => None,
@@ -764,6 +818,10 @@ impl LocalNodes {
         }
         for command in commands {
             self.perform(&workspace, command, cx);
+        }
+        let moved = was != self.runs.get(&workspace).and_then(running_at);
+        if moved {
+            self.ask_door(workspace, false, cx);
         }
         cx.notify();
     }

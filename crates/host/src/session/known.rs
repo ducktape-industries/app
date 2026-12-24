@@ -141,6 +141,11 @@ impl KnownState {
         (self.networks.iter()).find(|record| record.nodes.iter().any(|node| node.url == url))
     }
 
+    pub fn door(&self, url: &str) -> Option<&backend::HeardDoor> {
+        let nodes = &self.record_at(url)?.nodes;
+        nodes.iter().find(|node| node.url == url)?.door.as_ref()
+    }
+
     fn of_chain(&self, chain: &str) -> Option<&backend::NetworkRecord> {
         (self.networks.iter()).find(|record| record.chain().as_deref() == Some(chain))
     }

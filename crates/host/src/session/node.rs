@@ -7,8 +7,12 @@ use super::{
     on_runtime, spawn_on_runtime,
 };
 use crate::backend;
+#[cfg(feature = "reach")]
+use crate::backend::reach::Reaching;
 use crate::runtime::{Roster, notify};
 use ducktape_locale::{Both, Phrase, Tongue, Words, phrase};
+#[cfg(feature = "reach")]
+use ducktape_reach::Unmet;
 use futures::future::LocalBoxFuture;
 use futures::stream::LocalBoxStream;
 use futures::{FutureExt as _, StreamExt as _};
@@ -54,6 +58,46 @@ pub struct SessionState {
     /// Why this device has not reached the node it reaches for from anywhere: each coordinator's
     /// failed step (`backend::reach::unreached`); empty while that is under way or done.
     pub unreached: Phrase,
+    pub direct: Option<Direct>,
+}
+
+/// How far this device's own link to the node in hand has come (`backend::reach::Reaching`), as a
+/// person can act on it: which end keeps it shut.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Direct {
+    Opening,
+    Open,
+    /// The node was asked to meet this device, and a network between them let nothing through.
+    Barred,
+    /// This device got out, and the node is nowhere to be found: it is off, or offline.
+    Absent,
+    /// What else keeps it shut.
+    Failed(Phrase),
+}
+
+#[cfg(feature = "reach")]
+impl Direct {
+    pub(super) fn of(reaching: &Reaching) -> Self {
+        let steps: &[(String, Unmet)] = match reaching {
+            Reaching::Seeking => return Self::Opening,
+            Reaching::Linked => return Self::Open,
+            Reaching::Unstarted(_) => &[],
+            Reaching::Unmet(steps) => steps.as_slice(),
+        };
+        let came_to = |step: Unmet| steps.iter().any(|(_, unmet)| *unmet == step);
+        let asks_leave = crate::contract::os().facts().local_network_page.is_some();
+        let inside = came_to(Unmet::Undialed { inside: true });
+        let own_words = came_to(Unmet::Declined) || (inside && asks_leave);
+        if own_words {
+            return Self::Failed(backend::reach::unreached(reaching));
+        }
+        let met = inside || came_to(Unmet::Undialed { inside: false });
+        match (met, came_to(Unmet::Unlinked)) {
+            (true, _) => Self::Barred,
+            (false, true) => Self::Absent,
+            (false, false) => Self::Failed(backend::reach::unreached(reaching)),
+        }
+    }
 }
 
 /// How the node in hand answers, as the shell says it.
@@ -251,14 +295,20 @@ pub type HeadsSource =
 pub type AccessSource =
     Rc<dyn Fn(Option<u64>) -> LocalBoxFuture<'static, Result<String, noded_client::Error>>>;
 
-/// How a session reaches a node: the status asks, the heads and the access info of the node this
-/// device follows at each origin, and the status of whatever node answers at an address itself.
+/// What a node says of its door once its router answered: none where it has none.
+pub type DoorAnswer =
+    LocalBoxFuture<'static, Result<Option<noded_client::wire::HaloDoor>, noded_client::Error>>;
+
+/// How a session reaches a node: the status asks, the heads, the access info and the door of the
+/// node this device follows at each origin, and the status of whatever node answers at an address
+/// itself.
 #[derive(Clone)]
 pub struct Reach {
     pub status: Rc<dyn Fn(&str) -> StatusSource>,
     pub address: Rc<dyn Fn(&str) -> StatusSource>,
     pub heads: Rc<dyn Fn(&str) -> HeadsSource>,
     pub access: Rc<dyn Fn(&str) -> AccessSource>,
+    pub door: Rc<dyn Fn(&str) -> DoorAnswer>,
 }
 
 /// What every Net hands its Session from `Common`: the nodes this device knows and how it reaches
@@ -278,6 +328,7 @@ impl Reach {
             address: Rc::new(Session::address_source),
             heads: Rc::new(Session::heads_source),
             access: Rc::new(Session::access_source),
+            door: Rc::new(Session::door_answer),
         }
     }
 
@@ -351,6 +402,10 @@ pub struct Session {
     access: Option<Task<()>>,
     #[cfg(feature = "reach")]
     vouching: Option<(String, Task<()>)>,
+    #[cfg(feature = "reach")]
+    direct: Option<Task<()>>,
+    #[cfg(feature = "reach")]
+    door: Option<Task<()>>,
     asking: Option<Task<()>>,
     watched: bool,
     heard: Vec<Task<()>>,
@@ -412,6 +467,10 @@ impl Session {
             access: None,
             #[cfg(feature = "reach")]
             vouching: None,
+            #[cfg(feature = "reach")]
+            direct: None,
+            #[cfg(feature = "reach")]
+            door: None,
             asking: None,
             watched: false,
             heard: Vec::new(),
@@ -455,6 +514,11 @@ impl Session {
     #[cfg(any(test, feature = "test-support"))]
     pub fn status_through(&mut self, status: StatusSource) {
         self.reach.status = Rc::new(move |_: &str| status.clone());
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn door_through(&mut self, door: impl Fn() -> DoorAnswer + 'static) {
+        self.reach.door = Rc::new(move |_: &str| door());
     }
 
     fn hand_runtime(
@@ -615,6 +679,11 @@ impl Session {
             let client = client.clone();
             async move { client.access(after).await }.boxed_local()
         })
+    }
+
+    fn door_answer(origin: &str) -> DoorAnswer {
+        let client = backend::rpc_client(origin);
+        async move { client.halo_door(true).await }.boxed_local()
     }
 
     fn heads_source(origin: &str) -> HeadsSource {
@@ -1025,7 +1094,7 @@ impl Session {
         );
         if let Some(tried) = &mut self.tried {
             tried.heard = Some(heard);
-            if now == backend::reach::Reaching::Linked {
+            if now == Reaching::Linked {
                 tried.way = Way::Open;
             }
         }
@@ -1035,11 +1104,11 @@ impl Session {
     fn hear_reach(&mut self, _: &str, _: &mut Context<Self>) {}
 
     #[cfg(feature = "reach")]
-    fn reach_moved(&mut self, now: &backend::reach::Reaching, cx: &mut Context<Self>) {
+    fn reach_moved(&mut self, now: &Reaching, cx: &mut Context<Self>) {
         let Some(tried) = &mut self.tried else {
             return;
         };
-        tried.way = match *now == backend::reach::Reaching::Linked {
+        tried.way = match *now == Reaching::Linked {
             true => Way::OpenedMeanwhile,
             false => Way::Shut,
         };
@@ -1062,7 +1131,7 @@ impl Session {
 
     /// The reach of the attempt out, moved to `now` as the device's own would move it.
     #[cfg(all(feature = "reach", any(test, feature = "test-support")))]
-    pub fn reach_moves(&mut self, now: &backend::reach::Reaching, cx: &mut Context<Self>) {
+    pub fn reach_moves(&mut self, now: &Reaching, cx: &mut Context<Self>) {
         if let Some(tried) = &mut self.tried {
             tried.heard = Some(Task::ready(()));
         }
@@ -1098,6 +1167,7 @@ impl Session {
         self.edit(
             |state| {
                 state.connected_rpc = origin.to_owned();
+                state.direct = None;
                 state.network = network.clone();
                 state.founded = saved.founded;
                 state.genesis = saved.genesis;
@@ -1270,6 +1340,7 @@ impl Session {
         self.edit(
             |state| {
                 state.connected_rpc = origin.clone();
+                state.direct = None;
                 if !backend::has_address(&origin) {
                     state.endpoint.clear();
                 }
@@ -1498,6 +1569,66 @@ impl Session {
             .await
         }));
         self.follow_access(cx);
+        self.follow_direct(cx);
+    }
+
+    #[cfg(not(feature = "reach"))]
+    fn follow_direct(&mut self, _: &mut Context<Self>) {}
+
+    #[cfg(feature = "reach")]
+    fn follow_direct(&mut self, cx: &mut Context<Self>) {
+        let url = self.state.connected_rpc.clone();
+        let Some(mut reaching) = backend::reach::reaching(&url) else {
+            self.direct = None;
+            self.edit(|state| state.direct = None, cx);
+            return;
+        };
+        let now = reaching.borrow_and_update().clone();
+        self.direct_moved(&now, cx);
+        self.direct = Some(cx.spawn(async move |this, cx| {
+            while reaching.changed().await.is_ok() {
+                let now = reaching.borrow_and_update().clone();
+                let told = this.update(cx, |this, cx| this.direct_moved(&now, cx));
+                if told.is_err() {
+                    return;
+                }
+            }
+            let _ = this.update(cx, |this, cx| {
+                let next = backend::reach::reaching(&url);
+                let ended = next.is_some_and(|next| next.same_channel(&reaching));
+                if !ended {
+                    this.follow_direct(cx);
+                }
+            });
+        }));
+    }
+
+    #[cfg(feature = "reach")]
+    pub(super) fn direct_moved(&mut self, now: &Reaching, cx: &mut Context<Self>) {
+        let direct = Some(Direct::of(now));
+        let moved = self.edit(|state| state.direct = direct, cx);
+        if moved {
+            self.hear_door(cx);
+        }
+    }
+
+    #[cfg(not(feature = "reach"))]
+    pub fn hear_door(&mut self, _: &mut Context<Self>) {}
+
+    #[cfg(feature = "reach")]
+    pub fn hear_door(&mut self, cx: &mut Context<Self>) {
+        if self.state.direct != Some(Direct::Open) {
+            return;
+        }
+        let url = self.state.connected_rpc.clone();
+        let answer = (self.reach.door)(&url);
+        self.door = Some(spawn_on_runtime(cx, answer, move |this, answer, cx| {
+            this.door = None;
+            if let Ok(door) = answer {
+                backend::note_door(&url, door.as_ref(), notify::wall());
+                this.known.update(cx, |known, cx| known.reread(cx));
+            }
+        }));
     }
 
     #[cfg(not(feature = "reach"))]
@@ -1530,6 +1661,7 @@ impl Session {
         let node = pass.signed.access.node;
         if backend::note_access(&url, pass) {
             self.known.update(cx, |known, cx| known.reread(cx));
+            self.follow_direct(cx);
         }
         let vouched =
             (backend::held_access().iter()).any(|held| held.url == url && held.proof.is_some());
@@ -1784,6 +1916,8 @@ impl Session {
         #[cfg(feature = "reach")]
         {
             self.vouching = None;
+            self.direct = None;
+            self.door = None;
         }
         self.asking = None;
         self.source = None;
@@ -1801,6 +1935,7 @@ impl Session {
                 state.genesis = None;
                 state.chain.clear();
                 state.other_chain = false;
+                state.direct = None;
             },
             cx,
         );

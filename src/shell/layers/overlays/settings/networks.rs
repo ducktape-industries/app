@@ -204,7 +204,8 @@ impl OverlayLayer {
             .get(&(network.name.clone(), network.founded))
             .map(|(workspace, run)| {
                 let down = states.nodes.down.get(workspace);
-                node::section(workspace, run, down, ink, t)
+                let door = states.nodes.doors.get(workspace);
+                node::section(workspace, run, down, door, ink, t)
             });
         let verify = offers.iter().find_map(|action| match action {
             NetworkAction::Verify(to) => Some(*to),

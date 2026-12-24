@@ -245,6 +245,93 @@ fn a_node_with_no_address_not_reached_is_said_as_its_reach_said_and_promised_onl
 }
 
 #[cfg(feature = "reach")]
+#[test]
+fn what_keeps_the_link_shut_is_read_off_the_coordinator_that_came_nearest_the_node() {
+    use super::Direct;
+    use crate::backend::reach::Reaching;
+    use ducktape_reach::Unmet;
+    let of = |steps: &[Unmet]| {
+        let at = |step: &Unmet| ("meet.example:9100".to_owned(), *step);
+        Direct::of(&Reaching::Unmet(steps.iter().map(at).collect()))
+    };
+    let failed = |steps: &[Unmet]| match of(steps) {
+        Direct::Failed(why) => why.of(Tongue::English).to_string(),
+        other => panic!("{steps:?} is {other:?}"),
+    };
+    let outside = Unmet::Undialed { inside: false };
+    let inside = Unmet::Undialed { inside: true };
+    assert_eq!(of(&[Unmet::Unreached, Unmet::Unlinked]), Direct::Absent);
+    assert_eq!(of(&[Unmet::Unlinked, outside]), Direct::Barred);
+    assert!(failed(&[outside, inside]).contains("Local Network"));
+    assert!(failed(&[outside, Unmet::Declined]).contains("turned this device down"));
+    assert!(failed(&[Unmet::Unreached]).contains("Could not reach meet.example:9100"));
+}
+
+#[cfg(feature = "reach")]
+#[gpui_kit::test]
+fn a_nodes_door_is_heard_as_its_link_opens_and_kept_while_it_is_gone(cx: &mut TestAppContext) {
+    use super::Direct;
+    use crate::backend::reach::Reaching;
+    use crate::backend::{HeardDoor, RecentEndpoint};
+    use ducktape_reach::Unmet;
+    use futures::FutureExt as _;
+    use noded_client::wire::{HaloDoor, OnRouter};
+    let session = cx.update(session);
+    let asked = Rc::new(Cell::new(0));
+    let count = asked.clone();
+    let door = move || {
+        count.set(count.get() + 1);
+        let opened = OnRouter::Open {
+            port: 40_000 + count.get(),
+        };
+        let door = HaloDoor {
+            port: 50_060,
+            router: abi::open::Open::of(&opened),
+        };
+        async move { Ok(Some(door)) }.boxed_local()
+    };
+    let node = RecentEndpoint {
+        url: UNADDRESSED.into(),
+        network: "session-test".into(),
+        genesis: Some([4; 32]),
+        ..Default::default()
+    };
+    let in_hand = SessionState {
+        connected_rpc: UNADDRESSED.into(),
+        ..on_node()
+    };
+    session.update(cx, |session, cx| {
+        session.door_through(door);
+        (session.known()).update(cx, |known, cx| known.note(node, None, cx));
+        session.seed(in_hand, cx);
+    });
+    let moves = |now: Reaching, cx: &mut TestAppContext| {
+        session.update(cx, |session, cx| session.direct_moved(&now, cx));
+        cx.run_until_parked();
+    };
+    let kept = |cx: &mut TestAppContext| {
+        let known = session.read_with(cx, |session, _| session.known());
+        let door = known.read_with(cx, |known, _| {
+            known.get().door(UNADDRESSED).and_then(HeardDoor::read)
+        });
+        door.map(|door| door.router)
+    };
+    moves(Reaching::Seeking, cx);
+    assert_eq!((asked.get(), kept(cx)), (0, None));
+    moves(Reaching::Linked, cx);
+    moves(Reaching::Linked, cx);
+    let first = Some(OnRouter::Open { port: 40_001 });
+    assert_eq!((asked.get(), kept(cx)), (1, first.clone()));
+    let gone = vec![("meet.example:9100".to_owned(), Unmet::Unlinked)];
+    moves(Reaching::Unmet(gone), cx);
+    assert_eq!(state(&session, cx).direct, Some(Direct::Absent));
+    assert_eq!((asked.get(), kept(cx)), (1, first));
+    moves(Reaching::Linked, cx);
+    let second = Some(OnRouter::Open { port: 40_002 });
+    assert_eq!((asked.get(), kept(cx)), (2, second));
+}
+
+#[cfg(feature = "reach")]
 #[gpui_kit::test]
 fn an_attempt_kept_from_the_local_network_goes_on_by_itself_once_its_way_opens(
     cx: &mut TestAppContext,

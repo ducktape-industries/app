@@ -39,8 +39,6 @@ impl Heading {
 /// What the Settings tab and a network's page draw beyond the heading and the rail's rows.
 #[derive(Clone, Default, PartialEq)]
 pub(super) struct AccountDrawn {
-    /// The session as the networks read it: the node in hand, how it answers, the one reached for
-    /// and what its reach says.
     pub(super) networks: SessionState,
     /// The device's known networks and their order.
     pub(super) known: KnownState,
@@ -180,6 +178,7 @@ fn account(shared: &Shared, reads: &Reads) -> AccountDrawn {
             link: session.link.clone(),
             reaching: session.reaching.clone(),
             unreached: session.unreached.clone(),
+            direct: session.direct.clone(),
             ..SessionState::default()
         },
         known: reads.read(&shared.known).get().clone(),

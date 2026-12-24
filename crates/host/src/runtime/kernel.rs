@@ -10,7 +10,7 @@ use futures::future::LocalBoxFuture;
 
 use super::{Intent, Props, Topic, View, wire};
 use crate::backend::{self, RpcClient, refused};
-use ducktape_locale::{Tongue, Words};
+use ducktape_locale::{Both, Tongue, Words};
 use wire::methods::{self, Capability, Method as _, refusal};
 
 fn host_fault(error: impl std::fmt::Display) -> wire::Error {
@@ -1009,15 +1009,40 @@ pub use rt::process::local_offset;
 
 /// Unix second `seconds` as its UTC day: `27 Sep 2026`.
 pub fn day(seconds: u64, t: Tongue) -> Words {
-    const MONTHS: [&str; 12] = [
-        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-    ];
     let (year, month, day) = civil(seconds);
     t.says(
         format!("{day} {} {year}", MONTHS[(month - 1) as usize]),
         format!("{year}년 {month}월 {day}일"),
     )
 }
+
+pub fn minute(seconds: u64, t: Tongue) -> Words {
+    let (_, month, day) = civil(seconds);
+    let (of_day, minute) = (seconds / 3_600 % 24, seconds / 60 % 60);
+    let hour = match of_day % 12 {
+        0 => 12,
+        hour => hour,
+    };
+    let half = match of_day < 12 {
+        true => Both::new("AM", "오전"),
+        false => Both::new("PM", "오후"),
+    };
+    t.says(
+        format!(
+            "{day} {}, {hour}:{minute:02} {}",
+            MONTHS[(month - 1) as usize],
+            half.of(Tongue::English)
+        ),
+        format!(
+            "{month}월 {day}일 {} {hour}:{minute:02}",
+            half.of(Tongue::Korean)
+        ),
+    )
+}
+
+const MONTHS: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
 
 /// Unix second `seconds` as its UTC year, month and day (Howard Hinnant's algorithm).
 pub fn civil(seconds: u64) -> (i64, i64, i64) {

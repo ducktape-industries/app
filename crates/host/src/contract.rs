@@ -481,6 +481,28 @@ pub trait LocalNode: Send + Sync {
     ) -> rt::Fut<'static, Result<(), Phrase>>;
     /// The file that holds the key of the node in `workspace`, the one that votes for its network.
     fn node_key(&self, workspace: &std::path::Path) -> PathBuf;
+    /// What the node at `address` says of the port devices come in by from outside its network, once
+    /// its router answered where it is to be `settled`: `None` where it has none, or says nothing.
+    fn door(&self, address: String, settled: bool) -> rt::Fut<'static, Option<Door>>;
+}
+
+/// A node's port that devices come in by from outside its network, and what became of its router's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Door {
+    /// The node's own, which a person can have the router forward.
+    pub port: u16,
+    /// What its router answered.
+    pub router: noded_client::wire::OnRouter,
+}
+
+impl Door {
+    /// None where the node's router answered what this app does not read.
+    pub fn said(door: noded_client::wire::HaloDoor) -> Option<Door> {
+        Some(Door {
+            port: door.port,
+            router: door.router.read()?,
+        })
+    }
 }
 
 /// Opening the app at login, which the OS keeps: its record is the setting.

@@ -11,6 +11,7 @@ use noded_client::keyring::bind;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::door::HeardDoor;
 use super::prefs::{edit_prefs, read_prefs};
 use crate::disk::Landing;
 
@@ -86,6 +87,7 @@ pub struct NodeRecord {
     pub reached: u64,
     pub verify: bool,
     pub access: Option<Access>,
+    pub door: Option<HeardDoor>,
 }
 
 /// A node's access info as text, and this device's proof for the node in hex.
@@ -159,7 +161,7 @@ impl NetworkRecord {
         self.nodes.iter().any(|node| node.url == url)
     }
 
-    fn node_mut(&mut self, url: &str) -> Option<&mut NodeRecord> {
+    pub(super) fn node_mut(&mut self, url: &str) -> Option<&mut NodeRecord> {
         self.nodes.iter_mut().find(|node| node.url == url)
     }
 

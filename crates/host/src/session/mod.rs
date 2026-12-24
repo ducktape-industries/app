@@ -55,8 +55,8 @@ pub use networks::{
     names_beside_notices, networks_of, node_of_chain, nodes_of_chain,
 };
 pub use node::{
-    AccessSource, Elsewhere, HeadsSource, Identified, Link, Nodes, Reach, Session, SessionEvent,
-    SessionState, StatusSource, Typed,
+    AccessSource, Direct, DoorAnswer, Elsewhere, HeadsSource, Identified, Link, Nodes, Reach,
+    Session, SessionEvent, SessionState, StatusSource, Typed,
 };
 pub use notifications::{Cleared, Notifications, permission};
 pub use prefs::{
@@ -437,6 +437,7 @@ pub mod tests {
             address: std::rc::Rc::new(status),
             heads: std::rc::Rc::new(|_: &str| quiet()),
             access: std::rc::Rc::new(access),
+            door: std::rc::Rc::new(|_: &str| futures::future::pending().boxed_local()),
         }
     }
 

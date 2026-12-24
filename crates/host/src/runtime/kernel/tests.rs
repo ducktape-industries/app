@@ -2730,3 +2730,19 @@ fn a_network_mark_comes_from_the_role_on_the_calling_connection() {
     );
     assert!(view.intents.is_empty());
 }
+
+#[test]
+fn a_minute_is_said_by_the_clock_of_twelve_hours() {
+    let said = |seconds| {
+        [Tongue::English, Tongue::Korean].map(|t| crate::runtime::minute(seconds, t).to_string())
+    };
+    assert_eq!(said(1798125120), ["24 Dec, 3:12 PM", "12월 24일 오후 3:12"]);
+    assert_eq!(
+        said(1798070700),
+        ["24 Dec, 12:05 AM", "12월 24일 오전 12:05"]
+    );
+    assert_eq!(
+        said(1798113600),
+        ["24 Dec, 12:00 PM", "12월 24일 오후 12:00"]
+    );
+}

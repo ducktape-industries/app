@@ -4,13 +4,15 @@
 use super::drawn::AccountDrawn;
 use super::look::{self, Palette};
 use super::sheet::{self, Sheet};
-use super::{Page, Root, about, account, join, networks, notifications};
+use super::{Page, Root, about, account, direct, join, networks, notifications};
 use ducktape_host::a11y::Control as _;
 use ducktape_host::backend::has_address;
 use ducktape_host::haptics;
 use ducktape_host::locale::{Phrase, Tongue, Words};
 use ducktape_host::runtime::intern;
-use ducktape_host::session::{KnownNetwork, Link, NetworkAction, SessionState, networks_of};
+use ducktape_host::session::{
+    Direct, KnownNetwork, Link, NetworkAction, SessionState, networks_of,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Context, Div, FontWeight, InteractiveElement as _, IntoElement as _,
@@ -109,6 +111,11 @@ impl Root {
     pub(super) fn show_network(&mut self, named: &'static str, cx: &mut Context<Self>) {
         self.unreached = None;
         notifications::look_again(cx);
+        let network = self.known_network(named, cx);
+        if network.is_some_and(|network| network.current()) {
+            let session = self.shared.session.clone();
+            session.update(cx, |session, cx| session.hear_door(cx));
+        }
         self.push_page(Page::Network(named), cx);
     }
 
@@ -196,14 +203,17 @@ impl Root {
         cx: &Context<Self>,
     ) -> Vec<Stateful<Div>> {
         let view = drawn.view_of(abi::role::VALIDATORS, self.drawn.rows(cx));
-        let row = |node: &ducktape_host::backend::RecentEndpoint| {
+        let rows = |node: &ducktape_host::backend::RecentEndpoint| {
             let url = intern(&node.url);
-            match network.in_hand.as_deref() == Some(url) {
-                true => node_in_use(url, view, palette, cx),
-                false => other_node(url, network, going, palette, cx),
+            let in_use = network.in_hand.as_deref() == Some(url);
+            if !in_use {
+                return vec![other_node(url, network, going, palette, cx)];
             }
+            let mut rows = vec![node_in_use(url, view, palette, cx)];
+            rows.extend(reached_by(url, drawn, palette, Tongue::of(cx)));
+            rows
         };
-        network.nodes.iter().map(row).collect()
+        network.nodes.iter().flat_map(rows).collect()
     }
 
     pub(super) fn forget_sheet(
@@ -424,6 +434,14 @@ fn node_in_use(
     let Some(view) = view else { return row };
     account::opens(row, name, palette)
         .on_click(cx.listener(move |root, _, _, cx| root.open_at(view, "here", cx)))
+}
+
+fn reached_by(url: &str, drawn: &AccountDrawn, palette: Palette, t: Tongue) -> Vec<Stateful<Div>> {
+    let direct = drawn.networks.direct.as_ref();
+    let own = direct.filter(|direct| **direct == Direct::Open || !has_address(url));
+    let heard = drawn.known.door(url);
+    own.map(|direct| direct::rows(direct, heard, palette, t))
+        .unwrap_or_default()
 }
 
 fn other_node(
