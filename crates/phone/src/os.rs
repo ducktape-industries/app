@@ -884,6 +884,7 @@ fn banner_payload(
         "program": notice.program,
         "tag": notice.tag,
         "title": notice.title,
+        "network": notice.network,
         "body": notice.body,
         "id": notice.os_id(),
         "group": notice.group(),
@@ -1777,6 +1778,15 @@ mod tests {
         };
         assert_eq!(opened.notice, carried);
         assert_eq!(payload["id"], notice.os_id(), "not the push's id");
+        let named = Notice {
+            network: "garage".into(),
+            ..notice.clone()
+        };
+        let named = banner_payload(&named, Some(100), "garage#1", true).expect("a banner");
+        assert_eq!(
+            (&named["title"], &named["network"]),
+            (&"ada".into(), &"garage".into())
+        );
         let strings = payload.as_object().unwrap().iter();
         let strings: serde_json::Map<_, _> = strings
             .map(|(key, value)| (key.clone(), value.to_string().trim_matches('"').into()))

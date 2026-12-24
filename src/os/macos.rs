@@ -213,6 +213,7 @@ pub(super) fn post(notice: &Notice, click: Option<Click>) -> bool {
         listen(&centre);
         let content = UNMutableNotificationContent::new();
         content.setTitle(&NSString::from_str(&notice.title));
+        content.setSubtitle(&NSString::from_str(&notice.network));
         content.setBody(&NSString::from_str(&notice.body));
         if !notice.tag.is_empty() {
             content.setThreadIdentifier(&NSString::from_str(&notice.tag));

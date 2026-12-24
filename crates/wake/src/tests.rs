@@ -408,10 +408,7 @@ async fn a_ring_names_its_caller_and_an_end_what_it_ends_with_no_network_asked()
     };
     let ring = by(Some("ada"), "en").await;
     assert_eq!((ring.kind, ring.title.as_str()), (Kind::Ring, "ada"));
-    assert_eq!(
-        (ring.id.as_str(), ring.body.as_str()),
-        ("net#00000001/43", "net")
-    );
+    assert_eq!(ring.id, "net#00000001/43");
     assert_eq!(by(None, "fr,ko-KR").await.title, "전화가 왔습니다");
     let end = opened(&items, &carried(51, What::Over { added: 43 }), "en").await;
     assert_eq!((end.kind, end.id), (Kind::Over, ring.id));
@@ -654,6 +651,41 @@ async fn a_node_behind_the_notice_takes_nothing_down_and_reads_nothing() {
     let gone = read_again(&items, &network, Tongue::English).await;
     assert_eq!((gone.len(), gone[0].kind), (1, Kind::Over));
     assert_eq!(received(&items, CHAIN).await, 43);
+}
+
+#[tokio::test]
+async fn a_push_names_its_network_once_and_only_where_the_app_tells_it_from_another() {
+    let node = Node::started().await;
+    let items = enrolled_at(&node.url).await;
+    node.says(43, told(true, Some(words())));
+    let unworded = carried(44, What::Notice);
+    let ring = carried(43, What::Ring { by: None });
+    let over = carried(43, What::Over { added: 43 });
+    let named = async |push: &str| {
+        let said = woken(&items, push, "en").await;
+        (said.title.to_string(), said.network)
+    };
+    let of = |title: &str, network: &str| (title.to_owned(), network.to_owned());
+    let notice = carried(43, What::Notice);
+    assert_eq!(named(&notice).await, of("ada in #design", ""));
+    assert_eq!(named(&ring).await, of("Incoming call", ""));
+    assert_eq!(named(&unworded).await, of("net", ""));
+
+    let several = BTreeMap::from([
+        (CHAIN.to_owned(), "net-00000001".to_owned()),
+        ("net#00000002".to_owned(), "net-00000002".to_owned()),
+    ]);
+    calls(&items, &several).await.unwrap();
+    assert_eq!(named(&notice).await, of("ada in #design", "net-00000001"));
+    assert_eq!(named(&ring).await, of("Incoming call", "net-00000001"));
+    assert_eq!(named(&unworded).await, of("net-00000001", ""));
+    assert_eq!(named(&over).await, of("net-00000001", ""));
+    arrived(&items, CHAIN, 43).await.unwrap();
+    let again = read_again(&items, &row(&node.url), Tongue::English).await;
+    assert_eq!(again[0].network, "net-00000001");
+
+    calls(&items, &BTreeMap::new()).await.unwrap();
+    assert_eq!(named(&notice).await, of("ada in #design", ""));
 }
 
 #[tokio::test]

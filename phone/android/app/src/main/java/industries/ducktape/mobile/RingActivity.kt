@@ -49,8 +49,8 @@ class RingActivity : Activity() {
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
         }
-        val body = TextView(this).apply {
-            text = intent.getStringExtra(BODY)
+        val network = TextView(this).apply {
+            text = intent.getStringExtra(NETWORK)
             textSize = 16f
             setTextColor(Color.LTGRAY)
             gravity = Gravity.CENTER
@@ -71,7 +71,7 @@ class RingActivity : Activity() {
             gravity = Gravity.CENTER
             setBackgroundColor(Color.BLACK)
             addView(title)
-            addView(body)
+            addView(network)
             addView(LinearLayout(this@RingActivity).apply {
                 gravity = Gravity.CENTER
                 addView(decline)
@@ -100,7 +100,7 @@ class RingActivity : Activity() {
 
     companion object {
         const val TITLE = "industries.ducktape.mobile.RING_TITLE"
-        const val BODY = "industries.ducktape.mobile.RING_BODY"
+        const val NETWORK = "industries.ducktape.mobile.RING_NETWORK"
         private var current: WeakReference<RingActivity>? = null
 
         /** The ring [id] is over: its screen goes, if it shows. From any thread. */

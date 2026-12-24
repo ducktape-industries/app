@@ -17,7 +17,7 @@ pub use wake::{Items, Woken};
 
 use ducktape_host::locale::{Languages, Phrase, Tongue, Words};
 use ducktape_host::runtime::{self, Backgrounded, Network, StandingAnswer};
-use ducktape_host::session::{KnownNetwork, Shared, networks_of, on_runtime};
+use ducktape_host::session::{KnownNetwork, Shared, names_beside_notices, networks_of, on_runtime};
 use enroll::{Enrolled, Failed, Rows, Settled, Want};
 use gpui_kit::{App, AppContext as _, Context, Entity, Global, Subscription, Task};
 use push_contract::{Query, ROLE};
@@ -243,7 +243,10 @@ impl Registrar {
                     this.follow(cx);
                 }),
                 cx.observe(&shared.chain, |this: &mut Self, _, cx| this.follow(cx)),
-                cx.observe(&shared.known, |this: &mut Self, _, cx| this.sync(cx)),
+                cx.observe(&shared.known, |this: &mut Self, _, cx| {
+                    this.speak(cx);
+                    this.sync(cx);
+                }),
                 cx.observe(&shared.account, |this: &mut Self, _, cx| this.sync(cx)),
                 cx.observe_global::<Backgrounded>(|this: &mut Self, cx| {
                     if !cx.global::<Backgrounded>().0 {
@@ -281,16 +284,17 @@ impl Registrar {
         registrar
     }
 
-    /// Keeps the language the app speaks now, for the pushes this device's handler says while it is closed:
-    /// one after another, so the last one chosen is the one kept.
+    /// Keeps the language the app speaks now and what it calls its networks, for the pushes this device's
+    /// handler says while it is closed: one after another, so what stands last is what is kept.
     fn speak(&mut self, cx: &mut Context<Self>) {
         let (rows, tongue) = (self.rows.clone(), Tongue::of(cx));
+        let names = names_beside_notices(&self.shared.known.read(cx).get().networks);
         let before = std::mem::replace(&mut self.speaking, Task::ready(()));
         self.speaking = cx.spawn(async move |_, _| {
             before.await;
-            if let Err(error) = on_runtime(rows.speak(tongue)).await {
+            if let Err(error) = on_runtime(rows.speak(tongue, names)).await {
                 let error = error.of(Tongue::English);
-                tracing::warn!(target: "ducktape::push", %error, "pushes do not speak the app's language yet");
+                tracing::warn!(target: "ducktape::push", %error, "pushes are not said as the app says them yet");
             }
         });
     }

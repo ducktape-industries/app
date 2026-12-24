@@ -1372,11 +1372,12 @@ fn a_call_row_rings_until_a_decline_whatever_its_until() {
 }
 
 #[test]
-fn a_banner_names_its_network_and_its_carried_copy_folds_into_the_programs_row() {
+fn a_banner_names_its_network_beside_its_title_and_folds_into_the_programs_row() {
     let allow = settings(Some(Permission::Allow));
     let mut center = Center::default();
     let chain = POND;
     center.open_log(chain, None);
+    center.calls([(chain.to_owned(), "duckpond".to_owned())].into());
     let (posted, banner) = center.post(
         chain,
         &allow,
@@ -1387,11 +1388,11 @@ fn a_banner_names_its_network_and_its_carried_copy_folds_into_the_programs_row()
     );
     assert_eq!(posted, Delivery::Banner);
     let banner = banner.unwrap();
-    assert_eq!(banner.title, "chief mentioned you (duckpond)");
     assert_eq!(
-        center.entries(chain).next().unwrap().title,
-        "chief mentioned you"
+        (banner.title.as_str(), banner.network.as_str()),
+        ("chief mentioned you", "duckpond")
     );
+    assert_eq!(banner.headline(), "chief mentioned you (duckpond)");
     assert!(
         !center.carried(&allow, &banner, 100, false),
         "its copy logged twice"
@@ -1405,27 +1406,26 @@ fn a_banner_names_its_network_and_its_carried_copy_folds_into_the_programs_row()
 }
 
 #[test]
-fn a_program_titled_as_its_network_still_folds_its_carried_copy() {
+fn a_banner_of_a_network_the_device_does_not_tell_apart_names_none() {
     let allow = settings(Some(Permission::Allow));
     let mut center = Center::default();
-    let chain = POND;
-    center.open_log(chain, None);
-    let (_, banner) = center.post(chain, &allow, "chat", "Chat", post("duckpond", ""), 100);
-    let banner = banner.unwrap();
-    assert_eq!(banner.title, "duckpond (duckpond)");
-    assert!(
-        !center.carried(&allow, &banner, 100, false),
-        "its copy logged twice"
-    );
-    let older = Notice {
-        chain: chain.into(),
-        ..carried("duckpond", "", "")
+    center.open_log(POND, None);
+    center.calls([("garage#1".to_owned(), "garage".to_owned())].into());
+    let mut raised = |title: &str| {
+        let post = post(title, title);
+        let (_, banner) = center.post(POND, &allow, "chat", "Chat", post, 100);
+        banner.unwrap()
     };
-    assert!(
-        !center.carried(&allow, &older, 100, false),
-        "an unworded copy logged twice"
+    let banner = raised("ada");
+    assert_eq!(
+        (banner.network.as_str(), banner.headline()),
+        ("", "ada".into())
     );
-    assert_eq!(center.entries(chain).count(), 1);
+    let untitled = Notice {
+        network: "garage".into(),
+        ..raised("")
+    };
+    assert_eq!(untitled.headline(), "garage");
 }
 
 #[test]

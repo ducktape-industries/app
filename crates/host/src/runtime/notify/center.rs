@@ -2,7 +2,7 @@
 //! `<config>/notifications`), the device's own rows beside them, and the banner policy
 //! (permission and focus) that decides what a posted notice becomes. The app keeps one.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
@@ -22,6 +22,9 @@ pub use view_wire::methods::{NoticeAnswer, NoticeKind};
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Notice {
     pub title: String,
+    /// The network it came from, for the OS's own line for that; empty where
+    /// this device knows no other ([`Center::calls`]).
+    pub network: String,
     pub body: String,
     pub tag: String,
     /// The program whose notice it is (or whose notices it counts).
@@ -60,6 +63,15 @@ impl Notice {
         use sha2::Digest as _;
         let digest = sha2::Sha256::digest(format!("{}\n{}", self.tag, self.link));
         digest.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+
+    /// Its title with its network after it, for an OS with no line for that.
+    pub fn headline(&self) -> String {
+        match (self.title.as_str(), self.network.as_str()) {
+            (title, "") => title.to_owned(),
+            ("", network) => network.to_owned(),
+            (title, network) => format!("{title} ({network})"),
+        }
     }
 
     pub fn group(&self) -> String {
@@ -238,30 +250,6 @@ impl Entry {
     }
 }
 
-fn named(network: &str) -> &str {
-    network.rsplit_once('#').map_or(network, |(label, _)| label)
-}
-
-pub(super) fn headline(title: &str, network: &str) -> String {
-    match (title.is_empty(), named(network)) {
-        (_, "") => title.to_owned(),
-        (true, name) => name.to_owned(),
-        (false, name) => format!("{title} ({name})"),
-    }
-}
-
-pub(super) fn program_title<'a>(banner: &'a str, network: &str) -> &'a str {
-    match named(network) {
-        "" => banner,
-        name => banner.strip_suffix(&format!(" ({name})")).unwrap_or(banner),
-    }
-}
-
-fn worded_as(entry: &Entry, banner: &Notice, network: &str) -> bool {
-    let titled = entry.title == banner.title || headline(&entry.title, network) == banner.title;
-    titled && (&entry.body, &entry.link) == (&banner.body, &banner.link)
-}
-
 /// Which chain's rows, and how many times any log had changed: equal, the centre lists the same.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct EntriesRev {
@@ -285,6 +273,8 @@ pub struct Center {
     pub asking: BTreeSet<(String, String)>,
     pub(super) not_now: BTreeSet<(String, String)>,
     pub paused_until: u64,
+    /// What a banner says it came from, by chain ([`Center::calls`]).
+    names: BTreeMap<String, String>,
     moves: u64,
     rev: u64,
     heard: Option<tokio::sync::watch::Sender<u64>>,
@@ -326,6 +316,12 @@ pub fn wall() -> i64 {
 }
 
 impl Center {
+    /// `names` are what the networks this device knows are called beside
+    /// their notices from now on, by chain; one not among them says none.
+    pub fn calls(&mut self, names: BTreeMap<String, String>) {
+        self.names = names;
+    }
+
     /// `chain`'s log held from now on, read off disk the first time.
     pub fn hold(&mut self, chain: &str) {
         if !self.holds(chain) {
@@ -466,7 +462,8 @@ impl Center {
             ..about
         };
         let notice = Notice {
-            title: headline(&post.title, chain),
+            title: post.title.clone(),
+            network: self.names.get(chain).cloned().unwrap_or_default(),
             body: post.body.clone(),
             tag: match post.tag.is_empty() {
                 true => String::new(),
@@ -587,8 +584,8 @@ impl Center {
         let Some(tag) = tag else {
             return false;
         };
-        let title = program_title(&notice.title, chain).to_owned();
-        let says = |entry: &Entry| worded_as(entry, notice, chain);
+        let words = (&notice.title, &notice.body, &notice.link);
+        let says = |entry: &Entry| (&entry.title, &entry.body, &entry.link) == words;
         let log = self.log_of(chain);
         let message = message_of(&notice.link).is_some();
         let row = match (message, tag.is_empty()) {
@@ -621,7 +618,7 @@ impl Center {
                 let mut entry = Entry {
                     program: program.to_owned(),
                     view: program.to_owned(),
-                    title: title.clone(),
+                    title: notice.title.clone(),
                     body: notice.body.clone(),
                     tag: tag.to_owned(),
                     link: notice.link.clone(),

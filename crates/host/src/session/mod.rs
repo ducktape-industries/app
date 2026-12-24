@@ -50,7 +50,7 @@ pub use local_nodes::{
 };
 pub use networks::{
     KnownNetwork, NetworkAction, SWITCHER_TAIL, Surface, chain_of_node, known_networks,
-    networks_of, node_of_chain, nodes_of_chain,
+    names_beside_notices, networks_of, node_of_chain, nodes_of_chain,
 };
 pub use node::{
     AccessSource, Elsewhere, HeadsSource, Identified, Link, Nodes, Reach, Session, SessionEvent,
@@ -124,9 +124,12 @@ impl Common {
         crate::locale::choose(language.as_deref(), cx);
         let toast = cx.new(|_| Toast::new());
         let known = cx.new(Known::load);
+        let names = |known: &Known| names_beside_notices(&known.get().networks);
+        center.lock().calls(names(known.read(cx)));
         {
-            let prefs = prefs.clone();
-            cx.observe(&known, move |_, cx| {
+            let (prefs, center) = (prefs.clone(), center.clone());
+            cx.observe(&known, move |known, cx| {
+                center.lock().calls(names(known.read(cx)));
                 prefs.update(cx, |prefs, cx| prefs.reload_notify(cx))
             })
             .detach();

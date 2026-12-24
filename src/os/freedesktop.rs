@@ -557,7 +557,7 @@ fn notify(
             "Ducktape",
             replaces,
             "",
-            notice.title.as_str(),
+            notice.headline(),
             body.as_str(),
             actions,
             hints,

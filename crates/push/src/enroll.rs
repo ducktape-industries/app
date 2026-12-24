@@ -14,6 +14,7 @@ use push_contract::{
     Enrollment, Holder, Op, Query, ROLE, Reads, Registration, Reply, Routed, Token,
 };
 use sha2::{Digest as _, Sha256};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use wake::{Network, Sealing};
 
@@ -164,9 +165,16 @@ impl Rows {
             .await
     }
 
-    pub(crate) async fn speak(&self, tongue: Tongue) -> Result<(), Phrase> {
-        self.with(move |items| async move { wake::speaks(&*items, tongue).await })
-            .await
+    pub(crate) async fn speak(
+        &self,
+        tongue: Tongue,
+        names: BTreeMap<String, String>,
+    ) -> Result<(), Phrase> {
+        self.with(move |items| async move {
+            wake::speaks(&*items, tongue).await?;
+            wake::calls(&*items, &names).await
+        })
+        .await
     }
 
     pub(crate) async fn of(&self, chain: &str) -> Settled<Option<Network>> {

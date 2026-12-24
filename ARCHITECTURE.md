@@ -280,6 +280,14 @@ setting is not, from the one fact the windows tell it, which network the console
 shows (`Center::console`). In separate windows there is no console to take over,
 so there is no button, and the setting is not listed.
 
+What a notice says it came from is decided once, beside the name every list gives
+a network (`names_beside_notices`, `session/networks.rs`): that name, and nothing
+while the device knows one network. The centre puts it on each banner
+(`Notice::network`), and the push registrar keeps it for the pushes that come with
+the app closed (`wake::calls`). A shell shows it on the line its OS has for that,
+and after the title where there is none (`Notice::headline`); it is never part of a
+title, which the device's list keeps as the program wrote it.
+
 Whose network a link names is read by one function on the desktop and the
 phone, `Rail::opening`, before anything about this network's programs: a
 link of another chain is `Elsewhere` whatever is listed here. A reach ends

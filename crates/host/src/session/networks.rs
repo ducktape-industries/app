@@ -5,6 +5,7 @@
 use super::{KnownState, SessionState};
 use crate::backend::{NetworkPlace, NetworkRecord, RecentEndpoint};
 use crate::render::Worn;
+use std::collections::BTreeMap;
 
 /// One network this device reached, with its nodes most recent first.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -90,6 +91,17 @@ pub fn networks_of(known: &KnownState, state: &SessionState) -> Vec<KnownNetwork
         }
     }
     networks
+}
+
+/// What a notice says it came from, by its network's chain: the name every list gives that network.
+/// None while this device knows one network, whose notices are told from no other's.
+pub fn names_beside_notices(records: &[NetworkRecord]) -> BTreeMap<String, String> {
+    let networks = known_networks(records);
+    if networks.len() < 2 {
+        return BTreeMap::new();
+    }
+    let named = |network: &KnownNetwork| Some((network.chain()?, network.label()));
+    networks.iter().filter_map(named).collect()
 }
 
 /// The node a path that wants one node of `chain` reaches: that network's most recent.
@@ -252,6 +264,31 @@ mod tests {
         known.marks.clear();
         let rows = networks_of(&known, &session("one"));
         assert!(rows.iter().all(|row| row.mark == Worn::Nothing));
+    }
+
+    #[test]
+    fn a_notice_is_named_as_the_lists_name_its_network_once_there_is_another() {
+        let named = |recent: Vec<RecentEndpoint>| names_beside_notices(&known(recent).networks);
+        let home = node("http://a", "home", 1, Some(1));
+        assert_eq!(named(vec![home.clone()]), BTreeMap::new());
+        let of = |names: [(&str, &str); 2]| {
+            BTreeMap::from(names.map(|(chain, name)| (chain.to_owned(), name.to_owned())))
+        };
+        assert_eq!(
+            named(vec![home.clone(), node("http://b", "away", 2, Some(2))]),
+            of([("home#01010101", "home"), ("away#02020202", "away")])
+        );
+        assert_eq!(
+            named(vec![home.clone(), node("http://b", "home", 2, Some(2))]),
+            of([
+                ("home#01010101", "home#01010101"),
+                ("home#02020202", "home#02020202")
+            ]),
+            "two of one name are not told apart"
+        );
+        let unsaid = node("http://b", "unsaid", 2, None);
+        let named = named(vec![home, unsaid]);
+        assert_eq!(named.into_values().collect::<Vec<_>>(), ["home"]);
     }
 
     #[test]

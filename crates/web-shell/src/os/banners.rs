@@ -99,7 +99,7 @@ impl Banners for WebBanners {
         let options = NotificationOptions::new();
         options.set_body(&notice.body);
         options.set_tag(&tag);
-        let Ok(banner) = Notification::new_with_options(&notice.title, &options) else {
+        let Ok(banner) = Notification::new_with_options(&notice.headline(), &options) else {
             return false;
         };
         let clicked = Closure::<dyn FnMut()>::new(move || {

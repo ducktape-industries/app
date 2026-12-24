@@ -21,6 +21,19 @@ pub enum Kind {
     Unread,
 }
 
+/// How this device says what a network sent: the language it speaks, and the name it tells that network
+/// apart by, none where it knows no other.
+pub(crate) struct Voice {
+    pub(crate) tongue: Tongue,
+    pub(crate) called: Option<String>,
+}
+
+impl Voice {
+    fn names<'a>(&'a self, network: &'a Network) -> &'a str {
+        self.called.as_deref().unwrap_or(&network.network)
+    }
+}
+
 /// Every field is handed on as a string, empty where there is none.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Woken {
@@ -40,6 +53,9 @@ pub struct Woken {
     pub text: String,
     pub picture: String,
     pub answers: String,
+    /// The network it came from, for the shell to say on a line of its own. Empty where the device knows no
+    /// other network, and where the title is the network's name.
+    pub network: String,
 }
 
 fn about(program: &str, object: &Object) -> String {
@@ -47,12 +63,12 @@ fn about(program: &str, object: &Object) -> String {
 }
 
 impl Woken {
-    fn at(network: &Network, change: u64, kind: Kind) -> Self {
+    fn at(network: &Network, change: u64, kind: Kind, voice: &Voice) -> Self {
         Woken {
             kind,
             id: format!("{}/{change}", network.chain),
             chain: network.chain.clone(),
-            title: Words::as_is(network.network.clone()),
+            title: Words::as_is(voice.names(network).to_owned()),
             ..Self::default()
         }
     }
@@ -69,8 +85,8 @@ impl Woken {
         }
     }
 
-    pub(crate) fn unread(network: &Network, change: Option<u64>, tongue: Tongue) -> Self {
-        let body = tongue.says(
+    pub(crate) fn unread(network: &Network, change: Option<u64>, voice: &Voice) -> Self {
+        let body = voice.tongue.says(
             "A new notice. Open Ducktape to read it.",
             "새 알림이 왔습니다. Ducktape를 열어 확인하세요.",
         );
@@ -81,26 +97,28 @@ impl Woken {
         Woken {
             id,
             body,
-            ..Self::at(network, 0, Kind::Unread)
+            ..Self::at(network, 0, Kind::Unread, voice)
         }
     }
 
-    pub(crate) fn ring(network: &Network, change: u64, by: Option<&str>, tongue: Tongue) -> Self {
+    pub(crate) fn ring(network: &Network, change: u64, by: Option<&str>, voice: &Voice) -> Self {
         let title = match by {
             Some(by) => Words::as_is(by.to_owned()),
-            None => tongue.says("Incoming call", "전화가 왔습니다"),
+            None => voice.tongue.says("Incoming call", "전화가 왔습니다"),
         };
         Woken {
             title,
-            body: Words::as_is(network.network.clone()),
-            ..Self::at(network, change, Kind::Ring)
+            network: voice.called.clone().unwrap_or_default(),
+            ..Self::at(network, change, Kind::Ring, voice)
         }
     }
 
-    pub(crate) fn over(network: &Network, added: u64, tongue: Tongue) -> Self {
+    pub(crate) fn over(network: &Network, added: u64, voice: &Voice) -> Self {
         Woken {
-            body: tongue.says("A notice was taken back.", "알림 하나가 취소되었습니다."),
-            ..Self::at(network, added, Kind::Over)
+            body: voice
+                .tongue
+                .says("A notice was taken back.", "알림 하나가 취소되었습니다."),
+            ..Self::at(network, added, Kind::Over, voice)
         }
     }
 
@@ -108,18 +126,21 @@ impl Woken {
         network: &Network,
         change: u64,
         told: Option<&Told>,
-        tongue: Tongue,
+        voice: &Voice,
     ) -> Self {
         let standing = told.filter(|told| told.stands);
         let said = standing.and_then(|told| Some((&told.notice, told.words.as_ref()?)));
         let Some((notice, words)) = said else {
-            return Self::over(network, change, tongue);
+            return Self::over(network, change, voice);
         };
         let (Some(notice), Some(words)) = (notice.read(), words.read()) else {
-            return Self::unread(network, Some(change), tongue);
+            return Self::unread(network, Some(change), voice);
         };
         let said = told.and_then(|told| told.said.0.as_ref()?.1.read());
-        let plain = Self::at(network, change, Kind::Notice);
+        let plain = Woken {
+            network: voice.called.clone().unwrap_or_default(),
+            ..Self::at(network, change, Kind::Notice, voice)
+        };
         let worded = plain.with(network, &notice.change.source, &words);
         match said {
             Some(said) => worded.drawn(said),

@@ -58,15 +58,16 @@ Two iOS extensions show what networks say with the app closed, and read it by th
 (`crates/wake-extension` over `crates/wake`), the rows the push registrar keeps in their shared keychain group, and the
 reader key in them, which reads as the account and signs nothing for it:
 
-- **A notice** (`ios/Wake`): the push names it by number, and the extension reads it from its own network. One somebody
-  said is drawn as iOS draws a message: the sender's face, their name, the room, the picture sent. Its words stand
-  first, and who said them and the picture are read side by side over the same connection (`wake::message`). iOS shows
-  it once, when all of it came or its some thirty seconds ran out, so whatever the extension waits for holds it back. One
-  that takes an answer has a reply field: the app sends what is typed (`push::answer`, signed with the device's key, so
-  the phone has to be unlocked), with no view of the network open. iOS starts the app for it with no window, so the
-  phone's services are installed as the process starts (`os::opened`) and not with the shell. What the answer is sent
-  as is the network's to say (`NoticeSaid::answer`), so this app names no program. A reply that was not sent is shown
-  as such, with its words.
+- **A notice** (`ios/Wake`): the push names it by number, and the extension reads it from its own network. One
+  somebody said is drawn as iOS draws a message: the sender's face, their name, the network and the room, the picture
+  sent. The network is named only on a phone that knows several, by the name the app gives it, which the registrar
+  keeps beside the rows. Its words stand first, and who said them and the picture are read side by side over the same
+  connection (`wake::message`). iOS shows it once, when all of it came or its some thirty seconds ran out, so whatever
+  the extension waits for holds it back. One that takes an answer has a reply field: the app sends what is typed
+  (`push::answer`, signed with the device's key, so the phone has to be unlocked), with no view of the network open.
+  iOS starts the app for it with no window, so the phone's services are installed as the process starts (`os::opened`)
+  and not with the shell. What the answer is sent as is the network's to say (`NoticeSaid::answer`), so this app names
+  no program. A reply that was not sent is shown as such, with its words.
 - **A panel on the home screen** (`ios/Widgets`, iOS 17): the panels the programs of a network make (`RegisterPanels`
   of its notifications role), such as what agents do for you and your tasks. The person picks one in the widget's own
   settings; a pick whose panel is not there shows nothing, never another panel in its place. It is read again when a

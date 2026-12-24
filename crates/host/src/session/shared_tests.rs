@@ -1,11 +1,13 @@
 //! A `Shared` made on a network of its own: its session connects that
 //! network and lets it go, and its seats seat there, never on another.
 use super::tests::{source, status};
-use super::{AccountState, Shared};
-use crate::backend::{KeySeat, NodeStatus};
+use super::{AccountState, KnownState, Shared};
+use crate::backend::{KeySeat, NodeStatus, RecentEndpoint};
+use crate::runtime::notify::{CenterHandle, Permission, Settings};
 use crate::runtime::{Network, Placed, props};
 use gpui_kit::TestAppContext;
 use std::collections::BTreeMap;
+use view_wire::methods::Notification;
 
 const ORIGIN: &str = "http://127.0.0.1:1";
 const NETWORK: &str = "shared-wiring";
@@ -65,6 +67,43 @@ fn a_shared_on_its_own_network_connects_seats_and_leaves_there(cx: &mut TestAppC
         .update(cx, |session, cx| session.disconnect(cx));
     cx.run_until_parked();
     assert_eq!(network.reached(), None, "leaving kept its network's node");
+}
+
+#[gpui_kit::test]
+fn a_banner_says_its_network_once_the_device_knows_another(cx: &mut TestAppContext) {
+    let center = CenterHandle::of("home#01010101");
+    let shared = cx.update(|cx| Shared::for_test(Default::default(), center.clone(), cx));
+    let node = |network: &str, genesis: u8| RecentEndpoint {
+        url: format!("http://{network}"),
+        network: network.into(),
+        founded: genesis.into(),
+        genesis: Some([genesis; 32]),
+        ..RecentEndpoint::default()
+    };
+    let settings = Settings {
+        banners: true,
+        in_front: true,
+        views: BTreeMap::new(),
+        other_network: Default::default(),
+        unasked: Some(Permission::Allow),
+    };
+    let mut raised = |nodes: Vec<RecentEndpoint>| {
+        shared
+            .known
+            .update(cx, |known, cx| known.seed(KnownState::reached(nodes), cx));
+        cx.run_until_parked();
+        let post = Notification {
+            title: "ada".into(),
+            ..Notification::default()
+        };
+        let mut center = center.lock();
+        let (_, banner) = center.post("home#01010101", &settings, "chat", "Chat", post, 100);
+        banner.expect("a banner").network
+    };
+    let home = node("home", 1);
+    assert_eq!(raised(vec![home.clone()]), "");
+    assert_eq!(raised(vec![home.clone(), node("away", 2)]), "home");
+    assert_eq!(raised(vec![home]), "", "named with no other network left");
 }
 
 #[gpui_kit::test]

@@ -407,6 +407,7 @@ final class Ring: NSObject, PKPushRegistryDelegate, CXProviderDelegate, UNUserNo
   static func banner(_ payload: [String: Any]) {
     let content = UNMutableNotificationContent()
     content.title = payload["title"] as? String ?? ""
+    content.subtitle = payload["network"] as? String ?? ""
     content.body = payload["body"] as? String ?? ""
     content.threadIdentifier = Woken.thread(payload)
     if payload["attention"] as? Bool == true {
@@ -468,7 +469,8 @@ final class Ring: NSObject, PKPushRegistryDelegate, CXProviderDelegate, UNUserNo
     let call = Ring.call(id)
     let update = CXCallUpdate()
     update.remoteHandle = CXHandle(type: .generic, value: said?.title ?? "")
-    update.localizedCallerName = said?.title
+    // CallKit has no line for the network a call came from, so the caller's name carries it
+    update.localizedCallerName = said.map { $0.network.isEmpty ? $0.title : "\($0.title) (\($0.network))" }
     update.hasVideo = true
     let rings = said?.kind == "ring"
     // kept before CallKit hears of it: an Answer may come before the report's answer does

@@ -85,7 +85,7 @@ object Ring {
     /** [call] rung until it is over: said by its network, by a push, or by the person here. */
     fun ring(context: Context, call: JSONObject) {
         val id = call.getString("id")
-        val (title, body) = call.getString("title") to call.getString("body")
+        val (title, network) = call.getString("title") to call.getString("network")
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(
             NotificationChannel(CHANNEL, Spoken.says(context, "Calls", "전화"), NotificationManager.IMPORTANCE_HIGH).apply {
@@ -110,13 +110,13 @@ object Ring {
         val screen = PendingIntent.getActivity(
             context, id.hashCode(),
             Intent(context, RingActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra(RING, id)
-                .putExtra(RingActivity.TITLE, title).putExtra(RingActivity.BODY, body),
+                .putExtra(RingActivity.TITLE, title).putExtra(RingActivity.NETWORK, network),
             flags,
         )
         val notification = Notification.Builder(context, CHANNEL)
             .setSmallIcon(android.R.drawable.sym_call_incoming)
             .setContentTitle(title)
-            .setContentText(body)
+            .setContentText(network)
             .setCategory(Notification.CATEGORY_CALL)
             .setOngoing(true)
             .setContentIntent(tapped)
@@ -177,6 +177,7 @@ object Ring {
             .setExtras(Bundle().apply { putString(PAYLOAD, payload) })
             .setSmallIcon(android.R.drawable.ic_dialog_email)
             .setContentTitle(title)
+            .setSubText(notice.optString("network").ifEmpty { null })
             .setContentText(body)
             .setStyle(Notification.BigTextStyle().bigText(body))
             .setGroup(group)
@@ -350,7 +351,7 @@ object Ring {
      */
     fun test(context: Context, mode: String) {
         val id = "test/1"
-        val call = JSONObject(mapOf("kind" to "ring", "id" to id, "chain" to "test", "title" to "Ring test", "body" to ""))
+        val call = JSONObject(mapOf("kind" to "ring", "id" to id, "chain" to "test", "title" to "Ring test", "network" to ""))
         val main = Handler(Looper.getMainLooper())
         main.postDelayed({
             ring(context, call)

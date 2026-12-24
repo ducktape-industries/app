@@ -233,7 +233,7 @@ mod tests {
         let said = serde_json::to_value(&woken).unwrap();
         for name in [
             "kind", "id", "chain", "program", "tag", "group", "title", "body", "link", "by",
-            "room", "text", "picture", "answers",
+            "room", "text", "picture", "answers", "network",
         ] {
             assert!(said[name].is_string(), "{name} is not handed on");
         }

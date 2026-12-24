@@ -1,9 +1,9 @@
 //! What the device keeps to be woken: a row per network it enrolled with, which its registrar alone
-//! writes, which notices of each network were read here, and the language the app speaks. What hears a
-//! push is another process or worker than the app, so an item is one of theirs alone: `push-seen` is the
-//! handler's, the rest the app's. Several of either may run at once (two tabs, two pushes), so an item
-//! is changed only from what it holds in its turn (`Items::change`).
-use std::collections::BTreeSet;
+//! writes, which notices of each network were read here, the language the app speaks and what it calls
+//! each network. What hears a push is another process or worker than the app, so an item is one of theirs
+//! alone: `push-seen` is the handler's, the rest the app's. Several of either may run at once (two tabs,
+//! two pushes), so an item is changed only from what it holds in its turn (`Items::change`).
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, PoisonError};
 
 use ducktape_locale::{Phrase, Tongue, phrase};
@@ -17,6 +17,8 @@ const NETWORKS: &str = "push-networks";
 const LOCATED: &str = "push-wakes";
 /// The language the app speaks, by its tag.
 const SPOKEN: &str = "push-tongue";
+/// The name a notice says it came from, by its network's chain.
+const CALLED: &str = "push-names";
 const NONE: &[u8] = b"[]";
 
 /// What an item holds after a change of what it held; none to leave it as it is.
@@ -244,6 +246,19 @@ pub async fn tongue(items: &dyn Items, languages: &str) -> Tongue {
     let spoken = items.get(SPOKEN).await.ok().flatten().unwrap_or_default();
     let spoken = std::str::from_utf8(&spoken).unwrap_or_default();
     Tongue::among(std::iter::once(spoken).chain(languages.split(',')))
+}
+
+/// The app's: `names` are what it calls its networks beside their notices, by chain, and so does every
+/// push that comes while it is closed. A network it does not name is not told apart there.
+pub async fn calls(items: &dyn Items, names: &BTreeMap<String, String>) -> Result<(), Phrase> {
+    let called = |kept: Option<Vec<u8>>| news(kept.as_deref(), names);
+    items.change(CALLED, Box::new(called)).await
+}
+
+pub(crate) async fn called(items: &dyn Items, chain: &str) -> Option<String> {
+    let kept = items.get(CALLED).await.ok().flatten();
+    let mut names: BTreeMap<String, String> = held(kept.as_deref());
+    names.remove(chain)
 }
 
 /// The row of the notice or ring `id` names, and its number there.

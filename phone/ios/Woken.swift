@@ -19,6 +19,7 @@ struct Woken: Decodable {
   let text: String
   let picture: String
   let answers: String
+  let network: String
 
   static let answerable = "answerable"
   static let reply = "reply"
@@ -38,6 +39,7 @@ struct Woken: Decodable {
     text = ""
     picture = ""
     answers = ""
+    network = ""
   }
 
   init?(json: String) {
@@ -66,6 +68,7 @@ struct Woken: Decodable {
   /// `content` made to say this: its words, its stack, and what the app reads of it once it is opened, read or over.
   func dress(_ content: UNMutableNotificationContent) {
     content.title = title
+    content.subtitle = network
     content.body = body
     let said = [
       "kind": kind, "id": id, "chain": chain, "program": program, "tag": tag, "group": group, "title": title,

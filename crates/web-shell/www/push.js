@@ -79,7 +79,8 @@ async function told(said, again) {
 }
 
 function show(said, quiet) {
-  return self.registration.showNotification(said.title, {
+  const title = said.network ? `${said.title} (${said.network})` : said.title;
+  return self.registration.showNotification(title, {
     body: said.body,
     tag: said.id,
     renotify: !quiet,

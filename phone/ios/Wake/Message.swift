@@ -3,8 +3,9 @@ import UIKit
 import UniformTypeIdentifiers
 import UserNotifications
 
-/// What a push says, as iOS draws a message: the sender's face with the app's icon on it, their name, the room under it
-/// and the picture they sent. A notice nobody said, or whose sender is not known yet, keeps its title and body.
+/// What a push says, as iOS draws a message: the sender's face with the app's icon on it, their name, under it the network
+/// it came from and the room, and the picture they sent. A notice nobody said, or whose sender is not known yet, keeps its
+/// title and body.
 struct Message {
   /// `crates/wake`'s `Message`: each picture the name of a file in `Pictured.folder`, empty until it is read.
   private struct Stood: Decodable {
@@ -51,12 +52,14 @@ struct Message {
     if let picture, let attached = Self.attached(picture) { content.attachments = [attached] }
     guard let sender else { return content }
     if !said.text.isEmpty { content.body = said.text }
-    return (try? content.updating(from: intent(said, sender))) ?? content
+    // the name of a message's group is the one line iOS draws under its sender: a subtitle is not shown there
+    let place = [said.network, said.room].filter { !$0.isEmpty }.joined(separator: " · ")
+    return (try? content.updating(from: intent(said, sender, place))) ?? content
   }
 
   func tellSystem() {
     guard let said, let sender else { return }
-    let heard = INInteraction(intent: intent(said, sender), response: nil)
+    let heard = INInteraction(intent: intent(said, sender, said.room), response: nil)
     heard.direction = .incoming
     heard.groupIdentifier = said.chain
     heard.donate(completion: nil)
@@ -67,16 +70,16 @@ struct Message {
       identifier: "picture", url: picture, options: [UNNotificationAttachmentOptionsTypeHintKey: UTType.jpeg.identifier])
   }
 
-  private func intent(_ said: Woken, _ who: Who) -> INSendMessageIntent {
+  private func intent(_ said: Woken, _ who: Who, _ group: String) -> INSendMessageIntent {
     let image = face?.pngData().map(INImage.init(imageData:))
     let sender = INPerson(
       personHandle: INPersonHandle(value: "\(said.chain)/\(said.by)", type: .unknown), nameComponents: nil,
       displayName: who.name, image: image, contactIdentifier: nil, customIdentifier: nil)
     let sent = INSendMessageIntent(
       recipients: nil, outgoingMessageType: .outgoingMessageText, content: nil,
-      speakableGroupName: said.room.isEmpty ? nil : INSpeakableString(spokenPhrase: said.room),
+      speakableGroupName: group.isEmpty ? nil : INSpeakableString(spokenPhrase: group),
       conversationIdentifier: said.stack, serviceName: nil, sender: sender, attachments: nil)
-    if !said.room.isEmpty {
+    if !group.isEmpty {
       let to = INSendMessageIntentDonationMetadata()
       to.recipientCount = 2
       sent.donationMetadata = to

@@ -703,6 +703,41 @@ async fn a_push_that_comes_with_the_app_closed_speaks_the_language_chosen_in_it(
 }
 
 #[gpui_kit::test]
+async fn a_push_that_comes_with_the_app_closed_names_its_network_as_the_app_does(
+    cx: &mut TestAppContext,
+) {
+    let (registrar, network, device) = registrar(vec![endpoint(NODE)], cx);
+    let kept = async |cx: &mut TestAppContext| -> BTreeMap<String, String> {
+        cx.run_until_parked();
+        let speaking = registrar.update(cx, |this, _| {
+            std::mem::replace(&mut this.speaking, Task::ready(()))
+        });
+        speaking.await;
+        let names = device.items.get("push-names").await.unwrap().unwrap();
+        serde_json::from_slice(&names).unwrap()
+    };
+    assert_eq!(kept(cx).await, BTreeMap::new());
+    let another = RecentEndpoint {
+        genesis: Some([12; 32]),
+        ..endpoint("http://127.0.0.1:2")
+    };
+    for (nodes, name) in [
+        (vec![endpoint(NODE), another], Some(AWAY)),
+        (vec![endpoint(NODE)], None),
+    ] {
+        registrar.update(cx, |this, cx| {
+            let known = KnownState::reached(nodes);
+            this.shared
+                .known
+                .update(cx, |entity, cx| entity.seed(known, cx));
+        });
+        let names = kept(cx).await;
+        let named = names.get(&network.chain().unwrap()).map(String::as_str);
+        assert_eq!(named, name);
+    }
+}
+
+#[gpui_kit::test]
 fn what_moves_during_a_look_is_looked_at_once_it_lands(cx: &mut TestAppContext) {
     let (registrar, network, _) = registrar(vec![endpoint(NODE)], cx);
     let asked = want(&network.chain().unwrap(), 3, "bb");
