@@ -334,6 +334,7 @@ impl OverlayLayer {
     fn look_rows(
         &mut self,
         look: design::Look,
+        drawn: design::Look,
         ink: &Ink,
         cx: &gpui_kit::App,
     ) -> Vec<gpui_kit::Div> {
@@ -488,10 +489,16 @@ impl OverlayLayer {
             ),
             setting(
                 t.says("Contrast", "대비"),
-                t.says(
-                    "How strongly faint text and lines stand out from the background.",
-                    "흐린 글자와 선이 배경에서 얼마나 뚜렷하게 보일지 정합니다.",
-                ),
+                match drawn.contrast == look.contrast {
+                    true => t.says(
+                        "How strongly faint text and lines stand out from the background.",
+                        "흐린 글자와 선이 배경에서 얼마나 뚜렷하게 보일지 정합니다.",
+                    ),
+                    false => t.says(
+                        "Your computer asks for more contrast, so Standard draws as Crisp.",
+                        "컴퓨터 설정에서 대비를 높여 두어, 표준으로 두면 선명하게 보입니다.",
+                    ),
+                },
                 contrast,
                 ink,
             ),
@@ -633,7 +640,7 @@ impl OverlayLayer {
         let Some(states) = self.states(cx) else {
             return Vec::new();
         };
-        let (appearance, layout, motion, haptics, look, every_window) = {
+        let (appearance, layout, motion, haptics, look, drawn_look, every_window) = {
             let prefs = &states.prefs;
             (
                 prefs.appearance,
@@ -641,10 +648,11 @@ impl OverlayLayer {
                 prefs.motion,
                 prefs.haptics,
                 prefs.look,
+                prefs.drawn_look(),
                 prefs.text_size,
             )
         };
-        let tune = self.look_rows(look, ink, cx);
+        let tune = self.look_rows(look, drawn_look, ink, cx);
         let says = |english: &'static str, korean: &'static str| {
             ducktape_host::locale::says(cx, english, korean)
         };
@@ -793,10 +801,16 @@ impl OverlayLayer {
         page.extend([
             setting(
                 says("Animations", "애니메이션"),
-                says(
-                    "Lets the small pictures in the app move, and the connection dot pulse while it reconnects. Off keeps everything still.",
-                    "앱의 작은 그림이 움직이고, 다시 연결하는 동안 연결 점이 깜박이게 합니다. 끄면 모두 멈춰 있습니다.",
-                ),
+                match cx.accessibility_preferences().reduce_motion {
+                    true => says(
+                        "Your computer asks for less motion, so everything keeps still.",
+                        "컴퓨터 설정에서 동작을 줄여 두어, 모두 멈춰 있습니다.",
+                    ),
+                    false => says(
+                        "Lets the small pictures in the app move, and the connection dot pulse while it reconnects. Off keeps everything still.",
+                        "앱의 작은 그림이 움직이고, 다시 연결하는 동안 연결 점이 깜박이게 합니다. 끄면 모두 멈춰 있습니다.",
+                    ),
+                },
                 motion,
                 ink,
             ),

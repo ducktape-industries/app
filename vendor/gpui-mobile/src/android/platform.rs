@@ -35,11 +35,11 @@
 use anyhow::Result;
 use futures::channel::oneshot;
 use gpui::{
-    Action, ActivityGuard, AnyWindowHandle, BackgroundExecutor, ClipboardItem, CursorStyle,
-    ForegroundExecutor, GestureTuning, KeybindingKeystroke, Keymap, Keystroke, Menu, MenuItem,
-    PathPromptOptions, Platform, PlatformDisplay, PlatformGestures, PlatformKeyboardLayout,
-    PlatformKeyboardMapper, PlatformTextSystem, PlatformWindow, ScrollPhysics, Task, ThermalState,
-    WindowAppearance, WindowParams,
+    AccessibilityPreferences, Action, ActivityGuard, AnyWindowHandle, BackgroundExecutor,
+    ClipboardItem, CursorStyle, ForegroundExecutor, GestureTuning, KeybindingKeystroke, Keymap,
+    Keystroke, Menu, MenuItem, PathPromptOptions, Platform, PlatformDisplay, PlatformGestures,
+    PlatformKeyboardLayout, PlatformKeyboardMapper, PlatformTextSystem, PlatformWindow,
+    ScrollPhysics, Task, ThermalState, WindowAppearance, WindowParams,
 };
 use gpui_wgpu::CosmicTextSystem;
 use parking_lot::Mutex;
@@ -179,6 +179,7 @@ struct AndroidPlatformState {
 
     /// Called when the keyboard layout changes.
     keyboard_layout_callback: Option<Box<dyn FnMut() + Send>>,
+    accessibility_preferences_callback: Option<Box<dyn FnMut() + Send>>,
 
     /// Called once when `MainEvent::InitWindow` has successfully created the
     /// native window.  This is where the user should set up their GPUI views.
@@ -224,6 +225,8 @@ pub struct AndroidPlatform {
     /// `appearance()` and costs no JNI call. Not in `state`: GPUI asks for it from
     /// main-thread tasks, which `flush_main_thread_tasks` runs with `state` locked.
     appearance: Mutex<super::window::WindowAppearance>,
+    /// What the person asked of every app, as the host last said it. Not in `state`, as `appearance`.
+    accessibility_preferences: Mutex<AccessibilityPreferences>,
 }
 
 /// Check whether a TrueType/OpenType font file contains CBDT (Color Bitmap
@@ -486,6 +489,7 @@ impl AndroidPlatform {
                 reopen_callback: None,
                 open_urls_callback: None,
                 keyboard_layout_callback: None,
+                accessibility_preferences_callback: None,
                 on_init_window_callback: None,
                 is_active: false,
                 headless,
@@ -493,6 +497,7 @@ impl AndroidPlatform {
             }),
             should_quit: AtomicBool::new(false),
             appearance: Mutex::default(),
+            accessibility_preferences: Mutex::default(),
         }
     }
 
@@ -634,6 +639,21 @@ impl AndroidPlatform {
     pub fn notify_keyboard_layout_change(&self) {
         if let Some(cb) = self.state.lock().keyboard_layout_callback.as_mut() {
             cb();
+        }
+    }
+
+    /// Keep what the person asks of every app in Android's settings, and tell GPUI where it changed.
+    pub fn set_accessibility_preferences(&self, asked: AccessibilityPreferences) {
+        if std::mem::replace(&mut *self.accessibility_preferences.lock(), asked) == asked {
+            return;
+        }
+        let callback = self.state.lock().accessibility_preferences_callback.take();
+        if let Some(mut callback) = callback {
+            callback();
+            self.state
+                .lock()
+                .accessibility_preferences_callback
+                .get_or_insert(callback);
         }
     }
 
@@ -1220,6 +1240,17 @@ impl Platform for AndroidPlatform {
         (*self.appearance.lock()).into()
     }
 
+    fn accessibility_preferences(&self) -> AccessibilityPreferences {
+        *self.accessibility_preferences.lock()
+    }
+
+    fn on_accessibility_preferences_change(&self, callback: Box<dyn FnMut()>) {
+        self.state.lock().accessibility_preferences_callback = Some(unsafe {
+            // SAFETY: on Android we are single-threaded on the main thread.
+            std::mem::transmute::<Box<dyn FnMut()>, Box<dyn FnMut() + Send>>(callback)
+        });
+    }
+
     fn open_url(&self, url: &str) {
         if let Err(error) = super::jni::open_url(url) {
             log::warn!("AndroidPlatform::open_url({url}) failed: {error}");
@@ -1526,6 +1557,12 @@ impl Platform for SharedPlatform {
     }
     fn window_appearance(&self) -> WindowAppearance {
         <AndroidPlatform as Platform>::window_appearance(&self.0)
+    }
+    fn accessibility_preferences(&self) -> AccessibilityPreferences {
+        <AndroidPlatform as Platform>::accessibility_preferences(&self.0)
+    }
+    fn on_accessibility_preferences_change(&self, callback: Box<dyn FnMut()>) {
+        <AndroidPlatform as Platform>::on_accessibility_preferences_change(&self.0, callback)
     }
     fn open_url(&self, url: &str) {
         <AndroidPlatform as Platform>::open_url(&self.0, url)

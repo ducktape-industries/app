@@ -1,13 +1,13 @@
 use crate::{
-    Action, AnyView, AnyWindowHandle, App, AppCell, AppContext, AsyncApp, AvailableSpace,
-    BackgroundExecutor, BorrowAppContext, Bounds, Capslock, ClipboardItem, Decorations, DisplayId,
-    DrawPhase, Drawable, Element, Empty, EntityId, EventEmitter, ForegroundExecutor, Global,
-    InputEvent, KeyDownEvent, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Platform, PlatformTextSystem, Point,
-    Render, Result, SharedString, Size, SystemNotification, SystemNotificationResponse, Task,
-    TestDispatcher, TestPlatform, TestScreenCaptureSource, TestWindow, TextSystem, VisualContext,
-    Window, WindowBounds, WindowHandle, WindowOptions, WindowVisibility, app::GpuiMode,
-    window::ElementArenaScope,
+    AccessibilityPreferences, Action, AnyView, AnyWindowHandle, App, AppCell, AppContext, AsyncApp,
+    AvailableSpace, BackgroundExecutor, BorrowAppContext, Bounds, Capslock, ClipboardItem,
+    Decorations, DisplayId, DrawPhase, Drawable, Element, Empty, EntityId, EventEmitter,
+    ForegroundExecutor, Global, InputEvent, KeyDownEvent, Keystroke, Modifiers,
+    ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
+    Platform, PlatformTextSystem, Point, Render, Result, SharedString, Size, SystemNotification,
+    SystemNotificationResponse, Task, TestDispatcher, TestPlatform, TestScreenCaptureSource,
+    TestWindow, TextSystem, VisualContext, Window, WindowBounds, WindowHandle, WindowOptions,
+    WindowVisibility, app::GpuiMode, window::ElementArenaScope,
 };
 use anyhow::{anyhow, bail};
 use futures::{Stream, StreamExt, channel::oneshot};
@@ -448,6 +448,11 @@ impl TestAppContext {
     /// All the urls that have been opened with cx.open_url() during this test.
     pub fn opened_url(&self) -> Option<String> {
         self.test_platform.opened_url.borrow().clone()
+    }
+
+    /// Has the person ask this of every app in the system's accessibility settings, from now on.
+    pub fn simulate_accessibility_preferences(&self, asked: AccessibilityPreferences) {
+        self.test_platform.simulate_accessibility_preferences(asked);
     }
 
     /// Whether the app asked the platform to quit during this test.
@@ -1442,6 +1447,38 @@ mod tests {
         drop(subscription);
         callback(AppLifecyclePhase::Foreground);
         assert_eq!(phases.borrow().len(), 5);
+    }
+
+    #[gpui::test]
+    fn accessibility_preferences_are_read_and_followed(cx: &mut TestAppContext) {
+        let still = AccessibilityPreferences {
+            reduce_motion: true,
+            ..Default::default()
+        };
+        let told = Rc::new(RefCell::new(Vec::new()));
+        cx.simulate_accessibility_preferences(still);
+        let subscription = cx.update(|cx| {
+            assert_eq!(cx.accessibility_preferences(), still, "asked beforehand");
+            cx.on_accessibility_preferences_change({
+                let told = told.clone();
+                move |cx| told.borrow_mut().push(cx.accessibility_preferences())
+            })
+        });
+        cx.simulate_accessibility_preferences(still);
+        assert!(told.borrow().is_empty(), "nothing changed");
+
+        let sharp = AccessibilityPreferences {
+            increase_contrast: true,
+            ..Default::default()
+        };
+        cx.simulate_accessibility_preferences(sharp);
+        cx.simulate_accessibility_preferences(Default::default());
+        assert_eq!(*told.borrow(), [sharp, Default::default()]);
+
+        drop(subscription);
+        cx.simulate_accessibility_preferences(still);
+        assert_eq!(told.borrow().len(), 2);
+        assert_eq!(cx.update(|cx| cx.accessibility_preferences()), still);
     }
 
     #[gpui::test]

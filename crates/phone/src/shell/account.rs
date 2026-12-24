@@ -751,7 +751,9 @@ fn look_rows(shared: &Shared, palette: Palette, cx: &mut Context<Root>) -> Div {
     use design::look::{Accent, Contrast, Emphasis, Greys, Preset};
     use ducktape_host::theme::hsla;
     let t = Tongue::of(cx);
-    let chosen = shared.prefs.read(cx).get().look;
+    let prefs = shared.prefs.read(cx).get();
+    let chosen = prefs.look;
+    let system_contrast = prefs.drawn_look().contrast != chosen.contrast;
     let dark = gpui_kit::component::Theme::global(cx).is_dark();
     let set: Set<design::Look> = |root, picked, cx| {
         root.shared
@@ -849,10 +851,20 @@ fn look_rows(shared: &Shared, palette: Palette, cx: &mut Context<Root>) -> Div {
             t.says("Greys", "회색 톤"),
             picker("look/greys", chosen, greys, true, palette, set, cx),
         ))
-        .child(row(
-            t.says("Contrast", "대비"),
-            picker("look/contrast", chosen, contrast, true, palette, set, cx),
-        ))
+        .child(
+            row(
+                t.says("Contrast", "대비"),
+                picker("look/contrast", chosen, contrast, true, palette, set, cx),
+            )
+            .when(system_contrast, |row| {
+                row.child(
+                    look::text(look::SECONDARY, FontWeight::NORMAL, palette.muted()).child(t.says(
+                        "Your device asks for more contrast, so Standard draws as Crisp.",
+                        "기기 설정에서 대비를 높여 두어, 표준으로 두면 선명하게 보입니다.",
+                    )),
+                )
+            }),
+        )
         .child(row(
             t.says("Emphasis", "강조"),
             picker("look/emphasis", chosen, emphasis, true, palette, set, cx),

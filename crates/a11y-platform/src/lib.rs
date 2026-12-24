@@ -21,19 +21,19 @@ use std::{
 
 use futures::channel::oneshot;
 use gpui::{
-    A11yCallbacks, Action, ActivationPolicy, ActivityGuard, AnyWindowHandle, AppLifecyclePhase,
-    BackgroundExecutor, Bounds, Capslock, ClipboardItem, ClipboardReadError, Corners, CursorStyle,
-    Decorations, DispatchEventResult, ExternalDragPayload, ForegroundExecutor, GpuSpecs,
-    GraphicalEnvironment, KeptKey, KeyDownEvent, KeybindingKeystroke, Keymap, Menu, MenuItem,
-    Modifiers, NativeViewId, OwnedMenu, PathPromptOptions, Pixels, Platform, PlatformAtlas,
-    PlatformDisplay, PlatformGestures, PlatformInfo, PlatformInput, PlatformInputHandler,
-    PlatformKeyboardLayout, PlatformKeyboardMapper, PlatformTextSystem, PlatformWindow, Point,
-    PowerMode, PromptButton, PromptLevel, RequestFrameOptions, ResizeEdge, Scene,
-    ScreenCaptureSource, Size, SystemNotification, SystemNotificationResponse, SystemWindowTab,
-    Task, TextInputConfiguration, TextInputStateChange, ThermalState, WindowAppearance,
-    WindowBackgroundAppearance, WindowBounds, WindowButtonLayout, WindowControlArea,
-    WindowControls, WindowDecorations, WindowId, WindowInsets, WindowParams, WindowVisibility,
-    WindowingRequest, accesskit,
+    A11yCallbacks, AccessibilityPreferences, Action, ActivationPolicy, ActivityGuard,
+    AnyWindowHandle, AppLifecyclePhase, BackgroundExecutor, Bounds, Capslock, ClipboardItem,
+    ClipboardReadError, Corners, CursorStyle, Decorations, DispatchEventResult,
+    ExternalDragPayload, ForegroundExecutor, GpuSpecs, GraphicalEnvironment, KeptKey, KeyDownEvent,
+    KeybindingKeystroke, Keymap, Menu, MenuItem, Modifiers, NativeViewId, OwnedMenu,
+    PathPromptOptions, Pixels, Platform, PlatformAtlas, PlatformDisplay, PlatformGestures,
+    PlatformInfo, PlatformInput, PlatformInputHandler, PlatformKeyboardLayout,
+    PlatformKeyboardMapper, PlatformTextSystem, PlatformWindow, Point, PowerMode, PromptButton,
+    PromptLevel, RequestFrameOptions, ResizeEdge, Scene, ScreenCaptureSource, Size,
+    SystemNotification, SystemNotificationResponse, SystemWindowTab, Task, TextInputConfiguration,
+    TextInputStateChange, ThermalState, WindowAppearance, WindowBackgroundAppearance, WindowBounds,
+    WindowButtonLayout, WindowControlArea, WindowControls, WindowDecorations, WindowId,
+    WindowInsets, WindowParams, WindowVisibility, WindowingRequest, accesskit,
 };
 use parking_lot::Mutex;
 use raw_window_handle::{
@@ -402,6 +402,12 @@ impl Platform for A11yPlatform {
     }
     fn on_text_scale_factor_change(&self, callback: Box<dyn FnMut()>) {
         self.inner.on_text_scale_factor_change(callback)
+    }
+    fn accessibility_preferences(&self) -> AccessibilityPreferences {
+        self.inner.accessibility_preferences()
+    }
+    fn on_accessibility_preferences_change(&self, callback: Box<dyn FnMut()>) {
+        self.inner.on_accessibility_preferences_change(callback)
     }
     fn on_open_urls(&self, callback: Box<dyn FnMut(Vec<String>)>) {
         self.inner.on_open_urls(callback)

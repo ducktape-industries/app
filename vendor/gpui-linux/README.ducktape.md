@@ -62,3 +62,10 @@ Published sources and the Apache-2.0 license retained.
   methods, so here the expectation is never met. The lint table allows that.
   Files: `Cargo.toml`.
   Tests: none, the app's lint reads them or refuses them.
+- **The desktop's wish for less motion or more contrast is heard.** Both come from the settings portal, as it
+  stands and each time it changes: `reduced-motion` and `contrast` of `org.freedesktop.appearance`. A portal
+  from before `reduced-motion` still hands on GNOME's Animation Effects switch, which stands in for it.
+  Files: `src/linux/platform.rs`, `src/linux/xdg_desktop_portal.rs`, `src/linux/wayland/client.rs`,
+  `src/linux/x11/client.rs`.
+  Tests: `an_accessibility_preference_that_changed_is_told_with_nothing_borrowed`, for what the app is told; what
+  a portal says needs a desktop.

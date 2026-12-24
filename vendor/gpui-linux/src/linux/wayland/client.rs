@@ -1222,6 +1222,22 @@ impl WaylandConnection {
                             }
                         }
                     }
+                    XDPEvent::ReduceMotion(asked) => {
+                        if let Some(client) = client.0.upgrade() {
+                            let common = client.borrow().common.clone();
+                            LinuxCommon::told_accessibility_preference(&common, |preferences| {
+                                preferences.reduce_motion = asked
+                            });
+                        }
+                    }
+                    XDPEvent::IncreaseContrast(asked) => {
+                        if let Some(client) = client.0.upgrade() {
+                            let common = client.borrow().common.clone();
+                            LinuxCommon::told_accessibility_preference(&common, |preferences| {
+                                preferences.increase_contrast = asked
+                            });
+                        }
+                    }
                 }
             }),
             "failed to register desktop portal source",

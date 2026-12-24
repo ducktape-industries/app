@@ -70,6 +70,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         check(DeviceKeyStore.started)
         Native.create(this, host, filesDir.path, cacheDir.path)
         Devices.listen(applicationContext)
+        Wishes.listen(applicationContext)
         edgeToEdge()
         surface = SurfaceView(this)
         surface.holder.addCallback(this)

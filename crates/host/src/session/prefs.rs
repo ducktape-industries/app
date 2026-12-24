@@ -2,13 +2,16 @@
 //! one writer: each saves to `prefs.json` (`backend::prefs`,
 //! `runtime::notify::settings`) and then edits the compared value, so a
 //! choice already made notifies nobody. A sidebar drag edits the width as
-//! it moves and saves it once, when it is let go.
+//! it moves and saves it once, when it is let go. What the person asked of
+//! every app in the OS's settings stands beside their choices here, never
+//! saved, and counts where a choice is still the default.
 use super::Slice;
 use crate::backend::{self, Appearance, Chosen, Layout};
 use crate::haptics::Haptics;
 use crate::runtime::notify;
+use design::look::Contrast;
 use ducktape_locale::Both;
-use gpui_kit::Context;
+use gpui_kit::{App, Context, Entity};
 use view_wire::methods::{Choice, Choices};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -16,6 +19,7 @@ pub struct Prefs {
     pub appearance: Appearance,
     /// The OS says dark; counts under `Appearance::System`.
     pub system_dark: bool,
+    pub system_contrast: bool,
     pub motion: bool,
     /// Where the programs are listed; `None` until the launcher's last
     /// step asked (`Account::show` asks that); drawn through
@@ -132,6 +136,7 @@ impl Prefs {
         Self {
             appearance: backend::load_appearance(),
             system_dark: false,
+            system_contrast: false,
             motion: backend::load_motion(),
             layout: backend::load_layout(),
             launcher_shortcut: backend::load_launcher_shortcut(),
@@ -159,11 +164,31 @@ impl Prefs {
         }
     }
 
+    pub fn drawn_look(&self) -> design::Look {
+        let mut drawn = self.look;
+        drawn.contrast = match drawn.contrast {
+            Contrast::Standard if self.system_contrast => Contrast::Crisp,
+            chosen => chosen,
+        };
+        drawn
+    }
+
     /// The layout to draw: not chosen yet draws the menu bar (the desk
     /// never waits on the choice).
     pub fn layout_or_default(&self) -> Layout {
         self.layout.unwrap_or_default()
     }
+}
+
+pub(super) fn follow_system(prefs: &Entity<Slice<Prefs>>, cx: &App) {
+    let prefs = prefs.downgrade();
+    cx.on_accessibility_preferences_change(move |cx| {
+        let contrast = cx.accessibility_preferences().increase_contrast;
+        prefs
+            .update(cx, |prefs, cx| prefs.set_system_contrast(contrast, cx))
+            .ok();
+    })
+    .detach();
 }
 
 fn timed() -> Option<crate::perf::Timer> {
@@ -208,8 +233,8 @@ impl Slice<Prefs> {
                     next.language = language;
                 }
                 Chosen::Look(look) => {
-                    crate::theme::choose(look, cx);
                     next.look = look;
+                    crate::theme::choose(next.drawn_look(), cx);
                 }
             }
             backend::save_choice(choice);
@@ -313,6 +338,14 @@ impl Slice<Prefs> {
     /// What the theme says the OS is: written by whoever syncs the theme.
     pub fn set_system_dark(&mut self, dark: bool, cx: &mut Context<Self>) {
         self.edit(|prefs| prefs.system_dark = dark, cx);
+    }
+
+    fn set_system_contrast(&mut self, asked: bool, cx: &mut Context<Self>) {
+        self.edit(|prefs| prefs.system_contrast = asked, cx);
+        let drawn = self.get().drawn_look();
+        if drawn != crate::theme::chosen(cx) {
+            crate::theme::choose(drawn, cx);
+        }
     }
 
     pub fn set_notify_banners(&mut self, on: bool, cx: &mut Context<Self>) {
@@ -454,6 +487,42 @@ mod tests {
             [told(3, "null")],
             "a choice of the device's own language follows what it took in"
         );
+    }
+
+    #[gpui_kit::test]
+    fn the_contrast_the_system_asks_for_is_drawn_until_one_is_chosen(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use gpui_kit::{AppContext as _, TestAppContext};
+        let prefs = cx.new(|_| Slice::new(Prefs::load()));
+        cx.update(|cx| follow_system(&prefs, cx));
+        let system_asks = |increase_contrast: bool, cx: &TestAppContext| {
+            cx.simulate_accessibility_preferences(gpui_kit::AccessibilityPreferences {
+                increase_contrast,
+                ..Default::default()
+            });
+        };
+        let choose = |contrast: Contrast, cx: &mut TestAppContext| {
+            prefs.update(cx, |prefs, cx| {
+                let look = prefs.get().look;
+                prefs.set_look(design::Look { contrast, ..look }, cx);
+            });
+        };
+        let drawn = |cx: &mut TestAppContext| cx.update(|cx| crate::theme::chosen(cx).contrast);
+
+        system_asks(true, cx);
+        assert_eq!(drawn(cx), Contrast::Crisp);
+        let chosen = prefs.read_with(cx, |prefs, _| prefs.get().look);
+        assert_eq!(chosen, design::Look::default(), "it is no choice of theirs");
+        system_asks(false, cx);
+        assert_eq!(drawn(cx), Contrast::Standard, "taken back while it runs");
+
+        choose(Contrast::Soft, cx);
+        system_asks(true, cx);
+        assert_eq!(drawn(cx), Contrast::Soft, "chosen here");
+        choose(Contrast::Standard, cx);
+        assert_eq!(drawn(cx), Contrast::Crisp, "the choice taken back");
+        assert!(!Prefs::load().system_contrast, "never saved");
     }
 
     #[gpui_kit::test]

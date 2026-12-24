@@ -390,6 +390,17 @@ bitflags::bitflags! {
 
 pub use platform_info::{OperatingSystem, PlatformInfo, PlatformTarget};
 
+/// What a person asked of every app in the system's accessibility settings.
+///
+/// Each is `false` where they didn't ask, and where the platform has no such setting to read.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AccessibilityPreferences {
+    /// Keep still what doesn't have to move.
+    pub reduce_motion: bool,
+    /// Set text and outlines further apart from what is behind them.
+    pub increase_contrast: bool,
+}
+
 #[expect(missing_docs)]
 pub trait Platform: 'static {
     /// Returns the host OS and application target reported by this backend.
@@ -477,6 +488,16 @@ pub trait Platform: 'static {
     }
 
     fn on_text_scale_factor_change(&self, _callback: Box<dyn FnMut()>) {}
+
+    /// Returns what the person asked of every app in the system's accessibility settings.
+    ///
+    /// Asked nothing where the platform can't say, or hasn't said yet.
+    fn accessibility_preferences(&self) -> AccessibilityPreferences {
+        AccessibilityPreferences::default()
+    }
+
+    /// Calls back each time [`Platform::accessibility_preferences`] changes, outside any update.
+    fn on_accessibility_preferences_change(&self, _callback: Box<dyn FnMut()>) {}
 
     fn open_url(&self, url: &str);
     fn on_open_urls(&self, callback: Box<dyn FnMut(Vec<String>)>);

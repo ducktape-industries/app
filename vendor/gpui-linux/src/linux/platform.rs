@@ -37,11 +37,12 @@ use crate::linux::{
     select_backend,
 };
 use gpui::{
-    Action, ActivityGuard, AnyWindowHandle, BackgroundExecutor, ClipboardItem, CursorStyle,
-    ForegroundExecutor, GraphicalEnvironment, Keymap, Menu, MenuItem, OwnedMenu, PathPromptOptions,
-    Platform, PlatformDisplay, PlatformKeyboardLayout, PlatformKeyboardMapper, PlatformTextSystem,
-    PlatformWindow, PowerMode, Result, RunnableVariant, Task, ThermalState, WindowAppearance,
-    WindowButtonLayout, WindowParams, WindowingModes, WindowingRequest,
+    AccessibilityPreferences, Action, ActivityGuard, AnyWindowHandle, BackgroundExecutor,
+    ClipboardItem, CursorStyle, ForegroundExecutor, GraphicalEnvironment, Keymap, Menu, MenuItem,
+    OwnedMenu, PathPromptOptions, Platform, PlatformDisplay, PlatformKeyboardLayout,
+    PlatformKeyboardMapper, PlatformTextSystem, PlatformWindow, PowerMode, Result, RunnableVariant,
+    Task, ThermalState, WindowAppearance, WindowButtonLayout, WindowParams, WindowingModes,
+    WindowingRequest,
 };
 #[cfg(any(feature = "wayland", feature = "x11"))]
 use gpui::{Pixels, Point, px};
@@ -71,6 +72,7 @@ pub(crate) struct PlatformHandlers {
     pub(crate) validate_app_menu_command: Option<Box<dyn FnMut(&dyn Action) -> bool>>,
     pub(crate) keyboard_layout_change: Option<Box<dyn FnMut()>>,
     pub(crate) text_scale_factor_change: Option<Box<dyn FnMut()>>,
+    pub(crate) accessibility_preferences_change: Option<Box<dyn FnMut()>>,
     pub(crate) system_sleep: Option<Box<dyn FnMut()>>,
     pub(crate) system_wake: Option<Box<dyn FnMut()>>,
     pub(crate) power_mode_change: Option<Box<dyn FnMut()>>,
@@ -97,6 +99,7 @@ pub(crate) struct LinuxCommon {
     pub(crate) auto_hide_scrollbars: bool,
     pub(crate) button_layout: WindowButtonLayout,
     pub(crate) text_scale_factor: f32,
+    accessibility_preferences: AccessibilityPreferences,
     pub(crate) callbacks: PlatformHandlers,
     pub(crate) signal: LoopSignal,
     pub(crate) menus: Vec<OwnedMenu>,
@@ -148,6 +151,7 @@ impl LinuxCommon {
             auto_hide_scrollbars: false,
             button_layout: WindowButtonLayout::linux_default(),
             text_scale_factor: 1.0,
+            accessibility_preferences: AccessibilityPreferences::default(),
             callbacks,
             signal,
             menus: Vec::new(),
@@ -225,6 +229,32 @@ impl LinuxCommon {
             })
             .map_err(|error| anyhow!("failed to register power listener: {error}"))?;
         Ok(())
+    }
+
+    /// Keeps what the desktop says the person asked for, and runs the app's callback where it
+    /// changed, without `common` borrowed, since the callback can call back into the platform.
+    #[cfg_attr(not(any(test, feature = "wayland", feature = "x11")), allow(dead_code))]
+    pub(crate) fn told_accessibility_preference(
+        common: &RefCell<Self>,
+        told: impl FnOnce(&mut AccessibilityPreferences),
+    ) {
+        let callback = {
+            let mut common = common.borrow_mut();
+            let stood = common.accessibility_preferences;
+            told(&mut common.accessibility_preferences);
+            if common.accessibility_preferences == stood {
+                return;
+            }
+            common.callbacks.accessibility_preferences_change.take()
+        };
+        if let Some(mut callback) = callback {
+            callback();
+            common
+                .borrow_mut()
+                .callbacks
+                .accessibility_preferences_change
+                .get_or_insert(callback);
+        }
     }
 
     /// Runs the app's power callback, without `common` borrowed, since the callback
@@ -1166,6 +1196,16 @@ impl Platform for LinuxPlatform {
         self.with_common(|common| common.callbacks.text_scale_factor_change = Some(callback));
     }
 
+    fn accessibility_preferences(&self) -> AccessibilityPreferences {
+        self.with_common(|common| common.accessibility_preferences)
+    }
+
+    fn on_accessibility_preferences_change(&self, callback: Box<dyn FnMut()>) {
+        self.with_common(|common| {
+            common.callbacks.accessibility_preferences_change = Some(callback)
+        });
+    }
+
     fn register_url_scheme(&self, _: &str) -> Task<anyhow::Result<()>> {
         Task::ready(Err(anyhow!("register_url_scheme unimplemented")))
     }
@@ -1836,6 +1876,34 @@ mod tests {
             *calls.borrow(),
             [(PowerMode::LowPower, false), (PowerMode::Balanced, true)]
         );
+        Ok(())
+    }
+
+    #[test]
+    fn an_accessibility_preference_that_changed_is_told_with_nothing_borrowed() -> anyhow::Result<()>
+    {
+        let event_loop = EventLoop::<()>::try_new()?;
+        let (common, _, _) = LinuxCommon::new(event_loop.get_signal());
+        let common = Rc::new(RefCell::new(common));
+        let told = Rc::new(RefCell::new(Vec::new()));
+        common
+            .borrow_mut()
+            .callbacks
+            .accessibility_preferences_change = Some(Box::new({
+            let common = Rc::downgrade(&common);
+            let told = told.clone();
+            move || {
+                let common = common.upgrade().expect("common is alive");
+                let asked = common.borrow_mut().accessibility_preferences;
+                told.borrow_mut()
+                    .push((asked.reduce_motion, asked.increase_contrast));
+            }
+        }));
+        LinuxCommon::told_accessibility_preference(&common, |asked| asked.reduce_motion = false);
+        LinuxCommon::told_accessibility_preference(&common, |asked| asked.reduce_motion = true);
+        LinuxCommon::told_accessibility_preference(&common, |asked| asked.reduce_motion = true);
+        LinuxCommon::told_accessibility_preference(&common, |asked| asked.increase_contrast = true);
+        assert_eq!(*told.borrow(), [(true, false), (true, true)]);
         Ok(())
     }
 

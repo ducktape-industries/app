@@ -2,7 +2,7 @@
 //!
 //! This module uses the [ashpd] crate
 
-use ashpd::desktop::settings::{ColorScheme, Settings};
+use ashpd::desktop::settings::{ColorScheme, Contrast, ReducedMotion, Settings};
 use calloop::channel::{Channel, Sender};
 use calloop::{EventSource, Poll, PostAction, Readiness, Token, TokenFactory};
 use futures::future::BoxFuture;
@@ -19,6 +19,8 @@ pub enum Event {
     ButtonLayout(String),
     #[cfg_attr(feature = "x11", allow(dead_code))]
     TextScaleFactor(f32),
+    ReduceMotion(bool),
+    IncreaseContrast(bool),
 }
 
 /// Forwards desktop settings from the portal to the event loop.
@@ -84,6 +86,22 @@ async fn listen(sender: Sender<Event>) -> anyhow::Result<()> {
         }
     }
 
+    // A portal from before `reduced-motion` still hands on GNOME's own switch.
+    let reduced_motion = settings.reduced_motion().await;
+    let portal_knows_reduced_motion = reduced_motion.is_ok();
+    if let Ok(asked) = reduced_motion {
+        sender.send(Event::ReduceMotion(asked == ReducedMotion::ReducedMotion))?;
+    } else if let Ok(animations) = settings
+        .read::<bool>("org.gnome.desktop.interface", "enable-animations")
+        .await
+    {
+        sender.send(Event::ReduceMotion(!animations))?;
+    }
+
+    if let Ok(asked) = settings.contrast().await {
+        sender.send(Event::IncreaseContrast(asked == Contrast::High))?;
+    }
+
     // Each listener runs until its stream or the channel closes. They're joined rather than
     // spawned, so that cancelling this future cancels them all.
     let mut listeners: Vec<BoxFuture<'_, anyhow::Result<()>>> = Vec::new();
@@ -140,6 +158,42 @@ async fn listen(sender: Sender<Event>) -> anyhow::Result<()> {
                 if let Some(scale) = text_scale_factor(scale?) {
                     sender.send(Event::TextScaleFactor(scale))?;
                 }
+            }
+            anyhow::Ok(())
+        }));
+    }
+
+    if portal_knows_reduced_motion {
+        if let Ok(mut reduced_motion_changed) = settings.receive_reduced_motion_changed().await {
+            let sender = sender.clone();
+            listeners.push(Box::pin(async move {
+                while let Some(asked) = reduced_motion_changed.next().await {
+                    sender.send(Event::ReduceMotion(asked == ReducedMotion::ReducedMotion))?;
+                }
+                anyhow::Ok(())
+            }));
+        }
+    } else if let Ok(mut animations_changed) = settings
+        .receive_setting_changed_with_args::<bool>(
+            "org.gnome.desktop.interface",
+            "enable-animations",
+        )
+        .await
+    {
+        let sender = sender.clone();
+        listeners.push(Box::pin(async move {
+            while let Some(animations) = animations_changed.next().await {
+                sender.send(Event::ReduceMotion(!animations?))?;
+            }
+            anyhow::Ok(())
+        }));
+    }
+
+    if let Ok(mut contrast_changed) = settings.receive_contrast_changed().await {
+        let sender = sender.clone();
+        listeners.push(Box::pin(async move {
+            while let Some(asked) = contrast_changed.next().await {
+                sender.send(Event::IncreaseContrast(asked == Contrast::High))?;
             }
             anyhow::Ok(())
         }));

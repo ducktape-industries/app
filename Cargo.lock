@@ -5771,7 +5771,6 @@ version = "1.1.0"
 dependencies = [
  "aho-corasick",
  "anyhow",
- "ashpd 0.14.3",
  "async-channel",
  "criterion 0.8.2",
  "data-url",
@@ -5809,7 +5808,6 @@ dependencies = [
  "unicode-linebreak",
  "unicode-segmentation",
  "web-time",
- "windows 0.62.2",
 ]
 
 [[package]]

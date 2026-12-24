@@ -34,3 +34,7 @@ Published sources and the Apache-2.0 license retained.
   (`keystroke_inserts_text`, asked by `keep_key`).
   Files: `src/events.rs`, `src/window.rs`.
   Tests: none, as for the drop above.
+- **The browser's wish for less motion or more contrast is heard.** Both are media queries,
+  `prefers-reduced-motion: reduce` and `prefers-contrast: more`, read when they are asked for and listened to.
+  Files: `src/platform.rs`.
+  Tests: none, it needs a browser.

@@ -118,10 +118,16 @@ fn allowed(cx: &mut App) -> Entity<Slice<Vec<Allowed>>> {
 
 impl Common {
     pub fn new(center: CenterHandle, changes: mpsc::UnboundedReceiver<()>, cx: &mut App) -> Self {
-        let prefs = cx.new(|_| Slice::new(Prefs::load()));
+        let prefs = cx.new(|cx| {
+            Slice::new(Prefs {
+                system_contrast: cx.accessibility_preferences().increase_contrast,
+                ..Prefs::load()
+            })
+        });
+        prefs::follow_system(&prefs, cx);
         let text_size = prefs.read(cx).get().text_size;
         cx.set_global(text_size);
-        let look = prefs.read(cx).get().look;
+        let look = prefs.read(cx).get().drawn_look();
         crate::theme::choose(look, cx);
         let language = prefs.read(cx).get().language.clone();
         crate::locale::choose(language.as_deref(), cx);

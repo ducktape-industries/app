@@ -27,6 +27,9 @@ object Native {
 
     @JvmStatic external fun configuration(uiMode: Int)
 
+    /** What the person asks of every app: to keep still, to set text and lines further apart from the ground. */
+    @JvmStatic external fun wishes(still: Boolean, contrast: Boolean)
+
     /** A whole `MotionEvent`: `[id, x, y]` per pointer in index order; false when it is not gpui's. */
     @JvmStatic external fun touch(action: Int, index: Int, pointers: FloatArray): Boolean
 

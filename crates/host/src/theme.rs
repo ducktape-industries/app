@@ -1,6 +1,7 @@
-//! The product theme on gpui-kit: its light and dark configs from the look this device chose, the
-//! app's font families (`crate::fonts`), scrollbars always shown. Where a look's control is on
-//! screen ([`Keeps`]), a look chosen spreads from the press over the last one.
+//! The product theme on gpui-kit: its light and dark configs from the look to draw
+//! (`session::Prefs::drawn_look`), the app's font families (`crate::fonts`), scrollbars always
+//! shown. Where a look's control is on screen ([`Keeps`]), a look chosen spreads from the press
+//! over the last one.
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Chosen(pub design::Look);

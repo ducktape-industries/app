@@ -9,12 +9,13 @@ use crate::window::WebWindow;
 use anyhow::Result;
 use futures::channel::oneshot;
 use gpui::{
-    Action, ActivityGuard, AnyWindowHandle, BackgroundExecutor, ClipboardEntry, ClipboardItem,
-    ClipboardReadError, ClipboardString, CursorStyle, DummyKeyboardMapper, ForegroundExecutor,
-    GestureTuning, Image, ImageFormat, Keymap, Menu, MenuItem, PathPromptOptions, Platform,
-    PlatformDisplay, PlatformGestures, PlatformKeyboardLayout, PlatformKeyboardMapper,
-    PlatformTextSystem, PlatformWindow, ScrollPhysics, Task, ThermalState, WindowAppearance,
-    WindowKind, WindowParams, popup::PopupNotSupportedError,
+    AccessibilityPreferences, Action, ActivityGuard, AnyWindowHandle, BackgroundExecutor,
+    ClipboardEntry, ClipboardItem, ClipboardReadError, ClipboardString, CursorStyle,
+    DummyKeyboardMapper, ForegroundExecutor, GestureTuning, Image, ImageFormat, Keymap, Menu,
+    MenuItem, PathPromptOptions, Platform, PlatformDisplay, PlatformGestures,
+    PlatformKeyboardLayout, PlatformKeyboardMapper, PlatformTextSystem, PlatformWindow,
+    ScrollPhysics, Task, ThermalState, WindowAppearance, WindowKind, WindowParams,
+    popup::PopupNotSupportedError,
 };
 use gpui_renderer_wgpu::{PreparedWebGraphics, WebBackendPreference, WgpuContext, wgpu};
 use std::{
@@ -46,7 +47,11 @@ pub struct WebPlatform {
     last_cursor_css: Rc<Cell<&'static str>>,
     gestures: Rc<WebGestures>,
     _cursor_restore_listeners: Vec<EventListenerHandle>,
+    accessibility_preferences_listeners: RefCell<Vec<EventListenerHandle>>,
 }
+
+const REDUCED_MOTION: &str = "(prefers-reduced-motion: reduce)";
+const MORE_CONTRAST: &str = "(prefers-contrast: more)";
 
 /// Gesture feel for the browser, chosen so touch scrolling matches the host
 /// OS's native applications.
@@ -212,6 +217,7 @@ impl WebPlatform {
             last_cursor_css,
             gestures,
             _cursor_restore_listeners: cursor_restore_listeners,
+            accessibility_preferences_listeners: RefCell::default(),
         }
     }
 
@@ -455,6 +461,32 @@ impl Platform for WebPlatform {
                 Err(error)
             }
         }
+    }
+
+    fn accessibility_preferences(&self) -> AccessibilityPreferences {
+        let asks = |query| {
+            let list = self.browser_window.match_media(query).ok().flatten();
+            list.is_some_and(|list| list.matches())
+        };
+        AccessibilityPreferences {
+            reduce_motion: asks(REDUCED_MOTION),
+            increase_contrast: asks(MORE_CONTRAST),
+        }
+    }
+
+    fn on_accessibility_preferences_change(&self, callback: Box<dyn FnMut()>) {
+        let callback = Rc::new(RefCell::new(callback));
+        let listens = |query| {
+            let list = self.browser_window.match_media(query).ok().flatten()?;
+            let callback = callback.clone();
+            Some(EventListenerHandle::add(&list, "change", move |_| {
+                (callback.borrow_mut())()
+            }))
+        };
+        let listeners = [REDUCED_MOTION, MORE_CONTRAST]
+            .into_iter()
+            .filter_map(listens);
+        *self.accessibility_preferences_listeners.borrow_mut() = listeners.collect();
     }
 
     fn window_appearance(&self) -> WindowAppearance {

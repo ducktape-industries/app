@@ -17,11 +17,11 @@ use futures::{
     channel::{mpsc, oneshot},
 };
 use gpui::{
-    Action, AnyWindowHandle, AppLifecyclePhase, BackgroundExecutor, ClipboardEntry, ClipboardItem,
-    CursorStyle, DummyKeyboardMapper, ForegroundExecutor, ImageFormat, Keymap, Menu, MenuItem,
-    PathPromptOptions, Platform, PlatformDisplay, PlatformKeyboardLayout, PlatformKeyboardMapper,
-    PlatformTextSystem, PlatformWindow, PowerMode, Result, Task, ThermalState, WindowAppearance,
-    WindowParams,
+    AccessibilityPreferences, Action, AnyWindowHandle, AppLifecyclePhase, BackgroundExecutor,
+    ClipboardEntry, ClipboardItem, CursorStyle, DummyKeyboardMapper, ForegroundExecutor,
+    ImageFormat, Keymap, Menu, MenuItem, PathPromptOptions, Platform, PlatformDisplay,
+    PlatformKeyboardLayout, PlatformKeyboardMapper, PlatformTextSystem, PlatformWindow, PowerMode,
+    Result, Task, ThermalState, WindowAppearance, WindowParams,
 };
 use gpui_platform_apple::{
     AppleDispatcher, keychain, main_thread_marker,
@@ -29,10 +29,13 @@ use gpui_platform_apple::{
 };
 use objc2::{MainThreadOnly, rc::Retained, runtime::ProtocolObject};
 use objc2_foundation::{
-    NSBundle, NSData, NSDictionary, NSNotification, NSNotificationCenter, NSObjectProtocol,
-    NSString, NSURL,
+    NSBundle, NSData, NSDictionary, NSNotification, NSNotificationCenter, NSNotificationName,
+    NSObjectProtocol, NSString, NSURL,
 };
 use objc2_ui_kit::{
+    UIAccessibilityDarkerSystemColorsEnabled,
+    UIAccessibilityDarkerSystemColorsStatusDidChangeNotification,
+    UIAccessibilityIsReduceMotionEnabled, UIAccessibilityReduceMotionStatusDidChangeNotification,
     UIApplication, UIPasteboard, UIScreenModeDidChangeNotification, UITraitEnvironment,
     UIUserInterfaceStyle, UIViewController,
 };
@@ -69,9 +72,10 @@ pub(crate) struct IosPlatformState {
     text_system: Arc<dyn PlatformTextSystem>,
     thermal_observer: RefCell<Option<ProcessInfoObserver>>,
     power_mode_observer: RefCell<Option<ProcessInfoObserver>>,
-    display_observers: RefCell<Vec<Retained<ProtocolObject<dyn NSObjectProtocol>>>>,
-    display_task: RefCell<Option<Task<()>>>,
+    observers: RefCell<Vec<Retained<ProtocolObject<dyn NSObjectProtocol>>>>,
+    observer_tasks: RefCell<Vec<Task<()>>>,
     displays_changed_callback: CallbackSlot<Box<dyn FnMut()>>,
+    accessibility_preferences_callback: CallbackSlot<Box<dyn FnMut()>>,
 }
 
 impl Default for IosPlatform {
@@ -94,40 +98,68 @@ impl IosPlatform {
             text_system,
             thermal_observer: RefCell::new(None),
             power_mode_observer: RefCell::new(None),
-            display_observers: RefCell::new(Vec::new()),
-            display_task: RefCell::new(None),
+            observers: RefCell::new(Vec::new()),
+            observer_tasks: RefCell::new(Vec::new()),
             displays_changed_callback: CallbackSlot::default(),
+            accessibility_preferences_callback: CallbackSlot::default(),
         });
-        let (sender, mut receiver) = mpsc::unbounded();
-        let block = RcBlock::new(move |_: std::ptr::NonNull<NSNotification>| {
-            if sender.unbounded_send(()).is_err() {
-                log::debug!("display observer stopped before notification delivery");
-            }
-        });
-        // UIKit may deliver these synchronously. Defer entering GPUI until the
-        // current native callback has unwound, as with thermal notifications.
         #[allow(deprecated)] // Screen enumeration is independent of our single connected scene.
-        unsafe {
-            for name in [
+        let displays = unsafe {
+            [
                 UIScreenDidConnectNotification,
                 UIScreenDidDisconnectNotification,
                 UIScreenModeDidChangeNotification,
-            ] {
-                let observer = NSNotificationCenter::defaultCenter()
-                    .addObserverForName_object_queue_usingBlock(Some(name), None, None, &block);
-                state.display_observers.borrow_mut().push(observer);
+            ]
+        };
+        Self::observe(&state, displays, |state| {
+            state.displays_changed_callback.with(|callback| callback());
+        });
+        let accessibility_preferences = unsafe {
+            [
+                UIAccessibilityReduceMotionStatusDidChangeNotification,
+                UIAccessibilityDarkerSystemColorsStatusDidChangeNotification,
+            ]
+        };
+        Self::observe(&state, accessibility_preferences, |state| {
+            state
+                .accessibility_preferences_callback
+                .with(|callback| callback());
+        });
+        Self(state)
+    }
+
+    /// Runs `posted` after each of these notifications, for as long as the platform lives.
+    ///
+    /// UIKit may deliver them synchronously. Defer entering GPUI until the current native callback
+    /// has unwound, as with thermal notifications.
+    fn observe(
+        state: &Rc<IosPlatformState>,
+        names: impl IntoIterator<Item = &'static NSNotificationName>,
+        posted: fn(&IosPlatformState),
+    ) {
+        let (sender, mut receiver) = mpsc::unbounded();
+        let block = RcBlock::new(move |_: std::ptr::NonNull<NSNotification>| {
+            if sender.unbounded_send(()).is_err() {
+                log::debug!("observer stopped before notification delivery");
             }
+        });
+        for name in names {
+            let observer =
+                unsafe {
+                    NSNotificationCenter::defaultCenter()
+                        .addObserverForName_object_queue_usingBlock(Some(name), None, None, &block)
+                };
+            state.observers.borrow_mut().push(observer);
         }
-        let weak_state = Rc::downgrade(&state);
+        let weak_state = Rc::downgrade(state);
         let task = state.foreground_executor.spawn(async move {
             while receiver.next().await.is_some() {
                 if let Some(state) = weak_state.upgrade() {
-                    state.displays_changed_callback.with(|callback| callback());
+                    posted(&state);
                 }
             }
         });
-        state.display_task.replace(Some(task));
-        Self(state)
+        state.observer_tasks.borrow_mut().push(task);
     }
 
     fn root_view_controller(&self) -> Option<Retained<UIViewController>> {
@@ -293,6 +325,17 @@ impl Platform for IosPlatform {
         let window = Box::new(IosWindow::new(handle, options, &self.0)?);
         window.register();
         Ok(window)
+    }
+
+    fn accessibility_preferences(&self) -> AccessibilityPreferences {
+        AccessibilityPreferences {
+            reduce_motion: UIAccessibilityIsReduceMotionEnabled(),
+            increase_contrast: UIAccessibilityDarkerSystemColorsEnabled(),
+        }
+    }
+
+    fn on_accessibility_preferences_change(&self, callback: Box<dyn FnMut()>) {
+        self.0.accessibility_preferences_callback.set(callback);
     }
 
     fn window_appearance(&self) -> WindowAppearance {
@@ -527,7 +570,7 @@ impl Platform for IosPlatform {
 
 impl Drop for IosPlatformState {
     fn drop(&mut self) {
-        for observer in self.display_observers.get_mut().drain(..) {
+        for observer in self.observers.get_mut().drain(..) {
             unsafe { NSNotificationCenter::defaultCenter().removeObserver(observer.as_ref()) };
         }
     }

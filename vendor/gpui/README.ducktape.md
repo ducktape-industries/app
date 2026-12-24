@@ -410,3 +410,11 @@ Published sources and the Apache-2.0 license retained.
   it goes).
   Files: `src/app.rs`.
   Tests: none, nothing of the app builds without it.
+- **What the person asks of every app reaches the app.** The published crate hands on the system's dark mode
+  and text size and none of its other accessibility settings, so each reader would have to ask each OS for
+  itself. `App::accessibility_preferences` answers two more, less motion and more contrast, and
+  `on_accessibility_preferences_change` says when either changed. A setting an OS does not have reads as not
+  asked. The text size keeps its own pair, `text_scale_factor`: every OS says its change apart from these.
+  Files: `src/platform.rs`, `src/app.rs`, `src/platform/test/platform.rs`, `src/app/test_context.rs`.
+  Tests: `accessibility_preferences_are_read_and_followed`; `crates/host/src/motion.rs`:
+  `less_motion_is_what_the_system_asks_as_it_changes`.

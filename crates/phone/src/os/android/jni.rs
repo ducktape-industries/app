@@ -15,6 +15,8 @@
 //! - `surface(host, surface, scale)`, `surfaceGone(host)`: a `Surface` borrowed
 //!   for the call (gm takes its own `ANativeWindow` reference).
 //! - `resumed(host)`, `paused(host)`, `destroyed(host)`, `configuration(uiMode)`.
+//! - `wishes(still, contrast)`: what the person asks of every app in Android's
+//!   settings (`Wishes.kt`), as the app starts and each time it changes.
 //! - `touch(action, index, pointers)`: `pointers` is `[id, x, y]` per pointer,
 //!   in index order, physical pixels; copied out for the call.
 //! - `key(code, action, meta)`, `insets(top, right, bottom, left, ime)` (pixels),
@@ -198,6 +200,19 @@ pub extern "system" fn Java_industries_ducktape_mobile_Native_configuration(
     ui_mode: jint,
 ) {
     host::configuration_changed(ui_mode);
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_industries_ducktape_mobile_Native_wishes(
+    _: EnvUnowned<'_>,
+    _: JClass<'_>,
+    still: jboolean,
+    contrast: jboolean,
+) {
+    host::accessibility_preferences(gpui_kit::AccessibilityPreferences {
+        reduce_motion: still,
+        increase_contrast: contrast,
+    });
 }
 
 /// `Native.touch`: a whole `MotionEvent`; `false` when it lands on a

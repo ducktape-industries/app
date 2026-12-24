@@ -1,11 +1,11 @@
 use crate::{
-    ActivityGuard, AnyWindowHandle, AppLifecyclePhase, BackgroundExecutor, ClipboardItem,
-    CursorStyle, DevicePixels, DummyKeyboardMapper, ForegroundExecutor, Keymap, OwnedMenu,
-    Platform, PlatformDisplay, PlatformHeadlessRenderer, PlatformKeyboardLayout,
-    PlatformKeyboardMapper, PlatformTextSystem, PromptButton, ScreenCaptureFrame,
-    ScreenCaptureSource, ScreenCaptureStream, SharedString, SourceMetadata, SystemNotification,
-    SystemNotificationResponse, Task, TestDisplay, TestWindow, ThermalState, WindowAppearance,
-    WindowParams, size,
+    AccessibilityPreferences, ActivityGuard, AnyWindowHandle, AppLifecyclePhase,
+    BackgroundExecutor, ClipboardItem, CursorStyle, DevicePixels, DummyKeyboardMapper,
+    ForegroundExecutor, Keymap, OwnedMenu, Platform, PlatformDisplay, PlatformHeadlessRenderer,
+    PlatformKeyboardLayout, PlatformKeyboardMapper, PlatformTextSystem, PromptButton,
+    ScreenCaptureFrame, ScreenCaptureSource, ScreenCaptureStream, SharedString, SourceMetadata,
+    SystemNotification, SystemNotificationResponse, Task, TestDisplay, TestWindow, ThermalState,
+    WindowAppearance, WindowParams, size,
 };
 #[cfg(any(test, feature = "test-support"))]
 use crate::{DisplayId, NoopTextSystem, PathPromptOptions};
@@ -59,6 +59,8 @@ pub(crate) struct TestPlatform {
     menus: RefCell<Vec<OwnedMenu>>,
     pub(crate) app_lifecycle_callback: RefCell<Option<Box<dyn FnMut(AppLifecyclePhase)>>>,
     pub(crate) memory_warning_callback: RefCell<Option<Box<dyn FnMut()>>>,
+    accessibility_preferences: Cell<AccessibilityPreferences>,
+    accessibility_preferences_callback: RefCell<Option<Box<dyn FnMut()>>>,
 }
 
 #[derive(Clone)]
@@ -270,7 +272,24 @@ impl TestPlatform {
             menus: Default::default(),
             app_lifecycle_callback: Default::default(),
             memory_warning_callback: Default::default(),
+            accessibility_preferences: Default::default(),
+            accessibility_preferences_callback: Default::default(),
         })
+    }
+
+    /// Answers `asked` from now on, and says so where it changed, as a platform does.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn simulate_accessibility_preferences(&self, asked: AccessibilityPreferences) {
+        if self.accessibility_preferences.replace(asked) == asked {
+            return;
+        }
+        let callback = self.accessibility_preferences_callback.borrow_mut().take();
+        if let Some(mut callback) = callback {
+            callback();
+            self.accessibility_preferences_callback
+                .borrow_mut()
+                .get_or_insert(callback);
+        }
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -627,6 +646,14 @@ impl Platform for TestPlatform {
 
     fn window_appearance(&self) -> WindowAppearance {
         WindowAppearance::Light
+    }
+
+    fn accessibility_preferences(&self) -> AccessibilityPreferences {
+        self.accessibility_preferences.get()
+    }
+
+    fn on_accessibility_preferences_change(&self, callback: Box<dyn FnMut()>) {
+        *self.accessibility_preferences_callback.borrow_mut() = Some(callback);
     }
 
     fn open_url(&self, url: &str) {

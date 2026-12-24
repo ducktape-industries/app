@@ -44,3 +44,8 @@ Its sources are the repository's own (`UPSTREAM.toml` names the commit), since n
 - **Two lints are allowed.** The app's gates refuse every clippy warning, and the published sources hold two.
   Files: `Cargo.toml`.
   Tests: none, the app's lint job refuses the build without it.
+- **What the person asks of every app is the host's to say.** Android says none of it natively, so the Activity
+  hands it over (`host::accessibility_preferences`) as the app starts and each time it changes, and the platform
+  answers with the last.
+  Files: `src/android/host.rs`, `src/android/platform.rs`.
+  Tests: none, it needs an Android device.

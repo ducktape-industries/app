@@ -42,7 +42,8 @@
 //! 3. From `onResume` / `onPause`: [`resumed`] / [`paused`]. An Activity that
 //!    lists `uiMode` in `configChanges` must also call [`configuration_changed`] from
 //!    `onConfigurationChanged` with `newConfig.uiMode`, or its window keeps the old
-//!    night mode until resumed.
+//!    night mode until resumed. Whenever the person changes what they ask of every app
+//!    (less motion, more contrast), and once at the start: [`accessibility_preferences`].
 //! 4. From `onTouchEvent`, `dispatchKeyEvent` and the `InputConnection`:
 //!    [`motion_event`], [`key`], [`ime_event`].
 //!
@@ -73,7 +74,7 @@ use std::{
     time::Duration,
 };
 
-use gpui::{App, Application, ApplicationHandle, Platform};
+use gpui::{AccessibilityPreferences, App, Application, ApplicationHandle, Platform};
 use jni::{objects::JObject, refs::Global};
 use ndk::native_window::NativeWindow;
 
@@ -135,6 +136,7 @@ enum Command {
     ConfigurationChanged {
         ui_mode: i32,
     },
+    AccessibilityPreferences(AccessibilityPreferences),
     /// Input arrives on the Java UI thread but GPUI may only be touched from the
     /// render thread, so both go through the queue like everything else.
     Touch(TouchPoint),
@@ -431,6 +433,9 @@ fn render_thread(launch: Launch) {
                     platform.notify_keyboard_layout_change();
                     // Stacked hosts' windows follow too.
                     platform.set_appearance(super::jni::appearance_from_ui_mode(ui_mode));
+                }
+                Command::AccessibilityPreferences(asked) => {
+                    platform.set_accessibility_preferences(asked);
                 }
                 Command::Paused { host } => {
                     platform.did_enter_background();
@@ -792,6 +797,12 @@ pub fn ime_event(session: u64, kind: i32, text: String, start: usize, end: usize
 /// being recreated. Applies that night mode to every host's window.
 pub fn configuration_changed(ui_mode: i32) {
     post(Command::ConfigurationChanged { ui_mode });
+}
+
+/// Call with what the person asks of every app in Android's settings: once as the app starts, and
+/// each time it changes.
+pub fn accessibility_preferences(asked: AccessibilityPreferences) {
+    post(Command::AccessibilityPreferences(asked));
 }
 
 pub fn resumed(host: HostId) {

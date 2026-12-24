@@ -101,7 +101,8 @@ These need more than a tree, so a test of their own holds each:
 | AX-118 | `left` and `right` move a focused `Splitter`, 8 px, 32 with Shift | `view_aria_tests::phase_two::a_dividers_arrows_move_its_pane_by_eight_or_thirty_two` |
 | AX-120 | After a `Dialog` closes, the node that was `focused` before it opened is `focused` again, unless the view moved the focus itself | the shell's `OverlayLayer::refocus` (`src/shell/layers/overlays.rs`, `src/shell/screens_tests/overlays.rs`); a view dialog's opener, `commands::dialog_exit` (`render::tests::dialog_focus`) |
 | AX-121 | Text pairs in `Ink::of` (`src/shell/ink.rs`) reach 4.5:1; control boundaries, state marks and the focus ring 3:1 | `src/shell/ink.rs`, its tests |
-| AX-122 | With the OS's reduced motion on, or the app's Animations switch off, no figure asks for a frame | `src/shell/spin.rs`, its tests; the emptied bell, `src/shell/panes_tests.rs` |
+| AX-122 | With the OS's reduced motion on, or the app's Animations switch off, no figure asks for a frame | `src/shell/spin.rs`, its tests; the emptied bell, `src/shell/panes_tests.rs`; that the OS's wish is heard as it changes, `crates/host/src/motion.rs`, its tests |
+| AX-125 | With the OS's higher contrast on, the look is drawn at Crisp, unless Soft or Crisp was chosen here; taken back there, it is drawn as before | `crates/host/src/session/prefs.rs`, its tests |
 
 AX-115 is held nowhere: a field with a visible caption that is not its label would be `labelled_by` it, and a field with a hint `described_by` it. An element cannot name another's node while its own frame is being built, so gpui needs a relation setter resolved at the frame's end first.
 
@@ -127,3 +128,21 @@ Settled on 2026-09-28; a rule or a screen that goes against one is wrong.
 - **The node's name in the bar holds still** ("Node: in sync") and its height is the description, so an adapter is not told a new title each block.
 - **The node's dot breathes only while the node is reached for.** While it answers, and where it cannot be reached, it is a still disc, so a window in front draws nothing at idle.
 - **A window has two chords of its own.** ⌘⇧↩ (Ctrl+Shift+Enter) fills the window in front. ⌘⇧M (Ctrl+Shift+M) holds it: the arrows move it 8 px (32 with Shift), Alt with the arrows sizes it from its right and bottom edges by the same steps, Return or Space keeps it, Esc puts it back, and anything else keeps it. Shift+Return on a bar tab shows its program in the window in front. Help lists all three, and Search offers the first two, so AX-114 holds them to their chords.
+
+### 3.1 What a person asked of their OS
+
+Settled on 2026-12-24 (task 2074).
+
+Someone who told their computer or phone once that they need less motion or more contrast finds the app that way when they open it, and it follows them when they change it, without finding the app's own settings. A contrast chosen in the app is the more particular word, so it wins, and taking it back follows the OS again. Motion has no such choice: the Animations switch only turns it off, so either one stops it (§3).
+
+- **One reader.** Each gpui platform reads its OS and says the change (`App::accessibility_preferences`, `on_accessibility_preferences_change`). Nothing else in the app asks an OS.
+- **One place each puts it in force.** Motion: gpui's own flag, which `gpui_base` keeps at what the OS asks and everything that moves reads. Contrast: `Prefs::drawn_look`. Its Standard means as the OS asks, and is drawn at Crisp when it asks for more; Soft and Crisp are choices. Everything drawn takes the look from there, a view's colours with the shell's, so nothing that draws reads the wish itself.
+- **Settings says when the wish is in force**, on the Contrast and Animations rows, so nobody looks for a switch that is not the reason.
+
+| OS | less motion | more contrast |
+|---|---|---|
+| macOS | Accessibility › Display › Reduce motion | Accessibility › Display › Increase contrast |
+| iOS | Accessibility › Motion › Reduce Motion | Accessibility › Display & Text Size › Increase Contrast |
+| Android | Accessibility › Remove animations | High contrast text, or, from Android 14, a contrast above the standard one |
+| Linux | the settings portal's `reduced-motion`; with a portal from before it, GNOME's Animation Effects | the settings portal's `contrast` |
+| A browser | `prefers-reduced-motion: reduce` | `prefers-contrast: more` |

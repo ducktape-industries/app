@@ -199,3 +199,13 @@ Published sources and the Apache-2.0 license retained.
   itself denies while three of its own tests do it). The table allows all three, so the source stays upstream's.
   Files: `Cargo.toml`.
   Tests: none, the app's lint reads them or refuses them.
+- **Reduced motion is what GPUI's platform says, and is followed.** The published module asks each OS for
+  itself: macOS and Windows once, as the app starts, Linux as it changes, and iOS, Android and a browser
+  never. It now writes `App::accessibility_preferences` into the flag, and again each time that changes, so
+  every platform is heard one way (`vendor/gpui`, "What the person asks of every app reaches the app"). Its own
+  readings are gone, and the crates only they used. Windows' is gone with them: the app has no Windows build, and
+  one would answer in its platform like the others. The test platform answers for itself, so the rule that a test
+  never asks is gone too.
+  Files: `src/reduce_motion.rs`, `Cargo.toml`.
+  Tests: `the_system_drives_the_flag_until_the_application_sets_it`,
+  `a_change_is_followed_once_however_often_the_preference_is_applied`.

@@ -675,6 +675,24 @@ fn turning(at: Bounds<ScaledPixels>) -> PaintMotion {
 mod tests {
     use super::*;
 
+    #[cfg(feature = "ui")]
+    #[gpui_kit::test]
+    fn less_motion_is_what_the_system_asks_as_it_changes(cx: &mut gpui_kit::TestAppContext) {
+        let system_asks = |reduce_motion: bool, cx: &gpui_kit::TestAppContext| {
+            cx.simulate_accessibility_preferences(gpui_kit::AccessibilityPreferences {
+                reduce_motion,
+                ..Default::default()
+            });
+        };
+        system_asks(true, cx);
+        cx.update(gpui_kit::init);
+        assert!(cx.update(|cx| reduced(cx)), "asked before the app opened");
+        system_asks(false, cx);
+        assert!(!cx.update(|cx| reduced(cx)));
+        system_asks(true, cx);
+        assert!(cx.update(|cx| reduced(cx)));
+    }
+
     const CURVES: [Curve; 7] = [
         Curve::Spring,
         Curve::Emphasized,

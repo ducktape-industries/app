@@ -64,3 +64,7 @@ Published sources and the Apache-2.0 license retained.
   Tests: `crates/host/src/runtime/seat/entity_tests/keyboard.rs`:
   `a_key_pressed_again_by_its_platform_is_read_where_the_answer_puts_the_focus`, for what the window does; what
   AppKit does needs a logged-in Mac.
+- **Reduce motion and Increase contrast are heard.** Both are read from `NSWorkspace` when they are asked for,
+  and its notice that a display option under Accessibility changed is handed on.
+  Files: `src/platform.rs`, `Cargo.toml`.
+  Tests: none, it needs a person's Mac settings.

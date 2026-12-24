@@ -105,3 +105,7 @@ into UIKit's frames.
   are gone.
   Files: `src/ios/display.rs`.
   Tests: none, the compiler refuses a use from another thread.
+- **Reduce Motion and Increase Contrast are heard.** Both are read from UIKit when they are asked for, and its
+  notices that either changed are handed on, by the same observers as a display's.
+  Files: `src/ios/platform.rs`, `Cargo.toml`.
+  Tests: none, it needs a device's settings.
