@@ -2532,15 +2532,14 @@ impl Windows {
     ) -> Option<WindowKey> {
         let own = self.by_window.get(&from)?;
         let net = own.net.clone();
-        let pane = own.desk.update(cx, |desk, cx| desk.close(index, cx))?;
-        let min = min.or_else(|| Some(windows::popout_size(&net.network, pane.program)));
-        let kind = WindowKind::View {
-            program: pane.program,
-        };
+        let crossing = own.desk.update(cx, |desk, cx| desk.take_out(index, cx))?;
+        let program = crossing.pane.program;
+        let min = min.or_else(|| Some(windows::popout_size(&net.network, program)));
+        let kind = WindowKind::View { program };
         let key = self.open_at(&net, kind, at.map(Placement::windowed), min, cx);
         self.by_window[&key]
             .desk
-            .update(cx, |desk, cx| desk.popin(pane, cx));
+            .update(cx, |desk, cx| desk.take_in(crossing, cx));
         Some(key)
     }
 
@@ -2824,8 +2823,8 @@ impl Windows {
         else {
             return false;
         };
-        if let Some(pane) = own.desk.update(cx, |desk, cx| desk.close(0, cx)) {
-            console.desk.update(cx, |desk, cx| desk.popin(pane, cx));
+        if let Some(crossing) = own.desk.update(cx, |desk, cx| desk.take_out(0, cx)) {
+            (console.desk).update(cx, |desk, cx| desk.take_in(crossing, cx));
         }
         true
     }
@@ -2883,10 +2882,11 @@ impl Windows {
                 let pane = Pane::new(program);
                 let instance = pane.instance;
                 let kind = WindowKind::View { program };
+                let arrival = Arrival::handed(route.is_some());
                 let key = self.open_at(on, kind, at.map(Placement::windowed), None, cx);
                 self.by_window[&key]
                     .desk
-                    .update(cx, |desk, cx| desk.popin(pane, cx));
+                    .update(cx, |desk, cx| desk.popin(pane, arrival, cx));
                 instance
             }
         };
@@ -2974,7 +2974,7 @@ impl Windows {
         let key = self.open_at(on, WindowKind::View { program }, None, None, cx);
         self.by_window[&key]
             .desk
-            .update(cx, |desk, cx| desk.popin(pane, cx));
+            .update(cx, |desk, cx| desk.popin(pane, Arrival::Front, cx));
     }
 
     /// Help asked for (⌘/, a menu): it greets a new account only until
@@ -3536,8 +3536,9 @@ impl Windows {
             return;
         };
         let (desk, net) = (own.desk.clone(), own.net.clone());
+        let arrival = Arrival::handed(route.is_some());
         let instance = desk.update(cx, |desk, cx| {
-            desk.open_new(program, item.clone(), None, true, cx)
+            desk.open_new(program, item.clone(), None, true, arrival, cx)
         });
         if let Some(origin) = origin {
             let by_window = &self.by_window;
@@ -3633,8 +3634,9 @@ impl Windows {
             return;
         };
         let (desk, net) = (own.desk.clone(), own.net.clone());
+        let arrival = Arrival::handed(route.is_some());
         let instance = desk.update(cx, |desk, cx| {
-            desk.open_new(program, None, beside, in_front, cx)
+            desk.open_new(program, None, beside, in_front, arrival, cx)
         });
         if let Some(route) = route {
             crate::runtime::route_to(&net.network, program, instance, route);
@@ -3677,10 +3679,11 @@ impl Windows {
             None => {
                 let pane = Pane::new(program);
                 let instance = pane.instance;
+                let arrival = Arrival::handed(route.is_some());
                 let key = self.open_at(on, WindowKind::View { program }, None, None, cx);
                 self.by_window[&key]
                     .desk
-                    .update(cx, |desk, cx| desk.popin(pane, cx));
+                    .update(cx, |desk, cx| desk.popin(pane, arrival, cx));
                 self.linked
                     .insert(instance, (on.clone(), program, route.clone()));
                 instance
@@ -4176,9 +4179,10 @@ impl Windows {
             .collect();
         for key in elsewhere {
             self.make_own(key, settings, net, None, cx);
+            let pane = Pane::new(layout::SETTINGS);
             self.by_window[&key]
                 .desk
-                .update(cx, |desk, cx| desk.popin(Pane::new(layout::SETTINGS), cx));
+                .update(cx, |desk, cx| desk.popin(pane, Arrival::Front, cx));
         }
     }
 

@@ -157,6 +157,7 @@ impl View {
             .extend(kernel::ticked(&mut self.clocks, rt::time::Instant::now()));
         self.sync_visibility();
         self.sync_placement();
+        self.sync_before();
         self.sync_debug();
         self.sync_felt();
         self.sync_offset(kernel::offset_minutes());

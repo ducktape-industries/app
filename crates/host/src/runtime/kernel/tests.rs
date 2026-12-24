@@ -2518,6 +2518,12 @@ fn every_subscriber_of_the_hosts_state_hears_each_move() {
         view.sync_placement();
         wire::encode(&placement(floating))
     });
+    let at = wire::encode(&false);
+    two_subscribers_hear_each_move(view(), "host.before", at, |view, before| {
+        view.set_before(before);
+        view.sync_before();
+        wire::encode(&before)
+    });
     let (debug, heard) = tokio::sync::watch::channel(false);
     let mut debugging = view();
     debugging.debug_mode = heard;

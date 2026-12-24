@@ -715,6 +715,8 @@ impl View {
             in_front: _,
             placement: _,
             placement_change: _,
+            before: _,
+            before_change: _,
             debug_mode: _,
             haptics: _,
             record_holds: _,
@@ -1133,6 +1135,8 @@ impl View {
             in_front: kernel::in_front(),
             placement: Default::default(),
             placement_change: None,
+            before: false,
+            before_change: None,
             debug_mode: kernel::debug(),
             haptics: crate::haptics::heard(),
             record_holds: Vec::new(),
@@ -1230,6 +1234,14 @@ impl View {
         self.placement_change = Some(placement);
     }
 
+    pub fn set_before(&mut self, before: bool) {
+        if self.before == before {
+            return;
+        }
+        self.before = before;
+        self.before_change = Some(before);
+    }
+
     /// A route a link left for this seat goes to its first route
     /// subscriber, once; with no subscriber it waits.
     pub fn sync_route(&mut self) {
@@ -1293,6 +1305,13 @@ impl View {
             return;
         };
         self.publish(super::Topic::Placement, wire::encode(&placement));
+    }
+
+    pub fn sync_before(&mut self) {
+        let Some(before) = self.before_change.take() else {
+            return;
+        };
+        self.publish(super::Topic::Before, wire::encode(&before));
     }
 
     pub fn sync_debug(&mut self) {

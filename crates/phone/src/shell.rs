@@ -1140,6 +1140,10 @@ impl Root {
         self.keep_pages(0, cx);
         let (instance, route) = self.stack.update(cx, |stack, cx| {
             let route = stack.waking(program);
+            let arrival = match route {
+                Some(_) => Arrival::Link,
+                None => arrival,
+            };
             let instance = stack.push_as(program, arrival);
             cx.notify();
             (instance, route)
@@ -1157,12 +1161,12 @@ impl Root {
         ducktape_host::runtime::route_to(network, program, instance, route.to_owned());
     }
 
-    fn open_new(&mut self, program: &'static str, cx: &mut Context<Self>) -> u64 {
+    fn open_new(&mut self, program: &'static str, arrival: Arrival, cx: &mut Context<Self>) -> u64 {
         self.set_sheet(None, cx);
         let from = self.page(cx);
         self.keep_pages(0, cx);
         let instance = self.stack.update(cx, |stack, cx| {
-            let instance = stack.push_new(program);
+            let instance = stack.push_new(program, arrival);
             cx.notify();
             instance
         });
@@ -1947,13 +1951,23 @@ impl Root {
                     self.history_back(cx);
                 }
             }
-            Navigation::Visit(place) => self
-                .stack
-                .update(cx, |stack, _| stack.visit(instance, place.clone())),
-            Navigation::Replace(place) => self
-                .stack
-                .update(cx, |stack, _| stack.replace(instance, place.clone())),
+            Navigation::Visit(place) => {
+                self.name(instance, cx, |stack| stack.visit(instance, place.clone()));
+            }
+            Navigation::Replace(place) => {
+                self.name(instance, cx, |stack| stack.replace(instance, place.clone()));
+            }
         }
+    }
+
+    fn name(&self, instance: u64, cx: &mut Context<Self>, named: impl FnOnce(&mut Stack)) {
+        self.stack.update(cx, |stack, cx| {
+            let before = stack.before(instance);
+            named(stack);
+            if before != stack.before(instance) {
+                cx.notify();
+            }
+        });
     }
 
     /// The seat drawn on the stack: the program on top, or the main view
@@ -2136,12 +2150,9 @@ impl Root {
                 route,
                 notice,
             } => {
-                let arrival = match route {
-                    Some(_) => Arrival::Link,
-                    None => Arrival::Front,
-                };
+                let arrival = Arrival::handed(route.is_some());
                 let instance = match opens {
-                    Opens::InANewSeat => self.open_new(program, cx),
+                    Opens::InANewSeat => self.open_new(program, arrival, cx),
                     Opens::InItsSeat | Opens::ForALook(_) => self.open_as(program, arrival, cx),
                 };
                 let looks = match opens {
@@ -2341,9 +2352,12 @@ impl Root {
                 let in_front = active && shown;
                 let (body, screen_past) = stands(opened.instance);
                 let place = (handle, Some(body), in_front);
+                let told = self.placed.0.get(&opened.instance);
+                let told_before = told.is_some_and(|(_, _, placed)| placed.before);
                 let placed = Placed {
                     hidden: !shown,
                     screen_past,
+                    before: stack.before(opened.instance).unwrap_or(told_before),
                     ..Placed::default()
                 };
                 // a phone floats no pane (`OsFacts::floats`)
@@ -5621,11 +5635,53 @@ mod tests {
             ducktape_host::runtime::take_route(&shared.net.network, LINKED, second).as_deref(),
             Some("room/7")
         );
+        let landed = Navigation::Visit(b"room/7".to_vec());
+        root.update(cx, |root, cx| root.navigated(second, &landed, cx));
+        run_out(cx);
+        assert!(told_a_visit_is_before(&root, second, cx));
+        assert!(!told_a_visit_is_before(&root, first, cx));
         root.update(cx, |root, cx| root.back(cx));
         run_out(cx);
         assert_eq!(
             stack.read_with(cx, |stack, _| stack.top_seat()),
-            Some((LINKED, first))
+            Some((LINKED, first)),
+            "one press, one Back"
+        );
+    }
+
+    fn told_a_visit_is_before(
+        root: &Entity<Root>,
+        instance: u64,
+        cx: &mut VisualTestContext,
+    ) -> bool {
+        root.read_with(cx, |root, cx| {
+            let seat = root.shared.seats.read(cx).seat(instance).expect("seated");
+            seat.read(cx).placed().before
+        })
+    }
+
+    #[gpui_kit::test]
+    fn a_view_hears_whether_a_visit_is_before_it_as_it_moves_and_until_it_has_slid_away(
+        cx: &mut TestAppContext,
+    ) {
+        const LINKED: &str = "phone-before-test";
+        let (root, _, cx) = phone(cx);
+        let instance = root.update(cx, |root, cx| root.open_as(LINKED, Arrival::Link, cx));
+        let names = |step: Navigation, cx: &mut VisualTestContext| {
+            root.update(cx, |root, cx| root.navigated(instance, &step, cx));
+            run_out(cx);
+            told_a_visit_is_before(&root, instance, cx)
+        };
+        let [room, thread] = [b"room".to_vec(), b"room/9".to_vec()];
+        assert!(!names(Navigation::Visit(room.clone()), cx));
+        assert!(names(Navigation::Visit(thread), cx));
+        assert!(!names(Navigation::Replace(room), cx));
+        assert!(names(Navigation::Visit(b"other".to_vec()), cx));
+        root.update(cx, |root, cx| root.pick(Tab::Home, cx));
+        run_out(cx);
+        assert!(
+            told_a_visit_is_before(&root, instance, cx),
+            "a page going draws the Back it had"
         );
     }
 

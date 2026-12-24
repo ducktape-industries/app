@@ -603,6 +603,7 @@ fn a_link_window_opens_a_window_of_its_own_and_the_same_link_raises_it(cx: &mut 
 #[gpui_kit::test]
 fn a_views_link_window_opens_its_target_in_a_window_of_its_own(cx: &mut TestAppContext) {
     use crate::runtime::{Intent, intent_for_test};
+    use view_wire::methods::Navigation;
     const PROGRAM: &str = "link-window-view";
     const LINKED: &str = "link-window-target";
     let (app, console, _, mut native, instance) = floating_console(PROGRAM, cx);
@@ -636,11 +637,19 @@ fn a_views_link_window_opens_its_target_in_a_window_of_its_own(cx: &mut TestAppC
         Some("room/7"),
         "the window's view was not handed its route"
     );
+    let landed = Navigation::Visit(b"room/7".to_vec());
+    let desk = desk_of(&app, opened, &native);
+    desk.update(&mut native, |desk, cx| desk.navigate(pane, landed, cx));
+    let (leads_back, before) =
+        desk.read_with(&native, |desk, _| (desk.leads_back(), desk.before(pane)));
+    assert!(!leads_back, "nobody was anywhere else in its window");
+    assert!(!before);
 }
 
 #[gpui_kit::test]
 fn a_views_link_pane_opens_beside_it_behind_or_in_front(cx: &mut TestAppContext) {
     use crate::runtime::{Intent, intent_for_test};
+    use view_wire::methods::Navigation;
     const PROGRAM: &str = "link-pane-view";
     let (app, console, _, mut native, instance) = floating_console(PROGRAM, cx);
     let roster = crate::runtime::Roster::listing(&[PROGRAM]);
@@ -690,6 +699,21 @@ fn a_views_link_pane_opens_beside_it_behind_or_in_front(cx: &mut TestAppContext)
         crate::runtime::take_route(&app.net.network, PROGRAM, in_front[1]).as_deref(),
         Some("room/7")
     );
+    let told_before = |seat: u64, native: &VisualTestContext| {
+        app.net.seats.read_with(native, |seats, cx| {
+            let seat = seats.seat(seat).expect("seated");
+            seat.read(cx).placed().before
+        })
+    };
+    assert!(told_before(in_front[1], &native));
+    assert!(!told_before(instance, &native));
+    let landed = Navigation::Visit(b"room/7".to_vec());
+    let desk = desk_of(&app, console, &native);
+    desk.update(&mut native, |desk, cx| {
+        desk.navigate(in_front[1], landed, cx);
+        desk.back(cx);
+    });
+    assert_eq!(panes(&native).1, instance, "one press, one Back");
 }
 
 /// A link that opens nothing says so until the reader has read it, and the same link again while

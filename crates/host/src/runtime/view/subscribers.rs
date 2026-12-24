@@ -11,6 +11,7 @@ pub enum Topic {
     Session,
     Visible,
     Placement,
+    Before,
     Debug,
     Felt(Haptic),
     Route,

@@ -120,6 +120,7 @@ impl DeskSeats {
                         text_size: None,
                         over_window: false,
                         screen_past: Default::default(),
+                        before: false,
                     };
                     let layout = seating.desk.read(cx).get().clone();
                     let sidebar = seating.sidebar.read(cx).hosted();
@@ -157,6 +158,7 @@ impl DeskSeats {
                 let placed = Placed {
                     hidden: placed.hidden || covered,
                     text_size: pane.text_size,
+                    before: seating.desk.read(cx).before(pane.instance),
                     ..*placed
                 };
                 places.insert(pane.instance, (pane.program, window, placed));

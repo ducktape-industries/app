@@ -229,6 +229,11 @@ impl Stack {
         Some((self.program_of(instance)?, instance))
     }
 
+    /// Whether a visit stands before the one seat `instance` shows, `None` for a seat with none.
+    pub fn before(&self, instance: u64) -> Option<bool> {
+        self.history.before(instance)
+    }
+
     /// What Back shows in the seat on top, when it leads to another place of that seat.
     pub fn uncovers_within_its_seat(&self) -> Option<Uncovers> {
         match self.history.ahead() {
@@ -303,10 +308,10 @@ impl Stack {
     }
 
     /// A new seat of `program` on top, over whatever seat it has already.
-    pub fn push_new(&mut self, program: &'static str) -> u64 {
+    pub fn push_new(&mut self, program: &'static str, arrival: Arrival) -> u64 {
         self.settle();
         let instance = self.seat_new(program);
-        self.history.arrive(instance, Arrival::Front);
+        self.history.arrive(instance, arrival);
         instance
     }
 
@@ -522,16 +527,19 @@ impl Stack {
             .into_iter()
             .filter_map(|program| self.instance(program))
             .collect();
-        for instance in pushed {
-            self.history.arrive(instance, Arrival::Front);
-        }
         let seated = self.open.iter().filter(|opened| opened.seated);
-        seated
+        let routes: Vec<(&'static str, u64, String)> = seated
             .filter_map(|opened| {
                 let route = self.showing.get(opened.program)?.clone();
                 Some((opened.program, opened.instance, route))
             })
-            .collect()
+            .collect();
+        for instance in pushed {
+            let is_handed_a_route = routes.iter().any(|(_, handed, _)| *handed == instance);
+            self.history
+                .arrive(instance, Arrival::handed(is_handed_a_route));
+        }
+        routes
     }
 
     fn leave_all(&mut self, now: Instant) {
@@ -564,7 +572,7 @@ mod tests {
         let now = Instant::now();
         let mut stack = Stack::default();
         let first = stack.push("chat");
-        let second = stack.push_new("chat");
+        let second = stack.push_new("chat", Arrival::Front);
         assert_ne!(first, second);
         assert_eq!(stack.top_seat(), Some(("chat", second)));
         assert_eq!(stack.under_seat(), Some(("chat", first)));
@@ -701,6 +709,26 @@ mod tests {
         assert_ne!(chat, forge);
         assert_eq!(stack.push("chat"), chat);
         assert_eq!(stack.open()[0].left, None);
+    }
+
+    #[test]
+    fn a_seat_handed_the_route_it_was_left_at_has_no_visit_of_its_root_before_it() {
+        for (left_at, root_is_before) in [(Some("general"), false), (None, true)] {
+            let mut stack = Stack::default();
+            let chat = stack.push("chat");
+            if let Some(route) = left_at {
+                assert!(stack.set_showing(chat, route));
+            }
+            let kept = stack.kept();
+            let mut next = Stack::default();
+            next.take_up(&kept);
+            let chat = next.instance("chat").expect("taken up");
+            next.visit(chat, b"general/9".to_vec());
+            assert_eq!(next.before(chat), Some(root_is_before));
+            next.replace(chat, Vec::new());
+            assert_eq!(next.back(Instant::now()), Popped::Screen);
+            assert_eq!(next.top(), None);
+        }
     }
 
     #[test]

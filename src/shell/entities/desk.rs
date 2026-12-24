@@ -13,6 +13,12 @@ use gpui_kit::{Context, Entity};
 use std::sync::Arc;
 use view_wire::methods::Navigation;
 
+/// A pane on its way from one window to another, and the place its view last named.
+pub(crate) struct Crossing {
+    pub(crate) pane: Pane,
+    pub(crate) stands_at: Option<Vec<u8>>,
+}
+
 pub(crate) struct Desk {
     layout: Slice<Layout>,
     network: Arc<Network>,
@@ -59,6 +65,10 @@ impl Desk {
 
     pub(crate) fn leads_back(&self) -> bool {
         self.history.leads_back()
+    }
+
+    pub(crate) fn before(&self, instance: u64) -> bool {
+        self.history.before(instance).unwrap_or_default()
     }
 }
 
@@ -216,13 +226,23 @@ impl Desk {
         opened_for: Option<String>,
         beside: Option<u64>,
         in_front: bool,
+        arrival: Arrival,
         cx: &mut Context<Self>,
     ) -> u64 {
         let mut opened = 0;
-        self.moved(
+        let front_arrival = match in_front {
+            true => arrival,
+            false => Arrival::Front,
+        };
+        self.arrived(
+            front_arrival,
             |layout, _| opened = layout.open_new(program, opened_for, beside, in_front),
             cx,
         );
+        let is_handed_a_route_behind = front_arrival != arrival;
+        if is_handed_a_route_behind {
+            self.history.hand_behind(opened);
+        }
         opened
     }
 
@@ -236,8 +256,24 @@ impl Desk {
         taken
     }
 
-    pub(crate) fn popin(&mut self, pane: Pane, cx: &mut Context<Self>) {
-        self.moved(|layout, _| layout.popin(pane), cx);
+    pub(crate) fn popin(&mut self, pane: Pane, arrival: Arrival, cx: &mut Context<Self>) {
+        self.arrived(arrival, |layout, _| layout.popin(pane), cx);
+    }
+
+    pub(crate) fn take_out(&mut self, index: usize, cx: &mut Context<Self>) -> Option<Crossing> {
+        let instance = self.get().panes.get(index)?.instance;
+        let stands_at = self.history.place_of(instance);
+        let pane = self.close(index, cx)?;
+        Some(Crossing { pane, stands_at })
+    }
+
+    pub(crate) fn take_in(&mut self, crossing: Crossing, cx: &mut Context<Self>) {
+        let Crossing { pane, stands_at } = crossing;
+        let instance = pane.instance;
+        self.popin(pane, Arrival::Front, cx);
+        if let Some(place) = stands_at {
+            self.navigate(instance, Navigation::Replace(place), cx);
+        }
     }
 
     pub(crate) fn cycle(&mut self, forward: bool, cx: &mut Context<Self>) {
@@ -313,6 +349,10 @@ impl Desk {
     }
 
     pub(crate) fn take_up(&mut self, kept: Layout, cx: &mut Context<Self>) {
+        let handed_a_route = kept.panes.iter().filter(|pane| pane.showing.is_some());
+        for pane in handed_a_route {
+            self.history.hand_behind(pane.instance);
+        }
         self.moved(
             |layout, _| {
                 let opened = std::mem::replace(layout, kept);

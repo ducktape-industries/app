@@ -210,6 +210,8 @@ pub(super) struct View {
     /// and the change not told yet.
     pub placement: wire::methods::Placement,
     pub placement_change: Option<wire::methods::Placement>,
+    pub before: bool,
+    pub before_change: Option<bool>,
     pub debug_mode: tokio::sync::watch::Receiver<bool>,
     pub(crate) haptics: crate::haptics::Heard,
     /// The view's `perf.record` subscriptions, each holding the perf counters on.

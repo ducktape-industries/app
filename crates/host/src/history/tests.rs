@@ -172,3 +172,56 @@ fn a_step_up_does_not_reach_past_another_seats_visit() {
     assert_eq!(window.back(), Return::Focus(1));
     assert!(!window.leads_back());
 }
+
+#[test]
+fn a_visit_is_before_a_seats_own_whichever_seat_it_was_in() {
+    let mut window = History::stacked();
+    assert_eq!(window.before(1), None);
+    linked(&mut window, 1, b"room/17");
+    assert_eq!(window.before(1), Some(false));
+    linked(&mut window, 2, b"task");
+    assert_eq!(window.before(2), Some(true));
+    assert_eq!(
+        window.before(1),
+        Some(false),
+        "it stands behind as it stood"
+    );
+    linked(&mut window, 1, b"room/19");
+    assert_eq!(window.before(1), Some(true));
+    window.back();
+    window.back();
+    assert_eq!(window.before(1), Some(false));
+    assert_eq!(window.before(2), None);
+}
+
+#[test]
+fn a_link_s_seat_left_before_it_named_its_place_keeps_that_place_under_the_next() {
+    let mut window = History::default();
+    standing(&mut window, 1, b"page");
+    window.arrive(2, Arrival::Link);
+    window.arrive(1, Arrival::Front);
+    window.visit(2, b"room/17".to_vec());
+    assert_eq!(window.back(), Return::Focus(2));
+    window.visit(2, b"room/19".to_vec());
+    assert_eq!(window.back(), Return::Restore(2, b"room/17".to_vec()));
+    assert_eq!(window.back(), Return::Focus(1));
+}
+
+#[test]
+fn a_seat_handed_a_route_behind_stands_where_its_view_lands_whenever_it_comes_in_front() {
+    for names_it_first in [true, false] {
+        let mut window = History::default();
+        standing(&mut window, 1, b"page");
+        window.hand_behind(2);
+        if names_it_first {
+            window.visit(2, b"room/17".to_vec());
+        }
+        window.arrive(2, Arrival::Front);
+        if !names_it_first {
+            window.visit(2, b"room/17".to_vec());
+        }
+        window.visit(2, b"room/19".to_vec());
+        assert_eq!(window.back(), Return::Restore(2, b"room/17".to_vec()));
+        assert_eq!(window.back(), Return::Focus(1));
+    }
+}

@@ -219,6 +219,13 @@ pub(super) fn answer(
             let visible = wire::encode(&view.visible);
             view.subscribe(Topic::Visible, id, Some(visible));
         }
+        (Capability::Host, "before") => match methods::HostBefore::decode_request(payload) {
+            Ok(()) => {
+                let before = methods::HostBefore::encode_reply(&view.before);
+                view.subscribe(Topic::Before, id, Some(before));
+            }
+            Err(error) => view.refuse(id, refusal::MALFORMED_REQUEST, error),
+        },
         // a host with no window to float a pane into (a phone's) knows
         // none of the three
         (Capability::Host, "float" | "unfloat" | "placement") if !view.floats => return false,

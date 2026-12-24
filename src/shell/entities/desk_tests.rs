@@ -4,6 +4,7 @@ use super::Desk;
 use super::tests::notifies;
 use crate::runtime::Network;
 use crate::ui::layout::{Frame, Layout, Pane};
+use ducktape_host::history::Arrival;
 use gpui_kit::{AppContext as _, Entity, TestAppContext};
 use std::sync::Arc;
 use view_wire::methods::Navigation;
@@ -237,6 +238,73 @@ fn back_walks_the_panes_and_places_in_the_order_they_were_visited(cx: &mut TestA
     assert!(!leads_back(&desk, cx));
     desk.update(cx, |desk, cx| desk.back(cx));
     assert_eq!(front(&desk, cx), chat, "the last visit stays");
+}
+
+#[gpui_kit::test]
+fn a_pane_a_link_opened_is_one_visit_and_its_view_hears_one_is_before_it(cx: &mut TestAppContext) {
+    let desk = desk(cx);
+    let asking = front(&desk, cx);
+    let page = Navigation::Replace(b"page/7".to_vec());
+    desk.update(cx, |desk, cx| desk.navigate(asking, page, cx));
+    let open = |in_front, cx: &mut TestAppContext| {
+        desk.update(cx, |desk, cx| {
+            desk.open_new("chat", None, Some(asking), in_front, Arrival::Link, cx)
+        })
+    };
+    let behind = open(false, cx);
+    let opened = open(true, cx);
+    assert_eq!(front(&desk, cx), opened);
+    let linked = Navigation::Visit(b"general/3".to_vec());
+    desk.update(cx, |desk, cx| desk.navigate(opened, linked, cx));
+    let before = desk.read_with(cx, |desk, _| {
+        [asking, behind, opened].map(|seat| desk.before(seat))
+    });
+    assert_eq!(before, [false, false, true]);
+    desk.update(cx, |desk, cx| desk.back(cx));
+    assert_eq!(front(&desk, cx), asking);
+    assert!(!leads_back(&desk, cx));
+}
+
+#[gpui_kit::test]
+fn a_kept_pane_stands_where_its_view_lands_in_front_or_behind(cx: &mut TestAppContext) {
+    let desk = desk_on(&Network::new(), cx);
+    desk.update(cx, |desk, cx| desk.resize(DESK, cx));
+    let [mut pages, mut chat] = [Pane::new("pages"), Pane::new("chat")];
+    pages.showing = Some("7".to_owned());
+    chat.showing = Some("general".to_owned());
+    let kept = Layout::restored(vec![pages, chat], 1, false, Some(DESK));
+    desk.update(cx, |desk, cx| desk.take_up(kept, cx));
+    let (_, chat) = pane_of(&desk, "chat", cx);
+    let (pages_at, pages) = pane_of(&desk, "pages", cx);
+    assert_eq!(front(&desk, cx), chat);
+    let general = Navigation::Visit(b"general".to_vec());
+    desk.update(cx, |desk, cx| desk.navigate(chat, general, cx));
+    assert!(!leads_back(&desk, cx), "nobody was at its root");
+    desk.update(cx, |desk, cx| desk.focus(pages_at, cx));
+    let page = Navigation::Visit(b"7".to_vec());
+    desk.update(cx, |desk, cx| desk.navigate(pages, page, cx));
+    desk.update(cx, |desk, cx| desk.back(cx));
+    assert_eq!(front(&desk, cx), chat, "one press, one Back");
+    assert!(!leads_back(&desk, cx));
+}
+
+#[gpui_kit::test]
+fn a_pane_moved_to_another_window_is_gone_back_to_where_it_stood(cx: &mut TestAppContext) {
+    let (console, apart) = (desk(cx), desk_on(&Network::new(), cx));
+    let chat = front(&console, cx);
+    let general = Navigation::Replace(b"general".to_vec());
+    console.update(cx, |desk, cx| desk.navigate(chat, general, cx));
+    let crossing = console.update(cx, |desk, cx| desk.take_out(0, cx));
+    let crossing = crossing.expect("the pane");
+    apart.update(cx, |desk, cx| desk.take_in(crossing, cx));
+    assert!(!leads_back(&apart, cx));
+    let linked = Navigation::Visit(b"random/3".to_vec());
+    apart.update(cx, |desk, cx| desk.navigate(chat, linked, cx));
+    apart.update(cx, |desk, cx| desk.back(cx));
+    assert!(!leads_back(&apart, cx));
+    let crossing = apart.update(cx, |desk, cx| desk.take_out(0, cx));
+    let stands_at = crossing.and_then(|crossing| crossing.stands_at);
+    assert_eq!(stands_at.as_deref(), Some(b"general".as_slice()));
 }
 
 #[gpui_kit::test]

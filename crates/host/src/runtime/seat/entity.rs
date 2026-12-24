@@ -267,7 +267,8 @@ impl EventEmitter<crate::runtime::Turn> for Seat {}
 /// `DeskSeats` reads it off its windows): floated by its view
 /// (`host.float`), laid out down to the float's minimum width; its window
 /// kept above other windows; and whether this platform keeps any window
-/// above (a `host.float` reply says so); and its window's own text size.
+/// above (a `host.float` reply says so); its window's own text size; and whether its window holds a
+/// visit before the one its view stands in (`host.before`).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Placed {
     /// Floating, laid out down to this width (the float's minimum, which
@@ -281,6 +282,7 @@ pub struct Placed {
     /// Its view's layer draws over the whole window, as the chrome slot's does.
     pub over_window: bool,
     pub screen_past: gpui_kit::Edges<gpui_kit::Pixels>,
+    pub before: bool,
 }
 
 /// The view's root, sized to the seat: a wire root that names no size
@@ -1449,6 +1451,7 @@ impl Seat {
             floating: self.placed.float_min.is_some(),
             on_top: self.placed.on_top,
         });
+        view.set_before(self.placed.before);
         view.sync_theme(
             gpui_kit::component::Theme::global(cx).is_dark(),
             crate::theme::chosen(cx),

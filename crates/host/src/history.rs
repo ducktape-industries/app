@@ -1,7 +1,7 @@
 //! One window's visits, in the order the person made them, across every seat in the window.
 //! A place is bytes only its seat's view reads; the empty place is that view's root.
 //! A stacked window shows one seat's one page at a time, so its last visit leaves to its root.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -25,6 +25,7 @@ enum Shown {
 pub struct History {
     visits: Vec<Visit>,
     places: BTreeMap<u64, Arc<[u8]>>,
+    handed_behind: BTreeSet<u64>,
     stacked: bool,
 }
 
@@ -33,8 +34,17 @@ pub struct History {
 pub enum Arrival {
     /// The person brought it forward: it shows the place it last named.
     Front,
-    /// A link was handed to it: its place is the one its view names next.
+    /// A route was handed to it, a link's or the one it was left at: its place is the one its view names next.
     Link,
+}
+
+impl Arrival {
+    pub fn handed(a_route: bool) -> Self {
+        match a_route {
+            true => Arrival::Link,
+            false => Arrival::Front,
+        }
+    }
 }
 
 /// Where Back would lead, before it is taken.
@@ -100,27 +110,34 @@ impl History {
         self.ahead() != Ahead::Root
     }
 
+    pub fn hand_behind(&mut self, seat: u64) {
+        self.handed_behind.insert(seat);
+    }
+
     pub fn arrive(&mut self, seat: u64, arrival: Arrival) {
         if self.current() == Some(seat) {
             return;
         }
-        let shown = match (arrival, self.places.get(&seat)) {
-            (Arrival::Link, _) => Shown::Awaited,
-            (Arrival::Front, Some(place)) => Shown::Named(place.clone()),
-            (Arrival::Front, None) => Shown::Standing,
+        let is_handed_a_route = self.handed_behind.remove(&seat) || arrival == Arrival::Link;
+        let shown = match (is_handed_a_route, self.places.get(&seat)) {
+            (true, _) => Shown::Awaited,
+            (false, Some(place)) => Shown::Named(place.clone()),
+            (false, None) => Shown::Standing,
         };
         self.visits.push(Visit { seat, shown });
     }
 
     pub fn visit(&mut self, seat: u64, place: Vec<u8>) {
         let place = Arc::<[u8]>::from(place);
-        let stood = self.places.insert(seat, place.clone());
+        let stood = self.stands(seat, &place);
+        if self.latest_visit_awaited(seat, &place) {
+            return;
+        }
         let Some(current) = self.visits.last_mut().filter(|at| at.seat == seat) else {
             return;
         };
         let from = match &current.shown {
-            Shown::Awaited => place.clone(),
-            Shown::Standing => stood.unwrap_or_else(root),
+            Shown::Awaited | Shown::Standing => stood.unwrap_or_else(root),
             Shown::Named(shown) => shown.clone(),
         };
         let moved = from != place;
@@ -133,8 +150,10 @@ impl History {
 
     pub fn replace(&mut self, seat: u64, place: Vec<u8>) {
         let place = Arc::<[u8]>::from(place);
-        self.places.insert(seat, place.clone());
-        if self.current() != Some(seat) {
+        self.stands(seat, &place);
+        let is_behind = self.current() != Some(seat);
+        let is_settled = self.latest_visit_awaited(seat, &place) || is_behind;
+        if is_settled {
             return;
         }
         let named = Shown::Named(place);
@@ -148,6 +167,33 @@ impl History {
             Some(back) => self.visits.truncate(top - back),
             None => self.visits[top].shown = named,
         }
+    }
+
+    fn stands(&mut self, seat: u64, place: &Arc<[u8]>) -> Option<Arc<[u8]>> {
+        self.handed_behind.remove(&seat);
+        self.places.insert(seat, place.clone())
+    }
+
+    pub fn place_of(&self, seat: u64) -> Option<Vec<u8>> {
+        self.places.get(&seat).map(|place| place.to_vec())
+    }
+
+    fn latest_visit_awaited(&mut self, seat: u64, place: &Arc<[u8]>) -> bool {
+        let latest = self
+            .visits
+            .iter_mut()
+            .rev()
+            .find(|visit| visit.seat == seat);
+        let Some(visit) = latest.filter(|visit| visit.shown == Shown::Awaited) else {
+            return false;
+        };
+        visit.shown = Shown::Named(place.clone());
+        true
+    }
+
+    pub fn before(&self, seat: u64) -> Option<bool> {
+        let latest = self.visits.iter().rposition(|visit| visit.seat == seat);
+        latest.map(|at| at > 0)
     }
 
     pub fn back(&mut self) -> Return {
@@ -215,6 +261,7 @@ impl History {
 
     pub fn retain(&mut self, keep: impl Fn(u64) -> bool) {
         self.places.retain(|seat, _| keep(*seat));
+        self.handed_behind.retain(|seat| keep(*seat));
         self.visits.retain(|visit| keep(visit.seat));
         self.visits.dedup();
     }

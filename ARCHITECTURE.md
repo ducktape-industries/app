@@ -118,6 +118,16 @@ programs and then moves the pin here.
   each, and takes one of another device only where that one is later, so every
   network the person opens carries the same ones. Everything else in
   `prefs.json` stays with the device, and so do these where no sidebar is drawn.
+- **Back.** Each desktop window and the phone's stack keep one history
+  (`crates/host/src/history.rs`), and no view keeps a trail of its own. A visit
+  is a seat and the place its view named there (`host.navigate`). A seat handed a
+  route, a link's or the one it was left at, stands in a visit that waits for the
+  place its view names next, so one press is one visit whatever seat it opens;
+  one brought in front by hand stands where it stood, and a pane moved to another
+  window brings the place it stood at along. `host.before` tells each
+  view whether a visit is before the one it stands in. With one, Back is the
+  window's and returns there. With none there is nowhere to return to, and the
+  view leaves its pages one by one down to its root.
 - **Host and view runner.** `crates/view-runner` is the contract between the
   host and whatever runs a view's code (wasmtime, JavaScriptCore, the page's
   WebAssembly); its README holds the rules every runner keeps.
