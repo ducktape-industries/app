@@ -158,3 +158,38 @@ fn a_row_no_view_marked_and_a_pointers_scroll_click_nothing(cx: &mut gpui_kit::T
     }
     assert!(haptics_played_for_test().is_empty());
 }
+
+struct Shelf;
+
+impl gpui_kit::Render for Shelf {
+    fn render(
+        &mut self,
+        _: &mut gpui_kit::Window,
+        _: &mut gpui_kit::Context<Self>,
+    ) -> impl gpui_kit::IntoElement {
+        use gpui_kit::{
+            InteractiveElement as _, ParentElement as _, StatefulInteractiveElement as _,
+        };
+        let rows =
+            (0..12_usize).map(|at| crate::render::detent(div().id(at).h(px(ROW)).flex_none()));
+        div()
+            .id("shelf")
+            .size_full()
+            .flex()
+            .flex_col()
+            .overflow_y_scroll()
+            .children(rows)
+    }
+}
+
+#[gpui_kit::test]
+fn a_row_of_the_apps_own_screens_clicks_as_a_views_does(cx: &mut gpui_kit::TestAppContext) {
+    touch_first_for_test(true);
+    cx.update(gpui_kit::init);
+    let window = cx.open_window(size(px(200.), px(100.)), |_, _| Shelf);
+    let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+    native.update(crate::render::draw_frame);
+    haptics_played_for_test();
+    assert!(dragged(95., 5., &mut native) > 1);
+    touch_first_for_test(false);
+}

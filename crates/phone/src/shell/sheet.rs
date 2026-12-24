@@ -244,7 +244,7 @@ fn inked_row(
                 .child(hint),
         );
     }
-    row
+    ducktape_host::render::detent(row)
 }
 
 /// A finger dragging the sheet: how far down it has come from where the

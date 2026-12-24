@@ -7,6 +7,7 @@ use super::sheet::{self, Sheet};
 use super::{Page, Root, about, account, join, networks, notifications};
 use ducktape_host::a11y::Control as _;
 use ducktape_host::backend::has_address;
+use ducktape_host::haptics;
 use ducktape_host::locale::{Phrase, Tongue, Words};
 use ducktape_host::runtime::intern;
 use ducktape_host::session::{KnownNetwork, Link, NetworkAction, SessionState, networks_of};
@@ -393,11 +394,9 @@ fn verify(on: bool, palette: Palette, cx: &Context<Root>) -> Stateful<Div> {
         .aria_toggled(on.into())
         .active(|style| style.opacity(look::PRESSED))
         .child(account::toggle(on, palette))
-        .on_click(
-            cx.listener(move |root, _, window, cx| {
-                root.act(NetworkAction::Verify(!on), window, cx)
-            }),
-        )
+        .on_click(haptics::turns(cx.listener(move |root, _, window, cx| {
+            root.act(NetworkAction::Verify(!on), window, cx)
+        })))
 }
 
 fn node_id(url: &str) -> &'static str {

@@ -1,8 +1,7 @@
-//! What the hand feels: the one place a haptic is played from, for a view's `host.haptic` and for
-//! the rows a finger scrolls (`render/detent.rs`), and the one that says whether this person would
-//! feel it here (`host.felt`): their two switches, and what the device can play.
+//! What the hand feels: the one place a haptic is played from, for a view, for rows a finger scrolls
+//! and for the app's own screens, which feel as views do (programs `crates/sdk/view/README.md`, "What
+//! is felt"), and that says whether this person would feel it here: their switches and the device.
 
-use std::sync::OnceLock;
 use tokio::sync::watch;
 use view_wire::methods::Haptic;
 
@@ -31,9 +30,24 @@ impl Haptics {
     }
 }
 
-fn switches() -> &'static watch::Sender<Haptics> {
-    static SWITCHES: OnceLock<watch::Sender<Haptics>> = OnceLock::new();
-    SWITCHES.get_or_init(|| watch::channel(crate::backend::load_haptics()).0)
+type Switches = watch::Sender<Haptics>;
+
+fn kept() -> Switches {
+    watch::channel(crate::backend::load_haptics()).0
+}
+
+#[cfg(not(any(test, feature = "test-support")))]
+fn switches() -> &'static Switches {
+    static SWITCHES: std::sync::OnceLock<Switches> = std::sync::OnceLock::new();
+    SWITCHES.get_or_init(kept)
+}
+
+#[cfg(any(test, feature = "test-support"))]
+fn switches() -> &'static Switches {
+    thread_local! {
+        static SWITCHES: &'static Switches = Box::leak(Box::new(kept()));
+    }
+    SWITCHES.with(|switches| *switches)
 }
 
 pub fn choose(haptics: Haptics) {
@@ -44,6 +58,26 @@ pub fn play(haptic: Haptic) {
     let chosen = *switches().borrow();
     if chosen.feels(haptic) {
         crate::contract::os().haptic(haptic);
+    }
+}
+
+#[cfg(feature = "ui")]
+pub fn turns(
+    turn: impl Fn(&gpui_kit::ClickEvent, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
+) -> impl Fn(&gpui_kit::ClickEvent, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static {
+    picks(false, turn)
+}
+
+#[cfg(feature = "ui")]
+pub fn picks(
+    is_picked: bool,
+    pick: impl Fn(&gpui_kit::ClickEvent, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
+) -> impl Fn(&gpui_kit::ClickEvent, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static {
+    move |press, window, cx| {
+        pick(press, window, cx);
+        if !is_picked {
+            play(Haptic::Touch);
+        }
     }
 }
 

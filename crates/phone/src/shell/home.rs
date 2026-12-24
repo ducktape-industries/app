@@ -1124,7 +1124,7 @@ fn notice(
     };
     let id = entry.id;
     let selector = format!("notifications/{id}");
-    notice_face(&name, &row, entry, now, palette, t)
+    let notice = notice_face(&name, &row, entry, now, palette, t)
         .id(SharedString::from(selector.clone()))
         .control(Role::Button, said)
         .debug_selector(move || selector.clone())
@@ -1132,7 +1132,8 @@ fn notice(
         .on_click(cx.listener(move |root, _, window, cx| {
             window.blur(cx);
             root.open_notice(id, cx);
-        }))
+        }));
+    ducktape_host::render::detent(notice)
 }
 
 fn notice_face(

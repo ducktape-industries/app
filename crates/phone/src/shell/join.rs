@@ -7,8 +7,10 @@ use super::{about, account};
 use ducktape_host::a11y::Control as _;
 use ducktape_host::backend::{READS_ACCESS, has_address};
 use ducktape_host::contract::{Keyboard, SoftKeyboard};
+use ducktape_host::haptics;
 use ducktape_host::locale::{Both, Phrase, Tongue, Words};
 use ducktape_host::motion::loading_circle;
+use ducktape_host::render::detent;
 use ducktape_host::session::{
     AccountStep, KEY_MAY_GO, Linking, Screen, SessionState, Shared, Typed,
 };
@@ -499,13 +501,13 @@ impl Join {
         )
         .when(!settable, |row| row.opacity(look::PREPARING))
         .when(settable, |row| {
-            row.on_click(cx.listener(move |this, _, _, cx| {
+            row.on_click(haptics::turns(cx.listener(move |this, _, _, cx| {
                 this.shared.session.update(cx, |session, cx| {
                     session.set_join_verification(!verified, cx)
                 });
-            }))
+            })))
         });
-        top = top.child(verification).child(connect.w_full());
+        top = top.child(detent(verification)).child(connect.w_full());
         if busy && !switching {
             top = top.child(
                 div().flex().justify_center().child(
@@ -654,7 +656,8 @@ impl Join {
                     .session
                     .update(cx, |session, cx| session.connect(url, cx));
             }));
-        div()
+        let row = div()
+            .id(SharedString::from(format!("join/recent-row/{at}")))
             .min_h(px(look::ROW_TALL))
             .flex()
             .items_center()
@@ -663,8 +666,8 @@ impl Join {
             .border_b_1()
             .border_color(palette.border())
             .child(pick)
-            .child(tail)
-            .into_any_element()
+            .child(tail);
+        detent(row).into_any_element()
     }
 
     fn name_step(&self, window: &Window, cx: &mut Context<Self>) -> Div {
@@ -1413,6 +1416,53 @@ pub(super) mod tests {
             switch.right(),
             continue_button.right()
         );
+    }
+
+    #[gpui_kit::test]
+    fn the_recent_networks_click_as_they_pass_under_a_finger(cx: &mut TestAppContext) {
+        use ducktape_host::backend::RecentEndpoint;
+        use ducktape_host::contract::testing::{haptics_played_for_test, touch_first_for_test};
+        use gpui_kit::{TouchEvent, TouchId, TouchPhase, point};
+        use view_wire::methods::Haptic;
+        touch_first_for_test(true);
+        cx.executor().allow_parking();
+        cx.update(gpui_kit::init);
+        let shared = cx.update(|cx| Shared::for_test(Default::default(), Default::default(), cx));
+        let recent = (1..=40_u8).map(|at| RecentEndpoint {
+            url: format!("http://127.0.0.1:{at}"),
+            network: format!("Network {at}"),
+            genesis: Some([at; 32]),
+            ..RecentEndpoint::default()
+        });
+        let known = ducktape_host::session::KnownState::reached(recent.collect());
+        cx.update(|cx| shared.known.update(cx, |it, cx| it.seed(known, cx)));
+        let (_join, cx) = cx.add_window_view(|window, cx| Join::new(shared.clone(), window, cx));
+        cx.simulate_resize(gpui_kit::size(px(402.), px(300.)));
+        cx.run_until_parked();
+        let finger = |phase: TouchPhase, y: f32, cx: &mut VisualTestContext| {
+            cx.simulate_event(TouchEvent {
+                id: TouchId(1),
+                phase,
+                position: point(px(200.), px(y)),
+                ..TouchEvent::default()
+            });
+        };
+        let drag_up = |cx: &mut VisualTestContext| {
+            finger(TouchPhase::Started, 290., cx);
+            for step in 1..=28 {
+                finger(TouchPhase::Moved, 290. - 10. * step as f32, cx);
+            }
+            finger(TouchPhase::Cancelled, 10., cx);
+        };
+        for _ in 0..3 {
+            drag_up(cx);
+        }
+        haptics_played_for_test();
+        drag_up(cx);
+        let played = haptics_played_for_test();
+        assert!(played.len() > 2, "{played:?}");
+        assert!(played.iter().all(|haptic| *haptic == Haptic::Tick));
+        touch_first_for_test(false);
     }
 
     fn press(cx: &mut VisualTestContext, id: &'static str) {

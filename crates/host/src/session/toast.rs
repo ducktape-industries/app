@@ -6,6 +6,7 @@ use super::{Account, AccountEvent, Session, SessionEvent};
 use crate::locale::Phrase;
 use gpui_kit::{Context, Entity, Subscription, Task, WeakEntity};
 use std::time::Duration;
+use view_wire::methods::Haptic;
 
 /// How long a notice of something done stays up.
 pub const SHOWN_FOR: Duration = Duration::from_millis(3600);
@@ -85,6 +86,7 @@ impl Toast {
 
     /// `said`, of something that failed: up until it is dismissed.
     pub fn failed(&mut self, said: Phrase, cx: &mut Context<Self>) {
+        crate::haptics::play(Haptic::Failed);
         self.stand(said, GoesBy::Nothing, cx);
     }
 

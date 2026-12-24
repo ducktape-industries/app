@@ -27,6 +27,7 @@ use ducktape_locale::{Both, Phrase, Tongue, phrase};
 use gpui_kit::{Context, Entity, EventEmitter, Task};
 use noded_client::identity::Missed;
 use noded_client::join::{Joining, Request, Unjoined};
+use view_wire::methods::Haptic;
 
 /// A typed secret or a recovery phrase: wiped when it drops, so leaving a
 /// step wipes what it held.
@@ -411,7 +412,11 @@ impl Account {
 
     /// The step's failure, drawn under its fields.
     pub fn fail(&mut self, error: impl Into<Phrase>, cx: &mut Context<Self>) {
-        let error = error.into();
+        crate::haptics::play(Haptic::Failed);
+        self.fail_unfelt(error.into(), cx);
+    }
+
+    fn fail_unfelt(&mut self, error: Phrase, cx: &mut Context<Self>) {
         self.edit(|state| state.error = error, cx);
     }
 
@@ -513,7 +518,7 @@ impl Account {
             backend::KeySeat::Password => self.show_presumed_desk(cx),
             backend::KeySeat::Failed(why) => {
                 if let backend::Unopened::Device(why) = why {
-                    self.fail(why, cx);
+                    self.fail_unfelt(why, cx);
                 }
                 self.show_presumed_desk(cx);
             }
@@ -1603,7 +1608,7 @@ impl Account {
     pub fn passkey_failed(&mut self, error: Phrase, cx: &mut Context<Self>) {
         let _timed = timed();
         self.end_passkey(cx);
-        self.fail(error, cx);
+        self.fail_unfelt(error, cx);
     }
 
     /// The passkey made (or joined) the account: the desk.
@@ -1824,7 +1829,7 @@ impl Account {
                     cx,
                 );
             }
-            Err(why) => self.type_code(Some(why), cx),
+            Err(why) => self.approve_failed(why, cx),
         }
     }
 
@@ -1863,13 +1868,13 @@ impl Account {
         let fingerprint = request.fingerprint();
         let step = match sent {
             Ok(()) => Approving::Sent(fingerprint),
-            Err(why @ Unjoined::Spent) => return self.type_code(Some(why), cx),
+            Err(why @ Unjoined::Spent) => return self.approve_failed(why, cx),
             Err(why) => Approving::Found(fingerprint, Some(why)),
         };
         let approved = matches!(step, Approving::Sent(_));
         self.edit(|state| state.approve = step, cx);
         if !approved {
-            return;
+            return crate::haptics::play(Haptic::Failed);
         }
         let (client, network) = (self.client(), self.seat.clone());
         let work = async move { backend::join::let_in(&client, &network, account, &request).await };
@@ -1883,6 +1888,11 @@ impl Account {
         self.type_code(None, cx);
     }
 
+    fn approve_failed(&mut self, why: Unjoined, cx: &mut Context<Self>) {
+        crate::haptics::play(Haptic::Failed);
+        self.type_code(Some(why), cx);
+    }
+
     fn type_code(&mut self, why: Option<Unjoined>, cx: &mut Context<Self>) {
         self.approve_found = None;
         self.edit(|state| state.approve = Approving::Code(why), cx);
@@ -1893,13 +1903,14 @@ impl Account {
         self.let_in = None;
         match done {
             Ok(()) => {
+                crate::haptics::play(Haptic::Done);
                 cx.emit(AccountEvent::Approved);
                 cx.emit(AccountEvent::Done(phrase(
                     "The new device is on your account.",
                     "새 기기가 내 계정에 들어왔습니다.",
                 )));
             }
-            Err(why) => self.type_code(Some(why), cx),
+            Err(why) => self.approve_failed(why, cx),
         }
     }
 
@@ -1986,6 +1997,19 @@ mod tests {
             normalize_bip39_case_and_whitespace("  Canoe\n Pond\tFOREST  "),
             "canoe pond forest"
         );
+    }
+
+    #[gpui_kit::test]
+    fn an_approval_is_felt_as_it_goes_through_and_as_it_fails(cx: &mut gpui_kit::TestAppContext) {
+        use crate::contract::testing::haptics_played_for_test;
+        let session = cx.update(super::super::tests::session);
+        let (_, account, _) = session.read_with(cx, |session, _| session.parts());
+        haptics_played_for_test();
+        account.update(cx, |account, cx| account.approve_done(Ok(()), cx));
+        assert_eq!(haptics_played_for_test(), [Haptic::Done]);
+        let refused = Err(Unjoined::Spent);
+        account.update(cx, |account, cx| account.approve_done(refused, cx));
+        assert_eq!(haptics_played_for_test(), [Haptic::Failed]);
     }
 
     #[cfg(feature = "recovery")]

@@ -8,7 +8,7 @@ use super::{Root, about, home, join, network, networks, notifications};
 use ducktape_host::a11y::Control as _;
 use ducktape_host::backend::{Appearance, RecoveryWords, Retype, has_address};
 use ducktape_host::contract::{self, KeyLevel, KeyStorage};
-use ducktape_host::haptics::Haptics;
+use ducktape_host::haptics::{self, Haptics};
 use ducktape_host::locale::{Both, Phrase, Tongue, Words};
 use ducktape_host::runtime::devices::{self, Allowed};
 use ducktape_host::runtime::{RailRow, intern};
@@ -434,11 +434,11 @@ pub fn tab(
     .aria_toggled(on.into())
     .active(|style| style.opacity(look::PRESSED))
     .child(toggle(on, palette))
-    .on_click(cx.listener(move |root, _, _, cx| {
+    .on_click(haptics::turns(cx.listener(move |root, _, _, cx| {
         root.shared
             .prefs
             .update(cx, |prefs, cx| prefs.set_debug(!on, cx));
-    }));
+    })));
     let policy = t.says("Privacy policy", "개인정보 처리방침");
     let privacy = row(
         "account/privacy",
@@ -585,11 +585,11 @@ fn haptics_row(
     .aria_toggled(on.into())
     .active(|style| style.opacity(look::PRESSED))
     .child(toggle(on, palette))
-    .on_click(cx.listener(move |root, _, _, cx| {
+    .on_click(haptics::turns(cx.listener(move |root, _, _, cx| {
         root.shared
             .prefs
             .update(cx, |prefs, cx| prefs.set_haptics(turned, cx));
-    }))
+    })))
 }
 
 fn appearance(shared: &Shared, palette: Palette, cx: &mut Context<Root>) -> Div {
@@ -668,8 +668,9 @@ fn picker<T: Copy + PartialEq + 'static, const N: usize>(
                 .children(swatch.map(|colour| div().size(px(10.)).rounded_full().bg(colour)))
                 .when(worded, |choice| {
                     choice.child(look::text(look::SECONDARY, weight, ink).child(title.said(t)))
-                })
-                .on_click(cx.listener(move |root, _, _, cx| set(root, value, cx)));
+                });
+            let pick = cx.listener(move |root, _, _, cx| set(root, value, cx));
+            choice = choice.on_click(haptics::picks(chosen, pick));
             if at > 0 {
                 choice = choice.border_l_1().border_color(palette.border_strong());
             }
@@ -991,7 +992,7 @@ pub(super) fn row_with_lead(
         .debug_selector(move || format!("{id}/title"))
         .child(title)
         .children(caption);
-    div()
+    let row = div()
         .id(id)
         .debug_selector(move || id.to_owned())
         .min_h(px(if tall { look::ROW_TALL } else { look::ROW }))
@@ -1003,7 +1004,8 @@ pub(super) fn row_with_lead(
         .border_b_1()
         .border_color(palette.border())
         .child(lead)
-        .child(words)
+        .child(words);
+    ducktape_host::render::detent(row)
 }
 
 fn network_rows(drawn: &AccountDrawn, palette: Palette, cx: &Context<Root>) -> Vec<Stateful<Div>> {

@@ -2741,21 +2741,22 @@ impl Root {
                 .child(t.says(format!("Notifications from {name}"), format!("{name} 알림"))),
         );
         let choices = Permission::ALL.into_iter().map(|permission| {
-            let icon = (now == Some(permission)).then_some("icons/check.svg");
+            let is_picked = now == Some(permission);
+            let icon = is_picked.then_some("icons/check.svg");
             let id = format!("sheet/notifications/{}", permission.word().to_lowercase());
-            sheet::row(id, icon, permission.said(t), None, palette).on_click(cx.listener(
-                move |root, _, _, cx| {
-                    let shared = &root.shared;
-                    ducktape_host::session::permission(
-                        &shared.notifications,
-                        &shared.prefs,
-                        program,
-                        permission,
-                        cx,
-                    );
-                    root.close_sheet(cx);
-                },
-            ))
+            let pick = cx.listener(move |root, _, _, cx| {
+                let shared = &root.shared;
+                ducktape_host::session::permission(
+                    &shared.notifications,
+                    &shared.prefs,
+                    program,
+                    permission,
+                    cx,
+                );
+                root.close_sheet(cx);
+            });
+            sheet::row(id, icon, permission.said(t), None, palette)
+                .on_click(ducktape_host::haptics::picks(is_picked, pick))
         });
         div()
             .flex()
@@ -3724,19 +3725,42 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn the_murmurs_own_switch_shows_while_haptics_are_on(cx: &mut TestAppContext) {
+    fn what_a_finger_turns_or_picks_in_settings_is_felt_until_haptics_are_off(
+        cx: &mut TestAppContext,
+    ) {
+        use ducktape_host::contract::testing::haptics_played_for_test;
+        use view_wire::methods::Haptic::{Failed, Touch};
+        let _perf = ducktape_host::perf::off_for_test();
         let (root, _stack, cx) = phone(cx);
         let prefs = root.read_with(cx, |root, _| root.shared.prefs.clone());
-        click("tab/account", cx);
-        assert!(cx.debug_bounds("account/haptics").is_some());
-        assert!(cx.debug_bounds("account/haptics/murmur").is_some());
         let first = ducktape_host::haptics::Haptics::default();
-        let off = ducktape_host::haptics::Haptics { on: false, ..first };
-        prefs.update(cx, |prefs, cx| prefs.set_haptics(off, cx));
-        cx.run_until_parked();
+        prefs.update(cx, |prefs, cx| prefs.set_haptics(first, cx));
+        cx.simulate_resize(gpui_kit::size(px(390.), px(3000.)));
+        click("tab/account", cx);
+        haptics_played_for_test();
+        click("account/debug", cx);
+        click("account/debug", cx);
+        assert_eq!(haptics_played_for_test(), [Touch; 2]);
+        click("appearance/system", cx);
+        assert!(haptics_played_for_test().is_empty(), "it was picked");
+        click("appearance/dark", cx);
+        assert_eq!(haptics_played_for_test(), [Touch]);
+        root.update(cx, |root, cx| root.show(Sheet::Notifications(PROGRAM), cx));
+        run_out(cx);
+        click("sheet/notifications/block", cx);
+        assert_eq!(haptics_played_for_test(), [Touch]);
+        run_out(cx);
+        root.read_with(cx, |root, _| root.shared.toast.clone())
+            .update(cx, |toast, cx| toast.failed(Phrase::as_is("No"), cx));
+        run_out(cx);
+        assert_eq!(haptics_played_for_test(), [Failed]);
+        assert!(cx.debug_bounds("account/haptics/murmur").is_some());
+        click("account/haptics", cx);
+        assert!(haptics_played_for_test().is_empty(), "off as it turned");
         assert!(cx.debug_bounds("account/haptics").is_some());
         assert!(cx.debug_bounds("account/haptics/murmur").is_none());
-        prefs.update(cx, |prefs, cx| prefs.set_haptics(first, cx));
+        click("account/haptics", cx);
+        assert_eq!(haptics_played_for_test(), [Touch]);
     }
 
     #[gpui_kit::test]

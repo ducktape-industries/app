@@ -47,6 +47,7 @@ mod code;
 mod commands;
 pub mod deferred;
 mod detent;
+pub use detent::detent;
 mod floating;
 pub use floating::{Seated, seated};
 mod drawn;

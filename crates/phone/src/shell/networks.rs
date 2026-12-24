@@ -10,7 +10,7 @@ use ducktape_host::a11y::{self, Control as _};
 use ducktape_host::backend::has_address;
 use ducktape_host::locale::{Tongue, Words};
 use ducktape_host::motion::{self, Tween};
-use ducktape_host::render::{Bar, Risen, breathing};
+use ducktape_host::render::{Bar, Risen, breathing, detent};
 use ducktape_host::session::{KnownNetwork, NetworkAction, SWITCHER_TAIL, networks_of};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -641,7 +641,7 @@ fn network_row(
         .on_click(cx.listener(move |root, _, window, cx| {
             root.pick_from_drawer(picked.clone(), window, cx)
         }));
-    a11y::keyboard(button, palette.foreground()).into_any_element()
+    a11y::keyboard(detent(button), palette.foreground()).into_any_element()
 }
 
 fn tail_row(
@@ -701,7 +701,7 @@ fn tail_row(
         .on_click(cx.listener(move |root, _, window, cx| {
             root.pick_from_drawer(action.clone(), window, cx)
         }));
-    a11y::keyboard(button, palette.foreground()).into_any_element()
+    a11y::keyboard(detent(button), palette.foreground()).into_any_element()
 }
 
 fn rail_cell(tile: Div) -> Div {
