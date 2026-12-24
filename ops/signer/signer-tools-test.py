@@ -666,6 +666,19 @@ class DucktapeMirror(unittest.TestCase):
         self.assertIn("signs no release of that date", ran.stderr)
         self.assertEqual(self.uploads(), [], "no binary goes up under the name an older release.json still gives")
 
+    def test_a_build_that_handed_nothing_over_mirrors_nothing(self):
+        self.rig.ducktape_release()
+        away = self.rig.root / "away"
+        for job in ("programs", "web", *DUCKTAPE_PLATFORMS):
+            with self.subTest(job):
+                handed = self.rig.inputs / job
+                handed.rename(away)
+                ran = self.rig.run("ducktape-mirror.sh")
+                away.rename(handed)
+                self.assertNotEqual(ran.returncode, 0)
+                self.assertIn(f"inputs/{job}/", ran.stderr)
+                self.assertEqual(self.rig.entries(), [], "no key is read and nothing goes up")
+
     def test_it_mirrors_nothing_over_a_release_as_new_in_the_bucket(self):
         self.rig.ducktape_release()
         held = json.loads((self.rig.inputs / "programs/release.json").read_text())

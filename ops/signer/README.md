@@ -5,8 +5,9 @@ only its own pinned tools. These three sign, publish and mirror the app's releas
 workflows' `macos-sign`, `publish` and `mirror` jobs (`.forge/workflows/release-stable.toml`, a
 `stable` dispatch, and `release-development.toml`, each push to `main`). Each is called as
 `<tool> <inputs> <out>`, with every needed job's outputs at `inputs/<job>/<path>` and `SIGNER_*`
-set; what it writes in `out` the signer records as the check's outputs. The signer takes a need only
-with the outputs its builder recorded, so a job that kept nothing would refuse `publish`. No job asks a running network anything: a release serves every
+set; what it writes in `out` the signer records as the check's outputs. A needed job that
+kept nothing, as core's `founds` does, holds the tool back until it passes and hands it no folder, so
+each tool refuses by itself, before it signs or uploads anything, when a file it reads is missing. No job asks a running network anything: a release serves every
 network, and the node's `/v1` wire only grows, so it goes out whatever any node runs or whether it
 answers (`signer-tools-test.py` reads the workflows for it). The jobs still run on duckpond's forge and
 fetch `duck://` sources from it. The three signing jobs name `signer-eddy`
