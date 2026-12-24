@@ -169,7 +169,7 @@ fn two_nodes_at_one_path_and_what_a_sheet_holds_are_drawn_by_what_is_around_them
 }
 
 #[test]
-fn an_overlays_base_holds_owners_and_its_open_layer_none() {
+fn an_overlay_and_what_its_base_holds_are_owners_and_its_open_layer_holds_none() {
     let overlay = |key: &str, children: Vec<wire::Node>| wire::Node::Overlay {
         id: named_id(key),
         label: None,
@@ -182,7 +182,7 @@ fn an_overlays_base_holds_owners_and_its_open_layer_none() {
         div().size_full().style().clone(),
         [overlay("menus", vec![part("base", "one")])],
     );
-    assert_eq!(owners(&closed), named(["base"]));
+    assert_eq!(owners(&closed), named(["base", "menus"]));
     let open = container_with_style(
         "root",
         div().size_full().style().clone(),
@@ -191,7 +191,7 @@ fn an_overlays_base_holds_owners_and_its_open_layer_none() {
             vec![part("base", "one"), part("menu", "two")],
         )],
     );
-    assert_eq!(owners(&open), named(["base"]));
+    assert_eq!(owners(&open), named(["base", "menus"]));
 }
 
 #[gpui_kit::test]

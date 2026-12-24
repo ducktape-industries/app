@@ -22,6 +22,10 @@
 //!   (`GET /inspect/memory`).
 //! - [`motion`]: how a phone moves: each transition's duration and curve,
 //!   Reduce Motion's cross-fade, a motion under way.
+//! - [`ruler`]: a ruler slid under a line to pick one of a few numbers, which both shells'
+//!   text size settings draw.
+//! - [`platform`]: the platform a shell runs on, which each wraps before it opens a window, so a look
+//!   chosen spreads over what the windows last showed.
 //! - [`ax`] (feature `door`, which the desktop and the phone turn on): the windows' trees, which
 //!   the AX door serves while Debug mode is on.
 //! - [`contract`]: THE interface file: what a shell gives the host
@@ -71,7 +75,11 @@ pub mod memory;
 pub mod motion;
 pub mod perf;
 #[cfg(feature = "ui")]
+pub mod platform;
+#[cfg(feature = "ui")]
 pub mod render;
+#[cfg(feature = "ui")]
+pub mod ruler;
 pub mod runner;
 pub mod runtime;
 pub mod secrets;

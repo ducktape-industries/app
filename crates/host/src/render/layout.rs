@@ -155,9 +155,16 @@ impl ViewTree {
             };
             element = element.child(super::interactivity::long_press(handler, follows, cx));
         }
+        let motion = interactivity.motion.as_deref();
+        if let Some(ripple) = motion.and_then(|motion| motion.ripple.as_ref()) {
+            element = self.rippled(element, &native_id, ripple, &style);
+        }
         let [back, more] = self.row_ends(title_row, cx);
         element = element.children(back);
-        let motion = interactivity.motion.as_deref();
+        let may_have_held = id.is_some() && children.is_empty();
+        if may_have_held {
+            element = element.children(self.held_before(window, cx));
+        }
         let light = motion.and_then(|motion| motion.light.as_ref());
         let scroller = self.scroller(id.is_some(), &style);
         let mut passing = (scroller.as_ref())
@@ -358,6 +365,40 @@ impl ViewTree {
         }
         let scroller = self.scrolls.get(path)?;
         scroller.scrolls_down().then_some(&scroller.handle)
+    }
+
+    pub(super) fn scrolled(&self, follows: &wire::Scrolled, path: &[wire::ElementIdWire]) -> f32 {
+        let handle = match &follows.of {
+            Some(id) => self.scroller_named(id, path),
+            None => self.nearest_above(path).map(|(_, handle)| handle),
+        };
+        let gone = handle.map_or(0., |handle| {
+            let way = || handle.content_size().height - handle.viewport_bounds().size.height;
+            let over = follows.over.map(px).unwrap_or_else(way);
+            match over > px(0.) {
+                true => (-handle.offset().y / over).clamp(0., 1.),
+                false => 0.,
+            }
+        });
+        match follows.leaves {
+            true => 1. - gone,
+            false => gone,
+        }
+    }
+
+    fn scroller_named(
+        &self,
+        id: &wire::ElementIdWire,
+        near: &[wire::ElementIdWire],
+    ) -> Option<&dyn gpui_base::ScrollbarHandle> {
+        let shares = |key: &AuthoredPath| key.iter().zip(near).take_while(|(a, b)| a == b).count();
+        let scrollers = (self.variable_lists.keys())
+            .chain(self.uniform_lists.keys())
+            .chain(self.scrolls.keys());
+        let nearest = scrollers
+            .filter(|key| key.last() == Some(id))
+            .max_by_key(|key| shares(key))?;
+        self.vertical_scroll(nearest)
     }
 
     pub(crate) fn reveal_around(

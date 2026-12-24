@@ -37,6 +37,7 @@ ui = [
     "dep:usvg",
     "dep:resvg",
     "dep:gif",
+    "dep:ducktape-a11y-platform",
 ]
 # the live lane's client (`backend/live/client.rs`): QUIC to the node's UDP port and its
 # `/v1/live` websocket, in a browser the websocket alone. Without it every `live.*` request is
@@ -49,10 +50,10 @@ live-client = [
 ]
 # the store files held across processes (`runtime/store`). With `browser` on it does not.
 sockets = []
-# the AX door (`src/ax`): the windows' trees through the wrapped platform, served while Debug mode
-# is on. Every shell that can listen on a port turns it on, the desktop and the phone; a browser
-# page cannot
-door = ["ui", "dep:ducktape-a11y-platform"]
+# the AX door (`src/ax`): the windows' trees through the wrapped platform (`src/platform.rs`),
+# served while Debug mode is on. Every shell that can listen on a port turns it on, the desktop and
+# the phone; a browser page cannot
+door = ["ui"]
 # gpui's own frame and input histograms in the door's `GET /perf` (docs/perf/gpui-frames.md): the
 # desktop turns it on
 frame-timing = ["door", "gpui-kit/profiler", "dep:hdrhistogram"]
@@ -92,7 +93,7 @@ recovery = ["dep:keystore", "dep:commonware-cryptography", "dep:commonware-codec
 # the test helpers the desktop shell's tests reach (`*_for_test`,
 # `test_style`, ...): on for every test build, never for a shipped one;
 # `wat` turns the test views' text into the wasm a runner takes
-test-support = ["ui", "door", "catch", "gpui-kit/test-support", "wasmtime", "dep:wat", "dep:libc", "ducktape-a11y-platform?/test-support"]
+test-support = ["ui", "door", "catch", "gpui-kit/test-support", "wasmtime", "dep:wat", "dep:libc", "ducktape-a11y-platform/test-support"]
 
 [dependencies]
 ducktape-locale.workspace = true

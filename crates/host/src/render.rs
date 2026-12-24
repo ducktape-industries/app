@@ -51,8 +51,10 @@ pub use detent::detent;
 mod floating;
 pub use floating::{Seated, seated};
 mod drawn;
+mod dust;
 mod embedded;
 pub use embedded::FramePlaced;
+mod folding;
 mod frame;
 mod gif_frames;
 pub(crate) mod gpui_of;
@@ -77,6 +79,7 @@ mod pictures;
 mod placed;
 pub mod pointer;
 mod rerenders;
+mod ripple;
 mod screen;
 mod send_trace;
 mod sensors;
@@ -838,6 +841,7 @@ impl ViewTree {
             Node::Sound { .. } => gpui_kit::Empty.into_any_element(),
             Node::Embed { .. } => self.embedded(node, cx),
         };
+        let element = self.inks_box(node, element);
         let element = match std::mem::replace(&mut self.pressed_at, outer_pressed_at) {
             Some(at) => accessibility::Measured { element, at }.into_any_element(),
             None => element,
@@ -1001,7 +1005,8 @@ impl Render for ViewTree {
             commands::dialog_exit(&entry, opener, window, cx);
         }
         let tip = self.tip_element(cx);
-        let moving = self.page_motion.is_some() || self.finger.is_some();
+        let flies = self.motions.flies_over();
+        let moving = flies || self.page_motion.is_some() || self.finger.is_some();
         let covered = self.places.layered || moving || tip.is_some() || self.sheet_leaves(cx);
         self.let_fields_float(covered, cx);
         // drawn in place: nothing in the walk reads `self.root`

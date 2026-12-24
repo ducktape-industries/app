@@ -334,7 +334,7 @@ pub unsafe extern "C" fn ducktape_phone_main(documents: *const c_char, caches: *
     crate::os::ios::hand_edits();
     let os = crate::os::opened(documents, caches);
     let platform: std::rc::Rc<dyn gpui_kit::Platform> = std::rc::Rc::new(platform);
-    let platform = ducktape_host::ax::wrap(platform);
+    let platform = ducktape_host::platform::wrap(platform);
     let app =
         gpui_kit::Application::with_platform(platform).with_assets(crate::assets::PhoneAssets);
     app.on_open_urls(|urls| urls.into_iter().for_each(crate::os::link));

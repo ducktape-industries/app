@@ -1,6 +1,6 @@
-//! The owners of a view's tree: each container the view names and each list below the root, outside
-//! an open layer, is a gpui view of its own. What changes notifies the owner it stands in, and gpui
-//! keeps the drawing of every other.
+//! The owners of a view's tree: each container the view names, each overlay and each list below the
+//! root, outside an open layer, is a gpui view of its own. What changes notifies the owner it stands
+//! in, and gpui keeps the drawing of every other.
 
 use super::*;
 use crate::runtime::Touched;
@@ -35,6 +35,13 @@ pub(super) struct Inherited {
     sizing: Option<(wire::HoldAxis, f32)>,
 }
 
+/// A node drawn by a scroller's place (`wire::Motion::scrolled`), and the share of its pose it had.
+pub(super) struct Follows {
+    pub(super) at: AuthoredPath,
+    pub(super) follows: wire::Scrolled,
+    pub(super) share: f32,
+}
+
 /// What an owner's drawing holds of its tree's state, for as long as gpui keeps the drawing.
 #[derive(Default)]
 pub(super) struct Owned {
@@ -54,6 +61,7 @@ pub(super) struct Owned {
     pub(super) placed_in_an_outer_layer: bool,
     pub(super) placed_over_a_scroller: bool,
     pub(super) slides: bool,
+    pub(super) follows: Vec<Follows>,
 }
 
 pub(super) type Holds = Rc<RefCell<Owned>>;
@@ -147,6 +155,7 @@ impl Render for Boundary {
 fn owns(node: &wire::Node) -> bool {
     match node {
         wire::Node::Container(view_wire::ContainerNode { id, .. }) => id.is_some(),
+        wire::Node::Overlay { .. } => true,
         wire::Node::List { .. } | wire::Node::UniformList { .. } => true,
         _ => false,
     }
@@ -467,6 +476,13 @@ impl ViewTree {
         }
     }
 
+    pub(super) fn touch_down_to(&self, path: &[wire::ElementIdWire], cx: &mut Context<Self>) {
+        let owner = |len: usize| self.places.owners.get(&path[..len])?.view.as_ref();
+        for owner in (1..=path.len()).filter_map(owner) {
+            App::notify(cx, owner.entity_id());
+        }
+    }
+
     pub(super) fn owned(&self) -> RefMut<'_, Owned> {
         self.owner.borrow_mut()
     }
@@ -505,6 +521,11 @@ impl ViewTree {
             coloured.extend(owned.code.iter().copied());
             if let Some(view) = owned.view.filter(|_| owned.placed_in_an_outer_layer) {
                 App::notify(cx, view);
+            }
+            let is_elsewhere =
+                |drawn: &&Follows| self.scrolled(&drawn.follows, &drawn.at) != drawn.share;
+            for drawn in owned.follows.iter().filter(is_elsewhere) {
+                self.touch_down_to(&drawn.at, cx);
             }
         }
         self.framed_trees_place_over_scrollers_again(cx);

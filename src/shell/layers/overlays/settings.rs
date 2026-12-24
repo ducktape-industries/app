@@ -695,20 +695,33 @@ impl OverlayLayer {
             ink,
             cx,
         );
-        let text_size = self.segmented(
-            "text-size",
-            says("Text size", "글자 크기"),
-            ducktape_host::session::DYNAMIC_TYPE_BODY.map(|points| {
-                let size = ducktape_host::session::TextSize::of_points(Some(points));
-                (
-                    Words::as_is(points.to_string()),
-                    size == every_window,
-                    self.on_prefs(move |prefs, cx| prefs.set_text_size(size, cx)),
+        let text_size = {
+            use gpui_kit::*;
+            let sizes = &ducktape_host::session::DYNAMIC_TYPE_BODY;
+            let at = sizes.iter().position(|at| *at == every_window.points());
+            let marks = ducktape_host::ruler::Marks {
+                values: sizes,
+                at: at.unwrap_or_default(),
+            };
+            let prefs = self.prefs.clone();
+            let picks = Rc::new(move |at: usize, cx: &mut App| {
+                let size = ducktape_host::session::TextSize::of_points(Some(sizes[at]));
+                prefs.update(cx, |prefs, cx| prefs.set_text_size(size, cx));
+            });
+            let name = says("Text size", "글자 크기");
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(12.))
+                .child(
+                    self.text_ruler
+                        .drawn("text-size", name, marks, picks, window, cx),
                 )
-            }),
-            ink,
-            cx,
-        );
+                .child(sans(400, every_window.points() as f32).child(says(
+                    "Rooms and pages read at this size.",
+                    "대화와 페이지의 글이 이 크기로 보입니다.",
+                )))
+        };
         let motion = self.switch(
             "motion",
             says("Animations", "애니메이션"),
@@ -717,7 +730,10 @@ impl OverlayLayer {
             ink,
         );
         let mut page = vec![
-            heading(says("Appearance", "모양"), ink),
+            gpui_kit::ParentElement::child(
+                heading(says("Appearance", "모양"), ink),
+                ducktape_host::theme::Keeps,
+            ),
             setting(
                 says("Theme", "테마"),
                 says(

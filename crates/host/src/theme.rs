@@ -1,6 +1,6 @@
-//! The product theme on gpui-kit: its light and dark configs from the look this
-//! device chose (design crate), the app's font families, scrollbars always shown.
-//! The fonts themselves live in `crate::fonts`; the shell registers them.
+//! The product theme on gpui-kit: its light and dark configs from the look this device chose, the
+//! app's font families (`crate::fonts`), scrollbars always shown. Where a look's control is on
+//! screen ([`Keeps`]), a look chosen spreads from the press over the last one.
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Chosen(pub design::Look);
@@ -14,11 +14,65 @@ pub fn chosen(cx: &gpui_kit::App) -> design::Look {
 }
 
 pub fn choose(look: design::Look, cx: &mut gpui_kit::App) {
-    cx.set_global(Chosen(look));
     let kit_is_up = cx.has_global::<gpui_kit::component::ThemeRegistry>();
-    if kit_is_up {
+    if !kit_is_up {
+        cx.set_global(Chosen(look));
+        return;
+    }
+    changes(cx, |cx| {
+        cx.set_global(Chosen(look));
         configure_native_theme(cx);
         cx.refresh_windows();
+    });
+}
+
+pub fn appear(
+    appearance: crate::backend::Appearance,
+    window: Option<&mut gpui_kit::Window>,
+    cx: &mut gpui_kit::App,
+) {
+    use crate::backend::Appearance;
+    use gpui_kit::component::{Theme, ThemeMode};
+    changes(cx, |cx| match appearance {
+        Appearance::Light => Theme::change(ThemeMode::Light, window, cx),
+        Appearance::Dark => Theme::change(ThemeMode::Dark, window, cx),
+        Appearance::System => Theme::sync_system_appearance(window, cx),
+    });
+}
+
+const SPREADS: crate::motion::Motion = crate::motion::Motion {
+    duration: std::time::Duration::from_millis(620),
+    curve: crate::motion::Curve::EaseInOut,
+    slides: true,
+};
+
+fn changes(cx: &mut gpui_kit::App, change: impl FnOnce(&mut gpui_kit::App)) {
+    let was = palette(cx);
+    change(cx);
+    let spreads = palette(cx) != was && !crate::motion::reduced(cx);
+    if spreads {
+        let grown = crate::motion::Tween::start(SPREADS, cx);
+        let clock = cx.background_executor().clone();
+        crate::platform::spreads(std::rc::Rc::new(move || grown.at(clock.now())));
+    }
+}
+
+/// Drawn beside a look's control: while it is on screen its window keeps what it last showed, for
+/// the look chosen there to spread over.
+#[derive(gpui_kit::IntoElement)]
+pub struct Keeps;
+
+impl gpui_kit::RenderOnce for Keeps {
+    fn render(
+        self,
+        window: &mut gpui_kit::Window,
+        cx: &mut gpui_kit::App,
+    ) -> impl gpui_kit::IntoElement {
+        window.use_keyed_state("keeps", cx, |window, _| {
+            let window = crate::platform::reach(window.window_handle());
+            window.map(crate::platform::Keeping::of)
+        });
+        gpui_kit::Empty
     }
 }
 

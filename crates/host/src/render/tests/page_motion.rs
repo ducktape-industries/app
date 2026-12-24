@@ -74,6 +74,12 @@ fn later(tree: &Entity<ViewTree>, native: &mut gpui_kit::VisualTestContext, by: 
     let _ = tree;
 }
 
+fn plays(tree: &Entity<ViewTree>, native: &mut gpui_kit::VisualTestContext, frames: u32) {
+    for _ in 0..frames {
+        later(tree, native, Duration::from_millis(10));
+    }
+}
+
 fn bounds(
     native: &mut gpui_kit::VisualTestContext,
     key: &str,
@@ -141,6 +147,128 @@ fn a_push_and_a_pop_slide_and_land_still(cx: &mut gpui_kit::TestAppContext) {
     assert!(!moving(&tree, &native));
     assert_eq!(left(&mut native, "rooms"), 0.);
     assert!(!drawn(&mut native, "room"));
+    crate::contract::testing::touch_first_for_test(false);
+}
+
+fn held_at(page: &str, depth: u32, id: &str, top: f32, side: f32) -> wire::Node {
+    let motion = wire::Motion {
+        shared: Some("face".into()),
+        layout: Some(wire::Timing {
+            duration_ms: 400,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let look = div()
+        .absolute()
+        .top(px(top))
+        .left(px(0.))
+        .w(px(side))
+        .h(px(side));
+    let mut look = look;
+    let face = wire::Node::Container(view_wire::ContainerNode {
+        id: Some(named_id(id)),
+        style: crate::render::test_style(look.style().clone()),
+        interactivity: Some(Box::new(wire::Interactivity {
+            motion: Some(Box::new(motion)),
+            ..Default::default()
+        })),
+        children: Vec::new(),
+    });
+    page_of(page, depth, vec![face])
+}
+
+#[gpui_kit::test]
+fn what_two_pages_hold_by_one_name_goes_from_the_one_to_the_other_and_back(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    crate::contract::testing::touch_first_for_test(true);
+    let middle = |native: &mut gpui_kit::VisualTestContext, key: &str| {
+        f32::from(bounds(native, key).center().y)
+    };
+    let people = || held_at("people", 0, "row", 300., 40.);
+    let person = || held_at("person", 1, "head", 60., 80.);
+    let (tree, mut native) = open(cx, people());
+    show(&tree, &mut native, person());
+    assert_eq!(left(&mut native, "person"), 0., "the page does not slide");
+    near(
+        middle(&mut native, "head"),
+        320.,
+        "it starts where the row had it",
+    );
+    plays(&tree, &mut native, 12);
+    let on_its_way = middle(&mut native, "head");
+    assert!((101. ..319.).contains(&on_its_way), "{on_its_way}");
+    plays(&tree, &mut native, 40);
+    assert!(!moving(&tree, &native));
+    near(middle(&mut native, "head"), 100., "and ends at the head");
+
+    show(&tree, &mut native, people());
+    assert_eq!(left(&mut native, "person"), 0.);
+    near(middle(&mut native, "row"), 100., "and goes back from there");
+    plays(&tree, &mut native, 50);
+    near(middle(&mut native, "row"), 320., "to its row");
+    crate::contract::testing::touch_first_for_test(false);
+}
+
+#[gpui_kit::test]
+fn a_line_of_words_starts_where_its_box_starts_and_is_as_tall(cx: &mut gpui_kit::TestAppContext) {
+    let named = |page: &str, depth: u32, id: &str, [left, top, wide, tall]: [f32; 4]| {
+        let motion = wire::Motion {
+            shared: Some("name".into()),
+            goes: Some(wire::Timing {
+                duration_ms: 400,
+                ..Default::default()
+            }),
+            line: true,
+            ..Default::default()
+        };
+        let mut look = div().absolute().left(px(left)).top(px(top));
+        look = look.w(px(wide)).h(px(tall));
+        let name = wire::Node::Container(view_wire::ContainerNode {
+            id: Some(named_id(id)),
+            style: crate::render::test_style(look.style().clone()),
+            interactivity: Some(Box::new(wire::Interactivity {
+                motion: Some(Box::new(motion)),
+                ..Default::default()
+            })),
+            children: Vec::new(),
+        });
+        page_of(page, depth, vec![name])
+    };
+    crate::contract::testing::touch_first_for_test(true);
+    let (tree, mut native) = open(cx, named("rooms", 0, "row", [60., 300., 280., 20.]));
+    show(
+        &tree,
+        &mut native,
+        named("room", 1, "head", [50., 10., 100., 40.]),
+    );
+    let middle = bounds(&mut native, "head").center();
+    near(
+        f32::from(middle.x),
+        60. + 100. * 0.5 * 0.5,
+        "half as big, from the row's start",
+    );
+    near(f32::from(middle.y), 310., "on the row's line");
+    crate::contract::testing::touch_first_for_test(false);
+}
+
+#[gpui_kit::test]
+fn under_a_finger_the_page_slides_with_what_it_holds(cx: &mut gpui_kit::TestAppContext) {
+    let people = || held_at("people", 0, "row", 300., 40.);
+    crate::contract::testing::touch_first_for_test(true);
+    let (tree, mut native) = open(cx, people());
+    show(&tree, &mut native, held_at("person", 1, "head", 60., 80.));
+    later(&tree, &mut native, crate::motion::CARRIED.0.duration);
+    assert!(drag(&tree, &mut native, 0.5));
+    tree.update(&mut native, |tree, _| tree.back_heard());
+    show(&tree, &mut native, people());
+    assert!(
+        left(&mut native, "person") > 0.,
+        "it goes on from the finger"
+    );
+    let row = f32::from(bounds(&mut native, "row").center().y);
+    near(row, 320., "and the row is where it stands");
     crate::contract::testing::touch_first_for_test(false);
 }
 
@@ -560,7 +688,9 @@ fn a_row_that_moves_by_itself_goes_where_its_page_goes(cx: &mut gpui_kit::TestAp
 }
 
 #[gpui_kit::test]
-fn a_row_under_one_name_in_both_pages_goes_where_its_page_goes(cx: &mut gpui_kit::TestAppContext) {
+fn a_row_under_one_name_in_both_pages_goes_where_a_finger_takes_its_page(
+    cx: &mut gpui_kit::TestAppContext,
+) {
     crate::contract::testing::touch_first_for_test(true);
     let named = |key: &str, depth: u32| {
         let mut row = moves_by_itself(&format!("{key}-row"));
@@ -570,12 +700,19 @@ fn a_row_under_one_name_in_both_pages_goes_where_its_page_goes(cx: &mut gpui_kit
     };
     let (tree, mut native) = open(cx, named("rooms", 0));
     show(&tree, &mut native, named("room", 1));
+    later(&tree, &mut native, crate::motion::CARRIED.0.duration);
+    for progress in [0.25, 0.5] {
+        assert!(drag(&tree, &mut native, progress));
+        rows_move_with_their_pages(&mut native, "under the finger, under one name");
+    }
+    tree.update(&mut native, |tree, _| tree.back_heard());
+    show(&tree, &mut native, named("rooms", 0));
     for _ in 0..3 {
         later(&tree, &mut native, Duration::from_millis(50));
-        rows_move_with_their_pages(&mut native, "pushed under one name");
+        rows_move_with_their_pages(&mut native, "popped under one name");
     }
     later(&tree, &mut native, crate::motion::idiom().push.duration);
-    assert_eq!(left(&mut native, "room-row"), 0.);
+    assert_eq!(left(&mut native, "rooms-row"), 0.);
     crate::contract::testing::touch_first_for_test(false);
 }
 

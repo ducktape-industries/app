@@ -302,6 +302,7 @@ impl ViewTree {
         *element.style() = Arc::unwrap_or_clone(self.style(*style));
         crate::fonts::refine_fallbacks(element.style());
         let mut element = element.id(native_id.clone());
+        element = element.children(self.inks_words(&layout));
         if !unselected {
             element = element.child(text_backdrop(
                 layout.clone(),
@@ -447,6 +448,7 @@ impl ViewTree {
             .and_then(|(_, linking)| linking.picked)
             .map(|index| clickable_ranges[index].clone());
         let selection_range = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let ink = self.inks_words(&layout);
         let backdrop = text_backdrop(layout.clone(), code_ranges, selection_range.clone(), picked);
         let content = match linked {
             Some((mut boxed, linking)) => {
@@ -457,12 +459,15 @@ impl ViewTree {
                     linking,
                     cx.entity().downgrade(),
                 );
-                boxed.child(backdrop).child(interactive).into_any_element()
+                (boxed.children(ink).child(backdrop))
+                    .child(interactive)
+                    .into_any_element()
             }
             None => {
                 let mut content = div()
                     .id(native_id.clone())
                     .relative()
+                    .children(ink)
                     .child(backdrop)
                     .child(interactive);
                 *content.style() = Arc::unwrap_or_clone(self.style(*style));

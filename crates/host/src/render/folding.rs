@@ -1,0 +1,236 @@
+//! A node whose height eases when what it holds changes (`wire::Motion::height`): it stands in a
+//! frame of the height reached so far, which cuts what is past it, and one that empties shows
+//! what it held until it has closed, or nothing at once where its height takes no time.
+use super::boundary::Lowering;
+use super::moving::easing;
+use super::*;
+use gpui_kit::{
+    AnyElement, App, Bounds, Display, LayoutId, Length, Pixels, Refineable as _, Style,
+    StyleRefinement, Window, px,
+};
+use rt::time::Instant;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+pub(super) type Heights = Rc<RefCell<HashMap<AuthoredPath, Height>>>;
+
+const ALIKE: Pixels = px(0.5);
+
+#[derive(Clone, Copy)]
+pub(super) struct Height {
+    width: Pixels,
+    from: Pixels,
+    rests: Pixels,
+    since: Instant,
+    carried: bool,
+}
+
+pub(super) struct Former {
+    children: Vec<wire::Node>,
+    styles: super::DrawnStyles,
+    closed: Rc<Cell<bool>>,
+}
+
+pub(super) struct Fold {
+    at: AuthoredPath,
+    heights: Heights,
+    timing: wire::Timing,
+    pub(super) opens: bool,
+    pub(super) empty: bool,
+    pub(super) closes: Option<Rc<Cell<bool>>>,
+    asked: Option<Pixels>,
+    frame: Style,
+    held: Option<LayoutId>,
+    under_way: Rc<Cell<u64>>,
+    before: u64,
+    carried: bool,
+}
+
+fn apart(a: Pixels, b: Pixels) -> bool {
+    (a - b).abs() > ALIKE
+}
+
+impl Former {
+    pub(super) fn new(
+        node: &wire::Node,
+        styles: super::DrawnStyles,
+        goes_on: &impl Fn(&String) -> bool,
+    ) -> Self {
+        let mut children = node.children().to_vec();
+        (children.iter_mut()).for_each(|child| super::moving::inert(child, goes_on));
+        Self {
+            children,
+            styles,
+            closed: Rc::default(),
+        }
+    }
+
+    pub(super) fn closing(&self) -> Rc<Cell<bool>> {
+        self.closed.clone()
+    }
+
+    pub(super) fn has_closed(&self) -> bool {
+        self.closed.get()
+    }
+}
+
+impl Height {
+    fn rested(width: Pixels, rests: Pixels, now: Instant) -> Self {
+        Self {
+            width,
+            from: rests,
+            rests,
+            since: now,
+            carried: false,
+        }
+    }
+
+    fn at(&self, now: Instant, timing: &wire::Timing) -> Pixels {
+        let gone = now.saturating_duration_since(self.since).as_secs_f32() * 1000.;
+        let gone = gone - timing.delay_ms as f32;
+        let t = (gone / timing.duration_ms.max(1) as f32).clamp(0., 1.);
+        let reached = self.from + (self.rests - self.from) * easing(&timing.curve)(t);
+        match t >= 1. {
+            true => self.rests,
+            false => reached.max(px(0.)),
+        }
+    }
+}
+
+impl Fold {
+    pub(super) fn new(
+        at: AuthoredPath,
+        heights: Heights,
+        timing: wire::Timing,
+        under_way: Rc<Cell<u64>>,
+    ) -> Self {
+        Self {
+            at,
+            heights,
+            timing,
+            opens: false,
+            empty: false,
+            closes: None,
+            asked: None,
+            frame: Style::default(),
+            held: None,
+            under_way,
+            before: 0,
+            carried: false,
+        }
+    }
+
+    pub(super) fn takes(&mut self, held: &mut StyleRefinement) {
+        self.before = self.under_way.get();
+        let mut frame = StyleRefinement {
+            display: held.display.filter(|display| *display == Display::None),
+            position: held.position.take(),
+            inset: std::mem::take(&mut held.inset),
+            margin: std::mem::take(&mut held.margin),
+            align_self: held.align_self.take(),
+            flex_basis: held.flex_basis.take(),
+            flex_grow: held.flex_grow.take(),
+            flex_shrink: held.flex_shrink.take(),
+            ..Default::default()
+        };
+        frame.size.width = held.size.width.take();
+        frame.min_size.width = held.min_size.width.take();
+        frame.max_size.width = held.max_size.width.take();
+        self.frame.refine(&frame);
+    }
+
+    pub(super) fn holds(&mut self, held: LayoutId, cx: &App) -> Style {
+        self.held = Some(held);
+        self.carried = self.under_way.get() != self.before;
+        let now = crate::motion::now(cx);
+        let height = self.heights.borrow().get(&self.at).copied();
+        let was_carried = height.is_some_and(|height| height.carried);
+        let goes_along = self.carried || was_carried || self.timing.duration_ms == 0;
+        let is_what_it_draws = goes_along && !self.empty;
+        self.asked = match height {
+            Some(_) if is_what_it_draws => None,
+            Some(height) => Some(height.at(now, &self.timing)),
+            None => (self.opens || self.empty).then_some(px(0.)),
+        };
+        let rests = height.map(|height| height.rests);
+        let moves = |asked: Pixels| rests.is_none_or(|rests| apart(asked, rests));
+        if self.asked.is_some_and(moves) {
+            self.under_way.set(self.under_way.get() + 1);
+        }
+        let mut frame = std::mem::take(&mut self.frame);
+        frame.size.height = self.asked.map_or(Length::Auto, Into::into);
+        frame
+    }
+
+    pub(super) fn cut(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &App,
+    ) -> Option<Bounds<Pixels>> {
+        let own = window.layout_bounds(self.held?).size.height;
+        let rests = match self.empty {
+            true => px(0.),
+            false => own,
+        };
+        let now = crate::motion::now(cx);
+        let width = bounds.size.width;
+        let rested = Height {
+            carried: self.carried,
+            ..Height::rested(width, rests, now)
+        };
+        let is_laid_anew = |was: &Height| was.width != width && !self.empty;
+        let next = |was: Option<Height>| match was {
+            None if self.opens => Height {
+                from: px(0.),
+                ..rested
+            },
+            None => rested,
+            Some(_) if self.asked.is_none() => rested,
+            Some(was) if !apart(was.rests, rests) => Height { width, ..was },
+            Some(was) if is_laid_anew(&was) => rested,
+            Some(was) => Height {
+                from: was.at(now, &self.timing),
+                ..rested
+            },
+        };
+        let mut heights = self.heights.borrow_mut();
+        let height = next(heights.get(&self.at).copied());
+        heights.insert(self.at.clone(), height);
+        let arrived = !apart(self.asked.unwrap_or(own), height.rests);
+        let drops = |closed: &Rc<Cell<bool>>| !closed.replace(true);
+        let draws_again = !arrived || self.closes.as_ref().is_some_and(drops);
+        if draws_again {
+            window.request_animation_frame();
+        }
+        apart(own, bounds.size.height).then_some(bounds)
+    }
+}
+
+impl ViewTree {
+    pub(super) fn held_before(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let rests = self.lowering == Lowering::Measured || crate::motion::reduced(cx);
+        if rests {
+            return Vec::new();
+        }
+        let path = self.authored_path.clone();
+        let former = self.motions.formers.remove(&path);
+        let Some(mut former) = former.filter(|_| self.was_drawn(&path)) else {
+            return Vec::new();
+        };
+        std::mem::swap(&mut self.styles, &mut former.styles);
+        let draws_ghosts = std::mem::replace(&mut self.motions.draws_ghosts, true);
+        let children = self.lowering(Lowering::Whole, |this| {
+            let held = former.children.iter();
+            held.map(|child| this.node(child, window, cx)).collect()
+        });
+        self.motions.draws_ghosts = draws_ghosts;
+        std::mem::swap(&mut self.styles, &mut former.styles);
+        self.motions.formers.insert(path, former);
+        children
+    }
+}

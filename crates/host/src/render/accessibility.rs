@@ -398,8 +398,10 @@ impl ViewTree {
             element = gpui_base::StyledExt::refine_style(element, &lit);
         }
         let path = node.identity().is_some().then_some(&self.authored_path);
-        let eases_press = matches!(node, wire::Node::Container(_))
-            && (interactivity.motion.as_ref()).is_some_and(|motion| motion.press.is_some());
+        let moves = matches!(node, wire::Node::Container(_));
+        let motion = (interactivity.motion.as_ref()).filter(|_| moves);
+        let eases_press = motion.is_some_and(|motion| motion.press.is_some());
+        let ripples = motion.is_some_and(|motion| motion.ripple.is_some());
         element = super::interactivity::apply(
             element,
             interactivity,
@@ -439,6 +441,7 @@ impl ViewTree {
         }
         if let Some(handler) = interactivity.on_click {
             let consumes = interactivity.consumes_click;
+            element = self.takes_its_presses(element, ripples, cx);
             element = element.on_click(cx.listener(
                 move |this, event: &gpui_kit::ClickEvent, window, cx| {
                     if let gpui_kit::ClickEvent::Mouse(click) = event

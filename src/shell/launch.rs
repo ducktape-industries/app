@@ -35,19 +35,14 @@ pub(crate) fn run_live(live: super::Live, os: Arc<dyn OsServices>, start: Start)
 
 #[cfg(target_os = "linux")]
 pub(super) fn application() -> gpui_kit::Application {
-    gpui_kit::Application::with_platform(door(gpui_platform_linux::current_platform(false)))
+    let platform = gpui_platform_linux::current_platform(false);
+    gpui_kit::Application::with_platform(ducktape_host::platform::wrap(platform))
 }
 
 #[cfg(target_os = "macos")]
 pub(super) fn application() -> gpui_kit::Application {
-    gpui_kit::Application::with_platform(door(std::rc::Rc::new(
-        gpui_platform_macos::MacPlatform::new(false),
-    )))
-}
-
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-fn door(platform: std::rc::Rc<dyn gpui_kit::Platform>) -> std::rc::Rc<dyn gpui_kit::Platform> {
-    crate::ax::wrap(platform)
+    let platform = std::rc::Rc::new(gpui_platform_macos::MacPlatform::new(false));
+    gpui_kit::Application::with_platform(ducktape_host::platform::wrap(platform))
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
@@ -297,7 +292,7 @@ fn booted(
                 keep: &keep,
                 chords: &english_chords,
                 views: &views,
-                reach: &crate::ax::reach,
+                reach: &ducktape_host::platform::reach,
                 stopped: &stopped,
                 working: &working,
             };

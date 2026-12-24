@@ -191,6 +191,7 @@ async fn boot() {
     );
     platform.on_graphics_unavailable(|error| show_stopped(&format!("{error:#}")));
     let http = Arc::new(platform.fetch_http_client());
+    let platform = ducktape_host::platform::wrap(platform);
     let application = Application::with_platform(platform).with_http_client(http);
     let application = match shell {
         Shell::Phone => application.with_assets(ducktape_phone::assets::PhoneAssets(Box::new(

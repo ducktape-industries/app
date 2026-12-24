@@ -128,6 +128,44 @@ fn a_field_under_an_open_menu_stays_in_its_tree_and_takes_typing(
 }
 
 #[gpui_kit::test]
+fn a_field_under_a_node_that_flies_over_the_pane_stays_in_its_tree(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let timing = wire::Timing {
+        duration_ms: 200,
+        ..Default::default()
+    };
+    let motion = wire::Motion {
+        goes: Some(timing),
+        shared: Some("face".into()),
+        over: true,
+        ..Default::default()
+    };
+    let face = wire::Node::Container(view_wire::ContainerNode {
+        id: Some(named_id("face")),
+        style: crate::render::test_style(gpui_kit::StyleRefinement::default()),
+        interactivity: Some(Box::new(wire::Interactivity {
+            motion: Some(Box::new(motion)),
+            ..Default::default()
+        })),
+        children: Vec::new(),
+    });
+    let form = |held: [Option<wire::Node>; 2]| {
+        let row = |(at, face): (usize, Option<wire::Node>)| container(&format!("row-{at}"), face);
+        let rows = held.into_iter().enumerate().map(row);
+        container("form", rows.chain([input("Name", false, false)]))
+    };
+    let (tree, mut native) = seated(form([Some(face.clone()), None]), cx);
+    focused(&tree, &mut native);
+    assert!(floats(&tree, &mut native));
+    tree.update(&mut native, |tree, cx| {
+        tree.replace(form([None, Some(face)]), &[], cx)
+    });
+    drawn(&mut native);
+    assert!(!floats(&tree, &mut native), "the face is over the field");
+}
+
+#[gpui_kit::test]
 fn a_press_on_a_floating_field_leaves_it_the_keys(cx: &mut gpui_kit::TestAppContext) {
     let mut field = input("Name", false, false);
     if let wire::Node::Field { style, .. } = &mut field {

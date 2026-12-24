@@ -407,6 +407,20 @@ const CROSS_FADE: Slide = Slide {
     fade: Some((0., 1.)),
 };
 
+pub const CARRIED: (Motion, Slide) = (
+    Motion {
+        duration: ms(400),
+        curve: Curve::EaseInOut,
+        slides: false,
+    },
+    Slide {
+        over: 0.,
+        under: 0.,
+        dim: 0.,
+        fade: Some((0., 0.5)),
+    },
+);
+
 #[cfg(feature = "ui")]
 /// A push (or a pop when `pop`): its motion and how its screens move.
 pub fn stack(pop: bool, cx: &App) -> (Motion, Slide) {

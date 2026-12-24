@@ -10,9 +10,12 @@ use ducktape_host::backend::{Appearance, RecoveryWords, Retype, has_address};
 use ducktape_host::contract::{self, KeyLevel, KeyStorage};
 use ducktape_host::haptics::{self, Haptics};
 use ducktape_host::locale::{Both, Phrase, Tongue, Words};
+use ducktape_host::ruler::{Marks, Ruler};
 use ducktape_host::runtime::devices::{self, Allowed};
 use ducktape_host::runtime::{RailRow, intern};
-use ducktape_host::session::{NetworkAction, Shared, networks_of, view_bytes_typed, view_mib};
+use ducktape_host::session::{
+    DYNAMIC_TYPE_BODY, NetworkAction, Shared, TextSize, networks_of, view_bytes_typed, view_mib,
+};
 use ducktape_host::text_input::TextInput;
 use gpui_kit::base::input::InputMode;
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -30,14 +33,15 @@ pub(super) struct Shown {
     pub(super) heading: Heading,
     pub(super) rows: Vec<RailRow>,
     pub(super) drawn: AccountDrawn,
+    pub(super) ruler: Ruler,
 }
 
-/// The View memory field as the tab draws it: its text, whether it has the
-/// keys, and why Enter refused what was typed.
+/// The View memory field as the tab draws it, and in debug mode what each open program costs.
 pub(super) struct ViewMemory<'a> {
     pub(super) input: &'a Entity<InputState>,
     pub(super) focused: bool,
     pub(super) refused: Option<Both<&'static str>>,
+    pub(super) costs: Option<Div>,
 }
 
 pub(super) fn view_memory_field(
@@ -192,9 +196,9 @@ pub fn tab(
     shared: &Shared,
     shown: Shown,
     storage: Option<&Result<KeyStorage, Phrase>>,
-    memory: ViewMemory<'_>,
-    costs: Option<Div>,
+    mut memory: ViewMemory<'_>,
     palette: Palette,
+    window: &Window,
     cx: &mut Context<Root>,
 ) -> Div {
     let t = Tongue::of(cx);
@@ -202,7 +206,9 @@ pub fn tab(
         heading,
         rows,
         drawn,
+        ruler,
     } = shown;
+    let costs = memory.costs.take();
     let me = heading.me.clone();
     let (face, name, under) = match me.clone() {
         Some((number, name)) => (
@@ -502,6 +508,7 @@ pub fn tab(
                 .child(add_network)
                 .child(about::section(t.says("Appearance", "모양"), None, palette))
                 .child(appearance(shared, palette, cx))
+                .child(text_size(shared, &ruler, palette, window, cx))
                 .child(look_rows(shared, palette, cx))
                 .children(haptics_rows(shared, palette, cx))
                 .child(debug)
@@ -611,6 +618,7 @@ fn appearance(shared: &Shared, palette: Palette, cx: &mut Context<Root>) -> Div 
         .px(px(look::GUTTER))
         .border_b_1()
         .border_color(palette.border())
+        .child(ducktape_host::theme::Keeps)
         .child(picker("appearance", now, choices, true, palette, set, cx))
         .child(
             look::text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
@@ -624,6 +632,49 @@ fn appearance(shared: &Shared, palette: Palette, cx: &mut Context<Root>) -> Div 
                         "밝게와 어둡게는 {} 설정을 따릅니다. 모든 프로그램도 함께 따릅니다.",
                         crate::os::SYSTEM
                     ),
+                )),
+        )
+}
+
+fn text_size(
+    shared: &Shared,
+    ruler: &Ruler,
+    palette: Palette,
+    window: &Window,
+    cx: &Context<Root>,
+) -> Div {
+    let t = Tongue::of(cx);
+    let sizes = &DYNAMIC_TYPE_BODY;
+    let now = shared.prefs.read(cx).get().text_size.points();
+    let marks = Marks {
+        values: sizes,
+        at: sizes.iter().position(|at| *at == now).unwrap_or_default(),
+    };
+    let prefs = shared.prefs.clone();
+    let picks = std::rc::Rc::new(move |at: usize, cx: &mut gpui_kit::App| {
+        let size = TextSize::of_points(Some(sizes[at]));
+        prefs.update(cx, |prefs, cx| prefs.set_text_size(size, cx));
+    });
+    let name = t.says("Text size", "글자 크기");
+    div()
+        .pt(px(look::gap::MD))
+        .pb(px(look::gap::LG))
+        .px(px(look::GUTTER))
+        .flex()
+        .flex_col()
+        .gap(px(look::gap::SM))
+        .border_b_1()
+        .border_color(palette.border())
+        .child(look::text(look::BODY, FontWeight::MEDIUM, palette.foreground()).child(name.clone()))
+        .child(ruler.drawn("account/text-size", name, marks, picks, window, cx))
+        .child(
+            div()
+                .text_size(px(now as f32))
+                .line_height(px(now as f32 * 1.4))
+                .text_color(palette.foreground())
+                .child(t.says(
+                    "Rooms and pages read at this size.",
+                    "대화와 페이지의 글이 이 크기로 보입니다.",
                 )),
         )
 }

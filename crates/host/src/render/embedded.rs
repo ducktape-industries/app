@@ -223,6 +223,7 @@ impl ViewTree {
         });
         let frame = frame
             .track_focus(&focus)
+            .on_mouse_down(MouseButton::Left, super::ripple::takes_presses(cx))
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                 if !pressed.contains_focused(window, cx) {
                     window.focus(&pressed, cx);

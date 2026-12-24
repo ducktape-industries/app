@@ -3,9 +3,12 @@
 //! iOS's swipe back, routed here by the shell, drags the page on top off the one Back shows.
 use super::*;
 use crate::motion::{self, Motion, Slide, Tween};
+use std::collections::HashSet;
+use std::rc::Rc;
 
 /// The page a frame shows: its path, and how far over its stack's root.
 pub(super) type Shown = (AuthoredPath, u32);
+type Names = Rc<HashSet<String>>;
 
 /// A page change under way.
 pub(super) struct PageMotion {
@@ -24,6 +27,7 @@ pub(super) struct PageMotion {
     /// page slow to lay out still moves its whole way.
     tween: Option<Tween>,
     slide: Slide,
+    carries: Names,
 }
 
 /// The page a view shows after Back, which a swipe back uncovers.
@@ -90,6 +94,7 @@ impl ViewTree {
     pub(super) fn turn_page(
         &mut self,
         page: Option<Shown>,
+        now: &wire::Node,
         styles: &wire::Styles,
         cx: &mut Context<Self>,
     ) -> Option<AuthoredPath> {
@@ -111,6 +116,7 @@ impl ViewTree {
             self.take_back_uncovered(to, styles, cx);
         }
         self.kept.retain(|kept, _| *kept < to.min(depth));
+        let led = self.finger.is_some();
         let (start, velocity) = match (pop, self.finger.take()) {
             (true, Some(finger)) => (finger.progress, finger.speed),
             _ => (0., 0.),
@@ -145,6 +151,12 @@ impl ViewTree {
         };
         let (pictures, reader, body) = (self.pictures.clone(), self.reader.clone(), self.body);
         let (ends, bar) = (self.title_row.ends.clone(), self.title_row.bar);
+        let still = led || motion::reduced(cx);
+        let carries: Names = match still {
+            true => Names::default(),
+            false => Rc::new(super::moving::names_in_both(&tree.root, now)),
+        };
+        let gone_on = Rc::downgrade(&carries);
         let leaving = cx.new(|cx| {
             let mut tree = ViewTree::new(tree);
             tree.placed = Default::default();
@@ -156,12 +168,16 @@ impl ViewTree {
             tree.body = body;
             tree.set_row_ends(ends, cx);
             tree.set_bar(bar, cx);
+            tree.motions.gone_on = gone_on;
             tree
         });
         if !pop {
             self.kept.insert(depth, leaving.clone());
         }
-        let (motion, slide) = motion::stack(pop, cx);
+        let (motion, slide) = match carries.is_empty() {
+            true => motion::stack(pop, cx),
+            false => motion::CARRIED,
+        };
         self.page_motion = Some(PageMotion {
             leaving,
             pop,
@@ -170,6 +186,7 @@ impl ViewTree {
             velocity,
             tween: None,
             slide,
+            carries,
         });
         Some(from)
     }
@@ -313,6 +330,7 @@ impl ViewTree {
             velocity: -finger.speed,
             tween: None,
             slide,
+            carries: Names::default(),
         });
     }
 
@@ -352,7 +370,14 @@ impl ViewTree {
             });
             let now = motion::now(cx);
             if tween.done(now) {
+                let landed = moving.carries.clone();
                 self.page_motion = None;
+                for path in landed
+                    .iter()
+                    .filter_map(|name| self.motions.stands_at(name))
+                {
+                    self.touch_down_to(path, cx);
+                }
                 return page;
             }
             // it is still moving at `now`: one clock read for the frame
@@ -402,6 +427,11 @@ impl ViewTree {
             )
             .child(screen(placed.top, top).opacity(placed.opacity))
             .into_any_element()
+    }
+
+    pub(super) fn carries(&self, name: &str) -> bool {
+        let moving = self.page_motion.as_ref();
+        moving.is_some_and(|moving| moving.carries.contains(name))
     }
 
     /// Whether a page change (or a page sliding back) is moving.

@@ -46,7 +46,7 @@ pub(super) fn card(colour: gpui_kit::Hsla) -> wire::Node {
     })
 }
 
-fn near(painted: Option<gpui_kit::Hsla>, colour: gpui_kit::Hsla) -> bool {
+pub(super) fn near(painted: Option<gpui_kit::Hsla>, colour: gpui_kit::Hsla) -> bool {
     let Some(painted) = painted else {
         return false;
     };
@@ -56,7 +56,7 @@ fn near(painted: Option<gpui_kit::Hsla>, colour: gpui_kit::Hsla) -> bool {
         .all(|apart| apart.abs() < 0.05)
 }
 
-fn painted(native: &mut gpui_kit::VisualTestContext, colour: gpui_kit::Hsla) -> bool {
+pub(super) fn painted(native: &mut gpui_kit::VisualTestContext, colour: gpui_kit::Hsla) -> bool {
     native.update(|window, cx| {
         crate::render::refresh_and_draw(window, cx);
         window
@@ -599,7 +599,7 @@ async fn a_read_of_where_text_sits_draws_what_changed_and_shows_no_frame(
     }
 }
 
-fn later(native: &mut gpui_kit::VisualTestContext) {
+pub(super) fn later(native: &mut gpui_kit::VisualTestContext) {
     native
         .executor()
         .advance_clock(std::time::Duration::from_millis(300));
@@ -683,12 +683,12 @@ fn below(height: f32, left: f32, colour: gpui_kit::Hsla) -> wire::Node {
     container("root", [above, card])
 }
 
-fn drawn_card(native: &mut gpui_kit::VisualTestContext) -> (gpui_kit::Rgba, [f32; 2]) {
+pub(super) fn drawn_card(native: &mut gpui_kit::VisualTestContext) -> (gpui_kit::Rgba, [f32; 2]) {
     native.update(crate::render::refresh_and_draw);
     shown_card(native)
 }
 
-fn shown_card(native: &mut gpui_kit::VisualTestContext) -> (gpui_kit::Rgba, [f32; 2]) {
+pub(super) fn shown_card(native: &mut gpui_kit::VisualTestContext) -> (gpui_kit::Rgba, [f32; 2]) {
     native.update(|window, _| {
         let scale = window.scale_factor();
         let card = |quad: &gpui_kit::Quad| quad.bounds.size.width.0 == 40. * scale;
@@ -699,7 +699,7 @@ fn shown_card(native: &mut gpui_kit::VisualTestContext) -> (gpui_kit::Rgba, [f32
     })
 }
 
-fn frames(native: &mut gpui_kit::VisualTestContext, count: usize) {
+pub(super) fn frames(native: &mut gpui_kit::VisualTestContext, count: usize) {
     for _ in 0..count {
         native
             .executor()
@@ -937,6 +937,31 @@ fn a_node_that_leaves_is_drawn_going_out(cx: &mut gpui_kit::TestAppContext) {
         painted(&mut native, red()),
         "the card that left is drawn as it goes"
     );
+}
+
+#[gpui_kit::test]
+fn what_nobody_saw_leaves_nothing_behind(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(gpui_kit::init);
+    let hidden = div().invisible().style().clone();
+    let mut below_the_edge = div().w(px(40.)).h(px(40.)).pt(px(60.)).overflow_hidden();
+    for around in [hidden, below_the_edge.style().clone()] {
+        let holds = container_with_style("holds", around, [card(red())]);
+        let window = cx.open_window(size(px(300.), px(200.)), |_, _| {
+            ViewTree::new(container("root", [holds]))
+        });
+        let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        assert!(!painted(&mut native, red()));
+        cx.update(|cx| {
+            window.update(cx, |tree, _, cx| {
+                tree.replace(container("root", []), &[], cx)
+            })
+        })
+        .unwrap();
+        assert!(
+            !painted(&mut native, red()),
+            "it goes as unseen as it stood"
+        );
+    }
 }
 
 fn turning_card() -> wire::Node {
@@ -1325,6 +1350,116 @@ fn a_named_node_drawn_in_another_row_slides_there(cx: &mut gpui_kit::TestAppCont
     frames(&mut rows.native, 20);
     let [_, at, ..] = rows.card();
     assert_eq!(at, began[1] + 60.);
+}
+
+#[gpui_kit::test]
+fn a_node_that_only_goes_by_its_name_moves_with_what_holds_it(cx: &mut gpui_kit::TestAppContext) {
+    let card = || {
+        let goes = wire::Motion {
+            goes: moves().change,
+            shared: Some("face".into()),
+            ..Default::default()
+        };
+        let look = div().w(px(40.)).h(px(40.)).bg(red());
+        moving("card", look, goes, Vec::new())
+    };
+    let root = |above: f32, held: [Option<wire::Node>; 2]| {
+        let above = div().h(px(above)).flex_none().style().clone();
+        container(
+            "root",
+            [container_with_style("above", above, []), rows(held)],
+        )
+    };
+    cx.update(gpui_kit::init);
+    let window = cx.open_window(size(px(300.), px(400.)), |_, _| {
+        ViewTree::new(root(0., [Some(card()), None]))
+    });
+    let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+    let show = |tree: wire::Node, cx: &mut gpui_kit::TestAppContext| {
+        cx.update(|cx| window.update(cx, |held, _, cx| held.replace(tree, &[], cx)))
+            .unwrap();
+    };
+    assert_eq!(cards(&mut native), [[0., 0., 40., 40.]]);
+    show(root(100., [Some(card()), None]), cx);
+    assert_eq!(cards(&mut native), [[0., 100., 40., 40.]]);
+    show(root(100., [None, Some(card())]), cx);
+    assert_eq!(cards(&mut native), [[0., 100., 40., 40.]]);
+    frames(&mut native, 12);
+    let [_, at, ..] = cards(&mut native)[0];
+    assert!((105. ..155.).contains(&at), "{at}");
+    frames(&mut native, 20);
+    assert_eq!(cards(&mut native), [[0., 160., 40., 40.]]);
+}
+
+#[gpui_kit::test]
+fn a_node_that_goes_over_all_is_cut_by_what_holds_it_only_once_it_has_come(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let card = || {
+        let goes = wire::Motion {
+            goes: moves().change,
+            shared: Some("face".into()),
+            over: true,
+            ..Default::default()
+        };
+        let look = div().w(px(40.)).h(px(40.)).bg(red());
+        moving("card", look, goes, Vec::new())
+    };
+    let tiles = |held: [Option<wire::Node>; 2]| {
+        let tile = |(at, card): (usize, Option<wire::Node>)| {
+            let mut look = div().w(px(40.)).h(px(30.)).flex_none().overflow_hidden();
+            container_with_style(&format!("tile-{at}"), look.style().clone(), card)
+        };
+        container("root", held.into_iter().enumerate().map(tile))
+    };
+    cx.update(gpui_kit::init);
+    let window = cx.open_window(size(px(300.), px(400.)), |_, _| {
+        ViewTree::new(tiles([Some(card()), None]))
+    });
+    let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+    assert_eq!(cards(&mut native), [[0., 0., 40., 30.]]);
+    let there = tiles([None, Some(card())]);
+    cx.update(|cx| window.update(cx, |held, _, cx| held.replace(there, &[], cx)))
+        .unwrap();
+    assert_eq!(cards(&mut native), [[0., 0., 40., 40.]]);
+    frames(&mut native, 12);
+    let [_, at, _, tall] = cards(&mut native)[0];
+    assert!((3. ..28.).contains(&at), "{at}");
+    assert_eq!(tall, 40.);
+    frames(&mut native, 20);
+    assert_eq!(cards(&mut native), [[0., 30., 40., 30.]]);
+}
+
+#[gpui_kit::test]
+fn a_move_that_has_ended_stays_ended_as_a_dialog_opens_and_closes_over_it(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let page = |held: [Option<wire::Node>; 2], is_open: bool| {
+        let over = match is_open {
+            false => container("over", [rows(held)]),
+            true => wire::Node::Overlay {
+                id: named_id("over"),
+                label: Some("Picture".to_owned()),
+                style: crate::render::plain_style(),
+                on_dismiss: None,
+                children: vec![rows(held), container("dialog", [])],
+            },
+        };
+        container("page", [over])
+    };
+    let moved = || [None, Some(named_card("card", 40.))];
+    let mut rows = Rows::draw(page([Some(named_card("card", 40.)), None], false), cx);
+    let [left, top, ..] = rows.card();
+    rows.takes(page(moved(), false), cx);
+    frames(&mut rows.native, 32);
+    let there = [left, top + 60., 40., 40.];
+    assert_eq!(rows.card(), there);
+    for is_open in [true, false] {
+        rows.takes(page(moved(), is_open), cx);
+        assert_eq!(rows.card(), there, "as it opens: {is_open}");
+        frames(&mut rows.native, 6);
+        assert_eq!(rows.card(), there, "once it opened: {is_open}");
+    }
 }
 
 #[gpui_kit::test]

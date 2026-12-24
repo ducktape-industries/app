@@ -4219,14 +4219,10 @@ impl Windows {
     /// The appearance chosen, onto the app's theme; the OS's word back
     /// into `Prefs`.
     pub(crate) fn sync_appearance(&mut self, cx: &mut Context<Self>) {
-        use gpui_kit::component::{Theme, ThemeMode};
         let _timed = timed();
-        match self.common.prefs.read(cx).get().appearance {
-            crate::backend::Appearance::Light => Theme::change(ThemeMode::Light, None, cx),
-            crate::backend::Appearance::Dark => Theme::change(ThemeMode::Dark, None, cx),
-            crate::backend::Appearance::System => Theme::sync_system_appearance(None, cx),
-        }
-        let dark = Theme::global(cx).is_dark();
+        let appearance = self.common.prefs.read(cx).get().appearance;
+        ducktape_host::theme::appear(appearance, None, cx);
+        let dark = gpui_kit::component::Theme::global(cx).is_dark();
         self.common
             .prefs
             .update(cx, |prefs, cx| prefs.set_system_dark(dark, cx));

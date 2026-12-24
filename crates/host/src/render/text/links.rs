@@ -207,14 +207,19 @@ impl Linked {
             window.set_cursor_style(CursorStyle::PointingHand, hitbox);
         }
         let (layout, ranges, down) = (self.layout.clone(), self.ranges.clone(), self.down.clone());
-        let held = hitbox.clone();
-        window.on_mouse_event(move |event: &MouseDownEvent, phase, window, _| {
+        let (held, view) = (hitbox.clone(), self.view.clone());
+        window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
             if (phase, event.button) != (DispatchPhase::Bubble, MouseButton::Left) {
                 return;
             }
             if held.is_hovered(window) {
                 let at = range_at(&layout, &ranges, event.position);
                 down.set(at.map(|index| (index, event.position)));
+                if at.is_some() {
+                    let _ = view.update(cx, |tree, _| {
+                        tree.motions.presses.take(event.position, None);
+                    });
+                }
             }
         });
         let (layout, ranges, down) = (self.layout.clone(), self.ranges.clone(), self.down.clone());

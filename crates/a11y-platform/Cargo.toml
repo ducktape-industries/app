@@ -1,6 +1,7 @@
 # ducktape-a11y-platform: a gpui `Platform` wrapping another, whose windows keep the
 # accessibility callbacks and the tree gpui's updates build, so the host can activate, read
-# and act on AccessKit as an OS adapter does.
+# and act on AccessKit as an OS adapter does, and what they last showed, for a new look to
+# spread over. Every shell runs on it, a browser page too.
 
 [package]
 name = "ducktape-a11y-platform"

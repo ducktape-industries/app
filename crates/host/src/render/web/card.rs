@@ -166,6 +166,7 @@ fn launcher(
         .text_color(ink)
         .text_size(px(body as f32))
         .cursor_pointer()
+        .on_mouse_down(MouseButton::Left, crate::render::ripple::takes_presses(cx))
         .hover(move |style| style.bg(raised))
         .active(move |style| style.bg(raised))
         .child(

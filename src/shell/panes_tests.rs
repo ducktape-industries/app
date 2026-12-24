@@ -2961,7 +2961,19 @@ fn settings_text_size_sets_every_windows_size(cx: &mut TestAppContext) {
         &mut native,
     );
     settle(&mut native);
-    native.update(|window, cx| press("text-size/21", window, cx));
+    let at = native.update(|window, cx| {
+        draw(window, cx);
+        let ruler = super::layers::tests::native(None, "text-size", window, cx);
+        let bounds = ruler.borrow().shown.bounds;
+        bounds.center()
+    });
+    let over = gpui_kit::px(2. * ducktape_host::ruler::APART);
+    native.simulate_mouse_down(at, gpui_kit::MouseButton::Left, Default::default());
+    native.simulate_mouse_move(
+        gpui_kit::point(at.x - over, at.y),
+        gpui_kit::MouseButton::Left,
+        Default::default(),
+    );
     settle(&mut native);
     native.update(|_, cx| {
         assert_eq!(app.prefs.read(cx).get().text_size.points(), 21);

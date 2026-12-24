@@ -627,13 +627,8 @@ fn let_go_closed(stack: &Entity<Stack>, seats: &Entity<Seats>, cx: &mut App) {
 /// own. Called as the window opens, when the
 /// choice moves and when the system's does.
 fn sync_appearance(appearance: Appearance, window: &mut Window, cx: &mut App) {
-    use gpui_kit::component::{Theme, ThemeMode};
     crate::os::interface_style(appearance);
-    match appearance {
-        Appearance::Light => Theme::change(ThemeMode::Light, Some(window), cx),
-        Appearance::Dark => Theme::change(ThemeMode::Dark, Some(window), cx),
-        Appearance::System => Theme::sync_system_appearance(Some(window), cx),
-    }
+    ducktape_host::theme::appear(appearance, Some(window), cx);
 }
 
 /// The AX door over the phone's window while Debug mode is on, on
@@ -682,7 +677,7 @@ fn serve_door(calls: ducktape_host::ax::Calls, cx: &mut App) -> gpui_kit::Task<(
             keep: &keep,
             chords: &chords,
             views: &views,
-            reach: &ax::reach,
+            reach: &ducktape_host::platform::reach,
             stopped: &stopped,
             working: &working,
         };
@@ -869,6 +864,7 @@ pub struct Root {
     view_memory: Entity<InputState>,
     view_memory_keys: Entity<TextInput<InputMode>>,
     view_memory_refused: Option<Both<&'static str>>,
+    text_ruler: ducktape_host::ruler::Ruler,
     /// The stack moving, until its motion ends.
     moving: Option<Move>,
     /// How far in (points) iOS's swipe back has come while it drags the
@@ -1059,6 +1055,7 @@ impl Root {
             view_memory,
             view_memory_keys,
             view_memory_refused: None,
+            text_ruler: Default::default(),
             moving: None,
             dragged: None,
             swipe: None,
@@ -2947,6 +2944,11 @@ impl Root {
             }
             Tab::Account => {
                 let storage = self.storage.as_ref().map(|(_, kept)| kept);
+                let costs = self.drawn.debug(cx).then(|| {
+                    let opened = self.stack.read(cx).open().to_vec();
+                    let seats = &self.shared.seats;
+                    debug::costs(&self.readout, seats, &opened, &shown.rows, palette, cx)
+                });
                 let memory = account::ViewMemory {
                     input: &self.view_memory,
                     focused: self
@@ -2955,18 +2957,15 @@ impl Root {
                         .focus_handle(cx)
                         .is_focused(window),
                     refused: self.view_memory_refused,
+                    costs,
                 };
-                let costs = self.drawn.debug(cx).then(|| {
-                    let opened = self.stack.read(cx).open().to_vec();
-                    let seats = &self.shared.seats;
-                    debug::costs(&self.readout, seats, &opened, &shown.rows, palette, cx)
-                });
                 let shown = account::Shown {
                     heading: shown.heading,
                     rows: shown.rows,
                     drawn: self.drawn.account(cx).clone(),
+                    ruler: self.text_ruler.clone(),
                 };
-                account::tab(&self.shared, shown, storage, memory, costs, palette, cx)
+                account::tab(&self.shared, shown, storage, memory, palette, window, cx)
                     .child(TextInput::element(&self.view_memory_keys))
             }
         }

@@ -1,6 +1,10 @@
 //! A gpui `Platform` that wraps another: each window it opens keeps the accessibility callbacks
-//! gpui gives it and the tree gpui's updates build, hands both on to the wrapped window, and lets
-//! the host activate, read and act on that tree the way an OS adapter does.
+//! gpui gives it and the tree gpui's updates build, hands both on, and lets the host activate, read
+//! and act on that tree the way an OS adapter does; a new look spreads over what it last showed.
+mod spread;
+
+pub use spread::{Grown, Keeping};
+
 use std::{
     any::Any,
     cell::{Cell, RefCell},
@@ -57,6 +61,13 @@ impl A11yPlatform {
             .get(&handle.window_id())
             .and_then(Weak::upgrade)
     }
+
+    pub fn spreads(&self, grown: Grown) {
+        let windows = self.windows.borrow();
+        for window in windows.values().filter_map(Weak::upgrade) {
+            window.spreads.begin(grown.clone());
+        }
+    }
 }
 
 #[derive(Default)]
@@ -72,6 +83,7 @@ pub struct WindowA11y {
     wrapped_adapter_needs_whole: Arc<AtomicBool>,
     hidden: Cell<bool>,
     waiting_anywhere: Rc<RefCell<Vec<oneshot::Sender<()>>>>,
+    spreads: spread::Spreads,
 }
 
 impl WindowA11y {
@@ -280,6 +292,15 @@ fn handed_on(
 struct A11yWindow {
     inner: Box<dyn PlatformWindow>,
     a11y: Rc<WindowA11y>,
+}
+
+impl A11yWindow {
+    fn asks_for_the_next_frame(&self) {
+        self.inner.schedule_frame();
+        if let Some(wake) = self.inner.frame_waker() {
+            wake();
+        }
+    }
 }
 
 impl Platform for A11yPlatform {
@@ -706,8 +727,9 @@ impl PlatformWindow for A11yWindow {
     }
     fn on_request_frame(&self, mut callback: Box<dyn FnMut(RequestFrameOptions)>) {
         let a11y = self.a11y.clone();
-        self.inner.on_request_frame(Box::new(move |options| {
+        self.inner.on_request_frame(Box::new(move |mut options| {
             a11y.request_begins();
+            options.require_presentation |= a11y.spreads.under_way();
             callback(options);
             a11y.request_ends();
         }))
@@ -715,8 +737,20 @@ impl PlatformWindow for A11yWindow {
     fn on_geometry_read(&self, callback: Box<dyn FnMut()>) {
         self.inner.on_geometry_read(callback)
     }
-    fn on_input(&self, callback: Box<dyn FnMut(PlatformInput) -> DispatchEventResult>) {
-        self.inner.on_input(callback)
+    fn on_input(&self, mut callback: Box<dyn FnMut(PlatformInput) -> DispatchEventResult>) {
+        let a11y = self.a11y.clone();
+        self.inner.on_input(Box::new(move |input| {
+            let pressed = match &input {
+                PlatformInput::MouseDown(event) => Some(event.position),
+                PlatformInput::MouseUp(event) => Some(event.position),
+                PlatformInput::Touch(event) => Some(event.position),
+                _ => None,
+            };
+            if let Some(at) = pressed {
+                a11y.spreads.pressed.set(at);
+            }
+            callback(input)
+        }))
     }
     fn on_active_status_change(&self, callback: Box<dyn FnMut(bool)>) {
         self.inner.on_active_status_change(callback)
@@ -783,7 +817,15 @@ impl PlatformWindow for A11yWindow {
         self.inner.on_button_layout_changed(callback)
     }
     fn draw(&self, scene: &Scene) {
-        self.inner.draw(scene);
+        let size = self.inner.content_size();
+        let scale = self.inner.scale_factor();
+        match self.a11y.spreads.over(scene, size, scale) {
+            Some(both) => {
+                self.inner.draw(&both);
+                self.asks_for_the_next_frame();
+            }
+            None => self.inner.draw(scene),
+        }
         self.a11y.presented();
     }
     fn schedule_frame(&self) {

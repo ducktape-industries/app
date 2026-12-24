@@ -179,7 +179,7 @@ impl ViewTree {
                 _ => {}
             }
         });
-        let slid_off = self.turn_page(page, &styles, cx);
+        let slid_off = self.turn_page(page, &root, &styles, cx);
         self.focus_targets
             .retain(|key, (kind, _)| focusable.get(key) == Some(kind));
         self.view_focus_targets

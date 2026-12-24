@@ -348,21 +348,6 @@ impl Door<'_> {
     }
 }
 
-thread_local! {
-    static PLATFORM: std::cell::RefCell<Option<Rc<ducktape_a11y_platform::A11yPlatform>>> =
-        const { std::cell::RefCell::new(None) };
-}
-
-pub fn wrap(platform: Rc<dyn gpui_kit::Platform>) -> Rc<dyn gpui_kit::Platform> {
-    let wrapped = ducktape_a11y_platform::A11yPlatform::new(platform);
-    PLATFORM.with(|kept| kept.replace(Some(wrapped.clone())));
-    wrapped
-}
-
-pub fn reach(window: AnyWindowHandle) -> Option<Rc<WindowA11y>> {
-    PLATFORM.with(|kept| kept.borrow().as_ref()?.window(window))
-}
-
 pub fn seen(name: &str, a11y: &WindowA11y, window: &mut Window, cx: &mut App) -> Vec<AxNode> {
     let wants_tree = !window.is_a11y_active() || !a11y.has_tree();
     if wants_tree {

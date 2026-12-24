@@ -497,6 +497,7 @@ fn link_line(
             .truncate()
             .cursor_pointer()
             .text_color(crate::theme::hsla(crate::theme::palette(cx).link))
+            .on_mouse_down(MouseButton::Left, super::ripple::takes_presses(cx))
             .on_click(cx.listener(move |_, _: &gpui_kit::ClickEvent, _, cx| {
                 cx.emit(Opened(opened.clone()))
             }))
