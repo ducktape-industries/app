@@ -99,7 +99,7 @@ impl Moment {
 
 #[derive(Clone)]
 pub struct Emptied {
-    rows: Rc<[Entry]>,
+    rows: Rc<[Arc<Entry>]>,
     list: ListState,
     height: Pixels,
     playing: Option<Tween>,
@@ -135,7 +135,7 @@ impl Emptied {
     pub fn leaving(
         &self,
         moment: Moment,
-        row: impl Fn(&[Entry], usize, &mut App) -> Div + 'static,
+        row: impl Fn(&[Arc<Entry>], usize, &mut App) -> Div + 'static,
     ) -> Option<Div> {
         if moment.0 >= ROWS_GONE {
             return None;

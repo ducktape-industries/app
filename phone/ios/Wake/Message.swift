@@ -6,46 +6,46 @@ import UserNotifications
 /// What a push says, as iOS draws a message: the sender's face with the app's icon on it, their name, the room under it
 /// and the picture they sent. A notice nobody said, or whose sender is not known yet, keeps its title and body.
 struct Message {
-  private struct Who: Decodable {
-    let name: String
-    let face: String
+  /// `crates/wake`'s `Message`: each picture the name of a file in `Pictured.folder`, empty until it is read.
+  private struct Stood: Decodable {
+    let said: Woken
+    let who: Who?
+    let picture: String
   }
 
-  private let said: Woken?
+  private struct Who: Decodable {
+    let name: String
+    let picture: String
+  }
+
+  private let pushed: UNNotificationContent
+  private var said: Woken?
   private var sender: Who?
   private var face: UIImage?
   private var picture: URL?
 
-  init(_ said: Woken?) {
+  /// What is known before its network is asked, `over` what the push came with.
+  init(_ said: Woken?, over pushed: UNNotificationContent) {
     self.said = said
+    self.pushed = pushed
   }
 
-  mutating func readSender() {
-    guard let said, !said.by.isEmpty, let text = ducktape_wake_who(said.chain, said.by) else { return }
-    defer { ducktape_wake_free(text) }
-    sender = try? JSONDecoder().decode(Who.self, from: Data(String(cString: text).utf8))
+  /// Takes in the message as Rust says it stands now.
+  mutating func stands(_ json: String) {
+    guard let stood = try? JSONDecoder().decode(Stood.self, from: Data(json.utf8)) else { return }
+    said = stood.said
+    sender = stood.who
+    if face == nil, let sender { face = Pictured.image(sender.picture, side: 180) }
+    if picture == nil { picture = Self.sent(stood.picture) }
   }
 
-  mutating func readFace() {
-    guard let said, let sender, let name = Self.read(sender.face, said.chain) else { return }
-    face = Pictured.image(name, side: 180)
-  }
-
-  mutating func readPicture() {
-    guard let said, let name = Self.read(said.picture, said.chain),
-      let jpeg = Pictured.image(name, side: 1200)?.jpegData(compressionQuality: 0.85)
-    else { return }
+  private static func sent(_ name: String) -> URL? {
+    guard let jpeg = Pictured.image(name, side: 1200)?.jpegData(compressionQuality: 0.85) else { return nil }
     let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).jpg")
-    picture = (try? jpeg.write(to: file)).map { file }
+    return (try? jpeg.write(to: file)).map { file }
   }
 
-  private static func read(_ spelled: String, _ chain: String) -> String? {
-    guard !spelled.isEmpty, let name = ducktape_wake_picture(chain, spelled, Pictured.folder.path) else { return nil }
-    defer { ducktape_wake_free(name) }
-    return String(cString: name)
-  }
-
-  func saying(over pushed: UNNotificationContent) -> UNNotificationContent {
+  func saying() -> UNNotificationContent {
     guard let said, let content = pushed.mutableCopy() as? UNMutableNotificationContent else { return pushed }
     said.dress(content)
     if let picture, let attached = Self.attached(picture) { content.attachments = [attached] }

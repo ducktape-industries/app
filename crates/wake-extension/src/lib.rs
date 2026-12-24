@@ -1,10 +1,10 @@
 //! The one Rust library of the iOS extensions, over the items `phone/ios/WakeStore.swift` keeps:
-//! `phone/ios/Wake` asks what a push says, who said it and for its pictures, `phone/ios/Widgets` what stands at a
+//! `phone/ios/Wake` asks what a push says with who said it and its pictures, `phone/ios/Widgets` what stands at a
 //! glance, each read from its own network (`crates/wake`), and what a card of the lock screen draws.
-#[cfg(any(target_os = "ios", test))]
-use std::ffi::CString;
 #[cfg(target_os = "ios")]
 use std::ffi::c_char;
+#[cfg(any(target_os = "ios", test))]
+use std::ffi::{CStr, CString};
 #[cfg(any(target_os = "ios", test))]
 use std::path::Path;
 #[cfg(any(target_os = "ios", test))]
@@ -32,19 +32,19 @@ fn opened(items: &dyn Items, wake: &str, languages: &str) -> Option<CString> {
 }
 
 #[cfg(any(target_os = "ios", test))]
-fn woken(items: &dyn Items, wake: &str, languages: &str) -> Option<CString> {
-    said(&waited(wake::woken(items, wake, languages))?)
-}
-
-#[cfg(any(target_os = "ios", test))]
-fn who(items: &dyn Items, chain: &str, account: &str) -> Option<CString> {
-    said(&waited(wake::who(items, chain, account.parse().ok()?))??)
-}
-
-#[cfg(any(target_os = "ios", test))]
-fn picture(items: &dyn Items, chain: &str, spelled: &str, folder: &str) -> Option<CString> {
-    let name = waited(wake::picture(items, chain, spelled, Path::new(folder)))??;
-    CString::new(name).ok()
+fn message(items: &dyn Items, wake: &str, languages: &str, folder: &str, stands: &dyn Fn(&CStr)) {
+    let told = |message: &wake::Message| {
+        if let Some(message) = said(message) {
+            stands(&message);
+        }
+    };
+    waited(wake::message(
+        items,
+        wake,
+        languages,
+        Path::new(folder),
+        &told,
+    ));
 }
 
 #[cfg(any(target_os = "ios", test))]
@@ -134,21 +134,6 @@ pub mod ios {
         Err(refused(&sentence))
     }
 
-    /// The two texts of a call, and what `says` them.
-    ///
-    /// # Safety
-    /// `wake` and `languages` are NUL-terminated strings alive for the call.
-    unsafe fn answered(
-        wake: *const c_char,
-        languages: *const c_char,
-        says: fn(&dyn wake::Items, &str, &str) -> Option<CString>,
-    ) -> *mut c_char {
-        // SAFETY: the caller's contract above.
-        let (wake, languages) = unsafe { (CStr::from_ptr(wake), CStr::from_ptr(languages)) };
-        let (wake, languages) = (wake.to_string_lossy(), languages.to_string_lossy());
-        says(&KEPT, &wake, &languages).map_or(null_mut(), CString::into_raw)
-    }
-
     /// # Safety
     /// `wake` and `languages` are NUL-terminated strings alive for the call.
     #[unsafe(no_mangle)]
@@ -157,51 +142,33 @@ pub mod ios {
         languages: *const c_char,
     ) -> *mut c_char {
         // SAFETY: the caller's contract above.
-        unsafe { answered(wake, languages, super::opened) }
+        let (wake, languages) = unsafe { (CStr::from_ptr(wake), CStr::from_ptr(languages)) };
+        let (wake, languages) = (wake.to_string_lossy(), languages.to_string_lossy());
+        super::opened(&KEPT, &wake, &languages).map_or(null_mut(), CString::into_raw)
     }
 
     /// # Safety
-    /// `wake` and `languages` are NUL-terminated strings alive for the call.
+    /// `wake`, `languages` and `folder` are NUL-terminated strings alive for the call, and `stands` takes `context` on
+    /// this thread before the call returns.
     #[unsafe(no_mangle)]
-    pub unsafe extern "C" fn ducktape_wake_woken(
+    pub unsafe extern "C" fn ducktape_wake_message(
         wake: *const c_char,
         languages: *const c_char,
-    ) -> *mut c_char {
-        // SAFETY: the caller's contract above.
-        unsafe { answered(wake, languages, super::woken) }
-    }
-
-    /// # Safety
-    /// `chain` and `account` are NUL-terminated strings alive for the call.
-    #[unsafe(no_mangle)]
-    pub unsafe extern "C" fn ducktape_wake_who(
-        chain: *const c_char,
-        account: *const c_char,
-    ) -> *mut c_char {
-        // SAFETY: the caller's contract above.
-        let (chain, account) = unsafe { (CStr::from_ptr(chain), CStr::from_ptr(account)) };
-        let (chain, account) = (chain.to_string_lossy(), account.to_string_lossy());
-        super::who(&KEPT, &chain, &account).map_or(null_mut(), CString::into_raw)
-    }
-
-    /// # Safety
-    /// `chain`, `spelled` and `folder` are NUL-terminated strings alive for the call.
-    #[unsafe(no_mangle)]
-    pub unsafe extern "C" fn ducktape_wake_picture(
-        chain: *const c_char,
-        spelled: *const c_char,
         folder: *const c_char,
-    ) -> *mut c_char {
+        stands: extern "C" fn(*const c_char, *mut c_void),
+        context: *mut c_void,
+    ) {
         // SAFETY: the caller's contract above.
         let asked = unsafe {
             [
-                CStr::from_ptr(chain),
-                CStr::from_ptr(spelled),
+                CStr::from_ptr(wake),
+                CStr::from_ptr(languages),
                 CStr::from_ptr(folder),
             ]
         };
-        let [chain, spelled, folder] = asked.map(CStr::to_string_lossy);
-        super::picture(&KEPT, &chain, &spelled, &folder).map_or(null_mut(), CString::into_raw)
+        let [wake, languages, folder] = asked.map(CStr::to_string_lossy);
+        let told = |message: &CStr| stands(message.as_ptr(), context);
+        super::message(&KEPT, &wake, &languages, &folder, &told);
     }
 
     /// # Safety
@@ -268,15 +235,13 @@ mod tests {
     }
 
     #[test]
-    fn a_device_on_no_network_has_nothing_at_a_glance_nobody_and_no_picture() {
+    fn a_device_on_no_network_has_nothing_at_a_glance() {
         let kept = wake::OneByOne::<Shelf>::default();
         for chain in [None, Some(""), Some("net#00000001")] {
             let said = glance(&kept, "", chain, 3).unwrap();
             let said: serde_json::Value = serde_json::from_slice(said.as_bytes()).unwrap();
             assert_eq!(said, serde_json::json!({ "joined": "no", "panels": [] }));
         }
-        assert_eq!(picture(&kept, "net#00000001", "00", ""), None);
-        assert_eq!(who(&kept, "net#00000001", "5"), None);
     }
 
     #[test]
@@ -317,22 +282,26 @@ mod tests {
 
     #[test]
     fn a_push_nothing_here_opens_is_still_said() {
-        for says in [opened, woken] {
-            let kept = wake::OneByOne::<Shelf>::default();
-            let said = says(&kept, "AAAA", "ko-KR,en").unwrap();
-            let said: serde_json::Value = serde_json::from_slice(said.as_bytes()).unwrap();
-            assert_eq!(
-                (&said["kind"], &said["title"]),
-                (&"unread".into(), &"Ducktape".into())
-            );
-            assert_eq!(
-                said["body"],
-                "이 기기에서 열지 못한 알림이 왔습니다. Ducktape를 열어 확인하세요."
-            );
-            assert!(
-                kept.store.0.lock().unwrap().is_empty(),
-                "a push no network sent was marked"
-            );
-        }
+        let kept = wake::OneByOne::<Shelf>::default();
+        let read = |text: &CStr| serde_json::from_slice(text.to_bytes()).unwrap();
+        let said: serde_json::Value = read(&opened(&kept, "AAAA", "ko-KR,en").unwrap());
+        assert_eq!(
+            (&said["kind"], &said["title"]),
+            (&"unread".into(), &"Ducktape".into())
+        );
+        assert_eq!(
+            said["body"],
+            "이 기기에서 열지 못한 알림이 왔습니다. Ducktape를 열어 확인하세요."
+        );
+        let stood = Mutex::new(Vec::new());
+        message(&kept, "AAAA", "ko-KR,en", "", &|text| {
+            stood.lock().unwrap().push(read(text));
+        });
+        let message = serde_json::json!({ "said": said, "who": null, "picture": "" });
+        assert_eq!(*stood.lock().unwrap(), [message]);
+        assert!(
+            kept.store.0.lock().unwrap().is_empty(),
+            "a push no network sent was marked"
+        );
     }
 }

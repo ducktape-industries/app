@@ -63,7 +63,7 @@
 //! (each blocking until the person answers) on a thread of their own,
 //! `MainActivity.playsHaptics()` and `MainActivity.playHaptic(haptic)` on gm's render thread,
 //! `MainActivity.banner(payload)` on the host's banner queue's, and
-//! `MainActivity.withdrawNotice(chain, tag)`, `MainActivity.showAgain(payload)`
+//! `MainActivity.withdrawNotices(chain, tags)`, `MainActivity.showAgain(payload)`
 //! and `MainActivity.allowNotices()` on any.
 #![allow(unsafe_code, reason = "the JNI entries the Android Activity calls")]
 
@@ -935,18 +935,18 @@ pub(crate) fn hide_edit_menu() {
     }
 }
 
-/// `chain`'s notices under `tag` out of the shade, through the Activity
-/// (`MainActivity.withdrawNotice`, `Ring.withdraw`).
-pub(crate) fn withdraw_notice(chain: &str, tag: &str) {
+/// `chain`'s notices under any of `tags` (a JSON array) out of the shade,
+/// through the Activity (`MainActivity.withdrawNotices`, `Ring.withdraw`).
+pub(crate) fn withdraw_notices(chain: &str, tags: &str) {
     let withdrawn = gpui_mobile::android::jni::with_env(|env| {
         let activity = gpui_mobile::android::jni::activity(env)?;
         let chain = env.new_string(chain).map_err(|error| error.to_string())?;
-        let tag = env.new_string(tag).map_err(|error| error.to_string())?;
+        let tags = env.new_string(tags).map_err(|error| error.to_string())?;
         env.call_method(
             &activity,
-            jni::jni_str!("withdrawNotice"),
+            jni::jni_str!("withdrawNotices"),
             jni::jni_sig!("(Ljava/lang/String;Ljava/lang/String;)V"),
-            &[JValue::Object(&chain), JValue::Object(&tag)],
+            &[JValue::Object(&chain), JValue::Object(&tags)],
         )
         .map(drop)
         .map_err(|error| error.to_string())

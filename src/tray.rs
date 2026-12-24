@@ -12,6 +12,8 @@ use ducktape_host::session::{Link, Standing};
 use futures::channel::mpsc::{UnboundedReceiver, unbounded};
 use gpui_kit::{App, AppContext as _, Context, Entity, Subscription};
 use std::cmp::Reverse;
+use std::collections::HashMap;
+use std::sync::Arc;
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -181,13 +183,19 @@ pub(crate) struct Seen<'a> {
     pub(crate) session: &'a SessionState,
     pub(crate) known: &'a KnownState,
     pub(crate) account: &'a AccountState,
-    pub(crate) entries: &'a [Entry],
+    pub(crate) entries: &'a [Arc<Entry>],
     pub(crate) paused_until: u64,
     pub(crate) now: i64,
     pub(crate) named: bool,
     pub(crate) headless: bool,
     pub(crate) windows: &'a [(u64, Words)],
     pub(crate) tongue: Tongue,
+}
+
+impl Seen<'_> {
+    fn rows(&self) -> impl Iterator<Item = &Entry> {
+        self.entries.iter().map(Arc::as_ref)
+    }
 }
 
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -312,13 +320,9 @@ fn you(seen: &Seen, place: &str) -> Item {
 fn needs_you(seen: &Seen) -> Vec<Item> {
     let t = seen.tongue;
     let now = u64::try_from(seen.now).unwrap_or(0);
-    let mut ringing: Vec<&Entry> = seen
-        .entries
-        .iter()
-        .filter(|entry| entry.ringing(now))
-        .collect();
+    let mut ringing: Vec<&Entry> = (seen.rows()).filter(|entry| entry.ringing(now)).collect();
     ringing.sort_by_key(|entry| Reverse((entry.at, entry.id)));
-    let mut waiting: Vec<&Entry> = seen.entries.iter().filter(|entry| entry.waiting).collect();
+    let mut waiting: Vec<&Entry> = seen.rows().filter(|entry| entry.waiting).collect();
     waiting.sort_by_key(|entry| (entry.at, entry.id));
     let calls = ringing.into_iter().map(|entry| (entry, entry.said(t).0));
     let asks = waiting.into_iter().map(|entry| (entry, entry.said(t).1));
@@ -346,7 +350,6 @@ fn needs_you(seen: &Seen) -> Vec<Item> {
 }
 
 struct Place<'a> {
-    key: String,
     label: String,
     newest: &'a Entry,
     count: u32,
@@ -371,25 +374,23 @@ fn place_of(entry: &Entry, t: Tongue) -> (String, String) {
 }
 
 fn unread(seen: &Seen) -> Vec<Item> {
-    let mut newest_first: Vec<&Entry> = seen
-        .entries
-        .iter()
+    let mut newest_first: Vec<&Entry> = (seen.rows())
         .filter(|entry| !entry.read && !entry.waiting && !entry.rings)
         .collect();
     newest_first.sort_by_key(|entry| Reverse((entry.at, entry.id)));
     let mut places: Vec<Place> = Vec::new();
-    for entry in newest_first {
-        let (key, label) = place_of(entry, seen.tongue);
-        let count = entry.count.max(1);
-        match places.iter_mut().find(|place| place.key == key) {
-            Some(place) => place.count += count,
-            None => places.push(Place {
-                key,
+    let mut at: HashMap<String, usize> = HashMap::new();
+    for newest in newest_first {
+        let (key, label) = place_of(newest, seen.tongue);
+        let place = *at.entry(key).or_insert_with(|| {
+            places.push(Place {
                 label,
-                newest: entry,
-                count,
-            }),
-        }
+                newest,
+                count: 0,
+            });
+            places.len() - 1
+        });
+        places[place].count += newest.count.max(1);
     }
     let mut items = Vec::new();
     if !places.is_empty() {

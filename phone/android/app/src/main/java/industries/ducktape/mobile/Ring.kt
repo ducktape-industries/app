@@ -26,6 +26,7 @@ import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import industries.ducktape.devicekey.DeviceKeyStore
 import kotlin.concurrent.thread
+import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -229,9 +230,16 @@ object Ring {
         }
     }
 
-    /** [chain]'s notices under [tag], or in the group [tag], go: read or cleared here, or their program saw them. */
-    fun withdraw(context: Context, chain: String, tag: String) = takeDown(context) {
-        it.optString("chain") == chain && (it.optString("tag") == tag || it.optString("group") == tag)
+    /**
+     * [chain]'s notices under any of [tags] (a JSON array), or in a group any of them names, go: read or cleared here,
+     * or their program saw them.
+     */
+    fun withdraw(context: Context, chain: String, tags: String) {
+        val listed = JSONArray(tags)
+        val gone = (0 until listed.length()).map(listed::getString).toSet()
+        takeDown(context) {
+            it.optString("chain") == chain && (it.optString("tag") in gone || it.optString("group") in gone)
+        }
     }
 
     /**

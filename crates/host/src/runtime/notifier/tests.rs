@@ -155,7 +155,7 @@ fn listed(program: &str, blob: &[u8]) -> Program {
 }
 
 /// `program`'s rows in the app's notification centre.
-pub(super) fn rows(program: &str) -> Vec<notify::Entry> {
+pub(super) fn rows(program: &str) -> Vec<std::sync::Arc<notify::Entry>> {
     notify::center()
         .lock()
         .entries("fake-network#00000000")

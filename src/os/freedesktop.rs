@@ -395,20 +395,23 @@ fn declined(banner: u32) {
         .find(|(_, raised)| **raised == banner)
         .map(|(under, _)| under.clone());
     if let Some((chain, tag)) = under {
-        withdraw(&chain, &tag);
+        withdraw(&chain, std::slice::from_ref(&tag));
         ducktape_host::runtime::notify::declined(&chain, &tag);
     }
 }
 
-/// The banner standing under `tag` on `chain`, closed (`CloseNotification`).
-pub(super) fn withdraw(chain: &str, tag: &str) {
-    let standing = standing()
-        .lock()
-        .expect("standing notices")
-        .remove(&(chain.to_owned(), tag.to_owned()));
-    let Some(banner) = standing else {
-        return;
-    };
+/// The banners standing under `tags` on `chain`, closed.
+pub(super) fn withdraw(chain: &str, tags: &[String]) {
+    let mut standing = standing().lock().expect("standing notices");
+    let closed: Vec<u32> = (tags.iter())
+        .filter_map(|tag| standing.remove(&(chain.to_owned(), tag.clone())))
+        .collect();
+    drop(standing);
+    closed.into_iter().for_each(close);
+}
+
+/// One banner closed (`CloseNotification`).
+fn close(banner: u32) {
     clicks().lock().expect("banner clicks").remove(&banner);
     let Some(bus) = session_bus() else {
         return;

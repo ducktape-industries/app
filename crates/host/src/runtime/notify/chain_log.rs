@@ -4,7 +4,9 @@
 //! every instance of the app that has the chain open: what a record names, it names as any other would.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::hash::Hash;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use conversations::ReadPosition;
 use view_wire::methods::{
@@ -33,7 +35,7 @@ enum Record {
     /// A row as it stands, and its turn among rows that came in the same second.
     Row {
         arrival: u64,
-        entry: Entry,
+        entry: Arc<Entry>,
     },
     /// A row taken out, `last` seen at that second with that count; none from an older build.
     Unrow {
@@ -64,7 +66,7 @@ enum Record {
     /// A copy a push carried here, waiting for this device's own run of it.
     Carried {
         key: u64,
-        entry: Entry,
+        entry: Arc<Entry>,
     },
     /// A carried copy matched or let go.
     Uncarried {
@@ -100,7 +102,7 @@ fn named(parts: &[&str], nth: u64) -> u64 {
 
 /// One row out of two records of it. Where both count the same notices they are one, marked read, answered or over by
 /// either; else the later one's words stand.
-fn joined(kept: (u64, Entry), more: (u64, Entry)) -> (u64, Entry) {
+fn joined(kept: (u64, Arc<Entry>), more: (u64, Arc<Entry>)) -> (u64, Arc<Entry>) {
     let same = kept.1.count == more.1.count;
     let rank = |entry: &Entry| match same {
         true => (!entry.pending_message, entry.at, entry.count),
@@ -111,6 +113,7 @@ fn joined(kept: (u64, Entry), more: (u64, Entry)) -> (u64, Entry) {
         false => (more, kept.1),
     };
     if same {
+        let entry = Arc::make_mut(&mut entry);
         entry.waiting &= other.waiting || !other.attention;
         if other.read {
             entry.read = true;
@@ -124,11 +127,11 @@ fn joined(kept: (u64, Entry), more: (u64, Entry)) -> (u64, Entry) {
 /// conversation and message each links to; and the ids changed since the journal last took them.
 #[derive(Default)]
 pub(super) struct Rows {
-    by_arrival: BTreeMap<(i64, u64), Entry>,
+    by_arrival: BTreeMap<(i64, u64), Arc<Entry>>,
     key_of: HashMap<u64, (i64, u64)>,
     by_message: HashMap<(String, String, String), u64>,
-    by_item: Named,
-    by_tag: Named,
+    by_item: HashMap<(String, String), BTreeSet<u64>>,
+    by_tag: HashMap<String, BTreeSet<u64>>,
     newest: Option<u64>,
     arrivals: u64,
     changed: BTreeSet<u64>,
@@ -137,7 +140,6 @@ pub(super) struct Rows {
     alerts: Alerts,
 }
 
-type Named = HashMap<(String, String), BTreeSet<u64>>;
 type ByPart = HashMap<Option<u64>, BTreeSet<(u64, u64)>>;
 type ByItem = HashMap<(String, String), BTreeSet<(i64, u64, u64)>>;
 
@@ -151,6 +153,20 @@ struct Unread {
     moved: BTreeSet<(u64, String, String)>,
     moved_at: HashMap<(String, String), u64>,
     moves: u64,
+}
+
+fn item_key(entry: &Entry) -> (String, String) {
+    (entry.program.clone(), entry.item.clone())
+}
+
+fn unfile<K: Eq + Hash>(index: &mut HashMap<K, BTreeSet<u64>>, name: &K, id: u64) {
+    let emptied = index.get_mut(name).is_some_and(|ids| {
+        ids.remove(&id);
+        ids.is_empty()
+    });
+    if emptied {
+        index.remove(name);
+    }
 }
 
 fn message_key(entry: &Entry) -> Option<(String, String, String)> {
@@ -216,7 +232,7 @@ impl Unread {
         if entry.item.is_empty() {
             return;
         }
-        let key = (entry.program.clone(), entry.item.clone());
+        let key = item_key(entry);
         if !entry.link.is_empty() {
             let links = self.destinations.entry(key.clone()).or_default();
             let order = (entry.at, arrival, entry.id);
@@ -277,12 +293,18 @@ impl Rows {
         self.by_arrival.len()
     }
 
-    pub(super) fn iter(&self) -> std::collections::btree_map::Values<'_, (i64, u64), Entry> {
+    pub(super) fn iter(&self) -> std::collections::btree_map::Values<'_, (i64, u64), Arc<Entry>> {
         self.by_arrival.values()
     }
 
-    pub(super) fn get(&self, id: u64) -> Option<&Entry> {
+    pub(super) fn get(&self, id: u64) -> Option<&Arc<Entry>> {
         self.by_arrival.get(self.key_of.get(&id)?)
+    }
+
+    pub(super) fn under_tag(&self, tag: &str) -> impl Iterator<Item = &Arc<Entry>> {
+        let ids = self.by_tag.get(tag).into_iter().flatten();
+        let keys: BTreeSet<_> = ids.filter_map(|id| self.key_of.get(id)).collect();
+        keys.into_iter().filter_map(|key| self.by_arrival.get(key))
     }
 
     pub(super) fn message(&self, program: &str, tag: &str, link: &str) -> Option<u64> {
@@ -298,16 +320,20 @@ impl Rows {
         let Some(mut entry) = self.take(id) else {
             return;
         };
-        amend(&mut entry);
+        amend(Arc::make_mut(&mut entry));
         self.place(arrival, entry);
         self.changed.insert(id);
     }
 
-    pub(super) fn change(&mut self, id: u64, change: impl FnOnce(&mut Entry)) -> Option<Entry> {
+    pub(super) fn change(
+        &mut self,
+        id: u64,
+        change: impl FnOnce(&mut Entry),
+    ) -> Option<Arc<Entry>> {
         let key = *self.key_of.get(&id)?;
         let entry = self.by_arrival.get_mut(&key)?;
         let read = entry.read;
-        change(entry);
+        change(Arc::make_mut(entry));
         self.changed.insert(id);
         if entry.read != read {
             self.unread.tally(entry, key.1, !entry.read);
@@ -330,9 +356,13 @@ impl Rows {
         }
     }
 
+    pub(super) fn forget_alerts(&mut self, id: u64) {
+        self.alerts.forget(id);
+    }
+
     pub(super) fn forget_alerts_if_read(&mut self, id: u64) {
         if !self.is_unread(id) {
-            self.alerts.forget(id);
+            self.forget_alerts(id);
         }
     }
 
@@ -375,16 +405,24 @@ impl Rows {
             .collect();
         let mut taken = BTreeSet::new();
         for id in ids {
-            let Some(entry) = self.get(id).filter(|entry| !entry.read || entry.waiting) else {
-                continue;
-            };
-            taken.extend(banners_it_may_stand_under(entry));
-            self.change(id, |entry| {
-                entry.read = true;
-                entry.waiting = false;
-            });
+            if let Some(entry) = self.see(id) {
+                taken.extend(banners_it_may_stand_under(&entry));
+            }
         }
         taken.into_iter().collect()
+    }
+
+    pub(super) fn see_each(&mut self, ids: Vec<u64>) -> bool {
+        let seen = ids.into_iter().filter_map(|id| self.see(id));
+        seen.count() > 0
+    }
+
+    pub(super) fn see(&mut self, id: u64) -> Option<Arc<Entry>> {
+        self.get(id).filter(|entry| !entry.read || entry.waiting)?;
+        self.change(id, |entry| {
+            entry.read = true;
+            entry.waiting = false;
+        })
     }
 
     pub(super) fn newest_change(
@@ -439,21 +477,6 @@ impl Rows {
             .map(|entry| entry.id)
     }
 
-    pub(super) fn update(&mut self, mut change: impl FnMut(&mut Entry) -> bool) -> bool {
-        let mut changed = false;
-        for (&(_, arrival), entry) in &mut self.by_arrival {
-            let read = entry.read;
-            if change(entry) {
-                self.changed.insert(entry.id);
-                if entry.read != read {
-                    self.unread.tally(entry, arrival, !entry.read);
-                }
-                changed = true;
-            }
-        }
-        changed
-    }
-
     /// The id of a row for `entry`, a notice not logged yet: its notice's own, which every instance that logs it gives.
     pub(super) fn id_of(&self, entry: &Entry) -> u64 {
         let filed = match entry.filing() {
@@ -477,16 +500,16 @@ impl Rows {
         if self.removed.get(&entry.id).is_some_and(folded_into) {
             self.removed.remove(&entry.id);
         }
-        self.place(self.arrivals, entry);
+        self.place(self.arrivals, Arc::new(entry));
     }
 
-    pub(super) fn remove(&mut self, id: u64) -> Option<Entry> {
+    pub(super) fn remove(&mut self, id: u64) -> Option<Arc<Entry>> {
         let entry = self.take(id)?;
         self.removed.insert(id, seen(&entry));
         Some(entry)
     }
 
-    fn join(&mut self, arrival: u64, entry: Entry) {
+    fn join(&mut self, arrival: u64, entry: Arc<Entry>) {
         let stood = self.key_of.get(&entry.id).map(|key| key.1);
         let (arrival, entry) = match (stood, self.take(entry.id)) {
             (Some(stood), Some(kept)) => joined((stood, kept), (arrival, entry)),
@@ -497,7 +520,7 @@ impl Rows {
 
     /// The row another record took out, unless a later notice than it saw is in it by now.
     fn drop_seen(&mut self, id: u64, last: Option<Seen>) {
-        let row = self.get(id).map(seen);
+        let row = self.get(id).map(|row| seen(row));
         let later = row.zip(last).is_some_and(|(row, last)| {
             let (another, after) = (row.1 != last.1, row.0 > last.0);
             another & after
@@ -516,24 +539,18 @@ impl Rows {
         }
     }
 
-    fn indexes(&mut self, entry: &Entry) -> impl Iterator<Item = (&mut Named, (String, String))> {
-        let program = entry.program.clone();
-        let named = [
-            (&mut self.by_item, entry.item.clone()),
-            (&mut self.by_tag, entry.tag.clone()),
-        ];
-        (named.into_iter())
-            .filter(|(_, name)| !name.is_empty())
-            .map(move |(index, name)| (index, (program.clone(), name)))
-    }
-
-    fn place(&mut self, arrival: u64, entry: Entry) {
+    fn place(&mut self, arrival: u64, entry: Arc<Entry>) {
         self.take(entry.id);
         if !entry.read {
             self.unread.tally(&entry, arrival, true);
         }
-        for (index, named) in self.indexes(&entry) {
-            index.entry(named).or_default().insert(entry.id);
+        if !entry.item.is_empty() {
+            let ids = self.by_item.entry(item_key(&entry)).or_default();
+            ids.insert(entry.id);
+        }
+        if !entry.tag.is_empty() {
+            let ids = self.by_tag.entry(entry.tag.clone()).or_default();
+            ids.insert(entry.id);
         }
         self.newest = self.newest.max(entry.change);
         if let Some(key) = message_key(&entry) {
@@ -547,21 +564,14 @@ impl Rows {
         self.by_arrival.insert(key, entry);
     }
 
-    fn take(&mut self, id: u64) -> Option<Entry> {
+    fn take(&mut self, id: u64) -> Option<Arc<Entry>> {
         let key = self.key_of.remove(&id)?;
         let entry = self.by_arrival.remove(&key)?;
         if !entry.read {
             self.unread.tally(&entry, key.1, false);
         }
-        for (index, named) in self.indexes(&entry) {
-            let emptied = index.get_mut(&named).is_some_and(|ids| {
-                ids.remove(&id);
-                ids.is_empty()
-            });
-            if emptied {
-                index.remove(&named);
-            }
-        }
+        unfile(&mut self.by_item, &item_key(&entry), id);
+        unfile(&mut self.by_tag, &entry.tag, id);
         if let Some(key) = message_key(&entry) {
             self.by_message.remove(&key);
         }
@@ -595,14 +605,16 @@ impl Rows {
     }
 
     fn about(&self, mark: &ReadMark) -> Vec<u64> {
-        let under = |index: &Named, program: &String, name: &String| {
-            let ids = index.get(&(program.clone(), name.clone()));
-            ids.into_iter().flatten().copied().collect()
-        };
         match mark {
             ReadMark::Conversation(_) => Vec::new(),
-            ReadMark::Item { program, item, .. } => under(&self.by_item, program, item),
-            ReadMark::Notice { program, tag, .. } => under(&self.by_tag, program, tag),
+            ReadMark::Item { program, item, .. } => {
+                let ids = self.by_item.get(&(program.clone(), item.clone()));
+                ids.into_iter().flatten().copied().collect()
+            }
+            ReadMark::Notice { program, tag, .. } => (self.under_tag(tag))
+                .filter(|row| row.program == *program)
+                .map(|row| row.id)
+                .collect(),
             ReadMark::Everything { through } => {
                 let filed = (Some(0), 0)..=(Some(*through), u64::MAX);
                 (self.unread.rows.range(filed)).map(|&(_, id)| id).collect()
@@ -610,7 +622,7 @@ impl Rows {
         }
     }
 
-    fn pass(&mut self, id: u64, passed: Passed) -> Option<Entry> {
+    fn pass(&mut self, id: u64, passed: Passed) -> Option<Arc<Entry>> {
         let row = self.get(id)?;
         let moves = (passed.read && !row.read) || (passed.done && row.waiting);
         if !moves {
@@ -622,12 +634,10 @@ impl Rows {
         })
     }
 
-    pub(super) fn read_all(&mut self) -> Option<u64> {
+    fn read_all(&mut self) -> Vec<Arc<Entry>> {
         let unread: Vec<u64> = self.unread.rows.iter().map(|&(_, id)| id).collect();
-        for id in unread {
-            self.change(id, |entry| entry.read = true);
-        }
-        self.newest
+        let read = |id| self.change(id, |entry| entry.read = true);
+        unread.into_iter().filter_map(read).collect()
     }
 
     fn record(&self, id: u64) -> Option<Record> {
@@ -664,7 +674,7 @@ fn banners_it_may_stand_under(entry: &Entry) -> impl Iterator<Item = (String, St
 /// The copies pushes carried here, each by its own name, oldest first, at most [`CARRIED_KEPT`] of them.
 #[derive(Default)]
 struct Carried {
-    copies: Vec<(u64, Entry)>,
+    copies: Vec<(u64, Arc<Entry>)>,
     changed: BTreeSet<u64>,
 }
 
@@ -680,7 +690,7 @@ impl Carried {
         let parts = parts.map(String::as_str);
         let mut keys = (0..).map(|nth| named(&parts, nth));
         let key = keys.find(|key| self.of(*key).is_none()).unwrap_or(0);
-        self.copies.push((key, copy));
+        self.copies.push((key, Arc::new(copy)));
         self.changed.insert(key);
         if self.copies.len() > CARRIED_KEPT {
             let (oldest, _) = self.copies.remove(0);
@@ -688,12 +698,12 @@ impl Carried {
         }
     }
 
-    fn of(&self, key: u64) -> Option<&Entry> {
+    fn of(&self, key: u64) -> Option<&Arc<Entry>> {
         let copy = self.copies.iter().find(|(name, _)| *name == key);
         copy.map(|(_, copy)| copy)
     }
 
-    fn put(&mut self, key: u64, copy: Entry) {
+    fn put(&mut self, key: u64, copy: Arc<Entry>) {
         match self.copies.iter_mut().find(|(name, _)| *name == key) {
             Some((_, kept)) => *kept = copy,
             None => self.copies.push((key, copy)),
@@ -723,10 +733,11 @@ struct Journal {
 }
 
 /// One write of a chain's journal: this instance's records after what the file holds, whichever instance
-/// wrote it, or `whole`, both as one record for each thing they leave standing.
+/// wrote it, or `whole`, both as one record for each thing they leave standing. They are put into
+/// bytes as they land, never where they were taken: that is under the centre's lock.
 pub(super) struct Save {
     path: PathBuf,
-    records: Vec<u8>,
+    records: Vec<Record>,
     whole: bool,
 }
 
@@ -736,9 +747,10 @@ impl Save {
     }
 
     pub(super) async fn land(self) {
+        let records = encoded(&self.records);
         let landing = match self.whole {
-            true => whole_after(&self.path, self.records),
-            false => disk::append(&self.path, self.records),
+            true => whole_after(&self.path, records),
+            false => disk::append(&self.path, records),
         };
         let _ = landing.await;
     }
@@ -898,7 +910,7 @@ impl Log {
         journal.whole_next = false;
         Some(Save {
             path: journal.path.clone(),
-            records: encoded(&changes),
+            records: changes,
             whole,
         })
     }
@@ -1030,7 +1042,7 @@ impl Log {
         joined
     }
 
-    fn read_by(&mut self, mark: &ReadMark, joined: Joined) -> Vec<Entry> {
+    fn read_by(&mut self, mark: &ReadMark, joined: Joined) -> Vec<Arc<Entry>> {
         let passed: Vec<(u64, Passed)> = match mark {
             ReadMark::Conversation(place) => {
                 let read = Passed {
@@ -1050,8 +1062,8 @@ impl Log {
             .collect()
     }
 
-    fn banners_of(&mut self, read: &[Entry]) -> Banners {
-        let banners: Banners = read.iter().filter_map(own_banner).collect();
+    fn banners_of(&mut self, read: &[Arc<Entry>]) -> Banners {
+        let banners: Banners = read.iter().filter_map(|row| own_banner(row)).collect();
         for (program, tag) in &banners {
             self.until.remove(&format!("{program}/{tag}"));
         }
@@ -1070,10 +1082,12 @@ impl Log {
         self.reads.join(mark, false);
     }
 
-    pub(super) fn mark_all_read(&mut self) {
-        if let Some(through) = self.rows.read_all() {
+    pub(super) fn mark_all_read(&mut self) -> Vec<Arc<Entry>> {
+        let read = self.rows.read_all();
+        if let Some(through) = self.rows.newest {
             self.read_here(&ReadMark::Everything { through });
         }
+        read
     }
 
     pub(super) fn passed(&self, program: &str, post: &Notification, about: &About) -> Passed {
@@ -1200,14 +1214,11 @@ impl Log {
             }
             return true;
         }
-        let folded = match post.tag.is_empty() {
-            true => None,
-            false => self.rows.first(|entry| {
-                let under_tag = entry.program == program && entry.tag == post.tag;
-                under_tag && entry.filing() == filing
-            }),
-        };
-        let mut entry = match folded.and_then(|id| self.rows.remove(id)) {
+        let folded = (self.rows.under_tag(&post.tag))
+            .find(|entry| entry.program == program && entry.filing() == filing)
+            .map(|entry| entry.id);
+        let folded = folded.and_then(|id| self.rows.remove(id));
+        let mut entry = match folded.map(Arc::unwrap_or_clone) {
             Some(mut entry) => {
                 entry.count += 1;
                 entry.read = about.read;
@@ -1354,6 +1365,6 @@ pub(super) fn stored_rows(path: &Path) -> Vec<Entry> {
     Log::read(Some(path.to_owned()))
         .rows
         .iter()
-        .cloned()
+        .map(|row| Entry::clone(row))
         .collect()
 }

@@ -117,6 +117,7 @@ use ducktape_host::runtime::notify::{Click, NoticeKind};
 #[cfg(not(target_arch = "wasm32"))]
 use gpui_kit::WindowInsets;
 use gpui_kit::{App, AppLifecyclePhase, Context, Subscription, Window};
+use std::collections::HashSet;
 use std::path::Path;
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::PathBuf;
@@ -155,7 +156,7 @@ pub(crate) fn rings(id: &str) {
     let mut rung = rung();
     rung.insert(id.to_owned());
     if let (Some(tag), Some((chain, _))) = (left_to_our_banner(id), id.rsplit_once('/')) {
-        withdraw_notice(chain, &tag);
+        withdraw_notices(chain, &[tag]);
     }
 }
 
@@ -434,26 +435,34 @@ pub fn os_notice(payload: &str, at: i64, front: bool, opened: bool) -> bool {
     shows
 }
 
-/// Takes the OS's notices of `chain` under `tag` (`<program>/<tag>`, its
-/// banner's and its push's alike; each notice is its own notification
-/// there) out of its list: their row was read or cleared here, or its
-/// program said it was seen. Nothing when none stands there. Any thread.
-pub fn withdraw_notice(chain: &str, tag: &str) {
+/// Takes the OS's notices of `chain` under any of `tags` (each
+/// `<program>/<tag>`, its banner's and its push's alike; each notice is its
+/// own notification there) out of its list: their rows were read or cleared
+/// here, or their programs said they were seen. The OS is asked for its list
+/// once, however many tags. Nothing where none stands there. Any thread.
+pub fn withdraw_notices(chain: &str, tags: &[String]) {
+    if tags.is_empty() {
+        return;
+    }
+    let gone: HashSet<&str> = tags.iter().map(String::as_str).collect();
     LEFT_TO_OURS
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .retain(|id, held| {
-            !(held == tag && id.rsplit_once('/').is_some_and(|(of, _)| of == chain))
+            let of_the_chain = id.rsplit_once('/').is_some_and(|(of, _)| of == chain);
+            !(of_the_chain && gone.contains(held.as_str()))
         });
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    let listed = serde_json::to_string(tags).unwrap_or_default();
     #[cfg(target_os = "ios")]
-    ios::ffi::withdraw_notice(chain, tag);
+    ios::ffi::withdraw_notices(chain, &listed);
     #[cfg(target_os = "android")]
-    android::jni::withdraw_notice(chain, tag);
+    android::jni::withdraw_notices(chain, &listed);
     #[cfg(test)]
     WITHDRAWN.with(|withdrawn| {
         withdrawn
             .borrow_mut()
-            .push((chain.to_owned(), tag.to_owned()))
+            .push((chain.to_owned(), tags.to_vec()))
     });
 }
 
@@ -472,8 +481,8 @@ pub(crate) fn show(woken: &wake::Woken) {
 
 #[cfg(test)]
 thread_local! {
-    /// What [`withdraw_notice`] took out of the OS's list, in a test.
-    pub static WITHDRAWN: std::cell::RefCell<Vec<(String, String)>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// What each [`withdraw_notices`] took out of the OS's list, in a test.
+    pub static WITHDRAWN: std::cell::RefCell<Vec<(String, Vec<String>)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 pub(crate) fn os_notices() -> async_channel::Receiver<OsNotice> {
@@ -840,8 +849,8 @@ impl Banners for PhoneBanners {
         }
     }
 
-    fn withdraw(&self, chain: &str, tag: &str) {
-        withdraw_notice(chain, tag);
+    fn withdraw(&self, chain: &str, tags: &[String]) {
+        withdraw_notices(chain, tags);
     }
 }
 
@@ -1743,7 +1752,7 @@ mod tests {
     fn a_row_read_here_is_no_longer_awaited_by_its_end() {
         leave_to_our_banner("garage-0000000a/7", "chat/message/7");
         leave_to_our_banner("garage-0000000b/7", "chat/message/7");
-        withdraw_notice("garage-0000000a", "chat/message/7");
+        withdraw_notices("garage-0000000a", &["chat/message/7".to_owned()]);
         assert_eq!(left_to_our_banner("garage-0000000a/7"), None);
         let other = left_to_our_banner("garage-0000000b/7");
         assert_eq!(other.as_deref(), Some("chat/message/7"));
@@ -1843,7 +1852,7 @@ mod tests {
         let gone = WITHDRAWN.with(|withdrawn| withdrawn.borrow().clone());
         assert_eq!(
             gone,
-            [("garage#1".to_owned(), "huddle/ask/83".to_owned())],
+            [("garage#1".to_owned(), vec!["huddle/ask/83".to_owned()])],
             "the push came second and its banner stayed"
         );
     }

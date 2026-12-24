@@ -116,15 +116,15 @@ impl Banners for WebBanners {
             _clicked: clicked,
         };
         STANDING.with(|kept| kept.borrow_mut().insert(tag, standing));
-        crate::push::withdraw(&notice.chain, &notice.tag);
+        crate::push::withdraw(&notice.chain, std::slice::from_ref(&notice.tag));
         true
     }
 
-    fn withdraw(&self, chain: &str, tag: &str) {
-        crate::push::withdraw(chain, tag);
+    fn withdraw(&self, chain: &str, tags: &[String]) {
+        crate::push::withdraw(chain, tags);
         STANDING.with(|standing| {
             standing.borrow_mut().retain(|_, kept| {
-                let withdrawn = kept.chain == chain && kept.tag == tag;
+                let withdrawn = kept.chain == chain && tags.contains(&kept.tag);
                 if withdrawn {
                     kept.banner.close();
                 }
@@ -156,9 +156,9 @@ mod tests {
         let standing = || STANDING.with(|standing| standing.borrow().len());
         assert_eq!(WebBanners.post(&notice, None), allowed);
         assert_eq!(standing(), usize::from(allowed));
-        WebBanners.withdraw("duckpond#other", "post");
+        WebBanners.withdraw("duckpond#other", &["post".to_owned()]);
         assert_eq!(standing(), usize::from(allowed));
-        WebBanners.withdraw("duckpond#tests", "post");
+        WebBanners.withdraw("duckpond#tests", &["post".to_owned()]);
         assert_eq!(standing(), 0);
     }
 }

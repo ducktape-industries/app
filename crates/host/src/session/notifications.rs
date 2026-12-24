@@ -47,7 +47,7 @@ pub struct Notifications {
 }
 
 /// The person cleared these rows, newest first; heard before the rows left are read again.
-pub struct Cleared(pub Vec<Entry>);
+pub struct Cleared(pub Vec<Arc<Entry>>);
 
 impl EventEmitter<Cleared> for Notifications {}
 
@@ -134,7 +134,7 @@ impl Notifications {
         center.entries(self.chain()).map(|entry| entry.at).collect()
     }
 
-    pub fn row_at(&self, ix: usize) -> Option<(Entry, Option<i64>)> {
+    pub fn row_at(&self, ix: usize) -> Option<(Arc<Entry>, Option<i64>)> {
         let center = self.center.lock();
         let mut rows = center.entries(self.chain()).skip(ix.saturating_sub(1));
         let above = match ix {
@@ -144,7 +144,7 @@ impl Notifications {
         rows.next().map(|row| (row.clone(), above))
     }
 
-    pub fn rows_where(&self, keep: impl Fn(&Entry) -> bool) -> Vec<Entry> {
+    pub fn rows_where(&self, keep: impl Fn(&Entry) -> bool) -> Vec<Arc<Entry>> {
         let center = self.center.lock();
         center
             .entries(self.chain())
@@ -185,19 +185,23 @@ impl Notifications {
         self.refresh(cx);
     }
 
-    pub fn mark_all_read(&mut self, cx: &mut Context<Self>) {
+    /// Every row read; the chain's it read ([`notify::Center::mark_all_read`]).
+    pub fn mark_all_read(&mut self, cx: &mut Context<Self>) -> Vec<Arc<Entry>> {
         let _timed = timed();
         let chain = self.chain().to_owned();
-        self.center.lock().mark_all_read(&chain);
+        let read = self.center.lock().mark_all_read(&chain);
         self.refresh(cx);
+        read
     }
 
-    pub fn clear_read(&mut self, cx: &mut Context<Self>) {
+    /// The rows the person is done with gone; those, newest first.
+    pub fn clear_read(&mut self, cx: &mut Context<Self>) -> Vec<Arc<Entry>> {
         let _timed = timed();
         let chain = self.chain().to_owned();
         let cleared = self.center.lock().clear_read(&chain);
-        cx.emit(Cleared(cleared));
+        cx.emit(Cleared(cleared.clone()));
         self.refresh(cx);
+        cleared
     }
 
     fn permission(&mut self, program: &str, permission: Permission, cx: &mut Context<Self>) {

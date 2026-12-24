@@ -109,7 +109,7 @@ declare_class!(
             if action == DECLINE {
                 // the centre holding its chain's log hears it: the one in
                 // hand, or that network's followed set
-                withdraw(&chain, &tag);
+                withdraw(&chain, std::slice::from_ref(&tag));
                 ducktape_host::runtime::notify::declined(&chain, &tag);
             } else if let Some(click) = click.and_then(|click| super::pressed(click, &action)) {
                 super::clicked(click, None);
@@ -318,19 +318,23 @@ pub(super) fn post(notice: &Notice, click: Option<Click>) -> bool {
     heard.recv().unwrap_or(false)
 }
 
-/// The banner standing under `tag` on `chain`, taken down.
-pub(super) fn withdraw(chain: &str, tag: &str) {
-    let standing = standing()
+/// The banners standing under `tags` on `chain`, taken down.
+pub(super) fn withdraw(chain: &str, tags: &[String]) {
+    let mut standing = standing()
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .remove(&(chain.to_owned(), tag.to_owned()));
-    let Some(standing) = standing.filter(|_| bundled()) else {
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let gone: Vec<String> = (tags.iter())
+        .filter_map(|tag| standing.remove(&(chain.to_owned(), tag.clone())))
+        .collect();
+    drop(standing);
+    if gone.is_empty() || !bundled() {
         return;
-    };
+    }
     // SAFETY: as in `post`.
     unsafe {
         let centre = UNUserNotificationCenter::currentNotificationCenter();
-        let standing = NSArray::from_vec(vec![NSString::from_str(&standing)]);
+        let standing = gone.iter().map(|id| NSString::from_str(id)).collect();
+        let standing = NSArray::from_vec(standing);
         centre.removePendingNotificationRequestsWithIdentifiers(&standing);
         centre.removeDeliveredNotificationsWithIdentifiers(&standing);
     }

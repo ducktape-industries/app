@@ -253,12 +253,16 @@ fn os_notice(notice: crate::os::OsNotice, cx: &mut App) {
 /// there under its banner tag (`<program>/<tag>`), and the next read of the
 /// list ([`os_notice`]) would log it again. The OS's list then says what the
 /// tab says. A row with no tag has no name there to take it down by.
-fn withdraw_shown<'a>(chain: &str, entries: impl IntoIterator<Item = &'a Entry>) {
-    for entry in entries {
-        if !entry.tag.is_empty() && !entry.host() {
-            crate::os::withdraw_notice(chain, &format!("{}/{}", entry.program, entry.tag));
-        }
-    }
+fn withdraw_shown(chain: &str, entries: Vec<Arc<Entry>>, cx: &App) {
+    let chain = chain.to_owned();
+    let withdrawing = async move {
+        let tags: Vec<String> = (entries.iter())
+            .filter(|entry| !entry.tag.is_empty() && !entry.host())
+            .map(|entry| format!("{}/{}", entry.program, entry.tag))
+            .collect();
+        crate::os::withdraw_notices(&chain, &tags);
+    };
+    cx.background_executor().spawn(withdrawing).detach();
 }
 
 /// A chain taken up opens its log: the OS's notices waiting for it go in.
@@ -2008,7 +2012,11 @@ impl Root {
         else {
             return;
         };
-        withdraw_shown(notifications.read(cx).chain(), [&entry]);
+        withdraw_shown(
+            notifications.read(cx).chain(),
+            vec![Arc::new(entry.clone())],
+            cx,
+        );
         let chain = self.shared.session.read(cx).get().chain.clone();
         match notify::row_opens(chain, entry, None) {
             Some(Banner::Updates) => _ = ducktape_host::contract::os().take_update(),
@@ -2044,18 +2052,16 @@ impl Root {
     /// OS's copy of each unread one out of its list ([`withdraw_shown`]).
     fn mark_all_read(&mut self, cx: &mut Context<Self>) {
         let notifications = self.shared.notifications.clone();
-        let entries = notifications.read(cx).rows_where(|entry| !entry.read);
-        withdraw_shown(notifications.read(cx).chain(), entries.iter());
-        notifications.update(cx, |notifications, cx| notifications.mark_all_read(cx));
+        let read = notifications.update(cx, |notifications, cx| notifications.mark_all_read(cx));
+        withdraw_shown(notifications.read(cx).chain(), read, cx);
     }
 
     /// "Clear read" in the Notifications tab: the read rows gone, and the
     /// OS's copy of each out of its list too ([`withdraw_shown`]).
     fn clear_read(&mut self, cx: &mut Context<Self>) {
         let notifications = self.shared.notifications.clone();
-        let entries = notifications.read(cx).rows_where(|entry| entry.read);
-        withdraw_shown(notifications.read(cx).chain(), entries.iter());
-        notifications.update(cx, |notifications, cx| notifications.clear_read(cx));
+        let cleared = notifications.update(cx, |notifications, cx| notifications.clear_read(cx));
+        withdraw_shown(notifications.read(cx).chain(), cleared, cx);
     }
 
     /// A link, read as every shell reads it (`Rail::opening`): this chain's
@@ -2869,7 +2875,9 @@ impl Root {
                 home.child(TextInput::element(&self.search_keys))
             }),
             Tab::Notifications => {
-                let listed = self.notices.read(cx).listed();
+                let notifications = self.shared.notifications.clone();
+                let listed =
+                    (self.notices).update(cx, |notices, cx| notices.listed(notifications.read(cx)));
                 home::notifications(&shown.heading, listed, palette, window, cx)
             }
             Tab::Account => {
@@ -4529,20 +4537,11 @@ mod tests {
         );
     }
 
-    /// A pushed notice's row read or cleared in the Notifications tab takes
-    /// the OS's copy out of its list, so the next read of the list (each
-    /// return to the front) does not log it again: "Clear read" takes the
-    /// read ones (read elsewhere: its program saw it), a row opened and
-    /// "Mark all read" take theirs as they are read.
-    #[gpui_kit::test]
-    fn a_row_read_or_cleared_here_leaves_the_os_list_too(cx: &mut TestAppContext) {
+    fn phone_on_garage(cx: &mut TestAppContext) -> (Entity<Root>, Shared, &mut VisualTestContext) {
         use ducktape_host::session::SessionState;
         let (root, _, cx) = phone(cx);
         let shared = root.read_with(cx, |root, _| root.shared.clone());
         shared.net.network.bind_for_test("garage#1");
-        let chain = shared
-            .notifications
-            .read_with(cx, |it, _| it.chain().to_owned());
         ducktape_host::runtime::seat_for_test(&shared.net.network, PROGRAM, 320);
         shared.rail.update(cx, |rail, cx| {
             rail.read_off(Roster::listing(&[PROGRAM]), cx)
@@ -4556,9 +4555,35 @@ mod tests {
             session.seed(state, cx);
         });
         crate::os::WITHDRAWN.with(|withdrawn| withdrawn.borrow_mut().clear());
+        (root, shared, cx)
+    }
+
+    fn os_lists(tag: &str, at: i64, cx: &mut VisualTestContext) {
+        let payload = serde_json::json!({
+            "kind": "notice", "chain": "garage#1", "program": PROGRAM, "tag": tag,
+            "title": tag, "body": "said", "link": "",
+        });
+        let notice = crate::os::OsNotice::of(&payload.to_string(), at, false, false);
+        cx.update(|_, cx| os_notice(notice.expect("a notice"), cx));
+    }
+
+    /// A pushed notice's row read or cleared in the Notifications tab takes
+    /// the OS's copy out of its list, so the next read of the list (each
+    /// return to the front) does not log it again: "Clear read" takes the
+    /// read ones (read elsewhere: its program saw it), a row opened and
+    /// "Mark all read" take theirs as they are read.
+    #[gpui_kit::test]
+    fn a_row_read_or_cleared_here_leaves_the_os_list_too(cx: &mut TestAppContext) {
+        let (root, shared, cx) = phone_on_garage(cx);
         // the OS's list: what it shows, by its banner tag
         let list = [("room", 100), ("desk", 110), ("hall", 120)];
-        let withdrawn = || crate::os::WITHDRAWN.with(|withdrawn| withdrawn.borrow().clone());
+        let withdrawn = || -> Vec<(String, String)> {
+            let of = |(chain, tags): &(String, Vec<String>)| {
+                let under = tags.iter().map(|tag| (chain.clone(), tag.clone()));
+                under.collect::<Vec<_>>()
+            };
+            crate::os::WITHDRAWN.with(|withdrawn| withdrawn.borrow().iter().flat_map(of).collect())
+        };
         let read_list = |cx: &mut VisualTestContext| {
             let withdrawn = withdrawn();
             for (tag, at) in list {
@@ -4566,12 +4591,7 @@ mod tests {
                 if withdrawn.contains(&("garage#1".to_owned(), tag.clone())) {
                     continue;
                 }
-                let payload = serde_json::json!({
-                    "kind": "notice", "chain": "garage#1", "program": PROGRAM, "tag": tag,
-                    "title": tag, "body": "said", "link": "",
-                });
-                let notice = crate::os::OsNotice::of(&payload.to_string(), at, false, false);
-                cx.update(|_, cx| os_notice(notice.expect("a notice"), cx));
+                os_lists(&tag, at, cx);
             }
             run_out(cx);
             let entries = shared
@@ -4582,11 +4602,6 @@ mod tests {
                 .map(|entry| (entry.tag.clone(), entry.read))
                 .collect::<Vec<_>>()
         };
-        let click = |id: &'static str, cx: &mut VisualTestContext| {
-            let at = cx.debug_bounds(id).expect(id);
-            cx.simulate_click(at.center(), gpui_kit::Modifiers::none());
-            run_out(cx);
-        };
         let unread = |tag: &str| (tag.to_owned(), false);
         assert_eq!(
             read_list(cx),
@@ -4596,7 +4611,7 @@ mod tests {
         let center = shared
             .notifications
             .read_with(cx, |it, _| it.center().clone());
-        center.lock().read_tag(&chain, PROGRAM, "room");
+        center.lock().read_tag("garage#1", PROGRAM, "room");
         shared.notifications.update(cx, |it, cx| _ = it.refresh(cx));
         click("tab/notifications", cx);
         click("notifications/clear-read", cx);
@@ -4631,6 +4646,29 @@ mod tests {
             [],
             "read and cleared, then back from the OS's list"
         );
+    }
+
+    #[gpui_kit::test]
+    fn all_marked_read_asks_the_os_for_its_list_once(cx: &mut TestAppContext) {
+        let (_, shared, cx) = phone_on_garage(cx);
+        let tags: Vec<String> = (0..40).map(|row| format!("{PROGRAM}/room-{row}")).collect();
+        for (at, tag) in (100..).zip(&tags) {
+            os_lists(tag, at, cx);
+        }
+        run_out(cx);
+        click("tab/notifications", cx);
+        click("notifications/mark-all", cx);
+        let unread = shared
+            .notifications
+            .read_with(cx, |it, _| it.rows_where(|entry| !entry.read));
+        assert!(unread.is_empty());
+        let mut asked = crate::os::WITHDRAWN.with(|withdrawn| withdrawn.borrow().clone());
+        assert_eq!(asked.len(), 1, "one question for each row: {asked:?}");
+        let (chain, mut taken) = asked.remove(0);
+        taken.sort();
+        let mut tags = tags;
+        tags.sort();
+        assert_eq!((chain.as_str(), taken), ("garage#1", tags));
     }
 
     fn sidebar_role(shared: &Shared, program: &'static str, cx: &mut VisualTestContext) {

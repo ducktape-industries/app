@@ -106,21 +106,21 @@ pub fn follow(inbound: Inbound) {
             if let (Some(chain), Some(tag)) = (text(&said, "chain"), text(&said, "tag"))
                 && crate::os::bannered(&chain, &tag)
             {
-                withdraw(&chain, &tag);
+                withdraw(&chain, &[tag]);
             }
         });
     workers.set_onmessage(Some(heard.as_ref().unchecked_ref()));
     heard.forget();
 }
 
-/// Takes down what a push worker showed of `chain` about `tag`, a notice's own or its place's.
-pub fn withdraw(chain: &str, tag: &str) {
+/// Takes down what a push worker showed of `chain` about any of `tags`, each a notice's own or its place's.
+pub fn withdraw(chain: &str, tags: &[String]) {
     let Some(workers) = workers() else {
         return;
     };
-    let (chain, tag) = (chain.to_owned(), tag.to_owned());
+    let (chain, tags) = (chain.to_owned(), tags.to_vec());
     wasm_bindgen_futures::spawn_local(async move {
-        if let Err(error) = withdrawn(&workers, &chain, &tag).await {
+        if let Err(error) = withdrawn(&workers, &chain, &tags).await {
             web_sys::console::error_2(&"a pushed notice stays up".into(), &error);
         }
     });
@@ -129,13 +129,13 @@ pub fn withdraw(chain: &str, tag: &str) {
 async fn withdrawn(
     workers: &ServiceWorkerContainer,
     chain: &str,
-    tag: &str,
+    tags: &[String],
 ) -> Result<(), JsValue> {
     for registered in registrations(workers).await? {
         let shown = JsFuture::from(registered.get_notifications()?).await?;
         for standing in js_sys::Array::from(&shown).iter() {
             let standing: Notification = standing.unchecked_into();
-            if is_about(&standing.data(), chain, tag) {
+            if is_about(&standing.data(), chain, tags) {
                 standing.close();
             }
         }
@@ -143,9 +143,9 @@ async fn withdrawn(
     Ok(())
 }
 
-fn is_about(shown: &JsValue, chain: &str, tag: &str) -> bool {
-    let is = |name: &str, value: &str| text(shown, name).as_deref() == Some(value);
-    is("chain", chain) && !tag.is_empty() && (is("tag", tag) || is("group", tag))
+fn is_about(shown: &JsValue, chain: &str, tags: &[String]) -> bool {
+    let named = |name: &str| text(shown, name).is_some_and(|value| tags.contains(&value));
+    text(shown, "chain").as_deref() == Some(chain) && (named("tag") || named("group"))
 }
 
 fn text(of: &JsValue, name: &str) -> Option<String> {
@@ -299,12 +299,20 @@ mod tests {
         let pushed = shown(
             r#"{"chain":"net#1","tag":"chat/message/7","group":"chat/room","id":"net#1/61"}"#,
         );
-        assert!(super::is_about(&pushed, "net#1", "chat/message/7"));
-        assert!(super::is_about(&pushed, "net#1", "chat/room"));
-        assert!(!super::is_about(&pushed, "net#1", "chat/message/8"));
-        assert!(!super::is_about(&pushed, "other#2", "chat/message/7"));
+        let about = |shown: &JsValue, chain: &str, tags: &[&str]| {
+            let tags: Vec<String> = tags.iter().map(|tag| (*tag).to_owned()).collect();
+            super::is_about(shown, chain, &tags)
+        };
+        assert!(about(&pushed, "net#1", &["chat/message/7"]));
+        assert!(about(&pushed, "net#1", &["chat/message/8", "chat/room"]));
+        assert!(!about(
+            &pushed,
+            "net#1",
+            &["chat/message/8", "chat/message/9"]
+        ));
+        assert!(!about(&pushed, "other#2", &["chat/message/7"]));
         let ring = shown(r#"{"chain":"net#1","tag":"","group":"","id":"net#1/62"}"#);
-        assert!(!super::is_about(&ring, "net#1", ""));
-        assert!(!super::is_about(&JsValue::NULL, "net#1", "chat/room"));
+        assert!(!about(&ring, "net#1", &[""]));
+        assert!(!about(&JsValue::NULL, "net#1", &["chat/room"]));
     }
 }

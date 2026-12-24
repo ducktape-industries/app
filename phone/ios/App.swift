@@ -323,11 +323,11 @@ final class Ring: NSObject, PKPushRegistryDelegate, CXProviderDelegate, UNUserNo
     }
   }
 
-  /// `chain`'s notices under `tag`, or in the group `tag`: read or cleared in the app, or seen by their program there.
-  static func withdraw(_ chain: String, _ tag: String) {
-    takeDown {
-      $0["chain"] as? String == chain && ($0["tag"] as? String == tag || $0["group"] as? String == tag)
-    }
+  /// `chain`'s notices under any of `tags`, or in a group any of them names: read or cleared in the app, or seen by
+  /// their program there.
+  static func withdraw(_ chain: String, _ tags: Set<String>) {
+    let named = { (it: Any?) in (it as? String).map(tags.contains) ?? false }
+    takeDown { $0["chain"] as? String == chain && (named($0["tag"]) || named($0["group"])) }
   }
 
   /// `notice` to Rust (`ducktape_phone_notice`), its payload as JSON; one that is no program's notice (no carrier's
@@ -674,11 +674,12 @@ public func ducktapePhoneSpeaks(_ korean: UInt8) {
   }
 }
 
-/// `chain`'s notices under `tag` out of the OS's list (Rust: their row read or cleared, or their program saw them), this
-/// phone's own banners with them. Any thread.
-@_cdecl("ducktape_phone_withdraw_notice")
-public func ducktapePhoneWithdrawNotice(_ chain: UnsafePointer<CChar>, _ tag: UnsafePointer<CChar>) {
-  Ring.withdraw(String(cString: chain), String(cString: tag))
+/// `chain`'s notices under any of `tags` (a JSON array) out of the OS's list (Rust: their rows read or cleared, or their
+/// programs saw them), this phone's own banners with them. Any thread.
+@_cdecl("ducktape_phone_withdraw_notices")
+public func ducktapePhoneWithdrawNotices(_ chain: UnsafePointer<CChar>, _ tags: UnsafePointer<CChar>) {
+  guard let tags = try? JSONDecoder().decode(Set<String>.self, from: Data(String(cString: tags).utf8)) else { return }
+  Ring.withdraw(String(cString: chain), tags)
 }
 
 /// The ring or the notice `id` is over (Rust: its network said so, or a push did); `tag` this phone's own banner of it,

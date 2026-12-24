@@ -832,8 +832,9 @@ pub trait Banners: Send + Sync {
     /// its chain and tag ([`Notice::chain`]): two listed networks'
     /// programs may raise one tag.
     fn post(&self, notice: &Notice, click: Option<Click>) -> bool;
-    /// Takes down the banner standing under `tag` on `chain`.
-    fn withdraw(&self, chain: &str, tag: &str);
+    /// Takes down the banners standing under each of `tags` on `chain`: one question to an OS that
+    /// answers with every notice it shows, however many tags.
+    fn withdraw(&self, chain: &str, tags: &[String]);
 }
 
 /// The software keyboard a focused field wants.
@@ -1362,11 +1363,12 @@ pub mod testing {
             false
         }
 
-        fn withdraw(&self, chain: &str, tag: &str) {
+        fn withdraw(&self, chain: &str, tags: &[String]) {
+            let withdrawn = tags.iter().map(|tag| (chain.to_owned(), tag.clone()));
             WITHDRAWN
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .push((chain.to_owned(), tag.to_owned()));
+                .extend(withdrawn);
         }
     }
 

@@ -34,12 +34,13 @@ fn keep(view: &mut View, place: &methods::ReadPlace) -> Option<bool> {
     }
     let chain = view.connection.chain.clone();
     let read = super::super::notify::center().lock().shown(&chain, place);
-    if let Some(banners) = &read {
-        super::super::notify::conversation_read(view, &place.conversation, banners);
-        view.intents.push(Intent::Notified);
-        places_moved(&chain);
-    }
-    Some(read.is_some())
+    let Some(banners) = read else {
+        return Some(false);
+    };
+    super::super::notify::conversation_read(view, &place.conversation, banners);
+    view.intents.push(Intent::Notified);
+    places_moved(&chain);
+    Some(true)
 }
 
 pub(in crate::runtime) fn places_moved(chain: &str) {

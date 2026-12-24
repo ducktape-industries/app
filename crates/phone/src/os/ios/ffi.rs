@@ -57,9 +57,9 @@
 //!   thread else.
 //! - `ducktape_phone_call_failed(id)`: the ring answered here did not open.
 //!   Any thread.
-//! - `ducktape_phone_withdraw_notice(chain, tag)`: `chain`'s notices under
-//!   `tag` out of the OS's list, this phone's own banners with them. Any
-//!   thread.
+//! - `ducktape_phone_withdraw_notices(chain, tags)`: `chain`'s notices under
+//!   any of `tags` (a JSON array) out of the OS's list, this phone's own
+//!   banners with them. Any thread.
 //! - `ducktape_phone_show(json)`: a push read again (`os::show`), in the
 //!   place of its first words. Any thread.
 //! - `ducktape_phone_sent(id, title, why)`: the words typed on the notice
@@ -225,7 +225,7 @@ pub extern "C" fn ducktape_phone_keep_shows(ticket: u64) -> u8 {
 unsafe extern "C" {
     fn ducktape_phone_over(id: *const c_char, tag: *const c_char);
     fn ducktape_phone_call_failed(id: *const c_char);
-    fn ducktape_phone_withdraw_notice(chain: *const c_char, tag: *const c_char);
+    fn ducktape_phone_withdraw_notices(chain: *const c_char, tags: *const c_char);
     fn ducktape_phone_show(json: *const c_char);
     fn ducktape_phone_sent(id: *const c_char, title: *const c_char, why: *const c_char);
     fn ducktape_phone_allow_notices();
@@ -247,10 +247,10 @@ fn over(id: &str, tag: &str) {
     }
 }
 
-pub(crate) fn withdraw_notice(chain: &str, tag: &str) {
-    if let (Some(chain), Some(tag)) = (text(chain), text(tag)) {
+pub(crate) fn withdraw_notices(chain: &str, tags: &str) {
+    if let (Some(chain), Some(tags)) = (text(chain), text(tags)) {
         // SAFETY: a Swift `@_cdecl` entry taking C strings alive for the call, any thread.
-        unsafe { ducktape_phone_withdraw_notice(chain.as_ptr(), tag.as_ptr()) }
+        unsafe { ducktape_phone_withdraw_notices(chain.as_ptr(), tags.as_ptr()) }
     }
 }
 

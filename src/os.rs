@@ -20,7 +20,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
 // Each platform module exposes `post(&Notice, click: Option<Click>) -> raised`,
-// `withdraw(chain, tag)` and `withdraw_host()`. All block on OS calls; a view's run
+// `withdraw(chain, tags)` and `withdraw_host()`. All block on OS calls; a view's run
 // only through `notify::in_order` under the view's program, on the blocking
 // pool, and the host's on a thread of their own, in the order they were asked:
 // macOS holds the first until the person allows notices. A click on a banner
@@ -375,7 +375,7 @@ impl Banners for DesktopBanners {
         platform::post(notice, click)
     }
 
-    fn withdraw(&self, chain: &str, tag: &str) {
-        platform::withdraw(chain, tag)
+    fn withdraw(&self, chain: &str, tags: &[String]) {
+        platform::withdraw(chain, tags)
     }
 }

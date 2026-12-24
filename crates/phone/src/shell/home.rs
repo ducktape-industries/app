@@ -26,6 +26,7 @@ use gpui_kit::{
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 use view_wire::manifest::Place;
 
@@ -925,12 +926,13 @@ enum Listed {
     ClearRead,
 }
 
-/// The Notifications tab's list and its unread count: the centre's rows as last read, at the rev
-/// read.
+/// The Notifications tab's list and its unread count: the centre's rows, shared with it, as they
+/// were when the tab last drew. They are taken in as it draws and at no other time, so a centre that
+/// moves often, or while another screen is up, costs that screen nothing.
 pub(super) struct Notices {
     pub(super) state: ListState,
     read_at: Option<EntriesRev>,
-    entries: Vec<Entry>,
+    entries: Vec<Arc<Entry>>,
     unread: usize,
     listed: Vec<Listed>,
     emptied: Option<Emptied>,
@@ -962,22 +964,19 @@ impl Default for Notices {
 
 impl Notices {
     pub(super) fn following(notifications: &Entity<Notifications>, cx: &mut Context<Self>) -> Self {
-        let mut notices = Self::default();
-        notices.follow(notifications.read(cx));
-        notices._following = Some([
-            cx.subscribe(notifications, |notices, _, cleared: &Cleared, cx| {
-                notices.cleared(cleared, cx)
-            }),
-            cx.observe(notifications, |notices, notifications, cx| {
-                if notices.follow(notifications.read(cx)) {
-                    cx.notify();
-                }
-            }),
-        ]);
-        notices
+        Self {
+            _following: Some([
+                cx.subscribe(notifications, |notices, _, cleared: &Cleared, cx| {
+                    notices.cleared(cleared, cx)
+                }),
+                cx.observe(notifications, |_, _, cx| cx.notify()),
+            ]),
+            ..Self::default()
+        }
     }
 
-    pub(super) fn listed(&self) -> (usize, Listing) {
+    pub(super) fn listed(&mut self, notifications: &Notifications) -> (usize, Listing) {
+        self.follow(notifications);
         let listing = match self.entries.is_empty() {
             true => Listing::Empty(self.emptied.clone()),
             false => Listing::Rows(self.state.clone()),
@@ -995,10 +994,10 @@ impl Notices {
         }
     }
 
-    fn follow(&mut self, notifications: &Notifications) -> bool {
+    fn follow(&mut self, notifications: &Notifications) {
         let rev = notifications.entries_rev();
         if self.read_at.as_ref() == Some(rev) {
-            return false;
+            return;
         }
         self.read_at = Some(rev.clone());
         let entries = notifications.rows_where(|_| true);
@@ -1012,33 +1011,54 @@ impl Notices {
         let kept = kept_in_order(&self.listed, &listed);
         let mut was_kept = vec![false; self.listed.len()];
         let mut is_kept = vec![false; listed.len()];
-        for &(was, is) in &kept {
+        let mut is_drawn_alike = vec![true; listed.len()];
+        for (was, is) in kept {
             (was_kept[was], is_kept[is]) = (true, true);
+            let of_a_row = self.entries.get(was).zip(entries.get(is));
+            is_drawn_alike[is] = of_a_row.is_none_or(|(was, is)| Arc::ptr_eq(was, is));
         }
         let at_newest = self.state.logical_scroll_top() == ListOffset::default();
-        for gone in unkept_runs(&was_kept).into_iter().rev() {
+        for gone in runs_without(&was_kept).into_iter().rev() {
             self.state.splice(gone, 0);
         }
-        for came in unkept_runs(&is_kept) {
+        for came in runs_without(&is_kept) {
             self.state.splice(came.start..came.start, came.len());
         }
         if at_newest {
             self.state.scroll_to(ListOffset::default());
         }
-        for (was, is) in kept {
-            if self.entries.get(was) != entries.get(is) {
-                self.state.remeasure_items(is..is + 1);
-            }
+        for changed in runs_without(&is_drawn_alike) {
+            self.state.remeasure_items(changed);
         }
         if !entries.is_empty() {
             self.emptied = None;
         }
         (self.entries, self.listed) = (entries, listed);
-        true
     }
 }
 
+fn alike<'a>(was: impl Iterator<Item = &'a Listed>, is: impl Iterator<Item = &'a Listed>) -> usize {
+    was.zip(is).take_while(|(was, is)| was == is).count()
+}
+
+/// The items of `was` that stand in `is` in the same order, by where each stood and stands: the most
+/// there are. Only what lies between the ends the two share is searched.
 fn kept_in_order(was: &[Listed], is: &[Listed]) -> Vec<(usize, usize)> {
+    let head = alike(was.iter(), is.iter());
+    let (was_after, is_after) = (&was[head..], &is[head..]);
+    let tail = alike(was_after.iter().rev(), is_after.iter().rev());
+    let (was_tail, is_tail) = (was.len() - tail, is.len() - tail);
+    let between = longest_in_order(&was[head..was_tail], &is[head..is_tail]);
+    let between = between.into_iter().map(|(was, is)| (head + was, head + is));
+    let ends = (0..tail).map(|at| (was_tail + at, is_tail + at));
+    (0..head)
+        .map(|at| (at, at))
+        .chain(between)
+        .chain(ends)
+        .collect()
+}
+
+fn longest_in_order(was: &[Listed], is: &[Listed]) -> Vec<(usize, usize)> {
     let was_at: HashMap<Listed, usize> = was
         .iter()
         .enumerate()
@@ -1069,9 +1089,9 @@ fn kept_in_order(was: &[Listed], is: &[Listed]) -> Vec<(usize, usize)> {
     kept
 }
 
-fn unkept_runs(kept: &[bool]) -> Vec<Range<usize>> {
+fn runs_without(marked: &[bool]) -> Vec<Range<usize>> {
     let mut runs: Vec<Range<usize>> = Vec::new();
-    for (at, _) in kept.iter().enumerate().filter(|(_, kept)| !**kept) {
+    for (at, _) in marked.iter().enumerate().filter(|(_, marked)| !**marked) {
         match runs.last_mut() {
             Some(run) if run.end == at => run.end = at + 1,
             _ => runs.push(at..at + 1),
@@ -1374,6 +1394,25 @@ mod tests {
     use ducktape_host::locale::Phrase;
     use ducktape_host::runtime::Note;
     use view_wire::manifest::Tint;
+
+    #[test]
+    fn the_rows_a_list_keeps_are_found_by_where_each_stood_and_stands() {
+        let rows = |ids: &[u64]| -> Vec<Listed> {
+            let notices = ids.iter().map(|id| Listed::Notice(*id));
+            notices.chain([Listed::ClearRead]).collect()
+        };
+        let kept = |was: &[u64], is: &[u64]| kept_in_order(&rows(was), &rows(is));
+        let all = [(0, 0), (1, 1), (2, 2), (3, 3)];
+        assert_eq!(kept(&[3, 2, 1], &[3, 2, 1]), all);
+        let came = [(0, 1), (1, 2), (2, 3), (3, 4)];
+        assert_eq!(kept(&[3, 2, 1], &[4, 3, 2, 1]), came);
+        let gone = [(0, 0), (2, 1), (3, 2)];
+        assert_eq!(kept(&[3, 2, 1], &[3, 1]), gone);
+        let climbed = [(0, 0), (1, 2), (2, 3), (4, 4), (5, 5)];
+        assert_eq!(kept(&[5, 4, 3, 2, 1], &[5, 2, 4, 3, 1]), climbed);
+        assert_eq!(kept(&[], &[1]), [(0, 1)]);
+        assert_eq!(kept_in_order(&rows(&[1]), &[]), []);
+    }
 
     #[test]
     fn the_dock_draws_the_main_views_places_first_and_lights_the_one_it_shows() {

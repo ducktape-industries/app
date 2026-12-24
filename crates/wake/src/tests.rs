@@ -68,6 +68,8 @@ struct Node {
     says: tokio::sync::broadcast::Sender<Said>,
     follows: tokio::sync::Semaphore,
     down: std::sync::atomic::AtomicBool,
+    asked: Mutex<Vec<String>>,
+    held_back: tokio::sync::watch::Sender<Option<BlobId>>,
 }
 
 #[derive(Clone, Debug)]
@@ -90,6 +92,8 @@ impl Node {
             says: tokio::sync::broadcast::channel(8).0,
             follows: tokio::sync::Semaphore::new(0),
             down: false.into(),
+            asked: Mutex::default(),
+            held_back: tokio::sync::watch::channel(None).0,
         });
         let answering = node.clone();
         tokio::spawn(async move {
@@ -139,6 +143,14 @@ impl Node {
         id
     }
 
+    fn holds_back(&self, blob: BlobId) {
+        self.held_back.send_replace(Some(blob));
+    }
+
+    fn lets_go(&self) {
+        self.held_back.send_replace(None);
+    }
+
     fn comes_to(&self, change: u64) {
         self.head
             .fetch_max(change, std::sync::atomic::Ordering::SeqCst);
@@ -158,12 +170,15 @@ impl Node {
             if self.is_down() {
                 return;
             }
+            self.asked.lock().unwrap().push(path.clone());
             let answer = match path.as_str() {
                 wire::route::STATUS => abi::encode(&status()),
                 wire::route::CAPABILITIES => abi::encode(&Vec::<String>::new()),
                 wire::route::QUERY => abi::encode(&self.reply(&body)),
                 wire::route::BLOB_GET => {
                     let id: BlobId = abi::decode(&body).unwrap();
+                    let mut held_back = self.held_back.subscribe();
+                    held_back.wait_for(|held| *held != Some(id)).await.unwrap();
                     abi::encode(&self.blobs.lock().unwrap().get(&id).cloned())
                 }
                 other => panic!("nothing asks {other}"),
@@ -739,30 +754,33 @@ async fn a_message_is_drawn_by_who_said_it_where_and_with_what() {
     let made = [&drawn.by, &drawn.room, &drawn.text, &drawn.answers];
     assert_eq!(made, ["5", "#design", "is this ready?", "yes"]);
 
-    assert_eq!(
-        who(&items, CHAIN, 5).await,
-        None,
-        "its network knows nobody"
-    );
+    let folder = tempfile::tempdir().unwrap();
+    let kept = |name: &str| std::fs::read(folder.path().join(name)).unwrap();
+    let last = stood(&items, &push, folder.path()).await.pop().unwrap();
+    assert_eq!((&last.said, &last.who), (&drawn, &None), "nobody is known");
+    assert_eq!(kept(&last.picture), b"half a duck, and the rest");
+
     let user = identity::Control::User { keys: Vec::new() };
     node.knows(5, "ada", user);
-    let ada = who(&items, CHAIN, 5).await.unwrap();
+    let last = stood(&items, &push, folder.path()).await.pop().unwrap();
+    let ada = last.who.clone().unwrap();
     assert_eq!((ada.name.as_str(), ada.agent), ("ada", false));
+    assert_eq!(kept(&ada.picture), b"ada");
 
-    let folder = tempfile::tempdir().unwrap();
-    let read = async |spelled: &str| {
-        let name = picture(&items, CHAIN, spelled, folder.path()).await?;
-        Some(std::fs::read(folder.path().join(name)).unwrap())
-    };
-    assert_eq!(read(&ada.face).await.unwrap(), b"ada");
-    assert_eq!(
-        read(&drawn.picture).await.unwrap(),
-        b"half a duck, and the rest"
-    );
     node.blobs.lock().unwrap().clear();
-    assert_eq!(read(&ada.face).await.unwrap(), b"ada", "read once more");
-    let gone = pictures::spelled(&[photo[1]]);
-    assert_eq!(read(&gone).await, None);
+    let again = stood(&items, &push, folder.path()).await.pop().unwrap();
+    assert_eq!(again, last, "a picture kept here was read once more");
+    let missing = Drawn {
+        picture: Some(Picture {
+            content_type: "image/png".into(),
+            size: 12,
+            chunks: vec![photo[1]],
+        }),
+        ..said()
+    };
+    node.says(43, message(true, Some(words()), Some(missing)));
+    let last = stood(&items, &push, folder.path()).await.pop().unwrap();
+    assert_eq!((last.who, last.picture.as_str()), (Some(ada), ""));
     let files = std::fs::read_dir(folder.path()).unwrap().count();
     assert_eq!(files, 2, "a picture not read whole was left there");
 
@@ -781,15 +799,95 @@ async fn a_message_is_drawn_by_who_said_it_where_and_with_what() {
 #[tokio::test]
 async fn a_blob_that_is_not_what_its_name_says_is_no_picture() {
     let node = Node::started().await;
-    let items = enrolled_at(&node.url).await;
     let asked = node.holds(b"ada");
     let eve = node.holds(b"eve");
     let other = node.blobs.lock().unwrap().remove(&eve);
     node.blobs.lock().unwrap().insert(asked, other.unwrap());
     let folder = tempfile::tempdir().unwrap();
     let spelled = pictures::spelled(&[asked]);
-    let read = picture(&items, CHAIN, &spelled, folder.path()).await;
+    let client = Client::new(node.url.clone());
+    let read = pictures::kept(&client, folder.path(), &spelled).await;
     assert_eq!(read, None);
+}
+
+async fn stood(items: &dyn Items, push: &str, folder: &Path) -> Vec<super::Message> {
+    let stood = RefCell::new(Vec::new());
+    let stands = |message: &super::Message| stood.borrow_mut().push(message.clone());
+    super::message(items, push, "en", folder, &stands).await;
+    stood.into_inner()
+}
+
+#[tokio::test]
+async fn who_said_a_message_stands_while_its_picture_is_still_on_its_way() {
+    let node = Node::started().await;
+    let items = enrolled_at(&node.url).await;
+    let photo = node.holds(b"a duck");
+    node.knows(5, "ada", identity::Control::User { keys: Vec::new() });
+    let said = Drawn {
+        by: Some(5),
+        room: None,
+        text: "is this ready?".into(),
+        picture: Some(Picture {
+            content_type: "image/png".into(),
+            size: 6,
+            chunks: vec![photo],
+        }),
+        answer: None,
+    };
+    node.says(43, message(true, Some(words()), Some(said)));
+    node.holds_back(photo);
+    let folder = tempfile::tempdir().unwrap();
+    let stood = RefCell::new(Vec::new());
+    let stands = |message: &super::Message| {
+        let who = message.who.clone().unwrap_or_default();
+        let face = !who.picture.is_empty();
+        if face {
+            node.lets_go();
+        }
+        let picture = !message.picture.is_empty();
+        stood.borrow_mut().push((who.name, face, picture));
+    };
+    let push = carried(43, What::Notice);
+    super::message(&items, &push, "en", folder.path(), &stands).await;
+    let parts = [
+        (String::new(), false, false),
+        ("ada".into(), false, false),
+        ("ada".into(), true, false),
+        ("ada".into(), true, true),
+    ];
+    assert_eq!(*stood.borrow(), parts);
+    let asked = node.asked.lock().unwrap();
+    let statuses = asked.iter().filter(|path| *path == wire::route::STATUS);
+    assert_eq!(statuses.count(), 1, "the node was met anew: {asked:?}");
+}
+
+#[tokio::test]
+async fn a_message_whose_network_goes_silent_stands_at_what_it_had_given() {
+    let node = Node::started().await;
+    let items = enrolled_at(&node.url).await;
+    let folder = tempfile::tempdir().unwrap();
+    let said = Drawn {
+        by: Some(5),
+        room: None,
+        text: "is this ready?".into(),
+        picture: None,
+        answer: None,
+    };
+    node.knows(5, "ada", identity::Control::User { keys: Vec::new() });
+    node.says(43, message(true, Some(words()), Some(said)));
+    let stood = RefCell::new(Vec::new());
+    let stands = |message: &super::Message| {
+        node.goes_down();
+        stood.borrow_mut().push(message.clone());
+    };
+    let push = carried(43, What::Notice);
+    super::message(&items, &push, "en", folder.path(), &stands).await;
+    let stood = stood.into_inner();
+    let [words] = stood.as_slice() else {
+        panic!("a silent network said more: {stood:?}");
+    };
+    assert_eq!(words.said.body, Spoken::as_is("is this ready?"));
+    assert_eq!((&words.who, words.picture.as_str()), (&None, ""));
 }
 
 #[tokio::test]

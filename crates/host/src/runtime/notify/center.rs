@@ -274,9 +274,9 @@ pub struct EntriesRev {
 #[derive(Default)]
 pub struct Center {
     chains: HashMap<String, Log>,
-    device: Vec<Entry>,
+    device: Vec<Arc<Entry>>,
     device_log: Option<PathBuf>,
-    device_kept: Arc<Mutex<Vec<Entry>>>,
+    device_kept: Arc<Mutex<Vec<Arc<Entry>>>>,
     /// The window in front, the chain it shows, the view focused in it and the item that view shows.
     pub front: Option<(WindowKey, String, &'static str, Option<String>)>,
     /// The chain the console shows, in front or not; none where notices open in no console.
@@ -357,7 +357,7 @@ impl Center {
         self.chains.entry(chain.to_owned()).or_default()
     }
 
-    fn rows_of(&self, chain: &str) -> impl DoubleEndedIterator<Item = &Entry> {
+    fn rows_of(&self, chain: &str) -> impl DoubleEndedIterator<Item = &Arc<Entry>> {
         (self.chains.get(chain).into_iter()).flat_map(|log| log.rows.iter())
     }
 
@@ -591,11 +591,14 @@ impl Center {
         let says = |entry: &Entry| worded_as(entry, notice, chain);
         let log = self.log_of(chain);
         let message = message_of(&notice.link).is_some();
-        let row = match message {
-            true => log.rows.message(program, tag, &notice.link),
-            false => log.rows.last(|entry| {
-                entry.posted_by(program) && entry.tag == tag && (!tag.is_empty() || says(entry))
-            }),
+        let row = match (message, tag.is_empty()) {
+            (true, _) => log.rows.message(program, tag, &notice.link),
+            (false, true) => (log.rows)
+                .last(|entry| entry.posted_by(program) && entry.tag.is_empty() && says(entry)),
+            (false, false) => (log.rows.under_tag(tag))
+                .filter(|entry| entry.posted_by(program))
+                .last()
+                .map(|entry| entry.id),
         };
         let logged = row.filter(|&id| {
             let row = log.rows.get(id);
@@ -657,7 +660,7 @@ impl Center {
                 last.map_or(DEVICE_ROW_ID_BIT | 1, |id| id + 1)
             }
         };
-        self.device.push(Entry {
+        self.device.push(Arc::new(Entry {
             id,
             program: HOST.to_owned(),
             view: "Ducktape".to_owned(),
@@ -670,7 +673,7 @@ impl Center {
             read: false,
             own: Some((title, body)),
             ..Entry::default()
-        });
+        }));
         self.device_moved();
     }
 
@@ -699,8 +702,9 @@ impl Center {
     }
 
     /// Newest first: `chain`'s rows and the device's, merged by when they
-    /// came (each log in its own order).
-    pub fn entries(&self, chain: &str) -> impl Iterator<Item = &Entry> {
+    /// came (each log in its own order). A reader keeps a row by sharing
+    /// it: one that changed is another from then on.
+    pub fn entries(&self, chain: &str) -> impl Iterator<Item = &Arc<Entry>> {
         let mut chain = self.rows_of(chain).rev().peekable();
         let mut device = self.device.iter().rev().peekable();
         std::iter::from_fn(move || {
@@ -779,7 +783,7 @@ impl Center {
         let entry = match of_device {
             true => {
                 let entry = self.device.iter_mut().find(|entry| entry.id == id)?;
-                entry.read = true;
+                Arc::make_mut(entry).read = true;
                 entry.clone()
             }
             false => {
@@ -803,7 +807,7 @@ impl Center {
                 self.flush_chain(chain);
             }
         }
-        Some(entry)
+        Some(Arc::unwrap_or_clone(entry))
     }
 
     /// `program` says the reader has seen what it posted under `tag` on
@@ -815,12 +819,11 @@ impl Center {
             return false;
         };
         log.until.remove(&format!("{program}/{tag}"));
-        let changed = log.rows.update(|entry| {
-            let posted = entry.posted_by(program);
-            let under_tag = !tag.is_empty() && posted && entry.tag == tag;
-            let unseen = !entry.read || entry.waiting;
-            marked_seen(entry, under_tag && unseen)
-        });
+        let posted: Vec<u64> = (log.rows.under_tag(tag))
+            .filter(|entry| entry.posted_by(program))
+            .map(|entry| entry.id)
+            .collect();
+        let changed = log.rows.see_each(posted);
         if changed {
             self.touch();
         }
@@ -833,19 +836,14 @@ impl Center {
         let Some(log) = self.chains.get_mut(chain) else {
             return (Vec::new(), false);
         };
-        let (mut programs, mut filed) = (BTreeSet::new(), Vec::new());
-        let changed = log.rows.update(|entry| {
-            let from_it = entry.filing() == Filing::Attributed && entry.tag == tag;
-            if from_it {
-                programs.insert(entry.program.clone());
-                filed.push(entry.id);
-            }
-            let unseen = !entry.read || entry.waiting;
-            marked_seen(entry, from_it && unseen)
-        });
-        for row in filed {
-            log.rows.forget_alerts_if_read(row);
+        let (programs, filed): (BTreeSet<String>, Vec<u64>) = (log.rows.under_tag(tag))
+            .filter(|entry| entry.filing() == Filing::Attributed)
+            .map(|entry| (entry.program.clone(), entry.id))
+            .unzip();
+        for row in &filed {
+            log.rows.forget_alerts(*row);
         }
+        let changed = log.rows.see_each(filed);
         for program in &programs {
             log.until.remove(&format!("{program}/{tag}"));
         }
@@ -861,15 +859,12 @@ impl Center {
         let Some(log) = self.chains.get_mut(chain) else {
             return Vec::new();
         };
-        let mut tags = Vec::new();
-        log.rows.update(|entry| {
-            let unseen = !entry.read || entry.waiting;
-            let posted_unseen = entry.posted_by(program) && unseen;
-            if posted_unseen {
-                tags.push(entry.tag.clone());
-            }
-            marked_seen(entry, posted_unseen)
-        });
+        let unseen = |entry: &Entry| !entry.read || entry.waiting;
+        let (tags, posted): (Vec<String>, Vec<u64>) = (log.rows.iter())
+            .filter(|entry| entry.posted_by(program) && unseen(entry))
+            .map(|entry| (entry.tag.clone(), entry.id))
+            .unzip();
+        log.rows.see_each(posted);
         for tag in &tags {
             log.until.remove(&format!("{program}/{tag}"));
         }
@@ -1030,17 +1025,22 @@ impl Center {
         (counts, moves)
     }
 
-    pub fn mark_all_read(&mut self, chain: &str) {
-        if let Some(log) = self.chains.get_mut(chain) {
-            log.mark_all_read();
+    /// Every row of `chain`'s and the device's read. The chain's it read.
+    pub fn mark_all_read(&mut self, chain: &str) -> Vec<Arc<Entry>> {
+        let log = self.chains.get_mut(chain);
+        let read = log.map(Log::mark_all_read).unwrap_or_default();
+        for entry in self.device.iter_mut().filter(|entry| !entry.read) {
+            Arc::make_mut(entry).read = true;
         }
-        self.device.iter_mut().for_each(|entry| entry.read = true);
         self.touch();
         self.flush_chain(chain);
         self.device_moved();
+        read
     }
 
-    pub fn clear_read(&mut self, chain: &str) -> Vec<Entry> {
+    /// The rows the person is done with taken out, `chain`'s and the
+    /// device's: those, newest first.
+    pub fn clear_read(&mut self, chain: &str) -> Vec<Arc<Entry>> {
         let goes = |entry: &Entry| entry.read && !entry.waiting;
         let gone = (self.entries(chain).filter(|entry| goes(entry)))
             .cloned()
@@ -1168,13 +1168,13 @@ impl Center {
         self.in_turn(&name, move || save.land());
     }
 
-    fn save_device(&self, path: PathBuf, entries: Vec<Entry>) {
+    fn save_device(&self, path: PathBuf, entries: Vec<Arc<Entry>>) {
         let name = path.to_string_lossy().into_owned();
         let device_kept = self.device_kept.clone();
         self.in_turn(&name, move || async move {
             let before = std::mem::replace(&mut *lock(&device_kept), entries.clone());
             let landing = crate::disk::change(&path, move |bytes| {
-                let mut kept: Vec<Entry> = match bytes {
+                let mut kept: Vec<Arc<Entry>> = match bytes {
                     Some(bytes) => {
                         serde_json::from_slice(bytes).map_err(crate::disk::unreadable)?
                     }
@@ -1205,7 +1205,7 @@ impl Center {
 
 /// What this instance changed in the device's rows since `before`, made in the rows `kept` now holds, each found by the
 /// tag it stands under.
-fn merge_device(kept: &mut Vec<Entry>, before: &[Entry], now: &[Entry]) {
+fn merge_device(kept: &mut Vec<Arc<Entry>>, before: &[Arc<Entry>], now: &[Arc<Entry>]) {
     let stands = |entry: &Entry| now.iter().any(|row| row.tag == entry.tag);
     let withdrawn: Vec<&str> = (before.iter())
         .filter(|row| !stands(row))
@@ -1217,26 +1217,19 @@ fn merge_device(kept: &mut Vec<Entry>, before: &[Entry], now: &[Entry]) {
         kept.retain(|other| other.tag != row.tag);
         let taken = kept.iter().any(|other| other.id == row.id);
         if taken {
-            row.id = kept.iter().map(|other| other.id).max().unwrap_or(row.id) + 1;
+            let id = kept.iter().map(|other| other.id).max().unwrap_or(row.id) + 1;
+            Arc::make_mut(&mut row).id = id;
         }
         kept.push(row);
     }
     kept.sort_by_key(|row| row.at);
 }
 
-fn lock(kept: &Mutex<Vec<Entry>>) -> MutexGuard<'_, Vec<Entry>> {
+fn lock(kept: &Mutex<Vec<Arc<Entry>>>) -> MutexGuard<'_, Vec<Arc<Entry>>> {
     kept.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-fn marked_seen(entry: &mut Entry, seen: bool) -> bool {
-    if seen {
-        entry.read = true;
-        entry.waiting = false;
-    }
-    seen
-}
-
-fn opened(path: &Path) -> Option<Vec<Entry>> {
+fn opened(path: &Path) -> Option<Vec<Arc<Entry>>> {
     read_log(path)
         .inspect_err(|error| {
             tracing::warn!(target: "ducktape::app", path = %path.display(), %error, "notification log unreadable, not saving over it");
@@ -1244,7 +1237,7 @@ fn opened(path: &Path) -> Option<Vec<Entry>> {
         .ok()
 }
 
-pub(super) fn read_log(path: &Path) -> std::io::Result<Vec<Entry>> {
+pub(super) fn read_log(path: &Path) -> std::io::Result<Vec<Arc<Entry>>> {
     crate::backend::read_or_set_aside(path, |bytes| serde_json::from_slice(bytes))
         .map(Option::unwrap_or_default)
 }

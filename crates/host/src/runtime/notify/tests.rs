@@ -1174,8 +1174,8 @@ fn the_hosts_rows_stand_beside_every_chains_in_a_file_of_their_own() {
     let kept = |path: &Path| {
         read_log(path)
             .unwrap()
-            .into_iter()
-            .map(|entry| entry.title)
+            .iter()
+            .map(|entry| entry.title.clone())
             .collect::<Vec<_>>()
     };
     assert_eq!(kept(&device), ["Ducktape 3 is ready."]);

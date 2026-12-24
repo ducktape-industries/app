@@ -438,8 +438,8 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     }
 
 
-    /** The shade's notices of [chain] under [tag] taken down (Rust: read or cleared, or their program saw them). Any thread. */
-    fun withdrawNotice(chain: String, tag: String) = runOnUiThread { Ring.withdraw(this, chain, tag) }
+    /** The shade's notices of [chain] under any of [tags] taken down (Rust: read or cleared, or their programs saw them). Any thread. */
+    fun withdrawNotices(chain: String, tags: String) = runOnUiThread { Ring.withdraw(this, chain, tags) }
 
     /** The app's own page in Settings, [page] its `package:` URI: where a refused camera or microphone is allowed. */
     fun openSettings(page: String) = runOnUiThread {

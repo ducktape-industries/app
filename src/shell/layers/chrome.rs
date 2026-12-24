@@ -284,12 +284,14 @@ impl Chrome {
         }))
     }
 
-    fn on_notifications(
+    fn on_notifications<Moved: 'static>(
         &self,
-        call: impl Fn(&mut Notifications, &mut Context<Notifications>) + 'static,
+        call: impl Fn(&mut Notifications, &mut Context<Notifications>) -> Moved + 'static,
     ) -> impl Fn(&mut App) + 'static {
         let notifications = self.notifications.clone();
-        move |cx| notifications.update(cx, |notifications, cx| call(notifications, cx))
+        move |cx| {
+            notifications.update(cx, |notifications, cx| call(notifications, cx));
+        }
     }
 
     fn on_windows(

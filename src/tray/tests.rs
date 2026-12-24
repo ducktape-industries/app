@@ -47,11 +47,12 @@ fn snapshot_as(account: &AccountState, entries: &[Entry], paused_until: u64, now
         network: "dognet".into(),
         ..SessionState::default()
     };
+    let entries: Vec<Arc<Entry>> = entries.iter().cloned().map(Arc::new).collect();
     Snapshot::of(&Seen {
         session: &session,
         known: &crate::shell::entities::KnownState::default(),
         account,
-        entries,
+        entries: &entries,
         paused_until,
         now,
         named: false,

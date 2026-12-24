@@ -60,7 +60,8 @@ reader key in them, which reads as the account and signs nothing for it:
 
 - **A notice** (`ios/Wake`): the push names it by number, and the extension reads it from its own network. One somebody
   said is drawn as iOS draws a message: the sender's face, their name, the room, the picture sent. Its words stand
-  first; who said them and each picture are added as they come, for iOS gives the extension some thirty seconds. One
+  first, and who said them and the picture are read side by side over the same connection (`wake::message`). iOS shows
+  it once, when all of it came or its some thirty seconds ran out, so whatever the extension waits for holds it back. One
   that takes an answer has a reply field: the app sends what is typed (`push::answer`, signed with the device's key, so
   the phone has to be unlocked), with no view of the network open. iOS starts the app for it with no window, so the
   phone's services are installed as the process starts (`os::opened`) and not with the shell. What the answer is sent

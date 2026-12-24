@@ -64,6 +64,7 @@
 //! ([`center::Center::withdraw_host`]) and leave "installed"'s. A click on
 //! the row opens Settings › Updates, as the banner's does.
 
+use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 use super::kernel::{Reads, in_order, spawn_reads, spawn_reply};
@@ -276,27 +277,30 @@ fn taken_down(posting: &Posting, program: &str, tag: &str) -> Option<bool> {
         let mut center = center().lock();
         (!posting.too_late()).then(|| center.read_tag(&posting.chain, program, tag))?
     };
-    take_down(posting, program, tag);
+    take_down(posting, [(program.to_owned(), tag.to_owned())]);
     Some(read)
 }
 
-fn take_down(posting: &Posting, program: &str, tag: &str) {
-    if tag.is_empty() {
-        return;
+/// The banners under each program's tag down: the OS is asked once of a program's, however many
+/// they are.
+fn take_down(posting: &Posting, under: impl IntoIterator<Item = (String, String)>) {
+    let mut tags_of: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (program, tag) in under.into_iter().filter(|(_, tag)| !tag.is_empty()) {
+        let banner = format!("{program}/{tag}");
+        tags_of.entry(program).or_default().push(banner);
     }
-    let tag = format!("{program}/{tag}");
-    let chain = posting.chain.clone();
-    in_order(&queue_of(program), move || banners().withdraw(&chain, &tag));
+    for (program, tags) in tags_of {
+        let chain = posting.chain.clone();
+        in_order(&queue_of(&program), move || {
+            banners().withdraw(&chain, &tags)
+        });
+    }
 }
 
-pub(super) fn conversation_read(view: &View, conversation: &str, banners: &chain_log::Banners) {
-    let posting = Posting::of(view);
-    for (program, tag) in banners {
-        take_down(&posting, program, tag);
-    }
-    if let Some(program) = chain_log::program_of(conversation) {
-        take_down(&posting, &program, conversation);
-    }
+pub(super) fn conversation_read(view: &View, conversation: &str, banners: chain_log::Banners) {
+    let group = chain_log::program_of(conversation);
+    let group = group.map(|program| (program, conversation.to_owned()));
+    take_down(&Posting::of(view), banners.into_iter().chain(group));
 }
 
 pub(super) fn session_moved(chain: &str, session: &Props) {
@@ -315,9 +319,7 @@ pub(super) fn session_moved(chain: &str, session: &Props) {
 pub(super) fn reads_taken(view: &mut View, reader: u64, taken: &methods::ReadsTaken) -> Option<()> {
     let posting = Posting::of(view);
     let banners = (center().lock()).take_reads(&posting.chain, reader, taken)?;
-    for (program, tag) in &banners {
-        take_down(&posting, program, tag);
-    }
+    take_down(&posting, banners);
     view.intents.push(Intent::Notified);
     Some(())
 }
@@ -330,12 +332,10 @@ pub(super) fn item_closed(view: &mut View, program: &str, item: &str) {
         (!posting.too_late()).then(|| center.read_all_of(&posting.chain, program, item))
     };
     let taken = taken.unwrap_or_default();
-    for (program, tag) in &taken {
-        take_down(&posting, program, tag);
-    }
     if !taken.is_empty() {
         view.intents.push(Intent::Notified);
     }
+    take_down(&posting, taken);
 }
 
 /// `notify.seen_all`: every row the view's program posted itself read, and their banners down.
@@ -351,12 +351,14 @@ fn seen_all(view: &mut View, id: u64, payload: &[u8]) {
     let Some(tags) = tags else {
         return view.refuse(id, refusal::STALE_CONNECTION, STALE);
     };
-    for tag in &tags {
-        take_down(&posting, view.program, tag);
-    }
     if !tags.is_empty() {
         view.intents.push(Intent::Notified);
     }
+    let program = view.program;
+    take_down(
+        &posting,
+        tags.into_iter().map(|tag| (program.to_owned(), tag)),
+    );
     view.done(id);
 }
 
@@ -365,9 +367,10 @@ fn withdrawn(posting: &Posting, center: &CenterHandle, tag: &str) -> Option<bool
         let mut center = center.lock();
         (!posting.too_late()).then(|| center.read_change(&posting.chain, tag))?
     };
-    for program in &programs {
-        take_down(posting, program, tag);
-    }
+    let under = programs
+        .into_iter()
+        .map(|program| (program, tag.to_owned()));
+    take_down(posting, under);
     Some(read)
 }
 
@@ -501,36 +504,42 @@ async fn named(reads: &Reads, chain: &str, source: &attribution::Source) -> Resu
     let unread = || Error::new(refusal::NODE_FAILED, UNREAD);
     let program = source.program.to_string();
     let object = &source.object;
-    let resource = conversations::Resource::new(&program, object.kind(), object.id());
-    let asked = abi::encode(&conversations::Query::Label { resource });
-    let answered = reads.read(conversations::PROGRAM, asked).await?;
-    let label = match abi::decode::<conversations::Reply>(&answered) {
-        Ok(conversations::Reply::Label(Some(label))) => label,
-        Ok(_) => return Err(not_named()),
-        Err(_) => return Err(unread()),
-    };
-    let path: Vec<&str> = label.path.iter().map(String::as_str).collect();
-    let link = ducklink::mint(chain, &program, &path).ok_or_else(not_named)?;
     let a_message =
         program == conversations::PROGRAM && object.kind() == conversations::attributed::MESSAGE;
-    if !a_message {
-        let thread = None;
-        return Ok(Named {
-            program,
-            link,
-            thread,
-        });
-    }
-    let (at, _) = conversations::link::of(&path).ok_or_else(not_named)?;
-    let message_id = object.id().to_owned();
-    let asked = abi::encode(&conversations::Query::MessageById { message_id });
-    let answered = reads.read(conversations::PROGRAM, asked).await?;
-    let thread = match abi::decode::<conversations::Reply>(&answered) {
-        Ok(conversations::Reply::Message(row)) => row.and_then(|row| row.thread),
-        _ => return Err(unread()),
+    let label = async {
+        let resource = conversations::Resource::new(&program, object.kind(), object.id());
+        let asked = abi::encode(&conversations::Query::Label { resource });
+        let answered = reads.read(conversations::PROGRAM, asked).await?;
+        match abi::decode::<conversations::Reply>(&answered) {
+            Ok(conversations::Reply::Label(Some(label))) => Ok(label),
+            Ok(_) => Err(not_named()),
+            Err(_) => Err(unread()),
+        }
+    };
+    let thread = async {
+        if !a_message {
+            return Ok(None);
+        }
+        let message_id = object.id().to_owned();
+        let asked = abi::encode(&conversations::Query::MessageById { message_id });
+        let answered = reads.read(conversations::PROGRAM, asked).await?;
+        match abi::decode::<conversations::Reply>(&answered) {
+            Ok(conversations::Reply::Message(row)) => Ok(row.and_then(|row| row.thread)),
+            _ => Err(unread()),
+        }
+    };
+    let (label, thread) = futures::try_join!(label, thread)?;
+    let path: Vec<&str> = label.path.iter().map(String::as_str).collect();
+    let link = ducklink::mint(chain, &program, &path).ok_or_else(not_named)?;
+    let program = match a_message {
+        true => {
+            let (at, _) = conversations::link::of(&path).ok_or_else(not_named)?;
+            at.resource.program
+        }
+        false => program,
     };
     Ok(Named {
-        program: at.resource.program,
+        program,
         link,
         thread,
     })
@@ -589,7 +598,7 @@ pub(super) fn withdraw_at(
         let over = || center.lock().ring_over(&chain, &tag, until);
         if !tag.is_empty() && over() {
             in_order(&queue_of(&program), move || {
-                banners().withdraw(&chain, &tag)
+                banners().withdraw(&chain, &[tag])
             });
         }
     })

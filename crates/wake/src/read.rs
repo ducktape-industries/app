@@ -8,7 +8,6 @@ use futures::StreamExt as _;
 use noded_client::wire::Layer;
 use noded_client::{Asked, Client, SignError, Signer};
 use notifications_contract::{Panel, PanelsFor, Query, ROLE, Reply, Told, tables::ENDS};
-use serde::Serialize;
 
 use crate::said::linked;
 use crate::{Network, pictures};
@@ -83,7 +82,11 @@ async fn told(client: &Client, network: &Network, change: u64) -> Result<Option<
 
 /// What the network says of `change`: none only once its node has come to that change and has
 /// nothing of it. A node behind the one that sent the push answers none too, and that says nothing.
-async fn asked(client: &Client, network: &Network, change: u64) -> Result<Option<Told>, Phrase> {
+pub(crate) async fn asked(
+    client: &Client,
+    network: &Network,
+    change: u64,
+) -> Result<Option<Told>, Phrase> {
     let notice = told(client, network, change).await?;
     if notice.is_some() {
         return Ok(notice);
@@ -95,16 +98,15 @@ async fn asked(client: &Client, network: &Network, change: u64) -> Result<Option
     }
 }
 
-pub(crate) async fn notice(network: &Network, change: u64) -> Result<Option<Told>, Phrase> {
+async fn notice(network: &Network, change: u64) -> Result<Option<Told>, Phrase> {
     asked(&Client::new(network.url.clone()), network, change).await
 }
 
 /// An account as its network names and draws it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct Who {
-    pub name: String,
-    pub face: String,
-    pub agent: bool,
+pub(crate) struct Who {
+    pub(crate) name: String,
+    pub(crate) face: String,
+    pub(crate) agent: bool,
 }
 
 pub(crate) async fn who(client: &Client, network: &Network, account: u64) -> Option<Who> {

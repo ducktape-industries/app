@@ -2,9 +2,10 @@
 //! with the account's record between them played as the marks the first owes.
 use super::*;
 use crate::runtime::notify::center::About;
-use crate::runtime::notify::{center, session_moved};
+use crate::runtime::notify::{Entry, center, session_moved};
 use methods::{ReadMark, ReadPlace, ReadsTaken, SlotItem};
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 const READER: u64 = 7;
 const PAGE: usize = 100;
@@ -591,4 +592,37 @@ fn an_alert_one_instance_read_is_not_left_unread_by_what_another_wrote_later() {
     first.files(&[RELEASE]);
     flushed(&mut first.center, &path);
     assert_eq!(device(&path).alerts_seen(), [RELEASE.5], "told once more");
+}
+
+fn drawn(device: &Device) -> Vec<Arc<Entry>> {
+    device.center.entries(DEV).cloned().collect()
+}
+
+#[test]
+fn a_row_read_moves_alone_and_leaves_what_a_screen_holds_as_it_was() {
+    let mut device = Device::new();
+    device.files(&ALL);
+    let held = drawn(&device);
+    device.center.open(DEV, row(&device, 63));
+    let now = drawn(&device);
+    let moved = now
+        .iter()
+        .zip(&held)
+        .filter(|(now, held)| !Arc::ptr_eq(now, held));
+    let moved: Vec<_> = moved
+        .map(|(now, held)| (now.change, now.read, held.read))
+        .collect();
+    assert_eq!(moved, [(Some(63), true, false)]);
+}
+
+#[test]
+fn mark_all_read_hands_back_what_it_read_and_nothing_twice() {
+    let mut device = Device::new();
+    device.files(&ALL);
+    device.center.open(DEV, row(&device, 63));
+    let read = device.center.mark_all_read(DEV);
+    let changes: BTreeSet<_> = read.iter().filter_map(|entry| entry.change).collect();
+    assert_eq!(changes, [61, 62, 64].into());
+    assert_eq!(device.unread(), 0);
+    assert!(device.center.mark_all_read(DEV).is_empty());
 }
