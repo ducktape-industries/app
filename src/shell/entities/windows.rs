@@ -1255,6 +1255,7 @@ impl Windows {
         let (desk, account, on) = (own.desk.clone(), net.account.clone(), net.clone());
         let mut was = None;
         let overlays_moved = cx.observe(&own.overlays, move |this, overlays, cx| {
+            this.search_bodies(cx);
             let open = *overlays.read(cx).get();
             let before = std::mem::replace(&mut was, open);
             let console = this.is_console(key);
@@ -2184,17 +2185,25 @@ impl Windows {
     }
 
     /// Searches the bodies of messages and pages on every network the app holds for Search's
-    /// typed text, once per text; each network's answer lands beside the text it answers.
+    /// typed text, once per text; each network's answer lands beside the text it answers, and a
+    /// search still out stops once Spotlight closes or shows no text to search for.
     fn search_bodies(&mut self, cx: &mut Context<Self>) {
         let spotlight = self.spotlight.clone();
+        let shown = self.shown_spotlight(cx).is_some();
+        let searches = shown && spotlight.read(cx).get().searches_bodies();
+        if !searches {
+            spotlight.update(cx, |spotlight, cx| spotlight.stop_searching(cx));
+            return;
+        }
         let Some(text) = spotlight.read(cx).get().to_search() else {
             return;
         };
-        let mut chains: Vec<String> = Vec::new();
+        let mut searches: Vec<(String, Task<()>)> = Vec::new();
         let held = self.nets.read(cx).held();
         for net in held {
             let chain = net.session.read(cx).get().chain.clone();
-            if chain.is_empty() || chains.contains(&chain) {
+            let is_out = searches.iter().any(|(on, _)| *on == chain);
+            if chain.is_empty() || is_out {
                 continue;
             }
             let account = net.account.read(cx);
@@ -2205,15 +2214,14 @@ impl Windows {
             let (asked, on) = (text.clone(), chain.clone());
             let work = async move { search::bodies(&client, &seat, &on, reader, &asked).await };
             let (asked, on) = (text.clone(), chain.clone());
-            spawn_on_runtime(cx, work, move |windows, bodies, cx| {
+            let search = spawn_on_runtime(cx, work, move |windows, bodies, cx| {
                 (windows.spotlight.clone()).update(cx, |spotlight, cx| {
                     spotlight.searched(&asked, &on, bodies, cx)
                 });
-            })
-            .detach();
-            chains.push(chain);
+            });
+            searches.push((chain, search));
         }
-        spotlight.update(cx, |spotlight, cx| spotlight.searching(text, chains, cx));
+        spotlight.update(cx, |spotlight, cx| spotlight.searching(text, searches, cx));
     }
 
     pub(crate) fn bring(&mut self, net: &Net, cx: &mut Context<Self>) {
@@ -2423,6 +2431,7 @@ impl Windows {
         self.handles.remove(&key);
         let the_last_of_settings = self.settings_windows() == [key];
         self.by_window.remove(&key);
+        self.search_bodies(cx);
         if the_last_of_settings {
             self.settings.update(cx, |overlays, cx| {
                 overlays.close(Overlay::Settings(SettingsPage::default()), cx)

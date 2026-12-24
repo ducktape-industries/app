@@ -38,7 +38,11 @@ pub async fn bodies(
 }
 
 /// The messages `reader` reads that hold every word of `text`, newest first, a page of them.
-pub fn text_search(text: &str, reader: Option<u64>) -> conversations::Query {
+pub fn text_search(
+    text: &str,
+    reader: Option<u64>,
+    after: Option<Vec<u8>>,
+) -> conversations::Query {
     conversations::Query::TextSearch {
         text: text.to_owned(),
         viewer: reader
@@ -46,7 +50,7 @@ pub fn text_search(text: &str, reader: Option<u64>) -> conversations::Query {
             .into_iter()
             .collect(),
         resource: None,
-        page: conversations::PageRequest::default(),
+        page: conversations::PageRequest { after, limit: None },
     }
 }
 
@@ -99,11 +103,11 @@ pub fn messages_found(
 }
 
 /// The pages of `place` whose title or a block holds every word of `text`, a page of them.
-pub fn page_search(place: pages::Place, text: &str) -> pages::Query {
+pub fn page_search(place: pages::Place, text: &str, after: Option<Vec<u8>>) -> pages::Query {
     pages::Query::Search {
         place,
         text: text.to_owned(),
-        list: pages::PageRequest::default(),
+        list: pages::PageRequest { after, limit: None },
     }
 }
 
@@ -143,10 +147,17 @@ async fn messages(
     reader: Option<u64>,
     text: &str,
 ) -> Result<Vec<Found>, String> {
-    let asked = text_search(text, reader);
-    let rows = match asked_of(client, seat, conversations::PROGRAM, &asked).await? {
-        conversations::Reply::TextHits(hits) => hits.items,
-        _ => return Err(UNREAD.into()),
+    let mut after = None;
+    let rows = loop {
+        let asked = text_search(text, reader, after);
+        let (rows, next) = match asked_of(client, seat, conversations::PROGRAM, &asked).await? {
+            conversations::Reply::TextHits(hits) => (hits.items, hits.next),
+            _ => return Err(UNREAD.into()),
+        };
+        after = past_no_hits(&rows, next);
+        if after.is_none() {
+            break rows;
+        }
     };
     if rows.is_empty() {
         return Ok(Vec::new());
@@ -168,10 +179,17 @@ async fn pages(
     let places = reader.map(pages::Place::Home).into_iter();
     let places: Vec<pages::Place> = places.chain([pages::Place::Shared]).collect();
     let asks = places.into_iter().map(|place| async move {
-        let asked = page_search(place, text);
-        match asked_of(client, seat, pages::PROGRAM, &asked).await? {
-            pages::Reply::Hits(hits) => Ok(hits.items),
-            _ => Err(UNREAD.to_owned()),
+        let mut after = None;
+        loop {
+            let asked = page_search(place.clone(), text, after);
+            let (found, next) = match asked_of(client, seat, pages::PROGRAM, &asked).await? {
+                pages::Reply::Hits(hits) => (hits.items, hits.next),
+                _ => return Err(UNREAD.to_owned()),
+            };
+            after = past_no_hits(&found, next);
+            if after.is_none() {
+                return Ok(found);
+            }
         }
     });
     let mut found = Vec::new();
@@ -179,6 +197,10 @@ async fn pages(
         found.extend(hits?.iter().filter_map(|hit| page_found(chain, hit)));
     }
     Ok(found)
+}
+
+fn past_no_hits<H>(found: &[H], next: Option<Vec<u8>>) -> Option<Vec<u8>> {
+    next.filter(|_| found.is_empty())
 }
 
 async fn asked_of<R: borsh::BorshDeserialize>(
@@ -253,7 +275,7 @@ mod tests {
             viewer,
             resource,
             page,
-        } = text_search("ship it", Some(21))
+        } = text_search("ship it", Some(21), None)
         else {
             panic!("a text search");
         };
@@ -261,10 +283,24 @@ mod tests {
         assert_eq!(viewer, vec![conversations::Principal::Account(21)]);
         assert_eq!(resource, None);
         assert_eq!(page, conversations::PageRequest::default());
-        let conversations::Query::TextSearch { viewer, .. } = text_search("ship", None) else {
+        let conversations::Query::TextSearch { viewer, .. } = text_search("ship", None, None)
+        else {
             panic!("a text search");
         };
         assert!(viewer.is_empty());
+    }
+
+    #[test]
+    fn a_page_of_no_hits_is_read_past_from_where_it_ended() {
+        let on = Some(b"on".to_vec());
+        let after = past_no_hits::<conversations::MsgRow>(&[], on.clone());
+        let conversations::Query::TextSearch { page, .. } = text_search("ship", None, after) else {
+            panic!("a text search");
+        };
+        assert_eq!(page.after, on);
+        let general = chat::room("general").key();
+        assert_eq!(past_no_hits(&[row(&general, 1, "ship")], on), None);
+        assert_eq!(past_no_hits::<pages::Hit>(&[], None), None);
     }
 
     #[test]
@@ -324,7 +360,7 @@ mod tests {
     #[test]
     fn a_page_is_searched_in_its_place_with_the_programs_own_page() {
         let pages::Query::Search { place, text, list } =
-            page_search(pages::Place::Home(21), "plan")
+            page_search(pages::Place::Home(21), "plan", None)
         else {
             panic!("a page search");
         };

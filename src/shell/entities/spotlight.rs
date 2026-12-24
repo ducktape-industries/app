@@ -10,7 +10,7 @@ use ducktape_host::backend::quickchat::Asked;
 use ducktape_host::backend::search::{Bodies, Found};
 use ducktape_host::locale::{Both, Phrase, Tongue, Words};
 use ducktape_host::session::NetworkAction;
-use gpui_kit::Context;
+use gpui_kit::{Context, Task};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct SpotlightState {
@@ -56,11 +56,18 @@ pub(crate) struct Searched {
     pub(crate) networks: Vec<(String, Option<Bodies>)>,
 }
 
-pub(crate) struct Spotlight(Slice<SpotlightState>);
+/// What Spotlight holds, and the searches of bodies its text has out: one let go stops there.
+pub(crate) struct Spotlight {
+    state: Slice<SpotlightState>,
+    searches: Vec<Task<()>>,
+}
 
 impl Default for Spotlight {
     fn default() -> Self {
-        Self(Slice::new(SpotlightState::default()))
+        Self {
+            state: Slice::new(SpotlightState::default()),
+            searches: Vec::new(),
+        }
     }
 }
 
@@ -68,13 +75,13 @@ impl std::ops::Deref for Spotlight {
     type Target = Slice<SpotlightState>;
 
     fn deref(&self) -> &Slice<SpotlightState> {
-        &self.0
+        &self.state
     }
 }
 
 impl std::ops::DerefMut for Spotlight {
     fn deref_mut(&mut self) -> &mut Slice<SpotlightState> {
-        &mut self.0
+        &mut self.state
     }
 }
 
@@ -151,8 +158,25 @@ impl Spotlight {
         self.edit(|spotlight| spotlight.land(message_id, asked), cx);
     }
 
-    pub(crate) fn searching(&mut self, text: String, chains: Vec<String>, cx: &mut Context<Self>) {
+    pub(crate) fn searching(
+        &mut self,
+        text: String,
+        searches: Vec<(String, Task<()>)>,
+        cx: &mut Context<Self>,
+    ) {
+        let (chains, searches) = searches.into_iter().unzip();
+        self.searches = searches;
         self.edit(|spotlight| spotlight.search(text, chains), cx);
+    }
+
+    pub(crate) fn stop_searching(&mut self, cx: &mut Context<Self>) {
+        self.searches.clear();
+        self.edit(SpotlightState::stopped, cx);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn searches(&self) -> usize {
+        self.searches.len()
     }
 
     pub(crate) fn searched(
@@ -567,14 +591,24 @@ impl SpotlightState {
     /// more than spaces and is not the text searched last.
     pub(crate) fn to_search(&self) -> Option<String> {
         let text = self.query.trim();
-        let unsearched = self.searched.text != text;
-        let wanted = (self.mode == Mode::Search) & !text.is_empty() & unsearched;
+        let wanted = self.searches_bodies() & (self.searched.text != text);
         wanted.then(|| text.to_owned())
+    }
+
+    pub(crate) fn searches_bodies(&self) -> bool {
+        (self.mode == Mode::Search) & !self.query.trim().is_empty()
     }
 
     fn search(&mut self, text: String, chains: Vec<String>) {
         let networks = chains.into_iter().map(|chain| (chain, None)).collect();
         self.searched = Searched { text, networks };
+    }
+
+    fn stopped(&mut self) {
+        let unanswered = (self.searched.networks.iter()).any(|(_, landed)| landed.is_none());
+        if unanswered {
+            self.searched = Searched::default();
+        }
     }
 
     fn land_bodies(&mut self, text: &str, chain: &str, bodies: Bodies) {

@@ -207,6 +207,34 @@ fn spotlight_lists_each_networks_view_by_its_name_and_a_pick_runs_on_its_own_net
 }
 
 #[gpui_kit::test]
+fn a_search_is_out_only_for_the_text_spotlight_shows(cx: &mut TestAppContext) {
+    let two = two("nets-searching-seed", cx);
+    let windows = two.app.windows.clone();
+    let spotlight = windows.read_with(cx, |windows, _| windows.spotlight().clone());
+    let out = |cx: &TestAppContext| spotlight.read_with(cx, |spotlight, _| spotlight.searches());
+    let typed = |text: &str, cx: &mut TestAppContext| {
+        spotlight.update(cx, |spotlight, cx| spotlight.set_query(text.into(), cx));
+        out(cx)
+    };
+    let shown = |cx: &mut TestAppContext| {
+        windows.update(cx, |windows, cx| windows.show_spotlight(None, cx));
+        cx.run_until_parked();
+    };
+    assert_eq!(typed("plan", cx), 0, "shut, it searches for nothing");
+    shown(cx);
+    assert_eq!(typed("plan", cx), 2, "one on each network");
+    assert_eq!(typed("plans", cx), 2, "the last text's searches stopped");
+    assert_eq!(typed(" ", cx), 0, "cleared");
+    assert_eq!(typed("plans", cx), 2, "searched for anew");
+    windows.update(cx, |windows, cx| windows.ask_spotlight(None, cx));
+    assert_eq!(out(cx), 0, "Ask searches for nothing");
+    shown(cx);
+    assert_eq!(typed("plans", cx), 2);
+    windows.update(cx, |windows, cx| windows.toggle_spotlight(two.console, cx));
+    assert_eq!(out(cx), 0, "closed");
+}
+
+#[gpui_kit::test]
 fn a_typed_app_comes_first_on_the_network_of_the_window_spotlight_opens_over(
     cx: &mut TestAppContext,
 ) {
