@@ -14,6 +14,7 @@ pub type TextareaState = InputBaseState<TextareaMode>;
 pub struct Textarea {
     presentation: super::InlineTokenPresentation,
     state: Entity<TextareaState>,
+    over_its_place: bool,
 }
 
 impl Textarea {
@@ -21,7 +22,14 @@ impl Textarea {
         Self {
             state: state.clone(),
             presentation: Default::default(),
+            over_its_place: false,
         }
+    }
+    /// Draws a field that grows over the place it was already laid out in, as wide as that place
+    /// was drawn: it keeps the rows the place was laid out for.
+    pub fn over_its_place(mut self, over_its_place: bool) -> Self {
+        self.over_its_place = over_its_place;
+        self
     }
     /// The element each atomic token renders as; the input keeps editing and history.
     pub fn token<R: IntoElement>(
@@ -52,6 +60,7 @@ impl Textarea {
 impl RenderOnce for Textarea {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         self.state.update(cx, |state, _| {
+            state.over_its_place = self.over_its_place;
             state.set_token_presentation(self.presentation)
         });
         self.state

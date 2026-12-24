@@ -97,6 +97,23 @@ Published sources and the Apache-2.0 license retained.
   `src/input/editor/display_map/text_wrapper.rs`.
   Tests: `crates/host/src/render/tests/inputs.rs`:
   `a_wrapping_field_is_never_narrower_than_its_widest_unbreakable_run`.
+- **A field that grows is as tall as the rows it draws, in the frame it draws them.** The published field
+  takes part of what decides its rows only while it is painted (a token's width, a tab's, the indent of a
+  wrapped row) and corrects its height in the next frame, which a notify raised while painting never asks
+  for; until something else redraws it, its last row is cut off behind a scroll bar. It also never gives back
+  a row before the frame after, since the rows of the last layout are its least height. Here
+  `request_layout` takes all of it in first, tokens included, and the height is the measured rows and the
+  parent's height, whichever is more. Layout wraps at exactly the width it is offered; the box it leaves is
+  then snapped to device pixels, a part of a pixel wider or narrower, and painting it keeps the rows it was
+  laid out for (`laid_wrap_width`). So does the copy of a focused field the host paints over its place, which
+  is laid out again at the snapped width (`Textarea::over_its_place`).
+  Files: `src/input/base/element.rs`, `src/input/base/state.rs`, `src/input/textarea/mod.rs`.
+  Tests: `crates/host/src/render/tests/field_height.rs`:
+  `a_wrapped_paragraph_fits_its_box_at_any_scale_and_text_size`,
+  `a_paragraph_in_a_list_fits_its_box_in_every_frame`,
+  `a_paragraph_fits_its_box_as_its_width_grows_and_shrinks`,
+  `a_paragraph_with_a_drawn_mention_fits_its_box_in_its_first_frame`,
+  `a_focused_paragraph_is_as_tall_as_its_place`.
 - **The window picks the scroller.** The published field takes every scroll over it, so a page and a field in
   it each took their own share of one gesture. The field offers itself to the window (`scroll_offer`,
   `vendor/gpui` README, The window owns each scroll gesture), over its padding as over its text, and moves

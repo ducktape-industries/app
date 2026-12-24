@@ -210,7 +210,7 @@ fn float(
         crate::perf::count(key, "floats", 1);
         crate::perf::time(key, "float.prepaint")
     });
-    let pixels = tree.update(cx, |tree, cx| tree.field_pixels(&path, window, cx))?;
+    let pixels = tree.update(cx, |tree, cx| tree.field_pixels(&path, true, window, cx))?;
     let mut element = div()
         .id(host_id("floating"))
         .w(place.bounds.size.width)
@@ -231,6 +231,9 @@ fn float(
             })
         })
     });
+    if tree.read(cx).field_regrown(&path, cx) {
+        tree.update(cx, |tree, cx| tree.touch_next(path, cx));
+    }
     Some((element, place))
 }
 

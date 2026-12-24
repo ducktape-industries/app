@@ -1,7 +1,7 @@
 use super::*;
 use gpui_kit::relative;
 
-fn variable_list_node(
+pub(super) fn variable_list_node(
     count: usize,
     alignment: wire::ListAlignment,
     range_start: usize,

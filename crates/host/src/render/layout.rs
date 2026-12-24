@@ -21,9 +21,6 @@ pub(super) fn prepaint_field(
     if let Some(previous) = previous {
         window.request_autoscroll(previous);
     }
-    if tree.read(cx).field_regrown(path, cx) {
-        tree.update(cx, |tree, cx| tree.touch_next(path.clone(), cx));
-    }
     let Some(row) = request else {
         return;
     };

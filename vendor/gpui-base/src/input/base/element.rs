@@ -408,9 +408,7 @@ impl<M: InputModeKind> InputBaseState<M> {
         cx: &mut gpui::Context<Self>,
     ) {
         if self.mode.is_auto_grow() || self.is_single_line() {
-            if width_changed {
-                self.display_map.on_layout_changed(wrap_width, cx);
-            }
+            self.display_map.on_layout_changed(wrap_width, cx);
             return;
         }
         if !width_changed && !self.display_map.has_stale_lines() {
@@ -534,14 +532,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             families.sort_by_key(|(range, _)| range.start);
             spans = with_families(spans, &families);
         }
-        let rows = self.display_map.wrap_row_count();
         self.display_map.set_font_spans(spans.into(), cx);
-        // This frame's height was set from the rows before; an auto-growing field takes the
-        // new count on the next.
-        if self.mode.is_auto_grow() && self.display_map.wrap_row_count() != rows {
-            self.mode.update_auto_grow(&self.display_map);
-            cx.notify();
-        }
     }
 }
 
@@ -2366,6 +2357,21 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
         (state.is_multi_line() && state.soft_wrap).then(|| text_width - RIGHT_MARGIN)
     }
 
+    /// [`Self::wrap_width`] once the field was laid out. Snapping its box to device pixels moves
+    /// the width by less than one, which can still put a word on another row, so an auto-growing
+    /// field keeps the width its height was laid out for.
+    fn laid_wrap_width(
+        state: &InputBaseState<M>,
+        text_width: Pixels,
+        scale_factor: f32,
+    ) -> Option<Pixels> {
+        let width = Self::wrap_width(state, text_width)?;
+        let laid = (state.display_map.wrap_width())
+            .filter(|_| state.mode.is_auto_grow())
+            .filter(|laid| (*laid - width).abs() * scale_factor < px(1.));
+        Some(laid.unwrap_or(width))
+    }
+
     /// The width an auto-growing field needs for its rows to break only where text may: its widest
     /// piece no row breaks, and what stands beside the text.
     fn least_width(state: &InputBaseState<M>, window: &Window, cx: &App) -> Pixels {
@@ -3159,14 +3165,16 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
             .into_any_element()
     }
 
+    /// Lays the tokens out at most `width` wide and gives soft wrap their widths: those in the
+    /// viewport and those not measured yet, or every one for a field with no `viewport` yet.
     fn measure_tokens(
         &self,
         width: Pixels,
         line_height: Pixels,
-        viewport: Pixels,
+        viewport: Option<Pixels>,
         window: &mut Window,
         cx: &mut App,
-    ) -> std::collections::HashMap<usize, (AnyElement, Size<Pixels>)> {
+    ) -> TokenElements {
         let style = window.text_style();
         let state = self.state.read(cx);
         let key = (
@@ -3207,21 +3215,28 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
         }
         let revision = state.document_revision;
         let cache = state.token_layout_cache.as_ref();
-        let all = cache.is_none_or(|cache| {
-            cache.key.as_ref() != Some(&key)
-                || cache.revision != revision
-                || state
-                    .token_spans()
-                    .iter()
-                    .any(|span| !cache.widths.contains_key(span.token()))
-        });
-        let scroll_y = state
-            .deferred_scroll_y_f64
-            .unwrap_or_else(|| state.effective_scroll_y_f64());
-        let (visible, _, _, _, _) =
-            self.calculate_visible_range(state, line_height, viewport, scroll_y);
-        let start = state.text.line_start_offset(visible.start);
-        let end = state.text.line_end_offset(visible.end.saturating_sub(1));
+        let all = viewport.is_none()
+            | cache.is_none_or(|cache| {
+                cache.key.as_ref() != Some(&key)
+                    || cache.revision != revision
+                    || state
+                        .token_spans()
+                        .iter()
+                        .any(|span| !cache.widths.contains_key(span.token()))
+            });
+        let (start, end) = match viewport {
+            Some(viewport) => {
+                let scroll_y = state
+                    .deferred_scroll_y_f64
+                    .unwrap_or_else(|| state.effective_scroll_y_f64());
+                let (visible, _, _, _, _) =
+                    self.calculate_visible_range(state, line_height, viewport, scroll_y);
+                let start = state.text.line_start_offset(visible.start);
+                let end = state.text.line_end_offset(visible.end.saturating_sub(1));
+                (start, end)
+            }
+            None => (0, state.text.len()),
+        };
         let spans = state.token_spans();
         let first = if all {
             0
@@ -3338,13 +3353,6 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
             }
             state.token_layout_cache = Some(cache);
             state.sync_inline_metrics(window, cx);
-            if state.mode.is_auto_grow() {
-                let rows = state.mode.rows();
-                state.mode.update_auto_grow(&state.display_map);
-                if state.mode.rows() != rows {
-                    cx.notify();
-                }
-            }
         });
         elements
     }
@@ -3547,7 +3555,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
         &self,
         layout: &LastLayout,
         bounds: Bounds<Pixels>,
-        mut measured: std::collections::HashMap<usize, (AnyElement, Size<Pixels>)>,
+        mut measured: TokenElements,
         window: &mut Window,
         cx: &mut App,
     ) -> Vec<AnyElement> {
@@ -4340,8 +4348,11 @@ fn clamp_frame_to_content_mask(
         .collect()
 }
 
+/// The tokens of a field laid out as they are drawn, by where each starts in the text.
+type TokenElements = std::collections::HashMap<usize, (AnyElement, Size<Pixels>)>;
+
 impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R> {
-    type RequestLayoutState = ();
+    type RequestLayoutState = TokenElements;
     type PrepaintState = PrepaintState;
 
     fn id(&self) -> Option<ElementId> {
@@ -4359,23 +4370,35 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
-        // A new font re-wraps the text at the same width, and so does a new
-        // decoration or a piece laid out beside the text: an auto-growing
-        // field takes the new row count now, before its height is laid out,
-        // rather than from a later frame (a notify raised during paint is
-        // dropped with the frame's dirty flags).
+        // The height of an auto-growing field is that of its rows, so everything that decides
+        // them is taken in before it is laid out: a later frame would be the first to show it,
+        // and a notify raised while painting is dropped with the frame's dirty flags.
+        let mut tokens = TokenElements::default();
         if self.state.read(cx).mode.is_auto_grow() {
-            let style = window.text_style();
-            let font = style.font();
-            let text_size = style.font_size.to_pixels(window.rem_size());
+            let text_style = window.text_style();
+            let font_size = text_style.font_size.to_pixels(window.rem_size());
             self.state.update(cx, |state, cx| {
-                let rows = state.display_map.wrap_row_count();
-                state.display_map.set_font(font, text_size, cx);
+                state.display_map.set_font(text_style.font(), font_size, cx);
+                let tab_size = state.mode.tab_size().tab_size;
+                state.display_map.set_tab_size(tab_size, cx);
+                state
+                    .display_map
+                    .set_wrapping_indent(state.wrapping_indent, cx);
                 state.sync_font_spans(cx);
-                state.sync_inline_metrics(window, cx);
-                if state.display_map.wrap_row_count() != rows {
-                    state.mode.update_auto_grow(&state.display_map);
-                }
+                state.display_map.ensure_text_prepared(&state.text, cx);
+            });
+            if self.state.read(cx).tokens_visible() {
+                // A token too wide for the field stands alone in its row however wide it is,
+                // so it can be laid out before the width of the field is known.
+                let widest = window.viewport_size().width;
+                let line_height = window.line_height();
+                tokens = self.measure_tokens(widest, line_height, None, window, cx);
+            } else {
+                self.state
+                    .update(cx, |state, cx| state.sync_inline_metrics(window, cx));
+            }
+            self.state.update(cx, |state, _| {
+                state.mode.update_auto_grow(&state.display_map)
             });
         }
 
@@ -4401,13 +4424,15 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
         };
 
         if !(state.mode.is_auto_grow() && state.soft_wrap) {
-            return (window.request_layout(style, [], cx), ());
+            return (window.request_layout(style, [], cx), tokens);
         }
-        // Auto grow: the rows are only known once the text is wrapped at the
-        // width layout gives the field, which a plain node would first learn
-        // in prepaint, a frame late. Measured, the field wraps at the offered
-        // width and takes its rows in the same layout pass, so it is drawn at
-        // its full height in the first frame it is drawn.
+        // Auto grow: the rows are only known once the text is wrapped at the width layout gives
+        // the field. Measured, it wraps at the offered width and takes its rows in the same
+        // layout pass, at least as tall as its parent: the rows of the layout before, which
+        // `style` holds, would keep it too tall when they become fewer.
+        style.size.height = gpui::Length::Auto;
+        style.min_size.height = relative(1.).into();
+        let over_its_place = state.over_its_place;
         let field = self.state.clone();
         let scale_factor = window.scale_factor();
         let layout_id = window.request_measured_layout(
@@ -4419,11 +4444,15 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
                 });
                 let rows = field.update(cx, |state, cx| {
                     if let Some(width) = width {
-                        state.display_map.ensure_text_prepared(&state.text, cx);
                         // No gutter in auto grow; only a left scrollbar's
                         // clearance comes off the width, as in prepaint.
                         let (_, _, reserved) = Self::text_columns(state, px(0.), width, cx);
-                        let wrap_width = Self::wrap_width(state, width - reserved);
+                        let text_width = width - reserved;
+                        let wrap_width = if over_its_place {
+                            Self::laid_wrap_width(state, text_width, scale_factor)
+                        } else {
+                            Self::wrap_width(state, text_width)
+                        };
                         state.display_map.on_layout_changed(wrap_width, cx);
                         state.mode.update_auto_grow(&state.display_map);
                     }
@@ -4435,7 +4464,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
                 )
             },
         );
-        (layout_id, ())
+        (layout_id, tokens)
     }
 
     fn prepaint(
@@ -4443,7 +4472,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
         _id: Option<&GlobalElementId>,
         _: Option<&gpui::InspectorElementId>,
         bounds: Bounds<Pixels>,
-        _request_layout: &mut Self::RequestLayoutState,
+        laid_tokens: &mut Self::RequestLayoutState,
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
@@ -4515,7 +4544,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
         let text_width = bounds.size.width - reserved_width;
 
         let mut bounds = bounds;
-        let wrap_width = Self::wrap_width(&state, text_width);
+        let wrap_width = Self::laid_wrap_width(&state, text_width, window.scale_factor());
 
         let wrapping_indent = state.wrapping_indent;
         let wrap_width_changed = state
@@ -4546,13 +4575,15 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
             }
         });
 
-        let token_elements = self.measure_tokens(
-            (text_width - RIGHT_MARGIN).max(px(1.)),
-            line_height,
-            bounds.size.height,
-            window,
-            cx,
-        );
+        let token_room = (text_width - RIGHT_MARGIN).max(px(1.));
+        let laid_tokens = std::mem::take(laid_tokens);
+        let laid_fit = (laid_tokens.values()).all(|(_, size)| size.width <= token_room);
+        let token_elements = if laid_fit & !laid_tokens.is_empty() {
+            laid_tokens
+        } else {
+            let viewport = Some(bounds.size.height);
+            self.measure_tokens(token_room, line_height, viewport, window, cx)
+        };
         // Spacers move every row below them, so they are placed once the text
         // is wrapped to this width and before anything is laid out by row.
         self.ask_for_spacers(cx);

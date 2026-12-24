@@ -450,7 +450,7 @@ impl ViewTree {
         let floats = self.fields_may_float && focused && !self.faded && !measured;
         self.owned().draws_by_fields_that_float |= focused;
         let pixels = self
-            .field_pixels(&path, window, cx)
+            .field_pixels(&path, false, window, cx)
             .expect("field inserted");
         let slot = floating::slot(cx.entity(), path, pixels, floats);
         if let Some(floating) = slot.floating() {
@@ -471,6 +471,7 @@ impl ViewTree {
     pub(super) fn field_pixels(
         &self,
         path: &AuthoredPath,
+        over_its_place: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -550,6 +551,7 @@ impl ViewTree {
                             .w_full()
                             .child(
                                 Textarea::new(state)
+                                    .over_its_place(over_its_place)
                                     .when_some(token, |area, token| area.token(token)),
                             )
                             .child(contract.element())

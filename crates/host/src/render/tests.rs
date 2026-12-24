@@ -309,6 +309,7 @@ mod element_cost;
 mod embedded;
 #[cfg(target_os = "linux")]
 mod faces;
+mod field_height;
 mod field_reveal;
 mod file_drop;
 #[cfg(target_os = "linux")]
