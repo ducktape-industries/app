@@ -472,7 +472,8 @@ fn a_link_that_outlived_the_background_stays_though_no_other_halo_can_be_introdu
     });
 }
 
-/// A socket the system took back while the app slept.
+/// A socket the system took back while the app slept: what it is given to send is lost with no word of
+/// it, as quinn-udp has it for every socket of a system, and reading it says that it is gone.
 #[derive(Debug)]
 struct TakenBack;
 
@@ -488,7 +489,7 @@ impl AsyncUdpSocket for TakenBack {
     }
 
     fn try_send(&self, _: &Transmit) -> io::Result<()> {
-        Err(io::ErrorKind::NotConnected.into())
+        Ok(())
     }
 
     fn poll_recv(
