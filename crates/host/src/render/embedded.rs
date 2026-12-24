@@ -208,6 +208,7 @@ impl ViewTree {
                 .handle
                 .clone()
         });
+        self.stand_scroller_again(&path);
         let frame = frame.when_some(viewport.as_ref(), |frame, handle| {
             frame
                 .overflow_x_scroll()

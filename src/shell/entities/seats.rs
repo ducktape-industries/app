@@ -332,9 +332,19 @@ impl DeskSeats {
             SeatsEvent::Unfloat(instance) => {
                 windows.update(cx, |windows, cx| windows.unfloat(*instance, cx));
             }
-            SeatsEvent::Navigate(instance, step) => {
+            SeatsEvent::Left(instance, stood) => {
                 if let Some(desk) = holding(&windows, *instance, cx) {
-                    desk.update(cx, |desk, cx| desk.navigate(*instance, step.clone(), cx));
+                    desk.update(cx, |desk, _| desk.left_at(*instance, stood.clone()));
+                }
+            }
+            SeatsEvent::Navigate(instance, step) => {
+                let desk = holding(&windows, *instance, cx);
+                let stood = desk.and_then(|desk| {
+                    desk.update(cx, |desk, cx| desk.navigate(*instance, step.clone(), cx))
+                });
+                let seat = seats.read(cx).seat(*instance);
+                if let (Some(stood), Some(seat)) = (stood, seat) {
+                    seat.update(cx, |seat, cx| seat.stepped_back_to(stood, cx));
                 }
             }
         }

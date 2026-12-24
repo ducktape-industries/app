@@ -124,7 +124,12 @@ programs and then moves the pin here.
   route, a link's or the one it was left at, stands in a visit that waits for the
   place its view names next, so one press is one visit whatever seat it opens;
   one brought in front by hand stands where it stood, and a pane moved to another
-  window brings the place it stood at along. `host.before` tells each
+  window brings the place it stood at along. A visit also keeps where its
+  scrollers stood as it was left (`crates/host/src/runtime/seat/visits.rs`), and
+  Back stands them there again as their content arrives, until the person or the
+  view scrolls them (`crates/host/src/render/stood.rs`). Where the view itself
+  steps back to a visit (a `Replace` naming its place), those it draws anew stand
+  there and one that stayed on screen stays as it is. `host.before` tells each
   view whether a visit is before the one it stands in. With one, Back is the
   window's and returns there. With none there is nowhere to return to, and the
   view leaves its pages one by one down to its root.

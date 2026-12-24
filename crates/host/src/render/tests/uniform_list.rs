@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::ops::Range;
 use std::rc::Rc;
 
-fn uniform_node(id: &str, count: usize, rows: Range<usize>) -> wire::Node {
+pub(super) fn uniform_node(id: &str, count: usize, rows: Range<usize>) -> wire::Node {
     let wire_id = named_id(id);
     let mut indices = rows.map(|index| index as u32).collect::<Vec<_>>();
     if count > 0 && !indices.contains(&0) {

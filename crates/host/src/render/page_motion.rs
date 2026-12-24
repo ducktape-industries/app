@@ -138,6 +138,9 @@ impl ViewTree {
             .filter(|(path, _)| theirs(path))
             .map(|(path, handle)| (path[under..].to_vec(), handle.clone()))
             .collect();
+        let stands_again = &self.stands_again;
+        self.scrolls
+            .retain(|path, _| !(theirs(path) && stands_again.contains_key(path)));
         // a list is kept at the path its node carries, which the old tree
         // keeps: its state moves as it is (the new frame drops it anyway),
         // and a page pushed over itself starts its own list fresh

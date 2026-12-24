@@ -190,6 +190,7 @@ pub enum Intent {
     /// `host.unfloat`: its pane back on the desk it left.
     Unfloat,
     Navigate(wire::methods::Navigation),
+    Left(crate::history::Stood),
     Showing(String),
     /// `host.item`: the item the view names for one of the host's item asks, or the asked route
     /// itself when its seat went before it answered.
@@ -252,9 +253,9 @@ fn loaders() -> usize {
     crate::contract::os().limits().loaders
 }
 
-enum Destination {
+pub enum Destination {
     Route(String),
-    Return(Vec<u8>),
+    Return(Vec<u8>, crate::history::Stood),
 }
 
 /// What waits for a seat until its view asks for it: a link may name a seat before it is made.
@@ -270,7 +271,7 @@ impl Waiting {
     fn route(&self) -> Option<&String> {
         match &self.destination {
             Some(Destination::Route(route)) => Some(route),
-            Some(Destination::Return(_)) | None => None,
+            Some(Destination::Return(..)) | None => None,
         }
     }
 }
@@ -288,8 +289,14 @@ pub fn route_to(network: &Network, program: &'static str, instance: u64, route: 
     });
 }
 
-pub fn return_to(network: &Network, program: &'static str, instance: u64, position: Vec<u8>) {
-    let place = Destination::Return(position);
+pub fn return_to(
+    network: &Network,
+    program: &'static str,
+    instance: u64,
+    place: Vec<u8>,
+    stood: crate::history::Stood,
+) {
+    let place = Destination::Return(place, stood);
     hold_for_seat(network, program, instance, |waiting| {
         waiting.destination = Some(place)
     });
@@ -347,7 +354,7 @@ fn route_waiting(network: &Network, program: &'static str, instance: u64) -> Opt
 
 fn return_waits(network: &Network, program: &'static str, instance: u64) -> bool {
     let position = |waiting: &mut Waiting| match &waiting.destination {
-        Some(Destination::Return(_)) => Some(()),
+        Some(Destination::Return(..)) => Some(()),
         Some(Destination::Route(_)) | None => None,
     };
     of_waiting(network, program, instance, position).is_some()
@@ -362,7 +369,7 @@ fn take_destination(
     of_waiting(network, program, instance, |waiting| {
         let topic = match waiting.destination.as_ref()? {
             Destination::Route(_) => Topic::Route,
-            Destination::Return(_) => Topic::Return,
+            Destination::Return(..) => Topic::Return,
         };
         let id = subscribers.first(topic)?;
         Some((id, waiting.destination.take()?))

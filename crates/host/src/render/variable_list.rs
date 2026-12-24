@@ -9,7 +9,8 @@
 //! arriving, a resize: the frame after each render compares the list's
 //! state with the last report and emits only what changed, never per
 //! frame. gpui's own scroll handler fires on a wheel or a drag alone, and
-//! with the range from before the move, so it is not used.
+//! with the range from before the move, so it says only that the person
+//! moved the list (`stood`).
 use super::*;
 
 pub(super) struct VariableList {
@@ -27,10 +28,48 @@ pub(super) struct VariableList {
     settle_scheduled: bool,
     inferred: Option<Inferred>,
     reveal: Option<Reveal>,
+    pub(super) moved: std::rc::Rc<std::cell::Cell<bool>>,
     #[cfg(test)]
     pub(super) remeasured: usize,
     #[cfg(test)]
     pub(super) lowered: Vec<usize>,
+}
+
+impl VariableList {
+    pub(super) fn is_as_it_began(&self) -> bool {
+        self.state.is_following_tail() || rests(&self.state, self.alignment)
+    }
+
+    pub(super) fn is_moved(&self) -> bool {
+        self.moved.get() || self.state.is_scrollbar_dragging()
+    }
+
+    pub(super) fn rest(&self) {
+        match self.alignment {
+            ListAlignment::Top => self.state.scroll_to(gpui_kit::ListOffset {
+                item_ix: 0,
+                offset_in_item: px(0.),
+            }),
+            ListAlignment::Bottom => self.state.scroll_to_end(),
+        }
+    }
+}
+
+fn rests(state: &ListState, alignment: ListAlignment) -> bool {
+    let top = state.logical_scroll_top();
+    match alignment {
+        ListAlignment::Top => top.item_ix == 0 && top.offset_in_item == px(0.),
+        ListAlignment::Bottom => top.item_ix >= state.item_count(),
+    }
+}
+
+fn says_where(command: &wire::ListCommand) -> bool {
+    matches!(
+        command,
+        wire::ListCommand::ScrollTo(_)
+            | wire::ListCommand::ScrollToEnd
+            | wire::ListCommand::ScrollToRevealItem(_)
+    )
 }
 
 impl ViewTree {
@@ -369,6 +408,9 @@ impl ViewTree {
             } else {
                 FollowMode::Normal
             });
+            let moved = std::rc::Rc::<std::cell::Cell<bool>>::default();
+            let moves = moved.clone();
+            state.set_scroll_handler(move |_, _, _| moves.set(true));
             VariableList {
                 state,
                 rows: HashMap::new(),
@@ -384,6 +426,7 @@ impl ViewTree {
                 settle_scheduled: false,
                 inferred: None,
                 reveal: None,
+                moved,
                 #[cfg(test)]
                 remeasured: 0,
                 #[cfg(test)]
@@ -415,6 +458,11 @@ impl ViewTree {
                 trace.count_mismatch(previous_revision, host_count, before, &list.state);
             }
         }
+        let is_told_where = (created || unapplied) && commands.iter().any(says_where);
+        if is_told_where {
+            self.told_where(path);
+        }
+        self.stand_list_again(path);
     }
 
     fn reveal_in_list(&mut self, key: &AuthoredPath, cx: &mut Context<Self>) {
@@ -492,15 +540,11 @@ fn settled(state: &ListState, alignment: ListAlignment) -> wire::ListScroll {
     while visible_end < count && state.item_is_below_viewport(visible_end) == Some(false) {
         visible_end += 1;
     }
-    let resting = match alignment {
-        ListAlignment::Top => top.item_ix == 0 && top.offset_in_item == px(0.),
-        ListAlignment::Bottom => top.item_ix >= count,
-    };
     wire::ListScroll {
         visible_start,
         visible_end,
         count,
-        is_scrolled: !resting,
+        is_scrolled: !rests(state, alignment),
         is_following_tail: state.is_following_tail(),
         offset: wire::ListOffset {
             item_ix: top.item_ix,

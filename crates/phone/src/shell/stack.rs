@@ -10,7 +10,7 @@
 //! It lives as long as the process, not the window: an Android Activity
 //! made again finds the stack and the seats as they were (SPEC §7.5).
 
-use ducktape_host::history::{Ahead, Arrival, History, Return};
+use ducktape_host::history::{Ahead, Arrival, History, Return, Stood};
 use ducktape_host::render::Uncovers;
 use ducktape_host::runtime::intern;
 use rt::time::Instant;
@@ -249,8 +249,16 @@ impl Stack {
     }
 
     /// The place the view in seat `instance` showed is gone, and `place` stands in its visit.
-    pub fn replace(&mut self, instance: u64, place: Vec<u8>) {
-        self.history.replace(instance, place);
+    pub fn replace(&mut self, instance: u64, place: Vec<u8>) -> Option<Stood> {
+        self.history.replace(instance, place)
+    }
+
+    pub(crate) fn left_at(&mut self, instance: u64, stood: Stood) {
+        self.history.left_at(instance, stood);
+    }
+
+    pub(crate) fn stood(&self) -> Stood {
+        self.history.stood()
     }
 
     fn program_of(&self, instance: u64) -> Option<&'static str> {

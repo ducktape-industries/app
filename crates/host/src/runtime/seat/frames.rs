@@ -520,6 +520,7 @@ fn passes_up_from_a_frame(intent: &Intent) -> bool {
         | Intent::Float(_)
         | Intent::Unfloat
         | Intent::Navigate(_)
+        | Intent::Left(_)
         | Intent::Showing(_)
         | Intent::Item(..)
         | Intent::CloseItem(_)

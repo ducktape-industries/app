@@ -231,6 +231,7 @@ impl ViewTree {
             .retain(|key, _| uniform_lists.contains(key) || kept(key));
         self.variable_lists
             .retain(|key, _| variable_lists.contains(key) || kept(key));
+        self.settles_no_scroller_let_go();
         self.tooltips
             .retain(|request, _| tooltip_routes.contains(request));
         self.drags.retain(|key, _| drags.contains(key));
@@ -264,6 +265,7 @@ impl ViewTree {
         touched.extend(self.owners_below(&brought));
         touched.extend(let_go.map(super::sensors::Holding::into_path));
         touched.extend(self.page_yet_to_move());
+        touched.extend(self.stands_again.keys().cloned());
         self.root = root;
         self.styles = drawn;
         touched.extend(self.find_title_row());

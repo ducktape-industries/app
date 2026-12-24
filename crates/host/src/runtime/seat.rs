@@ -1967,6 +1967,8 @@ pub(super) mod past_a_slice;
 mod report;
 #[cfg(feature = "ui")]
 mod standin;
+#[cfg(feature = "ui")]
+mod visits;
 
 #[cfg(feature = "ui")]
 pub use entity::{Backgrounded, MayEnd, Placed, Seat, serve_starts};

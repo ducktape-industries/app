@@ -838,6 +838,51 @@ fn a_page_let_go_as_a_return_pops_to_the_place_shown_at_any_depth(
 }
 
 #[gpui_kit::test]
+fn a_page_returned_to_stands_where_it_was_left_and_the_one_a_finger_takes_off_it_stays_put(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    crate::contract::testing::touch_first_for_test(true);
+    let room = || {
+        let tall = div().h(px(3000.)).w_full().flex_none().style().clone();
+        let mut talk = div().size_full().flex().flex_col();
+        talk.style().overflow.y = Some(gpui_kit::Overflow::Scroll);
+        let rows = container_with_style("rows", tall, []);
+        page_of(
+            "room",
+            1,
+            vec![container_with_style("talk", talk.style().clone(), [rows])],
+        )
+    };
+    let talk = ["view", "room", "talk"].map(named_id);
+    let reader_scrolls_to = |tree: &Entity<ViewTree>, native: &mut _, y: f32| {
+        tree.update(native, |tree, cx| {
+            let scroller = tree.scrolls.get(&talk[..]).expect("the talk scrolls");
+            scroller.handle.set_offset(point(px(0.), px(y)));
+            cx.notify();
+        })
+    };
+    let (tree, mut native) = open(cx, room());
+    reader_scrolls_to(&tree, &mut native, -900.);
+    let stood = tree.read_with(&native, |tree, _| tree.stood());
+    show(&tree, &mut native, room());
+    reader_scrolls_to(&tree, &mut native, -300.);
+    native.update(crate::render::draw_frame);
+    assert!(drag_off(&tree, &mut native, Uncovers::Unseen, (0.4, 0.)));
+    tree.update(&mut native, |tree, cx| {
+        tree.back_returned();
+        tree.stands_again(stood, cx);
+        tree.replace(room(), &[], cx);
+    });
+    native.update(crate::render::draw_frame);
+    tree.read_with(&native, |tree, cx| {
+        assert_eq!(tree.scrolled_for_test(&talk), Some(-900.));
+        let leaving = tree.leaving_page().expect("the page slides off");
+        assert_eq!(leaving.read(cx).scrolled_for_test(&talk[1..]), Some(-300.));
+    });
+    crate::contract::testing::touch_first_for_test(false);
+}
+
+#[gpui_kit::test]
 fn each_depth_keeps_the_page_under_it(cx: &mut gpui_kit::TestAppContext) {
     crate::contract::testing::touch_first_for_test(true);
     let (tree, mut native) = pushed(cx);

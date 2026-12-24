@@ -11,7 +11,7 @@ fn row(key: u64) -> wire::Node {
     })
 }
 
-fn page(
+pub(super) fn page(
     rows: u64,
     follows_tail: bool,
     revision: u64,
@@ -70,7 +70,7 @@ fn draw(native: &mut gpui_kit::VisualTestContext) {
     native.run_until_parked();
 }
 
-fn opened(
+pub(super) fn opened(
     cx: &mut gpui_kit::TestAppContext,
     follows_tail: bool,
 ) -> (Entity<ViewTree>, gpui_kit::VisualTestContext) {
@@ -92,7 +92,11 @@ fn opened(
     (tree, native)
 }
 
-fn shown(tree: &Entity<ViewTree>, native: &mut gpui_kit::VisualTestContext, root: wire::Node) {
+pub(super) fn shown(
+    tree: &Entity<ViewTree>,
+    native: &mut gpui_kit::VisualTestContext,
+    root: wire::Node,
+) {
     native.update(|_, cx| {
         tree.update(cx, |tree, cx| {
             tree.replace_touched(root, &[], Touched::Whole, cx)
@@ -103,18 +107,29 @@ fn shown(tree: &Entity<ViewTree>, native: &mut gpui_kit::VisualTestContext, root
     }
 }
 
-fn posted(tree: &Entity<ViewTree>, native: &mut gpui_kit::VisualTestContext, follows_tail: bool) {
+pub(super) fn posted(
+    tree: &Entity<ViewTree>,
+    native: &mut gpui_kit::VisualTestContext,
+    follows_tail: bool,
+) {
     let post = vec![spliced(20, 21), wire::ListCommand::ScrollToEnd];
     shown(tree, native, page(21, follows_tail, 2, post));
 }
 
-fn scrolled(tree: &Entity<ViewTree>, native: &mut gpui_kit::VisualTestContext) -> Option<f32> {
+pub(super) fn scrolled(
+    tree: &Entity<ViewTree>,
+    native: &mut gpui_kit::VisualTestContext,
+) -> Option<f32> {
     tree.read_with(native, |tree, _| {
         tree.scrolled_for_test(&[named_id("page")])
     })
 }
 
-fn reader_scrolls_to(tree: &Entity<ViewTree>, native: &mut gpui_kit::VisualTestContext, y: f32) {
+pub(super) fn reader_scrolls_to(
+    tree: &Entity<ViewTree>,
+    native: &mut gpui_kit::VisualTestContext,
+    y: f32,
+) {
     native.update(|_, cx| {
         tree.update(cx, |tree, cx| {
             let page = tree

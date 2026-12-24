@@ -717,6 +717,7 @@ impl View {
             placement_change: _,
             before: _,
             before_change: _,
+            handed: _,
             debug_mode: _,
             haptics: _,
             record_holds: _,
@@ -1137,6 +1138,7 @@ impl View {
             placement_change: None,
             before: false,
             before_change: None,
+            handed: None,
             debug_mode: kernel::debug(),
             haptics: crate::haptics::heard(),
             record_holds: Vec::new(),
@@ -1254,10 +1256,11 @@ impl View {
         else {
             return;
         };
-        let payload = match destination {
-            Destination::Route(route) => wire::encode(&route),
-            Destination::Return(place) => wire::encode(&place),
+        let payload = match &destination {
+            Destination::Route(route) => wire::encode(route),
+            Destination::Return(place, _) => wire::encode(place),
         };
+        self.handed = Some(destination);
         self.stream_item(id, payload);
     }
 

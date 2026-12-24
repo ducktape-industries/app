@@ -555,6 +555,7 @@ fn only_links_notices_failures_and_host_places_pass_up_from_a_frame() {
         Intent::Title("t".into()),
         Intent::Seated,
         Intent::Unfloat,
+        Intent::Left(Default::default()),
         Intent::Showing("s".into()),
         Intent::Item(1, "i".into()),
         Intent::MeasureText(1, Vec::new()),

@@ -779,7 +779,13 @@ fn a_place_returned_to_is_handed_to_the_return_subscriber_and_a_route_to_the_rou
         _ => None,
     };
     let place = b"room/7".to_vec();
-    crate::runtime::return_to(&network, PROGRAM, view.instance, place.clone());
+    crate::runtime::return_to(
+        &network,
+        PROGRAM,
+        view.instance,
+        place.clone(),
+        Default::default(),
+    );
     view.sync_route();
     assert_eq!(handed(&mut view), Some((2, wire::encode(&place))));
     view.sync_route();

@@ -269,6 +269,7 @@ impl ViewTree {
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         self.follows.remove(target);
+        self.told_where(target);
         let Some(handle) = self.scrolls.get(target).map(|scroller| &scroller.handle) else {
             return Err("the target is no scroller with an id".into());
         };

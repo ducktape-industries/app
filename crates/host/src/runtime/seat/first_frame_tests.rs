@@ -51,7 +51,7 @@ impl Render for Root {
     }
 }
 
-fn open(
+pub(super) fn open(
     network: &std::sync::Arc<crate::runtime::Network>,
     cx: &mut TestAppContext,
     program: &'static str,
@@ -90,12 +90,12 @@ fn open_in(
     (seat, drawn, mounted, Opened { native, handle })
 }
 
-struct Opened {
-    native: VisualTestContext,
+pub(super) struct Opened {
+    pub(super) native: VisualTestContext,
     handle: gpui_kit::AnyWindowHandle,
 }
 
-fn ticks_of(mounted: &Mutex<Mounted>) -> u64 {
+pub(super) fn ticks_of(mounted: &Mutex<Mounted>) -> u64 {
     match &lock(mounted).slot {
         Slot::Ready(view) => view.ticks,
         _ => panic!("not seated"),
@@ -125,7 +125,7 @@ fn facts(events: &[wire::Event]) -> Facts {
     facts
 }
 
-fn frames_in_order(
+pub(super) fn frames_in_order(
     network: &std::sync::Arc<crate::runtime::Network>,
     program: &'static str,
     min_width: u32,

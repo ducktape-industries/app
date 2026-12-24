@@ -353,6 +353,7 @@ mod sheet;
 #[cfg(target_os = "linux")]
 mod snap;
 mod stays;
+mod stood;
 mod svg_real;
 mod title_row;
 mod uniform_list;

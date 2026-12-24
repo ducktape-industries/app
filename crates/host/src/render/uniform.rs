@@ -255,13 +255,14 @@ impl ViewTree {
         let Some(request) = scroll_request.filter(|_| !applied) else {
             return;
         };
+        let scroll = state.scroll.clone();
+        self.told_where(path);
         let strategy = match request.strategy {
             wire::list::UniformListScrollStrategy::Top => gpui_kit::ScrollStrategy::Top,
             wire::list::UniformListScrollStrategy::Center => gpui_kit::ScrollStrategy::Center,
             wire::list::UniformListScrollStrategy::Bottom => gpui_kit::ScrollStrategy::Bottom,
             wire::list::UniformListScrollStrategy::Nearest => gpui_kit::ScrollStrategy::Nearest,
         };
-        let scroll = &state.scroll;
         if request.strict {
             scroll.scroll_to_item_strict_with_offset(request.index, strategy, request.offset);
         } else {
@@ -392,6 +393,7 @@ impl ViewTree {
                 route: *route,
                 scroll: scroll.clone(),
             });
+        self.stand_scroller_again(path);
         let mut style = Arc::unwrap_or_clone(self.style(*style));
         let room = room(&mut style);
         *list.style() = style;

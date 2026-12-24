@@ -7,7 +7,7 @@
 use super::{Rail, Slice};
 use crate::runtime::Network;
 use crate::ui::layout::{Frame, Layout, Pane, PaneMessage, Seat, Side};
-use ducktape_host::history::{Arrival, History, Return};
+use ducktape_host::history::{Arrival, History, Return, Stood};
 use ducktape_host::session::TextSize;
 use gpui_kit::{Context, Entity};
 use std::sync::Arc;
@@ -144,19 +144,33 @@ impl Desk {
         }
     }
 
-    pub(crate) fn navigate(&mut self, instance: u64, step: Navigation, cx: &mut Context<Self>) {
+    pub(crate) fn left_at(&mut self, instance: u64, stood: Stood) {
+        self.history.left_at(instance, stood);
+    }
+
+    pub(crate) fn navigate(
+        &mut self,
+        instance: u64,
+        step: Navigation,
+        cx: &mut Context<Self>,
+    ) -> Option<Stood> {
         let led_back = self.history.leads_back();
-        match step {
-            Navigation::Visit(place) => self.history.visit(instance, place),
+        let stood = match step {
+            Navigation::Visit(place) => {
+                self.history.visit(instance, place);
+                None
+            }
             Navigation::Replace(place) => self.history.replace(instance, place),
             Navigation::Back => {
                 let step = self.history.back_asked();
-                return self.returned(step, cx);
+                self.returned(step, cx);
+                return None;
             }
-        }
+        };
         if led_back != self.history.leads_back() {
             cx.notify();
         }
+        stood
     }
 
     pub(crate) fn back(&mut self, cx: &mut Context<Self>) {
@@ -176,7 +190,8 @@ impl Desk {
         };
         let program = panes[index].program;
         if let Some(place) = place {
-            ducktape_host::runtime::return_to(&self.network, program, seat, place);
+            let stood = self.history.stood();
+            ducktape_host::runtime::return_to(&self.network, program, seat, place, stood);
         }
         self.moved(|layout, _| _ = layout.focus(index), cx);
         cx.notify();

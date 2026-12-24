@@ -225,3 +225,40 @@ fn a_seat_handed_a_route_behind_stands_where_its_view_lands_whenever_it_comes_in
         assert_eq!(window.back(), Return::Focus(1));
     }
 }
+
+#[test]
+fn a_place_shown_again_where_it_stands_drops_no_visit() {
+    let mut window = History::default();
+    standing(&mut window, 1, b"room/17");
+    for place in [b"room/19", b"room/17", b"room/21"] {
+        window.visit(1, place.to_vec());
+    }
+    assert_eq!(window.back(), Return::Restore(1, b"room/17".to_vec()));
+    window.replace(1, b"room/17".to_vec());
+    assert_eq!(window.back(), Return::Restore(1, b"room/19".to_vec()));
+    assert_eq!(window.back(), Return::Restore(1, b"room/17".to_vec()));
+}
+
+#[test]
+fn each_visit_keeps_where_it_was_left_standing_and_a_link_on_its_way_takes_none_of_it() {
+    let at = |y: f32| Stood(HashMap::from([(Vec::new(), At::Offset { x: 0., y })]));
+    let mut window = History::default();
+    standing(&mut window, 1, b"room/17");
+    window.arrive(2, Arrival::Front);
+    window.arrive(1, Arrival::Link);
+    window.left_at(1, at(-30.));
+    window.visit(1, b"room/19".to_vec());
+    assert_eq!(window.stood(), Stood::default(), "a place first seen");
+    window.left_at(1, at(-70.));
+    window.visit(1, b"room/21".to_vec());
+    let elsewhere = window.replace(1, b"room/23".to_vec());
+    assert_eq!(elsewhere, None, "the same visit under another name");
+    let stepped_back = window.replace(1, b"room/19".to_vec());
+    assert_eq!(stepped_back, Some(at(-70.)));
+    window.visit(1, b"room/21".to_vec());
+    assert_eq!(window.back(), Return::Restore(1, b"room/19".to_vec()));
+    assert_eq!(window.stood(), at(-70.));
+    assert_eq!(window.back(), Return::Focus(2));
+    assert_eq!(window.back(), Return::Restore(1, b"room/17".to_vec()));
+    assert_eq!(window.stood(), at(-30.));
+}

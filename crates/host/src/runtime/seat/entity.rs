@@ -251,6 +251,7 @@ pub struct Seat {
     /// Theme; Session and Account land as props through `Seats`.
     _observers: Vec<Subscription>,
     pub(super) frames: super::frames::Frames,
+    visits: super::visits::Visits,
     opener: Option<super::frames::Opener>,
     nesting: super::frames::Nesting,
     pub(super) in_frame: Option<bool>,
@@ -388,6 +389,7 @@ impl Seat {
             animation_frame: Default::default(),
             _observers: vec![theme, phase],
             frames: Default::default(),
+            visits: Default::default(),
             opener: None,
             nesting: super::frames::Nesting::default(),
             in_frame: None,
@@ -1033,6 +1035,12 @@ impl Seat {
         }
     }
 
+    pub fn stepped_back_to(&mut self, stood: crate::history::Stood, cx: &mut Context<Self>) {
+        if let Some(tree) = &self.tree {
+            tree.update(cx, |tree, cx| tree.uncovers(stood, cx));
+        }
+    }
+
     /// The linear memory of the view running here, in bytes, as its runner
     /// reports it (wasmtime: now; JavaScriptCore: as of the view's last
     /// answer), not its compiled code; `None` while no view runs here (on
@@ -1672,6 +1680,7 @@ impl Seat {
             })
             .collect();
         let intents = std::mem::take(&mut view.intents);
+        let handed = view.handed.take();
         let heard = view.heard_frame_asks().clone();
         let tooltips = std::mem::take(&mut view.tooltip_responses);
         // the frame came with the person's press or key: a sound it starts
@@ -1685,6 +1694,7 @@ impl Seat {
         let first_tree = ticks == 0 && view.ticks == 1;
         let back_queued = view.back_queued();
         drop(locked);
+        let intents = (self.visits).follow(handed, intents, self.tree.as_ref(), cx);
 
         // a pane draws a placed seat's tree; nothing draws an unplaced or
         // hidden one, and nothing redraws for a tick that gave the tree

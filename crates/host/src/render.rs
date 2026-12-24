@@ -89,6 +89,7 @@ pub use page_motion::Uncovers;
 pub use sideways::SidewaysDrag;
 mod sound;
 mod stays;
+mod stood;
 pub use stays::{Bar, Risen};
 mod style;
 mod surfaces;
@@ -436,6 +437,9 @@ pub struct ViewTree {
     /// handles their bars and a touch's sideways drag read.
     scrolls: HashMap<AuthoredPath, layout::Scroller>,
     follows: HashMap<AuthoredPath, layout::Follow>,
+    stands_again: HashMap<AuthoredPath, stood::Again>,
+    settled: std::collections::HashSet<AuthoredPath>,
+    acted: bool,
     revealed: std::collections::HashSet<AuthoredPath>,
     pressed_at: Option<accessibility::PressedAt>,
     uniform_lists: HashMap<AuthoredPath, UniformListHostState>,
@@ -568,6 +572,9 @@ impl ViewTree {
             authored_path: Vec::new(),
             scrolls: HashMap::new(),
             follows: HashMap::new(),
+            stands_again: HashMap::new(),
+            settled: Default::default(),
+            acted: false,
 
             revealed: Default::default(),
 
@@ -1061,6 +1068,10 @@ impl Render for ViewTree {
         };
         let pane = whole()
             .overflow_hidden()
+            .on_scroll(cx.listener(|tree, _, _, _| tree.acted = true))
+            .capture_any_mouse_down(cx.listener(|tree, _, _, _| tree.acted = true))
+            .capture_any_mouse_up(cx.listener(|tree, _, _, _| tree.acted = true))
+            .capture_key_down(cx.listener(|tree, _, _, _| tree.acted = true))
             .child(self.motions.pane_mark(cx.entity().downgrade()))
             .child(pointer::pane(
                 cx.entity_id(),

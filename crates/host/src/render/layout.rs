@@ -264,14 +264,16 @@ impl ViewTree {
     /// What the container being lowered scrolls by, when it is a scroller the view named.
     fn scroller(&mut self, named: bool, style: &gpui_kit::StyleRefinement) -> Option<Scroller> {
         let axis = bar_axis(style).filter(|_| named)?;
-        let scroller =
-            (self.scrolls.entry(self.authored_path.clone())).or_insert_with(|| Scroller {
-                handle: ScrollHandle::default(),
-                axis,
-                stays: Default::default(),
-            });
+        let path = self.authored_path.clone();
+        let scroller = (self.scrolls.entry(path.clone())).or_insert_with(|| Scroller {
+            handle: ScrollHandle::default(),
+            axis,
+            stays: Default::default(),
+        });
         scroller.axis = axis;
-        Some(scroller.clone())
+        let scroller = scroller.clone();
+        self.stand_scroller_again(&path);
+        Some(scroller)
     }
 
     /// A zero-paint absolute canvas over the node at `path`, which claims
@@ -431,10 +433,11 @@ impl ViewTree {
         }
     }
 
-    fn follow_end(&mut self, scroller: &[wire::ElementIdWire]) -> bool {
+    pub(super) fn follow_end(&mut self, scroller: &[wire::ElementIdWire]) -> bool {
         let Some(handle) = self.down_handle(scroller) else {
             return false;
         };
+        self.told_where(scroller);
         let end = handle.max_offset().y;
         let offset = handle.offset();
         handle.set_offset(point(offset.x, -end));
@@ -519,7 +522,7 @@ impl Scroller {
 
 /// A scroller that follows its end: whether it follows now, and the end it stood at when drawn.
 pub(super) struct Follow {
-    following: bool,
+    pub(super) following: bool,
     end: Pixels,
 }
 

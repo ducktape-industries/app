@@ -1,13 +1,35 @@
 //! One window's visits, in the order the person made them, across every seat in the window.
 //! A place is bytes only its seat's view reads; the empty place is that view's root.
 //! A stacked window shows one seat's one page at a time, so its last visit leaves to its root.
-use std::collections::{BTreeMap, BTreeSet};
+use crate::runtime::AuthoredPath;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 struct Visit {
     seat: u64,
     shown: Shown,
+    stood: Stood,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Stood(pub HashMap<AuthoredPath, At>);
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum At {
+    Offset { x: f32, y: f32 },
+    Row { index: usize, within: f32 },
+    End,
+}
+
+impl Visit {
+    fn new(seat: u64, shown: Shown) -> Self {
+        Self {
+            seat,
+            shown,
+            stood: Stood::default(),
+        }
+    }
 }
 
 /// What a visit's seat shows there.
@@ -124,7 +146,19 @@ impl History {
             (false, Some(place)) => Shown::Named(place.clone()),
             (false, None) => Shown::Standing,
         };
-        self.visits.push(Visit { seat, shown });
+        self.visits.push(Visit::new(seat, shown));
+    }
+
+    pub fn left_at(&mut self, seat: u64, stood: Stood) {
+        let shows = |visit: &&mut Visit| visit.seat == seat && visit.shown != Shown::Awaited;
+        if let Some(visit) = self.visits.iter_mut().rev().find(shows) {
+            visit.stood = stood;
+        }
+    }
+
+    pub fn stood(&self) -> Stood {
+        let current = self.visits.last();
+        current.map_or_else(Stood::default, |visit| visit.stood.clone())
     }
 
     pub fn visit(&mut self, seat: u64, place: Vec<u8>) {
@@ -143,30 +177,35 @@ impl History {
         let moved = from != place;
         current.shown = Shown::Named(from);
         if moved {
-            let shown = Shown::Named(place);
-            self.visits.push(Visit { seat, shown });
+            self.visits.push(Visit::new(seat, Shown::Named(place)));
         }
     }
 
-    pub fn replace(&mut self, seat: u64, place: Vec<u8>) {
+    pub fn replace(&mut self, seat: u64, place: Vec<u8>) -> Option<Stood> {
         let place = Arc::<[u8]>::from(place);
         self.stands(seat, &place);
         let is_behind = self.current() != Some(seat);
         let is_settled = self.latest_visit_awaited(seat, &place) || is_behind;
         if is_settled {
-            return;
+            return None;
         }
         let named = Shown::Named(place);
         let top = self.visits.len() - 1;
+        let is_shown = self.visits[top].shown == named;
+        if is_shown {
+            return None;
+        }
         let earlier = self.visits[..top]
             .iter()
             .rev()
             .take_while(|visit| visit.seat == seat)
             .position(|visit| visit.shown == named);
-        match earlier {
-            Some(back) => self.visits.truncate(top - back),
-            None => self.visits[top].shown = named,
-        }
+        let Some(back) = earlier else {
+            self.visits[top].shown = named;
+            return None;
+        };
+        self.visits.truncate(top - back);
+        Some(self.stood())
     }
 
     fn stands(&mut self, seat: u64, place: &Arc<[u8]>) -> Option<Arc<[u8]>> {
@@ -250,8 +289,7 @@ impl History {
         }
         let seat = left.seat;
         self.places.insert(seat, root());
-        let shown = Shown::Named(root());
-        self.visits.push(Visit { seat, shown });
+        self.visits.push(Visit::new(seat, Shown::Named(root())));
         Return::Restore(seat, Vec::new())
     }
 
@@ -263,7 +301,8 @@ impl History {
         self.places.retain(|seat, _| keep(*seat));
         self.handed_behind.retain(|seat| keep(*seat));
         self.visits.retain(|visit| keep(visit.seat));
-        self.visits.dedup();
+        self.visits
+            .dedup_by(|next, visit| (next.seat, &next.shown) == (visit.seat, &visit.shown));
     }
 
     pub fn leave(&mut self) -> Vec<u64> {

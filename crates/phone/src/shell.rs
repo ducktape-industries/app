@@ -1935,7 +1935,8 @@ impl Root {
             Popped::Screen => {}
             Popped::Place(program, instance, place) => {
                 let network = &self.shared.net.network;
-                ducktape_host::runtime::return_to(network, program, instance, place);
+                let stood = self.stack.read(cx).stood();
+                ducktape_host::runtime::return_to(network, program, instance, place, stood);
                 if let Some(seat) = self.seat_on_screen(cx) {
                     seat.update(cx, |seat, cx| seat.returned(cx));
                 }
@@ -1955,19 +1956,29 @@ impl Root {
                 self.name(instance, cx, |stack| stack.visit(instance, place.clone()));
             }
             Navigation::Replace(place) => {
-                self.name(instance, cx, |stack| stack.replace(instance, place.clone()));
+                let stood = self.name(instance, cx, |stack| stack.replace(instance, place.clone()));
+                let seat = self.shared.seats.read(cx).seat(instance);
+                if let (Some(stood), Some(seat)) = (stood, seat) {
+                    seat.update(cx, |seat, cx| seat.stepped_back_to(stood, cx));
+                }
             }
         }
     }
 
-    fn name(&self, instance: u64, cx: &mut Context<Self>, named: impl FnOnce(&mut Stack)) {
+    fn name<T>(
+        &self,
+        instance: u64,
+        cx: &mut Context<Self>,
+        named: impl FnOnce(&mut Stack) -> T,
+    ) -> T {
         self.stack.update(cx, |stack, cx| {
             let before = stack.before(instance);
-            named(stack);
+            let came = named(stack);
             if before != stack.before(instance) {
                 cx.notify();
             }
-        });
+            came
+        })
     }
 
     /// The seat drawn on the stack: the program on top, or the main view
@@ -2301,6 +2312,9 @@ impl Root {
             }
             SeatsEvent::Turned(instance) => self.turned(*instance, cx),
             SeatsEvent::Navigate(instance, step) => self.navigated(*instance, step, cx),
+            SeatsEvent::Left(instance, stood) => {
+                (self.stack).update(cx, |stack, _| stack.left_at(*instance, stood.clone()));
+            }
             SeatsEvent::Showing(instance, route) => self.shows(*instance, route, cx),
         }
     }
