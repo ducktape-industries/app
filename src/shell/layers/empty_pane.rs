@@ -17,9 +17,9 @@ use super::super::spin::{FigureStage, Spin};
 use super::super::{WindowKey, WindowKind, WindowRoot, chord_label};
 use crate::a11y::Control as _;
 use crate::runtime::{ProgramList, RailRow, Ships};
-use ducktape_host::locale::{Tongue, Words};
+use ducktape_host::locale::{Phrase, Tongue, Words};
 use ducktape_host::render::Landing;
-use ducktape_host::session::{Down, Failure, Link};
+use ducktape_host::session::{Down, Link};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -335,7 +335,10 @@ impl EmptyPane {
         t: Tongue,
     ) -> AnyElement {
         let its_own_words = match link {
-            Link::Down(Down::Failed(failure)) => failed(failure, ink, t),
+            Link::Down(Down::Failed(failure)) => told(Some(&failure.said), failure.more(t), ink, t),
+            Link::Down(Down::Apart(outside)) => {
+                told(outside.said.as_ref(), outside.more(t), ink, t)
+            }
             _ => Vec::new(),
         };
         let its_node_is_down = matches!(link, Link::Down(_));
@@ -603,11 +606,11 @@ impl Render for EmptyPane {
     }
 }
 
-fn failed(failure: &Failure, ink: &Ink, t: Tongue) -> Vec<Div> {
-    let said = ink::note("empty-desk/said", failure.said.of(t).clone(), ink.danger);
-    let more = failure.more(t).into_iter().enumerate();
+fn told(said: Option<&Phrase>, more: Vec<Words>, ink: &Ink, t: Tongue) -> Vec<Div> {
+    let said = said.map(|said| ink::note("empty-desk/said", said.of(t).clone(), ink.danger));
+    let more = more.into_iter().enumerate();
     let more = more.map(|(nth, words)| ink::note(("empty-desk/more", nth), words, ink.muted));
-    let lines = [said].into_iter().chain(more);
+    let lines = said.into_iter().chain(more);
     lines
         .map(|line| line.pt(px(6.)).max_w(px(560.)).text_center())
         .collect()

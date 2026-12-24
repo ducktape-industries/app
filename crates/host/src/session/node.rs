@@ -1192,6 +1192,7 @@ impl Session {
             account.resolve(cx);
         });
         self.confirming = true;
+        self.look_at_its_node(cx);
     }
 
     fn unconfirmed(
@@ -1225,7 +1226,7 @@ impl Session {
             signed_in: false,
         };
         (self.known.clone()).update(cx, |known, cx| known.note(reached, None, cx));
-        self.edit(|state| state.link = Link::Connected, cx);
+        self.answers(cx);
         self.apply_status(status, cx);
         self.follow_roles(&status.roles, cx);
         if self.follow.is_none() {
@@ -1495,7 +1496,7 @@ impl Session {
                 }
             }
             Ok(status) => {
-                self.edit(|state| state.link = Link::Connected, cx);
+                self.answers(cx);
                 let moved =
                     i64::try_from(status.height).unwrap_or(-1) != self.chain.read(cx).height;
                 self.apply_status(&status, cx);
@@ -1706,8 +1707,7 @@ impl Session {
     }
 
     fn head_heard(&mut self, head: noded_client::wire::Head, cx: &mut Context<Self>) {
-        let was_lost = self.state.link != Link::Connected;
-        self.edit(|state| state.link = Link::Connected, cx);
+        let was_lost = self.answers(cx);
         let height = i64::try_from(head.height).unwrap_or(-1);
         let now = notify::wall();
         let moved = self.chain.update(cx, |chain, cx| {
@@ -1763,6 +1763,28 @@ impl Session {
         if in_hand {
             let link = self.own_node(cx).map_or(link, Link::Down);
             self.edit(|state| state.link = link, cx);
+            self.look_at_its_node(cx);
+        }
+    }
+
+    /// The node was heard, which overrules what was known of it: whether it had been lost.
+    fn answers(&mut self, cx: &mut Context<Self>) -> bool {
+        let was_lost = self.state.link != Link::Connected;
+        self.edit(|state| state.link = Link::Connected, cx);
+        if was_lost {
+            self.look_at_its_node(cx);
+        }
+        was_lost
+    }
+
+    /// A node the app does not run tells nobody that it came up or went down, so it is read as its answers come or stop.
+    fn look_at_its_node(&self, cx: &mut Context<Self>) {
+        let is_here = noded_client::endpoint::is_on_this_computer(&self.state.connected_rpc);
+        if !is_here {
+            return;
+        }
+        if let Some(nodes) = LocalNodes::of(cx) {
+            nodes.update(cx, |nodes, cx| nodes.look_apart(cx));
         }
     }
 
@@ -1776,12 +1798,15 @@ impl Session {
     }
 
     fn own_node_moved(&mut self, cx: &mut Context<Self>) {
-        let away = self.state.connected && self.state.link != Link::Connected;
+        let own_node = self.own_node(cx);
+        let waits_for_a_press = own_node.as_ref().is_some_and(Down::waits_for_a_press);
+        let unheard = self.confirming && waits_for_a_press;
+        let away = self.state.connected && (unheard || self.state.link != Link::Connected);
         if !away {
             return;
         }
         let was_down = matches!(self.state.link, Link::Down(_));
-        match self.own_node(cx) {
+        match own_node {
             Some(down) => {
                 self.edit(|state| state.link = Link::Down(down), cx);
             }
@@ -1801,9 +1826,7 @@ impl Session {
         };
         let network = self.network_in_hand();
         nodes.update(cx, |nodes, cx| {
-            if let Some(workspace) = nodes.holding(&network).cloned() {
-                nodes.bring_back(workspace, cx);
-            }
+            nodes.bring_back_at(&self.state.connected_rpc, &network, cx)
         });
     }
 

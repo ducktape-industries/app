@@ -244,6 +244,7 @@ pub fn workspace_at(path: &str) -> Workspace {
     Workspace {
         path: PathBuf::from(path),
         bytes: 4096,
+        stays: false,
     }
 }
 
@@ -289,11 +290,15 @@ impl Computer for Desk {
         Box::pin(async move { Ok(named.unwrap_or(unnamed)) })
     }
 
-    fn size(&self, path: PathBuf) -> rt::Fut<'static, u64> {
-        let sized = (self.workspaces.iter())
-            .find(|(_, workspace)| workspace.path == path)
-            .map_or(0, |(_, workspace)| workspace.bytes);
-        Box::pin(async move { sized })
+    fn sized(&self, path: PathBuf) -> rt::Fut<'static, Workspace> {
+        let sized = (self.workspaces.iter()).find(|(_, workspace)| workspace.path == path);
+        let sized = sized.map(|(_, workspace)| workspace.clone());
+        let unlisted = Workspace {
+            path,
+            bytes: 0,
+            stays: false,
+        };
+        Box::pin(async move { sized.unwrap_or(unlisted) })
     }
 
     fn node_key(&self, _: PathBuf) -> rt::Fut<'static, Result<Vec<u8>, Phrase>> {

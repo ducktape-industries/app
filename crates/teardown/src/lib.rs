@@ -99,7 +99,21 @@ impl From<&str> for Why {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Workspace {
     pub path: PathBuf,
+    /// What deleting it frees.
     pub bytes: u64,
+    /// It is its person's own folder, whose node the app only took over: the node is let go and the folder stays.
+    pub stays: bool,
+}
+
+impl Workspace {
+    /// What takes it off this computer.
+    pub fn what(&self) -> What {
+        let path = self.path.clone();
+        match self.stays {
+            true => What::LetGo(path),
+            false => What::Workspace(path),
+        }
+    }
 }
 
 /// Which node workspace this computer keeps for a chain, as each workspace says what it holds.
@@ -144,6 +158,8 @@ pub struct Untold {
 pub enum What {
     /// The node's workspace, with its keys and blocks.
     Workspace(PathBuf),
+    /// That the app runs the node in this folder, which stays with all it holds.
+    LetGo(PathBuf),
     /// The network's key folder.
     Keys(PathBuf),
     /// The device key the OS keeps for the key folder of this name, in every store it may sit in.
@@ -160,12 +176,12 @@ pub struct Place {
 }
 
 /// What this computer does for the steps: the node workspace that holds a chain, by what it says
-/// alone, that workspace sized and the key its node signs with, the network's places,
+/// alone, that workspace with its size and whether it stays, the key its node signs with, the network's places,
 /// each found or why not, the node in a workspace taken out of the network and off the service
 /// manager, and a place deleted.
 pub trait Computer: Send + Sync {
     fn workspace(&self, chain: &Chain) -> rt::Fut<'static, Result<Found, Phrase>>;
-    fn size(&self, workspace: PathBuf) -> rt::Fut<'static, u64>;
+    fn sized(&self, workspace: PathBuf) -> rt::Fut<'static, Workspace>;
     fn node_key(&self, workspace: PathBuf) -> rt::Fut<'static, Result<Vec<u8>, Phrase>>;
     fn places(&self, chain: &Chain) -> rt::Fut<'static, Vec<Result<Place, Phrase>>>;
     fn leave(&self, workspace: PathBuf) -> rt::Fut<'static, Result<(), Phrase>>;
@@ -288,7 +304,11 @@ impl Plan {
         Plan {
             chain: OnChain::Unstarted,
             account: AccountKeys::Unneeded,
-            node: workspace.map(|path| Workspace { path, bytes: 0 }),
+            node: workspace.map(|path| Workspace {
+                path,
+                bytes: 0,
+                stays: false,
+            }),
             places: Vec::new(),
             untold: Untold::default(),
         }
@@ -336,7 +356,7 @@ pub async fn plan(
         }
         (Found::Unsaid(unsaid), None) => {
             for (path, why) in unsaid {
-                let workspace = sized(computer, path).await;
+                let workspace = computer.sized(path).await;
                 let why = why.into();
                 untold.workspaces.push(Unsaid { workspace, why });
             }
@@ -344,7 +364,7 @@ pub async fn plan(
         }
     };
     let node = match path {
-        Some(path) => Some(sized(computer, path).await),
+        Some(path) => Some(computer.sized(path).await),
         None => None,
     };
     let mut places = Vec::new();
@@ -380,13 +400,6 @@ pub async fn plan(
         places,
         untold,
     })
-}
-
-async fn sized(computer: &dyn Computer, path: PathBuf) -> Workspace {
-    Workspace {
-        bytes: computer.size(path.clone()).await,
-        path,
-    }
 }
 
 async fn read(

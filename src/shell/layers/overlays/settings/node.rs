@@ -1,6 +1,6 @@
-//! Settings › Networks' section for this computer's node of a network, which the app runs apart
-//! from itself (its state, Stop, Restart or what brings it back, why it failed, and the port devices come in
-//! by from outside), and the switch that has the OS open the app at login.
+//! Settings › Networks' section for this computer's node of a network, run by the app or down and
+//! started outside it (its state, Stop, Restart or what brings it back, why it failed, and the port
+//! devices come in by from outside), and the switch that has the OS open the app at login.
 use super::networks::eyebrow;
 use super::setting;
 use crate::shell::ink::{self, Ink, sans};
@@ -103,7 +103,10 @@ pub(super) fn section(
     let (title, detail, color) = state(run, ink, t);
     let waits = matches!(
         run,
-        NodeRun::Starting | NodeRun::Stopping { .. } | NodeRun::Renewing(_)
+        NodeRun::Starting
+            | NodeRun::Stopping { .. }
+            | NodeRun::Renewing(_)
+            | NodeRun::TakingOver { .. }
     );
     let said = div()
         .flex()
@@ -119,7 +122,10 @@ pub(super) fn section(
                 .child(sans(500, 14.).text_color(color).child(title))
                 .children(waits.then(|| ink::spinner("settings/node/waiting", color))),
         )
-        .children(detail.map(|detail| sans(400, 13.).text_color(ink.muted).child(detail)));
+        .children(detail.map(|detail| {
+            let detail = ink::words("settings/node/detail", detail);
+            sans(400, 13.).text_color(ink.muted).child(detail)
+        }));
     let line = div()
         .flex()
         .items_center()
@@ -149,10 +155,16 @@ pub(super) fn section(
             .py(px(8.)),
         );
     }
-    if let Some(Down::Failed(failure)) = down {
-        let more = failure.more(t).into_iter();
-        rows.extend(more.map(|more| sans(400, 13.).text_color(ink.muted).py(px(8.)).child(more)));
-    }
+    let more = match down {
+        Some(Down::Failed(failure)) => failure.more(t),
+        Some(Down::Apart(outside)) => [vec![outside.how(t)], outside.more(t)].concat(),
+        _ => Vec::new(),
+    };
+    let more = more.into_iter().enumerate();
+    rows.extend(more.map(|(nth, more)| {
+        let more = ink::words(("settings/node/more", nth), more);
+        sans(400, 13.).text_color(ink.muted).py(px(8.)).child(more)
+    }));
     rows.extend(door.map(|door| way_in(door, ink, t)));
     div().flex().flex_col().children(rows)
 }
@@ -249,7 +261,7 @@ fn state(run: &NodeRun, ink: &Ink, t: Tongue) -> (Words, Option<Words>, Hsla) {
     let plain = |said: Words, color: Hsla| (said, None, color);
     match run {
         NodeRun::Starting => plain(t.says("Starting", "시작하는 중"), ink.muted),
-        NodeRun::Renewing(percent) => (
+        NodeRun::Renewing(percent) | NodeRun::TakingOver { percent, .. } => (
             t.says("Updating", "새 버전으로 바꾸는 중"),
             Some(t.says(
                 format!("Getting the newest node: {percent}%."),
@@ -278,6 +290,14 @@ fn state(run: &NodeRun, ink: &Ink, t: Tongue) -> (Words, Option<Words>, Hsla) {
             )),
             ink.ink,
         ),
+        NodeRun::Apart(outside) => {
+            let said = outside.said.as_ref().map(|said| said.of(t).clone());
+            let color = match said {
+                Some(_) => ink.danger,
+                None => ink.ink,
+            };
+            (t.says("Not running", "꺼짐"), said, color)
+        }
         NodeRun::Failed { said, .. } => (
             t.says("Failed", "실패"),
             Some(said.of(t).clone()),
@@ -310,7 +330,9 @@ fn actions(
         | NodeRun::Stopping { .. }
         | NodeRun::Stopped
         | NodeRun::Failed { .. }
-        | NodeRun::Renewing(_) => down.and_then(bring_back).into_iter().collect(),
+        | NodeRun::Renewing(_)
+        | NodeRun::Apart(_)
+        | NodeRun::TakingOver { .. } => down.and_then(bring_back).into_iter().collect(),
     };
     (offered.into_iter())
         .map(|offered| button(workspace, offered, ink, t))

@@ -28,6 +28,7 @@ fn plan(chain: OnChain) -> Plan {
         node: Some(Workspace {
             path: PathBuf::from(NODE),
             bytes: 1,
+            stays: false,
         }),
         places: Vec::new(),
         untold: Untold::default(),

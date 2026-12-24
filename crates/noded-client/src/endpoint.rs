@@ -61,15 +61,18 @@ pub fn host_of(url: &str) -> &str {
 }
 
 pub fn is_on_this_computer(origin: &str) -> bool {
-    let Ok(url) = url::Url::parse(origin) else {
-        return false;
+    port_on_this_computer(origin).is_some()
+}
+
+/// The port of the node at `origin`, where that is this computer.
+pub fn port_on_this_computer(origin: &str) -> Option<u16> {
+    let url = url::Url::parse(origin).ok()?;
+    let here = match url.host()? {
+        url::Host::Domain(name) => name == "localhost",
+        url::Host::Ipv4(ip) => ip.is_loopback(),
+        url::Host::Ipv6(ip) => ip.is_loopback(),
     };
-    match url.host() {
-        Some(url::Host::Domain(name)) => name == "localhost",
-        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
-        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
-        None => false,
-    }
+    url.port_or_known_default().filter(|_| here)
 }
 
 #[cfg(all(test, not(target_family = "wasm")))]
@@ -83,10 +86,10 @@ mod tests {
             "http://localhost:62409",
             "http://[::1]:62409",
         ] {
-            assert!(is_on_this_computer(here), "{here}");
+            assert_eq!(port_on_this_computer(here), Some(62409), "{here}");
         }
         for elsewhere in ["http://192.168.0.7:62409", "https://duckpond.test", ""] {
-            assert!(!is_on_this_computer(elsewhere), "{elsewhere}");
+            assert_eq!(port_on_this_computer(elsewhere), None, "{elsewhere}");
         }
     }
 

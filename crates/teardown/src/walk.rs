@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use ducktape_locale::{Phrase, phrase};
 
 use crate::chain::{self, Epochs};
-use crate::{Computer, Ended, Link, Model, Node, OnChain, Plan, What, Why, Workspace};
+use crate::{Computer, Ended, Link, Model, Node, OnChain, Plan, What, Why};
 
 /// The network a step asks: the node, and the epochs it tells.
 pub struct Reach<'a> {
@@ -359,9 +359,9 @@ fn steps(plan: &Plan, taken: &[PathBuf]) -> Vec<Step> {
     let unsaid = unsaid
         .map(|unsaid| &unsaid.workspace)
         .filter(|workspace| taken.contains(&workspace.path));
-    for Workspace { path, .. } in plan.node.iter().chain(unsaid) {
-        steps.push(Step::Stop(path.clone()));
-        steps.push(Step::Place(What::Workspace(path.clone())));
+    for workspace in plan.node.iter().chain(unsaid) {
+        steps.push(Step::Stop(workspace.path.clone()));
+        steps.push(Step::Place(workspace.what()));
     }
     let places = plan.places.iter().map(|place| place.what.clone());
     steps.extend(places.map(Step::Place));

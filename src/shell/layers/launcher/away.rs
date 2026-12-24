@@ -5,7 +5,7 @@ use super::super::super::entities::{Account, Progress, Session, Waited};
 use super::super::super::ink::{self, *};
 use super::{Footer, LauncherLayer, LauncherScreen, Step, progress, row, step_rows};
 use ducktape_host::locale::{Phrase, Tongue, Words};
-use ducktape_host::session::{Down, Failure, Link};
+use ducktape_host::session::{Down, Failure, Link, Outside};
 use gpui_kit::*;
 
 impl LauncherLayer {
@@ -28,7 +28,8 @@ impl LauncherLayer {
         let (headline, how) = down.says(network, t);
         let steps = steps_back(network, down, t);
         let its_own_words = match down {
-            Down::Failed(failure) => told(failure, ink, t),
+            Down::Failed(failure) => told(Some(&failure.said), failure.more(t), ink, t),
+            Down::Apart(outside) => told(outside.said.as_ref(), outside.more(t), ink, t),
             Down::Starting(_) | Down::Renewing(_) | Down::Stopped => Vec::new(),
         };
         let its_steps = (!steps.is_empty()).then(|| {
@@ -137,11 +138,12 @@ impl LauncherLayer {
 
 fn not_about_the_key(down: &Down, how: Words, t: Tongue) -> Words {
     match down {
-        Down::Failed(Failure { renewed: None, .. }) => {
+        Down::Failed(Failure { renewed: None, .. })
+        | Down::Apart(Outside { untaken: None, .. }) => {
             let not_the_key = t.says("This isn't about your key.", "키 문제가 아닙니다.");
             Words::joined([not_the_key, how], " ")
         }
-        Down::Failed(_) | Down::Stopped => how,
+        Down::Failed(_) | Down::Apart(_) | Down::Stopped => how,
         Down::Starting(_) | Down::Renewing(_) => t.says(
             "Your key and everything on the network stay as they are.",
             "키와 네트워크에 있는 것은 그대로입니다.",
@@ -151,11 +153,12 @@ fn not_about_the_key(down: &Down, how: Words, t: Tongue) -> Words {
 
 fn next(down: &Down, t: Tongue) -> Option<Words> {
     match down {
-        Down::Failed(Failure { renewed: None, .. }) => Some(t.says(
+        Down::Failed(Failure { renewed: None, .. })
+        | Down::Apart(Outside { untaken: None, .. }) => Some(t.says(
             "Gets the newest node and starts it.",
             "최신 노드를 받아 켭니다.",
         )),
-        Down::Failed(_) | Down::Stopped => None,
+        Down::Failed(_) | Down::Apart(_) | Down::Stopped => None,
         Down::Starting(_) | Down::Renewing(_) => Some(t.says(
             "This screen moves on by itself.",
             "이 화면은 저절로 넘어갑니다.",
@@ -163,13 +166,13 @@ fn next(down: &Down, t: Tongue) -> Option<Words> {
     }
 }
 
-fn told(failure: &Failure, ink: &Ink, t: Tongue) -> Vec<AnyElement> {
-    let said = alert("node-said", failure.said.of(t).clone(), ink);
-    let more = (failure.more(t).into_iter().enumerate()).map(|(nth, words)| {
+fn told(said: Option<&Phrase>, more: Vec<Words>, ink: &Ink, t: Tongue) -> Vec<AnyElement> {
+    let said = said.map(|said| alert("node-said", said.of(t).clone(), ink));
+    let more = (more.into_iter().enumerate()).map(|(nth, words)| {
         let id = SharedString::from(format!("node-more/{nth}"));
         note(id, words, ink.muted).into_any_element()
     });
-    [said].into_iter().chain(more).collect()
+    said.into_iter().chain(more).collect()
 }
 
 fn steps_back(network: &str, down: &Down, t: Tongue) -> Vec<Step> {
@@ -196,7 +199,7 @@ fn steps_back(network: &str, down: &Down, t: Tongue) -> Vec<Step> {
             };
             vec![get, start(Progress::Running), open()]
         }
-        Down::Failed(_) | Down::Stopped => Vec::new(),
+        Down::Failed(_) | Down::Apart(_) | Down::Stopped => Vec::new(),
     }
 }
 

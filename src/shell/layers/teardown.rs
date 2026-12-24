@@ -99,8 +99,8 @@ pub(super) fn offered(ending: Ending, name: &str, t: Tongue) -> Offered {
         Ending::Node => (
             t.says(format!("End {name}"), format!("{name} 끝내기")),
             t.says(
-                format!("Its node runs on this computer. Ending it stops that node and deletes what it keeps here. {next}"),
-                format!("이 네트워크의 노드가 이 컴퓨터에서 돌아갑니다. 끝내면 그 노드를 멈추고 여기 보관된 것을 지웁니다. {next}"),
+                format!("Its node runs on this computer. Ending it stops that node and takes the network off this computer. {next}"),
+                format!("이 네트워크의 노드가 이 컴퓨터에서 돌아갑니다. 끝내면 그 노드를 멈추고 이 컴퓨터에서 네트워크를 없앱니다. {next}"),
             ),
             t.says("End…", "끝내기…"),
         ),
@@ -264,12 +264,19 @@ fn checks(walk: &Walk, teardown: &Entity<Teardown>, ink: &Ink, t: Tongue) -> Vec
         let path = unsaid.workspace.path.clone();
         let shown = path.display().to_string();
         let on = walk.takes(&path);
-        check(
-            format!("teardown-take-{shown}"),
-            t.says(
+        let takes = match unsaid.workspace.stays {
+            true => t.says(
+                format!("Stop the node in {shown} too; its folder stays. The network it ran may stop for everyone."),
+                format!("{shown}의 노드도 멈춥니다. 폴더는 그대로 남습니다. 이 노드로 돌아가던 네트워크는 모두에게 멈출 수 있습니다."),
+            ),
+            false => t.says(
                 format!("Delete {shown} too. The network this node ran may stop for everyone, for good."),
                 format!("{shown}도 지웁니다. 이 노드로 돌아가던 네트워크는 모두에게 영영 멈출 수 있습니다."),
             ),
+        };
+        check(
+            format!("teardown-take-{shown}"),
+            takes,
             on,
             move |teardown, cx| teardown.take(&path, !on, cx),
             teardown,
@@ -599,6 +606,14 @@ fn described(step: &Step, t: Tongue) -> (String, Words, Option<Words>) {
         Step::Place(What::Workspace(path)) => (
             format!("workspace-{}", shown(path)),
             t.says("Delete the node's workspace", "노드의 작업 공간 지우기"),
+            Some(Words::as_is(shown(path))),
+        ),
+        Step::Place(What::LetGo(path)) => (
+            format!("let-go-{}", shown(path)),
+            t.says(
+                "Let go of the node; its folder stays",
+                "노드를 앱에서 떼어 놓기. 폴더는 그대로 남습니다",
+            ),
             Some(Words::as_is(shown(path))),
         ),
         Step::Place(What::Keys(path)) => (
@@ -1033,6 +1048,7 @@ mod tests {
         let node = Workspace {
             path: PathBuf::from("/nodes/1a2b3c4d"),
             bytes: 1,
+            stays: false,
         };
         let (_app, computer, mut native) = home_net_page(Some(node), keys, cx);
         let page = drawn(&mut native);
@@ -1061,6 +1077,7 @@ mod tests {
         let node = Workspace {
             path: path.clone(),
             bytes: 1,
+            stays: false,
         };
         let computer = computer_for_test(Some(node), vec![keys.clone()]);
         let other = reached("http://127.0.0.1:8546", "other-net", 2);
@@ -1085,6 +1102,66 @@ mod tests {
         let left = known.read_with(&native, |known, _| known_networks(&known.get().networks));
         let names: Vec<&str> = left.iter().map(|network| network.name.as_str()).collect();
         assert_eq!(names, ["other-net"], "the ended network stays in the list");
+    }
+
+    #[gpui_kit::test]
+    fn a_node_started_outside_ducktape_offers_its_start_and_only_this_computers_key_to_remove(
+        cx: &mut TestAppContext,
+    ) {
+        let keys = What::Keys(PathBuf::from("/remotes/home-net"));
+        let (app, _, mut native) = home_net_page(None, keys, cx);
+        let nodes = app.common.local_nodes.clone();
+        let outside = ducktape_host::session::Outside {
+            said: Some(ducktape_host::locale::Phrase::as_is(
+                "it does not run protocol 4",
+            )),
+            log: None,
+            untaken: None,
+        };
+        let network = ("home-net".to_owned(), 1);
+        let folder = PathBuf::from("/home/person/.ducktape");
+        nodes.update(&mut native, |nodes, cx| {
+            nodes.seed(folder.clone(), network, NodeRun::Apart(outside), cx)
+        });
+        let page = drawn(&mut native);
+        for said in [
+            "it does not run protocol 4",
+            "It was started outside Ducktape. Once you start it here, Ducktape keeps it running.",
+            "Remove the key for home-net from this computer",
+        ] {
+            assert!(named(&page, said), "{said}: {page:?}");
+        }
+        assert!(!named(&page, "End home-net"), "{page:?}");
+        press("Update and start", &mut native);
+        let run = nodes.read_with(&native, |nodes, _| nodes.runs().get(&folder).cloned());
+        let taking = matches!(run, Some(NodeRun::TakingOver { percent: 0, .. }));
+        assert!(taking, "{run:?}");
+    }
+
+    #[gpui_kit::test]
+    fn a_node_in_its_persons_own_folder_is_let_go_and_the_sheet_says_the_folder_stays(
+        cx: &mut TestAppContext,
+    ) {
+        let keys = What::Keys(PathBuf::from("/remotes/home-net"));
+        let path = PathBuf::from("/home/person/.ducktape");
+        let node = Workspace {
+            path: path.clone(),
+            bytes: 0,
+            stays: true,
+        };
+        let (_app, computer, mut native) = home_net_page(Some(node), keys.clone(), cx);
+        press("End home-net", &mut native);
+        let confirming = drawn(&mut native);
+        let let_go = "Let go of the node; its folder stays";
+        assert!(named(&confirming, let_go), "{confirming:?}");
+        let deleted = "Delete the node's workspace";
+        assert!(!named(&confirming, deleted), "{confirming:?}");
+        press(
+            "Delete it anyway; the network may stop for everyone",
+            &mut native,
+        );
+        press("End network", &mut native);
+        assert_eq!(computer.removed(), vec![What::LetGo(path), keys]);
     }
 
     fn home_net() -> Chain {
@@ -1362,6 +1439,7 @@ mod tests {
             workspace: Workspace {
                 path: path.clone(),
                 bytes: 1,
+                stays: false,
             },
             why: Why::Logged,
         };

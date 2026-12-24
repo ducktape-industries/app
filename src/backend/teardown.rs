@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use ducktape_host::locale::{Phrase, phrase};
-use ducktape_teardown::{Chain, Computer, Ended, Found, Place, What, Why};
+use ducktape_teardown::{Chain, Computer, Ended, Found, Place, What, Why, Workspace};
 
 use super::local_node::{held, workspace_of};
 
@@ -18,10 +18,16 @@ impl Computer for ThisComputer {
         Box::pin(async move { Ok(workspace_of(held().await?, &network)) })
     }
 
-    fn size(&self, workspace: PathBuf) -> rt::Fut<'static, u64> {
+    fn sized(&self, path: PathBuf) -> rt::Fut<'static, Workspace> {
         Box::pin(async move {
-            let sizing = move || bytes_in(&workspace).unwrap_or_default();
-            rt::task::blocking(sizing).await.unwrap_or_default()
+            let stays = super::local_node::stays(&path);
+            let frees = path.clone();
+            let sizing = move || match stays {
+                true => 0,
+                false => bytes_in(&frees).unwrap_or_default(),
+            };
+            let bytes = rt::task::blocking(sizing).await.unwrap_or_default();
+            Workspace { path, bytes, stays }
         })
     }
 
@@ -82,7 +88,7 @@ impl Computer for ThisComputer {
     fn remove(&self, what: What) -> rt::Fut<'static, Result<Ended, Why>> {
         Box::pin(async move {
             let workspace = match &what {
-                What::Workspace(path) => Some(path.clone()),
+                What::Workspace(path) | What::LetGo(path) => Some(path.clone()),
                 What::Keys(_) | What::DeviceKey(_) | What::Halo(_) => None,
             };
             let ended = rt::task::blocking(move || removed(what))
@@ -99,7 +105,7 @@ impl Computer for ThisComputer {
 fn place(what: What) -> Place {
     let path = match &what {
         What::Workspace(path) | What::Keys(path) | What::Halo(path) => Some(path.clone()),
-        What::DeviceKey(_) => None,
+        What::LetGo(_) | What::DeviceKey(_) => None,
     };
     let bytes = path.as_deref().and_then(bytes_in);
     Place {
@@ -125,6 +131,12 @@ fn removed(what: What) -> Result<Ended, Why> {
     let path = match what {
         What::DeviceKey(keyring) => {
             return Ok(match super::device_key::forget(&keyring)? {
+                true => Ended::Done,
+                false => Ended::Gone,
+            });
+        }
+        What::LetGo(path) => {
+            return Ok(match super::local_node::let_go(&path)? {
                 true => Ended::Done,
                 false => Ended::Gone,
             });

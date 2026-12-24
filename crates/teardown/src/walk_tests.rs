@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use crate::fake::{Desk, Fake, NODE, Told, reach, standing, unreached, workspace_at};
 use crate::{
     AccountKeys, Ended, Held, Link, Model, Next, OnChain, Place, Plan, Seat, Standing, State, Step,
-    Unsaid, Untold, Walk, What, Why, run, unfounded,
+    Unsaid, Untold, Walk, What, Why, Workspace, run, unfounded,
 };
 
 fn keys() -> What {
@@ -254,6 +254,30 @@ fn a_node_no_founder_key_was_made_for_goes_even_where_it_does_not_stop() {
     };
     let refused = block_on(unfounded(&kept, workspace()));
     assert_eq!(refused, Err(Why::NotAllowed));
+}
+
+#[test]
+fn a_node_in_its_persons_own_folder_is_stopped_and_let_go_and_the_folder_stays() {
+    let folder = PathBuf::from("/home/person/.ducktape");
+    let node = Workspace {
+        path: folder.clone(),
+        bytes: 0,
+        stays: true,
+    };
+    let mut walk = Walk::new(Plan {
+        node: Some(node),
+        ..plan(OnChain::Unstarted)
+    });
+    walk.confirm();
+    let desk = Desk::default();
+    walked(&mut walk, &desk, &Fake::default(), &Told::default());
+    assert_eq!(walk.next(), Next::Over);
+    let done = [
+        format!("stop {}", folder.display()),
+        format!("remove {:?}", What::LetGo(folder)),
+        format!("remove {:?}", keys()),
+    ];
+    assert_eq!(desk.done(), done);
 }
 
 #[test]

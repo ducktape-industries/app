@@ -297,6 +297,51 @@ fn a_key_that_waits_for_a_node_that_failed_here_is_not_blamed_and_one_press_rene
 }
 
 #[gpui_kit::test]
+fn a_node_started_outside_ducktape_is_said_with_its_last_error_and_what_the_press_makes_of_it(
+    cx: &mut TestAppContext,
+) {
+    use crate::shell::layers::tests::{drawn, named, open_console};
+    use ducktape_host::locale::Phrase;
+    use ducktape_host::session::{Down, Link, Outside};
+    let refuses = "the protocol trust record could not be read or installed";
+    let down = |untaken: Option<&'static str>| {
+        Link::Down(Down::Apart(Outside {
+            said: Some(Phrase::as_is(refuses)),
+            log: None,
+            untaken: untaken.map(Phrase::as_is),
+        }))
+    };
+    let (app, _, _view, mut native) = open_console(on_home_net(down(None)), cx);
+    let shown = native.update(draw);
+    find(&shown, "Alert", refuses);
+    let shown = drawn(&mut native);
+    for said in [
+        "home-net's node on this computer isn't running",
+        "This isn't about your key. It was started outside Ducktape. Once you start it here, Ducktape keeps it running.",
+        "Update and start",
+    ] {
+        assert!(named(&shown, said), "{said}: {shown:?}");
+    }
+    let session = app.session.clone();
+    session.update(&mut native, |session, cx| {
+        let link = down(Some("no route to the server"));
+        let state = ducktape_host::session::SessionState {
+            link,
+            ..session.get().clone()
+        };
+        session.seed(state, cx)
+    });
+    let shown = drawn(&mut native);
+    for said in [
+        "It could not be brought back, and stays as it was.",
+        "Not brought back: no route to the server",
+        "Try again",
+    ] {
+        assert!(named(&shown, said), "{said}: {shown:?}");
+    }
+}
+
+#[gpui_kit::test]
 fn a_key_that_waits_for_another_computers_node_says_the_network_is_away(cx: &mut TestAppContext) {
     use crate::shell::layers::tests::{drawn, named, open_console};
     use ducktape_host::session::Link;

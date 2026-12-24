@@ -1713,6 +1713,7 @@ mod tests {
         let node = Workspace {
             path: "/nodes/a".into(),
             bytes: 1,
+            stays: false,
         };
         let given_up = Chain {
             name: "pond".to_owned(),

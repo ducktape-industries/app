@@ -1,16 +1,20 @@
-//! The ducktape nodes the app runs on this computer, each in a workspace of its own (`nodes/<id>` under the ducktape
-//! home, `local` one founded before) and by that workspace's own `bin/ducktape`: the signed release a founding is given,
-//! kept beside it, which moves itself to each core its network votes for and is exchanged here only as its person asks.
+//! The ducktape nodes the app runs on this computer, each in a workspace (`nodes/<id>` under the ducktape home, `local`
+//! founded before, or a link there to a folder its person started a node in and had the app take over) and by that
+//! workspace's own `bin/ducktape`, a signed release exchanged here only as its person asks; and the nodes it does not run.
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
-use ducktape_host::contract::{Door, Fetched, Founded, Kept, LocalNode, NodeEnd, Release, Started};
+use ducktape_host::contract::{
+    Apart, Door, Fetched, Founded, Kept, LocalNode, NodeEnd, Release, Stands, Started,
+};
 use ducktape_host::locale::{Both, Phrase, Words, phrase};
 use ducktape_teardown::Found;
 use ducktape_updater::node::{NodeBinary, node_binary};
 use ducktape_updater::{Refusal, Sha, TrustedKeys};
+use node_home::{End, Keeping, Phase};
 use noded_client::hex::hex_decode;
-use noded_client::words::{because, failed_at};
+use noded_client::words::{because, failed_at, own};
 
 use super::no_home;
 
@@ -85,7 +89,8 @@ impl LocalNode for Released {
     fn workspace(&self) -> rt::Fut<'static, Result<PathBuf, Phrase>> {
         Box::pin(async move {
             let ducktape_home = ducktape_home::root().map_err(no_home)?;
-            let held = held().await?;
+            let mut held = held().await?;
+            held.retain(|held| is_made_in(&ducktape_home, &held.workspace));
             let waiting = held.into_iter().find(|held| held.network == Ok(None));
             Ok(waiting.map_or_else(|| fresh_in(&ducktape_home), |held| held.workspace))
         })
@@ -93,6 +98,39 @@ impl LocalNode for Released {
 
     fn workspaces(&self) -> rt::Fut<'static, Result<Vec<Kept>, Phrase>> {
         Box::pin(async move { Ok(held().await?.into_iter().map(kept).collect()) })
+    }
+
+    fn apart(&self) -> rt::Fut<'static, Vec<Result<Apart, Phrase>>> {
+        Box::pin(async move {
+            let reading = rt::task::blocking(|| match ducktape_home::root() {
+                Ok(home) => apart_in(&home, node_home::service::node_workspaces()),
+                Err(why) => vec![Err(no_home(why))],
+            });
+            let unread = phrase(
+                "reading this computer's nodes did not finish",
+                "이 컴퓨터의 노드 읽기를 마치지 못했습니다.",
+            );
+            reading.await.unwrap_or_else(|_| vec![Err(unread)])
+        })
+    }
+
+    fn take_over(
+        &self,
+        workspace: PathBuf,
+        fetching: Fetched,
+    ) -> rt::Fut<'static, Result<Release, Phrase>> {
+        let renewing = self.renew(workspace.clone(), fetching);
+        Box::pin(async move {
+            let release = renewing.await?;
+            let ducktape_home = ducktape_home::root().map_err(no_home)?;
+            let taken = workspace.clone();
+            in_the_workspace(&workspace, move || {
+                keep_its_address(&taken)?;
+                link(&ducktape_home, &taken)
+            })
+            .await?;
+            Ok(release)
+        })
     }
 
     fn fetch(
@@ -221,13 +259,169 @@ impl LocalNode for Released {
     }
 }
 
-/// A workspace the app made, and the network its `ducktape` says it holds, or why it could not say.
+/// Each node in `registered`, the folders the service manager keeps one in, or in the ducktape home itself that the app
+/// does not run, by the spelling its service entry goes by.
+fn apart_in(
+    ducktape_home: &Path,
+    registered: Result<Vec<PathBuf>, String>,
+) -> Vec<Result<Apart, Phrase>> {
+    let made = match workspaces_in(ducktape_home) {
+        Ok(made) => made,
+        Err(why) => return vec![Err(why)],
+    };
+    let (registered, unread) = match registered {
+        Ok(registered) => (registered, None),
+        Err(why) => (Vec::new(), Some(Err(own(why)))),
+    };
+    let mut seen: BTreeSet<PathBuf> = made.iter().map(|made| real(made)).collect();
+    let candidates = registered.into_iter().chain([ducktape_home.to_path_buf()]);
+    let candidates = candidates.filter(|workspace| seen.insert(real(workspace)));
+    let apart = candidates.filter_map(|workspace| apart(workspace).transpose());
+    apart.chain(unread).collect()
+}
+
+fn real(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// The node in `workspace`, where it holds a network, its own key and an address: the one it last answered at, which a
+/// flag may have named over its settings, else the one its settings name.
+fn apart(workspace: PathBuf) -> Result<Option<Apart>, Phrase> {
+    let node = node_home::Workspace::at(&workspace);
+    let is_a_node = node.joined() & node.identity_path().exists();
+    if !is_a_node {
+        return Ok(None);
+    }
+    let unread = |error: node_home::Error| failed_at(workspace.display(), error);
+    let named = match node.http() {
+        Ok(answered) => Some(answered),
+        Err(_) => node.settings().map_err(unread)?.http,
+    };
+    let Some(at) = named else {
+        return Ok(None);
+    };
+    let holds = node.descriptor().map_err(unread)?;
+    let down = |said| Stands::Down {
+        said,
+        log: Some(workspace.join(node_home::service::LOG)).filter(|log| log.exists()),
+    };
+    let stands = match node.keeping().map_err(unread)? {
+        Keeping::Kept(Some(record)) if record.phase == Phase::Serving => Stands::Runs,
+        Keeping::Kept(_) => Stands::Starts,
+        Keeping::Free(Some(record)) => down(ended_on(record.end)),
+        Keeping::Free(None) if may_answer(at) => Stands::Runs,
+        Keeping::Free(None) => down(ended_on(None)),
+    };
+    let network = (holds.network, holds.time);
+    Ok(Some(Apart {
+        workspace,
+        network,
+        at,
+        stands,
+    }))
+}
+
+fn ended_on(end: Option<End>) -> Option<Phrase> {
+    match end {
+        Some(End::Asked) => None,
+        Some(End::Failed { said } | End::Lost { said }) => Some(own(said)),
+        Some(End::Outdated { version }) => Some(phrase(
+            format!("Its network moved to protocol {version}, which this node does not run."),
+            format!(
+                "네트워크가 프로토콜 {version}로 옮겨 갔는데 이 노드는 그것을 돌리지 못합니다."
+            ),
+        )),
+        Some(End::Unknown) | None => Some(phrase(
+            "It ended without saying why, as it does when the computer is turned off.",
+            "컴퓨터를 껐을 때처럼, 까닭을 남기지 않고 꺼졌습니다.",
+        )),
+    }
+}
+
+/// Whether something may answer at `at`: a node from before workspaces had a hold leaves no record even while it runs.
+fn may_answer(at: std::net::SocketAddr) -> bool {
+    let is_here = at.ip().is_loopback() | at.ip().is_unspecified();
+    let refuses = || match std::net::TcpStream::connect(at) {
+        Err(error) => error.kind() == std::io::ErrorKind::ConnectionRefused,
+        Ok(_) => false,
+    };
+    !(is_here && refuses())
+}
+
+/// Has the node in `workspace` answer from its next start where it last did.
+fn keep_its_address(workspace: &Path) -> Result<(), Phrase> {
+    let node = node_home::Workspace::at(workspace);
+    let Ok(answered) = node.http() else {
+        return Ok(());
+    };
+    let kept = node.keep_http(answered);
+    kept.map_err(|error| failed_at(workspace.display(), error))
+}
+
+/// Lists the folder `workspace`, left where it is, among those whose nodes the app runs.
+fn link(ducktape_home: &Path, workspace: &Path) -> Result<(), Phrase> {
+    let is_linked = !links_to(ducktape_home, workspace)?.is_empty();
+    if is_linked {
+        return Ok(());
+    }
+    let nodes = ducktape_home::nodes(ducktape_home);
+    let link = fresh_in(ducktape_home);
+    let linked =
+        std::fs::create_dir_all(&nodes).and_then(|()| std::os::unix::fs::symlink(workspace, &link));
+    linked.map_err(|error| failed_at(link.display(), error))
+}
+
+fn links_to(ducktape_home: &Path, workspace: &Path) -> Result<Vec<PathBuf>, Phrase> {
+    let nodes = ducktape_home::nodes(ducktape_home);
+    let entries = match std::fs::read_dir(&nodes) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        read => read.map_err(|error| failed_at(nodes.display(), error))?,
+    };
+    let mut links = Vec::new();
+    for entry in entries {
+        let path = entry
+            .map_err(|error| failed_at(nodes.display(), error))?
+            .path();
+        let leads_there = std::fs::read_link(&path).is_ok_and(|to| nodes.join(to) == workspace);
+        if leads_there {
+            links.push(path);
+        }
+    }
+    Ok(links)
+}
+
+/// Whether the app made `workspace`, so it goes with its network; any other is its person's own folder.
+fn is_made_in(ducktape_home: &Path, workspace: &Path) -> bool {
+    let nodes = ducktape_home::nodes(ducktape_home);
+    let is_local = workspace == ducktape_home::local_workspace(ducktape_home);
+    is_local | (workspace.parent() == Some(nodes.as_path()))
+}
+
+pub(super) fn stays(workspace: &Path) -> bool {
+    let ducktape_home = ducktape_home::root();
+    !ducktape_home.is_ok_and(|ducktape_home| is_made_in(&ducktape_home, workspace))
+}
+
+/// Takes `workspace` off the list of those whose nodes the app runs, its folder left as it is: whether it was on it.
+pub(super) fn let_go(workspace: &Path) -> Result<bool, Phrase> {
+    unlinked(&ducktape_home::root().map_err(no_home)?, workspace)
+}
+
+fn unlinked(ducktape_home: &Path, workspace: &Path) -> Result<bool, Phrase> {
+    let links = links_to(ducktape_home, workspace)?;
+    for link in &links {
+        std::fs::remove_file(link).map_err(|error| failed_at(link.display(), error))?;
+    }
+    Ok(!links.is_empty())
+}
+
+/// A workspace whose node the app runs, and the network its `ducktape` says it holds, or why it could not say.
 pub(super) struct Held {
     pub(super) workspace: PathBuf,
     pub(super) network: Result<Option<(String, u64)>, Phrase>,
 }
 
-/// Each workspace the app made, asked what it holds.
+/// Each workspace whose node the app runs, asked what it holds.
 pub(super) async fn held() -> Result<Vec<Held>, Phrase> {
     let mut held = Vec::new();
     for workspace in workspaces()? {
@@ -540,10 +734,12 @@ fn home() -> Result<PathBuf, Phrase> {
 }
 
 fn workspaces() -> Result<Vec<PathBuf>, Phrase> {
-    let ducktape_home = ducktape_home::root().map_err(no_home)?;
-    let nodes = ducktape_home::nodes(&ducktape_home);
-    ducktape_home::made_workspaces(&ducktape_home)
-        .map_err(|error| failed_at(nodes.display(), error))
+    workspaces_in(&ducktape_home::root().map_err(no_home)?)
+}
+
+fn workspaces_in(ducktape_home: &Path) -> Result<Vec<PathBuf>, Phrase> {
+    ducktape_home::made_workspaces(ducktape_home)
+        .map_err(|error| failed_at(ducktape_home::nodes(ducktape_home).display(), error))
 }
 
 fn marked(workspace: &Path, mark: &str, holds: bool) -> Result<(), Phrase> {
@@ -754,6 +950,156 @@ mod tests {
         written(b"own", 0o755, &own_binary(&workspace)).unwrap();
         assert_eq!(binary_of(&workspace, home.path()), own_binary(&workspace));
         assert!(!shared.exists());
+    }
+
+    const REFUSES: &str = "the protocol trust record could not be read or installed";
+    const AT: &str = "127.0.0.1:62409";
+
+    /// A node of `home-net` in `workspace` that last answered at `AT`.
+    fn a_node_in(workspace: &Path) -> node_home::Workspace {
+        std::fs::create_dir_all(workspace).unwrap();
+        std::fs::write(workspace.join("identity.key"), b"").unwrap();
+        let node = node_home::Workspace::at(workspace);
+        node.write_http(AT.parse().unwrap()).unwrap();
+        let descriptor = node_home::Descriptor {
+            network: "home-net".to_owned(),
+            time: 7,
+            block_time_ms: 1000,
+        };
+        let unanchored = None::<&node_home::Descriptor>;
+        node.mark_founded(&descriptor, unanchored).unwrap();
+        node
+    }
+
+    fn failed_in(workspace: &Path) {
+        let hold = a_node_in(workspace).hold(node_home::Holder::Run).unwrap();
+        let said = REFUSES.to_owned();
+        hold.ended(End::Failed { said }).unwrap();
+    }
+
+    fn read_in(ducktape_home: &Path, registered: &[&Path]) -> Vec<Apart> {
+        let registered = registered.iter().map(|path| path.to_path_buf()).collect();
+        let read = apart_in(ducktape_home, Ok(registered));
+        read.into_iter().map(Result::unwrap).collect()
+    }
+
+    fn down_in(workspace: &Path, said: &str) -> Apart {
+        Apart {
+            workspace: workspace.to_path_buf(),
+            network: ("home-net".to_owned(), 7),
+            at: AT.parse().unwrap(),
+            stands: Stands::Down {
+                said: Some(Phrase::as_is(said.to_owned())),
+                log: None,
+            },
+        }
+    }
+
+    #[test]
+    fn a_node_in_the_home_itself_or_a_registered_folder_is_found_down_with_its_last_error() {
+        let folder = tempfile::tempdir().unwrap();
+        let home = folder.path().join("home");
+        assert_eq!(read_in(&home, &[]), Vec::new());
+        assert!(!home.exists(), "looking made a folder");
+        let elsewhere = folder.path().join("pond");
+        let gone = folder.path().join("gone");
+        for workspace in [&home, &elsewhere] {
+            failed_in(workspace);
+        }
+        failed_in(&ducktape_home::nodes(&home).join("a"));
+        let found = read_in(&home, &[&elsewhere, &gone]);
+        assert_eq!(
+            found,
+            [down_in(&elsewhere, REFUSES), down_in(&home, REFUSES)]
+        );
+        assert!(!gone.exists(), "looking made a folder");
+        std::fs::write(home.join(node_home::service::LOG), b"").unwrap();
+        let log = Some(home.join(node_home::service::LOG));
+        let [found] = &read_in(&home, &[])[..] else {
+            panic!("the home's node alone")
+        };
+        assert!(matches!(&found.stands, Stands::Down { log: read, .. } if *read == log));
+    }
+
+    #[test]
+    fn a_node_is_down_only_once_no_process_keeps_its_workspace() {
+        let folder = tempfile::tempdir().unwrap();
+        let home = folder.path();
+        let stands = || read_in(home, &[]).remove(0).stands;
+        let hold = a_node_in(home).hold(node_home::Holder::Run).unwrap();
+        assert_eq!(stands(), Stands::Starts);
+        hold.serving().unwrap();
+        assert_eq!(stands(), Stands::Runs);
+        drop(hold);
+        assert!(matches!(stands(), Stands::Down { said: Some(_), .. }));
+        let hold = a_node_in(home).hold(node_home::Holder::Run).unwrap();
+        hold.ended(End::Asked).unwrap();
+        drop(hold);
+        let asked = Stands::Down {
+            said: None,
+            log: None,
+        };
+        assert_eq!(stands(), asked);
+    }
+
+    #[test]
+    fn a_node_from_before_the_hold_is_down_only_where_nothing_answers_at_its_address() {
+        let folder = tempfile::tempdir().unwrap();
+        let answering = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let node = a_node_in(folder.path());
+        node.write_http(answering.local_addr().unwrap()).unwrap();
+        let stands = || read_in(folder.path(), &[]).remove(0).stands;
+        assert_eq!(stands(), Stands::Runs);
+        drop(answering);
+        assert!(matches!(stands(), Stands::Down { said: Some(_), .. }));
+        node.write_http("192.0.2.7:62409".parse().unwrap()).unwrap();
+        assert_eq!(stands(), Stands::Runs, "an address elsewhere is not asked");
+    }
+
+    #[test]
+    fn a_node_is_where_it_last_answered_and_starts_there_again_whatever_its_settings_name() {
+        let folder = tempfile::tempdir().unwrap();
+        let home = folder.path();
+        failed_in(home);
+        let node = node_home::Workspace::at(home);
+        let kept = || node.settings().unwrap().http;
+        for named in ["127.0.0.1:8545", "127.0.0.1:0", AT] {
+            std::fs::write(node.settings_file(), format!("http = \"{named}\"\n")).unwrap();
+            assert_eq!(read_in(home, &[]), [down_in(home, REFUSES)], "{named}");
+            keep_its_address(home).unwrap();
+            assert_eq!(kept(), Some(AT.parse().unwrap()), "{named}");
+        }
+        std::fs::remove_file(home.join("http")).unwrap();
+        assert_eq!(read_in(home, &[]), [down_in(home, REFUSES)]);
+        keep_its_address(home).unwrap();
+        assert_eq!(kept(), Some(AT.parse().unwrap()));
+    }
+
+    #[test]
+    fn a_node_taken_over_is_the_apps_in_the_folder_it_has_at_the_address_it_had_until_let_go() {
+        let folder = tempfile::tempdir().unwrap();
+        let (home, elsewhere) = (folder.path().join("home"), folder.path().join("pond"));
+        for workspace in [&home, &elsewhere] {
+            failed_in(workspace);
+            for _ in 0..2 {
+                keep_its_address(workspace).unwrap();
+                link(&home, workspace).unwrap();
+            }
+            let node = node_home::Workspace::at(workspace);
+            assert_eq!(node.settings().unwrap().http, Some(AT.parse().unwrap()));
+            assert!(!is_made_in(&home, workspace));
+        }
+        assert_eq!(read_in(&home, &[&elsewhere]), Vec::new());
+        let mut run = workspaces_in(&home).unwrap();
+        run.sort();
+        assert_eq!(run, [home.clone(), elsewhere.clone()]);
+        assert_eq!(unlinked(&home, &home), Ok(true));
+        assert_eq!(unlinked(&home, &home), Ok(false));
+        assert_eq!(workspaces_in(&home), Ok(vec![elsewhere.clone()]));
+        assert_eq!(read_in(&home, &[]), [down_in(&home, REFUSES)]);
+        let made = ducktape_home::nodes(&home).join("a");
+        assert!(is_made_in(&home, &made));
+        assert!(is_made_in(&home, &ducktape_home::local_workspace(&home)));
     }
 
     #[test]

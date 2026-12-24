@@ -435,13 +435,25 @@ pub enum HaloStop {
 /// The nodes this computer runs for the app, each by its workspace's own `ducktape`: the signed release a founding is
 /// given, which starts apart from the app, moves itself to each core its network votes for, and is watched to its end by
 /// `ducktape watch` and stopped by `ducktape stop`. The app exchanges it only for a node that did not start, as its person
-/// asks for that node back: a network that runs keeps the core its votes chose.
+/// asks for that node back: a network that runs keeps the core its votes chose. A node its person runs apart from the
+/// app is only looked at, until they ask the app for it.
 pub trait LocalNode: Send + Sync {
     /// The workspace a founding here starts its node in: one the app made whose node holds no
     /// network yet, else a new one, so no node that holds a network is started over.
     fn workspace(&self) -> rt::Fut<'static, Result<PathBuf, Phrase>>;
-    /// Each workspace the app made, with whether the person stopped its node.
+    /// Each workspace whose node the app runs, one it made or one it took over, with whether the person stopped it.
     fn workspaces(&self) -> rt::Fut<'static, Result<Vec<Kept>, Phrase>>;
+    /// Each node on this computer that holds a network and that the app does not run: in the ducktape home itself, or
+    /// in a folder the OS's service manager runs one in. One that did not read is why.
+    fn apart(&self) -> rt::Fut<'static, Vec<Result<Apart, Phrase>>>;
+    /// Makes the node its person runs apart in `workspace` one the app runs: exchanges its `ducktape` as `renew` does,
+    /// keeps the address it answers at, and lists its folder, left where it is, with `workspaces` from then on. Until
+    /// the newest is there it changes nothing. The service manager lets go of the node as it next starts.
+    fn take_over(
+        &self,
+        workspace: PathBuf,
+        fetching: Fetched,
+    ) -> rt::Fut<'static, Result<Release, Phrase>>;
     /// Gives `workspace`, which holds no network yet, the newest release's `ducktape`: `Held` where it has it, else
     /// fetched, checked against the signed release and `Placed`. A release the release key did not sign is refused.
     fn fetch(
@@ -526,7 +538,36 @@ pub enum Release {
     Placed,
 }
 
-/// A workspace the app made, and whether the person stopped its node.
+/// A node on this computer that the app does not run.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Apart {
+    /// Its workspace, spelled as whoever starts it does.
+    pub workspace: PathBuf,
+    /// The network it holds, by its name and when it was founded.
+    pub network: (String, u64),
+    /// Where it answers.
+    pub at: std::net::SocketAddr,
+    /// Whether it runs.
+    pub stands: Stands,
+}
+
+/// Whether a node the app does not run runs, by whether a process keeps its workspace.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Stands {
+    /// It runs.
+    Runs,
+    /// A process keeps its workspace and does not serve yet.
+    Starts,
+    /// Nothing keeps its workspace.
+    Down {
+        /// What it ended on; `None` where it was asked to stop.
+        said: Option<Phrase>,
+        /// Its log, where one is.
+        log: Option<PathBuf>,
+    },
+}
+
+/// A workspace whose node the app runs, and whether the person stopped its node.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Kept {
     /// The workspace.
@@ -1837,9 +1878,17 @@ pub mod testing {
             Box::pin(std::future::ready(Ok(found)))
         }
 
-        fn size(&self, _: std::path::PathBuf) -> rt::Fut<'static, u64> {
-            let bytes = self.node.as_ref().map_or(0, |node| node.bytes);
-            Box::pin(std::future::ready(bytes))
+        fn sized(
+            &self,
+            path: std::path::PathBuf,
+        ) -> rt::Fut<'static, ducktape_teardown::Workspace> {
+            let unnamed = ducktape_teardown::Workspace {
+                path,
+                bytes: 0,
+                stays: false,
+            };
+            let named = self.node.clone();
+            Box::pin(std::future::ready(named.unwrap_or(unnamed)))
         }
 
         fn node_key(&self, _: std::path::PathBuf) -> rt::Fut<'static, Result<Vec<u8>, Phrase>> {

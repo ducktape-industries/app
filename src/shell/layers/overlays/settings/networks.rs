@@ -249,7 +249,8 @@ impl OverlayLayer {
             genesis: network.genesis,
         };
         let key = (network.name.clone(), network.founded);
-        let node_here = states.nodes.of_network.contains_key(&key);
+        let node_here =
+            (states.nodes.of_network.get(&key)).is_some_and(|(_, run)| run.is_the_apps());
         let ending = states.teardown.offered_for(&chain, node_here)?;
         let offer = teardown::offered(ending, &network.name, t);
         let teardown = self.teardown.clone();

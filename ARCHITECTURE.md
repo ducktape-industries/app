@@ -178,8 +178,11 @@ programs and then moves the pin here.
   screen can tell, in the screen's own words. The order guards the others
   and never locks the person in: wherever a step waits, was refused or is in
   doubt, `Walk::insist` asks the network nothing more and goes on to the
-  places here, so only this computer can keep a file. `walk_tests.rs` holds
-  a walk at every step in every such state, and a new step joins it there.
+  places here, so only this computer can keep a file. A folder its person
+  made, whose node the app only took over (`Workspace::stays`), is no such
+  place: the node stops and is let go (`What::LetGo`), and the folder stays.
+  `walk_tests.rs` holds a walk at every step in every such state, and a new
+  step joins it there.
 - **How a write ends.** A write ends applied, refused or in doubt, and
   `crates/noded-client/src/landing.rs` decides which. It is signed again only
   when the node's answer covers every block that could have carried the frame
@@ -546,9 +549,15 @@ words `crates/host/src/session/down.rs` holds. What brings such a node back is
 one press everywhere (`Session::poll_now`): a stopped node starts as it is; one
 that failed is first given the channel's node, where that is a later release
 than the one it holds (`src/backend/local_node.rs`), and then starts. The app
-replaces a node on that press and at no other time. A key whose opening waited
-for a node (`Unopened::Node`) blames the network and not the key
-(`src/shell/entities/waited.rs`).
+replaces a node on that press and at no other time. A node its person started
+without the app is only read (`LocalNode::apart`), as the app opens
+and as its answers stop or come; it is this network's by its name, its founding
+and the port it answers at, since another copy of its folder holds the same key.
+The same press takes it over (`LocalNode::take_over`), and a link to its folder
+under `nodes` is what says from then on that the app runs it.
+
+A key whose opening waited for a node (`Unopened::Node`) blames the network and
+not the key (`src/shell/entities/waited.rs`).
 
 The state names the event that leaves it, and no clock is one:
 

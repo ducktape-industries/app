@@ -2,6 +2,7 @@
 //! watched to its end, and started again or left stopped by why it ended; whose founder has yet to be told to copy
 //! its key; and that copy saved, which settles the key (`KeySettled`) as its node's removal does. The binary a node
 //! runs is its workspace's own: the app exchanges it only for a node that failed, once its person asks for that node back.
+//! A node its person started without the app is only read, and shown while it is down: that same press takes it over.
 use ducktape_locale::{Both, Phrase};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -13,8 +14,8 @@ use gpui_kit::{App, Context, Entity, EventEmitter, Global, Task};
 use noded_client::wire::OnRouter;
 use noded_client::words::{because, failed_at, own};
 
-use super::{Down, Failure, Prefs, Renewal, Slice, spawn_on_runtime};
-use crate::contract::{Door, Fetched, Kept, LocalNode, NodeEnd, Release, Started};
+use super::{Down, Failure, Outside, Prefs, Renewal, Slice, spawn_on_runtime};
+use crate::contract::{Apart, Door, Fetched, Kept, LocalNode, NodeEnd, Release, Stands, Started};
 
 /// Why the app stopped a node, which decides what follows its end.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,16 +46,28 @@ pub enum NodeRun {
     Failed { said: Phrase, log: Option<PathBuf> },
     /// Its `ducktape` being exchanged for the newest, this much of it fetched in percent; it starts after.
     Renewing(u8),
+    /// Its person runs it without the app, and it is down.
+    Apart(Outside),
+    /// As `Apart`, asked back: the newest `ducktape` being fetched for it, this much of it in percent; it is the app's
+    /// and starts after.
+    TakingOver { percent: u8, outside: Outside },
+}
+
+impl NodeRun {
+    /// The app runs it, so it goes with its network as the network is taken off this computer.
+    pub fn is_the_apps(&self) -> bool {
+        !matches!(self, Self::Apart(_) | Self::TakingOver { .. })
+    }
 }
 
 /// What Settings shows of this computer's nodes.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LocalNodesShown {
-    /// Each node whose workspace holds a network, by that network's name and founding time.
+    /// Each node the app runs and each down that it does not, by the name and founding time of the network it holds.
     pub of_network: BTreeMap<(String, u64), (PathBuf, NodeRun)>,
     pub doors: BTreeMap<PathBuf, Door>,
     pub down: BTreeMap<PathBuf, Down>,
-    /// Why this computer's workspaces could not be listed, so a node may run here unshown.
+    /// Why this computer's workspaces could not all be read, so a node may run here unshown.
     pub unlisted: Option<Phrase>,
     /// Each workspace whose `ducktape` cannot say which network it holds, and why.
     pub unnamed: BTreeMap<PathBuf, Phrase>,
@@ -69,6 +82,8 @@ pub struct LocalNodesShown {
 pub enum Event {
     /// The workspace was found at launch, stopped by the person or not.
     Found { stopped: bool },
+    /// A node the app does not run was read there, down with what it ended on, or no more.
+    ReadApart(Option<Outside>),
     /// A founding asks for its node to run there.
     Run,
     /// `start` answered.
@@ -106,6 +121,8 @@ pub enum Command {
     Stop,
     /// Exchange the workspace's `ducktape` for the newest.
     Renew,
+    /// Exchange it, and make the workspace one whose node the app runs.
+    TakeOver,
     /// Keep the person's stop across launches, or forget it.
     KeepStopped(bool),
     /// Tell whoever asked it to run how its start went.
@@ -126,6 +143,7 @@ fn running_at(run: &NodeRun) -> Option<String> {
 pub fn step(run: Option<&NodeRun>, event: Event) -> Next {
     match event {
         Event::Found { stopped } => found(run, stopped),
+        Event::ReadApart(down) => read_apart(run, down),
         Event::Run => asked_to_run(run),
         Event::Started(started) => started_with(run, started),
         Event::Ended(end) => ended(run, end),
@@ -134,7 +152,7 @@ pub fn step(run: Option<&NodeRun>, event: Event) -> Next {
         Event::Restart => asked_to_restart(run),
         Event::BringBack => asked_back(run),
         Event::Fetched(percent) => fetched(run, percent),
-        Event::Renewed(_) => renewed(run),
+        Event::Renewed(renewal) => renewed(run, renewal),
         Event::Remove => asked_to_remove(run),
         Event::Gone => (None, Vec::new()),
         Event::Given => given(run),
@@ -169,6 +187,21 @@ fn found(run: Option<&NodeRun>, stopped: bool) -> Next {
     }
 }
 
+fn read_apart(run: Option<&NodeRun>, down: Option<Outside>) -> Next {
+    let known = match run {
+        None => None,
+        Some(NodeRun::Apart(outside)) => outside.untaken.clone(),
+        Some(_) => return unmoved(run),
+    };
+    let read = down.map(|outside| {
+        NodeRun::Apart(Outside {
+            untaken: known,
+            ..outside
+        })
+    });
+    (read, Vec::new())
+}
+
 fn asked_to_run(run: Option<&NodeRun>) -> Next {
     match run {
         None | Some(NodeRun::Stopped) | Some(NodeRun::Failed { .. }) => starting(true),
@@ -188,7 +221,9 @@ fn asked_to_run(run: Option<&NodeRun>) -> Next {
             why: Why::Restart, ..
         })
         | Some(NodeRun::Starting)
-        | Some(NodeRun::Renewing(_)) => unmoved(run),
+        | Some(NodeRun::Renewing(_))
+        | Some(NodeRun::TakingOver { .. }) => unmoved(run),
+        Some(NodeRun::Apart(_)) => (run.cloned(), vec![Command::Tell(Err(NOT_ITS_OWN.into()))]),
     }
 }
 
@@ -231,7 +266,9 @@ fn ended(run: Option<&NodeRun>, end: Result<NodeEnd, Phrase>) -> Next {
         | Some(NodeRun::Stopping { .. })
         | Some(NodeRun::Stopped)
         | Some(NodeRun::Failed { .. })
-        | Some(NodeRun::Renewing(_)) => unmoved(run),
+        | Some(NodeRun::Renewing(_))
+        | Some(NodeRun::Apart(_))
+        | Some(NodeRun::TakingOver { .. }) => unmoved(run),
     }
 }
 
@@ -291,7 +328,9 @@ fn asked_to_stop(run: Option<&NodeRun>) -> Next {
         | Some(NodeRun::Starting)
         | Some(NodeRun::Stopping { .. })
         | Some(NodeRun::Stopped)
-        | Some(NodeRun::Renewing(_)) => unmoved(run),
+        | Some(NodeRun::Renewing(_))
+        | Some(NodeRun::Apart(_))
+        | Some(NodeRun::TakingOver { .. }) => unmoved(run),
     }
 }
 
@@ -303,7 +342,11 @@ fn asked_to_restart(run: Option<&NodeRun>) -> Next {
             let (address, why) = (None, Why::Restart);
             (Some(NodeRun::Stopping { address, why }), Vec::new())
         }
-        None | Some(NodeRun::Stopping { .. }) | Some(NodeRun::Renewing(_)) => unmoved(run),
+        None
+        | Some(NodeRun::Stopping { .. })
+        | Some(NodeRun::Renewing(_))
+        | Some(NodeRun::Apart(_))
+        | Some(NodeRun::TakingOver { .. }) => unmoved(run),
     }
 }
 
@@ -311,24 +354,43 @@ fn asked_back(run: Option<&NodeRun>) -> Next {
     match run {
         Some(NodeRun::Stopped) => starting(true),
         Some(NodeRun::Failed { .. }) => (Some(NodeRun::Renewing(0)), vec![Command::Renew]),
+        Some(NodeRun::Apart(outside)) => {
+            let (percent, outside) = (0, outside.clone());
+            let taking = NodeRun::TakingOver { percent, outside };
+            (Some(taking), vec![Command::TakeOver])
+        }
         None
         | Some(NodeRun::Starting)
         | Some(NodeRun::Running { .. })
         | Some(NodeRun::Stopping { .. })
-        | Some(NodeRun::Renewing(_)) => unmoved(run),
+        | Some(NodeRun::Renewing(_))
+        | Some(NodeRun::TakingOver { .. }) => unmoved(run),
     }
 }
 
 fn fetched(run: Option<&NodeRun>, percent: u8) -> Next {
     match run {
         Some(NodeRun::Renewing(_)) => (Some(NodeRun::Renewing(percent)), Vec::new()),
+        Some(NodeRun::TakingOver { outside, .. }) => {
+            let outside = outside.clone();
+            (Some(NodeRun::TakingOver { percent, outside }), Vec::new())
+        }
         _ => unmoved(run),
     }
 }
 
-fn renewed(run: Option<&NodeRun>) -> Next {
-    match run {
-        Some(NodeRun::Renewing(_)) => starting(false),
+fn renewed(run: Option<&NodeRun>, renewal: Renewal) -> Next {
+    match (run, renewal) {
+        (Some(NodeRun::Renewing(_)), _) | (Some(NodeRun::TakingOver { .. }), Ok(())) => {
+            starting(false)
+        }
+        (Some(NodeRun::TakingOver { outside, .. }), Err(why)) => {
+            let outside = Outside {
+                untaken: Some(why),
+                ..outside.clone()
+            };
+            (Some(NodeRun::Apart(outside)), Vec::new())
+        }
         _ => unmoved(run),
     }
 }
@@ -341,7 +403,9 @@ fn given(run: Option<&NodeRun>) -> Next {
         | Some(NodeRun::Running { .. })
         | Some(NodeRun::Stopping { .. })
         | Some(NodeRun::Stopped)
-        | Some(NodeRun::Renewing(_)) => unmoved(run),
+        | Some(NodeRun::Renewing(_))
+        | Some(NodeRun::Apart(_))
+        | Some(NodeRun::TakingOver { .. }) => unmoved(run),
     }
 }
 
@@ -350,7 +414,9 @@ fn asked_to_remove(run: Option<&NodeRun>) -> Next {
         None
         | Some(NodeRun::Stopped)
         | Some(NodeRun::Failed { .. })
-        | Some(NodeRun::Renewing(_)) => stopping(None, Why::Remove),
+        | Some(NodeRun::Renewing(_))
+        | Some(NodeRun::Apart(_))
+        | Some(NodeRun::TakingOver { .. }) => stopping(None, Why::Remove),
         Some(NodeRun::Running { address, .. }) => stopping(Some(address.clone()), Why::Remove),
         Some(NodeRun::Stopping { address, .. }) => {
             let removing = NodeRun::Stopping {
@@ -372,6 +438,11 @@ fn asked_to_remove(run: Option<&NodeRun>) -> Next {
 const REMOVING: Both<&str> = Both::new(
     "Its network is being removed from this computer.",
     "이 컴퓨터에서 네트워크를 제거하는 중입니다.",
+);
+
+const NOT_ITS_OWN: Both<&str> = Both::new(
+    "Its node was started outside Ducktape.",
+    "Ducktape 밖에서 따로 켠 노드입니다.",
 );
 
 /// What is asked of a workspace's node from outside the app's entities.
@@ -405,6 +476,9 @@ pub fn forgotten(workspace: PathBuf) {
     }
 }
 
+type Renews =
+    fn(&'static dyn LocalNode, PathBuf, Fetched) -> rt::Fut<'static, Result<Release, Phrase>>;
+
 struct NodesOfThisApp(Entity<LocalNodes>);
 
 impl Global for NodesOfThisApp {}
@@ -424,7 +498,11 @@ pub struct LocalNodes {
     asking_doors: BTreeMap<PathBuf, Task<()>>,
     renewed: BTreeMap<PathBuf, Renewal>,
     networks: BTreeMap<PathBuf, (String, u64)>,
+    /// Each down node the app does not run, by the network it holds and the port it answers at.
+    apart: BTreeMap<PathBuf, ((String, u64), u16)>,
     unlisted: Option<Phrase>,
+    unread_apart: Option<Phrase>,
+    looking: Option<Task<()>>,
     unnamed: BTreeMap<PathBuf, Phrase>,
     ungiven: Option<Phrase>,
     giving: Option<Task<()>>,
@@ -458,7 +536,10 @@ impl LocalNodes {
             asking_doors: BTreeMap::new(),
             renewed: BTreeMap::new(),
             networks: BTreeMap::new(),
+            apart: BTreeMap::new(),
             unlisted: None,
+            unread_apart: None,
+            looking: None,
             unnamed: BTreeMap::new(),
             ungiven: None,
             giving: None,
@@ -475,6 +556,7 @@ impl LocalNodes {
         };
         nodes._removals = Some(Self::hear_removals(cx));
         nodes._launch = Some(spawn_on_runtime(cx, local.workspaces(), Self::found));
+        nodes.look_apart(cx);
         nodes
     }
 
@@ -511,17 +593,22 @@ impl LocalNodes {
     }
 
     pub fn shown(&self) -> LocalNodesShown {
-        let of_network = self.networks.iter().filter_map(|(workspace, network)| {
-            let run = self.runs.get(workspace)?;
-            Some((network.clone(), (workspace.clone(), run.clone())))
-        });
+        let apart = (self.apart.iter()).map(|(workspace, (network, _))| (workspace, network));
+        let of_network = apart
+            .chain(&self.networks)
+            .filter_map(|(workspace, network)| {
+                let run = self.runs.get(workspace)?;
+                Some((network.clone(), (workspace.clone(), run.clone())))
+            });
         let down = (self.runs.keys())
             .filter_map(|workspace| Some((workspace.clone(), self.down_in(workspace)?)));
         LocalNodesShown {
             of_network: of_network.collect(),
             doors: self.doors.clone(),
             down: down.collect(),
-            unlisted: self.unlisted.clone(),
+            unlisted: (self.unlisted.as_ref())
+                .or(self.unread_apart.as_ref())
+                .cloned(),
             unnamed: self.unnamed.clone(),
             ungiven: self.ungiven.clone(),
             login: self.login.clone(),
@@ -534,8 +621,11 @@ impl LocalNodes {
             | NodeRun::Stopping {
                 why: Why::Restart, ..
             } => Down::Starting(self.renewed.get(workspace).cloned()),
-            NodeRun::Renewing(percent) => Down::Renewing(*percent),
+            NodeRun::Renewing(percent) | NodeRun::TakingOver { percent, .. } => {
+                Down::Renewing(*percent)
+            }
             NodeRun::Stopped => Down::Stopped,
+            NodeRun::Apart(outside) => Down::Apart(outside.clone()),
             NodeRun::Failed { said, log } => Down::Failed(Failure {
                 said: said.clone(),
                 log: log.clone(),
@@ -545,16 +635,28 @@ impl LocalNodes {
         })
     }
 
-    pub fn down(&self, origin: &str, network: &(String, u64)) -> Option<Down> {
-        if !noded_client::endpoint::is_on_this_computer(origin) {
-            return None;
-        }
-        self.down_in(self.holding(network)?)
+    /// How the node this computer runs for `network` at `origin` is down, and its workspace. One the app does not run
+    /// is it only by the port it answers at too: another copy of that workspace holds the same network and key.
+    fn down_at(&self, origin: &str, network: &(String, u64)) -> Option<(&PathBuf, Down)> {
+        let port = noded_client::endpoint::port_on_this_computer(origin)?;
+        let own = (self.networks.iter()).filter(|(_, held)| *held == network);
+        let own = own.map(|(workspace, _)| workspace);
+        let apart = (self.apart.iter()).filter(|(_, (held, at))| (held == network) & (*at == port));
+        let apart = apart.map(|(workspace, _)| workspace);
+        let mut held = own.chain(apart);
+        held.find_map(|workspace| Some((workspace, self.down_in(workspace)?)))
     }
 
-    pub fn holding(&self, network: &(String, u64)) -> Option<&PathBuf> {
-        let mut held = self.networks.iter();
-        held.find_map(|(workspace, held)| (held == network).then_some(workspace))
+    pub fn down(&self, origin: &str, network: &(String, u64)) -> Option<Down> {
+        let (_, down) = self.down_at(origin, network)?;
+        Some(down)
+    }
+
+    pub fn bring_back_at(&mut self, origin: &str, network: &(String, u64), cx: &mut Context<Self>) {
+        let down = self.down_at(origin, network);
+        if let Some(workspace) = down.map(|(workspace, _)| workspace.clone()) {
+            self.bring_back(workspace, cx);
+        }
     }
 
     /// Runs the node of the founding in `workspace`: one already there on the `ducktape` this
@@ -605,6 +707,7 @@ impl LocalNodes {
 
     pub fn reread(&mut self, cx: &mut Context<Self>) {
         self.read_login(cx);
+        self.look_apart(cx);
         self.relist(cx);
         self.give(cx);
         for workspace in self.runs.keys().cloned().collect::<Vec<_>>() {
@@ -654,6 +757,46 @@ impl LocalNodes {
         };
         let reading = local.workspaces();
         self.rereading = Some(spawn_on_runtime(cx, reading, Self::read_again));
+    }
+
+    /// Reads the nodes the app does not run anew: one of them came up or went down.
+    pub fn look_apart(&mut self, cx: &mut Context<Self>) {
+        let Some(local) = self.local else {
+            return;
+        };
+        self.looking = Some(spawn_on_runtime(cx, local.apart(), Self::looked));
+    }
+
+    fn looked(&mut self, read: Vec<Result<Apart, Phrase>>, cx: &mut Context<Self>) {
+        self.unread_apart = read.iter().find_map(|one| one.clone().err());
+        let mut gone: BTreeSet<PathBuf> = self.apart.keys().cloned().collect();
+        for one in read.into_iter().flatten() {
+            let (said, log) = match one.stands {
+                Stands::Runs => continue,
+                Stands::Starts => {
+                    gone.remove(&one.workspace);
+                    continue;
+                }
+                Stands::Down { said, log } => (said, log),
+            };
+            gone.remove(&one.workspace);
+            let outside = Outside {
+                said,
+                log,
+                untaken: None,
+            };
+            let down = Event::ReadApart(Some(outside));
+            self.heard(one.workspace.clone(), down, cx);
+            let is_apart = matches!(self.runs.get(&one.workspace), Some(NodeRun::Apart(_)));
+            if is_apart {
+                self.apart
+                    .insert(one.workspace, (one.network, one.at.port()));
+            }
+        }
+        for workspace in gone {
+            self.heard(workspace, Event::ReadApart(None), cx);
+        }
+        cx.notify();
     }
 
     fn read_again(&mut self, kept: Result<Vec<Kept>, Phrase>, cx: &mut Context<Self>) {
@@ -808,6 +951,7 @@ impl LocalNodes {
             None => {
                 self.runs.remove(&workspace);
                 self.networks.remove(&workspace);
+                self.apart.remove(&workspace);
                 self.unnamed.remove(&workspace);
                 self.keys_untold.remove(&workspace);
                 self.watching.remove(&workspace);
@@ -831,7 +975,10 @@ impl LocalNodes {
             Command::Start => self.start(workspace, cx),
             Command::Watch => self.watch(workspace, cx),
             Command::Stop => self.stop_now(workspace, cx),
-            Command::Renew => self.renew(workspace, cx),
+            Command::Renew => self.renew(workspace, |local, at, told| local.renew(at, told), cx),
+            Command::TakeOver => {
+                self.renew(workspace, |local, at, told| local.take_over(at, told), cx)
+            }
             Command::KeepStopped(stopped) => self.keep_stopped(workspace, stopped, cx),
             Command::Tell(started) => self.tell(workspace, started),
             Command::Removed(removed) => self.answer_removal(workspace, removed, cx),
@@ -874,7 +1021,7 @@ impl LocalNodes {
         self.calls.insert(workspace.to_path_buf(), task);
     }
 
-    fn renew(&mut self, workspace: &Path, cx: &mut Context<Self>) {
+    fn renew(&mut self, workspace: &Path, by: Renews, cx: &mut Context<Self>) {
         let Some(local) = self.local else {
             return;
         };
@@ -882,7 +1029,7 @@ impl LocalNodes {
         let fetching: Fetched = Arc::new(move |percent| {
             let _ = told.unbounded_send(percent);
         });
-        let renewing = local.renew(workspace.to_path_buf(), fetching);
+        let renewing = by(local, workspace.to_path_buf(), fetching);
         let named = workspace.to_path_buf();
         cx.spawn(async move |this, cx| {
             while let Some(percent) = hearing.next().await {
@@ -898,7 +1045,12 @@ impl LocalNodes {
         .detach();
         let named = workspace.to_path_buf();
         let task = spawn_on_runtime(cx, renewing, move |this, renewed, cx| {
-            if renewed == Ok(Release::Placed) {
+            let taken = renewed.is_ok().then(|| this.apart.remove(&named)).flatten();
+            let is_listed_anew = taken.is_some() | (renewed == Ok(Release::Placed));
+            if let Some((network, _)) = taken {
+                this.networks.insert(named.clone(), network);
+            }
+            if is_listed_anew {
                 this.relist(cx);
             }
             this.heard(named, Event::Renewed(renewed.map(drop)), cx)

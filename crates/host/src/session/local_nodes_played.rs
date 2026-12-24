@@ -11,16 +11,18 @@ use noded_client::wire::OnRouter;
 
 use super::super::tests::{Heads, heads, session, source};
 use super::super::{
-    Down, Failure, KnownState, Link, Prefs, Renewal, Session, SessionState, Slice, telling,
+    Down, Failure, KnownState, Link, Outside, Prefs, Renewal, Session, SessionState, Slice,
+    StatusSource, telling,
 };
 use super::{LocalNodes, NodeRun, Removal};
-use crate::contract::{Door, Fetched, Kept, LocalNode, NodeEnd, Release, Started};
+use crate::contract::{Apart, Door, Fetched, Kept, LocalNode, NodeEnd, Release, Stands, Started};
 use crate::runtime::notify::CenterHandle;
 
 const ADDRESS: &str = "http://127.0.0.1:8545";
 const NEVER_ANSWERED: &str = "never answered";
 
 type Answer<T> = oneshot::Sender<Result<T, Phrase>>;
+type Looked = Vec<Result<Apart, Phrase>>;
 
 #[derive(Default)]
 struct Played {
@@ -32,6 +34,7 @@ struct Played {
     watches: Mutex<Vec<Answer<NodeEnd>>>,
     doors: Mutex<Vec<(String, oneshot::Sender<Option<Door>>)>>,
     renewals: Mutex<Vec<(Answer<Release>, Fetched)>>,
+    looks: Mutex<Vec<oneshot::Sender<Looked>>>,
 }
 
 fn waiting<T: Send + 'static>(
@@ -93,6 +96,13 @@ impl Played {
         let (answer, _) = self.renewals.lock().unwrap().remove(0);
         let _ = answer.send(renewed);
     }
+
+    /// Answers the newest look at the nodes the app does not run, the one that counts.
+    fn looked(&self, read: Looked) {
+        let looks = std::mem::take(&mut *self.looks.lock().unwrap());
+        let newest = looks.into_iter().next_back().expect("nothing looked");
+        let _ = newest.send(read);
+    }
 }
 
 impl LocalNode for Played {
@@ -104,6 +114,23 @@ impl LocalNode for Played {
         self.ask("workspaces".to_owned());
         let (answer, asked) = oneshot::channel();
         self.workspaces.lock().unwrap().push(answer);
+        waiting(asked)
+    }
+
+    fn apart(&self) -> rt::Fut<'static, Looked> {
+        let (answer, asked) = oneshot::channel();
+        self.looks.lock().unwrap().push(answer);
+        Box::pin(async move { asked.await.unwrap_or_default() })
+    }
+
+    fn take_over(
+        &self,
+        workspace: PathBuf,
+        fetching: Fetched,
+    ) -> rt::Fut<'static, Result<Release, Phrase>> {
+        self.ask(format!("take over {}", workspace.display()));
+        let (answer, asked) = oneshot::channel();
+        self.renewals.lock().unwrap().push((answer, fetching));
         waiting(asked)
     }
 
@@ -623,4 +650,186 @@ fn a_node_removed_while_its_newest_ducktape_is_fetched_waits_for_no_download(
     played.stopped("/a");
     cx.run_until_parked();
     assert_eq!(removed.try_recv(), Ok(Some(Ok(()))));
+}
+
+const OWN: &str = "/home/person/.ducktape";
+
+fn apart(stands: Stands) -> Looked {
+    vec![Ok(Apart {
+        workspace: PathBuf::from(OWN),
+        network: home(),
+        at: "0.0.0.0:8545".parse().unwrap(),
+        stands,
+    })]
+}
+
+fn refused_apart() -> Looked {
+    apart(Stands::Down {
+        said: Some(Phrase::as_is(REFUSES)),
+        log: Some(PathBuf::from("/a/service.log")),
+    })
+}
+
+fn down_apart(untaken: Option<&'static str>) -> Down {
+    Down::Apart(Outside {
+        said: Some(Phrase::as_is(REFUSES)),
+        log: Some(PathBuf::from("/a/service.log")),
+        untaken: untaken.map(Phrase::as_is),
+    })
+}
+
+fn launched_beside(read: Looked, cx: &mut TestAppContext) -> (&'static Played, Entity<LocalNodes>) {
+    let (played, nodes) = launched(cx);
+    cx.update(|cx| LocalNodes::keep(nodes.clone(), cx));
+    played.found(Ok(Vec::new()));
+    played.looked(read);
+    cx.run_until_parked();
+    assert_eq!(played.asked(), ["workspaces", "give"]);
+    (played, nodes)
+}
+
+#[gpui_kit::test]
+fn a_node_the_app_does_not_run_is_said_down_and_one_press_makes_it_the_apps_and_opens_the_network(
+    cx: &mut TestAppContext,
+) {
+    let (played, nodes) = launched_beside(refused_apart(), cx);
+    let (session, heads) = unanswered_on(ADDRESS, home(), cx);
+    assert_eq!(link(&session, cx), Link::Down(down_apart(None)));
+    assert!(link(&session, cx).given_up());
+    assert!(played.asked().is_empty(), "it was touched before the press");
+
+    press(&session, cx);
+    assert_eq!(played.asked(), [format!("take over {OWN}")]);
+    played.fetched(42);
+    cx.run_until_parked();
+    assert_eq!(link(&session, cx), Link::Down(Down::Renewing(42)));
+    played.renewed(Err(Phrase::as_is(UNFETCHED)));
+    cx.run_until_parked();
+    assert_eq!(link(&session, cx), Link::Down(down_apart(Some(UNFETCHED))));
+    nodes.update(cx, |nodes, cx| nodes.reread(cx));
+    cx.run_until_parked();
+    played.looked(refused_apart());
+    played.found(Ok(Vec::new()));
+    cx.run_until_parked();
+    assert_eq!(link(&session, cx), Link::Down(down_apart(Some(UNFETCHED))));
+    let started = format!("start {OWN}");
+    assert!(!played.asked().contains(&started), "started as it was");
+
+    press(&session, cx);
+    assert_eq!(played.asked(), [format!("take over {OWN}")]);
+    played.renewed(Ok(Release::Placed));
+    cx.run_until_parked();
+    assert_eq!(played.asked(), ["workspaces".to_owned(), started]);
+    let starting = Link::Down(Down::Starting(Some(Ok(()))));
+    assert_eq!(link(&session, cx), starting);
+    let taken = Kept {
+        network: Ok(Some(home())),
+        ..kept(OWN, false)
+    };
+    played.found(Ok(vec![taken]));
+    played.started(OWN);
+    cx.run_until_parked();
+    heads.send(9);
+    cx.run_until_parked();
+    assert_eq!(link(&session, cx), Link::Connected);
+    played.looked(Vec::new());
+    cx.run_until_parked();
+    assert!(running(&nodes, OWN, cx), "a look let go of the app's node");
+    let shown = nodes.read_with(cx, |nodes, _| nodes.shown());
+    let (workspace, _) = &shown.of_network[&home()];
+    assert_eq!(workspace, Path::new(OWN));
+}
+
+#[gpui_kit::test]
+fn a_node_the_app_does_not_run_is_followed_as_it_comes_up_and_goes_down_and_never_started(
+    cx: &mut TestAppContext,
+) {
+    let (played, nodes) = launched_beside(apart(Stands::Runs), cx);
+    let (session, heads) = unanswered_on(ADDRESS, home(), cx);
+    assert_eq!(link(&session, cx), Link::Reconnecting);
+    played.looked(refused_apart());
+    cx.run_until_parked();
+    assert_eq!(link(&session, cx), Link::Down(down_apart(None)));
+    nodes.update(cx, |nodes, cx| nodes.look_apart(cx));
+    cx.run_until_parked();
+    played.looked(apart(Stands::Starts));
+    cx.run_until_parked();
+    assert_eq!(link(&session, cx), Link::Down(down_apart(None)));
+    heads.send(9);
+    cx.run_until_parked();
+    assert_eq!(link(&session, cx), Link::Connected);
+    played.looked(apart(Stands::Runs));
+    cx.run_until_parked();
+    let shown = nodes.read_with(cx, |nodes, _| nodes.shown());
+    assert!(shown.of_network.is_empty(), "{shown:?}");
+    assert!(played.asked().iter().all(|asked| !asked.contains(OWN)));
+}
+
+#[gpui_kit::test]
+fn a_node_the_app_does_not_run_is_the_networks_only_at_the_address_it_answers_at(
+    cx: &mut TestAppContext,
+) {
+    let (played, nodes) = launched_beside(refused_apart(), cx);
+    let shown = nodes.read_with(cx, |nodes, _| nodes.shown());
+    assert!(shown.of_network.contains_key(&home()));
+    let founded_again = ("home-net".to_owned(), 8);
+    let another_port = "http://127.0.0.1:8546";
+    let others = [
+        (another_port, home()),
+        (SOMEWHERE_ELSE, home()),
+        (ADDRESS, founded_again),
+    ];
+    for (origin, network) in others {
+        let (session, _heads) = unanswered_on(origin, network, cx);
+        assert_eq!(link(&session, cx), Link::Reconnecting, "{origin}");
+        press(&session, cx);
+        assert!(played.asked().is_empty(), "{origin}");
+    }
+}
+
+#[gpui_kit::test]
+fn nodes_that_do_not_read_are_shown_as_why_and_keep_neither_the_apps_nor_another_from_it(
+    cx: &mut TestAppContext,
+) {
+    let (played, nodes) = launched(cx);
+    let why = Phrase::as_is("/Library/LaunchAgents: denied");
+    let mut read = refused_apart();
+    read.push(Err(why.clone()));
+    played.looked(read);
+    played.found(Ok(vec![kept("/a", false)]));
+    cx.run_until_parked();
+    assert_eq!(played.asked(), ["workspaces", "start /a", "give"]);
+    let shown = nodes.read_with(cx, |nodes, _| nodes.shown());
+    assert_eq!(shown.unlisted, Some(why));
+    assert_eq!(shown.down[Path::new(OWN)], down_apart(None));
+}
+
+#[gpui_kit::test]
+fn a_saved_network_whose_node_is_down_says_so_while_its_address_only_hangs(
+    cx: &mut TestAppContext,
+) {
+    cx.executor().allow_parking();
+    crate::backend::note_endpoint(
+        crate::backend::RecentEndpoint {
+            url: ADDRESS.to_owned(),
+            network: "home-net".to_owned(),
+            founded: 7,
+            genesis: Some([0; 32]),
+            signed_in: true,
+        },
+        None,
+    );
+    let (played, _nodes) = launched_beside(apart(Stands::Runs), cx);
+    let session = cx.update(session);
+    let never: StatusSource = std::rc::Rc::new(|| Box::pin(std::future::pending()));
+    session.update(cx, |session, cx| {
+        session.connect_through(ADDRESS.to_owned(), never, cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(link(&session, cx), Link::Connected);
+    played.looked(refused_apart());
+    cx.run_until_parked();
+    assert_eq!(link(&session, cx), Link::Down(down_apart(None)));
+    press(&session, cx);
+    assert_eq!(played.asked(), [format!("take over {OWN}")]);
 }
