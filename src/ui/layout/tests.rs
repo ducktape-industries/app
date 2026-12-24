@@ -838,3 +838,24 @@ fn a_window_keeps_its_text_size_as_another_view_loads_into_it() {
         "a new window starts at every window's size"
     );
 }
+
+#[test]
+fn a_pane_holds_what_it_was_opened_for_until_its_view_goes_elsewhere() {
+    let mut layout = Layout::default();
+    let instance = layout.open_new("chat", Some("general".into()), None, true);
+    let holds = |layout: &Layout, item: &str| layout.panes.iter().any(|p| p.holds("chat", item));
+    assert!(holds(&layout, "general"), "its view has said nothing yet");
+    assert!(!holds(&layout, "random"));
+    assert!(!layout.panes[0].holds("files", "general"));
+    assert!(!Seat::Root.takes(&layout.panes[0], "chat"));
+    layout.set_showing(instance, Some("general/1".into()));
+    assert!(holds(&layout, "general"), "its place's item is still asked");
+    layout.set_item(instance, Some("general".into()));
+    assert!(holds(&layout, "general"));
+    layout.set_showing(instance, Some("random".into()));
+    assert!(!holds(&layout, "general"), "the view went elsewhere");
+    layout.set_item(instance, Some("random".into()));
+    assert!(holds(&layout, "random"));
+    layout.set_showing(instance, None);
+    assert!(Seat::Root.takes(&layout.panes[0], "chat"));
+}

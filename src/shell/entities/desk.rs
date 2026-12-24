@@ -213,13 +213,14 @@ impl Desk {
     pub(crate) fn open_new(
         &mut self,
         program: &'static str,
+        opened_for: Option<String>,
         beside: Option<u64>,
         in_front: bool,
         cx: &mut Context<Self>,
     ) -> u64 {
         let mut opened = 0;
         self.moved(
-            |layout, _| opened = layout.open_new(program, beside, in_front),
+            |layout, _| opened = layout.open_new(program, opened_for, beside, in_front),
             cx,
         );
         opened

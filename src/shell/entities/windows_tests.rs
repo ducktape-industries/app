@@ -3408,6 +3408,24 @@ fn each_sidebar_row_opens_its_own_pane_and_raises_it_again(cx: &mut TestAppConte
         );
         opened.push(*instance);
     }
+    let count = panes(&native).len();
+    for (instance, room) in opened.iter().zip(["room/all", "room/qa"]) {
+        click(room, &mut native);
+        assert_eq!(
+            panes(&native).len(),
+            count,
+            "{room} opened a second pane while its first had not said what it shows"
+        );
+        let focused = desk.read_with(&native, |desk, _| {
+            let layout = desk.get();
+            layout.panes[layout.focused()].instance
+        });
+        assert_eq!(focused, *instance, "{room}'s own pane is not in front");
+        assert_eq!(
+            take_route(&app.net.network, CHAT, *instance).as_deref(),
+            Some(room)
+        );
+    }
     crate::runtime::seat_for_test(&app.net.network, CHAT, 560);
     turn(&app, &mut native);
     for (instance, room) in opened.iter().zip(["room/all", "room/qa"]) {

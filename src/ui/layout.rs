@@ -75,13 +75,13 @@ pub(crate) fn fresh_instance() -> u64 {
 pub(crate) enum Seat {
     /// Any pane of the program: a route goes to its seat.
     Any,
-    /// Only a pane showing the program's root, with no item and no link in it.
+    /// Only a pane showing the program's root, with no item and no link in it or on its way there.
     Root,
 }
 
 impl Seat {
     pub(crate) fn takes(self, pane: &Pane, program: &str) -> bool {
-        let shows_root = pane.item.is_none() & pane.showing.is_none();
+        let shows_root = pane.item().is_none() & pane.showing.is_none();
         (pane.program == program)
             & match self {
                 Seat::Any => true,
@@ -102,6 +102,7 @@ pub(crate) struct Pane {
     pub(crate) by_hand: bool,
     pub(crate) showing: Option<String>,
     pub(crate) item: Option<String>,
+    pub(crate) opened_for: Option<String>,
     pub(crate) text_size: Option<TextSize>,
 }
 
@@ -116,12 +117,21 @@ impl Pane {
             by_hand: false,
             showing: None,
             item: None,
+            opened_for: None,
             text_size: None,
         }
     }
 
     pub(crate) fn is_empty(&self) -> bool {
         self.program == EMPTY
+    }
+
+    pub(crate) fn item(&self) -> Option<&str> {
+        self.item.as_deref().or(self.opened_for.as_deref())
+    }
+
+    pub(crate) fn holds(&self, program: &str, item: &str) -> bool {
+        (self.program == program) & (self.item() == Some(item))
     }
 
     /// A program's view is in it: not empty, not the app's help or memory.
@@ -486,6 +496,7 @@ impl Layout {
     pub(crate) fn open_new(
         &mut self,
         program: &'static str,
+        opened_for: Option<String>,
         beside: Option<u64>,
         in_front: bool,
     ) -> u64 {
@@ -496,7 +507,10 @@ impl Layout {
             (Some(at), false) => at + 1,
             (None, false) => self.focused + 1,
         };
-        let pane = Pane::new(program);
+        let pane = Pane {
+            opened_for,
+            ..Pane::new(program)
+        };
         let instance = pane.instance;
         self.panes.insert(index, pane);
         let shifted = self.panes.len() > 1 && index <= self.focused;
@@ -736,6 +750,10 @@ impl Layout {
         let showing = showing.filter(|showing| !showing.is_empty());
         match self.panes.iter_mut().find(|pane| pane.instance == instance) {
             Some(pane) if pane.showing != showing => {
+                let went_elsewhere = pane.showing.is_some();
+                if went_elsewhere {
+                    pane.opened_for = None;
+                }
                 pane.showing = showing;
                 pane.item = None;
                 true

@@ -2280,9 +2280,7 @@ impl Windows {
             .filter(|(_, own)| own.net.session.read(cx).get().chain == chain)
             .flat_map(|(key, own)| {
                 let panes = own.desk.read(cx).get().panes.iter().enumerate();
-                let shown = panes.filter(|(_, pane)| {
-                    (pane.program == program) & (pane.item.as_deref() == Some(item))
-                });
+                let shown = panes.filter(|(_, pane)| pane.holds(program, item));
                 shown.map(|(index, _)| (*key, index)).collect::<Vec<_>>()
             })
             .collect();
@@ -3331,7 +3329,9 @@ impl Windows {
             return;
         };
         let (desk, net) = (own.desk.clone(), own.net.clone());
-        let instance = desk.update(cx, |desk, cx| desk.open_new(program, None, true, cx));
+        let instance = desk.update(cx, |desk, cx| {
+            desk.open_new(program, item.clone(), None, true, cx)
+        });
         if let Some(origin) = origin {
             let by_window = &self.by_window;
             self.origins.retain(|held, _| {
@@ -3378,9 +3378,7 @@ impl Windows {
         let mut here = self.by_window.iter().filter(|(_, own)| own.net == *on);
         here.find_map(|(key, own)| {
             let layout = own.desk.read(cx).get();
-            let index = (layout.panes.iter()).position(|pane| {
-                (pane.program == program) & (pane.item.as_deref() == Some(item))
-            })?;
+            let index = (layout.panes.iter()).position(|pane| pane.holds(program, item))?;
             Some((*key, index, layout.panes[index].instance))
         })
     }
@@ -3428,7 +3426,9 @@ impl Windows {
             return;
         };
         let (desk, net) = (own.desk.clone(), own.net.clone());
-        let instance = desk.update(cx, |desk, cx| desk.open_new(program, beside, in_front, cx));
+        let instance = desk.update(cx, |desk, cx| {
+            desk.open_new(program, None, beside, in_front, cx)
+        });
         if let Some(route) = route {
             crate::runtime::route_to(&net.network, program, instance, route);
         }

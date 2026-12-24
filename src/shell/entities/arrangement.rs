@@ -52,6 +52,8 @@ pub(crate) struct KeptPane {
     pub(crate) by_hand: bool,
     pub(crate) showing: Option<String>,
     #[serde(default)]
+    pub(crate) item: Option<String>,
+    #[serde(default)]
     pub(crate) text_size: Option<u64>,
 }
 
@@ -273,6 +275,7 @@ impl KeptPane {
             z: pane.z,
             by_hand: pane.by_hand,
             showing: pane.showing.clone(),
+            item: pane.item().map(str::to_owned),
             text_size: pane.text_size.map(TextSize::points),
         }
     }
@@ -288,6 +291,7 @@ impl KeptPane {
         pane.z = self.z;
         pane.by_hand = self.by_hand;
         pane.showing = self.showing.clone().filter(|showing| !showing.is_empty());
+        pane.opened_for = self.item.clone().filter(|item| !item.is_empty());
         pane.text_size = self.text_size.and_then(TextSize::step_at);
         pane
     }
@@ -305,6 +309,7 @@ mod tests {
             z: 0,
             by_hand: false,
             showing: None,
+            item: None,
             text_size: None,
         };
         let desk = KeptDesk {
@@ -329,6 +334,25 @@ mod tests {
         let before = r#"{"program":"chat","frame":null,"z":0,"by_hand":false,"showing":null}"#;
         let before: KeptPane = serde_json::from_str(before).unwrap();
         assert_eq!(before.pane().text_size, None);
+    }
+
+    #[test]
+    fn a_pane_put_back_holds_what_it_showed_or_was_opened_for() {
+        let mut opened = Pane::new("chat");
+        opened.opened_for = Some("general".into());
+        let mut showing = Pane::new("chat");
+        showing.opened_for = Some("general".into());
+        showing.item = Some("random".into());
+        for (pane, item) in [(opened, "general"), (showing, "random")] {
+            let kept = serde_json::to_string(&KeptPane::of(&pane)).unwrap();
+            let kept: KeptPane = serde_json::from_str(&kept).unwrap();
+            let back = kept.pane();
+            assert!(back.holds("chat", item), "{item} is not held: {back:?}");
+            assert_eq!(back.item, None, "its view has not said {item} yet");
+        }
+        let before = r#"{"program":"chat","frame":null,"z":0,"by_hand":false,"showing":null}"#;
+        let before: KeptPane = serde_json::from_str(before).unwrap();
+        assert_eq!(before.pane().item(), None);
     }
 
     fn at(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
