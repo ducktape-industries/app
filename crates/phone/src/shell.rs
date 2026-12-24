@@ -864,6 +864,7 @@ pub struct Root {
     view_memory: Entity<InputState>,
     view_memory_keys: Entity<TextInput<InputMode>>,
     view_memory_refused: Option<Both<&'static str>>,
+    device_removed: bool,
     text_ruler: ducktape_host::ruler::Ruler,
     /// The stack moving, until its motion ends.
     moving: Option<Move>,
@@ -1055,6 +1056,7 @@ impl Root {
             view_memory,
             view_memory_keys,
             view_memory_refused: None,
+            device_removed: false,
             text_ruler: Default::default(),
             moving: None,
             dragged: None,
@@ -2454,6 +2456,8 @@ impl Root {
         self.place(frame.handle, frame.active, frame.body, frame.past, cx);
         self.tell_the_bars(cx);
         let on_settings = frame.page == Some(Page::Root(Tab::Account));
+        let slides = self.moving.is_some() || self.paging.is_some();
+        self.device_removed &= on_settings || slides;
         let debug = self.shared.prefs.read(cx).get().debug;
         self.readout
             .refresh(on_settings && debug && frame.active, cx);
@@ -2963,6 +2967,7 @@ impl Root {
                     heading: shown.heading,
                     rows: shown.rows,
                     drawn: self.drawn.account(cx).clone(),
+                    device_removed: self.device_removed,
                     ruler: self.text_ruler.clone(),
                 };
                 account::tab(&self.shared, shown, storage, memory, palette, window, cx)
@@ -3795,15 +3800,29 @@ mod tests {
             program: "speech".into(),
         };
         let camera = std::collections::BTreeSet::from([Device::Camera]);
-        grants().allow(&huddle, &camera);
         grants().allow(&elsewhere, &camera);
         run_out(cx);
         cx.simulate_resize(gpui_kit::size(px(390.), px(4000.)));
         click("tab/account", cx);
+        assert!(
+            cx.debug_bounds("account/devices").is_none(),
+            "a section with nothing of this network's in it"
+        );
+        grants().allow(&huddle, &camera);
+        run_out(cx);
+        assert!(cx.debug_bounds("account/devices").is_some());
         assert!(cx.debug_bounds("account/devices/speech").is_none());
         click("account/devices/huddle", cx);
         assert_eq!(grants().listed(), vec![(elsewhere, camera)]);
         assert!(cx.debug_bounds("account/devices/huddle").is_none());
+        assert!(
+            cx.debug_bounds("account/devices").is_some(),
+            "the section went from under the finger"
+        );
+        click("tab/home", cx);
+        click("tab/account", cx);
+        assert!(cx.debug_bounds("account/devices").is_none());
+        assert!(cx.debug_bounds("account/version").is_some());
     }
 
     /// The Account tab is one page: picked, it is the root on screen with

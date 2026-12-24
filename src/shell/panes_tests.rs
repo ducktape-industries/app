@@ -816,6 +816,70 @@ fn settings_is_one_flat_list_of_pages(cx: &mut TestAppContext) {
     }
 }
 
+#[gpui_kit::test]
+fn camera_and_mic_is_in_the_menu_while_a_view_of_this_network_is_allowed_one(
+    cx: &mut TestAppContext,
+) {
+    use ducktape_host::runtime::devices::{Device, Grantee, grants};
+    cx.executor().allow_parking();
+    let (app, _, view, mut native) = console(cx);
+    let chain = (app.session).read_with(&native, |session, _| session.get().chain.clone());
+    let allow = |chain: &str, native: &mut VisualTestContext| {
+        let huddle = Grantee {
+            chain: chain.to_owned(),
+            program: "huddle".into(),
+        };
+        grants().allow(&huddle, &[Device::Microphone].into());
+        native.run_until_parked();
+    };
+    let menu = |native: &mut VisualTestContext| -> Vec<(String, serde_json::Value)> {
+        settle(native);
+        let nodes = native.update(draw);
+        let pages = nodes.as_array().unwrap().iter();
+        pages
+            .filter(|node| node["role"] == "Tab")
+            .filter_map(|node| Some((node["id"].as_str()?.to_owned(), node["bounds"].clone())))
+            .filter(|(id, _)| id.starts_with("console:settings/"))
+            .collect()
+    };
+    let lists_it = |menu: &[(String, serde_json::Value)]| {
+        menu.iter().any(|(id, _)| id == "console:settings/devices")
+    };
+    let click = |id: &str, native: &mut VisualTestContext| {
+        let [x0, y0, x1, y1] = bounds(native, id).map(|edge| edge as f32);
+        let centre = gpui_kit::point(px((x0 + x1) / 2.), px((y0 + y1) / 2.));
+        native.simulate_click(centre, Default::default());
+        settle(native);
+    };
+    let appearance = Some(Overlay::Settings(SettingsPage::Appearance));
+    show(&view, appearance, &mut native);
+    assert!(!lists_it(&menu(&mut native)), "a page with nothing on it");
+    allow("elsewhere#1", &mut native);
+    assert!(
+        !lists_it(&menu(&mut native)),
+        "another network's view is not on this one's page"
+    );
+    allow(&chain, &mut native);
+    let listed = menu(&mut native);
+    assert!(lists_it(&listed));
+
+    click("settings/devices", &mut native);
+    click("devices/huddle/remove", &mut native);
+    assert_eq!(grants().listed().len(), 1, "only elsewhere's is left");
+    assert_eq!(
+        open_now(&view, &mut native),
+        Some(Overlay::Settings(SettingsPage::Devices))
+    );
+    assert_eq!(menu(&mut native), listed, "the menu moved as it was used");
+    click("settings/about", &mut native);
+    assert_eq!(menu(&mut native), listed, "the menu moved as it was used");
+
+    click("settings-close", &mut native);
+    assert_eq!(open_now(&view, &mut native), None);
+    show(&view, appearance, &mut native);
+    assert!(!lists_it(&menu(&mut native)));
+}
+
 /// An empty window's field has the keys as soon as the window opens: what
 /// is typed narrows the programs, ↓ picks the next, Enter opens it there.
 #[gpui_kit::test]

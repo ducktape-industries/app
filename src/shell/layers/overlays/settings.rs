@@ -96,7 +96,8 @@ impl OverlayLayer {
         use gpui_kit::*;
         let ink = Ink::of(ducktape_host::theme::chosen(cx), self.dark(cx));
         let t = Tongue::of(cx);
-        let pages = pages(t);
+        let lists_devices = (self.states(cx)).is_some_and(|states| states.lists_devices);
+        let pages = pages(t, lists_devices);
         let at = pages
             .iter()
             .position(|(_, _, page)| *page == shown)
@@ -839,6 +840,7 @@ impl OverlayLayer {
         let Some(DialogStates {
             prefs,
             shown: DialogShown::Notifications(listed),
+            ..
         }) = self.states(cx)
         else {
             return Vec::new();
@@ -1444,7 +1446,7 @@ fn copyable(id: &'static str, text: String, label: Words, ink: &Ink) -> gpui_kit
         .child(ink::copy_button(format!("{id}/copy"), label, copied, ink))
 }
 
-fn pages(t: Tongue) -> Vec<(gpui_kit::SharedString, Words, SettingsPage)> {
+fn pages(t: Tongue, lists_devices: bool) -> Vec<(gpui_kit::SharedString, Words, SettingsPage)> {
     let mut pages = vec![
         (
             "settings/appearance".into(),
@@ -1469,11 +1471,13 @@ fn pages(t: Tongue) -> Vec<(gpui_kit::SharedString, Words, SettingsPage)> {
         t.says("Outside sessions", "외부 세션"),
         SettingsPage::Sessions,
     ));
-    pages.push((
-        "settings/devices".into(),
-        t.says("Camera and mic", "카메라와 마이크"),
-        SettingsPage::Devices,
-    ));
+    if lists_devices {
+        pages.push((
+            "settings/devices".into(),
+            t.says("Camera and mic", "카메라와 마이크"),
+            SettingsPage::Devices,
+        ));
+    }
     pages.push((
         "settings/networks".into(),
         t.says("Networks", "네트워크"),

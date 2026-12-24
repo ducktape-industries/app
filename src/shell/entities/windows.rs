@@ -24,6 +24,7 @@ use ducktape_host::backend::search;
 use ducktape_host::contract::NewWindow;
 use ducktape_host::history::Arrival;
 use ducktape_host::locale::{Phrase, phrase};
+use ducktape_host::runtime::devices::allowed_on;
 use ducktape_host::runtime::{Link, ProgramList};
 use ducktape_host::session::{Elsewhere, Identified, Opening, StatusSource};
 use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
@@ -1799,7 +1800,8 @@ impl Windows {
             match ducktape_host::contract::os().open_window(&address) {
                 NewWindow::OverCurrent => {
                     if showing.is_none() {
-                        Overlays::show_settings(&own.overlays, page, cx);
+                        let any_device_allowed = self.any_device_allowed(&own.net, cx);
+                        Overlays::show_settings(&own.overlays, page, any_device_allowed, cx);
                     }
                     return NewWindow::OverCurrent;
                 }
@@ -1807,9 +1809,25 @@ impl Windows {
                 NewWindow::Os => {}
             }
         }
-        Overlays::show_settings(&self.settings, page, cx);
+        let any_device_allowed = self.any_device_allowed(on, cx);
+        Overlays::show_settings(&self.settings, page, any_device_allowed, cx);
         self.own_window_seat(on, layout::SETTINGS, None, another, at, cx);
         NewWindow::Os
+    }
+
+    fn any_device_allowed(&self, on: &Net, cx: &App) -> bool {
+        let chain = &on.session.read(cx).get().chain;
+        !allowed_on(self.common.allowed.read(cx).get(), chain).is_empty()
+    }
+
+    fn settings_windows(&self) -> Vec<WindowKey> {
+        let settings = WindowKind::View {
+            program: layout::SETTINGS,
+        };
+        (self.by_window.iter())
+            .filter(|(_, own)| own.kind == settings)
+            .map(|(key, _)| *key)
+            .collect()
     }
 
     fn move_settings_from(
@@ -1904,14 +1922,7 @@ impl Windows {
     }
 
     fn close_settings(&mut self, cx: &mut Context<Self>) {
-        let settings = WindowKind::View {
-            program: layout::SETTINGS,
-        };
-        let of_settings = (self.by_window.iter())
-            .filter(|(_, own)| own.kind == settings)
-            .map(|(key, _)| *key)
-            .collect::<Vec<_>>();
-        for key in of_settings {
+        for key in self.settings_windows() {
             self.remove(key, cx);
         }
     }
@@ -2410,7 +2421,13 @@ impl Windows {
         self.opening.remove(&key);
         self.leaving.remove(&key);
         self.handles.remove(&key);
+        let the_last_of_settings = self.settings_windows() == [key];
         self.by_window.remove(&key);
+        if the_last_of_settings {
+            self.settings.update(cx, |overlays, cx| {
+                overlays.close(Overlay::Settings(SettingsPage::default()), cx)
+            });
+        }
         self.followed.remove(&key);
         self.covered.retain(|covered| covered.seating.key != key);
         self.on_top.remove(&key);

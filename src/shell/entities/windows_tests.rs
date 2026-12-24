@@ -2503,6 +2503,37 @@ fn settings_opens_in_a_window_of_its_own_on_every_layouts_desk(cx: &mut TestAppC
 }
 
 #[gpui_kit::test]
+fn a_settings_window_the_platform_closes_leaves_camera_and_mic(cx: &mut TestAppContext) {
+    use super::SettingsPage;
+    let (app, _) = console(cx);
+    let open = |page: Option<SettingsPage>, cx: &mut TestAppContext| {
+        app.windows
+            .update(cx, |windows, cx| windows.open_settings(page, cx));
+        cx.run_until_parked();
+    };
+    open(Some(SettingsPage::Devices), cx);
+    assert_eq!(
+        settings_shown(&app, cx),
+        Some(Overlay::Settings(SettingsPage::Devices)),
+        "its address opens the page with nothing allowed"
+    );
+    let handle = app.windows.read_with(cx, |windows, _| {
+        windows.handles()[&settings_window(windows).expect("a Settings window")]
+    });
+    let mut window = VisualTestContext::from_window(handle, cx);
+    assert!(window.simulate_close(), "Settings lets its window close");
+    window.update(|window, _| window.remove_window());
+    cx.run_until_parked();
+    assert_eq!(settings_shown(&app, cx), None);
+    open(None, cx);
+    assert_eq!(
+        settings_shown(&app, cx),
+        Some(Overlay::Settings(SettingsPage::Appearance)),
+        "Settings reopened on a page its menu does not list"
+    );
+}
+
+#[gpui_kit::test]
 fn settings_follows_the_console_to_the_network_it_moves_to(cx: &mut TestAppContext) {
     use super::SettingsPage;
     let (app, console) = console(cx);

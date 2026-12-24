@@ -79,6 +79,11 @@ impl Grantee {
 /// A view the person let use devices of theirs, and which.
 pub type Allowed = (Grantee, BTreeSet<Device>);
 
+pub fn allowed_on(allowed: &[Allowed], chain: &str) -> Vec<Allowed> {
+    let here = allowed.iter().filter(|(view, _)| view.chain == chain);
+    here.cloned().collect()
+}
+
 /// The devices as a list of them is titled.
 pub fn titled(devices: &BTreeSet<Device>) -> Both<&'static str> {
     let has = |device| devices.contains(&device);

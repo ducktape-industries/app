@@ -1,6 +1,6 @@
 //! The Settings tab, one scrolled page under the account's name: Account, This phone, Networks, Appearance, Memory,
-//! Camera and microphone (the network's views allowed them, each with Remove) and About, the version at its foot. A
-//! network's row opens its page (`network`), a view's row the view; Add a device and Add a network… open sheets.
+//! Camera and microphone (the network's views allowed them, each with Remove, while there is one) and About, the version
+//! at its foot. A network's row opens its page, a view's row the view; Add a device and Add a network… open sheets.
 
 use super::drawn::{AccountDrawn, Heading};
 use super::look::{self, Palette};
@@ -33,6 +33,7 @@ pub(super) struct Shown {
     pub(super) heading: Heading,
     pub(super) rows: Vec<RailRow>,
     pub(super) drawn: AccountDrawn,
+    pub(super) device_removed: bool,
     pub(super) ruler: Ruler,
 }
 
@@ -107,12 +108,14 @@ fn allowed_about(network: &str, allowed: &[Allowed], palette: Palette, t: Tongue
         ),
     };
     div()
+        .debug_selector(|| "account/devices".to_owned())
         .py(px(look::gap::SM))
         .px(px(look::GUTTER))
         .child(caption(said, palette))
 }
 
-fn allowed_view((view, held): &Allowed, palette: Palette, t: Tongue) -> Div {
+fn allowed_view((view, held): &Allowed, palette: Palette, cx: &Context<Root>) -> Div {
+    let t = Tongue::of(cx);
     let screen = view.screen();
     let remove = join::button(
         intern(&format!("account/devices/{}", view.program)),
@@ -145,7 +148,10 @@ fn allowed_view((view, held): &Allowed, palette: Palette, t: Tongue) -> Div {
                 )
                 .child(caption(devices::titled(held).said(t), palette)),
         )
-        .child(remove.on_click(move |_, _, _| devices::grants().remove(&view)))
+        .child(remove.on_click(cx.listener(move |root, _, _, _| {
+            root.device_removed = true;
+            devices::grants().remove(&view);
+        })))
 }
 
 fn view_memory(memory: ViewMemory<'_>, palette: Palette, t: Tongue) -> Div {
@@ -206,8 +212,10 @@ pub fn tab(
         heading,
         rows,
         drawn,
+        device_removed,
         ruler,
     } = shown;
+    let lists_devices = device_removed || !drawn.allowed.is_empty();
     let costs = memory.costs.take();
     let me = heading.me.clone();
     let (face, name, under) = match me.clone() {
@@ -515,18 +523,22 @@ pub fn tab(
                 .child(about::section(t.says("Memory", "메모리"), None, palette))
                 .child(view_memory(memory, palette, t))
                 .children(costs)
-                .child(about::section(
-                    t.says("Camera and microphone", "카메라와 마이크"),
-                    None,
-                    palette,
-                ))
-                .child(allowed_about(
-                    &drawn.networks.network,
-                    &drawn.allowed,
-                    palette,
-                    t,
-                ))
-                .children((drawn.allowed.iter()).map(|allowed| allowed_view(allowed, palette, t)))
+                .when(lists_devices, |page| {
+                    page.child(about::section(
+                        t.says("Camera and microphone", "카메라와 마이크"),
+                        None,
+                        palette,
+                    ))
+                    .child(allowed_about(
+                        &drawn.networks.network,
+                        &drawn.allowed,
+                        palette,
+                        t,
+                    ))
+                    .children(
+                        (drawn.allowed.iter()).map(|allowed| allowed_view(allowed, palette, cx)),
+                    )
+                })
                 .child(about::section(t.says("About", "정보"), None, palette))
                 .child(privacy)
                 .child(version),

@@ -3,7 +3,7 @@
 //! window only when what is on screen changes.
 use super::{home, join};
 use ducktape_host::locale::Phrase;
-use ducktape_host::runtime::devices::Allowed;
+use ducktape_host::runtime::devices::{Allowed, allowed_on};
 use ducktape_host::runtime::{ProgramList, RailRow};
 use ducktape_host::session::{Derived, KnownState, Link, Reads, SessionState, Shared};
 use gpui_kit::{App, AppContext as _, Entity};
@@ -186,9 +186,6 @@ fn account(shared: &Shared, reads: &Reads) -> AccountDrawn {
         signer_key: account.get().signer_key().to_owned(),
         keyring: account.keyring().to_owned(),
         roles: node.map(|node| node.roles.clone()),
-        allowed: (reads.read(&shared.common.allowed).get().iter())
-            .filter(|(view, _)| view.chain == session.chain)
-            .cloned()
-            .collect(),
+        allowed: allowed_on(reads.read(&shared.common.allowed).get(), &session.chain),
     }
 }

@@ -9,7 +9,7 @@ use super::{
 use crate::runtime::notify::Permission;
 use crate::runtime::{RailRow, Ships};
 use ducktape_host::locale::{Phrase, Words};
-use ducktape_host::runtime::devices::Allowed;
+use ducktape_host::runtime::devices::{Allowed, allowed_on};
 use ducktape_host::session::{
     AccountState, Derived, KnownNetwork, KnownState, Reads, Standing, TeardownState, networks_of,
 };
@@ -26,6 +26,7 @@ impl gpui_kit::Global for UpdaterMoved {}
 #[derive(Clone, PartialEq)]
 pub(crate) struct DialogStates {
     pub(crate) prefs: Prefs,
+    pub(crate) lists_devices: bool,
     pub(crate) shown: DialogShown,
 }
 
@@ -144,6 +145,7 @@ impl OverlaySources {
             framing,
             states: Some(DialogStates {
                 prefs: prefs.clone(),
+                lists_devices: self.lists_devices(open, reads),
                 shown,
             }),
             spotlight: rows,
@@ -197,13 +199,24 @@ impl OverlaySources {
                 DialogShown::Sessions(reads.read(&self.sessions).granted())
             }
             Overlay::Settings(SettingsPage::Devices) => {
-                let session = reads.read(&self.session).get();
-                let allowed = reads.read(&self.allowed).get().iter();
-                let here = allowed.filter(|(view, _)| view.chain == session.chain);
-                DialogShown::Devices(session.network.clone(), here.cloned().collect())
+                let network = reads.read(&self.session).get().network.clone();
+                DialogShown::Devices(network, self.allowed_here(reads))
             }
             _ => DialogShown::Itself,
         }
+    }
+
+    fn allowed_here(&self, reads: &Reads) -> Vec<Allowed> {
+        let chain = &reads.read(&self.session).get().chain;
+        allowed_on(reads.read(&self.allowed).get(), chain)
+    }
+
+    fn lists_devices(&self, open: Overlay, reads: &Reads) -> bool {
+        if !matches!(open, Overlay::Settings(_)) {
+            return false;
+        }
+        let any_allowed = !self.allowed_here(reads).is_empty();
+        reads.read(&self.overlays).lists_devices(any_allowed)
     }
 
     fn asks_login(&self, reads: &Reads) -> bool {

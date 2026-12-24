@@ -214,6 +214,7 @@ pub(crate) struct Overlays {
     session: Option<Entity<Session>>,
     open: Option<Overlay>,
     page: SettingsPage,
+    devices_opened: bool,
     network: Option<NetworkPlace>,
     left_by_keys: bool,
     _session: Option<Subscription>,
@@ -241,6 +242,7 @@ impl Overlays {
             session: Some(session.clone()),
             open: None,
             page: SettingsPage::default(),
+            devices_opened: false,
             network: None,
             left_by_keys: false,
             _session: Some(observing),
@@ -252,6 +254,7 @@ impl Overlays {
             session: None,
             open: None,
             page: SettingsPage::default(),
+            devices_opened: false,
             network: None,
             left_by_keys: false,
             _session: None,
@@ -289,9 +292,13 @@ impl Overlays {
         if let Some(registrar) = registrar {
             registrar.update(cx, |registrar, cx| registrar.look_again(cx));
         }
-        if let Some(Overlay::Settings(page)) = open {
-            self.page = page;
-        }
+        self.devices_opened = match open {
+            Some(Overlay::Settings(page)) => {
+                self.page = page;
+                self.devices_opened || page == SettingsPage::Devices
+            }
+            _ => false,
+        };
         self.open = open;
         cx.notify();
     }
@@ -318,15 +325,32 @@ impl Overlays {
         }
     }
 
-    pub(crate) fn show_settings(this: &Entity<Self>, page: Option<SettingsPage>, cx: &mut App) {
+    pub(crate) fn show_settings(
+        this: &Entity<Self>,
+        page: Option<SettingsPage>,
+        any_device_allowed: bool,
+        cx: &mut App,
+    ) {
         match page {
             Some(page) => Self::open_page(this, page, cx),
-            None => this.update(cx, |overlays, cx| overlays.open_settings(cx)),
+            None => this.update(cx, |overlays, cx| {
+                overlays.open_settings(any_device_allowed, cx)
+            }),
         }
     }
 
-    pub(crate) fn open_settings(&mut self, cx: &mut Context<Self>) {
-        self.open(Overlay::Settings(self.page), cx);
+    pub(crate) fn open_settings(&mut self, any_device_allowed: bool, cx: &mut Context<Self>) {
+        let page = match self.page {
+            SettingsPage::Devices if !self.lists_devices(any_device_allowed) => {
+                SettingsPage::default()
+            }
+            page => page,
+        };
+        self.open(Overlay::Settings(page), cx);
+    }
+
+    pub(crate) fn lists_devices(&self, any_allowed: bool) -> bool {
+        any_allowed || self.devices_opened
     }
 
     pub(crate) fn open_page(this: &Entity<Self>, page: SettingsPage, cx: &mut App) {
@@ -450,13 +474,42 @@ mod tests {
             it.close(Overlay::Settings(SettingsPage::About), cx)
         });
         assert_eq!(open(cx), None);
-        overlays.update(cx, |it, cx| it.open_settings(cx));
+        overlays.update(cx, |it, cx| it.open_settings(false, cx));
         assert_eq!(open(cx), Some(Overlay::Settings(SettingsPage::Networks)));
         overlays.update(cx, |it, cx| it.toggle(Overlay::Menu(Popover::Node), cx));
         overlays.update(cx, |it, cx| it.close(Overlay::Spotlight, cx));
         assert_eq!(open(cx), Some(Overlay::Menu(Popover::Node)));
         overlays.update(cx, |it, cx| it.close(Overlay::Menu(Popover::Account), cx));
         assert_eq!(open(cx), None);
+    }
+
+    #[gpui_kit::test]
+    fn settings_reopens_on_camera_and_mic_only_while_a_view_is_allowed_one(
+        cx: &mut TestAppContext,
+    ) {
+        let (_, overlays) = overlays(cx);
+        let devices = Overlay::Settings(SettingsPage::Devices);
+        let asked_for = |any_allowed: bool, cx: &mut TestAppContext| {
+            overlays.update(cx, |it, cx| {
+                it.open_settings(any_allowed, cx);
+                *it.get()
+            })
+        };
+        overlays.update(cx, |it, cx| it.open(devices, cx));
+        assert_eq!(
+            asked_for(false, cx),
+            Some(devices),
+            "Settings asked for again left the page it shows"
+        );
+        overlays.update(cx, |it, cx| it.close(devices, cx));
+        assert_eq!(asked_for(true, cx), Some(devices));
+        overlays.update(cx, |it, cx| it.close(devices, cx));
+        assert_eq!(
+            asked_for(false, cx),
+            Some(Overlay::Settings(SettingsPage::default())),
+            "Settings opened on a page its menu does not list"
+        );
+        assert!(!overlays.read_with(cx, |it, _| it.lists_devices(false)));
     }
 
     #[gpui_kit::test]
