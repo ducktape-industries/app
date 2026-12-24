@@ -1023,6 +1023,64 @@ fn a_following_list_follows_arrivals_only_while_it_stands_at_its_end(
     );
 }
 
+#[gpui_kit::test]
+fn where_a_finger_scrolls_the_rows_take_the_lists_whole_width_and_a_tap_under_the_bar(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    crate::contract::testing::touch_first_for_test(true);
+    cx.update(gpui_kit::init);
+    let (width, height) = (200., 120.);
+    let pressable = |(index, row): (usize, f32)| {
+        let mut row = fixed_row(10 + index as u64, row, 0xff0000);
+        if let wire::Node::Container(view_wire::ContainerNode { interactivity, .. }) = &mut row {
+            let interactivity = interactivity.get_or_insert_default();
+            interactivity.on_click = Some(70 + index as u32);
+            interactivity.focusable = true;
+            interactivity.role = Some(gpui_kit::Role::Button);
+        }
+        row
+    };
+    let rows = [20., 60., 100.].into_iter().enumerate();
+    let children = rows.map(pressable).collect();
+    let root = variable_list_node(3, wire::ListAlignment::Top, 0, children);
+    let window = cx.open_window(size(px(width), px(height)), |_, _| ViewTree::new(root));
+    let tree = window.root(cx).unwrap();
+    let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+    let (events, _subscription) = emitted(&tree, &mut native);
+    native.update(crate::render::draw_frame);
+    native.update(crate::render::draw_frame);
+    let list = tree.read_with(&native, |tree, _| {
+        let list = tree.variable_lists.values().next().expect("the list");
+        list.state.clone()
+    });
+    let row = list.bounds_for_item(0).unwrap();
+    assert_eq!((row.left(), row.right()), (px(0.), px(width)));
+
+    list.scroll_by(px(40.));
+    native.update(|_, cx| tree.update(cx, |_, cx| cx.notify()));
+    native.update(crate::render::draw_frame);
+    let stands = list.bounds_for_item(2).unwrap().top();
+    let over_the_edge = point(px(width - 4.), px(60.));
+    super::axis_lock::finger(&mut native, gpui_kit::TouchPhase::Started, over_the_edge);
+    super::axis_lock::finger(&mut native, gpui_kit::TouchPhase::Ended, over_the_edge);
+    crate::contract::testing::touch_first_for_test(false);
+    let pressed: Vec<u32> = events
+        .borrow()
+        .iter()
+        .filter_map(|event| match event {
+            wire::Event::Click { handler, .. } => Some(*handler),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        pressed,
+        [72],
+        "the row under the bar that a scroll just showed"
+    );
+    let after = list.bounds_for_item(2).unwrap().top();
+    assert_eq!(after, stands, "the tap moves nothing");
+}
+
 fn bar_quads(native: &mut gpui_kit::VisualTestContext, gutter: f32) -> Vec<gpui_kit::Bounds<f32>> {
     native.update(|window, _| {
         let scale = window.scale_factor();

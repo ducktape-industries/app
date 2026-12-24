@@ -1732,6 +1732,9 @@ impl Element for Scrollbar {
                             let scroll_handle = self.scroll_handle.clone();
 
                             move |event: &MouseDownEvent, phase, window, cx| {
+                                if window.last_input_was_touch() {
+                                    return;
+                                }
                                 if phase.bubble() && bar_hitbox.is_hovered(window) {
                                     cx.stop_propagation();
 

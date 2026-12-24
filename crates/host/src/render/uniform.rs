@@ -1,9 +1,6 @@
-//! The UniformList node: a gpui `uniform_list` over a host-owned viewport.
-//! The view sends the rows of a window around what the host shows, keyed
-//! by index, sized from the viewport and the row height the host measured
-//! (`UniformListRange`); a row a far scroll reaches before the view's
-//! next frame draws as a placeholder of `PLACEHOLDER_HEIGHT`. The host draws
-//! the list's scroll bar in a gutter it keeps beside the list.
+//! The UniformList node: a gpui `uniform_list` whose rows the view sends for a window around what
+//! shows, a placeholder standing where a far scroll gets ahead of them; and every list's scroll bar,
+//! in a gutter beside its rows, or over their edge where a finger scrolls.
 use super::*;
 use crate::render::native_id;
 use gpui_kit::UniformListDecoration;
@@ -177,15 +174,19 @@ pub(super) fn beside_its_bar(
     );
     let gutter = div()
         .id(host_id(format!("gutter-{list_id:?}")))
-        .relative()
         .w(gpui_kit::component::scroll::Scrollbar::width())
-        .flex_none()
         .flex()
         .flex_col()
         .pt(above)
         .pb(below)
-        .child(track)
-        .child(wheel_for(target, wheel));
+        .child(track);
+    let gutter = match crate::contract::os().facts().touch_first {
+        true => gutter.absolute().top_0().right_0().bottom_0(),
+        false => gutter
+            .relative()
+            .flex_none()
+            .child(wheel_for(target, wheel)),
+    };
     let mut row = div();
     *row.style() = room;
     row.style().display.get_or_insert(gpui_kit::Display::Flex);

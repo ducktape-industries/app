@@ -342,6 +342,18 @@ class ReleaseWorkflows(unittest.TestCase):
                 self.assertEqual(elsewhere, [], f"{workflow}'s {job['id']}: a release serves every network, so only the mirror it publishes to is asked")
                 self.assertLessEqual(set(job.get("needs", [])), ids, f"{workflow}'s {job['id']} needs a job that is not there")
 
+    def test_the_phone_and_the_desktop_need_no_job_of_each_other(self):
+        jobs = tomllib.loads((HERE.parents[1] / ".forge" / "workflows" / "release-stable.toml").read_text())["jobs"]
+        needs = {job["id"]: job.get("needs", []) for job in jobs}
+
+        def waits(job):
+            return {job}.union(*map(waits, needs[job]))
+
+        self.assertEqual(waits("testflight"), {"testflight", "archive"}, "a build for the phone is out once its archive is signed")
+        self.assertNotIn("archive", waits("announce"), "a failed phone archive holds no desktop release back")
+        shared = [job["id"] for job in jobs if "mac-release" in job["runs-on"]]
+        self.assertEqual(shared[0], "archive", "the Mac release slot takes its jobs one at a time in the file's order, so the phone's few minutes go first")
+
 
 class Modes(unittest.TestCase):
     def test_each_tool_the_signer_runs_is_executable(self):

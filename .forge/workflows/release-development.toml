@@ -1,11 +1,11 @@
 # The development release: each push to main (each change that lands) builds that commit, Linux in a pod and macOS as a compute run wanting mac-development, a label the stable builds never want, so no stable waits behind it; the signer Developer ID signs the Mac app and publishes the release record as tag release/development/<sequence>, then mirrors it to R2 as app/development.json.
-# A new push replaces the entire previous development run, including started builds; like release-stable.toml's, no job asks a node which contract it runs, and ops/signer/README.md has the signer's half.
+# A started run goes to its end, and of the pushes that came meanwhile the newest goes next (`supersede`, forge-ci's README § Runs), so quick landings never keep a release from coming out; like release-stable.toml's, no job asks a node which contract it runs, and ops/signer/README.md has the signer's half.
 name = "release-development"
 
 [on]
 push = ["main"]
 trigger = false
-supersede = "latest"
+supersede = "waiting"
 
 [[jobs]]
 id = "linux"

@@ -117,7 +117,7 @@ ios-store-test:
 		DeviceKeyStore.swift WakeStore.swift DeviceKeyStoreTest/main.swift
 	$(IOS_OUT)/device-key-store-test
 
-# What ships to TestFlight (.forge/workflows/testflight.toml): the phone's
+# What ships to TestFlight (release-stable.toml's archive job): the phone's
 # library on its default features, whatever FEATURES says, archived without a
 # signing identity; the workflow signs it on export.
 ios-archive:

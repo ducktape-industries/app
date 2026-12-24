@@ -473,6 +473,27 @@ fn a_uniform_list_ends_where_the_bars_gutter_begins(cx: &mut gpui_kit::TestAppCo
 }
 
 #[gpui_kit::test]
+fn where_a_finger_scrolls_a_uniform_lists_rows_take_its_whole_width(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    crate::contract::testing::touch_first_for_test(true);
+    cx.update(gpui_kit::init);
+    let node = uniform_node("uniform", 2_000, 0..3);
+    let window = cx.open_window(size(px(240.), px(96.)), |_, _| ViewTree::new(node));
+    let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+    native.update(crate::render::draw_frame);
+    native.update(crate::render::draw_frame);
+    let row = native.update(|window, _| {
+        window
+            .within(crate::render::view_id("uniform"))
+            .find(crate::render::view_id("uniform/row:0"))
+            .bounds()
+    });
+    crate::contract::testing::touch_first_for_test(false);
+    assert_eq!((row.left(), row.right()), (px(0.), px(240.)));
+}
+
+#[gpui_kit::test]
 fn the_wheel_over_the_bars_gutter_scrolls_the_list(cx: &mut gpui_kit::TestAppContext) {
     cx.update(gpui_kit::init);
     let node = uniform_node("uniform", 2_000, 0..3);

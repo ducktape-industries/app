@@ -166,8 +166,8 @@ a new document or a changed served list closes them; Android serves none yet.
 ## How a build reaches TestFlight
 
 The phone app is built once, by the stable release (`.forge/workflows/release-stable.toml`, a `stable` dispatch at a
-`main` commit), and the same run's `testflight` job uploads that build once stable is published and mirrored, with no
-second dispatch:
+`main` commit), and the same run's `testflight` job uploads that build as soon as it is archived, with no
+second dispatch and no wait for the desktop's builds, publish or mirror:
 
 1. **archive** (release-stable's, a halo compute run on the Mac release slot, `mac-release`): `ops/testflight-archive.sh` takes the commit's committer time
    (`git show -s --format=%ct`) as the build number, as the desktop release's sequence. One commit is always one
@@ -180,9 +180,10 @@ second dispatch:
    fails unless the app and its Wake and Widgets extensions name their shared keychain group (`WakeAccessGroup`) under
    it: iOS refuses an app any other group, and the phone then enrolls for no notices. The app must link WebKit, and `ios/privacy-scan.sh` fails the run if the binary
    reaches a required-reason API that `ios/PrivacyInfo.xcprivacy` does not declare. The only job that runs the
-   commit's code; it holds no key. Stable's `publish` and `mirror` do not need it: a failed archive
+   commit's code; it holds no key. It goes first on the Mac release slot, which takes one build at a time, so it waits
+   there only for a build of another run. No desktop job needs it: a failed archive
    holds back TestFlight alone, and the desktop release goes out.
-2. **testflight** (the signer, account 63, `sign:dev.ducktape.app`, after `mirror`): its `testflight` tool (`ops/signer/README.md`) runs
+2. **testflight** (the signer, account 63, `sign:dev.ducktape.app`, after `archive`): its `testflight` tool (`ops/signer/README.md`) runs
    nothing of the built commit. It takes the archive the `archive` job kept, as the signer hands it over. `xcodebuild -exportArchive` signs the archive with a cloud-managed distribution
    certificate through the App Store Connect API key (`-allowProvisioningUpdates`) and uploads it, and the signer tags
    the commit `testflight/<build>` on forge. App Store Connect processes the build (minutes) and offers it to the
@@ -211,8 +212,9 @@ distribution certificates); notarization alone works with less.
 
 ### Running it by hand
 
-- Forge `Dispatch` of `stable` at an `app` `main` commit: its `testflight` job uploads once `mirror` passes. A failed
-  upload is that job's rerun.
+- Forge `Dispatch` of `stable` at an `app` `main` commit: its `testflight` job uploads once `archive` passes, whatever
+  the desktop's jobs do. A failed upload is that job's rerun, and a failed desktop job is that job's rerun too: a second
+  `Dispatch` of the same commit archives the phone again, and its `testflight` fails on the build number already there.
 - On a Mac with Xcode, XcodeGen and the Rust targets: `make -C phone ios-archive BUILD=1` gives
   `phone/ios/build/Ducktape.xcarchive`; Xcode's Organizer (or `xcodebuild -exportArchive`) signs and uploads it.
 

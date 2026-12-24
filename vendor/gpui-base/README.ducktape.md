@@ -151,6 +151,15 @@ carousel is built against this copy and calls it; it is deprecated, so a use in 
 warning. Tests: `horizontal_mask_ends_a_gesture_after_a_pause` and
 `a_released_edge_returns_by_the_executors_clock`.
 
+An eleventh change, "scrollbar: a tap goes to what lies under the bar" (`src/scrollbar.rs`): a press
+on a shown bar moves the list there and goes no further, which is right for a pointer. Under a
+finger the bar lies over the rows and shows for a moment after each scroll, so a tap near the edge
+jumped the list in place of pressing the row. Now a press that came from a touch
+(`Window::last_input_was_touch`) is left to the row; a finger still takes the thumb by dragging it
+(`TouchDragEvent`). Test: ducktape's host
+`where_a_finger_scrolls_the_rows_take_the_lists_whole_width_and_a_tap_under_the_bar`
+(`crates/host/src/render/tests/variable_list.rs`).
+
 Besides the source files these changes name and this README, `diff -rq` against the archive lists
 `examples/ios-input/` (four files): the on-target probe, gpui-base's `Input` (or, with
 `PROBE_TEXTAREA` set, its multi-line `Textarea`) under gpui_ios on the simulator, which the
