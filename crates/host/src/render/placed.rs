@@ -1,6 +1,6 @@
-//! The pieces the tree now shown places that open a device, a track, a file or a page: drawing
-//! opens one only where it is placed here, so a copy of the tree (a page moving away, a node
-//! fading out) draws each one's box empty.
+//! The pieces the tree now shown places that open a device, a track, a file or a page. What is heard
+//! or sent opens, changes and closes as a tree arrives, drawn or not (`run_placed`); a film or a page
+//! opens as it is drawn. A copy of the tree (a page moving away, a node fading out) places none.
 use super::*;
 
 /// What a piece opens.
@@ -13,6 +13,12 @@ pub(super) enum Opens {
     Sound,
     /// a web page, or the artifact it shows
     Page(Option<String>),
+}
+
+impl Opens {
+    fn is_heard_or_sent(&self) -> bool {
+        matches!(self, Self::Device | Self::Remote | Self::Sound)
+    }
 }
 
 pub(super) fn opens(node: &wire::Node) -> Option<Opens> {
@@ -31,27 +37,80 @@ pub(super) fn opens(node: &wire::Node) -> Option<Opens> {
 
 /// Each piece that opens something, by its path; empty in a copy.
 #[derive(Default)]
-pub(super) struct Placed(HashMap<AuthoredPath, Opens>);
+pub(super) struct Placed {
+    opens: HashMap<AuthoredPath, Opens>,
+    heard_or_sent: Vec<(AuthoredPath, wire::Node)>,
+}
 
 impl Placed {
     pub(super) fn found(&mut self, node: &wire::Node, path: &AuthoredPath) {
-        if let Some(opens) = opens(node) {
-            self.0.insert(path.clone(), opens);
+        let Some(opens) = opens(node) else {
+            return;
+        };
+        if opens.is_heard_or_sent() {
+            self.heard_or_sent.push((path.clone(), node.clone()));
         }
+        self.opens.insert(path.clone(), opens);
     }
 
     pub(super) fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.opens.is_empty()
     }
 
     pub(super) fn has(&self, path: &AuthoredPath, opens: &Opens) -> bool {
-        self.0.get(path) == Some(opens)
+        self.opens.get(path) == Some(opens)
     }
 }
 
 impl ViewTree {
     pub(crate) fn holds_a_device(&self) -> bool {
         !self.placed.is_empty()
+    }
+
+    pub(crate) fn plays_or_sends(&self) -> bool {
+        !self.placed.heard_or_sent.is_empty()
+    }
+
+    pub(crate) fn run_undrawn(&mut self, cx: &mut Context<Self>) {
+        let opened = self.run_placed(cx);
+        if !opened.is_empty() {
+            self.touch_all(&opened, cx);
+        }
+    }
+
+    pub(super) fn run_placed(&mut self, cx: &mut Context<Self>) -> Vec<AuthoredPath> {
+        let pieces = std::mem::take(&mut self.placed.heard_or_sent);
+        let mut opened = Vec::new();
+        for (path, node) in &pieces {
+            if self.run_piece(path, node, cx) {
+                opened.push(path.clone());
+            }
+        }
+        self.placed.heard_or_sent = pieces;
+        opened
+    }
+
+    fn run_piece(
+        &mut self,
+        path: &AuthoredPath,
+        node: &wire::Node,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        match node {
+            #[cfg(feature = "av")]
+            wire::Node::Camera { .. } => self.run_camera(path, node, cx),
+            #[cfg(feature = "av")]
+            wire::Node::Screen { .. } => self.run_screen(path, node, cx),
+            #[cfg(feature = "av")]
+            wire::Node::Microphone { .. } => self.run_microphone(path, node, cx),
+            #[cfg(feature = "call")]
+            wire::Node::Remote { .. } => self.run_remote(path, node, cx),
+            wire::Node::Sound { .. } => {
+                self.run_sound(path, node, cx);
+                false
+            }
+            _ => false,
+        }
     }
 
     /// Whether the node being drawn is one the tree places, not a copy of it.

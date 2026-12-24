@@ -311,10 +311,12 @@ place, notices, what a widget command asks), and their trees are let be: the
 newest stays with the view, and the seat takes it in as the pane comes into sight
 (`Seat::rests`), with nothing read again. Two things take a tree in all the same:
 a widget command, which may name a part only the newer tree has, and a device, a
-track, a sound or a page in the pane or a frame in it, from the tree that places
-it until the one that ends it. Where no pane fills the desk every window on it is
-drawn, under others or not; one wholly under others is told only that nobody sees
-it (`Layout::beneath`, `host.visible`), since what came into it is not read yet.
+track, a sound or a page in the pane or a frame in it, or a voice call in that
+frame, from the tree that places it until the one that ends it. What is heard or
+sent opens as that tree arrives (`ViewTree::run_placed`), not as it is drawn.
+Where no pane fills the desk every window on it is drawn, under others or not;
+one wholly under others is told only that nobody sees it (`Layout::beneath`,
+`host.visible`), since what came into it is not read yet.
 
 How far a person read is one record for all of their devices, which the
 notifications role keeps and only those devices open. The notice centre

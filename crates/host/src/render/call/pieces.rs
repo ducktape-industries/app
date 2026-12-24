@@ -446,11 +446,25 @@ impl Sending {
 }
 
 impl ViewTree {
-    pub(in crate::render) fn remote_piece(
+    pub(in crate::render) fn drawn_remote(
+        &self,
+        node: &wire::Node,
+    ) -> Option<Entity<ducktape_av::Camera>> {
+        if !self.places(node) {
+            return None;
+        }
+        match &self.calls.remotes.get(&self.authored_path)?.plays {
+            Plays::Video(picture) => Some(picture.clone()),
+            Plays::Audio(_) | Plays::Nothing => None,
+        }
+    }
+
+    pub(in crate::render) fn run_remote(
         &mut self,
+        path: &AuthoredPath,
         node: &wire::Node,
         cx: &mut Context<Self>,
-    ) -> Option<Entity<ducktape_av::Camera>> {
+    ) -> bool {
         let wire::Node::Remote {
             track,
             media,
@@ -460,12 +474,8 @@ impl ViewTree {
         else {
             unreachable!()
         };
-        if !self.places(node) {
-            return None;
-        }
-        let path = self.authored_path.clone();
         let on_a_network = self.live.is_some();
-        let again = self.calls.remotes.get(&path).is_none_or(|held| {
+        let opens = self.calls.remotes.get(path).is_none_or(|held| {
             let serves = match (&held.plays, media) {
                 (Plays::Video(_), wire::RemoteMedia::Video { .. })
                 | (Plays::Audio(_), wire::RemoteMedia::Audio { .. }) => true,
@@ -474,25 +484,23 @@ impl ViewTree {
             };
             held.track != *track || !serves
         });
-        if again {
+        if opens {
             let remote = self.opened_remote(track, media, cx);
             self.calls.remotes.insert(path.clone(), remote);
         }
-        let remote = self.calls.remotes.get_mut(&path).expect("made above");
+        let remote = self.calls.remotes.get_mut(path).expect("made above");
         remote.on_state = *on_state;
         match (&remote.plays, media) {
             (Plays::Video(camera), wire::RemoteMedia::Video { object_fit }) => {
-                let camera = camera.clone();
                 let fit = pictures::primitive_object_fit(*object_fit);
                 camera.update(cx, |camera, cx| camera.set_fit(fit, cx));
-                Some(camera)
             }
             (Plays::Audio(io), wire::RemoteMedia::Audio { output }) => {
                 io.pick(self.calls.named.moved_output(output));
-                None
             }
-            _ => None,
+            _ => {}
         }
+        opens
     }
 
     fn opened_remote(

@@ -45,22 +45,17 @@ impl Sounds {
 }
 
 impl ViewTree {
-    pub(super) fn sound(&mut self, node: &wire::Node, cx: &mut Context<Self>) -> AnyElement {
-        if self.places(node) {
-            #[cfg(feature = "av")]
-            self.played(node, cx);
-            #[cfg(not(feature = "av"))]
-            self.soundless(node, cx);
-        }
-        gpui_kit::Empty.into_any_element()
-    }
-
-    #[cfg_attr(feature = "av", allow(dead_code))]
-    fn soundless(&mut self, node: &wire::Node, cx: &mut Context<Self>) {
+    #[cfg(not(feature = "av"))]
+    pub(super) fn run_sound(
+        &mut self,
+        path: &AuthoredPath,
+        node: &wire::Node,
+        cx: &mut Context<Self>,
+    ) {
         let wire::Node::Sound { on_state, .. } = node else {
             unreachable!()
         };
-        let first_time = self.sounds.unplayed.insert(self.authored_path.clone());
+        let first_time = self.sounds.unplayed.insert(path.clone());
         if let Some(handler) = on_state.filter(|_| first_time) {
             let state = wire::MediaState {
                 status: wire::MediaStatus::Unsupported,
@@ -71,7 +66,12 @@ impl ViewTree {
     }
 
     #[cfg(feature = "av")]
-    fn played(&mut self, node: &wire::Node, cx: &mut Context<Self>) {
+    pub(super) fn run_sound(
+        &mut self,
+        path: &AuthoredPath,
+        node: &wire::Node,
+        cx: &mut Context<Self>,
+    ) {
         let wire::Node::Sound {
             file,
             paused,
@@ -81,10 +81,9 @@ impl ViewTree {
         else {
             unreachable!()
         };
-        let path = self.authored_path.clone();
-        let playing = self.sounds.pieces.get(&path);
+        let playing = self.sounds.pieces.get(path);
         if playing.is_none_or(|playing| playing.file != *file) {
-            self.sounds.pieces.remove(&path);
+            self.sounds.pieces.remove(path);
             let (_reading, stopped) = futures::channel::oneshot::channel();
             let opens = opens(self.reader.clone(), file, stopped);
             let player = cx.new(|cx| ducktape_av::Player::new(opens, *paused, cx));
@@ -110,7 +109,7 @@ impl ViewTree {
             };
             self.sounds.pieces.insert(path.clone(), playing);
         }
-        if let Some(playing) = self.sounds.pieces.get(&path) {
+        if let Some(playing) = self.sounds.pieces.get(path) {
             playing.on_state.set(*on_state);
             playing
                 .player
@@ -159,7 +158,6 @@ fn opens(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui_kit::px;
 
     fn sound(blob: u8, paused: bool) -> wire::Node {
         wire::Node::Sound {
@@ -188,10 +186,7 @@ mod tests {
         cx: &mut gpui_kit::TestAppContext,
     ) {
         cx.update(gpui_kit::init);
-        let window = cx.open_window(gpui_kit::size(px(400.), px(300.)), |_, _| {
-            ViewTree::new(holder(Vec::new()))
-        });
-        let tree = window.root(cx).unwrap();
+        let tree = cx.new(|_| ViewTree::new(holder(Vec::new())));
         let (tell, mut told) = futures::channel::mpsc::unbounded();
         cx.update(|cx| {
             cx.subscribe(&tree, move |_, event: &wire::Event, _| {
@@ -200,31 +195,27 @@ mod tests {
             .detach()
         });
         cx.executor().allow_parking();
-        let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
-        let show = |native: &mut gpui_kit::VisualTestContext, children: Vec<wire::Node>| {
-            native
-                .cx
-                .update(|cx| tree.update(cx, |tree, cx| tree.replace(holder(children), &[], cx)));
-            native.update(|window, cx| window.draw(cx).clear(cx));
-            tree.read_with(native, |tree, _| tree.sounds.opened())
+        let show = |cx: &mut gpui_kit::TestAppContext, children: Vec<wire::Node>| {
+            tree.update(cx, |tree, cx| tree.replace(holder(children), &[], cx));
+            tree.read_with(cx, |tree, _| tree.sounds.opened())
         };
-        let mut heard = |native: &mut gpui_kit::VisualTestContext| {
+        let mut heard = |cx: &mut gpui_kit::TestAppContext| {
             let next = futures::StreamExt::next(&mut told);
-            match native.foreground_executor().block_test(next) {
+            match cx.foreground_executor().block_test(next) {
                 Some(wire::Event::Media { handler: 5, state }) => state.status,
                 other => panic!("not the sound: {other:?}"),
             }
         };
-        assert_eq!(show(&mut native, vec![sound(7, false)]), 1);
-        let first = heard(&mut native);
+        assert_eq!(show(cx, vec![sound(7, false)]), 1);
+        let first = heard(cx);
         assert!(matches!(
             first,
             wire::MediaStatus::Failed | wire::MediaStatus::Unsupported
         ));
-        assert_eq!(show(&mut native, vec![sound(7, true)]), 1, "kept");
-        assert_eq!(show(&mut native, Vec::new()), 0, "gone with its node");
-        assert_eq!(show(&mut native, vec![sound(7, false)]), 1);
-        assert_eq!(heard(&mut native), first, "placed again, it is told again");
+        assert_eq!(show(cx, vec![sound(7, true)]), 1, "kept");
+        assert_eq!(show(cx, Vec::new()), 0, "gone with its node");
+        assert_eq!(show(cx, vec![sound(7, false)]), 1);
+        assert_eq!(heard(cx), first, "placed again, it is told again");
     }
 
     #[cfg(all(feature = "av", not(feature = "browser")))]
@@ -237,10 +228,10 @@ mod tests {
         let reader = crate::runtime::pictures::PictureReader::of(|_| {
             Box::pin(futures::future::ready(Err(noded_client::words::no_node())))
         });
-        let window = cx.open_window(gpui_kit::size(px(400.), px(300.)), |_, _| {
-            ViewTree::new(holder(vec![sound(7, false)])).with_reader(reader)
+        let tree = cx.new(|_| {
+            let tree = ViewTree::new(holder(vec![sound(7, false)]));
+            tree.with_reader(reader)
         });
-        let tree = window.root(cx).unwrap();
         let (tell, mut told) = futures::channel::mpsc::unbounded();
         cx.update(|cx| {
             cx.subscribe(&tree, move |_, event: &wire::Event, _| {
@@ -249,11 +240,10 @@ mod tests {
             .detach()
         });
         cx.executor().allow_parking();
-        let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
-        native.update(|window, cx| window.draw(cx).clear(cx));
+        cx.update(|cx| tree.update(cx, |tree, cx| tree.run_undrawn(cx)));
         let next = futures::StreamExt::next(&mut told);
         let Some(wire::Event::Media { handler: 5, state }) =
-            native.foreground_executor().block_test(next)
+            cx.foreground_executor().block_test(next)
         else {
             panic!("not the sound");
         };

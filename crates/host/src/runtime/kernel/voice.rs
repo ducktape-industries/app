@@ -47,6 +47,11 @@ impl Drop for Ending {
 pub(in crate::runtime) struct Calls(HashMap<u64, Held>);
 
 impl Calls {
+    pub(in crate::runtime) fn on(&mut self) -> bool {
+        self.0.retain(|_, held| !held.call.ended());
+        !self.0.is_empty()
+    }
+
     fn live(&mut self, call: u64) -> Option<&mut Held> {
         self.0.retain(|_, held| !held.call.ended());
         self.0.get_mut(&call)
@@ -401,8 +406,33 @@ fn captured(io: &voice::Held, mic: sync_mpsc::Sender<Mic>) -> voice::Capture {
 }
 
 #[cfg(test)]
+#[must_use]
+pub(in crate::runtime) fn call_for_test(view: &mut View) -> mpsc::UnboundedReceiver<Heard> {
+    let (offer, call, told) =
+        ducktape_voice_call::start("oai-events".into(), Box::new(|_, _| {})).unwrap();
+    let held = Held {
+        call,
+        mic: sync_mpsc::channel().0,
+        offer,
+        pending: None,
+    };
+    view.voice_calls.0.insert(1, held);
+    told
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_view_is_in_a_voice_call_while_it_holds_one() {
+        let mut view = crate::runtime::kernel::tests::view();
+        assert!(!view.in_a_voice_call());
+        let _told = call_for_test(&mut view);
+        assert!(view.in_a_voice_call());
+        view.voice_calls.0.clear();
+        assert!(!view.in_a_voice_call());
+    }
 
     #[test]
     fn a_mute_reaches_the_microphone_at_once_whatever_the_view_has_not_taken_yet() {

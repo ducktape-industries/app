@@ -225,6 +225,16 @@ impl View {
         self.fault.is_none() && (self.frame.busy || !self.pending.is_empty())
     }
 
+    #[cfg(feature = "call")]
+    pub fn in_a_voice_call(&mut self) -> bool {
+        self.voice_calls.on()
+    }
+
+    #[cfg(not(feature = "call"))]
+    pub fn in_a_voice_call(&self) -> bool {
+        false
+    }
+
     /// Whether this view's activation is fresh: a press or key within
     /// [`super::ACTIVATION_EXPIRY`], not taken yet.
     pub fn pressed(&self) -> bool {

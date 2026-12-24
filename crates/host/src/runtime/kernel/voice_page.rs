@@ -92,6 +92,11 @@ impl Sound {
 pub(in crate::runtime) struct Calls(HashMap<u64, mpsc::UnboundedSender<Command>>);
 
 impl Calls {
+    pub(in crate::runtime) fn on(&mut self) -> bool {
+        self.0.retain(|_, asks| !asks.is_closed());
+        !self.0.is_empty()
+    }
+
     fn live(&mut self, call: u64) -> Option<&mpsc::UnboundedSender<Command>> {
         self.0.retain(|_, asks| !asks.is_closed());
         self.0.get(&call)

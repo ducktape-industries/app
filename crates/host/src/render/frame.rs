@@ -107,7 +107,6 @@ impl ViewTree {
             super::page_motion::first(&mut page, node, path);
             placed.found(node, path);
             self.webs.heard(node, path, cx);
-            self.media.heard(node, path, cx);
             let named_container = match node {
                 wire::Node::Container(view_wire::ContainerNode {
                     id: Some(_), style, ..
@@ -267,6 +266,7 @@ impl ViewTree {
         self.root = root;
         self.styles = drawn;
         touched.extend(self.find_title_row());
+        touched.extend(self.run_placed(cx));
         self.touch_all(&touched, cx);
     }
 }

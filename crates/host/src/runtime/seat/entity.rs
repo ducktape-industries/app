@@ -753,9 +753,18 @@ impl Seat {
         self.tell_the_view_whether_it_is_on_screen(cx);
         self.tell_the_web_whether_it_is_in_sight(cx);
         self.place_frames_again(cx);
-        if shows {
-            self.wake(cx);
-        }
+        self.holding &= shows;
+        self.wake(cx);
+    }
+
+    pub(super) fn goes_on_unseen(&self, cx: &App) -> bool {
+        let plays_or_sends =
+            (self.tree.as_ref()).is_some_and(|tree| tree.read(cx).plays_or_sends());
+        plays_or_sends
+            || match &mut lock(&self.mounted).slot {
+                Slot::Ready(view) => view.in_a_voice_call(),
+                _ => false,
+            }
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -1298,7 +1307,7 @@ impl Seat {
             || self.in_flight.is_some()
             || lock(&self.mounted).step.is_some()
             || backgrounded(cx)
-            || out_of_sight_in_its_frame;
+            || out_of_sight_in_its_frame && !self.goes_on_unseen(cx);
         if waits {
             self.owed = true;
             return;
@@ -1666,7 +1675,7 @@ impl Seat {
         // a pane draws a placed seat's tree; nothing draws an unplaced or
         // hidden one, and nothing redraws for a tick that gave the tree
         // nothing new
-        self.holding = fresh.is_some() && self.window.is_some() && !self.placed.hidden;
+        self.holding = fresh.is_some() && self.window.is_some() && self.in_sight();
         if self.standin.take().is_some() {
             self.ticket = None;
             cx.notify();
@@ -2018,6 +2027,7 @@ impl Seat {
         if let Some(old) = &self.tree {
             old.update(cx, |old, _| old.release_media());
         }
+        tree.update(cx, |tree, cx| tree.run_undrawn(cx));
         self.tree = Some(tree);
         if owed {
             // an answer that landed before the subscription still needs delivery

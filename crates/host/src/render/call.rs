@@ -47,7 +47,10 @@ impl ViewTree {
             .id(native_id(id))
             .overflow_hidden();
         #[cfg(feature = "call")]
-        let element = element.children(self.remote_piece(node, cx));
+        let element = {
+            let _ = cx;
+            element.children(self.drawn_remote(node))
+        };
         #[cfg(not(feature = "call"))]
         let element = element
             .flex()

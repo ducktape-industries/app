@@ -826,7 +826,7 @@ impl ViewTree {
             Node::Remote { .. } => self.remote(node, cx),
             Node::Artifact { .. } => self.artifact(node, window, cx),
             Node::Video { .. } => self.video(node, cx),
-            Node::Sound { .. } => self.sound(node, cx),
+            Node::Sound { .. } => gpui_kit::Empty.into_any_element(),
             Node::Embed { .. } => self.embedded(node, cx),
         };
         let element = match std::mem::replace(&mut self.pressed_at, outer_pressed_at) {

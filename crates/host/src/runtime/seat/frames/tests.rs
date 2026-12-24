@@ -396,6 +396,82 @@ fn a_frame_out_of_sight_is_hidden_keeps_its_seat_and_shows_it_again_until_its_em
     );
 }
 
+fn framed(
+    cx: &mut TestAppContext,
+    parent: &'static str,
+    child: &'static str,
+    root: wire::Node,
+) -> (Entity<Seat>, Entity<Seat>) {
+    let network = crate::runtime::Network::new();
+    crate::runtime::seat_drawing_for_test(&network, child, 320, root);
+    crate::runtime::declare_for_test(&network, child, &[wire::methods::Capability::Live]);
+    let window = cx.open_window(size(px(400.), px(300.)), |_, _| gpui_kit::Empty);
+    let parent = cx.new(|cx| Seat::on(network.clone(), parent, instance(), cx));
+    parent.update(cx, |seat, cx| {
+        seat.set_opener(opener());
+        seat.place(window.into(), Some((400., 300.)), true, cx);
+    });
+    reconcile(&parent, &[("a", &format!("test:{child}"))], cx);
+    in_sight(&parent, cx);
+    let frame = seated(&shown(&parent, cx), &at("a"));
+    frame.update(cx, |seat, cx| {
+        seat.place(window.into(), Some((400., 300.)), true, cx);
+        seat.show_in_its_frame(true, cx);
+    });
+    cx.run_until_parked();
+    assert!(frame.read_with(cx, |seat, _| seat.tree().is_some()));
+    (parent, frame)
+}
+
+fn turns_taken_out_of_sight(cx: &mut TestAppContext, frame: &Entity<Seat>) -> u64 {
+    frame.update(cx, |seat, cx| seat.show_in_its_frame(false, cx));
+    cx.run_until_parked();
+    let before = frame.read_with(cx, |seat, _| seat.turns);
+    frame.update(cx, |seat, cx| seat.turn(cx));
+    frame.read_with(cx, |seat, _| seat.turns) - before
+}
+
+#[gpui_kit::test]
+fn a_frame_out_of_sight_takes_no_turn_unless_someone_hears_it(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    cx.update(gpui_kit::init);
+    let silent = wire::Node::empty();
+    let (_parent, frame) = framed(cx, "frames-silent-parent", "frames-silent", silent);
+    let still = turns_taken_out_of_sight(cx, &frame);
+    assert_eq!(still, 0, "nothing in it is seen or heard");
+    let voice = wire::Node::Remote {
+        id: wire::ElementIdWire::Name("voice".into()),
+        style: crate::render::plain_style(),
+        track: wire::methods::LiveTrack {
+            room: "lobby".into(),
+            name: "voice/1".into(),
+        },
+        media: wire::RemoteMedia::Audio { output: None },
+        on_state: None,
+    };
+    let (_parent, frame) = framed(cx, "frames-heard-parent", "frames-heard", voice);
+    let heard = turns_taken_out_of_sight(cx, &frame);
+    assert!(heard > 0, "the call in it goes on");
+}
+
+#[cfg(all(feature = "call", not(feature = "browser")))]
+#[gpui_kit::test]
+fn a_frame_in_a_voice_call_goes_on_out_of_sight_and_its_embedder_takes_its_trees_in(
+    cx: &mut TestAppContext,
+) {
+    cx.executor().allow_parking();
+    cx.update(gpui_kit::init);
+    let nothing_placed = wire::Node::empty();
+    let (parent, frame) = framed(cx, "frames-call-parent", "frames-call", nothing_placed);
+    let follows = |cx: &TestAppContext| parent.read_with(cx, |seat, cx| seat.holds_a_device(cx));
+    assert!(!follows(cx));
+    let _told = frame.read_with(cx, |seat, _| {
+        seat.with_view_for_test(crate::runtime::kernel::voice::call_for_test)
+    });
+    assert!(follows(cx), "a tree that drops the frame ends its call");
+    assert!(turns_taken_out_of_sight(cx, &frame) > 0);
+}
+
 #[gpui_kit::test]
 fn a_frame_with_a_voice_open_goes_as_its_embedder_drops_it_out_of_sight(cx: &mut TestAppContext) {
     let network = crate::runtime::Network::new();

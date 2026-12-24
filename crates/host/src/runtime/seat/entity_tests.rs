@@ -1155,6 +1155,57 @@ fn allow_devices(network: &std::sync::Arc<crate::runtime::Network>, program: &st
     grants().allow(&view, &[Device::Camera, Device::Microphone].into());
 }
 
+#[cfg(feature = "av")]
+fn a_camera() -> wire::Node {
+    wire::Node::Camera {
+        id: wire::ElementIdWire::Name("camera".into()),
+        style: crate::render::test_style(div().size_full().style().clone()),
+        device: Some("no-such-camera".into()),
+        mirror: true,
+        object_fit: wire::ImageObjectFit::Cover,
+        on_state: None,
+        publish: None,
+    }
+}
+
+#[cfg(feature = "av")]
+#[gpui_kit::test]
+fn a_view_that_mounts_in_a_covered_window_sends_at_once(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
+    cx.executor().allow_parking();
+    cx.update(gpui_kit::init);
+    const PROGRAM: &str = "mounted-covered";
+    crate::runtime::seat_drawing_for_test(&network, PROGRAM, 320, a_camera());
+    crate::runtime::declare_for_test(&network, PROGRAM, &[wire::methods::Capability::Camera]);
+    allow_devices(&network, PROGRAM);
+    let window = cx.open_window(size(px(400.), px(300.)), |window, cx| {
+        let seat = cx.new(|cx| Seat::on(network.clone(), PROGRAM, instance(), cx));
+        seat.update(cx, |seat, cx| {
+            let covered = Placed {
+                hidden: true,
+                ..seat.placed()
+            };
+            seat.set_placed(covered, cx);
+            seat.place(window.window_handle(), Some((400., 300.)), true, cx)
+        });
+        Root {
+            seat: seat.clone(),
+            selection_layer: false,
+            drawn: Vec::new(),
+            _watch: cx.observe(&seat, |_, _, cx| cx.notify()),
+        }
+    });
+    let root = window.root(cx).unwrap();
+    cx.run_until_parked();
+    let tree = root.read_with(cx, |root, cx| {
+        assert!(root.drawn.is_empty(), "nobody saw it");
+        root.seat.read(cx).tree()
+    });
+    let tree = tree.expect("mounted");
+    let cameras = tree.read_with(cx, |tree, _| tree.media_for_test().0);
+    assert_eq!(cameras.len(), 1);
+}
+
 /// A view that stops keeps no camera open under its standin: the trap's
 /// standin closes every device the view opened, which stayed on (its light
 /// with it) until Retry or the pane's close.
@@ -1164,17 +1215,7 @@ fn a_view_that_traps_lets_its_camera_go(cx: &mut TestAppContext) {
     let network = crate::runtime::Network::new();
     cx.executor().allow_parking();
     const PROGRAM: &str = "trapping-camera";
-    let camera = wire::Node::Camera {
-        id: wire::ElementIdWire::Name("camera".into()),
-        style: crate::render::test_style(div().size_full().style().clone()),
-        // no system lists it: nothing opens, no prompt
-        device: Some("no-such-camera".into()),
-        mirror: true,
-        object_fit: wire::ImageObjectFit::Cover,
-        on_state: None,
-        publish: None,
-    };
-    crate::runtime::seat_drawing_for_test(&network, PROGRAM, 320, camera);
+    crate::runtime::seat_drawing_for_test(&network, PROGRAM, 320, a_camera());
     crate::runtime::declare_for_test(&network, PROGRAM, &[wire::methods::Capability::Camera]);
     allow_devices(&network, PROGRAM);
     let (seat, _, mut native) = open(&network, cx, PROGRAM, false);
