@@ -156,7 +156,7 @@ async fn home(context: &runtime::Context, internet: &Internet) -> Home {
     };
     let member = Halo::start(&context.child("node"), node.clone(), config).unwrap();
     member.plane().lanes(vec![Lane { id: 3, ..lane() }]);
-    let Ok(asked) = member.plane().streams(halo_lane::LANE, 1) else {
+    let Ok(asked) = member.plane().streams(halo_lane::LANE, WAITING) else {
         panic!("the lane is bound once");
     };
     tokio::spawn(async move {
@@ -203,6 +203,9 @@ fn invited(home: &Home) -> Node {
 }
 
 const DEVICE: u64 = 3;
+
+/// How many streams a node's own halo lane keeps waiting unless its owner says otherwise.
+const WAITING: usize = 64;
 
 fn away(
     context: &runtime::Context,
