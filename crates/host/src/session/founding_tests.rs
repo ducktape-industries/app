@@ -8,7 +8,7 @@ use ducktape_locale::{Phrase, Tongue, phrase};
 use ducktape_teardown::{Found, What};
 use gpui_kit::{AppContext as _, Entity, TestAppContext};
 use noded_client::wire::setup::{Choice, Input, InputKind};
-use noded_client::wire::{Setup, Waiting};
+use noded_client::wire::{Setup, SetupAsk, Waiting};
 
 #[test]
 fn opening_says_when_the_node_cannot_be_reached() {
@@ -1641,4 +1641,55 @@ fn a_resumed_founding_takes_up_its_held_key_once_its_node_asks_it_to_sign(cx: &m
     let refused = at.attached(cx).refused.unwrap_or_default();
     let refused = refused.of(Tongue::English);
     assert!(!refused.contains("before you pressed Found"), "{refused}");
+}
+
+async fn next_ask(
+    listener: &tokio::net::TcpListener,
+    answering: &node_seal::channel::Answering,
+) -> (tokio::net::TcpStream, SetupAsk) {
+    use tokio::io::AsyncReadExt as _;
+    let (mut stream, _) = listener.accept().await.unwrap();
+    let mut head = Vec::new();
+    while !head.ends_with(b"\r\n\r\n") {
+        head.push(stream.read_u8().await.unwrap());
+    }
+    let head = String::from_utf8(head).unwrap().to_lowercase();
+    let length = head.split("content-length: ").nth(1).unwrap();
+    let length = length.split("\r\n").next().unwrap().parse().unwrap();
+    let mut closed = vec![0; length];
+    stream.read_exact(&mut closed).await.unwrap();
+    let (ask, _) = answering.take(&closed).unwrap();
+    (stream, abi::decode(&ask).unwrap())
+}
+
+#[gpui_kit::test]
+async fn a_node_is_asked_in_the_language_chosen_in_settings(cx: &mut TestAppContext) {
+    use crate::session::slice::on_runtime;
+    cx.executor().allow_parking();
+    let founding = device(cx);
+    let code = node_seal::SetupCode::mint();
+    let asking = ducktape_founding::asking(&code.to_string()).unwrap();
+    let answering = node_seal::channel::Answering::new(code);
+    asking.heard_run(answering.run().bytes()).unwrap();
+    let listener = on_runtime(tokio::net::TcpListener::bind("127.0.0.1:0"));
+    let listener = listener.await.unwrap();
+    let attached = Attached {
+        endpoint: format!("http://{}", listener.local_addr().unwrap()),
+        ..Attached::default()
+    };
+    cx.update(|cx| crate::locale::choose(Some("ko-KR"), cx));
+    founding.update(cx, |founding, cx| {
+        founding.stage(Stage::Attached(attached), cx);
+        founding.asking = Some(asking);
+        founding.watch(super::first_watch(), cx);
+    });
+    let (_unanswered, watched) = on_runtime(next_ask(&listener, &answering)).await;
+    assert!(matches!(watched, SetupAsk::WatchFor { .. }), "{watched:?}");
+    assert_eq!(watched.languages(), ["ko-KR"]);
+    founding.update(cx, |founding, cx| {
+        founding.tell_at(super::first_watch(), super::Said::Restart, cx);
+    });
+    let (_unanswered, said) = on_runtime(next_ask(&listener, &answering)).await;
+    assert!(matches!(said, SetupAsk::SayFor { .. }), "{said:?}");
+    assert_eq!(said.languages(), ["ko-KR"]);
 }

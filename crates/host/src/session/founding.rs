@@ -825,7 +825,8 @@ impl Founding {
             return;
         };
         let client = address_client(&attached.endpoint);
-        let asked = async move { founding::watch(&client, &asking, watching).await };
+        let languages = crate::locale::languages(cx);
+        let asked = async move { founding::watch(&client, &asking, &languages, watching).await };
         self.watching = Some(spawn_on_runtime(cx, asked, |this, heard, cx| {
             this.watching = None;
             match heard {
@@ -1028,7 +1029,8 @@ impl Founding {
         let client = address_client(&attached.endpoint);
         self.begin(cx);
         self.watching = None;
-        let telling = async move { founding::tell(&client, &asking, at, said).await };
+        let languages = crate::locale::languages(cx);
+        let telling = async move { founding::tell(&client, &asking, &languages, at, said).await };
         self.call = Some(spawn_on_runtime(cx, telling, Self::told));
     }
 

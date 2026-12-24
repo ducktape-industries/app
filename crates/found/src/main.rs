@@ -20,6 +20,7 @@ const ANOTHER_WAY: &str =
     "Or choose another way, by its id where --choose takes it, or by none to see them again:";
 
 const WORDS_COME: &str = "The founder key's 24 recovery words print once, on stderr, when it is made: they are for the founder's eyes only.";
+const ENGLISH: &[String] = &[];
 const CLOSE_TAB: &str = "<!doctype html><meta charset=\"utf-8\"><title>ducktape</title><p>Back in ducktape. You can close this tab.</p>";
 
 /// The founding procedure a node runs, answered as the app answers it.
@@ -149,7 +150,7 @@ async fn found(args: Args) -> Result<Ended, String> {
         founding: 0,
         seen: 0,
     };
-    let mut heard = founding::watch(&run.client, &run.asking, first)
+    let mut heard = founding::watch(&run.client, &run.asking, ENGLISH, first)
         .await
         .map_err(english)?;
     loop {
@@ -170,7 +171,7 @@ async fn found(args: Args) -> Result<Ended, String> {
         let held: Vec<Consent> = kept.iter().map(Kept::consent).collect();
         let then = match decide::step(&setup.waiting, at, &held, &given) {
             Step::Watch => Then::Heard(
-                founding::watch(&run.client, &run.asking, standing)
+                founding::watch(&run.client, &run.asking, ENGLISH, standing)
                     .await
                     .map_err(english)?,
             ),
@@ -238,7 +239,7 @@ async fn found(args: Args) -> Result<Ended, String> {
 
 impl Run {
     async fn tell(&self, at: Watching, said: Said) -> Result<Heard, String> {
-        founding::tell(&self.client, &self.asking, at, said)
+        founding::tell(&self.client, &self.asking, ENGLISH, at, said)
             .await
             .map_err(english)
     }
