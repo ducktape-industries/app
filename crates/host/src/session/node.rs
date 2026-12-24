@@ -120,6 +120,8 @@ const OFFLINE: Both<&str> = Both::new("this device is offline", "이 기기가 �
 
 const STOPPED: Both<&str> = Both::new("it stopped answering", "응답이 멈췄습니다");
 
+const VIEWS_START_OVER_AFTER_SECONDS: i64 = 60;
+
 const NOT_RUNNING: Both<&str> = Both::new("it isn't running", "꺼져 있습니다");
 
 impl Link {
@@ -418,6 +420,7 @@ pub struct Session {
     attempt_choice: Option<bool>,
     tried: Option<Tried>,
     mark_before_the_status: Option<(u64, Option<[u8; 32]>)>,
+    silent_since: Option<i64>,
 }
 
 impl EventEmitter<SessionEvent> for Session {}
@@ -483,6 +486,7 @@ impl Session {
             attempt_choice: None,
             tried: None,
             mark_before_the_status: None,
+            silent_since: None,
         }
     }
 
@@ -499,6 +503,11 @@ impl Session {
     #[cfg(any(test, feature = "test-support"))]
     pub fn apart_from_runtime(&mut self) {
         self.hands_runtime = false;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn on_its_runtime(&mut self) {
+        self.hands_runtime = true;
     }
 
     /// The network this session connects, bound to one chain.
@@ -1359,6 +1368,7 @@ impl Session {
         if left {
             self.left_network(cx);
         }
+        self.starts_views_over_after_a_long_silence();
         if !self.hand_runtime(&client, &seat, cx) {
             return;
         }
@@ -1759,6 +1769,7 @@ impl Session {
     }
 
     fn lost(&mut self, link: Link, cx: &mut Context<Self>) {
+        self.falls_silent(cx);
         let in_hand = self.state.connected;
         if in_hand {
             let link = self.own_node(cx).map_or(link, Link::Down);
@@ -1774,7 +1785,32 @@ impl Session {
         if was_lost {
             self.look_at_its_node(cx);
         }
+        if self.starts_views_over_after_a_long_silence() {
+            self.network.deployments_checked();
+            self.account.update(cx, |account, cx| account.resolve(cx));
+        }
         was_lost
+    }
+
+    fn falls_silent(&mut self, cx: &Context<Self>) {
+        let last_heard = self.chain.read(cx).heard;
+        let was_heard = self.state.connected && last_heard > 0;
+        if was_heard {
+            self.silent_since.get_or_insert(last_heard);
+        }
+    }
+
+    fn starts_views_over_after_a_long_silence(&mut self) -> bool {
+        let Some(since) = self.silent_since.take() else {
+            return false;
+        };
+        let now = notify::wall();
+        let was_long = now - since >= VIEWS_START_OVER_AFTER_SECONDS;
+        let starts_over = was_long && self.hands_runtime;
+        if starts_over {
+            self.network.views_start_over();
+        }
+        starts_over
     }
 
     /// A node the app does not run tells nobody that it came up or went down, so it is read as its answers come or stop.
@@ -1896,6 +1932,7 @@ impl Session {
         let resumes = self.state.connected && self.follow.is_none();
         match phase {
             Background => {
+                self.falls_silent(cx);
                 self.follow = None;
                 self.asking = None;
                 self.heard.clear();
@@ -1944,6 +1981,7 @@ impl Session {
         }
         self.asking = None;
         self.source = None;
+        self.silent_since = None;
         self.let_go(cx);
         self.confirming = false;
         self.edit(

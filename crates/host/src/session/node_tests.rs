@@ -943,6 +943,81 @@ fn the_heads_stop_in_the_background_and_the_status_is_asked_in_front(cx: &mut Te
     assert_eq!(height(&session, cx), 9);
 }
 
+fn on_its_runtime_last_heard(
+    seconds_ago: i64,
+    cx: &mut TestAppContext,
+) -> (
+    Entity<Session>,
+    Heads,
+    std::sync::Arc<crate::runtime::Network>,
+) {
+    let (session, _, heads) = following(|_| Ok(testnet(7)), cx);
+    session.update(cx, |session, _| session.on_its_runtime());
+    heads.send(7);
+    cx.run_until_parked();
+    let last_heard = crate::runtime::notify::wall() - seconds_ago;
+    chain(&session, cx).update(cx, |chain, _| chain.heard = last_heard);
+    let network = session.read_with(cx, |session, _| session.network().clone());
+    (session, heads, network)
+}
+
+#[gpui_kit::test]
+fn a_node_heard_after_a_minute_of_silence_has_the_views_start_over_once(cx: &mut TestAppContext) {
+    for (seconds_ago, starts_over) in [(61, 1), (5, 0)] {
+        let (_session, heads, network) = on_its_runtime_last_heard(seconds_ago, cx);
+        heads.lose();
+        cx.run_until_parked();
+        let before = network.checked();
+        heads.lose();
+        cx.run_until_parked();
+        assert_eq!(network.checked(), before, "nothing starts over while lost");
+        heads.send(7);
+        cx.run_until_parked();
+        assert_eq!(network.checked() - before, starts_over, "{seconds_ago} s");
+        heads.send(7);
+        cx.run_until_parked();
+        assert_eq!(
+            network.checked() - before,
+            starts_over,
+            "{seconds_ago} s, again"
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn an_app_behind_for_a_minute_has_the_views_start_over_as_its_node_is_heard(
+    cx: &mut TestAppContext,
+) {
+    use gpui_kit::AppLifecyclePhase::{Background, Foreground};
+    for (seconds_ago, starts_over) in [(61, 1), (5, 0)] {
+        let (session, heads, network) = on_its_runtime_last_heard(seconds_ago, cx);
+        session.update(cx, |session, cx| session.lifecycle(Background, cx));
+        session.update(cx, |session, cx| session.lifecycle(Foreground, cx));
+        cx.run_until_parked();
+        let before = network.checked();
+        heads.send(7);
+        cx.run_until_parked();
+        assert_eq!(network.checked() - before, starts_over, "{seconds_ago} s");
+    }
+}
+
+#[gpui_kit::test]
+fn a_network_left_and_joined_again_starts_no_view_over(cx: &mut TestAppContext) {
+    let (session, heads, network) = on_its_runtime_last_heard(61, cx);
+    heads.lose();
+    cx.run_until_parked();
+    session.update(cx, |session, cx| session.disconnect(cx));
+    let before = network.checked();
+    let (source, _) = source(|_| Ok(testnet(7)));
+    session.update(cx, |session, cx| {
+        session.seed_connected(on_node(), source, cx)
+    });
+    cx.run_until_parked();
+    heads.send(7);
+    cx.run_until_parked();
+    assert_eq!(network.checked(), before);
+}
+
 fn saved(url: &str, signed_in: bool, genesis: [u8; 32]) {
     crate::backend::note_endpoint(
         crate::backend::RecentEndpoint {

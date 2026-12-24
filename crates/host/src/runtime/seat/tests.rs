@@ -2180,6 +2180,63 @@ fn a_claimed_seat_starts_the_code_it_compiled() {
     );
 }
 
+#[test]
+fn only_a_view_told_to_start_over_is_loaded_again_out_of_the_code_it_runs() {
+    const PROGRAM: &str = "over-again";
+    let view = view_declaring("Over again", "", Tint::None, "");
+    let code = blob_id(&view);
+    let listed = ::programs::View {
+        name: PROGRAM.into(),
+        view: code,
+    };
+    let node = FakeNode::new(Vec::new(), vec![listed], vec![view]);
+    let network = node.network.clone();
+    let read = || {
+        handle().block_on(read_roster(
+            node.asked_of.clone(),
+            &network.roster,
+            &network.seats,
+        ))
+    };
+    read();
+    let seat = lock(&network.seats)[&(PROGRAM, 0)].clone();
+    wait_for_seat(&seat, |seat| !seat.slot.loading());
+    let generation = {
+        let mut locked = lock(&seat);
+        locked.instance = 7;
+        locked.start()
+    };
+    queue(Load {
+        program: PROGRAM,
+        seat: seat.clone(),
+        generation,
+        asked_of: node.asked_of.clone(),
+        code: Some((code, true)),
+    });
+    start_parked(&seat, PROGRAM);
+    assert_eq!(landed(&lock(&seat)), "ready");
+    read();
+    assert_eq!(
+        lock(&seat).generation,
+        generation,
+        "a view nothing moved for was loaded again"
+    );
+    network.views_start_over();
+    read();
+    wait_for_seat(&seat, |seat| seat.swap.is_some());
+    let locked = lock(&seat);
+    let same = |view: &View| (locked.swap.as_ref()).is_some_and(|swap| view.runs(&swap.code.hash));
+    assert!(
+        matches!(&locked.slot, Slot::Ready(view) if same(view)),
+        "the view did not stay up until its new instance comes"
+    );
+    let kept = crate::backend::dirs()
+        .cache
+        .join("programs")
+        .join(abi::hex(code.digest()));
+    let _ = std::fs::remove_file(&kept);
+}
+
 /// A pane that opens a program whose seat compiled out of the blob the
 /// roster lists, and let its code go, has its view up once the loader
 /// holds the code again and parks its start: `mounted` reads no code on

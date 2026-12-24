@@ -591,6 +591,23 @@ impl Seat {
         self.tree.as_ref().is_some_and(in_its_tree) || self.frames.hold_a_device(cx)
     }
 
+    fn shows_a_call(&self, cx: &App) -> bool {
+        let in_its_tree = |tree: &Entity<crate::render::ViewTree>| tree.read(cx).shows_a_call();
+        self.tree.as_ref().is_some_and(in_its_tree) || self.frames.are_in_a_call(cx)
+    }
+
+    pub(super) fn is_in_a_call(&self, cx: &App) -> bool {
+        self.shows_a_call(cx)
+            || match &mut lock(&self.mounted).slot {
+                Slot::Ready(view) => view.in_a_voice_call(),
+                _ => false,
+            }
+    }
+
+    fn finishes_before(&self, swap: &Parked, view: &mut View, cx: &App) -> bool {
+        view.goes_on_as(&swap.code.hash) && (self.shows_a_call(cx) || view.holds_a_persons_work())
+    }
+
     fn on_screen(&self, cx: &App) -> bool {
         self.in_front && self.in_sight() && !backgrounded(cx)
     }
@@ -1466,7 +1483,8 @@ impl Seat {
             .detach();
             return;
         }
-        let swap_now = swap.is_some() && !view.has_input_to_answer();
+        let swap_comes = (swap.as_ref()).is_some_and(|swap| !self.finishes_before(swap, view, cx));
+        let swap_now = swap_comes && !view.has_input_to_answer();
         if swap_now {
             drop(locked);
             cx.spawn(async move |_, cx| {
@@ -1537,7 +1555,9 @@ impl Seat {
                 }
                 // the frame lands later: the turn's second half waits for it
                 None => {
-                    if swap.is_some() {
+                    let other_code_waits =
+                        (swap.as_ref()).is_some_and(|swap| !view.runs(&swap.code.hash));
+                    if other_code_waits {
                         view.stop();
                     }
                     return self.wait(view, ticks, shown, None, cx);
@@ -1560,15 +1580,24 @@ impl Seat {
     fn after_turn(&self, cx: &mut Context<Self>) {
         self.drew_in_front(cx);
         let (swap, keep, puts_by) = {
-            let locked = lock(&self.mounted);
-            match &locked.slot {
-                Slot::Ready(view) if locked.step.is_none() => {
-                    let swap_ready = locked.swap.is_some() && !view.has_input_to_answer();
-                    let wanted = (locked.put_by.as_ref()).is_some_and(|put_by| !put_by.asked);
+            let mut locked = lock(&self.mounted);
+            let Mounted {
+                slot,
+                swap,
+                step,
+                put_by,
+                ..
+            } = &mut *locked;
+            match slot {
+                Slot::Ready(view) if step.is_none() => {
+                    let swap_comes =
+                        (swap.as_ref()).is_some_and(|swap| !self.finishes_before(swap, view, cx));
+                    let swap_ready = swap_comes && !view.has_input_to_answer();
+                    let wanted = (put_by.as_ref()).is_some_and(|put_by| !put_by.asked);
                     let puts_by = wanted && view.may_be_asked();
                     (
                         swap_ready && !view.ticking(),
-                        locked.swap.is_none() && (view.keep_due() || puts_by),
+                        !swap_comes && (view.keep_due() || puts_by),
                         puts_by,
                     )
                 }

@@ -143,6 +143,11 @@ impl Replies {
         !events.is_empty() || self.in_flight.load(Ordering::SeqCst) > 0
     }
 
+    pub(in crate::runtime) fn holds_an_answer(&self) -> bool {
+        let events = self.events.lock().expect("kernel replies");
+        events.iter().any(is_an_answer)
+    }
+
     pub(super) fn item(&self, id: u64, result: Answer, done: bool) {
         let mut events = self.events.lock().expect("kernel replies");
         self.trace_reply(id, &result, done);
@@ -164,12 +169,22 @@ impl Replies {
     }
 }
 
+pub(in crate::runtime) fn is_an_answer(event: &wire::Event) -> bool {
+    matches!(event, wire::Event::Response { done: true, .. })
+}
+
 #[derive(Clone, Default)]
 pub(in crate::runtime) struct Claim(std::sync::Arc<Mutex<Hold>>);
 
 #[derive(Default)]
 struct Hold {
     taken: bool,
+}
+
+impl Claim {
+    pub(super) fn is_answered(&self) -> bool {
+        self.0.lock().expect("a request's claim").taken
+    }
 }
 
 pub(super) struct InFlight(std::sync::Arc<Replies>);

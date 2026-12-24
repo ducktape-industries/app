@@ -594,6 +594,19 @@ Only an answer about the thing itself is kept: that a node holds no such
 blob, that a module reads no such op. That a node or a runner could not
 answer is never kept (`Fetch::Unreachable`, `view_runner::Unanswered::Runner`).
 
+A node heard again after a minute or more of silence, whatever ended the
+connection, has the views start over (`Session::answers`,
+`Network::views_start_over`): each drawn view is replaced by a new instance of
+the code it runs, or of newer code if the network has it, the way a deployment
+replaces it (`swap_in` in `crates/host/src/runtime/seat.rs`), and one that
+failed loads again. The new instance starts from the state the drawn one hands
+over, so its place and what the person wrote stay, and it asks the network for
+everything else again; a write that was not sent yet is its network's outbox's
+and goes on. A view waits with it while only its running instance can finish
+something: a call, a camera or a microphone, files the person picked, a request
+whose answer it has not heard yet (`Seat::finishes_before`). Until the node is heard, nothing
+starts over.
+
 What a view follows through its node names how a connect opens it again
 (`Follow` in `crates/host/src/runtime/kernel/node.rs`), and a seat that is
 starting, replacing or handing over its view holds that one `Step`
@@ -724,6 +737,12 @@ clock through `clock.ticks`. Each belongs to the entity whose value it moves
 and ends with it. A live feed, a call's track and a device that were lost are
 opened again on an event: another connection, a new block, a track announced or
 let go, a device that came or went.
+
+He made a second one (#engineering 20948): a node heard again after a minute or
+more of silence has the views start over (What failed, above). The time is read
+once, as the node is heard, from the wall clock, which goes on while a computer
+sleeps (`VIEWS_START_OVER_AFTER_SECONDS` in `crates/host/src/session/node.rs`).
+No clock waits for it, so a node that stays silent changes nothing.
 
 Nothing else may be decided by elapsed time. A busy mark, a snapshot, a
 retry, a debounce or a threshold changes on the event that causes it, never

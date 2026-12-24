@@ -422,6 +422,12 @@ impl Network {
         }
     }
 
+    pub fn views_start_over(&self) {
+        for seat in lock(&self.seats).values() {
+            lock(seat).start_over();
+        }
+    }
+
     /// The person asked for the programs again: why they were not read is over until this read ends.
     pub fn ask_again(self: &Arc<Self>) {
         self.roster.asked_again();

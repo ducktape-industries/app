@@ -258,6 +258,7 @@ pub(super) struct View {
     /// sha256 of the view bytes this instance was built from; none for a
     /// file the developer's override supplies.
     pub hash: Option<[u8; 32]>,
+    pub starts_over: bool,
     /// This instance's identity: a replacement prepared against it is
     /// installed only over it.
     pub alive: Arc<()>,

@@ -1368,12 +1368,8 @@ fn an_older_view_out_of_sight_is_asked_for_nothing_as_it_shows(cx: &mut TestAppC
     assert_eq!(ticks_of(&seat, &native), ticks);
 }
 
-#[gpui_kit::test]
-fn a_voice_that_comes_out_of_sight_reaches_the_pane(cx: &mut TestAppContext) {
-    let network = crate::runtime::Network::new();
-    cx.executor().allow_parking();
-    const PROGRAM: &str = "voice-hidden";
-    let joined = wire::Frame {
+fn in_a_call() -> wire::Frame {
+    wire::Frame {
         root: Some(wire::Node::Container(view_wire::ContainerNode {
             id: Some(wire::ElementIdWire::Name("call".into())),
             style: crate::render::test_style(div().size_full().style().clone()),
@@ -1390,8 +1386,20 @@ fn a_voice_that_comes_out_of_sight_reaches_the_pane(cx: &mut TestAppContext) {
             }],
         })),
         ..Default::default()
-    };
-    let frames = [keyed("knocking"), joined, keyed("left"), keyed("resting")];
+    }
+}
+
+#[gpui_kit::test]
+fn a_voice_that_comes_out_of_sight_reaches_the_pane(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
+    cx.executor().allow_parking();
+    const PROGRAM: &str = "voice-hidden";
+    let frames = [
+        keyed("knocking"),
+        in_a_call(),
+        keyed("left"),
+        keyed("resting"),
+    ];
     crate::runtime::seat_ticking_for_test(&network, PROGRAM, 320, &frames);
     let live = [wire::methods::Capability::Live];
     crate::runtime::declare_for_test(&network, PROGRAM, &live);
@@ -2675,6 +2683,95 @@ fn a_swap_waits_for_a_tick_in_flight_on_the_drawn_view(cx: &mut TestAppContext) 
     );
     assert_eq!(fresh.fault, None);
     assert!(locked.swap.is_none() && locked.step.is_none() && locked.retry.is_none());
+}
+
+fn drawn_view(mounted: &Arc<Mutex<Mounted>>) -> Arc<()> {
+    match &mounted.lock().unwrap().slot {
+        Slot::Ready(view) => view.alive.clone(),
+        _ => panic!("not seated"),
+    }
+}
+
+fn seated_as_a_load_seats_it(mounted: &Arc<Mutex<Mounted>>) -> [u8; 32] {
+    match &mut mounted.lock().unwrap().slot {
+        Slot::Ready(view) => {
+            let code = view.code_hash_for_test();
+            view.deployed(code);
+            code
+        }
+        _ => panic!("not seated"),
+    }
+}
+
+#[gpui_kit::test]
+fn a_view_starts_over_once_it_heard_what_it_asked_and_other_code_waits_for_nothing(
+    cx: &mut TestAppContext,
+) {
+    let network = crate::runtime::Network::new();
+    use super::first_frame_tests::frames_wat;
+    const PROGRAM: &str = "over-again-later";
+    let (_seat, mut native, mounted, pump, runner, alive) = swappable(&network, cx, PROGRAM);
+    let same = seated_as_a_load_seats_it(&mounted);
+    let asks = || match &mut mounted.lock().unwrap().slot {
+        Slot::Ready(view) => crate::runtime::kernel::asked_for_test(view, 90),
+        _ => panic!("not seated"),
+    };
+    let answer = asks();
+    park_swap(&network, &mounted, PROGRAM, &runner, same);
+    native.run_until_parked();
+    draw_now(&mut native);
+    assert!(Arc::ptr_eq(&drawn_view(&mounted), &alive));
+    assert!(mounted.lock().unwrap().swap.is_some(), "it does not wait");
+    pump.hold();
+    answer(Ok(Vec::new()));
+    native.run_until_parked();
+    assert_eq!(pump.held_kinds(), ["Frame"], "it is ticked first");
+    match &mounted.lock().unwrap().slot {
+        Slot::Ready(view) => {
+            let last = view.ticked_with.last().expect("ticked");
+            let heard = |event: &wire::Event| matches!(event, wire::Event::Response { id: 90, .. });
+            assert!(Arc::ptr_eq(&view.alive, &alive));
+            assert!(last.iter().any(heard), "the answer was not heard");
+        }
+        _ => panic!("not seated"),
+    }
+    pump.at_once();
+    pump.release_all();
+    native.run_until_parked();
+    draw_now(&mut native);
+    let over_again = drawn_view(&mounted);
+    assert!(!Arc::ptr_eq(&over_again, &alive), "it did not start over");
+    let _unanswered = asks();
+    let new = crate::runtime::view::prepared_on_for_test(&runner, frames_wat(&[keyed("new")]));
+    park_swap(&network, &mounted, PROGRAM, &runner, new);
+    native.run_until_parked();
+    draw_now(&mut native);
+    assert!(!Arc::ptr_eq(&drawn_view(&mounted), &over_again));
+    let locked = mounted.lock().unwrap();
+    assert!(locked.swap.is_none() && locked.step.is_none() && locked.retry.is_none());
+}
+
+#[gpui_kit::test]
+fn a_view_in_a_call_does_not_start_over(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
+    cx.executor().allow_parking();
+    use super::first_frame_tests::frames_wat;
+    const PROGRAM: &str = "over-again-in-a-call";
+    let runner: Arc<dyn ViewRunner> = Arc::new(DeferredRunner::default());
+    let code = crate::runtime::view::prepared_on_for_test(&runner, frames_wat(&[in_a_call()]));
+    crate::runtime::seat_code_on_for_test(&runner, &network, PROGRAM, 320, code);
+    let live = [wire::methods::Capability::Live];
+    crate::runtime::declare_for_test(&network, PROGRAM, &live);
+    let (seat, _, mut native) = open(&network, cx, PROGRAM, false);
+    draw_now(&mut native);
+    let mounted = mounted_of(&seat, &native);
+    let alive = drawn_view(&mounted);
+    let same = seated_as_a_load_seats_it(&mounted);
+    park_swap(&network, &mounted, PROGRAM, &runner, same);
+    native.run_until_parked();
+    draw_now(&mut native);
+    assert!(Arc::ptr_eq(&drawn_view(&mounted), &alive), "the call ended");
+    assert!(mounted.lock().unwrap().swap.is_some());
 }
 
 /// The page dies while the swap's snapshot is out (SPEC §6.5): the

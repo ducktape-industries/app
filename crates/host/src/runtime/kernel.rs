@@ -65,12 +65,12 @@ mod seen;
 pub mod slot;
 
 use hosted::hosted;
-#[cfg(test)]
-pub(super) use node::hold_for_test;
 pub(super) use node::{
-    Carried, Farewell, Joints, NodeTask, carried, farewells, reconnected, say_kept,
+    Carried, Farewell, Joints, NodeTask, any_unanswered, carried, farewells, reconnected, say_kept,
     spawn_host_subscription, spawn_reply,
 };
+#[cfg(test)]
+pub(super) use node::{asked_for_test, hold_for_test};
 use node::{
     blob_get, blob_manifest, blob_section, block, blocks, changes, facts, heads, invite, link_read,
     network, query, spawn_asked, spawn_put, spawn_submit, status, tx, txs, watch,
@@ -80,8 +80,8 @@ pub(super) use node::{
     reaches_node, spawn_event, spawn_keep, spawn_picture_copy, spawn_preview, spawn_save,
     spawn_shrink,
 };
-pub(super) use replies::Replies;
 use replies::{Claim, InFlight};
+pub(super) use replies::{Replies, is_an_answer};
 
 /// Whether the app is in front of the person: a phone's lifecycle moves it
 /// (`set_in_front`), a desktop's app always is. Behind another app no view

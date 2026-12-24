@@ -372,6 +372,10 @@ impl Frames {
         })
     }
 
+    pub(super) fn are_in_a_call(&self, cx: &App) -> bool {
+        (self.seated.values()).any(|frame| frame.seat.read(cx).is_in_a_call(cx))
+    }
+
     pub(super) fn quit(&self, cx: &mut App) -> Vec<LocalBoxFuture<'static, ()>> {
         (self.seated.values())
             .flat_map(|frame| frame.seat.update(cx, |seat, cx| seat.quit(cx)))

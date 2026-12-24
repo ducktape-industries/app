@@ -89,6 +89,12 @@ impl Held {
 }
 
 impl Picker {
+    pub(super) fn is_in_use(&self) -> bool {
+        let holds_files = !self.held.0.lock().expect("held files").files.is_empty();
+        let asks = !self.pending.is_empty() || !self.saves.is_empty() || !self.previews.is_empty();
+        holds_files || asks
+    }
+
     pub(super) fn cancel(&mut self, id: u64) {
         self.pending.retain(|(pending, _)| *pending != id);
         self.saves.retain(|(pending, _)| *pending != id);

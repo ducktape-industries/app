@@ -33,26 +33,6 @@ impl View {
         kernel::reconnected(self, connection);
     }
 
-    /// A view comes from the roster's `code` for `program` on the connected
-    /// node — nothing else, so with no node there is nothing to load yet,
-    /// and no file is ever opened for it unless the developer's override
-    /// ([`override_views_from`]) supplies one. A seat no
-    /// pane holds yet (instance 0) stops at the compiled code under
-    /// `Preload::Compile`: `Compiled`, its manifest read, nothing
-    /// instantiated or run; the pane that claims it starts that code
-    /// ([`Self::start`]). Over an empty seat a pane holds (or any seat,
-    /// under `Preload::Seat`) the prepared code is parked on the seat, whose
-    /// own thread seats and `init`s it (`Loaded::Seat`, `seat::start_in`):
-    /// no loader seats a view or begins a call into one. With a view of the
-    /// program already drawn, the same code is `Unchanged`, and different
-    /// code is prepared and parked on the seat, whose own thread swaps it in
-    /// (`seat::swap_in`): instantiated without `init`, restored from the
-    /// drawn view's snapshot, its first tree verified. Overridden, Missing,
-    /// Compiled and Failed each log one `view_source` line here (the seat's
-    /// thread logs a start's `Ready` or `Failed`, and `Swapped`); every load
-    /// that got past the roster fills `timing`, which is logged as one
-    /// `view_load` line once the load is installed. Each stage is also a
-    /// sample under the seat's perf key.
     pub async fn load(
         program: &'static str,
         code: Option<(::abi::BlobId, bool)>,
@@ -192,8 +172,13 @@ impl View {
             let swap = {
                 let locked = lock(mounted);
                 match &locked.slot {
-                    Slot::Ready(old) if old.hash == Some(hash) => return Ok(Loaded::Unchanged),
-                    Slot::Ready(_) => true,
+                    Slot::Ready(old) => {
+                        let stays = old.runs(&hash) && !old.starts_over;
+                        if stays {
+                            return Ok(Loaded::Unchanged);
+                        }
+                        true
+                    }
                     _ => false,
                 }
             };
@@ -528,7 +513,9 @@ impl View {
             return Handover::Has(None);
         }
         let landing = self.begin_state();
-        self.stop();
+        if !self.runs(to) {
+            self.stop();
+        }
         Handover::Asked(landing)
     }
 
@@ -663,6 +650,7 @@ impl View {
             listing,
             code,
             hash,
+            starts_over: _,
             connection,
             activation: _,
             held: _,
@@ -834,9 +822,30 @@ impl View {
         self.installed_generation.unwrap_or_default()
     }
 
+    pub fn runs(&self, code: &[u8; 32]) -> bool {
+        self.hash.as_ref() == Some(code)
+    }
+
+    pub fn goes_on_as(&self, code: &[u8; 32]) -> bool {
+        self.runs(code) && !self.answers_no_more()
+    }
+
+    pub fn holds_a_persons_work(&mut self) -> bool {
+        let waits_for_an_answer = kernel::any_unanswered(&self.tasks);
+        let has_not_heard_one =
+            self.pending.iter().any(kernel::is_an_answer) || self.replies.holds_an_answer();
+        waits_for_an_answer
+            || has_not_heard_one
+            || self.picker.is_in_use()
+            || self.in_a_voice_call()
+    }
+
+    fn answers_no_more(&self) -> bool {
+        self.fault.is_some() || self.parked.is_some()
+    }
+
     pub fn has_input_to_answer(&self) -> bool {
-        let answers_no_more = self.fault.is_some() || self.parked.is_some();
-        !answers_no_more
+        !self.answers_no_more()
             && self
                 .pending
                 .iter()
@@ -1163,6 +1172,7 @@ impl View {
             fault: None,
             past_memory: false,
             hash: None,
+            starts_over: false,
             alive: Arc::new(()),
             staged: false,
             notifier,

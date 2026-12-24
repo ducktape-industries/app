@@ -19,6 +19,10 @@ impl Opens {
     fn is_heard_or_sent(&self) -> bool {
         matches!(self, Self::Device | Self::Remote | Self::Sound)
     }
+
+    fn is_of_a_call(&self) -> bool {
+        matches!(self, Self::Device | Self::Remote)
+    }
 }
 
 pub(super) fn opens(node: &wire::Node) -> Option<Opens> {
@@ -65,6 +69,10 @@ impl Placed {
 impl ViewTree {
     pub(crate) fn holds_a_device(&self) -> bool {
         !self.placed.is_empty()
+    }
+
+    pub(crate) fn shows_a_call(&self) -> bool {
+        self.placed.opens.values().any(Opens::is_of_a_call)
     }
 
     pub(crate) fn plays_or_sends(&self) -> bool {

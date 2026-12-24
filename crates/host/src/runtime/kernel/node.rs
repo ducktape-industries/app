@@ -270,6 +270,16 @@ pub(in crate::runtime) fn hold_for_test(
     ));
 }
 
+#[cfg(test)]
+pub(in crate::runtime) fn asked_for_test(view: &mut View, id: u64) -> impl FnOnce(Answer) + use<> {
+    hold_for_test(view, id, std::future::pending());
+    let claim = view.tasks[view.tasks.len() - 1].1.claim.clone();
+    let replies = view.replies.clone();
+    move |answer| {
+        replies.answer(&claim, id, answer, true);
+    }
+}
+
 pub(in crate::runtime) fn spawn_host_subscription<Body, Fut>(view: &mut View, id: u64, body: Body)
 where
     Body: FnOnce(Items) -> Fut + rt::MaybeSend + 'static,
@@ -893,6 +903,10 @@ pub(in crate::runtime) struct NodeTask {
     follows: Option<Follow>,
     /// The task's hold on its request, which a reconnect takes from it.
     claim: Claim,
+}
+
+pub(in crate::runtime) fn any_unanswered(tasks: &[(u64, NodeTask)]) -> bool {
+    (tasks.iter()).any(|(_, task)| task.follows.is_none() && !task.claim.is_answered())
 }
 
 /// A subscription, as a reconnect opens it again.

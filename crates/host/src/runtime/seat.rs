@@ -141,6 +141,15 @@ impl Mounted {
         }
     }
 
+    pub(super) fn start_over(&mut self) {
+        match &mut self.slot {
+            Slot::Ready(view) => view.starts_over = true,
+            Slot::Failed(_) => {}
+            _ => return,
+        }
+        self.retry = Some(Retry { code: None });
+    }
+
     /// The network's programs could not be listed, so nothing says which code to load here.
     pub(super) fn list_unread(&mut self, failure: &Failure) {
         let waits_for_the_list = self.slot.loading() || matches!(self.slot, Slot::Failed(..));
@@ -1457,6 +1466,12 @@ fn install(
             }));
         }
         Loaded::Swap { code, shown } => {
+            if let Slot::Ready(view) = slot {
+                match view.runs(&code.hash) {
+                    true => view.reconnect(&current),
+                    false => view.stop(),
+                }
+            }
             *swap = Some(Box::new(Parked {
                 code,
                 shown,
@@ -1465,9 +1480,6 @@ fn install(
                 timing: std::mem::take(timing),
             }));
             *retry = Some(Retry { code: None });
-            if let Slot::Ready(view) = slot {
-                view.stop();
-            }
         }
     }
     false
@@ -1503,10 +1515,13 @@ pub(super) async fn swap_in(mounted: Arc<Mutex<Mounted>>, program: &'static str)
         if pending.generation != locked.generation {
             return;
         }
-        let Slot::Ready(old) = &locked.slot else {
+        let another_step_runs = locked.step.is_some();
+        let Slot::Ready(old) = &mut locked.slot else {
             return;
         };
-        let not_now = old.ticking() || locked.step.is_some() || old.has_input_to_answer();
+        let finishes_first = old.goes_on_as(&pending.code.hash) && old.holds_a_persons_work();
+        let not_now =
+            old.ticking() || another_step_runs || finishes_first || old.has_input_to_answer();
         if not_now {
             locked.swap = Some(pending);
             return;
