@@ -276,6 +276,14 @@ name of the network and that title are then in one bar, each drawn by its own si
 (`networks::header`, the host's `render/stays.rs`). `Root::tell_the_bars` is the one place that sets the clock's colour:
 the modal's while one is up, else the theme's.
 
+The header says which network this is and who reads it, and opens the networks, however far the view is scrolled. At
+its top the network's name stands over the reader's. Once a title is up there, the two stand small under it on one
+line with the same down mark; where they do not fit, the network's name is cut first, since its mark stands beside it.
+The header takes every press from the network's mark to where the row's own controls start, the title's too
+(`Risen::room_as_last_drawn`, which the host measures as it draws the row), and a view hears none of them. What the
+row keeps before its title, a way back, stays the view's. A screen reader has one button for all of it, the mark's,
+which says both names.
+
 gpui hears one finger, so the launcher reads two with the platform's own recognizer (`App.swift`
 `Pinch`, `MainActivity.pinched`), only where the last draw showed a node that hears a pinch
 (`swipe::pinches`), and `Signal::Pinch` goes to the window as gpui's own `PinchEvent`. The touches a

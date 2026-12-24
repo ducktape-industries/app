@@ -16,6 +16,14 @@ pub struct Bar {
     pub lead: Pixels,
     /// The size of the words of a title in it.
     pub words: Pixels,
+    pub middle_of_the_words: Pixels,
+}
+
+/// The room a title has across a bar: from its own start to what its row keeps after it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TitleRoom {
+    pub from: Pixels,
+    pub to: Pixels,
 }
 
 /// Where the title row that rises stands.
@@ -25,6 +33,7 @@ pub struct Risen {
     pub by: f32,
     /// Nothing else stays under it.
     pub alone: bool,
+    pub room_as_last_drawn: Option<TitleRoom>,
 }
 
 /// The title row that rises, and what it takes along.
@@ -198,28 +207,57 @@ impl Element for Passed {
     }
 }
 
+/// Where the title row that rises was last drawn.
+#[derive(Clone, Default)]
+pub(super) struct LastDrawn {
+    heading: Rc<Cell<Pixels>>,
+    room: Rc<Cell<Option<TitleRoom>>>,
+}
+
 /// How the title row that rises follows its scroller.
 #[derive(Clone)]
 pub(super) struct Rise {
     bar: Bar,
     scroller: ScrollHandle,
+    has_heading: bool,
+    last_drawn: LastDrawn,
     /// How far it was as this frame began, which is what the shell drew its bar by.
     told: f32,
+    told_room: Option<TitleRoom>,
 }
 
 impl Rise {
-    fn of(bar: Bar, scroller: ScrollHandle) -> Self {
+    fn of(bar: Bar, scroller: ScrollHandle, has_heading: bool, last_drawn: LastDrawn) -> Self {
+        let told_room = last_drawn.room.get();
         let mut rise = Self {
             bar,
             scroller,
+            has_heading,
+            last_drawn,
             told: 0.,
+            told_room,
         };
         rise.told = rise.by();
         rise
     }
 
+    fn is_as_told(&self) -> bool {
+        self.by() == self.told && self.last_drawn.room.get() == self.told_room
+    }
+
     fn by(&self) -> f32 {
         (-self.scroller.offset().y / self.bar.height).clamp(0., 1.)
+    }
+
+    fn lead_drawn(&self, lead: Bounds<Pixels>, across: Pixels) {
+        let before_the_title = match self.has_heading {
+            true => (self.last_drawn.heading.get() - lead.left() - across).round(),
+            false => px(0.),
+        };
+        self.last_drawn.room.set(Some(TitleRoom {
+            from: self.bar.lead + before_the_title,
+            to: lead.right() - self.scroller.bounds().left(),
+        }));
     }
 
     /// The row is as tall as the bar, and stands under it while the scroller is at its start.
@@ -265,8 +303,11 @@ impl RisingPart {
         let small = self.rise.bar.words / words.to_pixels(window.rem_size());
         let by = self.rise.by();
         let smooth = by * by * (3. - 2. * by);
-        let start = point(bounds.left(), bounds.center().y).scale(window.scale_factor());
-        PaintPose::about(start, [0.; 2], 1. - smooth * (1. - small), 0.).transformation
+        let scale = window.scale_factor();
+        let start = point(bounds.left(), bounds.center().y).scale(scale);
+        let down = (self.rise.bar.middle_of_the_words - self.rise.bar.height / 2.) * smooth;
+        let down = down.scale(scale).0;
+        PaintPose::about(start, [0., down], 1. - smooth * (1. - small), 0.).transformation
     }
 }
 
@@ -301,16 +342,22 @@ impl Element for RisingPart {
         window: &mut Window,
         cx: &mut App,
     ) -> TransformationMatrix {
-        if matches!(self.part, Part::Lead) && self.rise.by() != self.rise.told {
-            window.request_animation_frame();
-        }
-        let across = point(self.across(bounds), px(0.));
+        let across = self.across(bounds);
         let shrunk = self.shrunk(bounds, window);
         window.with_element_transform(shrunk, |window| {
-            window.with_element_offset(across, |window| {
+            window.with_element_offset(point(across, px(0.)), |window| {
                 self.drawn.prepaint(window, cx);
             })
         });
+        match self.part {
+            Part::Heading(_) => self.rise.last_drawn.heading.set(bounds.left()),
+            Part::Lead => {
+                self.rise.lead_drawn(bounds, across);
+                if !self.rise.is_as_told() {
+                    window.request_animation_frame();
+                }
+            }
+        }
         shrunk
     }
 
@@ -377,9 +424,17 @@ impl ViewTree {
             return Some(own);
         };
         let beside = other.read(cx).own_rise().unwrap_or_default();
+        let room = match (own.room_as_last_drawn, beside.room_as_last_drawn) {
+            (Some(own), Some(beside)) => Some(TitleRoom {
+                from: own.from + (beside.from - own.from) * shows,
+                to: own.to + (beside.to - own.to) * shows,
+            }),
+            (own, beside) => own.or(beside),
+        };
         Some(Risen {
             by: own.by + (beside.by - own.by) * shows,
             alone: own.alone,
+            room_as_last_drawn: room,
         })
     }
 
@@ -389,13 +444,17 @@ impl ViewTree {
         Some(Risen {
             by,
             alone: rising.alone,
+            room_as_last_drawn: self.title_row.last_drawn.room.get(),
         })
     }
 
     fn rise(&self) -> Option<Rise> {
         let rising = self.title_row.rising.as_ref()?;
         let scroller = self.scrolls.get(&rising.scroller)?.handle.clone();
-        Some(Rise::of(self.title_row.bar?, scroller))
+        let has_heading = rising.heading.is_some();
+        let last_drawn = self.title_row.last_drawn.clone();
+        let bar = self.title_row.bar?;
+        Some(Rise::of(bar, scroller, has_heading, last_drawn))
     }
 
     /// How much of this view's top the shell's bar is over.

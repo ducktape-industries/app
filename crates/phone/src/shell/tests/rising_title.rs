@@ -1,13 +1,16 @@
-//! The main view's title goes up into the shell's header: the network's name gives way to it, the
-//! mark beside it still opens the networks, and the row's own button is pressed up there.
+//! The main view's title goes up into the shell's header: the network's name gives way to it and
+//! stands under it with who reads. The header opens the networks from its mark to the row's own
+//! controls, which are pressed up there as they were below.
+use super::networks::bar;
 use super::*;
 use ducktape_host::contract::testing::touch_first_for_test;
 use ducktape_host::render::{draw_frame, test_style, view_id};
+use ducktape_host::session::SessionState;
 use gpui_kit::size;
 use view_wire as wire;
 
-const MAIN: &str = "phone-rising-title";
 const ADDS: u32 = 9;
+const GOES_BACK: u32 = 10;
 
 fn node(
     key: &str,
@@ -23,19 +26,25 @@ fn node(
     })
 }
 
-fn view() -> wire::Node {
+fn view(goes_back: bool) -> wire::Node {
     let heading = wire::Interactivity {
         role: Some(gpui_kit::Role::Heading),
         ..Default::default()
     };
     let words = div().w(px(90.)).h(px(41.)).text_size(px(34.));
     let words = node("words", words, heading, Vec::new());
-    let lead = node("lead", div().flex_1(), Default::default(), vec![words]);
-    let adds = wire::Interactivity {
-        on_click: Some(ADDS),
-        ..Default::default()
+    let presses = |key: &str, side: f32, handler: u32| {
+        let hears = wire::Interactivity {
+            on_click: Some(handler),
+            ..Default::default()
+        };
+        node(key, div().size(px(side)).flex_none(), hears, Vec::new())
     };
-    let add = node("add", div().size(px(36.)).flex_none(), adds, Vec::new());
+    let back = goes_back.then(|| presses("back", 44., GOES_BACK));
+    let lead = div().flex().items_center().flex_1();
+    let leads = back.into_iter().chain([words]).collect();
+    let lead = node("lead", lead, Default::default(), leads);
+    let add = presses("add", 36., ADDS);
     let rises = wire::Interactivity {
         title_row: Some(wire::TitleRow {
             back: false,
@@ -80,77 +89,218 @@ fn scroll(by: f32, cx: &mut VisualTestContext) {
     run_out(cx);
 }
 
-#[gpui_kit::test]
-fn the_main_views_title_takes_the_networks_names_place(cx: &mut TestAppContext) {
+struct Shown<'a> {
+    root: Entity<Root>,
+    shared: Shared,
+    main: &'static str,
+    cx: &'a mut VisualTestContext,
+}
+
+fn shown<'a>(main: &'static str, goes_back: bool, cx: &'a mut TestAppContext) -> Shown<'a> {
     touch_first_for_test(true);
     let (root, stack, cx) = phone(cx);
     cx.simulate_resize(size(px(320.), px(640.)));
     let shared = root.read_with(cx, |root, _| root.shared.clone());
     let network = &shared.net.network;
     let frame = wire::Frame {
-        root: Some(view()),
+        root: Some(view(goes_back)),
         ..Default::default()
     };
-    ducktape_host::runtime::seat_ticking_for_test(network, MAIN, 320, &[frame]);
+    ducktape_host::runtime::seat_ticking_for_test(network, main, 320, &[frame]);
     let desk = wire::manifest::Place {
         route: "desk".into(),
         icon: "icons/house.svg".into(),
         name: "Desk".into(),
     };
-    ducktape_host::runtime::name_places_for_test(network, MAIN, &[desk]);
-    sidebar_role(&shared, MAIN, cx);
+    ducktape_host::runtime::name_places_for_test(network, main, &[desk]);
+    sidebar_role(&shared, main, cx);
+    seed_found(&shared, None, false, cx);
     for _ in 0..4 {
         run_out(cx);
     }
     assert_eq!(stack.read_with(cx, |stack, _| stack.tab()), Tab::Main);
+    Shown {
+        root,
+        shared,
+        main,
+        cx,
+    }
+}
 
+impl Shown<'_> {
+    fn on_a_network_called(&mut self, name: &str) {
+        self.shared.session.update(self.cx, |session, cx| {
+            let on_it = SessionState {
+                network: name.into(),
+                ..session.get().clone()
+            };
+            session.seed(on_it, cx);
+        });
+        run_out(self.cx);
+    }
+
+    fn drawn(&mut self, what: &'static str) -> Option<gpui_kit::Bounds<gpui_kit::Pixels>> {
+        self.cx.update(draw_frame);
+        self.cx.debug_bounds(what)
+    }
+
+    fn networks(&mut self) -> gpui_kit::Bounds<gpui_kit::Pixels> {
+        self.drawn("home/networks")
+            .expect("the way to the networks")
+    }
+
+    fn heard_by_the_view_and_opens_networks(
+        &mut self,
+        at: gpui_kit::Point<gpui_kit::Pixels>,
+    ) -> (Vec<u32>, bool) {
+        let network = self.shared.net.network.clone();
+        let main = self.main;
+        let heard = || -> Vec<u32> {
+            (ducktape_host::runtime::ticks_for_test(&network, main).iter())
+                .flatten()
+                .filter_map(|event| match event {
+                    wire::Event::Click { handler, .. } => Some(*handler),
+                    _ => None,
+                })
+                .collect()
+        };
+        let before = heard().len();
+        self.cx.simulate_click(at, gpui_kit::Modifiers::none());
+        for _ in 0..2 {
+            run_out(self.cx);
+        }
+        let opens = self.drawn("networks").is_some();
+        self.root.update(self.cx, |root, cx| root.shut_networks(cx));
+        for _ in 0..2 {
+            run_out(self.cx);
+        }
+        assert_eq!(self.drawn("networks"), None);
+        (heard().split_off(before), opens)
+    }
+}
+
+const OPENS_THE_NETWORKS: (Vec<u32>, bool) = (Vec::new(), true);
+
+#[gpui_kit::test]
+fn the_main_views_title_takes_the_networks_names_place(cx: &mut TestAppContext) {
+    let mut shown = shown("phone-rising-title", false, cx);
     let mark = px(look::gap::SM + look::SMALL_BUTTON);
-    let networks = |cx: &mut VisualTestContext| {
-        let bounds = cx.debug_bounds("home/networks");
-        bounds.expect("the way to the networks")
-    };
-    let resting = networks(cx);
-    assert!(resting.size.width > mark, "the name is beside the mark");
-    assert_eq!(bounds("view", cx).top(), resting.top());
-    assert_eq!(bounds("row", cx).top(), resting.bottom());
+    let resting = shown.networks();
+    let add = bounds("add", shown.cx);
+    assert_eq!(resting.right(), add.left(), "it has all the room there is");
+    assert_eq!(shown.drawn("home/networks/title"), None);
+    assert_eq!(bounds("view", shown.cx).top(), resting.top());
+    assert_eq!(bounds("row", shown.cx).top(), resting.bottom());
 
-    scroll(-look::HEADER, cx);
-    let row = bounds("row", cx);
+    scroll(-look::HEADER, shown.cx);
+    let row = bounds("row", shown.cx);
     assert_eq!(row.top(), resting.top(), "the title is in the header");
-    let risen = networks(cx);
+    let risen = shown.networks();
     assert_eq!(risen.size.width, mark, "the name gave way");
-    let words = bounds("words", cx);
+    let words = bounds("words", shown.cx);
     assert_eq!(words.left(), risen.right() + px(look::gap::LG));
 
-    let add = bounds("add", cx);
-    cx.simulate_click(add.center(), gpui_kit::Modifiers::none());
-    run_out(cx);
-    let presses = |cx: &mut VisualTestContext| {
-        run_out(cx);
-        (ducktape_host::runtime::ticks_for_test(network, MAIN).iter())
-            .flatten()
-            .filter(|event| matches!(event, wire::Event::Click { handler: ADDS, .. }))
-            .count()
-    };
-    assert_eq!(presses(cx), 1, "the button went up with its row");
-    cx.simulate_click(risen.center(), gpui_kit::Modifiers::none());
-    run_out(cx);
-    assert!(
-        cx.debug_bounds("networks").is_some(),
-        "the mark opens the networks"
-    );
-    root.update(cx, |root, cx| root.close_switch(cx));
-    run_out(cx);
-
-    cx.simulate_resize(size(px(320.), px(2000.)));
+    shown.cx.simulate_resize(size(px(320.), px(2000.)));
     for _ in 0..2 {
-        run_out(cx);
+        run_out(shown.cx);
     }
-    assert_eq!(bounds("row", cx).top(), resting.bottom());
+    assert_eq!(bounds("row", shown.cx).top(), resting.bottom());
+    assert_eq!(shown.networks(), resting, "it fits again: the name is back");
+    assert_eq!(shown.drawn("home/networks/title"), None);
+    touch_first_for_test(false);
+}
+
+#[gpui_kit::test]
+fn the_header_opens_the_networks_up_to_the_rows_own_button(cx: &mut TestAppContext) {
+    let mut shown = shown("phone-rising-press", false, cx);
+    scroll(-300., shown.cx);
+    let mark = shown.networks();
+    let title = shown
+        .drawn("home/networks/title")
+        .expect("the title's part");
+    let words = bounds("words", shown.cx);
+    let add = bounds("add", shown.cx);
+    assert_eq!(title.left(), mark.right(), "no gap after the mark");
+    assert_eq!(title.right(), add.left());
+    assert_eq!((title.top(), title.bottom()), (mark.top(), mark.bottom()));
+
     assert_eq!(
-        networks(cx).size.width,
-        resting.size.width,
-        "the page fits again, and the name is back"
+        shown.heard_by_the_view_and_opens_networks(mark.center()),
+        OPENS_THE_NETWORKS
+    );
+    let on_the_words = point(words.left() + px(10.), title.center().y);
+    assert_eq!(
+        shown.heard_by_the_view_and_opens_networks(on_the_words),
+        OPENS_THE_NETWORKS
+    );
+    let far_end = point(title.right() - px(1.), title.bottom() - px(1.));
+    assert_eq!(
+        shown.heard_by_the_view_and_opens_networks(far_end),
+        OPENS_THE_NETWORKS
+    );
+    assert_eq!(
+        shown.heard_by_the_view_and_opens_networks(add.center()),
+        (vec![ADDS], false)
+    );
+    touch_first_for_test(false);
+}
+
+#[gpui_kit::test]
+fn what_stands_before_the_title_in_its_row_stays_the_views(cx: &mut TestAppContext) {
+    let mut shown = shown("phone-rising-back", true, cx);
+    scroll(-300., shown.cx);
+    let back = bounds("back", shown.cx);
+    let title = shown
+        .drawn("home/networks/title")
+        .expect("the title's part");
+    assert_eq!(title.left(), bounds("words", shown.cx).left());
+    assert_eq!(
+        shown.heard_by_the_view_and_opens_networks(back.center()),
+        (vec![GOES_BACK], false)
+    );
+    assert_eq!(
+        shown.heard_by_the_view_and_opens_networks(title.center()),
+        OPENS_THE_NETWORKS
+    );
+    let mark = shown.networks();
+    assert_eq!(
+        shown.heard_by_the_view_and_opens_networks(mark.center()),
+        OPENS_THE_NETWORKS
+    );
+    touch_first_for_test(false);
+}
+
+#[gpui_kit::test]
+fn a_title_in_the_header_stands_over_the_network_and_who_reads(cx: &mut TestAppContext) {
+    let mut shown = shown("phone-rising-names", false, cx);
+    shown.on_a_network_called("lab");
+    scroll(-300., shown.cx);
+    let said = |shown: &mut Shown| {
+        let network = shown.drawn("home/networks/title/network").expect("a name");
+        let reader = shown.drawn("home/networks/title/reader").expect("a reader");
+        (network, reader)
+    };
+    let (network, reader) = said(&mut shown);
+    let words = bounds("words", shown.cx);
+    assert_eq!(network.left(), words.left(), "under the title's own start");
+    let header = shown.networks();
+    let middle = header.top() + bar().middle_of_the_words;
+    assert!(network.top() + px(1.) >= middle + px(look::TITLE.line() / 2.));
+    assert!(network.bottom() < header.bottom());
+
+    shown.on_a_network_called(&"ducktape-industries-".repeat(6));
+    let (cut, whole) = said(&mut shown);
+    let add = bounds("add", shown.cx);
+    let same = |a: gpui_kit::Pixels, b: gpui_kit::Pixels| (a - b).abs() < px(1.);
+    assert!(
+        same(whole.size.width, reader.size.width),
+        "who reads is said whole"
+    );
+    assert!(cut.size.width > network.size.width);
+    let down = px(look::gap::XXS + look::CAPTION.line());
+    assert!(
+        same(whole.right() + down, add.left()),
+        "the name has the rest"
     );
     touch_first_for_test(false);
 }

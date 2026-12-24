@@ -22,6 +22,7 @@ pub(super) struct TitleRow {
     at: Option<AuthoredPath>,
     pub(super) bar: Option<stays::Bar>,
     pub(super) rising: Option<stays::Rising>,
+    pub(super) last_drawn: stays::LastDrawn,
 }
 
 fn first(node: &wire::Node, row: Option<usize>, path: &mut AuthoredPath) -> Option<AuthoredPath> {

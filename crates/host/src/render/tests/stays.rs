@@ -3,7 +3,7 @@
 use super::axis_lock::finger;
 use super::redraw::{owners_drawn_since, renders};
 use super::*;
-use crate::render::{Bar, Risen};
+use crate::render::{Bar, Risen, TitleRoom};
 use gpui_kit::TouchPhase::{Ended, Moved, Started};
 use std::time::Duration;
 
@@ -24,6 +24,7 @@ const BAR: Bar = Bar {
     height: px(TITLE),
     lead: px(64.),
     words: px(17.),
+    middle_of_the_words: px(20.),
 };
 
 fn node(
@@ -41,6 +42,10 @@ fn node(
 }
 
 fn title() -> wire::Node {
+    title_after(None)
+}
+
+fn title_after(before: Option<wire::Node>) -> wire::Node {
     let words = div().w(px(90.)).h(px(41.)).text_size(px(34.));
     let heading = wire::Interactivity {
         role: Some(gpui_kit::Role::Heading),
@@ -49,9 +54,9 @@ fn title() -> wire::Node {
     let words = node("words", words.bg(rgb(HEADING)), heading, Vec::new());
     let lead = node(
         "lead",
-        div().flex().flex_1(),
+        div().flex().items_center().flex_1(),
         Default::default(),
-        vec![words],
+        before.into_iter().chain([words]).collect(),
     );
     let add = node(
         "add",
@@ -247,6 +252,18 @@ impl Shown {
         words.transformation.rotation_scale[0][0]
     }
 
+    fn words_stand_at(&mut self) -> f32 {
+        let words = self.painted(HEADING);
+        let scale = self.native.update(|window, _| window.scale_factor());
+        let middle = words.bounds.center();
+        let middle = point(px(middle.x.0), px(middle.y.0));
+        f32::from(words.transformation.apply(middle).y) / scale
+    }
+
+    fn title_room(&self) -> Option<TitleRoom> {
+        self.risen().and_then(|risen| risen.room_as_last_drawn)
+    }
+
     fn risen(&self) -> Option<Risen> {
         self.tree.read_with(&self.native, |tree, cx| tree.risen(cx))
     }
@@ -339,19 +356,29 @@ fn the_cut_over_the_rows_stands_still_while_the_page_scrolls(cx: &mut gpui_kit::
 fn the_title_row_goes_up_into_the_bar_as_the_page_scrolls(cx: &mut gpui_kit::TestAppContext) {
     let mut desk = shown(cx, Some(BAR), list(20, true, None));
     let add = f32::from(desk.bounds("add").left());
-    for (at, top, left, scale) in [
-        (0., 56., 16., 1.),
-        (28., 28., 58., 0.75),
-        (56., 0., 64., 0.5),
-        (200., 0., 64., 0.5),
+    let room = Some(TitleRoom {
+        from: BAR.lead,
+        to: desk.bounds("add").left(),
+    });
+    for (at, top, left, scale, middle) in [
+        (0., 56., 16., 1., 84.),
+        (28., 28., 58., 0.75, 52.),
+        (56., 0., 64., 0.5, 20.),
+        (200., 0., 64., 0.5, 20.),
     ] {
         desk.scroll_to(at);
         assert_eq!(desk.top("title"), top, "at {at}");
         assert_eq!(f32::from(desk.bounds("words").left()), left, "at {at}");
         assert_eq!(desk.words_scaled_by(), scale, "at {at}");
+        assert_eq!(desk.words_stand_at(), middle, "at {at}");
         assert_eq!(f32::from(desk.bounds("add").left()), add, "at {at}");
         let by = (at / 56.).min(1.);
-        assert_eq!(desk.risen(), Some(Risen { by, alone: false }), "at {at}");
+        let risen = Risen {
+            by,
+            alone: false,
+            room_as_last_drawn: room,
+        };
+        assert_eq!(desk.risen(), Some(risen), "at {at}");
         let strip = (56. + TITLE + NOW - at).max(TITLE);
         assert_eq!(desk.top("strip"), strip, "at {at}");
     }
@@ -362,6 +389,41 @@ fn the_title_row_goes_up_into_the_bar_as_the_page_scrolls(cx: &mut gpui_kit::Tes
     assert_eq!(desk.top("title"), 0., "the bar is gone, and its room");
     assert_eq!(desk.words_scaled_by(), 1.);
     assert_eq!(desk.risen(), None);
+    desk.done();
+}
+
+#[gpui_kit::test]
+fn a_title_has_the_room_between_what_its_row_keeps_before_and_after_it(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let back = node(
+        "back",
+        div().size(px(44.)).flex_none(),
+        Default::default(),
+        Vec::new(),
+    );
+    let mut list = list(20, false, None);
+    if let wire::Node::Container(list) = &mut list {
+        list.children[0] = title_after(Some(back));
+    }
+    let mut desk = shown(cx, Some(BAR), list);
+    let to = desk.bounds("add").left();
+    let from = BAR.lead + px(44.);
+    for at in [0., 20., 56.] {
+        desk.scroll_to(at);
+        assert_eq!(desk.title_room(), Some(TitleRoom { from, to }), "at {at}");
+    }
+    assert_eq!(desk.bounds("words").left(), from);
+
+    desk.native
+        .simulate_resize(size(px(WIDTH + 100.), px(HEIGHT)));
+    desk.draw();
+    let to = to + px(100.);
+    assert_eq!(
+        desk.title_room(),
+        Some(TitleRoom { from, to }),
+        "a wider screen"
+    );
     desk.done();
 }
 

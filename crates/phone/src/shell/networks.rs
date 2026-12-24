@@ -14,9 +14,9 @@ use ducktape_host::render::{Bar, Risen, breathing, detent};
 use ducktape_host::session::{KnownNetwork, NetworkAction, SWITCHER_TAIL, networks_of};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Context, Div, Edges, FocusHandle, FontWeight, InteractiveElement as _,
+    AnyElement, App, Context, Div, Edges, FocusHandle, FontWeight, Hsla, InteractiveElement as _,
     IntoElement, KeyDownEvent, ParentElement as _, Pixels, Role, ScrollHandle, SharedString,
-    Stateful, StatefulInteractiveElement as _, Styled as _, Transformation, Window, div, px,
+    Stateful, StatefulInteractiveElement as _, Styled as _, Svg, Transformation, Window, div, px,
     radians, svg,
 };
 
@@ -53,17 +53,63 @@ pub(super) fn caption(heading: &Heading, on: Words, t: Tongue) -> Words {
     }
 }
 
+const AFTER_THE_MARK: f32 = look::gap::SM + look::gap::SM + look::SMALL_BUTTON;
+
+fn under_the_title() -> f32 {
+    (look::HEADER + look::TITLE.line() - look::CAPTION.line()) / 2.
+}
+
 /// The header as the bar a view's title row rises into: after the network's mark, the title.
 pub(super) fn bar() -> Bar {
     Bar {
         height: px(look::HEADER),
-        lead: px(look::gap::SM + look::gap::SM + look::SMALL_BUTTON + look::gap::LG),
+        lead: px(AFTER_THE_MARK + look::gap::LG),
         words: px(look::TITLE.size()),
+        middle_of_the_words: px(under_the_title() - look::TITLE.line() / 2.),
     }
 }
 
 /// The part of the way a title takes into the header by which the network's name is gone from it.
 const NAME_GONE: f32 = 0.45;
+const LINE_COMES_FROM: f32 = 0.55;
+
+fn smooth(part: f32) -> f32 {
+    let part = part.clamp(0., 1.);
+    part * part * (3. - 2. * part)
+}
+
+fn down(size: f32, color: Hsla) -> Svg {
+    svg()
+        .path("icons/chevron-right.svg")
+        .with_transformation(Transformation::rotate(radians(std::f32::consts::FRAC_PI_2)))
+        .size(px(size))
+        .flex_none()
+        .text_color(color)
+}
+
+fn network_and_reader(network: &str, reader: &Words, reached_for: bool, palette: Palette) -> Div {
+    let words = || look::text(look::CAPTION, FontWeight::NORMAL, palette.muted()).truncate();
+    let reader = (!reader.is_empty()).then(|| Words::as_is(format!(" · {reader}")));
+    let network = words()
+        .min_w_0()
+        .debug_selector(|| "home/networks/title/network".to_owned())
+        .child(network.to_owned());
+    let reader = reader.map(|reader| {
+        words()
+            .flex_none()
+            .max_w_full()
+            .debug_selector(|| "home/networks/title/reader".to_owned())
+            .child(reader)
+    });
+    let both = div().min_w_0().flex().child(network).children(reader);
+    div()
+        .flex()
+        .items_center()
+        .gap(px(look::gap::XXS))
+        .children(reached_for.then(|| motion::loading_circle(px(TURNING), palette.muted())))
+        .child(both)
+        .child(down(look::CAPTION.line(), palette.muted()))
+}
 
 /// `risen` is where the title row of the view under it stands, when that view has one that rises
 /// into it. The name gives way to that title, and the row's own controls come up on the right.
@@ -96,19 +142,39 @@ pub(super) fn header(
                 .truncate()
                 .child(name.clone()),
         )
-        .child(
-            svg()
-                .path("icons/chevron-right.svg")
-                .with_transformation(Transformation::rotate(radians(std::f32::consts::FRAC_PI_2)))
-                .size(px(look::ICON_ROW))
-                .flex_none()
-                .text_color(palette.foreground()),
-        );
-    let smooth = |part: f32| {
-        let part = part.clamp(0., 1.);
-        part * part * (3. - 2. * part)
-    };
+        .child(down(look::ICON_ROW, palette.foreground()));
     let gone = risen.map_or(0., |risen| smooth(risen.by / NAME_GONE));
+    let room = risen.and_then(|risen| risen.room_as_last_drawn);
+    let under_a_title = risen
+        .zip(room)
+        .filter(|(risen, _)| risen.by > LINE_COMES_FROM);
+    let under_a_title = under_a_title.map(|(risen, room)| {
+        let follows_the_mark = room.from <= bar().lead;
+        let from = match follows_the_mark {
+            true => px(AFTER_THE_MARK),
+            false => room.from,
+        };
+        let line = network_and_reader(name, &caption, reached_for, palette)
+            .absolute()
+            .top(px(under_the_title() + look::HEADER * (1. - risen.by)))
+            .left(room.from - from)
+            .right_0()
+            .opacity(smooth(
+                (risen.by - LINE_COMES_FROM) / (1. - LINE_COMES_FROM),
+            ));
+        div()
+            .id("home/networks/title")
+            .debug_selector(|| "home/networks/title".to_owned())
+            .block_mouse_except_scroll()
+            .absolute()
+            .top_0()
+            .left(from)
+            .w((room.to - from).max(px(0.)))
+            .h(px(look::HEADER))
+            .active(|style| style.opacity(look::PRESSED))
+            .on_click(cx.listener(|root, _, _, cx| root.open_networks(cx)))
+            .child(line)
+    });
     let words = div()
         .flex_1()
         .min_w_0()
@@ -142,7 +208,10 @@ pub(super) fn header(
                 format!("네트워크 전환, {name}, {caption}"),
             ),
         )
-        .when(risen.is_none(), |button| button.flex_1())
+        .when(gone < 1., |button| match room {
+            Some(room) => button.w(room.to - px(look::gap::SM)),
+            None => button.flex_1(),
+        })
         .min_w_0()
         .min_h(px(look::HEADER))
         .flex()
@@ -158,16 +227,16 @@ pub(super) fn header(
         .flex()
         .items_center()
         .px(px(look::gap::SM))
-        .when(risen.is_some(), |header| {
-            header.pr(px(look::gap::SM + look::HIT))
-        })
         .border_b_1()
         .border_color(match risen {
-            Some(Risen { by, alone: true }) => palette.border().opacity(smooth((by - 0.6) / 0.4)),
+            Some(Risen {
+                by, alone: true, ..
+            }) => palette.border().opacity(smooth((by - 0.6) / 0.4)),
             Some(_) => palette.border().opacity(0.),
             None => palette.border(),
         })
         .child(a11y::keyboard(button, palette.foreground()))
+        .children(under_a_title)
 }
 
 /// The drawer over Home, by how open it is: 0 shut, 1 open.

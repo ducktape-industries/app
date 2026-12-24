@@ -90,7 +90,7 @@ pub use sideways::SidewaysDrag;
 mod sound;
 mod stays;
 mod stood;
-pub use stays::{Bar, Risen};
+pub use stays::{Bar, Risen, TitleRoom};
 mod style;
 mod surfaces;
 mod svg_check;
