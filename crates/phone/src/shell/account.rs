@@ -832,14 +832,14 @@ fn make_a_recovery_key(
         let title = t.says("Make a recovery key", "복구 키 만들기");
         let said = match words.open_messages {
             true => t.says(
-                "24 words on paper, that add a device and open your old encrypted messages when \
+                "Words on paper, that add a device and open your old encrypted messages when \
                  no other is at hand.",
-                "종이에 적어 두는 24단어입니다. 다른 기기가 없을 때 이 단어로 기기를 추가하고 예전 \
+                "종이에 적어 두는 단어입니다. 다른 기기가 없을 때 이 단어로 기기를 추가하고 예전 \
                  암호화 메시지도 엽니다.",
             ),
             false => t.says(
-                "24 words on paper, that add a device when no other is at hand.",
-                "종이에 적어 두는 24단어입니다. 다른 기기가 없을 때 이 단어로 기기를 추가합니다.",
+                "Words on paper, that add a device when no other is at hand.",
+                "종이에 적어 두는 단어입니다. 다른 기기가 없을 때 이 단어로 기기를 추가합니다.",
             ),
         };
         row(

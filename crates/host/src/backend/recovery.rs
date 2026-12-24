@@ -21,7 +21,7 @@ use crate::secrets::{self, Owner};
 const LABEL: &str = "Recovery key";
 
 pub fn new_recovery_phrase() -> String {
-    keystore::userkey::mnemonic_of_seed(&rand::random::<[u8; 32]>())
+    keystore::userkey::new_words()
 }
 
 pub fn is_a_recovery_phrase(phrase: &str) -> bool {
@@ -459,7 +459,7 @@ mod tests {
     #[test]
     fn a_recovery_phrase_makes_the_same_two_keys_and_fingerprints_are_short() {
         let phrase = new_recovery_phrase();
-        assert_eq!(phrase.split_whitespace().count(), 24);
+        assert_eq!(phrase.split_whitespace().count(), 12);
         assert!(is_a_recovery_phrase(&phrase));
         let (a, b) = (
             words_of_phrase(&phrase).unwrap(),
