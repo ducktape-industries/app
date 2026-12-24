@@ -1,6 +1,6 @@
 //! The app-wide state every shell draws from, as entities the shell's
 //! layers observe, each written by its own methods and by nothing else:
-//! app-wide, `Known` (the networks this device knows and their rail order);
+//! app-wide, `Known` (the networks this device knows, their rail order and logos);
 //! per network (`Net`), `Session` (its node), `Chain`, `Account` (this device's key and
 //! the account it holds), `Screen` (which launcher step, or the desk),
 //! `Rail` (the programs the network lists), `Notifications`, `Toast`,

@@ -4,6 +4,7 @@
 
 use super::{KnownState, SessionState};
 use crate::backend::{NetworkPlace, NetworkRecord, RecentEndpoint};
+use crate::render::Worn;
 
 /// One network this device reached, with its nodes most recent first.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -14,7 +15,7 @@ pub struct KnownNetwork {
     pub founded: u64,
     /// Its genesis, once one of its nodes reported it.
     pub genesis: Option<[u8; 32]>,
-    pub mark: Option<crate::runtime::pictures::NetworkMark>,
+    pub mark: Worn,
     /// Another network this device knows carries the same name.
     pub shares_its_name: bool,
     /// Its nodes, most recent first; never empty.
@@ -63,7 +64,7 @@ pub fn known_networks(records: &[NetworkRecord]) -> Vec<KnownNetwork> {
             name: record.network.clone(),
             founded: record.founded,
             genesis: record.genesis,
-            mark: None,
+            mark: Worn::Nothing,
             shares_its_name: (records.iter())
                 .filter(|other| other.network == record.network)
                 .count()
@@ -80,10 +81,9 @@ pub fn known_networks(records: &[NetworkRecord]) -> Vec<KnownNetwork> {
 pub fn networks_of(known: &KnownState, state: &SessionState) -> Vec<KnownNetwork> {
     let mut networks = known_networks(&known.networks);
     for network in &mut networks {
-        network.mark = network
-            .genesis
-            .and_then(|key| known.marks.get(&key))
-            .cloned();
+        if let Some(genesis) = &network.genesis {
+            network.mark = known.worn_by(genesis);
+        }
         if network.holds(&state.connected_rpc) {
             network.in_hand = Some(state.connected_rpc.clone());
             network.verifying = state.connected.then_some(state.verify_everything);
@@ -242,19 +242,16 @@ mod tests {
             node("two", "same", 1, Some(2)),
             node("three", "same", 1, Some(1)),
         ]);
-        let picture = crate::runtime::pictures::NetworkMark {
-            digest: [9; 32],
-            network: std::sync::Weak::new(),
-        };
+        let picture = crate::render::NetworkMark::of_shade(9);
         known.marks.insert([1; 32], picture.clone());
         for current in ["one", "two", "three"] {
             let rows = networks_of(&known, &session(current));
-            assert_eq!(rows[0].mark.as_ref(), Some(&picture));
-            assert!(rows[1].mark.is_none());
+            assert_eq!(rows[0].mark, Worn::Logo(picture.clone()));
+            assert_eq!(rows[1].mark, Worn::Nothing);
         }
         known.marks.clear();
         let rows = networks_of(&known, &session("one"));
-        assert!(rows.iter().all(|row| row.mark.is_none()));
+        assert!(rows.iter().all(|row| row.mark == Worn::Nothing));
     }
 
     #[test]

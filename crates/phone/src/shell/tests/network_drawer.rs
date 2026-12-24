@@ -114,6 +114,84 @@ fn home_whose_programs_were_not_read_says_so_and_reads_them_again(cx: &mut TestA
 }
 
 #[gpui_kit::test]
+fn the_app_opens_with_the_logo_it_kept_of_its_network_and_asks_no_node_for_it(
+    cx: &mut TestAppContext,
+) {
+    use ducktape_host::render::NetworkMark;
+    let (root, _, cx) = phone(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(false));
+    let shared = seeded(&root, cx);
+    let node = shared.chain.read_with(cx, |chain, _| chain.node.is_some());
+    assert!(!node, "no node has answered");
+    let wears = |logo: Option<u8>, cx: &mut VisualTestContext| {
+        shared.known.update(cx, |known, cx| {
+            let mut state = known.get().clone();
+            state.unread_marks = logo.is_none().then_some([1; 32]).into_iter().collect();
+            state.marks = (logo.into_iter())
+                .map(|shade| ([1; 32], NetworkMark::of_shade(shade)))
+                .collect();
+            known.seed(state, cx);
+        });
+    };
+    let logos = |cx: &mut VisualTestContext| -> Vec<f32> {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+        frames(cx);
+        cx.update(|window, cx| {
+            ducktape_host::render::draw_frame(window, cx);
+            let scale = window.scale_factor();
+            (window.painted_images().iter())
+                .map(|image| (image.bounds.size.width.as_f32() / scale).round())
+                .collect()
+        })
+    };
+    wears(None, cx);
+    shared.session.update(cx, |session, cx| {
+        let on_it = SessionState {
+            genesis: Some([1; 32]),
+            ..session.get().clone()
+        };
+        session.seed(on_it, cx);
+    });
+    root.update(cx, |root, cx| {
+        root.opening = Some(OpeningMark::new(root.landing.clone()));
+        cx.notify();
+    });
+    assert!(logos(cx).is_empty(), "it is still read");
+    wears(Some(1), cx);
+    assert!(logos(cx).contains(&88.), "over the window");
+
+    shared.rail.update(cx, |rail, cx| {
+        rail.read_off(Roster::unlisted("no route"), cx)
+    });
+    for _ in 0..12 {
+        assert!(!logos(cx).is_empty(), "on its way to the middle");
+    }
+    assert_eq!(logos(cx), [84.], "in the middle");
+    wears(Some(2), cx);
+    assert_eq!(logos(cx), [84.], "the network's new one");
+
+    let listed = |cx: &mut VisualTestContext| {
+        shared.rail.update(cx, |rail, cx| {
+            rail.read_off(Roster::listing(&["home-logo"]), cx)
+        });
+    };
+    listed(cx);
+    for _ in 0..12 {
+        assert!(logos(cx).contains(&84.), "no program has its tile yet");
+    }
+    assert!(root.read_with(cx, |root, _| root.opening.is_some()));
+
+    ducktape_host::runtime::seat_compiled_for_test(&shared.net.network, "home-logo", "Logo", "");
+    listed(cx);
+    for _ in 0..12 {
+        assert!(!logos(cx).is_empty(), "on its way to its place");
+    }
+    assert_eq!(logos(cx), [look::SMALL_BUTTON], "in its place");
+    assert!(root.read_with(cx, |root, _| root.opening.is_none()));
+}
+
+#[gpui_kit::test]
 fn a_node_that_refused_in_use_is_asked_again_from_home(cx: &mut TestAppContext) {
     use ducktape_host::session::Link;
     let (root, _, cx) = phone(cx);

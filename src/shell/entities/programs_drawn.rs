@@ -1,8 +1,9 @@
 //! The programs a window offers to open, derived at the top: the rail's rows and badges, why they
 //! were not read, and how they are drawn. The empty desk and an empty window draw them.
-use super::{Prefs, Rail, Session, Slice};
+use super::{Known, Prefs, Rail, Session, Slice};
 use crate::runtime::{ProgramList, RailRow};
 use ducktape_host::locale::{Tongue, Words};
+use ducktape_host::render::Worn;
 use ducktape_host::session::{Derived, Link, Reads};
 use gpui_kit::{App, AppContext as _, Entity};
 use std::collections::BTreeMap;
@@ -15,11 +16,11 @@ pub(crate) struct ProgramsDrawn {
     pub(crate) list: ProgramList,
     pub(crate) badges: BTreeMap<&'static str, i64>,
     pub(crate) network: String,
+    pub(crate) worn: Worn,
     pub(crate) link: Link,
 }
 
 impl ProgramsDrawn {
-    /// None is listed yet: the app's mark stands in their place.
     pub(crate) fn unlisted(&self) -> bool {
         self.rows.is_empty() && self.list != ProgramList::Read
     }
@@ -35,6 +36,7 @@ impl ProgramsDrawn {
 pub(crate) struct ProgramsSources {
     pub(crate) rail: Entity<Rail>,
     pub(crate) session: Entity<Session>,
+    pub(crate) known: Entity<Known>,
     pub(crate) prefs: Entity<Slice<Prefs>>,
 }
 
@@ -48,6 +50,7 @@ impl ProgramsSources {
             list: rail.list(),
             badges: rail.badges().clone(),
             network: session.network.clone(),
+            worn: reads.read(&self.known).get().worn_in(session),
             link: session.link.clone(),
         }
     }

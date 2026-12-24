@@ -267,6 +267,68 @@ fn the_app_opens_with_its_mark_which_goes_to_the_networks_place_once_its_program
 }
 
 #[gpui_kit::test]
+fn the_app_opens_with_the_logo_it_kept_of_its_network_and_asks_no_node_for_it(
+    cx: &mut TestAppContext,
+) {
+    use crate::runtime::Roster;
+    use crate::shell::layers::tests::{open_app, set_motion};
+    use ducktape_host::render::NetworkMark;
+    const HERE: [u8; 32] = [1; 32];
+    let mut seed = sidebar(&[], &[]);
+    seed.roster = Default::default();
+    seed.session.genesis = Some(HERE);
+    seed.known.networks[0].genesis = Some(HERE);
+    let known = seed.known.clone();
+    seed.known.unread_marks.insert(HERE);
+    let (app, _, view, mut native) = open_app(seed, cx);
+    native.update(|_, cx| cx.set_reduce_motion(false));
+    set_motion(&app, true, &mut native);
+    let logos = |native: &mut VisualTestContext| -> Vec<i32> {
+        let clock = native.executor().clone();
+        clock.advance_clock(std::time::Duration::from_millis(100));
+        native.update(|window, cx| window.simulate_next_frame(cx));
+        native.update(drawn);
+        native.update(|window, _| {
+            let scale = window.scale_factor();
+            let wide = |image: &gpui_kit::PolychromeSprite| image.bounds.size.width.as_f32();
+            let images = window.painted_images();
+            (images.iter())
+                .map(|image| (wide(image) / scale).round() as i32)
+                .collect()
+        })
+    };
+    assert!(logos(&mut native).is_empty(), "it is still read");
+
+    let with_logo = |shade| {
+        let mut known = known.clone();
+        known.marks.insert(HERE, NetworkMark::of_shade(shade));
+        known
+    };
+    app.known
+        .update(&mut native, |it, cx| it.seed(with_logo(1), cx));
+    assert!(logos(&mut native).contains(&88), "over the window");
+    (app.rail).update(&mut native, |rail, cx| {
+        rail.read_off(Roster::unlisted("no route"), cx)
+    });
+    for _ in 0..12 {
+        assert!(!logos(&mut native).is_empty(), "on its way to the middle");
+    }
+    assert_eq!(logos(&mut native), [84], "in the middle");
+    app.known
+        .update(&mut native, |it, cx| it.seed(with_logo(2), cx));
+    assert_eq!(logos(&mut native), [84], "the network's new one");
+
+    (app.rail).update(&mut native, |rail, cx| {
+        rail.read_off(Roster::listing(&["side-chat"]), cx)
+    });
+    for _ in 0..12 {
+        assert!(!logos(&mut native).is_empty(), "on its way to its place");
+    }
+    assert_eq!(logos(&mut native), [36], "in its place");
+    assert!(!native.update(|_, cx| view.read(cx).opens()));
+}
+
+#[gpui_kit::test]
 fn the_desk_and_the_dot_follow_the_sidebar(cx: &mut TestAppContext) {
     use crate::backend::Layout;
     let (view, mut native) = open(sidebar(&[], &[]), cx);

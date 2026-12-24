@@ -1,13 +1,14 @@
-//! The app's own mark as both shells stand it in the middle of a screen that has nothing to show, always still, over
-//! why the network cannot be reached, its own place outlined and empty meanwhile; and the breath a network's mark takes
-//! in its place while the network is asked for. Its shapes are `assets/icon.svg`'s, painted in the file's units.
+//! The app's own mark, its shapes `assets/icon.svg`'s; the mark both shells stand in the middle of a screen that has
+//! nothing to show, the network's logo or the app's mark, always still, over why the network cannot be reached, its own
+//! place outlined and empty meanwhile; and the breath a network's mark takes in its place while the network is asked for.
+use super::network_mark::{Worn, worn_mark};
 use super::opening::Landing;
 use crate::a11y;
 use gpui_kit::accesskit::Live;
 use gpui_kit::{
     AnyElement, App, Bounds, Div, Hsla, InteractiveElement as _, IntoElement as _, MotionRound,
     PaintMotion, PaintPose, ParentElement as _, PathBuilder, Pixels, PlayedExt as _, Role,
-    Stateful, Styled as _, Window, canvas, div, fill, point, px, rgb,
+    Stateful, Styled as _, Window, div, fill, point, px, rgb,
 };
 use std::rc::Rc;
 use std::time::Duration;
@@ -36,13 +37,13 @@ const OVER_THE_WORDS: f32 = 28.;
 const BREATH: Duration = Duration::from_millis(2400);
 const BREATH_DEEP: f32 = 0.045;
 
-/// The mark, still, over `words` where there are any, and heard as `said`.
 pub fn mark_in_the_middle(
     said: crate::locale::Words,
     words: Option<AnyElement>,
+    worn: &Worn,
     landing: &Landing,
 ) -> Stateful<Div> {
-    let mark = app_mark(px(IN_THE_MIDDLE))
+    let mark = worn_mark(worn.clone(), px(IN_THE_MIDDLE))
         .debug_selector(|| "app-mark".to_owned())
         .child(landing.in_the_middle());
     let under = words.map(|words| {
@@ -90,16 +91,8 @@ pub fn mark_place(side: Pixels, line: Hsla) -> Div {
         .border_color(line)
 }
 
-fn app_mark(side: Pixels) -> Div {
-    let painted = canvas(
-        |_, _, _| (),
-        |at, (), window, _| paint_mark(at, 1., 1., window),
-    );
-    div().size(side).flex_none().child(painted.size_full())
-}
-
-pub(super) fn paint_mark(tile: Bounds<Pixels>, drawn_out: f32, shown: f32, window: &mut Window) {
-    let [yellow, ink] = [YELLOW, INK].map(|ink| Hsla::from(rgb(ink)).opacity(shown));
+pub(super) fn paint_mark(tile: Bounds<Pixels>, drawn_out: f32, window: &mut Window) {
+    let [yellow, ink] = [YELLOW, INK].map(|ink| Hsla::from(rgb(ink)));
     let corner = tile.size.width * (CORNER / TILE);
     window.paint_quad(fill(tile, yellow).corner_radii(corner));
     let unit = tile.size.width / TILE;
@@ -148,7 +141,7 @@ mod tests {
     use gpui_kit::{Context, Render, TestAppContext};
 
     enum Shows {
-        InTheMiddle { why: bool },
+        InTheMiddle { why: bool, worn: Worn },
         InItsPlace,
     }
 
@@ -158,14 +151,15 @@ mod tests {
             window: &mut Window,
             cx: &mut Context<Self>,
         ) -> impl gpui_kit::IntoElement {
-            let shown = match *self {
-                Shows::InTheMiddle { why } => {
+            let shown = match self {
+                Shows::InTheMiddle { why, worn } => {
                     let said = crate::locale::Tongue::English.says("Connecting", "연결하는 중");
                     let words = why.then(|| div().child("why").into_any_element());
-                    mark_in_the_middle(said, words, &Landing::default()).into_any_element()
+                    mark_in_the_middle(said, words, worn, &Landing::default()).into_any_element()
                 }
                 Shows::InItsPlace => {
-                    breathing(app_mark(px(36.)).into_any_element(), true, window, cx)
+                    let mark = worn_mark(Worn::Nothing, px(36.)).into_any_element();
+                    breathing(mark, true, window, cx)
                 }
             };
             div().size_full().child(shown)
@@ -180,7 +174,10 @@ mod tests {
         cx.update(|cx| cx.set_reduce_motion(false));
         let (shows, cx) = cx.add_window_view(|_, _| Shows::InItsPlace);
         cx.update(|window, _| window.activate_window());
-        let mut moves = |what: Shows| {
+        let pictures = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|window, _| window.painted_images().len())
+        };
+        let moves = |what: Shows, cx: &mut gpui_kit::VisualTestContext| {
             shows.update(cx, |shows, cx| {
                 *shows = what;
                 cx.notify();
@@ -190,9 +187,15 @@ mod tests {
             cx.executor().advance_clock(Duration::from_millis(300));
             cx.update(|window, cx| window.simulate_motion(cx))
         };
-        assert!(moves(Shows::InItsPlace));
-        for why in [false, true] {
-            assert!(!moves(Shows::InTheMiddle { why }), "over words: {why}");
+        assert!(moves(Shows::InItsPlace, cx));
+        let logo = Worn::Logo(super::super::NetworkMark::of_shade(1));
+        for (worn, shown) in [(Worn::Nothing, 0), (logo, 1)] {
+            for why in [false, true] {
+                let worn = worn.clone();
+                let moved = moves(Shows::InTheMiddle { why, worn }, cx);
+                assert!(!moved, "over words: {why}");
+                assert_eq!(pictures(cx), shown, "the network's logo in the middle");
+            }
         }
     }
 

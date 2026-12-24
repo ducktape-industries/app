@@ -343,6 +343,7 @@ pub struct Session {
     join_choice: Option<(String, bool)>,
     attempt_choice: Option<bool>,
     tried: Option<Tried>,
+    mark_before_the_status: Option<(u64, Option<[u8; 32]>)>,
 }
 
 impl EventEmitter<SessionEvent> for Session {}
@@ -397,6 +398,7 @@ impl Session {
             join_choice: None,
             attempt_choice: None,
             tried: None,
+            mark_before_the_status: None,
         }
     }
 
@@ -1431,6 +1433,9 @@ impl Session {
                 cx,
             );
         });
+        if let Some((connection, picture)) = self.mark_before_the_status.take() {
+            self.network_mark(connection, picture, cx);
+        }
     }
 
     fn start_follow(&mut self, ask_first: bool, cx: &mut Context<Self>) {
@@ -1812,15 +1817,16 @@ impl Session {
     }
 
     pub(super) fn network_mark(
-        &self,
+        &mut self,
         connection: u64,
         picture: Option<[u8; 32]>,
-        cx: &mut gpui_kit::App,
+        cx: &mut Context<Self>,
     ) {
         if !self.network.still_connected(connection) {
             return;
         }
         let Some(node) = &self.chain.read(cx).node else {
+            self.mark_before_the_status = Some((connection, picture));
             return;
         };
         let genesis = node.genesis;
@@ -1944,6 +1950,33 @@ mod verification_tests {
             session.set_verification(false, cx);
             assert!(!backend::load_verification(chain, origin));
             assert!(!session.get().verify_everything);
+        });
+    }
+}
+
+#[cfg(test)]
+mod mark_tests {
+    use super::*;
+    use crate::render::{NetworkMark, Worn};
+    use gpui_kit::TestAppContext;
+
+    #[gpui_kit::test]
+    fn a_logo_named_before_the_nodes_status_is_taken_with_it(cx: &mut TestAppContext) {
+        let session = cx.update(super::super::tests::session);
+        let status = super::super::tests::status(7);
+        let logo = NetworkMark::of_shade(1);
+        let worn = |session: &Session, cx: &gpui_kit::App| {
+            session.known.read(cx).get().worn_by(&status.genesis)
+        };
+        session.update(cx, |session, cx| {
+            let connection = session.network.on_a_node();
+            let mut known = super::super::KnownState::default();
+            known.marks.insert(status.genesis, logo.clone());
+            (session.known).update(cx, |it, cx| it.seed(known, cx));
+            session.network_mark(connection, None, cx);
+            assert_eq!(worn(session, cx), Worn::Logo(logo.clone()));
+            session.apply_status(&status, cx);
+            assert_eq!(worn(session, cx), Worn::Nothing);
         });
     }
 }

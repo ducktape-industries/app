@@ -19,7 +19,6 @@ use std::collections::BTreeMap;
 #[derive(Clone, PartialEq)]
 pub(crate) struct NetworkTile {
     pub(crate) network: KnownNetwork,
-    /// The app's mark stands in the middle of the desk, and this place waits for it.
     pub(crate) awaits_the_mark: bool,
     /// The app reaches for it again: its mark breathes.
     pub(crate) reached_for: bool,

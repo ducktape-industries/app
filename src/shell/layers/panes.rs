@@ -10,7 +10,7 @@
 //! when what it shows does. A bare desk is its words (`EmptyPane`) and the
 //! figure over their well, each cached on its own. While the network's
 //! programs could not be read, the panes that show one are left out and the
-//! desk stands the app's mark in their place, over why; the desk keeps them,
+//! desk stands the network's mark in their place, over why; the desk keeps them,
 //! so they are back once a read lists them.
 //!
 //! Where panes sit, stack and which has the keys is the window's `Desk`

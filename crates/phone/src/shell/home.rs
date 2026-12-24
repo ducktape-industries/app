@@ -86,10 +86,11 @@ pub fn name_of(row: &RailRow) -> String {
 /// the roster's order (the desktop rail's), none privileged: what opens
 /// (Home's grid leaves out the ones still on their way).
 pub fn listed(rows: &[RailRow]) -> Vec<RailRow> {
-    rows.iter()
-        .filter(|row| row.ships == Ships::View && row.door == Door::Rail)
-        .cloned()
-        .collect()
+    rows.iter().filter(|row| has_a_tile(row)).cloned().collect()
+}
+
+fn has_a_tile(row: &RailRow) -> bool {
+    row.ships == Ships::View && row.door == Door::Rail
 }
 
 /// `program`'s row, while the network lists it.
@@ -603,16 +604,6 @@ fn who_and_how_many(
     Words::joined(me.into_iter().chain(programs), " · ")
 }
 
-/// Home: the network's name over who reads and how many programs it
-/// lists, a magnifier that opens the filter; then, while some program has
-/// news, those programs' tiles under "New"; then every program the filter
-/// answers in the roster's order, four across, under "Programs on this
-/// network". New repeats a tile, it never moves one, so the grid's places
-/// stay put. A tile comes once its program's code is read, and the host
-/// shows every program a roster read read at once, so they come together;
-/// while none is there and programs are still on their way, the app's own mark
-/// stands alone in the body, over why there is none once they could not be read.
-/// While a `run` is on, the caption counts it.
 pub fn home(
     shown: Shown,
     run: &Run,
@@ -685,7 +676,8 @@ pub fn home(
                 None => t.says("Connecting", "연결하는 중"),
             };
             let words = why.map(|why| why_not_listed(why, palette, cx));
-            let mark = ducktape_host::render::mark_in_the_middle(said, words, &shown.landing);
+            let (worn, landing) = (&heading.mark, &shown.landing);
+            let mark = ducktape_host::render::mark_in_the_middle(said, words, worn, landing);
             body.flex().flex_col().child(mark)
         }
     };
@@ -1386,6 +1378,10 @@ fn waits(rail: &[RailRow]) -> bool {
         .iter()
         .any(|row| row.coming() && row.door == Door::Rail);
     rail.is_empty() || coming
+}
+
+pub(super) fn waits_for_its_first_tile(rail: &[RailRow]) -> bool {
+    waits(rail) && !rail.iter().any(has_a_tile)
 }
 
 #[cfg(test)]

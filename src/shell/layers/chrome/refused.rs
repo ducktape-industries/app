@@ -427,7 +427,7 @@ mod tests {
             name: name.into(),
             founded: 1,
             genesis: None,
-            mark: None,
+            mark: ducktape_host::render::Worn::Nothing,
             shares_its_name: false,
             nodes: Vec::new(),
             in_hand: None,

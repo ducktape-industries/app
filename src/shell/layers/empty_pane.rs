@@ -3,7 +3,7 @@
 //! one: the desk itself while no window is on it (a figure, which `PaneLayer`
 //! draws over the well laid out here, and either why
 //! the network has nothing to open or the ways to open something; until its
-//! programs are read, the app's own mark alone, over why and Try again once
+//! programs are read, its logo or the app's mark alone, over why and Try again once
 //! they could not be), and an empty window on the desk (one field that finds
 //! a program to open in it).
 
@@ -321,7 +321,9 @@ impl EmptyPane {
             None => t.says("Connecting", "연결하는 중"),
         };
         let words = why.map(|why| self.why_unread(why, ink, t));
-        ducktape_host::render::mark_in_the_middle(said, words, &self.landing).into_any_element()
+        let worn = &programs.worn;
+        ducktape_host::render::mark_in_the_middle(said, words, worn, &self.landing)
+            .into_any_element()
     }
 
     fn why_unread(&self, (why, next): (Words, Words), ink: &Ink, t: Tongue) -> AnyElement {

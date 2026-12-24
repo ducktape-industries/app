@@ -57,43 +57,34 @@ pub struct Origin {
     pub program: &'static str,
 }
 
-#[derive(Clone, Debug)]
-pub struct NetworkMark {
-    pub(crate) digest: [u8; 32],
-    pub(crate) network: std::sync::Weak<super::Network>,
+pub(crate) fn kept_logo(digest: [u8; 32]) -> Read {
+    answered(async move {
+        let id = abi::BlobId::Sha256(digest);
+        logo_within(crate::backend::blobs::already_kept(&id).await)
+    })
 }
 
-impl PartialEq for NetworkMark {
-    fn eq(&self, other: &Self) -> bool {
-        self.digest == other.digest && self.network.ptr_eq(&other.network)
-    }
+pub(crate) fn logo_of(network: &Arc<super::Network>, digest: [u8; 32]) -> Read {
+    use crate::backend::blobs::{already_kept, kept_bytes};
+    let on = super::roster::On::of(network);
+    answered(async move {
+        let id = abi::BlobId::Sha256(digest);
+        let read = on.asked(|client| async move {
+            match client {
+                Some(client) => kept_bytes(&client, &id).await.map(|(body, _)| body),
+                None => already_kept(&id).await.map_err(|fetch| match fetch {
+                    Fetch::NotHeld => Fetch::Unreachable(noded_client::words::no_node()),
+                    fetch => fetch,
+                }),
+            }
+        });
+        logo_within(read.await)
+    })
 }
 
-impl Eq for NetworkMark {}
-
-impl NetworkMark {
-    pub(crate) fn origin(&self) -> Option<u64> {
-        self.network.upgrade().map(|network| network.id)
-    }
-
-    pub(crate) fn read(&self) -> Read {
-        let id = abi::BlobId::Sha256(self.digest);
-        let on = super::roster::On::weak(self.network.clone());
-        answered(async move {
-            let bytes = on
-                .asked(|client| async move {
-                    match client {
-                        Some(client) => crate::backend::blobs::kept_bytes(&client, &id)
-                            .await
-                            .map(|(body, _)| body),
-                        None => crate::backend::blobs::already_kept(&id).await,
-                    }
-                })
-                .await
-                .map_err(|fetch| fetch.said())?;
-            joined_within(&[bytes], crate::backend::memory_bounds().picture_bytes)
-        })
-    }
+fn logo_within(read: Result<Blob, Fetch>) -> Result<Vec<u8>, Phrase> {
+    let bytes = read.map_err(|fetch| fetch.said())?;
+    joined_within(&[bytes], crate::backend::memory_bounds().picture_bytes)
 }
 
 #[derive(Clone)]
@@ -485,13 +476,9 @@ mod tests {
         let network = super::super::Network::new();
         let seat = crate::backend::KeySeats::default().of("pictures#1", "pictures");
         let reader = PictureReader::on(&network, "pictures-again");
-        let mark = NetworkMark {
-            digest: [0x5c; 32],
-            network: Arc::downgrade(&network),
-        };
         let reads: [&dyn Fn() -> Read; 2] = [
             &|| reader.read(vec![abi::BlobId::Sha256([0x5b; 32])]),
-            &|| mark.read(),
+            &|| logo_of(&network, [0x5c; 32]),
         ];
         for read in reads {
             let (gone, gone_asked) = hanging_up();
@@ -503,6 +490,18 @@ mod tests {
             asked(&next_asked, "the node it moved to");
             drop(reading);
         }
+    }
+
+    #[test]
+    fn a_logo_asked_for_on_no_node_is_read_off_the_first_the_app_is_on() {
+        use crate::runtime::roster::{asked, hanging_up};
+        let network = super::super::Network::new();
+        let seat = crate::backend::KeySeats::default().of("pictures#1", "pictures");
+        let reading = logo_of(&network, [0x5e; 32]);
+        let (node, node_asked) = hanging_up();
+        rt::task::handle().block_on(async { network.take(&node, &seat, false) });
+        asked(&node_asked, "the first node it is on");
+        drop(reading);
     }
 
     fn vector(hash: u64, bytes: Option<Vec<u8>>) -> wire::Node {

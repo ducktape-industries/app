@@ -5,8 +5,8 @@
 //! the node's breath (`StatusDot`). Before the desk the console draws its
 //! launcher screen (`LauncherLayer`) and the figure over the well that
 //! screen lays out. What the window says (`Notices`) stands over the desk or
-//! the launcher, which begins under it. The console the app opens with has the
-//! app's mark over it, on its way to where it stands (`render::OpeningMark`).
+//! the launcher, which begins under it. The console the app opens with has its
+//! network's logo, or the app's mark, over it, on its way to where it stands (`render::OpeningMark`).
 //! Every cached layer under it hits while nothing it observes moved (P6):
 //! a change of the dot draws the dot, this root and the thin uncached views
 //! under it (the chrome, the pane layer, the pane views), and no cached
@@ -319,6 +319,7 @@ impl Render for WindowRoot {
         let opening = OpeningMark::over(
             &mut self.opening,
             drawn.mark,
+            &drawn.worn,
             ink.bg,
             drawn.motion,
             window,

@@ -8,9 +8,8 @@ use crate::shell::entities::{NetworkTile, Overlay, Popover};
 use crate::shell::ink::{Ink, mono, sans};
 use ducktape_host::locale::{Tongue, Words};
 use ducktape_host::motion::{self, Curve};
-use ducktape_host::render::{breathing, mark_place, network_mark};
+use ducktape_host::render::{Worn, breathing, mark_place, network_mark};
 use ducktape_host::runtime::notify::OpensIn;
-use ducktape_host::runtime::pictures::NetworkMark;
 use ducktape_host::session::{KnownNetwork, NetworkAction, SWITCHER_TAIL, Surface};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -35,7 +34,7 @@ const HOPS: [(Duration, f32); 2] = [
 struct DraggedTile {
     node: String,
     letter: SharedString,
-    picture: Option<NetworkMark>,
+    picture: Worn,
     fill: Hsla,
     glyph: Hsla,
 }
@@ -49,7 +48,7 @@ impl Render for DraggedTile {
             .justify_center()
             .text_color(self.glyph)
             .child(network_mark(
-                self.picture.as_ref(),
+                &self.picture,
                 px(TILE),
                 div().bg(self.fill).child(self.letter.clone()),
             ))
@@ -77,7 +76,7 @@ pub(super) fn worn(network: &KnownNetwork, ink: &Ink) -> Div {
         .items_center()
         .justify_center()
         .text_color(ink.bg)
-        .child(network_mark(network.mark.as_ref(), px(TILE), initial))
+        .child(network_mark(&network.mark, px(TILE), initial))
 }
 
 fn tile_group(at: usize) -> SharedString {
@@ -225,7 +224,7 @@ impl Chrome {
                 .bg(inks(tile, ink).0)
                 .group_hover(tile_group(at), move |style| style.bg(bg))
                 .child(letter_of(&network.name));
-            return network_mark(network.mark.as_ref(), px(TILE), initial);
+            return network_mark(&network.mark, px(TILE), initial);
         }
         let mark = worn(network, ink).into_any_element();
         let mark = breathing(mark, tile.reached_for && drawn.motion, window, cx);

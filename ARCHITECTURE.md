@@ -413,20 +413,35 @@ line in the log. It holds why, said once, in a sentence a person can act on
 (`Failure::said`, `ProgramList::why`), of the network they know; the
 transport's own words go to the log. That a network is away is said once.
 
-The window the app opens with has the app's own mark over it, in the middle,
-while what this device kept of the network's programs is read
-(`Roster::recalls`), which asks no node. Then the screen is uncovered under it
+What a network wears is its logo, or, where none is known of it, the app's own
+mark over a window and in its middle and a letter in the network's place
+(`Worn`, `crates/host/src/render/network_mark.rs`). `Known`
+(`crates/host/src/session/known.rs`) alone owns the logo: its digest in the
+network's record, its file among the blobs this device keeps, and it decoded,
+in memory, at every size it is drawn, so whatever draws it has it in that very
+frame. As the app starts the kept files are read off the UI thread, and no node
+is asked. The network's profile names its logo on each connection
+(`Session::network_mark`); another than the one shown takes its place, and is
+kept, only once it is read and decoded, so no letter and no blank comes between
+the two, and one that cannot be read leaves the last where it is.
+
+The window the app opens with has that mark over it, of the network it opens on,
+in the middle, while what this device kept of the network's programs is read
+(`Roster::recalls`), which asks no node; it is covered, with no mark, until that
+network's kept logo is read. Then the screen is uncovered under it
 from the top down, so its rows come one after another whatever program draws
 them, and the mark goes to where the mark stands in that screen (`MarkStands`,
 `crates/host/src/render/opening.rs`): the network's tile on the rail or in the
-phone's header where programs are listed, or the middle of a screen that waits
-for the node, which it leaves for that tile once they are listed. What wears
-the mark says where (`Landing`). Only the drawing takes time: the screen takes
-presses from the frame it is there, whether the node answers or not, and nothing
-waits for the mark.
+phone's header where programs are listed, or the middle of a screen that has
+nothing to show yet: one that waits for the node, or the phone's Home until its
+first program's tile is there. From the middle it goes to that place then. What
+wears the mark says where (`Landing`). It is one mark all the way: a logo that lands
+while it is on its way shows where it comes to rest. Only the drawing takes
+time: the screen takes presses from the frame it is there, whether the node
+answers or not, and nothing waits for the mark.
 
-While no program is listed yet, the app's own mark stands in the programs'
-place, in the middle of the desk or of the phone's Home
+While no program is listed yet, the same mark stands in the programs' place, in
+the middle of the desk or of the phone's Home
 (`crates/host/src/render/app_mark.rs`). It never moves there. It stands alone
 while the app waits for the first read, or for the one a person asked for with
 Try again (`ProgramList::Coming`, `ProgramList::AskedAgain`), and over why and

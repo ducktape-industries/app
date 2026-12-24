@@ -1,36 +1,55 @@
 //! The networks this device knows, one owner for the app: a record per chain (`backend::networks`)
-//! in the order they stand on the rail, as prefs.json keeps them. Every write of them reaches
-//! `Known`, whichever thread made it, and every list of networks reads it.
+//! in the order they stand on the rail, as prefs.json keeps them, and each one's logo as it is shown.
+//! Every write of them reaches `Known`, whichever thread made it, and every list of networks reads it.
 
+use super::SessionState;
 use crate::backend;
-use crate::locale::{Both, Phrase};
-use crate::runtime::{Network, pictures::NetworkMark};
-use gpui_kit::Context;
-use std::collections::BTreeMap;
-use std::sync::{Arc, Weak};
+use crate::locale::{Both, Phrase, Tongue};
+use crate::render::{NetworkMark, Worn};
+use crate::runtime::{Network, pictures};
+use gpui_kit::{App, Context, Task};
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 const UNNAMED: Both<&str> = Both::new("the node", "이 노드");
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct KnownState {
     pub networks: Vec<backend::NetworkRecord>,
-    /// Each network's picture by its genesis, with the network it is read from while one is held.
     pub marks: BTreeMap<[u8; 32], NetworkMark>,
+    pub unread_marks: BTreeSet<[u8; 32]>,
 }
 
 impl KnownState {
     pub fn load() -> Self {
-        let networks = backend::networks();
-        let marks = (networks.iter())
-            .filter_map(|record| {
-                let mark = NetworkMark {
-                    digest: record.picture?,
-                    network: Weak::new(),
-                };
-                Some((record.genesis?, mark))
-            })
-            .collect();
-        Self { networks, marks }
+        Self {
+            networks: backend::networks(),
+            ..Self::default()
+        }
+    }
+
+    fn kept_logos(&self) -> Vec<([u8; 32], [u8; 32])> {
+        (self.networks.iter())
+            .filter_map(|record| Some((record.genesis?, record.picture?)))
+            .collect()
+    }
+
+    fn knows(&self, genesis: &[u8; 32]) -> bool {
+        (self.networks.iter()).any(|record| record.genesis.as_ref() == Some(genesis))
+    }
+
+    pub(super) fn worn_by(&self, genesis: &[u8; 32]) -> Worn {
+        match self.marks.get(genesis) {
+            Some(logo) => Worn::Logo(logo.clone()),
+            None if self.unread_marks.contains(genesis) => Worn::Unread,
+            None => Worn::Nothing,
+        }
+    }
+
+    pub fn worn_in(&self, session: &SessionState) -> Worn {
+        let reached_for = || self.record_at(&session.reaching)?.genesis;
+        let network = session.genesis.or_else(reached_for);
+        network.map_or(Worn::Nothing, |genesis| self.worn_by(&genesis))
     }
 
     /// The nodes this device reached, most recent first.
@@ -56,9 +75,11 @@ impl KnownState {
 
     /// The account this device last held on the network of the node at `url`.
     pub(super) fn account_at(&self, url: &str) -> Option<u64> {
-        (self.networks.iter())
-            .find(|record| record.nodes.iter().any(|node| node.url == url))
-            .and_then(|record| record.account)
+        self.record_at(url)?.account
+    }
+
+    fn record_at(&self, url: &str) -> Option<&backend::NetworkRecord> {
+        (self.networks.iter()).find(|record| record.nodes.iter().any(|node| node.url == url))
     }
 
     fn of_chain(&self, chain: &str) -> Option<&backend::NetworkRecord> {
@@ -104,6 +125,25 @@ impl KnownState {
 pub struct Known {
     state: KnownState,
     moves: u64,
+    new_marks: BTreeMap<[u8; 32], Task<()>>,
+}
+
+fn drawn(digest: [u8; 32], read: pictures::Read, cx: &App) -> Task<Option<NetworkMark>> {
+    cx.background_executor().spawn(async move {
+        let decoded = read.await.and_then(|bytes| {
+            let unfit = "the picture does not decode within the device's picture memory setting";
+            NetworkMark::decoded(digest, &bytes).ok_or_else(|| Phrase::as_is(unfit))
+        });
+        let undrawn = |why: &Phrase| {
+            tracing::warn!(
+                target: "ducktape::app",
+                reason = "network_logo_unread",
+                error = %why.of(Tongue::English),
+                "a network's logo did not read or decode"
+            );
+        };
+        decoded.inspect_err(undrawn).ok()
+    })
 }
 
 impl Known {
@@ -120,7 +160,41 @@ impl Known {
         let moves = backend::network_moves::count();
         let state = KnownState::load();
         tend_reach(&state);
-        Self { state, moves }
+        let kept = state.kept_logos();
+        let mut known = Self {
+            state,
+            moves,
+            new_marks: BTreeMap::new(),
+        };
+        for (genesis, digest) in kept {
+            known.recall(genesis, digest, pictures::kept_logo(digest), cx);
+        }
+        known
+    }
+
+    fn recall(
+        &mut self,
+        genesis: [u8; 32],
+        digest: [u8; 32],
+        read: pictures::Read,
+        cx: &mut Context<Self>,
+    ) {
+        self.state.unread_marks.insert(genesis);
+        let drawn = drawn(digest, read, cx);
+        cx.spawn(async move |this, cx| {
+            let logo = drawn.await;
+            let _ = this.update(cx, |known, cx| {
+                let still_unread = known.state.unread_marks.remove(&genesis);
+                if !still_unread {
+                    return;
+                }
+                if let Some(logo) = logo {
+                    known.state.marks.insert(genesis, logo);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     pub fn get(&self) -> &KnownState {
@@ -187,24 +261,47 @@ impl Known {
         picture: Option<[u8; 32]>,
         cx: &mut Context<Self>,
     ) {
-        let next = picture.map(|digest| NetworkMark {
-            digest,
-            network: Arc::downgrade(network),
+        self.new_marks.remove(&genesis);
+        let shown = self.state.marks.get(&genesis).map(NetworkMark::digest);
+        match picture {
+            None => self.show(genesis, None, cx),
+            Some(digest) if shown == Some(digest) => {}
+            Some(digest) => self.bring(genesis, digest, pictures::logo_of(network, digest), cx),
+        }
+    }
+
+    fn bring(
+        &mut self,
+        genesis: [u8; 32],
+        digest: [u8; 32],
+        read: pictures::Read,
+        cx: &mut Context<Self>,
+    ) {
+        let drawn = drawn(digest, read, cx);
+        let coming = cx.spawn(async move |this, cx| {
+            if let Some(logo) = drawn.await {
+                let _ = this.update(cx, |known, cx| known.show(genesis, Some(logo), cx));
+            }
         });
-        let was = self.state.marks.get(&genesis);
-        if was == next.as_ref() {
+        self.new_marks.insert(genesis, coming);
+    }
+
+    fn show(&mut self, genesis: [u8; 32], logo: Option<NetworkMark>, cx: &mut Context<Self>) {
+        let digest = logo.as_ref().map(NetworkMark::digest);
+        let record = (self.state.networks.iter()).find(|record| record.genesis == Some(genesis));
+        if record.and_then(|record| record.picture) != digest {
+            backend::note_picture(&genesis, digest);
+        }
+        let was_unread = self.state.unread_marks.remove(&genesis);
+        if !was_unread && self.state.marks.get(&genesis) == logo.as_ref() {
             return;
         }
-        if was.map(|mark| mark.digest) != picture {
-            backend::note_picture(&genesis, picture);
-        }
-        match next {
-            Some(mark) => {
-                self.state.marks.insert(genesis, mark);
-            }
-            None => {
-                self.state.marks.remove(&genesis);
-            }
+        let was = match logo {
+            Some(logo) => self.state.marks.insert(genesis, logo),
+            None => self.state.marks.remove(&genesis),
+        };
+        if let Some(was) = was {
+            was.let_go(cx);
         }
         cx.notify();
     }
@@ -218,11 +315,15 @@ impl Known {
         self.moves = moves;
         let mut next = KnownState::load();
         tend_reach(&next);
-        for (genesis, mark) in &mut next.marks {
-            let last = self.state.marks.get(genesis);
-            if let Some(last) = last.filter(|last| last.digest == mark.digest) {
-                mark.network = last.network.clone();
-            }
+        let (marks, left): (BTreeMap<_, _>, BTreeMap<_, _>) =
+            (self.state.marks.clone().into_iter()).partition(|(genesis, _)| next.knows(genesis));
+        next.unread_marks = (self.state.unread_marks.iter().copied())
+            .filter(|genesis| next.knows(genesis))
+            .collect();
+        next.marks = marks;
+        self.new_marks.retain(|genesis, _| next.knows(genesis));
+        for logo in left.into_values() {
+            logo.let_go(cx);
         }
         if next != self.state {
             self.state = next;
@@ -244,3 +345,125 @@ fn tend_reach(known: &KnownState) {
 
 #[cfg(not(feature = "reach"))]
 fn tend_reach(_: &KnownState) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use futures::channel::oneshot;
+    use gpui_kit::{AppContext as _, Entity, TestAppContext};
+
+    const NETWORK: [u8; 32] = [1; 32];
+    const NODE: &str = "http://127.0.0.1:1";
+    const SQUARE: &[u8] =
+        br#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><path d="M0 0h8v8H0z"/></svg>"#;
+
+    fn on_the_network() -> SessionState {
+        SessionState {
+            genesis: Some(NETWORK),
+            ..SessionState::default()
+        }
+    }
+
+    fn known(cx: &mut TestAppContext) -> Entity<Known> {
+        let state = KnownState::reached(vec![backend::RecentEndpoint {
+            url: NODE.into(),
+            genesis: Some(NETWORK),
+            ..backend::RecentEndpoint::default()
+        }]);
+        cx.new(|_| Known {
+            state,
+            moves: backend::network_moves::count(),
+            new_marks: BTreeMap::new(),
+        })
+    }
+
+    fn on_its_way() -> (oneshot::Sender<Result<Vec<u8>, Phrase>>, pictures::Read) {
+        let (lands, read) = oneshot::channel();
+        (lands, Box::pin(async { read.await.expect("it lands") }))
+    }
+
+    fn worn(known: &Entity<Known>, cx: &mut TestAppContext) -> Worn {
+        cx.run_until_parked();
+        known.read_with(cx, |known, _| known.get().worn_in(&on_the_network()))
+    }
+
+    fn logo(digest: [u8; 32]) -> Worn {
+        Worn::Logo(NetworkMark::decoded(digest, SQUARE).expect("a square is drawn"))
+    }
+
+    #[gpui_kit::test]
+    fn a_logo_is_worn_until_the_next_is_read_and_never_gives_way_to_nothing(
+        cx: &mut TestAppContext,
+    ) {
+        let known = known(cx);
+        let (first, second, third) = ([1; 32], [2; 32], [3; 32]);
+        let (kept, read) = on_its_way();
+        known.update(cx, |known, cx| known.recall(NETWORK, first, read, cx));
+        assert_eq!(worn(&known, cx), Worn::Unread);
+        kept.send(Ok(SQUARE.to_vec())).unwrap();
+        assert_eq!(worn(&known, cx), logo(first));
+
+        let (changed, read) = on_its_way();
+        known.update(cx, |known, cx| known.bring(NETWORK, second, read, cx));
+        assert_eq!(worn(&known, cx), logo(first), "the next is still read");
+        changed.send(Ok(SQUARE.to_vec())).unwrap();
+        assert_eq!(worn(&known, cx), logo(second));
+
+        for unread in [Err(Phrase::as_is("no node")), Ok(b"no picture".to_vec())] {
+            let (failed, read) = on_its_way();
+            known.update(cx, |known, cx| known.bring(NETWORK, third, read, cx));
+            failed.send(unread).unwrap();
+            assert_eq!(worn(&known, cx), logo(second), "one that cannot be drawn");
+        }
+        known.update(cx, |known, cx| known.show(NETWORK, None, cx));
+        assert_eq!(worn(&known, cx), Worn::Nothing, "the network has none now");
+    }
+
+    #[gpui_kit::test]
+    fn what_the_network_says_stands_over_what_was_kept_and_read_after_it(cx: &mut TestAppContext) {
+        let known = known(cx);
+        let (none, newer) = (None, Some([2; 32]));
+        for said in [none, newer] {
+            let (kept, read) = on_its_way();
+            known.update(cx, |known, cx| known.recall(NETWORK, [1; 32], read, cx));
+            let says = said.and_then(|digest| NetworkMark::decoded(digest, SQUARE));
+            known.update(cx, |known, cx| known.show(NETWORK, says, cx));
+            kept.send(Ok(SQUARE.to_vec())).unwrap();
+            assert_eq!(worn(&known, cx), said.map_or(Worn::Nothing, logo));
+        }
+    }
+
+    #[gpui_kit::test]
+    fn the_network_the_app_reaches_for_is_known_by_its_node(cx: &mut TestAppContext) {
+        let known = known(cx);
+        known.update(cx, |known, cx| {
+            known.show(NETWORK, Some(NetworkMark::of_shade(1)), cx)
+        });
+        let reaching = |url: &str| SessionState {
+            reaching: url.into(),
+            ..SessionState::default()
+        };
+        known.read_with(cx, |known, _| {
+            let worn = |url| known.get().worn_in(&reaching(url));
+            assert_eq!(worn(NODE), Worn::Logo(NetworkMark::of_shade(1)));
+            assert_eq!(worn("http://127.0.0.1:2"), Worn::Nothing);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_network_with_a_kept_logo_is_unread_as_the_app_starts(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        backend::note_endpoint(
+            backend::RecentEndpoint {
+                url: NODE.into(),
+                genesis: Some(NETWORK),
+                ..backend::RecentEndpoint::default()
+            },
+            None,
+        );
+        backend::note_picture(&NETWORK, Some([9; 32]));
+        let known = cx.update(|cx| cx.new(Known::load));
+        let worn = known.read_with(cx, |known, _| known.get().worn_in(&on_the_network()));
+        assert_eq!(worn, Worn::Unread);
+    }
+}

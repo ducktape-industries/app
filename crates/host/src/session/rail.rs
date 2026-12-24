@@ -218,7 +218,6 @@ impl Rail {
         self.recalls
     }
 
-    /// Nothing is listed because the read of it failed: the app's mark stands in the programs' place.
     pub fn unread(&self) -> bool {
         self.rows.is_empty() && self.list.unread()
     }

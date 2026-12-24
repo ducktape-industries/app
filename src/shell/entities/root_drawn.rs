@@ -1,10 +1,10 @@
 //! What one window's root lays out and keys by, derived at the top: the screen, whether a dialog
 //! holds the keys, the ink, the chrome's side and width, whether the desk waits on the key,
-//! where the app's mark stands in it, and whether a network the app holds takes an ask.
+//! where its mark stands in it and which, and whether a network the app holds takes an ask.
 use super::nets::AskedNets;
-use super::{Account, Desk, Overlay, Overlays, Prefs, Rail, Screen, Slice};
+use super::{Account, Desk, Known, Overlay, Overlays, Prefs, Rail, Screen, Session, Slice};
 use crate::runtime::ProgramList;
-use ducktape_host::render::MarkStands;
+use ducktape_host::render::{MarkStands, Worn};
 use ducktape_host::session::{Derived, Reads};
 use gpui_kit::{App, AppContext as _, Entity};
 
@@ -18,6 +18,7 @@ pub(crate) struct RootDrawn {
     pub(crate) dark: bool,
     pub(crate) motion: bool,
     pub(crate) mark: MarkStands,
+    pub(crate) worn: Worn,
     pub(crate) sidebar_width: Option<f32>,
     pub(crate) waits_on_key: bool,
     pub(crate) asks: bool,
@@ -32,6 +33,8 @@ pub(crate) struct RootSources {
     pub(crate) overlays: Entity<Overlays>,
     pub(crate) prefs: Entity<Slice<Prefs>>,
     pub(crate) account: Entity<Account>,
+    pub(crate) session: Entity<Session>,
+    pub(crate) known: Entity<Known>,
     pub(crate) asked_nets: Entity<AskedNets>,
 }
 
@@ -48,6 +51,7 @@ impl RootSources {
             dark: prefs.dark(),
             motion: prefs.motion,
             mark: self.mark(waits_on_key, reads),
+            worn: (reads.read(&self.known).get()).worn_in(reads.read(&self.session).get()),
             sidebar_width: prefs.sidebar_width,
             waits_on_key,
             asks: !reads.read(&self.asked_nets).get().is_empty(),

@@ -1134,6 +1134,8 @@ impl Windows {
             overlays: overlays.clone(),
             prefs: self.common.prefs.clone(),
             account: net.account.clone(),
+            session: net.session.clone(),
+            known: self.common.known.clone(),
             asked_nets: self.nets.read(cx).asked(),
         }
         .derive(cx);
@@ -1166,6 +1168,7 @@ impl Windows {
             programs: super::ProgramsSources {
                 rail: net.rail.clone(),
                 session: net.session.clone(),
+                known: self.common.known.clone(),
                 prefs: self.common.prefs.clone(),
             }
             .derive(cx),

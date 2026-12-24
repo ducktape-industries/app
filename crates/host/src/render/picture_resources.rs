@@ -338,13 +338,29 @@ pub(super) fn decode_fitted(bytes: &[u8], fit: RasterFit) -> Option<RenderImage>
 }
 
 pub(crate) fn decode_square(bytes: &[u8], side: u32) -> Option<RenderImage> {
-    let room = Room {
+    decode_fitted(bytes, inside(side))
+}
+
+pub(super) fn decode_sides<const N: usize>(
+    bytes: &[u8],
+    sides: [u32; N],
+) -> Option<[RenderImage; N]> {
+    let largest = sides.into_iter().max()?;
+    let still = encoded(bytes, Some(inside(largest)))?.into_iter().next()?;
+    let pixels = still.into_buffer();
+    Some(sides.map(|side| {
+        let pixels = fitted(pixels.clone(), Some(inside(side)));
+        rendered(vec![image::Frame::new(pixels)])
+    }))
+}
+
+fn inside(side: u32) -> RasterFit {
+    RasterFit::Inside(Room {
         within: (side, side),
         laid_out: true,
         scale: 1.,
         max_side: side,
-    };
-    decode_fitted(bytes, RasterFit::Inside(room))
+    })
 }
 
 fn fitted(pixels: image::RgbaImage, fit: Option<RasterFit>) -> image::RgbaImage {

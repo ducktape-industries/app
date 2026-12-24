@@ -3027,13 +3027,17 @@ impl Render for Root {
         let rail = self.shared.rail.read(cx);
         let mark = match page {
             _ if rail.recalls() => MarkStands::OverTheWindow,
-            Page::Root(Tab::Home) if rail.rows().is_empty() => MarkStands::InTheMiddle,
+            Page::Root(Tab::Home) if home::waits_for_its_first_tile(rail.rows()) => {
+                MarkStands::InTheMiddle
+            }
             Page::Root(Tab::Home | Tab::Main) => MarkStands::InItsPlace,
             _ => MarkStands::Nowhere,
         };
+        let worn = &self.drawn.heading(cx).mark;
         root = root.children(OpeningMark::over(
             &mut self.opening,
             mark,
+            worn,
             palette.background(),
             true,
             window,

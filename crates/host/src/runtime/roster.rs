@@ -120,10 +120,6 @@ impl On {
         Self(Arc::downgrade(network))
     }
 
-    pub(super) fn weak(network: std::sync::Weak<Network>) -> Self {
-        Self(network)
-    }
-
     /// Asked of a node for no network: no roster, no seats.
     pub(super) fn none() -> Self {
         Self(std::sync::Weak::new())
@@ -2411,6 +2407,15 @@ pub(super) fn hanging_up() -> (crate::backend::RpcClient, std::sync::mpsc::Recei
         }
     });
     (crate::backend::RpcClient::new(node), asked)
+}
+
+#[cfg(test)]
+impl Network {
+    pub(crate) fn on_a_node(&self) -> u64 {
+        let (node, _) = hanging_up();
+        let seat = crate::backend::KeySeats::default().of("on-a-node#1", "on-a-node");
+        rt::task::handle().block_on(async { self.take(&node, &seat, false).rev })
+    }
 }
 
 #[cfg(test)]

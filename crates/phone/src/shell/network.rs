@@ -288,7 +288,7 @@ fn hero(network: &KnownNetwork, session: &SessionState, palette: Palette, t: Ton
     let under = trouble
         .or(founded)
         .map(|(said, ink)| look::text(look::SECONDARY, FontWeight::NORMAL, ink).child(said));
-    let mark = networks::mark(&name, network.mark.as_ref(), HERO, palette);
+    let mark = networks::mark(&name, &network.mark, HERO, palette);
     let title = look::text(look::HEADING, FontWeight::MEDIUM, palette.foreground());
     let words = div()
         .flex_1()

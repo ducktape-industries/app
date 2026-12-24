@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 #[derive(Clone, Default, PartialEq)]
 pub(super) struct Heading {
     pub(super) network: String,
-    pub(super) mark: Option<ducktape_host::runtime::pictures::NetworkMark>,
+    pub(super) mark: ducktape_host::render::Worn,
     pub(super) chain: String,
     pub(super) me: Option<(u64, String)>,
     pub(super) connected: bool,
@@ -151,12 +151,7 @@ fn heading(shared: &Shared, reads: &Reads) -> Heading {
     let me = reads.read(&shared.account).get().account.clone().flatten();
     Heading {
         network: session.network.clone(),
-        mark: reads
-            .read(&shared.chain)
-            .node
-            .as_ref()
-            .and_then(|node| reads.read(&shared.known).get().marks.get(&node.genesis))
-            .cloned(),
+        mark: reads.read(&shared.known).get().worn_in(session),
         chain: session.chain.clone(),
         me,
         connected: session.connected,

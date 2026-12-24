@@ -1027,7 +1027,7 @@ fn network_rows(drawn: &AccountDrawn, palette: Palette, cx: &Context<Root>) -> V
                 host.debug_selector(move || format!("{id}/host"))
             }),
         };
-        let mark = networks::mark(&label, known.mark.as_ref(), look::SMALL_BUTTON, palette);
+        let mark = networks::mark(&label, &known.mark, look::SMALL_BUTTON, palette);
         let label = Words::as_is(label);
         let title = named(label.clone(), FontWeight::MEDIUM, palette.foreground());
         let row = row_with_lead(id, mark, title, said, palette).when(known.current(), |row| {

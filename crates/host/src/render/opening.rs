@@ -1,7 +1,8 @@
-//! The app's mark over a window as the app opens: in the middle until what this device kept of the first screen
-//! is read, its free end drawn out, then on its way to where the mark stands in that screen, which is uncovered
-//! under it from the top down; and on its way again where the mark there moves from the middle to its place.
-use super::app_mark::{ABOVE_THE_MIDDLE, paint_mark};
+//! The mark over a window as the app opens, the logo of the network it opens on or the app's own mark, whose free end is
+//! drawn out: in the middle until what this device kept of the first screen is read, then on its way to where the mark
+//! stands in that screen, uncovered from the top down, and again from the middle there to its place; one mark all the way.
+use super::Worn;
+use super::app_mark::ABOVE_THE_MIDDLE;
 use crate::motion::{self, Curve, Part};
 use gpui_kit::{
     AnyElement, App, Bounds, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -23,7 +24,7 @@ const THE_FOOT_FOLLOWS: Duration = Duration::from_millis(480);
 const LANDED: Part = Part::of(640, 120, [0.4, 0., 0.6, 1.]);
 const OVER: Duration = Duration::from_millis(990);
 
-/// Where the app's mark stands in the window the app opens with.
+/// Where the mark stands in the window the app opens with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum MarkStands {
     /// Over the window, while what this device kept of its first screen is read.
@@ -73,6 +74,7 @@ impl Landing {
 pub struct OpeningMark {
     landing: Landing,
     stands: MarkStands,
+    wears: Worn,
     began: Option<Instant>,
     way: Option<Way>,
     seen: Rc<Cell<Option<Bounds<Pixels>>>>,
@@ -172,13 +174,25 @@ impl OpeningMark {
         Self {
             landing,
             stands: MarkStands::OverTheWindow,
+            wears: Worn::Unread,
             began: None,
             way: None,
             seen: Rc::default(),
         }
     }
 
+    fn takes(&mut self, worn: &Worn, now: Instant, still: bool) {
+        let on_its_way = (self.way.as_ref()).is_some_and(|way| !way.arrived(now, still));
+        if !on_its_way {
+            self.wears = worn.clone();
+        }
+    }
+
     fn goes_on(&mut self, stands: MarkStands, now: Instant, still: bool) -> bool {
+        let stands = match (&self.way, &self.wears) {
+            (None, Worn::Unread) => MarkStands::OverTheWindow,
+            _ => stands,
+        };
         let covers_again = self.way.is_some() && stands == MarkStands::OverTheWindow;
         if stands != self.stands && !covers_again {
             let from = match &self.way {
@@ -204,6 +218,7 @@ impl OpeningMark {
     pub fn over(
         opening: &mut Option<Self>,
         stands: MarkStands,
+        worn: &Worn,
         ground: Hsla,
         moves: bool,
         window: &Window,
@@ -211,12 +226,15 @@ impl OpeningMark {
     ) -> Option<AnyElement> {
         let now = motion::now(cx);
         let still = !moves || motion::reduced(cx);
-        opening.take_if(|this| !this.goes_on(stands, now, still));
+        opening.take_if(|this| {
+            this.takes(worn, now, still);
+            !this.goes_on(stands, now, still)
+        });
         let this = opening.as_mut()?;
         let since = |then: Instant| now.saturating_duration_since(then);
-        let drawn_out = match (still, since(*this.began.get_or_insert(now))) {
-            (true, _) => 1.,
-            (false, began) => DRAWN_OUT.at(began),
+        let drawn_out = match (&this.wears, still) {
+            (Worn::Nothing, false) => DRAWN_OUT.at(since(*this.began.get_or_insert(now))),
+            _ => 1.,
         };
         let (way, stands) = (this.way, this.stands);
         let left = way.map(|way| since(way.set_off));
@@ -227,10 +245,9 @@ impl OpeningMark {
             window.request_animation_frame();
         }
         let uncovered = way.map(|way| since(way.uncovered));
-        let (landing, seen) = (this.landing.clone(), this.seen.clone());
+        let (landing, seen, wears) = (this.landing.clone(), this.seen.clone(), this.wears.clone());
         let painted = canvas(
-            |_, _, _| (),
-            move |whole, (), window, _| {
+            move |whole, window, cx| {
                 let above = point(px(0.), px(ABOVE_THE_MIDDLE));
                 let over_the_window =
                     Bounds::centered_at(whole.center() - above, size(px(STANDS), px(STANDS)));
@@ -238,11 +255,24 @@ impl OpeningMark {
                 let lands = landing.at(stands);
                 let drawn = drawn(left, from, lands);
                 seen.set(Some(drawn.at));
+                let mark = canvas(
+                    |_, _, _| (),
+                    move |_, (), window, _| wears.paint(drawn.at, drawn_out, window),
+                );
+                let mut mark = div()
+                    .size_full()
+                    .opacity(drawn.mark)
+                    .child(mark.size_full())
+                    .into_any_element();
+                mark.prepaint_as_root(whole.origin, whole.size.into(), window, cx);
+                (lands.filter(|_| drawn.landing_covered), mark)
+            },
+            move |whole, (covered, mut mark), window, cx| {
                 paint_cover(uncovered, whole, ground, window);
-                if let Some(lands) = lands.filter(|_| drawn.landing_covered) {
-                    window.paint_quad(fill(lands, ground));
+                if let Some(covered) = covered {
+                    window.paint_quad(fill(covered, ground));
                 }
-                paint_mark(drawn.at, drawn_out, drawn.mark, window);
+                mark.paint(window, cx);
             },
         )
         .size_full();
@@ -256,6 +286,7 @@ impl OpeningMark {
 
 #[cfg(test)]
 mod tests {
+    use super::super::NetworkMark;
     use super::*;
     use gpui_kit::{
         Context, Entity, Modifiers, Render, StatefulInteractiveElement as _, TestAppContext,
@@ -266,6 +297,7 @@ mod tests {
         landing: Landing,
         opening: Option<OpeningMark>,
         stands: MarkStands,
+        worn: Worn,
         moves: bool,
         pressed: usize,
     }
@@ -276,6 +308,7 @@ mod tests {
             let over = OpeningMark::over(
                 &mut self.opening,
                 self.stands,
+                &self.worn,
                 ground,
                 self.moves,
                 window,
@@ -309,6 +342,7 @@ mod tests {
             opening: Some(OpeningMark::new(landing.clone())),
             landing,
             stands: MarkStands::OverTheWindow,
+            worn: Worn::Nothing,
             moves,
             pressed: 0,
         })
@@ -327,6 +361,22 @@ mod tests {
             cx.notify();
         });
         cx.run_until_parked();
+    }
+
+    fn wears(screen: &Entity<Screen>, shade: u8, cx: &mut VisualTestContext) {
+        screen.update(cx, |screen, cx| {
+            screen.worn = Worn::Logo(NetworkMark::of_shade(shade));
+            cx.notify();
+        });
+        cx.run_until_parked();
+    }
+
+    fn flies(screen: &Entity<Screen>, cx: &mut VisualTestContext) -> Option<Worn> {
+        screen.read_with(cx, |screen, _| Some(screen.opening.as_ref()?.wears.clone()))
+    }
+
+    fn pictures(cx: &mut VisualTestContext) -> usize {
+        cx.update(|window, _| window.painted_images().len())
     }
 
     fn arrives(cx: &mut VisualTestContext) {
@@ -414,6 +464,63 @@ mod tests {
         stands(&screen, MarkStands::InItsPlace, cx);
         assert!(!opens(&screen, cx));
         assert!(!asks_for_a_frame(cx, 100));
+    }
+
+    #[gpui_kit::test]
+    fn a_networks_logo_stands_still_and_goes_all_the_way_as_it_set_off(cx: &mut TestAppContext) {
+        let (screen, cx) = opened(true, cx);
+        wears(&screen, 1, cx);
+        assert_eq!(pictures(cx), 1, "over the window");
+        asks_for_a_frame(cx, 0);
+        assert!(
+            !asks_for_a_frame(cx, 100),
+            "a logo at rest asked for a frame"
+        );
+
+        stands(&screen, MarkStands::InTheMiddle, cx);
+        for _ in 0..3 {
+            assert!(asks_for_a_frame(cx, 100));
+            assert_eq!(pictures(cx), 1);
+        }
+        wears(&screen, 2, cx);
+        let of_shade = |shade: u8| Some(Worn::Logo(NetworkMark::of_shade(shade)));
+        assert_eq!(
+            flies(&screen, cx),
+            of_shade(1),
+            "it turned into another mid-way"
+        );
+        for _ in 0..8 {
+            asks_for_a_frame(cx, 100);
+        }
+        assert_eq!(flies(&screen, cx), of_shade(2), "where it rests");
+
+        stands(&screen, MarkStands::InItsPlace, cx);
+        assert_eq!((pictures(cx), flies(&screen, cx)), (1, of_shade(2)));
+        arrives(cx);
+        assert!(!opens(&screen, cx));
+    }
+
+    #[gpui_kit::test]
+    fn no_mark_is_shown_until_the_logo_this_device_kept_is_read(cx: &mut TestAppContext) {
+        let (screen, cx) = opened(true, cx);
+        screen.update(cx, |screen, cx| {
+            (screen.worn, screen.stands) = (Worn::Unread, MarkStands::InItsPlace);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        asks_for_a_frame(cx, 0);
+        assert!(
+            !asks_for_a_frame(cx, 100),
+            "a covered window asked for a frame"
+        );
+        assert_eq!(pictures(cx), 0);
+        assert_eq!(presses(&screen, cx), 0, "the window is covered until then");
+
+        wears(&screen, 1, cx);
+        assert_eq!(pictures(cx), 1);
+        assert_eq!(presses(&screen, cx), 1);
+        arrives(cx);
+        assert!(!opens(&screen, cx));
     }
 
     #[test]

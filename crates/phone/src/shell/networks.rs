@@ -67,7 +67,7 @@ pub(super) fn header(
     let reached_for = heading.reached_for() && !awaits_the_mark;
     let its_mark = match awaits_the_mark {
         true => ducktape_host::render::mark_place(px(look::SMALL_BUTTON), palette.border()),
-        false => mark(name, heading.mark.as_ref(), look::SMALL_BUTTON, palette)
+        false => mark(name, &heading.mark, look::SMALL_BUTTON, palette)
             .child(shown.landing.in_its_place()),
     };
     let its_mark = breathing(its_mark.into_any_element(), reached_for, window, cx);
@@ -562,19 +562,17 @@ fn network_row(
             )
         })
         .child(
-            rail_cell(
-                mark(&name, network.mark.as_ref(), look::HIT, palette).debug_selector(move || tile),
-            )
-            .when(current, |cell| {
-                cell.child(
-                    div()
-                        .absolute()
-                        .left_0()
-                        .w(px(look::gap::XXS))
-                        .h(px(look::HIT))
-                        .bg(palette.accent()),
-                )
-            }),
+            rail_cell(mark(&name, &network.mark, look::HIT, palette).debug_selector(move || tile))
+                .when(current, |cell| {
+                    cell.child(
+                        div()
+                            .absolute()
+                            .left_0()
+                            .w(px(look::gap::XXS))
+                            .h(px(look::HIT))
+                            .bg(palette.accent()),
+                    )
+                }),
         )
         .child(
             div()
@@ -689,7 +687,7 @@ fn rail_cell(tile: Div) -> Div {
 
 pub(super) fn mark(
     name: &str,
-    picture: Option<&ducktape_host::runtime::pictures::NetworkMark>,
+    worn: &ducktape_host::render::Worn,
     size: f32,
     palette: Palette,
 ) -> Div {
@@ -700,7 +698,7 @@ pub(super) fn mark(
         .items_center()
         .justify_center()
         .child(ducktape_host::render::network_mark(
-            picture,
+            worn,
             px(size),
             look::text(look::TITLE, FontWeight::MEDIUM, palette.foreground())
                 .bg(palette.surface_raised())
