@@ -2,10 +2,12 @@
 //! gpui gives it and the tree gpui's updates build, hands both on to the wrapped window, and lets
 //! the host activate, read and act on that tree the way an OS adapter does.
 use std::{
+    any::Any,
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
-    ffi::OsString,
+    ffi::{OsString, c_void},
     path::{Path, PathBuf},
+    ptr::NonNull,
     rc::{Rc, Weak},
     sync::{
         Arc,
@@ -16,17 +18,17 @@ use std::{
 use futures::channel::oneshot;
 use gpui::{
     A11yCallbacks, Action, ActivationPolicy, ActivityGuard, AnyWindowHandle, AppLifecyclePhase,
-    BackgroundExecutor, Bounds, Capslock, ClipboardItem, ClipboardReadError, CursorStyle,
+    BackgroundExecutor, Bounds, Capslock, ClipboardItem, ClipboardReadError, Corners, CursorStyle,
     Decorations, DispatchEventResult, ExternalDragPayload, ForegroundExecutor, GpuSpecs,
-    GraphicalEnvironment, Keymap, Menu, MenuItem, Modifiers, OwnedMenu, PathPromptOptions, Pixels,
-    Platform, PlatformAtlas, PlatformDisplay, PlatformGestures, PlatformInfo, PlatformInput,
-    PlatformInputHandler, PlatformKeyboardLayout, PlatformKeyboardMapper, PlatformTextSystem,
-    PlatformWindow, Point, PromptButton, PromptLevel, RequestFrameOptions, ResizeEdge, Scene,
-    ScreenCaptureSource, Size, SystemNotification, SystemNotificationResponse, SystemWindowTab,
-    Task, TextInputConfiguration, TextInputStateChange, ThermalState, WindowAppearance,
-    WindowBackgroundAppearance, WindowBounds, WindowButtonLayout, WindowControlArea,
-    WindowControls, WindowDecorations, WindowId, WindowInsets, WindowParams, WindowVisibility,
-    WindowingRequest, accesskit,
+    GraphicalEnvironment, KeyDownEvent, KeybindingKeystroke, Keymap, Menu, MenuItem, Modifiers,
+    NativeViewId, OwnedMenu, PathPromptOptions, Pixels, Platform, PlatformAtlas, PlatformDisplay,
+    PlatformGestures, PlatformInfo, PlatformInput, PlatformInputHandler, PlatformKeyboardLayout,
+    PlatformKeyboardMapper, PlatformTextSystem, PlatformWindow, Point, PowerMode, PromptButton,
+    PromptLevel, RequestFrameOptions, ResizeEdge, Scene, ScreenCaptureSource, Size,
+    SystemNotification, SystemNotificationResponse, SystemWindowTab, Task, TextInputConfiguration,
+    TextInputStateChange, ThermalState, WindowAppearance, WindowBackgroundAppearance, WindowBounds,
+    WindowButtonLayout, WindowControlArea, WindowControls, WindowDecorations, WindowId,
+    WindowInsets, WindowParams, WindowVisibility, WindowingRequest, accesskit,
 };
 use parking_lot::Mutex;
 use raw_window_handle::{
@@ -373,6 +375,12 @@ impl Platform for A11yPlatform {
     fn open_url(&self, url: &str) {
         self.inner.open_url(url)
     }
+    fn text_scale_factor(&self) -> f32 {
+        self.inner.text_scale_factor()
+    }
+    fn on_text_scale_factor_change(&self, callback: Box<dyn FnMut()>) {
+        self.inner.on_text_scale_factor_change(callback)
+    }
     fn on_open_urls(&self, callback: Box<dyn FnMut(Vec<String>)>) {
         self.inner.on_open_urls(callback)
     }
@@ -459,6 +467,15 @@ impl Platform for A11yPlatform {
     fn on_thermal_state_change(&self, callback: Box<dyn FnMut()>) {
         self.inner.on_thermal_state_change(callback)
     }
+    fn power_mode(&self) -> PowerMode {
+        self.inner.power_mode()
+    }
+    fn on_power_mode_change(&self, callback: Box<dyn FnMut()>) {
+        self.inner.on_power_mode_change(callback)
+    }
+    fn debug_state(&self) -> serde_json::Value {
+        self.inner.debug_state()
+    }
     fn prevent_idle_sleep(&self, reason: &str) -> Task<anyhow::Result<ActivityGuard>> {
         self.inner.prevent_idle_sleep(reason)
     }
@@ -468,7 +485,7 @@ impl Platform for A11yPlatform {
     fn show_system_notification(&self, notification: SystemNotification) {
         self.inner.show_system_notification(notification)
     }
-    fn dismiss_system_notification(&self, tag: &str) {
+    fn dismiss_system_notification(&self, tag: &str) -> Task<()> {
         self.inner.dismiss_system_notification(tag)
     }
     fn on_system_notification_response(
@@ -533,6 +550,16 @@ impl Platform for A11yPlatform {
         password: &[u8],
     ) -> Task<anyhow::Result<()>> {
         self.inner.write_credentials(url, username, password)
+    }
+    #[cfg(target_os = "macos")]
+    fn write_credentials_if_not_exists(
+        &self,
+        url: &str,
+        username: &str,
+        password: &[u8],
+    ) -> Task<anyhow::Result<bool>> {
+        self.inner
+            .write_credentials_if_not_exists(url, username, password)
     }
     fn read_credentials(&self, url: &str) -> Task<anyhow::Result<Option<(String, Vec<u8>)>>> {
         self.inner.read_credentials(url)
@@ -664,6 +691,9 @@ impl PlatformWindow for A11yWindow {
     fn is_fullscreen(&self) -> bool {
         self.inner.is_fullscreen()
     }
+    fn debug_state(&self) -> serde_json::Value {
+        self.inner.debug_state()
+    }
     fn frame_waker(&self) -> Option<Rc<dyn Fn()>> {
         let inner = self.inner.frame_waker();
         let a11y = self.a11y.clone();
@@ -723,6 +753,29 @@ impl PlatformWindow for A11yWindow {
             tell(&a11y.waiting_anywhere);
         }))
     }
+    unsafe fn attach_native_view(
+        &self,
+        id: NativeViewId,
+        view: NonNull<c_void>,
+    ) -> Option<Box<dyn Any>> {
+        // SAFETY: the caller's promise about `view` is the one the wrapped window asks for
+        unsafe { self.inner.attach_native_view(id, view) }
+    }
+    fn set_focused_native_view(&self, id: Option<NativeViewId>) {
+        self.inner.set_focused_native_view(id)
+    }
+    fn on_hit_test_native_view(
+        &self,
+        callback: Box<dyn FnMut(Point<Pixels>) -> Option<NativeViewId>>,
+    ) {
+        self.inner.on_hit_test_native_view(callback)
+    }
+    fn on_native_view_focused(&self, callback: Box<dyn FnMut(NativeViewId)>) {
+        self.inner.on_native_view_focused(callback)
+    }
+    fn on_key_down_before_native_view(&self, callback: Box<dyn FnMut(KeyDownEvent) -> bool>) {
+        self.inner.on_key_down_before_native_view(callback)
+    }
     fn on_appearance_changed(&self, callback: Box<dyn FnMut()>) {
         self.inner.on_appearance_changed(callback)
     }
@@ -757,6 +810,12 @@ impl PlatformWindow for A11yWindow {
     fn set_document_path(&self, path: Option<&Path>) {
         self.inner.set_document_path(path)
     }
+    fn can_preview_files(&self) -> bool {
+        self.inner.can_preview_files()
+    }
+    fn preview_file(&self, path: &Path, dismiss_keystrokes: Vec<KeybindingKeystroke>) {
+        self.inner.preview_file(path, dismiss_keystrokes)
+    }
     fn toggle_simple_fullscreen(&self) {
         self.inner.toggle_simple_fullscreen()
     }
@@ -766,6 +825,10 @@ impl PlatformWindow for A11yWindow {
     #[cfg(target_os = "macos")]
     fn set_traffic_light_position(&self, position: Point<Pixels>) {
         self.inner.set_traffic_light_position(position)
+    }
+    #[cfg(target_os = "macos")]
+    fn set_native_titlebar_visibility(&self, visible: bool) {
+        self.inner.set_native_titlebar_visibility(visible)
     }
     fn show_character_palette(&self) {
         self.inner.show_character_palette()
@@ -853,6 +916,9 @@ impl PlatformWindow for A11yWindow {
     fn set_client_inset(&self, inset: Pixels) {
         self.inner.set_client_inset(inset)
     }
+    fn set_client_corner_radii(&self, radii: Corners<Pixels>) {
+        self.inner.set_client_corner_radii(radii)
+    }
     fn gpu_specs(&self) -> Option<GpuSpecs> {
         self.inner.gpu_specs()
     }
@@ -919,6 +985,50 @@ impl PlatformWindow for A11yWindow {
     #[cfg(feature = "test-support")]
     fn render_to_image(&self, scene: &Scene) -> anyhow::Result<image::RgbaImage> {
         self.inner.render_to_image(scene)
+    }
+}
+
+#[cfg(test)]
+mod handed_on_tests {
+    fn methods<'a>(source: &'a str, opening: &str) -> Vec<&'a str> {
+        let body = source.split_once(opening).unwrap().1;
+        let body = body.split_once("\n}").unwrap().0;
+        let mut names = Vec::new();
+        let mut behind_a_feature = false;
+        for line in body.lines() {
+            if line.starts_with("    #[cfg(") {
+                behind_a_feature = line.contains("feature = ");
+            }
+            let method = line
+                .strip_prefix("    fn ")
+                .or_else(|| line.strip_prefix("    unsafe fn "));
+            let Some(method) = method else {
+                continue;
+            };
+            if !behind_a_feature {
+                names.push(method.split('(').next().unwrap());
+            }
+            behind_a_feature = false;
+        }
+        names
+    }
+
+    #[test]
+    fn every_method_gpui_asks_of_a_platform_reaches_the_wrapped_one() {
+        let gpui = include_str!("../../../vendor/gpui/src/platform.rs");
+        let ours = include_str!("lib.rs");
+        for (asked, handed) in [
+            ("pub trait Platform:", "\nimpl Platform for A11yPlatform {"),
+            (
+                "pub trait PlatformWindow:",
+                "\nimpl PlatformWindow for A11yWindow {",
+            ),
+        ] {
+            let handed = methods(ours, handed);
+            let mut kept = methods(gpui, asked);
+            kept.retain(|method| !handed.contains(method));
+            assert_eq!(kept, Vec::<&str>::new(), "{asked}");
+        }
     }
 }
 

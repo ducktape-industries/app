@@ -486,34 +486,40 @@ fn linked(link: String, cx: &mut App) {
     }
 }
 
-/// Opens the phone's window over the host [`launch`] started.
+/// Opens the phone's window over the host [`launch`] started, on the
+/// network it is on as the platform makes it.
 pub fn open_window(cx: &mut App) {
-    let Some((shared, stack)) = cx
-        .try_global::<Phone>()
-        .map(|phone| (phone.shared.clone(), phone.stack.clone()))
-    else {
+    if cx.try_global::<Phone>().is_none() {
         tracing::error!(target: "ducktape::phone", "a window was asked for before the host started");
         return;
-    };
-    let opened = gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-        cx.new(|cx| Root::new(shared, stack, window, cx).with_the_mark())
+    }
+    let opening = gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+        let phone = cx.global::<Phone>();
+        let (shared, stack) = (phone.shared.clone(), phone.stack.clone());
+        let root = cx.new(|cx| Root::new(shared, stack, window, cx).with_the_mark());
+        let (handle, shown) = (window.window_handle(), root.clone());
+        cx.defer(move |cx| opened(handle, &shown, cx));
+        root
     });
-    match opened {
-        Ok((handle, root)) => {
-            let phone = cx.global_mut::<Phone>();
-            phone.window = Some((handle, root.downgrade()));
-            let waiting = std::mem::take(&mut phone.waiting);
-            for link in waiting {
-                root.update(cx, |root, cx| root.take_link(link, cx));
-            }
-            root.update(cx, |root, cx| root.consent_moved(cx));
-            #[cfg(not(target_arch = "wasm32"))]
-            follow_door(cx);
-        }
-        Err(error) => {
+    cx.spawn(async move |_| {
+        if let Err(error) = opening.await {
             tracing::error!(target: "ducktape::phone", %error, "the phone's window did not open");
         }
+    })
+    .detach();
+}
+
+/// The window stands: it takes the links that waited for it.
+fn opened(handle: AnyWindowHandle, root: &Entity<Root>, cx: &mut App) {
+    let phone = cx.global_mut::<Phone>();
+    phone.window = Some((handle, root.downgrade()));
+    let waiting = std::mem::take(&mut phone.waiting);
+    for link in waiting {
+        root.update(cx, |root, cx| root.take_link(link, cx));
     }
+    root.update(cx, |root, cx| root.consent_moved(cx));
+    #[cfg(not(target_arch = "wasm32"))]
+    follow_door(cx);
 }
 
 /// What the host hands on rather than consumes: Back walks the window (and
@@ -976,7 +982,7 @@ impl Root {
                     cx.notify();
                 }
             }),
-            // the keyboard for the filter: gm is told, gpui_ios raises it
+            // the keyboard for the filter: gm is told, gpui_platform_ios raises it
             // with the focused field itself (`OsServices::soft_keyboard`)
             cx.on_focus(&focus, window, |_, window, cx| {
                 let up = SoftKeyboard::Show(Default::default());
@@ -3228,6 +3234,36 @@ mod tests {
         (shared, stack)
     }
 
+    #[gpui_kit::test]
+    fn the_window_opens_on_the_network_in_hand_and_takes_what_came_while_it_opened(
+        cx: &mut TestAppContext,
+    ) {
+        cx.executor().allow_parking();
+        cx.update(gpui_kit::init);
+        let there = cx.update(|cx| {
+            let (shared, _) = seated(cx);
+            open_window(cx);
+            linked(publisher::LINKS.into(), cx);
+            let net = ducktape_host::session::Net::new(
+                &shared.common,
+                ducktape_host::runtime::Network::new(),
+                cx,
+            );
+            let there = Shared::of(&shared.common, &net);
+            cx.global_mut::<Phone>().shared = there.clone();
+            assert_eq!(cx.global::<Phone>().waiting, [publisher::LINKS]);
+            there
+        });
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let root = root(cx).expect("the window opened").read(cx);
+            assert_eq!(root.shared.session, there.session, "the network left");
+            let said = english(root.shared.toast.read(cx).standing().clone());
+            assert_eq!(said, "Invalid link", "the link was lost");
+            assert!(cx.global::<Phone>().waiting.is_empty());
+        });
+    }
+
     fn registrar(
         shared: &Shared,
         cx: &mut gpui_kit::App,
@@ -3311,6 +3347,8 @@ mod tests {
     #[gpui_kit::test]
     fn the_stack_moves_while_it_changes_and_never_after(cx: &mut TestAppContext) {
         let (root, stack, cx) = phone(cx);
+        let for_the_joins_caret = frames(cx);
+        assert!(for_the_joins_caret <= 1, "{for_the_joins_caret} frames");
         assert_eq!(frames(cx), 0, "a still window asked for a frame");
 
         // where Home is drawn, if it is: its filter field (opened here), the

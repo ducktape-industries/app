@@ -13,8 +13,8 @@ use super::*;
 use crate::render::native_id;
 use crate::text_input::TextInput;
 use gpui_kit::base::input::{
-    BufferPoint, InlineToken, InlineTokenContext, InputContent, TextDecoration,
-    TextDecorationCollection, TextFill, Textarea, TextareaState,
+    BufferPoint, InlineToken, InlineTokenContext, InputContent, TextDecoration, TextFill, Textarea,
+    TextareaState,
 };
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -71,11 +71,6 @@ enum Deferred {
     },
 }
 
-enum Painted {
-    Line(TextDecorationCollection<gpui_kit::base::input::InputMode>),
-    Area(TextDecorationCollection<gpui_kit::base::input::TextareaMode>),
-}
-
 #[derive(Clone, Copy, PartialEq)]
 struct MarkColors {
     code: Hsla,
@@ -122,7 +117,6 @@ pub(super) struct Field {
     view_marks: Box<[wire::TextMark]>,
     conceal: Vec<wire::TextConceal>,
     view_conceal: Box<[wire::TextConceal]>,
-    painted: Option<Painted>,
     colors: MarkColors,
     generation: u64,
     text: String,
@@ -262,7 +256,6 @@ impl ViewTree {
                 view_marks: marks.clone(),
                 conceal: conceal.to_vec(),
                 view_conceal: conceal.clone(),
-                painted: None,
                 colors: MarkColors::of(cx),
                 generation: *generation,
                 text: String::new(),
@@ -1085,26 +1078,8 @@ impl Field {
                     }),
             )
             .collect();
-        let nothing_drawn = decorations.is_empty() & self.painted.is_none();
-        if nothing_drawn {
-            return;
-        }
-        match (self.engine.clone(), &self.painted) {
-            (Engine::Line(_), Some(Painted::Line(painted))) => painted.set(decorations, cx),
-            (Engine::Area(_), Some(Painted::Area(painted))) => painted.set(decorations, cx),
-            (Engine::Line(state), _) => {
-                let painted = state.update(cx, |state, cx| {
-                    state.create_decorations_collection(decorations, cx)
-                });
-                self.painted = Some(Painted::Line(painted));
-            }
-            (Engine::Area(state), _) => {
-                let painted = state.update(cx, |state, cx| {
-                    state.create_decorations_collection(decorations, cx)
-                });
-                self.painted = Some(Painted::Area(painted));
-            }
-        }
+        engine!(&self.engine, |state| state
+            .update(cx, |state, cx| state.set_decorations(decorations, cx)));
     }
 
     fn edge_claimed(&self, key: &wire::keyboard::KeyState, cx: &mut App) -> bool {

@@ -1451,7 +1451,7 @@ mod tests {
         let client = Client::new(format!("http://{}", listener.local_addr().unwrap()));
         tokio::spawn(async move {
             let (stream, _) = listener.accept().await.unwrap();
-            stream.readable().await.unwrap();
+            stream.peek(&mut [0]).await.unwrap();
             answer(stream).await
         });
         client

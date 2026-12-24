@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Offline tests of source selection, ordered replay and fork reports."""
+"""Offline tests of source selection, stated changes and how they lie on a newer upstream."""
 
+import contextlib
 import hashlib
 import io
 import json
@@ -34,17 +35,18 @@ class Monitor(unittest.TestCase):
         with patch.dict(state, download=lambda url: '\n'.join(map(json.dumps, rows)).encode()):
             self.assertEqual(monitor['index_path']('Xim'), '3/x/xim')
             self.assertEqual(releases(spec)[1], [])
+            self.assertEqual(releases(dict(spec, version='0.3.0'))[1], [])
             for v in ['0.4.10', '0.4.10-rc.2', '0.4.9']:
                 rows.append(dict(vers=v, cksum='hash', yanked=False))
             self.assertEqual(releases(spec)[1], ['0.4.10'])
             with self.assertRaisesRegex(ValueError, 'checksum'):
                 releases(dict(spec, sha256='wrong'))
 
-    def test_a_backport_is_visible_even_after_a_major_release(self):
-        spec = dict(crate='lib', version='1.0.0', sha256='pin', required_major=1)
-        rows = [dict(vers=v, cksum='pin', yanked=False) for v in ['1.0.0', '2.0.0', '1.0.1']]
+    def test_a_backport_on_the_line_is_visible_beside_a_newer_one(self):
+        spec = dict(crate='lib', version='0.39.0', sha256='pin', line='0.39')
+        rows = [dict(vers=v, cksum='pin', yanked=False) for v in ['0.39.0', '0.40.0', '0.39.1', '0.3.99']]
         with patch.dict(state, download=lambda url: '\n'.join(map(json.dumps, rows)).encode()):
-            self.assertEqual(monitor['releases'](spec)[1], ['2.0.0', '1.0.1'])
+            self.assertEqual(monitor['releases'](spec)[1], ['0.40.0', '0.39.1'])
 
     def test_archive_requires_exact_bytes_and_never_extracts_to_disk(self):
         stream = io.BytesIO()
@@ -58,72 +60,131 @@ class Monitor(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'checksum'):
                 monitor['crate_tree']('lib', '1.0.0', 'other')
 
-    def test_three_way_replay(self):
-        replay = monitor['replay']
+    def test_a_change_lies_clean_conflicts_or_is_upstream(self):
+        def lies(before, after, target):
+            files = before.keys() | after.keys()
+            return monitor['lies'](files, before, after, target, self.work)
         old = tree(b'old\nshared\nend\n')
         new = tree(b'new\nshared\nend\n')
-        target = tree(b'old\nshared\nupstream\n')
-        self.assertEqual(replay(old, new, target, self.work), '그대로 얹힘')
-        self.assertEqual(target, tree(b'new\nshared\nupstream\n'))
-        self.assertEqual(replay(old, new, target, self.work), '이미 반영')
-        self.assertEqual(replay(old, new, tree(b'other\nshared\nend\n'), self.work), '충돌')
-        self.assertEqual(replay(old, {}, target, self.work), '충돌')
-        self.assertEqual(replay({}, new, {}, self.work), '그대로 얹힘')
-        self.assertEqual(replay(old, {}, {}, self.work), '이미 반영')
+        self.assertEqual(lies(old, new, tree(b'old\nshared\nupstream\n')), '그대로 얹힘')
+        self.assertEqual(lies(old, new, tree(b'new\nshared\nupstream\n')), '이미 반영')
+        self.assertEqual(lies(old, new, tree(b'other\nshared\nend\n')), '충돌 src/file')
+        self.assertEqual(lies(old, {}, tree(b'other\nshared\nend\n')), '충돌 src/file')
+        self.assertEqual(lies({}, new, {}), '그대로 얹힘')
+        self.assertEqual(lies(old, {}, {}), '이미 반영')
 
-    def test_commit_order_and_packaging(self):
-        a, b, c = map(tree, [b'old', b'fix', b'formatted'])
-        changes = [(dict(commit='a'), a, b), (dict(commit='b', packaging=True), b, c)]
-        target = a.copy()
-        line = monitor['check_target']({}, changes, target, '1.1.0', self.work)
-        self.assertEqual(target, c)
-        self.assertNotIn('제거 후보', line)
-        line = monitor['check_target']({}, changes, b.copy(), '1.1.0', self.work)
-        self.assertIn('a 이미 반영', line)
-        self.assertIn('제거 후보', line)
-        line = monitor['check_target'](dict(required_major=1), changes, b.copy(), '2.0.0', self.work)
-        self.assertIn('1.x에서는 아직 필요', line)
-        self.assertNotIn('제거 후보', line)
+    def test_each_stated_change_is_tried_on_its_own(self):
+        original = {'a': (False, b'a'), 'b': (False, b'b')}
+        ours = {'a': (False, b'ours'), 'b': (False, b'fixed')}
+        changes = [('Kept', {'a'}, ''), ('Taken', {'b'}, '')]
+        def line(spec, target, tag):
+            return monitor['check_target'](spec, changes, original, ours, target, tag, self.work)
+        self.assertEqual(line({}, {'a': (False, b'a'), 'b': (False, b'fixed')}, '1.1.0'),
+                         '1.1.0: Kept 그대로 얹힘, Taken 이미 반영')
+        self.assertIn('제거 후보', line({}, ours, '1.1.0'))
+        held = line(dict(line='0.39'), ours, '0.40.0')
+        self.assertIn('0.39에서는 아직 필요', held)
+        self.assertNotIn('제거 후보', held)
+        self.assertIn('제거 후보', line(dict(line='0.39'), ours, '0.39.7'))
 
-    def test_history_starts_at_import_and_follows_edits_without_changing_record(self):
+    def fork(self, changes, files):
+        """A repository whose `vendor/lib` holds `files` and a README with `changes`."""
         git = monitor['git']
-        git(self.work, 'init', '-q')
+        git(self.work, 'init', '-q', '-b', 'main')
         folder = self.work / 'vendor/lib'
-        folder.mkdir(parents=True)
-        def commit(title):
-            git(self.work, 'add', '.')
-            git(self.work, '-c', 'user.name=test', '-c', 'user.email=test@example.org', 'commit', '-qm', title)
-            return git(self.work, 'rev-parse', 'HEAD').decode().strip()
+        for path, content in files.items():
+            (folder / path).parent.mkdir(parents=True, exist_ok=True)
+            (folder / path).write_text(content)
+        (folder / 'UPSTREAM.toml').write_text('crate="lib"\nversion="1.0.0"\nsha256="pin"\nwhy="a local fix"')
+        (self.work / 'rust-toolchain.toml').write_text('[toolchain]\nchannel = "1.96.1"\n')
+        self.readme(folder, changes)
+        return folder
 
-        manifest = folder / 'Cargo.toml'
-        manifest.write_text('[package]\nversion="0.1.0"')
-        commit('older package')
-        manifest.write_text('[package]\nversion="1.0.0"')
-        original = {'Cargo.toml': (False, manifest.read_bytes())}
-        (folder / 'lib').write_text('one')
-        first = commit('import')
-        pin = folder / 'UPSTREAM.toml'
-        pin.write_text('crate="lib"\nversion="1.0.0"\nwhy="native edit"')
-        commit('document the fork')
-        (folder / 'lib').write_text('two')
-        middle = commit('second change')
-        (folder / 'lib').write_text('three')
-        last = commit('third change')
-        records = {}
-        with patch.dict(state, releases=lambda spec: ('1.0.0', [], lambda tag: original)):
-            line = monitor['check']('lib', monitor['record'](folder), self.work, self.work, records)
-        self.assertIn('그대로', line)
-        self.assertEqual([(c['commit'], c['why']) for c in records['lib']['change']],
-                         [(first, 'import'), (middle, 'second change'), (last, 'third change')])
-        pin.write_text('crate="lib"\nversion="2.0.0"\nwhy="native edit"')
-        new = commit('rebase on 2')
-        changes = list(monitor['lineage'](self.work, 'vendor/lib', monitor['record'](folder), original))
-        self.assertEqual([c['commit'] for c, _, _ in changes], [new])
+    def readme(self, folder, changes):
+        (folder / 'README.ducktape.md').write_text('# lib, ours\n\n## Changes\n\n' + changes + '\n## Notes\n\nNone.\n')
 
-    def test_no_local_delta_means_remove_even_with_unchanged_upstream(self):
-        source = lambda spec: ('1.0.0', [], lambda tag: tree(b'original'))
-        with patch.dict(state, releases=source, lineage=lambda *args: []):
-            self.assertIn('제거 후보', monitor['check']('lib', dict(crate='lib'), self.work, self.work, {}))
+    def commit(self, title):
+        git = monitor['git']
+        git(self.work, 'add', '.')
+        git(self.work, '-c', 'user.name=test', '-c', 'user.email=test@example.org', 'commit', '-qm', title)
+        return git(self.work, 'rev-parse', 'HEAD').decode().strip()
+
+    def test_a_readme_that_leaves_something_out_is_refused(self):
+        host = self.work / 'crates/host/tests.rs'
+        host.parent.mkdir(parents=True)
+        host.write_text('fn the_host_sees_it() {}')
+        fixed = """- **The fix.** A sentence naming `src/other.rs` in passing.
+  Files: `src/lib.rs`.
+  Tests: `it_holds`; `crates/host/tests.rs`:
+  `the_host_sees_it`.
+"""
+        folder = self.fork(fixed, {'src/lib.rs': 'fn it_holds() {}'})
+        unstated = monitor['unstated']
+        self.assertEqual(unstated(folder, {'src/lib.rs'}), [])
+        self.assertIn('src/new.rs', unstated(folder, {'src/lib.rs', 'src/new.rs'})[0])
+        self.assertIn('src/lib.rs', unstated(folder, set())[0])
+        self.readme(folder, fixed.replace('`src/lib.rs`', '`src/`'))
+        self.assertEqual(unstated(folder, {'src/lib.rs', 'src/new.rs'}), [])
+        self.assertIn('src/', unstated(folder, set())[0])
+        self.readme(folder, fixed.replace('the_host_sees_it', 'it_is_gone'))
+        self.assertIn('it_is_gone', unstated(folder, None)[0])
+        self.readme(folder, fixed.replace('tests.rs', 'moved.rs'))
+        self.assertIn('crates/host/moved.rs', unstated(folder, None)[0])
+        self.readme(folder, '- **Untested.** Why.\n  Files: `src/lib.rs`.\n')
+        self.assertIn('시험', unstated(folder, {'src/lib.rs'})[0])
+        self.readme(folder, '- **Untested.** Why.\n  Files: `src/lib.rs`.\n  Tests: none, it is a build flag.\n')
+        self.assertEqual(unstated(folder, {'src/lib.rs'}), [])
+
+    def test_a_change_to_a_copy_changes_its_readme(self):
+        stated = '- **The fix.** Why.\n  Files: `src/lib.rs`.\n  Tests: `it_holds`.\n'
+        folder = self.fork(stated, {'src/lib.rs': 'fn it_holds() {}'})
+        main = self.commit('the fork')
+        source = lambda spec, work: ('1.0.0', [], lambda tag: {'src/lib.rs': (False, b'')})
+        def look():
+            with patch.dict(state, upstream=source):
+                return monitor['check_stated'](folder, self.work, main)
+        self.assertEqual(look(), ([], []))
+        (folder / 'src/lib.rs').write_text('fn it_holds() {} // and more')
+        self.commit('a second change')
+        self.assertIn('README를 고치지 않은 변경: src/lib.rs', look()[1])
+        self.readme(folder, stated.replace('Why.', 'Why, and more.'))
+        self.commit('and its words')
+        self.assertEqual(look(), ([], []))
+
+    def test_an_untouched_copy_is_not_compared_again(self):
+        folder = self.fork('- **The fix.** Why.\n  Files: `src/lib.rs`.\n  Tests: `gone`.\n', {'src/lib.rs': ''})
+        main = self.commit('the fork')
+        with patch.dict(state, upstream=lambda *args: self.fail('downloaded')):
+            _, problems = monitor['check_stated'](folder, self.work, main)
+        self.assertIn('gone', problems[0])
+
+    def test_a_copy_kept_for_an_older_rust_goes_with_it(self):
+        folder = self.fork('- **The fix.** Why.\n  Files: `src/lib.rs`.\n  Tests: `holds`.\n', {'src/lib.rs': 'fn holds() {}'})
+        with (folder / 'UPSTREAM.toml').open('a') as record:
+            record.write('\nuntil_rust = "1.100"\n')
+        main = self.commit('the fork')
+        look = lambda: monitor['check_stated'](folder, self.work, main)[1]
+        self.assertEqual(look(), [])
+        for channel in ('1.100', '1.100.1', '1.102.0'):
+            (self.work / 'rust-toolchain.toml').write_text(f'[toolchain]\nchannel = "{channel}"\n')
+            self.assertIn('제거 대상', look()[0])
+
+    def test_a_copy_like_its_original_is_to_be_removed(self):
+        folder = self.fork('', {'src/lib.rs': 'same'})
+        self.commit('the fork')
+        source = lambda spec, work: ('1.0.0', ['2.0.0'], lambda tag: {'src/lib.rs': (False, b'same')})
+        with patch.dict(state, upstream=source):
+            self.assertIn('제거 후보', monitor['check'](folder, self.work)[0][0])
+
+    def test_an_offline_main_is_read_from_origin(self):
+        git = monitor['git']
+        self.fork('', {'src/lib.rs': 'same'})
+        main = self.commit('main')
+        with tempfile.TemporaryDirectory() as temp:
+            for flags in ([], ['--depth=1']):
+                clone = Path(temp) / f'clone{len(flags)}'
+                git(self.work, 'clone', '-q', *flags, 'file://' + str(self.work), str(clone))
+                self.assertEqual(monitor['main_tip'](clone), main)
 
     def test_git_default_head_and_subtree(self):
         git = monitor['git']
@@ -145,26 +206,21 @@ class Monitor(unittest.TestCase):
         self.assertEqual(targets, commits[1:])
         self.assertEqual(source(base), tree(b'base'))
         self.assertEqual(source(targets[0]), tree(b'tip'))
-        conflict = monitor['replay'](source(base), tree(b'local'), source(targets[0]), repo)
-        self.assertEqual(conflict, '충돌')
+        lies = monitor['lies']({'src/file'}, source(base), tree(b'local'), source(targets[0]), repo)
+        self.assertEqual(lies, '충돌 src/file')
 
-    def test_missing_record_or_unreachable_git_does_not_hide_siblings(self):
+    def test_one_failure_does_not_hide_the_other_copies(self):
         vendor = self.work / 'vendor'
-        vendor.mkdir()
-        for name in ('missing', 'git', 'crate'):
-            (vendor / name).mkdir()
-        monitor['git'](self.work, 'init', '-q')
-        (vendor / 'git/UPSTREAM.toml').write_text('git="other"\nwhy="local fix"')
-        (vendor / 'crate/UPSTREAM.toml').write_text('crate="lib"\nwhy="local fix"')
-        def compare(name, *args):
-            if name == 'git':
+        for name in ('git', 'crate'):
+            (vendor / name).mkdir(parents=True)
+        def look(path, work):
+            if path.name == 'git':
                 raise OSError('offline')
-            return '그대로'
-        with patch.dict(state, check=compare):
-            lines = monitor['report'](vendor, self.work, {})
-        self.assertIn('기록 오류', lines['missing'])
-        self.assertIn('offline', lines['git'])
-        self.assertEqual(lines['crate'], '그대로')
+            return ['1.0.0: 그대로'], []
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            self.assertFalse(monitor['report'](vendor, self.work, look))
+        self.assertEqual(printed.getvalue(), 'crate: 1.0.0: 그대로\ngit: 비교 실패: offline\n')
 
 
 if __name__ == '__main__':

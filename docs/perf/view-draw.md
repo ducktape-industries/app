@@ -79,7 +79,7 @@ that is told to draw everything anew.
 A draw the cache answers runs no render and no pass, so a reader derives
 `misses` as `renders` and `hits` as `draws − renders`. A miss draws the tree's
 root and the owners that moved, which `owners` counts. When gpui reuses a
-cached view's drawing is the rule in `vendor/gpui-pre/README.ducktape.md`; a
+cached view's drawing is the rule in `vendor/gpui/README.ducktape.md`; a
 `window.refresh()` renders every cached view in its window again. The keys
 moving, the window coming to the front and a press do not refresh.
 

@@ -5,14 +5,6 @@ pub(super) struct SvgCanvas {
     pub(super) commands: Vec<wire::CanvasCommand>,
 }
 
-impl IntoElement for SvgCanvas {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl Element for SvgCanvas {
     type RequestLayoutState = ();
     type PrepaintState = AnyElement;

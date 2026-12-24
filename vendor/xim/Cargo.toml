@@ -12,11 +12,11 @@
 [package]
 edition = "2018"
 rust-version = "1.64"
-name = "ducktape-xim"
-version = "0.4.0-zed"
-publish = false
+name = "zed-xim"
+version = "0.3.0"
 authors = ["Riey <creeper844@gmail.com>"]
 build = false
+publish = true
 autolib = false
 autobins = false
 autoexamples = false
@@ -77,7 +77,7 @@ xlib-client = [
 ]
 
 [lib]
-name = "ducktape_xim"
+name = "zed_xim"
 path = "src/lib.rs"
 
 [[bench]]
@@ -111,11 +111,22 @@ version = "0.4.1"
 default-features = false
 
 [dependencies.xim-parser]
-version = "0.2.0"
+version = "=0.3.0"
 default-features = false
+package = "zed-xim-parser"
 
 [dev-dependencies.criterion]
 version = "0.5.1"
 
+[dev-dependencies.x11rb]
+version = "0.13"
+features = ["dl-libxcb"]
+
 [dev-dependencies.pretty_env_logger]
 version = "0.5.0"
+
+[lints.rust]
+mismatched_lifetime_syntaxes = "allow"
+
+[lints.clippy]
+needless_lifetimes = "allow"

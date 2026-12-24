@@ -1,19 +1,35 @@
 use gpui::{
-    App, ClickEvent, InteractiveElement, OngoingScroll, Pixels, Point, Stateful,
+    App, ClickEvent, InteractiveElement, OngoingScroll, Pixels, Point, ScrollDelta, Size, Stateful,
     StatefulInteractiveElement, TouchPhase, Window,
 };
 
-/// The locks below are no-ops on wasm32. gpui once timed a gesture by
-/// `std::time::Instant`, which panics there; its clock is `web_time`'s now, and
-/// a scroll area in the browser still takes each wheel event by itself.
+pub(crate) fn wheel_pixels(
+    delta: ScrollDelta,
+    line_height: Pixels,
+    viewport: Size<Pixels>,
+) -> Point<Pixels> {
+    #[cfg(feature = "gpui-fast")]
+    {
+        delta.pixel_delta_for_viewport(line_height, viewport)
+    }
+    #[cfg(not(feature = "gpui-fast"))]
+    {
+        let _ = viewport;
+        delta.pixel_delta(line_height)
+    }
+}
+
+/// gpui delimits scroll gestures with `std::time::Instant`, which is
+/// unimplemented on wasm32: the first wheel event over an axis-locked scroll
+/// area panics with "time not implemented on this platform" and takes the whole
+/// application down, leaving the canvas unresponsive. Losing the axis lock in
+/// the browser is by far the lesser cost, so the locks below are no-ops there.
 pub trait OngoingScrollExt {
     /// Locks a wheel delta to the axis its gesture started on, where the
-    /// platform supports it. Kept for the published gpui-component, whose
-    /// carousel calls it.
-    #[deprecated(note = "times a gesture by the machine's clock; use `lock_axis_in`")]
+    /// platform supports it.
     fn lock_axis(&mut self, delta: &mut Point<Pixels>, touch_phase: TouchPhase);
 
-    /// As `lock_axis`, with the pause that ends a gesture told by the
+    /// As [`Self::lock_axis`], with the pause that ends a gesture told by the
     /// executor's clock, which a test moves itself.
     fn lock_axis_in(&mut self, delta: &mut Point<Pixels>, touch_phase: TouchPhase, cx: &App);
 }

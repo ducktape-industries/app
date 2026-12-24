@@ -448,17 +448,14 @@ fn a_focused_editor_is_marked_by_one_pixel_in_the_chosen_accent(cx: &mut gpui_ki
     let (width, color) = native.update(|window, cx| {
         crate::render::draw_frame(window, cx);
         let scale = window.scale_factor();
-        let field = window
-            .painted_quads()
-            .into_iter()
-            .find(|quad| quad.bounds.size.width.as_f32() == 240. * scale)
-            .expect("the view's box is drawn");
-        (
-            field.border_widths.left.as_f32() / scale,
-            field.border_color,
-        )
+        let thinnest = (window.painted_quads().into_iter())
+            .filter(|quad| quad.bounds.size.width.as_f32() == 240. * scale)
+            .map(|side| (side.content_mask.bounds.size.width.as_f32(), side))
+            .min_by(|(one, _), (other, _)| one.total_cmp(other));
+        let (width, side) = thinnest.expect("the view's box is drawn");
+        (width / scale, side.background.as_solid())
     });
-    assert_eq!((width, color), (1., accent));
+    assert_eq!((width, color), (1., Some(accent)));
     let mut marked = crate::a11y::around_field(div(), true, accent);
     let mark = crate::a11y::field_mark(accent);
     assert_eq!(marked.style().box_shadow, Some(vec![mark.clone()]));
@@ -1872,43 +1869,51 @@ fn a_field_raises_the_keyboard_it_asks_for_and_again_when_that_changes(
     crate::contract::testing::touch_first_for_test(false);
 }
 
+fn growing(
+    tree: &Entity<ViewTree>,
+    cx: &gpui_kit::App,
+) -> Entity<gpui_kit::base::input::TextareaState> {
+    let field = tree.read(cx).fields.values().next().expect("a field");
+    match &field.engine {
+        crate::render::inputs::Engine::Area(state) => state.clone(),
+        crate::render::inputs::Engine::Line(_) => unreachable!("a growing field is an area"),
+    }
+}
+
+fn carets_drawn(
+    tree: &Entity<ViewTree>,
+    native: &mut gpui_kit::VisualTestContext,
+) -> Vec<Point<Pixels>> {
+    use gpui_kit::EntityInputHandler as _;
+    for _ in 0..3 {
+        native.update(crate::render::draw_frame);
+    }
+    native.update(|window, cx| {
+        growing(tree, cx).update(cx, |state, cx| {
+            (0..=state.text().len())
+                .map(|ix| {
+                    let caret = state.bounds_for_range(ix..ix, Bounds::default(), window, cx);
+                    caret.expect("a laid-out caret").origin
+                })
+                .collect()
+        })
+    })
+}
+
 fn laid_out_carets(
     words: &str,
     marks: Vec<wire::TextMark>,
     width: Pixels,
     cx: &mut gpui_kit::TestAppContext,
 ) -> (Vec<Point<Pixels>>, Pixels) {
-    use gpui_kit::EntityInputHandler as _;
     let mut field = area("document", None, words, div().w(width).style().clone());
     if let wire::Node::Field { marks: held, .. } = &mut field {
         *held = marks.into();
     }
     let (tree, mut native) = mounted(field, cx);
-    native.update(crate::render::draw_frame);
-    native.update(crate::render::draw_frame);
-    native.update(crate::render::draw_frame);
-    native.update(|window, cx| {
-        let crate::render::inputs::Engine::Area(state) = tree
-            .read(cx)
-            .fields
-            .values()
-            .next()
-            .expect("a field")
-            .engine
-            .clone()
-        else {
-            unreachable!("a growing field is an area")
-        };
-        let carets = (0..=words.len())
-            .map(|ix| {
-                let caret = state.update(cx, |state, cx| {
-                    state.bounds_for_range(ix..ix, Bounds::default(), window, cx)
-                });
-                caret.expect("a laid-out caret").origin
-            })
-            .collect();
-        (carets, window.find(host_id("field")).bounds().size.width)
-    })
+    let carets = carets_drawn(&tree, &mut native);
+    let width = native.update(|window, _| window.find(host_id("field")).bounds().size.width);
+    (carets, width)
 }
 
 fn code_mark(range: std::ops::Range<usize>) -> wire::TextMark {
@@ -2103,6 +2108,7 @@ fn a_caret_blinks_and_its_view_renders_nothing(cx: &mut gpui_kit::TestAppContext
         instance: 1,
     };
     cx.update(gpui_kit::init);
+    cx.update(crate::theme::configure_native_theme);
     let _perf = crate::perf::on_for_test();
     let root = sized(
         "root",
@@ -2236,4 +2242,40 @@ fn under_ios_the_field_draws_its_caret_where_it_lays_out_the_text(
     }
     touch_first_for_test(false);
     os_edits_touched_text_for_test(false);
+}
+
+#[gpui_kit::test]
+fn hidden_markup_takes_no_room_until_the_caret_is_at_its_words(cx: &mut gpui_kit::TestAppContext) {
+    let words = "ab **cd** ef";
+    let (plain, _) = laid_out_carets(words, Vec::new(), px(300.), cx);
+    let mut field = area("document", None, words, div().w(px(300.)).style().clone());
+    if let wire::Node::Field { conceal, .. } = &mut field {
+        let hidden = |range: std::ops::Range<usize>| wire::TextHidden {
+            range: range.into(),
+            shown: String::new(),
+        };
+        *conceal = vec![wire::TextConceal {
+            span: (3..9).into(),
+            hidden: vec![hidden(3..5), hidden(7..9)],
+        }]
+        .into();
+    }
+    let (tree, mut native) = mounted(field, cx);
+    let hidden = carets_drawn(&tree, &mut native);
+    assert!(within_half_a_pixel(hidden[5].x, hidden[3].x), "{hidden:?}");
+    assert!(within_half_a_pixel(hidden[9].x, hidden[7].x), "{hidden:?}");
+    let shown = plain[7].x - plain[5].x;
+    assert!(
+        within_half_a_pixel(hidden[7].x - hidden[5].x, shown),
+        "{hidden:?}"
+    );
+
+    native.update(|_, cx| {
+        growing(&tree, cx).update(cx, |state, cx| state.set_selected_range(6..6, cx));
+    });
+    let revealed = carets_drawn(&tree, &mut native);
+    let as_written = (revealed.iter())
+        .zip(&plain)
+        .all(|(at, plain)| within_half_a_pixel(at.x, plain.x));
+    assert!(as_written, "{revealed:?} against {plain:?}");
 }

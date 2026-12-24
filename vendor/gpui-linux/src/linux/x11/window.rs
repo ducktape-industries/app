@@ -10,10 +10,9 @@ use gpui::{
     WindowDecorations, WindowKind, WindowParams, WindowVisibility, popup::PopupNotSupportedError,
     px,
 };
-use gpui_wgpu::{CompositorGpuHint, WgpuRenderer, WgpuSurfaceConfig};
+use gpui_renderer_wgpu::{CompositorGpuHint, WgpuRenderer, WgpuSurfaceConfig};
 
-use collections::FxHashSet;
-use gpui_util::{ResultExt, maybe};
+use gpui_util::{ResultExt, collections::FxHashSet, maybe};
 use raw_window_handle as rwh;
 use x11rb::{
     connection::Connection,
@@ -305,6 +304,11 @@ impl X11WindowState {
             renderer.update_transparency(is_transparent);
         }
     }
+
+    fn is_maximized(&self) -> bool {
+        // A maximized window that gets minimized will still retain its maximized state.
+        !self.hidden && self.maximized_vertical && self.maximized_horizontal
+    }
 }
 
 #[derive(Clone)]
@@ -460,7 +464,7 @@ impl X11WindowState {
         handle: AnyWindowHandle,
         client: X11ClientStatePtr,
         executor: ForegroundExecutor,
-        gpu_context: gpui_wgpu::GpuContext,
+        gpu_context: gpui_renderer_wgpu::GpuContext,
         compositor_gpu: Option<CompositorGpuHint>,
         params: WindowParams,
         xcb: &Rc<XCBConnection>,
@@ -928,7 +932,7 @@ impl X11Window {
         handle: AnyWindowHandle,
         client: X11ClientStatePtr,
         executor: ForegroundExecutor,
-        gpu_context: gpui_wgpu::GpuContext,
+        gpu_context: gpui_renderer_wgpu::GpuContext,
         compositor_gpu: Option<CompositorGpuHint>,
         params: WindowParams,
         xcb: &Rc<XCBConnection>,
@@ -1069,18 +1073,24 @@ impl X11WindowStatePtr {
     pub fn property_notify(&self, event: xproto::PropertyNotifyEvent) -> anyhow::Result<()> {
         let state = self.state.borrow_mut();
         if event.atom == state.atoms._NET_WM_STATE {
-            let full = |state: &X11WindowState| {
+            let was_fullscreen = state.fullscreen;
+            let was_maximized = state.maximized_vertical && state.maximized_horizontal;
+            self.set_wm_properties(state)?;
+            let (fullscreen, maximized) = {
+                let state = self.state.borrow();
                 (
                     state.fullscreen,
                     state.maximized_vertical && state.maximized_horizontal,
                 )
             };
-            let was = full(&state);
-            self.set_wm_properties(state)?;
-            if full(&self.state.borrow()) != was
-                && let Some(ref mut fun) = self.callbacks.borrow_mut().moved
-            {
-                fun();
+            if fullscreen != was_fullscreen {
+                self.notify_resize();
+            } else if maximized != was_maximized {
+                let callback = self.callbacks.borrow_mut().moved.take();
+                if let Some(mut fun) = callback {
+                    fun();
+                    self.callbacks.borrow_mut().moved = Some(fun);
+                }
             }
         } else if event.atom == state.atoms._GTK_EDGE_CONSTRAINTS {
             self.set_edge_constraints(state)?;
@@ -1139,6 +1149,7 @@ impl X11WindowStatePtr {
             .map(|chunk| u32::from_ne_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
 
         let was_active = state.active;
+        let was_maximized = state.maximized_vertical && state.maximized_horizontal;
         state.active = false;
         state.fullscreen = false;
         state.maximized_vertical = false;
@@ -1165,6 +1176,19 @@ impl X11WindowStatePtr {
             set_wm_hints_urgency(&self.xcb, self.x_window, false);
         }
 
+        // Maximized changes without a geometry change get no ConfigureNotify, so report them as a move.
+        // This ignores `hidden`, since minimizing shouldn't notify bounds observers.
+        let maximized_changed =
+            (state.maximized_vertical && state.maximized_horizontal) != was_maximized;
+        drop(state);
+        if maximized_changed {
+            let callback = self.callbacks.borrow_mut().moved.take();
+            if let Some(mut fun) = callback {
+                fun();
+                self.callbacks.borrow_mut().moved = Some(fun);
+            }
+        }
+
         Ok(())
     }
 
@@ -1181,7 +1205,6 @@ impl X11WindowStatePtr {
     pub fn close(&self) {
         let state = self.state.borrow();
         let client = state.client.clone();
-        #[allow(clippy::mutable_key_type)]
         let children = state.children.clone();
         drop(state);
 
@@ -1312,6 +1335,7 @@ impl X11WindowStatePtr {
         let (is_resize, content_size, scale_factor) = {
             let mut state = self.state.borrow_mut();
             let bounds = bounds.map(|f| px(f as f32 / state.scale_factor));
+
             let is_resize = bounds.size.width != state.bounds.size.width
                 || bounds.size.height != state.bounds.size.height;
 
@@ -1355,6 +1379,18 @@ impl X11WindowStatePtr {
         }
 
         Ok(())
+    }
+
+    fn notify_resize(&self) {
+        let (content_size, scale_factor) = {
+            let state = self.state.borrow();
+            (state.content_size(), state.scale_factor)
+        };
+        let callback = self.callbacks.borrow_mut().resize.take();
+        if let Some(mut fun) = callback {
+            fun(content_size, scale_factor);
+            self.callbacks.borrow_mut().resize = Some(fun);
+        }
     }
 
     pub fn set_active(&self, focus: bool) {
@@ -1415,10 +1451,7 @@ impl PlatformWindow for X11Window {
     }
 
     fn is_maximized(&self) -> bool {
-        let state = self.0.state.borrow();
-
-        // A maximized window that gets minimized will still retain its maximized state.
-        !state.hidden && state.maximized_vertical && state.maximized_horizontal
+        self.0.state.borrow().is_maximized()
     }
 
     fn window_bounds(&self) -> WindowBounds {

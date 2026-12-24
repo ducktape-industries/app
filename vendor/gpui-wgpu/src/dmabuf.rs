@@ -217,6 +217,7 @@ pub fn copy_dmabuf(
             format,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let image = placeholder();
         IMAGES.lock().insert(image.id, texture.clone());
@@ -246,7 +247,8 @@ pub fn copy_dmabuf(
     let release = ownership(&context.device, image, Ownership::Release)?;
     let submitted = context
         .queue
-        .submit([acquire, encoder.finish(), release]);
+        .submit([acquire, encoder.finish(), release])
+        .context("the frame copy was not submitted")?;
     context
         .device
         .poll(wgpu::PollType::Wait {
@@ -368,6 +370,7 @@ fn import(
             usage: wgpu::TextureUses::COPY_SRC,
             memory_flags: hal::MemoryFlags::empty(),
             view_formats: Vec::new(),
+            texture_binding_view_dimension: None,
         };
         // SAFETY: `image` is bound to its memory, and the callback releases both
         let texture = unsafe {
@@ -381,7 +384,8 @@ fn import(
         (texture, image)
     };
     // SAFETY: the hal texture was made on this device and holds the frame, which `ownership`'s
-    // acquire, submitted ahead of every use, brings into `COPY_SRC`'s layout
+    // acquire, submitted ahead of every use, brings into `COPY_SRC`'s layout. It is `cleared`, so
+    // that wgpu does not wipe the frame before the copy reads it
     let texture = unsafe {
         device.create_texture_from_hal::<Vulkan>(
             hal_texture,
@@ -394,8 +398,10 @@ fn import(
                 format,
                 usage: wgpu::TextureUsages::COPY_SRC,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             },
             wgpu::TextureUses::COPY_SRC,
+            true,
         )
     };
     Ok((texture, image))

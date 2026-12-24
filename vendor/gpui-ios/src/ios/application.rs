@@ -1,8 +1,9 @@
 use super::{CallbackSlot, platform::IosPlatformState, window::IosWindowState};
 use gpui::{AppLifecyclePhase, WindowVisibility};
+use gpui_platform_apple::main_thread_marker;
 use objc2::{
-    ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, extern_class,
-    extern_methods, msg_send,
+    ClassType, DefinedClass, MainThreadOnly, Message, define_class, extern_class, extern_methods,
+    msg_send,
     rc::{Allocated, Retained},
     runtime::AnyObject,
     sel,
@@ -51,7 +52,7 @@ pub(super) fn current_platform() -> Option<Rc<IosPlatformState>> {
 }
 
 pub(super) fn run(platform: &Rc<IosPlatformState>, on_finish_launching: Box<dyn FnOnce()>) {
-    let main_thread = MainThreadMarker::new().expect("UIKit requires the main thread");
+    let main_thread = main_thread_marker().expect("UIKit requires the main thread");
     CURRENT_PLATFORM.with_borrow_mut(|current| {
         assert!(
             current.upgrade().is_none(),
@@ -176,18 +177,6 @@ impl IosApplicationState {
         self.app_lifecycle.with(|callback| callback(phase));
     }
 
-    fn continue_user_activity(&self, activity: &NSUserActivity) {
-        let browsing_web = *activity.activityType() == *unsafe { NSUserActivityTypeBrowsingWeb };
-        if !browsing_web {
-            return;
-        }
-        let Some(url) = activity.webpageURL().and_then(|url| url.absoluteString()) else {
-            return;
-        };
-        self.open_urls
-            .with(|callback| callback(vec![url.to_string()]));
-    }
-
     fn open_urls(&self, contexts: &NSSet<UIOpenURLContext>) {
         if contexts.is_empty() {
             return;
@@ -197,6 +186,17 @@ impl IosApplicationState {
             .filter_map(|context| context.URL().absoluteString().map(|url| url.to_string()))
             .collect();
         self.open_urls.with(|callback| callback(urls));
+    }
+
+    fn continue_user_activity(&self, activity: &NSUserActivity) {
+        if &*activity.activityType() != unsafe { NSUserActivityTypeBrowsingWeb } {
+            return;
+        }
+        let Some(url) = activity.webpageURL().and_then(|url| url.absoluteString()) else {
+            return;
+        };
+        self.open_urls
+            .with(|callback| callback(vec![url.to_string()]));
     }
 }
 
@@ -423,7 +423,7 @@ define_class!(
                 application.open_urls(&contexts);
             }
             if let Some(activities) = options.user_activities() {
-                for activity in activities {
+                for activity in activities.iter() {
                     application.continue_user_activity(&activity);
                 }
             }
@@ -485,17 +485,17 @@ define_class!(
             }
         }
 
-        #[unsafe(method(scene:continueUserActivity:))]
-        fn continue_user_activity(&self, scene: &UIScene, activity: &NSUserActivity) {
-            if let Some(platform) = self.platform_for_scene(scene) {
-                platform.application.continue_user_activity(activity);
-            }
-        }
-
         #[unsafe(method(scene:openURLContexts:))]
         fn open_url_contexts(&self, scene: &UIScene, contexts: &NSSet<UIOpenURLContext>) {
             if let Some(platform) = self.platform_for_scene(scene) {
                 platform.application.open_urls(contexts);
+            }
+        }
+
+        #[unsafe(method(scene:continueUserActivity:))]
+        fn continue_user_activity(&self, scene: &UIScene, activity: &NSUserActivity) {
+            if let Some(platform) = self.platform_for_scene(scene) {
+                platform.application.continue_user_activity(activity);
             }
         }
     }
@@ -516,6 +516,38 @@ impl SceneDelegate {
 mod tests {
     use super::*;
     use std::{cell::Cell, rc::Rc};
+
+    #[test]
+    fn browsing_activity_delivers_url_without_losing_query_or_fragment() {
+        use objc2::AnyThread;
+        use objc2_foundation::NSURL;
+
+        let state = IosApplicationState::default();
+        let received = Rc::new(RefCell::new(Vec::new()));
+        state.open_urls.set(Box::new({
+            let received = received.clone();
+            move |urls| received.borrow_mut().extend(urls)
+        }));
+        let url_string = "https://example.com/thread/123?source=link#selection";
+        let url = NSURL::URLWithString(&NSString::from_str(url_string)).expect("test URL is valid");
+        let activity = NSUserActivity::initWithActivityType(NSUserActivity::alloc(), unsafe {
+            NSUserActivityTypeBrowsingWeb
+        });
+        state.continue_user_activity(&activity);
+        assert!(received.borrow().is_empty());
+
+        activity.setWebpageURL(Some(&url));
+        state.continue_user_activity(&activity);
+        assert_eq!(*received.borrow(), vec![url_string.to_string()]);
+
+        let unrelated = NSUserActivity::initWithActivityType(
+            NSUserActivity::alloc(),
+            &NSString::from_str("com.example.edit"),
+        );
+        unrelated.setWebpageURL(Some(&url));
+        state.continue_user_activity(&unrelated);
+        assert_eq!(*received.borrow(), vec![url_string.to_string()]);
+    }
 
     #[test]
     fn launch_callback_runs_once_and_can_register_callbacks() {

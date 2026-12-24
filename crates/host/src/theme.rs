@@ -56,6 +56,7 @@ pub fn configure_native_theme(cx: &mut gpui_kit::App) {
     theme.light_theme = light;
     theme.dark_theme = dark;
     theme.scrollbar_mode = gpui_base::ScrollbarMode::Always;
+    theme.cursor_blink = theme.cursor_blink.played_by_window();
     let mode = theme.mode;
     Theme::change(mode, None, cx);
 }

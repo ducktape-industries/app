@@ -20,7 +20,7 @@
 	<string>0.1.0</string>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
-	<!-- links: the chain's own scheme, and the Expo build's (wasm-mobile SPEC §7.6); gpui_ios hands a scene's
+	<!-- links: the chain's own scheme, and the Expo build's (wasm-mobile SPEC §7.6); gpui_platform_ios hands a scene's
 	     URL contexts to the app's open-URL callback (crates/phone os/ios/ffi.rs) -->
 	<key>CFBundleURLTypes</key>
 	<array>
@@ -66,14 +66,14 @@
 				<dict>
 					<key>UISceneConfigurationName</key>
 					<string>Default Configuration</string>
-					<!-- gpui_ios's scene delegate: restored sessions may skip the app delegate's configuration callback -->
+					<!-- gpui_platform_ios's scene delegate: restored sessions may skip the app delegate's configuration callback -->
 					<key>UISceneDelegateClassName</key>
 					<string>GPUIIosSceneDelegate</string>
 				</dict>
 			</array>
 		</dict>
 	</dict>
-	<!-- ProMotion: without it an iPhone caps a third-party app at 60 Hz; gpui_ios's display link asks for no range, so it runs at the screen's rate -->
+	<!-- ProMotion: without it an iPhone caps a third-party app at 60 Hz; gpui_platform_ios's display link asks for no range, so it runs at the screen's rate -->
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<!-- export compliance: rustls and MLS are standard algorithms iOS does not provide; Apple asks a document for those only on the App Store in France, so false holds for TestFlight and is answered again before an App Store release -->

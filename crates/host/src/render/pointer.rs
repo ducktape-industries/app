@@ -1155,13 +1155,6 @@ struct Marked {
     child: AnyElement,
 }
 
-impl IntoElement for Marked {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for Marked {
     type RequestLayoutState = ();
     type PrepaintState = ();
@@ -1259,13 +1252,6 @@ struct Tipped {
     child: AnyElement,
 }
 
-impl IntoElement for Tipped {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for Tipped {
     type RequestLayoutState = ();
     type PrepaintState = ();
@@ -1340,13 +1326,6 @@ fn tip_id(key: &NodeKey) -> ElementId {
 struct TipSurface {
     tree: EntityId,
     child: AnyElement,
-}
-
-impl IntoElement for TipSurface {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
 }
 
 impl Element for TipSurface {
@@ -1433,13 +1412,6 @@ impl IntoElement for TipLayer {
 
 pub struct Routing {
     selects: bool,
-}
-
-impl IntoElement for Routing {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
 }
 
 impl Element for Routing {

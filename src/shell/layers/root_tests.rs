@@ -382,18 +382,15 @@ fn a_full_badge_clears_bell_and_status_in_every_layout_and_the_headless_dot_keep
     let x = f32::from(slot.origin.x) + f32::from(slot.size.width) / 2.;
     let y = f32::from(slot.origin.y) + f32::from(slot.size.height) / 2.;
     let top = (quads.iter())
-        .filter(|quad| {
-            let (left, top) = (
-                quad.bounds.origin.x.0 / scale,
-                quad.bounds.origin.y.0 / scale,
-            );
-            let right = left + quad.bounds.size.width.0 / scale;
-            let bottom = top + quad.bounds.size.height.0 / scale;
+        .map(|quad| quad.bounds.intersect(&quad.content_mask.bounds))
+        .rfind(|drawn| {
+            let (left, top) = (drawn.origin.x.0 / scale, drawn.origin.y.0 / scale);
+            let right = left + drawn.size.width.0 / scale;
+            let bottom = top + drawn.size.height.0 / scale;
             (left..=right).contains(&x) && (top..=bottom).contains(&y)
         })
-        .max_by_key(|quad| quad.order)
         .expect("something paints where the dot is");
-    let wide = top.bounds.size.width.0 / scale;
+    let wide = top.size.width.0 / scale;
     assert!(
         wide <= f32::from(slot.size.width),
         "a quad {wide}px wide paints over the dot"
@@ -1105,9 +1102,8 @@ fn a_cached_dialog_dims_the_panes(cx: &mut TestAppContext) {
                 let top = (quad.bounds.origin.y.0 / scale).round() as i32;
                 (left, top) == (card_left, card_top)
             };
-            let scrim = quads
-                .iter()
-                .find(|quad| {
+            let (scrim_at, scrim) = (quads.iter().enumerate())
+                .find(|(_, quad)| {
                     quad.background
                         .as_solid()
                         .is_some_and(|color| (color.a - 0.6).abs() < 0.01)
@@ -1124,18 +1120,15 @@ fn a_cached_dialog_dims_the_panes(cx: &mut TestAppContext) {
             );
             let pane = quads
                 .iter()
-                .filter(|quad| {
-                    quad.border_widths.top.0 == scale
+                .rposition(|quad| {
+                    quad.content_mask.bounds.size.height.0 == scale
                         && quad.bounds.size.height.0 > 400. * scale
-                        && !is_the_card(quad)
+                        && !is_the_card(&quad)
                 })
-                .map(|quad| quad.order)
-                .max()
                 .expect("a pane paints");
             assert!(
-                scrim.order > pane,
-                "{overlay:?}'s scrim {} under a pane {pane}",
-                scrim.order
+                scrim_at > pane,
+                "{overlay:?}'s scrim {scrim_at} under a pane {pane}"
             );
         }
         super::tests::show(&view, None, &mut native);
@@ -1259,23 +1252,20 @@ fn a_views_deferred_draw_stays_under_a_dialog(cx: &mut TestAppContext) {
         }
         let quads = cached_frame_quads_without_reader(&mut native);
         let scale = native.update(|window, _| window.scale_factor());
-        let drawn = quads
-            .iter()
-            .find(|quad| quad.background.as_solid() == Some(gpui_kit::rgb(MAGENTA).into()))
+        let (drawn_at, drawn) = (quads.iter().enumerate())
+            .find(|(_, quad)| quad.background.as_solid() == Some(gpui_kit::rgb(MAGENTA).into()))
             .unwrap_or_else(|| panic!("{program}: the view's deferred draw paints"));
-        let scrim = quads
+        let scrim_at = quads
             .iter()
-            .find(|quad| {
+            .position(|quad| {
                 quad.background
                     .as_solid()
                     .is_some_and(|color| (color.a - 0.6).abs() < 0.01)
             })
             .expect("the dialog's scrim paints");
         assert!(
-            drawn.order < scrim.order,
-            "{program}: the view's draw {} over the scrim {}",
-            drawn.order,
-            scrim.order
+            drawn_at < scrim_at,
+            "{program}: the view's draw {drawn_at} over the scrim {scrim_at}"
         );
         let at = gpui_kit::point(
             gpui_kit::px(drawn.bounds.origin.x.0 / scale + 8.),
@@ -1565,7 +1555,7 @@ fn cascade(
 ) {
     use gpui_kit::Styled as _;
     use view_wire as wire;
-    let mut body = gpui_kit::div().size_full().bg(gpui_kit::rgb(0x00ffff));
+    let mut body = gpui_kit::div().size_full().bg(gpui_kit::rgb(FRONT));
     let body = wire::Node::Container(view_wire::ContainerNode {
         id: Some(wire::ElementIdWire::Name("front".into())),
         style: crate::render::test_style(body.style().clone()),
@@ -1628,19 +1618,18 @@ fn cascade(
     (view, native, back, front)
 }
 
-fn front_body(
-    native: &mut VisualTestContext,
-) -> (gpui_kit::Quad, gpui_kit::Point<gpui_kit::Pixels>) {
+const FRONT: u32 = 0x00ffff;
+
+fn front_middle(native: &mut VisualTestContext) -> gpui_kit::Point<gpui_kit::Pixels> {
     let scale = native.update(|window, _| window.scale_factor());
     let body = cached_frame_quads_without_reader(native)
         .into_iter()
-        .find(|quad| quad.background.as_solid() == Some(gpui_kit::rgb(0x00ffff).into()))
+        .find(|quad| quad.background.as_solid() == Some(gpui_kit::rgb(FRONT).into()))
         .expect("the front window paints");
-    let middle = gpui_kit::point(
+    gpui_kit::point(
         gpui_kit::px((body.bounds.origin.x.0 + body.bounds.size.width.0 / 2.) / scale),
         gpui_kit::px((body.bounds.origin.y.0 + body.bounds.size.height.0 / 2.) / scale),
-    );
-    (body, middle)
+    )
 }
 
 #[gpui_kit::test]
@@ -1686,7 +1675,7 @@ fn a_back_windows_deferred_draw_takes_no_click_on_the_front_window(cx: &mut Test
         },
         cx,
     );
-    let (_, middle) = front_body(&mut native);
+    let middle = front_middle(&mut native);
     native.simulate_click(middle, gpui_kit::Modifiers::none());
     frame(&mut native);
     assert_eq!(
@@ -1755,14 +1744,18 @@ fn a_back_windows_tooltip_stays_under_the_front_window(cx: &mut TestAppContext) 
     for _ in 0..3 {
         frame(&mut native);
     }
-    let tip = painted(&mut native, MAGENTA).expect("the tooltip opened");
-    let (body, middle) = front_body(&mut native);
+    let place = |native: &mut VisualTestContext, color: u32| {
+        cached_frame_quads_without_reader(native)
+            .iter()
+            .position(|quad| quad.background.as_solid() == Some(gpui_kit::rgb(color).into()))
+    };
+    let tip = place(&mut native, MAGENTA).expect("the tooltip opened");
+    let front_at = place(&mut native, FRONT).expect("the front window paints");
     assert!(
-        tip.order < body.order,
-        "the back window's tooltip {} over the front window {}",
-        tip.order,
-        body.order
+        tip < front_at,
+        "the back window's tooltip {tip} over the front window {front_at}"
     );
+    let middle = front_middle(&mut native);
     native.simulate_click(middle, gpui_kit::Modifiers::none());
     frame(&mut native);
     assert_eq!(

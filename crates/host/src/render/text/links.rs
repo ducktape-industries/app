@@ -249,13 +249,6 @@ fn range_at(
     ranges.iter().position(|range| range.contains(&index))
 }
 
-impl IntoElement for Linked {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for Linked {
     type RequestLayoutState = <InteractiveText as Element>::RequestLayoutState;
     type PrepaintState = <InteractiveText as Element>::PrepaintState;

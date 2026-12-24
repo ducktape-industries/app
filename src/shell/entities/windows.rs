@@ -26,15 +26,19 @@ use ducktape_host::history::Arrival;
 use ducktape_host::locale::{Phrase, phrase};
 use ducktape_host::runtime::Link;
 use ducktape_host::session::{Elsewhere, Identified, Opening, StatusSource};
-use futures::StreamExt as _;
 use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
+use futures::{FutureExt as _, StreamExt as _};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, Context, Entity, EntityId,
-    EventEmitter, Pixels, Size, Subscription, Task, WeakEntity, Window, WindowBounds, WindowId, px,
-    size,
+    EventEmitter, Pixels, Size, Subscription, Task, WeakEntity, Window, WindowBounds, WindowHandle,
+    WindowId, px, size,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, OnceLock};
+use std::task::Poll;
+
+/// A window the platform is making: dropped, it never opens.
+type Making = Task<gpui_kit::Result<WindowHandle<gpui_kit::component::Root>>>;
 
 /// Timed as `reducer.desk`, the name qa's hang rule reads (docs/perf/shell.md).
 fn timed() -> Option<crate::perf::Timer> {
@@ -90,6 +94,12 @@ pub(crate) struct Windows {
     heard: BTreeMap<EntityId, Vec<Subscription>>,
     center: CenterHandle,
     handles: BTreeMap<WindowKey, AnyWindowHandle>,
+    /// The windows asked for that the platform has not made yet, each with
+    /// its making once begun.
+    opening: BTreeMap<WindowKey, Option<Making>>,
+    /// The windows to go once none is opening, so the one that takes
+    /// another's place stands before the other goes (`let_leaving_go`).
+    leaving: BTreeSet<WindowKey>,
     /// Each window's own entities, made as the window is asked for and
     /// dropped as it closes.
     by_window: BTreeMap<WindowKey, WindowEntities>,
@@ -107,6 +117,9 @@ pub(crate) struct Windows {
     on_top: BTreeSet<WindowKey>,
     /// Keep on Top asked of a window still opening: told once it has.
     pending_on_top: BTreeMap<WindowKey, bool>,
+    /// The consoles told to stand as the launcher or the desk while still
+    /// opening (`swap_console`): told once they have.
+    pending_swap: BTreeSet<WindowKey>,
     /// The windows a view floated its pane into (`float`).
     floats: BTreeMap<WindowKey, Floated>,
     /// Where each program's float was last, for its next float in this
@@ -117,7 +130,7 @@ pub(crate) struct Windows {
     /// The macOS Window menu's Keep on Top check, as last set: the front
     /// window's state (`sync_menu`).
     menu_on_top: bool,
-    opens_with_the_mark: bool,
+    opens_with_the_mark: Option<WindowKey>,
     menu_tongue: Option<ducktape_host::locale::Tongue>,
     /// The pop-outs' windows, derived (`popped_moved`): the console's
     /// chrome lists them.
@@ -303,12 +316,15 @@ impl Windows {
             handed_back: 0,
             on_top: BTreeSet::new(),
             pending_on_top: BTreeMap::new(),
+            pending_swap: BTreeSet::new(),
+            opening: BTreeMap::new(),
+            leaving: BTreeSet::new(),
             floats: BTreeMap::new(),
             left: BTreeMap::new(),
             linked: BTreeMap::new(),
             slot_feed: None,
             menu_on_top: false,
-            opens_with_the_mark: false,
+            opens_with_the_mark: None,
             menu_tongue: None,
             popped: cx.new(|_| Slice::new(Popped::default())),
             #[cfg(not(target_arch = "wasm32"))]
@@ -994,12 +1010,15 @@ impl Windows {
     }
 
     pub(crate) fn open_with_the_mark(&mut self, cx: &mut Context<Self>) -> WindowKey {
-        self.opens_with_the_mark = true;
-        self.open(WindowKind::Console, None, None, cx)
+        let key = self.open(WindowKind::Console, None, None, cx);
+        self.opens_with_the_mark = Some(key);
+        key
     }
 
-    pub(crate) fn is_the_first(&mut self) -> bool {
-        std::mem::take(&mut self.opens_with_the_mark)
+    pub(crate) fn is_the_first(&mut self, key: WindowKey) -> bool {
+        self.opens_with_the_mark
+            .take_if(|first| *first == key)
+            .is_some()
     }
 
     fn open_at(
@@ -1250,11 +1269,9 @@ impl Windows {
         self.set_front(key, cx);
     }
 
-    /// Opens the OS window for `key` (deferred: the caller is mid-update)
-    /// and remembers its handle and view. On failure a pane on its way
-    /// there goes back to the desk and the window is forgotten. Opened, it
-    /// takes the Keep on Top asked of it meanwhile; a float's joins every
-    /// Space on macOS, and its close sends its pane back (`floated_closes`).
+    /// Opens the OS window for `key` (deferred: the caller is mid-update),
+    /// which the platform makes a step later: [`Self::opened`] or
+    /// [`Self::did_not_open`] follows, or neither when it is removed first.
     fn open_window(
         &mut self,
         key: WindowKey,
@@ -1343,8 +1360,12 @@ impl Windows {
                 .map(|at| at.get_bounds().size);
         }
         let entities = self.entities(&net, cx);
+        self.opening.insert(key, None);
         let this = cx.entity();
         cx.defer(move |cx| {
+            if !this.read(cx).opening.contains_key(&key) {
+                return;
+            }
             let requested = this.read(cx).pending_address(key, cx);
             let handled = requested.is_some_and(|address| {
                 ducktape_host::contract::os().open_window(&address.to_string()) == NewWindow::Shown
@@ -1352,10 +1373,11 @@ impl Windows {
             if handled {
                 return this.update(cx, |this, cx| this.closed(key, cx));
             }
-            let (root_entities, windows) = (entities.clone(), this.clone());
+            let session = entities.session.clone();
+            let windows = this.clone();
             let closing = this.downgrade();
-            let opened = cx.open_window(options, |window, cx| {
-                let view = cx.new(|cx| WindowRoot::new(root_entities, key, kind, window, cx));
+            let made = cx.open_window(options, move |window, cx| {
+                let view = cx.new(|cx| WindowRoot::new(entities, key, kind, window, cx));
                 windows.update(cx, |this, cx| {
                     let watched = [
                         this.watch_activation(key, window, cx),
@@ -1374,47 +1396,100 @@ impl Windows {
                 {
                     tracing::warn!(target: "ducktape::app", reason = "set_resizable_failed", %error, "the launcher's size was not fixed");
                 }
+                let handle = window.window_handle();
+                cx.defer(move |cx| {
+                    windows.update(cx, |this, cx| this.opened(key, handle, launcher, cx));
+                });
                 cx.new(|cx| gpui_kit::component::Root::new(view, window, cx))
             });
-            match opened {
-                Ok(handle) => {
-                    crate::perf::mark("window");
-                    this.update(cx, |this, cx| {
-                        this.handles.insert(key, handle.into());
-                        if let Some(on) = this.pending_on_top.remove(&key) {
-                            this.set_on_top(key, on, cx);
-                        }
-                        this.activate_starting(cx);
-                        if this.floats.contains_key(&key) {
-                            this.watch_float(key, handle.into(), cx);
-                        }
-                        // `Seats` hears the list move: a popped-out pane's
-                        // seat moves into its window now
-                        cx.notify();
-                        this.keep(key, cx);
-                    });
-                }
-                Err(error) => {
-                    tracing::error!(target: "ducktape::app", reason = "native_window_open_failed", %error, "window could not be opened");
-                    this.update(cx, |this, cx| {
-                        let error = phrase(
-                            format!("The window could not be opened: {error}"),
-                            format!("창을 열지 못했습니다: {error}"),
-                        );
-                        entities
-                            .session
-                            .update(cx, |session, cx| session.note_error(error, cx));
-                        // a pane on its way to this window goes back to the desk
-                        this.pop_in(key, cx);
-                        this.closed(key, cx);
-                    });
-                }
-            }
+            this.update(cx, |this, cx| {
+                this.opening.insert(key, Some(made));
+                cx.spawn(async move |this, cx| {
+                    let refused = std::future::poll_fn(|polled| {
+                        this.update(cx, |this, _| match this.opening.get_mut(&key) {
+                            Some(Some(making)) => making.poll_unpin(polled).map(Result::err),
+                            _ => Poll::Ready(None),
+                        })
+                        .unwrap_or(Poll::Ready(None))
+                    })
+                    .await;
+                    if let Some(error) = refused {
+                        let _ = this.update(cx, |this, cx| {
+                            this.did_not_open(key, &session, &error, cx);
+                        });
+                    }
+                })
+                .detach();
+            });
         });
     }
 
+    /// Window `key` stands: its handle is kept, it takes the Keep on Top
+    /// asked of it meanwhile, and a float's joins every Space on macOS, its
+    /// close sending its pane back (`floated_closes`).
+    fn opened(
+        &mut self,
+        key: WindowKey,
+        handle: AnyWindowHandle,
+        launcher: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.opening.remove(&key).is_none() {
+            return remove(handle, cx);
+        }
+        crate::perf::mark("window");
+        self.handles.insert(key, handle);
+        let swapped = self
+            .pending_swap
+            .remove(&key)
+            .then(|| self.net_of(key))
+            .flatten();
+        if let Some(net) = swapped {
+            let console = self.consoles.of(&net);
+            let ends_as_the_launcher =
+                console.is_some_and(|console| console.form == Form::Launcher);
+            let never_left_it = launcher && ends_as_the_launcher;
+            if !never_left_it {
+                self.swap_console(&net, cx);
+            }
+        }
+        if let Some(on) = self.pending_on_top.remove(&key) {
+            self.set_on_top(key, on, cx);
+        }
+        self.activate_starting(cx);
+        if self.floats.contains_key(&key) {
+            self.watch_float(key, handle, cx);
+        }
+        // `Seats` hears the list move: a popped-out pane's seat moves into
+        // its window now
+        cx.notify();
+        self.keep(key, cx);
+        self.let_leaving_go(cx);
+    }
+
+    /// The platform made no window for `key`: a pane on its way there goes
+    /// back to the desk and the window is forgotten.
+    fn did_not_open(
+        &mut self,
+        key: WindowKey,
+        session: &Entity<Session>,
+        error: &impl std::fmt::Display,
+        cx: &mut Context<Self>,
+    ) {
+        tracing::error!(target: "ducktape::app", reason = "native_window_open_failed", %error, "window could not be opened");
+        self.opening.remove(&key);
+        let said = phrase(
+            format!("The window could not be opened: {error}"),
+            format!("창을 열지 못했습니다: {error}"),
+        );
+        session.update(cx, |session, cx| session.note_error(said, cx));
+        self.pop_in(key, cx);
+        self.closed(key, cx);
+    }
+
     fn pending_address(&self, key: WindowKey, cx: &App) -> Option<Address> {
-        if self.handles.is_empty() {
+        let begun = self.opening.values().any(Option::is_some);
+        if self.handles.is_empty() && !begun {
             return None;
         }
         let own = self.by_window.get(&key)?;
@@ -1790,10 +1865,12 @@ impl Windows {
         let settings = WindowKind::View {
             program: layout::SETTINGS,
         };
-        for (key, own) in &self.by_window {
-            if own.kind == settings {
-                self.remove(*key, cx);
-            }
+        let of_settings = (self.by_window.iter())
+            .filter(|(_, own)| own.kind == settings)
+            .map(|(key, _)| *key)
+            .collect::<Vec<_>>();
+        for key in of_settings {
+            self.remove(key, cx);
         }
     }
 
@@ -2201,11 +2278,28 @@ impl Windows {
             .update(cx, |overlays, cx| overlays.follow_consent(front, cx));
     }
 
-    /// The OS window `key` off the screen (`closed` follows, from the
-    /// platform's word that it went).
-    fn remove(&self, key: WindowKey, cx: &mut App) {
-        if let Some(handle) = self.handles.get(&key) {
-            remove(*handle, cx);
+    /// The OS window `key` off the screen: `closed` follows, from the
+    /// platform's word that it went, or a step later for one still opening,
+    /// which then never shows.
+    fn remove(&mut self, key: WindowKey, cx: &mut Context<Self>) {
+        if self.opening.remove(&key).is_some() {
+            let this = cx.entity();
+            cx.defer(move |cx| this.update(cx, |this, cx| this.closed(key, cx)));
+            return;
+        }
+        self.leaving.insert(key);
+        self.let_leaving_go(cx);
+    }
+
+    /// The windows on their way out go, unless one is still opening.
+    fn let_leaving_go(&mut self, cx: &mut Context<Self>) {
+        if !self.opening.is_empty() {
+            return;
+        }
+        for key in std::mem::take(&mut self.leaving) {
+            if let Some(handle) = self.handles.get(&key) {
+                remove(*handle, cx);
+            }
         }
     }
 
@@ -2271,12 +2365,15 @@ impl Windows {
             }
             _ => {}
         }
+        self.opening.remove(&key);
+        self.leaving.remove(&key);
         self.handles.remove(&key);
         self.by_window.remove(&key);
         self.followed.remove(&key);
         self.covered.retain(|covered| covered.seating.key != key);
         self.on_top.remove(&key);
         self.pending_on_top.remove(&key);
+        self.pending_swap.remove(&key);
         self.floats.remove(&key);
         self.placed.remove(&key);
         self.watched.remove(&key);
@@ -2297,6 +2394,7 @@ impl Windows {
         if let Some(net) = net {
             self.keep_of(&net, cx);
         }
+        self.let_leaving_go(cx);
         cx.notify();
     }
 
@@ -4090,6 +4188,9 @@ impl Windows {
         let (launcher, desk) = (console.form == Form::Launcher, console.desk_bounds);
         let (asked, compositor_sizes) = (console.asked, self.compositor_sizes);
         let Some(handle) = self.handles.get(&key).copied() else {
+            if self.opening.contains_key(&key) {
+                self.pending_swap.insert(key);
+            }
             return;
         };
         // deferred: the crossing is often heard from inside this very

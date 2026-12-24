@@ -367,14 +367,6 @@ impl SvgGlyph {
     }
 }
 
-impl IntoElement for SvgGlyph {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl Element for SvgGlyph {
     type RequestLayoutState = ();
     type PrepaintState = ();
@@ -486,14 +478,6 @@ pub(super) fn guarded_image(image: Arc<Image>, child: impl IntoElement) -> SvgPa
 pub(super) struct SvgPaintGuard {
     image: Arc<Image>,
     child: AnyElement,
-}
-
-impl IntoElement for SvgPaintGuard {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
 }
 
 impl Element for SvgPaintGuard {
@@ -870,10 +854,10 @@ mod tests {
         assert!(window.painted_quads().is_empty(), "{frame} drew a refusal");
         let held = glyphs(window_id, cx);
         assert!(svg_admitted_bytes(window_id, cx) <= admission_ledgers(cx).budget);
-        for id in held.values() {
+        for (_, id) in held.iter().filter(|(key, _)| !seen.contains_key(key)) {
             assert!(
                 in_atlas(*id, window),
-                "{frame}: a held raster is in the atlas"
+                "{frame}: a raster it drew is in the atlas"
             );
         }
         seen.extend(held.iter().map(|(key, id)| (*key, *id)));

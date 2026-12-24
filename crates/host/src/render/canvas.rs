@@ -1,6 +1,6 @@
 //! The Canvas node's two painters: `paint_canvas_commands` paints every Draw as gpui quads and
-//! tessellated paths; `canvas_svg` rasterizes only what gpui paths cannot carry (a transform or
-//! clip from Push, a dash offset). Both trace a shape through one `Trace`.
+//! paths; `canvas_svg` rasterizes only what gpui paths cannot carry (a transform or clip from
+//! Push, a dash offset). Both trace a shape through one `Trace`.
 use super::*;
 
 pub(super) fn native_canvas_commands(commands: &[wire::CanvasCommand]) -> bool {
@@ -19,15 +19,12 @@ pub(super) fn paint_canvas_commands(
 ) {
     let mut rest = commands;
     while let Some(first) = rest.first() {
-        let mut run = 0;
-        let mut around: Option<Bounds<Pixels>> = None;
-        for quad in rest.iter().map_while(|command| quad(command, origin)) {
-            around = Some(around.map_or(quad.bounds, |around| around.union(&quad.bounds)));
-            run += 1;
-        }
-        if let Some(around) = around {
+        let run = (rest.iter())
+            .map_while(|command| quad(command, origin))
+            .count();
+        if run > 0 {
             let (quads, after) = rest.split_at(run);
-            window.paint_layer(around, |window| {
+            window.paint_layer(|window| {
                 for quad in quads.iter().filter_map(|command| quad(command, origin)) {
                     window.paint_quad(quad);
                 }
@@ -88,11 +85,12 @@ fn paint_shape(command: &wire::CanvasCommand, origin: Point<Pixels>, window: &mu
         return;
     };
     if let Some(color) = fill {
-        let rule = match even_odd {
-            true => gpui_kit::FillRule::EvenOdd,
-            false => gpui_kit::FillRule::NonZero,
+        let options = gpui_kit::FillOptions {
+            fill_rule: match even_odd {
+                true => gpui_kit::FillRule::EvenOdd,
+                false => gpui_kit::FillRule::NonZero,
+            },
         };
-        let options = gpui_kit::FillOptions::default().with_fill_rule(rule);
         let mut traced = Native {
             path: gpui_kit::PathBuilder::fill().with_style(gpui_kit::PathStyle::Fill(options)),
             origin,
@@ -115,10 +113,12 @@ fn paint_shape(command: &wire::CanvasCommand, origin: Point<Pixels>, window: &mu
         wire::CanvasLineJoin::Round => gpui_kit::LineJoin::Round,
         wire::CanvasLineJoin::Bevel => gpui_kit::LineJoin::Bevel,
     };
-    let options = gpui_kit::StrokeOptions::default()
-        .with_line_width(stroke.width)
-        .with_line_cap(cap)
-        .with_line_join(join);
+    let options = gpui_kit::StrokeOptions {
+        line_width: stroke.width,
+        line_cap: cap,
+        line_join: join,
+        ..Default::default()
+    };
     let mut path = gpui_kit::PathBuilder::stroke(px(stroke.width))
         .with_style(gpui_kit::PathStyle::Stroke(options));
     if !stroke.dash.is_empty() {

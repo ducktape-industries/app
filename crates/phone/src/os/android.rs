@@ -1,5 +1,5 @@
 //! Android: longbridge gpui-mobile's host-driven path (the fork's
-//! `vendor/gpui-pre-mobile`, `android::host`). `phone/android`'s one
+//! `vendor/gpui-mobile`, `android::host`). `phone/android`'s one
 //! Activity owns a `SurfaceView` and hands gm its surface, touches, keys and
 //! lifecycle through the JNI entries in [`jni`]; gm runs gpui on a
 //! process-lived thread of its own, where the host starts at the first

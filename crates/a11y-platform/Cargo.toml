@@ -13,11 +13,12 @@ publish = false
 test-support = ["gpui/test-support", "dep:image"]
 
 [dependencies]
-gpui = { package = "gpui-pre", version = "=0.3.10" }
+gpui = "=0.3.0"
 anyhow = "1"
 futures.workspace = true
 parking_lot = "0.12"
 raw-window-handle = "0.6"
+serde_json.workspace = true
 smallvec = "1"
 image = { version = "0.25", default-features = false, optional = true }
 

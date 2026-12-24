@@ -748,7 +748,7 @@ fn apply_misc<E: StatefulInteractiveElement>(
 
 /// A zero-paint canvas over a node that hears aux clicks: a finger held on
 /// it is that click, as `TouchClickEvent::long_press` says (touch's twin of
-/// the right button), which gpui-pre recognizes but hands to no aux-click
+/// the right button), which gpui recognizes but hands to no aux-click
 /// listener. The press is claimed, so no tap follows it and nothing under
 /// the node hears it.
 pub(super) fn long_press(

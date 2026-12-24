@@ -710,3 +710,68 @@ fn truncated_text_draws_its_line_breaks_on_one_line(cx: &mut gpui_kit::TestAppCo
         );
     });
 }
+
+#[gpui_kit::test]
+fn the_ground_under_code_covers_each_row_it_is_drawn_on(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(gpui_kit::init);
+    let words = "said let answer = forty_two plainly";
+    let code = 5..27;
+    let wire::Node::RichText {
+        id,
+        runs,
+        font_family_overrides,
+        ..
+    } = super::rich()
+    else {
+        unreachable!("a rich text")
+    };
+    let said = wire::Node::RichText {
+        id,
+        style: crate::render::test_style(div().w(px(120.)).style().clone()),
+        text: words.into(),
+        runs,
+        font_family_overrides,
+        clickable_ranges: Vec::new(),
+        on_click: None,
+        on_hover: None,
+        tooltip: None,
+        code_line: None,
+        language: None,
+        marks: vec![wire::TextMark {
+            range: code.into(),
+            mark: wire::Mark::Code,
+        }]
+        .into(),
+    };
+    let column = div().w(px(120.)).style().clone();
+    let column = container_with_style("column", column, [said]);
+    let window = cx.open_window(size(px(400.), px(300.)), |_, _| {
+        ViewTree::new(container("root", [column]))
+    });
+    let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+    native.update(crate::render::draw_frame);
+    native.update(|window, cx| {
+        let ground = crate::theme::hsla(crate::theme::palette(cx).code);
+        let text = window.find(crate::render::view_id("column")).bounds();
+        let mut rows: Vec<Bounds<gpui_kit::ScaledPixels>> = (window.painted_quads().into_iter())
+            .filter(|quad| quad.background.as_solid() == Some(ground))
+            .map(|quad| quad.bounds)
+            .collect();
+        rows.dedup();
+        assert!(rows.len() > 1, "the code wraps: {rows:?}");
+        let scale = window.scale_factor();
+        let within = text.scale(scale);
+        for (above, below) in rows.iter().zip(&rows[1..]) {
+            assert!(below.origin.y >= above.bottom() - gpui_kit::ScaledPixels(1.));
+            assert_eq!(
+                below.origin.x, within.origin.x,
+                "a later row starts at the text's edge"
+            );
+        }
+        assert!(
+            rows[0].origin.x > within.origin.x,
+            "the words before it have no ground"
+        );
+        assert!((rows.iter()).all(|row| row.right() <= within.right()));
+    });
+}

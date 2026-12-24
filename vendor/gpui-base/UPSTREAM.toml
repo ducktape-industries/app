@@ -1,4 +1,4 @@
 crate = "gpui-base"
-version = "0.8.1"
-sha256 = "d862bc8f2e27710039013d075ac4995892e9687ff207fa530f880cbcd513936f"
-why = "Support UIKit editing and geometry, placeholder colors, decorated fields, wrapping, and window-owned scroll gestures."
+version = "1.1.0"
+sha256 = "3de2f30a2c48143ede7656e7aab45684e39734f2f9eb087f4df2c71ac520c594"
+why = "Take iOS's keyboard and touch editing, draw marked text in place, and give the window a field's scroll and its caret's blink."

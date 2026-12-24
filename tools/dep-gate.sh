@@ -54,14 +54,14 @@ tree() {
 
 # Row 1: host names no shell, OS or runtime crate. Transitively for the
 # crates nothing under gpui pulls; at depth 1 for gpui's own platform
-# backends (`gpui-pre-linux`, `gpui-pre-macos`) and its a11y stack's bus
+# backends (`gpui_platform_linux`, `gpui_platform_macos`, `gpui_platform_ios`) and its a11y stack's bus
 # (`zbus`, under accesskit on Linux), which gpui-kit carries on those
 # targets and host must not name itself. The key crates come only with the
 # features the shells that ship them turn on (`passkey`: keyscheme, and
 # `recovery`: keystore, commonware's ed25519 and core's mldsa, for the desktop
 # and the web shell; `light`: core's light client, for the web shell).
-host_banned=(ducktape-app ducktape-phone ducktape-host-jsc ducktape-updater updater tray-icon keyring commonware-cryptography keystore keyscheme mldsa ducktape-home cef ducktape-gpui-ios gpui-pre-mobile jni ndk objc2-web-kit)
-host_direct_banned=(gpui-pre-linux gpui-pre-macos zbus)
+host_banned=(ducktape-app ducktape-phone ducktape-host-jsc ducktape-updater updater tray-icon keyring commonware-cryptography keystore keyscheme mldsa ducktape-home cef gpui-pre-mobile jni ndk objc2-web-kit)
+host_direct_banned=(gpui_platform_linux gpui_platform_macos gpui_platform_ios zbus)
 for target in "${targets[@]}"; do
     all=$(tree ducktape-host "$target") || { fail "cargo tree -p ducktape-host --target $target failed"; continue; }
     near=$(tree ducktape-host "$target" "--depth 1") || { fail "cargo tree -p ducktape-host --target $target --depth 1 failed"; continue; }

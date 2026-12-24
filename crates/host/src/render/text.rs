@@ -73,13 +73,6 @@ pub(super) struct RichParagraph {
     pub(super) tip_spans: Vec<std::ops::Range<usize>>,
 }
 
-impl IntoElement for RichParagraph {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for RichParagraph {
     type RequestLayoutState = ();
     type PrepaintState = (gpui_kit::Hitbox, Bounds<Pixels>);

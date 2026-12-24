@@ -1,11 +1,18 @@
 #!/usr/bin/env python3
-"""Replay vendor commits on the latest upstream trees without changing the checkout."""
+"""Hold each vendored copy to what its README states, and try its changes on the newest upstream.
+
+    tools/upstream-check            every copy: what its README leaves out, and how each change it
+                                    states lies on the newest upstream (the stable dispatch)
+    tools/upstream-check --stated   the copies this commit changes from origin's main: what their
+                                    READMEs leave out (the lint job)
+"""
 
 import hashlib
 import io
 import json
-import os
+import re
 import subprocess
+import sys
 import tarfile
 import tempfile
 import tomllib
@@ -14,7 +21,8 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-METADATA = {'README.ducktape.md', 'UPSTREAM.toml', 'Cargo.lock'}
+README = 'README.ducktape.md'
+METADATA = {README, 'UPSTREAM.toml', 'Cargo.lock', '.cargo_vcs_info.json'}
 
 
 def git(repo, *args):
@@ -42,6 +50,11 @@ def version(text):
     return tuple(map(int, core.split('.'))), not pre, ids
 
 
+def in_line(tag, spec):
+    line = tuple(map(int, spec['line'].split('.')))
+    return version(tag)[0][:len(line)] == line
+
+
 def releases(spec):
     raw = download('https://index.crates.io/' + index_path(spec['crate']))
     rows = [json.loads(line) for line in raw.splitlines() if line]
@@ -49,12 +62,12 @@ def releases(spec):
     base = spec['version']
     if pins[base] != spec['sha256']:
         raise ValueError('pinned checksum differs from crates.io')
-    available = [row['vers'] for row in rows if not row['yanked']]
+    prerelease = not version(base)[1]
+    available = [v for row in rows if not row['yanked'] and (version(v := row['vers'])[1] or prerelease)]
     latest = max(available, key=version)
     targets = [latest] if version(latest) > version(base) else []
-    if 'required_major' in spec:
-        usable = [v for v in available if version(v)[0][0] == spec['required_major']]
-        same_line = max(usable, key=version)
+    if 'line' in spec:
+        same_line = max((v for v in available if in_line(v, spec)), key=version)
         if version(same_line) > version(base) and same_line not in targets:
             targets.append(same_line)
     return base, targets, lambda v: crate_tree(spec['crate'], v, pins[v])
@@ -93,14 +106,11 @@ def snapshot(repo, commit, path):
     return unpack(git(repo, 'archive', '--format=tar', tree))
 
 
-def revisions(spec, repo):
+def revisions(spec, folder):
     base = spec['rev']
-    tip_spec = spec.get('tip', spec)
     trees = {}
-    sources = repo / 'sources'
-    sources.mkdir()
-    for location, ref in [(spec, base), (tip_spec, 'HEAD')]:
-        checkout = sources / ('tip' if ref == 'HEAD' else 'base')
+    for location, ref, name in [(spec, base, 'base'), (spec.get('tip', spec), 'HEAD', 'tip')]:
+        checkout = folder / name
         checkout.mkdir()
         git(checkout, 'init', '-q')
         git(checkout, 'remote', 'add', 'origin', location['git'])
@@ -116,6 +126,14 @@ def revisions(spec, repo):
     return base, [tip] if tip != base else [], source
 
 
+def upstream(spec, folder):
+    return releases(spec) if 'crate' in spec else revisions(spec, folder)
+
+
+class Conflict(Exception):
+    pass
+
+
 def merge_entry(before, after, current, folder):
     if current == after or current == before:
         return after
@@ -123,7 +141,7 @@ def merge_entry(before, after, current, folder):
         raise Conflict
     if not before[0] == after[0] == current[0] or before[0] == 'link':
         raise Conflict
-    paths = [folder / name for name in ('current', 'base', 'change')]
+    paths = [folder / name for name in ('current', 'before', 'after')]
     for path, entry in zip(paths, (current, before, after)):
         path.write_bytes(entry[1])
     merged = subprocess.run(['git', 'merge-file', '-p', *paths], capture_output=True)
@@ -134,96 +152,89 @@ def merge_entry(before, after, current, folder):
     return current[0], merged.stdout
 
 
-class Conflict(Exception):
-    pass
+def differences(before, after):
+    return {path for path in before.keys() | after.keys() if before.get(path) != after.get(path)}
 
 
-def replay(before, after, target, folder):
-    conflict = False
-    changed = False
-    for path in before.keys() | after.keys():
-        if before.get(path) == after.get(path):
-            continue
+def names_in(text):
+    return re.findall(r'`([^`]+)`', text)
+
+
+def stated(readme):
+    """Each change under `## Changes`: its title, the files it names and the tests that hold it."""
+    changes = readme.partition('\n## Changes\n')[2].partition('\n## ')[0]
+    for entry in re.split(r'\n(?=- \*\*)', changes)[1:]:
+        title = ' '.join(re.match(r'- \*\*(.+?)\*\*', entry, re.S)[1].split()).rstrip('.')
+        lines = dict(re.findall(r'^  (Files|Tests): (.+?)(?=^  (?:Files|Tests): |^\s*$|\Z)', entry, re.S | re.M))
+        yield title, set(names_in(lines.get('Files', ''))), ' '.join(lines.get('Tests', '').split())
+
+
+def missing_tests(tests, folder):
+    """A path names the file the tests after it are in; before any, they are the copy's own."""
+    if tests.startswith('none, '):
+        return []
+    named = names_in(tests)
+    if not named:
+        return ['시험']
+    own = ''.join(path.read_text() for path in sorted(folder.rglob('*.rs')))
+    missing, source = [], own
+    for name in named:
+        if '/' in name:
+            file = folder.parents[1] / name
+            source = file.read_text() if file.is_file() else ''
+            missing += [] if file.is_file() else [name]
+        elif not re.search(rf'\bfn {re.escape(name)}\b', source):
+            missing.append(name)
+    return missing
+
+
+def within(names, paths):
+    """The paths an entry names, a folder's (`examples/`) being every one under it."""
+    return {path for path in paths for name in names if path == name or name.endswith('/') and path.startswith(name)}
+
+
+def unstated(folder, changed):
+    """What the README leaves out; `changed` is None when the copy was not compared."""
+    problems, named = [], set()
+    for title, files, tests in stated((folder / README).read_text()):
+        named |= files
+        missing = ([] if files else ['파일']) + missing_tests(tests, folder)
+        if missing:
+            problems.append(f"'{title}'에 없음: " + ', '.join(missing))
+    if changed is None:
+        return problems
+    if unnamed := changed - within(named, changed):
+        problems.append('README가 말하지 않는 변경: ' + ', '.join(sorted(unnamed)))
+    if untrue := {name for name in named if not within({name}, changed)}:
+        problems.append('README에만 있는 변경: ' + ', '.join(sorted(untrue)))
+    return problems
+
+
+def lies(files, original, ours, target, folder):
+    """How the change to these files lies on the target."""
+    conflicts, needed = [], False
+    for path in sorted(files):
         current = target.get(path)
         try:
-            merged = merge_entry(before.get(path), after.get(path), current, folder)
+            needed |= merge_entry(original.get(path), ours.get(path), current, folder) != current
         except Conflict:
-            conflict = True
-            continue
-        if merged != current:
-            changed = True
-            if merged is None:
-                del target[path]
-            else:
-                target[path] = merged
-    if conflict:
-        return '충돌'
-    return '그대로 얹힘' if changed else '이미 반영'
+            conflicts.append(path)
+    if conflicts:
+        return '충돌 ' + ', '.join(conflicts)
+    return '그대로 얹힘' if needed else '이미 반영'
 
 
-def check_target(spec, changes, target, tag, folder):
-    results = []
-    needed = False
-    for change, before, after in changes:
-        status = replay(before, after, target, folder)
-        results.append(f"{change['commit'][:8]} {status}")
-        if not change.get('packaging') and status != '이미 반영':
-            needed = True
-    if not needed:
-        if 'required_major' in spec and version(tag)[0][0] != spec['required_major']:
-            results.append(f"원본 수정 포함, {spec['required_major']}.x에서는 아직 필요")
-        else:
-            results.append('제거 후보')
-    return tag + ': ' + ', '.join(results)
-
-
-def lineage(repo, path, spec, original):
-    log = git(repo, 'log', '--first-parent', '--format=%H%x00%s', 'HEAD', '--', path)
-    entries = []
-    for line in log.decode().splitlines():
-        commit, title = line.split('\0', 1)
-        tree = f'{commit}:{path}'
-        if not git(repo, 'ls-tree', commit, path):
-            break
-        names = git(repo, 'ls-tree', '--name-only', tree).splitlines()
-        if b'UPSTREAM.toml' in names:
-            pin = tomllib.loads(git(repo, 'show', tree + '/UPSTREAM.toml').decode())
-            if any(pin.get(k) != spec.get(k) for k in ('crate', 'version', 'git', 'rev', 'path')):
-                break
-        elif 'crate' in spec:
-            manifest = tomllib.loads(git(repo, 'show', tree + '/Cargo.toml').decode())
-            if manifest['package']['version'] != spec['version']:
-                break
-        entries.append((commit, title))
-    before = original
-    packaging = tuple(spec.get('packaging', []))
-    for commit, title in reversed(entries):
-        after = snapshot(repo, commit, path)
-        paths = [p for p in before.keys() | after.keys() if before.get(p) != after.get(p)]
-        if not paths:
-            continue
-        change = dict(commit=commit, why=title, packaging=all(p.startswith(packaging) for p in paths))
-        yield change, before, after
-        before = after
-
-
-def check(name, spec, history, folder, records):
-    if 'crate' in spec:
-        base, targets, source = releases(spec)
-    else:
-        base, targets, source = revisions(spec, folder)
-    original = source(base)
-    changes = list(lineage(history, 'vendor/' + name, spec, original))
-    records[name] = dict(spec, change=[change for change, _, _ in changes])
-    if not changes or changes[-1][2] == original:
-        return f'{base}: 변경 없음, 제거 후보'
-    if not any(not change.get('packaging') for change, _, _ in changes):
-        return f'{base}: 빌드 정리만 남음, 제거 후보'
-    if not targets:
-        return f'{base}: 그대로'
-    return base + ' → ' + ' / '.join(
-        check_target(spec, changes, source(tag), tag, folder) for tag in targets
-    )
+def check_target(spec, changes, original, ours, target, tag, folder):
+    changed = differences(original, ours)
+    results = [
+        (title, lies(within(files, changed), original, ours, target, folder)) for title, files, _ in changes
+    ]
+    line = f'{tag}: ' + ', '.join(f'{title} {result}' for title, result in results)
+    if any(result != '이미 반영' for _, result in results):
+        return line
+    if 'line' in spec and not in_line(tag, spec):
+        return line + f", 원본 수정 포함, {spec['line']}에서는 아직 필요"
+    return line + ', 제거 후보'
 
 
 def record(path):
@@ -234,40 +245,81 @@ def record(path):
     return spec
 
 
+def outlived(path):
+    """Said once the app builds with the Rust a copy was kept to do without."""
+    with (path.parents[1] / 'rust-toolchain.toml').open('rb') as file:
+        rust = tomllib.load(file)['toolchain']['channel']
+    until = record(path).get('until_rust', '')
+    reached = until and version(rust) >= version(until)
+    return [f'Rust {rust}에서는 필요 없는 복사본, 제거 대상'] if reached else []
+
+
+def check(path, work):
+    spec = record(path)
+    base, targets, source = upstream(spec, work)
+    original = source(base)
+    ours = snapshot(path.parents[1], 'HEAD', 'vendor/' + path.name)
+    changed = differences(original, ours)
+    if not changed:
+        return [f'{base}: 변경 없음, 제거 후보'], []
+    problems = unstated(path, changed) + outlived(path)
+    changes = list(stated((path / README).read_text()))
+    lies_on = [check_target(spec, changes, original, ours, source(tag), tag, work) for tag in targets]
+    return [f'{base} → {line}' for line in lies_on] or [f'{base}: 그대로'], problems
+
+
+def main_tip(repo):
+    shallow = git(repo, 'rev-parse', '--is-shallow-repository').strip() == b'true'
+    git(repo, 'fetch', '-q', '--no-tags', *(['--depth=1'] if shallow else []), 'origin', 'refs/heads/main')
+    return git(repo, 'rev-parse', 'FETCH_HEAD').decode().strip()
+
+
+def check_stated(path, work, main):
+    repo, folder = path.parents[1], 'vendor/' + path.name
+    if git(repo, 'ls-tree', main, folder) == git(repo, 'ls-tree', 'HEAD', folder):
+        return [], unstated(path, None) + outlived(path)
+    spec = record(path)
+    base, _, source = upstream(spec, work)
+    ours = snapshot(repo, 'HEAD', folder)
+    problems = unstated(path, differences(source(base), ours)) + outlived(path)
+    if git(repo, 'ls-tree', main, folder):
+        source_changed = differences(snapshot(repo, main, folder), ours)
+        readme_changed = git(repo, 'diff', '--name-only', main, 'HEAD', '--', f'{folder}/{README}')
+        if source_changed and not readme_changed:
+            problems.append('README를 고치지 않은 변경: ' + ', '.join(sorted(source_changed)))
+    return [], problems
+
+
 def message(error):
     if isinstance(error, subprocess.CalledProcessError):
         return (error.stderr.decode(errors='replace').strip() or str(error)).splitlines()[-1]
     return ' '.join(str(error).splitlines())
 
 
-def report(vendor, work, records):
-    lines = {}
-    repo = vendor.parent
-    if git(repo, 'rev-parse', '--is-shallow-repository').strip() == b'true':
-        head = git(repo, 'rev-parse', 'HEAD').decode().strip()
-        git(repo, 'fetch', '-q', '--no-tags', '--unshallow', 'origin', head)
-    for path in sorted(vendor.iterdir()):
-        if not path.is_dir():
-            continue
-        try:
-            spec = record(path)
-        except Exception as error:
-            lines[path.name] = '기록 오류: ' + message(error)
-            continue
-        name = path.name
-        folder = work / name
+def report(vendor, work, look):
+    """Every copy's lines, and whether any README leaves something out."""
+    good = True
+    for path in sorted(path for path in vendor.iterdir() if path.is_dir()):
+        folder = work / path.name
         folder.mkdir()
         try:
-            lines[name] = check(name, spec, repo, folder, records)
+            lines, problems = look(path, folder)
         except Exception as error:
-            lines[name] = '비교 실패: ' + message(error)
-    return lines
+            lines, problems = [], ['비교 실패: ' + message(error)]
+        for line in lines + problems:
+            print(f'{path.name}: {line}')
+        good &= not problems
+    return good
 
 
 if __name__ == '__main__':
+    only_stated = sys.argv[1:] == ['--stated']
+    look = check
+    if only_stated:
+        try:
+            main = main_tip(ROOT)
+        except subprocess.CalledProcessError as error:
+            sys.exit('origin의 main을 읽지 못함: ' + message(error))
+        look = lambda path, work: check_stated(path, work, main)
     with tempfile.TemporaryDirectory() as temp:
-        records = {}
-        for name, line in report(ROOT / 'vendor', Path(temp), records).items():
-            print(f'{name}: {line}')
-        if 'OUT' in os.environ:
-            (Path(os.environ['OUT']) / 'upstream.json').write_text(json.dumps(records, indent=2) + '\n')
+        sys.exit(not report(ROOT / 'vendor', Path(temp), look))

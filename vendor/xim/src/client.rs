@@ -309,8 +309,8 @@ pub trait ClientCore {
 pub trait Client {
     type XEvent;
 
-    fn build_ic_attributes(&self) -> AttributeBuilder<'_>;
-    fn build_im_attributes(&self) -> AttributeBuilder<'_>;
+    fn build_ic_attributes(&self) -> AttributeBuilder;
+    fn build_im_attributes(&self) -> AttributeBuilder;
 
     fn disconnect(&mut self) -> Result<(), ClientError>;
     fn open(&mut self, locale: &str) -> Result<(), ClientError>;
@@ -364,11 +364,11 @@ where
 {
     type XEvent = C::XEvent;
 
-    fn build_ic_attributes(&self) -> AttributeBuilder<'_> {
+    fn build_ic_attributes(&self) -> AttributeBuilder {
         AttributeBuilder::new(self.ic_attributes())
     }
 
-    fn build_im_attributes(&self) -> AttributeBuilder<'_> {
+    fn build_im_attributes(&self) -> AttributeBuilder {
         AttributeBuilder::new(self.im_attributes())
     }
 

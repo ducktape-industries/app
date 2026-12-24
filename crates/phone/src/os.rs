@@ -15,7 +15,7 @@ pub mod android;
 mod keeps;
 #[cfg(any(target_os = "ios", test))]
 mod sheets;
-/// iOS: the launcher's C entry ([`ios::ffi`]); gpui_ios answers the rest.
+/// iOS: the launcher's C entry ([`ios::ffi`]); gpui_platform_ios answers the rest.
 #[cfg(target_os = "ios")]
 pub mod ios {
     pub(crate) mod artifact;
@@ -24,12 +24,12 @@ pub mod ios {
     pub(crate) mod haptics;
     pub(crate) mod pages;
 
-    /// Tells gpui_ios the keyboard a field asks for, which its text view
+    /// Tells gpui_platform_ios the keyboard a field asks for, which its text view
     /// answers UIKit's `keyboardType` and `isSecureTextEntry` with.
     pub fn keyboard(keyboard: ducktape_host::contract::Keyboard) {
-        use ducktape_gpui_ios::KeyboardKind as Kind;
+        use gpui_platform_ios::KeyboardKind as Kind;
         use view_wire::VirtualKeyboard as Asked;
-        ducktape_gpui_ios::ios::set_keyboard(ducktape_gpui_ios::Keyboard {
+        gpui_platform_ios::ios::set_keyboard(gpui_platform_ios::Keyboard {
             kind: match keyboard.kind {
                 Asked::Text => Kind::Text,
                 Asked::Numeric => Kind::Numeric,
@@ -43,19 +43,19 @@ pub mod ios {
         });
     }
 
-    /// Tells gpui_ios where the focused field sits, which its text view takes
+    /// Tells gpui_platform_ios where the focused field sits, which its text view takes
     /// touches over, and where its text is drawn, which UIKit lays its handles
     /// and loupe over.
     pub fn text_frame(frame: ducktape_host::contract::TextFrame) {
-        ducktape_gpui_ios::ios::set_text_frame(ducktape_gpui_ios::TextFrame {
+        gpui_platform_ios::ios::set_text_frame(gpui_platform_ios::TextFrame {
             field: frame.field,
             text: frame.text,
         });
     }
 
     pub(crate) fn hand_edits() {
-        use ducktape_gpui_ios::EditItem;
         use ducktape_host::contract::{EditAction, Signal};
+        use gpui_platform_ios::EditItem;
         fn edited(item: EditItem) {
             super::send(Signal::Edit(match item {
                 EditItem::Cut => EditAction::Cut,
@@ -63,7 +63,7 @@ pub mod ios {
                 EditItem::Paste => EditAction::Paste,
             }));
         }
-        ducktape_gpui_ios::ios::on_edit(edited);
+        gpui_platform_ios::ios::on_edit(edited);
     }
 
     /// Which of Apple's servers this build's APNs tokens belong to: the
@@ -1138,7 +1138,7 @@ impl OsServices for PhoneOs {
         })
     }
 
-    /// gpui_ios answers the safe area and the keyboard itself; gm's host
+    /// gpui_platform_ios answers the safe area and the keyboard itself; gm's host
     /// path answers neither, so Android's come from the Activity
     /// ([`android::insets`]).
     fn insets(&self, window: &Window) -> WindowInsets {
@@ -1396,9 +1396,9 @@ pub fn follow<T: 'static>(window: &mut Window, cx: &mut Context<T>) -> Vec<Subsc
 /// system only).
 pub fn system_bars(dark: bool) {
     #[cfg(target_os = "ios")]
-    ducktape_gpui_ios::ios::set_status_bar_style(match dark {
-        true => ducktape_gpui_ios::StatusBarContentStyle::Light,
-        false => ducktape_gpui_ios::StatusBarContentStyle::Dark,
+    gpui_platform_ios::ios::set_status_bar_style(match dark {
+        true => gpui_platform_ios::StatusBarContentStyle::Light,
+        false => gpui_platform_ios::StatusBarContentStyle::Dark,
     });
     #[cfg(target_os = "android")]
     android::jni::system_bars(dark);
@@ -1408,7 +1408,7 @@ pub fn system_bars(dark: bool) {
 /// Puts the appearance the Account tab chose on the app's iOS windows
 /// (`overrideUserInterfaceStyle`), so what UIKit draws for the app takes it
 /// too: the keyboard, its own alerts and sheets, and the trait collection
-/// gpui_ios reads `window.appearance()` from. System leaves them to the
+/// gpui_platform_ios reads `window.appearance()` from. System leaves them to the
 /// system (`Unspecified`). Called before the theme reads the window, which
 /// under System it must read without an override; a trait change UIKit
 /// lands later is heard as the window's appearance changing. Android draws

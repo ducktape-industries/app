@@ -29,13 +29,12 @@ resolver = "2"
 # shell (`crates/web-shell`, and `crates/wake-web` for its push worker, built by `ops/web/build.sh`), nor the founding's command line
 # (`crates/found`, the `ducktape-found` binary). Every fork under `vendor/` is a member as well,
 # so the gates lint and test it as they do our own crates, but `sysinfo` (its tests read the machine
-# they run on, and no crate of ours calls it) and four that cannot build or resolve as members here: `gpui-kit` (a member resolves every feature it has, and its `speech` takes cpal
-# 0.15, whose `alsa` link clashes with cpal 0.18 in `crates/av`), `gpui-web` (code for wasm32 only)
-# and `gpui-wgpu` (its tests are zed's and need zed's tree: fonts outside the crate, gpui's headless
-# renderer, and dev-dependencies the published manifest dropped) and `gpui-pre` (as a member every
-# optional feature it has would resolve, its hot reload's and stacker's crates with them).
+# they run on, and no crate of ours calls it) and three that cannot build or resolve as members here: `gpui-web` (code for wasm32 only), `gpui-wgpu` (its tests are zed's and need zed's tree: fonts outside the crate, gpui's headless
+# renderer, and dev-dependencies the published manifest dropped) and `gpui` (as a member every
+# optional feature it has would resolve, its hot reload's and stacker's crates with them), nor `gpui-macros` and
+# `gpui-pre-macros` (the published manifests drop the gpui their tests need).
 members = ["crates/phone", "crates/wake-extension", "crates/host-jsc", "crates/host-web", "crates/a11y-platform", "crates/artifact-fence", "crates/web-shell", "crates/wake-web", "crates/found", "vendor/*"]
-exclude = ["vendor/gpui-kit", "vendor/gpui-pre", "vendor/gpui-web", "vendor/gpui-wgpu", "vendor/sysinfo"]
+exclude = ["vendor/gpui", "vendor/gpui-macros", "vendor/gpui-pre-macros", "vendor/gpui-web", "vendor/gpui-wgpu", "vendor/sysinfo"]
 
 [workspace.package]
 edition = "2024"
@@ -50,46 +49,46 @@ ducktape-locale = { path = "crates/locale" }
 abi = { git = "duck://duckpond-725bcad1/forge/core", rev = "9f3655b7183956dd6a9206bbc5c7bb4898bcb97c", package = "abi" }
 # the account key: core's pure ML-DSA-65 (FIPS 204), signer included; it builds wherever noded-client does, Android too
 mldsa = { git = "duck://duckpond-725bcad1/forge/core", rev = "9f3655b7183956dd6a9206bbc5c7bb4898bcb97c", package = "mldsa", features = ["signer"] }
-view-wire = { git = "duck://duckpond-725bcad1/forge/programs", rev = "8624672d0a13594be5d17a9908ec8e4d23e36324", package = "view-wire" }
-view-abi = { git = "duck://duckpond-725bcad1/forge/programs", rev = "8624672d0a13594be5d17a9908ec8e4d23e36324", package = "view-abi" }
+view-wire = { git = "duck://duckpond-725bcad1/forge/programs", rev = "a518a90a32322eaa0eaa6b3f6d4c3d7ccc75d4b2", package = "view-wire" }
+view-abi = { git = "duck://duckpond-725bcad1/forge/programs", rev = "a518a90a32322eaa0eaa6b3f6d4c3d7ccc75d4b2", package = "view-abi" }
 # `program::is_name`: the one spelling of a program id
-program = { git = "duck://duckpond-725bcad1/forge/programs", rev = "8624672d0a13594be5d17a9908ec8e4d23e36324", package = "program" }
+program = { git = "duck://duckpond-725bcad1/forge/programs", rev = "a518a90a32322eaa0eaa6b3f6d4c3d7ccc75d4b2", package = "program" }
 ducklink = { git = "duck://duckpond-725bcad1/forge/core", rev = "9f3655b7183956dd6a9206bbc5c7bb4898bcb97c", package = "ducklink" }
-design = { git = "duck://duckpond-725bcad1/forge/programs", rev = "8624672d0a13594be5d17a9908ec8e4d23e36324", package = "design" }
+design = { git = "duck://duckpond-725bcad1/forge/programs", rev = "a518a90a32322eaa0eaa6b3f6d4c3d7ccc75d4b2", package = "design" }
 # `program.describe`: the runner a program's untrusted describe module goes through
-describe = { git = "duck://duckpond-725bcad1/forge/programs", rev = "8624672d0a13594be5d17a9908ec8e4d23e36324", package = "describe" }
+describe = { git = "duck://duckpond-725bcad1/forge/programs", rev = "a518a90a32322eaa0eaa6b3f6d4c3d7ccc75d4b2", package = "describe" }
 borsh-json = { git = "duck://duckpond-725bcad1/forge/core", rev = "9f3655b7183956dd6a9206bbc5c7bb4898bcb97c", package = "borsh-json" }
 # the identity program's own types: the app's passkey lane and `crates/noded-client`'s flows
-identity = { git = "duck://duckpond-725bcad1/forge/programs", rev = "8624672d0a13594be5d17a9908ec8e4d23e36324", package = "identity-contract" }
+identity = { git = "duck://duckpond-725bcad1/forge/programs", rev = "a518a90a32322eaa0eaa6b3f6d4c3d7ccc75d4b2", package = "identity-contract" }
 # the identity program itself, whose code section a test reads
-identity-program = { git = "duck://duckpond-725bcad1/forge/programs", rev = "8624672d0a13594be5d17a9908ec8e4d23e36324", package = "identity" }
-valset = { git = "duck://duckpond-725bcad1/forge/programs", rev = "8624672d0a13594be5d17a9908ec8e4d23e36324", package = "valset-contract" }
-programs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "8624672d0a13594be5d17a9908ec8e4d23e36324", package = "programs-contract" }
+identity-program = { git = "duck://duckpond-725bcad1/forge/programs", rev = "a518a90a32322eaa0eaa6b3f6d4c3d7ccc75d4b2", package = "identity" }
+valset = { git = "duck://duckpond-725bcad1/forge/programs", rev = "a518a90a32322eaa0eaa6b3f6d4c3d7ccc75d4b2", package = "valset-contract" }
+programs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "a518a90a32322eaa0eaa6b3f6d4c3d7ccc75d4b2", package = "programs-contract" }
 # the programs program itself, which answers a test's roster queries
-programs-program = { git = "duck://duckpond-725bcad1/forge/programs", rev = "8624672d0a13594be5d17a9908ec8e4d23e36324", package = "programs" }
-chat = { git = "duck://duckpond-725bcad1/forge/programs", rev = "8624672d0a13594be5d17a9908ec8e4d23e36324", package = "chat-contract" }
-conversations = { git = "duck://duckpond-725bcad1/forge/programs", rev = "8624672d0a13594be5d17a9908ec8e4d23e36324", package = "conversations-contract" }
-quickchat = { git = "duck://duckpond-725bcad1/forge/programs", rev = "8624672d0a13594be5d17a9908ec8e4d23e36324", package = "quickchat-contract" }
+programs-program = { git = "duck://duckpond-725bcad1/forge/programs", rev = "a518a90a32322eaa0eaa6b3f6d4c3d7ccc75d4b2", package = "programs" }
+chat = { git = "duck://duckpond-725bcad1/forge/programs", rev = "a518a90a32322eaa0eaa6b3f6d4c3d7ccc75d4b2", package = "chat-contract" }
+conversations = { git = "duck://duckpond-725bcad1/forge/programs", rev = "a518a90a32322eaa0eaa6b3f6d4c3d7ccc75d4b2", package = "conversations-contract" }
+quickchat = { git = "duck://duckpond-725bcad1/forge/programs", rev = "a518a90a32322eaa0eaa6b3f6d4c3d7ccc75d4b2", package = "quickchat-contract" }
 # Spotlight's search of page bodies (`backend/search.rs`): pages' Search and its hits
-pages = { git = "duck://duckpond-725bcad1/forge/programs", rev = "8624672d0a13594be5d17a9908ec8e4d23e36324", package = "pages-contract" }
+pages = { git = "duck://duckpond-725bcad1/forge/programs", rev = "a518a90a32322eaa0eaa6b3f6d4c3d7ccc75d4b2", package = "pages-contract" }
 # the link_previews contract conversations labels the messages found in (`backend/search.rs`)
-store = { git = "duck://duckpond-725bcad1/forge/programs", rev = "8624672d0a13594be5d17a9908ec8e4d23e36324", package = "store" }
-attribution = { git = "duck://duckpond-725bcad1/forge/programs", rev = "8624672d0a13594be5d17a9908ec8e4d23e36324", package = "notifications-contract" }
+store = { git = "duck://duckpond-725bcad1/forge/programs", rev = "a518a90a32322eaa0eaa6b3f6d4c3d7ccc75d4b2", package = "store" }
+attribution = { git = "duck://duckpond-725bcad1/forge/programs", rev = "a518a90a32322eaa0eaa6b3f6d4c3d7ccc75d4b2", package = "notifications-contract" }
 # the notifications record's ops and queries: what a push wakes reads a notice's words, and a device says how far it received
-notifications-contract = { git = "duck://duckpond-725bcad1/forge/programs", rev = "8624672d0a13594be5d17a9908ec8e4d23e36324", package = "notifications-contract" }
-model = { git = "duck://duckpond-725bcad1/forge/programs", rev = "8624672d0a13594be5d17a9908ec8e4d23e36324", package = "halo-extension-model-contract" }
-model-wire = { git = "duck://duckpond-725bcad1/forge/programs", rev = "8624672d0a13594be5d17a9908ec8e4d23e36324" }
-crosspond-contract = { git = "duck://duckpond-725bcad1/forge/programs", rev = "8624672d0a13594be5d17a9908ec8e4d23e36324", package = "crosspond-contract" }
-egress-contract = { git = "duck://duckpond-725bcad1/forge/programs", rev = "8624672d0a13594be5d17a9908ec8e4d23e36324", package = "egress-contract" }
-sessions-contract = { git = "duck://duckpond-725bcad1/forge/programs", rev = "8624672d0a13594be5d17a9908ec8e4d23e36324", package = "sessions-contract" }
-files = { git = "duck://duckpond-725bcad1/forge/programs", rev = "8624672d0a13594be5d17a9908ec8e4d23e36324", package = "files-contract" }
-harness = { git = "duck://duckpond-725bcad1/forge/programs", rev = "8624672d0a13594be5d17a9908ec8e4d23e36324", package = "harness-contract" }
-access = { git = "duck://duckpond-725bcad1/forge/programs", rev = "8624672d0a13594be5d17a9908ec8e4d23e36324", package = "access-contract" }
-blobs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "8624672d0a13594be5d17a9908ec8e4d23e36324", package = "blobs-contract" }
-mls-keys = { git = "duck://duckpond-725bcad1/forge/programs", rev = "8624672d0a13594be5d17a9908ec8e4d23e36324", package = "mls-keys" }
-mls-view = { git = "duck://duckpond-725bcad1/forge/programs", rev = "8624672d0a13594be5d17a9908ec8e4d23e36324", package = "mls-view" }
+notifications-contract = { git = "duck://duckpond-725bcad1/forge/programs", rev = "a518a90a32322eaa0eaa6b3f6d4c3d7ccc75d4b2", package = "notifications-contract" }
+model = { git = "duck://duckpond-725bcad1/forge/programs", rev = "a518a90a32322eaa0eaa6b3f6d4c3d7ccc75d4b2", package = "halo-extension-model-contract" }
+model-wire = { git = "duck://duckpond-725bcad1/forge/programs", rev = "a518a90a32322eaa0eaa6b3f6d4c3d7ccc75d4b2" }
+crosspond-contract = { git = "duck://duckpond-725bcad1/forge/programs", rev = "a518a90a32322eaa0eaa6b3f6d4c3d7ccc75d4b2", package = "crosspond-contract" }
+egress-contract = { git = "duck://duckpond-725bcad1/forge/programs", rev = "a518a90a32322eaa0eaa6b3f6d4c3d7ccc75d4b2", package = "egress-contract" }
+sessions-contract = { git = "duck://duckpond-725bcad1/forge/programs", rev = "a518a90a32322eaa0eaa6b3f6d4c3d7ccc75d4b2", package = "sessions-contract" }
+files = { git = "duck://duckpond-725bcad1/forge/programs", rev = "a518a90a32322eaa0eaa6b3f6d4c3d7ccc75d4b2", package = "files-contract" }
+harness = { git = "duck://duckpond-725bcad1/forge/programs", rev = "a518a90a32322eaa0eaa6b3f6d4c3d7ccc75d4b2", package = "harness-contract" }
+access = { git = "duck://duckpond-725bcad1/forge/programs", rev = "a518a90a32322eaa0eaa6b3f6d4c3d7ccc75d4b2", package = "access-contract" }
+blobs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "a518a90a32322eaa0eaa6b3f6d4c3d7ccc75d4b2", package = "blobs-contract" }
+mls-keys = { git = "duck://duckpond-725bcad1/forge/programs", rev = "a518a90a32322eaa0eaa6b3f6d4c3d7ccc75d4b2", package = "mls-keys" }
+mls-view = { git = "duck://duckpond-725bcad1/forge/programs", rev = "a518a90a32322eaa0eaa6b3f6d4c3d7ccc75d4b2", package = "mls-view" }
 # what a device and its network's push sender say to each other
-push-contract = { git = "duck://duckpond-725bcad1/forge/programs", rev = "8624672d0a13594be5d17a9908ec8e4d23e36324", package = "push-contract" }
+push-contract = { git = "duck://duckpond-725bcad1/forge/programs", rev = "a518a90a32322eaa0eaa6b3f6d4c3d7ccc75d4b2", package = "push-contract" }
 
 # --- node-side: ducktape-industries/ducktape at the rev the programs rev above pins ---
 ducktape-home = { git = "duck://duckpond-725bcad1/forge/core", rev = "9f3655b7183956dd6a9206bbc5c7bb4898bcb97c", package = "ducktape-home" }
@@ -132,10 +131,10 @@ tokio-tungstenite = { version = "0.24", features = ["rustls-tls-webpki-roots"] }
 # wasmtime — pinned exactly, matching the node's runtime: a program-owned view
 # executes in the same wasm semantics the kernel does.
 wasmtime = "=48.0.7"
-# --- the phone platforms (crates/phone): zed's gpui_ios, ours in vendor/gpui-ios;
-# longbridge gpui-mobile's Android half with its one line changed, in
+# --- the phone platforms (crates/phone): zed's gpui_platform_ios;
+# longbridge gpui-mobile's Android half, in
 # vendor/gpui-mobile (not on crates.io) ---
-ducktape-gpui-ios = { path = "vendor/gpui-ios" }
+gpui_platform_ios = "=0.3.0"
 gpui-pre-mobile = { path = "vendor/gpui-mobile", default-features = false }
 libc = "0.2"
 rpassword = "7"
@@ -170,7 +169,7 @@ publisher = { package = "ducktape-publisher", path = "crates/publisher" }
 rt = { package = "ducktape-rt", path = "crates/rt" }
 # feature `call`: where Cisco's OpenH264 binary is (`codec::cisco`)
 ducktape-av = { path = "crates/av", optional = true }
-gpui-base = "=0.8.1"
+gpui-base = "=1.1.0"
 futures.workspace = true
 design.workspace = true
 sha2.workspace = true
@@ -209,7 +208,7 @@ raw-window-handle = "0.6"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 ducktape-host = { path = "crates/host", features = ["passkey", "recovery", "door", "frame-timing", "catch"] }
-gpui-kit = "=0.8.1"
+gpui-kit = "=1.1.0"
 ducktape-home.workspace = true
 keystore = { workspace = true, features = ["device"] }
 keyring = { package = "keyring-core", version = "1" }
@@ -226,7 +225,7 @@ toml = "1"
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 ducktape-host = { path = "crates/host", default-features = false, features = ["ui", "recovery"] }
 ducktape-host-web = { path = "crates/host-web" }
-gpui-kit = { version = "=0.8.1", default-features = false, features = ["component", "assets"] }
+gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-pre", "component", "assets"] }
 # a page on a Mac named so in its key labels (`src/shell/keys.rs`)
 web-sys = { version = "0.3", features = ["Navigator", "Window"] }
 
@@ -242,7 +241,7 @@ objc2-user-notifications = { version = "0.2", default-features = false, features
 core-foundation = "0.10"
 security-framework-sys = { version = "2.17", features = ["OSX_10_15"] }
 mach2 = "0.6"
-gpui-pre-macos = { version = "=0.3.10", features = ["font-kit", "runtime_shaders"] }
+gpui_platform_macos = { version = "=0.3.0", features = ["font-kit", "runtime_shaders"] }
 
 # Everywhere else the notifier is the freedesktop notifications service, one
 # `Notify` call on the session bus. zbus is already in this binary's graph
@@ -251,13 +250,13 @@ gpui-pre-macos = { version = "=0.3.10", features = ["font-kit", "runtime_shaders
 zbus = "5"
 
 # Keep on Top on X11 (`shell/windows.rs`): one EWMH request on gpui's own
-# XCB connection. Already in the graph under gpui-pre-linux, with this feature.
+# XCB connection. Already in the graph under gpui_platform_linux, with this feature.
 [target.'cfg(target_os = "linux")'.dependencies]
 x11rb = { version = "0.13", features = ["allow-unsafe-code"] }
 wayland-backend = { version = "0.3.15", features = ["client_system"] }
 wayland-client = "0.31.11"
 wayland-protocols = { version = "0.32.9", features = ["client", "staging"] }
-ducktape-gpui-linux = { path = "vendor/gpui-linux" }
+gpui_platform_linux = "=0.3.0"
 # feature `call`: Cisco serves its OpenH264 binary bzip2-packed (pure
 # Rust, libbz2-rs-sys)
 bzip2 = { version = "0.6", optional = true }
@@ -279,7 +278,7 @@ describe.workspace = true
 # the host core's test helpers (`*_for_test`, `test_style`, the door)
 ducktape-host = { path = "crates/host", features = ["test-support"] }
 view-wire = { workspace = true, features = ["manifest", "scenario"] }
-gpui-kit = { version = "=0.8.1", features = ["test-support"] }
+gpui-kit = { version = "=1.1.0", features = ["test-support"] }
 tokio-tungstenite.workspace = true
 tempfile.workspace = true
 keyscheme = { workspace = true, features = ["testkit"] }
@@ -294,15 +293,18 @@ commonware-storage = { git = "duck://duckpond-725bcad1/forge/core", rev = "9f365
 commonware-p2p = { git = "duck://duckpond-725bcad1/forge/core", rev = "9f3655b7183956dd6a9206bbc5c7bb4898bcb97c" }
 commonware-resolver = { git = "duck://duckpond-725bcad1/forge/core", rev = "9f3655b7183956dd6a9206bbc5c7bb4898bcb97c" }
 # each with what it changes in its README.ducktape.md
-gpui-pre-wgpu = { path = "vendor/gpui-wgpu" }
-wgpu-hal = { path = "vendor/wgpu-hal" }
 sysinfo = { path = "vendor/sysinfo" }
-gpui-kit = { path = "vendor/gpui-kit" }
+zed-xim = { path = "vendor/xim" }
+gpui = { path = "vendor/gpui" }
 gpui-base = { path = "vendor/gpui-base" }
-gpui-pre = { path = "vendor/gpui-pre" }
-gpui-pre-web = { path = "vendor/gpui-web" }
-gpui-pre-macos = { path = "vendor/gpui-macos" }
-gpui-pre-apple = { path = "vendor/gpui-apple" }
+gpui-macros = { path = "vendor/gpui-macros" }
+gpui-pre-macros = { path = "vendor/gpui-pre-macros" }
+gpui_platform_apple = { path = "vendor/gpui-apple" }
+gpui_platform_ios = { path = "vendor/gpui-ios" }
+gpui_platform_linux = { path = "vendor/gpui-linux" }
+gpui_platform_macos = { path = "vendor/gpui-macos" }
+gpui_platform_web = { path = "vendor/gpui-web" }
+gpui_renderer_wgpu = { path = "vendor/gpui-wgpu" }
 
 # Symbols are a fifth of the binary and nothing at run time reads them.
 [profile.release]
@@ -317,7 +319,7 @@ inherits = "release"
 lto = "fat"
 codegen-units = 1
 
-# What a phone runs (`phone/Makefile`): gpui_ios's ObjC entries and gm's
+# What a phone runs (`phone/Makefile`): gpui_platform_ios's ObjC entries and gm's
 # JNI ones have no unwind guard, so a panic aborts with its logged reason
 # instead of unwinding into UIKit or the JVM (wasm-mobile SPEC §13.3).
 [profile.phone]
@@ -364,7 +366,7 @@ opt-level = 3
 opt-level = 3
 
 # Optimize the native render and text stack without slowing unrelated workspace crates.
-[profile.dev.package.gpui-pre]
+[profile.dev.package.gpui]
 opt-level = 2
 
 [profile.dev.package.gpui-base]
@@ -424,19 +426,10 @@ opt-level = 2
 [profile.dev.package.tiny-skia-path]
 opt-level = 2
 
-[profile.dev.package.lyon]
-opt-level = 2
-
-[profile.dev.package.lyon_algorithms]
-opt-level = 2
-
 [profile.dev.package.lyon_geom]
 opt-level = 2
 
 [profile.dev.package.lyon_path]
-opt-level = 2
-
-[profile.dev.package.lyon_tessellation]
 opt-level = 2
 
 [profile.dev.package.kurbo]

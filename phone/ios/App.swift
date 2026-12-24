@@ -9,7 +9,7 @@ import ReplayKit
 import UIKit
 import UserNotifications
 
-/// The phone's entry. gpui (zed's `gpui_ios`) runs UIKit itself with its own app and scene delegates, so this only
+/// The phone's entry. gpui (zed's `gpui_platform_ios`) runs UIKit itself with its own app and scene delegates, so this only
 /// finds the app container's two folders and hands them to Rust (`crates/phone/src/os/ios/ffi.rs`), which never
 /// returns. Documents is where the Expo build kept its keyrings (`remotes`): the same container, the same keys.
 @main
@@ -28,7 +28,7 @@ enum App {
 /// Back on iOS (SPEC §7.6): a swipe to the right, as iOS 26's own stacks take it: in from the left edge, over anything,
 /// and from anywhere else on the screen when Rust says it begins there (`ducktape_phone_swipe_begins`: something to go
 /// back to, nothing over the screen, nothing under the finger that takes a sideways drag itself, the move clearly
-/// rightward). At a tab root the same swipe, either way, pages the tabs (Rust says so too). gpui_ios hands the app raw
+/// rightward). At a tab root the same swipe, either way, pages the tabs (Rust says so too). gpui_platform_ios hands the app raw
 /// touches and no gesture of the system's, so the launcher puts both pans on gpui's window when it becomes key, the
 /// edge's first: the other waits for it to fail, so the edge always wins. Either tells Rust where the finger is (its
 /// way across, negative to the left) and how fast it moves while it moves (`ducktape_phone_swipe_drag`, the screen on
@@ -161,7 +161,7 @@ final class Pinch: NSObject, UIGestureRecognizerDelegate {
 /// (`ducktape_phone_ring_left`): what that means is the program's, as an answer is; a decline opens nothing. A call that
 /// comes while one answered here is CallKit's is reported and ended at once, missed (busy).
 ///
-/// An end comes by a background push to the regular remote-notification token (kind `apns`), which gpui_ios's app
+/// An end comes by a background push to the regular remote-notification token (kind `apns`), which gpui_platform_ios's app
 /// delegate hands Rust, and Rust hands on (`ducktape_phone_over`): the ring it names stops, or the notice it names
 /// leaves the list. An app the person force-quit gets no background push.
 ///

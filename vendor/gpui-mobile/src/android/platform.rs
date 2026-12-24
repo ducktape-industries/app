@@ -45,7 +45,7 @@ use gpui_wgpu::CosmicTextSystem;
 use parking_lot::Mutex;
 use std::{
     cell::RefCell,
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     path::{Path, PathBuf},
     rc::Rc,
     sync::{
@@ -144,15 +144,16 @@ struct AndroidPlatformState {
 
     // ── windows / displays ────────────────────────────────────────────────────
     windows: WindowList,
-    /// The window `Platform::open_window` should hand to GPUI next.
+    /// The windows `Platform::open_window` should hand to GPUI, in the order asked.
     ///
     /// GPUI asks for "a window" with no way to say *which* native surface it means,
     /// and on Android the surface always exists first. With one window that was fine —
     /// `open_window` could just answer `primary`. Hosts that put several Activities on
     /// screen (each with its own `SurfaceView`) need each `cx.open_window` to land on
-    /// the surface that Activity brought, so the host sets this immediately before
-    /// asking GPUI to open, and `open_window` takes it.
-    pending_window: Option<Arc<AndroidWindow>>,
+    /// the surface that Activity brought, so the host adds it here immediately before
+    /// asking GPUI to open. GPUI opens a step after it is asked, in the order asked, and
+    /// `open_window` takes the first.
+    pending_windows: VecDeque<Arc<AndroidWindow>>,
     displays: DisplayList,
 
     // ── text ──────────────────────────────────────────────────────────────────
@@ -475,7 +476,7 @@ impl AndroidPlatform {
                 dispatcher,
                 gpu_context: Rc::new(RefCell::new(None)),
                 windows: WindowList::default(),
-                pending_window: None,
+                pending_windows: VecDeque::new(),
                 displays,
                 text_system,
                 clipboard: AndroidClipboard::default(),
@@ -700,16 +701,16 @@ impl AndroidPlatform {
         }
     }
 
-    /// Name the window the next [`Platform::open_window`] should return.
+    /// Name the window the next `cx.open_window` asks for.
     ///
-    /// Cleared by that call. See [`AndroidPlatformState::pending_window`].
-    pub fn set_pending_window(&self, window: Arc<AndroidWindow>) {
-        self.state.lock().pending_window = Some(window);
+    /// Taken as that window opens. See [`AndroidPlatformState::pending_windows`].
+    pub fn add_pending_window(&self, window: Arc<AndroidWindow>) {
+        self.state.lock().pending_windows.push_back(window);
     }
 
-    /// Take the window named by [`Self::set_pending_window`], if any.
+    /// Take the first window named by [`Self::add_pending_window`], if any.
     pub fn take_pending_window(&self) -> Option<Arc<AndroidWindow>> {
-        self.state.lock().pending_window.take()
+        self.state.lock().pending_windows.pop_front()
     }
 
     /// Remove and return the window identified by `id`.
@@ -1104,13 +1105,6 @@ impl PlatformGestures for AndroidGestures {
 // file pickers, etc.) are no-ops or return sensible defaults.
 
 impl Platform for AndroidPlatform {
-    fn platform_info(&self) -> gpui::PlatformInfo {
-        gpui::PlatformInfo {
-            os: gpui::OperatingSystem::Android,
-            target: gpui::PlatformTarget::Native,
-        }
-    }
-
     fn gestures(&self) -> Option<Rc<dyn PlatformGestures>> {
         Some(Rc::new(AndroidGestures))
     }
@@ -1193,10 +1187,6 @@ impl Platform for AndroidPlatform {
         _handle: AnyWindowHandle,
         _options: WindowParams,
     ) -> anyhow::Result<Box<dyn PlatformWindow>> {
-        #[cfg(feature = "offscreen")]
-        if let Some(window) = crate::offscreen::take_pending(&_options) {
-            return Ok(window);
-        }
         // On Android the native window is created by the system via
         // MainEvent::InitWindow, not by the application.  If a window
         // already exists we wrap it in an AndroidPlatformWindow and hand
@@ -1231,9 +1221,9 @@ impl Platform for AndroidPlatform {
     }
 
     fn open_url(&self, url: &str) {
-        // A full implementation would call startActivity with an ACTION_VIEW
-        // Intent via JNI.  For now, log the request.
-        log::info!("AndroidPlatform::open_url({url}) — Intent launch not yet implemented");
+        if let Err(error) = super::jni::open_url(url) {
+            log::warn!("AndroidPlatform::open_url({url}) failed: {error}");
+        }
     }
 
     fn on_open_urls(&self, callback: Box<dyn FnMut(Vec<String>)>) {
@@ -1410,6 +1400,13 @@ impl Platform for AndroidPlatform {
         Task::ready(result)
     }
 
+    fn platform_info(&self) -> gpui::PlatformInfo {
+        gpui::PlatformInfo {
+            os: gpui::OperatingSystem::Android,
+            target: gpui::PlatformTarget::Native,
+        }
+    }
+
     fn keyboard_layout(&self) -> Box<dyn PlatformKeyboardLayout> {
         Box::new(crate::android::keyboard::AndroidKeyboardLayout::new(
             "en-US",
@@ -1478,13 +1475,6 @@ impl SharedPlatform {
 /// so the compiler never accidentally picks the inherent method (which may
 /// have a different return type).
 impl Platform for SharedPlatform {
-    fn platform_info(&self) -> gpui::PlatformInfo {
-        gpui::PlatformInfo {
-            os: gpui::OperatingSystem::Android,
-            target: gpui::PlatformTarget::Native,
-        }
-    }
-
     fn gestures(&self) -> Option<Rc<dyn PlatformGestures>> {
         <AndroidPlatform as Platform>::gestures(&self.0)
     }
@@ -1639,6 +1629,9 @@ impl Platform for SharedPlatform {
     }
     fn delete_credentials(&self, url: &str) -> Task<Result<()>> {
         <AndroidPlatform as Platform>::delete_credentials(&self.0, url)
+    }
+    fn platform_info(&self) -> gpui::PlatformInfo {
+        <AndroidPlatform as Platform>::platform_info(&self.0)
     }
     fn keyboard_layout(&self) -> Box<dyn PlatformKeyboardLayout> {
         <AndroidPlatform as Platform>::keyboard_layout(&self.0)

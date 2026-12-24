@@ -12,7 +12,7 @@ weight). Without a 600 face the matcher (font-kit's CSS rule) looks heavier
 first, so every 600 heading and name drew in Bold. D2Coding ships Regular and
 Bold only.
 
-A variable font is deliberately NOT shipped: `gpui-pre-wgpu`'s
+A variable font is deliberately NOT shipped: `gpui_renderer_wgpu`'s
 `cosmic_text_system.rs` shapes with the matched face's own usWeightClass and
 rasterizes from a font built at `Weight::NORMAL` with no variation settings, so
 one variable face draws every weight at 400 and slants for nothing. The matched

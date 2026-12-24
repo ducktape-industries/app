@@ -1214,12 +1214,13 @@ fn slides<E: IntoElement + Styled + 'static>(
 }
 
 fn legs(timing: &wire::Timing) -> Vec<Animation> {
-    let ease = easing(&timing.curve);
-    let length = Duration::from_millis(u64::from(timing.duration_ms.max(1)));
-    let animation = Animation::new(length).with_easing(move |t| ease(t));
+    let animation = Animation::new(Duration::from_millis(u64::from(timing.duration_ms.max(1))));
     let animation = match timing.curve.steps.filter(|steps| *steps > 0) {
-        Some(steps) => animation.with_steps(steps),
-        None => animation,
+        Some(steps) => animation.with_steps(steps as usize),
+        None => {
+            let ease = easing(&timing.curve);
+            animation.with_easing(move |t| ease(t))
+        }
     };
     match timing.delay_ms {
         0 => vec![animation],
@@ -1302,13 +1303,6 @@ impl<E: IntoElement + 'static> Shifted<E> {
         }
         let centre = (bounds.center() + self.at).scale(window.scale_factor());
         PaintPose::about(centre, [0.; 2], turn[0], turn[1]).transformation
-    }
-}
-
-impl<E: IntoElement + 'static> IntoElement for Shifted<E> {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
     }
 }
 

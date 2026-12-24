@@ -1,0 +1,656 @@
+//! How a window reuses what a cached view drew in the last frame. A view's records lie at an offset
+//! from those of the view around it, so they stay found when the outer view is taken whole; what the
+//! reuse of a view turns out to have got wrong is drawn again before the frame is shown.
+
+use super::{
+    ContentMask, HitboxId, PaintIndex, Pixels, PrepaintStateIndex, Window, a11y::A11yMark,
+};
+use crate::{
+    App, Bounds, EntityId, FocusId, GlobalElementId, GroupHitboxes, LayoutId, SharedString,
+    TextStyle, TransformationMatrix,
+    taffy::{KeptLayout, LayingOut},
+};
+use gpui_util::collections::{FxHashMap, FxHashSet};
+use std::{any::TypeId, cell::RefCell, ops::Range, rc::Rc};
+
+/// What a view's layout depends on beside its own state.
+#[derive(PartialEq)]
+pub(crate) struct LayoutInputs {
+    text_style: TextStyle,
+    rem_size: Pixels,
+}
+
+/// What a view's drawing depends on beside its own state, as far as its prepaint can tell.
+#[derive(PartialEq)]
+pub(crate) struct PrepaintInputs {
+    bounds: Bounds<Pixels>,
+    content_mask: ContentMask<Pixels>,
+    text_style: TextStyle,
+    rem_size: Pixels,
+    pose: Pose,
+}
+
+/// What everything painted now is painted through.
+#[derive(Clone, Copy, PartialEq)]
+struct Pose {
+    opacity: f32,
+    transformation: TransformationMatrix,
+}
+
+/// What a window answered a view that asked it something as it was drawn.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum Answer {
+    Focused(Option<FocusId>),
+    IsFocused(FocusId, bool),
+    ContainsFocused(FocusId, bool),
+    WithinFocused(FocusId, bool),
+    Active(bool),
+    Hovered(bool),
+    Keyboard(bool),
+    Touch(bool),
+    HoldsPointer(HitboxId),
+}
+
+/// What a frame's views were answered.
+pub(super) type Answers = RefCell<FxHashMap<EntityId, FxHashSet<Answer>>>;
+
+/// What a view's records lie in: their places count from where its own begin.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Around {
+    Window,
+    View(EntityId),
+    /// A deferred element, drawn apart from the view that deferred it.
+    Deferred(DeferredId),
+}
+
+/// One drawing of a deferred element, by which what lies in it names it. It stands for as long as
+/// that drawing is taken whole, and the next drawing of the element is another.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct DeferredId(u64);
+
+pub(crate) struct Prepainted {
+    within: Around,
+    range: Range<PrepaintStateIndex>,
+    inputs: Box<PrepaintInputs>,
+}
+
+pub(crate) struct Painted {
+    range: Range<PaintIndex>,
+    pose: Pose,
+    content_mask: ContentMask<Pixels>,
+    /// The groups whose hover or press it painted by, and which was around it, if any.
+    groups: Vec<(SharedString, Option<HitboxId>)>,
+}
+
+/// A cached view's drawing in the last frame, at its places there.
+pub(crate) struct LastDrawing {
+    pub(crate) prepaint: Range<PrepaintStateIndex>,
+    pub(crate) paint: Range<PaintIndex>,
+    pub(crate) painted: Painted,
+    inputs: Box<PrepaintInputs>,
+}
+
+struct Drawing {
+    of: Around,
+    /// Where its records began in the last frame, when they can be counted on.
+    last: Option<(PrepaintStateIndex, PaintIndex)>,
+    start: PrepaintStateIndex,
+}
+
+pub(crate) struct PaintBegan {
+    start: PaintIndex,
+    groups_read: usize,
+}
+
+pub(crate) struct LayoutStates {
+    from: usize,
+    inner: usize,
+}
+
+pub(crate) struct RollBack {
+    prepainted: usize,
+    replayed: usize,
+    a11y: A11yMark,
+}
+
+#[derive(Default)]
+pub(crate) struct ViewReuse {
+    next_deferred: DeferredId,
+    /// The cached views and deferred elements now being prepainted, outermost first.
+    prepainting: Vec<Drawing>,
+    /// Where the cached views and deferred elements now being painted began, outermost first.
+    painting: Vec<PaintIndex>,
+    /// The cached views prepainted in this draw.
+    prepainted: Vec<EntityId>,
+    /// The views whose hitboxes of the last frame were taken in this draw.
+    replayed: Vec<(EntityId, Range<usize>)>,
+    first_hitbox: HitboxId,
+    /// The groups the elements now being prepainted are in, innermost last.
+    groups: Vec<(SharedString, HitboxId)>,
+    /// The views whose last drawing cannot be taken, nor that of any view in them.
+    again: FxHashSet<EntityId>,
+    redraw: bool,
+    marks_seen: usize,
+    /// The element states used at the layout of the views in the one now laid out.
+    laid_out: Vec<Range<usize>>,
+}
+
+impl Drawing {
+    fn window() -> Self {
+        Self {
+            of: Around::Window,
+            last: Some(Default::default()),
+            start: PrepaintStateIndex::default(),
+        }
+    }
+}
+
+impl PrepaintStateIndex {
+    fn since(&self, start: &Self) -> Self {
+        Self {
+            hitboxes_index: self.hitboxes_index - start.hitboxes_index,
+            tooltips_index: self.tooltips_index - start.tooltips_index,
+            deferred_draws_index: self.deferred_draws_index - start.deferred_draws_index,
+            dispatch_tree_index: self.dispatch_tree_index - start.dispatch_tree_index,
+            accessed_element_states_index: self.accessed_element_states_index
+                - start.accessed_element_states_index,
+            line_layout_index: self.line_layout_index.since(&start.line_layout_index),
+            a11y_nodes_index: self.a11y_nodes_index - start.a11y_nodes_index,
+        }
+    }
+
+    fn after(&self, start: &Self) -> Self {
+        Self {
+            hitboxes_index: self.hitboxes_index + start.hitboxes_index,
+            tooltips_index: self.tooltips_index + start.tooltips_index,
+            deferred_draws_index: self.deferred_draws_index + start.deferred_draws_index,
+            dispatch_tree_index: self.dispatch_tree_index + start.dispatch_tree_index,
+            accessed_element_states_index: self.accessed_element_states_index
+                + start.accessed_element_states_index,
+            line_layout_index: self.line_layout_index.after(&start.line_layout_index),
+            a11y_nodes_index: self.a11y_nodes_index + start.a11y_nodes_index,
+        }
+    }
+}
+
+impl PaintIndex {
+    fn since(&self, start: &Self) -> Self {
+        Self {
+            scene_index: self.scene_index - start.scene_index,
+            #[cfg(any(test, feature = "test-support"))]
+            debug_bounds_index: self.debug_bounds_index - start.debug_bounds_index,
+            mouse_listeners_index: self.mouse_listeners_index - start.mouse_listeners_index,
+            input_handlers_index: self.input_handlers_index - start.input_handlers_index,
+            cursor_styles_index: self.cursor_styles_index - start.cursor_styles_index,
+            accessed_element_states_index: self.accessed_element_states_index
+                - start.accessed_element_states_index,
+            tab_handle_index: self.tab_handle_index - start.tab_handle_index,
+            line_layout_index: self.line_layout_index.since(&start.line_layout_index),
+            painted_images_index: self.painted_images_index - start.painted_images_index,
+        }
+    }
+
+    fn after(&self, start: &Self) -> Self {
+        Self {
+            scene_index: self.scene_index + start.scene_index,
+            #[cfg(any(test, feature = "test-support"))]
+            debug_bounds_index: self.debug_bounds_index + start.debug_bounds_index,
+            mouse_listeners_index: self.mouse_listeners_index + start.mouse_listeners_index,
+            input_handlers_index: self.input_handlers_index + start.input_handlers_index,
+            cursor_styles_index: self.cursor_styles_index + start.cursor_styles_index,
+            accessed_element_states_index: self.accessed_element_states_index
+                + start.accessed_element_states_index,
+            tab_handle_index: self.tab_handle_index + start.tab_handle_index,
+            line_layout_index: self.line_layout_index.after(&start.line_layout_index),
+            painted_images_index: self.painted_images_index + start.painted_images_index,
+        }
+    }
+}
+
+/// When a view is drawn, and when its last drawing stands.
+impl Window {
+    /// Whether `view` changed since it was last drawn. What was notified since this draw began
+    /// counts, for the views it has not come to yet.
+    pub(crate) fn must_draw(&mut self, view: EntityId) -> bool {
+        let marks = self.invalidator.update_count();
+        if self.reuse.marks_seen != marks {
+            self.reuse.marks_seen = marks;
+            for view in self.invalidator.marked_views() {
+                self.mark_view_dirty(view);
+            }
+        }
+        self.refreshing || self.dirty_views.contains(&view) || self.reuse.again.contains(&view)
+    }
+
+    /// `view` renders from its state as it is now, so a change made to it earlier in this draw is
+    /// not kept for the next.
+    pub(crate) fn drawing_now(&mut self, view: EntityId) {
+        self.invalidator.forget_view(view);
+    }
+
+    /// What this draw took of `view`'s last drawing is wrong: it draws once more, with everything
+    /// in `view` anew, before anything is shown.
+    pub(crate) fn draw_again(&mut self, view: EntityId) {
+        self.reuse.again.insert(view);
+        self.reuse.redraw = true;
+    }
+
+    pub(super) fn begin_reuse(&mut self, cx: &App) {
+        self.mark_answered_otherwise(cx);
+        self.reuse.prepainted.clear();
+        self.reuse.replayed.clear();
+        self.reuse.laid_out.clear();
+        self.reuse.first_hitbox = self.next_hitbox_id;
+        self.reuse.marks_seen = self.invalidator.update_count();
+    }
+
+    /// Whether the frame just drawn has to be drawn once more. It ends: each time a view that no
+    /// longer reuses anything is added.
+    pub(super) fn redraws(&mut self) -> bool {
+        if !std::mem::take(&mut self.reuse.redraw) {
+            self.reuse.again.clear();
+            return false;
+        }
+        for view in self.reuse.again.iter().copied().collect::<Vec<_>>() {
+            self.mark_view_dirty(view);
+        }
+        true
+    }
+
+    /// Takes the hit test of the elements now laid out. A view whose last drawing was taken was
+    /// painted by the test before it, so one the pointer came to or left is drawn again.
+    pub(super) fn settle_hit_test(&mut self) {
+        let now = self.next_frame.hit_test(self.mouse_position);
+        let was = std::mem::replace(&mut self.mouse_hit_test, now);
+        let hovered = |ids: &[HitboxId], id: &HitboxId| ids.contains(id);
+        let (was, now) = (was.hovered(), self.mouse_hit_test.hovered());
+        let moved = (was.iter().filter(|id| !hovered(now, id)))
+            .chain(now.iter().filter(|id| !hovered(was, id)))
+            .filter(|id| id.0 < self.reuse.first_hitbox.0)
+            .copied()
+            .collect::<Vec<_>>();
+        let painted_by = |hitbox: &HitboxId| {
+            let place =
+                (self.next_frame.hitboxes.iter()).position(|placed| placed.id == *hitbox)?;
+            let mut replayed = self.reuse.replayed.iter();
+            replayed.find_map(|(view, hitboxes)| hitboxes.contains(&place).then_some(*view))
+        };
+        for view in moved.iter().filter_map(painted_by).collect::<Vec<_>>() {
+            self.draw_again(view);
+        }
+    }
+
+    pub(super) fn begin_transaction(&self) -> RollBack {
+        RollBack {
+            prepainted: self.reuse.prepainted.len(),
+            replayed: self.reuse.replayed.len(),
+            a11y: self.a11y.nodes.mark(),
+        }
+    }
+
+    /// Takes back what was prepainted since `began`. The views in it moved their records out of the
+    /// last frame, or wrote down places in this one, so none of them has a last drawing any more.
+    pub(super) fn roll_back(&mut self, began: RollBack) {
+        self.reuse.replayed.truncate(began.replayed);
+        let undone = self.reuse.prepainted.split_off(began.prepainted);
+        self.reuse.again.extend(undone);
+        self.a11y.nodes.rewind(began.a11y);
+    }
+}
+
+/// What a view asks the window as it is drawn.
+impl Window {
+    pub(super) fn answer(&self, answer: Answer) {
+        if let Some(view) = self.rendered_entity_stack.last() {
+            let mut answers = self.next_frame.answers.borrow_mut();
+            answers.entry(*view).or_default().insert(answer);
+        }
+    }
+
+    /// Something the window answers views may be otherwise now: it draws, and in it the views that
+    /// would be answered otherwise.
+    pub(super) fn ask_again(&mut self) {
+        if self.invalidator.not_drawing() {
+            self.invalidator.set_dirty(true);
+        }
+    }
+
+    fn mark_answered_otherwise(&mut self, cx: &App) {
+        let answers = std::mem::take(self.rendered_frame.answers.get_mut());
+        for (view, answers) in &answers {
+            if !answers.iter().all(|answer| self.still_answers(answer, cx)) {
+                self.mark_view_dirty(*view);
+            }
+        }
+        *self.rendered_frame.answers.get_mut() = answers;
+    }
+
+    fn still_answers(&self, answer: &Answer, cx: &App) -> bool {
+        match *answer {
+            Answer::Focused(focus) => self.focus == focus,
+            Answer::IsFocused(id, was) => id.is_focused(self) == was,
+            Answer::ContainsFocused(id, was) => id.contains_focused(self, cx) == was,
+            Answer::WithinFocused(id, was) => id.within_focused(self, cx) == was,
+            Answer::Active(was) => self.is_window_active() == was,
+            Answer::Hovered(was) => self.is_window_hovered() == was,
+            Answer::Keyboard(was) => self.last_input_was_keyboard() == was,
+            Answer::Touch(was) => self.last_input_was_touch() == was,
+            Answer::HoldsPointer(hitbox) => self.captured_hitbox == Some(hitbox),
+        }
+    }
+
+    /// The views at `nodes` of the last frame are taken as they were drawn, by the answers they had.
+    pub(super) fn keep_answers(&mut self, nodes: Range<usize>) {
+        let (last, next) = (&mut self.rendered_frame, &mut self.next_frame);
+        for view in last.dispatch_tree.views_in(nodes) {
+            keep_answers_of(view, &mut last.answers, &mut next.answers);
+        }
+    }
+}
+
+fn keep_answers_of(view: EntityId, last: &mut Answers, next: &mut Answers) {
+    if let Some(answers) = last.get_mut().remove(&view) {
+        next.get_mut().entry(view).or_default().extend(answers);
+    }
+}
+
+/// The records of a view, frame by frame.
+impl Window {
+    #[inline(never)]
+    pub(crate) fn prepaint_inputs(&self, bounds: Bounds<Pixels>) -> Box<PrepaintInputs> {
+        Box::new(PrepaintInputs {
+            bounds,
+            content_mask: self.content_mask(),
+            text_style: self.text_style(),
+            rem_size: self.rem_size(),
+            pose: self.pose(),
+        })
+    }
+
+    fn pose(&self) -> Pose {
+        Pose {
+            opacity: self.element_opacity,
+            transformation: self.element_transformation(),
+        }
+    }
+
+    /// Where the last frame holds what `view` drew, if it drew all of it in the view it is in now.
+    pub(crate) fn last_drawing(
+        &self,
+        view: EntityId,
+        prepainted: Option<Prepainted>,
+        painted: Option<Painted>,
+    ) -> Option<LastDrawing> {
+        let (prepainted, painted) = prepainted.zip(painted)?;
+        let window = Drawing::window();
+        let around = self.reuse.prepainting.last().unwrap_or(&window);
+        if self.reuse.again.contains(&view) {
+            return None;
+        }
+        let (prepaint, paint) = match (prepainted.within, around.of) {
+            (Around::Deferred(last), Around::Deferred(_)) => self.deferred_began(last)?,
+            (within, of) if within == of => {
+                let (prepaint, paint) = around.last.as_ref()?;
+                (prepaint, paint)
+            }
+            _ => return None,
+        };
+        Some(LastDrawing {
+            prepaint: prepainted.range.start.after(prepaint)..prepainted.range.end.after(prepaint),
+            paint: painted.range.start.after(paint)..painted.range.end.after(paint),
+            inputs: prepainted.inputs,
+            painted,
+        })
+    }
+
+    /// Where the last frame's records of a deferred element begin.
+    fn deferred_began(&self, id: DeferredId) -> Option<(&PrepaintStateIndex, &PaintIndex)> {
+        let mut deferred = self.rendered_frame.deferred_draws.iter();
+        let last = deferred.find(|deferred| deferred.id == id)?;
+        Some((&last.prepaint_range.start, &last.paint_range.start))
+    }
+
+    pub(crate) fn can_replay(&self, last: &LastDrawing, inputs: &PrepaintInputs) -> bool {
+        let nodes = last.prepaint.start.a11y_nodes_index..last.prepaint.end.a11y_nodes_index;
+        *last.inputs == *inputs
+            && (last.painted.groups.iter()).all(|(group, hitbox)| {
+                let mut groups = self.reuse.groups.iter().rev();
+                groups.find(|(name, _)| name == group).map(|(_, id)| *id) == *hitbox
+            })
+            && self.a11y.can_replay(nodes)
+    }
+
+    pub(crate) fn replay_prepaint(
+        &mut self,
+        view: EntityId,
+        range: Range<PrepaintStateIndex>,
+        inputs: Box<PrepaintInputs>,
+    ) -> Prepainted {
+        let start = self.prepaint_index();
+        let (last, next) = (&mut self.rendered_frame, &mut self.next_frame);
+        keep_answers_of(view, &mut last.answers, &mut next.answers);
+        self.reuse_prepaint(range);
+        let end = self.prepaint_index();
+        self.replayed(view, &start, &end);
+        self.prepainted(view, start..end, inputs)
+    }
+
+    pub(super) fn replayed(
+        &mut self,
+        view: EntityId,
+        start: &PrepaintStateIndex,
+        end: &PrepaintStateIndex,
+    ) {
+        let hitboxes = start.hitboxes_index..end.hitboxes_index;
+        self.reuse.replayed.push((view, hitboxes));
+    }
+
+    pub(crate) fn begin_drawing(&mut self, view: EntityId, last: Option<&LastDrawing>) {
+        let last = last.map(|last| (last.prepaint.start.clone(), last.paint.start.clone()));
+        self.begin(Around::View(view), last);
+    }
+
+    #[inline(never)]
+    pub(crate) fn end_drawing(
+        &mut self,
+        view: EntityId,
+        inputs: Box<PrepaintInputs>,
+    ) -> Prepainted {
+        let start = self.reuse.prepainting.pop();
+        let start = start.expect("a view ends where it began").start;
+        let end = self.prepaint_index();
+        self.prepainted(view, start..end, inputs)
+    }
+
+    pub(super) fn next_deferred_id(&mut self) -> DeferredId {
+        self.reuse.next_deferred.0 += 1;
+        self.reuse.next_deferred
+    }
+
+    pub(super) fn begin_deferred(&mut self, id: DeferredId) {
+        self.begin(Around::Deferred(id), None);
+    }
+
+    pub(super) fn end_deferred(&mut self) {
+        self.reuse.prepainting.pop();
+    }
+
+    pub(super) fn begin_deferred_paint(&mut self) {
+        let start = self.paint_index();
+        self.reuse.painting.push(start);
+    }
+
+    pub(super) fn end_deferred_paint(&mut self) {
+        self.reuse.painting.pop();
+    }
+
+    fn begin(&mut self, of: Around, last: Option<(PrepaintStateIndex, PaintIndex)>) {
+        let start = self.prepaint_index();
+        self.reuse.prepainting.push(Drawing { of, last, start });
+    }
+
+    fn prepainted(
+        &mut self,
+        view: EntityId,
+        range: Range<PrepaintStateIndex>,
+        inputs: Box<PrepaintInputs>,
+    ) -> Prepainted {
+        self.reuse.prepainted.push(view);
+        let window = Drawing::window();
+        let around = self.reuse.prepainting.last().unwrap_or(&window);
+        Prepainted {
+            within: around.of,
+            range: range.start.since(&around.start)..range.end.since(&around.start),
+            inputs,
+        }
+    }
+
+    #[inline(never)]
+    pub(crate) fn begin_painting(&mut self, cx: &mut App) -> PaintBegan {
+        let start = self.paint_index();
+        self.reuse.painting.push(start.clone());
+        PaintBegan {
+            start,
+            groups_read: GroupHitboxes::reads(cx),
+        }
+    }
+
+    #[inline(never)]
+    pub(crate) fn end_painting(&mut self, began: PaintBegan, cx: &mut App) -> Painted {
+        self.reuse.painting.pop();
+        let end = self.paint_index();
+        Painted {
+            range: self.in_painting(began.start..end),
+            pose: self.pose(),
+            content_mask: self.content_mask(),
+            groups: GroupHitboxes::read_around(began.groups_read, cx),
+        }
+    }
+
+    /// Paints `view` as it was painted last. An element that changes how all its children are
+    /// painted, and did not do so at its prepaint, is only seen here.
+    pub(crate) fn replay_paint(
+        &mut self,
+        view: EntityId,
+        range: Range<PaintIndex>,
+        painted: Painted,
+        cx: &mut App,
+    ) -> Painted {
+        let operations = range.end.scene_index - range.start.scene_index;
+        let start = self.paint_index();
+        self.reuse_paint(range);
+        let end = self.paint_index();
+        let through = (self.pose(), self.content_mask());
+        if through != (painted.pose, painted.content_mask)
+            || end.scene_index - start.scene_index != operations
+        {
+            self.draw_again(view);
+        }
+        GroupHitboxes::read_again(&painted.groups, cx);
+        Painted {
+            range: self.in_painting(start..end),
+            ..painted
+        }
+    }
+
+    fn in_painting(&self, range: Range<PaintIndex>) -> Range<PaintIndex> {
+        let start = self.reuse.painting.last().cloned().unwrap_or_default();
+        range.start.since(&start)..range.end.since(&start)
+    }
+}
+
+/// The layout and the element states of a view.
+impl Window {
+    #[inline(never)]
+    pub(crate) fn layout_inputs(&self) -> Box<LayoutInputs> {
+        Box::new(LayoutInputs {
+            text_style: self.text_style(),
+            rem_size: self.rem_size(),
+        })
+    }
+
+    pub(crate) fn begin_view_layout(&mut self) -> LayingOut {
+        self.layout_engine.as_mut().unwrap().begin_view()
+    }
+
+    pub(crate) fn end_view_layout(&mut self, began: LayingOut, root: LayoutId) -> Rc<KeptLayout> {
+        self.layout_engine.as_mut().unwrap().end_view(began, root)
+    }
+
+    pub(crate) fn place_layout(&mut self, kept: &Rc<KeptLayout>) -> LayoutId {
+        self.layout_engine.as_mut().unwrap().place(kept)
+    }
+
+    pub(crate) fn asked_again(&self, kept: &KeptLayout) -> bool {
+        self.layout_engine.as_ref().unwrap().asked_again(kept)
+    }
+
+    pub(crate) fn begin_adoption(&mut self, kept: Rc<KeptLayout>) -> LayingOut {
+        self.layout_engine.as_mut().unwrap().begin_adoption(kept)
+    }
+
+    pub(crate) fn end_adoption(&mut self, began: LayingOut, root: LayoutId, cx: &mut App) -> bool {
+        let mut layout_engine = self.layout_engine.take().unwrap();
+        let same = layout_engine.end_adoption(began, root, self, cx);
+        self.layout_engine = Some(layout_engine);
+        same
+    }
+
+    /// The state of an element, looked at without its being drawn.
+    pub(crate) fn element_state_mut<S: 'static>(&mut self, id: &GlobalElementId) -> Option<&mut S> {
+        let key = (id.clone(), TypeId::of::<S>());
+        let state = match self.next_frame.element_states.get_mut(&key) {
+            Some(state) => state,
+            None => self.rendered_frame.element_states.get_mut(&key)?,
+        };
+        state.inner.downcast_mut::<Option<S>>()?.as_mut()
+    }
+
+    pub(crate) fn begin_layout_states(&self) -> LayoutStates {
+        LayoutStates {
+            from: self.next_frame.accessed_element_states.len(),
+            inner: self.reuse.laid_out.len(),
+        }
+    }
+
+    /// The element states a view used at its layout, but for those of the cached views in it, which
+    /// answer for their own.
+    pub(crate) fn end_layout_states(&mut self, began: LayoutStates) -> Vec<Range<usize>> {
+        let end = self.next_frame.accessed_element_states.len();
+        let mut own = Vec::new();
+        let mut from = began.from;
+        for inner in self.reuse.laid_out.drain(began.inner..) {
+            own.push(from..inner.start);
+            from = inner.end;
+        }
+        own.push(from..end);
+        own.retain(|states| !states.is_empty());
+        self.reuse.laid_out.push(began.from..end);
+        own
+    }
+
+    /// Counts the element states a view used at its layout among its records, which hold only what
+    /// comes at its prepaint.
+    pub(crate) fn hold_element_states(&mut self, states: Vec<Range<usize>>) {
+        for states in states {
+            self.next_frame
+                .accessed_element_states
+                .extend_from_within(states);
+        }
+    }
+}
+
+/// The groups elements are in, as their prepaint knows them.
+impl Window {
+    pub(crate) fn with_group<R>(
+        &mut self,
+        group: Option<(SharedString, HitboxId)>,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let around = self.reuse.groups.len();
+        self.reuse.groups.extend(group);
+        let result = f(self);
+        self.reuse.groups.truncate(around);
+        result
+    }
+}

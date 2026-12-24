@@ -76,13 +76,6 @@ impl PlatformKeyboardLayout for IosKeyboardLayout {
 }
 
 impl Platform for IosPlatform {
-    fn platform_info(&self) -> gpui::PlatformInfo {
-        gpui::PlatformInfo {
-            os: gpui::OperatingSystem::Ios,
-            target: gpui::PlatformTarget::Native,
-        }
-    }
-
     fn background_executor(&self) -> BackgroundExecutor {
         self.0.lock().background_executor.clone()
     }
@@ -168,10 +161,6 @@ impl Platform for IosPlatform {
         handle: AnyWindowHandle,
         options: WindowParams,
     ) -> anyhow::Result<Box<dyn PlatformWindow>> {
-        #[cfg(feature = "offscreen")]
-        if let Some(window) = crate::offscreen::take_pending(&options) {
-            return Ok(window);
-        }
         let window = Box::new(IosWindow::new(handle, options)?);
         // Register the window with FFI layer so Objective-C can access it for rendering
         window.register_with_ffi();
@@ -382,6 +371,13 @@ impl Platform for IosPlatform {
         Task::ready(Err(anyhow!(
             "Idle sleep prevention for {reason:?} is not supported on iOS"
         )))
+    }
+
+    fn platform_info(&self) -> gpui::PlatformInfo {
+        gpui::PlatformInfo {
+            os: gpui::OperatingSystem::Ios,
+            target: gpui::PlatformTarget::Native,
+        }
     }
 
     fn keyboard_layout(&self) -> Box<dyn PlatformKeyboardLayout> {

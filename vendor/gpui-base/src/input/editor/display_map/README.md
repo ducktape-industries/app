@@ -28,8 +28,7 @@ DisplayMap                 Public facade (BufferPos ↔ DisplayPos)
 
 - `buffer_pos_to_display_pos()` / `display_pos_to_buffer_pos()`
 - `set_fold_candidates()`, `toggle_fold()`, `is_folded_at()`, `clear_folds()`
-- `on_text_changed()`, `on_layout_changed()`, `set_font()`, `set_faces()`, `set_inline_metrics()`
-- `font_runs()` / `text_runs()` — the font each byte is drawn in: a face `set_faces()` gave its range, else the base font. Wrapping measures every row with these, split where an inline piece sits, beside each piece's width; painting takes every run's font from them
+- `on_text_changed()`, `on_layout_changed()`, `set_font()`
 - `adjust_folds_for_edit()` — incremental fold/candidate line-delta adjustment
 - `update_fold_candidates_for_edit()` — region-scoped candidate extraction after edits
 

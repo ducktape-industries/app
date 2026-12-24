@@ -461,7 +461,9 @@ fn block(colour: gpui_kit::Hsla) -> wire::Node {
 }
 
 #[gpui_kit::test]
-fn a_frame_limit_holds_what_animates_and_no_change_beside_it(cx: &mut gpui_kit::TestAppContext) {
+async fn a_frame_limit_holds_what_animates_and_no_change_beside_it(
+    cx: &mut gpui_kit::TestAppContext,
+) {
     cx.update(gpui_kit::init);
     let dims = || {
         mark(
@@ -483,10 +485,11 @@ fn a_frame_limit_holds_what_animates_and_no_change_beside_it(cx: &mut gpui_kit::
         };
         let window = cx
             .update(|cx| {
-                cx.open_window(options, |_, cx| {
+                cx.open_window(options, move |_, cx| {
                     cx.new(|_| ViewTree::new(container("root", [before, block(still)])))
                 })
             })
+            .await
             .unwrap();
         let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
         native.update(|_, cx| cx.set_reduce_motion(false));
@@ -517,7 +520,7 @@ fn a_frame_limit_holds_what_animates_and_no_change_beside_it(cx: &mut gpui_kit::
 }
 
 #[gpui_kit::test]
-fn a_read_of_where_text_sits_draws_what_changed_and_shows_no_frame(
+async fn a_read_of_where_text_sits_draws_what_changed_and_shows_no_frame(
     cx: &mut gpui_kit::TestAppContext,
 ) {
     cx.update(gpui_kit::init);
@@ -538,10 +541,11 @@ fn a_read_of_where_text_sits_draws_what_changed_and_shows_no_frame(
         };
         let window = cx
             .update(|cx| {
-                cx.open_window(options, |_, cx| {
+                cx.open_window(options, move |_, cx| {
                     cx.new(|_| ViewTree::new(container("root", [dims(), block(before)])))
                 })
             })
+            .await
             .unwrap();
         let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
         native.update(|_, cx| cx.set_reduce_motion(false));
@@ -1066,7 +1070,7 @@ fn the_painted_box_of_a_turned_box_holds_its_corners() {
         gpui_kit::point(gpui_kit::ScaledPixels(10.), gpui_kit::ScaledPixels(10.)),
         gpui_kit::point(gpui_kit::ScaledPixels(50.), gpui_kit::ScaledPixels(30.)),
     );
-    let painted = turned().bounds_of(bounds);
+    let painted = turned().transform_bounds(bounds);
     assert!((painted.size.width.0 - 10.).abs() < 1e-3, "{painted:?}");
     assert!((painted.size.height.0 - 20.).abs() < 1e-3, "{painted:?}");
     assert!((painted.center().x.0 - 30.).abs() < 1e-3, "{painted:?}");
@@ -1075,6 +1079,74 @@ fn the_painted_box_of_a_turned_box_holds_its_corners() {
 #[test]
 fn a_transformed_quad_is_twelve_instance_texels() {
     assert_eq!(std::mem::size_of::<gpui_kit::Quad>(), 192);
+}
+
+#[test]
+fn a_path_is_split_anew_where_a_turn_puts_it() {
+    let corner = |at: f32| gpui_kit::point(gpui_kit::ScaledPixels(at), gpui_kit::ScaledPixels(at));
+    let mut arc = gpui_kit::PathBuilder::fill();
+    arc.move_to(point(px(0.), px(0.)));
+    arc.curve_to(point(px(100.), px(100.)), point(px(100.), px(0.)));
+    arc.close();
+    let turn = gpui_kit::TransformationMatrix::unit()
+        .rotate(gpui_kit::Radians(-std::f32::consts::FRAC_PI_4));
+    let painted = gpui_kit::PaintedPath::through(
+        arc.build().unwrap(),
+        1.,
+        turn,
+        gpui_kit::ContentMask {
+            bounds: Bounds::from_corners(corner(-500.), corner(500.)),
+        },
+        red().into(),
+    );
+    let (mut paints, mut curves, mut tiles) = (Vec::new(), Vec::new(), Vec::new());
+    painted.append_to(&mut paints, &mut curves, &mut tiles);
+    let top = paints[0].bounds.origin.y.0;
+    let summit = -100. / 8f32.sqrt();
+    assert!(
+        (top - summit).abs() < 0.1,
+        "{top} is not the arc's own {summit}"
+    );
+}
+
+#[gpui_kit::test]
+fn a_repeat_inside_a_repeat_moves_with_both(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(gpui_kit::init);
+    let slides = |by: f32| wire::Pose {
+        translate: Some([by, 0.]),
+        ..Default::default()
+    };
+    let wire::Node::Container(mut outer) = mark(slides(20.), wire::Curve::default()) else {
+        unreachable!("a mark is a container");
+    };
+    let around = div().w(px(100.)).h(px(60.)).bg(blue()).style().clone();
+    outer.id = Some(named_id("around"));
+    outer.style = crate::render::test_style(around);
+    outer.children = vec![mark(slides(10.), wire::Curve::default())];
+    let window = cx.open_window(size(px(300.), px(200.)), |_, _| {
+        ViewTree::new(container("root", [wire::Node::Container(outer)]))
+    });
+    let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+    native.update(crate::render::refresh_and_draw);
+    for _ in 0..5 {
+        native
+            .executor()
+            .advance_clock(std::time::Duration::from_millis(50));
+        let (around, inside) = native.update(|window, cx| {
+            window.simulate_motion(cx);
+            let moved = |colour: gpui_kit::Hsla| {
+                let quads = window.painted_quads();
+                let quad = (quads.iter())
+                    .find(|quad| near(quad.background.as_solid(), colour))
+                    .expect("the box");
+                quad.transformation.translation[0]
+            };
+            (moved(blue()), moved(red()))
+        });
+        assert!(around > 0., "the box around it stands still");
+        let both = around * 1.5;
+        assert!((inside - both).abs() < 0.1, "{inside} is not {both}");
+    }
 }
 
 fn moving(
@@ -1194,7 +1266,7 @@ fn shown(native: &mut gpui_kit::VisualTestContext, colour: gpui_kit::Hsla) -> Ve
         quads
             .filter(|quad| near(quad.background.as_solid(), colour))
             .map(|quad| {
-                let painted = quad.transformation.bounds_of(quad.bounds);
+                let painted = quad.transformation.transform_bounds(quad.bounds);
                 let seen = painted.intersect(&quad.content_mask.bounds);
                 let (at, size) = (seen.origin, seen.size);
                 [at.x, at.y, size.width, size.height].map(|side| side.0 / scale)

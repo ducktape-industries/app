@@ -1,4 +1,5 @@
-// Modified for gpui-pre (snapshot of zed@08cbb88): adapt device queues and sRGB detection to wgpu 30.0.1.
+#[cfg(not(target_family = "wasm"))]
+use crate::{WgpuRenderer, WgpuSurfaceConfig};
 #[cfg(not(target_family = "wasm"))]
 use anyhow::Context as _;
 #[cfg(not(target_family = "wasm"))]
@@ -132,24 +133,27 @@ impl WgpuContext {
     pub fn new(
         instance: wgpu::Instance,
         surface: &wgpu::Surface<'_>,
+        config: &WgpuSurfaceConfig,
         compositor_gpu: Option<CompositorGpuHint>,
     ) -> anyhow::Result<Self> {
-        Self::new_with_options(instance, surface, compositor_gpu, false)
+        Self::new_with_options(instance, surface, config, compositor_gpu, false)
     }
 
     #[cfg(not(target_family = "wasm"))]
     pub fn new_rejecting_software(
         instance: wgpu::Instance,
         surface: &wgpu::Surface<'_>,
+        config: &WgpuSurfaceConfig,
         compositor_gpu: Option<CompositorGpuHint>,
     ) -> anyhow::Result<Self> {
-        Self::new_with_options(instance, surface, compositor_gpu, true)
+        Self::new_with_options(instance, surface, config, compositor_gpu, true)
     }
 
     #[cfg(not(target_family = "wasm"))]
     fn new_with_options(
         instance: wgpu::Instance,
         surface: &wgpu::Surface<'_>,
+        config: &WgpuSurfaceConfig,
         compositor_gpu: Option<CompositorGpuHint>,
         reject_software: bool,
     ) -> anyhow::Result<Self> {
@@ -162,6 +166,7 @@ impl WgpuContext {
                 &instance,
                 device_id_filter,
                 surface,
+                config,
                 compositor_gpu.as_ref(),
                 reject_software,
             ))?;
@@ -176,23 +181,9 @@ impl WgpuContext {
         ))
     }
 
-    /// Unlike [`Self::new_headless`], creates a fresh device from `instance` on every
-    /// call instead of sharing one, since callers choose different backends.
-    #[cfg(all(not(target_family = "wasm"), feature = "offscreen"))]
-    pub(crate) fn new_headless_with_instance(
-        instance: wgpu::Instance,
-    ) -> anyhow::Result<(Self, wgpu::TextureFormat)> {
-        Self::create_headless(instance)
-    }
-
     #[cfg(all(
         not(target_family = "wasm"),
-        any(
-            test,
-            feature = "bench-support",
-            feature = "test-support",
-            feature = "offscreen"
-        )
+        any(test, feature = "bench-support", feature = "test-support")
     ))]
     pub(crate) fn new_headless() -> anyhow::Result<(Self, wgpu::TextureFormat)> {
         // Creating a device takes tens of milliseconds, and benchmarks create a headless
@@ -207,21 +198,17 @@ impl WgpuContext {
         {
             return Ok((context.clone(), *format));
         }
-        let created = Self::create_headless(Self::instance(None))?;
+        let created = Self::create_headless()?;
         *headless = Some(created.clone());
         Ok(created)
     }
 
     #[cfg(all(
         not(target_family = "wasm"),
-        any(
-            test,
-            feature = "bench-support",
-            feature = "test-support",
-            feature = "offscreen"
-        )
+        any(test, feature = "bench-support", feature = "test-support")
     ))]
-    fn create_headless(instance: wgpu::Instance) -> anyhow::Result<(Self, wgpu::TextureFormat)> {
+    fn create_headless() -> anyhow::Result<(Self, wgpu::TextureFormat)> {
+        let instance = Self::instance(None);
         let device_id_filter = Self::device_id_filter();
         let (adapter, device, queue, dual_source_blending, color_texture_format, target_format) =
             gpui::block_on(async {
@@ -284,12 +271,7 @@ impl WgpuContext {
 
     #[cfg(all(
         not(target_family = "wasm"),
-        any(
-            test,
-            feature = "bench-support",
-            feature = "test-support",
-            feature = "offscreen"
-        )
+        any(test, feature = "bench-support", feature = "test-support")
     ))]
     /// Both candidates are 8-bit RGBA-ordered or BGRA-ordered formats: headless readback
     /// copies rows as 4 bytes per pixel and only swizzles, so no other formats may be added
@@ -342,18 +324,30 @@ impl WgpuContext {
 
     #[cfg(not(target_family = "wasm"))]
     fn device_id_filter() -> Option<u32> {
-        match std::env::var("ZED_DEVICE_ID") {
+        match std::env::var("GPUI_DEVICE_ID") {
             Ok(value) => parse_pci_id(&value)
-                .context("Failed to parse device ID from `ZED_DEVICE_ID` environment variable")
+                .context("Failed to parse device ID from `GPUI_DEVICE_ID` environment variable")
                 .log_err(),
             Err(std::env::VarError::NotPresent) => None,
             error => {
                 error
-                    .context("Failed to read value of `ZED_DEVICE_ID` environment variable")
+                    .context("Failed to read value of `GPUI_DEVICE_ID` environment variable")
                     .log_err();
                 None
             }
         }
+    }
+
+    pub fn supports_transient_attachments(&self) -> bool {
+        #[cfg(target_family = "wasm")]
+        if self.backend == WgpuBackend::BrowserWebGpu {
+            // wgpu passes usage bits straight to the browser without knowing
+            // whether it recognizes this one.
+            return js_sys::Reflect::get(&js_sys::global(), &"GPUTextureUsage".into())
+                .and_then(|usage| js_sys::Reflect::has(&usage, &"TRANSIENT_ATTACHMENT".into()))
+                .unwrap_or(false);
+        }
+        true
     }
 
     #[cfg(target_family = "wasm")]
@@ -448,6 +442,12 @@ impl WgpuContext {
             .contains(wgpu::Features::DUAL_SOURCE_BLENDING);
 
         let mut required_features = wgpu::Features::empty();
+        // Lets benchmarks measure frames on the GPU when the adapter supports it.
+        #[cfg(feature = "bench-support")]
+        {
+            required_features |= adapter.features()
+                & (wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::PIPELINE_STATISTICS_QUERY);
+        }
         if dual_source_blending {
             required_features |= wgpu::Features::DUAL_SOURCE_BLENDING;
         } else {
@@ -458,18 +458,12 @@ impl WgpuContext {
         }
 
         let color_atlas_texture_format = Self::select_color_texture_format(adapter)?;
-        #[cfg(target_family = "wasm")]
-        let required_limits = if adapter.get_info().backend == wgpu::Backend::Gl {
+        let base_limits = if Self::requires_texture_instance_data(adapter) {
             wgpu::Limits::downlevel_webgl2_defaults()
-                .using_resolution(adapter.limits())
-                .using_alignment(adapter.limits())
         } else {
             wgpu::Limits::downlevel_defaults()
-                .using_resolution(adapter.limits())
-                .using_alignment(adapter.limits())
         };
-        #[cfg(not(target_family = "wasm"))]
-        let required_limits = wgpu::Limits::downlevel_defaults()
+        let required_limits = base_limits
             .using_resolution(adapter.limits())
             .using_alignment(adapter.limits());
 
@@ -480,6 +474,7 @@ impl WgpuContext {
             memory_hints: wgpu::MemoryHints::MemoryUsage,
             trace: wgpu::Trace::Off,
             experimental_features: wgpu::ExperimentalFeatures::disabled(),
+            default_queue: wgpu::QueueDescriptor::default(),
         };
         #[cfg(target_os = "linux")]
         let opened = crate::dmabuf::open_device(adapter, &descriptor);
@@ -537,6 +532,7 @@ impl WgpuContext {
         instance: &wgpu::Instance,
         device_id_filter: Option<u32>,
         surface: &wgpu::Surface<'_>,
+        config: &WgpuSurfaceConfig,
         compositor_gpu: Option<&CompositorGpuHint>,
         reject_software: bool,
     ) -> anyhow::Result<(
@@ -553,7 +549,7 @@ impl WgpuContext {
         }
 
         if let Some(device_id) = device_id_filter {
-            log::info!("ZED_DEVICE_ID filter: {:#06x}", device_id);
+            log::info!("GPUI_DEVICE_ID filter: {:#06x}", device_id);
         }
 
         Self::sort_adapters(&mut adapters, device_id_filter, compositor_gpu);
@@ -587,7 +583,7 @@ impl WgpuContext {
 
             log::info!("Testing adapter: {} ({:?})...", info.name, info.backend);
 
-            match Self::try_adapter_with_surface(&adapter, surface).await {
+            match Self::try_adapter_with_surface(&adapter, surface, config).await {
                 Ok((device, queue, dual_source_blending, color_atlas_texture_format)) => {
                     log::info!(
                         "Selected GPU (passed configuration test): {} ({:?})",
@@ -618,7 +614,7 @@ impl WgpuContext {
 
     /// Sort adapters into a single priority order. Tiers (from highest to lowest):
     ///
-    /// 1. ZED_DEVICE_ID match — explicit user override
+    /// 1. GPUI_DEVICE_ID match — explicit user override
     /// 2. Compositor GPU match — the GPU the display server is rendering on
     /// 3. Device type (Discrete > Integrated > Other > Virtual > Cpu).
     ///    "Other" ranks above "Virtual" because OpenGL seems to count as "Other".
@@ -675,6 +671,7 @@ impl WgpuContext {
     async fn try_adapter_with_surface(
         adapter: &wgpu::Adapter,
         surface: &wgpu::Surface<'_>,
+        config: &WgpuSurfaceConfig,
     ) -> anyhow::Result<(wgpu::Device, wgpu::Queue, bool, TextureFormat)> {
         let caps = surface.get_capabilities(adapter);
         if caps.formats.is_empty() {
@@ -686,23 +683,17 @@ impl WgpuContext {
 
         let (device, queue, dual_source_blending, color_atlas_texture_format) =
             Self::create_device(adapter).await?;
+        // Test with the configuration the renderer will use, so that it doesn't need to
+        // configure the surface a second time.
+        let (surface_config, _, _) =
+            WgpuRenderer::surface_configuration(surface, adapter, &device, config)?;
         let error_scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let out_of_memory_scope = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
 
-        let test_config = wgpu::SurfaceConfiguration {
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            format: caps.formats[0],
-            color_space: wgpu::SurfaceColorSpace::Auto,
-            width: 64,
-            height: 64,
-            present_mode: wgpu::PresentMode::Fifo,
-            desired_maximum_frame_latency: 2,
-            alpha_mode: caps.alpha_modes[0],
-            view_formats: vec![],
-        };
+        surface.configure(&device, &surface_config);
 
-        surface.configure(&device, &test_config);
-
-        let error = error_scope.pop().await;
+        let out_of_memory_error = out_of_memory_scope.pop().await;
+        let error = error_scope.pop().await.or(out_of_memory_error);
         if let Some(e) = error {
             anyhow::bail!("surface configuration failed: {e}");
         }
@@ -757,8 +748,18 @@ impl WgpuContext {
         self.backend
     }
 
-    pub fn uses_webgl_instance_data(&self) -> bool {
-        matches!(self.backend, WgpuBackend::Gl) && cfg!(target_family = "wasm")
+    pub fn uses_texture_instance_data(&self) -> bool {
+        Self::requires_texture_instance_data(&self.adapter)
+    }
+
+    fn requires_texture_instance_data(adapter: &wgpu::Adapter) -> bool {
+        if adapter.get_info().backend != wgpu::Backend::Gl {
+            return false;
+        }
+        !adapter
+            .get_downlevel_capabilities()
+            .flags
+            .contains(wgpu::DownlevelFlags::VERTEX_STORAGE | wgpu::DownlevelFlags::FRAGMENT_STORAGE)
     }
 
     pub fn supports_dual_source_blending(&self) -> bool {

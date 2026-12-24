@@ -1,4 +1,8 @@
-//! Frame pacing for macOS windows, built on `CVDisplayLink`.
+//! Frame pacing for macOS windows.
+//!
+//! On macOS 14 and later a window is paced by its view's `CADisplayLink`
+//! ([`gpui_platform_apple::display_link::DisplayLink`]). Earlier systems use the shared
+//! `CVDisplayLink` registry described below ([`WindowFrameSource`]).
 //!
 //! CVDisplayLink has no safe teardown: `CVDisplayLinkStop` merely flags the
 //! link's io thread to exit "soon" and returns immediately, and there is no
@@ -57,15 +61,14 @@ use dispatch2::{
     _dispatch_source_type_data_add, DispatchObject, DispatchQueue, DispatchRetained, DispatchSource,
 };
 use gpui::{FrameRequestSource, PlatformFrameSignal};
+use gpui_scheduler::Instant;
 use gpui_util::ResultExt;
-use scheduler::Instant;
 use std::{
+    cell::Cell,
     collections::{BTreeMap, btree_map},
     ffi::c_void,
-    sync::{
-        Arc, Mutex, MutexGuard, PoisonError,
-        atomic::{AtomicBool, Ordering},
-    },
+    rc::Rc,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
 
@@ -298,7 +301,15 @@ pub struct WindowFrameSource {
     frame_requests: DispatchRetained<DispatchSource>,
     registration: Option<(CGDirectDisplayID, SubscriberId)>,
     signal: Arc<PlatformFrameSignal>,
-    wakes: Arc<AtomicBool>,
+    demand: Rc<Demand>,
+}
+
+/// What GPUI asked of a [`WindowFrameSource`]: `wanted`, a frame since the
+/// last one began; `paused`, whether that takes the source out of its pause.
+#[derive(Default)]
+struct Demand {
+    wanted: Cell<bool>,
+    paused: Cell<bool>,
 }
 
 impl WindowFrameSource {
@@ -321,7 +332,7 @@ impl WindowFrameSource {
             frame_requests,
             registration: None,
             signal: Arc::new(PlatformFrameSignal::new()),
-            wakes: Arc::new(AtomicBool::new(false)),
+            demand: Rc::default(),
         }
     }
 
@@ -330,8 +341,15 @@ impl WindowFrameSource {
         let subscriber_id =
             subscribe(display_id, self.frame_requests.clone(), self.signal.clone())?;
         self.registration = Some((display_id, subscriber_id));
-        self.wakes.store(false, Ordering::Release);
         Ok(())
+    }
+
+    pub fn debug_state(&self) -> serde_json::Value {
+        serde_json::json!({
+            "kind": "CVDisplayLink",
+            "attached": self.registration.is_some(),
+            "display_id": self.registration.map(|(display_id, _)| display_id),
+        })
     }
 
     pub fn take_signal(&self) -> Option<(Instant, FrameRequestSource)> {
@@ -342,14 +360,31 @@ impl WindowFrameSource {
         self.registration.is_some()
     }
 
+    /// Asks for a frame: a paused source gives one now, any other gives it at
+    /// its next tick, a stopped one once it starts again.
     pub fn waker(&self) -> impl Fn() + 'static {
         let frame_requests = self.frame_requests.clone();
-        let wakes = self.wakes.clone();
+        let demand = self.demand.clone();
         move || {
-            if wakes.load(Ordering::Acquire) {
+            demand.wanted.set(true);
+            if demand.paused.get() {
                 frame_requests.merge_data(1);
             }
         }
+    }
+
+    pub fn begin_frame(&self) {
+        self.demand.wanted.set(false);
+    }
+
+    pub fn is_wanted(&self) -> bool {
+        self.demand.wanted.get()
+    }
+
+    /// Stops the ticks until GPUI asks for a frame.
+    pub fn pause(&mut self) {
+        self.stop();
+        self.demand.paused.set(true);
     }
 
     pub fn stop(&mut self) {
@@ -357,12 +392,7 @@ impl WindowFrameSource {
             unsubscribe(display_id, subscriber_id);
         }
         self.signal.take();
-        self.wakes.store(true, Ordering::Release);
-    }
-
-    pub fn sleep(&mut self) {
-        self.stop();
-        self.wakes.store(false, Ordering::Release);
+        self.demand.paused.set(false);
     }
 }
 

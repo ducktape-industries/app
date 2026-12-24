@@ -293,6 +293,7 @@ fn a_one_line_field_renders_nothing_at_rest_focused_or_not(cx: &mut TestAppConte
     let _on = crate::perf::on_for_test();
     crate::runtime::seat_drawing_for_test(&network, PROGRAM, 320, card);
     let (seat, root, mut native) = open(&network, cx, PROGRAM, false);
+    native.update(|_, cx| crate::theme::configure_native_theme(cx));
     let frame = |native: &mut VisualTestContext| {
         native.update(|window, cx| {
             root.update(cx, |_, cx| cx.notify());

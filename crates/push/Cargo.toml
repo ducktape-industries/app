@@ -29,14 +29,14 @@ async-channel = "2"
 test-support = []
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-gpui-kit = "=0.8.1"
+gpui-kit = "=1.1.0"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-gpui-kit = { version = "=0.8.1", default-features = false, features = ["component"] }
+gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-pre", "component"] }
 
 [dev-dependencies]
 ducktape-host = { path = "../host", features = ["test-support"] }
 futures.workspace = true
-gpui-kit = { version = "=0.8.1", features = ["test-support"] }
+gpui-kit = { version = "=1.1.0", features = ["test-support"] }
 serde_json.workspace = true
 tokio = { version = "1", features = ["macros", "rt"] }

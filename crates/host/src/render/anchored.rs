@@ -78,13 +78,6 @@ pub(super) struct Fitted {
     pub(super) shown: Option<Shown>,
 }
 
-impl IntoElement for Fitted {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for Fitted {
     type RequestLayoutState = Vec<LayoutId>;
     type PrepaintState = ();
@@ -185,13 +178,6 @@ pub(super) type Base = std::rc::Rc<std::cell::Cell<Option<Point<Pixels>>>>;
 pub(super) type Shown = std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>;
 
 pub(super) struct Based(pub(super) AnyElement, pub(super) Base);
-
-impl IntoElement for Based {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
 
 impl Element for Based {
     type RequestLayoutState = ();

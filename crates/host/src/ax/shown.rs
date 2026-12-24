@@ -165,13 +165,6 @@ struct Recorded {
     key: (EntityId, AuthoredPath),
 }
 
-impl IntoElement for Recorded {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for Recorded {
     type RequestLayoutState = ();
     type PrepaintState = ();

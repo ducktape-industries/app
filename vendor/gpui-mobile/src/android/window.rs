@@ -898,8 +898,13 @@ impl AndroidWindow {
             let scale = self.scale_factor();
             log::debug!(
                 "handle_touch: id={} action={} phys=({:.0},{:.0}) logical=({:.0},{:.0}) scale={:.1}",
-                point.id, point.action, point.x, point.y,
-                point.x / scale, point.y / scale, scale,
+                point.id,
+                point.action,
+                point.x,
+                point.y,
+                point.x / scale,
+                point.y / scale,
+                scale,
             );
             cb(point);
             let mut state = self.state.lock();
@@ -1337,10 +1342,11 @@ impl AndroidWindow {
         config: WgpuSurfaceConfig,
         backends: wgpu::Backends,
     ) -> std::result::Result<WgpuRenderer, FreshRendererError> {
-        let context = Self::create_context(raw, backends).map_err(|error| FreshRendererError {
-            backend: wgpu::Backend::Noop,
-            error,
-        })?;
+        let context =
+            Self::create_context(raw, &config, backends).map_err(|error| FreshRendererError {
+                backend: wgpu::Backend::Noop,
+                error,
+            })?;
         let backend = match context.backend() {
             gpui_wgpu::WgpuBackend::Native(backend) => backend,
             _ => wgpu::Backend::Gl,
@@ -1382,6 +1388,7 @@ impl AndroidWindow {
     /// A `WgpuContext` restricted to `backends`, probed against `raw`.
     fn create_context(
         raw: &RawAndroidWindow,
+        config: &WgpuSurfaceConfig,
         backends: wgpu::Backends,
     ) -> Result<gpui_wgpu::WgpuContext> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
@@ -1402,7 +1409,7 @@ impl AndroidWindow {
         // releases the window before the renderer creates its own surface.
         let surface = unsafe { instance.create_surface_unsafe(target) }
             .context("failed to create a probe surface")?;
-        gpui_wgpu::WgpuContext::new(instance, &surface, None)
+        gpui_wgpu::WgpuContext::new(instance, &surface, config, None)
     }
 }
 
@@ -2162,6 +2169,18 @@ impl PlatformAtlas for FallbackAtlas {
 
     fn remove(&self, key: &AtlasKey) {
         self.state.lock().tiles.remove(key);
+    }
+
+    fn remove_where(&self, predicate: &mut dyn FnMut(&AtlasKey) -> bool) {
+        self.state.lock().tiles.retain(|key, _| !predicate(key));
+    }
+
+    fn texture_bytes(&self, _texture_id: gpui::AtlasTextureId) -> usize {
+        0
+    }
+
+    fn take_glyphs_invalidated(&self) -> bool {
+        false
     }
 }
 

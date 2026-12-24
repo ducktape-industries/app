@@ -16,7 +16,7 @@ use gpui::{
     PlatformTextSystem, PlatformWindow, ScrollPhysics, Task, ThermalState, WindowAppearance,
     WindowKind, WindowParams, popup::PopupNotSupportedError,
 };
-use gpui_wgpu::{PreparedWebGraphics, WebBackendPreference, WgpuContext, wgpu};
+use gpui_renderer_wgpu::{PreparedWebGraphics, WebBackendPreference, WgpuContext, wgpu};
 use std::{
     cell::{Cell, RefCell},
     path::{Path, PathBuf},
@@ -32,7 +32,6 @@ use wasm_bindgen::prelude::*;
 pub struct WebPlatform {
     browser_window: web_sys::Window,
     platform_info: gpui::PlatformInfo,
-    dispatcher: Arc<WebDispatcher>,
     background_executor: BackgroundExecutor,
     foreground_executor: ForegroundExecutor,
     text_system: Arc<dyn PlatformTextSystem>,
@@ -172,7 +171,8 @@ impl WebPlatform {
     ) -> Self {
         let browser_window =
             web_sys::window().expect("must be running in a browser window context");
-        let platform_info = crate::events::platform_info(&browser_window);
+        let platform_info =
+            crate::events::bound_platform_info(crate::events::platform_info(&browser_window));
         let dispatcher = Arc::new(WebDispatcher::new(
             browser_window.clone(),
             allow_multi_threading,
@@ -198,7 +198,6 @@ impl WebPlatform {
         Self {
             browser_window,
             platform_info,
-            dispatcher,
             background_executor,
             foreground_executor,
             text_system,
@@ -218,7 +217,7 @@ impl WebPlatform {
 
     /// Returns an HTTP client that runs browser Fetch operations on this platform's main thread.
     pub fn fetch_http_client(&self) -> FetchHttpClient {
-        FetchHttpClient::new(self.dispatcher.clone())
+        FetchHttpClient::new(self.foreground_executor.to_send())
     }
 
     /// Returns a browser Fetch HTTP client with the given reported user agent.
@@ -226,7 +225,7 @@ impl WebPlatform {
         &self,
         user_agent: &str,
     ) -> anyhow::Result<FetchHttpClient> {
-        FetchHttpClient::with_user_agent(self.dispatcher.clone(), user_agent)
+        FetchHttpClient::with_user_agent(self.foreground_executor.to_send(), user_agent)
     }
 
     pub fn on_graphics_unavailable(&self, told: impl FnOnce(&anyhow::Error) + 'static) {

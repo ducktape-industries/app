@@ -50,14 +50,6 @@ pub(super) fn recorded(
     .into_any_element()
 }
 
-impl IntoElement for Recorded {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for Recorded {
     type RequestLayoutState = ();
     type PrepaintState = ();

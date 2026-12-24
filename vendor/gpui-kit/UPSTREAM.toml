@@ -1,4 +1,0 @@
-crate = "gpui-kit"
-version = "0.8.1"
-sha256 = "25210f6e59ea9ffac3a033dbce9edafe5ff0dd2900f894fd1316f54da2fe2b89"
-why = "Let stable wasm builds opt out of multithreaded platform and web defaults."

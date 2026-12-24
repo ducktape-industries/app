@@ -108,13 +108,6 @@ impl Lit {
     }
 }
 
-impl IntoElement for Lit {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for Lit {
     type RequestLayoutState = ();
     type PrepaintState = ();
@@ -168,7 +161,7 @@ impl Element for Lit {
         let long = f32::from(over.size.width);
         let spill = f32::from(self.layout.line_height());
         let slices = slices(over, window.content_mask().bounds, spill, scale);
-        window.paint_layer(over, |window| {
+        window.paint_layer(|window| {
             for (slice, middle) in slices {
                 let plays = self.plays(slice, middle, long, scale);
                 window.with_motion(plays, cx, |window, cx| {

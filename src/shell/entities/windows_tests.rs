@@ -1722,8 +1722,19 @@ fn a_float_from_a_popout_leaves_no_empty_window(cx: &mut TestAppContext) {
     let (popped, _, _) = crate::shell::layers::tests::pop_out(&app, console, &view, &mut native);
     turn(&app, &mut native);
     assert_eq!(pane_at(&app, instance, &mut native).0, popped);
+    let left = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let leaving = left.clone();
+    native.update(|_, cx| {
+        cx.on_window_closed(move |cx, _| leaving.borrow_mut().push(cx.windows().len()))
+            .detach();
+    });
     ask(&app.net.network, PROGRAM, instance, Some(true));
     turn(&app, &mut native);
+    assert_eq!(
+        *left.borrow(),
+        [2],
+        "the pop-out went before the float stood"
+    );
     let (floated, _) = pane_at(&app, instance, &mut native);
     assert!(floated != popped && floated != console);
     let keys: Vec<WindowKey> = app.windows.read_with(&native, |windows, _| {
@@ -1821,6 +1832,26 @@ fn a_launch_that_becomes_the_app_opens_its_own_link_once_the_desk_is_up(cx: &mut
         crate::runtime::take_route(&app.net.network, PROGRAM, pane.instance).as_deref(),
         Some("channel-7/thread/42")
     );
+}
+
+#[gpui_kit::test]
+fn a_window_closed_while_it_opens_never_shows(cx: &mut TestAppContext) {
+    let (app, console) = console(cx);
+    let opened = cx.update(|cx| cx.windows());
+    let popped = app.windows.update(cx, |windows, cx| {
+        let popped = windows.pop_out(console, 0, None, None, cx).unwrap();
+        assert!(!windows.handles().contains_key(&popped));
+        windows.set_on_top(popped, true, cx);
+        popped
+    });
+    app.windows
+        .update(cx, |windows, cx| windows.close_pane(popped, 0, cx));
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| cx.windows()), opened, "it showed");
+    app.windows.read_with(cx, |windows, _| {
+        assert_eq!(windows.by_window().keys().collect::<Vec<_>>(), [&console]);
+        assert!(!windows.on_top(popped));
+    });
 }
 
 #[gpui_kit::test]
@@ -3590,6 +3621,59 @@ fn the_first_desk_fills_its_display(cx: &mut TestAppContext) {
     let (desk, work, full) = frame(handle, cx);
     assert_eq!(desk, work, "opened as the desk, it fills the work area");
     assert!(!full, "in place");
+}
+
+/// A console whose network came, or came and went, while the platform made
+/// it stands as its network ended, and the desk still fills its display.
+#[gpui_kit::test]
+fn a_console_that_crossed_while_it_opened_stands_as_it_ended(cx: &mut TestAppContext) {
+    use super::Screen::{Connect, Desk};
+    use crate::shell::layers::LAUNCHER_SIZE;
+    for back in [false, true] {
+        let app = cx.update(|cx| {
+            gpui_kit::init(cx);
+            let app = super::tests::entities(cx);
+            Windows::forget_closed(&app.windows, cx);
+            app
+        });
+        let cross = |to: super::Screen, cx: &mut TestAppContext| {
+            app.screen.update(cx, |it, cx| it.set(to, cx));
+        };
+        cross(Connect, cx);
+        cx.run_until_parked();
+        let key = app.windows.update(cx, |windows, cx| {
+            windows.open(WindowKind::Console, None, None, cx)
+        });
+        let handle = |cx: &mut TestAppContext| {
+            app.windows
+                .read_with(cx, |windows, _| windows.handles().get(&key).copied())
+        };
+        let sizes = |cx: &mut TestAppContext| {
+            let handle = handle(cx).expect("the console");
+            cx.update(|cx| {
+                handle
+                    .update(cx, |_, window, cx| {
+                        let display = window.display(cx).expect("a display");
+                        (window.bounds().size, display.visible_bounds().size)
+                    })
+                    .expect("the console")
+            })
+        };
+        cross(Desk, cx);
+        if back {
+            cross(Connect, cx);
+        }
+        assert!(handle(cx).is_none(), "it crossed before it opened");
+        cx.run_until_parked();
+        if back {
+            let launcher = size(px(LAUNCHER_SIZE.0), px(LAUNCHER_SIZE.1));
+            assert_eq!(sizes(cx).0, launcher);
+            cross(Desk, cx);
+            cx.run_until_parked();
+        }
+        let (desk, work) = sizes(cx);
+        assert_eq!(desk, work, "came and went: {back}");
+    }
 }
 
 #[gpui_kit::test]

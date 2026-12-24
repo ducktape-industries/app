@@ -49,6 +49,7 @@ fn fills(text: &str, marked: &str, width: f32) -> Vec<Bounds<ScaledPixels>> {
             .map(|quad| quad.bounds)
             .collect();
         fills.sort_by(|a, b| a.top().0.total_cmp(&b.top().0));
+        fills.dedup();
         fills
     })
     .unwrap()

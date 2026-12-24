@@ -1,4 +1,4 @@
-crate = "gpui-pre-apple"
-version = "0.3.10"
-sha256 = "e97cd068d8134b4e073321b946491760aa1e4511e486084a92e73b9174bff78a"
-why = "Size Metal path textures to their paths, hold web surfaces and build relocatable shaders."
+crate = "gpui_platform_apple"
+version = "0.3.0"
+sha256 = "40c66e5c761edd470af0006b280667165bc660767e4baf1f426eed6315ee7c52"
+why = "Draw motions and web surfaces in Metal, and build shaders that name no folder of the build machine."

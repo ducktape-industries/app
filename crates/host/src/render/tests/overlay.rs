@@ -266,6 +266,47 @@ fn a_modal_bigger_than_its_layer_shrinks_into_it(cx: &mut gpui_kit::TestAppConte
     }
 }
 
+#[gpui_kit::test]
+fn a_modal_stands_where_its_layer_aligns_it(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(gpui_kit::init);
+    let layer = || div().size_full().flex().p(px(20.));
+    let (left, middle, right) = (20., 180., 340.);
+    let (top, centre, bottom) = (20., 140., 260.);
+    for (mut layer, at) in [
+        (layer(), (left, top)),
+        (layer().justify_end(), (right, top)),
+        (layer().items_start().justify_center(), (middle, top)),
+        (layer().items_center(), (left, centre)),
+        (layer().items_center().justify_center(), (middle, centre)),
+        (layer().items_end().justify_end(), (right, bottom)),
+        (layer().flex_col().items_end(), (right, top)),
+        (
+            layer().flex_col().items_center().justify_end(),
+            (middle, bottom),
+        ),
+    ] {
+        let card = div().w(px(40.)).h(px(20.)).style().clone();
+        let overlay = wire::Node::Overlay {
+            id: named_id("whole"),
+            label: None,
+            on_dismiss: Some(DISMISS),
+            children: vec![
+                container("base", []),
+                container_with_style("card", card, []),
+            ],
+            style: crate::render::test_style(layer.style().clone()),
+        };
+        let window = cx.open_window(size(px(400.), px(300.)), |_, _| {
+            ViewTree::new(sized("root", overlay, Some(fill()), Some(fill())))
+        });
+        let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        native.update(crate::render::draw_frame);
+        let drawn = native.update(|window, _| window.find(crate::render::view_id("card")).bounds());
+        let card = size(px(40.), px(20.));
+        assert_eq!(drawn, Bounds::new(point(px(at.0), px(at.1)), card));
+    }
+}
+
 const PINCHED: u32 = 44;
 
 pub(super) fn photo(marked: bool) -> wire::Node {

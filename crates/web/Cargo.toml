@@ -68,7 +68,7 @@ test = false
 required-features = ["cef"]
 
 [dependencies]
-gpui-kit = { version = "=0.8.1", optional = true, default-features = false, features = ["component"] }
+gpui-kit = { version = "=1.1.0", optional = true, default-features = false, features = ["gpui-pre", "component"] }
 futures = { workspace = true, optional = true }
 # gpui's `RenderImage` frames are `image` frames
 image = { version = "0.25", default-features = false, optional = true }
@@ -90,9 +90,9 @@ cef = { version = "=154.5.0", default-features = false, features = ["sandbox"], 
 # Linux: gpui's X11 and Wayland clipboard reads turn glib while they wait
 # (`engine/linux.rs`), through our platform crate's hook
 [target.'cfg(target_os = "linux")'.dependencies]
-gpui_linux = { package = "ducktape-gpui-linux", path = "../../vendor/gpui-linux", default-features = false, optional = true }
+gpui_linux = { package = "gpui_platform_linux", version = "=0.3.0", default-features = false, optional = true }
 # a page's frames arrive as dmabufs, copied into the renderer's textures (`src/frame/dmabuf.rs`)
-gpui_wgpu = { package = "gpui-pre-wgpu", version = "=0.3.10", optional = true }
+gpui_wgpu = { package = "gpui_renderer_wgpu", version = "=0.3.0", optional = true }
 log = { version = "0.4", optional = true }
 # the wait for what glib's context waits for (`src/engine/linux.rs`), and whether the system lets
 # Chromium confine a page (`src/confined.rs`)
@@ -121,5 +121,5 @@ libc.workspace = true
 
 [dev-dependencies]
 # a page's tree built into a test window
-gpui-kit = { version = "=0.8.1", features = ["test-support"] }
+gpui-kit = { version = "=1.1.0", features = ["test-support"] }
 ducktape-a11y-platform = { path = "../a11y-platform", features = ["test-support"] }

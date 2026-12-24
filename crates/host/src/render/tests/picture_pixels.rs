@@ -11,9 +11,7 @@ const RED: [u8; 4] = [255, 0, 0, 255];
 const BLUE: [u8; 4] = [0, 0, 255, 255];
 
 pub(in crate::render) fn rendering_app() -> HeadlessAppContext {
-    let text = Arc::new(gpui_wgpu::CosmicTextSystem::new_without_system_fonts(
-        "fallback",
-    ));
+    let text = Arc::new(crate::fonts::font_fallback::text_system());
     let mut cx = HeadlessAppContext::with_platform(text, Arc::new(()), || {
         let renderer: Box<dyn PlatformHeadlessRenderer> =
             Box::new(gpui_wgpu::WgpuHeadlessRenderer::new()?);
@@ -532,25 +530,36 @@ fn average(
         .collect()
 }
 
-#[test]
-fn one_path_has_the_triangles_its_lines_have_alone() {
-    let points = [[10.3, 20.7], [14.1, 18.2], [18.9, 19.4], [23.2, 25.1]];
-    let triangles = |points: &[[f32; 2]]| {
-        let mut path = gpui_kit::PathBuilder::stroke(px(1.25));
-        for ends in points.windows(2) {
-            path.move_to(point(px(ends[0][0]), px(ends[0][1])));
-            path.line_to(point(px(ends[1][0]), px(ends[1][1])));
-        }
-        let vertices = path.build().unwrap().vertices;
-        Vec::from_iter(vertices.into_iter().map(|vertex| vertex.xy_position))
+/// How much of a picture's pixel the lines lie over, counted at 16 by 16 points of it.
+fn share_under(lines: &[wire::CanvasCommand], pixel: [u32; 2], scale: f32) -> f32 {
+    const SIDE: u32 = 16;
+    let lies_under = |at: [f32; 2]| {
+        lines.iter().any(|line| {
+            let wire::CanvasCommand::Draw {
+                shape: wire::CanvasShape::Line { from, to },
+                stroke: Some(stroke),
+                ..
+            } = line
+            else {
+                return false;
+            };
+            let along = [to[0] - from[0], to[1] - from[1]];
+            let off = [at[0] - from[0], at[1] - from[1]];
+            let length = along[0].hypot(along[1]);
+            let ahead = (off[0] * along[0] + off[1] * along[1]) / length;
+            let aside = (off[0] * along[1] - off[1] * along[0]) / length;
+            (0. ..=length).contains(&ahead) && aside.abs() <= stroke.width / 2.
+        })
     };
-    let alone = Vec::from_iter(points.windows(2).flat_map(triangles));
-    assert_eq!(alone.len(), 3 * 2 * 3, "two triangles a line");
-    assert_eq!(triangles(&points), alone);
+    let at = |pixel: u32, step: u32| (pixel as f32 + (step as f32 + 0.5) / SIDE as f32) / scale;
+    let points = (0..SIDE * SIDE).map(|n| [at(pixel[0], n % SIDE), at(pixel[1], n / SIDE)]);
+    points.filter(|point| lies_under(*point)).count() as f32 / (SIDE * SIDE) as f32
 }
 
 #[test]
-fn a_line_in_one_path_loses_no_ink_its_segments_had() {
+fn a_line_in_one_path_is_lighter_only_where_its_segments_drew_too_much() {
+    const INK: u8 = 0x40;
+    const ROUNDING: u8 = 1;
     for segments in [40, 160] {
         let commands = average(
             segments,
@@ -562,12 +571,19 @@ fn a_line_in_one_path_loses_no_ink_its_segments_had() {
         let after = picture(&commands, crate::render::canvas::paint_canvas_commands);
         let ink = before.pixels().filter(|pixel| pixel.0 != WHITE).count();
         assert!(ink > 500, "the line is drawn: {ink} pixels");
-        let mut lighter = difference(&before, &after);
-        lighter.retain(|(_, _, before, after)| before.iter().zip(after).any(|(b, a)| a > b));
+        let scale = before.width() as f32 / 240.;
+        let mut thinned = difference(&before, &after);
+        thinned.retain(|(x, y, before, after)| {
+            let under = share_under(&commands, [*x, *y], scale);
+            let own = 255. - f32::from(255 - INK) * under;
+            let off = |drawn: &[u8; 4]| (f32::from(drawn[0]) - own).abs();
+            let lighter = after[0] > before[0].saturating_add(ROUNDING);
+            lighter && off(after) >= off(before)
+        });
         assert_eq!(
-            lighter,
+            thinned,
             Vec::new(),
-            "{segments} segments: the pixels that lost ink"
+            "{segments} segments: the pixels that lost ink of the line's own"
         );
     }
 }

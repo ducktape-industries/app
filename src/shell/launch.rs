@@ -35,14 +35,14 @@ pub(crate) fn run_live(live: super::Live, os: Arc<dyn OsServices>, start: Start)
 
 #[cfg(target_os = "linux")]
 pub(super) fn application() -> gpui_kit::Application {
-    gpui_kit::Application::with_platform(door(ducktape_gpui_linux::current_platform(false)))
+    gpui_kit::Application::with_platform(door(gpui_platform_linux::current_platform(false)))
 }
 
 #[cfg(target_os = "macos")]
 pub(super) fn application() -> gpui_kit::Application {
-    gpui_kit::Application::with_platform(door(std::rc::Rc::new(gpui_macos::MacPlatform::new(
-        false,
-    ))))
+    gpui_kit::Application::with_platform(door(std::rc::Rc::new(
+        gpui_platform_macos::MacPlatform::new(false),
+    )))
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]

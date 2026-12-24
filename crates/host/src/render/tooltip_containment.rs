@@ -730,13 +730,12 @@ mod tests {
                 )
             }
         }
-        fn order(window: &mut Window, color: u32) -> gpui_kit::DrawOrder {
+        fn painted_at(window: &mut Window, color: u32) -> usize {
             window
                 .painted_quads()
-                .into_iter()
-                .find(|quad| quad.background.as_solid() == Some(rgb(color).into()))
+                .iter()
+                .position(|quad| quad.background.as_solid() == Some(rgb(color).into()))
                 .unwrap_or_else(|| panic!("{color:06x} paints"))
-                .order
         }
         cx.update(gpui_kit::init);
         for hoverable in [false, true] {
@@ -762,7 +761,7 @@ mod tests {
             native.simulate_mouse_move(point(px(10.), px(10.)), None, Default::default());
             native.update(|window, cx| {
                 crate::render::draw_frame(window, cx);
-                let (tip, above) = (order(window, TOOLTIP_COLOR), order(window, ABOVE));
+                let (tip, above) = (painted_at(window, TOOLTIP_COLOR), painted_at(window, ABOVE));
                 assert!(
                     tip < above,
                     "hoverable {hoverable}: the tooltip {tip} paints under the pane above {above}"

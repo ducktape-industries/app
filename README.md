@@ -512,13 +512,17 @@ No required check compiles the phone's iOS code, so a change that moves a depend
 
 ### Keeping a fork
 
-Keep no copy without a change the app still needs. As soon as the app can use the original, remove the directory and its patch or path override, clean up any workspace exclusion, and update `Cargo.lock`. A fix in a different major is not a fix in the version the renderer can resolve.
+A folder of `vendor/` is somebody else's crate with changes of ours in it, and the app ships again when one of them has a fix. Keep no copy without a change the app still needs: as soon as the app can use the original, remove the folder, its patch and any workspace exclusion, and update `Cargo.lock`.
 
-Each fork's `UPSTREAM.toml` states why it exists and pins one crates.io archive (name, version, SHA-256) or git subtree (repository, revision, path). If upstream moves the source, `tip` names the new repository and path without changing the base. Keep the explanation, not another pin, in `README.ducktape.md`.
+Two files of the folder are ours. `UPSTREAM.toml` pins what the copy was made from, one crates.io archive (`crate`, `version`, `sha256`) or a folder of a git repository (`git`, `rev`, `path`), and says why the copy is there. `README.ducktape.md` lists every change under `## Changes`, one entry each: what it does and why, on a line of its own the files it touches, and the tests that hold it, or why none can. Whoever takes a newer version reads there what has to survive.
 
-Git owns the change list. Give each change a descriptive title. The job derives the commits and their one-line reasons from first-parent history at the dispatched commit and writes the resulting records to `upstream.json`. A pin change starts a new series. For copies older than their record the series starts at import of that package version or git subtree. The comparison excludes the record, that README and the crate's own lockfile. Changes confined to `packaging` paths, such as formatting an example, are replayed but cannot justify keeping a fork. When a dependency requires a particular major, `required_major` checks for backports alongside the newest version.
+`tools/upstream-check` holds the two to the code. It compares each copy with its pinned original and fails on a file that differs and no entry names, on an entry that names a file no longer different, and on a named test that isn't there. It then tries each entry's files on the newest version and prints whether they lie there cleanly, conflict, or are in it already; a copy whose every change is in it is to be removed. Three keys of `UPSTREAM.toml` say when the newest isn't the answer:
 
-The stable dispatch (formerly nightly) runs `tools/upstream-check` beside the builds. Its `upstream` job prints one line per directory and saves `upstream.txt`. Read that report when cutting the release. It neither gates publication nor opens an upgrade. It compares the highest non-yanked version or default-branch tip, replaying local changes in order. Already applied means the merge adds nothing, not that the new APIs are compatible. Review conflicts and any unrecorded edits before upgrading. Run `python3 tools/upstream-check-test.py` for the offline boundary tests.
+- `line = "0.39"`: a dependency requires that line, so its newest release is tried as well.
+- `tip`: the sources moved, and the newest is read at this repository and path.
+- `until_rust = "1.100"`: the copy is there for an older Rust, and the check fails once `rust-toolchain.toml` names that one or later.
+
+Every change's lint runs it with `--stated`: only the copies the change touches are compared, and their README has to change with their code. The stable dispatch runs it whole beside the builds and saves `upstream.txt`; read that when cutting the release, since it doesn't hold the release back. To take a newer version, merge its archive with the pinned one and ours three ways, move the pin, and rewrite the entries of what upstream has now. That a change lies cleanly says nothing of whether it still compiles or is still right.
 
 ## Building
 

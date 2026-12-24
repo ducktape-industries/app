@@ -1,16 +1,16 @@
+use gpui_util::collections::FxHashMap;
 use std::{
     cell::{Cell, RefCell},
-    collections::HashMap,
     path::{Path, PathBuf},
     rc::Rc,
 };
 
 use gpui::{
     Capslock, ClipboardEntry, ClipboardItem, ClipboardString, DispatchEventResult, ExternalPaths,
-    FileDropEvent, GestureTuning, Image, ImageFormat, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, ModifiersChangedEvent,
-    MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, NavigationDirection,
-    Pixels, PlatformInput, Point, ScrollDelta, ScrollEvent, ScrollSource, TouchEvent, TouchId,
-    TouchPhase, point, px,
+    FileDropEvent, GestureTuning, Image, ImageFormat, KeyDownEvent, KeyUpEvent, Keystroke,
+    Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent,
+    MouseUpEvent, NavigationDirection, Pixels, PlatformInput, Point, ScrollDelta, ScrollEvent,
+    ScrollSource, TouchEvent, TouchId, TouchPhase, point, px,
 };
 use wasm_bindgen::prelude::*;
 
@@ -99,7 +99,7 @@ pub(crate) struct ClickState {
 #[derive(Default)]
 pub(crate) struct TouchIds {
     next: u64,
-    active: HashMap<i32, TouchId>,
+    active: FxHashMap<i32, TouchId>,
 }
 
 impl TouchIds {
@@ -264,7 +264,7 @@ impl WebWindowInner {
                 // still-focused mirror before the browser handles that
                 // gesture; only an editable tap may enable its keyboard again.
                 if this.keyboard_likely_dismissed() {
-                    this.ime_mirror.set_virtual_keyboard_enabled(false);
+                    this.set_virtual_keyboard_enabled(false);
                 }
                 let Some(touch_id) = this.touch_ids.borrow_mut().start(event.pointer_id()) else {
                     log::error!("exhausted touch identifiers");
@@ -407,41 +407,45 @@ impl WebWindowInner {
             .map_or(0.0, |viewport| viewport.height() * viewport.scale())
     }
 
-    /// Infers dismissal only when the visual viewport fills the layout viewport.
+    /// Infers that a keyboard the mirror asked for is no longer on screen.
     ///
-    /// This fallback requires `interactive-widget=resizes-visual` (the modern
-    /// browser default). It deliberately makes no inference while zoomed, or
-    /// when the host opts into another resize policy. Floating keyboards can
-    /// still overlay both viewports; this is not authoritative keyboard state.
+    /// Not authoritative: floating keyboards take no height from the page,
+    /// so they always read as dismissed. Makes no inference while zoomed, or
+    /// when the host lets the keyboard overlay the page without resizing it.
     fn keyboard_likely_dismissed(&self) -> bool {
         if !self.touch_input {
             return false;
         }
-        let Some(viewport) = self.browser_window.visual_viewport() else {
-            return false;
-        };
-        let Some(document) = self.browser_window.document() else {
-            return false;
-        };
-        if let Ok(Some(meta)) = document.query_selector("meta[name=viewport]")
+        if let Some(document) = self.browser_window.document()
+            && let Ok(Some(meta)) = document.query_selector("meta[name=viewport]")
             && let Some(content) = meta.get_attribute("content")
             && content.split(',').any(|directive| {
                 directive.split_once('=').is_some_and(|(key, value)| {
                     key.trim().eq_ignore_ascii_case("interactive-widget")
-                        && !value.trim().eq_ignore_ascii_case("resizes-visual")
+                        && value.trim().eq_ignore_ascii_case("overlays-content")
                 })
             })
         {
             return false;
         }
-        let Some(root) = document.document_element() else {
-            return false;
-        };
-        (viewport.scale() - 1.).abs() < 0.001
-            && viewport.offset_top().abs() < 1.
-            && viewport.offset_left().abs() < 1.
-            && (viewport.height() - root.client_height() as f64).abs() < 1.
-            && (viewport.width() - root.client_width() as f64).abs() < 1.
+        self.viewport
+            .borrow()
+            .keyboard_height(&self.browser_window)
+            .is_some_and(|height| height < 1.)
+    }
+
+    /// Arms or disarms the software keyboard for the focused mirror.
+    ///
+    /// The canvas holds its height while armed, so that a keyboard covers it
+    /// rather than resizing it on browsers that shrink the page.
+    pub(crate) fn set_virtual_keyboard_enabled(&self, enabled: bool) {
+        self.ime_mirror.set_virtual_keyboard_enabled(enabled);
+        let mut viewport = self.viewport.borrow_mut();
+        if enabled {
+            viewport.hold_canvas_height(&self.browser_window, &self.canvas);
+        } else {
+            viewport.release_canvas_height();
+        }
     }
 
     /// The browser or OS took over the pointer (native scrolling, a system
@@ -506,18 +510,14 @@ impl WebWindowInner {
             return;
         }
         let was_enabled = self.ime_mirror.virtual_keyboard_enabled();
-        self.ime_mirror.set_virtual_keyboard_enabled(true);
+        self.set_virtual_keyboard_enabled(true);
         // Trigger a focus event only when the keyboard actually needs
         // summoning. Cycling focus on every tap would restart the IME
         // connection right as the keyboard reads the tapped caret's context,
-        // racing its word segmentation. But `focus()` on an already-focused
-        // element is a no-op, so a dismissed keyboard would otherwise never
-        // return for taps that stay within editable content: detect that
-        // through the visual viewport and force a fresh focus event.
+        // racing its word segmentation. But a dismissed keyboard would
+        // otherwise never return for taps that stay within editable content:
+        // detect that through the visual viewport and restart input.
         if !was_enabled || !self.ime_mirror.is_focused() || self.keyboard_likely_dismissed() {
-            // A same-task blur/focus cycle may be coalesced by iOS, but
-            // this branch only runs when the keyboard is already gone,
-            // so a coalesced cycle loses nothing.
             self.focus_ime_mirror();
         }
     }
@@ -525,7 +525,16 @@ impl WebWindowInner {
     /// Restarts DOM input without synchronously re-entering GPUI activation.
     pub(crate) fn focus_ime_mirror(self: &Rc<Self>) {
         self.suppress_focus_status_events.set(true);
-        if self.ime_mirror.is_focused() {
+        // Elsewhere `focus()` on the focused element is a no-op, so only a
+        // blur/focus cycle restarts input. WebKit on iOS is the reverse: a
+        // same-task cycle was observed to change nothing there, but `focus()`
+        // on the focused element is a refocus that starts an input session
+        // when none is showing.
+        // That is the only way back to a keyboard dismissed by a browser
+        // that leaves the element focused, as Chrome on iOS does.
+        let refocus_restarts_input =
+            platform_info(&self.browser_window).os == gpui::OperatingSystem::Ios;
+        if self.ime_mirror.is_focused() && !refocus_restarts_input {
             self.ime_mirror.blur();
         }
         self.ime_mirror.focus();
@@ -796,7 +805,7 @@ impl WebWindowInner {
             }
 
             let keystroke = Keystroke {
-                modifiers,
+                modifiers: keystroke_modifiers(&key, modifiers),
                 key,
                 key_char: key_char.clone(),
             };
@@ -860,7 +869,7 @@ impl WebWindowInner {
             let key_char = compute_key_char(&event, &key, &modifiers);
 
             let keystroke = Keystroke {
-                modifiers,
+                modifiers: keystroke_modifiers(&key, modifiers),
                 key,
                 key_char,
             };
@@ -1344,11 +1353,8 @@ fn modifiers_from_wheel_event(event: &web_sys::MouseEvent, is_mac: bool) -> Modi
     )
 }
 
-/// A wasm build compiles GPUI's non-macOS keymaps, whose shortcut modifier
-/// is `control` (`secondary` is `cfg!(target_os = "macos")`). In a browser on
-/// a Mac the person's shortcut key is Command, so Command reads as `control`
-/// there and Control as `platform`: cmd-c, cmd-v and cmd-click mean what they
-/// mean in every other Mac app.
+/// On a Mac's page Command is `control` and Control is `platform`: a page's key
+/// bindings were chosen when it was built, and a wasm build chooses Control's.
 fn browser_modifiers(ctrl: bool, meta: bool, alt: bool, shift: bool, is_mac: bool) -> Modifiers {
     let (control, platform) = if is_mac { (meta, ctrl) } else { (ctrl, meta) };
     Modifiers {
@@ -1360,9 +1366,20 @@ fn browser_modifiers(ctrl: bool, meta: bool, alt: bool, shift: bool, is_mac: boo
     }
 }
 
+/// What the page tells gpui it runs on: Linux on a Mac, so that a key chosen as the
+/// page runs is Control's too, the one `browser_modifiers` hands Command over as.
+pub(crate) fn bound_platform_info(browser: gpui::PlatformInfo) -> gpui::PlatformInfo {
+    let os = if browser.is_mac() {
+        gpui::OperatingSystem::Linux
+    } else {
+        browser.os
+    };
+    gpui::PlatformInfo { os, ..browser }
+}
+
 thread_local! {
     static FILE_DRAG: Cell<bool> = const { Cell::new(false) };
-    static DROPPED: RefCell<HashMap<PathBuf, web_sys::File>> = RefCell::new(HashMap::new());
+    static DROPPED: RefCell<FxHashMap<PathBuf, web_sys::File>> = RefCell::new(FxHashMap::default());
     static DROPS: Cell<u64> = const { Cell::new(0) };
 }
 
@@ -1459,6 +1476,18 @@ pub(crate) fn platform_info(browser_window: &web_sys::Window) -> gpui::PlatformI
         os,
         target: gpui::PlatformTarget::Web,
     }
+}
+
+/// Drops Shift from symbol keystrokes, as GPUI's Linux platform does.
+fn keystroke_modifiers(key: &str, mut modifiers: Modifiers) -> Modifiers {
+    // Browsers report the shifted character as the key (Shift+1 arrives as `!`),
+    // so keeping Shift would produce `shift-!`, which never matches a `!`
+    // binding. Shift stays on letters, where it distinguishes case, and on named
+    // keys such as `tab` and `enter`.
+    if modifiers.shift && key.chars().count() == 1 && key.to_lowercase() == key.to_uppercase() {
+        modifiers.shift = false;
+    }
+    modifiers
 }
 
 fn is_modifier_only_key(key: &str) -> bool {
@@ -1595,5 +1624,37 @@ mod tests {
         let reused = touch_ids.start(7).expect("reused pointer touch id");
         assert_ne!(reused, first);
         assert_ne!(reused, concurrent);
+    }
+
+    #[test]
+    fn a_macs_page_takes_command_for_control_and_binds_as_linux() {
+        let command = browser_modifiers(false, true, false, false, true);
+        assert_eq!(command, Modifiers::control());
+        let control = browser_modifiers(true, false, false, false, true);
+        assert_eq!(control, Modifiers::command());
+        let elsewhere = browser_modifiers(true, false, false, false, false);
+        assert_eq!(elsewhere, Modifiers::control());
+        let page = |os| gpui::PlatformInfo {
+            os,
+            target: gpui::PlatformTarget::Web,
+        };
+        let mac = bound_platform_info(page(gpui::OperatingSystem::Mac));
+        assert_eq!(mac, page(gpui::OperatingSystem::Linux));
+        let ipad = bound_platform_info(page(gpui::OperatingSystem::Ios));
+        assert_eq!(ipad, page(gpui::OperatingSystem::Ios));
+    }
+
+    #[test]
+    fn shift_is_dropped_only_from_symbol_keys() {
+        let shift = Modifiers::shift();
+        assert_eq!(keystroke_modifiers("!", shift), Modifiers::none());
+        assert_eq!(keystroke_modifiers("?", shift), Modifiers::none());
+        assert_eq!(keystroke_modifiers("a", shift), shift);
+        assert_eq!(keystroke_modifiers("tab", shift), shift);
+        let control_shift = Modifiers::control_shift();
+        assert_eq!(
+            keystroke_modifiers("!", control_shift),
+            Modifiers::control()
+        );
     }
 }

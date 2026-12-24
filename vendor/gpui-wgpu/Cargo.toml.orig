@@ -1,21 +1,18 @@
 [package]
-name = "gpui-pre-wgpu"
-version = "0.3.10"
-edition = { workspace = true }
+name = "gpui_renderer_wgpu"
+version = "0.3.0"
+edition.workspace = true
 publish = true
 license = "Apache-2.0"
-description = "Zed's `gpui_wgpu` crate (gpui-pre snapshot of zed@08cbb88)"
-repository = "https://github.com/zed-industries/zed"
+description = "A wgpu renderer for GPUI"
+repository.workspace = true
 
-[package.metadata.gpui-pre]
-zed-crate = "gpui_wgpu"
-zed-version = "0.1.0"
-zed-rev = "08cbb88a152c3751a43e853425a70e9f631a5918"
+[lints]
+workspace = true
 
 [lib]
-path = "src/gpui_wgpu.rs"
+path = "src/gpui_renderer_wgpu.rs"
 doctest = false
-name = "gpui_wgpu"
 
 [features]
 default = []
@@ -24,23 +21,26 @@ font-kit = ["dep:font-kit"]
 test-support = ["gpui/test-support", "dep:image"]
 
 [dependencies]
-gpui = { workspace = true }
-anyhow = { workspace = true }
-bytemuck = { workspace = true }
-collections = { workspace = true }
+gpui.workspace = true
+anyhow.workspace = true
+bytemuck.workspace = true
 cosmic-text = "0.19.0"
-etagere = { workspace = true }
-itertools = { workspace = true }
+etagere.workspace = true
+itertools.workspace = true
 image = { workspace = true, optional = true }
-log = { workspace = true }
-parking_lot = { workspace = true }
-profiling = { workspace = true }
-raw-window-handle = { workspace = true }
-smallvec = { workspace = true }
-swash = { workspace = true }
-unicode-bidi = { workspace = true }
-unicode-segmentation = { workspace = true }
-gpui_util = { workspace = true }
+log.workspace = true
+parking_lot.workspace = true
+profiling.workspace = true
+raw-window-handle.workspace = true
+smallvec.workspace = true
+swash.workspace = true
+ttf-parser = "0.25"
+unicode-bidi.workspace = true
+unicode-segmentation.workspace = true
+gpui_util.workspace = true
+
+# Optional: only needed on platforms with multiple font sources (e.g. Linux)
+# WARNING: If you change this, you must also publish a new version of zed-font-kit to crates.io
 font-kit = { workspace = true, optional = true }
 
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
@@ -50,11 +50,16 @@ wgpu = { workspace = true, features = ["std", "metal", "gles", "vulkan", "wgsl",
 wgpu = { workspace = true, default-features = true }
 
 [target.'cfg(target_family = "wasm")'.dependencies]
+js-sys.workspace = true
 web-sys = { workspace = true, features = ["HtmlCanvasElement"] }
 wgpu = { workspace = true, features = ["webgl"] }
 
-[lints]
-workspace = true
+[dev-dependencies]
+criterion.workspace = true
+gpui = { path = "../../crates/gpui", default-features = false , package = "gpui", features = ["bench-support"] }
+image.workspace = true
+# Validate shaders with the same Naga version that wgpu uses at runtime.
+naga = { version = "31.0.1", features = ["wgsl-in"] }
 
 [[bench]]
 name = "layout_line"

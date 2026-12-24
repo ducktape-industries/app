@@ -6,7 +6,7 @@ the head of `Makefile`.
 ## Sheets
 
 A finger pulls a view's sheet from anywhere on it, and from just over it: the sheet and its
-scrim contend for the gesture as a scroller does (`PanWay` in `vendor/gpui-pre/src/scroll_gesture.rs`),
+scrim contend for the gesture as a scroller does (`PanWay` in `vendor/gpui/src/scroll_gesture.rs`),
 so a button in it still presses, and a list in it scrolls until it stands at its start and
 then hands its pull over. Let go of, the sheet goes the way it was thrown, to the detent next
 to it or down, where it asks the view to dismiss it; a cancelled gesture puts it back where

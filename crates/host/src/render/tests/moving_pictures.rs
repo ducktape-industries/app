@@ -365,3 +365,52 @@ fn a_moving_picture_opens_on_its_first_frame_however_long_the_draw_takes(
     });
     assert!(moves, "it never moved on from its first frame");
 }
+
+fn next_after(
+    native: &mut gpui_kit::VisualTestContext,
+    standing: gpui_kit::AtlasTile,
+) -> gpui_kit::AtlasTile {
+    let next = (0..8).find_map(|_| {
+        native.executor().advance_clock(TENTH);
+        native.update(|window, cx| {
+            window.simulate_motion(cx);
+            let shown = window.painted_images()[0].tile;
+            (shown != standing).then_some(shown)
+        })
+    });
+    next.expect("the picture plays")
+}
+
+#[gpui_kit::test]
+fn a_picture_the_atlas_was_told_to_let_go_is_put_back_as_it_plays_on(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    let delay = image::Delay::from_numer_denom_ms(400, 1);
+    let frame = |shade| {
+        let pixels = image::RgbaImage::from_pixel(2, 2, image::Rgba([shade; 4]));
+        image::Frame::from_parts(pixels, 0, 0, delay)
+    };
+    let picture = std::sync::Arc::new(gpui_kit::RenderImage::new(vec![frame(0), frame(255)]));
+    let shown = picture.clone();
+    let window = cx.open_window(size(px(200.), px(100.)), |_, _| SlowDraw {
+        picture: shown,
+        opened: 0,
+    });
+    let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+    native.update(|_, cx| cx.set_reduce_motion(false));
+    native.update(|window, _| window.activate_window());
+    native.run_until_parked();
+    native.update(crate::render::refresh_and_draw);
+    let first = native.update(|window, _| window.painted_images()[0].tile);
+    let second = next_after(&mut native, first);
+    native
+        .update(|window, _| window.drop_image(picture.clone()))
+        .unwrap();
+    native.update(crate::render::refresh_and_draw);
+    next_after(&mut native, second);
+    let shown = shown_of(&picture);
+    let is_in_the_atlas =
+        native.update(|window, _| window.has_image_frame_atlas_entry(picture.id, shown));
+    assert!(is_in_the_atlas, "a tile the atlas gave away was drawn");
+}

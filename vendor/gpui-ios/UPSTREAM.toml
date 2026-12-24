@@ -1,8 +1,4 @@
-git = "https://github.com/zed-industries/zed"
-rev = "a47f721832e5b6ecf977891c1b7c6aac1406723e"
-path = "crates/gpui_ios"
-why = "Build a standalone iOS platform with the app's text input and keyboard behavior."
-
-[tip]
-git = "https://github.com/zed-industries/gpui"
-path = "crates/gpui_platform_ios"
+crate = "gpui_platform_ios"
+version = "0.3.0"
+sha256 = "68f752d40996a598e51779e512495de347f1e7320c496da2e203b7fc663e5bfd"
+why = "Give the iPhone app its text input, keyboard, notification and idle display behavior."

@@ -1,4 +1,0 @@
-crate = "gpui-pre"
-version = "0.3.10"
-sha256 = "df4b5f8d0c278308df2f11e0bfe0212dd77d7848ce1bdc4b9d513334414396f6"
-why = "Assign an entire scroll gesture to a single scroller and axis."

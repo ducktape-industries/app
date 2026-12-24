@@ -154,13 +154,6 @@ fn filling() -> gpui_kit::Style {
     }
 }
 
-impl IntoElement for SlotDeferred {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for SlotDeferred {
     type RequestLayoutState = bool;
     type PrepaintState = ();
@@ -284,13 +277,6 @@ impl Page {
 
 pub(super) struct ScrollPage(pub(super) AnyElement, pub(super) ScrollHandle);
 
-impl IntoElement for ScrollPage {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for ScrollPage {
     type RequestLayoutState = ();
     type PrepaintState = Option<AnyElement>;
@@ -364,13 +350,6 @@ impl Element for ScrollPage {
 }
 
 pub(super) struct Portaled(pub(super) Portal, pub(super) Option<AnyElement>);
-
-impl IntoElement for Portaled {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
 
 impl Element for Portaled {
     type RequestLayoutState = ();
@@ -470,13 +449,6 @@ impl Drop for Restore {
     }
 }
 
-impl IntoElement for Lending {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for Lending {
     type RequestLayoutState = ();
     type PrepaintState = ();
@@ -546,13 +518,6 @@ pub struct Clipped {
     mask: Mask,
 }
 
-impl IntoElement for Clipped {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for Clipped {
     type RequestLayoutState = ();
     type PrepaintState = ();
@@ -609,13 +574,6 @@ impl Element for Clipped {
 
 struct Masked(AnyElement, Mask);
 
-impl IntoElement for Masked {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for Masked {
     type RequestLayoutState = ();
     type PrepaintState = Option<gpui_kit::ContentMask<Pixels>>;
@@ -670,13 +628,6 @@ pub(super) struct Layer(pub(super) AnyElement, pub(super) Option<crate::perf::Ke
 impl Layer {
     fn time(&self, stage: &'static str) -> Option<crate::perf::Timer> {
         self.1.and_then(|key| crate::perf::time(key, stage))
-    }
-}
-
-impl IntoElement for Layer {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
     }
 }
 
@@ -750,13 +701,6 @@ fn drains(portal: &Portal) -> bool {
 }
 
 struct Inside(AnyElement, Scopes);
-
-impl IntoElement for Inside {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
 
 impl Element for Inside {
     type RequestLayoutState = ();
@@ -1064,13 +1008,12 @@ mod tests {
         }
     }
 
-    fn order(window: &mut Window, color: u32) -> gpui_kit::DrawOrder {
+    fn painted_at(window: &mut Window, color: u32) -> usize {
         window
             .painted_quads()
-            .into_iter()
-            .find(|quad| quad.background.as_solid() == Some(rgb(color).into()))
+            .iter()
+            .position(|quad| quad.background.as_solid() == Some(rgb(color).into()))
             .unwrap_or_else(|| panic!("{color:06x} paints"))
-            .order
     }
 
     fn dialog() -> wire::Node {
@@ -1335,7 +1278,7 @@ mod tests {
             native.update(|window, cx| {
                 window.refresh();
                 crate::render::draw_frame(window, cx);
-                let (below, above) = (order(window, BELOW), order(window, ABOVE));
+                let (below, above) = (painted_at(window, BELOW), painted_at(window, ABOVE));
                 assert!(
                     below < above,
                     "{pass}: the overlay {below} over the pane above {above}"

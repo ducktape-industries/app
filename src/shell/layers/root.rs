@@ -115,7 +115,10 @@ impl WindowRoot {
             );
             cx.new(|cx| OverlayLayer::new(app, key, &own, menu, window, cx))
         });
-        let first = console && app.windows.update(cx, |windows, _| windows.is_the_first());
+        let first = console
+            && app
+                .windows
+                .update(cx, |windows, _| windows.is_the_first(key));
         let opening = first.then(|| OpeningMark::new(own.landing.clone()));
         let launcher = console.then(|| cx.new(|cx| LauncherLayer::new(&app, key, window, cx)));
         let stage = (launcher.as_ref()).map(|launcher| launcher.read(cx).stage.clone());

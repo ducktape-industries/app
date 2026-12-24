@@ -239,6 +239,8 @@ fn launch(
     cx: &mut App,
 ) {
     gpui_kit::init(cx);
+    cx.observe_new(|_: &mut gpui_kit::component::Root, _, _| end_the_loading())
+        .detach();
     let faces = ducktape_host::fonts::BUNDLED_FACES
         .iter()
         .copied()
@@ -287,7 +289,6 @@ fn launch(
     crate::update::follow(shared, cx);
     crate::tab::follow(cx);
     cx.activate(true);
-    end_the_loading();
 }
 
 fn set_up_by_the_link(shared: &Shared, node: String, code: String, cx: &mut App) {

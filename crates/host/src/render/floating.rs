@@ -105,13 +105,6 @@ fn text_refinement(style: gpui_kit::TextStyle) -> gpui_kit::TextStyleRefinement 
     }
 }
 
-impl IntoElement for Slot {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for Slot {
     type RequestLayoutState = ();
     type PrepaintState = ();
@@ -239,13 +232,6 @@ fn float(
         })
     });
     Some((element, place))
-}
-
-impl IntoElement for Seated {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
 }
 
 impl Element for Seated {

@@ -92,6 +92,7 @@ fn open_with(
     cx.update(begun);
     let (app, layout) = cx.update(|cx| seeded(seed.into(), cx));
     let key = app.windows.update(cx, open);
+    cx.run_until_parked();
     if let Some(layout) = layout {
         let desk = entities::tests::desk_of(&app, key, cx);
         desk.update(cx, |desk, cx| {

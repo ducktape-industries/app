@@ -1,36 +1,53 @@
-# gpui-pre-macos, ours
+# gpui_platform_macos, ours
 
-The app builds its macOS `Application` on it (`gpui_kit::Application::with_platform(Rc::new(
-gpui_macos::MacPlatform::new(false)))`, `src/shell/launch.rs`).
+The app builds its macOS `Application` on it (`src/shell/launch.rs`). It must be the only copy in the
+graph: the crate registers its Objective-C classes (`GPUIApplication`, `GPUIApplicationDelegate`, ...) as
+the binary loads, and a second copy would register each name twice, which panics before `main`.
 
-It keeps the published package name, and the app's `[patch.crates-io]` puts it in place of the
-published crate, so it is the only `gpui-pre-macos` in the graph: gpui-kit always builds
-`gpui-pre-platform`, which names `gpui-pre-macos`, and the crate registers its Objective-C classes
-(`GPUIApplication`, `GPUIApplicationDelegate`, ...) with `ClassDecl::new(..).unwrap()` in an eager
-`#[ctor]` (`src/platform.rs`). Two copies linked into one binary would register each name twice, and
-the second registration panics before `main`.
+The crate is a member of the app's workspace, but its code builds only for macOS, so the Linux gates
+compile it empty and none of its tests is a gate.
 
 Published sources and the Apache-2.0 license retained.
 
 ## Changes
 
-- **Manifest.** `publish = false` and the description; name and version stay the published ones
-  (the patch needs both). The published `Cargo.lock` is dropped: this crate resolves in the app's
-  lock.
-- **Korean input's first key.** On the first key after the input source changes, Apple's Korean
-  input method commits the key's bare jamo (`insertText:`) and composes the next keys into it by
-  reading it back. A field that reports no selection (the web view's page) cannot give it back, so
-  한글 typed as ㅎㅏㄴ글. `interpret_key` replaces the key handler's two `handleEvent:` calls: for a
-  key whose character is one compatibility jamo, not a repeat, no Control/Option/Command/Function,
-  an Apple Korean input source (`com.apple.inputmethod.Korean.*`) and a field with nothing marked
-  and no selection, `insertText:` holds that jamo back while the event is read; if it was the
-  reading's only answer, the event is read again and the input method starts the syllable as marked
-  text (the held jamo is put down only if the second reading answers nothing). Any other answer to
-  the first reading puts the held jamo down first. Traced on macOS 27 with Apple Korean 2-Set;
-  winit#4744 reads the key again for the same report (Apple FB17460926).
-- **An idle display link pauses.** Frame demand restarts a stopped link or resumes a paused one.
+- **Korean input's first key.** On the first key after the input source changes, Apple's Korean input
+  method commits the key's bare jamo (`insertText:`) and composes the next keys into it by reading it back.
+  A field that reports no selection (the web view's page) cannot give it back, so 한글 typed as ㅎㅏㄴ글.
+  `interpret_key` replaces the key handler's two `handleEvent:` calls: for a key whose character is one
+  compatibility jamo, not a repeat, with no Control, Option, Command or Function, an Apple Korean input
+  source (`com.apple.inputmethod.Korean.*`) and a field with nothing marked and no selection, `insertText:`
+  holds that jamo back while the event is read; if it was the reading's only answer, the event is read again
+  and the input method starts the syllable as marked text (the held jamo is put down only if the second
+  reading answers nothing). Any other answer to the first reading puts the held jamo down first. Traced on
+  macOS 27 with Apple Korean 2-Set; winit#4744 reads the key again for the same report (Apple FB17460926).
+  Files: `src/window.rs`.
+  Tests: none, it needs a logged-in Mac with Apple's Korean input method.
+- **An idle display link pauses on macOS 13 and older.** The published crate pauses the `CADisplayLink` it
+  uses from macOS 14 on, and leaves the `CVDisplayLink` of an older one ticking for as long as the window is
+  shown, which wakes the main thread at the display's refresh rate for a still screen. The app runs from
+  macOS 11, so `WindowFrameSource` keeps what GPUI asked of it (`Demand`), the window pauses it after a frame
+  nothing asked to follow (`settle_display_link`), and `frame_waker` starts it again.
+  Files: `src/display_link.rs`, `src/window.rs`.
+  Tests: none, it needs a window on a Mac older than macOS 14.
 - **Bounds observers hear the end of full screen.** `window_did_exit_full_screen` calls the window's
-  `moved` callback once the animation has ended and the frame is final.
-
-The crate is a member of the app's workspace; its code builds only for macOS, so on Linux the
-gates compile it empty.
+  `moved` callback once the animation has ended and the frame is final, so the app keeps the frame the
+  window came back to and not one it passed through.
+  Files: `src/window.rs`.
+  Tests: none, it needs a window on a Mac's screen.
+- **A cancelled scroll says so.** AppKit ends a gesture the system takes over with
+  `NSEventPhaseCancelled`, which the published crate reports as one more move, so the window's scroll
+  gesture (`vendor/gpui` README, The window owns each scroll gesture) would never end.
+  Files: `src/events.rs`.
+  Tests: none, only AppKit makes the event.
+- **The menu the OS lists windows in is marked, not named.** The window list goes to the menu whose
+  `windows` is set (`vendor/gpui` README, the entry of the same name), where the published crate looks for
+  one called "Window".
+  Files: `src/platform.rs`.
+  Tests: `src/shell/keys.rs`: `the_window_menu_lists_the_windows_in_every_language`.
+- **It builds with the app's Rust.** Three reads of a screen's or a view's frame say
+  `map_or_else(Default::default, ..)` where the published crate calls `Option::map_or_default`, which the Rust
+  that `rust-toolchain.toml` names does not have (`vendor/gpui-macros` is kept for the same reason and says
+  when it goes).
+  Files: `src/window.rs`.
+  Tests: none, nothing of the app builds on a Mac without it.

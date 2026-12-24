@@ -66,13 +66,6 @@ impl Words {
     }
 }
 
-impl IntoElement for Words {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl gpui_kit::Element for Words {
     type RequestLayoutState = <gpui_kit::Text as gpui_kit::Element>::RequestLayoutState;
     type PrepaintState = <gpui_kit::Text as gpui_kit::Element>::PrepaintState;

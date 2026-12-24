@@ -1,0 +1,325 @@
+# gpui, ours
+
+The GPUI core is outside the app's workspace: as a member, every optional feature it has would
+resolve, and its hot reload's and stacker's crates would enter `Cargo.lock`. So its own tests do not
+run in the app's gates, and the tests named below are the host's and the shell's.
+
+Published sources and the Apache-2.0 license retained.
+
+## Changes
+
+- **The window owns each scroll gesture.** The published scrollers (`div`'s `overflow_scroll`,
+  `list`) each take their own share of every `ScrollEvent` under the pointer, so one wheel turn or
+  trackpad swipe moves a page and the table inside it at once. Here each scroller offers itself from
+  its capture-phase listener (`Window::offer_scroll`, a `ScrollOffer`: its `ScrollTargetId`, axes,
+  offset, reach), the window picks one scroller and one axis when the gesture's first movement
+  arrives (`scroll_gesture.rs`), and only that scroller moves, by `Window::scroll_take` in its
+  bubble-phase listener, until the gesture ends. A gesture runs from `TouchPhase::Started` to
+  `Ended` or `Cancelled`, through a touch fling's momentum; an event with no phase (a wheel notch,
+  a Mac fling, X11, the web) is a gesture of its own. The pick: along the gesture's main axis,
+  the innermost scroller with room that way, else the innermost along that axis; with none, the
+  innermost one-axis scroller across it that does not `restrict_scroll_to_axis` takes it across.
+  The published per-element axis lock (`OngoingScroll` in `div`) is gone from `div`; `OngoingScroll`
+  itself stays for gpui-base's own areas, which give it the executor's time (`filter_at`, public
+  here). A region beside a scroller that scrolls it (a scroll bar's gutter) offers the scroller's own
+  `ScrollTargetId` (`ScrollHandle::scroll_target`, `UniformListScrollHandle::scroll_target`,
+  `ListState::scroll_target`), so the scroller itself moves and nothing else does.
+  An element that a sideways drag moves though it scrolls nothing (a row pulled aside) contends the
+  same way with `on_pan` and its `PanWay`, so a pull is never split with the list around it or a
+  block that scrolls inside it, and it hears only its own, `Started` first: the window's gesture can
+  have started before without moving, when a finger catches a glide. A finger that lands while a
+  pan's own glide goes on catches nothing (`ScrollOffer::pans`), so it can tap.
+  A sheet contends so too, by `PanWay::Down` and, while it can still grow, `PanWay::UpOrDown`: a finger
+  alone pulls it (a wheel or a trackpad scrolls what is in it), and what scrolls inside it hands a pull
+  down over once it stands at its start. One that can grow takes a pull up before a scroller inside that
+  stands at its start (`ScrollOffer::grows`), as UIKit's sheet grows to its next detent before its list
+  scrolls.
+  `Window::is_scrolled_by_a_gesture`, asked while an element is prepainted, says whether a gesture
+  or its glide is moving a scroller around that element up or down, and so tells what a finger moved
+  from what the program did; `div`, `list` and `uniform_list` say what stands in them
+  (`Window::with_scroller`).
+  Files: `src/scroll_gesture.rs`, `src/gpui.rs`, `src/window.rs`, `src/elements/div.rs`,
+  `src/elements/list.rs`, `src/elements/uniform_list.rs`, `src/gestures.rs`.
+  Tests: `crates/host/src/render/tests/axis_lock.rs`:
+  `a_wheel_notch_over_a_wide_block_moves_the_list_and_not_the_block`,
+  `an_upright_trackpad_gesture_keeps_the_list_when_it_drifts_sideways`,
+  `a_wheel_notch_over_a_lone_wide_block_moves_it_sideways`,
+  `crates/host/src/render/tests/uniform_list.rs`: `the_wheel_over_the_bars_gutter_scrolls_the_list`,
+  `crates/host/src/render/tests/pans.rs`:
+  `a_pull_its_way_is_the_rows_and_comes_with_no_part_up_or_down`,
+  `a_scroll_down_the_list_over_the_row_never_reaches_the_view`,
+  `a_drag_the_block_inside_scrolls_by_moves_the_block_and_not_the_row`,
+  `a_pull_by_the_finger_that_caught_a_glide_starts_as_any_other`,
+  `a_finger_that_lands_while_a_pulls_glide_goes_on_can_tap`,
+  `a_node_that_names_no_way_hears_every_scroll_over_it`, `crates/host/src/render/tests/detents.rs`:
+  `each_row_that_passes_the_top_edge_under_a_finger_clicks_once_either_way`,
+  `a_list_the_program_scrolls_clicks_nothing`,
+  `a_list_the_program_scrolls_under_a_finger_that_pulls_a_row_aside_clicks_nothing`,
+  `a_list_at_its_end_clicks_nothing_for_the_finger_that_moves_it_no_further`,
+  `a_row_no_view_marked_and_a_pointers_scroll_click_nothing`,
+  `crates/host/src/render/tests/sheet/touch.rs`: `a_list_at_its_top_hands_its_pull_to_the_sheet`,
+  `the_title_row_moves_the_sheet_and_a_button_in_it_still_presses`.
+- **What a finger threw is told as it lets go.** The published recognizer keeps a finger's speed to
+  itself, for the glide it plays after a scroll, and leaves a `TouchDragEvent` with none; so each element
+  that is let go of in motion measured a speed of its own from the moves it heard, and a flick shorter
+  than its sample read as standing still. `Window::touch_throw`, read at the `Ended` of a finger's
+  `ScrollEvent` or `TouchDragEvent`, says the speed the recognizer took for it and how much further a
+  scroller thrown so fast would go (`TouchThrow`), by the same tracker and the same `ScrollPhysics` for
+  both; it is `None` for a finger that had stopped first. The recognizer tells time by
+  `BackgroundExecutor::now`, as the animations do, so a test throws at the speed it means with
+  `advance_clock`.
+  Files: `src/gestures.rs`, `src/window.rs`.
+  Tests: `crates/host/src/render/tests/sheet/touch.rs`:
+  `a_short_flick_goes_the_way_it_was_thrown`,
+  `a_finger_that_stops_before_it_lets_go_throws_nothing`.
+- **A list's reach passes its edge while rows are left.** A `list` knows how far it scrolls only
+  from the rows it has measured, and the published one stops measuring once its rows reach the
+  viewport's bottom plus its overdraw. With no overdraw, rows ending exactly on that edge (where its
+  own clamp leaves it after each wheel turn) keep the next row unmeasured, so its reach says it is at
+  its end with rows still below, and the wheel stops there. Here it measures until its rows pass the
+  edge.
+  Files: `src/elements/list.rs`.
+  Tests: `crates/host/src/render/tests/variable_list.rs`:
+  `a_list_drawn_with_no_overdraw_reaches_its_last_row_under_the_wheel`.
+- **A list measures the items it has not laid out a view ahead per frame, while its owner asks.** The
+  published list counts an item it has not measured as no height, unless its owner gave every item one
+  uniform hint up front, and its `measure_all` gets the whole reach by laying out every item in one
+  frame, again at each new width. `ListState::set_measures_ahead` makes each prepaint, after the items
+  it lays out, measure the items not measured yet in order (`ListItemSummary::has_unmeasured` finds
+  them, never a walk of every item) until those it measured fill the list's height, and ask for another
+  frame while any is left (`StateInner::measure_ahead`); a new width keeps each item's last height as
+  its hint until it is measured again. The host's List node asks when the view sent every row.
+  Files: `src/elements/list.rs`.
+  Tests: `crates/host/src/render/tests/variable_list.rs`:
+  `a_list_holding_every_row_measures_a_view_ahead_each_frame_until_it_reaches_its_height`.
+- **A view that draws again keeps the cached views in it that did not change.** The published crate
+  reuses a cached view only while nothing around it draws: a view that draws again sets the window
+  refreshing for as long as it does, so one changed row lays out and paints its whole pane. Here one
+  rule holds for every cached view (`window/reuse.rs`): it draws again when it, or a view in it, was
+  marked, or when what it took from around it moved (its bounds, content mask, text style, rem size,
+  opacity, transform, or the hitbox of a group it asked for, also where there was none), and is taken
+  whole from the last frame otherwise, whatever its parent did.
+  - Its records are kept as ranges from the start of the cached view around it (`Around::Window`,
+    `View`, `Deferred`), so a view replayed whole carries those in it with nothing to move. One found
+    under another view than last frame draws. A deferred element has no identity of its own from frame
+    to frame, so each drawing of one has a number (`DeferredId`), which it keeps while it is taken
+    whole. What lies in it names the drawing it was in, and is found by where the last frame put that
+    one.
+  - `Entity::retained` and `AnyView::retained` are `cached` for a view whose size is its content's
+    own. It keeps its layout nodes too, so the layout around it asks it for a size without a render.
+    The published layout keeps a node from one frame to the next only while an element asks for it
+    again, so these nodes are the kept layout's own and go when it does (`taffy/kept.rs`). A clean view
+    that has to draw anyway, as when it only moved, renders into the nodes it kept, and a measured leaf
+    whose key does not say it measures the same is asked again at the size it settled on. A view
+    that comes out otherwise than it was kept, as an animation does when it moves between the frames
+    it asked for, draws once more, and until then the engine asks each of those leaves again: a size
+    it holds is the answer of the element that gave it, never of the one that took its node.
+    `ViewElement::holding` lets a cached view's drawing hold a value for just as long as it is kept.
+  - What cannot be known until a view is painted (a look its hover changed, an autoscroll that took
+    its drawing back) puts it in the window's `again` set, and the window draws once more before it
+    presents. That set only grows, so it ends.
+  - A mark is never lost. A view that only reads an entity is still redrawn by a notify on itself or on
+    a view in it, never by that entity's. A mark made during a draw counts for every view the draw has
+    not reached; one made for a view already drawn, by itself or by one it holds, waits for the next
+    frame and asks for none.
+  - A replayed view's accessibility nodes, their bounds, listeners and focus come with it, when the
+    last frame built its tree whole; the published one drops them. A drawing that `Window::transact`
+    takes back takes its nodes with it. `Window::simulate_a11y` turns the tree on in a test, and
+    `Window::hitbox_index` is a hitbox's place in the frame shown, by which two listeners over one point
+    tell which lies in front whatever frame each was drawn in.
+  - What a view asks the window as it draws is an input to its drawing, as its bounds are: who has the
+    keys (`FocusHandle::is_focused`, `contains_focused`, `within_focused`, `Window::focused`), whether
+    the window is in front or under the pointer, and which kind of input came last. Its drawing keeps
+    the answers (`Answer`), and a frame draws again the views that would be answered otherwise. The
+    published crate refreshes the window when any of these moves, so a press in another pane drew every
+    pane twice, and one in another window three times. What moves an answer asks for a frame
+    (`Window::ask_again`) and never refreshes, and a new thing to ask the window that no notify tells
+    of is a new `Answer`.
+  - A press, a release and a tooltip mark the view they are in and refresh nothing. So a handler that
+    changes what another view shows notifies that view: no redraw hides one that does not. A drag still
+    refreshes, since every place it may be dropped on draws by it.
+  - A look a hover gives goes by what was painted. The published listener compares the pointer with what
+    the last mouse move had said, so an element drawn under a still pointer (a row scrolled there, a
+    menu that opened there) kept the look as the pointer left, until something refreshed; and one with
+    no id never drew for its hover at all. It hears every mouse event, as a press may be the first to
+    find the pointer elsewhere (`Window::on_any_mouse_event`).
+  - `Window::refresh` still draws everything.
+
+  Files: `src/view.rs`, `src/window.rs`, `src/window/reuse.rs`, `src/window/a11y.rs`,
+  `src/window/a11y/debug.rs`, `src/taffy.rs`, `src/taffy/kept.rs`, `src/elements/div.rs`,
+  `src/elements/text.rs`, `src/key_dispatch.rs`, `src/text_system/line_layout.rs`.
+  Tests: `crates/host/src/render/tests/gpui_reuse.rs`:
+  `a_cached_view_that_draws_keeps_the_unchanged_ones_in_it`,
+  `a_view_taken_with_the_one_around_it_is_found_where_it_went`,
+  `a_view_in_a_deferred_element_is_kept_as_the_one_beside_it_draws`,
+  `a_change_reaches_a_deferred_element_that_was_taken_whole`,
+  `a_retained_view_has_the_size_of_its_contents_and_draws_when_it_or_its_place_changes`,
+  `a_retained_view_only_moved_keeps_the_size_the_view_around_gave_it`,
+  `a_window_that_changes_scale_lays_out_anew_what_its_views_had_kept`,
+  `a_view_retained_at_two_places_draws_at_both`,
+  `a_text_style_or_an_opacity_set_around_a_view_reaches_it_in_the_same_frame`,
+  `a_change_reaches_the_screen_after_another_view_had_read_it_first`,
+  `what_a_view_reads_only_as_it_paints_still_draws_it`,
+  `a_view_told_of_a_change_as_the_one_around_it_draws_shows_it_then`,
+  `a_view_the_pointer_left_as_something_came_over_it_is_not_shown_hovered`,
+  `a_view_in_a_group_that_was_drawn_again_still_answers_its_hover`,
+  `a_view_answers_the_group_that_came_to_be_around_it`,
+  `the_state_a_view_made_as_it_was_laid_out_outlives_the_frames_that_reuse_it`,
+  `what_a_view_holds_lasts_as_long_as_its_drawing`, `a_view_prepainted_and_taken_back_is_drawn_whole`,
+  `a_retained_text_answers_for_its_glyphs_after_the_view_around_it_narrows`,
+  `a_line_a_retained_text_shows_is_not_shaped_again`,
+  `a_view_that_moves_as_one_of_its_texts_changes_its_size_measures_the_others_too`,
+  `a_view_that_moves_as_it_gains_or_loses_a_text_measures_the_ones_it_has`,
+  `the_accessibility_tree_holds_a_view_that_was_reused`,
+  `the_keys_moving_draw_the_view_they_left_and_the_one_they_reached`,
+  `a_view_taken_with_the_one_around_it_draws_as_the_keys_reach_it`,
+  `a_window_coming_to_the_front_draws_the_views_that_show_it`,
+  `a_press_and_its_release_draw_the_view_they_land_in`,
+  `a_key_takes_the_hover_from_the_view_under_the_pointer_and_draws_no_other`,
+  `a_view_drawn_under_the_pointer_gives_the_hover_up_as_the_pointer_leaves`,
+  `a_tooltip_draws_the_view_it_is_of`; `crates/host/src/render/tests/page_motion.rs`:
+  `a_line_rolling_in_on_a_page_goes_with_the_finger_between_the_frames_it_asked_for`; and
+  `src/shell/panes_tests.rs`:
+  `a_switch_between_panes_or_windows_renders_no_view_tree`.
+- **Truncated nowrap text is one line.** `WhiteSpace::Nowrap` alone says "no soft wrap": the text
+  keeps its hard line breaks, which is how a code block draws its lines in a box that scrolls sideways.
+  `Nowrap` with a `text_overflow` (`truncate()`) says "one line, cut at the end". The published
+  `TextLayout::layout` still splits such text at each `\n` and draws every line; here it is laid out
+  with each `\n` and `\r` as a space. The text keeps its byte length, so runs, indices and selection
+  ranges keep their offsets.
+  Files: `src/elements/text.rs`.
+  Tests: `crates/host/src/render/tests/primitives.rs`:
+  `truncated_text_draws_its_line_breaks_on_one_line`.
+- **A picture can ask how large a texture may be.** `Window::max_image_side` gives the sprite atlas's
+  tile limit (`PlatformAtlas::max_tile_side`), so a picture clipped by a viewport asks for its actual
+  display resolution and never for more than the device's texture holds.
+  Files: `src/window.rs`, `src/platform.rs`.
+  Tests: `crates/host/src/render/tests/picture_presentation.rs`:
+  `a_picture_named_by_its_blobs_is_read_once_and_drawn_no_larger_than_the_window`.
+- **Paint through a transformation.** `Window::with_element_transform` (paint phase) draws what its
+  closure paints through a `TransformationMatrix`, composed with any already in effect; the host
+  scales and turns a box with it. Around its children's prepaint, where nothing is painted, the same
+  call only says how they will be painted, which a cached view among them has to know before it is
+  reused. Quads, shadows, underlines and image and emoji sprites carry the
+  matrix (`Quad` is 192 bytes with `transformation` and `pad`), glyph sprites compose with it, an svg's
+  own matrix composes under it, and a path keeps its curves as drawn and has them split and binned again
+  where the matrix puts them (`PaintedPath::through`, `Path::transformed`), since a curve that rises all
+  the way need not once turned. A quad painted through one is inserted whole: the strips the published
+  crate cuts a quad's border into do not tile once turned. A content mask pushed inside is in the
+  element's own frame and the clip at entry stays exact; the scene orders a primitive by its painted box
+  (`Primitive::painted_bounds`). Layout and hit testing are unchanged, and a surface is not transformed.
+  Every renderer's shaders read the grown records (`vendor/gpui-apple` Metal, `vendor/gpui-wgpu` WGSL
+  and WebGL); the published `gpui_renderer_d3d11` HLSL does not.
+  Files: `src/scene.rs`, `src/window.rs`, `src/elements/svg.rs`, `src/path_builder.rs`,
+  `src/debug_overlay.rs`.
+  Tests: `crates/host/src/render/tests/motion.rs`:
+  `a_box_that_enters_scaled_and_turned_is_painted_through_its_turn`,
+  `a_turn_undone_by_its_inverse_lands_where_it_began`,
+  `the_painted_box_of_a_turned_box_holds_its_corners`, `a_transformed_quad_is_twelve_instance_texels`,
+  `a_path_is_split_anew_where_a_turn_puts_it`.
+- **A repeating motion plays in the scene.** The published crate moves an element for as long as it
+  stands in one way: `AnimationElement`, which notifies its view, so a loading circle re-renders and
+  lays out the whole pane it stands in at the display's refresh rate. `Window::with_motion` (paint
+  phase; `PlayedExt::played` for an element) records what its closure paints as a `PaintMotion` of the
+  frame's `Scene`: a round, a delay, a pose at each point of the round (`PaintPose`: a transformation,
+  an opacity, one solid colour shown for another wherever it is painted inside, another tile for a
+  picture) and the box it stays within. With nothing else to draw, `Scene::advance_animations` moves
+  those primitives where they lie, on the one clock the published scene's animated svgs keep, and the
+  window presents: no render, no layout, no paint, and no present when nothing moved. What moves
+  smoothly is shown thirty times a second (`SHOWN_A_SECOND`) and never at the display's rate, because a
+  present is the whole window drawn again: at a phone's 120 Hz one small mark beside an agent at work
+  had the phone draw its whole screen 120 times a second for as long as the agent worked. Each primitive
+  remembers the innermost motion it was painted under and each motion the one around it, so motions nest
+  and the scene's own sort may put a primitive anywhere. A cached view's replayed paint keeps its
+  motions, every motion shares the app's animation clock (so one that appears joins the round under
+  way), what lies outside its clip plays nothing, an inactive window or a hot machine limits its frames,
+  and Reduce Motion draws the start of the round of every motion not marked `essential`. Layout and hit
+  testing stay at rest, and a surface does not move. A motion that only moves from step to step says so
+  (`MotionRound::Even`, or `Kept` where something else keeps the steps, as a moving picture does). For
+  what it plays the window asks for no frame and keeps one timer for the next moment something of it
+  moves (`Window::settle_motion`), so a blinking caret costs a present a step and no display link in
+  between, and marks that move smoothly keep to the same moments of the clock, however many stand.
+  `App::motion_clock` is the clock they share, `Window::draw_clock` the one time a whole draw is posed
+  at, `Window::simulate_motion` a display frame in a test and
+  `VisualTestContext::simulate_scheduled_frame` one the window asked for.
+  Files: `src/scene.rs`, `src/window.rs`, `src/app.rs`, `src/elements/animation.rs`,
+  `src/app/test_context.rs`.
+  Tests: `crates/host/src/render/tests/motion.rs`:
+  `a_repeating_motion_shows_thirty_frames_a_second_and_wakes_no_pane`,
+  `marks_of_different_rounds_are_shown_in_the_same_frames`,
+  `a_repeat_outside_what_its_pane_shows_plays_nothing`, `a_repeat_plays_on_in_a_pane_the_window_reuses`,
+  `a_repeat_rests_under_reduce_motion`, `a_repeat_inside_a_repeat_moves_with_both`,
+  `crates/host/src/render/tests/inputs.rs`: `a_caret_blinks_and_its_view_renders_nothing`.
+- **A moving picture plays in the scene.** The published animated `img` asks for a frame on every
+  frame it draws, so a GIF on screen re-renders its whole view at the display's refresh rate whatever its
+  frames' delays, and `RenderImage` holds every frame decoded, so what a picture costs in memory grows
+  with how long it runs. Here the scene plays it as above (`Window::paint_moving_image`,
+  `MotionRound::Kept`, `PaintPose::tile`): no view renders, and the window sleeps while a frame stands.
+  `RenderImage::moving` takes the frames as an iterator and holds the one it shows and the next
+  (`src/reel.rs`), which the background executor decodes while the one before it stands;
+  `RenderImage::new` plays frames that are held anyway the same way. A frame that is late leaves the one
+  before it standing and shows as it lands, so a slow machine plays slower and never skips. Late by less
+  than its own delay it still ends when it was to, so the rate a display draws at does not stretch the
+  pace; later than that it stands its whole delay from when it shows, not no time at all.
+  `RenderImage::bytes` is what it holds, however long it runs. The picture itself is at one frame, so
+  everything that paints it shows that one and one decoder serves them all, and no method takes a frame's
+  index. A frame enters the sprite atlas as it shows, through the window's own image cache, which lets it
+  go as soon as another shows, since no round shows it under the same index again, and keeps the one the
+  last draw painted; the scene holds the picture weakly, so it never puts a dropped one back. In an
+  inactive window, under Reduce Motion or out of sight it stands where it is, decodes nothing, and goes
+  on from there. A picture's loading delay reads the executor's clock, which a test moves itself.
+  Files: `src/elements/img.rs`, `src/assets.rs`, `src/reel.rs`, `src/scene.rs`, `src/window.rs`,
+  `src/platform.rs`, and in `src/svg_renderer.rs` its tests, for the index no method takes.
+  Tests: `crates/host/src/render/tests/moving_pictures.rs`:
+  `a_moving_picture_plays_and_its_view_renders_nothing`,
+  `a_gif_far_past_the_picture_memory_plays_at_its_pace`,
+  `a_moving_picture_stands_still_behind_another_window_and_goes_on_from_there`,
+  `a_moving_picture_out_of_sight_takes_no_frame`,
+  `a_picture_is_at_one_frame_wherever_it_is_painted`,
+  `a_frame_not_decoded_in_time_shows_as_it_lands`,
+  `a_frame_shown_long_after_its_time_stands_its_whole_delay`,
+  `a_moving_picture_opens_on_its_first_frame_however_long_the_draw_takes`,
+  `a_picture_the_atlas_was_told_to_let_go_is_put_back_as_it_plays_on`.
+- **An animation plays again when its key changes.** The published `AnimationElement` starts over only
+  under another id, which drops the state of everything inside it. `AnimationElement::restarting_on`
+  takes a key, and an animation whose key differs from the one it last played under starts from its
+  beginning in the same state. The host plays a box's changed look with it.
+  Files: `src/elements/animation.rs`.
+  Tests: `crates/host/src/render/tests/motion.rs`:
+  `a_look_turned_back_on_its_way_starts_from_where_it_is_drawn`.
+- **A frame limit paces what animates, and never a change.** An inactive window and a hot machine
+  space the frames of what animates (`WindowOptions::inactive_frame_interval`, 60 a second under
+  `ThermalState::Serious`). The published window spaces its every frame while a next-frame callback
+  waits, so one moving mark holds back whatever else on screen has changed. Here a window whose
+  content changed draws on the frame it is offered, and that draw leaves the callbacks waiting for
+  the frame the limit lets through, so nothing that animates passes the limit by it.
+  `VisualTestContext::draw_at_display_frames` and `simulate_display_frame` put a test through the
+  same request the platform makes.
+  Files: `src/window.rs`, `src/app/test_context.rs`.
+  Tests: `crates/host/src/render/tests/motion.rs`:
+  `a_frame_limit_holds_what_animates_and_no_change_beside_it`.
+- **Where text sits is read without showing a frame.** A platform about to answer its text system
+  calls what `PlatformWindow::on_geometry_read` registered: the window draws what changed and
+  nothing else, so no next-frame callback runs, no motion moves and nothing is presented. The
+  platform keeps the demand it had, and its next frame presents what was drawn, a frame limit or
+  not. A whole frame there presented once an answer for as long as anything on screen moved.
+  `VisualTestContext::simulate_geometry_read` reads as the platform does and `frames_presented`
+  counts what was shown.
+  Files: `src/platform.rs`, `src/window.rs`, `src/platform/test/window.rs`, `src/app/test_context.rs`.
+  Tests: `crates/host/src/render/tests/motion.rs`:
+  `a_read_of_where_text_sits_draws_what_changed_and_shows_no_frame`.
+- **The menu the OS lists windows in is marked, not named.** The published macOS platform gives its
+  window list to the menu called "Window". `Menu::windows` marks the menu, so one in another language
+  gets the list too.
+  Files: `src/platform/app_menu.rs`.
+  Tests: `src/shell/keys.rs`: `the_window_menu_lists_the_windows_in_every_language`.
+- **The test platform remembers being asked to quit.** The published one ignores `quit`, so a test
+  could not see an app end with its last window; `TestAppContext::quit_asked` says it was.
+  Files: `src/platform/test/platform.rs`, `src/app/test_context.rs`.
+  Tests: `src/shell/entities/windows_tests.rs`: `the_app_outlives_its_last_window_until_quit`.
+- **It builds with the app's Rust.** `GpuiBorrow` ends its lease in a `Drop` of its own, as gpui-pre
+  0.3.10's did, where the published one keeps it in `std::mem::DropGuard`, which the Rust that
+  `rust-toolchain.toml` names does not have (`vendor/gpui-macros` is kept for the same reason and says when
+  it goes).
+  Files: `src/app.rs`.
+  Tests: none, nothing of the app builds without it.

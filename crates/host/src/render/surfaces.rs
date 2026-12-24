@@ -1,6 +1,8 @@
 //! The Overlay node: a base plus an optional modal layer (dialog, popover,
 //! backdrop, focus trap), laid over the view's layer. An anchored modal is
-//! also dismissed by a press anywhere in the window outside what it draws.
+//! also dismissed by a press anywhere in the window outside what it draws. One
+//! its layer aligns is laid down the layer's height, not across its width, so a
+//! share of its height that a part of it asks for is of the height it was given.
 use super::*;
 use crate::render::native_id;
 
@@ -57,13 +59,15 @@ impl ViewTree {
                     .bg(rgb(0x000000))
                     .opacity(0.5)
             });
-            let mut layer = div()
-                .id(host_id("layer"))
-                .absolute()
-                .inset_0()
-                .refine_style(&style)
-                .flex()
-                .occlude();
+            let mut layer = laid_down(
+                div()
+                    .id(host_id("layer"))
+                    .absolute()
+                    .inset_0()
+                    .refine_style(&style)
+                    .flex()
+                    .occlude(),
+            );
             if named {
                 layer = layer.on_scroll(|_, _, cx| cx.stop_propagation());
             }
@@ -210,6 +214,33 @@ fn escape<E: gpui_kit::InteractiveElement>(
 pub(super) fn fills(style: &gpui_kit::StyleRefinement) -> bool {
     let full = Some(gpui_kit::Length::Definite(gpui_kit::relative(1.)));
     style.size.width == full && style.size.height == full
+}
+
+fn laid_down(mut layer: Stateful<Div>) -> Stateful<Div> {
+    use gpui_kit::{AlignItems, FlexDirection, JustifyContent};
+    let style = layer.style();
+    if !matches!(style.flex_direction, None | Some(FlexDirection::Row)) {
+        return layer;
+    }
+    let down = match style.align_items {
+        None | Some(AlignItems::Stretch) => return layer,
+        Some(AlignItems::Start | AlignItems::FlexStart | AlignItems::Baseline) => {
+            JustifyContent::Start
+        }
+        Some(AlignItems::Center) => JustifyContent::Center,
+        Some(AlignItems::End | AlignItems::FlexEnd) => JustifyContent::End,
+    };
+    let across = match style.justify_content {
+        Some(JustifyContent::End | JustifyContent::FlexEnd) => AlignItems::End,
+        Some(
+            JustifyContent::Center | JustifyContent::SpaceAround | JustifyContent::SpaceEvenly,
+        ) => AlignItems::Center,
+        _ => AlignItems::Start,
+    };
+    style.flex_direction = Some(FlexDirection::Column);
+    style.align_items = Some(across);
+    style.justify_content = Some(down);
+    layer
 }
 
 fn shades(anchored: bool, style: &gpui_kit::StyleRefinement) -> bool {

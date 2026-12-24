@@ -50,7 +50,7 @@ beside it, under the same window:
 A gpui view skips its render when it is cached itself, clean, and what it
 takes from around it (bounds, clip, text style, opacity) stands; whether the
 view around it renders again does not matter (the first rule of
-`vendor/gpui-pre/README.ducktape.md` on views). A view that changed marks
+`vendor/gpui/README.ducktape.md` on views). A view that changed marks
 every view around it, so those render again too and hold the rest as it was.
 The window's root is thin and uncached, and the caches are its layers'.
 `Chrome` is as thin:
@@ -139,7 +139,7 @@ A mark that repeats for as long as it stands (the loading circle,
 `status_bar::pulse`; a network's mark in its place while the network is asked
 for, `render::breathing`; the phone's ring round a program being prepared)
 is painted under a motion the window's scene plays (`PlayedExt::played`,
-`Window::with_motion`, `vendor/gpui-pre/README.ducktape.md`): thirty times a
+`Window::with_motion`, `vendor/gpui/README.ducktape.md`): thirty times a
 second, whatever the display's rate and however many marks stand, the window
 moves their primitives and presents, and no layer renders. The rate is held
 there because a present draws the whole window again. A

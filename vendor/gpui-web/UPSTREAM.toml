@@ -1,4 +1,4 @@
-crate = "gpui-pre-web"
-version = "0.3.10"
-sha256 = "1acd86af2347f0dd8b63c441a5dbd43b3fcd7dac69b340827c3497da5a13d6fb"
-why = "Forward the Mac Command modifier and dropped browser files."
+crate = "gpui_platform_web"
+version = "0.3.0"
+sha256 = "2d7d976cfb355527f06b3b5733649b0f0403dbf4187b8fb4c28bd2ce835cf5fa"
+why = "Read the files dropped on the page, and tell the page when its graphics cannot start."

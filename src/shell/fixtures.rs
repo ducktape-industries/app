@@ -50,7 +50,7 @@ pub(crate) fn render_tree_fixture() {
                 cx,
             );
             initialize_rendering(cx);
-            cx.open_window(
+            let opening = cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(Bounds::new(
                         point(px(0.), px(0.)),
@@ -60,14 +60,17 @@ pub(crate) fn render_tree_fixture() {
                     app_id: Some("dev.ducktape.tree-fixture".into()),
                     ..Default::default()
                 },
-                |window, cx| {
+                move |window, cx| {
                     let tree = cx.new(|_| crate::render::ViewTree::new(tree));
                     let frame = cx.new(|_| TreeFixtureFrame { tree });
                     cx.new(|cx| Root::new(frame, window, cx))
                 },
-            )
-            .expect("open fixture window");
-            cx.activate(true);
+            );
+            cx.spawn(async move |cx| {
+                opening.await.expect("open fixture window");
+                cx.update(|cx| cx.activate(true));
+            })
+            .detach();
         });
 }
 

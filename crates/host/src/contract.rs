@@ -149,7 +149,7 @@ pub trait OsServices: Send + Sync + 'static {
     /// `tokio::task::spawn_blocking`).
     fn mint_invite(&self, ask: MintInvite) -> Option<Minted>;
     /// The shell's own file dialogs, where gpui's platform has none (the
-    /// phones: gpui_ios answers its picker and save dialog "not yet
+    /// phones: gpui_platform_ios answers its picker and save dialog "not yet
     /// implemented", gpui-mobile's Android save "cancelled"). `None`, the
     /// default: `file.pick` and `file.save` open gpui's (the desktop).
     fn files(&self) -> Option<&dyn Files> {
@@ -869,7 +869,7 @@ pub struct TextFrame {
 
 /// The keyboard a field asks for: the keys it opens with, and whether what
 /// is typed is a secret, which a phone keeps from suggestions and other
-/// keyboards. The shell tells its OS both (iOS: `ducktape_gpui_ios::ios::set_keyboard`).
+/// keyboards. The shell tells its OS both (iOS: `gpui_platform_ios::ios::set_keyboard`).
 #[cfg(feature = "ui")]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Keyboard {

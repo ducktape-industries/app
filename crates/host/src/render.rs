@@ -908,13 +908,6 @@ struct Scope {
     element: AnyElement,
 }
 
-impl IntoElement for Scope {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for Scope {
     type RequestLayoutState = ();
     type PrepaintState = ();

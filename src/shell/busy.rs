@@ -1,13 +1,16 @@
 //! A launch that finds another copy holding the profile and can't hand over to it: one small
 //! window that says so, with Quit, while the profile's lock is waited on. Once it frees, the
-//! window goes and the launch goes on; a wait that failed says what to do there instead.
+//! launch goes on, and this window goes as the app's own stands; a wait that failed says what to
+//! do there instead.
 
 use super::ink::{self, Ink, Kind};
 use crate::profile::{Busy, Profile};
 use ducktape_host::locale::Tongue;
-use futures::channel::oneshot;
+use futures::StreamExt as _;
+use futures::channel::{mpsc, oneshot};
+use gpui_kit::component::Root;
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, Context, Entity, IntoElement, Render, Window,
+    App, AppContext as _, Context, Entity, IntoElement, Render, Result, Task, Window, WindowHandle,
 };
 
 pub(super) fn wait(busy: Busy, cx: &mut App, then: impl FnOnce(Profile, &mut App) + 'static) {
@@ -29,52 +32,57 @@ fn showing(
     then: impl FnOnce(Profile, &mut App) + 'static,
     cx: &mut App,
 ) {
-    let window = match open(cx) {
-        Ok(window) => Some(window),
-        Err(error) => {
-            tracing::error!(target: "ducktape::app", reason = "busy_window_failed", %error, "waiting for the profile with no window");
-            None
+    let busy = cx.new(|_| BusyView { waits: true });
+    let opening = open(busy.clone(), cx);
+    cx.spawn(async move |cx| {
+        let window = match opening.await {
+            Ok(window) => Some(window),
+            Err(error) => {
+                tracing::error!(target: "ducktape::app", reason = "busy_window_failed", %error, "waiting for the profile with no window");
+                None
+            }
+        };
+        if cfg!(target_os = "macos") {
+            cx.update(|cx| cx.activate(true));
         }
-    };
-    if cfg!(target_os = "macos") {
-        cx.activate(true);
-    }
-    if let Some((window, _)) = window.clone() {
-        cx.defer(move |cx| {
+        if let Some(window) = window {
             let told = window.update(cx, |_, window, _| {
                 super::windows::activate(window, activation.as_deref())
             });
             if let Ok(Err(error)) = told {
                 tracing::warn!(target: "ducktape::app", reason = "activate_failed", %error, "the busy window was not brought to the front");
             }
-        });
-    }
-    cx.spawn(async move |cx| {
-        match waited.await {
-            Ok(profile) => cx.update(|cx| {
-                then(profile, cx);
-                cx.defer(move |cx| {
-                    if let Some((window, _)) = window {
-                        let _ = window.update(cx, |_, window, _| window.remove_window());
-                    }
-                });
-            }),
+        }
+        let profile = match waited.await {
+            Ok(profile) => profile,
             Err(error) => {
                 tracing::error!(target: "ducktape::app", reason = "profile_wait_failed", %error, "the profile's lock was not waited on");
                 cx.update(|cx| match window {
-                    Some((_, busy)) => busy.update(cx, |busy, cx| {
+                    Some(_) => busy.update(cx, |busy, cx| {
                         busy.waits = false;
                         cx.notify();
                     }),
                     None => cx.quit(),
                 });
+                return;
             }
+        };
+        let (stood, mut stands) = mpsc::unbounded();
+        let heard = cx.update(|cx| {
+            let heard = cx.observe_new(move |_: &mut Root, _, _| drop(stood.unbounded_send(())));
+            then(profile, cx);
+            heard
+        });
+        stands.next().await;
+        drop(heard);
+        if let Some(window) = window {
+            let _ = window.update(cx, |_, window, _| window.remove_window());
         }
     })
     .detach();
 }
 
-fn open(cx: &mut App) -> Result<(AnyWindowHandle, Entity<BusyView>), String> {
+fn open(busy: Entity<BusyView>, cx: &mut App) -> Task<Result<WindowHandle<Root>>> {
     use gpui_kit::{Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size};
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
@@ -90,9 +98,7 @@ fn open(cx: &mut App) -> Result<(AnyWindowHandle, Entity<BusyView>), String> {
         app_id: Some("dev.ducktape.app".into()),
         ..Default::default()
     };
-    let busy = cx.new(|_| BusyView { waits: true });
-    let shown = busy.clone();
-    cx.open_window(options, |window, cx| {
+    cx.open_window(options, move |window, cx| {
         window.on_window_should_close(cx, |_, cx| {
             cx.quit();
             true
@@ -100,10 +106,8 @@ fn open(cx: &mut App) -> Result<(AnyWindowHandle, Entity<BusyView>), String> {
         if let Err(error) = super::windows::set_resizable(window, false, None) {
             tracing::warn!(target: "ducktape::app", reason = "set_resizable_failed", %error, "the busy window's size was not fixed");
         }
-        cx.new(|cx| gpui_kit::component::Root::new(shown, window, cx))
+        cx.new(|cx| Root::new(busy, window, cx))
     })
-    .map(|window| (window.into(), busy))
-    .map_err(|error| error.to_string())
 }
 
 struct BusyView {
@@ -191,10 +195,9 @@ mod tests {
         cx.update(|cx| {
             let then = move |_: Profile, cx: &mut App| {
                 going.set(true);
-                let opened = cx.open_window(Default::default(), |_, cx| {
-                    cx.new(|_| BusyView { waits: true })
-                });
-                opened.unwrap();
+                let busy = cx.new(|_| BusyView { waits: true });
+                let opening = open(busy, cx);
+                cx.spawn(async move |_| opening.await.unwrap()).detach();
             };
             let activation = busy.activation().map(str::to_owned);
             showing(activation, waited, then, cx)

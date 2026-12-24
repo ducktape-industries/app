@@ -384,7 +384,7 @@ impl Render for Spin {
                         let fitted = fitted_into(bounds.size);
                         let size = px(f32::from(glyphs.size) * fitted.scale);
                         let baseline = px(f32::from(glyphs.baseline) * fitted.scale);
-                        window.paint_layer(bounds, |window| {
+                        window.paint_layer(|window| {
                             for (at, step) in stamps(&cells, fitted) {
                                 let (face, glyph) = glyphs.ids[step];
                                 let origin = bounds.origin + at + point(px(0.), baseline);

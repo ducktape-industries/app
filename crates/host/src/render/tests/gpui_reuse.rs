@@ -1,5 +1,5 @@
 //! Which cached views gpui draws again, and that what it takes from the last frame is what a fresh
-//! drawing would have been: `vendor/gpui-pre`'s own rules, which the owners of a view's tree stand on.
+//! drawing would have been: `vendor/gpui`'s own rules, which the owners of a view's tree stand on.
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, AnyView, App, AvailableSpace, Context, Entity, FocusHandle, Hsla, MouseButton,
@@ -356,6 +356,29 @@ fn a_view_that_moves_as_one_of_its_texts_changes_its_size_measures_the_others_to
 fn a_view_that_moves_as_it_gains_or_loses_a_text_measures_the_ones_it_has(cx: &mut TestAppContext) {
     moved_as_it_comes_out_otherwise(&["a word", "the rest"], &["a word", "the rest", "more"], cx);
     moved_as_it_comes_out_otherwise(&["a word", "the rest"], &["a word"], cx);
+}
+
+#[gpui_kit::test]
+fn a_window_that_changes_scale_lays_out_anew_what_its_views_had_kept(cx: &mut TestAppContext) {
+    let row = piece(cx, |_, _| boxed(10., 10.).bg(red()));
+    let held = row.clone();
+    let root = piece(cx, move |_, _| {
+        column()
+            .child(boxed(10., 20.))
+            .child(held.clone().retained())
+    });
+    let mut native = open(&root, cx);
+    for scale in [1.5, 1., 2.] {
+        native.update(|window, _| window.set_scale_factor(scale));
+        native.run_until_parked();
+        let drawn = renders([&row], &native);
+        change(&root, &mut native);
+        assert_eq!(renders([&row], &native), drawn);
+        assert_eq!(
+            tops_and_opacities_painted_in(red(), &mut native),
+            [(20., 1.)]
+        );
+    }
 }
 
 #[gpui_kit::test]

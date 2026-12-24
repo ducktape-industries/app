@@ -260,3 +260,70 @@ fn opening_a_dialog_keeps_an_already_latched_list_still(cx: &mut gpui_kit::TestA
     assert_eq!(wide_at(&mut native).1, behind);
     assert!(send(&mut native, Started, 20.) < behind);
 }
+
+#[gpui_kit::test]
+fn a_wheel_over_a_full_field_leaves_the_list_around_it_still(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(gpui_kit::init);
+    let lines = "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight";
+    let field = area(
+        "draft",
+        None,
+        lines,
+        div().w_full().max_h(px(60.)).flex_none().style().clone(),
+    );
+    let mut list = div().w_full().h(px(100.)).flex().flex_col();
+    list.style().overflow.y = Some(gpui_kit::Overflow::Scroll);
+    let row = |at: usize| {
+        let style = div().w_full().h(px(40.)).flex_none().style().clone();
+        container_with_style(&format!("row-{at}"), style, [])
+    };
+    let rows = [field].into_iter().chain((0..6).map(row));
+    let root = container_with_style("list", list.style().clone(), rows);
+    let window = cx.open_window(size(px(200.), px(100.)), |_, _| ViewTree::new(root));
+    let tree = window.root(cx).unwrap();
+    let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+    native.update(crate::render::draw_frame);
+    native.update(|window, cx| {
+        let front = wire::WidgetCommand::CursorFront {
+            target: vec![named_id("list"), named_id("draft")],
+        };
+        tree.update(cx, |tree, cx| {
+            tree.execute_widget_command(front, window, cx)
+        })
+        .unwrap();
+    });
+    native.update(crate::render::draw_frame);
+    let mut notch = |at: f32, by: f32| {
+        native.update(|window, cx| {
+            let event = gpui_kit::ScrollEvent {
+                position: point(px(20.), px(at)),
+                delta: gpui_kit::ScrollDelta::Lines(point(0., by)),
+                ..Default::default()
+            };
+            let _ = window.dispatch_event(event.to_platform_input(), cx);
+            crate::render::draw_frame(window, cx);
+        });
+        native.run_until_parked();
+        native.update(|window, cx| {
+            let fields = &tree.read(cx).fields;
+            let crate::render::inputs::Engine::Area(state) =
+                &fields.values().next().expect("the field").engine
+            else {
+                unreachable!("a growing field is an area")
+            };
+            let list = window
+                .find(crate::render::view_id("row-0"))
+                .bounds()
+                .origin
+                .y;
+            (state.read(cx).scroll_offset().y, list)
+        })
+    };
+    let (_, still) = notch(20., 0.);
+    let (field, list) = notch(20., -1.);
+    assert!(field < px(0.), "the field under the wheel moves");
+    assert_eq!(list, still, "and the list around it does not");
+    let (after, list) = notch(80., -1.);
+    assert_eq!(after, field);
+    assert!(list < still, "beside the field the list moves");
+}

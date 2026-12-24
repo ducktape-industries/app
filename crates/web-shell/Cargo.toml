@@ -33,8 +33,8 @@ noded-client = { path = "../noded-client", features = ["keyscheme"] }
 mldsa.workspace = true
 zeroize.workspace = true
 ducklink.workspace = true
-gpui-kit = { version = "=0.8.1", default-features = false, features = ["component"] }
-gpui-kit-assets = "=0.8.1"
+gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-pre", "component"] }
+gpui-kit-assets = "=1.1.0"
 rt = { package = "ducktape-rt", path = "../rt" }
 abi.workspace = true
 commonware-cryptography.workspace = true

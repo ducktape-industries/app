@@ -1,4 +1,4 @@
-crate = "gpui-pre-wgpu"
-version = "0.3.10"
-sha256 = "ce693915768aae38bf788f245af75aae78e3e1179245860fc80ce831d0a8f74e"
-why = "Share mobile offscreen rendering and support Linux color emoji and accelerated web frames."
+crate = "gpui_renderer_wgpu"
+version = "0.3.0"
+sha256 = "4e18c61ed6fc8c58788a14d847138a601f80e35298c7a51c03e5063624ab1a60"
+why = "Draw what is turned and what moves, show the web view's frames without a copy through the CPU, and set text as on a Mac."

@@ -1,6 +1,6 @@
 //! The iOS launcher's entry. `phone/ios/App.swift`'s `main` calls
 //! [`ducktape_phone_main`] with the app container's Documents and Caches
-//! paths; it never returns: gpui_ios runs `UIApplicationMain` with its own
+//! paths; it never returns: gpui_platform_ios runs `UIApplicationMain` with its own
 //! delegate, and the host starts on the main thread once a window comes.
 //! What iOS starts the app for with no window (a push, a reply typed on a
 //! notice) runs without the host, on the services it installs first.
@@ -52,7 +52,7 @@
 //!   (`ducktape_av::voice`): CallKit's answered call ends with it. Any
 //!   thread.
 //! - `ducktape_phone_over(id, tag)`: the ring or the notice `id` is over, as
-//!   a background push the app delegate (gpui_ios) handed over said, or its
+//!   a background push the app delegate (gpui_platform_ios) handed over said, or its
 //!   network. Main thread for a push, which is answered as it returns; any
 //!   thread else.
 //! - `ducktape_phone_call_failed(id)`: the ring answered here did not open.
@@ -75,11 +75,11 @@
 //!   a file to keep, in the share sheet (`Files.keep`). Any thread (they hand on to the main queue).
 //!
 //! The regular remote-notification token (kind `apns`, the one notices and
-//! ends are pushed to) comes through gpui_ios's delegate hooks, set on the
+//! ends are pushed to) comes through gpui_platform_ios's delegate hooks, set on the
 //! platform before UIKit runs; the launcher asks UIKit to register.
 //!
 //! No `catch_unwind`: the phone profile builds with `panic = "abort"`
-//! (gpui_ios's ObjC entries have no unwind guard, `README.ducktape.md`).
+//! (gpui_platform_ios's ObjC entries have no unwind guard, `README.ducktape.md`).
 #![allow(unsafe_code, reason = "the C ABI entry the Swift launcher calls")]
 
 use crate::os::keeps::KEEPS;
@@ -320,7 +320,7 @@ pub unsafe extern "C" fn ducktape_phone_main(documents: *const c_char, caches: *
     #[cfg(feature = "call")]
     ducktape_av::voice::on_life(call_voice);
     ducktape_av::broadcasts_through(ducktape_av::Broadcaster { pick: broadcast });
-    let platform = ducktape_gpui_ios::IosPlatform::new();
+    let platform = gpui_platform_ios::IosPlatform::new();
     platform.on_remote_notification_token(Box::new(|token| match token {
         Ok(token) => {
             let token: String = token.iter().map(|byte| format!("{byte:02x}")).collect();
@@ -365,7 +365,7 @@ pub extern "C" fn ducktape_phone_swipe_begins(x: f64, y: f64, vx: f64, vy: f64, 
 /// began), `x` points to the right of where it started (negative to the
 /// left), moving `speed` points per second to the right: the screen on
 /// top follows the finger, or at a tab root the tabs do.
-/// gpui_ios hands no gesture of the system's to the app, so Back has no
+/// gpui_platform_ios hands no gesture of the system's to the app, so Back has no
 /// other source on iOS. It ends with [`ducktape_phone_swipe_let_go`] or
 /// [`ducktape_phone_swipe_cancel`].
 #[unsafe(no_mangle)]

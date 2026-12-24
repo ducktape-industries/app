@@ -1,0 +1,5 @@
+crate = "gpui-macros"
+version = "0.3.0"
+until_rust = "1.100"
+sha256 = "162fc413a9240af4af03d54e03eb4d0f27854334243891dbcb53bf4a50662dfe"
+why = "Build with the Rust the app builds with, which has no trim_prefix yet."
