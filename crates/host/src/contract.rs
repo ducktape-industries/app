@@ -961,12 +961,10 @@ pub struct OsFacts {
 /// Values that differ by device and have a measured owner (SPEC §4.5).
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
-    /// Concurrent view loads. Desktop: `available_parallelism`. Phone: 1,
-    /// because one Cranelift compile peaks at 200-315 MB and the phone's
-    /// memory killer is the owner. The browser: `hardwareConcurrency`, its
-    /// runner metering in workers. These are the loads panes wait for: the
-    /// loads of seats no pane holds run one at a time whatever this says,
-    /// since one compile already uses every core.
+    /// Threads that load views: a load holds one while it fetches and reads its code, and leaves
+    /// it to wait for the runner, which says how much it prepares at once. Desktop:
+    /// `available_parallelism`. Phone: 1. The browser: `hardwareConcurrency`. The loads of seats
+    /// no pane holds run one at a time whatever this says.
     pub loaders: usize,
     /// What a roster read does for a program nobody opened (SPEC §4.7).
     /// Read by `View::load`.
@@ -1107,18 +1105,24 @@ pub fn install_runner(runner: Arc<dyn ViewRunner>) {
     );
 }
 
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn test_runner() -> &'static Arc<crate::runner::WasmtimeRunner> {
+    static HERE: OnceLock<Arc<crate::runner::WasmtimeRunner>> = OnceLock::new();
+    HERE.get_or_init(|| {
+        Arc::new(crate::runner::WasmtimeRunner::new(RunnerConfig {
+            signals_based_traps: true,
+            cache_dir: Some(os().dirs().cache.join("view-code")),
+            compile_apart: None,
+        }))
+    })
+}
+
 /// The installed view runner. A test build with none installed runs
 /// each call in place on wasmtime (`WasmtimeRunner::new`).
 pub fn runner() -> &'static Arc<dyn ViewRunner> {
     #[cfg(any(test, feature = "test-support"))]
     {
-        RUNNER.get_or_init(|| {
-            Arc::new(crate::runner::WasmtimeRunner::new(RunnerConfig {
-                signals_based_traps: true,
-                cache_dir: Some(os().dirs().cache.join("view-code")),
-                compile_apart: None,
-            }))
-        })
+        RUNNER.get_or_init(|| test_runner().clone())
     }
     #[cfg(not(any(test, feature = "test-support")))]
     {
@@ -1146,10 +1150,10 @@ pub struct RunnerConfig {
     /// This binary, run as a child ([`crate::runner::COMPILE_APART`]) for
     /// each compile of code that lies in a file ([`Code::file`]): it reads
     /// the code there and lands the compile in `cache_dir` for this process
-    /// to read. A compile's peak (200-315 MB) then leaves with the child,
-    /// where the allocator would keep it here on loader threads that go
-    /// idle. Needs `cache_dir`. `None` compiles in this process (the
-    /// phone), as does code held in memory only.
+    /// to read. A compile's peak (up to 1 GB on 24 cores) then leaves with the child,
+    /// where the allocator would keep it here on threads that go idle.
+    /// Needs `cache_dir`. `None` compiles in this process (the phone), as
+    /// does code held in memory only.
     pub compile_apart: Option<PathBuf>,
 }
 

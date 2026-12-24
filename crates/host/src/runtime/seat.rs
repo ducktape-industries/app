@@ -2,6 +2,8 @@ use super::left::LeftFor;
 use super::*;
 use ducktape_locale::{Both, Phrase, Tongue, phrase};
 use noded_client::words;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::task::Poll;
 
 pub(super) struct Mounted {
     pub(super) instance: u64,
@@ -848,8 +850,16 @@ fn start_a_loader(mut loaders: std::sync::MutexGuard<'_, Loaders>) {
     let spawned = rt::task::worker("view-loader", async {
         let mut ran_for_no_pane = false;
         while let Some((load, for_no_pane)) = next_load(ran_for_no_pane) {
-            ran_for_no_pane = for_no_pane;
-            load.run().await;
+            let waiting = load.until_it_waits_for_code().await;
+            ran_for_no_pane = for_no_pane && waiting.is_none();
+            if let Some(waiting) = waiting {
+                drop(rt::task::spawn(async move {
+                    waiting.await;
+                    if for_no_pane {
+                        the_one_for_no_pane_ended();
+                    }
+                }));
+            }
         }
     });
     let Err(error) = spawned else {
@@ -895,6 +905,14 @@ fn next_load(ran_for_no_pane: bool) -> Option<(Load, bool)> {
         None => loaders.running -= 1,
     }
     load
+}
+
+fn the_one_for_no_pane_ended() {
+    let mut loaders = lock(&LOADING);
+    loaders.one_runs_for_no_pane = false;
+    if !loaders.waiting.is_empty() {
+        start_a_loader(loaders);
+    }
 }
 
 fn first_claimed_else_one_for_no_pane(
@@ -1206,7 +1224,23 @@ fn read_face(load: &Load, timing: &mut LoadTiming, bytes: ViewBytes) -> Read {
 }
 
 impl Load {
-    async fn run(self) {
+    async fn until_it_waits_for_code(self) -> Option<rt::Fut<'static, ()>> {
+        let waits = Arc::new(AtomicBool::new(false));
+        let mut load: Option<rt::Fut<'static, ()>> = Some(Box::pin(self.run(waits.clone())));
+        std::future::poll_fn(move |cx| {
+            let ended = load
+                .as_mut()
+                .is_none_or(|load| load.as_mut().poll(cx).is_ready());
+            match ended {
+                true => Poll::Ready(None),
+                false if waits.load(Ordering::Relaxed) => Poll::Ready(load.take()),
+                false => Poll::Pending,
+            }
+        })
+        .await
+    }
+
+    async fn run(self, waits_for_code: Arc<AtomicBool>) {
         use futures::FutureExt as _;
         use std::panic::AssertUnwindSafe;
         let mut timing = LoadTiming::default();
@@ -1217,9 +1251,10 @@ impl Load {
             self.generation,
             &self.seat,
             &mut timing,
+            &waits_for_code,
         );
         let loaded = AssertUnwindSafe(loading).catch_unwind().await;
-        self.settle(loaded, timing);
+        let _settled = rt::task::blocking(move || self.settle(loaded, timing)).await;
     }
 
     pub(super) fn land(

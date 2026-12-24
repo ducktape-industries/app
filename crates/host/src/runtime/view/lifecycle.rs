@@ -2,6 +2,7 @@ use super::*;
 use crate::contract::Entries;
 use ducktape_locale::{Phrase, Tongue, Words, phrase};
 use noded_client::words;
+use std::sync::atomic::{AtomicBool, Ordering};
 use view_wire::methods::Method as _;
 
 /// Where a replacement's state comes from: in hand (or none), or asked of the drawn view.
@@ -59,6 +60,7 @@ impl View {
         generation: u64,
         mounted: &Arc<Mutex<Mounted>>,
         timing: &mut LoadTiming,
+        waits_for_code: &AtomicBool,
     ) -> Result<Loaded, Unloaded> {
         let before_any_candidate = |failure: Failure| Unloaded {
             hash: None,
@@ -82,6 +84,7 @@ impl View {
                 bytes: &bytes,
                 file: Some((&path, 0)),
             };
+            waits_for_code.store(true, Ordering::Relaxed);
             let (hash, prepared) = Self::prepare(&**runner, code, &shown)
                 .await
                 .map_err(before_any_candidate)?;
@@ -169,6 +172,9 @@ impl View {
             sha2::Sha256::digest(&*view_bytes).into()
         };
         let shown = shown_as(program, &hash);
+        if let Some(components) = &asked_of.components {
+            components.prepares(&blob, &hash);
+        }
         // the bytes are here: the rail and Home list the program by its
         // manifest before any of its code is compiled
         let listing = list_view(program, &asked_of.chain, &view_bytes);
@@ -189,6 +195,7 @@ impl View {
             }
             show(Slot::Compiling(Box::new(listing)));
             let compiled = Instant::now();
+            waits_for_code.store(true, Ordering::Relaxed);
             let runner = crate::contract::runner();
             let code = Self::prepare_hashed(&**runner, hash, view_bytes.code(), &shown).await;
             timing.compile = compiled.elapsed();
@@ -913,7 +920,7 @@ impl View {
     }
 
     /// The view instantiated and mounted; `shown` names it in errors: a
-    /// test's, on the wasmtime runner, which answers at once.
+    /// test's, on the wasmtime runner, its compile waited for.
     #[cfg(test)]
     pub fn from_bytes(
         network: &Network,
@@ -923,11 +930,9 @@ impl View {
     ) -> Result<Self, String> {
         let runner = crate::contract::runner();
         // held until the instance holds the code itself
-        use futures::FutureExt as _;
-        let prepared = Self::prepare(&**runner, Code::of(bytes), shown).now_or_never();
-        let (code, _held) = prepared
-            .ok_or("the runner did not prepare at once")?
-            .map_err(|failure| failure.to_string())?;
+        let prepared = Self::prepare(&**runner, Code::of(bytes), shown);
+        let (code, _held) =
+            futures::executor::block_on(prepared).map_err(|failure| failure.to_string())?;
         let mut view = Self::instantiate(network, program, runner, code, shown)?;
         view.listing = list_view(program, &view.connection.chain, bytes);
         view.init(shown)?;
@@ -946,8 +951,7 @@ impl View {
             let mut timing = LoadTiming::default();
             Self::seated_from(program, 0, &code, program, &connection, &mut timing).await
         };
-        futures::FutureExt::now_or_never(started)
-            .expect("the test's runner answers at once")
+        futures::executor::block_on(started)
             .unwrap_or_else(|failure| panic!("{program}: {failure}"))
     }
 

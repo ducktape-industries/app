@@ -270,7 +270,7 @@ impl JscRunner {
         let fresh = Shared {
             cache: config
                 .cache_dir
-                .map(|dir| Arc::new(CodeDir::open(dir, crate::METERED))),
+                .map(|dir| Arc::new(CodeDir::open(dir, crate::suffix()))),
             code: Codes::default(),
             kept: Mutex::default(),
             wasm: Mutex::new(None),
@@ -382,6 +382,17 @@ impl ViewRunner for JscRunner {
             )?;
             Ok(Prepared { source, hold })
         })
+    }
+
+    fn kept(&self) -> std::collections::BTreeSet<[u8; 32]> {
+        let cache = self.shared.cache.as_deref();
+        cache.map(CodeDir::kept).unwrap_or_default()
+    }
+
+    fn forget(&self, codes: &std::collections::BTreeSet<[u8; 32]>) {
+        if let Some(cache) = &self.shared.cache {
+            cache.forget(codes);
+        }
     }
 
     fn instantiate(&self, hash: [u8; 32], seat: SeatId, entries: Entries, land: Landing) {

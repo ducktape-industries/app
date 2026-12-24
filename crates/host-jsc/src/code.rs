@@ -49,7 +49,10 @@ impl Code {
 }
 
 #[derive(Default)]
-pub(crate) struct Codes(Mutex<HashMap<[u8; 32], Vec<Weak<Code>>>>);
+pub(crate) struct Codes {
+    held: Mutex<HashMap<[u8; 32], Vec<Weak<Code>>>>,
+    metering: Mutex<()>,
+}
 
 fn held_code_for_view_byte_budget(codes: &[Weak<Code>], view_bytes: u64) -> Option<Arc<Code>> {
     codes
@@ -60,6 +63,12 @@ fn held_code_for_view_byte_budget(codes: &[Weak<Code>], view_bytes: u64) -> Opti
 }
 
 impl Codes {
+    fn loaded(&self, hash: &[u8; 32], view_bytes: u64) -> Option<Arc<Code>> {
+        let codes = lock(&self.held);
+        let held = held_code_for_view_byte_budget(codes.get(hash)?, view_bytes)?;
+        (!held.unloaded.load(Ordering::Acquire)).then_some(held)
+    }
+
     pub(crate) fn prepare(
         &self,
         cache: Option<&CodeDir>,
@@ -67,19 +76,15 @@ impl Codes {
         code: &[u8],
         view_bytes: u64,
     ) -> Result<(Arc<Code>, CodeSource), Failure> {
-        let held = lock(&self.0)
-            .get(hash)
-            .and_then(|codes| held_code_for_view_byte_budget(codes, view_bytes));
-        if let Some(held) = held
-            && !held.unloaded.load(Ordering::Acquire)
-        {
-            if let Some(cache) = cache {
-                cache.used(&cache.path().join(&held.name));
-            }
+        if let Some(held) = self.loaded(hash, view_bytes) {
+            return Ok((held, CodeSource::Memory));
+        }
+        let _metering = lock(&self.metering);
+        if let Some(held) = self.loaded(hash, view_bytes) {
             return Ok((held, CodeSource::Memory));
         }
         let (bytes, source) = crate::metered(cache, hash, code, view_bytes)?;
-        let mut kept = lock(&self.0);
+        let mut kept = lock(&self.held);
         kept.retain(|_, codes| {
             codes.retain(|code| code.strong_count() > 0);
             !codes.is_empty()
@@ -99,7 +104,7 @@ impl Codes {
     }
 
     pub(crate) fn held(&self, hash: &[u8; 32]) -> Option<Arc<Code>> {
-        lock(&self.0)
+        lock(&self.held)
             .get(hash)?
             .iter()
             .rev()
@@ -107,7 +112,7 @@ impl Codes {
     }
 
     pub(crate) fn named(&self, name: &str) -> Option<Arc<Code>> {
-        lock(&self.0)
+        lock(&self.held)
             .values()
             .flatten()
             .filter_map(Weak::upgrade)
@@ -136,7 +141,7 @@ mod tests {
         let (hash, budget) = ([7; 32], 4 << 16);
         let file = dir.join(crate::file_name(&hash, budget));
         std::fs::write(&file, b"not wasm").unwrap();
-        let cache = CodeDir::open(dir.clone(), crate::METERED);
+        let cache = CodeDir::open(dir.clone(), crate::suffix());
         let code = wat::parse_str(VIEW).unwrap();
         let codes = Codes::default();
 

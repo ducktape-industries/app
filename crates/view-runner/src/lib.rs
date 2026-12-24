@@ -1,6 +1,7 @@
 //! The view runner's contract: what runs a view's code (wasmtime, JavaScriptCore, the page's own WebAssembly) and how its answers land.
 //! It names no runtime and no window, so every runner builds on every target; the rules each runner keeps are in README.md.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -42,6 +43,10 @@ pub trait ViewRunner: Send + Sync + 'static {
     ) -> Option<Arc<dyn std::any::Any + Send + Sync>> {
         None
     }
+    fn kept(&self) -> BTreeSet<[u8; 32]> {
+        BTreeSet::new()
+    }
+    fn forget(&self, _codes: &BTreeSet<[u8; 32]>) {}
 }
 
 #[derive(Clone, Copy, Debug)]

@@ -1557,15 +1557,16 @@ async fn programs_read(
             Due::Unknown
         }
     };
-    let roles_due = roster.bound().asked_of != Some(asked_of.rev) || *roster.lock() != programs;
-    let roles = if roles_due {
+    let listed_before = roster.codes();
+    let newly_listed = roster.bound().asked_of != Some(asked_of.rev) || *roster.lock() != programs;
+    let roles = if newly_listed {
         let roles =
             crate::backend::views::roles(client, &asked_of.network, &*asked_of.signer()).await;
         Some(roles.map_err(|error| ("roles_unreadable", error))?)
     } else {
         None
     };
-    let renames = match roles_due {
+    let renames = match newly_listed {
         true => {
             let read = crate::backend::views::renames(
                 client,
@@ -1590,8 +1591,28 @@ async fn programs_read(
     super::seat::read_ahead(loads);
     if let Some(components) = &asked_of.components {
         components.keep(roster.kept()).await;
+        if newly_listed {
+            let codes = programs.iter().map(|program| program.code);
+            let listed = listed_before.into_iter().chain(codes).collect();
+            let_go_of_unused(components.clone(), listed);
+        }
     }
     Ok(Some(programs))
+}
+
+fn let_go_of_unused(
+    components: Arc<crate::backend::views::Components>,
+    listed: std::collections::BTreeSet<abi::BlobId>,
+) {
+    let in_use = || crate::backend::views::InUse {
+        open: (networks().iter())
+            .filter_map(|network| Some((network.components()?, network.roster.codes())))
+            .collect(),
+        app: crate::code::modules().collect(),
+    };
+    drop(rt::task::blocking(move || {
+        components.let_go_of_unused(listed, in_use, &**crate::contract::runner())
+    }));
 }
 
 fn list(

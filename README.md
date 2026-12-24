@@ -265,6 +265,13 @@ newest Linux archive of each channel.
   chain and node. A network taken up again lists its programs from that before its node
   answers, and while it cannot be reached; the node's own list takes its place, and only
   a program whose code moved loads again.
+  The code this device keeps, a program's sections, its whole blob and what a runner
+  compiled out of it, stays while a network known here lists the program at that code,
+  whatever its size, and goes by itself once none does (`backend/views/unused.rs`): each
+  time a node's list is read anew, what that list replaced, what a network this device
+  left had, and grammars the app no longer names. A network that cannot be reached keeps
+  the code it last listed, and one whose last list this device does not have keeps every
+  program it has a folder for.
   A roster that can't be read, where none was kept either, is said once, where its
   programs would stand (the middle of the desk, the phone's Home), with its reason
   and **Try again**, and is read again at the next block; until one is, the panes
@@ -465,7 +472,7 @@ earlier one, and when each can go.
 | `crates/found` | `ducktape-found` answers the node in a terminal or one answer per run. Begin with `--found <network> --user <your-name>`; then answer each question at the `--at` it printed with `--answer`, `--answer-env <VARIABLE>` for a secret such as an API key, or `--choose`, which also turns a page or a secret back to another of the ways listed (`--choose ''` lists them again). A page to open is printed, and in a terminal its loopback return is caught on this computer or its code pasted. The founder's key stays in the workspace's wallet; its 24 recovery words print once, on stderr, before the key is used, and a done founding names that wallet and the node's key. A name the node would refuse is asked again. A recoverable stop offers `--restart`, or `--at` with `--open-desk` to leave the greeting behind. |
 | `crates/view-runner` | the contract between the host and what runs a view's code (`ViewRunner`, `ViewInstance`, `Landing`, `Fault`), with no runtime or window in it, so a runner depends on it and not on the host; its README holds the rules every runner keeps, and `ducktape_host::contract` re-exports it |
 | `crates/host-web` | the browser's view runner: that contract over the page's own `WebAssembly` through js-sys, each view metered by `crates/view-meter`, tested in headless Chrome (`crates/host-web/src/page/tests.rs`) |
-| `crates/host/src/backend/views.rs`, `views/kept.rs` | roster → connection-owned components of a program's code (its view, schema, description and the others `Component` names) and verified blobs; what a node last listed, kept on this device |
+| `crates/host/src/backend/views.rs`, `views/kept.rs`, `views/unused.rs` | roster → connection-owned components of a program's code (its view, schema, description and the others `Component` names) and verified blobs; what a node last listed, kept on this device; which code no network known here lists any more, let go |
 | `crates/host/src/backend/session.rs` | the seated key (any `noded_client::Signer`), its frames, preferences |
 | `crates/host/src/backend/live.rs`, `crates/host/src/runtime/kernel/live.rs` | the live session with the node's relay (core's `live-wire`: QUIC, or the websocket) and the `live.*` methods over it |
 | `crates/host/src/runtime/devices.rs` | the views the person let use the camera or microphone, by network and program: a view that draws a camera or microphone piece, or opens a voice call, is asked for once through the consent card (`runtime/consent.rs`), the allow kept in `prefs.json` (`view_devices`) and a refusal not kept, and a grant removed closes what it opened at once |

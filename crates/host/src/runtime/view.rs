@@ -544,9 +544,11 @@ pub fn prepared_on_for_test(
     let code = wat::parse_bytes(code).expect("the test's view parses");
     let view_bytes = usize::try_from(crate::backend::view_bytes()).unwrap_or(usize::MAX);
     let prepared = runner.prepare(hash, Code::of(&code), view_bytes);
-    let prepared = futures::FutureExt::now_or_never(prepared)
-        .expect("the test's runner prepares at once")
-        .expect("the test's code compiles");
+    let prepared = std::thread::scope(|scope| {
+        let ran = scope.spawn(|| futures::executor::block_on(prepared));
+        ran.join().expect("the test's runner prepares")
+    })
+    .expect("the test's code compiles");
     HELD.lock().unwrap().push(prepared.hold);
     hash
 }

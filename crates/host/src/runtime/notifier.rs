@@ -246,11 +246,7 @@ fn start(
 }
 
 /// The notifier `code` carries ([`carried`]), seated, nothing run in it: none when
-/// it carries none, or it does not load, which app.log says. One code
-/// loads at a time ([`loading`]): started on many networks at once, it
-/// is fetched and compiled once, and the rest take it from the caches
-/// (the section cache, the runner's compiled code, which a pane's view of
-/// the same module shares).
+/// it carries none, or it does not load, which app.log says.
 async fn load(
     program: &'static str,
     code: &abi::BlobId,
@@ -258,8 +254,6 @@ async fn load(
     asked_of: &Connection,
 ) -> Option<View> {
     asked_of.client.as_ref()?;
-    let gate = loading(code);
-    let _loading = gate.lock().await;
     let view = match carried(code, bare, asked_of).await {
         Ok(Some(found)) => found,
         Ok(None) => return None,
@@ -268,6 +262,10 @@ async fn load(
             return None;
         }
     };
+    if let Some(components) = &asked_of.components {
+        use sha2::Digest as _;
+        components.prepares(code, &sha2::Sha256::digest(&*view).into());
+    }
     let notifier = View::notifier(program, view.code(), asked_of).await;
     if let Err(reason) = &notifier {
         refused(program, reason);
@@ -318,20 +316,6 @@ fn listing(bytes: &[u8], shown: &str) -> Result<(Listing, Vec<String>), String> 
         ..Listing::default()
     };
     Ok((listing, unknown))
-}
-
-/// The load of `code`'s notifier, one at a time.
-fn loading(code: &abi::BlobId) -> Arc<tokio::sync::Mutex<()>> {
-    type Gates = HashMap<abi::BlobId, std::sync::Weak<tokio::sync::Mutex<()>>>;
-    static GATES: OnceLock<Mutex<Gates>> = OnceLock::new();
-    let mut gates = lock(GATES.get_or_init(Mutex::default));
-    if let Some(gate) = gates.get(code).and_then(std::sync::Weak::upgrade) {
-        return gate;
-    }
-    gates.retain(|_, gate| gate.strong_count() > 0);
-    let gate = Arc::new(tokio::sync::Mutex::new(()));
-    gates.insert(*code, Arc::downgrade(&gate));
-    gate
 }
 
 impl View {

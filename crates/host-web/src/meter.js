@@ -1,19 +1,34 @@
 // A view's code metered off the page's thread: the page starts a module worker on this same file, which loads the page's own bindings and module and runs `meterView`.
+// As many run at once as the computer has cores; the rest wait their turn here.
+
+const waiting = [];
+let running = 0;
 
 export function meterApart(bindings, module, code, limit) {
     return new Promise((resolve, reject) => {
-        const worker = new Worker(import.meta.url, { type: 'module' });
-        const settle = (settled, answer) => {
-            worker.terminate();
-            settled(answer);
+        const start = () => {
+            let worker;
+            const settle = (settled, answer) => {
+                worker?.terminate();
+                running -= 1;
+                settled(answer);
+                waiting.shift()?.();
+            };
+            running += 1;
+            try {
+                worker = new Worker(import.meta.url, { type: 'module' });
+                worker.onerror = event => settle(reject, event.message);
+                worker.onmessageerror = () => settle(reject, 'the metered view could not be read');
+                worker.onmessage = ({ data }) => settle(data instanceof Uint8Array ? resolve : reject, data);
+                worker.postMessage({ bindings, module, code, limit }, [code.buffer]);
+            } catch (error) {
+                settle(reject, String(error));
+            }
         };
-        worker.onerror = event => settle(reject, event.message);
-        worker.onmessageerror = () => settle(reject, 'the metered view could not be read');
-        worker.onmessage = ({ data }) => settle(data instanceof Uint8Array ? resolve : reject, data);
-        try {
-            worker.postMessage({ bindings, module, code, limit }, [code.buffer]);
-        } catch (error) {
-            settle(reject, String(error));
+        if (running < (navigator.hardwareConcurrency || 1)) {
+            start();
+        } else {
+            waiting.push(start);
         }
     });
 }

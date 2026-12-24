@@ -95,9 +95,17 @@ const METERED: &str = ".metered.wasm";
     not(target_os = "ios"),
     allow(dead_code, reason = "the iOS runner's; tested everywhere")
 )]
+fn suffix() -> String {
+    format!("-{}{METERED}", view_meter::VERSION)
+}
+
+#[cfg_attr(
+    not(target_os = "ios"),
+    allow(dead_code, reason = "the iOS runner's; tested everywhere")
+)]
 fn file_name(hash: &[u8; 32], view_bytes: u64) -> String {
     let hex: String = hash.iter().map(|byte| format!("{byte:02x}")).collect();
-    format!("{hex}-{view_bytes}-{}{METERED}", view_meter::VERSION)
+    format!("{hex}-{view_bytes}{}", suffix())
 }
 
 #[cfg_attr(
@@ -112,22 +120,14 @@ fn metered(
 ) -> Result<(Vec<u8>, CodeSource), Failure> {
     let path = cache.map(|dir| dir.path().join(file_name(hash, view_bytes)));
     if let Some(bytes) = path.as_ref().and_then(|path| std::fs::read(path).ok()) {
-        if let (Some(cache), Some(path)) = (cache, &path) {
-            cache.used(path);
-        }
         return Ok((bytes, CodeSource::Disk));
     }
     let metered = view_meter::meter(code, view_bytes).map_err(|refusal| match refusal {
         view_meter::Refusal::Unsupported(what) => Failure::Unsupported(what),
         refusal @ view_meter::Refusal::Memory { .. } => Failure::Runner(refusal.to_string()),
     })?;
-    if let (Some(cache), Some(path)) = (cache, &path) {
-        match CodeDir::write(path, &metered) {
-            Ok(()) => cache.kept(path),
-            Err(error) => {
-                tracing::warn!(target: "ducktape::jsc", reason = "view_code_not_kept", %error);
-            }
-        }
+    if let Some(Err(error)) = path.map(|path| CodeDir::write(&path, &metered)) {
+        tracing::warn!(target: "ducktape::jsc", reason = "view_code_not_kept", %error);
     }
     Ok((metered, CodeSource::Cold))
 }
@@ -150,7 +150,7 @@ mod tests {
         let _gone = std::fs::remove_dir_all(&dir);
         let code = wat::parse_str(VIEW).unwrap();
         let hash = [3; 32];
-        let cache = CodeDir::open(dir.clone(), METERED);
+        let cache = CodeDir::open(dir.clone(), suffix());
         let (cold, source) = metered(Some(&cache), &hash, &code, 4 << 16).unwrap();
         assert_eq!(source, CodeSource::Cold);
         assert_eq!(cold, view_meter::meter(&code, 4 << 16).unwrap());

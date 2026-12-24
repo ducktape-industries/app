@@ -1534,6 +1534,41 @@ fn claimed_loads_run_no_more_at_once_than_the_loaders() {
     );
 }
 
+#[test]
+fn loads_that_wait_for_their_code_hold_no_loader() {
+    let views: Vec<Vec<u8>> = (0..=super::super::loaders())
+        .map(|n| view_declaring(&format!("waits for its code {n}"), "", Tint::None, ""))
+        .collect();
+    let node = FakeNode::new(Vec::new(), Vec::new(), views.clone());
+    let runner = crate::contract::test_runner();
+    let another_compiles = futures::executor::block_on(runner.another_compiles());
+    let mut seats = Vec::new();
+    for (n, view) in views.iter().enumerate() {
+        let seat = Mounted::seat();
+        let generation = {
+            let mut locked = lock(&seat);
+            locked.instance = 7;
+            locked.start()
+        };
+        seats.push(seat.clone());
+        queue(Load {
+            program: intern(&format!("seat-tests-waits-{n}")),
+            seat,
+            generation,
+            asked_of: node.asked_of.clone(),
+            code: Some((blob_id(view), true)),
+        });
+    }
+    for seat in &seats {
+        wait_for_seat(seat, |seat| matches!(seat.slot, Slot::Compiling(_)));
+    }
+    drop(another_compiles);
+    for seat in &seats {
+        wait_for_seat(seat, |seat| !seat.slot.loading());
+        assert!(!matches!(lock(seat).slot, Slot::Failed(..)));
+    }
+}
+
 /// A load a node never answers does not hold the roster read that queued
 /// it: the read returns, and with it the per-block latch
 /// (`deployments_checked`'s `IN_FLIGHT`), so the next block is checked.

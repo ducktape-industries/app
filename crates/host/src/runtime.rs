@@ -244,9 +244,6 @@ pub enum ItemAsked {
     NoAsker,
 }
 
-/// How many view loads run at once, each on a loader thread of its own
-/// (`Limits::loaders`: the desktop one a core, a phone one), so a long
-/// roster waits its turn rather than forking a thread per program.
 fn loaders() -> usize {
     crate::contract::os().limits().loaders
 }

@@ -1,14 +1,18 @@
 //! The wasmtime [`ViewRunner`]: the desktop's and Android's. It compiles a
-//! view's code with Cranelift on the loader thread (`prepare`), once
-//! `view_meter::accepts` takes it (the rule the iOS runner applies too, so
-//! a view runs on every platform or on none), finds the
-//! compiled module by the code's sha256 while anything holds it, and runs
+//! view's code with Cranelift (`prepare`), once `view_meter::accepts` takes it
+//! (the rule the iOS runner applies too, so a view runs on every platform or on
+//! none), finds the compiled module by the code's sha256 while anything holds it, and runs
 //! each instance's calls on the thread that begins them (`new`: each answer
 //! lands on the seat's [`Landing`] before `begin_*` returns) or on a thread
 //! of the instance's own (`with_view_threads`). A call runs until it returns or traps,
 //! or until it has gone on for a whole slice of fuel after a stop ([`until_stopped`]);
 //! `ViewLimits` bounds memory and tables at the `memory.view_bytes`
 //! setting `prepare` was given; a grow past it traps as [`Fault::Memory`].
+//!
+//! One code is compiled once however many ask for it at once: the first to ask
+//! begins it ([`Compiler::made`]) and the rest wait for what it comes to. One code
+//! is compiled at a time, since one compile already runs on every core and each one
+//! beside it adds its whole peak, up to a gigabyte. Neither wait holds a thread.
 //!
 //! Compiled code is kept across launches as one file per code
 //! ([`code_file`]), mapped as it is (`Module::deserialize_file`): clean
@@ -29,7 +33,10 @@ use crate::contract::{
     Code, CodeDir, CodeSource, Describer, Entries, Failure, Fault, FrameBytes, Landed, Landing,
     Prepared, RunnerConfig, SeatId, Unanswered, ViewInstance, ViewRunner,
 };
-use std::collections::HashMap;
+use futures::FutureExt as _;
+use futures::future::{Shared, WeakShared};
+use std::borrow::Cow;
+use std::collections::{BTreeSet, HashMap};
 use std::ffi::OsString;
 use std::io::{Read, Seek};
 use std::path::{Path, PathBuf};
@@ -70,7 +77,12 @@ struct Compiler {
     dir: Option<CodeDir>,
     settings: u64,
     apart: Option<(PathBuf, [OsString; 3])>,
+    making: Mutex<HashMap<[u8; 32], WeakShared<Making>>>,
+    turn: Arc<tokio::sync::Mutex<()>>,
 }
+
+type Made = Result<(Arc<Module>, CodeSource), Failure>;
+type Making = rt::Fut<'static, Made>;
 
 /// The argument that runs this binary as a compile child
 /// ([`compile_child`]), followed by `<signal traps 0|1> <cache dir> <file>
@@ -118,7 +130,11 @@ fn settings(engine: &Engine) -> u64 {
 /// other settings compiled is never looked for.
 fn code_file(dir: &Path, hash: &[u8; 32], settings: u64) -> PathBuf {
     let hash = noded_client::hex::hex_encode(hash);
-    dir.join(format!("{hash}-{settings:016x}{CODE_FILE}"))
+    dir.join(format!("{hash}{}", suffix(settings)))
+}
+
+fn suffix(settings: u64) -> String {
+    format!("-{settings:016x}{CODE_FILE}")
 }
 
 fn mapped(engine: &Engine, file: &Path) -> Option<Module> {
@@ -129,8 +145,8 @@ fn mapped(engine: &Engine, file: &Path) -> Option<Module> {
         // binary writes it ([`keep`]), under the cache dir this user's shell
         // gave, named by the code and the settings ([`code_file`]), whole and
         // renamed into place, never written in place again, so no mapping
-        // changes under a module (a prune unlinks it, which leaves a mapping
-        // whole).
+        // changes under a module (code let go is unlinked, which leaves a
+        // mapping whole).
         unsafe { Module::deserialize_file(engine, file) }
     })
 }
@@ -198,12 +214,16 @@ impl WasmtimeRunner {
             (Some(dir), Some(exe)) => Some((exe, [COMPILE_APART.into(), traps, dir.into()])),
             _ => None,
         };
+        let settings = settings(&engine);
+        let dir = (config.cache_dir).map(|dir| CodeDir::open(dir, suffix(settings)));
         Self {
             compiler: Arc::new(Compiler {
-                settings: settings(&engine),
                 engine,
-                dir: config.cache_dir.map(|dir| CodeDir::open(dir, CODE_FILE)),
+                dir,
+                settings,
                 apart,
+                making: Mutex::default(),
+                turn: Arc::default(),
             }),
             code: Mutex::default(),
             described: Arc::default(),
@@ -213,29 +233,69 @@ impl WasmtimeRunner {
 }
 
 impl Compiler {
-    fn used(&self, hash: &[u8; 32]) {
-        if let Some(dir) = &self.dir {
-            dir.used(&code_file(dir.path(), hash, self.settings));
-        }
+    fn makes(&self, hash: &[u8; 32]) -> bool {
+        lock(&self.making)
+            .get(hash)
+            .is_some_and(|made| made.upgrade().is_some())
     }
 
-    /// Compiles `code` (`hash`) into its file in a child of this binary,
-    /// which reads the code out of the file it lies in, and says whether it
-    /// found the compile there (`Disk`) or compiled it (`Cold`). Code held
-    /// in memory only has no file for a child to read: it is compiled here.
-    /// The child is handed `hash` and compiles only bytes that match it, so
-    /// its exit 1 is this code not compiling: not logged, the compile here
-    /// fails with the reason. A child that fails otherwise (the file changed
-    /// since it was read here, or is gone) is logged, and the compile
-    /// happens here as it did before there was a child.
-    fn compile_apart(&self, hash: [u8; 32], code: Code<'_>) -> Option<CodeSource> {
+    fn made(self: &Arc<Self>, hash: [u8; 32], source: Source) -> rt::Fut<'static, Made> {
+        let (made, joined) = self.making(hash, source);
+        Box::pin(async move {
+            let (module, source) = made.await?;
+            match joined {
+                true => Ok((module, CodeSource::Memory)),
+                false => Ok((module, source)),
+            }
+        })
+    }
+
+    fn making(self: &Arc<Self>, hash: [u8; 32], source: Source) -> (Shared<Making>, bool) {
+        let mut making = lock(&self.making);
+        if let Some(made) = making.get(&hash).and_then(WeakShared::upgrade) {
+            return (made, true);
+        }
+        making.retain(|_, made| made.upgrade().is_some());
+        let made = (Box::pin(self.clone().make(hash, source)) as Making).shared();
+        making.insert(hash, made.downgrade().expect("an unpolled compile"));
+        (made, false)
+    }
+
+    async fn make(self: Arc<Self>, hash: [u8; 32], source: Source) -> Made {
+        let lost = |lost: rt::task::Lost| Failure::Runner(lost.to_string());
+        let compiler = self.clone();
+        let kept = rt::task::blocking(move || compiler.kept(&hash)).await;
+        if let Some(module) = kept.map_err(lost)? {
+            return Ok((Arc::new(module), CodeSource::Disk));
+        }
+        let turn = self.turn.clone().lock_owned().await;
+        rt::task::blocking(move || {
+            let _turn = turn;
+            let (module, source) = self.compiled(hash, &source)?;
+            Ok((Arc::new(module), source))
+        })
+        .await
+        .map_err(lost)?
+    }
+
+    fn kept(&self, hash: &[u8; 32]) -> Option<Module> {
+        let dir = self.dir.as_ref()?;
+        mapped(&self.engine, &code_file(dir.path(), hash, self.settings))
+    }
+
+    fn compile_apart(&self, hash: &[u8; 32], source: &Source) -> Option<CodeSource> {
         let (exe, args) = self.apart.as_ref()?;
-        let (file, offset) = code.file?;
-        let hash = noded_client::hex::hex_encode(&hash);
+        let Source::File {
+            path, offset, len, ..
+        } = source
+        else {
+            return None;
+        };
+        let hash = noded_client::hex::hex_encode(hash);
         let ran = Command::new(exe)
             .args(args)
-            .arg(file)
-            .args([&offset.to_string(), &code.bytes.len().to_string(), &hash])
+            .arg(path)
+            .args([&offset.to_string(), &len.to_string(), &hash])
             .stdin(Stdio::null())
             .output();
         match ran {
@@ -260,37 +320,26 @@ impl Compiler {
         }
     }
 
-    /// `code` (sha256 `hash`) as a module, and where it came from: its file
-    /// mapped (`Disk`), else compiled into its file, by a child where there
-    /// is one, and mapped (`Cold`). With no cache dir, or no file written
-    /// (no room), it is compiled here and held in memory.
-    fn compiled(&self, hash: [u8; 32], code: Code<'_>) -> Result<(Module, CodeSource), Failure> {
+    fn compiled(&self, hash: [u8; 32], source: &Source) -> Result<(Module, CodeSource), Failure> {
         let failed = |error: wasmtime::Error| Failure::Runner(error.to_string());
         let Some(dir) = &self.dir else {
-            return Ok((
-                Module::new(&self.engine, code.bytes).map_err(failed)?,
-                CodeSource::Cold,
-            ));
+            let module = Module::new(&self.engine, source.bytes(&hash)?).map_err(failed)?;
+            return Ok((module, CodeSource::Cold));
         };
-        let file = code_file(dir.path(), &hash, self.settings);
-        if let Some(module) = mapped(&self.engine, &file) {
-            dir.used(&file);
+        if let Some(module) = self.kept(&hash) {
             return Ok((module, CodeSource::Disk));
         }
-        if let Some(source) = self.compile_apart(hash, code) {
-            if let Some(module) = mapped(&self.engine, &file) {
-                dir.kept(&file);
-                return Ok((module, source));
+        if let Some(from) = self.compile_apart(&hash, source) {
+            if let Some(module) = self.kept(&hash) {
+                return Ok((module, from));
             }
-            // the child compiled it and it is still not there (no room, or
-            // the dir not writable): compiled here too
             tracing::warn!(
                 reason = "compile_apart_missed",
                 hash = %noded_client::hex::hex_encode(&hash),
             );
         }
-        let compiled = compile_to(&self.engine, code.bytes, &file).map_err(failed)?;
-        dir.kept(&file);
+        let file = code_file(dir.path(), &hash, self.settings);
+        let compiled = compile_to(&self.engine, &source.bytes(&hash)?, &file).map_err(failed)?;
         let module = match mapped(&self.engine, &file) {
             Some(module) => module,
             // SAFETY: what this engine compiled just now
@@ -305,6 +354,11 @@ impl WasmtimeRunner {
     #[cfg(any(test, feature = "test-support"))]
     pub fn engine(&self) -> &Engine {
         &self.compiler.engine
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn another_compiles(&self) -> tokio::sync::OwnedMutexGuard<()> {
+        self.compiler.turn.clone().lock_owned().await
     }
 }
 
@@ -370,38 +424,21 @@ impl Running {
 }
 
 impl WasmtimeRunner {
-    fn prepare(
-        &self,
-        hash: [u8; 32],
-        code: Code<'_>,
-        view_bytes: usize,
-    ) -> Result<Prepared, Failure> {
-        if let Some((module, bytes)) = lock(&self.code).get_mut(&hash)
-            && let Some(module) = module.upgrade()
-        {
-            *bytes = view_bytes;
-            self.compiler.used(&hash);
-            return Ok(Prepared {
-                source: CodeSource::Memory,
-                hold: module,
-            });
-        }
-        // compiled outside the lock, so unrelated views prepare at once; a
-        // competing compile of the same code adopts the one kept first
-        view_meter::accepts(code.bytes)
-            .map_err(|refusal| Failure::Unsupported(refusal.to_string()))?;
-        let (module, source) = self.compiler.compiled(hash, code)?;
-        let mut kept = lock(&self.code);
-        kept.retain(|_, (module, _)| module.strong_count() > 0);
-        let module = match kept.get(&hash).and_then(|(module, _)| module.upgrade()) {
-            Some(first) => first,
-            None => Arc::new(module),
-        };
-        kept.insert(hash, (Arc::downgrade(&module), view_bytes));
-        Ok(Prepared {
-            source,
-            hold: module,
-        })
+    fn held_in_memory(&self, hash: &[u8; 32], view_bytes: usize) -> Option<Arc<Module>> {
+        let mut code = lock(&self.code);
+        let (module, bytes) = code.get_mut(hash)?;
+        let module = module.upgrade()?;
+        *bytes = view_bytes;
+        Some(module)
+    }
+
+    fn hold(&self, hash: [u8; 32], module: Arc<Module>, view_bytes: usize) -> Arc<Module> {
+        let mut code = lock(&self.code);
+        code.retain(|_, (module, _)| module.strong_count() > 0);
+        let first = code.get(&hash).and_then(|(module, _)| module.upgrade());
+        let module = first.unwrap_or(module);
+        code.insert(hash, (Arc::downgrade(&module), view_bytes));
+        module
     }
 }
 
@@ -412,7 +449,33 @@ impl ViewRunner for WasmtimeRunner {
         code: Code<'a>,
         view_bytes: usize,
     ) -> rt::Fut<'a, Result<Prepared, Failure>> {
-        Box::pin(async move { WasmtimeRunner::prepare(self, hash, code, view_bytes) })
+        Box::pin(async move {
+            if let Some(module) = self.held_in_memory(&hash, view_bytes) {
+                return Ok(Prepared {
+                    source: CodeSource::Memory,
+                    hold: module,
+                });
+            }
+            if !self.compiler.makes(&hash) {
+                view_meter::accepts(code.bytes)
+                    .map_err(|refusal| Failure::Unsupported(refusal.to_string()))?;
+            }
+            let (module, source) = self.compiler.made(hash, Source::of(code)).await?;
+            Ok(Prepared {
+                source,
+                hold: self.hold(hash, module, view_bytes),
+            })
+        })
+    }
+
+    fn kept(&self) -> BTreeSet<[u8; 32]> {
+        (self.compiler.dir.as_ref()).map_or_else(BTreeSet::new, CodeDir::kept)
+    }
+
+    fn forget(&self, codes: &BTreeSet<[u8; 32]>) {
+        if let Some(dir) = &self.compiler.dir {
+            dir.forget(codes);
+        }
     }
 
     fn holds_again(&self) -> bool {
@@ -424,23 +487,15 @@ impl ViewRunner for WasmtimeRunner {
         hash: [u8; 32],
         view_bytes: usize,
     ) -> Option<Arc<dyn std::any::Any + Send + Sync>> {
-        let dir = self.compiler.dir.as_ref()?;
-        let kept = lock(&self.code)
+        self.compiler.dir.as_ref()?;
+        let held = lock(&self.code)
             .get(&hash)
             .and_then(|(module, _)| module.upgrade());
-        if let Some(module) = kept {
+        if let Some(module) = held {
             return Some(module);
         }
-        let file = code_file(dir.path(), &hash, self.compiler.settings);
-        let module = mapped(&self.compiler.engine, &file)?;
-        let mut kept = lock(&self.code);
-        kept.retain(|_, (module, _)| module.strong_count() > 0);
-        let module = match kept.get(&hash).and_then(|(module, _)| module.upgrade()) {
-            Some(first) => first,
-            None => Arc::new(module),
-        };
-        kept.insert(hash, (Arc::downgrade(&module), view_bytes));
-        Some(module)
+        let module = Arc::new(self.compiler.kept(&hash)?);
+        Some(self.hold(hash, module, view_bytes))
     }
 
     fn instantiate(&self, hash: [u8; 32], seat: SeatId, entries: Entries, land: Landing) {
@@ -462,24 +517,21 @@ impl ViewRunner for WasmtimeRunner {
         hash: [u8; 32],
         module: Code<'_>,
     ) -> rt::Fut<'static, Result<Arc<dyn Describer>, Unanswered>> {
-        let source = Source::of(module);
+        let module = self.compiler.bare(hash, module);
         let (compiler, described) = (self.compiler.clone(), self.described.clone());
         Box::pin(async move {
-            rt::task::blocking(move || {
-                let held = lock(&described).get(&hash).and_then(Weak::upgrade);
-                let module = match held {
-                    Some(module) => module,
-                    None => {
-                        let module = Arc::new(compiler.bare(hash, &source)?);
-                        let mut described = lock(&described);
-                        described.retain(|_, held| held.strong_count() > 0);
-                        described.insert(hash, Arc::downgrade(&module));
-                        module
-                    }
-                };
-                Ok(Arc::new(DescribeModule { compiler, module }) as Arc<dyn Describer>)
-            })
-            .await?
+            let held = lock(&described).get(&hash).and_then(Weak::upgrade);
+            let module = match held {
+                Some(module) => module,
+                None => {
+                    let module = module.await?;
+                    let mut described = lock(&described);
+                    described.retain(|_, held| held.strong_count() > 0);
+                    described.insert(hash, Arc::downgrade(&module));
+                    module
+                }
+            };
+            Ok(Arc::new(DescribeModule { compiler, module }) as Arc<dyn Describer>)
         })
     }
 
@@ -488,19 +540,15 @@ impl ViewRunner for WasmtimeRunner {
         hash: [u8; 32],
         module: Code<'_>,
     ) -> rt::Fut<'static, Result<Arc<dyn crate::contract::KeptModule>, Unanswered>> {
-        let source = Source::of(module);
-        let compiler = self.compiler.clone();
+        let module = self.compiler.bare(hash, module);
+        let engine = self.compiler.engine.clone();
         Box::pin(async move {
-            rt::task::blocking(move || {
-                let kept = Kept {
-                    engine: compiler.engine.clone(),
-                    module: compiler.bare(hash, &source)?,
-                    instance: Mutex::default(),
-                };
-                Ok(Arc::new(WasmtimeModule(Arc::new(kept)))
-                    as Arc<dyn crate::contract::KeptModule>)
-            })
-            .await?
+            let kept = Kept {
+                engine,
+                module: module.await?,
+                instance: Mutex::default(),
+            };
+            Ok(Arc::new(WasmtimeModule(Arc::new(kept))) as Arc<dyn crate::contract::KeptModule>)
         })
     }
 
@@ -859,7 +907,7 @@ struct WasmtimeModule(Arc<Kept>);
 /// Its compiled code, and the instance its calls run in, made at the first call and after one that failed.
 struct Kept {
     engine: Engine,
-    module: Module,
+    module: Arc<Module>,
     instance: Mutex<Option<(Store<()>, wasmtime::Instance)>>,
 }
 
@@ -874,34 +922,67 @@ impl crate::contract::KeptModule for WasmtimeModule {
     }
 }
 
-/// An import-free module's bytes, and where they lie when they are a file's, held past the call that lent them.
-struct Source {
-    bytes: Arc<[u8]>,
-    file: Option<(PathBuf, u64)>,
+enum Source {
+    File {
+        path: PathBuf,
+        file: std::fs::File,
+        offset: u64,
+        len: u64,
+    },
+    Held(Arc<[u8]>),
 }
 
 impl Source {
     fn of(code: Code<'_>) -> Self {
-        Self {
-            bytes: Arc::from(code.bytes),
-            file: code.file.map(|(path, at)| (path.to_owned(), at)),
+        let opened = (code.file).and_then(|(path, offset)| {
+            let file = std::fs::File::open(path).ok()?;
+            Some((path.to_owned(), file, offset))
+        });
+        match opened {
+            Some((path, file, offset)) => Self::File {
+                path,
+                file,
+                offset,
+                len: code.bytes.len() as u64,
+            },
+            None => Self::Held(Arc::from(code.bytes)),
         }
     }
 
-    fn code(&self) -> Code<'_> {
-        Code {
-            bytes: &self.bytes,
-            file: (self.file.as_ref()).map(|(path, at)| (path.as_path(), *at)),
+    fn bytes(&self, hash: &[u8; 32]) -> Result<Cow<'_, [u8]>, Failure> {
+        match self {
+            Self::Held(bytes) => Ok(Cow::Borrowed(bytes)),
+            Self::File {
+                path,
+                file,
+                offset,
+                len,
+            } => {
+                let read = read_checked(file, *offset, *len, hash);
+                let said = |error| Failure::Runner(format!("{}: {error}", path.display()));
+                read.map(Cow::Owned).map_err(said)
+            }
         }
     }
 }
 
 impl Compiler {
-    fn bare(&self, hash: [u8; 32], source: &Source) -> Result<Module, Unanswered> {
-        view_meter::accepts(&source.bytes).map_err(|_| Unanswered::Module)?;
-        let (module, _) = self.compiled(hash, source.code())?;
-        let import_free = module.imports().len() == 0;
-        import_free.then_some(module).ok_or(Unanswered::Module)
+    fn bare(
+        self: &Arc<Self>,
+        hash: [u8; 32],
+        module: Code<'_>,
+    ) -> impl Future<Output = Result<Arc<Module>, Unanswered>> + Send + use<> {
+        let (bytes, source) = (Arc::<[u8]>::from(module.bytes), Source::of(module));
+        let compiler = self.clone();
+        async move {
+            let accepted = rt::task::blocking(move || view_meter::accepts(&bytes).is_ok());
+            if !accepted.await? {
+                return Err(Unanswered::Module);
+            }
+            let (module, _) = compiler.made(hash, source).await?;
+            let import_free = module.imports().len() == 0;
+            import_free.then_some(module).ok_or(Unanswered::Module)
+        }
     }
 }
 
@@ -1191,7 +1272,6 @@ fn panic_message(store: &mut Store<HostState>) -> Option<String> {
 /// are not the ones the parent checked (the file changed since): those are
 /// never compiled.
 pub fn compile_child(args: &[OsString]) -> i32 {
-    use sha2::Digest as _;
     let number = |arg: &OsString| -> Option<u64> { arg.to_str()?.parse().ok() };
     let sha256 = |arg: &OsString| -> Option<[u8; 32]> {
         noded_client::hex::hex_decode(arg.to_str()?)
@@ -1216,25 +1296,16 @@ pub fn compile_child(args: &[OsString]) -> i32 {
         );
         return 2;
     };
-    let code = match read_at(file, offset, len) {
+    let read = (std::fs::File::open(file).map_err(|error| error.to_string()))
+        .and_then(|file| read_checked(&file, offset, len, &checked));
+    let code = match read {
         Ok(code) => code,
         Err(error) => {
             eprintln!("{}: {error}", file.display());
             return 2;
         }
     };
-    let hash: [u8; 32] = sha2::Sha256::digest(&code).into();
-    if hash != checked {
-        let hex = noded_client::hex::hex_encode;
-        eprintln!(
-            "{}: the {len} bytes from {offset} on have sha256 {}, not the {} the parent checked: the file changed after the parent read it",
-            file.display(),
-            hex(&hash),
-            hex(&checked),
-        );
-        return 2;
-    }
-    match compile_into(traps, dir.into(), &hash, &code) {
+    match compile_into(traps, dir.into(), &checked, &code) {
         Ok(CodeSource::Disk) => print!("disk"),
         Ok(_) => print!("cold"),
         Err((exit, error)) => {
@@ -1245,11 +1316,30 @@ pub fn compile_child(args: &[OsString]) -> i32 {
     0
 }
 
+fn read_checked(
+    file: &std::fs::File,
+    offset: u64,
+    len: u64,
+    hash: &[u8; 32],
+) -> Result<Vec<u8>, String> {
+    use sha2::Digest as _;
+    let code = read_at(file, offset, len).map_err(|error| error.to_string())?;
+    let read: [u8; 32] = sha2::Sha256::digest(&code).into();
+    let hex = noded_client::hex::hex_encode;
+    match read == *hash {
+        true => Ok(code),
+        false => Err(format!(
+            "the {len} bytes from {offset} on have sha256 {}, not the {} the parent checked: the file changed after the parent read it",
+            hex(&read),
+            hex(hash),
+        )),
+    }
+}
+
 /// The `len` bytes of `file` from `offset` on: the code a compile child
 /// compiles, read where its parent found it (a section of a program's blob
 /// in the cache), so the parent never copies it to the child.
-fn read_at(file: &Path, offset: u64, len: u64) -> std::io::Result<Vec<u8>> {
-    let mut file = std::fs::File::open(file)?;
+fn read_at(mut file: &std::fs::File, offset: u64, len: u64) -> std::io::Result<Vec<u8>> {
     file.seek(std::io::SeekFrom::Start(offset))?;
     let mut code = Vec::new();
     file.take(len).read_to_end(&mut code)?;
@@ -1298,6 +1388,15 @@ mod tests {
 
     mod seating;
 
+    fn prepared(
+        runner: &WasmtimeRunner,
+        hash: [u8; 32],
+        code: &[u8],
+        view_bytes: usize,
+    ) -> Result<Prepared, Failure> {
+        futures::executor::block_on(runner.prepare(hash, Code::of(code), view_bytes))
+    }
+
     const PAGE: usize = 65_536;
 
     /// The child's compile is the one this process maps: it builds its
@@ -1319,8 +1418,9 @@ mod tests {
         let blob = dir.path().join("blob");
         let child = |code: &[u8]| {
             std::fs::write(&blob, [&b"before"[..], code, b"after"].concat()).unwrap();
+            let file = std::fs::File::open(&blob).unwrap();
             let code =
-                read_at(&blob, 6, code.len() as u64).map_err(|error| (2, error.to_string()))?;
+                read_at(&file, 6, code.len() as u64).map_err(|error| (2, error.to_string()))?;
             compile_into(
                 true,
                 dir.path().into(),
@@ -1331,7 +1431,8 @@ mod tests {
         assert!(matches!(child(&code), Ok(CodeSource::Cold)));
         assert!(matches!(child(&code), Ok(CodeSource::Disk)));
         assert!(matches!(child(b"not wasm"), Err((1, _))));
-        let short = read_at(&blob, 6, 1 << 20).expect_err("past the file's end");
+        let short = read_at(&std::fs::File::open(&blob).unwrap(), 6, 1 << 20)
+            .expect_err("past the file's end");
         assert!(
             short.to_string().contains("1048576 bytes from 6 on"),
             "{short}"
@@ -1342,9 +1443,7 @@ mod tests {
             compile_apart: None,
         });
         let hash = sha2::Sha256::digest(&code).into();
-        let prepared = runner
-            .prepare(hash, Code::of(&code), PAGE)
-            .expect("prepares");
+        let prepared = prepared(&runner, hash, &code, PAGE).expect("prepares");
         assert!(matches!(prepared.source, CodeSource::Disk));
     }
 
@@ -1368,40 +1467,99 @@ mod tests {
         }
     }
 
+    fn a_view(answers: u32) -> Vec<u8> {
+        wat::parse_str(format!(
+            r#"(module
+            (memory (export "memory") 1)
+            (func (export "alloc") (param i32) (result i32) i32.const {answers}))"#
+        ))
+        .expect("parses")
+    }
+
     #[test]
-    fn code_kept_past_the_limit_drops_the_least_used_while_the_runner_runs() {
+    fn one_code_asked_for_by_many_at_once_is_compiled_once() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let runner = WasmtimeRunner::new(RunnerConfig {
+            signals_based_traps: true,
+            cache_dir: Some(dir.path().join("view-code")),
+            compile_apart: Some(dir.path().join("no-such-binary")),
+        });
+        let (hash, code) = ([21; 32], a_view(64));
+        let another_compiles = (runner.compiler.turn.clone().try_lock_owned()).expect("idle");
+        let mut asked: Vec<_> = (0..24)
+            .map(|_| ViewRunner::prepare(&runner, hash, Code::of(&code), PAGE))
+            .collect();
+        for prepared in &mut asked {
+            assert!(prepared.as_mut().now_or_never().is_none());
+        }
+        assert_eq!(lock(&runner.compiler.making).len(), 1);
+        drop(another_compiles);
+        let prepared = futures::executor::block_on(futures::future::join_all(asked));
+        let prepared: Vec<_> = (prepared.into_iter())
+            .map(|prepared| prepared.expect("prepares"))
+            .collect();
+        let compiles = prepared
+            .iter()
+            .filter(|prepared| prepared.source == CodeSource::Cold);
+        assert_eq!(compiles.count(), 1);
+        let first = &prepared[0].hold;
+        assert!((prepared.iter()).all(|prepared| Arc::ptr_eq(&prepared.hold, first)));
+    }
+
+    #[test]
+    fn a_compile_that_fails_ends_everyone_who_waits_for_it_and_is_not_kept() {
         use sha2::Digest as _;
         let dir = tempfile::tempdir().expect("tempdir");
         let runner = WasmtimeRunner::new(RunnerConfig {
             signals_based_traps: true,
-            cache_dir: Some(dir.path().into()),
+            cache_dir: None,
             compile_apart: None,
         });
-        let module = |n: u32| {
-            wat::parse_str(format!(
-                r#"(module
-                (memory (export "memory") 1)
-                (func (export "alloc") (param i32) (result i32) i32.const {n}))"#
-            ))
-            .expect("parses")
+        let code = a_view(64);
+        let hash = sha2::Sha256::digest(&code).into();
+        let file = dir.path().join("view.wasm");
+        std::fs::write(&file, &code).expect("write");
+        let in_the_file = Code {
+            bytes: &code,
+            file: Some((&file, 0)),
         };
-        let prepare = |code: &[u8]| {
-            let hash: [u8; 32] = sha2::Sha256::digest(code).into();
-            runner
-                .prepare(hash, Code::of(code), PAGE)
-                .expect("prepares");
-            code_file(dir.path(), &hash, runner.compiler.settings)
+        let another_compiles = (runner.compiler.turn.clone().try_lock_owned()).expect("idle");
+        let mut asked: Vec<_> = (0..3)
+            .map(|_| ViewRunner::prepare(&runner, hash, in_the_file, PAGE))
+            .collect();
+        for prepared in &mut asked {
+            assert!(prepared.as_mut().now_or_never().is_none());
+        }
+        std::fs::write(&file, a_view(128)).expect("write");
+        drop(another_compiles);
+        for ended in futures::executor::block_on(futures::future::join_all(asked)) {
+            let Err(Failure::Runner(why)) = ended else {
+                panic!("other bytes were prepared as this code");
+            };
+            assert!(why.contains("the file changed"), "{why}");
+        }
+        assert!(prepared(&runner, hash, &code, PAGE).is_ok());
+    }
+
+    #[test]
+    fn code_already_compiled_is_prepared_while_other_code_compiles() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let runner = || {
+            WasmtimeRunner::new(RunnerConfig {
+                signals_based_traps: true,
+                cache_dir: Some(dir.path().into()),
+                compile_apart: None,
+            })
         };
-        let first = prepare(&module(1));
-        let bytes = std::fs::metadata(&first).expect("kept").len();
-        let kept = runner.compiler.dir.as_ref().expect("a code dir");
-        kept.limit_for_test(bytes * 5 / 2);
-        let second = prepare(&module(2));
-        prepare(&module(1));
-        let third = prepare(&module(3));
-        assert!(first.exists(), "used after the second");
-        assert!(!second.exists(), "used least recently");
-        assert!(third.exists(), "kept last");
+        let (kept, new) = (a_view(64), a_view(128));
+        prepared(&runner(), [23; 32], &kept, PAGE).expect("compiles");
+        let runner = runner();
+        let _another_compiles = (runner.compiler.turn.clone().try_lock_owned()).expect("idle");
+        let mut waiting = ViewRunner::prepare(&runner, [24; 32], Code::of(&new), PAGE);
+        assert!(waiting.as_mut().now_or_never().is_none());
+        let ready = prepared(&runner, [23; 32], &kept, PAGE).expect("maps");
+        assert_eq!(ready.source, CodeSource::Disk);
+        assert!(waiting.as_mut().now_or_never().is_none());
     }
 
     /// Compiled code is kept as a file of its own, named by the code and
@@ -1431,34 +1589,27 @@ mod tests {
         let (here, other) = (runner(true), runner(false));
         let file = code_file(dir.path(), &hash, here.compiler.settings);
         assert_eq!(
-            here.prepare(hash, Code::of(&code), PAGE)
-                .expect("compiles")
-                .source,
+            prepared(&here, hash, &code, PAGE).expect("compiles").source,
             CodeSource::Cold
         );
         assert!(file.exists(), "kept as its own file");
         // a later launch: nothing in memory, the file mapped
         assert_eq!(
-            runner(true)
-                .prepare(hash, Code::of(&code), PAGE)
+            prepared(&runner(true), hash, &code, PAGE)
                 .expect("maps")
                 .source,
             CodeSource::Disk
         );
         // another engine's code under this engine's name
         assert_ne!(here.compiler.settings, other.compiler.settings);
-        let _ = other
-            .prepare(hash, Code::of(&code), PAGE)
-            .expect("compiles");
+        let _ = prepared(&other, hash, &code, PAGE).expect("compiles");
         std::fs::copy(code_file(dir.path(), &hash, other.compiler.settings), &file)
             .expect("copies");
         assert!(
             mapped(&here.compiler.engine, &file).is_none(),
             "refused, not run"
         );
-        let again = runner(true)
-            .prepare(hash, Code::of(&code), PAGE)
-            .expect("compiles");
+        let again = prepared(&runner(true), hash, &code, PAGE).expect("compiles");
         assert_eq!(again.source, CodeSource::Cold);
         assert!(
             mapped(&here.compiler.engine, &file).is_some(),
@@ -1580,13 +1731,13 @@ mod tests {
             (func (export "restore") (param i32 i32) (result i64) i64.const 0))"#
         );
         let hash = [7; 32];
-        let _held = runner
-            .prepare(
-                hash,
-                Code::of(&wat::parse_str(&code).expect("parses")),
-                4 * PAGE,
-            )
-            .expect("compiles");
+        let _held = prepared(
+            &runner,
+            hash,
+            &wat::parse_str(&code).expect("parses"),
+            4 * PAGE,
+        )
+        .expect("compiles");
         let (land, landing) = Landing::channel();
         runner.instantiate(hash, SeatId("grow-past-maximum", 0), Entries::View, land);
         let Ok(Landed::Seated(mut instance)) = landing.try_recv() else {
@@ -1651,9 +1802,7 @@ mod tests {
             let meter = view_meter::accepts(&code);
             assert_eq!(meter.is_ok(), takes, "the meter on {what}: {meter:?}");
             assert_eq!(
-                runner
-                    .prepare([nth as u8; 32], Code::of(&code), 4 * PAGE)
-                    .err(),
+                prepared(&runner, [nth as u8; 32], &code, 4 * PAGE).err(),
                 meter
                     .err()
                     .map(|refusal| Failure::Unsupported(refusal.to_string())),
@@ -1750,11 +1899,7 @@ mod tests {
             (func (export "restore") (param i32 i32) (result i64) i64.const 0))"#;
         let hash = [8; 32];
         let code = wat::parse_str(code).expect("parses");
-        let prepare = || {
-            runner
-                .prepare(hash, Code::of(&code), 4 * PAGE)
-                .expect("compiles")
-        };
+        let prepare = || prepared(&runner, hash, &code, 4 * PAGE).expect("compiles");
         let seat = || {
             let (land, landing) = Landing::channel();
             runner.instantiate(hash, SeatId("code-freed", 0), Entries::View, land);
@@ -1799,9 +1944,7 @@ mod tests {
             (func (export "tick") (param i32 i32) (result i64) i64.const 0))"#;
         let hash = [9; 32];
         let code = wat::parse_str(code).expect("parses");
-        let _held = runner
-            .prepare(hash, Code::of(&code), 4 * PAGE)
-            .expect("compiles");
+        let _held = prepared(&runner, hash, &code, 4 * PAGE).expect("compiles");
         let (land, landing) = Landing::channel();
         runner.instantiate(hash, SeatId("headless", 0), Entries::View, land);
         let Ok(Landed::Seated(mut instance)) = landing.try_recv() else {
@@ -1828,9 +1971,7 @@ mod tests {
         let code =
             wat::parse_str(view_runner::testing::VIEW_CARRYING_ITS_NOTIFIER).expect("parses");
         let hash = [10; 32];
-        let _held = runner
-            .prepare(hash, Code::of(&code), 4 * PAGE)
-            .expect("compiles");
+        let _held = prepared(&runner, hash, &code, 4 * PAGE).expect("compiles");
         for (entries, ran) in [(Entries::View, b"vv"), (Entries::Notifier, b"nn")] {
             let (land, landing) = Landing::channel();
             runner.instantiate(hash, SeatId("carrying", 0), entries, land);

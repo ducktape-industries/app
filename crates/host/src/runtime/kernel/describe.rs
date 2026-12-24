@@ -218,6 +218,7 @@ async fn module(
         };
         let read = rt::task::blocking(move || {
             let hash: [u8; 32] = sha2::Sha256::digest(section.code().bytes).into();
+            components.prepares(&code, &hash);
             (hash, section)
         });
         let (hash, section) = read

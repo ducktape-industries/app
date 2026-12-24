@@ -1,34 +1,25 @@
-//! The folder a runner keeps prepared code in across launches: under a size, the file used longest ago dropped first.
-//! A runner names each file by everything its content depends on, so code another build prepared is never looked for and goes as unused.
+//! The folder a runner keeps prepared code in across launches: one file per code, its name the code's sha256 and everything else its content depends on.
+//! Nothing goes by size or by age. The host says which code nothing on this device asks for any more (`forget`), and what another build prepared goes as the folder opens.
 //! A file is written beside its place and locked until it is moved there, so what is neither code nor locked was left by a process that ended.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeSet;
 use std::fs::TryLockError;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::SystemTime;
-
-const LIMIT: u64 = 512 << 20;
 
 pub struct CodeDir {
     path: PathBuf,
-    ledger: Mutex<Ledger>,
+    suffix: String,
 }
 
 impl CodeDir {
-    /// The folder `path`, whose code files end in `suffix`.
-    pub fn open(path: PathBuf, suffix: &str) -> Self {
-        let mut ledger = Ledger::new(LIMIT);
-        let gone = scanned(&path, suffix, &mut ledger);
+    pub fn open(path: PathBuf, suffix: String) -> Self {
+        let gone = left_behind(&path, &suffix);
         let _upkeep = std::thread::Builder::new()
             .name("view-cache-upkeep".into())
             .spawn(move || removed(gone));
-        Self {
-            path,
-            ledger: Mutex::new(ledger),
-        }
+        Self { path, suffix }
     }
 
     pub fn path(&self) -> &Path {
@@ -54,87 +45,32 @@ impl CodeDir {
         written
     }
 
-    pub fn used(&self, file: &Path) {
-        self.ledger().used(file);
-        let _touched = std::fs::File::options()
-            .write(true)
-            .open(file)
-            .and_then(|file| file.set_modified(SystemTime::now()));
+    pub fn kept(&self) -> BTreeSet<[u8; 32]> {
+        (self.files()).map(|(hash, _)| hash).collect()
     }
 
-    pub fn kept(&self, file: &Path) {
-        let Ok(meta) = std::fs::metadata(file) else {
-            return;
-        };
-        let gone = self.ledger().kept(file.to_owned(), meta.len());
-        removed(gone);
+    pub fn forget(&self, codes: &BTreeSet<[u8; 32]>) {
+        let forgotten = self.files().filter(|(hash, _)| codes.contains(hash));
+        removed(forgotten.map(|(_, file)| file));
     }
 
-    #[cfg(feature = "test-support")]
-    pub fn limit_for_test(&self, bytes: u64) {
-        self.ledger().limit = bytes;
-    }
-
-    fn ledger(&self) -> MutexGuard<'_, Ledger> {
-        self.ledger.lock().unwrap_or_else(PoisonError::into_inner)
+    fn files(&self) -> impl Iterator<Item = ([u8; 32], PathBuf)> {
+        entries(&self.path).filter_map(|path| Some((code_of(&path, &self.suffix)?, path)))
     }
 }
 
-/// The cache dir's code files in the order they were last used, each with its bytes.
-struct Ledger {
-    limit: u64,
-    bytes: u64,
-    turns: u64,
-    by_use: BTreeMap<u64, (PathBuf, u64)>,
-    turn_of: HashMap<PathBuf, u64>,
+fn entries(dir: &Path) -> impl Iterator<Item = PathBuf> + use<> {
+    let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
+    entries.map(|entry| entry.path())
 }
 
-impl Ledger {
-    fn new(limit: u64) -> Self {
-        Self {
-            limit,
-            bytes: 0,
-            turns: 0,
-            by_use: BTreeMap::new(),
-            turn_of: HashMap::new(),
-        }
+fn code_of(path: &Path, suffix: &str) -> Option<[u8; 32]> {
+    let named = path.file_name()?.to_str()?.strip_suffix(suffix)?;
+    let mut hash = [0; 32];
+    for (at, byte) in hash.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(named.get(at * 2..at * 2 + 2)?, 16).ok()?;
     }
-
-    fn used(&mut self, file: &Path) {
-        let Some(turn) = self.turn_of.get(file).copied() else {
-            return;
-        };
-        if let Some(entry) = self.by_use.remove(&turn) {
-            self.turns += 1;
-            self.turn_of.insert(file.to_owned(), self.turns);
-            self.by_use.insert(self.turns, entry);
-        }
-    }
-
-    fn kept(&mut self, file: PathBuf, bytes: u64) -> Vec<PathBuf> {
-        let before = self.turn_of.remove(&file);
-        if let Some((_, was)) = before.and_then(|turn| self.by_use.remove(&turn)) {
-            self.bytes -= was;
-        }
-        self.turns += 1;
-        self.turn_of.insert(file.clone(), self.turns);
-        self.by_use.insert(self.turns, (file, bytes));
-        self.bytes += bytes;
-        let mut gone = Vec::new();
-        while self.bytes > self.limit {
-            let newest_alone = self.by_use.len() <= 1;
-            if newest_alone {
-                break;
-            }
-            let Some((_, (file, bytes))) = self.by_use.pop_first() else {
-                break;
-            };
-            self.turn_of.remove(&file);
-            self.bytes -= bytes;
-            gone.push(file);
-        }
-        gone
-    }
+    Some(hash)
 }
 
 fn being_written(path: &Path) -> bool {
@@ -142,27 +78,16 @@ fn being_written(path: &Path) -> bool {
         .is_ok_and(|file| matches!(file.try_lock(), Err(TryLockError::WouldBlock)))
 }
 
-fn scanned(dir: &Path, suffix: &str, ledger: &mut Ledger) -> Vec<PathBuf> {
-    let (mut code, mut gone) = (Vec::new(), Vec::new());
-    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-        let (path, Ok(meta)) = (entry.path(), entry.metadata()) else {
-            continue;
-        };
-        let ours = path.to_string_lossy().ends_with(suffix);
-        if ours && meta.is_file() {
-            code.push((meta.modified().ok(), meta.len(), path));
-        } else if !being_written(&path) {
-            gone.push(path);
-        }
-    }
-    code.sort_by_key(|(used, ..)| *used);
-    for (_, bytes, path) in code {
-        gone.extend(ledger.kept(path, bytes));
-    }
-    gone
+fn left_behind(dir: &Path, suffix: &str) -> Vec<PathBuf> {
+    entries(dir)
+        .filter(|path| {
+            let ours = code_of(path, suffix).is_some() && path.is_file();
+            !ours && !being_written(path)
+        })
+        .collect()
 }
 
-fn removed(paths: Vec<PathBuf>) {
+fn removed(paths: impl IntoIterator<Item = PathBuf>) {
     for path in paths {
         let _ = match path.is_dir() {
             true => std::fs::remove_dir_all(&path),
@@ -174,40 +99,49 @@ fn removed(paths: Vec<PathBuf>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
+
+    const SUFFIX: &str = "-7.cwasm";
+
+    fn named(code: u8, suffix: &str) -> String {
+        format!("{}{suffix}", format!("{code:02x}").repeat(32))
+    }
 
     #[test]
-    fn upkeep_drops_the_least_used_code_and_what_nobody_writes_any_more() {
+    fn what_another_build_prepared_and_what_nobody_writes_any_more_goes() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let hours_ago = |hours: u64| SystemTime::now() - Duration::from_secs(hours * 3600);
-        let file = |path: &Path, bytes: usize, at: SystemTime| {
-            std::fs::write(path, vec![0; bytes]).expect("write");
-            std::fs::File::options()
-                .write(true)
-                .open(path)
-                .and_then(|file| file.set_modified(at))
-                .expect("touch");
-        };
         let at = |name: &str| dir.path().join(name);
-        file(&at("old.cwasm"), 10, hours_ago(9));
-        file(&at("new.cwasm"), 10, hours_ago(1));
+        let (ours, theirs) = (at(&named(1, SUFFIX)), at(&named(1, "-6.cwasm")));
         let (left, live) = (at("new.1-0.partial"), at("now.1-0.partial"));
-        file(&left, 1, SystemTime::now());
-        file(&live, 1, hours_ago(9));
+        for file in [&ours, &theirs, &left, &live] {
+            std::fs::write(file, b"code").expect("write");
+        }
         let writer = std::fs::File::open(&live).expect("the write in hand");
         writer.lock().expect("held");
         let modules = at("modules").join("wasmtime-46.0.3");
         std::fs::create_dir_all(&modules).expect("dirs");
-        file(&modules.join("code"), 1, hours_ago(9));
-        std::fs::File::open(at("modules"))
-            .and_then(|dir| dir.set_modified(hours_ago(9)))
-            .expect("touch");
-        removed(scanned(dir.path(), ".cwasm", &mut Ledger::new(15)));
-        assert!(!at("old.cwasm").exists());
-        assert!(at("new.cwasm").exists());
-        assert!(!left.exists());
+        std::fs::write(modules.join("code"), b"code").expect("write");
+        removed(left_behind(dir.path(), SUFFIX));
+        assert!(ours.exists());
         assert!(live.exists());
-        assert!(!at("modules").exists());
+        for gone in [theirs, left, at("modules")] {
+            assert!(!gone.exists(), "{} was kept", gone.display());
+        }
+    }
+
+    #[test]
+    fn code_goes_when_it_is_forgotten_and_never_by_its_size() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let kept = CodeDir::open(dir.path().into(), SUFFIX.into());
+        let file = |code: u8| dir.path().join(named(code, SUFFIX));
+        for code in 1..=3 {
+            CodeDir::write(&file(code), b"code").expect("written");
+            let large = std::fs::File::options().write(true).open(file(code));
+            large.and_then(|file| file.set_len(1 << 30)).expect("grown");
+        }
+        assert_eq!(kept.kept(), BTreeSet::from([[1; 32], [2; 32], [3; 32]]));
+        kept.forget(&BTreeSet::from([[2; 32], [9; 32]]));
+        assert_eq!(kept.kept(), BTreeSet::from([[1; 32], [3; 32]]));
+        assert!(!file(2).exists());
     }
 
     #[test]

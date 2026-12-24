@@ -17,12 +17,10 @@ pub struct Components {
 
 impl Components {
     pub fn new(client: RpcClient, chain: &str, verified: bool) -> Self {
-        use sha2::Digest as _;
-        let authority = abi::encode(&(chain, client.endpoint()));
-        let namespace = abi::hex(&sha2::Sha256::digest(authority));
+        let root = super::unused::root_of(chain, client.endpoint());
         Self {
             client,
-            root: super::super::dirs().cache.join("sections").join(namespace),
+            root,
             verified,
             layouts: Mutex::new(BTreeMap::new()),
             reads: Mutex::new(BTreeMap::new()),

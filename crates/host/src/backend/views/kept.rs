@@ -6,6 +6,7 @@ use crate::backend::blobs;
 use borsh::{BorshDeserialize, BorshSerialize};
 use noded_client::fs::Change;
 use programs::SectionLayout;
+use std::path::Path;
 use std::sync::Arc;
 
 /// The programs a node listed, and what the app read beside them.
@@ -25,6 +26,15 @@ struct Record {
 
 const FILE: &str = "listed";
 
+fn record_in(root: &Path) -> Option<Record> {
+    let kept = crate::contract::os().disk().read(&root.join(FILE));
+    abi::decode(&kept.ok().flatten()?).ok()
+}
+
+pub(super) fn listed_in(root: &Path) -> Option<Kept> {
+    Some(record_in(root)?.listed)
+}
+
 impl Components {
     pub async fn keep(&self, listed: Kept) {
         let layouts = self.layouts_now();
@@ -40,11 +50,8 @@ impl Components {
     }
 
     pub async fn recall(&self) -> Option<Kept> {
-        let path = self.root().join(FILE);
-        let record = blobs::blocking(move || {
-            let kept = crate::contract::os().disk().read(&path).ok().flatten();
-            Ok(kept.and_then(|kept| abi::decode::<Record>(&kept).ok()))
-        });
+        let root = self.root().to_owned();
+        let record = blobs::blocking(move || Ok(record_in(&root)));
         let Record { listed, layouts } = record.await.ok().flatten()?;
         self.take_layouts(layouts);
         Some(listed)

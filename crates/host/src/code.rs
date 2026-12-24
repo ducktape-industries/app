@@ -48,6 +48,10 @@ fn index() -> &'static HashMap<String, abi::BlobId> {
     INDEX.get_or_init(|| read_index(include_str!("code/grammars.json")))
 }
 
+pub(crate) fn modules() -> impl Iterator<Item = abi::BlobId> {
+    index().values().copied()
+}
+
 fn read_index(json: &str) -> HashMap<String, abi::BlobId> {
     let index: Index = serde_json::from_str(json).expect("the grammar index the app carries");
     let mut named = HashMap::new();
@@ -104,6 +108,7 @@ async fn made<F: Future<Output = Result<blobs::Blob, Fetch>>>(
             Err(_) => return Err(Ok(Read::Plain)),
         };
         let hash: [u8; 32] = sha2::Sha256::digest(&*blob).into();
+        crate::backend::views::app_prepares(&id, &hash);
         let module = crate::contract::runner().module(hash, blob.code()).await;
         module.map_err(|unanswered| Ok(undrawn(unanswered)))
     })

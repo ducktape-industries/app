@@ -41,7 +41,7 @@ fn the_thread_keeps_the_module_and_answers_on_the_same_landing() {
     let code = wat::parse_str(view_runner::testing::VIEW_CARRYING_ITS_NOTIFIER).unwrap();
     let hash = [1; 32];
     for (entries, expected) in [(Entries::View, b"vv"), (Entries::Notifier, b"nn")] {
-        let hold = runner.prepare(hash, Code::of(&code), 4 * PAGE).unwrap();
+        let hold = prepared(&runner, hash, &code, 4 * PAGE).unwrap();
         let (land, landing) = Landing::channel();
         runner.instantiate(hash, SeatId("threaded", 0), entries, land);
         drop(hold);
@@ -72,7 +72,7 @@ fn binding_failure_lands_instead_of_a_seat() {
     let runner = threaded();
     let code = wat::parse_str("(module (memory (export \"memory\") 1))").unwrap();
     let hash = [2; 32];
-    let hold = runner.prepare(hash, Code::of(&code), PAGE).unwrap();
+    let hold = prepared(&runner, hash, &code, PAGE).unwrap();
     let (land, landing) = Landing::channel();
     runner.instantiate(hash, SeatId("missing", 0), Entries::View, land);
     drop(hold);

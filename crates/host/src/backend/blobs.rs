@@ -1,7 +1,11 @@
 //! The host's one store of blob bytes, by blob id: a blob read once from the node is kept on disk
-//! under its id and mapped from there after. A blob's bytes never change, so nothing is evicted and
-//! no blob is read from the node twice.
+//! under its id and mapped from there after. A blob's bytes never change, so none is read from the
+//! node twice. A program's code goes once no network known here lists it (`views/unused.rs`), unless
+//! a read has it in hand; no other blob does. Which blobs are programs' code is written down as each
+//! lands (an empty file of its name under `program`), so nobody looks through the store for them; what
+//! an app older than that kept is looked through once.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use abi::BlobId;
@@ -13,6 +17,10 @@ use crate::contract::Code;
 use ducktape_locale::{Phrase, Tongue, phrase};
 use noded_client::wire::unframe;
 use noded_client::words;
+
+const PROGRAM: &[u8] = b"program";
+const PROGRAMS: &str = "program";
+const EVERY_PROGRAM_IS_LISTED: &str = "program.listed";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Fetch {
@@ -224,7 +232,7 @@ async fn arrived(blobs: &mut noded_client::BlobsStream, code: &BlobId) -> Result
     if let Some(error) = unkept {
         return Ok(Arrived::Unkept(whole, error));
     }
-    if let Err(error) = rename_landing(&landing, &path).await {
+    if let Err(error) = landed(&landing, &path).await {
         let _ = remove_landing(&landing).await;
         return Ok(Arrived::Failed(Fetch::Unreadable(format!(
             "the blob was not kept: {error}"
@@ -429,10 +437,7 @@ async fn cached_at<
         Ok(None) => asking(),
         Err(error) => return Ok(Err(error)),
     }
-    match fetch
-        .await
-        .map_err(|error| std::io::Error::new(error.kind(), error))?
-    {
+    match (fetch.clone().await).map_err(|error| std::io::Error::new(error.kind(), error))? {
         Ok(Ready::Kept) => Ok(mapped_kept(path).await),
         Ok(Ready::Bytes(body)) => Ok(Ok((body, "node"))),
         Err(error) => Ok(Err(error)),
@@ -486,7 +491,7 @@ async fn fetched(
     let landed = async {
         let file = opened(path, &landing).await?;
         Ok(match streamed(client, code, file).await? {
-            Ok(()) => Ok(rename_landing(&landing, path).await?),
+            Ok(()) => Ok(landed(&landing, path).await?),
             Err(error) => Err(error),
         })
     }
@@ -529,6 +534,31 @@ pub(in crate::backend) async fn rename_landing(landing: &Path, path: &Path) -> s
         .map_err(std::io::Error::other)?
 }
 
+async fn landed(landing: &Path, path: &Path) -> std::io::Result<()> {
+    let (blob, place) = (landing.to_path_buf(), path.to_path_buf());
+    let listed = rt::task::blocking(move || match is_a_program(&blob) {
+        true => list_as_a_program(&place),
+        false => Ok(()),
+    });
+    listed.await.map_err(std::io::Error::other)??;
+    rename_landing(landing, path).await
+}
+
+fn is_a_program(blob: &Path) -> bool {
+    Blob::mapped(blob).is_ok_and(|blob| blob.kind() == PROGRAM)
+}
+
+fn list_as_a_program(place: &Path) -> std::io::Result<()> {
+    let listed = listed_as_a_program(place);
+    std::fs::create_dir_all(listed.parent().unwrap_or(&listed))?;
+    std::fs::File::create(listed).map(drop)
+}
+
+fn listed_as_a_program(place: &Path) -> PathBuf {
+    let name = place.file_name().unwrap_or_default();
+    place.with_file_name(PROGRAMS).join(name)
+}
+
 async fn streamed(
     client: &RpcClient,
     code: &BlobId,
@@ -560,8 +590,64 @@ async fn streamed(
     })
 }
 
+pub(in crate::backend) fn programs_kept() -> Vec<PathBuf> {
+    let store = kept_folder();
+    list_the_programs_an_older_app_kept(&store);
+    (names_in(&store.join(PROGRAMS)))
+        .map(|name| store.join(name))
+        .collect()
+}
+
+fn names_in(folder: &Path) -> impl Iterator<Item = std::ffi::OsString> + use<> {
+    let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
+    entries.map(|entry| entry.file_name())
+}
+
+fn list_the_programs_an_older_app_kept(store: &Path) {
+    static LISTING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _listing = LISTING.lock().unwrap_or_else(|p| p.into_inner());
+    let every_program_is_listed = store.join(EVERY_PROGRAM_IS_LISTED);
+    if every_program_is_listed.exists() {
+        return;
+    }
+    let mut programs = names_in(store)
+        .map(|name| store.join(name))
+        .filter(|path| path.extension().is_none() && path.is_file() && is_a_program(path));
+    let listed = programs
+        .try_for_each(|program| list_as_a_program(&program))
+        .and_then(|()| std::fs::create_dir_all(store))
+        .and_then(|()| std::fs::File::create(every_program_is_listed));
+    if let Err(error) = listed {
+        tracing::warn!(target: "ducktape::app", reason = "programs_not_listed", %error);
+    }
+}
+
+pub(in crate::backend) fn let_go_of_programs(
+    programs: Vec<PathBuf>,
+    used: &BTreeSet<String>,
+) -> usize {
+    let used: BTreeSet<PathBuf> = used.iter().map(|code| kept_folder().join(code)).collect();
+    let unused = programs.into_iter().filter(|path| !used.contains(path));
+    unused
+        .filter(|path| {
+            fetches(|fetches| {
+                let in_hand = (fetches.get(path)).is_some_and(|fetch| fetch.upgrade().is_some());
+                let gone = !in_hand && std::fs::remove_file(path).is_ok();
+                if !in_hand && !path.exists() {
+                    let _ = std::fs::remove_file(listed_as_a_program(path));
+                }
+                gone
+            })
+        })
+        .count()
+}
+
+pub(in crate::backend) fn named(code: &BlobId) -> String {
+    abi::hex(code.digest())
+}
+
 pub(crate) fn kept_path(code: &BlobId) -> PathBuf {
-    kept_folder().join(abi::hex(code.digest()))
+    kept_folder().join(named(code))
 }
 
 fn kept_folder() -> PathBuf {
@@ -905,6 +991,43 @@ pub(in crate::backend) mod tests {
         )
         .await;
         (asked, from)
+    }
+
+    #[tokio::test]
+    async fn a_programs_code_is_listed_as_it_lands_and_the_store_is_looked_through_once() {
+        let of = |kind: &str, body: &str| {
+            let framed = format!("{kind} {}\0{body}", body.len()).into_bytes();
+            (blob::id_of(abi::HashKind::Sha256, &framed).unwrap(), framed)
+        };
+        let programs = |bodies: &[&str]| -> BTreeSet<PathBuf> {
+            let ids = bodies.iter().map(|body| of("program", body).0);
+            ids.map(|id| kept_path(&id)).collect()
+        };
+        let listed = || programs_kept().into_iter().collect::<BTreeSet<_>>();
+        let write = |(id, framed): (BlobId, Vec<u8>)| std::fs::write(kept_path(&id), framed);
+        std::fs::create_dir_all(kept_folder()).unwrap();
+        write(of("program", "an older app's")).unwrap();
+        write(of("picture", "an older app's")).unwrap();
+        assert_eq!(listed(), programs(&["an older app's"]));
+        write(of("program", "written past the store")).unwrap();
+        assert_eq!(listed(), programs(&["an older app's"]));
+
+        let landing = [
+            of("program", "streamed"),
+            of("picture", "streamed"),
+            of("program", "asked alone"),
+        ];
+        let (_node, client) = Served::serving(&landing, ("unused", landing[0].0), false).await;
+        read_stream(&client, &[landing[0].0, landing[1].0]).await;
+        assert!(kept_bytes(&client, &landing[2].0).await.is_ok());
+        let every = programs(&["an older app's", "streamed", "asked alone"]);
+        assert_eq!(listed(), every);
+
+        let used = BTreeSet::from([named(&of("program", "an older app's").0)]);
+        assert_eq!(let_go_of_programs(programs_kept(), &used), 2);
+        assert_eq!(listed(), programs(&["an older app's"]));
+        assert!(kept_path(&landing[1].0).exists());
+        assert!(!kept_path(&landing[0].0).exists() && !kept_path(&landing[2].0).exists());
     }
 
     #[tokio::test]

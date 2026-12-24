@@ -26,12 +26,8 @@ fn prepared(
     hash: [u8; 32],
     code: &[u8],
 ) -> Result<ducktape_host::contract::Prepared, String> {
-    use futures::FutureExt as _;
     let prepared = runner.prepare(hash, Code::of(code), VIEW_BYTES);
-    match prepared.now_or_never() {
-        Some(prepared) => prepared.map_err(|failure| format!("prepare: {failure}")),
-        None => Err("prepare: the runner did not answer at once".into()),
-    }
+    futures::executor::block_on(prepared).map_err(|failure| format!("prepare: {failure}"))
 }
 
 /// One recorded session and what the wasmtime reference gives for it.
