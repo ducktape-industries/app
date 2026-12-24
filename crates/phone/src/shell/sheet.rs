@@ -163,7 +163,7 @@ pub fn head(palette: Palette) -> Div {
     div()
         .pt(px(look::gap::XXS))
         .pb(px(look::gap::LG))
-        .px(px(look::SHEET_INSET))
+        .px(px(look::GUTTER))
         .border_b_1()
         .border_color(palette.border())
 }
@@ -227,7 +227,7 @@ fn inked_row(
         .flex()
         .items_center()
         .gap(px(14.))
-        .px(px(look::SHEET_INSET))
+        .px(px(look::GUTTER))
         .active(|style| style.opacity(look::PRESSED))
         .child(icon)
         .child(

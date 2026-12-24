@@ -79,7 +79,7 @@ pub fn content(
         .flex_col()
         .gap(px(look::gap::LG))
         .pt(px(look::gap::BLOCK))
-        .px(px(look::SHEET_INSET))
+        .px(px(look::GUTTER))
         .pb(px(look::gap::SM));
     let done = matches!(account.approve, Approving::Sent(_));
     let body = match account.approve.clone() {

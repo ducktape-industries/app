@@ -77,7 +77,7 @@ pub fn page(
         .control(Role::Button, t.says("Open", "열기"))
         .mx(px(look::GUTTER))
         .mb(px(look::GUTTER))
-        .h(px(look::PRIMARY))
+        .h(px(look::CONTROL))
         .flex()
         .items_center()
         .justify_center()

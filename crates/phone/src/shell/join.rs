@@ -415,12 +415,8 @@ impl Join {
                 ),
             ),
         };
-        let edge = match switching {
-            true => look::SHEET_INSET,
-            false => look::GUTTER,
-        };
         let mut top = div()
-            .p(px(edge))
+            .p(px(look::GUTTER))
             .flex()
             .flex_col()
             .gap(px(look::gap::LG))
@@ -1174,7 +1170,7 @@ pub(super) fn button(
     let wide = matches!(kind, Kind::Primary | Kind::Secondary | Kind::Danger);
     let (height, role, weight, tone, ground, edge) = match kind {
         Kind::Primary => (
-            look::PRIMARY,
+            look::CONTROL,
             look::BODY,
             FontWeight::MEDIUM,
             palette.primary_foreground(),
@@ -1182,7 +1178,7 @@ pub(super) fn button(
             Some(palette.primary()),
         ),
         Kind::Secondary => (
-            look::PRIMARY,
+            look::CONTROL,
             look::BODY,
             FontWeight::MEDIUM,
             palette.foreground(),
@@ -1190,7 +1186,7 @@ pub(super) fn button(
             Some(palette.border_strong()),
         ),
         Kind::Danger => (
-            look::PRIMARY,
+            look::CONTROL,
             look::BODY,
             FontWeight::MEDIUM,
             palette.background(),

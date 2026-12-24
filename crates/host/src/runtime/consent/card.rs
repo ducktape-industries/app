@@ -50,7 +50,7 @@ const FINGER: Sizes = {
         small: Type(touch::SECONDARY, touch::SECONDARY_LINE),
         fact: Type(touch::SMALL, touch::SMALL_LINE),
         row: design::spacing::LG,
-        button: design::height::touch::PRIMARY,
+        button: design::height::touch::CONTROL,
         spread: true,
     }
 };

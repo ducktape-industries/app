@@ -279,7 +279,7 @@ impl Root {
             .flex_col()
             .pt(px(look::gap::BLOCK))
             .pb(px(look::gap::SM))
-            .px(px(look::SHEET_INSET))
+            .px(px(look::GUTTER))
             .child(said)
             .child(forget)
             .child(cancel);

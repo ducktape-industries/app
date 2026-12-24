@@ -88,10 +88,8 @@ pub const DISPLAY: Role = Role {
 pub const HEADER: f32 = 56.;
 /// A press target's side (`size.hit`).
 pub const HIT: f32 = 44.;
-/// A field, a plain button (`size.control`).
+/// A field, a button (`size.control`).
 pub const CONTROL: f32 = 44.;
-/// A primary button (`size.primary`).
-pub const PRIMARY: f32 = 48.;
 /// A small button (`size.small`).
 pub const SMALL_BUTTON: f32 = 36.;
 /// A row (`size.row`).
@@ -104,7 +102,7 @@ pub const BADGE: f32 = 20.;
 pub const ICON_ROW: f32 = 18.;
 /// The tab bar, over the bottom inset (`size.tabBar`).
 pub const TAB_BAR: f32 = 56.;
-/// A screen's side inset (`size.gutter` = spacing `block`).
+/// The side inset of a screen and of a sheet (`size.gutter` = spacing `block`).
 pub const GUTTER: f32 = 16.;
 /// The icon in a 44 hit (`size.icon.hit`).
 pub const ICON_HIT: f32 = 22.;
@@ -112,8 +110,6 @@ pub const ICON_HIT: f32 = 22.;
 pub const SHEET_ROW: f32 = 52.;
 /// The icon in a sheet row (`size.icon.sheet`).
 pub const ICON_SHEET: f32 = 20.;
-/// A sheet's side inset (`Sheet.tsx`: 20).
-pub const SHEET_INSET: f32 = 20.;
 /// A pressable while it is held (Expo `platform.pressed`, the boards'
 /// `.press`): dimmed to this opacity.
 pub const PRESSED: f32 = 0.6;
