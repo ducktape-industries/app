@@ -1,7 +1,6 @@
-//! Where a swipe from anywhere begins: iOS's swipe back, beside the left edge's, and on either OS the tabs' at a tab root.
-//! The OS asks [`begins`] (Android: [`pages`]) inside its touch handling, where nothing of the app may be reached, so each
-//! draw publishes what the answer needs ([`publish`]). The left edge's asks nothing; [`crosses`] judges either's release.
-//! A pinch is asked for the same way ([`pinches`]).
+//! Where a swipe from anywhere begins: iOS's swipe back, and the tabs' at a tab root on either OS. A pinch is asked for alike.
+//! The OS asks ([`begins`], Android [`pages`], [`pinches`]) inside its touch handling, where the app is out of reach, so what
+//! stands once a draw is over is published ([`publish`]). The left edge's asks nothing; [`crosses`] judges either's release.
 
 use gpui_kit::{Bounds, Pixels, Point, px};
 use std::sync::{Mutex, PoisonError};
@@ -58,7 +57,7 @@ pub(super) fn begins_here(start: Point<Pixels>, moving: Point<Pixels>) -> bool {
 
 /// Whether a swipe from anywhere begins: it came down at `start`, is
 /// `moving` (points per second, each way), and rested `held` before it
-/// moved; read against the last draw. A swipe back begins moving right,
+/// moved, by its touches' own times; read against the last draw. A swipe back begins moving right,
 /// the tabs' either way. Never touches the app: UIKit asks from inside its
 /// touch handling. It asks at the finger's first move of a point or two,
 /// so the way it goes is read from its speed, not from how far it went.

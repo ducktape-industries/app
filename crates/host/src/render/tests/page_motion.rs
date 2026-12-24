@@ -748,6 +748,72 @@ fn a_sheet_over_the_page_or_reduce_motion_holds_it_still(cx: &mut gpui_kit::Test
     crate::contract::testing::touch_first_for_test(false);
 }
 
+fn rests(tree: &Entity<ViewTree>, native: &mut gpui_kit::VisualTestContext) -> bool {
+    native.update(|_, cx| tree.read(cx).page_rests(cx))
+}
+
+#[gpui_kit::test]
+fn a_box_going_out_with_a_menu_open_in_it_holds_the_page_no_longer(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    crate::contract::testing::touch_first_for_test(true);
+    let (tree, mut native) = pushed(cx);
+    assert!(rests(&tree, &mut native));
+    let menu = wire::Node::Overlay {
+        id: named_id("menu"),
+        label: Some("Actions".into()),
+        on_dismiss: None,
+        children: vec![container("under", []), container("items", [])],
+        style: crate::render::plain_style(),
+    };
+    let mut card = super::motion::card(rgb(0xff0000).into());
+    if let wire::Node::Container(card) = &mut card {
+        card.children.push(menu);
+    }
+    show(&tree, &mut native, page_of("room", 1, vec![card]));
+    assert!(!rests(&tree, &mut native), "a menu is over the page");
+    show(&tree, &mut native, page("room", 1));
+    for _ in 0..3 {
+        later(&tree, &mut native, Duration::from_secs(1));
+    }
+    assert!(rests(&tree, &mut native), "a menu long gone holds the page");
+    crate::contract::testing::touch_first_for_test(false);
+}
+
+#[gpui_kit::test]
+fn a_page_left_on_top_as_it_already_stood_comes_to_rest(cx: &mut gpui_kit::TestAppContext) {
+    crate::contract::testing::touch_first_for_test(true);
+    let stands = |key: &str, depth: u32| {
+        let mut place = div().absolute().inset_0();
+        wire::Node::Container(view_wire::ContainerNode {
+            id: Some(named_id(key)),
+            style: crate::render::test_style(place.style().clone()),
+            interactivity: Some(Box::new(wire::Interactivity {
+                page: Some(depth),
+                ..Default::default()
+            })),
+            children: vec![text(&format!("{key}-words"), key)],
+        })
+    };
+    let both = container_with_style(
+        "view",
+        sized_style(Some(fill()), Some(fill())),
+        [stands("over", 2), stands("room", 1)],
+    );
+    let one = container_with_style(
+        "view",
+        sized_style(Some(fill()), Some(fill())),
+        [stands("room", 1)],
+    );
+    let (tree, mut native) = open(cx, both);
+    show(&tree, &mut native, one);
+    for _ in 0..3 {
+        later(&tree, &mut native, Duration::from_secs(1));
+    }
+    assert!(rests(&tree, &mut native), "the page never comes to rest");
+    crate::contract::testing::touch_first_for_test(false);
+}
+
 #[gpui_kit::test]
 fn the_page_kept_under_opens_no_device(cx: &mut gpui_kit::TestAppContext) {
     crate::contract::testing::touch_first_for_test(true);

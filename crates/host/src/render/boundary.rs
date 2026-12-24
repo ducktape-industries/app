@@ -23,6 +23,7 @@ pub(super) struct Places {
     pub(super) owners: HashMap<AuthoredPath, Place>,
     pub(super) layered: bool,
     pub(super) sheet: bool,
+    pub(super) covered: bool,
 }
 
 /// What a node's drawing takes from the nodes around it.
@@ -172,6 +173,16 @@ fn layers(node: &wire::Node) -> bool {
     }
 }
 
+fn covers(node: &wire::Node) -> bool {
+    match node {
+        wire::Node::Overlay {
+            label, children, ..
+        } => named_overlay(label, children),
+        wire::Node::Sheet { .. } => true,
+        _ => false,
+    }
+}
+
 impl Places {
     pub(super) fn of(root: &wire::Node, was: &Self) -> Self {
         struct Walk<'a> {
@@ -188,6 +199,7 @@ impl Places {
             at.pre += 1;
             at.found.layered |= layers(node);
             at.found.sheet |= matches!(node, wire::Node::Sheet { .. });
+            at.found.covered |= covers(node);
             for (child_at, child) in node.children().iter().enumerate() {
                 at.index.push(child_at as u32);
                 let row = wire::identity::row(node, child_at);

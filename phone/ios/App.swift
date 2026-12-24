@@ -7,6 +7,7 @@ import PushKit
 import QuickLook
 import ReplayKit
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
 import UserNotifications
 
 /// The phone's entry. gpui (zed's `gpui_platform_ios`) runs UIKit itself with its own app and scene delegates, so this only
@@ -37,8 +38,6 @@ enum App {
 final class Swipe: NSObject, UIGestureRecognizerDelegate {
   static let shared = Swipe()
   private var observer: NSObjectProtocol?
-  /// When the finger the swipe from anywhere would follow came down, on the touches' clock.
-  private var down: TimeInterval = 0
 
   func follow() {
     observer = NotificationCenter.default.addObserver(
@@ -50,7 +49,7 @@ final class Swipe: NSObject, UIGestureRecognizerDelegate {
       let edge = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(self.swiped(_:)))
       edge.edges = .left
       window.addGestureRecognizer(edge)
-      let anywhere = UIPanGestureRecognizer(target: self, action: #selector(self.swiped(_:)))
+      let anywhere = RestedPan(target: self, action: #selector(self.swiped(_:)))
       anywhere.maximumNumberOfTouches = 1
       anywhere.delegate = self
       anywhere.require(toFail: edge)
@@ -58,23 +57,17 @@ final class Swipe: NSObject, UIGestureRecognizerDelegate {
     }
   }
 
-  func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-    down = touch.timestamp
-    return true
-  }
-
   /// The swipe from anywhere, as UIKit is about to start it (at the finger's first move of a point or two): where its
   /// finger came down, how fast it moves, how long it rested first, for Rust to judge.
   func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
-    guard let pan = recognizer as? UIPanGestureRecognizer, let view = pan.view, !Swipe.presented(view) else {
+    guard let pan = recognizer as? RestedPan, let view = pan.view, !Swipe.presented(view) else {
       return false
     }
     let at = pan.location(in: view)
     let moved = pan.translation(in: view)
     let moving = pan.velocity(in: view)
-    let held = ProcessInfo.processInfo.systemUptime - down
     return ducktape_phone_swipe_begins(
-      Double(at.x - moved.x), Double(at.y - moved.y), Double(moving.x), Double(moving.y), held) != 0
+      Double(at.x - moved.x), Double(at.y - moved.y), Double(moving.x), Double(moving.y), pan.rested) != 0
   }
 
   /// A presented controller (a link's Safari view) takes its own swipe; the stack behind stays.
@@ -98,6 +91,34 @@ final class Swipe: NSObject, UIGestureRecognizerDelegate {
     default:
       break
     }
+  }
+}
+
+final class RestedPan: UIPanGestureRecognizer {
+  private static let wanders = UILongPressGestureRecognizer().allowableMovement
+  private var down: (at: CGPoint, time: TimeInterval)?
+  private var left = false
+  private(set) var rested: TimeInterval = 0
+
+  override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+    if down == nil, let touch = touches.first { down = (touch.location(in: nil), touch.timestamp) }
+    super.touchesBegan(touches, with: event)
+  }
+
+  override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+    if let down, !left, let touch = touches.first {
+      for made in event.coalescedTouches(for: touch) ?? [touch] where !left {
+        let at = made.location(in: nil)
+        rested = made.timestamp - down.time
+        left = hypot(at.x - down.at.x, at.y - down.at.y) > RestedPan.wanders
+      }
+    }
+    super.touchesMoved(touches, with: event)
+  }
+
+  override func reset() {
+    super.reset()
+    (down, left, rested) = (nil, false, 0)
   }
 }
 

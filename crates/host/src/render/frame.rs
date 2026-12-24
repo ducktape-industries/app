@@ -263,6 +263,7 @@ impl ViewTree {
         let mut touched = self.arrived(&mut root, &styles, touched);
         touched.extend(self.owners_below(&brought));
         touched.extend(let_go.map(super::sensors::Holding::into_path));
+        touched.extend(self.page_yet_to_move());
         self.root = root;
         self.styles = drawn;
         touched.extend(self.find_title_row());

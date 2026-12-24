@@ -76,7 +76,7 @@ use gpui_kit::{
     AnyElement, AnyWindowHandle, App, AppContext as _, AsyncApp, ClipboardItem, Context, Entity,
     Focusable as _, FontWeight, Global, InteractiveElement as _, IntoElement, ParentElement as _,
     Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity,
-    Window, WindowOptions, canvas, div, px,
+    Window, WindowOptions, div, px,
 };
 use sheet::Sheet;
 use stack::{Popped, Stack, Tab};
@@ -1452,7 +1452,7 @@ impl Root {
     /// screen goes on: a program pushed over it meanwhile stays.
     fn paged_let_go(&mut self, goes: bool, cx: &mut Context<Self>) {
         let along = self.along(self.width).unwrap_or_default();
-        let speed = self.swipe.take().map_or(0., |(_, speed)| speed);
+        let speed = self.finger_lifts(cx);
         let tab = self.stack.read(cx).tab();
         let (at, beside) = self.held_at(along, self.width, cx);
         let width = self.width.max(1.);
@@ -1580,42 +1580,21 @@ impl Root {
             }
     }
 
-    /// What this draw shows a swipe back's start ([`swipe::publish`]), read
-    /// by a mark laid out last, not at this render: the view on top draws
-    /// after it (a cached view renders in its prepaint), and a page motion
-    /// of its that ends in that draw asks for no frame after it, so read
-    /// here it would publish a swipe shut that no frame comes to open. By
-    /// the mark, the view has drawn, and its tree knows what takes a
-    /// sideways drag in it. The shell's own pages take none.
-    fn swipe_shown(cx: &Context<Self>) -> impl IntoElement + use<> {
-        let root = cx.weak_entity();
-        canvas(
-            move |_, _, cx| {
-                let shown = root.upgrade().map(|root| {
-                    let root = root.read(cx);
-                    let tree = match root.pages.is_empty() {
-                        true => {
-                            let seat = root.seat_on_screen(cx);
-                            seat.and_then(|seat| seat.read(cx).tree())
-                        }
-                        false => None,
-                    };
-                    swipe::Shown {
-                        open: root.swipe_opens(cx),
-                        tabs: root.swipe.is_none() && root.can_page(cx),
-                        drawer: root.swipe.is_none() && root.drawer.is_some(),
-                        claimed: (tree.as_ref())
-                            .map_or_else(Vec::new, |tree| tree.read(cx).sideways(cx)),
-                        pinched: (tree.filter(|_| !root.covered(cx)))
-                            .map_or_else(Vec::new, |tree| tree.read(cx).pinched(cx)),
-                    }
-                });
-                swipe::publish(shown.unwrap_or_default());
-            },
-            |_, _, _, _| {},
-        )
-        .absolute()
-        .size_0()
+    fn swipe_shown(&self, page: Option<Page>, cx: &App) -> swipe::Shown {
+        if page.is_none() {
+            return swipe::Shown::default();
+        }
+        let seat = (self.seat_on_screen(cx)).filter(|_| self.pages.is_empty());
+        let tree = seat.and_then(|seat| seat.read(cx).tree());
+        let lifted = self.swipe.is_none();
+        swipe::Shown {
+            open: self.swipe_opens(cx),
+            tabs: lifted && self.can_page(cx),
+            drawer: lifted && self.drawer.is_some(),
+            claimed: (tree.as_ref()).map_or_else(Vec::new, |tree| tree.read(cx).sideways(cx)),
+            pinched: (tree.filter(|_| !self.covered(cx)))
+                .map_or_else(Vec::new, |tree| tree.read(cx).pinched(cx)),
+        }
     }
 
     /// Whether the join, or a sheet, the consent sheet or an alert of the
@@ -1636,7 +1615,7 @@ impl Root {
         if matches!(self.paging, Some(Paging::Held { .. })) {
             return self.paged_let_go(false, cx);
         }
-        let speed = self.swipe.take().map_or(0., |(_, speed)| speed);
+        let speed = self.finger_lifts(cx);
         if let Some(tree) = self.swiped.take().and_then(|tree| tree.upgrade()) {
             tree.update(cx, |tree, cx| tree.drag_page_cancelled(cx));
         }
@@ -1861,10 +1840,18 @@ impl Root {
         if let Some(tree) = swiped {
             tree.update(cx, |tree, cx| tree.drag_page_cancelled(cx));
         }
-        self.swipe = None;
+        self.finger_lifts(cx);
         if self.dragged.take().is_some() {
             cx.notify();
         }
+    }
+
+    fn finger_lifts(&mut self, cx: &mut Context<Self>) -> f32 {
+        let Some((_, speed)) = self.swipe.take() else {
+            return 0.;
+        };
+        cx.notify();
+        speed
     }
 
     fn walk_back(&mut self, cx: &mut Context<Self>) {
@@ -2408,6 +2395,7 @@ impl Root {
         let debug = self.shared.prefs.read(cx).get().debug;
         self.readout
             .refresh(on_settings && debug && frame.active, cx);
+        swipe::publish(self.swipe_shown(frame.page, cx));
     }
 
     fn tell_the_bars(&mut self, cx: &App) {
@@ -2431,15 +2419,6 @@ impl Root {
             self.set_sheet(None, cx);
             self.drawer = None;
         }
-    }
-
-    fn swipe_shut() -> impl IntoElement {
-        canvas(
-            |_, _, _| swipe::publish(swipe::Shown::default()),
-            |_, _, _, _| {},
-        )
-        .absolute()
-        .size_0()
     }
 
     /// The sheet up, drawn where `at` says: the frame over the window with
@@ -2986,7 +2965,6 @@ impl Render for Root {
                 .pb(edges.bottom)
                 .child(self.join.clone());
             return root
-                .child(Self::swipe_shut())
                 .child(join)
                 .children(notice.map(|notice| notice.drawn))
                 .children(passing);
@@ -3099,12 +3077,12 @@ impl Render for Root {
         }
         root.children(notice.map(|notice| notice.drawn))
             .children(passing)
-            .child(Self::swipe_shown(cx))
     }
 }
 
 #[cfg(test)]
 mod tests {
+    mod back_swipe;
     mod face;
     #[path = "https.rs"]
     mod https;

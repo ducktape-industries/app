@@ -224,6 +224,26 @@ distribution certificates); notarization alone works with less.
 
 App Store Connect takes builds only from a current Xcode: the machine behind the Mac release slot keeps Xcode at a current major version. The archive fetches XcodeGen itself (`ops/xcodegen-macos.sh`, pinned by sha256).
 
+## Swipe back
+
+Two recognizers of UIKit's follow a finger (`App.swift` `Swipe`): the left edge's always begins, and one from anywhere
+asks Rust first (`swipe::begins`), as the tabs' does on Android (`swipe::pages`). The OS asks inside its touch
+handling, where the app cannot be reached, so the answer is read off a copy (`swipe::publish`), and a screen that is
+still draws no other: what a copy says wrong, it says until something else draws. So
+
+- the copy is taken in one place, `Root::framed`, once a draw is over and what it no longer drew is gone, never in it;
+- whatever holds a swipe is read from what owns it then, and never from a note something must remember to take back: a
+  box that takes the drag itself counts while the last draw placed it (`render/sideways.rs`), and a sheet or a menu
+  while the view's tree holds it (`Places::covered`);
+- a change to any of it draws: a finger lifts by `Root::finger_lifts` alone, however its swipe ended, and a page that
+  comes on top is drawn even where nothing in it changed (`ViewTree::page_yet_to_move`), since its slide starts and
+  ends with its own draws;
+- how long the finger rested is between two times of its touches (`RestedPan`), so a phone running behind hears a
+  swipe late but as a swipe.
+
+`crates/phone/src/shell/tests/back_swipe.rs` ends each thing that holds a swipe every way it can end; what can hold
+one next goes there too.
+
 ## A view's own whole screen
 
 A view that draws a photo whole itself marks the modal (`Interactivity.full_bleed`, view-wire's

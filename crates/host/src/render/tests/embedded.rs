@@ -967,6 +967,56 @@ fn a_sideways_scroller_in_a_drawn_frame_takes_a_sideways_drag_over_the_tree_arou
     assert!(!code.takes(point(px(150.), px(50.)), px(-300.)));
 }
 
+fn takes_every_drag() -> wire::Node {
+    wire::Node::Container(view_wire::ContainerNode {
+        id: Some(named_id("stage")),
+        style: crate::render::test_style(div().w_full().h(px(100.)).style().clone()),
+        interactivity: Some(Box::new(wire::Interactivity {
+            on_scroll_wheel: Some(7),
+            ..Default::default()
+        })),
+        children: Vec::new(),
+    })
+}
+
+fn with_its_frame_put_out_of_sight(page: wire::Node) -> wire::Node {
+    let hides = |node| match node {
+        frame @ wire::Node::Embed { .. } => wire::Node::Container(view_wire::ContainerNode {
+            id: None,
+            style: crate::render::test_style(div().hidden().style().clone()),
+            interactivity: None,
+            children: vec![frame],
+        }),
+        node => node,
+    };
+    match page {
+        wire::Node::Container(mut page) => {
+            page.children = page.children.into_iter().map(hides).collect();
+            wire::Node::Container(page)
+        }
+        page => page,
+    }
+}
+
+#[gpui_kit::test]
+fn a_frame_kept_out_of_sight_takes_no_sideways_drag(cx: &mut gpui_kit::TestAppContext) {
+    crate::contract::testing::touch_first_for_test(true);
+    let network = crate::runtime::Network::new();
+    let (tree, _inner, mut native) =
+        framed(&network, cx, "frames-unseen", takes_every_drag(), 0., 0.);
+    let mut taken = |page: wire::Node| {
+        tree.update(&mut native, |tree, cx| tree.replace(page, &[], cx));
+        native.update(crate::render::draw_frame);
+        native.update(|_, cx| tree.read(cx).sideways(cx).len())
+    };
+    assert_eq!(taken(page_with_frame(0., 0.)), 1);
+    let unseen = || with_its_frame_put_out_of_sight(page_with_frame(0., 0.));
+    assert_eq!(taken(unseen()), 0, "a box no one sees takes the drag");
+    assert_eq!(taken(unseen()), 0);
+    assert_eq!(taken(page_with_frame(0., 0.)), 1);
+    crate::contract::testing::touch_first_for_test(false);
+}
+
 #[gpui_kit::test]
 fn a_photo_opened_in_a_frame_that_shares_its_screens_layer_is_the_whole_screen(
     cx: &mut gpui_kit::TestAppContext,

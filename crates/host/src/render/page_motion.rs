@@ -197,6 +197,12 @@ impl ViewTree {
         });
     }
 
+    pub(super) fn page_yet_to_move(&self) -> Option<AuthoredPath> {
+        let undrawn = (self.page_motion.as_ref()).is_some_and(|moving| moving.tween.is_none());
+        let (path, _) = self.page.as_ref().filter(|_| undrawn)?;
+        Some(path.clone())
+    }
+
     fn returns_with_this_frame(&self) -> bool {
         let returns = |finger: &Finger| finger.let_go == Some(LetGo::Returned);
         self.finger.as_ref().is_some_and(returns) && !self.back_queued
@@ -212,8 +218,7 @@ impl ViewTree {
             .page_motion
             .as_ref()
             .is_none_or(|moving| moving.tween.is_some_and(|tween| tween.done(now)));
-        let covered = !self.sheets.is_empty() || !self.dialogs.is_empty();
-        still && !covered && self.finger.is_none()
+        still && !self.places.covered && self.finger.is_none()
     }
 
     pub fn hold_page(&mut self, uncovers: Uncovers, cx: &mut Context<Self>) -> bool {

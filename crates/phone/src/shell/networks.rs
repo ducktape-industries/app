@@ -159,7 +159,7 @@ impl Root {
     fn open_networks(&mut self, cx: &mut Context<Self>) {
         let from = self.networks_open_now(cx);
         self.paging = None;
-        self.swipe = None;
+        self.finger_lifts(cx);
         self.settle_networks(from, true, 0., cx);
     }
 
@@ -255,11 +255,11 @@ impl Root {
     }
 
     pub(super) fn networks_let_go(&mut self, goes: bool, cx: &mut Context<Self>) {
+        let open = self.networks_open_now(cx);
+        let speed = self.finger_lifts(cx);
         let Some(Drawer::Held { from }) = self.drawer else {
             return;
         };
-        let open = self.networks_held_open(from, self.width);
-        let speed = self.swipe.take().map_or(0., |(_, speed)| speed);
         let width = self.networks_width();
         let stays_open = match goes {
             true => swipe::crosses(open * width, speed, width),
@@ -273,7 +273,7 @@ impl Root {
             return;
         }
         let open = self.networks_open_now(cx);
-        self.swipe = None;
+        self.finger_lifts(cx);
         self.settle_networks(open, false, 0., cx);
     }
 
