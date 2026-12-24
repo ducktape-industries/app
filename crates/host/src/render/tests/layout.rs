@@ -147,6 +147,44 @@ fn a_wrapped_notice_neither_starves_its_column_nor_its_neighbours_paint(
 }
 
 #[gpui_kit::test]
+fn a_text_unfolded_from_its_first_lines_wraps_to_its_end(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(gpui_kit::init);
+    let screen = |lines: Option<usize>| {
+        let mut answer = div().w_full().whitespace_normal();
+        if let Some(lines) = lines {
+            answer = answer.line_clamp(lines);
+        }
+        let answer = wire::Node::Text(view_wire::TextNode {
+            id: Some(named_id("answer")),
+            style: crate::render::test_style(answer.style().clone()),
+            content: "The three repos are relinked. ".repeat(12),
+            transform: None,
+        });
+        container_with_style("screen", sized_style(Some(fill()), Some(fill())), [answer])
+    };
+    let window = cx.open_window(size(px(200.), px(900.)), |_, _| {
+        ViewTree::new(screen(Some(2)))
+    });
+    let tree = window.root(cx).unwrap();
+    let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+    let mut height = |lines: Option<usize>| {
+        tree.update(&mut native, |tree, cx| tree.replace(screen(lines), &[], cx));
+        native.update(crate::render::draw_frame);
+        native.update(crate::render::draw_frame);
+        let answer = crate::render::view_id("answer");
+        let bounds = native.update(|window, _| window.find(answer).bounds());
+        bounds.size.height
+    };
+    let folded = height(Some(2));
+    let unfolded = height(None);
+    assert!(
+        unfolded > folded * 3.,
+        "every line of it shows: {folded:?} folded, {unfolded:?} unfolded"
+    );
+    assert_eq!(height(Some(2)), folded, "and it folds again");
+}
+
+#[gpui_kit::test]
 fn styled_container_uses_native_interactivity_and_typed_identity(
     cx: &mut gpui_kit::TestAppContext,
 ) {

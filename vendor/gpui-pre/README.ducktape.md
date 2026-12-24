@@ -191,3 +191,8 @@ Published sources and the Apache-2.0 license retained.
   `a_read_of_where_text_sits_draws_what_changed_and_shows_no_frame`.
 - **The test platform remembers being asked to quit.** The published one ignores `quit`, so a test
   could not see an app end with its last window; `TestAppContext::quit_asked` says it was.
+- **A wrapped text is cached by how many lines it may take.** `LineLayoutCache` kept a wrapped line
+  by its text, font and width alone, so a text drawn by its first lines (`line_clamp`) and then
+  whole at the same size and width got the short one's breaks back: the lines left out were one line
+  that ran past the edge. `max_lines` is part of the key now. Test: ducktape's host
+  `a_text_unfolded_from_its_first_lines_wraps_to_its_end`.
