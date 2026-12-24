@@ -75,7 +75,7 @@ pub use a11y::A11ySubtreeBuilder;
 
 use self::{
     a11y::A11y,
-    reuse::{DeferredId, ViewReuse},
+    reuse::{Answer, Answers, DeferredId, ViewReuse},
 };
 #[cfg(not(target_family = "wasm"))]
 use self::a11y::ROOT_NODE_ID;
@@ -530,22 +530,27 @@ pub(crate) struct FocusRef {
 impl FocusId {
     /// Obtains whether the element associated with this handle is currently focused.
     pub fn is_focused(&self, window: &Window) -> bool {
-        window.focus == Some(*self)
+        let is_focused = window.focus == Some(*self);
+        window.answer(Answer::IsFocused(*self, is_focused));
+        is_focused
     }
 
     /// Obtains whether the element associated with this handle contains the focused
     /// element or is itself focused.
     pub fn contains_focused(&self, window: &Window, cx: &App) -> bool {
-        window
-            .focused(cx)
-            .is_some_and(|focused| self.contains(focused.id, window))
+        let contains = (window.focused_now(cx))
+            .is_some_and(|focused| self.contains(focused.id, window));
+        window.answer(Answer::ContainsFocused(*self, contains));
+        contains
     }
 
     /// Obtains whether the element associated with this handle is contained within the
     /// focused element or is itself focused.
     pub fn within_focused(&self, window: &Window, cx: &App) -> bool {
-        let focused = window.focused(cx);
-        focused.is_some_and(|focused| focused.id.contains(*self, window))
+        let within = (window.focused_now(cx))
+            .is_some_and(|focused| focused.id.contains(*self, window));
+        window.answer(Answer::WithinFocused(*self, within));
+        within
     }
 
     /// Obtains whether this handle contains the given handle in the most recently rendered frame.
@@ -816,12 +821,10 @@ impl HitboxId {
     pub fn is_hovered(self, window: &Window) -> bool {
         // If this hitbox has captured the pointer, it's always considered hovered
         if window.captured_hitbox == Some(self) {
+            window.answer(Answer::HoldsPointer(self));
             return true;
         }
-        if window.last_input_was_keyboard() {
-            return false;
-        }
-        self.hit_test(window)
+        self.hit_test(window) && !window.last_input_was_keyboard()
     }
 
     /// Checks if the hitbox with this ID is currently hovered, regardless of the last
@@ -1092,6 +1095,7 @@ pub(crate) struct Frame {
     #[cfg(any(feature = "inspector", debug_assertions))]
     pub(crate) inspector_hitboxes: FxHashMap<HitboxId, crate::InspectorElementId>,
     pub(crate) tab_stops: TabStopMap,
+    answers: Answers,
 }
 
 #[derive(Clone, Default)]
@@ -1152,6 +1156,7 @@ impl Frame {
             #[cfg(any(feature = "inspector", debug_assertions))]
             inspector_hitboxes: FxHashMap::default(),
             tab_stops: TabStopMap::default(),
+            answers: Answers::default(),
         }
     }
 
@@ -1168,6 +1173,7 @@ impl Frame {
         self.window_control_hitboxes.clear();
         self.deferred_draws.clear();
         self.tab_stops.clear();
+        self.answers.get_mut().clear();
         self.focus = None;
 
         #[cfg(any(test, feature = "test-support"))]
@@ -2093,8 +2099,8 @@ impl Window {
                             .clone()
                             .retain(&(), |callback| callback(window, cx));
 
-                        window.bounds_changed(cx);
-                        window.refresh();
+                        window.read_bounds(cx);
+                        window.ask_again();
 
                         SystemWindowTabController::update_last_active(cx, window.handle.id);
                     })
@@ -2117,7 +2123,7 @@ impl Window {
                 handle
                     .update(&mut cx, |_, window, _| {
                         window.hovered.set(active);
-                        window.refresh();
+                        window.ask_again();
                     })
                     .log_err();
             }
@@ -2481,6 +2487,11 @@ impl Window {
 
     /// Obtain the currently focused [`FocusHandle`]. If no elements are focused, returns `None`.
     pub fn focused(&self, cx: &App) -> Option<FocusHandle> {
+        self.answer(Answer::Focused(self.focus));
+        self.focused_now(cx)
+    }
+
+    fn focused_now(&self, cx: &App) -> Option<FocusHandle> {
         self.focus
             .and_then(|id| FocusHandle::for_id(id, &cx.focus_handles))
     }
@@ -2506,7 +2517,7 @@ impl Window {
         self.focus_generation = self.focus_generation.wrapping_add(1);
         self.clear_pending_keystrokes(cx);
 
-        self.refresh();
+        self.ask_again();
     }
 
     /// Remove focus from all elements within this context's window.
@@ -2521,7 +2532,7 @@ impl Window {
             self.focus_generation = self.focus_generation.wrapping_add(1);
         }
         self.focus = None;
-        self.refresh();
+        self.ask_again();
     }
 
     /// Blur the window and don't allow anything in it to be focused again.
@@ -2883,11 +2894,21 @@ impl Window {
     /// the platform window, then notifies observers. Normally called automatically
     /// by the platform's resize callback, but exposed publicly for test infrastructure.
     pub fn bounds_changed(&mut self, cx: &mut App) {
+        self.refresh();
+        self.read_bounds(cx);
+    }
+
+    /// Takes the window's size, scale and pointer from the platform. One that came to the front as
+    /// large as it was is not drawn whole.
+    fn read_bounds(&mut self, cx: &mut App) {
+        let was = (self.scale_factor, self.viewport_size);
         self.scale_factor = self.platform_window.scale_factor();
         self.viewport_size = self.platform_window.content_size();
         self.mouse_position = self.platform_window.mouse_position();
 
-        self.refresh();
+        if was != (self.scale_factor, self.viewport_size) {
+            self.refresh();
+        }
 
         self.bounds_observers
             .clone()
@@ -3076,7 +3097,9 @@ impl Window {
 
     /// Returns whether this window is focused by the operating system (receiving key events).
     pub fn is_window_active(&self) -> bool {
-        self.active.get()
+        let active = self.active.get();
+        self.answer(Answer::Active(active));
+        active
     }
 
     /// Returns whether this window is considered to be the window
@@ -3088,7 +3111,9 @@ impl Window {
             target_os = "linux",
             target_os = "freebsd"
         )) {
-            self.hovered.get()
+            let hovered = self.hovered.get();
+            self.answer(Answer::Hovered(hovered));
+            hovered
         } else {
             self.is_window_active()
         }
@@ -3486,6 +3511,7 @@ impl Window {
     /// Releases any active pointer capture.
     pub fn release_pointer(&mut self) {
         self.captured_hitbox = None;
+        self.ask_again();
     }
 
     /// Returns the hitbox that has captured the pointer, if any.
@@ -3515,12 +3541,16 @@ impl Window {
     /// Returns true if the last input event was keyboard-based (key press, tab navigation, etc.)
     /// This is used for focus-visible styling to show focus indicators only for keyboard navigation.
     pub fn last_input_was_keyboard(&self) -> bool {
-        self.last_input_modality == InputModality::Keyboard
+        let keyboard = self.last_input_modality == InputModality::Keyboard;
+        self.answer(Answer::Keyboard(keyboard));
+        keyboard
     }
 
     /// Returns whether the last input event came from a touch screen.
     pub fn last_input_was_touch(&self) -> bool {
-        self.last_input_modality == InputModality::Touch
+        let touch = self.last_input_modality == InputModality::Touch;
+        self.answer(Answer::Touch(touch));
+        touch
     }
 
     /// The current state of the keyboard's capslock
@@ -3547,7 +3577,7 @@ impl Window {
             self.refresh();
         }
         self.invalidate_entities();
-        self.begin_reuse();
+        self.begin_reuse(cx);
         cx.entities.clear_accessed();
         debug_assert!(self.rendered_entity_stack.is_empty());
         self.invalidator.set_dirty(false);
@@ -3669,11 +3699,11 @@ impl Window {
         self.refreshing = false;
         self.invalidator.set_phase(DrawPhase::None);
         // Focus listeners may move focus (e.g. a dock forwarding focus to its active
-        // panel). `Window::focus` suppresses `refresh` while a draw is in progress, so
+        // panel). `Window::focus` asks for no frame while a draw is in progress, so
         // schedule another frame here to render the new focus state and dispatch the
         // resulting focus events.
         if self.focus != focus_before_listeners {
-            self.refresh();
+            self.ask_again();
         }
         self.needs_present.set(true);
         self.settle_motion(cx);
@@ -4202,8 +4232,10 @@ impl Window {
         self.text_system
             .reuse_layouts(range.start.line_layout_index..range.end.line_layout_index);
 
+        let nodes = range.start.dispatch_tree_index..range.end.dispatch_tree_index;
+        self.keep_answers(nodes.clone());
         let reused_subtree = self.next_frame.dispatch_tree.reuse_subtree(
-            range.start.dispatch_tree_index..range.end.dispatch_tree_index,
+            nodes,
             &mut self.rendered_frame.dispatch_tree,
             self.focus,
         );
@@ -5618,7 +5650,7 @@ impl Window {
     /// This method should only be called as part of the prepaint phase of element drawing.
     pub fn set_focus_handle(&mut self, focus_handle: &FocusHandle, _: &App) {
         self.invalidator.debug_assert_prepaint();
-        if focus_handle.is_focused(self) {
+        if self.focus == Some(focus_handle.id) {
             self.next_frame.focus = Some(focus_handle.id);
         }
         self.next_frame.dispatch_tree.set_focus_id(focus_handle.id);
@@ -5798,6 +5830,21 @@ impl Window {
         )));
     }
 
+    /// Registers a listener for every mouse event: any of them, not a move alone, may find the
+    /// pointer somewhere else.
+    pub(crate) fn on_any_mouse_event(
+        &mut self,
+        mut listener: impl FnMut(DispatchPhase, &mut Window, &mut App) + 'static,
+    ) {
+        self.invalidator.debug_assert_paint();
+
+        self.next_frame.mouse_listeners.push(Some(Box::new(
+            move |_: &dyn Any, phase: DispatchPhase, window: &mut Window, cx: &mut App| {
+                listener(phase, window, cx)
+            },
+        )));
+    }
+
     /// Register a key event listener on this node for the next frame. The type of event
     /// is determined by the first parameter of the given listener. When the next frame is rendered
     /// the listener will be cleared.
@@ -5959,7 +6006,7 @@ impl Window {
             _ => self.last_input_modality,
         };
         if self.last_input_modality != old_modality {
-            self.refresh();
+            self.ask_again();
         }
 
         // Handlers may set this to false by calling `stop_propagation`.
@@ -6367,7 +6414,7 @@ impl Window {
 
         // Auto-release pointer capture on mouse up
         if event.is::<MouseUpEvent>() && self.captured_hitbox.is_some() {
-            self.captured_hitbox = None;
+            self.release_pointer();
         }
     }
 

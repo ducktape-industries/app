@@ -6,12 +6,12 @@ use super::{
     ContentMask, HitboxId, PaintIndex, Pixels, PrepaintStateIndex, Window, a11y::A11yMark,
 };
 use crate::{
-    App, Bounds, EntityId, GlobalElementId, GroupHitboxes, LayoutId, SharedString, TextStyle,
-    TransformationMatrix,
+    App, Bounds, EntityId, FocusId, GlobalElementId, GroupHitboxes, LayoutId, SharedString,
+    TextStyle, TransformationMatrix,
     taffy::{KeptLayout, LayingOut},
 };
-use collections::FxHashSet;
-use std::{any::TypeId, ops::Range, rc::Rc};
+use collections::{FxHashMap, FxHashSet};
+use std::{any::TypeId, cell::RefCell, ops::Range, rc::Rc};
 
 /// What a view's layout depends on beside its own state.
 #[derive(PartialEq)]
@@ -36,6 +36,23 @@ struct Pose {
     opacity: f32,
     transformation: TransformationMatrix,
 }
+
+/// What a window answered a view that asked it something as it was drawn.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum Answer {
+    Focused(Option<FocusId>),
+    IsFocused(FocusId, bool),
+    ContainsFocused(FocusId, bool),
+    WithinFocused(FocusId, bool),
+    Active(bool),
+    Hovered(bool),
+    Keyboard(bool),
+    Touch(bool),
+    HoldsPointer(HitboxId),
+}
+
+/// What a frame's views were answered.
+pub(super) type Answers = RefCell<FxHashMap<EntityId, FxHashSet<Answer>>>;
 
 /// What a view's records lie in: their places count from where its own begin.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -216,7 +233,8 @@ impl Window {
         self.reuse.redraw = true;
     }
 
-    pub(super) fn begin_reuse(&mut self) {
+    pub(super) fn begin_reuse(&mut self, cx: &App) {
+        self.mark_answered_otherwise(cx);
         self.reuse.prepainted.clear();
         self.reuse.replayed.clear();
         self.reuse.laid_out.clear();
@@ -275,6 +293,62 @@ impl Window {
         let undone = self.reuse.prepainted.split_off(began.prepainted);
         self.reuse.again.extend(undone);
         self.a11y.nodes.rewind(began.a11y);
+    }
+}
+
+/// What a view asks the window as it is drawn.
+impl Window {
+    pub(super) fn answer(&self, answer: Answer) {
+        if let Some(view) = self.rendered_entity_stack.last() {
+            let mut answers = self.next_frame.answers.borrow_mut();
+            answers.entry(*view).or_default().insert(answer);
+        }
+    }
+
+    /// Something the window answers views may be otherwise now: it draws, and in it the views that
+    /// would be answered otherwise.
+    pub(super) fn ask_again(&mut self) {
+        if self.invalidator.not_drawing() {
+            self.invalidator.set_dirty(true);
+        }
+    }
+
+    fn mark_answered_otherwise(&mut self, cx: &App) {
+        let answers = std::mem::take(self.rendered_frame.answers.get_mut());
+        for (view, answers) in &answers {
+            if !answers.iter().all(|answer| self.still_answers(answer, cx)) {
+                self.mark_view_dirty(*view);
+            }
+        }
+        *self.rendered_frame.answers.get_mut() = answers;
+    }
+
+    fn still_answers(&self, answer: &Answer, cx: &App) -> bool {
+        match *answer {
+            Answer::Focused(focus) => self.focus == focus,
+            Answer::IsFocused(id, was) => id.is_focused(self) == was,
+            Answer::ContainsFocused(id, was) => id.contains_focused(self, cx) == was,
+            Answer::WithinFocused(id, was) => id.within_focused(self, cx) == was,
+            Answer::Active(was) => self.is_window_active() == was,
+            Answer::Hovered(was) => self.is_window_hovered() == was,
+            Answer::Keyboard(was) => self.last_input_was_keyboard() == was,
+            Answer::Touch(was) => self.last_input_was_touch() == was,
+            Answer::HoldsPointer(hitbox) => self.captured_hitbox == Some(hitbox),
+        }
+    }
+
+    /// The views at `nodes` of the last frame are taken as they were drawn, by the answers they had.
+    pub(super) fn keep_answers(&mut self, nodes: Range<usize>) {
+        let (last, next) = (&mut self.rendered_frame, &mut self.next_frame);
+        for view in last.dispatch_tree.views_in(nodes) {
+            keep_answers_of(view, &mut last.answers, &mut next.answers);
+        }
+    }
+}
+
+fn keep_answers_of(view: EntityId, last: &mut Answers, next: &mut Answers) {
+    if let Some(answers) = last.get_mut().remove(&view) {
+        next.get_mut().entry(view).or_default().extend(answers);
     }
 }
 
@@ -351,6 +425,8 @@ impl Window {
         inputs: Box<PrepaintInputs>,
     ) -> Prepainted {
         let start = self.prepaint_index();
+        let (last, next) = (&mut self.rendered_frame, &mut self.next_frame);
+        keep_answers_of(view, &mut last.answers, &mut next.answers);
         self.reuse_prepaint(range);
         let end = self.prepaint_index();
         self.replayed(view, &start, &end);

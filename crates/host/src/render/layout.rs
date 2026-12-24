@@ -127,7 +127,6 @@ impl ViewTree {
                     .focus_targets
                     .entry(path.clone())
                     .or_insert_with(|| (kind, cx.focus_handle()));
-                self.focused = Some(handle.clone());
                 handle.focus(window, cx);
             }
             if let Some((_, handle)) = self.focus_targets.get(&path) {

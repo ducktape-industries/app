@@ -2,13 +2,14 @@
 //! drawing would have been: `vendor/gpui-pre`'s own rules, which the owners of a view's tree stand on.
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, AnyView, App, AvailableSpace, Context, Entity, Hsla, Role, SharedString,
-    StyledText, TestAppContext, TextLayout, TextRun, VisualTestContext, Window, black, blue,
-    canvas, deferred, div, green, point, px, red, size,
+    AnyElement, AnyView, App, AvailableSpace, Context, Entity, FocusHandle, Hsla, MouseButton,
+    Role, SharedString, StyledText, TestAppContext, TextLayout, TextRun, VisualTestContext, Window,
+    black, blue, canvas, deferred, div, green, point, px, red, size,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
+use std::time::Duration;
 
 type Draw = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
 
@@ -82,6 +83,39 @@ fn boxed(width: f32, height: f32) -> gpui_kit::Div {
 
 fn column() -> gpui_kit::Div {
     div().flex().flex_col()
+}
+
+fn stacked<const N: usize>(
+    rows: &[Entity<Piece>; N],
+    cx: &mut TestAppContext,
+) -> VisualTestContext {
+    let held = rows.clone();
+    let root = piece(cx, move |_, _| {
+        column().children(held.iter().map(|row| row.clone().retained()))
+    });
+    open(&root, cx)
+}
+
+fn handles<const N: usize>(cx: &mut TestAppContext) -> [FocusHandle; N] {
+    std::array::from_fn(|_| cx.update(|cx| cx.focus_handle()))
+}
+
+/// A square that is red while the keys are in it.
+fn keyed(handle: &FocusHandle, cx: &mut TestAppContext) -> Entity<Piece> {
+    let handle = handle.clone();
+    piece(cx, move |window, _| {
+        let color = if handle.is_focused(window) {
+            red()
+        } else {
+            blue()
+        };
+        boxed(10., 10.).bg(color).track_focus(&handle)
+    })
+}
+
+fn give_the_keys_to(handle: &FocusHandle, native: &mut VisualTestContext) {
+    native.update(|window, cx| window.focus(handle, cx));
+    native.run_until_parked();
 }
 
 #[gpui_kit::test]
@@ -294,6 +328,186 @@ fn a_view_retained_at_two_places_draws_at_both(cx: &mut TestAppContext) {
         );
         change(&root, &mut native);
     }
+}
+
+#[gpui_kit::test]
+fn the_keys_moving_draw_the_view_they_left_and_the_one_they_reached(cx: &mut TestAppContext) {
+    let handles: [_; 3] = handles(cx);
+    let views = handles.clone().map(|handle| keyed(&handle, cx));
+    let mut native = stacked(&views, cx);
+    for (at, drawn) in [(0, [2, 1, 1]), (1, [3, 2, 1]), (2, [3, 3, 2])] {
+        give_the_keys_to(&handles[at], &mut native);
+        assert_eq!(
+            tops_and_opacities_painted_in(red(), &mut native),
+            [(10. * at as f32, 1.)]
+        );
+        assert_eq!(renders([&views[0], &views[1], &views[2]], &native), drawn);
+    }
+}
+
+#[gpui_kit::test]
+fn a_view_taken_with_the_one_around_it_draws_as_the_keys_reach_it(cx: &mut TestAppContext) {
+    let [near, far] = handles(cx);
+    let views = [keyed(&near, cx), keyed(&far, cx)];
+    let [held_near, held_far] = views.clone();
+    let holder = piece(cx, move |_, _| {
+        let place = div().absolute().top(px(10.));
+        column()
+            .child(held_near.clone())
+            .child(deferred(place.child(held_far.clone().retained())))
+    });
+    let held = holder.clone();
+    let root = piece(cx, move |_, _| {
+        div().child(AnyView::from(held.clone()).cached(sized(50., 50.)))
+    });
+    let mut native = open(&root, cx);
+    for (handle, top, drawn) in [(&near, 0., [2, 2, 1]), (&far, 10., [3, 3, 2])] {
+        for _ in 0..2 {
+            change(&root, &mut native);
+        }
+        give_the_keys_to(handle, &mut native);
+        assert_eq!(
+            tops_and_opacities_painted_in(red(), &mut native),
+            [(top, 1.)]
+        );
+        assert_eq!(renders([&holder, &views[0], &views[1]], &native), drawn);
+    }
+}
+
+#[gpui_kit::test]
+fn a_window_coming_to_the_front_draws_the_views_that_show_it(cx: &mut TestAppContext) {
+    let shows = piece(cx, |window, _| {
+        let color = if window.is_window_active() {
+            red()
+        } else {
+            blue()
+        };
+        boxed(10., 10.).bg(color)
+    });
+    let plain = piece(cx, |_, _| boxed(10., 10.));
+    let mut native = stacked(&[shows.clone(), plain.clone()], cx);
+    native.update(|window, _| window.activate_window());
+    native.run_until_parked();
+    let [showed, _] = renders([&shows, &plain], &native);
+    native.deactivate_window();
+    assert_eq!(tops_and_opacities_painted_in(red(), &mut native), []);
+    assert_eq!(renders([&shows, &plain], &native), [showed + 1, 1]);
+    native.update(|window, _| window.activate_window());
+    native.run_until_parked();
+    assert_eq!(
+        tops_and_opacities_painted_in(red(), &mut native),
+        [(0., 1.)]
+    );
+    assert_eq!(renders([&shows, &plain], &native), [showed + 2, 1]);
+}
+
+#[gpui_kit::test]
+fn a_press_and_its_release_draw_the_view_they_land_in(cx: &mut TestAppContext) {
+    let rows = [(); 2].map(|()| {
+        piece(cx, |_, _| {
+            boxed(10., 10.)
+                .id("row")
+                .bg(blue())
+                .active(|style| style.bg(red()))
+                .on_click(|_, _, _| {})
+        })
+    });
+    let mut native = stacked(&rows, cx);
+    let at = point(px(5.), px(15.));
+    native.simulate_mouse_move(at, None, Default::default());
+    native.simulate_mouse_down(at, MouseButton::Left, Default::default());
+    assert_eq!(
+        tops_and_opacities_painted_in(red(), &mut native),
+        [(10., 1.)]
+    );
+    native.simulate_mouse_up(at, MouseButton::Left, Default::default());
+    assert_eq!(tops_and_opacities_painted_in(red(), &mut native), []);
+    assert_eq!(renders([&rows[0]], &native), [1]);
+}
+
+#[gpui_kit::test]
+fn a_key_takes_the_hover_from_the_view_under_the_pointer_and_draws_no_other(
+    cx: &mut TestAppContext,
+) {
+    let rows = [(); 2].map(|()| {
+        piece(cx, |_, _| {
+            boxed(10., 10.)
+                .id("row")
+                .bg(blue())
+                .hover(|style| style.bg(red()))
+        })
+    });
+    let mut native = stacked(&rows, cx);
+    let over = |left: f32, native: &mut VisualTestContext| {
+        native.simulate_mouse_move(point(px(left), px(15.)), None, Default::default());
+        assert_eq!(tops_and_opacities_painted_in(red(), native), [(10., 1.)]);
+    };
+    over(4., &mut native);
+    let beside = renders([&rows[0]], &native);
+    for left in [5., 6.] {
+        native.simulate_keystrokes("a");
+        assert_eq!(tops_and_opacities_painted_in(red(), &mut native), []);
+        over(left, &mut native);
+    }
+    assert_eq!(renders([&rows[0]], &native), beside);
+}
+
+#[gpui_kit::test]
+fn a_view_drawn_under_the_pointer_gives_the_hover_up_as_the_pointer_leaves(
+    cx: &mut TestAppContext,
+) {
+    for of_its_group in [false, true] {
+        let rows = [(); 2].map(|()| {
+            piece(cx, move |_, _| {
+                let row = boxed(10., 10.);
+                if of_its_group {
+                    let part = boxed(10., 10.).group_hover("row", |style| style.bg(red()));
+                    row.group("row").child(part)
+                } else {
+                    row.hover(|style| style.bg(red()))
+                }
+            })
+        });
+        let mut native = stacked(&rows, cx);
+        assert_eq!(
+            tops_and_opacities_painted_in(red(), &mut native),
+            [(0., 1.)]
+        );
+        native.simulate_mouse_move(point(px(5.), px(15.)), None, Default::default());
+        assert_eq!(
+            tops_and_opacities_painted_in(red(), &mut native),
+            [(10., 1.)]
+        );
+        let above = point(px(5.), px(5.));
+        native.simulate_mouse_down(above, MouseButton::Left, Default::default());
+        assert_eq!(
+            tops_and_opacities_painted_in(red(), &mut native),
+            [(0., 1.)]
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn a_tooltip_draws_the_view_it_is_of(cx: &mut TestAppContext) {
+    let tip = piece(cx, |_, _| boxed(5., 5.).bg(red()));
+    let rows = [(); 2].map(|()| {
+        let tip = tip.clone();
+        piece(cx, move |_, _| {
+            let tip = tip.clone();
+            boxed(10., 10.)
+                .id("row")
+                .tooltip(move |_, _| tip.clone().into())
+        })
+    });
+    let mut native = stacked(&rows, cx);
+    let at = point(px(5.), px(15.));
+    native.simulate_mouse_move(at, None, Default::default());
+    native.executor().advance_clock(Duration::from_secs(1));
+    native.run_until_parked();
+    assert_eq!(tops_and_opacities_painted_in(red(), &mut native).len(), 1);
+    native.simulate_mouse_down(at, MouseButton::Left, Default::default());
+    assert_eq!(tops_and_opacities_painted_in(red(), &mut native), []);
+    assert_eq!(renders([&rows[0]], &native), [1]);
 }
 
 #[gpui_kit::test]

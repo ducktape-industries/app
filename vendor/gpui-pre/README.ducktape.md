@@ -89,6 +89,22 @@ Published sources and the Apache-2.0 license retained.
     `Window::transact` takes back takes its nodes with it. `Window::simulate_a11y` turns the tree
     on in a test, and `Window::hitbox_index` is a hitbox's place in the frame shown, by which two
     listeners over one point tell which lies in front whatever frame each was drawn in.
+  - What a view asks the window as it draws is an input to its drawing, as its bounds are: who has
+    the keys (`FocusHandle::is_focused`, `contains_focused`, `within_focused`, `Window::focused`),
+    whether the window is in front or under the pointer, and which kind of input came last. Its
+    drawing keeps the answers (`Answer`), and a frame draws again the views that would be answered
+    otherwise. The published crate refreshed the window when any of these moved, so a press in
+    another pane drew every pane twice, and one in another window three times. What moves an answer
+    asks for a frame (`Window::ask_again`) and never refreshes, and a new thing to ask the window
+    that no notify tells of is a new `Answer`.
+  - A press, a release and a tooltip mark the view they are in and refresh nothing. So a handler
+    that changes what another view shows notifies that view: no redraw hides one that does not.
+    A drag still refreshes, since every place it may be dropped on draws by it.
+  - A look a hover gives goes by what was painted. The published listener compared the pointer
+    with what the last mouse move had said, so an element drawn under a still pointer (a row
+    scrolled there, a menu that opened there) kept the look as the pointer left, until something
+    refreshed; and one with no id never drew for its hover at all. It hears every mouse event, as
+    a press may be the first to find the pointer elsewhere (`Window::on_any_mouse_event`).
   - `Window::refresh` still draws everything. The lines a kept text shows stay shaped through it
     (`HeldLines`).
 

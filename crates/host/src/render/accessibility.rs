@@ -223,13 +223,13 @@ impl ViewTree {
         self.owned().composites.push((path, handle));
     }
 
-    fn claim_counts(&self) -> bool {
+    fn claim_counts(&self, window: &Window) -> bool {
         let path = &self.authored_path;
         let owner = (self.holds().iter())
             .flat_map(|owned| owned.borrow().composites.clone())
             .filter(|(at, _)| path.starts_with(at))
             .max_by_key(|(at, _)| at.len());
-        owner.is_none_or(|(_, handle)| self.focused == Some(handle))
+        owner.is_none_or(|(_, handle)| handle.is_focused(window))
     }
 }
 
@@ -339,7 +339,7 @@ impl ViewTree {
             element = element.aria_orientation(value);
         }
         if aria.active_descendant {
-            if self.claim_counts() {
+            if self.claim_counts(window) {
                 element = element.aria_active_descendant();
                 #[cfg(test)]
                 self.claimed.push(self.authored_path.clone());

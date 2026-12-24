@@ -51,6 +51,10 @@ what else it holds, and a motion or a hover inside a row costs the same.
 - An owner that moved draws again, since listeners and text hold the place
   they were painted at. A row that grows draws those under it, from the
   layouts they kept.
+- What an owner asked the window as it drew (whether a field in it has the
+  keys, whether the pointer is over it) is kept with its drawing, and it draws
+  again when the answer would be another. The keys going from one field to
+  another draw the two owners, and no other.
 - A theme, a text size and a locale refresh every window, which draws every
   owner.
 
@@ -76,7 +80,8 @@ A draw the cache answers runs no render and no pass, so a reader derives
 `misses` as `renders` and `hits` as `draws − renders`. A miss draws the tree's
 root and the owners that moved, which `owners` counts. When gpui reuses a
 cached view's drawing is the rule in `vendor/gpui-pre/README.ducktape.md`; a
-`window.refresh()` renders every cached view in its window again.
+`window.refresh()` renders every cached view in its window again. The keys
+moving, the window coming to the front and a press do not refresh.
 
 A seated view at rest is drawn by its window every frame, but its tree
 renders again only for a tick that changed it: at rest `renders ≤ ticks +

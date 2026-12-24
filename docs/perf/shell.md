@@ -64,6 +64,12 @@ so a seat's tree draws again only when its seat moves, and a strip only
 when what it shows does. A view's own cache is in
 [view-draw.md](view-draw.md).
 
+The keys, the window in front, the pointer in the window and the kind of the
+last input are asked of the window by whoever draws by them, and a move of one
+draws the views it is answered otherwise to, never the window. A press draws
+the view it lands in. So a handler that changes what another view shows
+notifies that view's entity, as one on a timer has to.
+
 What failed, or a node that refused the app where the window has no bar or
 sidebar to say it in, stands under the title bar (`Notices`) and the page begins
 under it, so nothing a person types in or presses is ever under one. Its height
@@ -203,6 +209,11 @@ starts it where the switch is asked for: `WindowRoot::pane_message` and
 `window.on_next_frame` scheduled from the render that shows the switch ends
 it. Next-frame callbacks run at the start of the frame after the switched
 one was presented, so a reading is high by up to one frame interval.
+
+A switch draws the root, the panes' own views and the strips that show who
+has the keys, and no view's tree, so it costs the same whatever stands on
+the desk. `a_switch_between_panes_or_windows_renders_no_view_tree`
+(`src/shell/panes_tests.rs`) holds it.
 
 ## Animation frames
 

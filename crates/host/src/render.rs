@@ -426,7 +426,6 @@ pub struct ViewTree {
     scrolls: HashMap<AuthoredPath, layout::Scroller>,
     follows: HashMap<AuthoredPath, layout::Follow>,
     revealed: std::collections::HashSet<AuthoredPath>,
-    focused: Option<FocusHandle>,
     pressed_at: Option<accessibility::PressedAt>,
     uniform_lists: HashMap<AuthoredPath, UniformListHostState>,
     variable_lists: HashMap<AuthoredPath, VariableList>,
@@ -561,7 +560,6 @@ impl ViewTree {
 
             revealed: Default::default(),
 
-            focused: None,
             pressed_at: None,
             uniform_lists: HashMap::new(),
             variable_lists: HashMap::new(),
@@ -978,8 +976,6 @@ impl Render for ViewTree {
         if std::mem::replace(&mut self.text_scale, text_scale) != text_scale {
             self.touch_every_owner(cx);
         }
-        let focused = window.focused(cx);
-        self.focused = focused;
         self.faded = false;
         if let Some(layer) = &self.layer {
             layer.borrow_mut().clear();

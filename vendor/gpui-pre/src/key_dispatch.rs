@@ -261,6 +261,11 @@ impl DispatchTree {
         target.modifiers_changed_listeners = mem::take(&mut source.modifiers_changed_listeners);
     }
 
+    /// The views whose nodes are among `nodes`.
+    pub fn views_in(&self, nodes: Range<usize>) -> impl Iterator<Item = EntityId> {
+        self.nodes[nodes].iter().filter_map(|node| node.view_id)
+    }
+
     pub fn reuse_subtree(
         &mut self,
         old_range: Range<usize>,

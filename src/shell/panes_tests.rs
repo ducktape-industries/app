@@ -3,8 +3,8 @@
 use super::entities::tests::{active, notifies, status};
 use super::entities::{Entities, Overlay, Popover, SettingsPage, Spot};
 use super::layers::tests::{
-    frame, line, open_help, open_now, pane, polled, popped, reconnecting, run_spot, select_view,
-    set_motion, show, toast, tree_renders,
+    frame, line, open_help, open_now, pane, polled, pop_out, popped, reconnecting, run_spot,
+    select_view, set_motion, show, toast, tree_renders,
 };
 use super::*;
 use ducktape_host::locale::Phrase;
@@ -2602,6 +2602,47 @@ fn a_pane_wake_re_renders_its_tree_and_not_the_siblings(cx: &mut TestAppContext)
         window_count(key, "renders.panes") > panes,
         "the layer drew with the window"
     );
+}
+
+/// The keys going to another pane and a window coming to the front draw what shows them, and no
+/// view's tree: a switch that draws every pane costs what every view on the desk weighs.
+#[gpui_kit::test]
+fn a_switch_between_panes_or_windows_renders_no_view_tree(cx: &mut TestAppContext) {
+    const VIEWS: [&str; 3] = [
+        "pane-switch-one-view",
+        "pane-switch-two-view",
+        "pane-switch-out-view",
+    ];
+    let _on = crate::perf::on_for_test();
+    let (app, key, view, mut native) = console(cx);
+    set_motion(&app, false, &mut native);
+    for name in VIEWS {
+        crate::runtime::seat_drawing_for_test(&app.net.network, name, 400, line(name));
+        pane(&view, PaneMessage::Split(name), &mut native);
+    }
+    let (_, out, _) = pop_out(&app, key, &view, &mut native);
+    let mut windows = [VisualTestContext::from_window(out, &native), native];
+    let settled = |windows: &mut [VisualTestContext; 2]| {
+        for _ in 0..8 {
+            for native in windows.iter_mut() {
+                native.simulate_display_frame();
+                native.run_until_parked();
+            }
+        }
+        VIEWS.map(tree_renders)
+    };
+    let drawn = settled(&mut windows);
+    assert!(drawn.iter().all(|renders| *renders > 0), "{drawn:?}");
+    for at in [1, 0, 1] {
+        windows[at].update(|window, _| window.activate_window());
+        assert_eq!(settled(&mut windows), drawn, "window {at} to the front");
+    }
+    for at in [1, 2, 1] {
+        pane(&view, PaneMessage::Focus(at), &mut windows[1]);
+        let focused = windows[1].update(|_, cx| view.read(cx).layout(cx).focused());
+        assert_eq!(focused, at);
+        assert_eq!(settled(&mut windows), drawn, "the keys to pane {at}");
+    }
 }
 
 /// The desk's size reaches the model from the frame's callback, after the
