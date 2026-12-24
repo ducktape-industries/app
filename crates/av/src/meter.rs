@@ -1,7 +1,9 @@
 //! A microphone's level drawn into gpui: a bar from the left, redrawn by
 //! the meter alone (its view never draws for it), and the recording and
-//! the monitor it runs.
+//! the monitor it runs; and how loud a voice is and whether it speaks, read
+//! the same off every voice.
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use gpui_kit::*;
 
@@ -20,6 +22,7 @@ pub struct Meter {
     lease: Arc<Lease>,
     color: Hsla,
     shown: f32,
+    loudness: Arc<Loudness>,
     speaking: Speaking,
     told: crate::State,
     _heard: Task<()>,
@@ -86,6 +89,7 @@ impl Meter {
             lease,
             color,
             shown: 0.,
+            loudness: Arc::default(),
             speaking: Speaking::default(),
             told: crate::State::default(),
             _heard,
@@ -162,14 +166,28 @@ impl Meter {
         &self.told
     }
 
+    #[cfg(feature = "test-support")]
+    pub fn tell(&mut self, state: crate::State, cx: &mut Context<Self>) {
+        self.speaking = Speaking {
+            on: state.speaking,
+            crossed: None,
+        };
+        self.told = state.clone();
+        cx.emit(state);
+    }
+
+    pub fn loudness(&self) -> &Arc<Loudness> {
+        &self.loudness
+    }
+
     fn heard(&mut self, cx: &mut Context<Self>) {
         let (status, device) = self.feed.status();
-        let live = status == crate::Status::Live;
-        let level = match live {
+        let hears = status == crate::Status::Live && !self.feed.muted();
+        let level = match hears {
             true => self.feed.level(),
             false => 0.,
         };
-        match live {
+        match hears {
             true => _ = self.speaking.changed(level, Moment::now()),
             false => self.speaking = Speaking::default(),
         }
@@ -180,6 +198,7 @@ impl Meter {
             speaking: self.speaking.on,
             monitor_stopped: self.feed.monitor_stopped(),
             taken: self.feed.taken(),
+            picture: None,
         };
         if let Some(loudest) = self.feed.take_level() {
             cx.emit(loudest);
@@ -188,14 +207,40 @@ impl Meter {
             self.told = state.clone();
             cx.emit(state);
         }
-        let next = match live {
-            true => level.max(self.shown * 0.85),
-            false => 0.,
+        let next = match hears {
+            true => self.loudness.hear(level),
+            false => self.loudness.hush(),
         };
         if (next - self.shown).abs() > 0.004 {
             self.shown = next;
             cx.notify();
         }
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct Loudness(AtomicU32);
+
+impl Loudness {
+    pub fn hear(&self, level: f32) -> f32 {
+        self.stands(level.max(self.level() * 0.85))
+    }
+
+    pub(crate) fn hush(&self) -> f32 {
+        self.stands(0.)
+    }
+
+    fn stands(&self, level: f32) -> f32 {
+        self.0.store(level.to_bits(), Ordering::Relaxed);
+        level
+    }
+
+    fn level(&self) -> f32 {
+        f32::from_bits(self.0.load(Ordering::Relaxed))
+    }
+
+    pub fn of_speech(&self) -> f32 {
+        ((self.level() - SPEAKING_LEVEL) / (1. - SPEAKING_LEVEL)).clamp(0., 1.)
     }
 }
 
@@ -253,8 +298,54 @@ impl Render for Meter {
 
 #[cfg(test)]
 mod tests {
-    use super::Speaking;
+    use super::{Loudness, Speaking};
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_loudness_rises_at_once_falls_by_shares_and_counts_from_speech() {
+        let loudness = Loudness::default();
+        assert_eq!(loudness.of_speech(), 0.);
+        loudness.hear(1.);
+        assert_eq!(loudness.of_speech(), 1.);
+        loudness.hear(0.);
+        assert!((loudness.of_speech() - (0.85 - 1. / 3.) * 1.5).abs() < 0.001);
+        for _ in 0..7 {
+            loudness.hear(0.);
+        }
+        assert_eq!(loudness.of_speech(), 0., "under what counts as speech");
+        loudness.hear(2. / 3.);
+        assert!((loudness.of_speech() - 0.5).abs() < 0.001);
+        loudness.hush();
+        assert_eq!(loudness.of_speech(), 0.);
+    }
+
+    #[cfg(feature = "call")]
+    #[gpui_kit::test]
+    fn a_mute_ends_speech_at_once_and_an_unmute_brings_none_back(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use gpui_kit::AppContext as _;
+
+        let meter = cx.new(|cx| {
+            let mut meter = super::Meter::fed(Default::default(), cx).0;
+            meter.speaking.on = true;
+            meter
+        });
+        let feed = meter.read_with(cx, |meter, _| meter.feed().clone());
+        let speech = |cx: &mut gpui_kit::TestAppContext| {
+            cx.run_until_parked();
+            meter.read_with(cx, |meter, _| {
+                (meter.state().speaking, meter.loudness().of_speech())
+            })
+        };
+        feed.set_status(crate::Status::Live, Default::default());
+        feed.set_level(1.);
+        assert_eq!(speech(cx), (true, 1.));
+        feed.set_muted(true);
+        assert_eq!(speech(cx), (false, 0.));
+        feed.set_muted(false);
+        assert_eq!(speech(cx), (false, 0.), "nothing said since");
+    }
 
     #[test]
     fn speaking_has_hysteresis() {

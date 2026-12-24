@@ -161,9 +161,11 @@ impl Camera {
 
     fn heard(&mut self, cx: &mut Context<Self>) {
         let (status, device) = self.feed.status();
+        let waiting = self.feed.picture_waiting();
         let state = crate::State {
             status,
             device,
+            picture: waiting.or(self.told.picture),
             ..Default::default()
         };
         if state != self.told {
@@ -171,7 +173,7 @@ impl Camera {
             cx.emit(state);
             cx.notify();
         }
-        if self.feed.has_picture() {
+        if waiting.is_some() {
             match self.asked {
                 false => {
                     self.asked = true;

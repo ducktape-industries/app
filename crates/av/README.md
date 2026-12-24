@@ -18,6 +18,8 @@ Every call shares one voice I/O (`voice::hold`), so echo cancellation hears all 
 
 A capture keeps the microphone open and a voice the speaker; muting drops the capture and leaves the voices playing. There is no limit on how many voices play.
 
+How loud a voice is stands in its `Loudness` (`src/meter.rs`): each voice played has one, and each microphone's `Meter`. It rises at once with a level and falls by a share at each one after it, and whoever draws the voice reads it at its own frames, so no level is sent to anyone.
+
 What happens to a lost, refused or returned device is decided in `src/route.rs`, for every system and the browser alike, and only on events: a device change, a pick, a capture or a voice where there was none.
 
 - A stream that ended after it had sounded is opened again at once, one time.

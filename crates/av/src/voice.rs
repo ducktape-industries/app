@@ -11,7 +11,7 @@ use crate::changes;
 use crate::choice::Pick;
 use crate::codec::{FRAME, SAMPLE_RATE};
 use crate::feed::Lease;
-use crate::meter::{Moment, Speaking};
+use crate::meter::{Loudness, Moment, Speaking};
 use crate::mixer::{self, Mixer, Source};
 use crate::owner::Sink;
 use crate::platform;
@@ -211,7 +211,10 @@ impl Io {
     ) -> Result<Voice, String> {
         let heard: HearsVoice = Arc::new(heard);
         let (speaking, speaks) = (Mutex::new(Speaking::default()), heard.clone());
+        let loudness = Arc::new(Loudness::default());
+        let hears = loudness.clone();
         let source = self.mixer.source(move |level| {
+            hears.hear(level);
             if let Some(now) = lock(&speaking).changed(level, Moment::now()) {
                 speaks(Played::Speaking(now));
             }
@@ -224,6 +227,7 @@ impl Io {
         let _ = self.tell.send(Happened::Wanted);
         Ok(Voice {
             source,
+            loudness,
             id,
             io: self.clone(),
         })
@@ -285,6 +289,7 @@ impl Drop for Capture {
 /// A remote voice on the speaker, from [`Io::voice`].
 pub struct Voice {
     source: Source,
+    loudness: Arc<Loudness>,
     id: u64,
     io: Arc<Io>,
 }
@@ -293,6 +298,10 @@ impl Voice {
     /// `packet` numbered `seq` by its sender.
     pub fn push(&self, seq: u64, packet: Vec<u8>) {
         self.source.push(seq, packet);
+    }
+
+    pub fn loudness(&self) -> &Arc<Loudness> {
+        &self.loudness
     }
 }
 

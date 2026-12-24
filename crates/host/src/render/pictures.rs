@@ -189,7 +189,7 @@ impl ViewTree {
     pub fn release(&mut self, cx: &mut Context<Self>) {
         let tree = cx.entity_id();
         cx.default_global::<Rasters>().unpin(tree);
-        self.release_media();
+        self.release_media(cx);
     }
 
     pub(super) fn picture(

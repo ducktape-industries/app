@@ -87,6 +87,7 @@ impl ViewTree {
             }
         }
         self.placed.heard_or_sent = pieces;
+        self.touch_voices(cx);
         opened
     }
 

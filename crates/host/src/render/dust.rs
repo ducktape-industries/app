@@ -216,7 +216,7 @@ pub(super) fn leaves(
         delay_ms: timing.delay_ms,
         curve: Default::default(),
     };
-    let legs = legs(&whole);
+    let legs = legs(&whole, true);
     let last = legs.len() - 1;
     let dust = Dust {
         ghost,

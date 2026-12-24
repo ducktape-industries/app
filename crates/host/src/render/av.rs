@@ -518,6 +518,14 @@ impl Media {
         Some((piece.on_state.get()?, piece.told.borrow().clone()))
     }
 
+    #[cfg(feature = "call")]
+    pub(super) fn meter(&self, path: &AuthoredPath) -> Option<&Entity<ducktape_av::Meter>> {
+        match &self.pieces.get(path)?.opened {
+            Opened::Meter(meter) => Some(meter),
+            _ => None,
+        }
+    }
+
     #[cfg(feature = "av")]
     fn refusal(
         &self,
@@ -579,11 +587,12 @@ impl ViewTree {
 
     /// The view stopped while its tree stays (a stand-in over it): every
     /// camera and microphone it opened closes, and every track ends.
-    pub fn release_media(&mut self) {
+    pub fn release_media(&mut self, cx: &mut Context<Self>) {
         self.media.release();
         self.videos.release();
         self.sounds.release();
         self.calls.release();
+        self.touch_voices(cx);
     }
 
     pub(super) fn camera(&mut self, node: &wire::Node, cx: &mut Context<Self>) -> AnyElement {
@@ -839,7 +848,10 @@ impl ViewTree {
                     let taken = taken.and_then(|taken| kept.held(this.holds.as_ref()?, taken));
                     let mut state = told(state, kind, Tongue::of(cx));
                     state.taken = taken;
-                    *last.borrow_mut() = state.clone();
+                    let before = last.replace(state.clone());
+                    if before.speaking != state.speaking {
+                        this.touch_voices(cx);
+                    }
                     if let Some(handler) = heard.get() {
                         this.calls.adorn(&at, &mut state, Tongue::of(cx));
                         cx.emit(wire::Event::Media { handler, state });
@@ -1142,6 +1154,7 @@ pub(super) fn told(
         speaker_problem,
         taken: None,
         at_ms: 0,
+        picture: state.picture,
     }
 }
 
@@ -1521,7 +1534,7 @@ mod tests {
         assert_eq!(ducktape_av::leased(microphone), 1);
         native
             .cx
-            .update(|cx| tree.update(cx, |tree, _| tree.release_media()));
+            .update(|cx| tree.update(cx, |tree, cx| tree.release_media(cx)));
         native.run_until_parked();
         assert_eq!(ducktape_av::leased(camera), 0);
         assert_eq!(ducktape_av::leased(microphone), 0);
@@ -1747,6 +1760,7 @@ mod tests {
                 playback: ducktape_av::Playback::Playing,
                 speaking: true,
                 monitor_stopped: true,
+                picture: Some([1280, 720]),
                 ..Default::default()
             },
             ducktape_av::Kind::Microphone,
@@ -1757,6 +1771,7 @@ mod tests {
         assert_eq!(state.device, "Camera");
         assert_eq!(state.playback, wire::Playback::Playing);
         assert!(state.speaking && state.monitor_stopped && !state.opens_settings);
+        assert_eq!(state.picture, Some([1280, 720]));
         let denied = told(
             &ducktape_av::State {
                 status: ducktape_av::Status::Denied,

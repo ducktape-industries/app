@@ -3,6 +3,7 @@
 //! `route.rs` decides; here the page's devices are opened and their news is told.
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use ducktape_locale::{Phrase, phrase};
@@ -16,7 +17,7 @@ use super::call::VoiceReceiver;
 use super::{MicStream, heard_level, level, listed, of_kind, refused};
 use crate::choice::Pick;
 use crate::feed::{SOUND_FRAME, Status};
-use crate::meter::{Moment, Speaking};
+use crate::meter::{Loudness, Moment, Speaking};
 pub use crate::route::{Captured, Played, Speaker};
 use crate::route::{Choice, Devices, Happened, Opening, Route};
 
@@ -234,7 +235,7 @@ impl Io {
         Voice {
             packets,
             last: Cell::new(None),
-            _line: line,
+            line,
             id,
             io: self.clone(),
         }
@@ -284,20 +285,26 @@ impl Drop for Capture {
 
 struct Line {
     heard: Heard,
+    loudness: Arc<Loudness>,
     _level: Closure<dyn FnMut(f32)>,
 }
 
 impl Line {
     fn new(context: &CallSpeaker, told: HearsVoice) -> Result<Self, String> {
         let mut speaking = Speaking::default();
+        let loudness = Arc::new(Loudness::default());
+        let hears = loudness.clone();
         let levels = Closure::new(move |mean_square: f32| {
-            if let Some(now) = speaking.changed(level(mean_square), Moment::now()) {
+            let level = level(mean_square);
+            hears.hear(level);
+            if let Some(now) = speaking.changed(level, Moment::now()) {
                 told(Played::Speaking(now));
             }
         });
         let heard = Heard::new(context, &levels).map_err(|error| super::said(&error))?;
         Ok(Self {
             heard,
+            loudness,
             _level: levels,
         })
     }
@@ -313,7 +320,7 @@ impl Drop for Line {
 pub struct Voice {
     packets: Option<VoiceReceiver>,
     last: Cell<Option<u64>>,
-    _line: Line,
+    line: Line,
     id: u64,
     io: Held,
 }
@@ -330,6 +337,10 @@ impl Voice {
         if let Some(packets) = &self.packets {
             packets.push(&packet);
         }
+    }
+
+    pub fn loudness(&self) -> &Arc<Loudness> {
+        &self.line.loudness
     }
 }
 

@@ -62,6 +62,8 @@ pub(super) struct Owned {
     pub(super) placed_over_a_scroller: bool,
     pub(super) slides: bool,
     pub(super) follows: Vec<Follows>,
+    /// Each voice it follows, and whether that one spoke as it was drawn.
+    pub(super) voices: Vec<(wire::methods::LiveTrack, bool)>,
 }
 
 pub(super) type Holds = Rc<RefCell<Owned>>;
@@ -464,6 +466,23 @@ impl ViewTree {
                 None if which(&owned) => cx.notify(),
                 None => {}
             }
+        }
+    }
+
+    pub(super) fn touch_voices(&mut self, cx: &mut Context<Self>) {
+        let mut turned = Vec::new();
+        for owned in self.holds() {
+            for (track, spoke) in &owned.borrow().voices {
+                if self.voice(track, cx).is_some() != *spoke {
+                    turned.push(track.clone());
+                }
+            }
+        }
+        if !turned.is_empty() {
+            self.touch_owners(cx, |owned| {
+                let mut follows = owned.voices.iter();
+                follows.any(|(track, _)| turned.contains(track))
+            });
         }
     }
 

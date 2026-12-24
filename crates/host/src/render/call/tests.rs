@@ -1,4 +1,5 @@
-//! A call's pieces at their own edge: what a tree opens for each one, and what each one says.
+//! A call's pieces at their own edge: what a tree opens for each one, what each one says, and what
+//! is drawn by how loud a voice is.
 use ducktape_av::choice::Pick;
 use gpui_kit::px;
 
@@ -87,7 +88,7 @@ fn whoever_joins_a_call_nobody_is_looking_at_is_heard(cx: &mut gpui_kit::TestApp
     let tree = seen_by_no_window(cx);
     let heard = |cx: &gpui_kit::TestAppContext| {
         tree.read_with(cx, |tree, _| {
-            let plays = |held: &&Remote| matches!(held.plays, Plays::Audio(_));
+            let plays = |held: &&Remote| matches!(held.plays, Plays::Audio(..));
             let playing = tree.calls.remotes.values().filter(plays);
             let mut names: Vec<_> = playing.map(|held| held.track.name.to_string()).collect();
             names.sort();
@@ -125,7 +126,7 @@ fn the_seventeenth_voice_of_a_call_plays_as_the_first_does(cx: &mut gpui_kit::Te
     let playing = tree.read_with(&native, |tree, _| {
         let remotes = tree.calls.remotes.values();
         remotes
-            .filter(|held| matches!(held.plays, Plays::Audio(_)) && held.stopper.is_some())
+            .filter(|held| matches!(held.plays, Plays::Audio(..)) && held.stopper.is_some())
             .filter(|held| held.standing.unsupported.is_none())
             .count()
     });
@@ -147,6 +148,222 @@ fn the_speaker_a_call_picked_ends_with_it(cx: &mut gpui_kit::TestAppContext) {
             );
         })
     });
+}
+
+/// A number no piece is given, so that nothing but the test tells of the one that takes it.
+const ALONE: u64 = u64::MAX;
+
+const RED: u32 = 0xff0000;
+const BLUE: u32 = 0x0000ff;
+
+fn track(name: &str) -> LiveTrack {
+    LiveTrack {
+        room: "lobby".into(),
+        name: name.into(),
+    }
+}
+
+fn ring(name: &str) -> wire::Node {
+    let filled = |colour| div().bg(gpui_kit::rgb(colour)).style().clone();
+    let mut look = div().w(px(40.)).h(px(40.)).bg(gpui_kit::rgb(RED));
+    wire::Node::Container(view_wire::ContainerNode {
+        id: Some(wire::ElementIdWire::Name("ring".into())),
+        style: crate::render::test_style(look.style().clone()),
+        interactivity: Some(Box::new(wire::Interactivity {
+            motion: Some(Box::new(wire::Motion {
+                voice: Some(wire::Voiced {
+                    track: Some(track(name)),
+                    pose: wire::Pose {
+                        style: Some(crate::render::test_style(filled(BLUE))),
+                        ..Default::default()
+                    },
+                }),
+                ..Default::default()
+            })),
+            ..Default::default()
+        })),
+        children: Vec::new(),
+    })
+}
+
+fn drawn_again(native: &mut gpui_kit::VisualTestContext) {
+    native.run_until_parked();
+    native.update(crate::render::refresh_and_draw);
+}
+
+/// A display frame with nothing to draw: whether the ring moved on it.
+fn moved(native: &mut gpui_kit::VisualTestContext) -> bool {
+    native.update(|window, cx| window.simulate_motion(cx))
+}
+
+fn ring_is(colour: u32, native: &mut gpui_kit::VisualTestContext) -> bool {
+    let grounds: Vec<gpui_kit::Rgba> = native.update(|window, _| {
+        let quads = window.painted_quads().into_iter();
+        let solid = quads.filter_map(|quad| quad.background.as_solid());
+        solid.map(gpui_kit::Rgba::from).collect()
+    });
+    let wanted = gpui_kit::rgb(colour);
+    grounds.iter().any(|ground| {
+        (ground.r - wanted.r).abs() < 0.01 && (ground.b - wanted.b).abs() < 0.01 && ground.a > 0.99
+    })
+}
+
+fn ring_beside_a_voice(
+    cx: &mut gpui_kit::TestAppContext,
+) -> (Entity<ViewTree>, gpui_kit::VisualTestContext, Arc<Loudness>) {
+    let pieces = vec![ring("voice/1"), voice("voice/1".into(), None)];
+    let (tree, mut native) = drawn(pieces, cx);
+    let loudness = Arc::new(Loudness::default());
+    tree.update(&mut native, |tree, _| {
+        let remote = tree.calls.remotes.values_mut().next().unwrap();
+        remote.piece = ALONE;
+        remote.standing = heard_live();
+        if let Plays::Audio(_, heard) = &mut remote.plays {
+            *heard = loudness.clone();
+        }
+    });
+    (tree, native, loudness)
+}
+
+/// How often the ring was drawn, which is a view of its own beside its pane.
+fn ring_draws(tree: &Entity<ViewTree>, native: &gpui_kit::VisualTestContext) -> u64 {
+    tree.read_with(native, |tree, cx| {
+        let ring = wire::ElementIdWire::Name("ring".into());
+        let mut owners = tree.boundary_renders(cx).into_iter();
+        let own = owners.find(|(path, _)| path.last() == Some(&ring));
+        own.expect("the ring keeps its own drawing").1
+    })
+}
+
+fn says(speaking: bool, tree: &Entity<ViewTree>, native: &mut gpui_kit::VisualTestContext) {
+    let before = ring_draws(tree, native);
+    tree.update(native, |tree, cx| {
+        tree.call_told(ALONE, News::Speaking(speaking), cx)
+    });
+    native.run_until_parked();
+    assert_eq!(ring_draws(tree, native), before + 1, "drawn again, once");
+}
+
+#[gpui_kit::test]
+fn a_ring_follows_a_voice_while_it_speaks_and_no_level_draws_it_again(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let (tree, mut native, loudness) = ring_beside_a_voice(cx);
+    loudness.hear(1.);
+    drawn_again(&mut native);
+    assert!(ring_is(RED, &mut native) && !moved(&mut native), "unspoken");
+
+    says(true, &tree, &mut native);
+    assert!(ring_is(BLUE, &mut native), "as loud as can be");
+    let before = ring_draws(&tree, &native);
+    assert!(!moved(&mut native), "a level that stands moves nothing");
+    for _ in 0..7 {
+        loudness.hear(0.);
+    }
+    assert!(moved(&mut native) && ring_is(RED, &mut native));
+    loudness.hear(1.);
+    assert!(moved(&mut native) && ring_is(BLUE, &mut native));
+    native.run_until_parked();
+    assert_eq!(ring_draws(&tree, &native), before, "a level drew the ring");
+
+    says(false, &tree, &mut native);
+    assert!(ring_is(RED, &mut native) && !moved(&mut native), "silent");
+
+    native.update(|_, cx| cx.set_reduce_motion(true));
+    says(true, &tree, &mut native);
+    assert!(
+        ring_is(RED, &mut native) && !moved(&mut native),
+        "held still"
+    );
+}
+
+#[gpui_kit::test]
+fn a_ring_rests_once_the_voice_it_follows_is_gone(cx: &mut gpui_kit::TestAppContext) {
+    let (tree, mut native, loudness) = ring_beside_a_voice(cx);
+    loudness.hear(1.);
+    says(true, &tree, &mut native);
+    assert!(ring_is(BLUE, &mut native));
+    arrives(&tree, vec![ring("voice/1")], cx);
+    native.run_until_parked();
+    assert!(ring_is(RED, &mut native) && !moved(&mut native));
+}
+
+#[gpui_kit::test]
+fn a_ring_rests_in_the_tree_a_stopped_view_leaves_standing(cx: &mut gpui_kit::TestAppContext) {
+    let (tree, mut native, loudness) = ring_beside_a_voice(cx);
+    loudness.hear(1.);
+    says(true, &tree, &mut native);
+    assert!(ring_is(BLUE, &mut native));
+    tree.update(&mut native, |tree, cx| tree.release_media(cx));
+    native.run_until_parked();
+    assert!(ring_is(RED, &mut native) && !moved(&mut native));
+}
+
+#[gpui_kit::test]
+fn a_ring_follows_the_microphone_that_publishes_its_track_while_it_speaks(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let tree = seen_by_no_window(cx);
+    arrives(&tree, vec![speaking_as("voice/1", false)], cx);
+    let meter = tree.read_with(cx, |tree, _| tree.media_for_test().1.remove(0));
+    let says = |speaking, cx: &mut gpui_kit::TestAppContext| {
+        meter.update(cx, |meter, cx| {
+            let state = ducktape_av::State {
+                speaking,
+                ..Default::default()
+            };
+            meter.tell(state, cx)
+        });
+    };
+    let followed = |name: &str, cx: &gpui_kit::TestAppContext| {
+        tree.read_with(cx, |tree, cx| tree.loudness(&track(name), cx))
+    };
+    assert!(followed("voice/1", cx).is_none(), "nothing said yet");
+    says(true, cx);
+    let heard = followed("voice/1", cx).expect("the microphone speaks");
+    let own = meter.read_with(cx, |meter, _| meter.loudness().clone());
+    assert!(Arc::ptr_eq(&heard, &own));
+    assert!(followed("voice/2", cx).is_none(), "not its track");
+    says(false, cx);
+    assert!(followed("voice/1", cx).is_none(), "silent");
+}
+
+#[gpui_kit::test]
+fn a_view_is_told_how_wide_and_tall_the_picture_it_plays_is(cx: &mut gpui_kit::TestAppContext) {
+    let mut screen = voice("screen/1".into(), None);
+    if let wire::Node::Remote { media, .. } = &mut screen {
+        *media = wire::RemoteMedia::Video {
+            object_fit: wire::ImageObjectFit::Contain,
+        };
+    }
+    let (tree, mut native) = drawn(vec![screen], cx);
+    let told = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let kept = told.clone();
+    native
+        .update(|_, cx| {
+            cx.subscribe(&tree, move |_, event: &wire::Event, _| {
+                if let wire::Event::Media { state, .. } = event {
+                    kept.borrow_mut().push(state.picture);
+                }
+            })
+        })
+        .detach();
+    let camera = tree.read_with(&native, |tree, _| {
+        match &tree.calls.remotes.values().next().unwrap().plays {
+            Plays::Video(camera) => camera.clone(),
+            _ => unreachable!("a picture is played"),
+        }
+    });
+    for size in [[1920, 1080], [1280, 800]] {
+        camera.update(&mut native, |_, cx| {
+            cx.emit(ducktape_av::State {
+                picture: Some(size),
+                ..Default::default()
+            })
+        });
+        native.run_until_parked();
+        assert!(told.borrow().contains(&Some(size)), "{size:?}");
+    }
 }
 
 fn heard_live() -> Standing {

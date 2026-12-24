@@ -241,14 +241,7 @@ impl ViewTree {
             use gpui_kit::test::TestSupportExt as _;
             element.test_support()
         };
-        let element = self.moving(
-            element,
-            &native_id,
-            id.is_some(),
-            motion,
-            interactivity.active,
-            &style,
-        );
+        let element = self.moving(element, &native_id, id.is_some(), interactivity, &style, cx);
         let element = match self.heading_rise().filter(|_| id.is_some()) {
             Some(rise) => stays::RisingPart {
                 drawn: element,

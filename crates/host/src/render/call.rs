@@ -38,6 +38,11 @@ impl Calls {
 }
 
 impl ViewTree {
+    #[cfg(not(feature = "call"))]
+    pub(super) fn voice(&self, _: &wire::methods::LiveTrack, _: &App) -> Option<moving::Voice> {
+        None
+    }
+
     pub(super) fn remote(&mut self, node: &wire::Node, cx: &mut Context<Self>) -> AnyElement {
         let wire::Node::Remote { id, style, .. } = node else {
             unreachable!()

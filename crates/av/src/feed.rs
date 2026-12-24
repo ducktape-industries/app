@@ -261,8 +261,9 @@ impl CameraFeed {
         self.piece_wake.tell();
     }
 
-    pub(crate) fn has_picture(&self) -> bool {
-        self.picture.lock().expect("feed picture").is_some()
+    pub(crate) fn picture_waiting(&self) -> Option<[u32; 2]> {
+        let picture = self.picture.lock().expect("feed picture");
+        picture.as_ref().map(|held| [held.width, held.height])
     }
 
     pub(crate) fn take_picture(&self) -> Option<Picture> {
@@ -359,6 +360,7 @@ pub struct MicFeed {
     status: Mutex<(Status, Phrase)>,
     /// The level, 0 to 1 (-60 to 0 dBFS), as `f32` bits.
     level: AtomicU32,
+    muted: AtomicBool,
     playback: Mutex<Playback>,
     taken: Mutex<Option<Taken>>,
     loudest: Mutex<Option<Loudest>>,
@@ -405,6 +407,16 @@ pub enum Ask {
 impl MicFeed {
     pub fn level(&self) -> f32 {
         f32::from_bits(self.level.load(Ordering::Relaxed))
+    }
+
+    pub(crate) fn muted(&self) -> bool {
+        self.muted.load(Ordering::Relaxed)
+    }
+
+    #[cfg(feature = "call")]
+    pub fn set_muted(&self, muted: bool) {
+        self.muted.store(muted, Ordering::Relaxed);
+        self.set_level(0.);
     }
 
     pub fn set_level(&self, level: f32) {

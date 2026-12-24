@@ -1848,7 +1848,7 @@ impl Seat {
             && let Some(tree) = &self.tree
         {
             tree.update(cx, |tree, cx| {
-                tree.release_media();
+                tree.release_media(cx);
                 tree.back_answered(cx);
             });
         }
@@ -2040,7 +2040,7 @@ impl Seat {
         ));
         // the tree replaced closes its devices before the new one's open
         if let Some(old) = &self.tree {
-            old.update(cx, |old, _| old.release_media());
+            old.update(cx, |old, cx| old.release_media(cx));
         }
         tree.update(cx, |tree, cx| tree.run_undrawn(cx));
         self.tree = Some(tree);

@@ -146,7 +146,7 @@ pub(super) struct Field {
 }
 
 enum Pressed {
-    Claimed(wire::Event),
+    Claimed(Box<wire::Event>),
     Taken,
     Passed,
 }
@@ -721,7 +721,7 @@ impl ViewTree {
         }
         let held = match field.key(keystroke, window, cx) {
             Pressed::Claimed(event) => {
-                cx.emit(event);
+                cx.emit(*event);
                 window.prevent_default();
                 cx.stop_propagation();
                 true
@@ -1247,7 +1247,7 @@ impl Field {
             && let Some(handler) = self.on_key
             && claimed
         {
-            return Pressed::Claimed(wire::Event::KeyDown {
+            return Pressed::Claimed(Box::new(wire::Event::KeyDown {
                 handler,
                 phase: wire::DispatchPhase::Bubble,
                 event: wire::interactivity::KeyDown {
@@ -1257,7 +1257,7 @@ impl Field {
                     at_micros: super::host_clock_micros(rt::time::Instant::now()),
                     inside: false,
                 },
-            });
+            }));
         }
         if plain_tab && !released && self.indent(keystroke.modifiers.shift, window, cx) {
             return Pressed::Taken;

@@ -90,6 +90,8 @@ const BISECTIONS: u32 = 24;
 
 pub(super) type Shown = Rc<Cell<f32>>;
 
+pub(super) type Voice = Rc<dyn Fn() -> f32>;
+
 struct Arrival {
     last: u64,
     shown: Shown,
@@ -269,19 +271,26 @@ struct Swing {
     turn_to: [f32; 2],
 }
 
-/// A repeat, which stands for as long as what it tells of: gpui's scene plays it, so the pane
-/// it stands in never renders for it. What it plays and what rests is `view-wire`'s contract
-/// (its README, level 88): opacity, a solid colour the node itself sets, wherever the node and
-/// what it holds paint that colour, translate, scale, turn, and an inset in fractions of a side
-/// in fractions. The node is painted at the higher of its two opacities, which the pose scales.
+/// A repeat or a voice, which stands for as long as what it tells of: gpui's scene plays it, so
+/// the pane it stands in never renders for it. What it plays and what rests is `view-wire`'s
+/// contract (its README, levels 88 and 102): opacity, a solid colour the node itself sets, wherever
+/// the node and what it holds paint that colour, translate, scale, turn, and an inset in fractions
+/// of a side in fractions. The node is painted at the higher of its two opacities, which the pose scales.
 struct Painted {
     opacity: [f32; 2],
     colors: Vec<(Hsla, Hsla)>,
     by: [f32; 2],
     by_own: [f32; 2],
     turn: [f32; 2],
-    timing: wire::Timing,
-    alternate: bool,
+    plays: Plays,
+}
+
+enum Plays {
+    Repeat {
+        timing: wire::Timing,
+        alternate: bool,
+    },
+    Voice(Voice),
 }
 
 impl Met {
@@ -922,11 +931,12 @@ impl ViewTree {
         element: E,
         native_id: &ElementId,
         identified: bool,
-        motion: Option<&wire::Motion>,
-        active: Option<wire::StyleId>,
+        interactivity: &wire::Interactivity,
         look: &Arc<StyleRefinement>,
+        cx: &App,
     ) -> AnyElement {
         let measured = self.lowering == Lowering::Measured;
+        let motion = interactivity.motion.as_deref();
         let Some(motion) = motion.filter(|_| !measured) else {
             return element.into_any_element();
         };
@@ -944,7 +954,7 @@ impl ViewTree {
         let came = self.motions.brought.remove(&of);
         let pressed =
             motion.press.is_some() && self.motions.pressed == Some(motion_key(&path, native_id));
-        let look = match active.filter(|_| pressed) {
+        let look = match interactivity.active.filter(|_| pressed) {
             Some(style) => {
                 let lit = super::interactivity::drawn(&self.styles, style, self.text_scale);
                 element.style().refine(&lit);
@@ -981,11 +991,12 @@ impl ViewTree {
             element.style().opacity = Some(0.);
         }
         let enters = self.motions.enters(motion, &path, identified);
+        let plays_on = motion.voice.is_some() || motion.repeat.is_some();
         let place = identified.then(|| Place {
             path: path.clone(),
             from: came.as_ref().and_then(|came| came.from),
-            goes: goes(motion).is_some() && motion.repeat.is_none(),
-            layout: motion.layout.is_some() && motion.repeat.is_none(),
+            goes: goes(motion).is_some() && !plays_on,
+            layout: motion.layout.is_some() && !plays_on,
             ground: self.motions.ground.clone(),
             places: self.motions.places.clone(),
         });
@@ -1004,10 +1015,28 @@ impl ViewTree {
             fold
         });
         let repeat = motion.repeat.as_ref().filter(|_| motion.light.is_none());
-        let painted = repeat.map(|repeat| {
-            let to = self.posed(look, &repeat.pose);
-            Painted::of(look, &to, repeat)
-        });
+        let painted = match (&motion.voice, repeat) {
+            (Some(voiced), _) => {
+                let voice = voiced.track.as_ref().and_then(|track| {
+                    let voice = self.voice(track, cx);
+                    self.owned().voices.push((track.clone(), voice.is_some()));
+                    voice.filter(|_| !cx.reduce_motion())
+                });
+                Some(voice.and_then(|voice| {
+                    let to = self.posed(look, &voiced.pose);
+                    Painted::of(look, &to, &voiced.pose, Plays::Voice(voice))
+                }))
+            }
+            (None, Some(repeat)) => {
+                let to = self.posed(look, &repeat.pose);
+                let plays = Plays::Repeat {
+                    timing: repeat.timing.clone(),
+                    alternate: repeat.alternate,
+                };
+                Some(Painted::of(look, &to, &repeat.pose, plays))
+            }
+            (None, None) => None,
+        };
         if let Some(Some(painted)) = &painted {
             element.style().opacity = Some(painted.peak());
         }
@@ -1243,7 +1272,12 @@ impl ViewTree {
 }
 
 impl Painted {
-    fn of(from: &StyleRefinement, to: &StyleRefinement, repeat: &wire::Leg) -> Option<Self> {
+    fn of(
+        from: &StyleRefinement,
+        to: &StyleRefinement,
+        pose: &wire::Pose,
+        plays: Plays,
+    ) -> Option<Self> {
         let mut laid = to.clone();
         laid.opacity = from.opacity;
         laid.background = from.background.clone();
@@ -1287,11 +1321,10 @@ impl Painted {
         opacity.iter().any(|opacity| *opacity > 0.).then(|| Self {
             opacity,
             colors,
-            by: repeat.pose.translate.unwrap_or_default(),
+            by: pose.translate.unwrap_or_default(),
             by_own,
-            turn: turn_of(&repeat.pose),
-            timing: repeat.timing.clone(),
-            alternate: repeat.alternate,
+            turn: turn_of(pose),
+            plays,
         })
     }
 
@@ -1307,17 +1340,14 @@ impl Painted {
         .map(|by| by * scale_factor);
         let within = self.within(bounds.scale(scale_factor), by);
         let centre = bounds.center().scale(scale_factor);
-        let (round, ease) = rounds(&self.timing, self.alternate);
+        let (round, delay, along) = self.plays.round();
         PaintMotion {
             round,
-            delay: Duration::from_millis(u64::from(self.timing.delay_ms)),
+            delay,
             essential: false,
             within,
             pose: Rc::new(move |t| {
-                let t = match self.alternate {
-                    true => ease(1. - (2. * t - 1.).abs()),
-                    false => ease(t),
-                };
+                let t = along(t);
                 let by = by.map(|by| by * t);
                 let turn = [
                     mix(UNTURNED[0], self.turn[0], t),
@@ -1336,7 +1366,7 @@ impl Painted {
     }
 
     fn within(&self, at: Bounds<ScaledPixels>, by: [f32; 2]) -> Bounds<ScaledPixels> {
-        let reach = reach(&self.timing.curve);
+        let reach = self.plays.reach();
         let grown = reach
             .map(|t| mix(UNTURNED[0], self.turn[0], t).abs())
             .into_iter()
@@ -1356,6 +1386,33 @@ impl Painted {
     }
 }
 
+impl Plays {
+    fn round(&self) -> (MotionRound, Duration, Rc<dyn Fn(f32) -> f32>) {
+        let (timing, alternate) = match self {
+            Self::Repeat { timing, alternate } => (timing, *alternate),
+            Self::Voice(voice) => {
+                let voice = voice.clone();
+                let round = MotionRound::Smooth(Duration::ZERO);
+                return (round, Duration::ZERO, Rc::new(move |_| voice()));
+            }
+        };
+        let (round, ease) = rounds(timing, alternate);
+        let along: Rc<dyn Fn(f32) -> f32> = match alternate {
+            true => Rc::new(move |t| ease(1. - (2. * t - 1.).abs())),
+            false => ease,
+        };
+        let delay = Duration::from_millis(u64::from(timing.delay_ms));
+        (round, delay, along)
+    }
+
+    fn reach(&self) -> [f32; 2] {
+        match self {
+            Self::Repeat { timing, .. } => reach(&timing.curve),
+            Self::Voice(_) => [0., 1.],
+        }
+    }
+}
+
 impl Swing {
     fn play<E: IntoElement + Styled + 'static>(
         self,
@@ -1366,7 +1423,7 @@ impl Swing {
         ends: Option<Rc<Cell<bool>>>,
         restart: u64,
     ) -> AnimationElement<Shifted<E>> {
-        let legs = legs(timing);
+        let legs = legs(timing, ends.is_some());
         let last = legs.len() - 1;
         shifted.ends = ends.clone();
         shifted
@@ -1407,7 +1464,7 @@ fn slides<E: IntoElement + Styled + 'static>(
         Some(slide) => (Some(slide.from), &slide.timing),
         None => (None, &STILL),
     };
-    let legs = legs(timing);
+    let legs = legs(timing, false);
     let last = legs.len() - 1;
     element
         .with_animations(
@@ -1428,7 +1485,7 @@ fn slides<E: IntoElement + Styled + 'static>(
         .into_any_element()
 }
 
-pub(super) fn legs(timing: &wire::Timing) -> Vec<Animation> {
+pub(super) fn legs(timing: &wire::Timing, leaves: bool) -> Vec<Animation> {
     let animation = Animation::new(Duration::from_millis(u64::from(timing.duration_ms.max(1))));
     let animation = match timing.curve.steps.filter(|steps| *steps > 0) {
         Some(steps) => animation.with_steps(steps as usize),
@@ -1439,10 +1496,14 @@ pub(super) fn legs(timing: &wire::Timing) -> Vec<Animation> {
     };
     match timing.delay_ms {
         0 => vec![animation],
-        delay => vec![
-            Animation::new(Duration::from_millis(u64::from(delay))).with_steps(1),
-            animation,
-        ],
+        delay => {
+            let stands = Animation::new(Duration::from_millis(u64::from(delay))).with_steps(1);
+            let stands = match leaves {
+                true => stands.essential(),
+                false => stands,
+            };
+            vec![stands, animation]
+        }
     }
 }
 

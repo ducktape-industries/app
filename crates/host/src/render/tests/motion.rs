@@ -3,6 +3,7 @@
 //! Motion draws it at once, a node that leaves is drawn going out, a box entering turned lands
 //! unturned, a press eases into its look, a repeat plays in the scene without its pane waking, and
 //! a node drawn under its own name in another row next slides and grows there, with what it holds.
+//! What leaves stands out its delay under Reduce Motion too, and an entrance waits for none.
 use super::*;
 
 fn red() -> gpui_kit::Hsla {
@@ -937,6 +938,57 @@ fn a_node_that_leaves_is_drawn_going_out(cx: &mut gpui_kit::TestAppContext) {
         painted(&mut native, red()),
         "the card that left is drawn as it goes"
     );
+}
+
+#[gpui_kit::test]
+fn under_reduce_motion_what_left_stands_out_its_delay_and_an_entrance_waits_for_none(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let leg = |pose| wire::Leg {
+        pose,
+        timing: wire::Timing {
+            duration_ms: 200,
+            delay_ms: 1000,
+            curve: Default::default(),
+        },
+        alternate: false,
+    };
+    let mut held = card(red());
+    if let wire::Node::Container(card) = &mut held {
+        card.interactivity = Some(Box::new(wire::Interactivity {
+            motion: Some(Box::new(wire::Motion {
+                enter: Some(leg(posed(div().bg(blue()).style().clone()))),
+                exit: Some(leg(posed(div().opacity(0.).style().clone()))),
+                ..Default::default()
+            })),
+            ..Default::default()
+        }));
+    }
+    let window = cx.open_window(size(px(300.), px(200.)), |_, _| {
+        ViewTree::new(container("root", []))
+    });
+    let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+    assert!(!painted(&mut native, red()));
+    let holds = |children: Vec<wire::Node>| {
+        let root = container("root", children);
+        cx.update(|cx| window.update(cx, |tree, _, cx| tree.replace(root, &[], cx)))
+            .unwrap();
+    };
+    holds(vec![held]);
+    assert!(
+        painted(&mut native, red()),
+        "an entrance is drawn at its end"
+    );
+    holds(Vec::new());
+    assert!(painted(&mut native, red()), "what left still says it");
+    let clock = native.executor();
+    clock.advance_clock(std::time::Duration::from_millis(900));
+    assert!(painted(&mut native, red()), "for as long as its delay");
+    clock.advance_clock(std::time::Duration::from_millis(101));
+    frames(&mut native, 3);
+    assert!(!painted(&mut native, red()), "and then it is gone");
 }
 
 #[gpui_kit::test]

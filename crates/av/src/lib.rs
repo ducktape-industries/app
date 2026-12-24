@@ -119,7 +119,7 @@ pub const SCREEN_SOUND: bool = cfg!(any(target_os = "macos", target_family = "wa
 #[cfg(all(feature = "test-support", not(target_family = "wasm")))]
 pub use backend::leased;
 pub use feed::Loudest;
-pub use meter::Meter;
+pub use meter::{Loudness, Meter};
 #[cfg(target_family = "wasm")]
 pub use movie::movies_fed_by;
 pub use movie::{Movie, MovieBytes, MovieEnd, MoviePiece, PLAYS_VIDEO};
@@ -148,6 +148,8 @@ pub struct State {
     /// held off until the piece asks it off ([`backend::MicFeed::silence`]).
     pub monitor_stopped: bool,
     pub taken: Option<Taken>,
+    /// A camera's or a screen's: how wide and tall its last picture is.
+    pub picture: Option<[u32; 2]>,
 }
 
 /// The cameras the system lists now; the first is the default.

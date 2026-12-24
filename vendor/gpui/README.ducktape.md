@@ -345,6 +345,14 @@ Published sources and the Apache-2.0 license retained.
   Files: `src/elements/animation.rs`.
   Tests: `crates/host/src/render/tests/motion.rs`:
   `a_look_turned_back_on_its_way_starts_from_where_it_is_drawn`.
+- **An animation that moves nothing plays under Reduce Motion.** The published `AnimationElement`
+  draws a chain at its end under Reduce Motion, so a delay that keeps something on screen for a while
+  takes it away at once: what a person was to read is never shown to those who asked for less
+  movement. `Animation::essential` marks such a leg. It plays in its time, and every leg not marked is
+  skipped as before.
+  Files: `src/elements/animation.rs`.
+  Tests: `crates/host/src/render/tests/motion.rs`:
+  `under_reduce_motion_what_left_stands_out_its_delay_and_an_entrance_waits_for_none`.
 - **A frame limit paces what animates, and never a change.** An inactive window and a hot machine
   space the frames of what animates (`WindowOptions::inactive_frame_interval`, 60 a second under
   `ThermalState::Serious`). The published window spaces its every frame while a next-frame callback

@@ -28,6 +28,8 @@ pub struct Animation {
     /// The number of equal steps this animation advances in. See [`Animation::with_steps`].
     /// When `None`, the animation advances continuously.
     pub steps: Option<NonZeroUsize>,
+    /// Whether it plays under Reduce Motion too. See [`Animation::essential`].
+    pub essential: bool,
 }
 
 impl Animation {
@@ -41,7 +43,15 @@ impl Animation {
             easing: Rc::new(linear),
             max_fps: None,
             steps: None,
+            essential: false,
         }
+    }
+
+    /// Plays this animation under [`App::reduce_motion`](crate::App::reduce_motion) too, for one
+    /// that says something and moves nothing, such as the time a notice stands before it goes.
+    pub fn essential(mut self) -> Self {
+        self.essential = true;
+        self
     }
 
     /// Set the animation to loop when it finishes.
@@ -92,7 +102,8 @@ impl Animation {
 /// [`App::reduce_motion`](crate::App::reduce_motion): when it is set,
 /// the element is rendered in a static state (the end state for oneshot
 /// animations, the start state for repeating ones) and no animation frames are
-/// scheduled.
+/// scheduled, once every animation of its chain marked [`Animation::essential`]
+/// has played.
 pub trait AnimationExt {
     /// Render this component or element with an animation
     fn with_animation(
@@ -529,7 +540,17 @@ impl<E: IntoElement + 'static> Element for AnimationElement<E> {
                 state.restart_key = self.restart_key;
                 state.wake = None;
             }
-            let (animation_ix, delta, done, next_step) = if cx.reduce_motion() {
+            let plays = match cx.reduce_motion() {
+                true => (state.animation_ix..self.animations.len())
+                    .find(|animation_ix| self.animations[*animation_ix].essential),
+                false => Some(state.animation_ix),
+            };
+            if let Some(skipped_to) = plays.filter(|plays| *plays != state.animation_ix) {
+                state.start = now;
+                state.animation_ix = skipped_to;
+                state.wake = None;
+            }
+            let (animation_ix, delta, done, next_step) = if plays.is_none() {
                 let animation_ix = self.animations.len() - 1;
                 let delta = if self.animations[animation_ix].oneshot {
                     1.0

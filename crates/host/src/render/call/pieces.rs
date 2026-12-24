@@ -7,7 +7,7 @@ use gpui_kit::{EntityId, Task};
 
 use ducktape_av::choice::Named;
 use ducktape_av::voice::{self, Captured, Played};
-use ducktape_av::{MicFeed, SOUND_FRAME, Status};
+use ducktape_av::{Loudness, MicFeed, SOUND_FRAME, Status};
 use ducktape_locale::{Both, Phrase, phrase};
 use view_wire::methods::LiveTrack;
 
@@ -64,6 +64,7 @@ pub(super) enum News {
     Unsent(Phrase),
     Speaker(voice::Speaker),
     Speaking(bool),
+    Picture(Option<[u32; 2]>),
 }
 
 /// What a running piece tells its news by.
@@ -96,6 +97,7 @@ struct Standing {
     unsent: Option<Phrase>,
     speaker: voice::Speaker,
     speaking: bool,
+    picture: Option<[u32; 2]>,
 }
 
 impl Standing {
@@ -118,6 +120,7 @@ impl Standing {
             News::Unsent(why) => self.unsent = Some(why),
             News::Speaker(speaker) => self.speaker = speaker,
             News::Speaking(speaking) => self.speaking = speaking,
+            News::Picture(picture) => self.picture = picture,
         }
     }
 
@@ -138,9 +141,9 @@ impl Standing {
     }
 
     fn played(&self, t: Tongue) -> wire::MediaState {
-        let status = self.status.clone();
         let device = ducktape_av::State {
-            status,
+            status: self.status.clone(),
+            picture: self.picture,
             ..Default::default()
         };
         let mut state = av::told(&device, ducktape_av::Kind::Camera, t);
@@ -192,6 +195,12 @@ struct Remote {
     stopper: Option<rt::task::Stopper>,
 }
 
+impl Remote {
+    fn speaks(&self) -> bool {
+        self.told.as_ref().is_some_and(|told| told.speaking)
+    }
+}
+
 impl Drop for Remote {
     fn drop(&mut self) {
         if let Some(stopper) = self.stopper.take() {
@@ -202,7 +211,7 @@ impl Drop for Remote {
 
 enum Plays {
     Video(Entity<ducktape_av::Camera>),
-    Audio(voice::Held),
+    Audio(voice::Held, Arc<Loudness>),
     Nothing,
 }
 
@@ -245,7 +254,7 @@ impl Calls {
 
     fn forget_the_devices_of_a_call_over(&mut self) {
         let speaks = self.publishers.values().any(|held| held.voice.is_some());
-        let hears = (self.remotes.values()).any(|held| matches!(held.plays, Plays::Audio(_)));
+        let hears = (self.remotes.values()).any(|held| matches!(held.plays, Plays::Audio(..)));
         let call_over = !speaks && !hears;
         if call_over {
             self.named = Named::default();
@@ -436,6 +445,27 @@ impl Publisher {
     }
 }
 
+impl ViewTree {
+    pub(in crate::render) fn voice(&self, track: &LiveTrack, cx: &App) -> Option<moving::Voice> {
+        let loudness = self.loudness(track, cx)?;
+        Some(std::rc::Rc::new(move || loudness.of_speech()))
+    }
+
+    fn loudness(&self, track: &LiveTrack, cx: &App) -> Option<Arc<Loudness>> {
+        for held in self.calls.remotes.values() {
+            if let Plays::Audio(_, loudness) = &held.plays
+                && held.track == *track
+            {
+                return held.speaks().then(|| loudness.clone());
+            }
+        }
+        let mut publishers = self.calls.publishers.iter();
+        let (path, _) = publishers.find(|(_, held)| held.track == *track)?;
+        let meter = self.media.meter(path)?.read(cx);
+        meter.state().speaking.then(|| meter.loudness().clone())
+    }
+}
+
 impl Sending {
     fn mute(&mut self, muted: bool) {
         if self.muted != muted {
@@ -455,7 +485,7 @@ impl ViewTree {
         }
         match &self.calls.remotes.get(&self.authored_path)?.plays {
             Plays::Video(picture) => Some(picture.clone()),
-            Plays::Audio(_) | Plays::Nothing => None,
+            Plays::Audio(..) | Plays::Nothing => None,
         }
     }
 
@@ -477,8 +507,8 @@ impl ViewTree {
         let on_a_network = self.live.is_some();
         let opens = self.calls.remotes.get(path).is_none_or(|held| {
             let serves = match (&held.plays, media) {
-                (Plays::Video(_), wire::RemoteMedia::Video { .. })
-                | (Plays::Audio(_), wire::RemoteMedia::Audio { .. }) => true,
+                (Plays::Video(..), wire::RemoteMedia::Video { .. })
+                | (Plays::Audio(..), wire::RemoteMedia::Audio { .. }) => true,
                 (Plays::Nothing, _) => !on_a_network,
                 _ => false,
             };
@@ -495,7 +525,7 @@ impl ViewTree {
                 let fit = pictures::primitive_object_fit(*object_fit);
                 camera.update(cx, |camera, cx| camera.set_fit(fit, cx));
             }
-            (Plays::Audio(io), wire::RemoteMedia::Audio { output }) => {
+            (Plays::Audio(io, _), wire::RemoteMedia::Audio { output }) => {
                 io.pick(self.calls.named.moved_output(output));
             }
             _ => {}
@@ -537,6 +567,12 @@ impl ViewTree {
                     camera
                 });
                 let feed = feed.expect("made above");
+                let piece = teller.piece;
+                cx.subscribe(&camera, move |tree, _, state, cx| {
+                    let state: &ducktape_av::State = state;
+                    tree.call_told(piece, News::Picture(state.picture), cx)
+                })
+                .detach();
                 remote.plays = Plays::Video(camera);
                 let name = track.name.to_string();
                 system::run("call-video", &teller, move || {
@@ -553,16 +589,19 @@ impl ViewTree {
                         Played::Undecoded(why) => News::Unsupported(no_voice_played(&why)),
                     });
                 });
-                remote.plays = Plays::Audio(io);
                 match voice {
                     Ok(voice) => {
+                        remote.plays = Plays::Audio(io, voice.loudness().clone());
                         let subscription = live.subscribe(track, Start::Next);
                         remote.stopper = Some(subscription.stopper());
                         system::run("call-audio", &teller, move || {
                             voice_played(subscription, voice, says)
                         });
                     }
-                    Err(why) => teller.say(News::Unsupported(no_voice_played(&why))),
+                    Err(why) => {
+                        remote.plays = Plays::Audio(io, Arc::default());
+                        teller.say(News::Unsupported(no_voice_played(&why)));
+                    }
                 }
             }
         }
@@ -596,9 +635,14 @@ impl ViewTree {
         if remote.told.as_ref() == Some(&state) {
             return;
         }
+        let spoke = remote.speaks();
         remote.told = Some(state.clone());
+        let turned = spoke != remote.speaks();
         if let Some(handler) = remote.on_state {
             cx.emit(wire::Event::Media { handler, state });
+        }
+        if turned {
+            self.touch_voices(cx);
         }
     }
 }
@@ -646,7 +690,7 @@ fn voice_out(
 
 struct Microphone {
     io: voice::Held,
-    feed: std::sync::Arc<MicFeed>,
+    feed: Arc<MicFeed>,
     publication: HostPublication,
     teller: Teller,
     muted: bool,
@@ -670,6 +714,7 @@ impl Microphone {
         mut ended: oneshot::Receiver<()>,
     ) {
         let mut out = voice_out(&self.publication, &self.teller, VOICE);
+        self.feed.set_muted(self.muted);
         let mut capture = (!self.muted).then(|| self.captures());
         let mut up = false;
         loop {
@@ -681,9 +726,10 @@ impl Microphone {
                 }
                 Woke::Asked(Mic::Muted(true)) => {
                     capture = None;
-                    self.feed.set_level(0.);
+                    self.feed.set_muted(true);
                 }
                 Woke::Asked(Mic::Muted(false)) => {
+                    self.feed.set_muted(false);
                     capture.get_or_insert_with(|| self.captures());
                 }
                 Woke::Asked(_) if capture.is_none() => {}
