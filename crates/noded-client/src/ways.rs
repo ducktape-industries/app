@@ -95,4 +95,4 @@ pub(crate) fn of(base: &str) -> Option<Held> {
 }
 
 #[cfg(all(test, not(target_family = "wasm")))]
-mod tests;
+pub(crate) mod tests;

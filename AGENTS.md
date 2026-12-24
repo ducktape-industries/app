@@ -107,8 +107,9 @@ on what they share fails by chance, and takes whatever change is staged out of `
 
 - An address nothing answers at is a fixed low port (`http://127.0.0.1:9`), which the OS hands to
   nobody. A port bound and let go is given to the next test that binds one. A test that holds a way
-  for such an address (`crates/noded-client/src/ways.rs`) takes one no other test names, since the
-  whole process shares the list of ways.
+  for such an address takes one no other test holds a way for, since the whole process shares the
+  list of ways: in noded-client `unanswered` (`crates/noded-client/src/ways/tests.rs`) hands out one
+  a call, and in host only `crates/host/src/runtime/kernel/tests/door.rs` holds one.
 - What passes with time is told by the executor's clock (gpui's `BackgroundExecutor::now`, tokio's
   paused clock), which a test moves itself, never by `Instant::now` or a real sleep. A paused tokio
   clock moves itself while the runtime waits for a socket; `stopped_clock` in

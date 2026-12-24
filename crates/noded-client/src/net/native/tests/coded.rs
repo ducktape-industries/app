@@ -8,6 +8,7 @@ use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, Buf
 
 use super::super::*;
 use crate::Client;
+use crate::ways::tests::unanswered;
 use crate::ways::{Opened, hold, release};
 
 const ID: BlobId = BlobId::Sha256([0; 32]);
@@ -91,7 +92,8 @@ async fn an_answer_reads_as_its_own_bytes_by_its_address() {
 
 #[tokio::test]
 async fn an_answer_reads_as_its_own_bytes_over_a_way() {
-    let base = "http://127.0.0.1:2";
+    let base = unanswered();
+    let base = base.as_str();
     let opener: Arc<dyn Opener> = Arc::new(Answering);
     hold(base, opener.clone(), [7; 32]);
     let url = format!("{base}/v1/query");

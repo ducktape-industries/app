@@ -1,5 +1,6 @@
 use std::io;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU16, Ordering};
 
 use futures::{SinkExt as _, StreamExt as _};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -13,6 +14,13 @@ use ducktape_locale::{Tongue, phrase};
 
 const NODE: [u8; 32] = [7; 32];
 const ANSWER: &[u8] = b"HTTP/1.1 200 OK\r\ncontent-length: 3\r\nconnection: close\r\n\r\nway";
+
+pub(crate) fn unanswered() -> String {
+    static NEXT: AtomicU16 = AtomicU16::new(1);
+    let port = NEXT.fetch_add(1, Ordering::Relaxed);
+    assert!(port < 7, "port {port} has a service of its own");
+    format!("http://127.0.0.1:{port}")
+}
 
 struct Answering;
 
@@ -47,9 +55,7 @@ impl Opener for Stopped {
 
 #[tokio::test]
 async fn why_the_app_opened_no_way_is_said_in_both_languages() {
-    let refused = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let base = format!("http://{}", refused.local_addr().unwrap());
-    drop(refused);
+    let base = unanswered();
     let opener: Arc<dyn Opener> = Arc::new(Stopped);
     hold(&base, opener.clone(), NODE);
     of(&base).unwrap().took(Route::Way);
@@ -63,7 +69,8 @@ async fn why_the_app_opened_no_way_is_said_in_both_languages() {
 
 #[tokio::test]
 async fn a_base_the_shell_holds_a_way_for_is_read_over_it_when_its_address_takes_nothing() {
-    let base = "http://127.0.0.1:1";
+    let base = unanswered();
+    let base = base.as_str();
     let client = Client::new(base);
     let opener: Arc<dyn Opener> = Arc::new(Answering);
     hold(base, opener.clone(), NODE);
@@ -255,7 +262,8 @@ impl Opener for ServingLive {
 
 #[tokio::test]
 async fn a_live_session_opens_over_the_way_its_node_is_read_over() {
-    let base = "http://127.0.0.1:2";
+    let base = unanswered();
+    let base = base.as_str();
     let opener: Arc<dyn Opener> = Arc::new(ServingLive(Default::default()));
     hold(base, opener.clone(), NODE);
     let held = of(base).unwrap();

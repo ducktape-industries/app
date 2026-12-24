@@ -65,9 +65,7 @@ async fn the_halo_at_the_nodes_address_is_the_one_the_node_names() {
 
 #[tokio::test]
 async fn an_address_the_node_no_longer_answers_at_is_none_however_the_node_is_reached() {
-    let refused = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let closed = format!("http://{}", refused.local_addr().unwrap());
-    drop(refused);
+    let closed = "http://127.0.0.1:2".to_owned();
     let taken = node_of([0x66; 32], named());
     let taken = taken.client.endpoint().to_owned();
     for base in [closed, taken] {
