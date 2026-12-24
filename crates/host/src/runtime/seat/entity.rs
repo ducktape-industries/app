@@ -23,6 +23,10 @@
 //! seat's waits for the landing and finishes the turn (`landed`), and a
 //! turn asked for meanwhile runs after it, as one asked for during a hold
 //! runs after the draw.
+//!
+//! One tick for what one touch of a keyboard writes, however many edits it
+//! is (ARCHITECTURE, The wire): the turn waits for the work queued behind the
+//! system's call that made them (`turn_once_written`).
 use ducktape_locale::{Both, Phrase, Tongue, phrase};
 #[cfg(any(test, feature = "test-support"))]
 mod test_support;
@@ -219,6 +223,7 @@ pub struct Seat {
     /// A tick begun whose frame has not landed: the view's tick count and
     /// the instant its turn began, which the turn's second half reads.
     in_flight: Option<(u64, Instant)>,
+    being_written: Option<gpui_kit::Task<()>>,
     /// The wait on that landing.
     _landing: Option<gpui_kit::Task<()>>,
     landings: Vec<futures::channel::oneshot::Sender<()>>,
@@ -370,6 +375,7 @@ impl Seat {
             keys_wait: Default::default(),
             owed: false,
             in_flight: None,
+            being_written: None,
             _landing: None,
             landings: Vec::new(),
             hidden: false,
@@ -1325,6 +1331,17 @@ impl Seat {
         self.in_flight() && super::past_a_slice::is_past(self.instance)
     }
 
+    fn turn_once_written(&mut self, cx: &mut Context<Self>) {
+        self.being_written.get_or_insert_with(|| {
+            cx.spawn(async move |this, cx| {
+                let _ = this.update(cx, |this, cx| {
+                    this.being_written = None;
+                    this.turn(cx);
+                });
+            })
+        });
+    }
+
     fn let_go_of_the_draw(&mut self) {
         self.holding = false;
         self.keys_wait.drawn();
@@ -1384,6 +1401,7 @@ impl Seat {
         }
         let waits = self.holding
             || self.in_flight.is_some()
+            || self.being_written.is_some()
             || lock(&self.mounted).step.is_some()
             || turns_later;
         if waits {
@@ -2087,7 +2105,10 @@ impl Seat {
                         .push(crate::render::zoom::in_view_pixels(event.clone(), zoom));
                 }
                 drop(locked);
-                this.turn(cx);
+                match event {
+                    wire::Event::Text { .. } => this.turn_once_written(cx),
+                    _ => this.turn(cx),
+                }
             }),
         );
         self._tree_key_taken = Some(cx.subscribe(

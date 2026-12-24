@@ -388,3 +388,42 @@ fn the_door_reads_once_what_waited_is_typed(cx: &mut TestAppContext) {
     assert!(read.get());
     assert_eq!(reads(&seat, &mut native), ["", "a"]);
 }
+
+fn written_by_tick(seat: &Entity<Seat>, native: &VisualTestContext) -> Vec<Vec<String>> {
+    let mounted = mounted_of(seat, native);
+    let locked = lock(&mounted);
+    let Slot::Ready(view) = &locked.slot else {
+        panic!("not seated");
+    };
+    let written = |events: &Vec<wire::Event>| -> Vec<String> {
+        let texts = events.iter().filter_map(|event| match event {
+            wire::Event::Text { change, .. } => Some(change.text.clone()),
+            _ => None,
+        });
+        texts.collect()
+    };
+    let ticks = view.ticked_with.iter().map(written);
+    ticks.filter(|texts| !texts.is_empty()).collect()
+}
+
+#[gpui_kit::test]
+fn a_syllable_taken_out_for_a_fuller_one_never_leaves_the_view_an_empty_line(
+    cx: &mut TestAppContext,
+) {
+    let (seat, mut native, pump, [old, _]) = page_of("keyboard-syllable", "", cx);
+    native.simulate_click(old, Default::default());
+    native.with_input_handler(|field| field.replace_text_in_range(None, "하"));
+    everything_lands(&pump, &mut native);
+    assert_eq!(written_by_tick(&seat, &native), [["하"]]);
+    native.with_input_handler(|field| {
+        field.replace_text_in_range(Some(0..1), "");
+        field.replace_text_in_range(None, "한");
+    });
+    everything_lands(&pump, &mut native);
+    assert_eq!(reads(&seat, &mut native), ["한", ""]);
+    assert_eq!(
+        written_by_tick(&seat, &native),
+        [vec!["하"], vec!["", "한"]],
+        "one touch of the keyboard is one tick"
+    );
+}

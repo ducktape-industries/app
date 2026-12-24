@@ -34,7 +34,11 @@ in `Cargo.toml` at the sdk line, and a live shape only grows.
   claims or consumes or that presses what the focus is on, keeps what is
   typed after it until the answer has landed (`ViewTree::keep_keys_waiting`,
   `crates/host/src/runtime/seat/keys_wait.rs`). A key it only hears keeps
-  nothing.
+  nothing. What one touch of the keyboard writes reaches the view in one
+  tick, however many edits the system makes of it: iOS takes a Hangul
+  syllable out and puts a fuller one in, and a view told of each would draw
+  an empty field between them (`Seat::turn_once_written`,
+  `crates/host/src/runtime/seat/entity.rs`).
 - **The kernel contract** (`crates/host/src/runtime/kernel.rs`). The fixed
   set of methods every view may call, each `<capability>.<operation>`, the
   kinds listed in `wire::methods::ALL` with their request and reply types.
