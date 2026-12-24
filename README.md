@@ -570,7 +570,10 @@ machine is. A network that hosts this repository rules `check` on the terms of t
 compute slots that take its checks (halo `terms`) and `merge` on the slots of its
 fastest machines alone, or they wait in compute's queue; a slot kept `reserved`
 because its machine may build nothing that ships takes both. A job whose output ships asks for `pods`, which names no label, so such a slot
-never takes it. Every Linux job
+never takes it. The one Linux job a landing starts, `release-development.toml`'s, asks for
+`after-landing`: nobody waits for it, while every change in line waits for the
+`merge` machines, so a network rules that label on the slots of other machines, which may
+build what ships, and a landing's own build never holds up the next landing. Every Linux job
 that builds, here and in the release workflows, runs cargo as the rust toolchain's
 `target-used cargo` and ends with `target-used sweep`, so its cache line keeps
 only the units its build used. The `wasm` job of `gates.toml` also runs every
