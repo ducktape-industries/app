@@ -33,7 +33,7 @@ pub fn choose(chosen: Option<&str>, cx: &mut gpui_kit::App) {
 }
 
 /// What the windows last named with words of no Korean, save the words `as_is` in any language.
-#[cfg(all(feature = "ui", any(test, feature = "test-support")))]
+#[cfg(all(feature = "door", any(test, feature = "test-support")))]
 pub fn left_in_english(as_is: &[&str], cx: &gpui_kit::App) -> Vec<String> {
     let korean = |said: &str| said.chars().any(|c| ('가'..='힣').contains(&c));
     let words = |said: &str| {

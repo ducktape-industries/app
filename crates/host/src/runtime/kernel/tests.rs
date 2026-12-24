@@ -669,6 +669,7 @@ fn link_request(id: u64, link: &str) -> wire::Request {
     }
 }
 
+#[cfg(feature = "catch")]
 fn catch_request(id: u64, url: &str, back: &str) -> wire::Request {
     wire::Request {
         id,
