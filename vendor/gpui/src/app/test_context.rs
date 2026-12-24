@@ -2,11 +2,11 @@ use crate::{
     Action, AnyView, AnyWindowHandle, App, AppCell, AppContext, AsyncApp, AvailableSpace,
     BackgroundExecutor, BorrowAppContext, Bounds, Capslock, ClipboardItem, Decorations, DisplayId,
     DrawPhase, Drawable, Element, Empty, EntityId, EventEmitter, ForegroundExecutor, Global,
-    InputEvent, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Platform, PlatformTextSystem, Point, Render, Result,
-    SharedString, Size, SystemNotification, SystemNotificationResponse, Task, TestDispatcher,
-    TestPlatform, TestScreenCaptureSource, TestWindow, TextSystem, VisualContext, Window,
-    WindowBounds, WindowHandle, WindowOptions, WindowVisibility, app::GpuiMode,
+    InputEvent, KeyDownEvent, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Platform, PlatformTextSystem, Point,
+    Render, Result, SharedString, Size, SystemNotification, SystemNotificationResponse, Task,
+    TestDispatcher, TestPlatform, TestScreenCaptureSource, TestWindow, TextSystem, VisualContext,
+    Window, WindowBounds, WindowHandle, WindowOptions, WindowVisibility, app::GpuiMode,
     window::ElementArenaScope,
 };
 use anyhow::{anyhow, bail};
@@ -1141,6 +1141,29 @@ impl VisualTestContext {
         self.test_window(self.window)
             .simulate_input(event.to_platform_input());
         self.background_executor.run_until_parked();
+    }
+
+    /// Has the window's platform press a key that waited again itself, as macOS does: `reads` is the
+    /// input method that press reaches where nothing took the key.
+    pub fn press_kept_keys_again(
+        &mut self,
+        reads: impl Fn(&mut crate::PlatformInputHandler, &KeyDownEvent) + 'static,
+    ) {
+        let window = self.cx.test_window(self.window);
+        window.0.lock().input_method = Some(Rc::new(reads));
+    }
+
+    /// Reads and writes the focused field as the platform's text system does, outside any update.
+    pub fn with_input_handler<R>(
+        &mut self,
+        act: impl FnOnce(&mut crate::PlatformInputHandler) -> R,
+    ) -> Option<R> {
+        let mut window = self.cx.test_window(self.window);
+        let mut handler = crate::PlatformWindow::take_input_handler(&mut window)?;
+        let result = act(&mut handler);
+        crate::PlatformWindow::set_input_handler(&mut window, handler);
+        self.background_executor.run_until_parked();
+        Some(result)
     }
 
     /// Simulates the user blurring the window.

@@ -203,6 +203,7 @@ pub struct Seat {
     web_covered: bool,
     tree: Option<Entity<crate::render::ViewTree>>,
     _tree_events: Option<Subscription>,
+    _tree_key_taken: Option<Subscription>,
     _tree_drawn: Option<Subscription>,
     _tree_opened: Option<Subscription>,
     _tree_artifact: Option<Subscription>,
@@ -211,6 +212,7 @@ pub struct Seat {
     _tree_revealed: Option<Subscription>,
     /// A tick the tree has not drawn yet: turns wait for that draw.
     holding: bool,
+    keys_wait: super::keys_wait::KeysWait,
     /// A turn asked for while holding or while a tick is in flight; it runs
     /// once the tree has drawn, or the frame has landed.
     owed: bool,
@@ -357,6 +359,7 @@ impl Seat {
             web_covered: false,
             tree: None,
             _tree_events: None,
+            _tree_key_taken: None,
             _tree_drawn: None,
             _tree_opened: None,
             _tree_artifact: None,
@@ -364,6 +367,7 @@ impl Seat {
             _tree_framed: None,
             _tree_revealed: None,
             holding: false,
+            keys_wait: Default::default(),
             owed: false,
             in_flight: None,
             _landing: None,
@@ -759,7 +763,9 @@ impl Seat {
         self.tell_the_view_whether_it_is_on_screen(cx);
         self.tell_the_web_whether_it_is_in_sight(cx);
         self.place_frames_again(cx);
-        self.holding &= shows;
+        if !shows {
+            self.let_go_of_the_draw();
+        }
         self.wake(cx);
     }
 
@@ -866,7 +872,7 @@ impl Seat {
             let sight_moved = self.placed.hidden != placed.hidden;
             self.placed = placed;
             if placed.hidden {
-                self.holding = false;
+                self.let_go_of_the_draw();
                 self.turns_again = false;
             }
             if let Some(tree) = &self.tree {
@@ -991,6 +997,7 @@ impl Seat {
         if lock(&self.mounted).rekey(&props) {
             self.in_flight = None;
             self._landing = None;
+            self.keys_wait = Default::default();
             self.owed = true;
         }
         self.frames.set_props(&props, cx);
@@ -1144,6 +1151,7 @@ impl Seat {
         drop(locked);
         self._landing = None;
         self.in_flight = None;
+        self.keys_wait = Default::default();
         Some(leave_in(self.mounted.clone(), leaving?))
     }
 
@@ -1237,6 +1245,7 @@ impl Seat {
                 .as_ref()
                 .is_some_and(|alive| Arc::ptr_eq(alive, &view.alive));
         self.hidden = true;
+        self.keys_wait = Default::default();
         self.animation_frame.forget_the_wait();
         if owns {
             view.pending.extend(released);
@@ -1299,6 +1308,36 @@ impl Seat {
         self.in_flight() && super::past_a_slice::is_past(self.instance)
     }
 
+    fn let_go_of_the_draw(&mut self) {
+        self.holding = false;
+        self.keys_wait.drawn();
+    }
+
+    fn keep_keys_waiting(&mut self, hold: gpui_kit::KeyboardHold, cx: &mut Context<Self>) {
+        let is_seated = matches!(lock(&self.mounted).slot, Slot::Ready(_));
+        let answers = is_seated && !super::past_a_slice::is_past(self.instance);
+        if !answers {
+            return;
+        }
+        self.keys_wait.ask(hold);
+        self.watch_what_keys_wait_for(cx);
+    }
+
+    fn watch_what_keys_wait_for(&mut self, cx: &mut Context<Self>) {
+        let waits = self.keys_wait.is_for_an_answer() && self.in_flight();
+        let past = waits
+            .then(|| super::past_a_slice::told(self.instance))
+            .flatten();
+        let watch = past.map(|past| {
+            cx.spawn(async move |this, cx| {
+                if past.await.is_ok() {
+                    let _ = this.update(cx, |this, _| this.keys_wait = Default::default());
+                }
+            })
+        });
+        self.keys_wait.end_past_a_slice(watch);
+    }
+
     fn tell_landed(&mut self) {
         if self.in_flight() {
             return;
@@ -1322,13 +1361,17 @@ impl Seat {
         // a step that runs has the drawn view until it ends; it wakes the
         // seat then
         let out_of_sight_in_its_frame = self.in_frame == Some(false);
+        let turns_later = backgrounded(cx) || out_of_sight_in_its_frame && !self.goes_on_unseen(cx);
+        if turns_later {
+            self.keys_wait.wait_for_no_turn();
+        }
         let waits = self.holding
             || self.in_flight.is_some()
             || lock(&self.mounted).step.is_some()
-            || backgrounded(cx)
-            || out_of_sight_in_its_frame && !self.goes_on_unseen(cx);
+            || turns_later;
         if waits {
             self.owed = true;
+            self.watch_what_keys_wait_for(cx);
             return;
         }
         self.owed = false;
@@ -1479,6 +1522,7 @@ impl Seat {
         let root = f32::from(gpui_kit::component::Theme::global(cx).font_size);
         view.sync_viewport(width, height, root);
         view.drawn = !self.rests(view, cx);
+        self.keys_wait.answered_by_the_tick_that_begins();
         let again = match view.begin_redraw(props) {
             Redraw::Quiet => false,
             Redraw::Ready => view.finish_redraw(props),
@@ -1558,6 +1602,7 @@ impl Seat {
         let alive = view.alive.clone();
         let mounted = self.mounted.clone();
         self.in_flight = Some((ticks, shown));
+        self.watch_what_keys_wait_for(cx);
         self._landing = Some(cx.spawn(async move |this, cx| {
             let landed = match first {
                 Some(landed) => landed,
@@ -1583,6 +1628,7 @@ impl Seat {
         };
         self._landing = None;
         let Some(landed) = landed else {
+            self.keys_wait.answers_landed().clear();
             self.owed = true;
             if !self.holding {
                 self.turn(cx);
@@ -1604,7 +1650,10 @@ impl Seat {
                 self.after_turn(cx);
             }
             // replaced or stopped meanwhile: the answer went with it
-            _ => drop(locked),
+            _ => {
+                drop(locked);
+                self.keys_wait.answers_landed().clear();
+            }
         }
         if self.owed && !self.holding {
             self.turn(cx);
@@ -1621,6 +1670,7 @@ impl Seat {
         again: bool,
         cx: &mut Context<Self>,
     ) {
+        let answered = self.keys_wait.answers_landed();
         let Slot::Ready(view) = &mut locked.slot else {
             return;
         };
@@ -1761,7 +1811,9 @@ impl Seat {
             tree.update(cx, |tree, cx| tree.tooltip_responses(tooltips, cx));
         }
         if commands > 0 {
-            self.run_widget_commands(generation, cx);
+            self.run_widget_commands(generation, answered, cx);
+        } else if self.holding {
+            self.keys_wait.end_with_the_draw(answered);
         }
         self.hand_on(intents, &heard, cx);
         self.arm_clock(next_tick, cx);
@@ -1850,6 +1902,7 @@ impl Seat {
     pub(super) fn show_standin(&mut self, standin: Standin, cx: &mut Context<Self>) {
         // the standin goes over the tree, whose draw would release the hold
         self.holding = false;
+        self.keys_wait = Default::default();
         // a view that stopped (a fault, a failed load, none to show) keeps
         // no camera or microphone open under its standin, and no page held
         // for a Back it will not answer; a load's leaves the tree as it is
@@ -2008,9 +2061,15 @@ impl Seat {
                 this.turn(cx);
             }),
         );
+        self._tree_key_taken = Some(cx.subscribe(
+            &tree,
+            |this, _, crate::render::KeyTaken(hold): &crate::render::KeyTaken, cx| {
+                this.keep_keys_waiting(hold.clone(), cx)
+            },
+        ));
         self._tree_drawn = Some(
             cx.subscribe(&tree, |this, _, _: &crate::render::Drawn, cx| {
-                this.holding = false;
+                this.let_go_of_the_draw();
                 if this.owed {
                     this.turn(cx);
                 }
@@ -2081,7 +2140,12 @@ impl Seat {
     /// input or menu the new tree mounts is created in that draw, so a
     /// `Focus` before it has no handle). A next-frame callback runs before
     /// the draw, hence the callback inside the callback.
-    fn run_widget_commands(&self, generation: u64, cx: &mut Context<Self>) {
+    fn run_widget_commands(
+        &self,
+        generation: u64,
+        answered: Vec<gpui_kit::KeyboardHold>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(window) = self.window else {
             return;
         };
@@ -2090,6 +2154,7 @@ impl Seat {
         let _ = window.update(cx, |_, window, _| {
             window.on_next_frame(move |window, _| {
                 window.on_next_frame(move |window, cx| {
+                    let _answered = answered;
                     let _ = this.update(cx, |this, cx| {
                         let mut locked = lock(&seat);
                         let Slot::Ready(view) = &mut locked.slot else {

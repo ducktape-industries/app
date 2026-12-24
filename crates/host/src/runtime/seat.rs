@@ -1960,8 +1960,10 @@ mod entity;
 #[cfg(feature = "ui")]
 mod frames;
 #[cfg(feature = "ui")]
+mod keys_wait;
+#[cfg(feature = "ui")]
 mod notice;
-#[cfg(feature = "door")]
+#[cfg(feature = "ui")]
 pub(super) mod past_a_slice;
 #[cfg(feature = "ui")]
 mod report;

@@ -9,11 +9,11 @@ use block2::RcBlock;
 use dispatch2::DispatchQueue;
 use gpui::{
     AnyWindowHandle, BackgroundExecutor, Bounds, Capslock, CursorStyle, ExternalDragPayload,
-    ExternalPaths, FileDropEvent, ForegroundExecutor, FrameRequestSource, KeyDownEvent,
-    KeybindingKeystroke, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, PlatformAtlas, PlatformDisplay, PlatformFrameSignal,
-    PlatformInput, PlatformInputHandler, PlatformWindow, Point, PromptButton, PromptLevel,
-    RequestFrameOptions, SharedString, Size, SystemWindowTab, WindowAppearance,
+    ExternalPaths, FileDropEvent, ForegroundExecutor, FrameRequestSource, InputDispatch, KeptKey,
+    KeyDownEvent, KeybindingKeystroke, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformAtlas, PlatformDisplay,
+    PlatformFrameSignal, PlatformInput, PlatformInputHandler, PlatformWindow, Point, PromptButton,
+    PromptLevel, RequestFrameOptions, SharedString, Size, SystemWindowTab, WindowAppearance,
     WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowKind, WindowParams,
     WindowVisibility, point, px, size,
 };
@@ -657,6 +657,13 @@ enum FrameSource {
     DisplayLink(Option<WindowFrameSource>),
 }
 
+/// The key down being handled, as AppKit gave it.
+#[derive(Clone)]
+struct KeyInHand {
+    event: Retained<AnyObject>,
+    key_equivalent: bool,
+}
+
 struct MacWindowState {
     handle: AnyWindowHandle,
     foreground_executor: ForegroundExecutor,
@@ -684,6 +691,9 @@ struct MacWindowState {
     appearance_changed_callback: Option<Box<dyn FnMut()>>,
     input_handler: Option<PlatformInputHandler>,
     last_key_equivalent: Option<KeyDownEvent>,
+    key_in_hand: Option<KeyInHand>,
+    /// The window's own views leave the key equivalent AppKit asks them of (`pass_key_equivalent_on`).
+    passes_key_equivalent_on: bool,
     last_left_mouse_down_event: Option<Retained<AnyObject>>,
     synthetic_drag_counter: usize,
     traffic_light_position: Option<Point<Pixels>>,
@@ -1222,6 +1232,8 @@ impl MacWindow {
                     appearance_changed_callback: None,
                     input_handler: None,
                     last_key_equivalent: None,
+                    key_in_hand: None,
+                    passes_key_equivalent_on: false,
                     last_left_mouse_down_event: None,
                     synthetic_drag_counter: 0,
                     traffic_light_position: titlebar
@@ -2178,6 +2190,19 @@ impl PlatformWindow for MacWindow {
         self.0.as_ref().lock().event_callback = Some(callback);
     }
 
+    /// The key down is handled again from its start: what it does turns on the field that has the focus
+    /// by then, on the input method and on the menus.
+    fn keep_key(&self, key: &KeyDownEvent) -> Option<KeptKey> {
+        let state = self.0.lock();
+        let pressed = state.key_in_hand.clone()?;
+        // SAFETY: the window's state holds its view, which is live while a key of it is handled.
+        let view = unsafe { Retained::retain(state.native_view.as_ptr()) }?;
+        let key = key.clone();
+        Some(KeptKey::IsPressedAgain(Box::new(move |dispatch| {
+            press_kept_key(&view, pressed, key, dispatch)
+        })))
+    }
+
     fn on_active_status_change(&self, callback: Box<dyn FnMut(bool)>) {
         self.0.as_ref().lock().activate_callback = Some(callback);
     }
@@ -2928,7 +2953,7 @@ extern "C" fn handle_key_equivalent(
     if native_views::is_routing_key_equivalent(&unsafe { get_window_state(this) }) {
         return Bool::NO;
     }
-    let handled = handle_key_event(this, native_event, true);
+    let handled = press_key(this, native_event, true);
     // A handled key equivalent never reaches `keyDown:`, so draw for it here.
     if handled.as_bool() {
         draw_after_input(this);
@@ -2937,8 +2962,73 @@ extern "C" fn handle_key_equivalent(
 }
 
 extern "C" fn handle_key_down(this: &AnyObject, _: Sel, native_event: *mut AnyObject) {
-    handle_key_event(this, native_event, false);
+    press_key(this, native_event, false);
     draw_after_input(this);
+}
+
+/// Handles a key down, which is in hand meanwhile for the window to keep (`MacWindow::keep_key`).
+fn press_key(this: &AnyObject, native_event: *mut AnyObject, key_equivalent: bool) -> Bool {
+    let window_state = unsafe { get_window_state(this) };
+    let pressed = unsafe { Retained::retain(native_event) }.map(|event| KeyInHand {
+        event,
+        key_equivalent,
+    });
+    let outer = mem::replace(&mut window_state.lock().key_in_hand, pressed);
+    let handled = handle_key_event(this, native_event, key_equivalent);
+    window_state.lock().key_in_hand = outer;
+    handled
+}
+
+/// Handles a kept key down again. `dispatch` stands in for the window's callback, which a mouse press
+/// may have taken while it gives what waits. An input method serves only the key window, so in one that
+/// is not a key writes its character.
+fn press_kept_key(
+    view: &AnyObject,
+    pressed: KeyInHand,
+    key: KeyDownEvent,
+    mut dispatch: InputDispatch,
+) {
+    let window_state = unsafe { get_window_state(view) };
+    let is_key_window = window_state.lock().native_window().isKeyWindow();
+    if !is_key_window {
+        if dispatch(PlatformInput::KeyDown(key.clone())).propagate {
+            write_character(view, &key.keystroke);
+        }
+        return;
+    }
+    let native_event = Retained::as_ptr(&pressed.event).cast_mut();
+    let callback = window_state.lock().event_callback.replace(dispatch);
+    let handled = press_key(view, native_event, pressed.key_equivalent);
+    window_state.lock().event_callback = callback;
+    if pressed.key_equivalent && !handled.as_bool() {
+        pass_key_equivalent_on(&window_state, native_event);
+    }
+}
+
+fn write_character(this: &AnyObject, keystroke: &Keystroke) {
+    let modifiers = keystroke.modifiers;
+    let is_chord = modifiers.control || modifiers.platform || modifiers.function;
+    let text = keystroke
+        .key_char
+        .as_deref()
+        .filter(|text| !is_chord && !text.chars().any(char::is_control));
+    if let Some(text) = text {
+        with_input_handler(this, |input_handler| {
+            input_handler.replace_text_in_range(None, text)
+        });
+    }
+}
+
+/// Has AppKit ask the menus and the system for a key equivalent nothing in the window took, as it does
+/// once the window's views have answered that they leave one.
+fn pass_key_equivalent_on(window_state: &Mutex<MacWindowState>, native_event: *mut AnyObject) {
+    window_state.lock().passes_key_equivalent_on = true;
+    // SAFETY: `native_event` is live and this runs on the main thread, as every key does.
+    unsafe {
+        let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        let _: () = msg_send![app, sendEvent: native_event];
+    }
+    window_state.lock().passes_key_equivalent_on = false;
 }
 
 extern "C" fn handle_key_up(this: &AnyObject, _: Sel, native_event: *mut AnyObject) {
@@ -3159,6 +3249,9 @@ extern "C" fn handle_key_event(
             // the "key down" event if we've already just processed its "key equivalent" version.
             if key_equivalent {
                 lock.last_key_equivalent = Some(key_down_event.clone());
+                if lock.passes_key_equivalent_on {
+                    return Bool::NO;
+                }
             } else if lock.last_key_equivalent.take().as_ref() == Some(&key_down_event) {
                 return Bool::NO;
             }
@@ -3169,6 +3262,12 @@ extern "C" fn handle_key_event(
                 with_input_handler(this, |input_handler| input_handler.marked_text_range())
                     .flatten()
                     .is_some();
+
+            // A key that waits is handled again at its turn (`keep_key`), and only then does the
+            // input method read it. A composition already open in what waits goes on there.
+            let waits = !is_composing
+                && with_input_handler(this, |input_handler| input_handler.keyboard_waits())
+                    .unwrap_or(false);
 
             // If we're composing, send the key to the input handler first;
             // otherwise we only send to the input handler if we don't have a matching binding.
@@ -3186,6 +3285,7 @@ extern "C" fn handle_key_event(
             // (e.g. typing 'ji' should produce 'じ', not 'jい'). If the IME doesn't handle the key,
             // it calls `doCommandBySelector:` which routes it back to keybinding matching.
             let is_ime_printable_key = !is_composing
+                && !waits
                 && key_down_event
                     .keystroke
                     .key_char
@@ -3202,7 +3302,8 @@ extern "C" fn handle_key_event(
 
             if is_composing
                 || is_ime_printable_key
-                || (key_down_event.keystroke.key_char.is_none()
+                || (!waits
+                    && key_down_event.keystroke.key_char.is_none()
                     && !key_down_event.keystroke.modifiers.control
                     && !key_down_event.keystroke.modifiers.function
                     && !key_down_event.keystroke.modifiers.platform)

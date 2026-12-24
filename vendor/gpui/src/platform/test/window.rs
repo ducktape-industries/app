@@ -1,8 +1,8 @@
 use crate::{
     AnyWindowHandle, Bounds, Decorations, DevicePixels, DispatchEventResult, DisplayId, GpuSpecs,
-    HeadlessAtlas, KeyDownEvent, NativeViewId, Pixels, Platform, PlatformAtlas, PlatformDisplay,
-    PlatformHeadlessRenderer, PlatformInput, PlatformInputHandler, PlatformWindow, Point,
-    PromptButton, RequestFrameOptions, Scene, Size, TestDisplay, TestPlatform,
+    HeadlessAtlas, KeptKey, KeyDownEvent, NativeViewId, Pixels, Platform, PlatformAtlas,
+    PlatformDisplay, PlatformHeadlessRenderer, PlatformInput, PlatformInputHandler, PlatformWindow,
+    Point, PromptButton, RequestFrameOptions, Scene, Size, TestDisplay, TestPlatform,
     TextInputConfiguration, TextInputStateChange, WindowAppearance, WindowBackgroundAppearance,
     WindowBounds, WindowControlArea, WindowInsets, WindowParams, WindowVisibility,
 };
@@ -61,6 +61,7 @@ pub(crate) struct TestWindowState {
     frame_callback_pending: bool,
     frames_presented: usize,
     input_handler: Option<PlatformInputHandler>,
+    pub(crate) input_method: Option<InputMethod>,
     text_input_configurations: Vec<TextInputConfiguration>,
     text_input_state_changes: Vec<TextInputStateChange>,
     is_fullscreen: bool,
@@ -70,6 +71,9 @@ pub(crate) struct TestWindowState {
     external_drag_files: Vec<(PathBuf, bool)>,
     start_external_drag_result: bool,
 }
+
+/// Reads a key a test's platform presses again, once nothing took it.
+pub(crate) type InputMethod = Rc<dyn Fn(&mut PlatformInputHandler, &KeyDownEvent)>;
 
 #[derive(Clone)]
 pub struct TestWindow(pub(crate) Rc<Mutex<TestWindowState>>);
@@ -163,6 +167,7 @@ impl TestWindow {
             frame_callback_pending: false,
             frames_presented: 0,
             input_handler: None,
+            input_method: None,
             text_input_configurations: Vec::new(),
             text_input_state_changes: Vec::new(),
             is_fullscreen: false,
@@ -492,6 +497,24 @@ impl PlatformWindow for TestWindow {
 
     fn capslock(&self) -> crate::Capslock {
         crate::Capslock::default()
+    }
+
+    fn keep_key(&self, key: &KeyDownEvent) -> Option<KeptKey> {
+        let input_method = self.0.lock().input_method.clone();
+        let Some(reads) = input_method else {
+            return Some(KeptKey::writing_its_character(key));
+        };
+        let mut window = self.clone();
+        let key = key.clone();
+        Some(KeptKey::IsPressedAgain(Box::new(move |mut dispatch| {
+            if !dispatch(PlatformInput::KeyDown(key.clone())).propagate {
+                return;
+            }
+            if let Some(mut handler) = window.take_input_handler() {
+                reads(&mut handler, &key);
+                window.set_input_handler(handler);
+            }
+        })))
     }
 
     fn set_input_handler(&mut self, input_handler: PlatformInputHandler) {

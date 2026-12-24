@@ -29,7 +29,12 @@ in `Cargo.toml` at the sdk line, and a live shape only grows.
   nodes name by id, requests and cancels. The host sanitizes the tree and
   the table (a frame naming a style no entry stands for is refused) and
   draws them with native GPUI controls. Events go back as `wire::Event`
-  values carrying the view's own handler ids.
+  values carrying the view's own handler ids. A view answers a key in a
+  later frame, and that answer may move the focus. So a key it takes, one it
+  claims or consumes or that presses what the focus is on, keeps what is
+  typed after it until the answer has landed (`ViewTree::keep_keys_waiting`,
+  `crates/host/src/runtime/seat/keys_wait.rs`). A key it only hears keeps
+  nothing.
 - **The kernel contract** (`crates/host/src/runtime/kernel.rs`). The fixed
   set of methods every view may call, each `<capability>.<operation>`, the
   kinds listed in `wire::methods::ALL` with their request and reply types.

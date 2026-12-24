@@ -4,6 +4,8 @@ mod list_redraw;
 
 mod ending;
 
+mod keyboard;
+
 use super::tests::wait_for_seat;
 use super::*;
 use gpui_kit::{
@@ -448,12 +450,21 @@ fn kept_by_hand(
     cx: &mut TestAppContext,
     program: &'static str,
 ) -> (Entity<Seat>, VisualTestContext, Pump) {
+    kept_after_an_act(network, cx, program, heard_by_hand())
+}
+
+fn kept_after_an_act(
+    network: &std::sync::Arc<crate::runtime::Network>,
+    cx: &mut TestAppContext,
+    program: &'static str,
+    frame: wire::Frame,
+) -> (Entity<Seat>, VisualTestContext, Pump) {
     use super::first_frame_tests::frames_wat;
     crate::contract::testing::revives_for_test(true);
     let runner = DeferredRunner::default();
     let pump = runner.pump.clone();
     let runner: Arc<dyn ViewRunner> = Arc::new(runner);
-    let wat = frames_wat(&[heard_by_hand()]);
+    let wat = frames_wat(&[frame]);
     let code = crate::runtime::view::prepared_on_for_test(&runner, wat);
     crate::runtime::seat_code_on_for_test(&runner, network, program, 320, code);
     let (seat, _, mut native) = open(network, cx, program, false);
@@ -2336,18 +2347,20 @@ fn placed_by_seats(
 #[cfg(feature = "door")]
 async fn door_settles(
     seats: Entity<crate::session::Seats>,
+    window: gpui_kit::AnyWindowHandle,
     until: Option<std::time::Instant>,
     cx: &mut gpui_kit::AsyncApp,
 ) {
     let working_seats = seats.clone();
     let settle = move |cx: &mut gpui_kit::App| seats.update(cx, |seats, cx| seats.settle(cx));
+    let key = crate::runtime::WindowKey(window.window_id().as_u64());
     let door = crate::ax::Door {
-        windows: &|_| Vec::new(),
+        windows: &|_| vec![("1".into(), key, window)],
         settle: &settle,
         keep: &|_, _| None,
         chords: &Vec::new,
         views: &|_| Vec::new(),
-        reach: &|_| None,
+        reach: &|_| Some(Default::default()),
         stopped: &|_| Vec::new(),
         working: &|cx| working_seats.read(cx).working(cx),
     };
@@ -2373,9 +2386,10 @@ fn the_doors_settle_parks_a_read_until_the_frame_lands(cx: &mut TestAppContext) 
     for until in [Some(std::time::Instant::now()), None] {
         let done = read.clone();
         let seats = seats.clone();
+        let window = native.update(|window, _| window.window_handle());
         native
             .spawn(async move |mut cx| {
-                door_settles(seats, until, &mut cx).await;
+                door_settles(seats, window, until, &mut cx).await;
                 done.set(done.get() + 1);
             })
             .detach();

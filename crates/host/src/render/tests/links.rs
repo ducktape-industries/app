@@ -22,13 +22,14 @@ fn press(
     native: &mut gpui_kit::VisualTestContext,
     stroke: &'static str,
 ) -> Option<String> {
-    native.update(|window, cx| {
-        match stroke {
-            "tab" => window.focus_next(cx),
-            _ => {
-                window.dispatch_keystroke(Keystroke::parse(stroke).unwrap(), cx);
-            }
+    native.update(|window, cx| match stroke {
+        "tab" => window.focus_next(cx),
+        _ => {
+            window.dispatch_keystroke(Keystroke::parse(stroke).unwrap(), cx);
         }
+    });
+    native.run_until_parked();
+    native.update(|window, cx| {
         crate::render::draw_frame(window, cx);
         let tree = tree.read(cx);
         match tree

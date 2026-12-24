@@ -1,5 +1,5 @@
 //! Which seats have a call in flight that has used a whole slice of fuel (`view_runner::SLICE`), which a call never may.
-//! The accessibility door waits for no such call: it may never land.
+//! The accessibility door waits for no such call, nor does what is typed: it may never land.
 
 use crate::contract::Watch;
 use futures::channel::oneshot;

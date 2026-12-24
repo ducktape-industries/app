@@ -1,0 +1,390 @@
+//! What is typed after a key a view took: it waits for that key's answer, goes where the answer leaves
+//! the focus, and waits no longer than the answer can still come.
+use super::*;
+use gpui_kit::component::input::InputState;
+use gpui_kit::{ClipboardItem, KeyDownEvent, Keystroke, Pixels, Point};
+use view_wire::keyboard::{Key, Named};
+
+fn line(name: &str, value: &str, on_change: u32) -> wire::Node {
+    wire::Node::Field {
+        options: Box::new(wire::InputOptions {
+            label: name.into(),
+            ..Default::default()
+        }),
+        id: wire::ElementIdWire::Name(name.to_owned().into()),
+        multiline: false,
+        cursor: wire::TextRange::caret(value.len()),
+        generation: 1,
+        revision: 0,
+        tokens: Default::default(),
+        claims: Box::new([wire::KeyClaim {
+            key: Key::Named(Named::Enter),
+            modifiers: Default::default(),
+            command: false,
+        }]),
+        marks: Default::default(),
+        edge_claims: Default::default(),
+        conceal: Default::default(),
+        placeholder: String::new(),
+        value: value.into(),
+        on_change: Some(on_change),
+        on_key: Some(2),
+        on_submit: None,
+        secure: false,
+        style: crate::render::test_style(div().w(px(200.)).h(px(24.)).style().clone()),
+        language: None,
+        drawn_tokens: Default::default(),
+        children: Vec::new(),
+    }
+}
+
+fn two_lines(new: &str) -> wire::Frame {
+    wire::Frame {
+        root: Some(wire::Node::Container(view_wire::ContainerNode {
+            id: Some(wire::ElementIdWire::Name("page".into())),
+            style: crate::render::test_style(div().size_full().flex().flex_col().style().clone()),
+            interactivity: Default::default(),
+            children: vec![line("old", "", 11), line("new", new, 12)],
+        })),
+        ..Default::default()
+    }
+}
+
+fn focus_on(name: &'static str) -> wire::WidgetCommand {
+    wire::WidgetCommand::Focus {
+        target: ["page", name]
+            .map(|name| wire::ElementIdWire::Name(name.into()))
+            .to_vec(),
+    }
+}
+
+fn middles(seat: &Entity<Seat>, native: &mut VisualTestContext) -> [Point<Pixels>; 2] {
+    seat.update(native, |seat, cx| seat.set_keys_free(true, cx));
+    native.update(|window, _| window.activate_window());
+    draw_now(native);
+    lines(seat, native, |line| line.input_bounds().center())
+}
+
+fn page_of(
+    program: &'static str,
+    new: &str,
+    cx: &mut TestAppContext,
+) -> (Entity<Seat>, VisualTestContext, Pump, [Point<Pixels>; 2]) {
+    let network = crate::runtime::Network::new();
+    let (seat, _, mut native, pump) = deferred(&network, cx, program, &[two_lines(new)]);
+    let middles = middles(&seat, &mut native);
+    (seat, native, pump, middles)
+}
+
+fn lines<R>(
+    seat: &Entity<Seat>,
+    native: &mut VisualTestContext,
+    read: impl Fn(&InputState) -> R,
+) -> [R; 2] {
+    native.update(|_, cx| {
+        let tree = seat.read(cx).tree().expect("the page is drawn");
+        ["old", "new"].map(|name| {
+            let line = tree.read(cx).line_for_test(name).expect("a line");
+            read(line.read(cx))
+        })
+    })
+}
+
+fn reads(seat: &Entity<Seat>, native: &mut VisualTestContext) -> [String; 2] {
+    lines(seat, native, |line| line.value().to_string())
+}
+
+fn is_waiting(native: &mut VisualTestContext) -> bool {
+    native.update(|window, _| window.keyboard_moves().is_some())
+}
+
+fn moves_the_focus_to(name: &'static str, seat: &Entity<Seat>, native: &VisualTestContext) {
+    match &mut lock(&mounted_of(seat, native)).slot {
+        Slot::Ready(view) => view.widget_commands.push((7, focus_on(name))),
+        _ => panic!("not seated"),
+    }
+}
+
+fn two_frames(native: &mut VisualTestContext) {
+    for _ in 0..2 {
+        next_frame(native);
+        draw_now(native);
+    }
+}
+
+fn everything_lands(pump: &Pump, native: &mut VisualTestContext) {
+    while pump.release_next() {
+        native.run_until_parked();
+    }
+    two_frames(native);
+}
+
+#[gpui_kit::test]
+fn what_is_typed_straight_after_enter_goes_to_the_line_enter_opens(cx: &mut TestAppContext) {
+    let (seat, mut native, pump, [old, _]) = page_of("keyboard-enter", "", cx);
+    native.simulate_click(old, Default::default());
+    pump.hold();
+    native.simulate_keystrokes("enter");
+    native.simulate_input("ask Bo");
+    assert!(in_flight(&seat, &native), "Enter's answer is still out");
+    assert_eq!(reads(&seat, &mut native), ["", ""]);
+    moves_the_focus_to("new", &seat, &native);
+    everything_lands(&pump, &mut native);
+    assert_eq!(reads(&seat, &mut native), ["", "ask Bo"]);
+    assert!(!is_waiting(&mut native));
+}
+
+#[gpui_kit::test]
+fn a_letter_after_no_key_the_view_took_waits_for_no_answer(cx: &mut TestAppContext) {
+    let (seat, mut native, pump, [old, _]) = page_of("keyboard-letters", "", cx);
+    native.simulate_click(old, Default::default());
+    pump.hold();
+    native.simulate_input("a");
+    assert!(in_flight(&seat, &native), "the view is told of the letter");
+    native.simulate_input("sk");
+    assert_eq!(reads(&seat, &mut native), ["ask", ""]);
+    assert_eq!(pump.held(), 1, "and has answered none of them");
+}
+
+#[gpui_kit::test]
+fn an_answer_that_moves_no_focus_leaves_the_letters_where_they_were_typed(cx: &mut TestAppContext) {
+    let (seat, mut native, pump, [old, _]) = page_of("keyboard-stays", "", cx);
+    native.simulate_click(old, Default::default());
+    pump.hold();
+    native.simulate_keystrokes("enter");
+    native.simulate_input("ask");
+    assert_eq!(reads(&seat, &mut native), ["", ""]);
+    assert!(pump.release_next());
+    draw_now(&mut native);
+    assert_eq!(reads(&seat, &mut native), ["ask", ""]);
+}
+
+#[gpui_kit::test]
+fn a_taken_key_that_waited_is_waited_for_in_its_turn(cx: &mut TestAppContext) {
+    let (seat, mut native, pump, [old, _]) = page_of("keyboard-turns", "", cx);
+    native.simulate_click(old, Default::default());
+    pump.hold();
+    native.simulate_keystrokes("enter a enter b");
+    moves_the_focus_to("new", &seat, &native);
+    assert!(pump.release_next());
+    native.run_until_parked();
+    two_frames(&mut native);
+    assert_eq!(reads(&seat, &mut native), ["", "a"]);
+    assert!(is_waiting(&mut native), "b waits for the second Enter");
+    moves_the_focus_to("old", &seat, &native);
+    everything_lands(&pump, &mut native);
+    assert_eq!(reads(&seat, &mut native), ["b", "a"]);
+}
+
+#[gpui_kit::test]
+fn a_composition_begun_in_the_wait_goes_on_in_the_line_enter_opens(cx: &mut TestAppContext) {
+    let (seat, mut native, pump, [old, _]) = page_of("keyboard-composes", "", cx);
+    native.simulate_click(old, Default::default());
+    pump.hold();
+    native.simulate_keystrokes("enter");
+    let kept = native.with_input_handler(|field| {
+        field.replace_and_mark_text_in_range(None, "하", Some(1..1));
+        (field.marked_text_range(), field.selected_text_range(false))
+    });
+    let (marked, selected) = kept.expect("a field has the keys");
+    assert_eq!(
+        (marked, selected.map(|at| at.range)),
+        (Some(0..1), Some(1..1))
+    );
+    assert_eq!(reads(&seat, &mut native), ["", ""]);
+    moves_the_focus_to("new", &seat, &native);
+    everything_lands(&pump, &mut native);
+    let marked = native.with_input_handler(|field| {
+        let marked = field.marked_text_range();
+        field.replace_and_mark_text_in_range(None, "한", Some(1..1));
+        field.replace_text_in_range(None, "한");
+        marked
+    });
+    assert_eq!(marked, Some(Some(0..1)), "the new line goes on composing");
+    assert_eq!(reads(&seat, &mut native), ["", "한"]);
+}
+
+#[gpui_kit::test]
+fn a_key_pressed_again_by_its_platform_is_read_where_the_answer_puts_the_focus(
+    cx: &mut TestAppContext,
+) {
+    let (seat, mut native, pump, [old, _]) = page_of("keyboard-again", "", cx);
+    native.press_kept_keys_again(|field, key| match key.keystroke.key.as_str() {
+        "´" => field.replace_and_mark_text_in_range(None, "´", Some(1..1)),
+        _ => field.replace_text_in_range(None, "é"),
+    });
+    native.simulate_click(old, Default::default());
+    pump.hold();
+    native.simulate_keystrokes("enter");
+    native.update(|window, cx| window.blur(cx));
+    draw_now(&mut native);
+    let field = native.with_input_handler(|_| ());
+    assert!(
+        field.is_none(),
+        "no field has the keys while they are typed"
+    );
+    for key in ["´", "e"] {
+        native.simulate_event(KeyDownEvent {
+            keystroke: Keystroke {
+                key: key.into(),
+                key_char: Some(key.into()),
+                modifiers: Default::default(),
+            },
+            is_held: false,
+            prefer_character_input: false,
+        });
+    }
+    assert_eq!(reads(&seat, &mut native), ["", ""]);
+    moves_the_focus_to("new", &seat, &native);
+    everything_lands(&pump, &mut native);
+    assert_eq!(reads(&seat, &mut native), ["", "é"]);
+}
+
+#[gpui_kit::test]
+fn a_paste_behind_its_key_is_written_once(cx: &mut TestAppContext) {
+    let (seat, mut native, pump, [old, _]) = page_of("keyboard-pastes", "", cx);
+    native.simulate_click(old, Default::default());
+    pump.hold();
+    let copied = ClipboardItem::new_string("Bo".into());
+    native.write_to_clipboard(copied.clone());
+    native.simulate_keystrokes("enter secondary-v");
+    native.with_input_handler(|field| field.paste(copied));
+    moves_the_focus_to("new", &seat, &native);
+    everything_lands(&pump, &mut native);
+    assert_eq!(reads(&seat, &mut native), ["", "Bo"]);
+}
+
+#[gpui_kit::test]
+fn a_key_held_down_in_the_wait_goes_on_no_longer_than_it_is_held(cx: &mut TestAppContext) {
+    let (seat, mut native, pump, [old, _]) = page_of("keyboard-repeats", "abc", cx);
+    native.simulate_click(old, Default::default());
+    pump.hold();
+    native.simulate_keystrokes("enter");
+    for is_held in [false, true, true] {
+        native.simulate_event(KeyDownEvent {
+            keystroke: Keystroke::parse("backspace").unwrap(),
+            is_held,
+            prefer_character_input: false,
+        });
+    }
+    moves_the_focus_to("new", &seat, &native);
+    everything_lands(&pump, &mut native);
+    assert_eq!(reads(&seat, &mut native), ["", "ab"]);
+}
+
+#[gpui_kit::test]
+fn a_press_puts_what_waits_where_the_keys_were_and_waits_for_no_answer(cx: &mut TestAppContext) {
+    let (seat, mut native, pump, [old, new]) = page_of("keyboard-press", "", cx);
+    native.simulate_click(old, Default::default());
+    pump.hold();
+    native.simulate_keystrokes("enter");
+    native.simulate_input("ask");
+    native.simulate_click(new, Default::default());
+    native.simulate_input("Bo");
+    assert_eq!(reads(&seat, &mut native), ["ask", "Bo"]);
+    assert!(in_flight(&seat, &native), "with Enter's answer still out");
+}
+
+#[gpui_kit::test]
+fn a_window_that_goes_to_the_back_keeps_nothing_waiting(cx: &mut TestAppContext) {
+    let (seat, mut native, pump, [old, _]) = page_of("keyboard-back", "", cx);
+    native.simulate_click(old, Default::default());
+    pump.hold();
+    native.simulate_keystrokes("enter");
+    native.simulate_input("ask");
+    native.deactivate_window();
+    assert_eq!(reads(&seat, &mut native), ["ask", ""]);
+    assert!(!is_waiting(&mut native));
+}
+
+#[gpui_kit::test]
+fn a_call_past_a_slice_of_fuel_is_waited_for_no_longer(cx: &mut TestAppContext) {
+    let (seat, mut native, pump, [old, _]) = page_of("keyboard-loops", "", cx);
+    native.simulate_click(old, Default::default());
+    pump.hold();
+    native.simulate_keystrokes("enter");
+    native.simulate_input("as");
+    pump.past_a_slice();
+    native.run_until_parked();
+    assert_eq!(reads(&seat, &mut native), ["as", ""]);
+    native.simulate_keystrokes("enter k");
+    assert_eq!(reads(&seat, &mut native), ["ask", ""]);
+    pump.release_all();
+}
+
+#[gpui_kit::test]
+fn a_state_asked_for_that_loops_is_waited_for_no_longer(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
+    const PROGRAM: &str = "keyboard-keeps";
+    let (seat, mut native, pump) = kept_after_an_act(&network, cx, PROGRAM, two_lines(""));
+    pump.at_once();
+    let [old, _] = middles(&seat, &mut native);
+    native.simulate_click(old, Default::default());
+    pump.hold();
+    native.simulate_keystrokes("enter");
+    lands_and_is_kept(&pump, &mut native, "Enter");
+    native.simulate_keystrokes("enter k");
+    assert_eq!(reads(&seat, &mut native), ["", ""]);
+    pump.past_a_slice();
+    native.run_until_parked();
+    assert_eq!(reads(&seat, &mut native), ["k", ""]);
+    crate::contract::testing::revives_for_test(false);
+    pump.at_once();
+    pump.release_all();
+    native.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn a_view_that_dies_keeps_nothing_waiting(cx: &mut TestAppContext) {
+    let (_seat, mut native, pump, [old, _]) = page_of("keyboard-dies", "", cx);
+    native.simulate_click(old, Default::default());
+    pump.hold();
+    native.simulate_keystrokes("enter a");
+    assert!(is_waiting(&mut native));
+    pump.die();
+    native.run_until_parked();
+    assert!(!is_waiting(&mut native));
+}
+
+#[gpui_kit::test]
+fn a_pane_put_away_keeps_nothing_waiting(cx: &mut TestAppContext) {
+    let (seat, mut native, pump, [old, _]) = page_of("keyboard-put-away", "", cx);
+    native.simulate_click(old, Default::default());
+    pump.hold();
+    native.simulate_keystrokes("enter a");
+    assert!(is_waiting(&mut native));
+    let _ = seat.update(&mut native, |seat, cx| seat.hide(cx));
+    native.run_until_parked();
+    assert!(!is_waiting(&mut native));
+}
+
+#[cfg(feature = "door")]
+#[gpui_kit::test]
+fn the_door_reads_once_what_waited_is_typed(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
+    const PROGRAM: &str = "keyboard-door";
+    let (seats, seat, mut native, pump) = placed_by_seats(&network, cx, PROGRAM, &[two_lines("")]);
+    let [old, _] = middles(&seat, &mut native);
+    native.simulate_click(old, Default::default());
+    pump.hold();
+    native.simulate_keystrokes("enter a");
+    moves_the_focus_to("new", &seat, &native);
+    pump.at_once();
+    assert_eq!(pump.release_all(), 1);
+    native.run_until_parked();
+    assert!(!in_flight(&seat, &native), "the answer landed");
+    let read = std::rc::Rc::new(std::cell::Cell::new(false));
+    let done = read.clone();
+    let window = native.update(|window, _| window.window_handle());
+    native
+        .spawn(async move |mut cx| {
+            door_settles(seats, window, None, &mut cx).await;
+            done.set(true);
+        })
+        .detach();
+    native.run_until_parked();
+    assert!(!read.get(), "the letter still waits for the focus to move");
+    two_frames(&mut native);
+    assert!(read.get());
+    assert_eq!(reads(&seat, &mut native), ["", "a"]);
+}

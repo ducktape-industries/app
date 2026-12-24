@@ -22,6 +22,11 @@ Its sources are the repository's own (`UPSTREAM.toml` names the commit), since n
   release whose iOS build works, and 0.2.191 is one.
   Files: `Cargo.toml`, `src/android/window.rs`, `src/android/host.rs`, `src/android/platform.rs`.
   Tests: none, the app builds on it or does not.
+- **A key that waited writes nothing itself.** What is typed can wait for the answer to a key
+  (`vendor/gpui` README), and the window then asks what a key nothing took does. Text on Android comes by the
+  keyboard's own events, never by a key's, so `keep_key` answers that it writes none.
+  Files: `src/android/window.rs`.
+  Tests: none, only a device's hardware keyboard sends the event.
 - **No offscreen renderer.** The published `offscreen` feature draws a window into a picture through methods
   that no published renderer has, so it needs a renderer patched to match. Nothing of ours turns it on, so
   the feature, its module, its page in the README and the repository's own patched renderer are gone, and

@@ -671,7 +671,7 @@ impl View {
             running,
             runner,
             landing: _,
-            #[cfg(feature = "door")]
+            #[cfg(feature = "ui")]
                 call: _,
             tick_call: _,
             ticking: _,
@@ -1044,7 +1044,7 @@ impl View {
 
     pub fn placed_in(&mut self, instance: u64) {
         self.instance = instance;
-        #[cfg(feature = "door")]
+        #[cfg(feature = "ui")]
         self.call.placed_in(instance);
     }
 
@@ -1064,9 +1064,9 @@ impl View {
             true => (Entries::Notifier, Landing::channel()),
             false => (Entries::View, Landing::reading_frames()),
         };
-        #[cfg(feature = "door")]
+        #[cfg(feature = "ui")]
         let call = crate::runtime::seat::past_a_slice::Call::of(instance);
-        #[cfg(feature = "door")]
+        #[cfg(feature = "ui")]
         let land = land.watched(call.clone());
         runner.instantiate(code, SeatId(program, instance), entries, land);
         let running = match landing.recv().await {
@@ -1085,7 +1085,7 @@ impl View {
             held: Default::default(),
             program,
             instance,
-            #[cfg(feature = "door")]
+            #[cfg(feature = "ui")]
             call,
             listing,
             older: Default::default(),

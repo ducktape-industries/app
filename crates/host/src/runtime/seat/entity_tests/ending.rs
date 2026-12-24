@@ -369,12 +369,13 @@ fn the_door_goes_on_without_a_call_past_a_slice(cx: &mut TestAppContext) {
     subscribe_props(&seat, &native);
     pump.hold();
     nudge(&seat, on_network("moved"), &mut native);
+    let window = native.update(|window, _| window.window_handle());
     let reads = std::rc::Rc::new(std::cell::Cell::new(0));
     let read = |native: &VisualTestContext| {
         let (seats, done) = (seats.clone(), reads.clone());
         native
             .spawn(async move |mut cx| {
-                door_settles(seats, None, &mut cx).await;
+                door_settles(seats, window, None, &mut cx).await;
                 done.set(done.get() + 1);
             })
             .detach();

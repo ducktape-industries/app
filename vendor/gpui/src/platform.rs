@@ -40,10 +40,10 @@ use crate::{
     Action, AnyWindowHandle, App, AsyncWindowContext, BackgroundExecutor, Bounds, Corners,
     DEFAULT_WINDOW_SIZE, DevicePixels, DispatchEventResult, Edges, ExternalDragPayload, Font,
     FontId, FontMetrics, FontRun, ForegroundExecutor, Global, GlyphId, GpuSpecs, Hsla, ImageSource,
-    Keymap, LineLayout, MissingGlyphSink, Pixels, PlatformGestures, PlatformInput, Point, Priority,
-    RenderGlyphParams, RenderImage, RenderImageParams, RenderSvgParams, Scene, ShapedGlyph,
-    ShapedRun, SharedString, Size, SvgRenderer, SystemWindowTab, Task, Window, WindowControlArea,
-    hash, point, px, size,
+    KeptKey, Keymap, LineLayout, MissingGlyphSink, Pixels, PlatformGestures, PlatformInput, Point,
+    Priority, RenderGlyphParams, RenderImage, RenderImageParams, RenderSvgParams, Scene,
+    ShapedGlyph, ShapedRun, SharedString, Size, SvgRenderer, SystemWindowTab, Task, Window,
+    WindowControlArea, hash, point, px, size, window::keyboard_hold::Written,
 };
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 use anyhow::bail;
@@ -1362,6 +1362,12 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     /// frame it asked for.
     fn on_geometry_read(&self, _callback: Box<dyn FnMut()>) {}
     fn on_input(&self, callback: Box<dyn FnMut(PlatformInput) -> DispatchEventResult>);
+    /// What this platform does for a key just pressed, at its turn: the window keeps the key until the
+    /// answer to one before it has landed ([`Window::hold_keyboard`]). `None` for a key that never
+    /// waits, as one an embedded page had first.
+    fn keep_key(&self, key: &crate::KeyDownEvent) -> Option<KeptKey> {
+        Some(KeptKey::writing_its_character(key))
+    }
     fn on_active_status_change(&self, callback: Box<dyn FnMut(bool)>);
     /// Registers the callback invoked when [`Self::visibility`] changes. Only
     /// transitions are reported; the callback runs on the main thread outside
@@ -2307,7 +2313,8 @@ impl From<TileId> for etagere::AllocId {
     }
 }
 
-#[expect(missing_docs)]
+/// What a platform's text system reads and writes: the focused field, or what is kept apart from it
+/// while the window's keyboard waits ([`Window::hold_keyboard`]).
 pub struct PlatformInputHandler {
     cx: AsyncWindowContext,
     handler: Box<dyn InputHandler>,
@@ -2347,6 +2354,9 @@ impl PlatformInputHandler {
     pub fn selected_text_range(&mut self, ignore_disabled_input: bool) -> Option<UTF16Selection> {
         self.cx
             .update(|window, cx| {
+                if window.keyboard.waits() {
+                    return Some(window.keyboard.selected());
+                }
                 self.handler
                     .selected_text_range(ignore_disabled_input, window, cx)
             })
@@ -2357,7 +2367,12 @@ impl PlatformInputHandler {
     #[cfg_attr(target_os = "windows", allow(dead_code))]
     pub fn marked_text_range(&mut self) -> Option<Range<usize>> {
         self.cx
-            .update(|window, cx| self.handler.marked_text_range(window, cx))
+            .update(|window, cx| {
+                if window.keyboard.waits() {
+                    return window.keyboard.marked();
+                }
+                self.handler.marked_text_range(window, cx)
+            })
             .ok()
             .flatten()
     }
@@ -2373,6 +2388,13 @@ impl PlatformInputHandler {
     ) -> Option<String> {
         self.cx
             .update(|window, cx| {
+                if window.keyboard.waits() {
+                    let (range, text) = window.keyboard.text(range_utf16.clone());
+                    if range != range_utf16 {
+                        *adjusted = Some(range);
+                    }
+                    return Some(text);
+                }
                 self.handler
                     .text_for_range(range_utf16, adjusted, window, cx)
             })
@@ -2383,6 +2405,10 @@ impl PlatformInputHandler {
     pub fn replace_text_in_range(&mut self, replacement_range: Option<Range<usize>>, text: &str) {
         self.cx
             .update(|window, cx| {
+                if window.keyboard.waits() {
+                    window.keyboard.replace(replacement_range, text);
+                    return;
+                }
                 self.handler
                     .replace_text_in_range(replacement_range, text, window, cx);
             })
@@ -2397,6 +2423,11 @@ impl PlatformInputHandler {
     ) {
         self.cx
             .update(|window, cx| {
+                if window.keyboard.waits() {
+                    let keyboard = &mut window.keyboard;
+                    keyboard.mark(range_utf16, new_text, new_selected_range);
+                    return;
+                }
                 self.handler.replace_and_mark_text_in_range(
                     range_utf16,
                     new_text,
@@ -2411,19 +2442,43 @@ impl PlatformInputHandler {
     #[cfg_attr(target_os = "windows", allow(dead_code))]
     pub fn unmark_text(&mut self) {
         self.cx
-            .update(|window, cx| self.handler.unmark_text(window, cx))
+            .update(|window, cx| {
+                if window.keyboard.waits() {
+                    window.keyboard.unmark();
+                    return;
+                }
+                self.handler.unmark_text(window, cx);
+            })
             .ok();
     }
 
     pub fn paste(&mut self, item: ClipboardItem) {
         self.cx
-            .update(|window, cx| self.handler.paste(item, window, cx))
+            .update(|window, cx| {
+                if window.keyboard.waits() {
+                    window.keyboard.paste(item);
+                    return;
+                }
+                self.handler.paste(item, window, cx)
+            })
             .ok();
     }
 
     pub fn bounds_for_range(&mut self, range_utf16: Range<usize>) -> Option<Bounds<Pixels>> {
         self.cx
-            .update(|window, cx| self.handler.bounds_for_range(range_utf16, window, cx))
+            .update(|window, cx| {
+                let range = if window.keyboard.waits() {
+                    let caret = self
+                        .handler
+                        .selected_text_range(true, window, cx)?
+                        .range
+                        .end;
+                    caret..caret
+                } else {
+                    range_utf16
+                };
+                self.handler.bounds_for_range(range, window, cx)
+            })
             .ok()
             .flatten()
     }
@@ -2431,6 +2486,9 @@ impl PlatformInputHandler {
     pub fn selection_bounds_for_range(&mut self, range_utf16: Range<usize>) -> Vec<Bounds<Pixels>> {
         self.cx
             .update(|window, cx| {
+                if window.keyboard.waits() {
+                    return Vec::new();
+                }
                 self.handler
                     .selection_bounds_for_range(range_utf16, window, cx)
             })
@@ -2442,10 +2500,49 @@ impl PlatformInputHandler {
         self.handler.apple_press_and_hold_enabled()
     }
 
+    /// Whether what is typed now waits for the answer to a key before it ([`Window::hold_keyboard`]). A
+    /// platform that presses such a key again leaves its text to that press.
+    pub fn keyboard_waits(&mut self) -> bool {
+        self.cx
+            .update(|window, _| window.keyboard.waits())
+            .unwrap_or(false)
+    }
+
     /// Ends a composition from inside an update, where [`Self::unmark_text`]
     /// cannot borrow the app.
     pub(crate) fn unmark_text_during_update(&mut self, window: &mut Window, cx: &mut App) {
+        if window.keyboard.waits() {
+            window.keyboard.unmark();
+            return;
+        }
         self.handler.unmark_text(window, cx);
+    }
+
+    /// Writes what came while the window's keyboard waited. A composition goes on here.
+    pub(crate) fn write_kept(&mut self, written: &Written, window: &mut Window, cx: &mut App) {
+        let settled = written.settled();
+        if !settled.is_empty() {
+            self.handler
+                .replace_text_in_range(None, &settled, window, cx);
+        }
+        if let Some((composed, selected)) = written.composed() {
+            self.handler.replace_and_mark_text_in_range(
+                None,
+                &composed,
+                Some(selected),
+                window,
+                cx,
+            );
+        }
+    }
+
+    pub(crate) fn paste_during_update(
+        &mut self,
+        item: ClipboardItem,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.handler.paste(item, window, cx);
     }
 
     pub fn dispatch_input(&mut self, input: &str, window: &mut Window, cx: &mut App) {
@@ -2506,7 +2603,12 @@ impl PlatformInputHandler {
     #[allow(unused)]
     pub fn character_index_for_point(&mut self, point: Point<Pixels>) -> Option<usize> {
         self.cx
-            .update(|window, cx| self.handler.character_index_for_point(point, window, cx))
+            .update(|window, cx| {
+                if window.keyboard.waits() {
+                    return None;
+                }
+                self.handler.character_index_for_point(point, window, cx)
+            })
             .ok()
             .flatten()
     }
@@ -2515,6 +2617,10 @@ impl PlatformInputHandler {
     pub fn set_selected_text_range(&mut self, range_utf16: Range<usize>) {
         self.cx
             .update(|window, cx| {
+                if window.keyboard.waits() {
+                    window.keyboard.select(range_utf16);
+                    return;
+                }
                 self.handler
                     .set_selected_text_range(range_utf16, window, cx)
             })
@@ -2532,7 +2638,12 @@ impl PlatformInputHandler {
     /// See [`InputHandler::text_length_utf16`].
     pub fn text_length_utf16(&mut self) -> Option<usize> {
         self.cx
-            .update(|window, cx| self.handler.text_length_utf16(window, cx))
+            .update(|window, cx| {
+                if window.keyboard.waits() {
+                    return Some(window.keyboard.length());
+                }
+                self.handler.text_length_utf16(window, cx)
+            })
             .ok()
             .flatten()
     }
@@ -2552,14 +2663,14 @@ impl PlatformInputHandler {
     /// Checks eligibility against the current focus, including before the next frame is drawn.
     ///
     /// Unlike the legacy acceptance query, this fails closed when the window cannot
-    /// be updated and requires registration through `Window::handle_input`.
+    /// be updated and requires registration through `Window::handle_input`. While the window's
+    /// keyboard waits, the focus may already have left the field that opened it.
     pub fn query_accepts_focused_text_input(&mut self) -> bool {
         let focus_id = self.focus_id;
         self.cx
             .update(|window, cx| {
-                focus_id.is_some()
-                    && window.focus == focus_id
-                    && self.handler.accepts_text_input(window, cx)
+                let is_focused = window.focus == focus_id || window.keyboard.waits();
+                focus_id.is_some() && is_focused && self.handler.accepts_text_input(window, cx)
             })
             .unwrap_or(false)
     }
@@ -2591,7 +2702,12 @@ impl PlatformInputHandler {
     /// See [`InputHandler::text_input_editable_range`].
     pub fn text_input_editable_range(&mut self) -> Option<Range<usize>> {
         self.cx
-            .update(|window, cx| self.handler.text_input_editable_range(window, cx))
+            .update(|window, cx| {
+                if window.keyboard.waits() {
+                    return None;
+                }
+                self.handler.text_input_editable_range(window, cx)
+            })
             .ok()
             .flatten()
     }

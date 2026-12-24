@@ -809,6 +809,8 @@ impl WebWindowInner {
                 key,
                 key_char: key_char.clone(),
             };
+            let is_written_by_the_browser =
+                is_written_by_the_browser(&event, &keystroke, this.is_mac);
 
             let result = this.dispatch_input(PlatformInput::KeyDown(KeyDownEvent {
                 keystroke,
@@ -818,7 +820,11 @@ impl WebWindowInner {
 
             if let Some(result) = result {
                 if !result.propagate {
-                    event.prevent_default();
+                    // What such a key writes comes by an event after it, and waits behind it.
+                    let is_left_to_the_browser = result.held && is_written_by_the_browser;
+                    if !is_left_to_the_browser {
+                        event.prevent_default();
+                    }
                     this.schedule_ime_mirror_sync();
                     return;
                 }
@@ -1497,13 +1503,26 @@ fn is_modifier_only_key(key: &str) -> bool {
     )
 }
 
+/// Whether the browser writes what comes of a key by an event of its own: a paste, the composition
+/// of an input method (key code 229) or a dead key, or a character `compute_key_char` leaves to it.
+fn is_written_by_the_browser(
+    event: &web_sys::KeyboardEvent,
+    keystroke: &Keystroke,
+    is_mac: bool,
+) -> bool {
+    let is_left_character = keystroke.key_char.is_none()
+        && event.key().chars().count() == 1
+        && keystroke_inserts_text(&keystroke.modifiers, is_mac);
+    keystroke.pastes() || keystroke.key == "dead" || event.key_code() == 229 || is_left_character
+}
+
 /// Whether a keystroke with these modifiers produces text to insert.
 ///
 /// On macOS, Option participates in text entry (e.g. option-n composes "~"
 /// or accented characters), so only Command and Control disqualify. Elsewhere,
 /// plain Alt is a shortcut modifier, but AltGr is reported by browsers as
 /// control+alt and `event.key()` then carries the composed character.
-fn keystroke_inserts_text(modifiers: &Modifiers, is_mac: bool) -> bool {
+pub(crate) fn keystroke_inserts_text(modifiers: &Modifiers, is_mac: bool) -> bool {
     if is_mac {
         !modifiers.platform && !modifiers.control
     } else {

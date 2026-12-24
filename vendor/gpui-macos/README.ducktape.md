@@ -51,3 +51,16 @@ Published sources and the Apache-2.0 license retained.
   when it goes).
   Files: `src/window.rs`.
   Tests: none, nothing of the app builds on a Mac without it.
+- **A key that waited is pressed again.** While `Window::hold_keyboard` (gpui's README) keeps what is typed,
+  the crate answers AppKit that the window took each key, or the menus would act on it at once, and
+  `keep_key` keeps the `NSEvent` itself. At the key's turn `press_kept_key` handles that event from its start:
+  whether the input method reads a key first turns on the field that has the focus, which is known only then,
+  and so a dead key, a Korean syllable and a key equivalent do what they would have done had they been pressed
+  at that moment. A key equivalent nothing took goes on to `NSApplication sendEvent:`, whose question to the
+  window's own views is answered no (`passes_key_equivalent_on`), so the menus and the system get it. An input
+  method serves only the key window: where the window went to the back meanwhile a key writes its character.
+  A key an embedded view had first is dispatched at once.
+  Files: `src/window.rs`.
+  Tests: `crates/host/src/runtime/seat/entity_tests/keyboard.rs`:
+  `a_key_pressed_again_by_its_platform_is_read_where_the_answer_puts_the_focus`, for what the window does; what
+  AppKit does needs a logged-in Mac.

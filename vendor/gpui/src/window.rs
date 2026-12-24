@@ -74,11 +74,13 @@ use std::{
 use uuid::Uuid;
 
 pub(crate) mod a11y;
+pub(crate) mod keyboard_hold;
 mod native_view;
 mod prompts;
 pub(crate) mod reuse;
 
 pub use a11y::A11ySubtreeBuilder;
+pub use keyboard_hold::{InputDispatch, KeptKey, KeyboardHold};
 use native_view::NativeViewState;
 pub use native_view::{NativeView, NativeViewId};
 pub use reuse::DrawnBounds;
@@ -87,6 +89,7 @@ pub use reuse::DrawnBounds;
 use self::a11y::ROOT_NODE_ID;
 use self::{
     a11y::A11y,
+    keyboard_hold::Keyboard,
     reuse::{Answer, Answers, DeferredId, ViewReuse},
 };
 use crate::util::{
@@ -1632,6 +1635,7 @@ pub struct Window {
     /// input session can restart the IME connection).
     last_text_input_configuration: Option<TextInputConfiguration>,
     focused_text_input: Option<FocusId>,
+    pub(crate) keyboard: Keyboard,
     pub(crate) image_cache_stack: Vec<AnyImageCache>,
     pub(crate) rendered_frame: Frame,
     pub(crate) next_frame: Frame,
@@ -2632,6 +2636,9 @@ impl Window {
         platform_window.on_active_status_change(Box::new({
             let mut cx = cx.to_async();
             move |active| {
+                if !active {
+                    keyboard_hold::give_all(handle, &mut cx);
+                }
                 handle
                     .update(&mut cx, |_, window, cx| {
                         window.active.set(active);
@@ -2695,6 +2702,9 @@ impl Window {
         platform_window.on_input({
             let mut cx = cx.to_async();
             Box::new(move |event| {
+                if keyboard_hold::says_where_keys_go(&event) {
+                    keyboard_hold::give_all(handle, &mut cx);
+                }
                 handle
                     .update(&mut cx, |_, window, cx| window.dispatch_event(event, cx))
                     .with_context(|| {
@@ -2868,6 +2878,7 @@ impl Window {
             requested_autoscroll: None,
             last_text_input_configuration: None,
             focused_text_input: None,
+            keyboard: Keyboard::default(),
             rendered_frame: Frame::new(DispatchTree::new(cx.keymap.clone(), cx.actions.clone())),
             next_frame: Frame::new(DispatchTree::new(cx.keymap.clone(), cx.actions.clone())),
             next_frame_callbacks,
@@ -2949,6 +2960,9 @@ impl Window {
 pub struct DispatchEventResult {
     pub propagate: bool,
     pub default_prevented: bool,
+    /// The key waits for the answer to one before it ([`Window::hold_keyboard`]). The platform does
+    /// nothing for it but let its input method write.
+    pub held: bool,
 }
 
 /// Indicates which region of the window is visible. Content falling outside of this mask will not be
@@ -7004,14 +7018,15 @@ impl Window {
     /// You can create a keystroke with Keystroke::parse("").
     pub fn dispatch_keystroke(&mut self, keystroke: Keystroke, cx: &mut App) -> bool {
         let keystroke = keystroke.with_simulated_ime();
-        let result = self.dispatch_event(
-            PlatformInput::KeyDown(KeyDownEvent {
-                keystroke: keystroke.clone(),
-                is_held: false,
-                prefer_character_input: false,
-            }),
-            cx,
-        );
+        let key = KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        };
+        if self.keep_pressed_by_app(&key) {
+            return true;
+        }
+        let result = self.dispatch_event(PlatformInput::KeyDown(key), cx);
         if !result.propagate {
             return true;
         }
@@ -7045,6 +7060,9 @@ impl Window {
     /// Dispatch a mouse, keyboard, or touch event on the window.
     #[profiling::function]
     pub fn dispatch_event(&mut self, event: PlatformInput, cx: &mut App) -> DispatchEventResult {
+        if let Some(kept) = self.keep(&event) {
+            return kept;
+        }
         #[cfg(feature = "profiler")]
         self.window_profiler.begin_input(event.kind_name());
         let update_count_before = self.invalidator.update_count();
@@ -7215,6 +7233,7 @@ impl Window {
         DispatchEventResult {
             propagate: cx.propagate_event,
             default_prevented: self.default_prevented,
+            held: false,
         }
     }
 

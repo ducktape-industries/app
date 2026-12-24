@@ -548,6 +548,11 @@ pub struct Drawn;
 
 impl EventEmitter<Drawn> for ViewTree {}
 
+/// The view takes a key by the event emitted next, and what is typed after it waits for the answer.
+pub struct KeyTaken(pub gpui_kit::KeyboardHold);
+
+impl EventEmitter<KeyTaken> for ViewTree {}
+
 impl ViewTree {
     pub fn new(tree: impl Into<Tree>) -> Self {
         let Tree { root, styles } = tree.into();
@@ -749,6 +754,19 @@ impl ViewTree {
             inputs::Engine::Line(state) => Some(state.clone()),
             inputs::Engine::Area(_) => None,
         })
+    }
+
+    #[cfg(test)]
+    pub fn line_for_test(&self, name: &str) -> Option<Entity<InputState>> {
+        let id = wire::ElementIdWire::Name(name.to_owned().into());
+        let field = self
+            .fields
+            .iter()
+            .find(|(path, _)| path.last() == Some(&id));
+        match &field?.1.engine {
+            inputs::Engine::Line(state) => Some(state.clone()),
+            inputs::Engine::Area(_) => None,
+        }
     }
 
     /// The native handle behind a view focus handle, for a test to ask who has the keys.

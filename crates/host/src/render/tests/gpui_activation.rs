@@ -238,6 +238,7 @@ fn a_consumed_press_stops_at_the_node_that_consumes_it(cx: &mut gpui_kit::TestAp
                 cx,
             );
         });
+        native.run_until_parked();
     }
     let heard: Vec<String> = events
         .borrow()

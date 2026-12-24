@@ -14,7 +14,7 @@ use super::text_input::TextInputView;
 use super::{CallbackSlot, IosDisplay, platform::IosPlatformState};
 use gpui::{
     AnyWindowHandle, BackGestureEvent, BackGesturePhase, Bounds, Capslock, Corners, DevicePixels,
-    DispatchEventResult, DisplayId, Edges, GpuSpecs, KeyDownEvent, KeyUpEvent, Keystroke,
+    DispatchEventResult, DisplayId, Edges, GpuSpecs, KeptKey, KeyDownEvent, KeyUpEvent, Keystroke,
     Modifiers, Pixels, PlatformAtlas, PlatformDisplay, PlatformInput, PlatformInputHandler,
     PlatformWindow, Point, PromptButton, PromptLevel, RequestFrameOptions, Scene, Size,
     TextInputConfiguration, TextInputStateChange, TouchEvent, TouchId, TouchPhase,
@@ -974,6 +974,13 @@ impl PlatformWindow for IosWindow {
     fn capslock(&self) -> Capslock {
         // Would need to check UIKeyModifierFlags
         Capslock { on: false }
+    }
+
+    /// The keyboard's Return is a line break where nothing takes it, as `insertText:` leaves it.
+    fn keep_key(&self, key: &KeyDownEvent) -> Option<KeptKey> {
+        let is_return = key.keystroke.key == "enter";
+        let text = key.keystroke.key_char.clone();
+        Some(KeptKey::Writes(text.or(is_return.then(|| "\n".into()))))
     }
 
     fn set_input_handler(&mut self, input_handler: PlatformInputHandler) {

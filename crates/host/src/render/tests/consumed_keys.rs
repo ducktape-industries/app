@@ -42,6 +42,7 @@ pub(super) fn press(native: &mut VisualTestContext, key: &'static str) {
     native.update(|window, cx| {
         window.dispatch_keystroke(Keystroke::parse(key).unwrap(), cx);
     });
+    native.run_until_parked();
 }
 
 pub(super) fn focus(tree: &Entity<ViewTree>, target: &[&str], native: &mut VisualTestContext) {

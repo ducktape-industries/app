@@ -1568,6 +1568,11 @@ impl PlatformWindow for AndroidPlatformWindow {
         Capslock::default()
     }
 
+    /// A key's text comes by `text_input::drain`, never by its key event.
+    fn keep_key(&self, _key: &gpui::KeyDownEvent) -> Option<gpui::KeptKey> {
+        Some(gpui::KeptKey::Writes(None))
+    }
+
     fn set_input_handler(&mut self, input_handler: PlatformInputHandler) {
         *self.input_handler.borrow_mut() = Some(input_handler);
     }

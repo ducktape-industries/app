@@ -202,12 +202,15 @@ fn escape<E: gpui_kit::InteractiveElement>(
     cx: &mut Context<ViewTree>,
 ) -> E {
     match dismiss {
-        Some(message) => element.on_key_down(cx.listener(move |_, event: &KeyDownEvent, _, cx| {
-            if event.keystroke.key == "escape" {
-                cx.stop_propagation();
-                cx.emit(wire::Event::Message(message));
-            }
-        })),
+        Some(message) => {
+            element.on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key == "escape" {
+                    cx.stop_propagation();
+                    this.keep_keys_waiting(window, cx);
+                    cx.emit(wire::Event::Message(message));
+                }
+            }))
+        }
         None => element,
     }
 }

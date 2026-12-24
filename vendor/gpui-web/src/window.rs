@@ -1,6 +1,7 @@
 use crate::display::WebDisplay;
 use crate::events::{
     ClickState, EventListenerHandle, TouchIds, WebEventListeners, is_mac_platform,
+    keystroke_inserts_text,
 };
 use crate::ime_mirror::ImeMirror;
 use crate::platform::WebWindowLifecycle;
@@ -10,11 +11,12 @@ use std::{cell::Cell, cell::RefCell, rc::Rc};
 
 use gpui::{
     AnyWindowHandle, Bounds, Capslock, Decorations, DevicePixels, DispatchEventResult,
-    FrameRequestSource, GpuSpecs, Modifiers, MouseButton, Pixels, PlatformAtlas, PlatformDisplay,
-    PlatformInput, PlatformInputHandler, PlatformWindow, Point, PromptButton, PromptLevel,
-    RequestFrameOptions, ResizeEdge, Scene, Size, TextInputConfiguration, TextInputStateChange,
-    WindowAppearance, WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowControls,
-    WindowDecorations, WindowInsets, WindowParams, WindowVisibility, px,
+    FrameRequestSource, GpuSpecs, KeptKey, KeyDownEvent, Modifiers, MouseButton, Pixels,
+    PlatformAtlas, PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow, Point,
+    PromptButton, PromptLevel, RequestFrameOptions, ResizeEdge, Scene, Size,
+    TextInputConfiguration, TextInputStateChange, WindowAppearance, WindowBackgroundAppearance,
+    WindowBounds, WindowControlArea, WindowControls, WindowDecorations, WindowInsets, WindowParams,
+    WindowVisibility, px,
 };
 use gpui_renderer_wgpu::{WgpuContext, WgpuRenderer, WgpuSurfaceConfig, wgpu};
 use wasm_bindgen::prelude::*;
@@ -770,6 +772,12 @@ impl PlatformWindow for WebWindow {
 
     fn capslock(&self) -> Capslock {
         self.inner.state.borrow().capslock
+    }
+
+    fn keep_key(&self, key: &KeyDownEvent) -> Option<KeptKey> {
+        let writes = keystroke_inserts_text(&key.keystroke.modifiers, self.inner.is_mac);
+        let text = key.keystroke.key_char.clone();
+        Some(KeptKey::Writes(text.filter(|_| writes)))
     }
 
     fn set_input_handler(&mut self, input_handler: PlatformInputHandler) {

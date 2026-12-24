@@ -11,6 +11,7 @@ use gpui_kit::{
     PinchEvent, ScrollEvent, StatefulInteractiveElement, Subscription, TouchPhase, WeakEntity,
     Window,
 };
+use std::rc::Rc;
 use std::sync::Arc;
 use view_wire as wire;
 
@@ -255,9 +256,11 @@ fn apply_keyboard<E: StatefulInteractiveElement>(
     let holds = path.filter(|_| listens_up).cloned();
     let own_focus = interactivity.focus_handle;
     let own_path = path.cloned();
+    let taken = TakenKeys::of(interactivity).map(Rc::new);
     if let Some(handler) = interactivity.on_key_down {
         let holds = holds.clone();
         let own_path = own_path.clone();
+        let taken = taken.clone();
         element =
             element.on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
                 if window.default_prevented() {
@@ -265,6 +268,11 @@ fn apply_keyboard<E: StatefulInteractiveElement>(
                 }
                 mark_key(this, event);
                 let inside = !this.holds_the_keyboard(own_path.as_ref(), own_focus, window);
+                let takes =
+                    (taken.as_ref()).is_some_and(|keys| keys.holds(&event.keystroke, !inside));
+                if takes {
+                    this.keep_keys_waiting(window, cx);
+                }
                 cx.emit(wire::Event::KeyDown {
                     handler,
                     phase: wire::DispatchPhase::Bubble,
@@ -282,6 +290,7 @@ fn apply_keyboard<E: StatefulInteractiveElement>(
     if let Some(handler) = interactivity.capture_key_down {
         let holds = holds.clone();
         let own_path = own_path.clone();
+        let taken = taken.clone();
         element =
             element.capture_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
                 if window.default_prevented() {
@@ -289,6 +298,11 @@ fn apply_keyboard<E: StatefulInteractiveElement>(
                 }
                 mark_key(this, event);
                 let inside = !this.holds_the_keyboard(own_path.as_ref(), own_focus, window);
+                let takes =
+                    (taken.as_ref()).is_some_and(|keys| keys.holds(&event.keystroke, !inside));
+                if takes {
+                    this.keep_keys_waiting(window, cx);
+                }
                 cx.emit(wire::Event::KeyDown {
                     handler,
                     phase: wire::DispatchPhase::Capture,
@@ -351,19 +365,14 @@ fn apply_keyboard<E: StatefulInteractiveElement>(
     // listeners (and gpui's keyboard click, which notes Enter and Space
     // first) have heard them, as gpui's `cx.stop_propagation()` in them
     // would; the sanitizer refused a frame with a key gpui cannot read
-    let keys = parsed(&interactivity.consumes_keys);
-    let own_keys = parsed(&interactivity.consumes_own_keys);
-    let consumes_any = !(keys.is_empty() && own_keys.is_empty());
-    if consumes_any {
+    if let Some(taken) = taken {
         element =
             element.on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
                 if window.default_prevented() {
                     return;
                 }
-                let takes_as_its_own = takes(&own_keys, &event.keystroke)
-                    && this.holds_the_keyboard(own_path.as_ref(), own_focus, window);
-                let stops = takes(&keys, &event.keystroke) || takes_as_its_own;
-                if stops {
+                let is_its_own = this.holds_the_keyboard(own_path.as_ref(), own_focus, window);
+                if taken.holds(&event.keystroke, is_its_own) {
                     cx.stop_propagation();
                 }
             }));
@@ -376,6 +385,25 @@ fn parsed(keys: &[wire::gpui::SharedString]) -> Vec<Keystroke> {
     keys.iter()
         .filter_map(|key| Keystroke::parse_with_os(key, os).ok())
         .collect()
+}
+
+/// The keys a node takes: wherever in it the keyboard is, and while the node itself has it.
+struct TakenKeys {
+    within: Vec<Keystroke>,
+    own: Vec<Keystroke>,
+}
+
+impl TakenKeys {
+    fn of(interactivity: &wire::Interactivity) -> Option<Self> {
+        let within = parsed(&interactivity.consumes_keys);
+        let own = parsed(&interactivity.consumes_own_keys);
+        let takes_none = within.is_empty() && own.is_empty();
+        (!takes_none).then_some(Self { within, own })
+    }
+
+    fn holds(&self, stroke: &Keystroke, is_its_own: bool) -> bool {
+        takes(&self.within, stroke) || (is_its_own && takes(&self.own, stroke))
+    }
 }
 
 fn takes(keys: &[Keystroke], stroke: &Keystroke) -> bool {
@@ -458,6 +486,11 @@ impl ViewTree {
             .any(|handle| handle.is_focused(window))
     }
 
+    pub(super) fn keep_keys_waiting(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let hold = window.hold_keyboard(cx);
+        cx.emit(super::KeyTaken(hold));
+    }
+
     pub(super) fn hear_keystrokes(&mut self, cx: &mut Context<Self>) {
         if self.hears_keys {
             return;
@@ -537,6 +570,7 @@ impl ViewTree {
         ];
         for (handler, phase) in phases {
             if let Some(handler) = handler {
+                self.keep_keys_waiting(window, cx);
                 cx.emit(wire::Event::KeyDown {
                     handler,
                     phase,

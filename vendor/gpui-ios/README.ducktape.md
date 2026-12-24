@@ -83,7 +83,9 @@ into UIKit's frames.
   `deleteBackward` reach GPUI first as `enter` and `backspace` (`IosWindowState::press`), as a hardware key
   does, and only when nothing handles the press is the text inserted or deleted as before. The published
   crate sends no key events for them, so a field's key bindings and an app's own Enter never see them. While
-  a composition is marked, or no field takes text, they stay text edits.
+  a composition is marked, or no field takes text, they stay text edits. A Return that waited
+  (`vendor/gpui` README, What is typed can wait for the answer to a key) is the same line break
+  (`IosWindow::keep_key`).
   Files: `src/ios/text_input.rs`, `src/ios/window.rs`, `tests/text_input.rs`.
   Tests: `crates/host/src/render/tests/inputs.rs`:
   `return_from_a_software_keyboard_submits_a_one_line_field_once`.

@@ -114,7 +114,7 @@ impl ViewTree {
                 })
                 .on_key_down({
                     let (view, press) = (view.clone(), press.clone());
-                    move |event: &KeyDownEvent, _, cx| {
+                    move |event: &KeyDownEvent, window, cx| {
                         let at = pick.get();
                         let to = match event.keystroke.key.as_str() {
                             "left" | "up" => at.saturating_sub(1),
@@ -123,6 +123,8 @@ impl ViewTree {
                             "end" => last,
                             "enter" | "space" => {
                                 cx.stop_propagation();
+                                let _ =
+                                    view.update(cx, |tree, cx| tree.keep_keys_waiting(window, cx));
                                 press(at, event.keystroke.modifiers, None, cx);
                                 return;
                             }

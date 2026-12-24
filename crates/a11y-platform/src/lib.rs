@@ -24,15 +24,16 @@ use gpui::{
     A11yCallbacks, Action, ActivationPolicy, ActivityGuard, AnyWindowHandle, AppLifecyclePhase,
     BackgroundExecutor, Bounds, Capslock, ClipboardItem, ClipboardReadError, Corners, CursorStyle,
     Decorations, DispatchEventResult, ExternalDragPayload, ForegroundExecutor, GpuSpecs,
-    GraphicalEnvironment, KeyDownEvent, KeybindingKeystroke, Keymap, Menu, MenuItem, Modifiers,
-    NativeViewId, OwnedMenu, PathPromptOptions, Pixels, Platform, PlatformAtlas, PlatformDisplay,
-    PlatformGestures, PlatformInfo, PlatformInput, PlatformInputHandler, PlatformKeyboardLayout,
-    PlatformKeyboardMapper, PlatformTextSystem, PlatformWindow, Point, PowerMode, PromptButton,
-    PromptLevel, RequestFrameOptions, ResizeEdge, Scene, ScreenCaptureSource, Size,
-    SystemNotification, SystemNotificationResponse, SystemWindowTab, Task, TextInputConfiguration,
-    TextInputStateChange, ThermalState, WindowAppearance, WindowBackgroundAppearance, WindowBounds,
-    WindowButtonLayout, WindowControlArea, WindowControls, WindowDecorations, WindowId,
-    WindowInsets, WindowParams, WindowVisibility, WindowingRequest, accesskit,
+    GraphicalEnvironment, KeptKey, KeyDownEvent, KeybindingKeystroke, Keymap, Menu, MenuItem,
+    Modifiers, NativeViewId, OwnedMenu, PathPromptOptions, Pixels, Platform, PlatformAtlas,
+    PlatformDisplay, PlatformGestures, PlatformInfo, PlatformInput, PlatformInputHandler,
+    PlatformKeyboardLayout, PlatformKeyboardMapper, PlatformTextSystem, PlatformWindow, Point,
+    PowerMode, PromptButton, PromptLevel, RequestFrameOptions, ResizeEdge, Scene,
+    ScreenCaptureSource, Size, SystemNotification, SystemNotificationResponse, SystemWindowTab,
+    Task, TextInputConfiguration, TextInputStateChange, ThermalState, WindowAppearance,
+    WindowBackgroundAppearance, WindowBounds, WindowButtonLayout, WindowControlArea,
+    WindowControls, WindowDecorations, WindowId, WindowInsets, WindowParams, WindowVisibility,
+    WindowingRequest, accesskit,
 };
 use parking_lot::Mutex;
 use raw_window_handle::{
@@ -657,6 +658,9 @@ impl PlatformWindow for A11yWindow {
     }
     fn capslock(&self) -> Capslock {
         self.inner.capslock()
+    }
+    fn keep_key(&self, key: &KeyDownEvent) -> Option<KeptKey> {
+        self.inner.keep_key(key)
     }
     fn set_input_handler(&mut self, input_handler: PlatformInputHandler) {
         self.inner.set_input_handler(input_handler)

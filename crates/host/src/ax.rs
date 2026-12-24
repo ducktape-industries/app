@@ -767,11 +767,32 @@ fn perf_frames(_: &[(WindowId, String)], _: &mut Measurement) -> Reply {
 }
 
 pub(crate) async fn settled(door: &Door<'_>, until: Option<Instant>, cx: &mut AsyncApp) {
-    while let Some(landing) = cx.update(|cx| (door.settle)(cx)) {
+    while let Some(landing) = cx.update(|cx| (door.settle)(cx).or_else(|| next_key_given(door, cx)))
+    {
         if within(landing, until, cx).await.is_none() {
             return;
         }
     }
+}
+
+fn next_key_given(door: &Door<'_>, cx: &mut App) -> Option<Landing> {
+    let working = (door.working)(cx);
+    (door.windows)(cx).into_iter().find_map(|(_, _, window)| {
+        let runs_what_views_command = (door.reach)(window).is_some_and(|a11y| a11y.presents());
+        let waits_for_a_call_already_left = working.iter().any(|(busy, _)| *busy == window);
+        let is_answered = runs_what_views_command && !waits_for_a_call_already_left;
+        if !is_answered {
+            return None;
+        }
+        let given = window
+            .update(cx, |_, window, _| window.keyboard_moves())
+            .ok()
+            .flatten()?;
+        let landing: Landing = Box::pin(async move {
+            given.await.ok();
+        });
+        Some(landing)
+    })
 }
 
 async fn presented(

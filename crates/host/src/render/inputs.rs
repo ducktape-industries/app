@@ -231,11 +231,12 @@ impl ViewTree {
             let events = engine!(&engine, |state| cx.subscribe_in(
                 state,
                 window,
-                move |this, _, event, _, cx| {
+                move |this, _, event, window, cx| {
                     if let InputEvent::PressEnter { .. } = event
                         && let Some(message) = this.fields.get(&submitted).and_then(|f| f.on_submit)
                     {
                         this.activate();
+                        this.keep_keys_waiting(window, cx);
                         cx.emit(wire::Event::Message(message));
                     }
                 }
@@ -721,6 +722,7 @@ impl ViewTree {
         }
         let held = match field.key(keystroke, window, cx) {
             Pressed::Claimed(event) => {
+                self.keep_keys_waiting(window, cx);
                 cx.emit(*event);
                 window.prevent_default();
                 cx.stop_propagation();

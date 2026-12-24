@@ -374,6 +374,27 @@ Published sources and the Apache-2.0 license retained.
   Files: `src/platform.rs`, `src/window.rs`, `src/platform/test/window.rs`, `src/app/test_context.rs`.
   Tests: `crates/host/src/render/tests/motion.rs`:
   `a_read_of_where_text_sits_draws_what_changed_and_shows_no_frame`.
+- **What is typed can wait for the answer to a key.** The published window gives a key to whatever has the
+  focus as it is pressed. An app whose answer to a key comes later (a view of ours on its own thread moves the
+  focus once its next frame has landed) so gets the letters pressed meanwhile in the field the person just
+  left. `Window::hold_keyboard` answers a `KeyboardHold`: while one lives, `dispatch_event` keeps each key
+  down, key up and modifier in the order it came and answers `DispatchEventResult::held`. Once every hold is
+  dropped each is given, in an update of its own, to whatever has the focus by then, and starts a wait of its
+  own where it is handed on in turn. What a key nothing takes does is its platform's to say, asked by
+  `PlatformWindow::keep_key` as the key is pressed: it writes a text (`KeptKey::Writes`; unless a platform
+  says otherwise its character, where no modifier but Shift is down, as gpui-linux writes one), or the
+  platform handles the press again from its start (`KeptKey::IsPressedAgain`), outside any update. A platform
+  whose untaken key does more than write its character says so there, never here.
+  Text that comes without a key (an input method's, a soft keyboard's, a paste) reaches a platform only through
+  `PlatformInputHandler`, which meanwhile reads and writes text kept behind the keys, so a composition begun
+  in the wait goes on where it lands. No time ends a wait. A press, or the window going to the back, gives
+  what waits to the field that still has the focus, since a press says where the next keys go. A soft
+  keyboard's own deletions reach only what was typed in the wait. `Window::keyboard_moves` hears each step.
+  A test writes as an input method does through `VisualTestContext::with_input_handler`, and has its
+  platform press a key again through `press_kept_keys_again`.
+  Files: `src/window/keyboard_hold.rs`, `src/window.rs`, `src/platform.rs`, `src/platform/test/window.rs`,
+  `src/app/test_context.rs`.
+  Tests: `crates/host/src/runtime/seat/entity_tests/keyboard.rs`.
 - **The menu the OS lists windows in is marked, not named.** The published macOS platform gives its
   window list to the menu called "Window". `Menu::windows` marks the menu, so one in another language
   gets the list too.
