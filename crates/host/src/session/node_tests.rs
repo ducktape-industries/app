@@ -217,6 +217,10 @@ fn a_node_with_no_address_not_reached_is_said_as_its_reach_said_and_promised_onl
     );
     let passing = missed(false, &Reaching::Seeking, cx);
     assert!(!passing.contains(promise), "{passing}");
+    assert!(!passing.contains("invite"), "{passing}");
+    let linked = missed(false, &Reaching::Linked, cx);
+    assert!(linked.contains("no answer came over the link"), "{linked}");
+    assert!(!linked.contains("invite"), "{linked}");
     let at = "meet.example:9100".to_owned();
     let shut = |inside: bool| Reaching::Unmet(vec![(at.clone(), Unmet::Undialed { inside })]);
     let inside = missed(true, &shut(true), cx);

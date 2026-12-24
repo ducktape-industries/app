@@ -14,7 +14,7 @@ use commonware_cryptography::ed25519::{PrivateKey, PublicKey};
 use commonware_runtime::{Runner as _, Supervisor as _, tokio as runtime};
 use ducktape_locale::{Phrase, phrase};
 pub use halo::Unmet;
-use halo::{Class, Halo, Seat};
+use halo::{Class, Halo, Lane, Seat, UNNUMBERED, Udp};
 use node_seal::reach::{Access, Coordinator};
 use noded_client::ways;
 use noded_client::words::{Told, why};
@@ -190,7 +190,9 @@ async fn reaching(
                 held.remove(&bound.node.base);
                 let context = context.child("reach").with_attribute("node", bound.named);
                 let base = bound.node.base.clone();
-                match reached(&context, &identity, *bound, report.clone()) {
+                let reached = socket()
+                    .and_then(|udp| reached(&context, &identity, *bound, udp, report.clone()));
+                match reached {
                     Ok(reached) => {
                         held.insert(base, reached);
                     }
@@ -206,10 +208,28 @@ async fn reaching(
     }
 }
 
+fn socket() -> io::Result<Udp> {
+    Ok(std::net::UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?.into())
+}
+
+/// The one lane this device opens, by its name: a node tells the number it goes by there. A halo
+/// opens no lane its own table does not list.
+fn lane() -> Lane {
+    Lane {
+        name: halo_lane::LANE.to_owned(),
+        id: UNNUMBERED,
+        cap: Class::Client,
+        enabled: true,
+        pinned: false,
+        since: 0,
+    }
+}
+
 fn reached(
     context: &runtime::Context,
     identity: &PrivateKey,
     bound: Bound,
+    udp: Udp,
     report: watch::Sender<Reaching>,
 ) -> io::Result<Held> {
     let Bound {
@@ -225,16 +245,16 @@ fn reached(
         );
         io::Error::new(io::ErrorKind::InvalidData, Told(said))
     })?;
-    let udp = std::net::UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?;
     let config = halo::Config {
         chain: node.access.chain.clone(),
         egress_bytes_per_sec: None,
-        udp: udp.into(),
+        udp,
         reach: halo::Https::shared(),
         queues: halo::Queues::default(),
         admission: None,
     };
     let halo = Halo::start(context, identity.clone(), config).map_err(io::Error::other)?;
+    halo.plane().lanes(vec![lane()]);
     let halo = Arc::new(halo);
     halo.peer([Seat {
         key: key.clone(),

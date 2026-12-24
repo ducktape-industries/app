@@ -1309,19 +1309,29 @@ impl Session {
         self.connect_failed(&origin, said, cx);
     }
 
-    /// Why the node at `origin`, which has no address, did not answer: what its reach says, or that
-    /// nothing has while it is still under way.
+    /// Why the node at `origin`, which has no address, did not answer: what its reach says, that its
+    /// link is open and carried no answer, or that nothing has come while it is still under way. The
+    /// request's own error is of an address the node does not have, and tells nothing here.
     fn missed(&self, origin: &str, cx: &gpui_kit::App) -> Phrase {
         if !self.state.unreached.is_empty() {
             return self.state.unreached.clone();
         }
         let who = self.who(origin, cx);
-        let device = (self.tried.as_ref())
-            .is_some_and(|tried| tried.goes_on() && tried.way == Way::Shut)
-            .then(|| crate::contract::os().facts().device_noun);
+        let device = crate::contract::os().facts().device_noun;
+        let linked = (self.tried.as_ref()).is_some_and(|tried| tried.way != Way::Shut);
+        if linked {
+            return Phrase::each(|tongue| {
+                let (who, device) = (who.of(tongue), device.of(tongue));
+                tongue.says(
+                    format!("This {device} is linked to {who}, but no answer came over the link."),
+                    format!("이 {device}에서 {who}까지 연결됐지만 그 연결로 답이 오지 않았습니다."),
+                )
+            });
+        }
+        let goes_on = self.tried.as_ref().is_some_and(Tried::goes_on);
         Phrase::each(|tongue| {
             let who = who.of(tongue);
-            let goes_on = (device.as_ref().map(|device| device.of(tongue))).map(|device| {
+            let goes_on = goes_on.then(|| device.of(tongue)).map(|device| {
                 tongue.says(
                     format!(" This {device} keeps trying while this screen is open."),
                     format!(" 이 화면이 열려 있는 동안 이 {device}에서 계속 시도합니다."),
@@ -1329,14 +1339,8 @@ impl Session {
             });
             let goes_on = goes_on.unwrap_or_default();
             tongue.says(
-                format!(
-                    "{who} has not answered yet.{goes_on} An invite that was already used or \
-                     withdrawn may get no answer: make a new one on a device that is signed in there."
-                ),
-                format!(
-                    "{who}에서 아직 응답이 없습니다.{goes_on} 이미 쓰였거나 철회된 초대에는 응답이 \
-                     오지 않을 수 있습니다. 그곳에 로그인된 기기에서 새 초대를 만들어 주세요."
-                ),
+                format!("{who} has not answered yet.{goes_on}"),
+                format!("{who}에서 아직 응답이 없습니다.{goes_on}"),
             )
         })
     }

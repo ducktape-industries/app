@@ -25,5 +25,6 @@ rand.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+halo = { workspace = true, features = ["sim"] }
 tempfile.workspace = true
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt"] }

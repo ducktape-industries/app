@@ -1,5 +1,9 @@
 use std::os::unix::fs::PermissionsExt as _;
+use std::pin::Pin;
 
+use halo::Verdict;
+use halo::nat::{Internet, Kind, Router};
+use node_seal::reach::{Pass, Proof};
 use noded_client::ways::Opener as _;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
@@ -68,4 +72,126 @@ async fn a_way_whose_reach_has_stopped_opens_nothing() {
         panic!("a stopped reach opened a way");
     };
     assert_eq!(stopped.to_string(), "this device's reach has stopped");
+}
+
+const HALO: u16 = 9100;
+const MEETING: Ipv4Addr = Ipv4Addr::new(203, 0, 113, 1);
+const HOME: Ipv4Addr = Ipv4Addr::new(198, 51, 100, 7);
+const AWAY: Ipv4Addr = Ipv4Addr::new(192, 0, 2, 9);
+
+struct Inviting {
+    node: PublicKey,
+    invite: [u8; 32],
+}
+
+impl halo::Admission for Inviting {
+    fn admits(
+        &self,
+        key: PublicKey,
+        proof: Option<Vec<u8>>,
+    ) -> Pin<Box<dyn Future<Output = Verdict> + Send>> {
+        let proven = proof.as_deref().and_then(Proof::read);
+        let invite = proven.and_then(|proof| proof.invite(self.node.as_ref(), key.as_ref()));
+        let verdict = match invite == Some(self.invite) {
+            true => Verdict::Admitted,
+            false => Verdict::Refused,
+        };
+        Box::pin(std::future::ready(verdict))
+    }
+
+    fn strangers(&self) -> bool {
+        true
+    }
+}
+
+fn behind(kind: Kind, public: Ipv4Addr, internet: &Internet) -> Udp {
+    let router = Router::new(kind, public, internet);
+    Udp::Abstract(router.behind(HALO).unwrap())
+}
+
+fn bytes(key: &PrivateKey) -> [u8; 32] {
+    key.public_key().as_ref().try_into().unwrap()
+}
+
+#[test]
+fn a_question_crosses_to_a_node_behind_a_router_with_nothing_but_its_invite() {
+    runtime::Runner::default().start(|context| async move {
+        let [meeting, node, device] = [1, 2, 3].map(PrivateKey::from_seed);
+        let internet = Internet::default();
+        let _coordinator = halo::Coordinator::start(
+            &context.child("meeting"),
+            meeting.clone(),
+            behind(Kind::Open, MEETING, &internet),
+        )
+        .unwrap();
+        let access = Access {
+            node: bytes(&node),
+            chain: "home-1".to_owned(),
+            coordinators: vec![Coordinator {
+                key: bytes(&meeting),
+                at: format!("{MEETING}:{HALO}"),
+            }],
+            sequence: 1,
+        };
+        let pass = Pass::inviting(access.sign(&node));
+        let config = halo::Config {
+            chain: "home-1".to_owned(),
+            egress_bytes_per_sec: None,
+            udp: behind(Kind::Cone, HOME, &internet),
+            reach: halo::Https::shared(),
+            queues: halo::Queues::default(),
+            admission: Some(Arc::new(Inviting {
+                node: node.public_key(),
+                invite: pass.invite_key().unwrap(),
+            })),
+        };
+        let member = Halo::start(&context.child("node"), node.clone(), config).unwrap();
+        member.plane().lanes(vec![Lane { id: 3, ..lane() }]);
+        let Ok(asked) = member.plane().streams(halo_lane::LANE, 1) else {
+            panic!("the lane is bound once");
+        };
+        let answering = tokio::spawn(async move {
+            let mut stream = Box::pin(asked.accept().await.unwrap().stream);
+            let mut question = [0; 5];
+            stream.read_exact(&mut question).await.unwrap();
+            assert_eq!(&question, b"asked");
+            stream.write_all(b"answer").await.unwrap();
+            stream.shutdown().await.unwrap();
+            stream.read_to_end(&mut Vec::new()).await.unwrap();
+        });
+        member.coordinate(seats(&pass.signed.access.coordinators));
+        member.linked(&meeting.public_key()).await;
+
+        let shown = Pass::read(&pass.write()).unwrap();
+        let (opens, opened) = mpsc::unbounded_channel();
+        let opener: Arc<dyn ways::Opener> = Arc::new(Ways(opens));
+        let base = "https://home.invalid".to_owned();
+        let bound = Bound {
+            node: Node {
+                base: base.clone(),
+                proof: shown.invited(&bytes(&device)).map(|proof| proof.write()),
+                access: shown.signed.access,
+            },
+            named: 1,
+            opened,
+            held: Held {
+                base,
+                opener: opener.clone(),
+                tasks: Vec::new(),
+            },
+        };
+        let (report, _reported) = watch::channel(Reaching::Seeking);
+        let udp = behind(Kind::Cone, AWAY, &internet);
+        let _held = reached(&context.child("device"), &device, bound, udp, report).unwrap();
+        let mut way = match opener.open().await {
+            Ok(way) => way,
+            Err(error) => panic!("no question crosses the link: {error}"),
+        };
+        way.write_all(b"asked").await.unwrap();
+        let mut answer = [0; 6];
+        way.read_exact(&mut answer).await.unwrap();
+        assert_eq!(&answer, b"answer");
+        drop(way);
+        answering.await.unwrap();
+    });
 }
