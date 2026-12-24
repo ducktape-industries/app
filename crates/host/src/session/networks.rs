@@ -2,7 +2,7 @@
 //! and what a switcher or the manager offers on each row. Every shell draws these rows and hands
 //! what is picked, as a `NetworkAction`, to its one handler.
 
-use super::{KnownState, SessionState};
+use super::{KnownState, SessionState, Wearer};
 use crate::backend::{NetworkPlace, NetworkRecord, RecentEndpoint};
 use crate::render::Worn;
 use std::collections::BTreeMap;
@@ -83,7 +83,7 @@ pub fn networks_of(known: &KnownState, state: &SessionState) -> Vec<KnownNetwork
     let mut networks = known_networks(&known.networks);
     for network in &mut networks {
         if let Some(genesis) = &network.genesis {
-            network.mark = known.worn_by(genesis);
+            network.mark = known.worn_by(Wearer::Network(*genesis));
         }
         if network.holds(&state.connected_rpc) {
             network.in_hand = Some(state.connected_rpc.clone());
@@ -254,14 +254,16 @@ mod tests {
             node("two", "same", 1, Some(2)),
             node("three", "same", 1, Some(1)),
         ]);
-        let picture = crate::render::NetworkMark::of_shade(9);
-        known.marks.insert([1; 32], picture.clone());
+        let picture = crate::render::KeptPicture::of_shade(9);
+        known
+            .pictures
+            .insert(Wearer::Network([1; 32]), picture.clone());
         for current in ["one", "two", "three"] {
             let rows = networks_of(&known, &session(current));
-            assert_eq!(rows[0].mark, Worn::Logo(picture.clone()));
+            assert_eq!(rows[0].mark, Worn::Picture(picture.clone()));
             assert_eq!(rows[1].mark, Worn::Nothing);
         }
-        known.marks.clear();
+        known.pictures.clear();
         let rows = networks_of(&known, &session("one"));
         assert!(rows.iter().all(|row| row.mark == Worn::Nothing));
     }

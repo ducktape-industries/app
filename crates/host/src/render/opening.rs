@@ -286,7 +286,7 @@ impl OpeningMark {
 
 #[cfg(test)]
 mod tests {
-    use super::super::NetworkMark;
+    use super::super::KeptPicture;
     use super::*;
     use gpui_kit::{
         Context, Entity, Modifiers, Render, StatefulInteractiveElement as _, TestAppContext,
@@ -365,7 +365,7 @@ mod tests {
 
     fn wears(screen: &Entity<Screen>, shade: u8, cx: &mut VisualTestContext) {
         screen.update(cx, |screen, cx| {
-            screen.worn = Worn::Logo(NetworkMark::of_shade(shade));
+            screen.worn = Worn::Picture(KeptPicture::of_shade(shade));
             cx.notify();
         });
         cx.run_until_parked();
@@ -483,7 +483,7 @@ mod tests {
             assert_eq!(pictures(cx), 1);
         }
         wears(&screen, 2, cx);
-        let of_shade = |shade: u8| Some(Worn::Logo(NetworkMark::of_shade(shade)));
+        let of_shade = |shade: u8| Some(Worn::Picture(KeptPicture::of_shade(shade)));
         assert_eq!(
             flies(&screen, cx),
             of_shade(1),

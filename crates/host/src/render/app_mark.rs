@@ -1,8 +1,8 @@
 //! The app's own mark, its shapes `assets/icon.svg`'s; the mark both shells stand in the middle of a screen that has
 //! nothing to show, the network's logo or the app's mark, always still, over why the network cannot be reached, its own
 //! place outlined and empty meanwhile; and the breath a network's mark takes in its place while the network is asked for.
-use super::network_mark::{Worn, worn_mark};
 use super::opening::Landing;
+use super::{Worn, network_mark::worn_mark};
 use crate::a11y;
 use gpui_kit::accesskit::Live;
 use gpui_kit::{
@@ -188,7 +188,7 @@ mod tests {
             cx.update(|window, cx| window.simulate_motion(cx))
         };
         assert!(moves(Shows::InItsPlace, cx));
-        let logo = Worn::Logo(super::super::NetworkMark::of_shade(1));
+        let logo = Worn::Picture(super::super::KeptPicture::of_shade(1));
         for (worn, shown) in [(Worn::Nothing, 0), (logo, 1)] {
             for why in [false, true] {
                 let worn = worn.clone();

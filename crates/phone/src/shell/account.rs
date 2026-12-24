@@ -206,7 +206,8 @@ pub fn tab(
     let me = heading.me.clone();
     let (face, name, under) = match me.clone() {
         Some((number, name)) => (
-            home::person(&name, 40.).debug_selector(|| "account/face".into()),
+            home::person(&name, &heading.face, 40., palette)
+                .debug_selector(|| "account/face".into()),
             Words::as_is(name),
             t.says(
                 format!("account {number} · {}", heading.network),

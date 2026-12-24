@@ -110,7 +110,8 @@ pub async fn account_of_key(
     key: Vec<u8>,
     signer: &dyn Signer,
 ) -> Result<Option<(u64, String)>, Missed> {
-    Ok(held(client, network, key, signer).await?)
+    let held = held(client, network, key, signer).await?;
+    Ok(held.map(|(number, card)| (number, card.name)))
 }
 
 pub(crate) async fn held(
@@ -118,7 +119,7 @@ pub(crate) async fn held(
     network: &str,
     key: Vec<u8>,
     signer: &dyn Signer,
-) -> Result<Option<(u64, String)>, Asked> {
+) -> Result<Option<(u64, identity::Card)>, Asked> {
     let of_key = Query::OfKey { key };
     let number = match told(client, network, Layer::Preconfirmed, &of_key, signer).await {
         Ok(Reply::Number(Some(number))) => number,
@@ -132,7 +133,7 @@ pub(crate) async fn held(
     };
     let get = Query::Get { number };
     match told(client, network, Layer::Preconfirmed, &get, signer).await? {
-        Reply::Account(Some(account)) => Ok(Some((number, account.card.name))),
+        Reply::Account(Some(account)) => Ok(Some((number, account.card))),
         _ => Ok(None),
     }
 }
@@ -140,7 +141,8 @@ pub(crate) async fn held(
 /// What `key` holds on `network`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Holds {
-    Account(u64, String),
+    /// An account: its number and the card its network shows of it.
+    Account(u64, identity::Card),
     /// Nothing: `last`, the account it held, is revoked.
     Deleted,
     Nothing,
@@ -155,8 +157,9 @@ pub async fn holds(
     last: Option<u64>,
     signer: &dyn Signer,
 ) -> Result<Holds, Phrase> {
-    if let Some((number, name)) = account_of_key(client, network, key, signer).await? {
-        return Ok(Holds::Account(number, name));
+    let held = held(client, network, key, signer).await;
+    if let Some((number, card)) = held.map_err(Missed::from)? {
+        return Ok(Holds::Account(number, card));
     }
     let Some(number) = last else {
         return Ok(Holds::Nothing);
@@ -652,14 +655,16 @@ mod tests {
 
     #[tokio::test]
     async fn a_key_that_holds_nothing_is_told_from_one_whose_account_is_deleted() {
-        let account = |number, keys: Vec<Vec<u8>>| identity::Account {
+        let card = identity::Card {
+            name: "mina".into(),
+            avatar: Some(abi::BlobId::Sha256([7; 32])),
+            bio: None,
+            updated_at: 0,
+        };
+        let shown = card.clone();
+        let account = move |number, keys: Vec<Vec<u8>>| identity::Account {
             number,
-            card: identity::Card {
-                name: "mina".into(),
-                avatar: None,
-                bio: None,
-                updated_at: 0,
-            },
+            card: card.clone(),
             control: identity::Control::User {
                 keys: (keys.into_iter())
                     .map(|key| identity::Key {
@@ -681,10 +686,7 @@ mod tests {
         let (client, _) = node_whose_identity(identity::PROGRAM, identity::PROGRAM, answers).await;
         let holds =
             async |key, last| holds(&client, "testkit", vec![key], last, &FixedSigner).await;
-        assert_eq!(
-            holds(9, Some(4)).await,
-            Ok(Holds::Account(9, "mina".into()))
-        );
+        assert_eq!(holds(9, Some(4)).await, Ok(Holds::Account(9, shown)));
         assert_eq!(holds(1, Some(4)).await, Ok(Holds::Deleted));
         assert_eq!(holds(1, Some(5)).await, Ok(Holds::Nothing), "a removed key");
         assert_eq!(holds(1, None).await, Ok(Holds::Nothing));

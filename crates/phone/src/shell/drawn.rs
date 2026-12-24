@@ -16,6 +16,7 @@ pub(super) struct Heading {
     pub(super) mark: ducktape_host::render::Worn,
     pub(super) chain: String,
     pub(super) me: Option<(u64, String)>,
+    pub(super) face: ducktape_host::render::Worn,
     pub(super) connected: bool,
     pub(super) connecting: bool,
     pub(super) link: Link,
@@ -148,16 +149,19 @@ fn derive<T: PartialEq + 'static>(
 
 fn heading(shared: &Shared, reads: &Reads) -> Heading {
     let session = reads.read(&shared.session).get();
+    let known = reads.read(&shared.known).get();
     let me = reads.read(&shared.account).get().account.clone().flatten();
+    let face = (me.as_ref()).map(|(number, _)| known.face_in(session, *number));
     Heading {
         network: session.network.clone(),
-        mark: reads.read(&shared.known).get().worn_in(session),
+        mark: known.worn_in(session),
         chain: session.chain.clone(),
         me,
+        face: face.unwrap_or_default(),
         connected: session.connected,
         connecting: session.connecting,
         link: session.link.clone(),
-        reaching: (reads.read(&shared.known).get()).named(&session.reaching),
+        reaching: known.named(&session.reaching),
         error: session.error.clone(),
     }
 }

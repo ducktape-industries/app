@@ -272,14 +272,15 @@ fn the_app_opens_with_the_logo_it_kept_of_its_network_and_asks_no_node_for_it(
 ) {
     use crate::runtime::Roster;
     use crate::shell::layers::tests::{open_app, set_motion};
-    use ducktape_host::render::NetworkMark;
+    use ducktape_host::render::KeptPicture;
+    use ducktape_host::session::Wearer;
     const HERE: [u8; 32] = [1; 32];
     let mut seed = sidebar(&[], &[]);
     seed.roster = Default::default();
     seed.session.genesis = Some(HERE);
     seed.known.networks[0].genesis = Some(HERE);
     let known = seed.known.clone();
-    seed.known.unread_marks.insert(HERE);
+    seed.known.unread.insert(Wearer::Network(HERE));
     let (app, _, view, mut native) = open_app(seed, cx);
     native.update(|_, cx| cx.set_reduce_motion(false));
     set_motion(&app, true, &mut native);
@@ -301,7 +302,8 @@ fn the_app_opens_with_the_logo_it_kept_of_its_network_and_asks_no_node_for_it(
 
     let with_logo = |shade| {
         let mut known = known.clone();
-        known.marks.insert(HERE, NetworkMark::of_shade(shade));
+        let logo = KeptPicture::of_shade(shade);
+        known.pictures.insert(Wearer::Network(HERE), logo);
         known
     };
     app.known

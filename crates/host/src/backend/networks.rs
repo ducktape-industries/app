@@ -60,6 +60,7 @@ pub struct NetworkRecord {
     pub account: Option<u64>,
     /// The key that account was named for, and its name.
     pub holder: Option<Holder>,
+    pub face: Option<Face>,
     pub halo_off: bool,
     /// The person's word on each program's notices.
     pub notices: BTreeMap<String, String>,
@@ -74,6 +75,13 @@ pub struct NetworkRecord {
 pub struct Holder {
     pub key: String,
     pub name: String,
+}
+
+/// What a network said of its account's picture, kept once this device drew it; an account nobody spoke of has no `Face`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Face {
+    #[serde(with = "digest")]
+    pub picture: Option<[u8; 32]>,
 }
 
 /// One node of a network, and how this device reaches it.
@@ -357,7 +365,7 @@ fn note(records: &mut Vec<NetworkRecord>, entry: RecentEndpoint, verify: Option<
     let renamed = record.network != entry.network || record.founded != entry.founded;
     record.signed_in = entry.signed_in | (record.signed_in & !renamed);
     if renamed {
-        (record.account, record.holder) = (None, None);
+        (record.account, record.holder, record.face) = (None, None, None);
     }
     record.network = entry.network;
     record.founded = entry.founded;
@@ -371,6 +379,10 @@ pub fn note_account(url: &str, account: Option<(u64, Holder)>) {
     edit_networks(move |records| {
         for record in records.iter_mut().filter(|record| record.holds(&url)) {
             record.signed_in = account.is_some();
+            let another = record.account != account.as_ref().map(|(number, _)| *number);
+            if another {
+                record.face = None;
+            }
             (record.account, record.holder) = account.clone().unzip();
         }
     });
@@ -383,6 +395,17 @@ pub(crate) fn note_picture(genesis: &[u8; 32], picture: Option<[u8; 32]>) {
         let known = (records.iter_mut()).find(|record| record.genesis == Some(genesis));
         if let Some(record) = known {
             record.picture = picture;
+        }
+    });
+}
+
+pub(crate) fn note_face(genesis: &[u8; 32], picture: Option<[u8; 32]>) {
+    let genesis = *genesis;
+    edit_networks(move |records| {
+        let held = (records.iter_mut())
+            .find(|record| record.genesis == Some(genesis) && record.account.is_some());
+        if let Some(record) = held {
+            record.face = Some(Face { picture });
         }
     });
 }

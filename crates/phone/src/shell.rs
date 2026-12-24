@@ -944,6 +944,7 @@ impl Root {
                     | AccountEvent::Failed(_)
                     | AccountEvent::Welcome
                     | AccountEvent::Deleted
+                    | AccountEvent::Pictured { .. }
                     | AccountEvent::OnlyKeyMayGo(_)
                     | AccountEvent::WordsWritten => {}
                 },
@@ -3088,6 +3089,7 @@ impl Render for Root {
 
 #[cfg(test)]
 mod tests {
+    mod face;
     #[path = "https.rs"]
     mod https;
     mod korean;

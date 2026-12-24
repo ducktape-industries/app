@@ -57,14 +57,14 @@ pub struct Origin {
     pub program: &'static str,
 }
 
-pub(crate) fn kept_logo(digest: [u8; 32]) -> Read {
+pub(crate) fn kept_picture(digest: [u8; 32]) -> Read {
     answered(async move {
         let id = abi::BlobId::Sha256(digest);
-        logo_within(crate::backend::blobs::already_kept(&id).await)
+        picture_within(crate::backend::blobs::already_kept(&id).await)
     })
 }
 
-pub(crate) fn logo_of(network: &Arc<super::Network>, digest: [u8; 32]) -> Read {
+pub(crate) fn picture_of(network: &Arc<super::Network>, digest: [u8; 32]) -> Read {
     use crate::backend::blobs::{already_kept, kept_bytes};
     let on = super::roster::On::of(network);
     answered(async move {
@@ -78,11 +78,11 @@ pub(crate) fn logo_of(network: &Arc<super::Network>, digest: [u8; 32]) -> Read {
                 }),
             }
         });
-        logo_within(read.await)
+        picture_within(read.await)
     })
 }
 
-fn logo_within(read: Result<Blob, Fetch>) -> Result<Vec<u8>, Phrase> {
+fn picture_within(read: Result<Blob, Fetch>) -> Result<Vec<u8>, Phrase> {
     let bytes = read.map_err(|fetch| fetch.said())?;
     joined_within(&[bytes], crate::backend::memory_bounds().picture_bytes)
 }
@@ -478,7 +478,7 @@ mod tests {
         let reader = PictureReader::on(&network, "pictures-again");
         let reads: [&dyn Fn() -> Read; 2] = [
             &|| reader.read(vec![abi::BlobId::Sha256([0x5b; 32])]),
-            &|| logo_of(&network, [0x5c; 32]),
+            &|| picture_of(&network, [0x5c; 32]),
         ];
         for read in reads {
             let (gone, gone_asked) = hanging_up();
@@ -497,7 +497,7 @@ mod tests {
         use crate::runtime::roster::{asked, hanging_up};
         let network = super::super::Network::new();
         let seat = crate::backend::KeySeats::default().of("pictures#1", "pictures");
-        let reading = logo_of(&network, [0x5e; 32]);
+        let reading = picture_of(&network, [0x5e; 32]);
         let (node, node_asked) = hanging_up();
         rt::task::handle().block_on(async { network.take(&node, &seat, false) });
         asked(&node_asked, "the first node it is on");

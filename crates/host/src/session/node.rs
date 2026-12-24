@@ -3,7 +3,8 @@
 //! the attempt it belongs to; it writes `Chain` from each head and each status answered.
 
 use super::{
-    Account, AccountEvent, Chain, Known, KnownState, Screen, Slice, on_runtime, spawn_on_runtime,
+    Account, AccountEvent, Chain, Known, KnownState, Screen, Slice, Wearer, on_runtime,
+    spawn_on_runtime,
 };
 use crate::backend;
 use crate::runtime::{Roster, notify};
@@ -365,10 +366,12 @@ impl Session {
         cx: &mut Context<Self>,
     ) -> Self {
         let Nodes { known, reach, keys } = nodes;
-        cx.subscribe(&account, |this, _, event: &AccountEvent, cx| {
-            if *event == AccountEvent::Deleted {
-                this.disconnect(cx);
-            }
+        cx.subscribe(&account, |this, _, event: &AccountEvent, cx| match event {
+            AccountEvent::Deleted => this.disconnect(cx),
+            AccountEvent::Pictured { chain, picture } => this.known.update(cx, |known, cx| {
+                known.face(chain, &this.network, *picture, cx)
+            }),
+            _ => {}
         })
         .detach();
         Self {
@@ -1835,7 +1838,7 @@ impl Session {
         };
         let genesis = node.genesis;
         self.known.update(cx, |known, cx| {
-            known.mark(genesis, &self.network, picture, cx)
+            known.wears(Wearer::Network(genesis), &self.network, picture, cx)
         });
     }
 
@@ -1961,24 +1964,69 @@ mod verification_tests {
 #[cfg(test)]
 mod mark_tests {
     use super::*;
-    use crate::render::{NetworkMark, Worn};
+    use crate::render::{KeptPicture, Worn};
     use gpui_kit::TestAppContext;
+
+    #[gpui_kit::test]
+    fn the_picture_a_network_names_for_the_account_held_there_is_its_face(cx: &mut TestAppContext) {
+        const NODE: &str = "http://127.0.0.1:1";
+        cx.executor().allow_parking();
+        let genesis = [6; 32];
+        let node = backend::RecentEndpoint {
+            url: NODE.into(),
+            network: "home".into(),
+            genesis: Some(genesis),
+            ..backend::RecentEndpoint::default()
+        };
+        backend::note_endpoint(node, None);
+        let holder = backend::Holder {
+            key: "ab".into(),
+            name: "ada".into(),
+        };
+        backend::note_account(NODE, Some((18, holder)));
+        let session = cx.update(super::super::tests::session);
+        let (_, account, _) = session.read_with(cx, |session, _| session.parts());
+        let face = |cx: &mut TestAppContext| {
+            session.read_with(cx, |session, cx| {
+                let on_it = SessionState {
+                    genesis: Some(genesis),
+                    ..SessionState::default()
+                };
+                session.known.read(cx).get().face_in(&on_it, 18)
+            })
+        };
+        let says = |picture, cx: &mut TestAppContext| {
+            let chain = crate::runtime::chain_named("home", &genesis);
+            let named = AccountEvent::Pictured { chain, picture };
+            account.update(cx, |_, cx| cx.emit(named));
+        };
+        assert_eq!(face(cx), Worn::Unread, "nobody has said yet");
+        says(None, cx);
+        assert_eq!(face(cx), Worn::Nothing);
+        says(Some([7; 32]), cx);
+        assert_eq!(
+            face(cx),
+            Worn::Nothing,
+            "no node is there to read it off yet"
+        );
+    }
 
     #[gpui_kit::test]
     fn a_logo_named_before_the_nodes_status_is_taken_with_it(cx: &mut TestAppContext) {
         let session = cx.update(super::super::tests::session);
         let status = super::super::tests::status(7);
-        let logo = NetworkMark::of_shade(1);
+        let logo = KeptPicture::of_shade(1);
         let worn = |session: &Session, cx: &gpui_kit::App| {
-            session.known.read(cx).get().worn_by(&status.genesis)
+            let known = session.known.read(cx).get();
+            known.worn_by(Wearer::Network(status.genesis))
         };
         session.update(cx, |session, cx| {
             let connection = session.network.on_a_node();
             let mut known = super::super::KnownState::default();
-            known.marks.insert(status.genesis, logo.clone());
+            (known.pictures).insert(Wearer::Network(status.genesis), logo.clone());
             (session.known).update(cx, |it, cx| it.seed(known, cx));
             session.network_mark(connection, None, cx);
-            assert_eq!(worn(session, cx), Worn::Logo(logo.clone()));
+            assert_eq!(worn(session, cx), Worn::Picture(logo.clone()));
             session.apply_status(&status, cx);
             assert_eq!(worn(session, cx), Worn::Nothing);
         });

@@ -160,6 +160,7 @@ fn a_record_kept_with_its_account_alone_stands_and_names_no_holder() {
         panic!("dropped: {read:?}");
     };
     assert_eq!((home.account, &home.holder), (Some(18), &None));
+    assert_eq!(home.face, None, "nobody has said whether it has a picture");
 }
 
 #[test]
@@ -228,7 +229,28 @@ fn every_node_of_a_network_shares_its_account_and_a_reconnect_keeps_it() {
         .map(|record| record.account.zip(record.holder))
         .collect();
     assert_eq!(accounts, [Some(eddy()), None]);
+    note_face(&A, Some([9; 32]));
+    note_face(&B, Some([9; 32]));
+    note_account("http://a2", Some(eddy()));
+    let faces = || -> Vec<Option<Face>> { networks().iter().map(|record| record.face).collect() };
+    let picture = Some([9; 32]);
+    assert_eq!(
+        faces(),
+        [Some(Face { picture }), None],
+        "no account is held on the other"
+    );
+    let (_, holder) = eddy();
+    note_account("http://a2", Some((19, holder)));
+    assert_eq!(faces(), [None, None], "another account's picture");
+    note_face(&A, None);
+    assert_eq!(faces()[0], Some(Face { picture: None }), "it has none");
+    let kept = serde_json::to_value(networks()).unwrap();
+    assert_eq!(
+        networks_in(&serde_json::json!({ "networks": kept })),
+        networks()
+    );
     note_account("http://a2", None);
+    assert_eq!(faces(), [None, None]);
     assert!(
         networks()
             .iter()

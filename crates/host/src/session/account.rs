@@ -16,8 +16,9 @@
 //! What other entities do for it follows through events: a notice
 //! (`AccountEvent::Done` or `Failed`, `Toast`), Help opened greeted for a new
 //! account or a network's founder (`Welcome`, `Windows`), "Add a device…" closing once approved
-//! (`Approved`, `Windows`), an account whose one key this device may clear
-//! (`OnlyKeyMayGo`, `telling`).
+//! (`Approved`, `Windows`), the picture its network names for the account
+//! kept and drawn (`Pictured`, `Known`), an account whose one key this
+//! device may clear (`OnlyKeyMayGo`, `telling`).
 
 use super::{AccountStep, Known, Prefs, Screen, Slice, spawn_on_runtime};
 use crate::backend::{self, identity::Holds, join::Next};
@@ -210,6 +211,11 @@ pub enum AccountEvent {
     Approved,
     /// The account this device held is revoked: `Session` leaves its network.
     Deleted,
+    /// The picture its network names on the card of the account held on `chain`; none for one that has none.
+    Pictured {
+        chain: String,
+        picture: Option<[u8; 32]>,
+    },
     /// Whether the account's one key is on a device that may clear it.
     OnlyKeyMayGo(bool),
     /// A founder wrote the recovery words down, before there is an account to add them to.
@@ -258,6 +264,13 @@ pub struct Account {
 }
 
 impl EventEmitter<AccountEvent> for Account {}
+
+fn sha256_of(picture: abi::BlobId) -> Option<[u8; 32]> {
+    match picture {
+        abi::BlobId::Sha256(digest) => Some(digest),
+        abi::BlobId::Sha1(_) => None,
+    }
+}
 
 fn timed() -> Option<crate::perf::Timer> {
     crate::perf::time(crate::perf::Key::Shell, "reducer.sign_in")
@@ -819,8 +832,10 @@ impl Account {
                 return;
             }
             match result {
-                Ok(Holds::Account(number, name)) => {
-                    this.resolved(&node, &signer, Some((number, name)), cx)
+                Ok(Holds::Account(number, card)) => {
+                    this.resolved(&node, &signer, Some((number, card.name)), cx);
+                    let picture = card.avatar.and_then(sha256_of);
+                    cx.emit(AccountEvent::Pictured { chain, picture })
                 }
                 Ok(Holds::Nothing) => this.resolved(&node, &signer, None, cx),
                 Ok(Holds::Deleted) => this.deleted(&node, cx),

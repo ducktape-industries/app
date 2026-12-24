@@ -164,7 +164,7 @@ impl Joining {
         let Some(asking) = still(standing, self.request) else {
             let account = held(client, network, signer.public_key(), signer).await?;
             return Ok(Some(match account {
-                Some((number, name)) => Ok(Heard::Joined(number, name)),
+                Some((number, card)) => Ok(Heard::Joined(number, card.name)),
                 None => Err(Unjoined::Gone),
             }));
         };

@@ -1,6 +1,6 @@
 //! The app-wide state every shell draws from, as entities the shell's
 //! layers observe, each written by its own methods and by nothing else:
-//! app-wide, `Known` (the networks this device knows, their rail order and logos);
+//! app-wide, `Known` (the networks this device knows, their rail order and the pictures worn there);
 //! per network (`Net`), `Session` (its node), `Chain`, `Account` (this device's key and
 //! the account it holds), `Screen` (which launcher step, or the desk),
 //! `Rail` (the programs the network lists), `Notifications`, `Toast`,
@@ -43,7 +43,7 @@ pub use founding::{
 pub use halo::{
     Halo, HaloState, Hosted, Refused as HaloRefused, Ruled, Run as HaloRun, Slot, Switch,
 };
-pub use known::{Known, KnownState};
+pub use known::{Known, KnownState, Wearer};
 pub use local_nodes::{
     KeySettled, LocalNodes, LocalNodesShown, NodeRun, Why as StopWhy, forgotten as node_forgotten,
     removed as node_removed,

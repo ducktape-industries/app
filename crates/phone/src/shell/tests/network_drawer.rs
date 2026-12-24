@@ -1,7 +1,7 @@
 use super::*;
 use ducktape_host::backend::RecentEndpoint;
 use ducktape_host::locale::Phrase;
-use ducktape_host::session::{KnownState, SessionState};
+use ducktape_host::session::{KnownState, SessionState, Wearer};
 
 const NORTH: &str = "https://north.example";
 const OTHER_NORTH: &str = "https://second-north.example";
@@ -117,7 +117,7 @@ fn home_whose_programs_were_not_read_says_so_and_reads_them_again(cx: &mut TestA
 fn the_app_opens_with_the_logo_it_kept_of_its_network_and_asks_no_node_for_it(
     cx: &mut TestAppContext,
 ) {
-    use ducktape_host::render::NetworkMark;
+    use ducktape_host::render::KeptPicture;
     let (root, _, cx) = phone(cx);
     cx.update(|_, cx| cx.set_reduce_motion(false));
     let shared = seeded(&root, cx);
@@ -126,9 +126,15 @@ fn the_app_opens_with_the_logo_it_kept_of_its_network_and_asks_no_node_for_it(
     let wears = |logo: Option<u8>, cx: &mut VisualTestContext| {
         shared.known.update(cx, |known, cx| {
             let mut state = known.get().clone();
-            state.unread_marks = logo.is_none().then_some([1; 32]).into_iter().collect();
-            state.marks = (logo.into_iter())
-                .map(|shade| ([1; 32], NetworkMark::of_shade(shade)))
+            state.unread = (logo.is_none())
+                .then_some(Wearer::Network([1; 32]))
+                .into_iter()
+                .collect();
+            state.pictures = (logo.into_iter())
+                .map(|shade| {
+                    let logo = KeptPicture::of_shade(shade);
+                    (Wearer::Network([1; 32]), logo)
+                })
                 .collect();
             known.seed(state, cx);
         });

@@ -11,6 +11,7 @@ use super::stack::Tab;
 use ducktape_host::a11y::Control as _;
 use ducktape_host::emptied::{self, Emptied, Moment};
 use ducktape_host::locale::{Both, Tongue, Words};
+use ducktape_host::render::Worn;
 use ducktape_host::runtime::notify::{EntriesRev, Entry, wall};
 use ducktape_host::runtime::{Door, Prep, ProgramList, RailRow, Ships};
 use ducktape_host::session::{Cleared, Link, Notifications};
@@ -131,21 +132,30 @@ pub fn avatar(name: &str, side: f32, palette: Palette) -> Div {
         )
 }
 
-/// A person's round face at `side`: the pattern their name makes, as every view draws it.
-pub fn person(name: &str, side: f32) -> Div {
+/// A person's round face at `side`, as every view draws it: their picture, the plain ground while it is on its
+/// way, or the pattern their name makes where they have none.
+pub fn person(name: &str, wears: &Worn, side: f32, palette: Palette) -> Div {
+    let face = div().size(px(side)).flex_none().rounded_full();
+    match wears {
+        Worn::Nothing => patterned(name, face),
+        Worn::Unread => face.bg(palette.surface_raised()),
+        Worn::Picture(picture) => {
+            let drawn = picture.disc(px(side));
+            face.bg(palette.surface_raised()).child(drawn)
+        }
+    }
+}
+
+fn patterned(name: &str, face: Div) -> Div {
     let drawn = design::pattern(name, 0.5);
     let [ground, ink] =
         [drawn.ground, drawn.ink].map(|[r, g, b, a]| Hsla::from(Rgba { r, g, b, a }));
     let shapes = svg()
         .data(drawn.shapes.as_bytes())
         .size_full()
-        .text_color(ink);
-    div()
-        .size(px(side))
-        .flex_none()
-        .rounded_full()
-        .bg(ground)
-        .child(shapes)
+        .text_color(ink)
+        .debug_selector(|| "face/pattern".into());
+    face.bg(ground).child(shapes)
 }
 
 fn root_header(title: Words, caption: Words, palette: Palette) -> Div {

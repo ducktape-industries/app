@@ -55,6 +55,7 @@ impl Toast {
                 AccountEvent::Welcome
                 | AccountEvent::Approved
                 | AccountEvent::Deleted
+                | AccountEvent::Pictured { .. }
                 | AccountEvent::OnlyKeyMayGo(_)
                 | AccountEvent::WordsWritten => {}
             }),

@@ -515,6 +515,7 @@ impl Windows {
             AccountEvent::Done(_)
             | AccountEvent::Failed(_)
             | AccountEvent::Deleted
+            | AccountEvent::Pictured { .. }
             | AccountEvent::OnlyKeyMayGo(_)
             | AccountEvent::WordsWritten => {}
         }

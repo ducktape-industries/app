@@ -318,13 +318,11 @@ pub(crate) fn decode_square(bytes: &[u8], side: u32) -> Option<RenderImage> {
     decode_fitted(bytes, inside(side))
 }
 
-pub(super) fn decode_sides<const N: usize>(
-    bytes: &[u8],
-    sides: [u32; N],
-) -> Option<[RenderImage; N]> {
-    let largest = sides.into_iter().max()?;
+pub(super) fn decode_sides(bytes: &[u8], sides: &[u32]) -> Option<Vec<RenderImage>> {
+    let largest = sides.iter().copied().max()?;
     let pixels = encoded(bytes, Some(inside(largest)))?;
-    Some(sides.map(|side| rendered(fitted(pixels.clone(), Some(inside(side))))))
+    let at = |side: &u32| rendered(fitted(pixels.clone(), Some(inside(*side))));
+    Some(sides.iter().map(at).collect())
 }
 
 pub(super) fn inside(side: u32) -> RasterFit {
