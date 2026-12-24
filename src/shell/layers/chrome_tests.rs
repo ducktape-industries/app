@@ -583,6 +583,35 @@ fn the_strip_title_follows_the_rail(cx: &mut TestAppContext) {
     );
 }
 
+#[gpui_kit::test]
+fn a_pane_titled_as_its_program_is_named_once(cx: &mut TestAppContext) {
+    const PROGRAM: &str = "chrome-named-once";
+    let (app, key, view, mut native) = console(cx);
+    crate::runtime::seat_compiled_for_test(&app.net.network, PROGRAM, "Now", "");
+    let roster = Roster::listing(&[PROGRAM]);
+    app.rail
+        .update(&mut native, |rail, cx| rail.read_off(roster, cx));
+    pane(&view, PaneMessage::Select(PROGRAM), &mut native);
+    let (desk, panes) = app.windows.read_with(&native, |windows, _| {
+        let own = windows.own(key).expect("its window");
+        (own.desk.clone(), own.panes.clone())
+    });
+    let instance = desk.read_with(&native, |desk, _| desk.get().panes[0].instance);
+    let slices = panes.update(&mut native, |panes, cx| panes.of(instance, cx));
+    let mut named = |title: &str| {
+        desk.update(&mut native, |desk, cx| {
+            desk.set_title(instance, title.into(), cx);
+        });
+        native.run_until_parked();
+        let strip = (slices.strip).read_with(&native, |strip, _| strip.get().title.clone());
+        let pane = (slices.pane).read_with(&native, |pane, _| pane.get().title.clone());
+        (strip, pane)
+    };
+    assert_eq!(named("Now"), (None, None));
+    let item = Some("#general".to_owned());
+    assert_eq!(named("#general"), (item.clone(), item));
+}
+
 /// A folded tab whose view declares an icon the app has no file for is its
 /// name's initial, as the tab of a view that declares none: a test's app
 /// bundles no file, so the rail lists both with no icon and neither tab is

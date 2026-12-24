@@ -1,6 +1,6 @@
-//! What each pane of one window draws, derived at the top: its place on the desk and the ink it is
-//! drawn in (`PaneDrawn`), its title strip's words (`StripDrawn`) and the link it shows. One set per
-//! pane, made the first time a pane's views ask and let go once the pane leaves the desk.
+//! What each pane of one window draws, derived at the top: its place and ink (`PaneDrawn`), its title strip's
+//! words (`StripDrawn`), where a title says more than the program's own name (`beside`), and the link it shows.
+//! One set per pane, made the first time a pane's views ask and let go once the pane leaves the desk.
 use super::{Desk, Notifications, Prefs, Rail, Slice};
 use crate::shell::{WindowKind, pane_hold, panes};
 use crate::ui::layout::Frame;
@@ -105,6 +105,11 @@ impl Panes {
     }
 }
 
+fn beside(label: &Words, within: &[String], title: Option<&String>) -> Option<String> {
+    let says_more = |title: &&String| !within.is_empty() || *label != title.as_str();
+    title.filter(says_more).cloned()
+}
+
 impl PaneSources {
     fn pane_drawn(&self, instance: u64, reads: &Reads) -> PaneDrawn {
         let layout = reads.read(&self.desk).get();
@@ -118,13 +123,14 @@ impl PaneSources {
         let pane = &layout.panes[index];
         let rows = reads.read(&self.rail).rows();
         let t = ducktape_host::locale::read(reads);
+        let label = panes::label(rows, pane.program, t);
         let on_desk = self.kind == WindowKind::Console && pane.frame.is_some();
         PaneDrawn {
             here: true,
             index,
             program: pane.program,
-            title: pane.title.clone(),
-            label: panes::label(rows, pane.program, t),
+            title: beside(&label, &[], pane.title.as_ref()),
+            label,
             hold_words: pane_hold::hold_words(rows, pane.program, t),
             frame: pane.frame,
             focused: layout.front() == Some(index),
@@ -149,6 +155,14 @@ impl PaneSources {
         let pane = &layout.panes[index];
         let prefs = reads.read(&self.prefs).get();
         let on_desk = self.kind == WindowKind::Console && pane.frame.is_some();
+        let within = (reads.read(&self.trails))
+            .within(pane.program, pane.item.as_deref().unwrap_or_default())
+            .to_vec();
+        let label = panes::label(
+            reads.read(&self.rail).rows(),
+            pane.program,
+            ducktape_host::locale::read(reads),
+        );
         StripDrawn {
             here: true,
             index,
@@ -156,16 +170,10 @@ impl PaneSources {
             leads_back: layout.front() == Some(index) && reads.read(&self.desk).leads_back(),
             on_desk,
             filled: on_desk && layout.fills(index),
-            title: pane.title.clone(),
-            within: (reads.read(&self.trails))
-                .within(pane.program, pane.item.as_deref().unwrap_or_default())
-                .to_vec(),
+            title: beside(&label, &within, pane.title.as_ref()),
+            within,
             program: pane.program,
-            label: panes::label(
-                reads.read(&self.rail).rows(),
-                pane.program,
-                ducktape_host::locale::read(reads),
-            ),
+            label,
             is_view: pane.is_view(),
             pops_out: pane.pops_out(),
             links: pane.links(),
@@ -202,5 +210,20 @@ impl PaneSources {
             let read = self.clone();
             Derived::new(move |reads| read.strip_drawn(instance, reads), cx)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_title_that_is_the_programs_name_again_is_drawn_only_past_its_folders() {
+        let label = Words::as_is("Now");
+        let drawn = |within: &[String], title: &str| beside(&label, within, Some(&title.into()));
+        assert_eq!(drawn(&[], "Now"), None);
+        assert_eq!(drawn(&[], "Now and then"), Some("Now and then".into()));
+        assert_eq!(drawn(&["Design".into()], "Now"), Some("Now".into()));
+        assert_eq!(beside(&label, &[], None), None);
     }
 }
