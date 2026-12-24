@@ -1,10 +1,10 @@
-//! Where the inspector's nodes were last drawn while the door serves, kept
-//! in each element's own state, and a pointer's wheel at them.
+//! Where the inspector's nodes stand while the door serves, kept in each
+//! element's own state, and a pointer's wheel at them.
 
 use super::natives::{self, Refused};
 use crate::render::AuthoredPath;
 use gpui_kit::{
-    AnyElement, AnyWindowHandle, App, Bounds, Element, ElementId, EntityId, Global,
+    AnyElement, AnyWindowHandle, App, Bounds, DrawnBounds, Element, ElementId, EntityId, Global,
     GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, IntoElement, LayoutId, Modifiers,
     Pixels, PlatformInput, Point, ScrollDelta, ScrollEvent, ScrollSource, TouchPhase, Window,
     point,
@@ -18,7 +18,7 @@ use view_wire::ElementIdWire;
 pub struct Shown {
     pub window: AnyWindowHandle,
     pub hitbox: Hitbox,
-    pub bounds: Bounds<Pixels>,
+    drawn: DrawnBounds,
     pub mask: Bounds<Pixels>,
 }
 
@@ -27,28 +27,32 @@ impl Shown {
         Shown {
             window: window.window_handle(),
             hitbox: window.insert_hitbox(bounds, HitboxBehavior::Normal),
-            bounds,
+            drawn: window.drawn_bounds(bounds),
             mask: window.content_mask().bounds,
         }
     }
 
-    pub fn visible(&self) -> Bounds<Pixels> {
-        self.bounds.intersect(&self.mask)
+    pub fn bounds(&self, window: &Window) -> Bounds<Pixels> {
+        self.drawn.now(window)
     }
 
-    pub fn area(&self) -> f32 {
-        let size = self.visible().size;
+    pub fn visible(&self, window: &Window) -> Bounds<Pixels> {
+        self.bounds(window).intersect(&self.mask)
+    }
+
+    pub fn area(&self, window: &Window) -> f32 {
+        let size = self.visible(window).size;
         f32::from(size.width.max(Pixels::ZERO)) * f32::from(size.height.max(Pixels::ZERO))
     }
 
     pub fn aim(&self, id: &str, window: &Window) -> Result<Point<Pixels>, Refused> {
-        if self.area() <= 0. {
+        if self.area(window) <= 0. {
             return Err((
                 409,
                 format!("{id} is not shown: it is clipped or scrolled away"),
             ));
         }
-        let at = self.visible().center();
+        let at = self.visible(window).center();
         match self.hitbox.is_hovered_at(at, window) {
             true => Ok(at),
             false => Err((
@@ -58,14 +62,14 @@ impl Shown {
         }
     }
 
-    pub fn toward(&self) -> Point<Pixels> {
+    pub fn toward(&self, window: &Window) -> Point<Pixels> {
         let axis = |start: Pixels, length: Pixels, view: Pixels, room: Pixels| match start < view
             || length > room
         {
             true => view - start,
             false => (view + room - start - length).min(Pixels::ZERO),
         };
-        let (bounds, mask) = (self.bounds, self.mask);
+        let (bounds, mask) = (self.bounds(window), self.mask);
         point(
             axis(
                 bounds.origin.x,
@@ -142,20 +146,21 @@ pub fn seen(window: AnyWindowHandle, cx: &mut App) -> Vec<[f32; 4]> {
                 .map(|shown| shown.borrow().clone()),
         );
     }
-    let mut seen: Vec<[f32; 4]> = kept
-        .iter()
-        .filter(|shown| shown.window == window)
-        .map(|shown| {
-            let bounds = shown.bounds;
-            [
-                bounds.origin.x,
-                bounds.origin.y,
-                bounds.size.width,
-                bounds.size.height,
-            ]
-            .map(f32::from)
-        })
-        .collect();
+    let stands = |shown: &Shown, window: &Window| {
+        let bounds = shown.bounds(window);
+        [
+            bounds.origin.x,
+            bounds.origin.y,
+            bounds.size.width,
+            bounds.size.height,
+        ]
+        .map(f32::from)
+    };
+    let kept = kept.iter().filter(|shown| shown.window == window);
+    let seen = window.update(cx, |_, window, _| {
+        kept.map(|shown| stands(shown, window)).collect()
+    });
+    let mut seen: Vec<[f32; 4]> = seen.unwrap_or_default();
     seen.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     seen
 }

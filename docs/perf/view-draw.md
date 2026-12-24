@@ -55,9 +55,40 @@ what else it holds, and a motion or a hover inside a row costs the same.
   drawing. What it puts in a layer of the tree around it (a frame that shares
   the pane's layer, a control over a scroller outside it) is placed again in
   each drawing of that tree, which empties the layer.
-- An owner that moved draws again, since listeners and text hold the place
-  they were painted at. A row that grows draws those under it, from the
-  layouts they kept.
+- An owner that moved draws again while any of it can be seen, since listeners
+  and text hold the place they were painted at. A row that grows draws those
+  under it, from the layouts they kept.
+- A scroll draws the rows in sight and those that just left it, and no other,
+  in a plain box as in a list. The last drawing of a row out of sight stands
+  however far a scroll takes it, with all it holds: its motion, scroll, focus
+  and words, and a press that began there. It draws again before any of it is
+  seen, and when it changes or claims the scroll. The row of the field that is
+  typed into draws on each scroll, since the platform, and the field drawn over
+  its slot, go by its place. This is gpui's rule for every cached view
+  (`vendor/gpui/README.ducktape.md`), so nothing in the host or in a view says
+  which rows are in sight. What still costs by how many rows there
+  are: a `window.refresh()`, as a drag or a theme asks for, and a change that
+  lays the rows elsewhere. `crates/host/src/render/tests/out_of_sight.rs` holds
+  it by count.
+- What cuts the rows of a scroller has to stand still while it scrolls. Out of
+  sight means out of the same cut, so a cut that moves with the scroll draws
+  every row under it on every frame, seen or not. The rows under what a scroller
+  holds at its top are cut where that ends once held, also while it is on its
+  way there (`crates/host/src/render/stays.rs`,
+  `a_scroll_under_what_stays_draws_the_rows_in_sight_and_no_other`). A box that
+  clips (`overflow_hidden()`) around the rows, inside the scroller, is a cut that
+  moves while an end of it is in view.
+- What keeps the place of something drawn, to use it after that frame, asks gpui
+  where it stands now: a scroll may have taken it on without a drawing.
+  `Window::drawn_bounds` keeps it and `DrawnBounds::now` answers, as the door
+  and a reader's press do. What has to follow each frame, as the floating field
+  does, calls `Window::draw_on_each_scroll` as its slot is drawn.
+- A scroll starts no slide. A node whose place eases slides when it is laid
+  elsewhere, and where it is laid is what gpui says (`Window::laid_at`): its
+  place less the whole pixels the scrolls around it moved it by. Taking off the
+  scroll itself, which stops between pixels under a trackpad, would tell every
+  such node in the pane that it moved
+  (`a_scroll_by_part_of_a_pixel_slides_no_row`).
 - What an owner asked the window as it drew (whether a field in it has the
   keys, whether the pointer is over it) is kept with its drawing, and it draws
   again when the answer would be another. The keys going from one field to
@@ -117,8 +148,8 @@ whole tree:
   whose size stood is not solved again.
 - `prepaint`: bounds from the solved layout, element state again,
   hitboxes, and the rows of a list, which gpui builds and lays out as the
-  list prepaints. An owner kept where it was is copied, and one kept but moved
-  renders here.
+  list prepaints. An owner kept where it was, or scrolled out of sight, is
+  copied, and one that moved in sight renders here.
 - `paint`: element state a third time, quads, text, the frame's listeners
   and a canvas's commands, and a copy of what was kept.
 
@@ -150,7 +181,9 @@ Layers, trees and owners stay cached with a11y on: gpui replays a reused
 view's accessibility nodes, so an unchanged pane neither renders nor lays out
 again, and its nodes keep their ids and places
 (`a_reader_is_told_of_the_rows_that_were_kept` in
-`crates/host/src/render/tests/redraw.rs`).
+`crates/host/src/render/tests/redraw.rs`). The nodes of a row out of sight are
+told where the scroll has them now, though the row is not drawn
+(`a_reader_is_told_where_each_row_is_after_a_scroll`).
 A window with a11y on still builds its accessibility tree on every draw,
 which `/perf` reports as `a11y_on`. The app has no call that turns a11y
 back off, so a measurement that must not carry the door's draws uses the

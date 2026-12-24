@@ -448,21 +448,25 @@ mod tests {
     fn a_wheel_at_a_row_scrolls_the_list_under_it(cx: &mut TestAppContext) {
         let (mut native, _) = listed(cx, false);
         let before = shown(&mut native, 1);
-        let at = before.visible().center();
-        native.update(|window, cx| wheel(at, point(px(0.), px(-30.)), window, cx));
+        let was = native.update(|window, _| before.visible(window));
+        let by = point(px(0.), px(-30.));
+        native.update(|window, cx| wheel(was.center(), by, window, cx));
         let after = shown(&mut native, 1);
-        assert_eq!(after.bounds.origin.y, before.bounds.origin.y - px(30.));
+        let now = native.update(|window, _| after.bounds(window));
+        assert_eq!(now.origin.y, was.origin.y - px(30.));
     }
 
     #[gpui_kit::test]
     fn a_clipped_row_is_wheeled_into_view_and_pressed_once(cx: &mut TestAppContext) {
         let (mut native, pressed) = listed(cx, false);
         let clipped = shown(&mut native, 5);
-        assert!(clipped.area() <= 0.);
-        let by = clipped.toward();
+        assert!(native.update(|window, _| clipped.area(window)) <= 0.);
+        let by = native.update(|window, _| clipped.toward(window));
         assert_eq!(by, point(px(0.), px(-90.)));
         native.update(|window, cx| wheel(clipped.mask.center(), by, window, cx));
-        assert_eq!(shown(&mut native, 5).toward(), point(px(0.), px(0.)));
+        let shows = shown(&mut native, 5);
+        let left = native.update(|window, _| shows.toward(window));
+        assert_eq!(left, point(px(0.), px(0.)));
         let five = row(&mut native, 5);
         native
             .update(|window, cx| press(&five, "click", window, cx))

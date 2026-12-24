@@ -221,3 +221,42 @@ fn a_field_under_a_faded_ancestor_stays_in_its_tree(cx: &mut gpui_kit::TestAppCo
         "a fade over the field keeps it in the tree that fades"
     );
 }
+
+#[gpui_kit::test]
+fn a_floating_field_goes_with_its_row_out_of_sight_and_takes_what_is_typed_there(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let row = |at: usize, held: Option<wire::Node>| {
+        let style = div().w_full().h(px(40.)).flex_none();
+        let mut style = style.flex().flex_col();
+        container_with_style(&format!("row-{at}"), style.style().clone(), held)
+    };
+    let field = |at: usize| (at == 1).then(|| input("Name", false, false));
+    let mut list = div().size_full().flex().flex_col();
+    list.style().overflow.y = Some(gpui_kit::Overflow::Scroll);
+    let rows = (0..60).map(|at| row(at, field(at)));
+    let list = container_with_style("list", list.style().clone(), rows);
+    let (tree, mut native) = seated(list, cx);
+    let state = focused(&tree, &mut native);
+    assert!(floats(&tree, &mut native));
+    let handle = tree.read_with(&native, |tree, _| {
+        tree.scrolls[&[named_id("list")][..]].handle.clone()
+    });
+    let row = || handle.bounds_for_item(1).expect("the field's row") + handle.offset();
+    let below_its_top = |native: &mut gpui_kit::VisualTestContext| {
+        let field = state.read_with(native, |state, _| state.input_bounds());
+        field.top() - row().top()
+    };
+    let laid = below_its_top(&mut native);
+    let middle = handle.bounds().center();
+    for by in [-60., -60., -900., 20.] {
+        super::embedded::wheel(&mut native, middle, by);
+        assert_eq!(below_its_top(&mut native), laid, "scrolled by {by}");
+    }
+    assert!(row().bottom() < handle.bounds().top(), "the row went by");
+    let away = handle.offset();
+    native.simulate_input(" typed");
+    drawn(&mut native);
+    assert_eq!(value(&state, &mut native), "hunter2 typed");
+    assert_eq!(handle.offset(), away, "a scroll by hand is left alone");
+}

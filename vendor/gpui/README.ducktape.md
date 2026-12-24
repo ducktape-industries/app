@@ -110,14 +110,42 @@ Published sources and the Apache-2.0 license retained.
   refreshing for as long as it does, so one changed row lays out and paints its whole pane. Here one
   rule holds for every cached view (`window/reuse.rs`): it draws again when it, or a view in it, was
   marked, or when what it took from around it moved (its bounds, content mask, text style, rem size,
-  opacity, transform, or the hitbox of a group it asked for, also where there was none), and is taken
-  whole from the last frame otherwise, whatever its parent did.
+  opacity, transform, or the hitbox of a group it asked for, also where there was none) otherwise than
+  by a scroll that keeps it out of sight, and is taken whole from the last frame if not, whatever its
+  parent did.
   - Its records are kept as ranges from the start of the cached view around it (`Around::Window`,
     `View`, `Deferred`), so a view replayed whole carries those in it with nothing to move. One found
     under another view than last frame draws. A deferred element has no identity of its own from frame
     to frame, so each drawing of one has a number (`DeferredId`), which it keeps while it is taken
     whole. What lies in it names the drawing it was in, and is found by where the last frame put that
     one.
+  - A view that a scroll moved draws while any of it can be seen, and once more as it leaves sight.
+    That last drawing then stands however far a scroll takes it (`LastDrawing::scrolls_unseen_to`):
+    it was made out of sight, so every place its records tell is one that nobody sees or points at,
+    on the side it left by, and what it holds (element state, focus, tab stops, listeners) stays. It
+    is not a replay at another place: nothing recorded moves, and the view draws again before any of
+    it is seen. It needs that only a scroll moved it (`Window::laid_at` answers the same), that all
+    else it takes from around it stood (a group's hitbox aside, as nobody sees what that changes),
+    that nothing transforms it, that nothing outside it goes by its place, and that neither where it
+    was drawn nor where it is now, nor the box around both, touches the content mask. The box is what
+    the view reaches: its own bounds and those of every element and hitbox in it, also of one with no
+    area, which may ask as it draws whether it is in sight, and all it painted, what was clipped away
+    too, and each letter a line did not paint as it stood outside the content mask
+    (`Window::reaches_unpainted`).
+  - What goes by the place of a view from outside it has to follow each scroll, so the view draws on
+    each: when it deferred an element, which is painted over what clips the view; when it registered an
+    input handler, which the platform asks where the words are; and when an element in it called
+    `Window::draw_on_each_scroll`, as the slot of the host's floating field does.
+  - What keeps where an element was drawn and reads it after that frame asks where it stands now:
+    `Window::drawn_bounds` as it draws, `DrawnBounds::now` when it is read. Each view's node in the
+    dispatch tree says how far scrolls have taken the view since its drawing, and is told on when the
+    view is taken with one around it. The accessibility nodes are moved by the same distance. In gpui
+    itself a click by a key, and the start of a drag, whose press may have been scrolled away since,
+    ask so. A listener called for a pointer over its element need not, as the element is in sight, nor
+    `on_drag_move`: each move of a drag refreshes the window, so it tells a place left behind at most
+    in the one move after a scroll. gpui-base's reveal on Tab (`reveal_tab_focus.rs`) goes by the
+    place of the control and of each scroller around it as they were drawn. No list of the host's
+    hears it, and the test of a Tab below fails if one comes to and goes to the wrong place.
   - `Entity::retained` and `AnyView::retained` are `cached` for a view whose size is its content's
     own. It keeps its layout nodes too, so the layout around it asks it for a size without a render.
     The published layout keeps a node from one frame to the next only while an element asks for it
@@ -137,7 +165,8 @@ Published sources and the Apache-2.0 license retained.
     frame and asks for none.
   - A replayed view's accessibility nodes, their bounds, listeners and focus come with it, when the
     last frame built its tree whole; the published one drops them. A drawing that `Window::transact`
-    takes back takes its nodes with it. `Window::simulate_a11y` turns the tree on in a test, and
+    takes back takes its nodes with it. `Window::simulate_a11y` turns the tree on in a test and
+    `Window::simulate_a11y_action` acts as a reader does, and
     `Window::hitbox_index` is a hitbox's place in the frame shown, by which two listeners over one point
     tell which lies in front whatever frame each was drawn in.
   - What a view asks the window as it draws is an input to its drawing, as its bounds are: who has the
@@ -159,9 +188,14 @@ Published sources and the Apache-2.0 license retained.
   - `Window::refresh` still draws everything.
 
   Files: `src/view.rs`, `src/window.rs`, `src/window/reuse.rs`, `src/window/a11y.rs`,
-  `src/window/a11y/debug.rs`, `src/taffy.rs`, `src/taffy/kept.rs`, `src/elements/div.rs`,
-  `src/elements/text.rs`, `src/key_dispatch.rs`, `src/text_system/line_layout.rs`.
-  Tests: `crates/host/src/render/tests/gpui_reuse.rs`:
+  `src/window/a11y/debug.rs`, `src/scene.rs`, `src/element.rs`, `src/taffy.rs`, `src/taffy/kept.rs`,
+  `src/elements/div.rs`, `src/elements/text.rs`, `src/key_dispatch.rs`, `src/text_system/line.rs`,
+  `src/text_system/line_layout.rs`.
+  Tests: `crates/host/src/render/tests/out_of_sight.rs`:
+  `a_tab_to_a_row_out_of_sight_moves_the_list_to_it_or_not_at_all`,
+  `the_row_that_is_typed_into_goes_with_each_scroll`,
+  `a_press_that_no_pointer_made_tells_where_the_button_is_now`;
+  `crates/host/src/render/tests/gpui_reuse.rs`:
   `a_cached_view_that_draws_keeps_the_unchanged_ones_in_it`,
   `a_view_taken_with_the_one_around_it_is_found_where_it_went`,
   `a_view_in_a_deferred_element_is_kept_as_the_one_beside_it_draws`,
@@ -184,6 +218,17 @@ Published sources and the Apache-2.0 license retained.
   `a_view_that_moves_as_one_of_its_texts_changes_its_size_measures_the_others_too`,
   `a_view_that_moves_as_it_gains_or_loses_a_text_measures_the_ones_it_has`,
   `the_accessibility_tree_holds_a_view_that_was_reused`,
+  `a_view_out_of_sight_draws_as_it_leaves_and_once_any_of_it_is_seen`,
+  `a_view_out_of_sight_draws_when_more_than_a_scroll_moved_it`,
+  `a_view_out_of_sight_draws_while_a_hitbox_of_it_is_in_sight`,
+  `a_view_out_of_sight_draws_while_letters_that_hang_out_of_it_are_in_sight`,
+  `a_view_out_of_sight_draws_when_the_keys_come_to_it_or_leave`,
+  `what_a_view_out_of_sight_deferred_goes_where_a_scroll_takes_it`,
+  `a_reader_is_told_where_a_scroll_has_what_was_not_drawn`,
+  `a_view_with_no_area_draws_once_it_comes_in_sight`,
+  `a_view_that_something_outside_it_goes_by_draws_on_each_scroll`,
+  `a_place_kept_from_a_drawing_tells_where_a_scroll_has_it_now`,
+  `a_drag_whose_press_was_scrolled_away_begins_from_where_the_view_is_now`,
   `the_keys_moving_draw_the_view_they_left_and_the_one_they_reached`,
   `a_view_taken_with_the_one_around_it_draws_as_the_keys_reach_it`,
   `a_window_coming_to_the_front_draws_the_views_that_show_it`,

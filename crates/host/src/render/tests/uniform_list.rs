@@ -655,7 +655,7 @@ fn a_wheel_at_a_list_asks_the_view_for_the_rows_it_brings(cx: &mut gpui_kit::Tes
     let list = native
         .update(|_, cx| shown::view(tree.entity_id(), &[named_id("rooms")], cx))
         .expect("the list is recorded");
-    let at = list.visible().center();
+    let at = native.update(|window, _| list.visible(window).center());
     let by = gpui_kit::point(px(0.), px(-480.));
     native.update(|window, cx| shown::wheel(at, by, window, cx));
     native.run_until_parked();

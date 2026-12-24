@@ -104,7 +104,7 @@ use crate::*;
 
 pub(crate) mod debug;
 
-use crate::{App, Bounds, FocusId, Pixels, SharedString, Window};
+use crate::{App, Bounds, FocusId, Pixels, Point, SharedString, Window};
 use accesskit::{Action, NodeId, TreeUpdate};
 use gpui_util::collections::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
@@ -317,8 +317,13 @@ impl A11y {
     }
 
     /// Takes the nodes at `range` of the last frame's tree, which hold every node under them, as
-    /// children of the current one.
-    pub(crate) fn replay(&mut self, range: Range<usize>) {
+    /// children of the current one, each told where a scroll has it now.
+    pub(crate) fn replay(
+        &mut self,
+        range: Range<usize>,
+        scrolled: Point<Pixels>,
+        scale_factor: f32,
+    ) {
         if !self.is_active() {
             return;
         }
@@ -326,12 +331,24 @@ impl A11y {
         let under = (nodes.iter())
             .flat_map(|(_, node)| node.children().iter().copied())
             .collect::<FxHashSet<_>>();
+        let [x, y] = [scrolled.x, scrolled.y].map(|by| f64::from(by.0 * scale_factor));
         let last = &mut self.last;
-        for (id, node) in nodes {
+        for (id, mut node) in nodes {
+            if let Some(told) = node.bounds() {
+                node.set_bounds(accesskit::Rect {
+                    x0: told.x0 + x,
+                    y0: told.y0 + y,
+                    x1: told.x1 + x,
+                    y1: told.y1 + y,
+                });
+            }
             self.focus_ids
                 .extend(last.focus_ids.remove(&id).map(|focus| (id, focus)));
-            self.node_bounds
-                .extend(last.node_bounds.remove(&id).map(|bounds| (id, bounds)));
+            self.node_bounds.extend(
+                last.node_bounds
+                    .remove(&id)
+                    .map(|bounds| (id, bounds + scrolled)),
+            );
             let listeners = last.action_listeners.remove(&id);
             self.action_listeners
                 .extend(listeners.map(|listeners| (id, listeners)));

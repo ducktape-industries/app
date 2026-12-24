@@ -333,6 +333,7 @@ mod measure;
 mod motion;
 mod moves;
 mod moving_pictures;
+mod out_of_sight;
 mod overlay;
 mod own_keys;
 mod page_motion;

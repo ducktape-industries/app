@@ -2964,7 +2964,7 @@ fn settings_text_size_sets_every_windows_size(cx: &mut TestAppContext) {
     let at = native.update(|window, cx| {
         draw(window, cx);
         let ruler = super::layers::tests::native(None, "text-size", window, cx);
-        let bounds = ruler.borrow().shown.bounds;
+        let bounds = ruler.borrow().shown.bounds(window);
         bounds.center()
     });
     let over = gpui_kit::px(2. * ducktape_host::ruler::APART);

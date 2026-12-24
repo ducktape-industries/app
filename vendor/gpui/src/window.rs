@@ -81,6 +81,7 @@ pub(crate) mod reuse;
 pub use a11y::A11ySubtreeBuilder;
 use native_view::NativeViewState;
 pub use native_view::{NativeView, NativeViewId};
+pub use reuse::DrawnBounds;
 
 #[cfg(not(target_family = "wasm"))]
 use self::a11y::ROOT_NODE_ID;
@@ -4954,7 +4955,7 @@ impl Window {
                             .iter()
                             .copied(),
                     );
-                    self.reuse_prepaint(prepaint_range);
+                    self.reuse_prepaint(prepaint_range, Point::default());
                 }
                 let prepaint_end = self.prepaint_index();
                 if reused {
@@ -5033,7 +5034,11 @@ impl Window {
         }
     }
 
-    pub(crate) fn reuse_prepaint(&mut self, range: Range<PrepaintStateIndex>) {
+    pub(crate) fn reuse_prepaint(
+        &mut self,
+        range: Range<PrepaintStateIndex>,
+        scrolled: Point<Pixels>,
+    ) {
         self.next_frame.hitboxes.extend(
             self.rendered_frame.hitboxes[range.start.hitboxes_index..range.end.hitboxes_index]
                 .iter()
@@ -5060,13 +5065,17 @@ impl Window {
             nodes,
             &mut self.rendered_frame.dispatch_tree,
             self.focus,
+            scrolled,
         );
 
         if reused_subtree.contains_focus() {
             self.next_frame.focus = self.focus;
         }
-        self.a11y
-            .replay(range.start.a11y_nodes_index..range.end.a11y_nodes_index);
+        self.a11y.replay(
+            range.start.a11y_nodes_index..range.end.a11y_nodes_index,
+            scrolled,
+            self.scale_factor,
+        );
 
         self.next_frame.deferred_draws.extend(
             self.rendered_frame.deferred_draws
@@ -6649,6 +6658,7 @@ impl Window {
     pub fn insert_hitbox(&mut self, bounds: Bounds<Pixels>, behavior: HitboxBehavior) -> Hitbox {
         self.invalidator.debug_assert_prepaint();
 
+        self.reaches(bounds);
         let content_mask = self.content_mask();
         let id = self.next_hitbox_id;
         self.next_hitbox_id = self.next_hitbox_id.next();
@@ -8530,6 +8540,12 @@ impl Window {
     pub fn simulate_a11y(&mut self) {
         self.a11y.activate();
         self.refresh();
+    }
+
+    /// Asks for an action as assistive technology does.
+    #[cfg(all(any(test, feature = "test-support"), not(target_family = "wasm")))]
+    pub fn simulate_a11y_action(&mut self, request: accesskit::ActionRequest, cx: &mut App) {
+        self.handle_a11y_action(request, cx);
     }
 
     /// Debug representation of the last frame's accessibility information.

@@ -715,11 +715,12 @@ fn replay_or_begin(
 
     if stands && let Some(last) = last.take() {
         cx.entities.extend_accessed(state.accessed.iter().copied());
-        state.prepainted = Some(window.replay_prepaint(entity_id, last.prepaint, inputs));
-        return Ok(Box::new(LastPaint(last.paint, last.painted)));
+        let (prepainted, paint, painted) = window.replay_prepaint(entity_id, last, &inputs);
+        state.prepainted = Some(prepainted);
+        return Ok(Box::new(LastPaint(paint, painted)));
     }
 
-    window.begin_drawing(entity_id, last.as_ref());
+    window.begin_drawing(entity_id, &inputs, last.as_ref());
     Err(inputs)
 }
 

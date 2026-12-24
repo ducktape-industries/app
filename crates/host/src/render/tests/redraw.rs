@@ -5,16 +5,16 @@ use crate::runtime::Touched;
 use gpui_kit::{Bounds, Hsla, ScaledPixels, VisualTestContext};
 use std::collections::BTreeMap;
 
-const RED: u32 = 0xff0000;
-const GREEN: u32 = 0x00ff00;
-const BLUE: u32 = 0x0000ff;
+pub(super) const RED: u32 = 0xff0000;
+pub(super) const GREEN: u32 = 0x00ff00;
+pub(super) const BLUE: u32 = 0x0000ff;
 
 fn column(style: Div) -> gpui_kit::StyleRefinement {
     let mut column = style.flex().flex_col();
     column.style().clone()
 }
 
-fn row(key: &str, colour: u32, lines: usize) -> wire::Node {
+pub(super) fn row(key: &str, colour: u32, lines: usize) -> wire::Node {
     let part = |name: &str| format!("{key}-{name}");
     let bar = div().w_full().h(px(6.)).bg(rgb(colour)).style().clone();
     container_with_style(
@@ -27,7 +27,7 @@ fn row(key: &str, colour: u32, lines: usize) -> wire::Node {
     )
 }
 
-fn pane(rows: Vec<wire::Node>, over: Vec<wire::Node>) -> wire::Node {
+pub(super) fn pane(rows: Vec<wire::Node>, over: Vec<wire::Node>) -> wire::Node {
     let mut scroller = div().w_full().flex_1().min_h_0();
     scroller.style().overflow.y = Some(gpui_kit::Overflow::Scroll);
     let mut children = vec![
@@ -63,7 +63,7 @@ impl Render for Shell {
     }
 }
 
-fn seated(
+pub(super) fn seated(
     root: wire::Node,
     cx: &mut gpui_kit::TestAppContext,
 ) -> (Entity<ViewTree>, VisualTestContext) {
@@ -77,7 +77,7 @@ fn seated(
     (tree, native)
 }
 
-fn arrives_with_no_input(
+pub(super) fn arrives_with_no_input(
     tree: &Entity<ViewTree>,
     next: &wire::Node,
     touched: Touched,
@@ -90,7 +90,10 @@ fn arrives_with_no_input(
     native.run_until_parked();
 }
 
-fn renders(tree: &Entity<ViewTree>, native: &VisualTestContext) -> BTreeMap<String, u64> {
+pub(super) fn renders(
+    tree: &Entity<ViewTree>,
+    native: &VisualTestContext,
+) -> BTreeMap<String, u64> {
     tree.read_with(native, |tree, cx| {
         (tree.boundary_renders(cx).into_iter())
             .map(|(path, renders)| (crate::render::inspect::address(&path), renders))
@@ -98,7 +101,7 @@ fn renders(tree: &Entity<ViewTree>, native: &VisualTestContext) -> BTreeMap<Stri
     })
 }
 
-fn owners_drawn_since(
+pub(super) fn owners_drawn_since(
     before: &BTreeMap<String, u64>,
     tree: &Entity<ViewTree>,
     native: &VisualTestContext,
@@ -109,9 +112,9 @@ fn owners_drawn_since(
         .collect()
 }
 
-type Shown = Vec<(Bounds<ScaledPixels>, Bounds<ScaledPixels>, Option<Hsla>)>;
+pub(super) type Shown = Vec<(Bounds<ScaledPixels>, Bounds<ScaledPixels>, Option<Hsla>)>;
 
-fn shown(native: &mut VisualTestContext) -> Shown {
+pub(super) fn shown(native: &mut VisualTestContext) -> Shown {
     native.update(|window, _| {
         (window.painted_quads().into_iter())
             .map(|quad| {
@@ -125,7 +128,7 @@ fn shown(native: &mut VisualTestContext) -> Shown {
     })
 }
 
-fn painted(colour: u32, native: &mut VisualTestContext) -> usize {
+pub(super) fn painted(colour: u32, native: &mut VisualTestContext) -> usize {
     let colour = Some(rgb(colour).into());
     let shown = shown(native).into_iter();
     shown.filter(|(.., ground)| *ground == colour).count()

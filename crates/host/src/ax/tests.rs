@@ -13,17 +13,23 @@ fn ask(asks: &Asks, request: Request) -> oneshot::Receiver<Reply> {
     owed
 }
 
-fn served(cx: &TestAppContext) -> (Asks, Rc<Cell<bool>>) {
+fn served(seats: Vec<inspect::Seated>, cx: &TestAppContext) -> (Asks, Rc<Cell<bool>>) {
     let (asks, calls) = futures::channel::mpsc::unbounded();
     let closed = Rc::new(Cell::new(false));
     let done = closed.clone();
     cx.spawn(async move |mut cx| {
         let door = Door {
-            windows: &|_| Vec::new(),
+            windows: &|_| {
+                let named = |(window, ..): &inspect::Seated| {
+                    let key = crate::runtime::WindowKey(window.window_id().as_u64());
+                    (format!("window-{}", key.0), key, *window)
+                };
+                seats.iter().map(named).collect()
+            },
             settle: &|_| None,
             keep: &|_, _| None,
             chords: &Vec::new,
-            views: &|_| Vec::new(),
+            views: &|_| seats.clone(),
             reach: &|_| None,
             stopped: &|_| Vec::new(),
             working: &|_| Vec::new(),
@@ -35,9 +41,22 @@ fn served(cx: &TestAppContext) -> (Asks, Rc<Cell<bool>>) {
     (asks, closed)
 }
 
+/// The status and the words the door answers `ask` with, `seat` being all it serves.
+pub(crate) fn asked(
+    ask: inspect::Ask,
+    seat: inspect::Seated,
+    cx: &TestAppContext,
+) -> (u16, String) {
+    let (asks, _closed) = served(vec![seat], cx);
+    let mut owed = self::ask(&asks, Request::Inspect(ask));
+    cx.run_until_parked();
+    let answered = owed.try_recv().expect("answered").expect("answered");
+    (answered.status, answered.body)
+}
+
 #[gpui_kit::test]
 fn a_wait_holds_up_no_other_call_and_ends_when_its_caller_leaves(cx: &mut TestAppContext) {
-    let (asks, closed) = served(cx);
+    let (asks, closed) = served(Vec::new(), cx);
     let never = Wait {
         role: None,
         name: Some("never".into()),

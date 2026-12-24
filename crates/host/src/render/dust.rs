@@ -122,10 +122,10 @@ fn letters(inks: &[Ink]) -> Vec<Letter> {
         .collect()
 }
 
-fn patches(inks: &[Ink], otherwise: Option<Hsla>) -> Vec<Patch> {
+fn patches(inks: &[Ink], otherwise: Option<Hsla>, window: &Window) -> Vec<Patch> {
     let painted = inks.iter().filter_map(|ink| match ink {
         Ink::Painted { at, colour } => Some(Patch {
-            at: at.get(),
+            at: at.get()?.now(window),
             colour: colour.or(otherwise)?,
         }),
         Ink::Words { .. } => None,
@@ -134,9 +134,7 @@ fn patches(inks: &[Ink], otherwise: Option<Hsla>) -> Vec<Patch> {
 }
 
 impl Cloud {
-    fn over(bounds: Bounds<Pixels>, inks: &[Ink]) -> Self {
-        let letters = letters(inks);
-        let patches = patches(inks, letters.first().map(|letter| letter.colour));
+    fn over(bounds: Bounds<Pixels>, letters: &[Letter], patches: &[Patch]) -> Self {
         let origin = [f32::from(bounds.origin.x), f32::from(bounds.origin.y)];
         let ink_ends = (letters.iter().map(|letter| letter.right))
             .chain(patches.iter().map(|patch| f32::from(patch.at.right())))
@@ -295,7 +293,12 @@ impl Element for Dust {
             window.with_content_mask(mask, |window| self.ghost.paint(window, cx));
         }
         let mut cloud = self.cloud.borrow_mut();
-        let cloud = cloud.get_or_insert_with(|| Cloud::over(bounds, &self.inks.borrow()));
+        let cloud = cloud.get_or_insert_with(|| {
+            let inks = self.inks.borrow();
+            let letters = letters(&inks);
+            let words = letters.first().map(|letter| letter.colour);
+            Cloud::over(bounds, &letters, &patches(&inks, words, window))
+        });
         for ([x, y], radius, colour) in cloud.dots.iter().filter_map(|dot| dot.at(gone)) {
             let centre = bounds.origin + point(px(x), px(y));
             let round = Bounds::centered_at(centre, size(px(radius * 2.), px(radius * 2.)));
@@ -368,7 +371,7 @@ mod tests {
             origin: point(px(0.), px(0.)),
             size: size(px(100.), px(20.)),
         };
-        assert!(Cloud::over(bounds, &[]).dots.is_empty());
+        assert!(Cloud::over(bounds, &[], &[]).dots.is_empty());
     }
 
     #[test]

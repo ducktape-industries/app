@@ -1720,7 +1720,7 @@ fn mark(at: impl FnOnce(Bounds<Pixels>, &mut Window, &mut App) + 'static) -> Any
 }
 
 fn laid_box(bounds: Bounds<Pixels>, window: &Window) -> Bounds<Pixels> {
-    Bounds::new(bounds.origin - window.element_offset(), bounds.size)
+    Bounds::new(window.laid_at(bounds), bounds.size)
 }
 
 fn turn_of(pose: &wire::Pose) -> [f32; 2] {

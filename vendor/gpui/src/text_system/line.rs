@@ -743,6 +743,11 @@ fn paint_line(
                             color,
                         )?;
                     }
+                } else {
+                    window.reaches_unpainted(Bounds {
+                        origin: glyph_origin + point(px(0.), padding_top),
+                        size: size(max_glyph_size.width, layout.ascent + layout.descent),
+                    });
                 }
             }
         }

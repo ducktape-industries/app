@@ -1,0 +1,630 @@
+//! What a scroll draws: the rows in sight, before it or after. The last drawing of every other row
+//! stands, with all it holds: its motion, the scroll and the words in it, a press that began there,
+//! and what a reader is told of it. Whatever asks where a row is has to hear where it stands now.
+use super::dialog_focus::{handled, holder};
+use super::embedded::wheel;
+use super::redraw::{
+    BLUE, GREEN, RED, Shown, arrives_with_no_input, owners_drawn_since, painted, pane, renders,
+    row, seated, shown,
+};
+use super::*;
+use crate::runtime::Touched;
+use gpui_kit::{ScrollHandle, VisualTestContext};
+use std::collections::BTreeSet;
+
+const ROWS: usize = 150;
+
+fn key(at: usize) -> String {
+    format!("row-{at}")
+}
+
+fn over_the_rows() -> Point<Pixels> {
+    point(px(150.), px(200.))
+}
+
+fn rows_with(at: usize, held: wire::Node) -> Vec<wire::Node> {
+    let mut held = Some(held);
+    (0..ROWS)
+        .map(|row_at| match row_at == at {
+            true => held.take().expect("one row is changed"),
+            false => row(&key(row_at), RED, 1),
+        })
+        .collect()
+}
+
+fn all_rows() -> Vec<wire::Node> {
+    (0..ROWS).map(|at| row(&key(at), RED, 1)).collect()
+}
+
+fn scroller(tree: &Entity<ViewTree>, native: &VisualTestContext) -> ScrollHandle {
+    let path = [named_id("page"), named_id("rows")];
+    tree.read_with(native, |tree, _| tree.scrolls[&path[..]].handle.clone())
+}
+
+fn interactive(node: &mut wire::Node) -> &mut wire::Interactivity {
+    let wire::Node::Container(node) = node else {
+        panic!("a container");
+    };
+    node.interactivity.get_or_insert_default()
+}
+
+/// The rows any part of which a scroll from `was` to where the scroller stands now shows, on its
+/// way too.
+fn shown_on_the_way(was: Pixels, handle: &ScrollHandle) -> BTreeSet<String> {
+    let (view, now) = (handle.bounds(), handle.offset().y);
+    let passes = |at: &usize| {
+        let row = handle.bounds_for_item(*at).expect("a row");
+        let top = row.top() + was.min(now);
+        let bottom = row.bottom() + was.max(now);
+        top < view.bottom() && bottom > view.top()
+    };
+    (0..ROWS).filter(passes).map(key).collect()
+}
+
+fn rows_drawn_by(
+    tree: &Entity<ViewTree>,
+    native: &mut VisualTestContext,
+    act: impl FnOnce(&mut VisualTestContext),
+) -> BTreeSet<String> {
+    let before = renders(tree, native);
+    act(native);
+    let drawn = owners_drawn_since(&before, tree, native).into_iter();
+    drawn
+        .filter(|name| name.starts_with("row-") && !name.ends_with("-bar"))
+        .collect()
+}
+
+#[gpui_kit::test]
+fn a_scroll_draws_the_rows_in_sight_and_no_other(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(gpui_kit::init);
+    let (tree, mut native) = seated(pane(all_rows(), Vec::new()), cx);
+    let handle = scroller(&tree, &native);
+    let mut most = 0;
+    for by in [-9., -9., -7.3, -40., 25., -900., 1., 900., -9.] {
+        let was = handle.offset().y;
+        let drawn = rows_drawn_by(&tree, &mut native, |native| {
+            wheel(native, over_the_rows(), by)
+        });
+        assert_eq!(drawn, shown_on_the_way(was, &handle), "scrolled by {by}");
+        if f32::abs(by) < 10. {
+            most = most.max(drawn.len());
+        }
+    }
+    assert!(0 < most && most < ROWS / 5, "{most} rows were drawn");
+}
+
+#[gpui_kit::test]
+fn a_change_out_of_sight_is_drawn_and_its_neighbours_are_not(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(gpui_kit::init);
+    let (tree, mut native) = seated(pane(all_rows(), Vec::new()), cx);
+    wheel(&mut native, over_the_rows(), -9.);
+    let next = pane(rows_with(120, row(&key(120), GREEN, 1)), Vec::new());
+    let drawn = rows_drawn_by(&tree, &mut native, |native| {
+        arrives_with_no_input(&tree, &next, Touched::At(vec![vec![1, 120]]), native)
+    });
+    assert_eq!(drawn, BTreeSet::from([key(120)]));
+}
+
+/// A row that shows outside its own box: a mark above it, and a mark a motion takes further up.
+fn reaching(key: &str, colour: u32) -> wire::Node {
+    let mark = |name: &str, top: f32| {
+        let at = div()
+            .absolute()
+            .left(px(4.))
+            .top(px(top))
+            .w(px(20.))
+            .h(px(4.));
+        container_with_style(
+            &format!("{key}-{name}"),
+            at.bg(rgb(colour)).style().clone(),
+            [],
+        )
+    };
+    let mut rises = mark("rises", -10.);
+    interactive(&mut rises).motion = Some(Box::new(wire::Motion {
+        repeat: Some(wire::Leg {
+            pose: wire::Pose {
+                translate: Some([0., -40.]),
+                ..Default::default()
+            },
+            timing: wire::Timing {
+                duration_ms: 1000,
+                delay_ms: 0,
+                curve: Default::default(),
+            },
+            alternate: false,
+        }),
+        ..Default::default()
+    }));
+    let mut style = div().relative().w_full().h(px(24.)).flex_none();
+    container_with_style(key, style.style().clone(), [mark("mark", -14.), rises])
+}
+
+#[gpui_kit::test]
+fn what_shows_after_a_scroll_is_what_drawing_it_anew_would_show(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(gpui_kit::init);
+    let rows = |changed: Option<(usize, wire::Node)>| {
+        let mut rows: Vec<_> = (0..ROWS).map(|at| reaching(&key(at), BLUE)).collect();
+        if let Some((at, row)) = changed {
+            rows[at] = row;
+        }
+        pane(rows, Vec::new())
+    };
+    let first = rows(None);
+    let (kept, mut keeps) = seated(first.clone(), cx);
+    let (anew, mut draws) = seated(first, cx);
+    let check = |step: &str, keeps: &mut VisualTestContext, draws: &mut VisualTestContext| {
+        draws.update(crate::render::refresh_and_draw);
+        draws.run_until_parked();
+        let [kept, anew]: [Shown; 2] = [shown(keeps), shown(draws)];
+        assert!(!anew.is_empty(), "{step}: nothing is drawn");
+        assert_eq!(kept, anew, "{step}");
+    };
+    let steps = [
+        (None, -9.),
+        (None, -31.),
+        (Some((2, row(&key(2), GREEN, 4))), -8.),
+        (None, 13.),
+        (Some((140, row(&key(140), GREEN, 1))), -1500.),
+        (None, 5.),
+        (None, 700.),
+        (Some((30, row(&key(30), GREEN, 9))), -3.),
+        (None, 2000.),
+        (None, -4000.),
+        (None, 6.),
+    ];
+    for (at, (changed, by)) in steps.into_iter().enumerate() {
+        for (tree, native) in [(&kept, &mut keeps), (&anew, &mut draws)] {
+            if let Some((row_at, row)) = &changed {
+                let next = rows(Some((*row_at, row.clone())));
+                arrives_with_no_input(tree, &next, Touched::Whole, native);
+            }
+            wheel(native, over_the_rows(), by);
+        }
+        check(&format!("step {at}, by {by}"), &mut keeps, &mut draws);
+    }
+}
+
+fn far_and_back(native: &mut VisualTestContext, meanwhile: impl FnOnce(&mut VisualTestContext)) {
+    for by in [-60., -60., -400., -9.] {
+        wheel(native, over_the_rows(), by);
+    }
+    meanwhile(native);
+    for by in [9., 400., 60., 60.] {
+        wheel(native, over_the_rows(), by);
+    }
+}
+
+#[gpui_kit::test]
+fn a_field_scrolled_away_keeps_its_focus_and_takes_what_is_typed(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    let field = area("words", None, "", div().w_full().h(px(30.)).style().clone());
+    let rows = pane(rows_with(1, holding(1, field)), Vec::new());
+    let (tree, mut native) = seated(rows, cx);
+    let handle = scroller(&tree, &native);
+    let at = handle.bounds_for_item(1).expect("the field's row").center();
+    native.simulate_click(at, Default::default());
+    native.simulate_input("ada ");
+    let typed = |native: &mut VisualTestContext| {
+        native.update(|window, cx| {
+            let field = tree.read(cx).fields.values().next().expect("a field");
+            field.presentation(window, cx).value
+        })
+    };
+    far_and_back(&mut native, |native| {
+        native.simulate_input("lovelace");
+        assert_eq!(typed(native), "ada lovelace");
+    });
+    native.simulate_input("!");
+    assert_eq!(typed(&mut native), "ada lovelace!");
+}
+
+#[gpui_kit::test]
+fn a_scroll_in_a_row_is_where_it_was_when_the_row_comes_back(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(gpui_kit::init);
+    let mut inner = div().w_full().h(px(40.)).flex_none();
+    inner.style().overflow.y = Some(gpui_kit::Overflow::Scroll);
+    let tall = |at: usize| {
+        let style = div().w_full().h(px(20.)).flex_none();
+        let colour = if at == 3 { BLUE } else { GREEN };
+        container_with_style(
+            &format!("line-{at}"),
+            style.bg(rgb(colour)).style().clone(),
+            [],
+        )
+    };
+    let mut column = inner.flex().flex_col();
+    let holder = container_with_style(&key(1), column.style().clone(), (0..8).map(tall));
+    let (tree, mut native) = seated(pane(rows_with(1, holder), Vec::new()), cx);
+    let at = scroller(&tree, &native).bounds_for_item(1).expect("a row");
+    wheel(&mut native, at.center(), -60.);
+    assert_eq!(painted(BLUE, &mut native), 1, "the row's own scroll moved");
+    let before = shown(&mut native);
+    far_and_back(&mut native, |native| {
+        assert_eq!(painted(BLUE, native), 0, "the row is out of sight");
+    });
+    assert_eq!(shown(&mut native), before);
+}
+
+#[gpui_kit::test]
+fn a_press_on_a_row_that_was_scrolled_away_ends_with_its_release(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    let mut pressed = row(&key(1), RED, 1);
+    interactive(&mut pressed).on_click = Some(31);
+    let (tree, mut native) = seated(pane(rows_with(1, pressed), Vec::new()), cx);
+    let (events, _subscription) = emitted(&tree, &mut native);
+    let clicks = || {
+        let events = events.borrow();
+        let clicks = events.iter();
+        clicks
+            .filter(|event| matches!(event, wire::Event::Click { .. }))
+            .count()
+    };
+    let at = scroller(&tree, &native).bounds_for_item(1).expect("a row");
+    let at = at.center();
+    native.simulate_mouse_move(at, None, Default::default());
+    native.simulate_mouse_down(at, MouseButton::Left, Default::default());
+    far_and_back(&mut native, |native| {
+        native.simulate_mouse_up(over_the_rows(), MouseButton::Left, Default::default());
+    });
+    native.simulate_mouse_move(at, None, Default::default());
+    native.simulate_mouse_up(at, MouseButton::Left, Default::default());
+    assert_eq!(clicks(), 0, "the press ended out of sight");
+    native.simulate_click(at, Default::default());
+    assert_eq!(clicks(), 1);
+}
+
+#[gpui_kit::test]
+fn a_row_out_of_sight_that_claims_is_scrolled_to(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(gpui_kit::init);
+    let (tree, mut native) = seated(pane(all_rows(), Vec::new()), cx);
+    let handle = scroller(&tree, &native);
+    for (claims, away) in [(120, -9.), (7, 40.), (90, -300.)] {
+        wheel(&mut native, over_the_rows(), away);
+        let mut row = row(&key(claims), GREEN, 1);
+        interactive(&mut row).aria.active_descendant = true;
+        let next = pane(rows_with(claims, row), Vec::new());
+        arrives_with_no_input(&tree, &next, Touched::Whole, &mut native);
+        let row = handle.bounds_for_item(claims).expect("a row") + handle.offset();
+        let view = handle.bounds();
+        assert!(
+            view.top() <= row.top() && row.bottom() <= view.bottom(),
+            "row {claims} stands at {row:?} of {view:?}"
+        );
+        assert_eq!(painted(GREEN, &mut native), 3, "row {claims} is drawn");
+    }
+}
+
+#[gpui_kit::test]
+fn a_tab_to_a_row_out_of_sight_moves_the_list_to_it_or_not_at_all(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use gpui_kit::AppContext as _;
+    cx.update(gpui_kit::init);
+    let mut rows = all_rows();
+    for at in [1, 2] {
+        let style = div().w_full().flex_none().style().clone();
+        let press = handled(&format!("press-{at}"), "Press", at as u64);
+        rows[at] = container_with_style(&key(at), style, [press]);
+    }
+    let window = cx.open_window(size(px(300.), px(400.)), |window, cx| {
+        let tree = cx.new(|_| ViewTree::new(pane(rows, Vec::new())).with_keys_grant(true));
+        gpui_kit::component::Root::new(tree, window, cx)
+    });
+    let tree = window
+        .read_with(cx, |root, _| root.view().clone())
+        .unwrap()
+        .downcast::<ViewTree>()
+        .unwrap();
+    let mut native = VisualTestContext::from_window(window.into(), cx);
+    native.update(crate::render::draw_frame);
+    let first = tree
+        .read_with(&native, |tree, _| tree.view_focus_targets.get(&1).cloned())
+        .expect("the first of them is drawn");
+    native.update(|window, cx| first.focus(window, cx));
+    for by in [-60., -60., -400.] {
+        wheel(&mut native, over_the_rows(), by);
+    }
+    let handle = scroller(&tree, &native);
+    let was = handle.offset().y;
+    assert!(was < px(-500.), "the rows went by, to {was:?}");
+    native.simulate_keystrokes("tab");
+    assert_eq!(
+        holder(&tree, &mut native),
+        Some(2),
+        "the keys went on from there"
+    );
+    let now = handle.offset().y;
+    assert!(
+        now == was || shown_on_the_way(now, &handle).contains(&key(2)),
+        "the list went from {was:?} to {now:?}"
+    );
+}
+
+#[gpui_kit::test]
+fn words_selected_as_the_rows_scroll_are_those_between_its_ends(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(gpui_kit::init);
+    let line = |at: usize| {
+        let line = super::selection::paragraph(&format!("line-{at}"), &format!("word{at}"));
+        container_with_style(&key(at), div().w_full().flex_none().style().clone(), [line])
+    };
+    let (tree, mut native) = seated(pane((0..ROWS).map(line).collect(), Vec::new()), cx);
+    let handle = scroller(&tree, &native);
+    let line_at = |at: usize, handle: &ScrollHandle| {
+        let row = handle.bounds_for_item(at).expect("a row") + handle.offset();
+        point(row.left() + px(1.), row.center().y)
+    };
+    wheel(&mut native, over_the_rows(), -900.);
+    let from = line_at(50, &handle);
+    native.simulate_mouse_move(from, None, Default::default());
+    native.simulate_mouse_down(from, MouseButton::Left, Default::default());
+    for by in [-300., -9., 1100., -9.] {
+        wheel(&mut native, over_the_rows(), by);
+    }
+    let to = line_at(12, &handle);
+    native.simulate_mouse_move(to, Some(MouseButton::Left), Default::default());
+    native.run_until_parked();
+    native.simulate_mouse_up(to, MouseButton::Left, Default::default());
+    let copied = native.update(crate::render::pointer::selected_text);
+    let expected: Vec<_> = (12..50).map(|at| format!("word{at}")).collect();
+    assert_eq!(copied.split_whitespace().collect::<Vec<_>>(), expected);
+}
+
+#[gpui_kit::test]
+fn a_reader_is_told_where_each_row_is_after_a_scroll(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(gpui_kit::init);
+    let named = |at: usize| {
+        let mut row = row(&key(at), RED, 1);
+        let interactivity = interactive(&mut row);
+        interactivity.role = Some(gpui_kit::Role::ListItem);
+        interactivity.aria.label = Some(key(at).into());
+        row
+    };
+    let first = pane((0..ROWS).map(named).collect(), Vec::new());
+    let (_kept, mut keeps) = seated(first.clone(), cx);
+    let (_anew, mut draws) = seated(first, cx);
+    for native in [&mut keeps, &mut draws] {
+        native.update(|window, _| window.simulate_a11y());
+        native.run_until_parked();
+    }
+    let told = |native: &mut VisualTestContext| {
+        let json = native.update(|window, _| window.debug_a11y_tree_json());
+        let tree: serde_json::Value = serde_json::from_str(&json.expect("a tree")).unwrap();
+        let nodes = tree["nodes"].as_object().unwrap().values();
+        let mut told: Vec<_> = nodes
+            .map(|node| {
+                (
+                    node["aria"]["label"].to_string(),
+                    node["bounds"].to_string(),
+                )
+            })
+            .collect();
+        told.sort();
+        told
+    };
+    for by in [-9., -7.3, -900., 13., 400.] {
+        for native in [&mut keeps, &mut draws] {
+            wheel(native, over_the_rows(), by);
+        }
+        draws.update(crate::render::refresh_and_draw);
+        let (kept, anew) = (told(&mut keeps), told(&mut draws));
+        assert_eq!(
+            kept.iter().filter(|(row, _)| row.contains("row-")).count(),
+            ROWS
+        );
+        assert_eq!(kept, anew, "scrolled by {by}");
+    }
+}
+
+#[gpui_kit::test]
+fn a_scroll_by_part_of_a_pixel_slides_no_row(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(gpui_kit::init);
+    let slides = |at: usize| {
+        let mut row = row(&key(at), RED, 1);
+        interactive(&mut row).motion = Some(Box::new(wire::Motion {
+            layout: Some(wire::Timing {
+                duration_ms: 200,
+                delay_ms: 0,
+                curve: Default::default(),
+            }),
+            ..Default::default()
+        }));
+        row
+    };
+    let (tree, mut native) = seated(pane((0..ROWS).map(slides).collect(), Vec::new()), cx);
+    let frames_to_rest = |native: &mut VisualTestContext| {
+        (0..100)
+            .take_while(|_| {
+                let clock = native.executor();
+                clock.advance_clock(std::time::Duration::from_millis(10));
+                native.run_until_parked();
+                native.simulate_scheduled_frame()
+            })
+            .count()
+    };
+    let opening = frames_to_rest(&mut native);
+    assert!(opening < 100, "the pane never comes to rest");
+    for by in [-9., -7.3, -0.4, 5.8] {
+        wheel(&mut native, over_the_rows(), by);
+        let drawn = rows_drawn_by(&tree, &mut native, |native| {
+            assert!(frames_to_rest(native) < 100, "{by}: the rows never rest");
+        });
+        assert_eq!(drawn, BTreeSet::new(), "scrolled by {by}");
+    }
+}
+
+fn holding(at: usize, held: wire::Node) -> wire::Node {
+    container_with_style(&key(at), div().w_full().flex_none().style().clone(), [held])
+}
+
+#[gpui_kit::test]
+fn the_row_that_is_typed_into_goes_with_each_scroll(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(gpui_kit::init);
+    let field = area("words", None, "", div().w_full().h(px(30.)).style().clone());
+    let rows = pane(rows_with(1, holding(1, field)), Vec::new());
+    let (tree, mut native) = seated(rows, cx);
+    let handle = scroller(&tree, &native);
+    let at = handle.bounds_for_item(1).expect("the field's row").center();
+    native.simulate_click(at, Default::default());
+    native.run_until_parked();
+    for by in [-60., -60., -400., -9., -300., 9.] {
+        let was = handle.offset().y;
+        let drawn = rows_drawn_by(&tree, &mut native, |native| {
+            wheel(native, over_the_rows(), by)
+        });
+        let mut expected = shown_on_the_way(was, &handle);
+        expected.insert(key(1));
+        assert_eq!(drawn, expected, "scrolled by {by}");
+    }
+}
+
+fn press_enter(native: &mut VisualTestContext) {
+    native.update(|window, cx| {
+        let keystroke = Keystroke::parse("enter").unwrap();
+        window.dispatch_keystroke(keystroke.clone(), cx);
+        let released = gpui_kit::KeyUpEvent { keystroke };
+        window.dispatch_event(gpui_kit::PlatformInput::KeyUp(released), cx);
+    });
+}
+
+fn press_as_a_reader(native: &mut VisualTestContext) {
+    use gpui_kit::accesskit::{Action, ActionRequest, NodeId, TreeId};
+    native.update(|window, cx| {
+        let json = window.debug_a11y_tree_json().expect("a tree");
+        let tree: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let mut nodes = tree["nodes"].as_object().unwrap().values();
+        let button = nodes.find(|node| node["aria"]["label"] == "Press");
+        let id = button.expect("the button is told")["accesskit_id"].as_str();
+        let press = ActionRequest {
+            action: Action::Click,
+            target_tree: TreeId::ROOT,
+            target_node: NodeId(id.unwrap().parse().unwrap()),
+            data: None,
+        };
+        window.simulate_a11y_action(press, cx);
+    });
+}
+
+#[gpui_kit::test]
+fn a_press_that_no_pointer_made_tells_where_the_button_is_now(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(gpui_kit::init);
+    for press in [press_enter, press_as_a_reader] {
+        let mut pressed = button("press", "Press");
+        interactive(&mut pressed).on_click = Some(31);
+        let rows = pane(rows_with(1, holding(1, pressed)), Vec::new());
+        let (tree, mut native) = seated(rows, cx);
+        let (events, _subscription) = emitted(&tree, &mut native);
+        native.update(|window, _| window.simulate_a11y());
+        native.run_until_parked();
+        native.update(|window, cx| {
+            window.focus_next(cx);
+            crate::render::draw_frame(window, cx);
+        });
+        let told = |native: &mut VisualTestContext| {
+            events.borrow_mut().clear();
+            press(native);
+            native.run_until_parked();
+            let events = events.borrow();
+            let clicks: Vec<_> = (events.iter())
+                .filter(|event| matches!(event, wire::Event::Click { .. }))
+                .map(|event| format!("{event:?}"))
+                .collect();
+            assert_eq!(clicks.len(), 1, "one press");
+            clicks
+        };
+        let in_sight = told(&mut native);
+        for by in [-60., -60., -400.] {
+            wheel(&mut native, over_the_rows(), by);
+        }
+        let away = told(&mut native);
+        native.update(crate::render::refresh_and_draw);
+        assert_eq!(away, told(&mut native), "as drawn anew where it is");
+        assert_ne!(away, in_sight, "the row went by");
+    }
+}
+
+#[gpui_kit::test]
+fn a_mark_with_no_height_hears_that_it_came_in_sight(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(gpui_kit::init);
+    let wide = || crate::render::test_style(div().w_full().style().clone());
+    let mark = wire::Node::Sensor {
+        id: named_id("mark"),
+        on_bounds: Some(41),
+        style: wide(),
+        child: Box::new(container_with_style(
+            "nothing",
+            div().w_full().style().clone(),
+            [],
+        )),
+    };
+    let rows = pane(rows_with(100, holding(100, mark)), Vec::new());
+    let (tree, mut native) = seated(rows, cx);
+    let (events, _subscription) = emitted(&tree, &mut native);
+    let heard = |events: &[wire::Event]| {
+        let told = events.iter();
+        told.filter(|event| matches!(event, wire::Event::Bounds { handler: 41, .. }))
+            .count()
+    };
+    for by in [-9., -60.] {
+        wheel(&mut native, over_the_rows(), by);
+    }
+    assert_eq!(heard(&events.borrow()), 0, "it is out of sight");
+    let handle = scroller(&tree, &native);
+    let at = handle.bounds_for_item(100).expect("a row") + handle.offset();
+    assert_eq!(at.size.height, px(0.));
+    let by = over_the_rows().y - at.top();
+    wheel(&mut native, over_the_rows(), f32::from(by));
+    assert_eq!(heard(&events.borrow()), 1);
+}
+
+#[cfg(feature = "door")]
+#[gpui_kit::test]
+fn the_door_presses_and_types_in_rows_out_of_sight(cx: &mut gpui_kit::TestAppContext) {
+    use crate::ax::{inspect::Ask, tests::asked};
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::ax::natives::serve(cx);
+    });
+    let mut rows = all_rows();
+    for at in [1, 120] {
+        let mut press = button(&format!("press-{at}"), "Press");
+        interactive(&mut press).on_click = Some(at as u32);
+        rows[at] = holding(at, press);
+    }
+    let field = area("words", None, "", div().w_full().h(px(30.)).style().clone());
+    rows[60] = holding(60, field);
+    let (tree, mut native) = seated(pane(rows, Vec::new()), cx);
+    let (events, _subscription) = emitted(&tree, &mut native);
+    for by in [-60., -60., -400.] {
+        wheel(&mut native, over_the_rows(), by);
+    }
+    let window = native.update(|window, _| window.window_handle());
+    let seat = || (window, "tasks", tree.clone());
+    for at in [120, 1] {
+        let press = serde_json::json!({ "id": format!("press-{at}") });
+        let press = Ask::Press(serde_json::from_value(press).unwrap());
+        let (status, words) = asked(press, seat(), cx);
+        assert_eq!(status, 200, "row {at}: {words}");
+        let pressed = std::mem::take(&mut *events.borrow_mut()).into_iter();
+        let pressed: Vec<_> = pressed
+            .filter_map(|event| match event {
+                wire::Event::Click { handler, .. } => Some(handler),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(pressed, [at as u32]);
+    }
+    let words = serde_json::json!({ "id": "words", "text": "ada" });
+    let typed = Ask::Type(serde_json::from_value(words).unwrap());
+    let (status, words) = asked(typed, seat(), cx);
+    assert_eq!(status, 200, "{words}");
+    let written = native.update(|window, cx| {
+        let field = tree.read(cx).fields.values().next().expect("a field");
+        field.presentation(window, cx).value
+    });
+    assert_eq!(written, "ada");
+}

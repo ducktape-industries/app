@@ -444,12 +444,15 @@ async fn scroll(door: &Door<'_>, scroll: Scroll, cx: &mut AsyncApp) -> Reply {
         let place = target(door, &scroll.id, cx)?;
         let drawn = shown_of(&place, cx)
             .ok_or_else(|| refused((409, format!("{} is not drawn", scroll.id))))?;
-        let at = drawn
+        let (at, height) = drawn
             .window
-            .update(cx, |_, window, _| drawn.aim(&scroll.id, window))
+            .update(cx, |_, window, _| {
+                let at = drawn.aim(&scroll.id, window)?;
+                Ok((at, drawn.visible(window).size.height))
+            })
             .map_err(|_| missing(&scroll.id))?
             .map_err(refused)?;
-        Ok((drawn.window, at, drawn.visible().size.height))
+        Ok((drawn.window, at, height))
     });
     let (window, at, height) = match aimed {
         Ok(aimed) => aimed,
@@ -500,8 +503,13 @@ async fn into_view(door: &Door<'_>, id: &str, cx: &mut AsyncApp) -> Result<(), R
         let Some(drawn) = drawn else {
             return Ok(());
         };
-        let by = drawn.toward();
-        let area = drawn.area();
+        let (by, area) = cx
+            .update(|cx| {
+                (drawn.window).update(cx, |_, window, _| {
+                    (drawn.toward(window), drawn.area(window))
+                })
+            })
+            .map_err(|_| missing(id))?;
         let there = by.x == Pixels::ZERO && by.y == Pixels::ZERO;
         if there || shown_before.is_some_and(|before| area <= before) {
             return match there || area > 0. {

@@ -2135,7 +2135,7 @@ mod tests {
                 .borrow()
                 .shown
                 .clone();
-            shown::wheel(below.mask.center(), below.toward(), window, cx);
+            shown::wheel(below.mask.center(), below.toward(window), window, cx);
             let press = tests::native(None, press, window, cx);
             natives::press(&press, "click", window, cx).unwrap_or_else(|(_, why)| panic!("{why}"));
         });

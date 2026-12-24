@@ -137,6 +137,7 @@ impl Element for Slot {
     ) {
         match &self.floating {
             Some(floating) => {
+                window.draw_on_each_scroll();
                 *floating.place.borrow_mut() = Some(Place {
                     bounds,
                     mask: window.content_mask(),

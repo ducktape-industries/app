@@ -166,7 +166,7 @@ pub(in crate::shell) fn natives(
             if drawn.shown.window != here {
                 return None;
             }
-            let bounds = drawn.shown.bounds;
+            let bounds = drawn.shown.bounds(window);
             let at = |pixels: gpui_kit::Pixels| f32::from(pixels).round() as i32;
             let mut node = serde_json::json!({
                 "keys": drawn.holds_keys(window, cx),

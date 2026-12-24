@@ -425,19 +425,20 @@ impl ViewTree {
             let at = PressedAt::default();
             self.pressed_at = Some(at.clone());
             let tree = cx.entity().downgrade();
-            element = element.on_a11y_action(gpui_kit::AccessibleAction::Click, move |_, _, cx| {
-                let click = gpui_kit::ClickEvent::Keyboard(gpui_kit::KeyboardClickEvent {
-                    button: gpui_kit::KeyboardButton::Enter,
-                    bounds: at.get(),
-                });
-                let _ = tree.update(cx, |this, cx| {
-                    this.activate();
-                    cx.emit(wire::Event::Click {
-                        handler,
-                        event: (&super::gpui_of::view::click(&click)).into(),
+            element =
+                element.on_a11y_action(gpui_kit::AccessibleAction::Click, move |_, window, cx| {
+                    let click = gpui_kit::ClickEvent::Keyboard(gpui_kit::KeyboardClickEvent {
+                        button: gpui_kit::KeyboardButton::Enter,
+                        bounds: at.get().map_or_else(Bounds::default, |at| at.now(window)),
+                    });
+                    let _ = tree.update(cx, |this, cx| {
+                        this.activate();
+                        cx.emit(wire::Event::Click {
+                            handler,
+                            event: (&super::gpui_of::view::click(&click)).into(),
+                        });
                     });
                 });
-            });
         }
         if let Some(handler) = interactivity.on_click {
             let consumes = interactivity.consumes_click;
@@ -502,7 +503,7 @@ impl ViewTree {
 #[cfg(test)]
 mod view_aria_tests;
 
-pub(super) type PressedAt = std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>;
+pub(super) type PressedAt = std::rc::Rc<std::cell::Cell<Option<gpui_kit::DrawnBounds>>>;
 
 pub(super) struct Measured {
     pub element: AnyElement,
@@ -540,7 +541,7 @@ impl Element for Measured {
         window: &mut Window,
         cx: &mut App,
     ) {
-        self.at.set(bounds);
+        self.at.set(Some(window.drawn_bounds(bounds)));
         self.element.prepaint(window, cx);
     }
 

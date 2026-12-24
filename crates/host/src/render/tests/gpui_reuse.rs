@@ -2,9 +2,10 @@
 //! drawing would have been: `vendor/gpui`'s own rules, which the owners of a view's tree stand on.
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, AnyView, App, AvailableSpace, Context, Entity, FocusHandle, Hsla, MouseButton,
-    Role, SharedString, StyledText, TestAppContext, TextLayout, TextRun, VisualTestContext, Window,
-    black, blue, canvas, deferred, div, green, point, px, red, size,
+    AnyElement, AnyView, App, AvailableSpace, BoxShadow, Context, DrawnBounds, Entity, FocusHandle,
+    Hsla, MouseButton, Role, ScrollHandle, SharedString, StyledText, TestAppContext, TextLayout,
+    TextRun, VisualTestContext, Window, black, blue, canvas, deferred, div, green, point, px, red,
+    size,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
@@ -979,4 +980,380 @@ fn the_accessibility_tree_holds_a_view_that_was_reused(cx: &mut TestAppContext) 
     let [list_before, held @ ..] = before;
     let [list_now, held_now @ ..] = renders([&list, &card, &over], &native);
     assert_eq!((list_now, held_now), (list_before + 1, held));
+}
+
+/// A window of 400 by 400 that scrolls `row`, laid 500 down.
+struct Scrolls {
+    root: Entity<Piece>,
+    handle: ScrollHandle,
+    above: Rc<Cell<f32>>,
+    height: Rc<Cell<f32>>,
+}
+
+impl Scrolls {
+    fn over(row: &Entity<Piece>, cx: &mut TestAppContext) -> Self {
+        let handle = ScrollHandle::new();
+        let [above, height] = [500., 400.].map(|side| Rc::new(Cell::new(side)));
+        let (row, tracks) = (row.clone(), handle.clone());
+        let (laid, high) = (above.clone(), height.clone());
+        let root = piece(cx, move |_, _| {
+            let rows = column()
+                .child(boxed(10., laid.get()))
+                .child(row.clone().retained())
+                .child(boxed(10., 3000.));
+            div()
+                .id("view")
+                .w_full()
+                .h(px(high.get()))
+                .overflow_y_scroll()
+                .track_scroll(&tracks)
+                .child(rows)
+        });
+        Self {
+            root,
+            handle,
+            above,
+            height,
+        }
+    }
+
+    fn to(&self, down: f32, native: &mut VisualTestContext) {
+        self.handle.set_offset(point(px(0.), px(-down)));
+        change(&self.root, native);
+    }
+}
+
+#[gpui_kit::test]
+fn a_view_out_of_sight_draws_as_it_leaves_and_once_any_of_it_is_seen(cx: &mut TestAppContext) {
+    let row = piece(cx, |_, _| {
+        let shadow = BoxShadow {
+            color: blue(),
+            offset: point(px(0.), px(0.)),
+            blur_radius: px(0.),
+            spread_radius: px(30.),
+            inset: false,
+        };
+        boxed(100., 20.).bg(red()).shadow(vec![shadow])
+    });
+    let scrolls = Scrolls::over(&row, cx);
+    let mut native = open(&scrolls.root, cx);
+    for (to, drawn, why) in [
+        (10., 1, "it stays out of sight"),
+        (69., 1, "its shadow stays out of sight"),
+        (80., 2, "its shadow is in sight"),
+        (60., 3, "it has just left"),
+        (50., 3, "it stays away"),
+        (1000., 4, "it passed through sight"),
+        (1100., 4, "it stays away on the other side"),
+        (400., 5, "it is in sight"),
+    ] {
+        scrolls.to(to, &mut native);
+        assert_eq!(renders([&row], &native), [drawn], "{to}: {why}");
+    }
+    let tops = tops_and_opacities_painted_in(red(), &mut native);
+    assert_eq!(tops, [(100., 1.)]);
+}
+
+#[gpui_kit::test]
+fn a_view_out_of_sight_draws_when_more_than_a_scroll_moved_it(cx: &mut TestAppContext) {
+    let row = piece(cx, |_, _| boxed(100., 20.).bg(red()));
+    let scrolls = Scrolls::over(&row, cx);
+    let mut native = open(&scrolls.root, cx);
+    scrolls.to(10., &mut native);
+    assert_eq!(renders([&row], &native), [1]);
+    scrolls.above.set(520.);
+    scrolls.to(20., &mut native);
+    assert_eq!(renders([&row], &native), [2], "it is laid elsewhere");
+    scrolls.height.set(380.);
+    scrolls.to(30., &mut native);
+    assert_eq!(renders([&row], &native), [3], "less of the window shows it");
+    change(&row, &mut native);
+    assert_eq!(renders([&row], &native), [4], "it changed");
+}
+
+#[gpui_kit::test]
+fn a_view_out_of_sight_draws_while_a_hitbox_of_it_is_in_sight(cx: &mut TestAppContext) {
+    let row = piece(cx, |_, _| {
+        let handle = canvas(
+            |bounds, window, _| {
+                let over = point(px(0.), px(30.));
+                let reached = gpui_kit::Bounds::new(bounds.origin - over, bounds.size);
+                window.insert_hitbox(reached, gpui_kit::HitboxBehavior::Normal)
+            },
+            |_, _, _, _| {},
+        );
+        boxed(100., 20.).child(handle.size_full())
+    });
+    let scrolls = Scrolls::over(&row, cx);
+    let mut native = open(&scrolls.root, cx);
+    for (to, drawn, why) in [
+        (60., 1, "its hitbox stays out of sight"),
+        (80., 2, "its hitbox is in sight"),
+        (85., 3, "its hitbox moves in sight"),
+        (60., 4, "its hitbox has just left"),
+        (50., 4, "it stays away"),
+    ] {
+        scrolls.to(to, &mut native);
+        assert_eq!(renders([&row], &native), [drawn], "{to}: {why}");
+    }
+}
+
+#[gpui_kit::test]
+fn a_view_out_of_sight_draws_while_letters_that_hang_out_of_it_are_in_sight(
+    cx: &mut TestAppContext,
+) {
+    let row = piece(cx, |_, _| {
+        let hangs = div().absolute().bottom_0().text_size(px(20.));
+        boxed(100., 20.)
+            .relative()
+            .child(hangs.line_height(px(4.)).child("ada"))
+    });
+    let scrolls = Scrolls::over(&row, cx);
+    let mut native = open(&scrolls.root, cx);
+    for (to, drawn, why) in [
+        (
+            560.,
+            2,
+            "it passed through sight, and its letters are above the view",
+        ),
+        (535., 2, "they stay above it"),
+        (523., 3, "they hang into the view, and the row does not"),
+    ] {
+        scrolls.to(to, &mut native);
+        assert_eq!(renders([&row], &native), [drawn], "{to}: {why}");
+    }
+}
+
+#[gpui_kit::test]
+fn a_view_out_of_sight_draws_when_the_keys_come_to_it_or_leave(cx: &mut TestAppContext) {
+    let [around, within] = handles(cx);
+    let square = keyed(&within, cx);
+    let (held, handle) = (square.clone(), around.clone());
+    let row = piece(cx, move |window, _| {
+        let color = if handle.is_focused(window) {
+            green()
+        } else {
+            black()
+        };
+        boxed(100., 20.)
+            .bg(color)
+            .track_focus(&handle)
+            .child(held.clone().retained())
+    });
+    let scrolls = Scrolls::over(&row, cx);
+    let mut native = open(&scrolls.root, cx);
+    for (to, handle, drawn, why) in [
+        (10., &around, [2, 1], "the keys came to it"),
+        (20., &within, [3, 2], "they went to the view in it"),
+        (30., &around, [4, 3], "they came back"),
+    ] {
+        scrolls.to(to, &mut native);
+        give_the_keys_to(handle, &mut native);
+        assert_eq!(renders([&row, &square], &native), drawn, "{to}: {why}");
+    }
+}
+
+#[gpui_kit::test]
+fn what_a_view_out_of_sight_deferred_goes_where_a_scroll_takes_it(cx: &mut TestAppContext) {
+    let row = piece(cx, |_, _| {
+        let over = div().absolute().top(px(-200.)).size(px(10.)).bg(blue());
+        boxed(100., 20.).relative().child(deferred(over))
+    });
+    let scrolls = Scrolls::over(&row, cx);
+    let mut native = open(&scrolls.root, cx);
+    for to in [0., 10., 30.] {
+        scrolls.to(to, &mut native);
+        let tops = tops_and_opacities_painted_in(blue(), &mut native);
+        assert_eq!(tops, [(300. - to, 1.)]);
+    }
+}
+
+fn tops_told(native: &mut VisualTestContext) -> Vec<(String, f64)> {
+    let (json, scale) = native.update(|window, _| {
+        let json = window.debug_a11y_tree_json().expect("a tree");
+        (json, f64::from(window.scale_factor()))
+    });
+    let tree: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let nodes = tree["nodes"].as_object().unwrap().values();
+    let mut told: Vec<_> = nodes
+        .filter_map(|node| {
+            let role = node["aria"]["role"].as_str()?.to_owned();
+            Some((role, node["bounds"][1].as_f64()? / scale))
+        })
+        .filter(|(role, _)| role.starts_with("List"))
+        .collect();
+    told.sort_by(|one, other| one.0.cmp(&other.0));
+    told
+}
+
+#[gpui_kit::test]
+fn a_reader_is_told_where_a_scroll_has_what_was_not_drawn(cx: &mut TestAppContext) {
+    let row = piece(cx, |_, _| boxed(100., 20.).id("row").role(Role::ListItem));
+    let held = row.clone();
+    let list = piece(cx, move |_, _| {
+        let above = boxed(10., 40.);
+        let list = column().id("list").role(Role::List);
+        list.child(above).child(held.clone().retained())
+    });
+    let scrolls = Scrolls::over(&list, cx);
+    let mut native = open(&scrolls.root, cx);
+    native.update(|window, _| window.simulate_a11y());
+    native.run_until_parked();
+    let before = renders([&row], &native);
+    for (to, list_changes) in [
+        (10., false),
+        (25., false),
+        (25., true),
+        (30., true),
+        (42., false),
+        (10., true),
+        (0., false),
+        (0., true),
+    ] {
+        if list_changes {
+            list.update(&mut native, |_, cx| cx.notify());
+        }
+        scrolls.to(to, &mut native);
+        let at = 500. - f64::from(to);
+        let expected = [("List".to_owned(), at), ("ListItem".to_owned(), at + 40.)];
+        assert_eq!(tops_told(&mut native), expected, "at {to}, {list_changes}");
+    }
+    assert_eq!(renders([&row], &native), before);
+}
+
+#[gpui_kit::test]
+fn a_view_with_no_area_draws_once_it_comes_in_sight(cx: &mut TestAppContext) {
+    let row = piece(cx, |_, _| boxed(100., 0.));
+    let scrolls = Scrolls::over(&row, cx);
+    let mut native = open(&scrolls.root, cx);
+    for (to, drawn, why) in [
+        (60., 1, "it stays out of sight"),
+        (150., 2, "it is in sight"),
+        (60., 3, "it has just left"),
+        (50., 3, "it stays away"),
+        (1000., 4, "it passed through sight"),
+        (1100., 4, "it stays away on the other side"),
+    ] {
+        scrolls.to(to, &mut native);
+        assert_eq!(renders([&row], &native), [drawn], "{to}: {why}");
+    }
+}
+
+#[gpui_kit::test]
+fn a_view_that_something_outside_it_goes_by_draws_on_each_scroll(cx: &mut TestAppContext) {
+    let row = piece(cx, |_, _| {
+        let followed = canvas(|_, window, _| window.draw_on_each_scroll(), |_, _, _, _| {});
+        boxed(100., 20.).child(followed)
+    });
+    let [held, beside] = [row.clone(), piece(cx, |_, _| boxed(100., 20.))];
+    let next = beside.clone();
+    let list = piece(cx, move |_, _| {
+        column()
+            .child(held.clone().retained())
+            .child(next.clone().retained())
+    });
+    let scrolls = Scrolls::over(&list, cx);
+    let mut native = open(&scrolls.root, cx);
+    for (to, drawn) in [(10., 2), (30., 3), (30., 3), (20., 4)] {
+        scrolls.to(to, &mut native);
+        let drawn = [drawn, drawn, 1];
+        assert_eq!(renders([&list, &row, &beside], &native), drawn, "at {to}");
+    }
+}
+
+type Kept = Rc<Cell<Option<DrawnBounds>>>;
+
+fn keeps_its_place(at: &Kept) -> gpui_kit::Div {
+    let at = at.clone();
+    let keeps = canvas(
+        move |bounds, window, _| at.set(Some(window.drawn_bounds(bounds))),
+        |_, _, _, _| {},
+    );
+    boxed(100., 20.).child(keeps.size_full())
+}
+
+#[gpui_kit::test]
+fn a_place_kept_from_a_drawing_tells_where_a_scroll_has_it_now(cx: &mut TestAppContext) {
+    let kept: [Kept; 2] = Default::default();
+    let [in_the_row, in_the_list] = kept.clone();
+    let row = piece(cx, move |_, _| keeps_its_place(&in_the_row));
+    let held = row.clone();
+    let list = piece(cx, move |_, _| {
+        column()
+            .child(held.clone().retained())
+            .child(keeps_its_place(&in_the_list))
+    });
+    let scrolls = Scrolls::over(&list, cx);
+    let tops = {
+        let kept = kept.clone();
+        move |window: &Window| {
+            kept.each_ref()
+                .map(|at| at.get().unwrap().now(window).top())
+        }
+    };
+    let as_it_draws: Rc<Cell<_>> = Default::default();
+    let root = {
+        let (told, asks, scrolls) = (as_it_draws.clone(), tops.clone(), scrolls.root.clone());
+        piece(cx, move |_, _| {
+            let (told, asks) = (told.clone(), asks.clone());
+            let after = canvas(move |_, window, _| told.set(asks(window)), |_, _, _, _| {});
+            div().size_full().child(scrolls.clone()).child(after)
+        })
+    };
+    let mut native = open(&root, cx);
+    let before = renders([&row], &native);
+    for (to, list_changes) in [
+        (10., false),
+        (25., false),
+        (25., true),
+        (30., true),
+        (42., false),
+        (10., true),
+        (0., false),
+        (0., true),
+    ] {
+        if list_changes {
+            list.update(&mut native, |_, cx| cx.notify());
+        }
+        scrolls.to(to, &mut native);
+        let expected = [500. - to, 520. - to].map(px);
+        let shown = native.update(|window, _| tops(window));
+        assert_eq!(shown, expected, "at {to}, {list_changes}");
+        assert_eq!(
+            as_it_draws.get(),
+            expected,
+            "at {to}, as the frame is drawn"
+        );
+    }
+    assert_eq!(renders([&row], &native), before);
+}
+
+#[gpui_kit::test]
+fn a_drag_whose_press_was_scrolled_away_begins_from_where_the_view_is_now(cx: &mut TestAppContext) {
+    let held: Rc<Cell<Option<gpui_kit::Point<gpui_kit::Pixels>>>> = Default::default();
+    let told = held.clone();
+    let row = piece(cx, move |_, _| {
+        let told = told.clone();
+        let dragged = boxed(100., 20.).id("row");
+        dragged.on_drag((), move |_, at, _, cx| {
+            told.set(Some(at));
+            cx.new(|_| Piece {
+                renders: 0,
+                draw: Rc::new(|_, _| div().into_any_element()),
+            })
+        })
+    });
+    let scrolls = Scrolls::over(&row, cx);
+    let mut native = open(&scrolls.root, cx);
+    scrolls.to(300., &mut native);
+    let pressed = point(px(10.), px(205.));
+    native.simulate_mouse_move(pressed, None, Default::default());
+    native.simulate_mouse_down(pressed, MouseButton::Left, Default::default());
+    scrolls.to(1000., &mut native);
+    let [left] = renders([&row], &native);
+    scrolls.to(1100., &mut native);
+    assert_eq!(renders([&row], &native), [left], "it is not drawn there");
+    let moved = point(px(10.), px(250.));
+    native.simulate_mouse_move(moved, MouseButton::Left, Default::default());
+    assert_eq!(held.get(), Some(point(px(10.), px(850.))));
 }

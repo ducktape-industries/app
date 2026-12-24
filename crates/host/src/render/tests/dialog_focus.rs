@@ -1,7 +1,7 @@
 //! A view dialog gives the keyboard back to what opened it (AX-120).
 use super::*;
 
-fn handled(key: &str, name: &str, handle: u64) -> wire::Node {
+pub(super) fn handled(key: &str, name: &str, handle: u64) -> wire::Node {
     let mut node = button(key, name);
     if let wire::Node::Container(view_wire::ContainerNode { interactivity, .. }) = &mut node {
         let interactivity = interactivity.get_or_insert_default();
@@ -106,7 +106,7 @@ fn a_dialog_takes_no_keys_without_the_grant(cx: &mut gpui_kit::TestAppContext) {
     );
 }
 
-fn holder(
+pub(super) fn holder(
     tree: &gpui_kit::Entity<ViewTree>,
     native: &mut gpui_kit::VisualTestContext,
 ) -> Option<u64> {

@@ -51,7 +51,7 @@
 
 use crate::{
     Action, ActionRegistry, App, DispatchPhase, EntityId, FocusId, KeyBinding, KeyContext, Keymap,
-    Keystroke, ModifiersChangedEvent, Window,
+    Keystroke, ModifiersChangedEvent, Pixels, Point, Window,
 };
 use gpui_util::collections::FxHashMap;
 use smallvec::SmallVec;
@@ -87,6 +87,8 @@ pub(crate) struct DispatchNode {
     pub context: Option<KeyContext>,
     pub focus_id: Option<FocusId>,
     view_id: Option<EntityId>,
+    /// How far scrolls have taken the view since it was drawn.
+    scrolled: Point<Pixels>,
     parent: Option<DispatchNodeId>,
 }
 
@@ -243,7 +245,17 @@ impl DispatchTree {
         self.node_stack.pop();
     }
 
-    fn move_node(&mut self, source: &mut DispatchNode) {
+    /// Says of the view at the active node how far scrolls have taken it since it was drawn.
+    pub fn set_scrolled(&mut self, scrolled: Point<Pixels>) {
+        self.active_node().scrolled = scrolled;
+    }
+
+    pub fn scrolled(&self, view_id: EntityId) -> Option<Point<Pixels>> {
+        let node_id = self.view_node_ids.get(&view_id)?;
+        Some(self.nodes[node_id.0].scrolled)
+    }
+
+    fn move_node(&mut self, source: &mut DispatchNode, scrolled: Point<Pixels>) {
         self.push_node();
         if let Some(context) = source.context.clone() {
             self.set_key_context(context);
@@ -256,6 +268,7 @@ impl DispatchTree {
         }
 
         let target = self.active_node();
+        target.scrolled = source.scrolled + scrolled;
         target.key_listeners = mem::take(&mut source.key_listeners);
         target.action_listeners = mem::take(&mut source.action_listeners);
         target.modifiers_changed_listeners = mem::take(&mut source.modifiers_changed_listeners);
@@ -271,6 +284,7 @@ impl DispatchTree {
         old_range: Range<usize>,
         source: &mut Self,
         focus: Option<FocusId>,
+        scrolled: Point<Pixels>,
     ) -> ReusedSubtree {
         let new_range = self.nodes.len()..self.nodes.len() + old_range.len();
 
@@ -297,7 +311,7 @@ impl DispatchTree {
             if source_node.focus_id.is_some() && source_node.focus_id == focus {
                 contains_focus = true;
             }
-            self.move_node(source_node);
+            self.move_node(source_node, scrolled);
         }
 
         while !source_stack.is_empty() {

@@ -27,7 +27,7 @@ mod measure;
 pub mod natives;
 pub mod shown;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod tree;
 
 use actions::{current, drag_by_id, perform, press_keys, read, shortcuts, type_text};

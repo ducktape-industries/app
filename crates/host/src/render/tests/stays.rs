@@ -1,6 +1,7 @@
 //! What stays at a scroller's top while the rest goes on under it, and the title row that goes up
 //! into the bar a shell keeps, by how far the page stands from its start and by nothing else.
 use super::axis_lock::finger;
+use super::redraw::{owners_drawn_since, renders};
 use super::*;
 use crate::render::{Bar, Risen};
 use gpui_kit::TouchPhase::{Ended, Moved, Started};
@@ -292,6 +293,35 @@ fn a_strip_that_stays_covers_what_goes_on_under_it(cx: &mut gpui_kit::TestAppCon
     assert_eq!(presses.get(), 0, "the row is under the strip there");
     press(&mut desk, 54.);
     assert_eq!(presses.get(), 1, "and in sight here");
+    desk.done();
+}
+
+#[gpui_kit::test]
+fn a_scroll_under_what_stays_draws_the_rows_in_sight_and_no_other(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    const ROWS: usize = 60;
+    let mut desk = shown(cx, Some(BAR), list(ROWS, true, None));
+    let first = f32::from(BAR.height) + TITLE + NOW + STRIP;
+    let mut was = 0.;
+    for at in [12., 28., 90., 130., 210., 610.] {
+        let before = renders(&desk.tree, &desk.native);
+        desk.scroll_to(at);
+        let drawn = owners_drawn_since(&before, &desk.tree, &desk.native).into_iter();
+        let mut drawn: Vec<_> = drawn.filter(|name| name.starts_with("row-")).collect();
+        let passes = |row: &usize| {
+            let top = first + *row as f32 * ROW;
+            top - at < HEIGHT && top + ROW - was > TITLE + STRIP
+        };
+        let mut passed: Vec<_> = (0..ROWS)
+            .filter(passes)
+            .map(|row| format!("row-{row}"))
+            .collect();
+        drawn.sort();
+        passed.sort();
+        assert_eq!(drawn, passed, "from {was} to {at}");
+        was = at;
+    }
     desk.done();
 }
 

@@ -71,6 +71,8 @@ pub struct Scene {
     /// The motion that what is painted now goes under.
     under: Option<usize>,
     moving: Vec<Moving>,
+    /// The box around all that was painted since a view last set it, what was clipped away too.
+    pub(crate) reach: Bounds<ScaledPixels>,
 }
 
 /// Where a [`PaintMotion`] has what is painted under it, at one moment.
@@ -257,6 +259,7 @@ impl Scene {
         self.motions.clear();
         self.under = None;
         self.moving.clear();
+        self.reach = Bounds::default();
     }
 
     pub(crate) fn set_clock(&mut self, clock: Duration) {
@@ -398,14 +401,24 @@ impl Scene {
     /// The box `primitive` stays in: where it is painted, or wherever the motions it is
     /// `under` may take it.
     fn painted_within(&self, primitive: &Primitive, under: Option<usize>) -> Bounds<ScaledPixels> {
-        let (within, clip) = carriers(under, &self.motions).fold(
+        let (within, clip) = self.reached_and_clip(primitive, under);
+        within.intersect(&clip)
+    }
+
+    /// The box a primitive is painted in at every moment of the motions it is under, and the one
+    /// that is shown of it.
+    fn reached_and_clip(
+        &self,
+        primitive: &Primitive,
+        under: Option<usize>,
+    ) -> (Bounds<ScaledPixels>, Bounds<ScaledPixels>) {
+        carriers(under, &self.motions).fold(
             (primitive.painted_bounds(), primitive.content_mask().bounds),
             |(within, _), carrier| {
                 let SceneMotion { motion, clip, .. } = &carrier.motion;
                 (within.union(&motion.within), clip.bounds)
             },
-        );
-        within.intersect(&clip)
+        )
     }
 
     pub fn len(&self) -> usize {
@@ -503,7 +516,9 @@ impl Scene {
 
     /// Returns whether the primitive was kept, rather than clipped away.
     fn try_insert_primitive(&mut self, primitive: Primitive) -> bool {
-        let clipped_bounds = self.painted_within(&primitive, self.under);
+        let (reached, clip) = self.reached_and_clip(&primitive, self.under);
+        self.reach = self.reach.join(&reached);
+        let clipped_bounds = reached.intersect(&clip);
         if clipped_bounds.is_empty() {
             return false;
         }

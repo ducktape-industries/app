@@ -224,6 +224,9 @@ fn node_to_json(
     if !children.is_empty() {
         map.insert("children".into(), json!(children));
     }
+    if let Some(at) = node.bounds() {
+        map.insert("bounds".into(), json!([at.x0, at.y0, at.x1, at.y1]));
+    }
 
     // Provenance (debug builds only), ordered before the accessibility section.
     if let Some(element_id) = provenance.element_id {
