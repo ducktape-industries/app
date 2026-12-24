@@ -358,7 +358,8 @@ fn every_view_asks_what_this_host_answers() {
         };
         let hosted = methods::HostMethods::decode_reply(&bytes).unwrap();
         assert_eq!(hosted.level, wire::WIRE_LEVEL);
-        assert!(hosted.has("link.window") && hosted.has("host.methods"));
+        assert!(hosted.has("link.visit") && hosted.has("host.methods"));
+        assert!(hosted.has("link.open"), "what a view built before asks for");
         assert_eq!(hosted.has("host.float"), floats);
         assert_eq!(hosted.has("camera.devices"), cfg!(feature = "av"));
         assert!(hosted.draws(wire::NodeKind::Container));
@@ -375,8 +376,10 @@ fn every_view_asks_what_this_host_answers() {
             cfg!(feature = "web")
         );
         assert!(hosted.kinds.iter().all(|kind| {
-            let listed = kind.starts_with("node/") | kind.starts_with("web/");
-            listed | (kind == wire::TAKES) | methods::ALL.contains(&kind.as_str())
+            let marked = [wire::TAKES, methods::PUTS_OFFERED].contains(&kind.as_str());
+            let drawn = kind.starts_with("node/") | kind.starts_with("web/");
+            let methods = [methods::ALL, methods::former::ALL].concat();
+            marked | drawn | methods.contains(&kind.as_str())
         }));
     }
 }
@@ -551,21 +554,14 @@ fn node_methods_answer_for_the_missing_node_first() {
         );
     }
 }
-/// `link.open` opens `duck://` and `https://` and refuses every other
+/// `link.visit` opens `duck://` and `https://` and refuses every other
 /// scheme at the method, before the app is asked.
 #[test]
 fn open_link_refuses_any_scheme_but_duck_and_https() {
     let open = |link: &str| {
         let mut view = view();
         view.activation = Some(crate::runtime::view::Press::now());
-        view.answer(
-            wire::Request {
-                id: 5,
-                kind: "link.open".into(),
-                payload: wire::encode(&link.to_owned()),
-            },
-            &None,
-        );
+        view.answer(link_request(5, link), &None);
         (refusal_code(&mut view), view.intents.len())
     };
     for link in ["duck://chat/general", "https://example.com/a"] {
@@ -652,12 +648,21 @@ fn host_title_is_cleaned_and_anything_but_a_string_refused() {
     }
 }
 
-/// A `link.open` request as a view sends it.
+/// A `link.visit` request as a view sends it.
 fn link_request(id: u64, link: &str) -> wire::Request {
+    visit_request(id, link, methods::LinkPlace::Here)
+}
+
+fn visit_request(id: u64, link: &str, place: methods::LinkPlace) -> wire::Request {
+    let visit = methods::Visit {
+        link: link.to_owned(),
+        place,
+        origin: None,
+    };
     wire::Request {
         id,
-        kind: "link.open".into(),
-        payload: wire::encode(&link.to_owned()),
+        kind: "link.visit".into(),
+        payload: methods::LinkVisit::encode_request(&visit),
     }
 }
 
@@ -703,7 +708,7 @@ fn clipboard_read(view: &mut View, id: u64) -> Option<String> {
     refusal_code(view)
 }
 
-/// `link.open` needs the view's activation and takes it: a view on a
+/// `link.visit` needs the view's activation and takes it: a view on a
 /// clock, or one handed a route by an OS `duck://` link, opens nothing;
 /// one press opens one link.
 #[test]
@@ -797,7 +802,7 @@ fn a_place_returned_to_is_handed_to_the_return_subscriber_and_a_route_to_the_rou
 }
 
 /// `host.show` brings up the reader's account on the view's activation,
-/// as `link.open` opens a link: none refuses it `needs_gesture`, and one
+/// as `link.visit` opens a link: none refuses it `needs_gesture`, and one
 /// press brings up one place. A reader with no account (the props name
 /// none) is refused `unknown_request`; a place this host does not know
 /// does not decode.
@@ -896,7 +901,7 @@ fn a_settings_place_is_shown_at_a_press_where_the_host_has_it() {
 }
 
 /// `microphone.chime` makes a sound: only at the person's press or key, so
-/// a view on a clock never chimes. (A press is taken as `link.open` takes
+/// a view on a clock never chimes. (A press is taken as `link.visit` takes
 /// it, above; here it would sound the test machine's speaker.)
 #[cfg(feature = "av")]
 #[test]
@@ -1162,34 +1167,29 @@ fn the_placement_is_told_at_subscribe_and_on_each_change() {
 #[test]
 fn a_link_pressed_holding_the_secondary_key_opens_in_a_new_pane() {
     let room = "duck://chat/room/7";
-    let open = |id, kind: &str| wire::Request {
-        id,
-        kind: kind.into(),
-        payload: wire::encode(&room.to_owned()),
-    };
     let secondary = crate::runtime::Holding {
         secondary: true,
         shift: false,
         at: None,
     };
     let mut view = view();
-    for (id, held, kind) in [
-        (1, Default::default(), "link.open"),
-        (2, secondary, "link.open"),
+    for (id, held, place) in [
+        (1, Default::default(), methods::LinkPlace::Here),
+        (2, secondary, methods::LinkPlace::Here),
         (
             3,
             crate::runtime::Holding {
                 shift: true,
                 ..secondary
             },
-            "link.open",
+            methods::LinkPlace::Here,
         ),
-        (4, Default::default(), "link.pane"),
+        (4, Default::default(), methods::LinkPlace::Beside),
     ] {
         view.activation = Some(crate::runtime::view::Press::now());
         view.held = held;
-        view.answer(open(id, kind), &None);
-        assert_eq!(refusal_code(&mut view), None, "{kind} {id}");
+        view.answer(visit_request(id, room, place), &None);
+        assert_eq!(refusal_code(&mut view), None, "{id}");
     }
     assert_eq!(
         view.intents,
@@ -1200,7 +1200,7 @@ fn a_link_pressed_holding_the_secondary_key_opens_in_a_new_pane() {
             Intent::OpenPaneInFront(room.into()),
         ]
     );
-    view.answer(open(5, "link.pane"), &None);
+    view.answer(visit_request(5, room, methods::LinkPlace::Beside), &None);
     assert_eq!(
         refusal_code(&mut view).as_deref(),
         Some(refusal::NEEDS_GESTURE)
@@ -1247,12 +1247,8 @@ fn a_pressed_link_opens_a_pane_under_the_secondary_key_and_is_left_to_preview_ot
 }
 
 #[test]
-fn link_window_asks_for_a_window_on_a_press_and_is_refused_without_one() {
-    let window = |id, link: &str| wire::Request {
-        id,
-        kind: "link.window".into(),
-        payload: wire::encode(&link.to_owned()),
-    };
+fn a_visit_asks_for_a_window_on_a_press_and_is_refused_without_one() {
+    let window = |id, link: &str| visit_request(id, link, methods::LinkPlace::Window);
     let room = "duck://chat/room/7";
     let mut view = view();
     view.answer(window(1, room), &None);
@@ -1571,33 +1567,6 @@ fn the_readers_languages_cross_once_and_again_when_they_move() {
     );
 }
 
-/// `host.id` replies a borsh `String` like every other method
-/// (`HostId::decode_reply` is `wire::decode::<String>`): raw UTF-8 with
-/// no length prefix builds fine here and fails only in the view's decode.
-#[test]
-fn host_id_answers_a_borsh_string_a_view_can_decode() {
-    let mut view = view();
-    view.answer(
-        wire::Request {
-            id: 9,
-            kind: "host.id".into(),
-            payload: wire::encode(&"channel".to_string()),
-        },
-        &None,
-    );
-    let Some(wire::Event::Response {
-        id: 9,
-        result: Ok(bytes),
-        done: true,
-    }) = view.pending.pop()
-    else {
-        panic!("host.id must answer once");
-    };
-    let minted: String =
-        wire::decode(&bytes).expect("a view decodes `host.id`'s reply as one borsh String");
-    assert!(minted.starts_with("channel-"), "{minted}");
-}
-
 /// The kinds this host routes, read from its own `("<cap>", "<op>")` match
 /// arms under `src/runtime`, are exactly `methods::ALL`:
 /// `a_method_is_reached_only_through_its_declared_capability` is the one
@@ -1623,7 +1592,10 @@ fn the_routed_kinds_are_exactly_the_methods() {
     let all: std::collections::BTreeSet<String> =
         methods::ALL.iter().map(|kind| (*kind).to_owned()).collect();
     let unserved: Vec<_> = all.difference(&served).collect();
-    let unknown: Vec<_> = served.difference(&all).collect();
+    let unknown: Vec<_> = served
+        .difference(&all)
+        .filter(|kind| !methods::former::ALL.contains(&kind.as_str()))
+        .collect();
     assert!(
         unserved.is_empty() && unknown.is_empty(),
         "methods not routed: {unserved:?}; routed kinds that are not methods: {unknown:?}"
@@ -2533,11 +2505,6 @@ fn every_subscriber_of_the_hosts_state_hears_each_move() {
         hears,
         layout: methods::FrameLayout::Fit,
     };
-    let at = methods::FrameGiven::encode_reply(&methods::Framed::default());
-    two_subscribers_hear_each_move(view(), "host.framed", at, |view, hears| {
-        view.sync_framed(&framing(hears));
-        methods::FrameGiven::encode_reply(&methods::Framed::from(&framing(hears)))
-    });
     let at = methods::FramingGiven::encode_reply(&methods::Framing::default());
     two_subscribers_hear_each_move(view(), "host.framing", at, |view, hears| {
         view.sync_framed(&framing(hears));
@@ -2672,9 +2639,8 @@ fn the_key_item_comes_before_the_session_item_of_the_same_move() {
     assert_eq!(order, [62, 61]);
 }
 
-/// An ask handed once (`host.items`, as a pending `host.route` or a
-/// `notify.answered` answer) goes to the first subscription alone, and to
-/// the next once that one is cancelled.
+/// An ask handed once (`host.items`, as a pending `host.route`) goes to the
+/// first subscription alone, and to the next once that one is cancelled.
 #[test]
 fn a_value_handed_once_goes_to_the_first_subscriber_alone() {
     let mut view = view();

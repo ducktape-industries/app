@@ -212,15 +212,15 @@ fn faded(rise: f32) -> wire::Pose {
 
 fn appears() -> wire::Motion {
     wire::Motion {
-        enter: Some(wire::Leg {
+        enter: Some(wire::Enter {
             pose: faded(4.),
             timing: arrive(),
-            alternate: false,
+            joining: false,
         }),
-        exit: Some(wire::Leg {
+        exit: Some(wire::Exit {
             pose: faded(0.),
             timing: leave(),
-            alternate: false,
+            dust: false,
         }),
         change: Some(change()),
         ..Default::default()
@@ -230,7 +230,10 @@ fn appears() -> wire::Motion {
 fn changes() -> wire::Motion {
     wire::Motion {
         change: Some(change()),
-        press: Some(change()),
+        press: Some(wire::Press {
+            timing: change(),
+            ripple: None,
+        }),
         ..Default::default()
     }
 }
@@ -366,9 +369,7 @@ fn waits(film: Film) -> Vec<Shot> {
 
 fn light(film: Film) -> Vec<Shot> {
     let motion = wire::Motion {
-        light: Some(wire::Light {
-            rest: 0.5,
-            reach: 54.,
+        repeat: Some(wire::Repeat {
             timing: wire::Timing {
                 duration_ms: 1900,
                 delay_ms: 0,
@@ -377,6 +378,11 @@ fn light(film: Film) -> Vec<Shot> {
                     ..Default::default()
                 },
             },
+            light: Some(wire::Light {
+                rest: 0.5,
+                reach: 54.,
+            }),
+            ..Default::default()
         }),
         ..Default::default()
     };
@@ -471,15 +477,15 @@ fn card() -> wire::Node {
         ..Default::default()
     };
     let motion = wire::Motion {
-        enter: Some(wire::Leg {
+        enter: Some(wire::Enter {
             pose: turned(0.25),
             timing: arrive(),
-            alternate: false,
+            joining: false,
         }),
-        exit: Some(wire::Leg {
+        exit: Some(wire::Exit {
             pose: turned(-0.25),
             timing: leave(),
-            alternate: false,
+            dust: false,
         }),
         ..Default::default()
     };

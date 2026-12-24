@@ -36,7 +36,7 @@ use roster::Network;
 pub(crate) const INSTANCE: u64 = u64::MAX;
 
 /// What a notifier may not declare: it runs with no one in front of it, so
-/// nothing a person's press or yes admits (`link.open`, the clipboard, an
+/// nothing a person's press or yes admits (`link.visit`, the clipboard, an
 /// op, an invite), and it draws nothing (`web`, `artifact`) and opens no page (`browse`).
 const UNATTENDED: [Capability; 7] = [
     Capability::Op,

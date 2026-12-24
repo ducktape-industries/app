@@ -59,7 +59,7 @@ enum Kind {
     Watch,
     Changes,
     Heads,
-    Id,
+    Random,
 }
 
 impl Kind {
@@ -70,7 +70,7 @@ impl Kind {
             "program.watch" => Some(Self::Watch),
             "program.changes" => Some(Self::Changes),
             "chain.heads" => Some(Self::Heads),
-            "host.id" => Some(Self::Id),
+            "host.random" => Some(Self::Random),
             _ => None,
         }
     }
@@ -176,7 +176,7 @@ fn asked(kind: Kind, payload: &[u8]) -> (Option<String>, Option<u8>) {
             Err(_) => (None, None),
         },
         Kind::Changes => (wire::decode_asked::<String>(payload).ok(), None),
-        Kind::Submit | Kind::Heads | Kind::Id => (None, None),
+        Kind::Submit | Kind::Heads | Kind::Random => (None, None),
     }
 }
 
@@ -217,7 +217,7 @@ fn details(kind: Kind, result: &Result<Vec<u8>, view_wire::Error>) -> Details {
             details.moved = Some(matches!(wire::decode(bytes), Ok(methods::Pushed(None))));
             details
         }
-        Kind::Id => details,
+        Kind::Random => details,
     }
 }
 

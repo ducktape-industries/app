@@ -200,9 +200,6 @@ final class Pinch: NSObject, UIGestureRecognizerDelegate {
 /// notifiers leave alone what the person is looking at, which a push cannot know.
 final class Ring: NSObject, PKPushRegistryDelegate, CXProviderDelegate, UNUserNotificationCenterDelegate {
   static let shared = Ring()
-  /// The category of a notice that needs the person, whose own answers its content
-  /// extension (`AskContent`) sets as the notice's actions.
-  static let attention = "attention"
   private var observer: NSObjectProtocol?
   private var foreground: NSObjectProtocol?
   private var behind: NSObjectProtocol?
@@ -223,9 +220,6 @@ final class Ring: NSObject, PKPushRegistryDelegate, CXProviderDelegate, UNUserNo
   private var answered: (call: UUID, id: String)?
   /// The debug entry's taps (`test`), made with the provider.
   private lazy var calls = CXCallController()
-  /// Answers taken in the background from a notice's action, by the payload of the notice they answer: each holds the
-  /// app awake until that notice is taken down (the ask closed) or iOS ends the time.
-  private static var answering: [(notice: [AnyHashable: Any], awake: UIBackgroundTaskIdentifier)] = []
   private static var replies: [String: Reply] = [:]
 
   private struct Reply {
@@ -274,7 +268,6 @@ final class Ring: NSObject, PKPushRegistryDelegate, CXProviderDelegate, UNUserNo
   static func categories() {
     let reply = Spoken.says("Reply", "답장")
     UNUserNotificationCenter.current().setNotificationCategories([
-      UNNotificationCategory(identifier: Ring.attention, actions: [], intentIdentifiers: [], options: []),
       UNNotificationCategory(
         identifier: Woken.answerable,
         actions: [
@@ -331,11 +324,6 @@ final class Ring: NSObject, PKPushRegistryDelegate, CXProviderDelegate, UNUserNo
 
   /// Every notice whose payload `gone` picks out of the OS's list, then `done`. Any thread.
   static func takeDown(_ gone: @escaping ([AnyHashable: Any]) -> Bool, done: @escaping () -> Void = {}) {
-    DispatchQueue.main.async {
-      let closed = answering.filter { gone($0.notice) }
-      answering.removeAll { gone($0.notice) }
-      closed.forEach { UIApplication.shared.endBackgroundTask($0.awake) }
-    }
     let center = UNUserNotificationCenter.current()
     center.getDeliveredNotifications { delivered in
       let going = delivered.filter { gone($0.request.content.userInfo) }
@@ -361,28 +349,6 @@ final class Ring: NSObject, PKPushRegistryDelegate, CXProviderDelegate, UNUserNo
       let json = String(data: data, encoding: .utf8)
     else { return false }
     return ducktape_phone_notice(json, notice.date.timeIntervalSince1970, front ? 1 : 0, opened ? 1 : 0) != 0
-  }
-
-  /// An answer picked on a notice (an action its content extension set, named by the answer's key): the notice is
-  /// opened, and Rust hands the answer, with the words typed with it, to the view its link opens.
-  static func answer(_ response: UNNotificationResponse) {
-    let payload = response.notification.request.content.userInfo
-    guard JSONSerialization.isValidJSONObject(payload),
-      let data = try? JSONSerialization.data(withJSONObject: payload),
-      let json = String(data: data, encoding: .utf8)
-    else { return }
-    let typed = (response as? UNTextInputNotificationResponse)?.userText ?? ""
-    Ring.hand(response.notification, front: false, opened: true)
-    var awake = UIBackgroundTaskIdentifier.invalid
-    awake = UIApplication.shared.beginBackgroundTask(withName: "ducktape answer") {
-      answering.removeAll { $0.awake == awake }
-      UIApplication.shared.endBackgroundTask(awake)
-    }
-    guard ducktape_phone_answer(json, response.actionIdentifier, typed) != 0 else {
-      UIApplication.shared.endBackgroundTask(awake)
-      return
-    }
-    answering.append((payload, awake))
   }
 
   private static func reply(_ response: UNNotificationResponse) {
@@ -432,7 +398,6 @@ final class Ring: NSObject, PKPushRegistryDelegate, CXProviderDelegate, UNUserNo
     content.body = payload["body"] as? String ?? ""
     content.threadIdentifier = Woken.thread(payload)
     if payload["attention"] as? Bool == true {
-      content.categoryIdentifier = Ring.attention
       content.interruptionLevel = .timeSensitive
       content.relevanceScore = 1
     }
@@ -566,12 +531,10 @@ final class Ring: NSObject, PKPushRegistryDelegate, CXProviderDelegate, UNUserNo
     case UNNotificationDefaultActionIdentifier:
       Ring.hand(response.notification, front: false, opened: true)
       if !link.isEmpty { ducktape_phone_link(link) }
-    case UNNotificationDismissActionIdentifier:
-      break
     case Woken.reply:
       Ring.reply(response)
     default:
-      Ring.answer(response)
+      break
     }
     completionHandler()
   }

@@ -510,7 +510,6 @@ fn passes_up_from_a_frame(intent: &Intent) -> bool {
         | Intent::OpenArtifact(_)
         | Intent::Show(_)
         | Intent::Haptic(_)
-        | Intent::AnswerUnheard(_)
         | Intent::Notified
         | Intent::Failed(_) => true,
         Intent::Badge(_)

@@ -879,21 +879,7 @@ fn a_flowing_frame_is_as_tall_as_its_view_draws_and_the_page_alone_scrolls_it(
 ) {
     let network = crate::runtime::Network::new();
     cx.update(gpui_kit::init);
-    let mut control = div().absolute().bottom_0().w_full().h(px(40.));
-    let overlay = wire::Node::Container(wire::ContainerNode {
-        id: Some(named_id("control")),
-        style: crate::render::test_style(control.style().clone()),
-        interactivity: Some(Box::new(wire::Interactivity {
-            scroll_overlay: Some(wire::ScrollOverlay::BeforeEnd),
-            ..Default::default()
-        })),
-        children: Vec::new(),
-    });
-    let drawn = container_with_style(
-        "tall",
-        div().w_full().h(px(900.)).style().clone(),
-        [overlay],
-    );
+    let drawn = container_with_style("tall", div().w_full().h(px(900.)).style().clone(), []);
     crate::runtime::seat_drawing_for_test(&network, "frames-flowing", 0, drawn);
     let page = page_with_a_flowing_frame();
     let window = cx.open_window(size(px(300.), px(500.)), |_, _| ViewTree::new(page));
@@ -917,14 +903,7 @@ fn a_flowing_frame_is_as_tall_as_its_view_draws_and_the_page_alone_scrolls_it(
     });
     native.run_until_parked();
     native.update(crate::render::draw_frame);
-    let control = crate::render::view_id("control");
-    native.update(|window, _| {
-        assert_eq!(window.find(control.clone()).bounds().bottom(), px(500.));
-    });
     wheel(&mut native, point(px(150.), px(250.)), -2000.);
-    native.update(|window, _| {
-        assert!(window.try_find(control).is_none());
-    });
     assert_eq!(
         page_scrolled(&tree, &mut native),
         -500.,

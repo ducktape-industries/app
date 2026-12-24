@@ -1225,7 +1225,6 @@ impl Log {
                     row.until = post.until;
                     row.waiting = waiting;
                     row.attention = post.attention;
-                    row.answers = post.answers;
                 });
             }
             return true;
@@ -1249,7 +1248,6 @@ impl Log {
                 entry.until = post.until;
                 entry.waiting = waiting;
                 entry.attention = post.attention;
-                entry.answers = post.answers;
                 entry.change = about.change;
                 entry.item = about.item;
                 entry.item_title = about.title;
@@ -1272,7 +1270,6 @@ impl Log {
                 attributed: about.change.is_some(),
                 change: about.change,
                 attention: post.attention,
-                answers: post.answers,
                 waiting,
                 rings,
                 until: post.until,

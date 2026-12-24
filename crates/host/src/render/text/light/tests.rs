@@ -6,10 +6,8 @@ use super::*;
 use gpui_kit::HeadlessAppContext;
 use std::cell::Cell;
 
-fn light() -> wire::Light {
-    wire::Light {
-        rest: 0.5,
-        reach: 54.,
+fn light() -> wire::Repeat {
+    wire::Repeat {
         timing: wire::Timing {
             duration_ms: 1900,
             delay_ms: 0,
@@ -18,6 +16,11 @@ fn light() -> wire::Light {
                 ..Default::default()
             },
         },
+        light: Some(wire::Light {
+            rest: 0.5,
+            reach: 54.,
+        }),
+        ..Default::default()
     }
 }
 
@@ -46,17 +49,13 @@ fn words() -> wire::Node {
 fn lit_and_breathing() -> wire::Motion {
     let mut faint = div().text_color(rgb(0x808080));
     wire::Motion {
-        light: Some(light()),
-        repeat: Some(wire::Leg {
+        repeat: Some(wire::Repeat {
             pose: wire::Pose {
                 style: Some(crate::render::test_style(faint.style().clone())),
                 ..Default::default()
             },
-            timing: wire::Timing {
-                duration_ms: 1000,
-                ..Default::default()
-            },
             alternate: true,
+            ..light()
         }),
         ..Default::default()
     }
@@ -107,7 +106,7 @@ fn a_light_moves_thirty_times_a_second_in_place_of_the_repeat_and_wakes_nothing(
 fn a_light_goes_over_the_words_a_node_holds_itself_and_no_deeper() {
     let deeper = boxed("deeper", div(), None, words());
     let only_light = wire::Motion {
-        light: Some(light()),
+        repeat: Some(light()),
         ..Default::default()
     };
     assert_eq!(
@@ -134,7 +133,7 @@ fn a_light_rests_under_reduce_motion() {
 
 #[test]
 fn words_are_whole_in_the_middle_of_the_light_and_at_rest_where_it_has_not_come() {
-    let light = light();
+    let light = light().light.unwrap();
     assert_eq!(brightness(&light, 0.), 1.);
     assert_eq!(brightness(&light, 54.), 0.5);
     assert_eq!(brightness(&light, -300.), 0.5);

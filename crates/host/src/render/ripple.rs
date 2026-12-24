@@ -1,4 +1,4 @@
-//! The mark a press leaves on a node (`wire::Motion::ripple`): a disc of the pose's background
+//! The mark a press leaves on a node (`wire::Ripple`): a disc of its style's background
 //! that spreads over the node from where it was pressed and fades as it goes.
 use super::boundary::Lowering;
 use super::moving::{bezier, easing, motion_key, solid};
@@ -162,16 +162,16 @@ impl ViewTree {
         &mut self,
         element: E,
         native_id: &ElementId,
-        leg: &wire::Leg,
+        mark: &wire::Ripple,
         look: &StyleRefinement,
     ) -> E {
         if self.lowering == Lowering::Measured {
             return element;
         }
         let on = motion_key(&self.authored_path, native_id);
-        let pose = (leg.pose.style)
+        let spreads = (mark.style)
             .map(|style| super::interactivity::drawn(&self.styles, style, self.text_scale));
-        let colour = pose.and_then(|pose| solid(&pose.background));
+        let colour = spreads.and_then(|style| solid(&style.background));
         let begins = self.motions.presses.begins(on);
         let mut owned = self.owned();
         let ripples = &mut owned.played.ripples.0;
@@ -181,7 +181,7 @@ impl ViewTree {
         match ripples.get_mut(&on).zip(colour) {
             Some((ripple, colour)) => {
                 ripple.drawn = true;
-                element.child(ripple.draw(colour, look.corner_radii.clone(), &leg.timing))
+                element.child(ripple.draw(colour, look.corner_radii.clone(), &mark.timing))
             }
             None => element,
         }

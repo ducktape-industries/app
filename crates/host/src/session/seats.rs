@@ -72,8 +72,6 @@ pub enum SeatsEvent {
     /// From the slot's view `instance`: a pane of this program to open for the numbered ask to make one thing.
     Create(u64, u64, &'static str),
     Turned(u64),
-    /// This program's pane closed before its view heard the person's answer on a notice.
-    AnswerUnheard(&'static str, crate::runtime::PickedAnswer),
 }
 
 fn props_of(session: &Entity<Session>, account: &Entity<Account>, cx: &App) -> Props {
@@ -335,7 +333,6 @@ impl Seats {
                 .update(cx, |rail, cx| rail.set_badge(program, count, cx)),
             Intent::Title(title) => cx.emit(SeatsEvent::Title(instance, title)),
             Intent::Haptic(haptic) => crate::haptics::play(haptic),
-            Intent::AnswerUnheard(picked) => cx.emit(SeatsEvent::AnswerUnheard(program, picked)),
             Intent::Notified => self
                 .notifications
                 .update(cx, |notifications, cx| _ = notifications.refresh(cx)),

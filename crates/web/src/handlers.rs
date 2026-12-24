@@ -220,10 +220,7 @@ fn redirect(shared: &Shared, url: Option<&CefString>, user_gesture: c_int) {
     let crosses = shared.fenced || crate::scheme::ours(&url);
     match crosses {
         true => *shared.leave.borrow_mut() = Some(url),
-        false => {
-            *shared.redirect.borrow_mut() = Some(url);
-            shared.redirect_gestured.set(user_gesture != 0);
-        }
+        false => *shared.redirect.borrow_mut() = Some(url),
     }
     shared.tell();
 }

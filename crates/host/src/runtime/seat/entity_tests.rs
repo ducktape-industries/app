@@ -4393,33 +4393,6 @@ fn a_spare_that_runs_already_starts_again_for_a_pane_a_state_waits_for(cx: &mut 
     );
 }
 
-#[gpui_kit::test]
-fn a_pane_closed_before_its_view_hears_an_answer_says_so(cx: &mut TestAppContext) {
-    let network = crate::runtime::Network::new();
-    const PROGRAM: &str = "answer-unheard";
-    crate::runtime::seat_for_test(&network, PROGRAM, 320);
-    let (seat, _root, mut native) = open(&network, cx, PROGRAM, false);
-    let instance = seat.read_with(&native, |seat, _| seat.instance());
-    let answered = wire::methods::Answered {
-        tag: "ask/1".into(),
-        key: "yes".into(),
-        text: String::new(),
-    };
-    let picked = crate::runtime::PickedAnswer {
-        label: Some("Yes".into()),
-        answered,
-    };
-    crate::runtime::answer_to(&network, PROGRAM, instance, picked.clone());
-    native.run_until_parked();
-    let intents = seat.update(&mut native, |seat, cx| seat.hide(cx));
-    let unheard = Intent::AnswerUnheard(picked);
-    assert!(intents.contains(&unheard), "{intents:?}");
-    assert!(
-        lock(&network.waiting).is_empty(),
-        "nothing waits for a seat that went"
-    );
-}
-
 /// The drawn view says which code it runs, as one a load started does.
 fn mark_its_code(mounted: &Arc<Mutex<Mounted>>, runner: &Arc<dyn ViewRunner>) -> [u8; 32] {
     let mut locked = lock(mounted);

@@ -48,7 +48,7 @@ What a launcher says itself, with no Rust screen up (a ring's notice and its but
 answer), is in English and Korean in the language the app speaks: `OsServices::speaks` hands it over at each choice, iOS
 keeps it in `Spoken` (`ios/App.swift`), Android in `Spoken.kt`, in shared preferences, so a ring that starts the app is
 worded in it too. A push is worded in it with the app closed, iOS's `Wake` extension included: the registrar keeps it
-where the push handlers read (`wake::speaks`). iOS's `AskContent`, `Broadcast` and `Widgets` extensions follow the
+where the push handlers read (`wake::speaks`). iOS's `Broadcast` and `Widgets` extensions follow the
 phone's own language, and so do the system's permission prompts, whose sentences are
 `ios/Localized/<language>.lproj/InfoPlist.strings`.
 

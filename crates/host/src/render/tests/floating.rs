@@ -136,9 +136,12 @@ fn a_field_under_a_node_that_flies_over_the_pane_stays_in_its_tree(
         ..Default::default()
     };
     let motion = wire::Motion {
-        goes: Some(timing),
-        shared: Some("face".into()),
-        over: true,
+        moves: Some(wire::Moves {
+            timing,
+            name: Some("face".into()),
+            above: true,
+            ..Default::default()
+        }),
         ..Default::default()
     };
     let face = wire::Node::Container(view_wire::ContainerNode {

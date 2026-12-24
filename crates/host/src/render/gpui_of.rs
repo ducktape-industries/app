@@ -416,7 +416,7 @@ fn text_style(text: &sdk::TextStyleRefinement) -> kit::TextStyleRefinement {
         text_overflow,
         text_align,
         line_clamp,
-        letter_spacing: _,
+        retired_letter_spacing: _,
     } = text;
     kit::TextStyleRefinement {
         color: color.map(hsla),
@@ -591,7 +591,7 @@ pub(crate) mod from_app {
             text_overflow: text_overflow.as_ref().map(self::text_overflow),
             text_align: text_align.map(self::text_align),
             line_clamp: *line_clamp,
-            letter_spacing: None,
+            retired_letter_spacing: None,
         }
     }
 

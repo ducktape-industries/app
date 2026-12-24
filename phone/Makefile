@@ -105,8 +105,6 @@ ios-check:
 		-import-objc-header Phone.h App.swift Artifact.swift CardAttributes.swift Cards.swift InlinePages.swift \
 		DeviceKeyStore.swift Pictured.swift WakeStore.swift Woken.swift
 	cd $(ROOT)/phone/ios && $(call IOS_CHECK,15.0) \
-		-parse-as-library AskContent/*.swift
-	cd $(ROOT)/phone/ios && $(call IOS_CHECK,15.0) \
 		-import-objc-header Wake/Wake.h -parse-as-library Wake/*.swift Pictured.swift WakeStore.swift Woken.swift
 	cd $(ROOT)/phone/ios && $(call IOS_CHECK,16.2) \
 		-import-objc-header Widgets/Widgets.h -parse-as-library Widgets/*.swift CardAttributes.swift Pictured.swift WakeStore.swift

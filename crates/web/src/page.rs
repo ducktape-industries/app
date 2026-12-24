@@ -13,7 +13,7 @@ use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::{Leave, NewWindow, PageState};
+use crate::{Leave, PageState};
 
 #[derive(Clone, Copy)]
 pub(crate) enum Refusal {
@@ -69,7 +69,6 @@ pub(crate) struct Shared {
     pub(crate) refused: RefCell<Option<(String, Refusal)>>,
     /// A popup's or a new tab's address, opened here instead.
     pub(crate) redirect: RefCell<Option<String>>,
-    pub(crate) redirect_gestured: Cell<bool>,
     pub(crate) leave: RefCell<Option<String>>,
     pub(crate) opened_window: RefCell<Option<OpenedWindow>>,
     pub(crate) downloads: RefCell<crate::downloads::Downloads>,
@@ -119,7 +118,6 @@ impl Shared {
             state: RefCell::default(),
             refused: RefCell::default(),
             redirect: RefCell::default(),
-            redirect_gestured: Cell::default(),
             leave: RefCell::default(),
             opened_window: RefCell::default(),
             downloads: RefCell::default(),
@@ -509,7 +507,6 @@ pub struct Page {
     told: PageState,
     hidden_by_owner: bool,
     window_hidden: bool,
-    new_windows_out: bool,
     dragging: bool,
     opened: Option<Opened>,
     pinched: crate::wheel::Carry,
@@ -523,14 +520,12 @@ struct Opened {
     page: Entity<Page>,
     shared: Rc<Shared>,
     size: Option<(i32, i32)>,
-    _events: [Subscription; 3],
+    _events: [Subscription; 2],
 }
 
 impl EventEmitter<PageState> for Page {}
 
 impl EventEmitter<Leave> for Page {}
-
-impl EventEmitter<NewWindow> for Page {}
 
 impl EventEmitter<crate::SocketHeard> for Page {}
 
@@ -600,7 +595,6 @@ impl Page {
             told: PageState::default(),
             hidden_by_owner: false,
             window_hidden: !window.is_visible(),
-            new_windows_out: false,
             dragging: false,
             opened: None,
             pinched: crate::wheel::Carry::default(),
@@ -688,6 +682,9 @@ impl Page {
     }
 
     pub fn find(&self, text: &str, forward: bool) {
+        if text.is_empty() {
+            return self.unmark();
+        }
         let again = *self.shared.finding.borrow() == text;
         self.shared.finding.replace(text.to_owned());
         if let Some(host) = self.shared.host() {
@@ -701,7 +698,7 @@ impl Page {
         }
     }
 
-    pub fn stop_finding(&self) {
+    fn unmark(&self) {
         self.shared.finding.borrow_mut().clear();
         self.shared.state.borrow_mut().found = None;
         if let Some(host) = self.shared.host() {
@@ -723,12 +720,6 @@ impl Page {
         let browser = self.shared.browser.borrow();
         if let Some(frame) = browser.as_ref().and_then(|browser| browser.main_frame()) {
             crate::zoom::tell(&frame, factor);
-        }
-    }
-
-    pub fn print(&self) {
-        if let Some(host) = self.shared.host() {
-            host.print();
         }
     }
 
@@ -875,17 +866,12 @@ impl Page {
         }
     }
 
-    pub fn send_new_windows_out(&mut self, out: bool) {
-        self.new_windows_out = out;
-    }
-
     fn open(&self, opened: OpenedWindow, window: &mut Window, cx: &mut Context<Self>) -> Opened {
         let hidden = self.hidden_by_owner;
         let shared = opened.shared.clone();
         let page = cx.new(|cx| {
             let mut page = Page::drawing(shared, window, cx);
             page.set_hidden(hidden, cx);
-            page.new_windows_out = true;
             page
         });
         let focus = page.read(cx).focus.clone();
@@ -896,13 +882,6 @@ impl Page {
                 cx.subscribe(&page, |_, _, leave: &Leave, cx| {
                     cx.emit(Leave(leave.0.clone()))
                 }),
-                cx.subscribe(
-                    &page,
-                    |this: &mut Self, page, asked: &NewWindow, cx| match this.new_windows_out {
-                        true => cx.emit(NewWindow(asked.0.clone())),
-                        false => page.update(cx, |page, cx| page.load(&asked.0, cx)),
-                    },
-                ),
             ],
             page,
             shared: opened.shared,
@@ -920,12 +899,7 @@ impl Page {
         }
         let redirect = self.shared.redirect.borrow_mut().take();
         if let Some(url) = redirect {
-            let gestured = self.shared.redirect_gestured.replace(false);
-            let to_a_new_window = self.new_windows_out && gestured;
-            match to_a_new_window {
-                true => cx.emit(NewWindow(url)),
-                false => self.load(&url, cx),
-            }
+            self.load(&url, cx);
         }
         let leave = self.shared.leave.borrow_mut().take();
         if let Some(url) = leave {

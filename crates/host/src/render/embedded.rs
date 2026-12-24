@@ -222,7 +222,7 @@ impl ViewTree {
             Some(_) => tree.into_any_element(),
             None => tree.retained().into_any_element(),
         });
-        let frame = frame
+        frame
             .track_focus(&focus)
             .on_mouse_down(MouseButton::Left, super::ripple::takes_presses(cx))
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
@@ -249,11 +249,7 @@ impl ViewTree {
                 ))
             })
             .child(super::layout::over_padding(&style.padding, measure))
-            .into_any_element();
-        match viewport {
-            Some(handle) => deferred::ScrollPage(frame, handle).into_any_element(),
-            None => frame,
-        }
+            .into_any_element()
     }
 
     fn measure(

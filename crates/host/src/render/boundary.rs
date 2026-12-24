@@ -35,10 +35,10 @@ pub(super) struct Inherited {
     sizing: Option<(wire::HoldAxis, f32)>,
 }
 
-/// A node drawn by a scroller's place (`wire::Motion::scrolled`), and the share of its pose it had.
+/// A node drawn by a scroller's place (`wire::Scroll`), and the share of its pose it had.
 pub(super) struct Follows {
     pub(super) at: AuthoredPath,
-    pub(super) follows: wire::Scrolled,
+    pub(super) scroll: wire::Scroll,
     pub(super) share: f32,
 }
 
@@ -59,7 +59,6 @@ pub(super) struct Owned {
     pub(super) floating: Option<Rc<super::floating::Floating>>,
     pub(super) draws_by_fields_that_float: bool,
     pub(super) placed_in_an_outer_layer: bool,
-    pub(super) placed_over_a_scroller: bool,
     pub(super) slides: bool,
     pub(super) follows: Vec<Follows>,
     /// Each voice it follows, and whether that one spoke as it was drawn.
@@ -179,8 +178,7 @@ fn layers(node: &wire::Node) -> bool {
         wire::Node::Sheet { .. } | wire::Node::Deferred { .. } | wire::Node::Anchored { .. } => {
             true
         }
-        _ => (node.interactivity())
-            .is_some_and(|interactivity| interactivity.scroll_overlay.is_some()),
+        _ => false,
     }
 }
 
@@ -542,12 +540,11 @@ impl ViewTree {
                 App::notify(cx, view);
             }
             let is_elsewhere =
-                |drawn: &&Follows| self.scrolled(&drawn.follows, &drawn.at) != drawn.share;
+                |drawn: &&Follows| self.scrolled(&drawn.scroll, &drawn.at) != drawn.share;
             for drawn in owned.follows.iter().filter(is_elsewhere) {
                 self.touch_down_to(&drawn.at, cx);
             }
         }
-        self.framed_trees_place_over_scrollers_again(cx);
         self.links.retain(|key, _| links.contains(key));
         self.revealed.retain(|path| claims.contains(path));
         self.code.keep(&coloured);
@@ -562,15 +559,6 @@ impl ViewTree {
         self.pre = Rc::default();
         self.owner = self.root_owner.clone();
         self.owned().begin();
-    }
-
-    fn framed_trees_place_over_scrollers_again(&self, cx: &mut Context<Self>) {
-        for framed in self.drawn_frame_trees(cx) {
-            framed.update(cx, |tree, cx| {
-                tree.touch_owners(cx, |owned| owned.placed_over_a_scroller);
-                tree.framed_trees_place_over_scrollers_again(cx);
-            });
-        }
     }
 
     pub(super) fn embed(

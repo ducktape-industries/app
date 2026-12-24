@@ -17,7 +17,7 @@ mod link;
 mod processing;
 mod storage;
 mod traffic;
-pub(super) use catalog::{catalog, catalog_put, core, core_put, pack};
+pub(super) use catalog::{catalog, core, pack};
 pub(super) use door::door;
 pub(super) use lane::{lane_call, own_lane};
 pub(super) use link::link_read;
@@ -253,7 +253,7 @@ where
 }
 
 /// A subscription fed by the app itself, not the node (`store.changes`,
-/// `host.screen`): a reconnect leaves it running ([`Follow::Host`]).
+/// `host.cards`): a reconnect leaves it running ([`Follow::Host`]).
 #[cfg(test)]
 pub(in crate::runtime) fn hold_for_test(
     view: &mut View,
@@ -1183,8 +1183,7 @@ impl Blob {
 /// `op.put`'s blobs, checked at the ask: no blob, a kind the node does
 /// not take, or a slice of no file the view holds (or past its end) is
 /// `malformed_request`.
-fn blobs_of(view: &View, payload: &[u8]) -> Result<Vec<Blob>, wire::Error> {
-    let put: methods::PutBlobs = wire::decode_asked(payload).map_err(malformed)?;
+fn blobs_of(view: &View, put: methods::PutBlobs) -> Result<Vec<Blob>, wire::Error> {
     if put.blobs.is_empty() {
         return Err(malformed("`op.put` names no blob"));
     }
@@ -1213,6 +1212,11 @@ fn blobs_of(view: &View, payload: &[u8]) -> Result<Vec<Blob>, wire::Error> {
                     len,
                 }
             }
+            methods::BlobBody::Offered { .. } => {
+                return Err(malformed(
+                    "the node offers it, and the view holds no bytes of it",
+                ));
+            }
         };
         Ok(Blob { kind, body })
     };
@@ -1224,9 +1228,24 @@ fn blobs_of(view: &View, payload: &[u8]) -> Result<Vec<Blob>, wire::Error> {
 /// subscription: each `Sent` is an item as the upload takes the bytes (not
 /// parked for the redraw, which would hold the upload up while no window
 /// draws the view), then `Held` ends it. A reconnect refuses it
-/// `stale_connection`, as any request on the old node.
+/// `stale_connection`, as any request on the old node. What the node offers
+/// it puts itself ([`catalog::put_offered`]), and only `Held` is told.
 pub(super) fn spawn_put(view: &mut View, id: u64, payload: &[u8]) {
-    let blobs = match blobs_of(view, payload) {
+    let stage = "host_call.op.put";
+    let asked = match wire::decode_asked::<methods::PutBlobs>(payload) {
+        Ok(asked) => asked,
+        Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
+    };
+    match catalog::offered_in(&asked) {
+        Ok(Some(offered)) => {
+            let putting =
+                move |node, _, _| -> Answered { Box::pin(catalog::put_offered(node, offered)) };
+            return spawn_method(view, id, &[], putting, stage, None, None);
+        }
+        Ok(None) => {}
+        Err(refusal) => return view.reply(id, Err(refusal)),
+    }
+    let blobs = match blobs_of(view, asked) {
         Ok(blobs) => blobs,
         Err(refusal) => return view.reply(id, Err(refusal)),
     };
@@ -1238,7 +1257,7 @@ pub(super) fn spawn_put(view: &mut View, id: u64, payload: &[u8]) {
         };
         Box::pin(put(node, blobs, sent))
     };
-    spawn_method(view, id, &[], putting, "host_call.op.put", None, None);
+    spawn_method(view, id, &[], putting, stage, None, None);
 }
 
 /// Whether the view's request `id` can reach the node now, refusing it

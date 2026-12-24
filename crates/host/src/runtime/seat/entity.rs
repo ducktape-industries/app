@@ -1083,8 +1083,7 @@ impl Seat {
     pub fn hide(&mut self, cx: &mut App) -> Vec<Intent> {
         let mut intents = self.frames.hide_all(cx);
         intents.extend(self.hide_view(cx));
-        let unheard = crate::runtime::seat_gone(&self.network, self.program(), self.instance);
-        intents.extend(unheard.map(Intent::AnswerUnheard));
+        crate::runtime::seat_gone(&self.network, self.program(), self.instance);
         self.leave(cx);
         intents
     }
@@ -2136,7 +2135,7 @@ impl Drop for Seat {
     fn drop(&mut self) {
         let_go(&self.network, self.program(), self.instance);
         // what its view never read goes with it: no seat takes its key again
-        _ = crate::runtime::seat_gone(&self.network, self.program(), self.instance);
+        crate::runtime::seat_gone(&self.network, self.program(), self.instance);
         // the program's row is read off the seat put back, or another
         rail_moved();
     }

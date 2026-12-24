@@ -650,8 +650,6 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     /** [page] loads [address] (0), goes back (1), forward (2), reloads (3) or stops (4). */
     fun pageGo(page: Long, to: Int, address: String) = runOnUiThread { Pages.go(page, to, address) }
 
-    fun pageNewWindowsOut(page: Long, out: Boolean) = runOnUiThread { Pages.newWindowsOut(page, out) }
-
     fun pageAppearance(dark: Boolean, zoom: Double) = runOnUiThread { Pages.appearance(dark, zoom) }
 
     fun pageClose(page: Long) = runOnUiThread { Pages.close(page) }

@@ -400,8 +400,9 @@ impl ViewTree {
         let path = node.identity().is_some().then_some(&self.authored_path);
         let moves = matches!(node, wire::Node::Container(_));
         let motion = (interactivity.motion.as_ref()).filter(|_| moves);
-        let eases_press = motion.is_some_and(|motion| motion.press.is_some());
-        let ripples = motion.is_some_and(|motion| motion.ripple.is_some());
+        let eases_press = motion.is_some_and(|motion| super::moving::presses(motion).is_some());
+        let press = motion.and_then(|motion| motion.press.as_ref());
+        let ripples = press.is_some_and(|press| press.ripple.is_some());
         element = super::interactivity::apply(
             element,
             interactivity,

@@ -171,12 +171,13 @@ fn ring(name: &str) -> wire::Node {
         style: crate::render::test_style(look.style().clone()),
         interactivity: Some(Box::new(wire::Interactivity {
             motion: Some(Box::new(wire::Motion {
-                voice: Some(wire::Voiced {
-                    track: Some(track(name)),
+                follows: Some(wire::Follows {
                     pose: wire::Pose {
                         style: Some(crate::render::test_style(filled(BLUE))),
                         ..Default::default()
                     },
+                    scroll: None,
+                    voice: Some(track(name)),
                 }),
                 ..Default::default()
             })),

@@ -156,7 +156,8 @@ impl ViewTree {
             element = element.child(super::interactivity::long_press(handler, follows, cx));
         }
         let motion = interactivity.motion.as_deref();
-        if let Some(ripple) = motion.and_then(|motion| motion.ripple.as_ref()) {
+        let press = motion.and_then(|motion| motion.press.as_ref());
+        if let Some(ripple) = press.and_then(|press| press.ripple.as_ref()) {
             element = self.rippled(element, &native_id, ripple, &style);
         }
         let [back, more] = self.row_ends(title_row, cx);
@@ -165,7 +166,8 @@ impl ViewTree {
         if may_have_held {
             element = element.children(self.held_before(window, cx));
         }
-        let light = motion.and_then(|motion| motion.light.as_ref());
+        let repeat = motion.and_then(|motion| motion.repeat.as_ref());
+        let light = repeat.and_then(super::text::Lighting::of);
         let scroller = self.scroller(id.is_some(), &style);
         let mut passing = (scroller.as_ref())
             .filter(|scroller| scroller.scrolls_down())
@@ -173,11 +175,7 @@ impl ViewTree {
         for (index, child) in children.iter().enumerate() {
             self.sizing = self.held_beside(children, index);
             let words = matches!(child, wire::Node::Text(_));
-            self.light = light.filter(|_| words).cloned();
-            let page_slot = scrolls
-                && child
-                    .interactivity()
-                    .is_some_and(|i| i.scroll_overlay.is_some());
+            self.light = light.clone().filter(|_| words);
             let stays = self.keeps_in_sight(child, index);
             let mut child = self.node(child, window, cx);
             if let Some(rise) = rise.clone().filter(|_| index == 0) {
@@ -188,19 +186,16 @@ impl ViewTree {
                 }
                 .into_any_element();
             }
-            element = match (page_slot, &mut passing) {
-                (true, _) => element.child(over_padding(&style.padding, child)),
-                (false, Some(passing)) => element.child(passing.child(child, stays)),
-                (false, None) => element.child(child),
+            element = match &mut passing {
+                Some(passing) => element.child(passing.child(child, stays)),
+                None => element.child(child),
             };
         }
         element = element.children(more);
         self.sizing = None;
-        let mut viewport = None;
         if let Some(Scroller { handle, axis, .. }) = scroller {
             let first_rest = self.first_rest();
             handle.set_first_rest(first_rest);
-            viewport = passing.is_some().then(|| handle.clone());
             if let Some(drawn) = self.scrolls.get_mut(&self.authored_path) {
                 drawn.stays = passing.map_or_else(Default::default, |it| it.stays(first_rest));
             }
@@ -211,18 +206,6 @@ impl ViewTree {
                 let keeps = self.keeps_end(&self.authored_path, cx);
                 element = element.child(over_padding(&style.padding, keeps));
             }
-        } else if style.overflow.y == Some(Overflow::Scroll) {
-            use std::hash::{Hash, Hasher};
-            let mut key = std::hash::DefaultHasher::new();
-            (cx.entity_id(), &self.authored_path, &native_id).hash(&mut key);
-            let handle = window.with_global_id(ElementId::Integer(key.finish()), |id, window| {
-                window.with_element_state(id, |handle: Option<ScrollHandle>, _| {
-                    let handle = handle.unwrap_or_default();
-                    (handle.clone(), handle)
-                })
-            });
-            element = element.track_scroll(&handle);
-            viewport = Some(handle);
         }
         let wheel = interactivity.on_scroll_wheel.is_some();
         element = self.mark_sideways(element, &style, id.is_some(), wheel, interactivity.pans);
@@ -233,7 +216,8 @@ impl ViewTree {
         if is_a_detent {
             element = self.mark_detent(element, &style, &native_id, cx);
         }
-        if motion.is_some_and(|motion| motion.press.is_some()) && interactivity.active.is_some() {
+        let eases_press = motion.is_some_and(|motion| super::moving::presses(motion).is_some());
+        if eases_press && interactivity.active.is_some() {
             element = self.held_while_pressed(element, &native_id, cx);
         }
         #[cfg(any(test, feature = "test-support"))]
@@ -249,10 +233,6 @@ impl ViewTree {
                 part: stays::Part::Heading(style.text.font_size),
             }
             .into_any_element(),
-            None => element,
-        };
-        let element = match viewport {
-            Some(handle) => deferred::ScrollPage(element, handle).into_any_element(),
             None => element,
         };
         match interactivity.page {
@@ -362,20 +342,20 @@ impl ViewTree {
         scroller.scrolls_down().then_some(&scroller.handle)
     }
 
-    pub(super) fn scrolled(&self, follows: &wire::Scrolled, path: &[wire::ElementIdWire]) -> f32 {
-        let handle = match &follows.of {
+    pub(super) fn scrolled(&self, scroll: &wire::Scroll, path: &[wire::ElementIdWire]) -> f32 {
+        let handle = match &scroll.of {
             Some(id) => self.scroller_named(id, path),
             None => self.nearest_above(path).map(|(_, handle)| handle),
         };
         let gone = handle.map_or(0., |handle| {
             let way = || handle.content_size().height - handle.viewport_bounds().size.height;
-            let over = follows.over.map(px).unwrap_or_else(way);
+            let over = scroll.distance.map(px).unwrap_or_else(way);
             match over > px(0.) {
                 true => (-handle.offset().y / over).clamp(0., 1.),
                 false => 0.,
             }
         });
-        match follows.leaves {
+        match scroll.from_pose {
             true => 1. - gone,
             false => gone,
         }

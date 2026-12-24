@@ -149,7 +149,7 @@ impl WindowKey {
 }
 
 /// What a view asked the app itself to do: `host.badge`, `host.haptic`, `host.title`,
-/// `link.open`, `host.float`, `host.unfloat`, or a `notify.post` that
+/// `link.visit`, `host.float`, `host.unfloat`, or a `notify.post` that
 /// changed the centre. An `op.submit`
 /// waiting on the person's yes wakes the shell itself (`consent`).
 #[derive(Clone, Debug, PartialEq)]
@@ -165,7 +165,7 @@ pub enum Intent {
     /// `host.title`: the name of its window, cleaned (`kernel`); empty
     /// clears it.
     Title(String),
-    /// `link.open`: a link it pressed.
+    /// `link.visit`: a link it pressed.
     OpenLink(String),
     OpenWindow(String),
     OpenPaneBehind(String),
@@ -209,16 +209,6 @@ pub enum Intent {
     MeasureText(u64, Vec<view_wire::methods::TextRun>),
     Stopped(String),
     Reveal(Reveal),
-    /// Its pane closed before the view heard the person's answer on a notice.
-    AnswerUnheard(PickedAnswer),
-}
-
-/// The person's answer on a notice: what they pressed, and what the notice's program is handed.
-#[derive(Clone, Debug, PartialEq)]
-pub struct PickedAnswer {
-    /// The words on what they pressed; `None` where the notice carried none for it.
-    pub label: Option<String>,
-    pub answered: wire::methods::Answered,
 }
 
 /// What a flowing frame asks of the scroller its embedder holds it in.
@@ -263,8 +253,6 @@ pub enum Destination {
 struct Waiting {
     /// The place a link or a return asked of it: a newer one replaces an older one not read yet.
     destination: Option<Destination>,
-    /// The person's answer on a notice its program posted.
-    answer: Option<PickedAnswer>,
 }
 
 impl Waiting {
@@ -299,13 +287,6 @@ pub fn return_to(
     let place = Destination::Return(place, stood);
     hold_for_seat(network, program, instance, |waiting| {
         waiting.destination = Some(place)
-    });
-}
-
-pub fn answer_to(network: &Network, program: &'static str, instance: u64, picked: PickedAnswer) {
-    tracing::info!(target: "ducktape::app", program, instance, tag = %picked.answered.tag, "an answer on a notice waits for its seat");
-    hold_for_seat(network, program, instance, |waiting| {
-        waiting.answer = Some(picked)
     });
 }
 
@@ -376,19 +357,10 @@ fn take_destination(
     })
 }
 
-fn take_answer(
-    network: &Network,
-    program: &'static str,
-    instance: u64,
-) -> Option<wire::methods::Answered> {
-    let picked = of_waiting(network, program, instance, |waiting| waiting.answer.take());
-    picked.map(|picked| picked.answered)
-}
-
-/// Seat `instance` of `program` went: what still waited for it goes with it, and the answer its view never heard is handed back.
-fn seat_gone(network: &Network, program: &'static str, instance: u64) -> Option<PickedAnswer> {
+/// Seat `instance` of `program` went: what still waited for it goes with it.
+fn seat_gone(network: &Network, program: &'static str, instance: u64) {
     let program = current_id(network, program);
-    lock(&network.waiting).remove(&(program, instance))?.answer
+    lock(&network.waiting).remove(&(program, instance));
 }
 
 /// The ids of a node and of its identified ancestors, root first: the key
@@ -855,7 +827,7 @@ pub fn name_places_for_test(network: &Network, program: &str, places: &[wire::ma
 }
 
 /// An intent `program`'s seat `instance` will hand over on its next update,
-/// as a `host.badge` or `link.open` request would leave it.
+/// as a `host.badge` or `link.visit` request would leave it.
 #[cfg(any(test, feature = "test-support"))]
 pub fn intent_for_test(network: &Network, program: &str, instance: u64, intent: Intent) {
     let registry = network.seats.lock().unwrap();

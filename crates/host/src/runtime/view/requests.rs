@@ -163,7 +163,6 @@ impl View {
         self.sync_offset(kernel::offset_minutes());
         self.sync_keys();
         self.sync_route();
-        self.sync_answer();
         if self.staged {
             self.staged = false;
             return Redraw::Ready;
@@ -251,13 +250,9 @@ impl View {
     }
 
     fn asked(&mut self, request: wire::Request, props: &Option<Props>) {
-        let wire::Request { id, kind, payload } = request;
-        let turned = match self.built_before_bodies() {
-            true => self.older.asked(id, &kind, &payload),
-            false => Ok(payload),
-        };
-        match turned {
-            Ok(payload) => self.answer(wire::Request { id, kind, payload }, props),
+        let (id, in_borsh) = (request.id, self.built_before_bodies());
+        match self.older.asked(request, in_borsh) {
+            Ok(request) => self.answer(request, props),
             Err(error) => self.refuse(id, refusal::MALFORMED_REQUEST, error),
         }
     }
@@ -497,9 +492,7 @@ impl View {
         }
         #[cfg(any(test, feature = "test-support"))]
         self.ticked_with.push(events.clone());
-        if self.built_before_bodies() {
-            self.older.answered(&mut events);
-        }
+        self.older.answered(&mut events);
         let bytes = match self.notifier {
             true => notifier::answers(events, level),
             false => wire::encode(&events),

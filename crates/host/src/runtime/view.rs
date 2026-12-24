@@ -104,7 +104,7 @@ pub(super) struct View {
     /// Transient user activation, as the web has it: when the host last
     /// received a real press or key aimed at this view's tree
     /// (`ViewTree::activate`, carried here by the seat's turn). Fresh for
-    /// `ACTIVATION_EXPIRY`; a gated call (`link.open`, the clipboard) takes
+    /// `ACTIVATION_EXPIRY`; a gated call (`link.visit`, the clipboard) takes
     /// it, so one input admits one call (`take_activation`). An op whose program is asked first
     /// whether it takes something away holds the press meanwhile, and spends it with its card.
     pub activation: Option<Press>,
@@ -268,8 +268,7 @@ pub(super) struct View {
     /// tree, ticked with answers and answering a turn (`wire::notifier`),
     /// never on the window thread.
     pub(crate) notifier: bool,
-    /// The route this view last named as the one it shows (`host.showing`),
-    /// which `host.screen` lists while the view is on screen.
+    /// The route this view last named as the one it shows (`host.showing`).
     pub(crate) showing: Option<String>,
     pub(crate) asked_items: std::collections::BTreeMap<u64, String>,
     pub(crate) framed: wire::methods::Framing,
@@ -479,16 +478,12 @@ impl View {
 }
 
 /// One `view_perf` line as an installed instance leaves: a swap drops the
-/// old view, a retry and a roster removal empty its slot. What it showed
-/// leaves the screen with it.
+/// old view, a retry and a roster removal empty its slot.
 impl Drop for View {
     fn drop(&mut self) {
         self.say_farewell();
         if self.installed_generation.is_some() {
             crate::perf::retire(self.program, self.instance);
-        }
-        if self.showing.is_some() {
-            kernel::screen::shown(&self.connection.chain, self.program, self.instance, None);
         }
     }
 }

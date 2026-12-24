@@ -17,9 +17,8 @@ targets:
     platform: iOS
     scheme: {}
     dependencies:
-      # a notice's own answers (AskContent), a huddle's shared screen (Broadcast) and a push worded on a locked phone (Wake),
-      # and what the app shows outside itself (Widgets)
-      - target: AskContent
+      # a huddle's shared screen (Broadcast), a push worded on a locked phone (Wake), and what the app shows outside itself
+      # (Widgets)
       - target: Broadcast
       - target: Wake
       - target: Widgets
@@ -62,21 +61,6 @@ targets:
         ENABLE_BITCODE: NO
         # the Rust library is built for the Apple-silicon simulator only
         "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
-  AskContent:
-    type: app-extension
-    platform: iOS
-    deploymentTarget: "15.0"
-    sources:
-      - path: AskContent
-        excludes:
-          - Info.plist
-    settings:
-      base:
-        PRODUCT_BUNDLE_IDENTIFIER: industries.ducktape.mobile.AskContent
-        INFOPLIST_FILE: AskContent/Info.plist
-        CURRENT_PROJECT_VERSION: "1"
-        SWIFT_VERSION: "5.0"
-        TARGETED_DEVICE_FAMILY: "1"
   Broadcast:
     type: app-extension
     platform: iOS

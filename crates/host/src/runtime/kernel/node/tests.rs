@@ -981,7 +981,7 @@ fn picked(file: u64, offset: u64, len: u64) -> methods::NewBlob {
 
 /// `op.put` of `blobs` as its ask checks it.
 fn asked(view: &View, blobs: Vec<methods::NewBlob>) -> Result<Vec<Blob>, wire::Error> {
-    blobs_of(view, &wire::encode(&methods::PutBlobs { blobs }))
+    blobs_of(view, methods::PutBlobs { blobs })
 }
 
 /// The blobs of a put the ask takes.
@@ -1089,17 +1089,65 @@ async fn a_put_answers_each_framed_blobs_sha256_once_the_bundle_is_held() {
     );
 }
 
-async fn core_put_to(fake: &PutNode, blob: &str, seed: u64) -> Answer {
+fn offered(kind: &str, blob: &str, len: u64) -> methods::NewBlob {
+    methods::NewBlob {
+        kind: kind.to_owned(),
+        body: methods::BlobBody::Offered {
+            blob: blob.to_owned(),
+            len,
+        },
+    }
+}
+
+async fn put_offered_to(fake: &PutNode, blobs: Vec<methods::NewBlob>, seed: u64) -> Answer {
     use commonware_cryptography::Signer as _;
-    use view_wire::methods::Method as _;
     crate::backend::test_seat("test-network")
         .seat_key(std::sync::Arc::new(
             commonware_cryptography::ed25519::PrivateKey::from_seed(seed),
         ))
         .await;
-    let ask = methods::OpCorePut::encode_request(&blob.to_owned());
+    let put = methods::PutBlobs { blobs };
+    let offered = catalog::offered_in(&put)?.expect("the node offers each");
     fake.hold.notify_one();
-    catalog::core_put(fake.node.clone(), ask).await
+    catalog::put_offered(fake.node.clone(), offered).await
+}
+
+async fn core_put_to(fake: &PutNode, blob: &str, seed: u64) -> Answer {
+    put_offered_to(fake, vec![offered("core", blob, 0)], seed).await
+}
+
+#[tokio::test]
+async fn what_the_node_offers_is_put_by_its_names_and_answered_with_its_digests() {
+    let fake = put_node(bundle_five());
+    let code = format!("sha256:{}", "05".repeat(32));
+    let answer = put_offered_to(&fake, vec![offered("program", &code, 70)], 50).await;
+    let answer = wire::decode::<methods::Putting>(&answer.unwrap()).unwrap();
+    assert_eq!(answer, methods::Putting::Held(vec![[5; 32]]));
+    let upload = fake.upload.lock().unwrap().take().unwrap();
+    assert_eq!(
+        abi::decode::<blob::contract::Op>(&uploaded_frame(&upload).body.payload).unwrap(),
+        blob::contract::Op::Put {
+            blobs: vec![blob::contract::Entry {
+                id: abi::BlobId::Sha256([5; 32]),
+                kind: "program".into(),
+                len: 70,
+            }],
+        }
+    );
+}
+
+#[test]
+fn a_put_of_what_the_view_holds_and_what_the_node_offers_together_is_refused() {
+    let code = format!("sha256:{}", "05".repeat(32));
+    let mixed = methods::PutBlobs {
+        blobs: vec![offered("program", &code, 70), bytes("note", b"hi")],
+    };
+    let refusal = catalog::offered_in(&mixed).unwrap_err();
+    assert_eq!(refusal.code, refusal::MALFORMED_REQUEST);
+    let own = methods::PutBlobs {
+        blobs: vec![bytes("note", b"hi")],
+    };
+    assert_eq!(catalog::offered_in(&own).unwrap(), None);
 }
 
 /// The node takes the named binary to its disk first, and the put after it

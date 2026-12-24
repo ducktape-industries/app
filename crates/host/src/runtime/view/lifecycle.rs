@@ -1214,16 +1214,6 @@ impl View {
         }
         self.visible = visible;
         self.visibility_change = Some(visible);
-        self.screen_moved();
-    }
-
-    /// What this view shows, on screen or not, to `host.screen`.
-    pub(crate) fn screen_moved(&mut self) {
-        let route = self
-            .showing
-            .clone()
-            .filter(|route| self.visible && !route.is_empty());
-        kernel::screen::shown(&self.connection.chain, self.program, self.instance, route);
     }
 
     /// Where the seat placed the pane: told to the `host.placement`
@@ -1281,19 +1271,6 @@ impl View {
             || network.is_some_and(|network| {
                 crate::runtime::return_waits(&network, self.program, self.instance)
             })
-    }
-
-    pub fn sync_answer(&mut self) {
-        let Some(id) = self.subscribers.first(super::Topic::Answered) else {
-            return;
-        };
-        let Some(network) = self.connection.on.get() else {
-            return;
-        };
-        if let Some(answered) = crate::runtime::take_answer(&network, self.program, self.instance) {
-            tracing::info!(target: "ducktape::app", program = self.program, instance = self.instance, tag = %answered.tag, "a seat's view is handed an answer on its notice");
-            self.stream_item(id, wire::encode(&answered));
-        }
     }
 
     pub fn sync_visibility(&mut self) {

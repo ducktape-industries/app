@@ -84,69 +84,6 @@ fn a_view_naming_the_design_crates_mono_is_drawn_in_the_apps() {
     .unwrap();
 }
 
-fn spaced(key: &str, spacing: Option<f32>) -> wire::Node {
-    use view_wire::gpui::Styled as _;
-    let mut style = view_wire::gpui::StyleRefinement::default();
-    if let Some(spacing) = spacing {
-        style = style.letter_spacing(view_wire::gpui::px(spacing));
-    }
-    wire::Node::Text(view_wire::TextNode {
-        id: Some(named_id(key)),
-        style: crate::render::test_style(style.style().clone()),
-        content: "abcdef".into(),
-        transform: None,
-    })
-}
-
-#[test]
-fn a_views_letter_spacing_is_drawn_as_none() {
-    use view_wire::gpui::Styled as _;
-    let mut cx = HeadlessAppContext::new(Arc::new(crate::fonts::font_fallback::text_system()));
-    cx.update(gpui_kit::init);
-    let mut rich = paragraph("rich", None);
-    let wire::Node::Container(view_wire::ContainerNode { style, .. }) = &mut rich else {
-        unreachable!()
-    };
-    *style = crate::render::test_style(
-        view_wire::gpui::StyleRefinement::default().letter_spacing(view_wire::gpui::px(2.)),
-    );
-    let root = container_with_style(
-        "page",
-        div()
-            .flex()
-            .flex_col()
-            .items_start()
-            .size_full()
-            .style()
-            .clone(),
-        [
-            spaced("plain", None),
-            spaced("wide", Some(2.)),
-            spaced("tight", Some(-0.5)),
-            spaced("max", Some(f32::MAX)),
-            spaced("min", Some(f32::MIN)),
-            paragraph("rich-plain", None),
-            rich,
-        ],
-    );
-    let window = cx
-        .open_window(size(px(400.), px(200.)), |_, cx| {
-            cx.new(|_| ViewTree::new(root))
-        })
-        .unwrap();
-    cx.run_until_parked();
-    cx.update_window(window.into(), |_, window, cx| {
-        crate::render::draw_frame(window, cx);
-        let width =
-            |key: &'static str| window.find(crate::render::view_id(key)).bounds().size.width;
-        for key in ["wide", "tight", "max", "min"] {
-            assert_eq!(width(key), width("plain"), "{key}");
-        }
-        assert_eq!(width("rich"), width("rich-plain"));
-    })
-    .unwrap();
-}
-
 #[test]
 fn a_field_wraps_a_row_at_the_width_its_marks_draw_it_at() {
     let mut cx = HeadlessAppContext::new(Arc::new(crate::fonts::font_fallback::text_system()));

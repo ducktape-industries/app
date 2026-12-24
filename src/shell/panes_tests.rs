@@ -1793,7 +1793,7 @@ fn a_seats_keys_are_free_only_in_front_with_nothing_over_the_desk(cx: &mut TestA
     );
 }
 
-/// A view's link (`link.open`) is routed by `Seats` to `Windows::open_link`
+/// A view's link (`link.visit`) is routed by `Seats` to `Windows::open_link`
 /// on the seat's next turn: the listed view opens on the console's desk,
 /// comes to the front, and the route waits for that new pane's seat.
 #[gpui_kit::test]

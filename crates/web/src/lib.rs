@@ -56,7 +56,7 @@ pub use page::Page;
 #[cfg(feature = "cef")]
 pub use scheme::serve;
 pub use served::{Answer, Network, SCHEME, Served};
-pub use state::{Found, Heard, Leave, Loaded, NewWindow, PageState, SocketHeard};
+pub use state::{Found, Heard, Leave, Loaded, PageState, SocketHeard};
 
 /// What this build's pages do beyond loading, going back and forward, reloading and stopping.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -64,7 +64,6 @@ pub struct Abilities {
     pub serves_sockets: bool,
     pub finds: bool,
     pub zooms: bool,
-    pub prints: bool,
 }
 
 #[cfg(feature = "cef")]
@@ -73,7 +72,6 @@ pub fn abilities() -> Abilities {
         serves_sockets: true,
         finds: true,
         zooms: true,
-        prints: true,
     }
 }
 

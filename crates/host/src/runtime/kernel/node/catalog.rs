@@ -1,6 +1,6 @@
 //! What the connected node offers its network through the typed Chain methods: its catalog of
 //! first-party apps, every blob its pack holds, and the core its release channel has. What a view
-//! adds of them the seated key puts: a blobs Put the node fills itself, answered once held.
+//! puts of them (`op.put` of `BlobBody::Offered`) the seated key signs and the node fills itself.
 use super::*;
 
 pub(in crate::runtime::kernel) fn catalog(node: Node, ask: Vec<u8>) -> Answered {
@@ -56,27 +56,6 @@ fn packed(held: &abi::open::Open<noded::Packed>) -> Option<methods::catalog::Pac
     })
 }
 
-pub(in crate::runtime::kernel) fn catalog_put(node: Node, ask: Vec<u8>) -> Answered {
-    Box::pin(async move {
-        let ask = methods::OpCatalogPut::decode_request(&ask).map_err(malformed)?;
-        let blobs = ask.codes.iter().map(entry);
-        hold_codes(&node, blobs.collect::<Result<_, _>>()?).await?;
-        Ok(methods::OpCatalogPut::encode_reply(&()))
-    })
-}
-
-fn entry(code: &methods::catalog::CatalogCode) -> Result<blob::contract::Entry, wire::Error> {
-    let kind = match code.kind.as_str() {
-        "" => ::programs::CODE_KIND,
-        listed => listed,
-    };
-    Ok(blob::contract::Entry {
-        id: blob_named(&code.code)?,
-        kind: kind.to_owned(),
-        len: code.len,
-    })
-}
-
 pub(in crate::runtime::kernel) fn core(node: Node, _: Vec<u8>) -> Answered {
     Box::pin(async move {
         let offer = offered_core(&node, Vec::new()).await?;
@@ -103,32 +82,78 @@ pub(in crate::runtime::kernel) fn core(node: Node, _: Vec<u8>) -> Answered {
     })
 }
 
-/// One binary of the offered core onto the network. The node takes it to its disk before the put is
-/// signed, since a signed frame lands within a window of blocks a download may outlast.
-pub(in crate::runtime::kernel) fn core_put(node: Node, ask: Vec<u8>) -> Answered {
-    Box::pin(async move {
-        let named = methods::OpCorePut::decode_request(&ask).map_err(malformed)?;
-        let blob = blob_named(&named)?;
-        let is_held = held_since(&node, blob).await?.is_some();
+/// The blobs of an `op.put` of what the node offers, `None` for a put of the view's own.
+pub(super) fn offered_in(
+    put: &methods::PutBlobs,
+) -> Result<Option<Vec<blob::contract::Entry>>, wire::Error> {
+    if !put.offered() {
+        return Ok(None);
+    }
+    let entry = |new: &methods::NewBlob| {
+        let methods::BlobBody::Offered { blob, len } = &new.body else {
+            let mixed = "`op.put` puts what the node offers apart from what the view holds";
+            return Err(malformed(mixed));
+        };
+        Ok(blob::contract::Entry {
+            id: blob_named(blob)?,
+            kind: new.kind.clone(),
+            len: *len,
+        })
+    };
+    put.blobs
+        .iter()
+        .map(entry)
+        .collect::<Result<_, _>>()
+        .map(Some)
+}
+
+/// The node takes a core binary to its disk before the put is signed, since a signed frame lands
+/// within a window of blocks a download may outlast. One the network holds is not put again.
+pub(super) async fn put_offered(node: Node, offered: Vec<blob::contract::Entry>) -> Answer {
+    let digest = |entry: &blob::contract::Entry| match entry.id {
+        abi::BlobId::Sha256(digest) => Ok(digest),
+        abi::BlobId::Sha1(_) => Err(malformed("the network names what it is put by sha256")),
+    };
+    let ids = offered.iter().map(digest).collect::<Result<Vec<_>, _>>()?;
+    let (cores, mut entries): (Vec<_>, Vec<_>) = offered
+        .into_iter()
+        .partition(|entry| entry.kind == methods::catalog::CORE);
+    let mut wanted = Vec::new();
+    for core in cores {
+        let is_held = held_since(&node, core.id).await?.is_some();
         if !is_held {
-            let offer = offered_core(&node, vec![blob]).await?;
-            let mut binaries = offer
-                .platforms
-                .iter()
-                .flat_map(|platform| [platform.node, platform.halo]);
-            let binary = binaries.find(|binary| binary.blob == blob).ok_or_else(|| {
-                let moved = "The release channel offers another version by now. Check again.";
-                wire::Error::new(abi::reason::NOT_FOUND, moved)
-            })?;
-            let header = blob::header(noded::CORE_KIND, binary.len).len() as u64;
-            let entry = blob::contract::Entry {
-                id: blob,
-                kind: noded::CORE_KIND.to_owned(),
-                len: header + binary.len,
-            };
-            hold_codes(&node, vec![entry]).await?;
+            wanted.push(core.id);
         }
-        Ok(methods::OpCorePut::encode_reply(&()))
+    }
+    if !wanted.is_empty() {
+        let offer = offered_core(&node, wanted.clone()).await?;
+        for blob in wanted {
+            entries.push(core_entry(&offer, blob)?);
+        }
+    }
+    if !entries.is_empty() {
+        hold_codes(&node, entries).await?;
+    }
+    Ok(wire::encode(&methods::Putting::Held(ids)))
+}
+
+fn core_entry(
+    offer: &noded::CoreOffer,
+    blob: abi::BlobId,
+) -> Result<blob::contract::Entry, wire::Error> {
+    let mut binaries = offer
+        .platforms
+        .iter()
+        .flat_map(|platform| [platform.node, platform.halo]);
+    let binary = binaries.find(|binary| binary.blob == blob).ok_or_else(|| {
+        let moved = "The release channel offers another version by now. Check again.";
+        wire::Error::new(abi::reason::NOT_FOUND, moved)
+    })?;
+    let header = blob::header(noded::CORE_KIND, binary.len).len() as u64;
+    Ok(blob::contract::Entry {
+        id: blob,
+        kind: noded::CORE_KIND.to_owned(),
+        len: header + binary.len,
     })
 }
 
@@ -230,20 +255,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_blob_is_put_under_the_kind_the_view_was_shown_and_as_a_programs_code_where_it_says_none() {
+    fn a_blob_is_put_under_the_kind_the_view_was_shown() {
         let id = abi::BlobId::Sha256([7; 32]);
-        for (said, put) in [("web", "web"), ("program", "program"), ("", "program")] {
-            let code = methods::catalog::CatalogCode {
-                code: blob_name(&id),
-                len: 9,
-                kind: said.into(),
-            };
-            let expected = blob::contract::Entry {
-                id,
-                kind: put.into(),
+        for kind in ["web", "program"] {
+            let body = methods::BlobBody::Offered {
+                blob: blob_name(&id),
                 len: 9,
             };
-            assert_eq!(entry(&code).unwrap(), expected, "{said:?}");
+            let kind = kind.to_owned();
+            let blobs = vec![methods::NewBlob {
+                kind: kind.clone(),
+                body,
+            }];
+            let entry = blob::contract::Entry { id, kind, len: 9 };
+            let put = offered_in(&methods::PutBlobs { blobs }).unwrap();
+            assert_eq!(put, Some(vec![entry]));
         }
     }
 

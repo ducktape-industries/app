@@ -1137,7 +1137,7 @@ fn a_piece_from_a_view_without_its_capability_ends_the_view() {
                 on_state: None,
                 serves: Vec::new(),
                 on_socket: None,
-                on_open: None,
+                retired_on_open: None,
             },
         ),
         (
@@ -1307,7 +1307,7 @@ fn commands_of_frames_merged_before_a_draw_reach_the_drawn_tree_once() {
             on_state: None,
             serves: Vec::new(),
             on_socket: None,
-            on_open: None,
+            retired_on_open: None,
         };
         let microphone = wire::Node::Microphone {
             id: name("mic"),

@@ -13,11 +13,11 @@ use super::reads::Subject;
 use super::settings::{OpensIn, Permission, Settings};
 use crate::runtime::WindowKey;
 use ducktape_locale::{Phrase, Tongue, Words};
+pub use view_wire::methods::NoticeKind;
 use view_wire::methods::{
     Delivery, NoticeCount, Notification, PartRead, ReadMark, ReadPart, ReadPlace, ReadStart,
     ReadsOwed, ReadsTaken, SealedMark, SlotItem,
 };
-pub use view_wire::methods::{NoticeAnswer, NoticeKind};
 
 /// One banner as the host words it; a later one under the same non-empty
 /// `tag` replaces the standing one.
@@ -44,7 +44,6 @@ pub struct Notice {
     /// end made in the app or by the program.
     pub end_link: String,
     pub attention: bool,
-    pub answers: Vec<NoticeAnswer>,
     /// The chain id (`<network>#<salt>`) whose log it went into: two
     /// networks' programs may raise one tag, and each stands.
     pub chain: String,
@@ -102,8 +101,6 @@ pub struct Entry {
     pub read: bool,
     #[serde(default)]
     pub attention: bool,
-    #[serde(default)]
-    pub answers: Vec<NoticeAnswer>,
     #[serde(default)]
     pub waiting: bool,
     /// A call, not declined on this device.
@@ -475,7 +472,6 @@ impl Center {
             until,
             end_link: post.end_link.clone(),
             attention: post.attention,
-            answers: post.answers.clone(),
             chain: chain.to_owned(),
             change: about.change,
             opens_in: None,
@@ -631,7 +627,6 @@ impl Center {
                     pending_message: message,
                     read: opened,
                     attention: notice.attention,
-                    answers: notice.answers.clone(),
                     waiting: notice.attention,
                     rings: notice.kind == NoticeKind::Call,
                     until: notice.until,

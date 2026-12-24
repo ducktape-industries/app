@@ -27,7 +27,6 @@ object Pages {
     private val views = HashMap<Long, WebView>()
     val statuses = HashMap<Long, Int>()
     val loading = HashSet<Long>()
-    private val out = HashSet<Long>()
     private var dark = false
     private var zoom = 1.0
     private var touching = false
@@ -84,10 +83,6 @@ object Pages {
         }
     }
 
-    fun newWindowsOut(page: Long, takes: Boolean) {
-        if (takes) out.add(page) else out.remove(page)
-    }
-
     fun appearance(dark: Boolean, zoom: Double) {
         this.dark = dark
         this.zoom = zoom
@@ -97,7 +92,6 @@ object Pages {
     fun close(page: Long) {
         statuses.remove(page)
         loading.remove(page)
-        out.remove(page)
         views.remove(page)?.let {
             (it.parent as? ViewGroup)?.removeView(it)
             it.destroy()
@@ -139,9 +133,8 @@ object Pages {
         Native.pageState(page, web.url ?: "", web.title ?: "", flags, statuses[page] ?: -1)
     }
 
-    fun opened(page: Long, from: WebView, address: String) {
-        if (!Native.pageLoads(address)) return
-        if (page in out) Native.pageNewWindow(page, address) else from.loadUrl(address)
+    fun opened(from: WebView, address: String) {
+        if (Native.pageLoads(address)) from.loadUrl(address)
     }
 
     private class Client(private val page: Long) : WebViewClient() {
@@ -189,7 +182,7 @@ object Pages {
                 private fun heard(address: String) {
                     if (heard) return
                     heard = true
-                    opened(page, view, address)
+                    opened(view, address)
                     probe.post { probe.destroy() }
                 }
 

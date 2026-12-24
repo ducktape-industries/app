@@ -45,10 +45,6 @@ void ducktape_phone_alerts(uint8_t allowed);
 // front (unless this phone banners it itself: the app in front on the push's chain). Main thread.
 uint8_t ducktape_phone_notice(const char *payload, double at, uint8_t front, uint8_t opened);
 
-// An answer the person picked on a program's notice (`App.swift` `Ring.answer`): the notice's payload as JSON, the
-// answer's key, the words typed with it ("" for none). Main thread.
-uint8_t ducktape_phone_answer(const char *payload, const char *key, const char *text);
-
 // The words `typed` on the notice `id`, one that takes an answer (`Woken`), sent from a thread of Rust's own with no view
 // of its network open; `ducktape_phone_sent` hears what came of it, in the app's language, and until it spoke, in the
 // first of the reader's `languages` it knows. Main thread.
@@ -93,12 +89,11 @@ void ducktape_phone_artifact_closed(uint64_t ticket);
 
 // The web pieces' pages (`InlinePages.swift`, `crates/phone/src/os/ios/pages.rs`): 1 when a page loads
 // `address`; where page `page` is (`status`: -1 not answered yet, 0 failed, else the HTTP status); an
-// address it leaves the app for; a new window it asks for. Main thread.
+// address it leaves the app for. Main thread.
 uint8_t ducktape_pages_loads(const char *address);
 void ducktape_pages_state(uint64_t page, const char *url, const char *title, uint8_t loading, uint8_t back,
                           uint8_t forward, int32_t status);
 void ducktape_pages_leave(uint64_t page, const char *address);
-void ducktape_pages_new_window(uint64_t page, const char *address);
 // A socket page `page` opened to an address its owner serves: `kind` 0 opened (`text` its address),
 // 1 text from the page, 2 closed by the page or its document.
 void ducktape_pages_socket(uint64_t page, uint32_t socket, uint8_t kind, const char *text);

@@ -8,9 +8,7 @@ use std::collections::BTreeMap;
 
 type Watch<T> = tokio::sync::watch::Sender<T>;
 type Windows = (Option<u32>, Vec<methods::SlotWindow>);
-type Hearers = HashMap<String, Vec<tokio::sync::mpsc::UnboundedSender<methods::SlotShowing>>>;
-type HearersFrom =
-    HashMap<String, Vec<tokio::sync::mpsc::UnboundedSender<methods::SlotShowingFrom>>>;
+type Hearers = HashMap<String, Vec<tokio::sync::mpsc::UnboundedSender<methods::SlotShowingFrom>>>;
 
 pub const ROLE: &str = "sidebar";
 
@@ -24,7 +22,6 @@ struct Slot {
     choices: Watch<methods::Choices>,
     findable: BTreeMap<(&'static str, u64), Vec<methods::Findable>>,
     opened: Hearers,
-    opened_from: HearersFrom,
 }
 
 pub(super) fn watch<'a, T: Default>(
@@ -112,17 +109,13 @@ pub fn publish_choices(choices: &methods::Choices) {
 }
 
 pub fn opened(chain: &str, showing: methods::SlotShowing, origin: Option<u64>) {
-    let mut slot = slot();
-    if let Some(hearers) = slot.opened.get_mut(chain) {
-        hearers.retain(|hearer| hearer.send(showing.clone()).is_ok());
-    }
-    if let Some(hearers) = slot.opened_from.get_mut(chain) {
+    if let Some(hearers) = slot().opened.get_mut(chain) {
         let from = methods::SlotShowingFrom { showing, origin };
         hearers.retain(|hearer| hearer.send(from.clone()).is_ok());
     }
 }
 
-pub type Heard = tokio::sync::mpsc::UnboundedReceiver<methods::SlotShowing>;
+pub type Heard = tokio::sync::mpsc::UnboundedReceiver<methods::SlotShowingFrom>;
 
 pub fn hear_opened(chain: &str) -> Heard {
     let (hearer, heard) = tokio::sync::mpsc::unbounded_channel();
@@ -227,19 +220,8 @@ pub(super) fn follow_windows(view: &mut View, id: u64) {
     });
 }
 
-pub(super) fn follow_showing(view: &mut View, id: u64) {
-    let mut heard = hear_opened(&view.connection.chain);
-    spawn_host_subscription(view, id, move |mut items| async move {
-        while let Some(showing) = heard.recv().await {
-            if !items.send(Ok(wire::encode(&showing))).await {
-                return;
-            }
-        }
-    });
-}
-
 pub(super) fn follow_showing_from(view: &mut View, id: u64) {
-    let mut heard = hear_opened_from(&view.connection.chain);
+    let mut heard = hear_opened(&view.connection.chain);
     spawn_host_subscription(view, id, move |mut items| async move {
         while let Some(from) = heard.recv().await {
             if !items.send(Ok(wire::encode(&from))).await {
@@ -247,18 +229,6 @@ pub(super) fn follow_showing_from(view: &mut View, id: u64) {
             }
         }
     });
-}
-
-pub fn hear_opened_from(
-    chain: &str,
-) -> tokio::sync::mpsc::UnboundedReceiver<methods::SlotShowingFrom> {
-    let (hearer, heard) = tokio::sync::mpsc::unbounded_channel();
-    slot()
-        .opened_from
-        .entry(chain.to_owned())
-        .or_default()
-        .push(hearer);
-    heard
 }
 
 pub(super) fn close(view: &mut View, id: u64, payload: &[u8]) {
@@ -337,8 +307,8 @@ mod tests {
                 .filter(|kind| kind.starts_with("slot."))
                 .collect::<Vec<_>>()
         };
-        let expected: Vec<_> = methods::ALL
-            .iter()
+        let expected: Vec<_> = (methods::ALL.iter())
+            .chain(methods::former::ALL)
             .copied()
             .filter(|kind| kind.starts_with("slot."))
             .collect();
@@ -348,10 +318,9 @@ mod tests {
     }
 
     #[test]
-    fn a_pane_change_reaches_both_feeds_and_only_the_from_feed_names_its_opener() {
+    fn a_pane_change_is_heard_with_the_visit_that_opened_it() {
         let chain = "slot-from-net";
-        let mut plain = hear_opened(chain);
-        let mut from = hear_opened_from(chain);
+        let mut from = hear_opened(chain);
         let showing = methods::SlotShowing {
             window: 1,
             program: "chat".into(),
@@ -362,8 +331,6 @@ mod tests {
         };
         opened(chain, showing.clone(), Some(4));
         opened(chain, showing.clone(), None);
-        assert_eq!(plain.try_recv().ok(), Some(showing.clone()));
-        assert_eq!(plain.try_recv().ok(), Some(showing.clone()));
         let tagged = methods::SlotShowingFrom {
             showing: showing.clone(),
             origin: Some(4),

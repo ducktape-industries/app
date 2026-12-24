@@ -6,7 +6,7 @@ use crate::runtime::{WindowKey, slot};
 use gpui_kit::{TestAppContext, VisualTestContext};
 use serde_json::Value;
 use std::collections::BTreeMap;
-use view_wire::methods::{self, Capability, Method};
+use view_wire::methods::{self, Capability, Method, former};
 use view_wire::scenario::{self, Feed, Kind, Line, Scenario, Seat};
 
 const SLOT: &str = "scenario-sidebar";
@@ -271,7 +271,7 @@ impl Host<'_> {
                 "{}: this host reads the slot's feeds",
                 self.scenario.name
             );
-            if kind.kind == methods::WatchSlotShowing::KIND {
+            if kind.kind == former::WatchSlotShowing::KIND {
                 self.opened = Some(slot::hear_opened(&self.chain));
             }
             return;
@@ -292,7 +292,7 @@ impl Host<'_> {
             Feed::Each => {
                 assert_eq!(
                     kind.kind,
-                    methods::WatchSlotShowing::KIND,
+                    former::WatchSlotShowing::KIND,
                     "{name}: no feed of `{}` here",
                     kind.kind
                 );
@@ -302,11 +302,18 @@ impl Host<'_> {
                     .expect("the slot subscribed to its openings");
                 let windows = &self.windows;
                 let opened = std::iter::from_fn(|| opened.try_recv().ok())
-                    .find(|opened| windows.iter().any(|(_, key)| number(*key) == opened.window))
+                    .find(|opened| {
+                        windows
+                            .values()
+                            .any(|key| number(*key) == opened.showing.window)
+                    })
                     .unwrap_or_else(|| {
                         panic!("{name}: the slot heard no opening where the scenario says {item}")
                     });
-                view_wire::encode(&opened)
+                let asked = former::now(kind.kind, &view_wire::encode(&()));
+                let asked = asked.expect("a former name").expect("it asks for nothing");
+                let told = asked.answer(&view_wire::encode(&opened));
+                told.unwrap().expect("a view of that day has a word for it")
             }
             Feed::State => {
                 assert_eq!(

@@ -152,9 +152,13 @@ fn a_push_and_a_pop_slide_and_land_still(cx: &mut gpui_kit::TestAppContext) {
 
 fn held_at(page: &str, depth: u32, id: &str, top: f32, side: f32) -> wire::Node {
     let motion = wire::Motion {
-        shared: Some("face".into()),
-        layout: Some(wire::Timing {
-            duration_ms: 400,
+        moves: Some(wire::Moves {
+            timing: wire::Timing {
+                duration_ms: 400,
+                ..Default::default()
+            },
+            name: Some("face".into()),
+            slides: true,
             ..Default::default()
         }),
         ..Default::default()
@@ -215,12 +219,15 @@ fn what_two_pages_hold_by_one_name_goes_from_the_one_to_the_other_and_back(
 fn a_line_of_words_starts_where_its_box_starts_and_is_as_tall(cx: &mut gpui_kit::TestAppContext) {
     let named = |page: &str, depth: u32, id: &str, [left, top, wide, tall]: [f32; 4]| {
         let motion = wire::Motion {
-            shared: Some("name".into()),
-            goes: Some(wire::Timing {
-                duration_ms: 400,
+            moves: Some(wire::Moves {
+                timing: wire::Timing {
+                    duration_ms: 400,
+                    ..Default::default()
+                },
+                name: Some("name".into()),
+                line: true,
                 ..Default::default()
             }),
-            line: true,
             ..Default::default()
         };
         let mut look = div().absolute().left(px(left)).top(px(top));
@@ -492,7 +499,7 @@ fn drag_off(
 fn rolling(words: &str) -> wire::Node {
     let mut below = gpui_kit::StyleRefinement::default();
     below.inset.top = Some(gpui_kit::relative(1.).into());
-    let enter = wire::Leg {
+    let enter = wire::Enter {
         pose: wire::Pose {
             style: Some(crate::render::test_style(below)),
             ..Default::default()
@@ -501,7 +508,7 @@ fn rolling(words: &str) -> wire::Node {
             duration_ms: 200,
             ..Default::default()
         },
-        alternate: false,
+        joining: false,
     };
     let mut line = div().relative().top(gpui_kit::relative(0.));
     wire::Node::Container(view_wire::ContainerNode {
@@ -695,7 +702,8 @@ fn a_row_under_one_name_in_both_pages_goes_where_a_finger_takes_its_page(
     let named = |key: &str, depth: u32| {
         let mut row = moves_by_itself(&format!("{key}-row"));
         let motion = row.interactivity_mut().and_then(|has| has.motion.as_mut());
-        motion.unwrap().shared = Some("row".into());
+        let moves = motion.and_then(|motion| motion.moves.as_mut());
+        moves.unwrap().name = Some("row".into());
         page_of(key, depth, vec![row])
     };
     let (tree, mut native) = open(cx, named("rooms", 0));

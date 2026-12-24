@@ -8,6 +8,8 @@ use crate::render::native_id;
 mod light;
 pub(super) mod links;
 
+pub(super) use light::Lighting;
+
 #[cfg(test)]
 mod tests;
 

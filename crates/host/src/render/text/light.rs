@@ -1,5 +1,5 @@
 //! The light a node's motion has go over the words it holds (`wire::Light`, view-wire's README,
-//! level 97): the words are painted once, in upright slices, and the scene plays each slice from
+//! Movement): the words are painted once, in upright slices, and the scene plays each slice from
 //! the words' rest to whole and back as the light passes it, with nothing rendered or laid out.
 use super::*;
 use crate::render::moving::rounds;
@@ -14,20 +14,35 @@ const SLICE: f32 = 3.;
 const FALLOFF: f32 = 6.5;
 const WITHIN_A_PIXEL: f32 = 0.25;
 
+#[derive(Clone)]
+pub(in crate::render) struct Lighting {
+    light: wire::Light,
+    timing: wire::Timing,
+}
+
+impl Lighting {
+    pub(in crate::render) fn of(repeat: &wire::Repeat) -> Option<Self> {
+        Some(Self {
+            light: repeat.light.clone()?,
+            timing: repeat.timing.clone(),
+        })
+    }
+}
+
 pub(super) struct Lit {
     words: AnyElement,
     layout: TextLayout,
-    light: wire::Light,
+    lighting: Lighting,
 }
 
-pub(super) fn lit(words: StyledText, light: Option<wire::Light>) -> AnyElement {
+pub(super) fn lit(words: StyledText, light: Option<Lighting>) -> AnyElement {
     let layout = words.layout().clone();
     let words = words.into_any_element();
     match light {
-        Some(light) => Lit {
+        Some(lighting) => Lit {
             words,
             layout,
-            light,
+            lighting,
         }
         .into_any_element(),
         None => words,
@@ -88,11 +103,11 @@ impl Lit {
     }
 
     fn plays(&self, slice: Bounds<Pixels>, middle: f32, long: f32, scale: f32) -> PaintMotion {
-        let (round, ease) = rounds(&self.light.timing, false);
-        let light = self.light.clone();
+        let Lighting { light, timing } = self.lighting.clone();
+        let (round, ease) = rounds(&timing, false);
         PaintMotion {
             round,
-            delay: Duration::from_millis(u64::from(light.timing.delay_ms)),
+            delay: Duration::from_millis(u64::from(timing.delay_ms)),
             essential: false,
             within: slice.scale(scale),
             pose: Rc::new(move |t| {

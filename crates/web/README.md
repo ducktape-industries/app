@@ -2,7 +2,7 @@
 
 Web pages in a gpui window through CEF off-screen rendering: a `Page` is one browser, drawn as a
 gpui view, that shows an address, tells its owner where it is (`PageState`, as a gpui event) and
-takes back, forward, reload, stop, find, zoom and print. Nothing here knows of views or the wire.
+takes back, forward, reload, stop, find and zoom. Nothing here knows of views or the wire.
 
 ## Shape
 
@@ -62,10 +62,8 @@ takes back, forward, reload, stop, find, zoom and print. Nothing here knows of v
   (`window.open` with window features, on a press or key) is a browser of its own in a pane over
   the page, in its profile, its `window.opener` kept, until it closes itself or Close is
   pressed: a site's sign-in popup hands its answer back to the page. What the popup leaves for
-  and the new windows pressed in it are the page's: told to the owner as the page's own, or a
-  new window opened in the popup when the owner takes none. Any other new window
-  opens in its page, or goes to the owner as a `NewWindow` when the owner takes them and a
-  press or key asked for it.
+  is told to the owner as the page's own. Any other new window opens in the page that asked for
+  it, the popup's own in the popup.
 - What a page asks permission for (camera, microphone, screen, location, notifications and the
   rest) is asked of the person in a bar over the page, and their answer is kept for the site in
   the profile's `site-permissions.json` (`asks.rs`), one set for every page of the profile: a
@@ -85,5 +83,5 @@ takes back, forward, reload, stop, find, zoom and print. Nothing here knows of v
   AppKit ends the process inside gpui's run, so nothing is left to shut down.
 
 Feature `native` (a phone, which has no CEF) draws the same `Page` with the phone's own web view
-instead (`native.rs`); the phone's views do not find, zoom or print yet. Without either feature
+instead (`native.rs`); the phone's views do not find or zoom yet. Without either feature
 the crate is empty (`Cargo.toml` says why).

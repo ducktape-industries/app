@@ -34,8 +34,6 @@
 //! - `ducktape_phone_notice(payload, at, front, opened) -> shows`: a
 //!   program's notice the OS showed, delivered or opened; for one that
 //!   came in front, whether the OS shows it.
-//! - `ducktape_phone_answer(payload, key, text) -> taken`: an answer the
-//!   person picked on a program's notice, the words typed with it.
 //! - `ducktape_phone_send(id, typed, languages)`: words typed on a notice
 //!   that takes an answer, sent with no view of its network open
 //!   ([`crate::ringing::sent`]); `ducktape_phone_sent` hears what came of it.
@@ -577,37 +575,6 @@ pub unsafe extern "C" fn ducktape_phone_notice(
             0
         }
     }
-}
-
-/// An answer the person picked on a program's notice (`App.swift` `Ring`):
-/// the notice's payload as JSON, the answer's key, the words typed with it
-/// ([`crate::os::answer`]).
-///
-/// # Safety
-/// `payload`, `key` and `text` are null or NUL-terminated strings alive for
-/// the call.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn ducktape_phone_answer(
-    payload: *const c_char,
-    key: *const c_char,
-    text: *const c_char,
-) -> u8 {
-    // SAFETY: the caller's contract above.
-    let (payload, key, text) = unsafe {
-        (
-            text_from_optional_nul_terminated_pointer(payload),
-            text_from_optional_nul_terminated_pointer(key),
-            text_from_optional_nul_terminated_pointer(text),
-        )
-    };
-    let taken = match (payload, key) {
-        (Some(payload), Some(key)) => crate::os::answer(&payload, key, text.unwrap_or_default()),
-        _ => {
-            tracing::error!(target: "ducktape::phone", "an answer on a notice was not UTF-8");
-            false
-        }
-    };
-    u8::from(taken)
 }
 
 /// The words `typed` on the notice `id`, one that takes an answer, sent on

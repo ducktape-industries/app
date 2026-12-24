@@ -3099,6 +3099,7 @@ fn a_title_sent_before_its_showing_in_one_turn_names_the_new_item_not_the_old(
         });
         cx.run_until_parked();
         std::iter::from_fn(|| heard.try_recv().ok())
+            .map(|opened| opened.showing)
             .filter(|opened| u64::from(opened.window) == key.0)
             .map(|opened| (opened.item, opened.title, opened.retitled, opened.before))
             .collect::<Vec<_>>()
@@ -3138,8 +3139,7 @@ fn only_the_change_a_tagged_open_made_names_its_opener(cx: &mut TestAppContext) 
         (net.seats.clone(), net.session.read(cx).get().chain.clone())
     });
     let instance = desk_of(&app, key, cx).read_with(cx, |desk, _| desk.get().panes[0].instance);
-    let mut plain = crate::runtime::slot::hear_opened(&chain);
-    let mut from = crate::runtime::slot::hear_opened_from(&chain);
+    let mut from = crate::runtime::slot::hear_opened(&chain);
     let mut turn = |route: &str, cx: &mut TestAppContext| {
         seats.update(cx, |_, cx| {
             cx.emit(SeatsEvent::Title(instance, format!("#{route}")));
@@ -3147,27 +3147,22 @@ fn only_the_change_a_tagged_open_made_names_its_opener(cx: &mut TestAppContext) 
             cx.emit(SeatsEvent::Turned(instance));
         });
         cx.run_until_parked();
-        let plain: Vec<_> = std::iter::from_fn(|| plain.try_recv().ok())
-            .filter(|opened| u64::from(opened.window) == key.0)
-            .map(|opened| opened.item)
-            .collect();
-        let from: Vec<_> = std::iter::from_fn(|| from.try_recv().ok())
+        std::iter::from_fn(|| from.try_recv().ok())
             .filter(|opened| u64::from(opened.showing.window) == key.0)
             .map(|opened| (opened.showing.item, opened.origin))
-            .collect();
-        (plain, from)
+            .collect::<Vec<_>>()
     };
     app.windows.update(cx, |windows, _| {
         windows.opened_by_for_test(instance, Some("a"), 5)
     });
     assert_eq!(
         turn("a", cx),
-        (vec!["a".to_owned()], vec![("a".to_owned(), Some(5))]),
+        [("a".to_owned(), Some(5))],
         "the pane's first change is the tagged open's"
     );
     assert_eq!(
         turn("b", cx),
-        (vec!["b".to_owned()], vec![("b".to_owned(), None)]),
+        [("b".to_owned(), None)],
         "a later change of the same pane is another open's"
     );
 }
@@ -3183,7 +3178,7 @@ fn a_tagged_open_names_its_opener_on_its_items_opening_past_what_the_view_shows_
         (net.seats.clone(), net.session.read(cx).get().chain.clone())
     });
     let instance = desk_of(&app, key, cx).read_with(cx, |desk, _| desk.get().panes[0].instance);
-    let mut from = crate::runtime::slot::hear_opened_from(&chain);
+    let mut from = crate::runtime::slot::hear_opened(&chain);
     let mut turn = |route: &str, cx: &mut TestAppContext| {
         seats.update(cx, |_, cx| {
             cx.emit(SeatsEvent::Title(instance, format!("#{route}")));
@@ -3232,8 +3227,7 @@ fn a_tagged_open_names_its_opener_once_the_view_names_its_item(cx: &mut TestAppC
         let net = &windows.own(key).expect("its window").net;
         (net.seats.clone(), net.session.read(cx).get().chain.clone())
     });
-    let mut plain = crate::runtime::slot::hear_opened(&chain);
-    let mut from = crate::runtime::slot::hear_opened_from(&chain);
+    let mut from = crate::runtime::slot::hear_opened(&chain);
     let mut turn = |said: Vec<SeatsEvent>, cx: &mut TestAppContext| {
         seats.update(cx, |_, cx| {
             for event in said {
@@ -3242,15 +3236,10 @@ fn a_tagged_open_names_its_opener_once_the_view_names_its_item(cx: &mut TestAppC
             cx.emit(SeatsEvent::Turned(instance));
         });
         cx.run_until_parked();
-        let plain: Vec<String> = std::iter::from_fn(|| plain.try_recv().ok())
-            .filter(|opened| u64::from(opened.window) == key.0)
-            .map(|opened| opened.item)
-            .collect();
-        let from: Vec<(String, Option<u64>)> = std::iter::from_fn(|| from.try_recv().ok())
+        std::iter::from_fn(|| from.try_recv().ok())
             .filter(|opened| u64::from(opened.showing.window) == key.0)
             .map(|opened| (opened.showing.item, opened.origin))
-            .collect();
-        (plain, from)
+            .collect::<Vec<_>>()
     };
     let named = |route: &str| {
         let asks = crate::runtime::item_asks_for_test(&app.net.network, PROGRAM, instance);
@@ -3258,14 +3247,12 @@ fn a_tagged_open_names_its_opener_once_the_view_names_its_item(cx: &mut TestAppC
         SeatsEvent::Item(instance, ask.expect("its ask").0, route.into())
     };
     let showing = |route: &str| SeatsEvent::Showing(instance, route.into());
-    let told =
-        |item: &str, origin: Option<u64>| (vec![item.to_owned()], vec![(item.to_owned(), origin)]);
+    let told = |item: &str, origin: Option<u64>| [(item.to_owned(), origin)];
     app.windows.update(cx, |windows, _| {
         windows.opened_by_for_test(instance, Some("a"), 5)
     });
-    assert_eq!(
-        turn(vec![showing("a")], cx),
-        (Vec::new(), Vec::new()),
+    assert!(
+        turn(vec![showing("a")], cx).is_empty(),
         "nothing is told before the view names the item"
     );
     assert_eq!(
@@ -3276,8 +3263,8 @@ fn a_tagged_open_names_its_opener_once_the_view_names_its_item(cx: &mut TestAppC
     app.windows.update(cx, |windows, _| {
         windows.opened_by_for_test(instance, Some("b"), 6)
     });
-    assert_eq!(turn(vec![showing("b")], cx), (Vec::new(), Vec::new()));
-    assert_eq!(turn(vec![showing("c")], cx), (Vec::new(), Vec::new()));
+    assert!(turn(vec![showing("b")], cx).is_empty());
+    assert!(turn(vec![showing("c")], cx).is_empty());
     assert_eq!(
         turn(vec![named("b"), named("c")], cx),
         told("c", None),

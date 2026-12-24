@@ -44,10 +44,6 @@ impl PageState {
 
 pub struct Leave(pub String);
 
-/// A page asked, on a person's press or key, for a new window at an address it may load: the
-/// owner opens it, once it takes new windows ([`crate::Page::send_new_windows_out`]).
-pub struct NewWindow(pub String);
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Heard {
     Opened(String),

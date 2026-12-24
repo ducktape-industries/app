@@ -13,7 +13,6 @@ final class InlinePages: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
   private var lastSocket: UInt32 = 0
   private var watching: [UInt64: [NSKeyValueObservation]] = [:]
   private var statuses: [UInt64: Int32] = [:]
-  private var out: Set<UInt64> = []
   private var fencing: [UInt64: URL] = [:]
   private let duck = Pages()
   private var dark = false
@@ -101,10 +100,6 @@ final class InlinePages: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
     case 3: web.reload()
     default: web.stopLoading()
     }
-  }
-
-  func newWindowsOut(_ page: UInt64, _ takes: Bool) {
-    if takes { out.insert(page) } else { out.remove(page) }
   }
 
   func appearance(dark: Bool, zoom: Double) {
@@ -245,7 +240,6 @@ final class InlinePages: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
     fencing.removeValue(forKey: page)
     watching.removeValue(forKey: page)
     statuses.removeValue(forKey: page)
-    out.remove(page)
     views.removeValue(forKey: page)?.removeFromSuperview()
   }
 
@@ -332,12 +326,8 @@ final class InlinePages: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
     _ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction,
     windowFeatures: WKWindowFeatures
   ) -> WKWebView? {
-    guard let page = page(of: webView), let url = action.request.url, InlinePages.loads(url) else { return nil }
-    if out.contains(page) {
-      url.absoluteString.withCString { ducktape_pages_new_window(page, $0) }
-    } else {
-      webView.load(action.request)
-    }
+    guard page(of: webView) != nil, let url = action.request.url, InlinePages.loads(url) else { return nil }
+    webView.load(action.request)
     return nil
   }
 }
@@ -358,11 +348,6 @@ public func ducktapePagesPlace(_ page: UInt64, _ shown: UInt8, _ x: Double, _ y:
 public func ducktapePagesGo(_ page: UInt64, _ to: UInt8, _ address: UnsafePointer<CChar>) {
   let address = String(cString: address)
   DispatchQueue.main.async { InlinePages.shared.go(page, to, address) }
-}
-
-@_cdecl("ducktape_pages_new_windows_out")
-public func ducktapePagesNewWindowsOut(_ page: UInt64, _ out: UInt8) {
-  DispatchQueue.main.async { InlinePages.shared.newWindowsOut(page, out != 0) }
 }
 
 @_cdecl("ducktape_pages_appearance")

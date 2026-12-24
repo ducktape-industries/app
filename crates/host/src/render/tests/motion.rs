@@ -26,13 +26,27 @@ fn moves() -> wire::Motion {
     };
     wire::Motion {
         change: Some(timing.clone()),
-        exit: Some(wire::Leg {
-            pose: Default::default(),
+        exit: Some(wire::Exit {
             timing,
-            alternate: false,
+            ..Default::default()
         }),
         ..Default::default()
     }
+}
+
+fn goes(name: Option<&str>) -> wire::Moves {
+    wire::Moves {
+        timing: moves().change.unwrap(),
+        name: name.map(str::to_owned),
+        ..Default::default()
+    }
+}
+
+fn slides(name: Option<&str>) -> Option<wire::Moves> {
+    Some(wire::Moves {
+        slides: true,
+        ..goes(name)
+    })
 }
 
 pub(super) fn card(colour: gpui_kit::Hsla) -> wire::Node {
@@ -113,14 +127,14 @@ fn mark(pose: wire::Pose, curve: wire::Curve) -> wire::Node {
         style: crate::render::test_style(look),
         interactivity: Some(Box::new(wire::Interactivity {
             motion: Some(Box::new(wire::Motion {
-                repeat: Some(wire::Leg {
+                repeat: Some(wire::Repeat {
                     pose,
                     timing: wire::Timing {
                         duration_ms: 300,
                         delay_ms: 0,
                         curve,
                     },
-                    alternate: false,
+                    ..Default::default()
                 }),
                 ..Default::default()
             })),
@@ -669,7 +683,7 @@ fn below(height: f32, left: f32, colour: gpui_kit::Hsla) -> wire::Node {
     });
     let mut card = div().w(px(40.)).h(px(40.)).ml(px(left)).bg(colour);
     let motion = wire::Motion {
-        layout: moves().change,
+        moves: slides(None),
         ..moves()
     };
     let card = wire::Node::Container(view_wire::ContainerNode {
@@ -738,7 +752,7 @@ fn at_the_right() -> wire::Node {
         .h(px(40.))
         .bg(red());
     let motion = wire::Motion {
-        layout: moves().change,
+        moves: slides(None),
         ..moves()
     };
     let card = wire::Node::Container(view_wire::ContainerNode {
@@ -946,21 +960,25 @@ fn under_reduce_motion_what_left_stands_out_its_delay_and_an_entrance_waits_for_
 ) {
     cx.update(gpui_kit::init);
     cx.update(|cx| cx.set_reduce_motion(true));
-    let leg = |pose| wire::Leg {
-        pose,
-        timing: wire::Timing {
-            duration_ms: 200,
-            delay_ms: 1000,
-            curve: Default::default(),
-        },
-        alternate: false,
+    let timing = wire::Timing {
+        duration_ms: 200,
+        delay_ms: 1000,
+        curve: Default::default(),
     };
     let mut held = card(red());
     if let wire::Node::Container(card) = &mut held {
         card.interactivity = Some(Box::new(wire::Interactivity {
             motion: Some(Box::new(wire::Motion {
-                enter: Some(leg(posed(div().bg(blue()).style().clone()))),
-                exit: Some(leg(posed(div().opacity(0.).style().clone()))),
+                enter: Some(wire::Enter {
+                    pose: posed(div().bg(blue()).style().clone()),
+                    timing: timing.clone(),
+                    joining: false,
+                }),
+                exit: Some(wire::Exit {
+                    pose: posed(div().opacity(0.).style().clone()),
+                    timing,
+                    dust: false,
+                }),
                 ..Default::default()
             })),
             ..Default::default()
@@ -1022,7 +1040,7 @@ fn turning_card() -> wire::Node {
         style: crate::render::test_style(div().w(px(40.)).h(px(40.)).bg(red()).style().clone()),
         interactivity: Some(Box::new(wire::Interactivity {
             motion: Some(Box::new(wire::Motion {
-                enter: Some(wire::Leg {
+                enter: Some(wire::Enter {
                     pose: wire::Pose {
                         scale: Some(0.5),
                         rotate_turns: Some(0.25),
@@ -1032,7 +1050,7 @@ fn turning_card() -> wire::Node {
                         duration_ms: 200,
                         ..Default::default()
                     },
-                    alternate: false,
+                    joining: false,
                 }),
                 ..Default::default()
             })),
@@ -1054,7 +1072,10 @@ fn pressable() -> wire::Node {
             active: Some(crate::render::test_style(div().bg(blue()).style().clone())),
             motion: Some(Box::new(wire::Motion {
                 change: Some(timing.clone()),
-                press: Some(timing),
+                press: Some(wire::Press {
+                    timing,
+                    ripple: None,
+                }),
                 ..Default::default()
             })),
             ..Default::default()
@@ -1246,8 +1267,7 @@ fn moving(
 
 fn named_card(id: &str, wide: f32) -> wire::Node {
     let motion = wire::Motion {
-        layout: moves().change,
-        shared: Some("face".into()),
+        moves: slides(Some("face")),
         ..Default::default()
     };
     moving(
@@ -1264,11 +1284,14 @@ fn comes_and_goes(name: Option<&str>) -> wire::Motion {
         translate: Some([0., 30.]),
         ..Default::default()
     };
-    let enter = moves().exit.map(|leg| wire::Leg { pose: from, ..leg });
+    let enter = moves().exit.map(|exit| wire::Enter {
+        pose: from,
+        timing: exit.timing,
+        joining: false,
+    });
     wire::Motion {
         enter,
-        layout: moves().change,
-        shared: name.map(str::to_owned),
+        moves: slides(name),
         ..moves()
     }
 }
@@ -1407,13 +1430,12 @@ fn a_named_node_drawn_in_another_row_slides_there(cx: &mut gpui_kit::TestAppCont
 #[gpui_kit::test]
 fn a_node_that_only_goes_by_its_name_moves_with_what_holds_it(cx: &mut gpui_kit::TestAppContext) {
     let card = || {
-        let goes = wire::Motion {
-            goes: moves().change,
-            shared: Some("face".into()),
+        let motion = wire::Motion {
+            moves: Some(goes(Some("face"))),
             ..Default::default()
         };
         let look = div().w(px(40.)).h(px(40.)).bg(red());
-        moving("card", look, goes, Vec::new())
+        moving("card", look, motion, Vec::new())
     };
     let root = |above: f32, held: [Option<wire::Node>; 2]| {
         let above = div().h(px(above)).flex_none().style().clone();
@@ -1448,14 +1470,15 @@ fn a_node_that_goes_over_all_is_cut_by_what_holds_it_only_once_it_has_come(
     cx: &mut gpui_kit::TestAppContext,
 ) {
     let card = || {
-        let goes = wire::Motion {
-            goes: moves().change,
-            shared: Some("face".into()),
-            over: true,
+        let motion = wire::Motion {
+            moves: Some(wire::Moves {
+                above: true,
+                ..goes(Some("face"))
+            }),
             ..Default::default()
         };
         let look = div().w(px(40.)).h(px(40.)).bg(red());
-        moving("card", look, goes, Vec::new())
+        moving("card", look, motion, Vec::new())
     };
     let tiles = |held: [Option<wire::Node>; 2]| {
         let tile = |(at, card): (usize, Option<wire::Node>)| {
@@ -1531,7 +1554,10 @@ fn what_a_named_node_holds_is_its_own_where_the_same_was_drawn_before(
         let dot = div().w(px(10.)).h(px(10.)).bg(colour);
         let dot = moving("dot", dot, moves(), Vec::new());
         let motion = wire::Motion {
-            shared: Some(name.into()),
+            moves: Some(wire::Moves {
+                name: Some(name.into()),
+                ..Default::default()
+            }),
             ..Default::default()
         };
         Some(moving(
@@ -1572,7 +1598,7 @@ fn a_repeat_is_drawn_where_it_stands_once_it_is_laid_elsewhere(cx: &mut gpui_kit
         let own = div().w(px(40.)).h(px(40.)).bg(red()).style().clone();
         let mut mark = repeating(own, div().opacity(0.5).style().clone());
         let motion = mark.interactivity_mut().and_then(|has| has.motion.as_mut());
-        motion.unwrap().layout = moves().change;
+        motion.unwrap().moves = slides(None);
         container("root", [container_with_style("above", above, []), mark])
     };
     cx.update(gpui_kit::init);
@@ -1896,8 +1922,11 @@ fn a_named_node_that_slides_nowhere_comes_out_of_sight_and_goes_there_as_itself(
 ) {
     let named = || {
         let motion = wire::Motion {
-            layout: None,
-            ..comes_and_goes(Some("face"))
+            moves: Some(wire::Moves {
+                name: Some("face".into()),
+                ..Default::default()
+            }),
+            ..comes_and_goes(None)
         };
         let look = div().w(px(40.)).h(px(40.)).bg(red());
         moving("card", look, motion, Vec::new())

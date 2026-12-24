@@ -51,7 +51,7 @@ fn over_a_card(held: Option<f32>, enter: bool) -> wire::Node {
 fn over_a_card_in(held: Option<f32>, enter: bool, height: wire::Timing) -> wire::Node {
     let motion = wire::Motion {
         height: Some(height),
-        enter: enter.then(wire::Leg::default),
+        enter: enter.then(wire::Enter::default),
         ..Default::default()
     };
     let held = held.map(|tall| still("held", div().w(px(80.)).h(px(tall)).bg(green())));
@@ -229,15 +229,14 @@ fn a_node_that_comes_later_enters_only_where_its_holder_was_drawn(
 ) {
     let held = |id: &str| {
         let motion = wire::Motion {
-            enter: Some(wire::Leg {
+            enter: Some(wire::Enter {
                 pose: wire::Pose {
                     translate: Some([0., 50.]),
                     ..Default::default()
                 },
                 timing: timing(),
-                ..Default::default()
+                joining: true,
             }),
-            later: true,
             ..Default::default()
         };
         let card = moving(id, div().w(px(40.)).h(px(40.)).bg(red()), motion, vec![]);
@@ -257,15 +256,14 @@ fn a_node_that_comes_later_enters_only_where_its_holder_was_drawn(
 fn a_node_that_was_there_unseen_does_not_come_later(cx: &mut gpui_kit::TestAppContext) {
     let row = |at: usize| {
         let motion = wire::Motion {
-            enter: Some(wire::Leg {
+            enter: Some(wire::Enter {
                 pose: wire::Pose {
                     translate: Some([60., 0.]),
                     ..Default::default()
                 },
                 timing: timing(),
-                ..Default::default()
+                joining: true,
             }),
-            later: true,
             ..Default::default()
         };
         let look = match at {
@@ -393,17 +391,20 @@ fn a_head_over_a_list(over: Option<f32>) -> wire::Node {
     a_head_that_follows(over, false)
 }
 
-fn a_head_that_follows(over: Option<f32>, leaves: bool) -> wire::Node {
+fn a_head_that_follows(distance: Option<f32>, from_pose: bool) -> wire::Node {
     let pose = wire::Pose {
         style: Some(crate::render::test_style(div().h(px(20.)).style().clone())),
         ..Default::default()
     };
     let follows = wire::Motion {
-        scrolled: Some(wire::Scrolled {
-            of: Some(named_id("rooms")),
-            over,
+        follows: Some(wire::Follows {
             pose,
-            leaves,
+            scroll: Some(wire::Scroll {
+                of: Some(named_id("rooms")),
+                distance,
+                from_pose,
+            }),
+            voice: None,
         }),
         ..Default::default()
     };
@@ -492,7 +493,11 @@ fn a_look_that_names_no_way_follows_to_the_scrollers_end(cx: &mut gpui_kit::Test
 #[gpui_kit::test]
 fn a_node_that_leaves_as_dust_is_gone_once_its_dots_are(cx: &mut gpui_kit::TestAppContext) {
     let motion = wire::Motion {
-        dust: Some(timing()),
+        exit: Some(wire::Exit {
+            timing: timing(),
+            dust: true,
+            ..Default::default()
+        }),
         ..Default::default()
     };
     let words = vec![text("words", "this was posted by mistake")];
@@ -512,7 +517,11 @@ fn dust_is_for_what_leaves_its_holder_and_not_for_what_leaves_with_it(
     cx: &mut gpui_kit::TestAppContext,
 ) {
     let motion = wire::Motion {
-        dust: Some(timing()),
+        exit: Some(wire::Exit {
+            timing: timing(),
+            dust: true,
+            ..Default::default()
+        }),
         ..Default::default()
     };
     let words = vec![text("words", "scrolled out of the list")];
@@ -531,13 +540,12 @@ fn pressable(
     held: Vec<wire::Node>,
 ) -> wire::Node {
     let motion = wire::Motion {
-        ripple: Some(wire::Leg {
-            pose: wire::Pose {
+        press: Some(wire::Press {
+            ripple: Some(wire::Ripple {
                 style: Some(crate::render::test_style(div().bg(green()).style().clone())),
-                ..Default::default()
-            },
-            timing: timing(),
-            alternate: false,
+                timing: timing(),
+            }),
+            ..Default::default()
         }),
         ..Default::default()
     };

@@ -327,8 +327,6 @@ impl DeskSeats {
                     windows.float(*instance, body, min, float.on_top, cx)
                 });
             }
-            // only a phone hands a seat an answer (`runtime::answer_to`)
-            SeatsEvent::AnswerUnheard(..) => {}
             SeatsEvent::Unfloat(instance) => {
                 windows.update(cx, |windows, cx| windows.unfloat(*instance, cx));
             }

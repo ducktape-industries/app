@@ -37,7 +37,7 @@ what else it holds, and a motion or a hover inside a row costs the same.
   (`touch_what_slides`), a name taking another node's motion to a path
   (`owners_below`). A scroller moves by more hands than one (a wheel, a finger,
   its bar, a row it is asked to show), and each of them draws the tree, so the
-  tree tells the owners of what follows a scroller (`Motion::scrolled`) as it
+  tree tells the owners of what follows a scroller (`Follows::scroll`) as it
   starts that drawing: those whose share of the pose has changed, and the
   owners around them, which the walk has to pass (`settle`, `touch_down_to`).
 - State the tree keeps for a node (its links, claims, pictures, motions) is
@@ -45,7 +45,7 @@ what else it holds, and a motion or a hover inside a row costs the same.
   scrolled away leaves none behind, and one that was kept keeps its own. What
   outlives a drawing must not hold it: how a field draws its tokens is kept with
   the field, so it reaches its owner by `Standing::while_drawn`. A node
-  that a name (`Motion::shared`) takes to another path has its motion taken
+  that a name (`Moves::name`) takes to another path has its motion taken
   there from the drawing it was in, for the next drawing alone
   (`Moving::follow`). A list draws the rows in sight alone, so a name can lead
   to a row that is not drawn: the node is then drawn leaving past that edge of
@@ -53,8 +53,8 @@ what else it holds, and a motion or a hover inside a row costs the same.
   one from such a row comes in over the edge (`Start::Past`).
 - A framed view is kept the same way: a change beside its frame leaves its
   drawing. What it puts in a layer of the tree around it (a frame that shares
-  the pane's layer, a control over a scroller outside it) is placed again in
-  each drawing of that tree, which empties the layer.
+  the pane's layer) is placed again in each drawing of that tree, which empties
+  the layer.
 - An owner that moved draws again while any of it can be seen, since listeners
   and text hold the place they were painted at. A row that grows draws those
   under it, from the layouts they kept.
@@ -164,7 +164,7 @@ page (`running::body` in `crates/phone/src/shell/running.rs`), the browser's
 touch shell with it. A tree cached any other way lets no field float, and
 every letter typed in it renders the whole tree, the frames inside it
 included. A focused field with no menu, modal, sheet, tip or fade over it,
-and no node flying over the pane (`Motion.over`), leaves its pixels out of
+and no node flying over the pane (`Moves::above`), leaves its pixels out of
 the tree and draws them over its slot each frame, so typing and the caret
 draw the field alone while the cached tree hits. Its keys, focus and a11y stay
 at its slot in the tree. A change in the field's row count draws the owner it

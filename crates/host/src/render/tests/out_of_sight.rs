@@ -122,7 +122,7 @@ fn reaching(key: &str, colour: u32) -> wire::Node {
     };
     let mut rises = mark("rises", -10.);
     interactive(&mut rises).motion = Some(Box::new(wire::Motion {
-        repeat: Some(wire::Leg {
+        repeat: Some(wire::Repeat {
             pose: wire::Pose {
                 translate: Some([0., -40.]),
                 ..Default::default()
@@ -132,7 +132,7 @@ fn reaching(key: &str, colour: u32) -> wire::Node {
                 delay_ms: 0,
                 curve: Default::default(),
             },
-            alternate: false,
+            ..Default::default()
         }),
         ..Default::default()
     }));
@@ -426,10 +426,13 @@ fn a_scroll_by_part_of_a_pixel_slides_no_row(cx: &mut gpui_kit::TestAppContext) 
     let slides = |at: usize| {
         let mut row = row(&key(at), RED, 1);
         interactive(&mut row).motion = Some(Box::new(wire::Motion {
-            layout: Some(wire::Timing {
-                duration_ms: 200,
-                delay_ms: 0,
-                curve: Default::default(),
+            moves: Some(wire::Moves {
+                timing: wire::Timing {
+                    duration_ms: 200,
+                    delay_ms: 0,
+                    curve: Default::default(),
+                },
+                ..Default::default()
             }),
             ..Default::default()
         }));

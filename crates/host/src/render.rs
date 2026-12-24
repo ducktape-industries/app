@@ -408,7 +408,7 @@ pub struct ViewTree {
     drags: HashMap<AuthoredPath, sensors::Grasp>,
     holding: Option<sensors::Holding>,
     sizing: Option<(u64, wire::HoldAxis, f32)>,
-    light: Option<wire::Light>,
+    light: Option<text::Lighting>,
     /// The page the frame shows on top of the view's stack, and the change
     /// from the page before it while that moves (`page_motion.rs`).
     page: Option<page_motion::Shown>,
@@ -858,23 +858,6 @@ impl ViewTree {
             None => element,
         };
         let element = self.marked(node, entered_scope, place, element, cx);
-        let element = match node {
-            Node::Container(container) => match container
-                .interactivity
-                .as_deref()
-                .and_then(|i| i.scroll_overlay)
-            {
-                Some(when) => {
-                    let mut owned = self.owned();
-                    owned.placed_in_an_outer_layer = true;
-                    owned.placed_over_a_scroller = true;
-                    drop(owned);
-                    deferred::scroll_overlay(element, when)
-                }
-                None => element,
-            },
-            _ => element,
-        };
         let capture = self.send_trace && entered_scope;
         let element = match self.perf_key.filter(|_| capture) {
             Some(key) => send_trace::recorded(

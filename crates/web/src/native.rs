@@ -13,13 +13,12 @@ use futures::StreamExt as _;
 use futures::channel::mpsc;
 use gpui_kit::*;
 
-use crate::{Abilities, Heard, Leave, Network, NewWindow, PageState, SocketHeard};
+use crate::{Abilities, Heard, Leave, Network, PageState, SocketHeard};
 
 pub trait Engine: Send + Sync {
     fn open(&self, page: u64, address: &str);
     fn place(&self, page: u64, at: Option<Placed>);
     fn go(&self, page: u64, to: Go);
-    fn new_windows_out(&self, page: u64, out: bool);
     fn appearance(&self, dark: bool, zoom: f64);
     fn close(&self, page: u64);
     fn abilities(&self) -> Abilities;
@@ -47,9 +46,7 @@ pub enum Go {
     Reload,
     Stop,
     Find { text: String, forward: bool },
-    StopFinding,
     Zoom(u16),
-    Print,
 }
 
 /// What the owner says to a socket its page opened to an address it serves.
@@ -67,7 +64,6 @@ pub enum Steer {
 pub enum Told {
     State(PageState),
     Leave(String),
-    NewWindow(String),
     Socket(SocketHeard),
 }
 
@@ -163,14 +159,12 @@ pub struct Page {
     address: String,
     serves: Vec<String>,
     hidden: bool,
-    new_windows_out: bool,
     painted: Rc<Cell<Option<Placed>>>,
     placed: Option<Placed>,
 }
 
 impl EventEmitter<PageState> for Page {}
 impl EventEmitter<Leave> for Page {}
-impl EventEmitter<NewWindow> for Page {}
 impl EventEmitter<crate::SocketHeard> for Page {}
 
 impl Page {
@@ -197,7 +191,6 @@ impl Page {
             address: String::new(),
             serves: Vec::new(),
             hidden: false,
-            new_windows_out: false,
             painted: Rc::default(),
             placed: None,
         }
@@ -225,7 +218,6 @@ impl Page {
     fn open(&mut self, engine: &dyn Engine) {
         engine.serve(self.id, &self.serves);
         engine.open(self.id, &self.address);
-        engine.new_windows_out(self.id, self.new_windows_out);
         engine.place(self.id, self.placed);
         self.opened = true;
     }
@@ -253,20 +245,12 @@ impl Page {
         });
     }
 
-    pub fn stop_finding(&self) {
-        self.go(Go::StopFinding);
-    }
-
     pub fn zoom(&self, percent: u16) {
         self.go(Go::Zoom(percent));
     }
 
     pub fn follow_app_zoom(&self, factor: f64) {
         look(|look| look.1 = Some(factor));
-    }
-
-    pub fn print(&self) {
-        self.go(Go::Print);
     }
 
     fn go(&self, to: Go) {
@@ -287,16 +271,6 @@ impl Page {
         self.hidden = hidden;
         if hidden {
             self.place(None);
-        }
-    }
-
-    pub fn send_new_windows_out(&mut self, out: bool) {
-        if self.new_windows_out == out {
-            return;
-        }
-        self.new_windows_out = out;
-        if let (false, Some(engine)) = (self.unavailable, ENGINE.get()) {
-            engine.new_windows_out(self.id, out);
         }
     }
 
@@ -345,10 +319,6 @@ impl Page {
             }
             Told::State(_) => {}
             Told::Leave(url) => cx.emit(Leave(url)),
-            Told::NewWindow(url) if self.new_windows_out && crate::loads(&url) => {
-                cx.emit(NewWindow(url));
-            }
-            Told::NewWindow(_) => {}
             Told::Socket(heard) => match &heard.heard {
                 Heard::Opened(url) if !self.serves_url(url) => self.close(heard.socket),
                 _ => cx.emit(heard),

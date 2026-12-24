@@ -73,7 +73,7 @@ impl Engine for Pages {
             Go::Forward => (2, String::new()),
             Go::Reload => (3, String::new()),
             Go::Stop => (4, String::new()),
-            Go::Find { .. } | Go::StopFinding | Go::Zoom(_) | Go::Print => return,
+            Go::Find { .. } | Go::Zoom(_) => return,
         };
         let went = with_env(|env| {
             let activity = activity(env)?;
@@ -94,21 +94,6 @@ impl Engine for Pages {
             .map_err(|error| error.to_string())
         });
         followed("go", went);
-    }
-
-    fn new_windows_out(&self, page: u64, out: bool) {
-        let set = with_env(|env| {
-            let activity = activity(env)?;
-            env.call_method(
-                &activity,
-                jni::jni_str!("pageNewWindowsOut"),
-                jni::jni_sig!("(JZ)V"),
-                &[JValue::Long(page as jlong), JValue::Bool(out)],
-            )
-            .map(drop)
-            .map_err(|error| error.to_string())
-        });
-        followed("new windows", set);
     }
 
     fn appearance(&self, dark: bool, zoom: f64) {
@@ -204,20 +189,6 @@ pub extern "system" fn Java_industries_ducktape_mobile_Native_pageLeave<'caller>
 ) {
     env.with_env(|_: &mut Env| -> jni::errors::Result<()> {
         ducktape_web::tell(page as u64, Told::Leave(address.to_string()));
-        Ok(())
-    })
-    .resolve::<Policy>();
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_industries_ducktape_mobile_Native_pageNewWindow<'caller>(
-    mut env: EnvUnowned<'caller>,
-    _: JClass<'caller>,
-    page: jlong,
-    address: JString<'caller>,
-) {
-    env.with_env(|_: &mut Env| -> jni::errors::Result<()> {
-        ducktape_web::tell(page as u64, Told::NewWindow(address.to_string()));
         Ok(())
     })
     .resolve::<Policy>();

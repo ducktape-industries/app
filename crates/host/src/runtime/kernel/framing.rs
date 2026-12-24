@@ -1,6 +1,5 @@
-//! The seat keeps what an embed hands its view and how to lay it out (`host.framing`
-//! from level 74 and `host.framed` for older views). It carries asks, notices, answers and a stop
-//! between the two seats.
+//! The seat keeps what an embed hands its view and how to lay it out (`host.framing`). It carries
+//! asks, notices, answers and a stop between the two seats.
 use super::*;
 use std::sync::atomic::AtomicU64;
 
@@ -22,8 +21,6 @@ impl View {
                 self.refuse(id, refusal::UNHEARD, UNHEARD);
             }
         }
-        let given = methods::FrameGiven::encode_reply(&methods::Framed::from(&self.framed));
-        self.publish(Topic::Framed, given);
         let framing = methods::FramingGiven::encode_reply(&self.framed);
         self.publish(Topic::Framing, framing);
     }
@@ -63,19 +60,6 @@ impl View {
     pub(crate) fn heard_frame_asks(&self) -> &std::collections::BTreeSet<u64> {
         &self.heard_asks
     }
-}
-
-pub(super) fn follow(view: &mut View, id: u64, payload: &[u8]) {
-    if wire::decode_asked::<()>(payload).is_err() {
-        view.refuse(
-            id,
-            refusal::MALFORMED_REQUEST,
-            "framed subscription takes no payload",
-        );
-        return;
-    }
-    let given = methods::FrameGiven::encode_reply(&methods::Framed::from(&view.framed));
-    view.subscribe(Topic::Framed, id, Some(given));
 }
 
 pub(super) fn follow_framing(view: &mut View, id: u64, payload: &[u8]) {
@@ -130,19 +114,6 @@ pub(super) fn answered(view: &mut View, id: u64, payload: &[u8]) {
 mod tests {
     use super::*;
 
-    fn streamed(view: &View, stream: u64) -> Vec<methods::Framed> {
-        (view.pending.iter())
-            .filter_map(|event| match event {
-                wire::Event::Response {
-                    id,
-                    result: Ok(item),
-                    ..
-                } if *id == stream => methods::FrameGiven::decode_reply(item).ok(),
-                _ => None,
-            })
-            .collect()
-    }
-
     fn refused(view: &View, request: u64) -> Option<String> {
         view.pending.iter().find_map(|event| match event {
             wire::Event::Response {
@@ -168,7 +139,7 @@ mod tests {
         }
     }
 
-    fn streamed_framing(view: &View, stream: u64) -> Vec<methods::Framing> {
+    fn streamed(view: &View, stream: u64) -> Vec<methods::Framing> {
         (view.pending.iter())
             .filter_map(|event| match event {
                 wire::Event::Response {
@@ -205,22 +176,18 @@ mod tests {
     #[test]
     fn a_framed_view_reads_its_given_and_hears_each_change() {
         let mut view = crate::runtime::kernel::tests::view();
-        follow(&mut view, 7, &[]);
+        follow_framing(&mut view, 7, &[]);
         view.sync_framed(&heard(b"room"));
         view.sync_framed(&heard(b"room"));
         assert_eq!(
             streamed(&view, 7),
-            [
-                methods::Framed::default(),
-                methods::Framed::from(&heard(b"room"))
-            ]
+            [methods::Framing::default(), heard(b"room")]
         );
     }
 
     #[test]
-    fn a_view_following_framing_hears_how_its_frame_is_laid_out_and_framed_keeps_its_shape() {
+    fn a_framed_view_hears_how_its_frame_is_laid_out() {
         let mut view = crate::runtime::kernel::tests::view();
-        follow(&mut view, 7, &[]);
         follow_framing(&mut view, 8, &[]);
         let fits = methods::Framing {
             given: b"room".to_vec(),
@@ -234,22 +201,8 @@ mod tests {
         };
         view.sync_framed(&flows);
         assert_eq!(
-            streamed_framing(&view, 8),
+            streamed(&view, 8),
             [methods::Framing::default(), fits, flows]
-        );
-        let as_before = |flows| methods::Framed {
-            given: b"room".to_vec(),
-            hears: true,
-            flows,
-        };
-        assert_eq!(
-            streamed(&view, 7),
-            [
-                methods::Framed::default(),
-                as_before(false),
-                as_before(true)
-            ],
-            "a view built before host.framing reads a fitting frame as one that fills"
         );
     }
 

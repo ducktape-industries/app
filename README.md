@@ -316,7 +316,7 @@ newest Linux archive of each channel.
   secret for one more device, as a link that opens this app: the publisher's `/link/` page with the
   access info after its `#`, which no web server is sent. The view draws it as a QR code or copies it,
   and registers the secret's key with identity `Invite`),
-  `blob.get` (a blob's body, kept on disk by its id once read), `blob.manifest`, `blob.section` (one custom section of a blob), each read through the host's blob store, `link.open`, `link.catch` (an `https://` page opened in the system browser at a press, answered with the whole address of the one request it makes back to a loopback port on this computer; the desktop only, host feature `catch`, `crates/host/src/browser.rs`; one catch per port: a newer one refuses the older, and a view's catches end with it), `link.window`, `link.pane` (a new pane beside the view, a window of its own in the headless layout; a phone's goes over it), `link.read` (what a `duck://` file or blob holds, a range at a time, off the node its chain names), `host.widget` (a tree
+  `blob.get` (a blob's body, kept on disk by its id once read), `blob.manifest`, `blob.section` (one custom section of a blob), each read through the host's blob store, `link.visit` (a link opened where the view stands, in a new pane beside it, or in a window of its own; a pane is a window too in the headless layout, and on a phone goes over the view), `link.catch` (an `https://` page opened in the system browser at a press, answered with the whole address of the one request it makes back to a loopback port on this computer; the desktop only, host feature `catch`, `crates/host/src/browser.rs`; one catch per port: a newer one refuses the older, and a view's catches end with it), `link.read` (what a `duck://` file or blob holds, a range at a time, off the node its chain names), `host.widget` (a tree
   command), `live.*` (`publish`/`send`/`subscribe`/`tracks`: a view's live
   tracks through the node's relay, off consensus, on one QUIC or websocket
   session per connection, `crates/host/src/backend/live.rs`), and the app's own
@@ -505,9 +505,9 @@ records and received pieces remain available when a later read cuts. Callers
 own cache/trust policy and any resumption offset. Existing `blobs_stream`
 continues to stream framed full blobs.
 
-### Controls over a scrolling page
+### Following a page to its end
 
-A view can put a container in the vertical viewport with `scroll_overlay` (wire 77). The host draws it over the page, clipped to that viewport, either whenever there is more below or unconditionally. A flowing frame shares the enclosing page; a separately scrolling frame owns its viewport. The same owner receives a request from an expanded list to follow its end. Scrolling up pauses that follow; scrolling back down resumes it. No page offsets cross the wire.
+A list drawn as tall as its rows asks the page that scrolls it to follow its end. Scrolling up pauses that follow and scrolling back down resumes it. A flowing frame shares the page it stands in; a frame that scrolls by itself has its own. No page offsets cross the wire.
 
 ## Dependency line
 

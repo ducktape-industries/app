@@ -1,4 +1,4 @@
-//! A node that leaves as dust (`wire::Motion::dust`): its ghost is wiped away from its left edge,
+//! A node that leaves as dust (`wire::Exit::dust`): its ghost is wiped away from its left edge,
 //! and as the wipe passes, dots of its own ink rise off it and fade.
 use super::accessibility::{Measured, PressedAt};
 use super::moving::{easing, legs, solid};

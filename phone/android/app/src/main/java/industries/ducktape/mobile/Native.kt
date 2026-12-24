@@ -125,7 +125,4 @@ object Native {
 
     /** An address [page] leaves the app for. */
     @JvmStatic external fun pageLeave(page: Long, address: String)
-
-    /** A new window [page] asks for, on a person's press. */
-    @JvmStatic external fun pageNewWindow(page: Long, address: String)
 }

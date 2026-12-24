@@ -310,24 +310,6 @@ enum Keeping {
 
 impl Global for KeptStack {}
 
-fn answer_unheard(program: &str, picked: &ducktape_host::runtime::PickedAnswer) -> Phrase {
-    let typed = !picked.answered.text.is_empty();
-    match &picked.label {
-        _ if typed => phrase(
-            format!("What you wrote did not reach {program}"),
-            format!("쓴 내용이 {program}에 전해지지 않았습니다"),
-        ),
-        Some(label) => phrase(
-            format!("Your answer “{label}” did not reach {program}"),
-            format!("“{label}”라는 답이 {program}에 전해지지 않았습니다"),
-        ),
-        None => phrase(
-            format!("Your answer did not reach {program}"),
-            format!("답이 {program}에 전해지지 않았습니다"),
-        ),
-    }
-}
-
 fn keep_stack(shared: &Shared, stack: &Entity<Stack>, keeper: Keeper<stack::Kept>, cx: &mut App) {
     cx.set_global(KeptStack {
         keeper,
@@ -2175,14 +2157,6 @@ impl Root {
                     let network = &self.shared.net.network;
                     ducktape_host::runtime::route_to(network, program, instance, route);
                 }
-                if let Some(picked) = crate::os::answer_for(link, program) {
-                    ducktape_host::runtime::answer_to(
-                        &self.shared.net.network,
-                        program,
-                        instance,
-                        picked,
-                    );
-                }
                 if let Some(said) = notice {
                     self.refused(said, cx);
                 }
@@ -2296,11 +2270,6 @@ impl Root {
             // a phone floats no pane (`OsFacts::floats`): its views' kernel
             // knows no float method, so neither comes
             SeatsEvent::Float(..) | SeatsEvent::Unfloat(_) => {}
-            SeatsEvent::AnswerUnheard(program, picked) => {
-                let row = home::row_of(self.drawn.rows(cx), program);
-                let name = row.map_or_else(|| (*program).to_owned(), |row| row.label.clone());
-                self.refused(answer_unheard(&name, picked), cx);
-            }
             SeatsEvent::CloseItem(_, item) => self.close_item(item, cx),
             SeatsEvent::Item(instance, ask, item) => {
                 self.panes.names(*instance, *ask, item);
@@ -3197,28 +3166,6 @@ mod tests {
     use noded_client::join::Unjoined;
 
     const PROGRAM: &str = "phone-root-test";
-
-    #[test]
-    fn an_answer_that_did_not_arrive_names_what_the_person_pressed() {
-        let said = |label: Option<&str>, text: &str| {
-            let answered = view_wire::methods::Answered {
-                text: text.into(),
-                ..Default::default()
-            };
-            let label = label.map(Into::into);
-            let picked = ducktape_host::runtime::PickedAnswer { label, answered };
-            answer_unheard("Chat", &picked).of(Tongue::English).clone()
-        };
-        assert_eq!(
-            said(Some("10 AM"), ""),
-            "Your answer “10 AM” did not reach Chat"
-        );
-        assert_eq!(
-            said(Some("Reply"), "on my way"),
-            "What you wrote did not reach Chat"
-        );
-        assert_eq!(said(None, ""), "Your answer did not reach Chat");
-    }
 
     #[gpui_kit::test]
     fn first_network_home_is_measured_by_paint_not_offline_render(cx: &mut TestAppContext) {

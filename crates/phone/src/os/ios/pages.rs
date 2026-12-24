@@ -15,7 +15,6 @@ unsafe extern "C" {
     fn ducktape_pages_open(page: u64, address: *const c_char);
     fn ducktape_pages_place(page: u64, shown: u8, x: f64, y: f64, width: f64, height: f64);
     fn ducktape_pages_go(page: u64, to: u8, address: *const c_char);
-    fn ducktape_pages_new_windows_out(page: u64, out: u8);
     fn ducktape_pages_appearance(dark: u8, zoom: f64);
     fn ducktape_pages_close(page: u64);
     fn ducktape_pages_serve(page: u64, prefixes: *const c_char);
@@ -55,15 +54,10 @@ impl Engine for Pages {
             Go::Forward => (2, said("")),
             Go::Reload => (3, said("")),
             Go::Stop => (4, said("")),
-            Go::Find { .. } | Go::StopFinding | Go::Zoom(_) | Go::Print => return,
+            Go::Find { .. } | Go::Zoom(_) => return,
         };
         // SAFETY: a Swift `@_cdecl` entry copying the C string, any thread.
         unsafe { ducktape_pages_go(page, to, address.as_ptr()) }
-    }
-
-    fn new_windows_out(&self, page: u64, out: bool) {
-        // SAFETY: a Swift `@_cdecl` entry taking numbers, any thread.
-        unsafe { ducktape_pages_new_windows_out(page, u8::from(out)) }
     }
 
     fn appearance(&self, dark: bool, zoom: f64) {
@@ -147,14 +141,6 @@ unsafe extern "C" fn ducktape_pages_leave(page: u64, address: *const c_char) {
     // SAFETY: Swift passes a NUL-terminated string alive for the call.
     if let Some(address) = unsafe { text(address) } {
         ducktape_web::tell(page, Told::Leave(address));
-    }
-}
-
-#[unsafe(no_mangle)]
-unsafe extern "C" fn ducktape_pages_new_window(page: u64, address: *const c_char) {
-    // SAFETY: Swift passes a NUL-terminated string alive for the call.
-    if let Some(address) = unsafe { text(address) } {
-        ducktape_web::tell(page, Told::NewWindow(address));
     }
 }
 

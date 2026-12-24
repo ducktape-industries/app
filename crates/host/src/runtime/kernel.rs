@@ -61,7 +61,6 @@ mod items;
 mod lists;
 pub(super) mod reads;
 mod replies;
-pub(super) mod screen;
 mod seen;
 pub mod slot;
 
@@ -268,18 +267,6 @@ pub(super) fn answer(
         }
         (Capability::Key, "mls") => return false,
         (Capability::Key, "mls_turn") => return false,
-        (Capability::Notify, "answered") => {
-            if wire::decode_asked::<()>(payload).is_err() {
-                view.refuse(
-                    id,
-                    refusal::MALFORMED_REQUEST,
-                    "answered subscription takes no payload",
-                );
-                return true;
-            }
-            view.subscribe(Topic::Answered, id, None);
-            view.sync_answer();
-        }
         (Capability::Key, "sign") => key_sign(view, id, payload),
         (Capability::Host, "methods") => {
             let hosted = methods::Hosted {
@@ -336,28 +323,14 @@ pub(super) fn answer(
             }
             Err(error) => view.refuse(id, refusal::MALFORMED_REQUEST, error),
         },
-        // the route the view shows, and the routes its program's views
-        // show on screen (`screen`)
         (Capability::Host, "showing") => match wire::decode_asked::<String>(payload) {
             Ok(route) => {
                 view.intents.push(Intent::Showing(route.clone()));
                 view.showing = Some(route);
-                view.screen_moved();
                 view.done(id);
             }
             Err(error) => view.refuse(id, refusal::MALFORMED_REQUEST, error),
         },
-        (Capability::Host, "screen") => {
-            if wire::decode_asked::<()>(payload).is_err() {
-                view.refuse(
-                    id,
-                    refusal::MALFORMED_REQUEST,
-                    "screen subscription takes no payload",
-                );
-                return true;
-            }
-            screen::follow(view, id);
-        }
         (Capability::Host, "navigate") => {
             match wire::decode_asked::<methods::Navigation>(payload) {
                 Ok(step) => {
@@ -493,16 +466,6 @@ pub(super) fn answer(
         // crafting an op to a role's program (`consent`), does not
         // arise.
         (Capability::Op, "put") => spawn_put(view, id, payload),
-        (Capability::Op, "catalog_put") => spawn_asked(
-            view,
-            id,
-            payload,
-            node::catalog_put,
-            "host_call.op.catalog_put",
-        ),
-        (Capability::Op, "core_put") => {
-            spawn_asked(view, id, payload, node::core_put, "host_call.op.core_put")
-        }
         (Capability::Blob, "get") => spawn_asked(view, id, payload, blob_get, "host_call.blob.get"),
         (Capability::Link, "read") => {
             spawn_asked(view, id, payload, link_read, "host_call.link.read")
@@ -523,28 +486,10 @@ pub(super) fn answer(
         (Capability::Program, "changes") => changes(view, id, payload),
         (Capability::Program, "watch") => watch(view, id, payload),
         (Capability::Chain, "heads") => heads(view, id, payload),
-        (Capability::Link, "open") => {
-            let opened = opened_by(std::mem::take(&mut view.held));
-            open_link(view, id, payload, methods::LinkOpen::KIND, opened)
-        }
-        (Capability::Link, "pane") => open_link(
-            view,
-            id,
-            payload,
-            methods::LinkPane::KIND,
-            Intent::OpenPaneInFront,
-        ),
+        (Capability::Link, "visit") => visit_link(view, id, payload),
         (Capability::Link, "press") => press_link(view, id, payload),
         #[cfg(feature = "catch")]
         (Capability::Link, "catch") => catch_link(view, id, payload),
-        (Capability::Link, "open_from") => open_link_from(view, id, payload),
-        (Capability::Link, "window") => open_link(
-            view,
-            id,
-            payload,
-            methods::LinkWindow::KIND,
-            Intent::OpenWindow,
-        ),
         // one of the host's own places, as a link: only the person's press
         // or key brings one up. The reader's account is shown only where
         // there is one (`roster::props`), a refused camera's or
@@ -670,7 +615,6 @@ pub(super) fn answer(
         },
         (Capability::Host, "items") => items::follow(view, id, payload),
         (Capability::Host, "item") => items::answered(view, id, payload),
-        (Capability::Host, "framed") => framing::follow(view, id, payload),
         (Capability::Host, "framing") => framing::follow_framing(view, id, payload),
         (Capability::Host, "frame_ask") => framing::ask(view, id, payload),
         (Capability::Host, "frame_tell") => framing::tell(view, id, payload),
@@ -707,7 +651,6 @@ pub(super) fn answer(
         (Capability::Slot, "endings") => lists::list::<lists::Ending>(view, id, payload),
         (Capability::Slot, "itemed") => lists::follow_listed::<lists::Itemed>(view, id),
         (Capability::Slot, "items_of") => lists::list::<lists::Itemed>(view, id, payload),
-        (Capability::Slot, "showing") => slot::follow_showing(view, id),
         (Capability::Slot, "showing_from") => slot::follow_showing_from(view, id),
         (Capability::Slot, "close") => slot::close(view, id, payload),
         (Capability::Slot, "creatables") => create::follow_creatables(view, id),
@@ -775,16 +718,6 @@ pub(super) fn answer(
         (Capability::Voice, "join") => voice_room::join(view, id, payload),
         (Capability::Text, "measure") => measure_text(view, id, payload),
         (Capability::Host, "random") => random::random(view, id, payload),
-        (Capability::Host, "id") => {
-            let prefix = wire::decode_asked::<String>(payload).unwrap_or_default();
-            let prefix = prefix.trim();
-            let named =
-                !prefix.is_empty() && prefix.bytes().all(|byte| byte.is_ascii_alphanumeric());
-            match named {
-                true => view.reply(id, Ok(wire::encode(&noded_client::ids::fresh_id(prefix)))),
-                false => view.refuse(id, refusal::MALFORMED_REQUEST, "`host.id` names no prefix"),
-            }
-        }
         _ => return false,
     }
     true
@@ -866,15 +799,15 @@ fn opened_by(held: super::Holding) -> fn(String) -> Intent {
     }
 }
 
-fn open_link(
-    view: &mut View,
-    id: u64,
-    payload: &[u8],
-    kind: &'static str,
-    opened: fn(String) -> Intent,
-) {
-    let link = match wire::decode_asked::<String>(payload) {
-        Ok(link) => link,
+fn visit_link(view: &mut View, id: u64, payload: &[u8]) {
+    let held = std::mem::take(&mut view.held);
+    let kind = methods::LinkVisit::KIND;
+    let methods::Visit {
+        link,
+        place,
+        origin,
+    } = match methods::LinkVisit::decode_request(payload) {
+        Ok(visit) => visit,
         Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
     };
     if !openable(&link) {
@@ -885,28 +818,13 @@ fn open_link(
         let refused = format!("`{kind}` needs a press or key");
         return view.refuse(id, refusal::NEEDS_GESTURE, refused);
     }
-    view.intents.push(opened(link));
-    view.done(id);
-}
-
-fn open_link_from(view: &mut View, id: u64, payload: &[u8]) {
-    let held = std::mem::take(&mut view.held);
-    let from = match methods::LinkOpenFrom::decode_request(payload) {
-        Ok(from) => from,
-        Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
-    };
-    let kind = methods::LinkOpenFrom::KIND;
-    if !openable(&from.link) {
-        let refused = format!("`{kind}` opens a duck:// or https:// link");
-        return view.refuse(id, refusal::MALFORMED_REQUEST, refused);
-    }
-    if !view.take_activation() {
-        let refused = format!("`{kind}` needs a press or key");
-        return view.refuse(id, refusal::NEEDS_GESTURE, refused);
-    }
-    let intent = match held.secondary {
-        false => Intent::OpenLinkFrom(from.link, from.origin),
-        true => opened_by(held)(from.link),
+    let intent = match (place, origin) {
+        (methods::LinkPlace::Beside, _) => Intent::OpenPaneInFront(link),
+        (methods::LinkPlace::Window, _) => Intent::OpenWindow(link),
+        (methods::LinkPlace::Here, Some(origin)) if !held.secondary => {
+            Intent::OpenLinkFrom(link, origin)
+        }
+        (methods::LinkPlace::Here, _) => opened_by(held)(link),
     };
     view.intents.push(intent);
     view.done(id);
@@ -996,7 +914,7 @@ impl View {
     }
 }
 
-/// Whether `link.open` may open `link`: `duck://` or `https://` with
+/// Whether `link.visit` may open `link`: `duck://` or `https://` with
 /// something after it.
 fn openable(link: &str) -> bool {
     ["duck://", "https://"].iter().any(|scheme| {

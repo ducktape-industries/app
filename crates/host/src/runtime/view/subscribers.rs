@@ -16,8 +16,6 @@ pub enum Topic {
     Felt(Haptic),
     Route,
     Return,
-    Answered,
-    Framed,
     Framing,
     Items,
 }

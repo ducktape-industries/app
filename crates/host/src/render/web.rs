@@ -66,14 +66,12 @@ type Key = (AuthoredPath, placed::Opens);
 struct Piece {
     page: Entity<ducktape_web::Page>,
     on_state: std::rc::Rc<std::cell::Cell<Option<u32>>>,
-    on_open: std::rc::Rc<std::cell::Cell<Option<u32>>>,
     on_socket: std::rc::Rc<std::cell::Cell<Option<u32>>>,
     serves: Vec<String>,
     height: std::rc::Rc<std::cell::Cell<Option<u32>>>,
     _state: Subscription,
     _sockets: Subscription,
     _leave: Subscription,
-    _new_window: Subscription,
     _follow: Option<(crate::runtime::artifact::Following, gpui_kit::Task<()>)>,
 }
 
@@ -86,23 +84,17 @@ impl Piece {
         cx: &mut gpui_kit::App,
     ) {
         let wire::Node::Web {
-            on_open,
-            serves,
-            on_socket,
-            ..
+            serves, on_socket, ..
         } = node
         else {
             return;
         };
-        self.on_open.set(*on_open);
         self.on_socket.set(*on_socket);
         if self.serves != *serves {
             self.serves.clone_from(serves);
             self.page.update(cx, |page, _| page.serve(serves.clone()));
         }
-        let takes_new_windows = on_open.is_some();
         self.page.update(cx, |page, cx| {
-            page.send_new_windows_out(takes_new_windows);
             for command in commands {
                 match command {
                     wire::WebCommand::Load(url) => page.load(&url, cx),
@@ -114,9 +106,9 @@ impl Piece {
                     wire::WebCommand::SocketSend { socket, text } => page.send(socket, &text),
                     wire::WebCommand::SocketClose(socket) => page.close(socket),
                     wire::WebCommand::Find { text, forward } => page.find(&text, forward),
-                    wire::WebCommand::StopFinding => page.stop_finding(),
+                    wire::WebCommand::RetiredStopFinding => page.find("", true),
                     wire::WebCommand::Zoom(percent) => page.zoom(percent),
-                    wire::WebCommand::Print => page.print(),
+                    wire::WebCommand::RetiredPrint => {}
                 }
             }
         });
@@ -397,14 +389,6 @@ fn open(
     let leave = cx.subscribe(&page, |_, _, leave: &ducktape_web::Leave, cx| {
         cx.emit(Opened(leave.0.clone()))
     });
-    let opens = std::rc::Rc::new(std::cell::Cell::new(None));
-    let opener = opens.clone();
-    let new_window = cx.subscribe(&page, move |_, _, opened: &ducktape_web::NewWindow, cx| {
-        if let Some(handler) = opener.get() {
-            let url = opened.0.clone();
-            cx.emit(wire::Event::WebOpen { handler, url });
-        }
-    });
     let follow = match follows {
         true => reloading(address, &page, cx),
         false => None,
@@ -412,14 +396,12 @@ fn open(
     Piece {
         page,
         on_state: route,
-        on_open: opens,
         on_socket,
         serves: Vec::new(),
         height,
         _state: state,
         _sockets: sockets,
         _leave: leave,
-        _new_window: new_window,
         _follow: follow,
     }
 }
@@ -589,7 +571,7 @@ mod tests {
             on_state: None,
             serves: Vec::new(),
             on_socket: None,
-            on_open: None,
+            retired_on_open: None,
         }
     }
 
@@ -751,7 +733,7 @@ mod tests {
             on_state: None,
             serves: Vec::new(),
             on_socket: None,
-            on_open: None,
+            retired_on_open: None,
         };
         let other = "duck://duckpond-725bcad1/@ducktape-industries/files/shared/other.html";
         assert_eq!(
@@ -783,7 +765,7 @@ mod tests {
             on_state: None,
             serves: vec!["wss://canvas.example/".into()],
             on_socket: Some(1),
-            on_open: None,
+            retired_on_open: None,
         };
         let sent = wire::WebCommand::SocketSend {
             socket: 1,

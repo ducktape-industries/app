@@ -2,7 +2,6 @@
 //! portal by priority, its pane's (its embedder's, for a frame lent it) or a dialog's own inside the dialog: over the
 //! view, under the pane above it and every host layer. Desk windows draw masked.
 use super::*;
-use gpui_base::ScrollbarHandle as _;
 use gpui_kit::AvailableSpace;
 use std::cell::{Cell, RefCell};
 use std::hash::{Hash, Hasher};
@@ -41,7 +40,6 @@ pub(super) fn over_window(layer: Portaled) -> gpui_kit::Deferred {
 
 thread_local! {
     static DRAINING: RefCell<Vec<Portal>> = const { RefCell::new(Vec::new()) };
-    static PAGE: RefCell<Option<Page>> = const { RefCell::new(None) };
     static LENT: RefCell<Option<Lent>> = const { RefCell::new(None) };
 }
 
@@ -110,22 +108,16 @@ pub(super) fn over_tree(
     slot(child, 0, Destination::Tree(portal.clone(), tree))
 }
 
-pub(super) fn scroll_overlay(child: AnyElement, when: wire::ScrollOverlay) -> AnyElement {
-    slot(child, 0, Destination::Page(when)).into_any_element()
-}
-
 enum Destination {
     Pane(Portal),
     Layer(Portal),
     Tree(Portal, gpui_kit::EntityId),
-    Page(wire::ScrollOverlay),
 }
 
 impl Destination {
-    fn portal(&self) -> Option<&Portal> {
+    fn portal(&self) -> &Portal {
         match self {
-            Self::Pane(portal) | Self::Layer(portal) | Self::Tree(portal, _) => Some(portal),
-            Self::Page(_) => None,
+            Self::Pane(portal) | Self::Layer(portal) | Self::Tree(portal, _) => portal,
         }
     }
 }
@@ -174,17 +166,10 @@ impl Element for SlotDeferred {
         cx: &mut App,
     ) -> (LayoutId, bool) {
         let child = self.child.as_mut().expect("deferred child before prepaint");
-        if self.destination.portal().is_some_and(drains) {
+        if drains(self.destination.portal()) {
             return (child.request_layout(window, cx), true);
         }
-        let style = match &self.destination {
-            Destination::Pane(_) | Destination::Layer(_) | Destination::Tree(..) => filling(),
-            Destination::Page(_) => gpui_kit::Style {
-                position: gpui_kit::Position::Absolute,
-                ..Default::default()
-            },
-        };
-        (window.request_layout(style, None, cx), false)
+        (window.request_layout(filling(), None, cx), false)
     }
 
     fn prepaint(
@@ -212,13 +197,6 @@ impl Element for SlotDeferred {
                 (portal.clone(), Some(bounds))
             }
             Destination::Layer(portal) | Destination::Tree(portal, _) => (portal.clone(), None),
-            Destination::Page(when) => {
-                let target = PAGE.with_borrow(|page| page.as_ref()?.target(*when));
-                let Some((portal, bounds)) = target else {
-                    return;
-                };
-                (portal, Some(bounds))
-            }
         };
         *self.scopes.borrow_mut() = match &self.destination {
             Destination::Tree(_, tree) => super::pointer::stack_around(*tree, window, cx),
@@ -257,97 +235,6 @@ fn place_is_clipped_out(place: Bounds<Pixels>, mask: Bounds<Pixels>) -> bool {
     let place_overlaps_mask = mask.intersects(&place);
     let place_starts_in_mask = mask.contains(&place.origin);
     !(place_overlaps_mask | place_starts_in_mask)
-}
-
-struct Page {
-    handle: ScrollHandle,
-    portal: Portal,
-}
-
-impl Page {
-    fn target(&self, when: wire::ScrollOverlay) -> Option<(Portal, Bounds<Pixels>)> {
-        let visible = match when {
-            wire::ScrollOverlay::BeforeEnd => {
-                self.handle.max_offset().y + self.handle.offset().y > px(0.)
-            }
-            wire::ScrollOverlay::Always => true,
-        };
-        visible.then(|| (self.portal.clone(), self.handle.viewport_bounds()))
-    }
-}
-
-pub(super) struct ScrollPage(pub(super) AnyElement, pub(super) ScrollHandle);
-
-impl Element for ScrollPage {
-    type RequestLayoutState = ();
-    type PrepaintState = Option<AnyElement>;
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
-        None
-    }
-
-    fn request_layout(
-        &mut self,
-        _id: Option<&GlobalElementId>,
-        _inspector_id: Option<&InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (LayoutId, ()) {
-        (self.0.request_layout(window, cx), ())
-    }
-
-    fn prepaint(
-        &mut self,
-        _id: Option<&GlobalElementId>,
-        _inspector_id: Option<&InspectorElementId>,
-        _bounds: Bounds<Pixels>,
-        _request_layout: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Option<AnyElement> {
-        let outer = PAGE.replace(Some(Page {
-            handle: self.1.clone(),
-            portal: Portal::default(),
-        }));
-        self.0.prepaint(window, cx);
-        let page = PAGE.replace(outer)?;
-        if page.portal.borrow().is_empty() {
-            return None;
-        }
-        let bounds = self.1.viewport_bounds();
-        let mut layer = div()
-            .size_full()
-            .overflow_hidden()
-            .child(Portaled(page.portal, None))
-            .into_any_element();
-        layer.prepaint_as_root(
-            bounds.origin,
-            bounds.size.map(AvailableSpace::Definite),
-            window,
-            cx,
-        );
-        Some(layer)
-    }
-
-    fn paint(
-        &mut self,
-        _id: Option<&GlobalElementId>,
-        _inspector_id: Option<&InspectorElementId>,
-        _bounds: Bounds<Pixels>,
-        _request_layout: &mut (),
-        layer: &mut Option<AnyElement>,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        self.0.paint(window, cx);
-        if let Some(layer) = layer {
-            layer.paint(window, cx);
-        }
-    }
 }
 
 pub(super) struct Portaled(pub(super) Portal, pub(super) Option<AnyElement>);

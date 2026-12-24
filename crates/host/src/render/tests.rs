@@ -71,11 +71,14 @@ fn moves_by_itself(key: &str) -> wire::Node {
         curve: Default::default(),
     };
     let motion = wire::Motion {
-        layout: Some(timing.clone()),
-        exit: Some(wire::Leg {
-            pose: Default::default(),
+        moves: Some(wire::Moves {
+            timing: timing.clone(),
+            slides: true,
+            ..Default::default()
+        }),
+        exit: Some(wire::Exit {
             timing,
-            alternate: false,
+            ..Default::default()
         }),
         ..Default::default()
     };

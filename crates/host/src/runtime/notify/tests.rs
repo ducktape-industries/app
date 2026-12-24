@@ -110,11 +110,6 @@ fn an_ask_waits_until_its_program_says_seen_and_outlives_clearing_read() {
     let allowed = settings(Some(Permission::Allow));
     let ask = Notification {
         attention: true,
-        answers: vec![methods::NoticeAnswer {
-            key: "pick/1/Yes".into(),
-            label: "Yes".into(),
-            typed: false,
-        }],
         ..post("ada asks you", "ask/r/1")
     };
     center.post(CHAIN, &allowed, "chat", "Chat", ask, 100);
@@ -123,17 +118,13 @@ fn an_ask_waits_until_its_program_says_seen_and_outlives_clearing_read() {
         center
             .entries(CHAIN)
             .filter(|entry| entry.waiting)
-            .map(|entry| (entry.tag.clone(), entry.answers.len()))
+            .map(|entry| entry.tag.clone())
             .collect::<Vec<_>>()
     };
-    assert_eq!(waiting(&center), [("ask/r/1".to_owned(), 1)]);
+    assert_eq!(waiting(&center), ["ask/r/1"]);
     center.mark_all_read(CHAIN);
     center.clear_read(CHAIN);
-    assert_eq!(
-        waiting(&center),
-        [("ask/r/1".to_owned(), 1)],
-        "reading is not answering"
-    );
+    assert_eq!(waiting(&center), ["ask/r/1"], "reading is not answering");
     assert_eq!(center.entries(CHAIN).count(), 1);
     assert!(center.read_tag(CHAIN, "chat", "ask/r/1"));
     assert!(waiting(&center).is_empty());
@@ -362,19 +353,6 @@ fn a_post_is_words_a_tag_and_a_duck_link() {
             ..full.clone()
         })
         .is_err()
-    );
-    assert!(
-        checked(Notification {
-            link: String::new(),
-            answers: vec![methods::NoticeAnswer {
-                key: "yes".into(),
-                label: "Yes".into(),
-                typed: false,
-            }],
-            ..full.clone()
-        })
-        .is_err(),
-        "an answer has a link to be handed over at"
     );
     let long = Notification {
         title: "가".repeat(4096),

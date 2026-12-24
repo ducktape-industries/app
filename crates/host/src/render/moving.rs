@@ -27,7 +27,7 @@ type Ground = Rc<Cell<Bounds<Pixels>>>;
 type MotionOf = (AuthoredPath, Option<ElementId>);
 type Brought = HashMap<MotionOf, Came>;
 
-/// The names a frame gives (`wire::Motion::shared`), each to one node: where that node stands, and
+/// The names a frame gives (`wire::Moves::name`), each to one node: where that node stands, and
 /// the name of what stands at a path.
 #[derive(Default)]
 struct Names {
@@ -66,7 +66,7 @@ enum Start {
 }
 
 /// The box a node was drawn in, told from the one it has now: how far off, and its size where that
-/// differs too, and whether its name brought it from there (`wire::Motion::goes`).
+/// differs too, and whether its name brought it from there (`wire::Moves::name`).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Away {
     by: Point<Pixels>,
@@ -229,7 +229,7 @@ struct Place {
     path: AuthoredPath,
     from: Option<Start>,
     goes: bool,
-    layout: bool,
+    slides: bool,
     ground: Ground,
     places: Places,
 }
@@ -273,7 +273,7 @@ struct Swing {
 
 /// A repeat or a voice, which stands for as long as what it tells of: gpui's scene plays it, so
 /// the pane it stands in never renders for it. What it plays and what rests is `view-wire`'s
-/// contract (its README, levels 88 and 102): opacity, a solid colour the node itself sets, wherever
+/// contract (its README, Movement): opacity, a solid colour the node itself sets, wherever
 /// the node and what it holds paint that colour, translate, scale, turn, and an inset in fractions
 /// of a side in fractions. The node is painted at the higher of its two opacities, which the pose scales.
 struct Painted {
@@ -295,7 +295,7 @@ enum Plays {
 
 impl Met {
     fn saw(&mut self, node: &wire::Node, path: &AuthoredPath) {
-        if let Some(name) = name_shared(node) {
+        if let Some(name) = name_of(node) {
             (self.0.entry(name.clone()))
                 .and_modify(|at| *at = None)
                 .or_insert_with(|| Some(path.clone()));
@@ -464,12 +464,28 @@ pub(super) fn names_in_both(was: &wire::Node, now: &wire::Node) -> HashSet<Strin
 }
 
 fn goes(motion: &wire::Motion) -> Option<&wire::Timing> {
-    motion.goes.as_ref().or(motion.layout.as_ref())
+    let moves = motion.moves.as_ref()?;
+    Some(&moves.timing).filter(|timing| timing.duration_ms > 0)
 }
 
-fn name_shared(node: &wire::Node) -> Option<&String> {
-    let motion = node.interactivity()?.motion.as_deref()?;
-    motion.shared.as_ref().filter(|_| node.identity().is_some())
+fn slides_there(motion: &wire::Motion) -> Option<&wire::Timing> {
+    let moves = motion.moves.as_ref()?;
+    let slides = moves.slides || moves.name.is_none();
+    goes(motion).filter(|_| slides)
+}
+
+pub(super) fn presses(motion: &wire::Motion) -> Option<&wire::Timing> {
+    let press = motion.press.as_ref()?;
+    let names_none = press.timing == wire::Timing::default();
+    match names_none {
+        true => motion.change.as_ref(),
+        false => Some(&press.timing),
+    }
+}
+
+fn name_of(node: &wire::Node) -> Option<&String> {
+    let moves = node.interactivity()?.motion.as_deref()?.moves.as_ref()?;
+    moves.name.as_ref().filter(|_| node.identity().is_some())
 }
 
 fn covers(rests: Size<Pixels>, drawn: Size<Pixels>) -> f32 {
@@ -553,7 +569,8 @@ impl Moving {
                 empty.insert(path.clone());
             }
             let motion = node.interactivity().and_then(|held| held.motion.as_deref());
-            if motion.is_some_and(|motion| motion.over) {
+            let moves = motion.and_then(|motion| motion.moves.as_ref());
+            if moves.is_some_and(|moves| moves.above) {
                 over.insert(path.clone());
             }
         });
@@ -655,7 +672,8 @@ impl Moving {
         let stood = |path: &[wire::ElementIdWire]| self.stood_before.contains(path);
         let holder_stood = holder.is_empty() || stood(holder);
         let itself_stood = identified && stood(path);
-        let joins = !motion.later || (holder_stood && !itself_stood);
+        let joining = motion.enter.as_ref().is_some_and(|enter| enter.joining);
+        let joins = !joining || (holder_stood && !itself_stood);
         self.drawn_before && joins
     }
 
@@ -738,8 +756,11 @@ impl Moving {
             let past = past.zip(goes(motion));
             let holder = path.split_last().map(|(_, holder)| holder);
             let holder_stays = holder.is_none_or(|path| path.is_empty() || kept.contains(path));
-            let dust = motion.dust.clone().filter(|_| holder_stays && to.is_none());
-            let is_seen_leaving = past.is_some() || motion.exit.is_some() || dust.is_some();
+            let exit = motion.exit.as_ref();
+            let dust = exit.filter(|exit| exit.dust && holder_stays && to.is_none());
+            let dust = dust.map(|exit| exit.timing.clone());
+            let exit = exit.filter(|exit| !exit.dust);
+            let is_seen_leaving = past.is_some() || exit.is_some() || dust.is_some();
             if !is_seen_leaving {
                 return;
             }
@@ -758,8 +779,8 @@ impl Moving {
             let Some(placed) = placed.filter(|placed| leaves && placed.painted) else {
                 return;
             };
-            let still = wire::Leg::default();
-            let exit = motion.exit.as_ref().unwrap_or(&still);
+            let still = wire::Exit::default();
+            let exit = exit.unwrap_or(&still);
             let leaves = match past {
                 Some((side, timing)) => {
                     let by = side.past(placed.within, placed.drawn);
@@ -900,16 +921,17 @@ impl Seen {
         let slide = moved.and_then(|from| {
             let timing = match from.brought {
                 true => goes(motion),
-                false => motion.layout.as_ref(),
+                false => slides_there(motion),
             };
             let timing = timing?.clone();
             Some(Slide { from, timing })
         });
         let timing = match self.pressed != pressed {
-            true => motion.press.clone().or_else(|| motion.change.clone()),
-            false => motion.change.clone(),
+            true => presses(motion).or(motion.change.as_ref()),
+            false => motion.change.as_ref(),
         };
-        let play = (timing.filter(|_| changed)).map(|timing| Play::new(self.drawn(), timing));
+        let play =
+            (timing.filter(|_| changed)).map(|timing| Play::new(self.drawn(), timing.clone()));
         Seen {
             look: look.clone(),
             looks: self.looks.next(play, walk),
@@ -953,7 +975,7 @@ impl ViewTree {
         }
         let came = self.motions.brought.remove(&of);
         let pressed =
-            motion.press.is_some() && self.motions.pressed == Some(motion_key(&path, native_id));
+            presses(motion).is_some() && self.motions.pressed == Some(motion_key(&path, native_id));
         let look = match interactivity.active.filter(|_| pressed) {
             Some(style) => {
                 let lit = super::interactivity::drawn(&self.styles, style, self.text_scale);
@@ -964,12 +986,16 @@ impl ViewTree {
             }
             None => look.clone(),
         };
-        let (look, scrolled) = match motion.scrolled.as_ref().filter(|_| identified) {
-            Some(follows) => {
-                let t = self.scrolled(follows, &path);
+        let follows = motion.follows.as_ref();
+        let voiced = follows.and_then(|follows| Some((follows, follows.voice.as_ref()?)));
+        let scroll = follows.and_then(|follows| Some((follows, follows.scroll.as_ref()?)));
+        let scroll = scroll.filter(|_| identified && voiced.is_none());
+        let (look, scrolled) = match scroll {
+            Some((follows, scroll)) => {
+                let t = self.scrolled(scroll, &path);
                 self.owned().follows.push(super::boundary::Follows {
                     at: path.clone(),
-                    follows: follows.clone(),
+                    scroll: scroll.clone(),
                     share: t,
                 });
                 let to = self.posed(&look, &follows.pose);
@@ -984,23 +1010,27 @@ impl ViewTree {
             None => (look, ([0.; 2], UNTURNED)),
         };
         let look = &look;
-        let name = motion.shared.as_ref().filter(|_| identified);
+        let moves = motion.moves.as_ref();
+        let name = moves.and_then(|moves| moves.name.as_ref());
+        let name = name.filter(|_| identified);
         let over_the_pages = name.is_some_and(|name| self.carries(name));
         let gone_on = self.motions.gone_on.upgrade();
         if (gone_on.zip(name)).is_some_and(|(gone_on, name)| gone_on.contains(name)) {
             element.style().opacity = Some(0.);
         }
         let enters = self.motions.enters(motion, &path, identified);
-        let plays_on = motion.voice.is_some() || motion.repeat.is_some();
+        let repeat = motion.repeat.as_ref();
+        let repeat = repeat.filter(|repeat| repeat.light.is_none());
+        let plays_on = voiced.is_some() || repeat.is_some();
         let place = identified.then(|| Place {
             path: path.clone(),
             from: came.as_ref().and_then(|came| came.from),
             goes: goes(motion).is_some() && !plays_on,
-            layout: motion.layout.is_some() && !plays_on,
+            slides: slides_there(motion).is_some() && !plays_on,
             ground: self.motions.ground.clone(),
             places: self.motions.places.clone(),
         });
-        self.owned().slides |= place.as_ref().is_some_and(|place| place.layout);
+        self.owned().slides |= place.as_ref().is_some_and(|place| place.slides);
         let fold = motion.height.clone().filter(|_| identified).map(|timing| {
             let motions = &self.motions;
             let mut fold = super::folding::Fold::new(
@@ -1014,17 +1044,14 @@ impl ViewTree {
             fold.closes = (motions.formers.get(&path)).map(|former| former.closing());
             fold
         });
-        let repeat = motion.repeat.as_ref().filter(|_| motion.light.is_none());
-        let painted = match (&motion.voice, repeat) {
-            (Some(voiced), _) => {
-                let voice = voiced.track.as_ref().and_then(|track| {
-                    let voice = self.voice(track, cx);
-                    self.owned().voices.push((track.clone(), voice.is_some()));
-                    voice.filter(|_| !cx.reduce_motion())
-                });
+        let painted = match (voiced, repeat) {
+            (Some((follows, track)), _) => {
+                let voice = self.voice(track, cx);
+                self.owned().voices.push((track.clone(), voice.is_some()));
+                let voice = voice.filter(|_| !cx.reduce_motion());
                 Some(voice.and_then(|voice| {
-                    let to = self.posed(look, &voiced.pose);
-                    Painted::of(look, &to, &voiced.pose, Plays::Voice(voice))
+                    let to = self.posed(look, &follows.pose);
+                    Painted::of(look, &to, &follows.pose, Plays::Voice(voice))
                 }))
             }
             (None, Some(repeat)) => {
@@ -1049,8 +1076,8 @@ impl ViewTree {
             slides: None,
             at: Point::default(),
             place,
-            line: motion.line,
-            over: motion.over.then(|| self.motions.flew.clone()),
+            line: moves.is_some_and(|moves| moves.line),
+            over: (moves.filter(|moves| moves.above)).map(|_| self.motions.flew.clone()),
             ends: None,
             fold,
             scrolled,
@@ -1550,7 +1577,7 @@ impl<E: IntoElement + Styled + 'static> Shifted<E> {
                 })
             }
             None => {
-                let was = was.filter(|_| place.layout);
+                let was = was.filter(|_| place.slides);
                 let was = was.filter(|was| on_this_ground(was) && was.laid != laid);
                 was.map(|was| {
                     let on_its_way = Away::from(on_its_way, bounds);
@@ -1791,10 +1818,13 @@ fn turn_of(pose: &wire::Pose) -> [f32; 2] {
 /// Leaves `node` its looks alone. What it holds that goes on elsewhere under its name keeps that
 /// name, so its ghost draws the room it had and not the node a second time.
 pub(super) fn inert(node: &mut wire::Node, goes_on: &impl Fn(&String) -> bool) {
-    let shared = name_shared(node).filter(|name| goes_on(name)).cloned();
+    let named = name_of(node).filter(|name| goes_on(name)).cloned();
     if let Some(interactivity) = node.interactivity_mut() {
-        let motion = shared.map(|name| wire::Motion {
-            shared: Some(name),
+        let motion = named.map(|name| wire::Motion {
+            moves: Some(wire::Moves {
+                name: Some(name),
+                ..Default::default()
+            }),
             ..Default::default()
         });
         *interactivity = wire::Interactivity {

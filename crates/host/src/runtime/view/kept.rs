@@ -96,7 +96,7 @@ fn by_the_person(event: &wire::Event) -> Option<Act> {
         | E::Resync
         | E::Web { .. }
         | E::WebSocket { .. }
-        | E::WebOpen { .. }
+        | E::RetiredWebOpen { .. }
         | E::Media { .. }
         | E::Level { .. }
         | E::AnimationFrame { .. }

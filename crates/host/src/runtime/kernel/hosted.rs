@@ -1,5 +1,6 @@
 //! What this host does on this device, as `host.methods` lists it (`methods::Hosted`): the kinds it
-//! answers, the nodes it draws, the commands its web pages carry out and whether it keeps a take.
+//! answers, by the names older views ask by too, the nodes it draws, the commands its web pages
+//! carry out, whether it keeps a take and that it puts what the node offers.
 use crate::runtime::wire::methods::{self, Method};
 use crate::runtime::wire::{NodeKind, WebCommandKind};
 
@@ -25,8 +26,8 @@ pub(super) fn hosted(floats: bool, slotted: bool) -> Vec<String> {
         "voice.farewell",
     ];
     let rooms = ["voice.lend", "voice.join"];
-    methods::ALL
-        .iter()
+    (methods::ALL.iter())
+        .chain(methods::former::ALL)
         .filter(|kind| floats || !floating.contains(kind))
         .filter(|kind| keeps_cards || !carded.contains(kind))
         .filter(|kind| cfg!(feature = "av") || !captures.contains(kind))
@@ -53,6 +54,7 @@ pub(super) fn hosted(floats: bool, slotted: bool) -> Vec<String> {
                 .map(|command| command.listed()),
         )
         .chain(cfg!(feature = "call").then(|| crate::runtime::wire::TAKES.to_owned()))
+        .chain([methods::PUTS_OFFERED.to_owned()])
         .collect()
 }
 
@@ -108,9 +110,9 @@ fn carries_out(command: WebCommandKind) -> bool {
         WebCommandKind::SocketAccept | WebCommandKind::SocketSend | WebCommandKind::SocketClose => {
             pages.serves_sockets
         }
-        WebCommandKind::Find | WebCommandKind::StopFinding => pages.finds,
+        WebCommandKind::Find => pages.finds,
         WebCommandKind::Zoom => pages.zooms,
-        WebCommandKind::Print => pages.prints,
+        WebCommandKind::RetiredStopFinding | WebCommandKind::RetiredPrint => false,
     }
 }
 
