@@ -17,9 +17,10 @@ pub use halo::Unmet;
 use halo::{Class, Halo, Lane, Seat, UNNUMBERED, Udp};
 use node_seal::reach::{Access, Coordinator};
 use noded_client::ways;
-use noded_client::words::{Told, why};
+use noded_client::words::{Told, because, own, why};
 use tokio::io::{AsyncRead, AsyncWrite, DuplexStream};
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::{Notify, mpsc, oneshot, watch};
+use tokio::task::JoinSet;
 
 const KEY: &str = "halo.key";
 const KEY_BYTES: usize = 32;
@@ -29,7 +30,8 @@ const PIPED_BYTES: usize = 8 * 1024;
 pub struct Node {
     pub base: String,
     pub access: Access,
-    pub proof: Option<Vec<u8>>,
+    /// Each says why the node should take this device: the next is said once it turned one down.
+    pub proofs: Vec<Vec<u8>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -47,7 +49,7 @@ pub struct Reach {
 }
 
 struct Bound {
-    node: Node,
+    known: watch::Receiver<Node>,
     named: u64,
     opened: mpsc::UnboundedReceiver<Opening>,
     held: Held,
@@ -55,6 +57,8 @@ struct Bound {
 
 enum Asked {
     Reach(Box<Bound>, watch::Sender<Reaching>),
+    Learn(Box<Node>),
+    Again,
     Release(String),
 }
 
@@ -63,13 +67,18 @@ type Opening = oneshot::Sender<io::Result<DuplexStream>>;
 struct Ways(mpsc::UnboundedSender<Opening>);
 
 impl ways::Opener for Ways {
+    /// Asked again of the next halo where the one asked ends before it answers.
     fn open(&self) -> ways::Opened {
-        let (answer, answered) = oneshot::channel();
-        let _ = self.0.send(answer);
+        let opens = self.0.clone();
         Box::pin(async move {
-            let gone = |_| io::Error::other(Told(stopped()));
-            let stream = answered.await.map_err(gone)??;
-            Ok(Box::new(stream) as Box<dyn ways::Carried>)
+            loop {
+                let (answer, answered) = oneshot::channel();
+                let gone = |_| io::Error::other(Told(stopped()));
+                opens.send(answer).map_err(gone)?;
+                if let Ok(opened) = answered.await {
+                    return Ok(Box::new(opened?) as Box<dyn ways::Carried>);
+                }
+            }
         })
     }
 }
@@ -102,13 +111,17 @@ impl Reach {
         let (opens, opened) = mpsc::unbounded_channel();
         let opener: Arc<dyn ways::Opener> = Arc::new(Ways(opens));
         ways::hold(&node.base, opener.clone(), node.access.node);
+        let base = node.base.clone();
+        let (learned, known) = watch::channel(node);
         let held = Held {
-            base: node.base.clone(),
+            base,
             opener,
-            tasks: Vec::new(),
+            learned,
+            again: Arc::default(),
+            task: None,
         };
         let bound = Bound {
-            node,
+            known,
             named,
             opened,
             held,
@@ -119,6 +132,18 @@ impl Reach {
             report.send_replace(Reaching::Unstarted(stopped()));
         }
         reported
+    }
+
+    /// What is new of a node reached now, its coordinators and this device's proofs: the link it is
+    /// reached over stays.
+    pub fn learn(&self, node: Node) {
+        let _ = self.asked.send(Asked::Learn(Box::new(node)));
+    }
+
+    /// The app is back from the background, where its links may have ended unheard: each node whose
+    /// link no longer carries is reached anew.
+    pub fn again(&self) {
+        let _ = self.asked.send(Asked::Again);
     }
 
     pub fn release(&self, base: &str) {
@@ -166,13 +191,15 @@ fn read(path: &Path, seed: &[u8]) -> io::Result<PrivateKey> {
 struct Held {
     base: String,
     opener: Arc<dyn ways::Opener>,
-    tasks: Vec<tokio::task::JoinHandle<()>>,
+    learned: watch::Sender<Node>,
+    again: Arc<Notify>,
+    task: Option<tokio::task::JoinHandle<()>>,
 }
 
 impl Drop for Held {
     fn drop(&mut self) {
         ways::release(&self.base, &self.opener);
-        for task in &self.tasks {
+        if let Some(task) = &self.task {
             task.abort();
         }
     }
@@ -187,18 +214,27 @@ async fn reaching(
     while let Some(asked) = heard.recv().await {
         match asked {
             Asked::Reach(bound, report) => {
-                held.remove(&bound.node.base);
-                let context = context.child("reach").with_attribute("node", bound.named);
-                let base = bound.node.base.clone();
-                let reached = socket()
-                    .and_then(|udp| reached(&context, &identity, *bound, udp, report.clone()));
-                match reached {
-                    Ok(reached) => {
-                        held.insert(base, reached);
-                    }
-                    Err(error) => {
-                        report.send_replace(Reaching::Unstarted(why(&error)));
-                    }
+                let Bound {
+                    known,
+                    named,
+                    opened,
+                    held: mut reached,
+                } = *bound;
+                held.remove(&reached.base);
+                let context = context.child("reach").with_attribute("node", named);
+                let (identity, again) = (identity.clone(), reached.again.clone());
+                let kept = kept(context, identity, known, opened, again, socket, report);
+                reached.task = Some(tokio::spawn(kept));
+                held.insert(reached.base.clone(), reached);
+            }
+            Asked::Learn(node) => {
+                if let Some(held) = held.get(&node.base) {
+                    held.learned.send_replace(*node);
+                }
+            }
+            Asked::Again => {
+                for held in held.values() {
+                    held.again.notify_one();
                 }
             }
             Asked::Release(base) => {
@@ -225,19 +261,103 @@ fn lane() -> Lane {
     }
 }
 
-fn reached(
+type Started = (Arc<Halo>, PublicKey);
+
+/// Reaches one node for as long as it is held: by another halo on a socket of its own once the one
+/// before lost its socket, which a system may take back while the app sleeps, was turned down with
+/// another proof left to say, or no longer carries when asked `again`.
+async fn kept(
+    context: runtime::Context,
+    identity: PrivateKey,
+    mut known: watch::Receiver<Node>,
+    mut opened: mpsc::UnboundedReceiver<Opening>,
+    again: Arc<Notify>,
+    socket: impl Fn() -> io::Result<Udp>,
+    report: watch::Sender<Reaching>,
+) {
+    let (latest, learned) = (known.clone(), known.clone());
+    let mut turn = 0_u64;
+    let mut another = move || {
+        turn += 1;
+        let context = context.child("halo").with_attribute("turn", turn);
+        socket().and_then(|udp| started(&context, &identity, &latest.borrow(), udp))
+    };
+    let mut nth = 0;
+    let mut begun = another();
+    loop {
+        let (halo, node) = match begun {
+            Ok(started) => started,
+            Err(error) => {
+                report.send_replace(Reaching::Unstarted(why(&error)));
+                return;
+            }
+        };
+        let next = tokio::select! {
+            () = halo.endpoint_lost() => {
+                tracing::warn!("the halo that reaches a node lost its socket");
+                None
+            }
+            () = accepting(&mut opened, &halo, &node, &report) => return,
+            () = tended(&halo, &node, &mut known, &mut nth, &report) => None,
+            next = followed(&again, &halo, &node, &learned, &report, &mut another) => {
+                nth = 0;
+                Some(next)
+            }
+        };
+        report.send_replace(Reaching::Seeking);
+        begun = next.unwrap_or_else(&mut another);
+    }
+}
+
+/// The halo that follows `halo` once the app is back from the background and `halo` no longer
+/// carries. Whether it does is asked of the link itself, since a process a call kept awake never
+/// lost it: another halo sets out at once and is let go when the node answers over the first. That
+/// the other does not link says nothing of the first.
+async fn followed(
+    again: &Notify,
+    halo: &Halo,
+    node: &PublicKey,
+    known: &watch::Receiver<Node>,
+    report: &watch::Sender<Reaching>,
+    another: &mut impl FnMut() -> io::Result<Started>,
+) -> io::Result<Started> {
+    loop {
+        again.notified().await;
+        let next = another()?;
+        let linked = *report.borrow() == Reaching::Linked;
+        if !linked {
+            return Ok(next);
+        }
+        asking(&next.0, &next.1, &known.borrow(), 0);
+        let carries = tokio::select! {
+            carries = carries(halo, node) => carries,
+            () = next.0.linked(&next.1) => false,
+        };
+        if !carries {
+            return Ok(next);
+        }
+    }
+}
+
+/// Whether the node answers a stream asked for over its link: one it refuses came back over it too.
+async fn carries(halo: &Halo, node: &PublicKey) -> bool {
+    let plane = halo.plane();
+    let stream = plane.open(halo_lane::LANE, node, Class::Client, &[]);
+    match stream.await {
+        Ok(_) => true,
+        Err(error) => matches!(
+            error,
+            halo::Error::Refused { .. } | halo::Error::Untold { .. }
+        ),
+    }
+}
+
+fn started(
     context: &runtime::Context,
     identity: &PrivateKey,
-    bound: Bound,
+    node: &Node,
     udp: Udp,
-    report: watch::Sender<Reaching>,
-) -> io::Result<Held> {
-    let Bound {
-        node,
-        opened,
-        mut held,
-        ..
-    } = bound;
+) -> io::Result<Started> {
     let key = PublicKey::decode(Copying(node.access.node.as_slice())).map_err(|_| {
         let said = phrase(
             "access info names no node key",
@@ -255,21 +375,13 @@ fn reached(
     };
     let halo = Halo::start(context, identity.clone(), config).map_err(io::Error::other)?;
     halo.plane().lanes(vec![lane()]);
-    let halo = Arc::new(halo);
     halo.peer([Seat {
         key: key.clone(),
         halo: None,
         https: None,
         validator: false,
     }]);
-    halo.prove(&key, node.proof);
-    let coordinators = node.access.coordinators;
-    halo.coordinate(seats(&coordinators));
-    held.tasks = vec![
-        tokio::spawn(accepting(opened, halo.clone(), key.clone())),
-        tokio::spawn(tended(halo, key, coordinators, report)),
-    ];
-    Ok(held)
+    Ok((Arc::new(halo), key))
 }
 
 fn seats(coordinators: &[Coordinator]) -> Vec<Seat> {
@@ -286,72 +398,158 @@ fn seats(coordinators: &[Coordinator]) -> Vec<Seat> {
         .collect()
 }
 
+/// Has `node`'s coordinators introduce this device by its `nth` proof until their link holds, and
+/// again once it ends. Returns where another halo is to ask afresh: by the next proof, or by what
+/// was learned while no link held.
 async fn tended(
-    halo: Arc<Halo>,
-    node: PublicKey,
-    coordinators: Vec<Coordinator>,
-    report: watch::Sender<Reaching>,
+    halo: &Halo,
+    node: &PublicKey,
+    known: &mut watch::Receiver<Node>,
+    nth: &mut usize,
+    report: &watch::Sender<Reaching>,
 ) {
+    loop {
+        let asking = asking(halo, node, &known.borrow_and_update(), *nth);
+        tokio::select! {
+            linked = met(halo, node, &asking, report) => {
+                if !linked {
+                    *nth += 1;
+                    return;
+                }
+            }
+            Ok(()) = known.changed() => {
+                *nth = 0;
+                return;
+            }
+        }
+        report.send_replace(Reaching::Linked);
+        halo.coordinate(Vec::new());
+        loop {
+            tokio::select! {
+                () = halo.unlinked(node) => break,
+                Ok(()) = known.changed() => {
+                    *nth = 0;
+                    halo.prove(node, known.borrow_and_update().proofs.first().cloned());
+                }
+            }
+        }
+        report.send_replace(Reaching::Seeking);
+    }
+}
+
+struct Asking {
+    coordinators: Vec<Coordinator>,
+    another_proof: bool,
+}
+
+fn asking(halo: &Halo, node: &PublicKey, known: &Node, nth: usize) -> Asking {
+    halo.prove(node, known.proofs.get(nth).cloned());
+    halo.coordinate(seats(&known.access.coordinators));
+    Asking {
+        coordinators: known.access.coordinators.clone(),
+        another_proof: nth + 1 < known.proofs.len(),
+    }
+}
+
+/// True once linked; false once the node turned this device down with another proof left to say.
+async fn met(
+    halo: &Halo,
+    node: &PublicKey,
+    asking: &Asking,
+    report: &watch::Sender<Reaching>,
+) -> bool {
     let at = |key: &PublicKey| {
-        let named = coordinators
+        let named = (asking.coordinators)
             .iter()
             .find(|listed| listed.key == key.as_ref());
         named.map_or_else(|| key.to_string(), |listed| listed.at.clone())
     };
     loop {
-        let mut changes = halo.link_changes(&node);
+        let mut changes = halo.link_changes(node);
         changes.borrow_and_update();
-        match halo.sought(&node).await {
-            Ok(()) => {
-                report.send_replace(Reaching::Linked);
-                halo.coordinate(Vec::new());
-                halo.unlinked(&node).await;
-                report.send_replace(Reaching::Seeking);
-                halo.coordinate(seats(&coordinators));
+        let Err(unmet) = halo.sought(node).await else {
+            return true;
+        };
+        let declined = unmet.iter().any(|(_, step)| *step == Unmet::Declined);
+        if declined && asking.another_proof {
+            return false;
+        }
+        let named = unmet.iter().map(|(key, step)| (at(key), *step));
+        report.send_replace(Reaching::Unmet(named.collect()));
+        let _ = changes.changed().await;
+    }
+}
+
+/// Opens each stream asked for on `halo`, and ends every one with it: none is left waiting on a halo
+/// another has followed.
+async fn accepting(
+    opened: &mut mpsc::UnboundedReceiver<Opening>,
+    halo: &Arc<Halo>,
+    node: &PublicKey,
+    report: &watch::Sender<Reaching>,
+) {
+    let mut streams = JoinSet::new();
+    loop {
+        tokio::select! {
+            Some(answer) = opened.recv() => {
+                streams.spawn(carried(answer, halo.clone(), node.clone(), report.subscribe()));
             }
-            Err(unmet) => {
-                let named = unmet.iter().map(|(key, step)| (at(key), *step));
-                report.send_replace(Reaching::Unmet(named.collect()));
-                if changes.changed().await.is_err() {
-                    return;
-                }
-            }
+            Some(_) = streams.join_next() => {}
+            else => return,
         }
     }
 }
 
-async fn accepting(mut opened: mpsc::UnboundedReceiver<Opening>, halo: Arc<Halo>, node: PublicKey) {
-    while let Some(mut answer) = opened.recv().await {
-        let halo = halo.clone();
-        let node = node.clone();
-        tokio::spawn(async move {
-            let stream = async {
-                halo.sought(&node).await.ok()?;
-                let plane = halo.plane();
-                plane
-                    .open(halo_lane::LANE, &node, Class::Client, &[])
-                    .await
-                    .ok()
-            };
-            let opened = tokio::select! {
-                opened = stream => opened,
-                () = answer.closed() => return,
-            };
-            let Some(stream) = opened else {
-                let said = Told(phrase(
-                    "no stream to the node opened over halo",
-                    "halo로 노드에 연결하지 못했습니다",
-                ));
-                let _ = answer.send(Err(io::Error::new(io::ErrorKind::NotConnected, said)));
-                return;
-            };
-            let (near, far) = tokio::io::duplex(PIPED_BYTES);
-            let taken = answer.send(Ok(near)).is_ok();
-            if taken {
-                piped(far, stream).await;
-            }
-        });
+/// Answers with a stream once the node is reported linked, and with a refusal once it is reported
+/// out of reach: a proof turned down with another left to say is reported as neither.
+async fn carried(
+    mut answer: Opening,
+    halo: Arc<Halo>,
+    node: PublicKey,
+    mut reported: watch::Receiver<Reaching>,
+) {
+    let stream = async {
+        let settled = reported.wait_for(|now| *now != Reaching::Seeking);
+        let linked = settled.await.is_ok_and(|now| *now == Reaching::Linked);
+        if !linked {
+            return Err(unlinked());
+        }
+        let plane = halo.plane();
+        let stream = plane.open(halo_lane::LANE, &node, Class::Client, &[]);
+        stream.await.map_err(|error| untaken(&own(error)))
+    };
+    let opened = tokio::select! {
+        opened = stream => opened,
+        () = answer.closed() => return,
+    };
+    let stream = match opened {
+        Ok(stream) => stream,
+        Err(said) => {
+            let error = io::Error::new(io::ErrorKind::NotConnected, Told(said));
+            let _ = answer.send(Err(error));
+            return;
+        }
+    };
+    let (near, far) = tokio::io::duplex(PIPED_BYTES);
+    let taken = answer.send(Ok(near)).is_ok();
+    if taken {
+        piped(far, stream).await;
     }
+}
+
+fn unlinked() -> Phrase {
+    phrase(
+        "no link to the node opened over halo",
+        "halo로 노드에 연결하지 못했습니다",
+    )
+}
+
+fn untaken(why: &Phrase) -> Phrase {
+    because(
+        "no stream opened over the link to the node",
+        "노드와 이어진 연결에서 통로가 열리지 않았습니다",
+        why,
+    )
 }
 
 async fn piped<L: AsyncRead + AsyncWrite + Unpin, S: AsyncRead + AsyncWrite>(

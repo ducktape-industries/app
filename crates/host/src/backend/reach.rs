@@ -21,6 +21,18 @@ struct Tended {
     reaching: watch::Receiver<Reaching>,
 }
 
+impl Tended {
+    fn linked(&self) -> bool {
+        *self.reaching.borrow() == Reaching::Linked
+    }
+
+    /// Its link is open, and to the very node `pass` names.
+    fn linked_to(&self, pass: &Pass) -> bool {
+        let (was, now) = (&self.pass.signed.access, &pass.signed.access);
+        self.linked() && was.node == now.node && was.chain == now.chain
+    }
+}
+
 fn reach() -> Option<&'static Reach> {
     static REACH: OnceLock<Option<Reach>> = OnceLock::new();
     let started = REACH.get_or_init(|| {
@@ -54,7 +66,8 @@ fn tended() -> MutexGuard<'static, HashMap<String, Tended>> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// Reaches each node `held` names as it is held now, and lets go of every other.
+/// Reaches each node `held` names as it is held now, and lets go of every other. One linked now
+/// keeps its link: an invite used up or a proof made is for the next one.
 pub fn tend(held: &[HeldAccess]) {
     let mut tended = tended();
     let nothing_to_tend = held.is_empty() && tended.is_empty();
@@ -72,11 +85,17 @@ pub fn tend(held: &[HeldAccess]) {
         still_held
     });
     for node in held {
-        let unchanged = tended
-            .get(&node.url)
-            .is_some_and(|was| was.pass == node.pass && was.proof == node.proof);
-        if unchanged {
-            continue;
+        if let Some(was) = tended.get_mut(&node.url) {
+            let unchanged = was.pass == node.pass && was.proof == node.proof;
+            if unchanged {
+                continue;
+            }
+            if was.linked_to(&node.pass) {
+                reach.learn(known(reach, &node.url, &node.pass, node.proof.as_deref()));
+                was.pass = node.pass.clone();
+                was.proof = node.proof.clone();
+                continue;
+            }
         }
         let now = Tended {
             pass: node.pass.clone(),
@@ -93,12 +112,18 @@ fn sought(
     pass: &Pass,
     proof: Option<&[u8]>,
 ) -> watch::Receiver<Reaching> {
-    let invited = || pass.invited(&reach.key()).map(|proof| proof.write());
-    reach.reach(Node {
+    reach.reach(known(reach, url, pass, proof))
+}
+
+/// The account's proof is said before the invite's: an invite pasted twice, or one used up, never
+/// stands before a device whose account is there.
+fn known(reach: &Reach, url: &str, pass: &Pass, proof: Option<&[u8]>) -> Node {
+    let invited = pass.invited(&reach.key()).map(|proof| proof.write());
+    Node {
         base: url.to_owned(),
         access: pass.signed.access.clone(),
-        proof: invited().or_else(|| proof.map(Vec::from)),
-    })
+        proofs: proof.map(Vec::from).into_iter().chain(invited).collect(),
+    }
 }
 
 /// Reaches the node at `url` from the start, as each attempt does, unless its link is open: what the
@@ -108,12 +133,23 @@ pub fn renew(url: &str) {
     let Some(was) = tended.get_mut(url) else {
         return;
     };
-    let linked = *was.reaching.borrow() == Reaching::Linked;
-    if linked {
+    if was.linked() {
         return;
     }
     if let Some(reach) = reach() {
         was.reaching = sought(reach, url, &was.pass, was.proof.as_deref());
+    }
+}
+
+/// The app is back from the background: each node whose link no longer carries is reached anew
+/// ([`Reach::again`]).
+pub fn again() {
+    let nothing_to_tend = tended().is_empty();
+    if nothing_to_tend {
+        return;
+    }
+    if let Some(reach) = reach() {
+        reach.again();
     }
 }
 

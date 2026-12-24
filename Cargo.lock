@@ -4354,6 +4354,7 @@ dependencies = [
  "halo-lane",
  "node-seal",
  "noded-client",
+ "quinn",
  "rand 0.8.8",
  "tempfile",
  "tokio",

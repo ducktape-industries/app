@@ -12,6 +12,14 @@ pub const ENDPOINT_REFUSAL: Both<&str> = Both::new(
 /// What access info begins with where a person copies and pastes it.
 pub const ACCESS_MARK: &str = "🦆";
 
+/// How the URL of a node this device holds no address for ends: only access info reaches it.
+pub const UNADDRESSED: &str = ".invalid";
+
+/// Whether `url` is an address, which a person may be shown and a request may be sent to.
+pub fn has_address(url: &str) -> bool {
+    !host_of(url).ends_with(UNADDRESSED)
+}
+
 /// The origin of a node URL, or `None` for anything that is not one. A bare
 /// `host:port`, IP or `localhost` is what a node prints for itself and what
 /// people paste, so no scheme there means `http://`; a bare name with no

@@ -3,13 +3,14 @@
 //! its address or the way the shell opens for its base in this process (`crate::ways`, hyper's client).
 //! Every answer is asked for in brotli and read as the bytes it was before, whichever of them brought it.
 
+use crate::endpoint::has_address;
 use crate::ways::{Carried, Held, Opener, Route};
 use crate::wire::READ_HEADER;
-use crate::words::{own, told};
+use crate::words::{Told, own, told};
 use crate::{Error, Result, refusal};
 use async_compression::tokio::bufread::BrotliDecoder;
 use bytes::{Bytes, BytesMut};
-use ducktape_locale::phrase;
+use ducktape_locale::{Phrase, phrase};
 use futures::channel::mpsc;
 use futures::{Stream, StreamExt as _, TryStreamExt as _};
 use hyper_util::client::legacy::Client as WayClient;
@@ -263,6 +264,9 @@ impl Net {
         let Some((base, way)) = base.and_then(|base| Some((base, self.way_of(base)?))) else {
             return Ok(None);
         };
+        if !has_address(base) {
+            return Ok(Some(way));
+        }
         let route = match way.held.route() {
             Route::Undecided => raced(&self.address(), base, &way).await?,
             settled => settled,
@@ -535,15 +539,22 @@ fn plain(headers: &reqwest::header::HeaderMap) -> bool {
 
 impl From<reqwest::Error> for Error {
     fn from(error: reqwest::Error) -> Self {
-        let late = phrase("it did not answer in time", "제때 응답하지 않았습니다");
         match (error.is_connect(), no_way_out(&error), error.is_timeout()) {
             (true, true, _) => Error::Offline(own(error)),
-            (true, false, true) => Error::Unreachable(late),
+            (true, false, true) => Error::Unreachable(late()),
             (true, false, false) => Error::Unreachable(own(error)),
-            (false, _, true) => Error::Transport(late),
+            (false, _, true) => Error::Transport(late()),
             (false, _, false) => Error::Transport(own(with_causes(&error))),
         }
     }
+}
+
+fn late() -> Phrase {
+    phrase("it did not answer in time", "제때 응답하지 않았습니다")
+}
+
+fn too_late() -> io::Error {
+    io::Error::new(io::ErrorKind::TimedOut, Told(late()))
 }
 
 fn no_way_out(error: &reqwest::Error) -> bool {
@@ -618,7 +629,7 @@ impl tower_service::Service<http::Uri> for Opening {
             let stream = match deadlines {
                 Some((connect, _)) => tokio::time::timeout(connect, opened)
                     .await
-                    .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))??,
+                    .map_err(|_| too_late())??,
                 None => opened.await?,
             };
             let idle = deadlines.map(|(_, idle)| (idle, Box::pin(tokio::time::sleep(idle))));
@@ -644,7 +655,7 @@ impl Carrying {
             return Poll::Pending;
         };
         match deadline.as_mut().poll(cx) {
-            Poll::Ready(()) => Poll::Ready(Err(io::ErrorKind::TimedOut.into())),
+            Poll::Ready(()) => Poll::Ready(Err(too_late())),
             Poll::Pending => Poll::Pending,
         }
     }

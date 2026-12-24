@@ -3,11 +3,10 @@
 //! the node's halo, kept with the node in its network's record (`networks`).
 
 use node_seal::reach::{Pass, Unread};
-use noded_client::endpoint::ACCESS_MARK;
+use noded_client::endpoint::{ACCESS_MARK, UNADDRESSED};
 
 use super::networks::{
-    Access, NetworkRecord, UNADDRESSED, access_of, add_unreached, edit_networks, keep_access,
-    networks,
+    Access, NetworkRecord, access_of, add_unreached, edit_networks, keep_access, networks,
 };
 
 /// What a node's `/v1/access` and the pass this device keeps begin with ([`Pass::write`]).

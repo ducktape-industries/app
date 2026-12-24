@@ -5,6 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use ducktape_locale::{Phrase, Tongue, phrase};
+pub use noded_client::endpoint::has_address;
 use noded_client::endpoint::host_of;
 use noded_client::keyring::bind;
 use serde::{Deserialize, Serialize};
@@ -16,14 +17,6 @@ use crate::disk::Landing;
 mod former;
 
 const KEPT: &str = "networks";
-
-/// How the URL of a node this device holds no address for ends: only access info reaches it.
-pub(super) const UNADDRESSED: &str = ".invalid";
-
-/// Whether `url` is an address, which a person may be shown.
-pub fn has_address(url: &str) -> bool {
-    !host_of(url).ends_with(UNADDRESSED)
-}
 
 /// The node of `network` at `url` in one word: its URL, or the network's name where it has no address.
 pub fn named<'a>(network: &'a str, url: &'a str) -> &'a str {

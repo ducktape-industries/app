@@ -89,6 +89,18 @@ async fn a_base_the_shell_holds_a_way_for_is_read_over_it_when_its_address_takes
     assert!(of(base).is_none());
 }
 
+#[tokio::test]
+async fn a_base_with_no_address_is_asked_over_its_way_alone_and_says_why_that_failed() {
+    let base = "https://no.address.invalid";
+    let opener: Arc<dyn Opener> = Arc::new(Stopped);
+    hold(base, opener.clone(), NODE);
+    let client = Client::new(base);
+    let missed = client.http().get(&format!("{base}/v1/status")).await;
+    let why = missed.err().expect("no way opened").why();
+    assert_eq!(why.of(Tongue::Korean).to_string(), "길이 멈췄습니다");
+    release(base, &opener);
+}
+
 #[test]
 fn an_older_way_let_go_leaves_the_newer_way_of_its_base() {
     let base = "http://older-way.invalid";

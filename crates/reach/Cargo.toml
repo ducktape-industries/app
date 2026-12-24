@@ -20,11 +20,12 @@ ducktape-locale.workspace = true
 commonware-cryptography.workspace = true
 commonware-codec.workspace = true
 commonware-runtime.workspace = true
-tokio = { version = "1", features = ["io-util", "rt", "sync"] }
+tokio = { version = "1", features = ["io-util", "macros", "rt", "sync"] }
 rand.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
 halo = { workspace = true, features = ["sim"] }
+quinn = { version = "0.11", default-features = false }
 tempfile.workspace = true
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt"] }

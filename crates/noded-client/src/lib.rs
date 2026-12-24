@@ -161,6 +161,14 @@ impl Error {
         }
     }
 
+    /// What stood in the way of an answer, to stand inside a sentence that already says none came.
+    pub fn why(&self) -> Phrase {
+        match self {
+            Error::Unreachable(why) | Error::Transport(why) | Error::Offline(why) => why.clone(),
+            other => other.said(),
+        }
+    }
+
     /// Nothing came back that a node or anything else wrote, whatever words the transport has for it.
     pub fn unanswered(&self) -> bool {
         matches!(

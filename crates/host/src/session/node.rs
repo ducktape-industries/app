@@ -1302,7 +1302,7 @@ impl Session {
             return;
         }
         let said = match silent & !backend::has_address(&origin) {
-            true => self.missed(&origin, cx),
+            true => self.missed(&origin, &error, cx),
             false => backend::connect_error(&self.who(&origin, cx), &error),
         };
         let goes_on = silent && self.tried.as_ref().is_some_and(Tried::goes_on);
@@ -1312,10 +1312,9 @@ impl Session {
         self.connect_failed(&origin, said, cx);
     }
 
-    /// Why the node at `origin`, which has no address, did not answer: what its reach says, that its
-    /// link is open and carried no answer, or that nothing has come while it is still under way. The
-    /// request's own error is of an address the node does not have, and tells nothing here.
-    fn missed(&self, origin: &str, cx: &gpui_kit::App) -> Phrase {
+    /// Why the node at `origin`, which has no address, did not answer: what its reach says, `error`
+    /// where its link is open, or that nothing has come while it is still under way.
+    fn missed(&self, origin: &str, error: &noded_client::Error, cx: &gpui_kit::App) -> Phrase {
         if !self.state.unreached.is_empty() {
             return self.state.unreached.clone();
         }
@@ -1323,11 +1322,18 @@ impl Session {
         let device = crate::contract::os().facts().device_noun;
         let linked = (self.tried.as_ref()).is_some_and(|tried| tried.way != Way::Shut);
         if linked {
+            let why = error.why();
             return Phrase::each(|tongue| {
-                let (who, device) = (who.of(tongue), device.of(tongue));
+                let (who, device, why) = (who.of(tongue), device.of(tongue), why.of(tongue));
                 tongue.says(
-                    format!("This {device} is linked to {who}, but no answer came over the link."),
-                    format!("이 {device}에서 {who}까지 연결됐지만 그 연결로 답이 오지 않았습니다."),
+                    format!(
+                        "This {device} is linked to {who}, but no answer came over the link: \
+                         {why}."
+                    ),
+                    format!(
+                        "이 {device}에서 {who}까지 연결됐지만 그 연결로 답이 오지 \
+                         않았습니다: {why}."
+                    ),
                 )
             });
         }
@@ -1676,6 +1682,8 @@ impl Session {
                 self.heard.clear();
             }
             Foreground if resumes => {
+                #[cfg(feature = "reach")]
+                backend::reach::again();
                 self.start_follow(true, cx);
                 if let (Some(roles), Some(client)) = (self.armed.clone(), self.client.clone()) {
                     client.heard_roles(&roles);

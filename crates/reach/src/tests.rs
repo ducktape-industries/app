@@ -1,10 +1,14 @@
+use std::io::IoSliceMut;
 use std::os::unix::fs::PermissionsExt as _;
 use std::pin::Pin;
+use std::task::{Context, Poll};
 
 use halo::Verdict;
 use halo::nat::{Internet, Kind, Router};
 use node_seal::reach::{Pass, Proof};
-use noded_client::ways::Opener as _;
+use noded_client::ways::{Carried, Opener as _};
+use quinn::udp::{RecvMeta, Transmit};
+use quinn::{AsyncUdpSocket, UdpPoller};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
 use super::*;
@@ -51,11 +55,11 @@ async fn a_connection_crosses_to_the_opened_stream_both_ways() {
 #[tokio::test]
 async fn a_way_opened_carries_the_stream_its_reach_answers_with() {
     let (opens, mut opened) = mpsc::unbounded_channel::<Opening>();
-    let opening = Ways(opens).open();
+    let opening = tokio::spawn(Ways(opens).open());
     let (near, mut far) = tokio::io::duplex(64);
     let answer = opened.recv().await.unwrap();
     assert!(answer.send(Ok(near)).is_ok());
-    let Ok(mut way) = opening.await else {
+    let Ok(Ok(mut way)) = opening.await else {
         panic!("the way did not open");
     };
     way.write_all(b"asked").await.unwrap();
@@ -78,6 +82,7 @@ const HALO: u16 = 9100;
 const MEETING: Ipv4Addr = Ipv4Addr::new(203, 0, 113, 1);
 const HOME: Ipv4Addr = Ipv4Addr::new(198, 51, 100, 7);
 const AWAY: Ipv4Addr = Ipv4Addr::new(192, 0, 2, 9);
+const SILENT: Ipv4Addr = Ipv4Addr::new(192, 0, 2, 10);
 
 struct Inviting {
     node: PublicKey,
@@ -113,85 +118,298 @@ fn bytes(key: &PrivateKey) -> [u8; 32] {
     key.public_key().as_ref().try_into().unwrap()
 }
 
+/// A node behind its router, linked to its coordinator, that answers every question put to it.
+struct Home {
+    invite: String,
+    member: Halo,
+    _coordinator: halo::Coordinator,
+}
+
+async fn home(context: &runtime::Context, internet: &Internet) -> Home {
+    let [meeting, node] = [1, 2].map(PrivateKey::from_seed);
+    let coordinator = halo::Coordinator::start(
+        &context.child("meeting"),
+        meeting.clone(),
+        behind(Kind::Open, MEETING, internet),
+    )
+    .unwrap();
+    let access = Access {
+        node: bytes(&node),
+        chain: "home-1".to_owned(),
+        coordinators: vec![Coordinator {
+            key: bytes(&meeting),
+            at: format!("{MEETING}:{HALO}"),
+        }],
+        sequence: 1,
+    };
+    let pass = Pass::inviting(access.sign(&node));
+    let config = halo::Config {
+        chain: "home-1".to_owned(),
+        egress_bytes_per_sec: None,
+        udp: behind(Kind::Cone, HOME, internet),
+        reach: halo::Https::shared(),
+        queues: halo::Queues::default(),
+        admission: Some(Arc::new(Inviting {
+            node: node.public_key(),
+            invite: pass.invite_key().unwrap(),
+        })),
+    };
+    let member = Halo::start(&context.child("node"), node.clone(), config).unwrap();
+    member.plane().lanes(vec![Lane { id: 3, ..lane() }]);
+    let Ok(asked) = member.plane().streams(halo_lane::LANE, 1) else {
+        panic!("the lane is bound once");
+    };
+    tokio::spawn(async move {
+        while let Some(asked) = asked.accept().await {
+            tokio::spawn(async move {
+                let mut stream = Box::pin(asked.stream);
+                let mut question = [0; 5];
+                while stream.read_exact(&mut question).await.is_ok() {
+                    assert_eq!(&question, b"asked");
+                    stream.write_all(b"answer").await.unwrap();
+                }
+            });
+        }
+    });
+    member.coordinate(seats(&pass.signed.access.coordinators));
+    member.linked(&meeting.public_key()).await;
+    Home {
+        invite: pass.write(),
+        member,
+        _coordinator: coordinator,
+    }
+}
+
+/// A device that holds nothing of the node but the text of its invite.
+struct Away {
+    opener: Ways,
+    learned: watch::Sender<Node>,
+    again: Arc<Notify>,
+    reported: watch::Receiver<Reaching>,
+}
+
+fn linked(now: &Reaching) -> bool {
+    *now == Reaching::Linked
+}
+
+fn invited(home: &Home) -> Node {
+    let device = &PrivateKey::from_seed(DEVICE);
+    let shown = Pass::read(&home.invite).unwrap();
+    Node {
+        base: "https://home.invalid".to_owned(),
+        proofs: Vec::from([shown.invited(&bytes(device)).unwrap().write()]),
+        access: shown.signed.access,
+    }
+}
+
+const DEVICE: u64 = 3;
+
+fn away(
+    context: &runtime::Context,
+    node: Node,
+    socket: impl Fn() -> io::Result<Udp> + Send + 'static,
+) -> Away {
+    let device = PrivateKey::from_seed(DEVICE);
+    let (learned, known) = watch::channel(node);
+    let (opens, opened) = mpsc::unbounded_channel();
+    let (report, reported) = watch::channel(Reaching::Seeking);
+    let context = context.child("device");
+    let again: Arc<Notify> = Arc::default();
+    let leaves = again.clone();
+    let kept = kept(context, device, known, opened, leaves, socket, report);
+    tokio::spawn(kept);
+    Away {
+        opener: Ways(opens),
+        learned,
+        again,
+        reported,
+    }
+}
+
+async fn answered(way: &mut Box<dyn Carried>) {
+    way.write_all(b"asked").await.unwrap();
+    let mut answer = [0; 6];
+    way.read_exact(&mut answer).await.unwrap();
+    assert_eq!(&answer, b"answer");
+}
+
 #[test]
 fn a_question_crosses_to_a_node_behind_a_router_with_nothing_but_its_invite() {
     runtime::Runner::default().start(|context| async move {
-        let [meeting, node, device] = [1, 2, 3].map(PrivateKey::from_seed);
         let internet = Internet::default();
-        let _coordinator = halo::Coordinator::start(
-            &context.child("meeting"),
-            meeting.clone(),
-            behind(Kind::Open, MEETING, &internet),
-        )
-        .unwrap();
-        let access = Access {
-            node: bytes(&node),
-            chain: "home-1".to_owned(),
-            coordinators: vec![Coordinator {
-                key: bytes(&meeting),
-                at: format!("{MEETING}:{HALO}"),
-            }],
-            sequence: 1,
-        };
-        let pass = Pass::inviting(access.sign(&node));
-        let config = halo::Config {
-            chain: "home-1".to_owned(),
-            egress_bytes_per_sec: None,
-            udp: behind(Kind::Cone, HOME, &internet),
-            reach: halo::Https::shared(),
-            queues: halo::Queues::default(),
-            admission: Some(Arc::new(Inviting {
-                node: node.public_key(),
-                invite: pass.invite_key().unwrap(),
-            })),
-        };
-        let member = Halo::start(&context.child("node"), node.clone(), config).unwrap();
-        member.plane().lanes(vec![Lane { id: 3, ..lane() }]);
-        let Ok(asked) = member.plane().streams(halo_lane::LANE, 1) else {
-            panic!("the lane is bound once");
-        };
-        let answering = tokio::spawn(async move {
-            let mut stream = Box::pin(asked.accept().await.unwrap().stream);
-            let mut question = [0; 5];
-            stream.read_exact(&mut question).await.unwrap();
-            assert_eq!(&question, b"asked");
-            stream.write_all(b"answer").await.unwrap();
-            stream.shutdown().await.unwrap();
-            stream.read_to_end(&mut Vec::new()).await.unwrap();
-        });
-        member.coordinate(seats(&pass.signed.access.coordinators));
-        member.linked(&meeting.public_key()).await;
-
-        let shown = Pass::read(&pass.write()).unwrap();
-        let (opens, opened) = mpsc::unbounded_channel();
-        let opener: Arc<dyn ways::Opener> = Arc::new(Ways(opens));
-        let base = "https://home.invalid".to_owned();
-        let bound = Bound {
-            node: Node {
-                base: base.clone(),
-                proof: shown.invited(&bytes(&device)).map(|proof| proof.write()),
-                access: shown.signed.access,
-            },
-            named: 1,
-            opened,
-            held: Held {
-                base,
-                opener: opener.clone(),
-                tasks: Vec::new(),
-            },
-        };
-        let (report, _reported) = watch::channel(Reaching::Seeking);
-        let udp = behind(Kind::Cone, AWAY, &internet);
-        let _held = reached(&context.child("device"), &device, bound, udp, report).unwrap();
-        let mut way = match opener.open().await {
+        let home = home(&context, &internet).await;
+        let socket = move || Ok(behind(Kind::Cone, AWAY, &internet));
+        let away = away(&context, invited(&home), socket);
+        let mut way = match away.opener.open().await {
             Ok(way) => way,
             Err(error) => panic!("no question crosses the link: {error}"),
         };
-        way.write_all(b"asked").await.unwrap();
-        let mut answer = [0; 6];
-        way.read_exact(&mut answer).await.unwrap();
-        assert_eq!(&answer, b"answer");
-        drop(way);
-        answering.await.unwrap();
+        answered(&mut way).await;
+    });
+}
+
+#[test]
+fn what_is_learned_of_a_linked_node_leaves_its_link() {
+    runtime::Runner::default().start(|context| async move {
+        let internet = Internet::default();
+        let home = home(&context, &internet).await;
+        let socket = move || Ok(behind(Kind::Cone, AWAY, &internet));
+        let mut away = away(&context, invited(&home), socket);
+        let mut way = away.opener.open().await.unwrap();
+        answered(&mut way).await;
+        away.reported.wait_for(linked).await.unwrap();
+        let spent = Node {
+            proofs: Vec::new(),
+            ..invited(&home)
+        };
+        away.learned.send_replace(spent);
+        answered(&mut way).await;
+        answered(&mut away.opener.open().await.unwrap()).await;
+        assert!(!away.reported.has_changed().unwrap(), "the link was let go");
+    });
+}
+
+#[test]
+fn a_device_turned_down_by_one_proof_is_let_in_by_the_next_it_holds() {
+    runtime::Runner::default().start(|context| async move {
+        let internet = Internet::default();
+        let home = home(&context, &internet).await;
+        let router = Router::new(Kind::Cone, AWAY, &internet);
+        let port = AtomicU64::new(HALO.into());
+        let socket = move || {
+            let port = port.fetch_add(1, Ordering::Relaxed);
+            Ok(Udp::Abstract(router.behind(port.try_into().unwrap())?))
+        };
+        let mut node = invited(&home);
+        node.proofs.insert(0, b"spent".to_vec());
+        let away = away(&context, node, socket);
+        let mut way = away.opener.open().await.unwrap();
+        answered(&mut way).await;
+    });
+}
+
+#[test]
+fn a_device_back_from_sleep_reaches_its_node_by_a_new_halo() {
+    runtime::Runner::default().start(|context| async move {
+        let internet = Internet::default();
+        let home = home(&context, &internet).await;
+        let (asks, mut asked) = mpsc::unbounded_channel();
+        let silent = Router::new(Kind::Firewalled, SILENT, &internet);
+        let away = away(&context, invited(&home), move || {
+            let host = Router::new(Kind::Cone, AWAY, &internet).behind(HALO)?;
+            asks.send(host.clone()).unwrap();
+            Ok(Udp::Abstract(host))
+        });
+        let first = asked.recv().await.unwrap();
+        let mut before = away.opener.open().await.unwrap();
+        answered(&mut before).await;
+        first.moves_behind(&silent).unwrap();
+        let device = PrivateKey::from_seed(DEVICE).public_key();
+        home.member.unlinked(&device).await;
+        away.again.notify_one();
+        asked.recv().await.unwrap();
+        assert_eq!(before.read(&mut [0]).await.unwrap(), 0);
+        answered(&mut away.opener.open().await.unwrap()).await;
+    });
+}
+
+#[test]
+fn a_link_that_outlived_the_background_keeps_its_streams() {
+    runtime::Runner::default().start(|context| async move {
+        let internet = Internet::default();
+        let home = home(&context, &internet).await;
+        let (asks, mut asked) = mpsc::unbounded_channel();
+        let mut away = away(&context, invited(&home), move || {
+            asks.send(()).unwrap();
+            Ok(behind(Kind::Cone, AWAY, &internet))
+        });
+        asked.recv().await.unwrap();
+        let mut way = away.opener.open().await.unwrap();
+        answered(&mut way).await;
+        away.reported.wait_for(linked).await.unwrap();
+        away.again.notify_one();
+        asked.recv().await.unwrap();
+        answered(&mut way).await;
+        answered(&mut away.opener.open().await.unwrap()).await;
+        assert!(!away.reported.has_changed().unwrap(), "the link was let go");
+    });
+}
+
+#[test]
+fn a_link_that_outlived_the_background_stays_though_no_other_halo_can_be_introduced() {
+    runtime::Runner::default().start(|context| async move {
+        let internet = Internet::default();
+        let home = home(&context, &internet).await;
+        let (asks, mut asked) = mpsc::unbounded_channel();
+        let mut away = away(&context, invited(&home), move || {
+            asks.send(()).unwrap();
+            Ok(behind(Kind::Cone, AWAY, &internet))
+        });
+        asked.recv().await.unwrap();
+        let mut way = away.opener.open().await.unwrap();
+        answered(&mut way).await;
+        away.reported.wait_for(linked).await.unwrap();
+        let mut cut_off = invited(&home);
+        cut_off.access.coordinators[0].at = "nowhere".to_owned();
+        away.learned.send_replace(cut_off);
+        away.again.notify_one();
+        asked.recv().await.unwrap();
+        answered(&mut way).await;
+        answered(&mut away.opener.open().await.unwrap()).await;
+        assert!(!away.reported.has_changed().unwrap(), "the link was let go");
+    });
+}
+
+/// A socket the system took back while the app slept.
+#[derive(Debug)]
+struct TakenBack;
+
+impl UdpPoller for TakenBack {
+    fn poll_writable(self: Pin<&mut Self>, _: &mut Context) -> Poll<io::Result<()>> {
+        Poll::Ready(Ok(()))
+    }
+}
+
+impl AsyncUdpSocket for TakenBack {
+    fn create_io_poller(self: Arc<Self>) -> Pin<Box<dyn UdpPoller>> {
+        Box::pin(TakenBack)
+    }
+
+    fn try_send(&self, _: &Transmit) -> io::Result<()> {
+        Err(io::ErrorKind::NotConnected.into())
+    }
+
+    fn poll_recv(
+        &self,
+        _: &mut Context,
+        _: &mut [IoSliceMut<'_>],
+        _: &mut [RecvMeta],
+    ) -> Poll<io::Result<usize>> {
+        Poll::Ready(Err(io::ErrorKind::NotConnected.into()))
+    }
+
+    fn local_addr(&self) -> io::Result<std::net::SocketAddr> {
+        Ok((Ipv4Addr::LOCALHOST, HALO).into())
+    }
+}
+
+#[test]
+fn a_device_whose_socket_was_taken_back_reaches_its_node_by_another() {
+    runtime::Runner::default().start(|context| async move {
+        let internet = Internet::default();
+        let home = home(&context, &internet).await;
+        let (asks, mut asked) = mpsc::unbounded_channel();
+        let turns = AtomicU64::new(0);
+        let away = away(&context, invited(&home), move || {
+            asks.send(()).unwrap();
+            Ok(match turns.fetch_add(1, Ordering::Relaxed) {
+                0 => Udp::Abstract(Arc::new(TakenBack)),
+                _ => behind(Kind::Cone, AWAY, &internet),
+            })
+        });
+        let mut way = away.opener.open().await.unwrap();
+        answered(&mut way).await;
+        asked.recv().await.unwrap();
+        asked.recv().await.unwrap();
     });
 }
