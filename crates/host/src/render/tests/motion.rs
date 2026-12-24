@@ -1101,6 +1101,46 @@ fn rows(held: [Option<wire::Node>; 2]) -> wire::Node {
     container("root", held.into_iter().enumerate().map(row))
 }
 
+const PAPER: f32 = 120.;
+
+/// Twelve rows of sixty pixels in a list `PAPER` high, from row `top` on: every one is sent, two are
+/// in sight and one holds `card`. What the page holds `below` stands under the list.
+fn paper(top: usize, held: usize, card: wire::Node, below: Option<wire::Node>) -> wire::Node {
+    let mut card = Some(card);
+    let row = |at: usize| {
+        let look = div().w_full().h(px(60.)).flex_none().style().clone();
+        let card = card.take_if(|_| at == held);
+        container_with_style(&format!("row-{at}"), look, card)
+    };
+    let list = wire::Node::List {
+        id: named_id("paper"),
+        path: vec![named_id("page"), named_id("sheet"), named_id("paper")],
+        item_count: 12,
+        alignment: wire::ListAlignment::Top,
+        overdraw: 0.,
+        sizing: wire::ListSizingBehavior::Auto,
+        following_tail: false,
+        revision: 0,
+        commands: vec![wire::ListCommand::ScrollTo(wire::ListOffset {
+            item_ix: top,
+            offset_in_item: 0.,
+        })],
+        request_handler: 41,
+        scroll_handler: None,
+        range_start: 0,
+        style: crate::render::test_style(div().size_full().style().clone()),
+        interactivity: Default::default(),
+        children: (0..12).map(row).collect(),
+    };
+    let sheet = div().w_full().h(px(PAPER)).flex_none().style().clone();
+    let sheet = container_with_style("sheet", sheet, [list]);
+    container("page", [sheet].into_iter().chain(below))
+}
+
+fn face_in(top: usize, held: usize) -> wire::Node {
+    paper(top, held, named_card("card", 40.), None)
+}
+
 fn cards(native: &mut gpui_kit::VisualTestContext) -> Vec<[f32; 4]> {
     seen(native, red())
 }
@@ -1134,15 +1174,23 @@ struct Rows {
 
 impl Rows {
     fn open(held: [Option<wire::Node>; 2], cx: &mut gpui_kit::TestAppContext) -> Self {
+        Self::draw(rows(held), cx)
+    }
+
+    fn draw(root: wire::Node, cx: &mut gpui_kit::TestAppContext) -> Self {
         cx.update(gpui_kit::init);
-        let window = cx.open_window(size(px(300.), px(200.)), |_, _| ViewTree::new(rows(held)));
+        let window = cx.open_window(size(px(300.), px(200.)), |_, _| ViewTree::new(root));
         let native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
         Self { window, native }
     }
 
     fn holds(&mut self, held: [Option<wire::Node>; 2], cx: &mut gpui_kit::TestAppContext) {
+        self.takes(rows(held), cx);
+    }
+
+    fn takes(&mut self, root: wire::Node, cx: &mut gpui_kit::TestAppContext) {
         let window = self.window;
-        cx.update(|cx| window.update(cx, |tree, _, cx| tree.replace(rows(held), &[], cx)))
+        cx.update(|cx| window.update(cx, |tree, _, cx| tree.replace(root, &[], cx)))
             .unwrap();
     }
 
@@ -1425,4 +1473,179 @@ fn a_row_leaves_without_the_named_node_that_goes_on_in_another(cx: &mut gpui_kit
         .unwrap();
     assert_eq!(seen(&mut native, green()).len(), 2, "the row goes out");
     assert_eq!(cards(&mut native).len(), 1, "the card is drawn once");
+}
+
+#[gpui_kit::test]
+fn a_named_node_slides_between_rows_of_a_list_that_are_in_sight(cx: &mut gpui_kit::TestAppContext) {
+    let mut rows = Rows::draw(face_in(0, 0), cx);
+    let [left, top, ..] = rows.card();
+    rows.takes(face_in(0, 1), cx);
+    assert_eq!(rows.card(), [left, top, 40., 40.], "it starts where it was");
+    frames(&mut rows.native, 12);
+    let [_, at, ..] = rows.card();
+    assert!(top < at && at < top + 60., "{at}");
+    frames(&mut rows.native, 20);
+    assert_eq!(rows.card(), [left, top + 60., 40., 40.]);
+}
+
+#[gpui_kit::test]
+fn a_named_node_that_goes_to_a_row_out_of_sight_leaves_past_that_edge_of_its_list(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    for (top, to) in [(0, 9), (6, 1)] {
+        let mut rows = Rows::draw(face_in(top, top), cx);
+        let began = rows.card();
+        rows.takes(face_in(top, to), cx);
+        assert_eq!(rows.card(), began, "it starts where it was");
+        let mut at = began[1];
+        let mut low = at + began[3];
+        for _ in 0..30 {
+            frames(&mut rows.native, 1);
+            let Some([left, now, _, high]) = cards(&mut rows.native).pop() else {
+                break;
+            };
+            assert_eq!(left, began[0]);
+            match to > top {
+                true => assert!(at < now && now + high < PAPER + 0.1, "{now} after {at}"),
+                false => assert!(now == 0. && now + high < low, "{high} after {low}"),
+            }
+            (at, low) = (now, now + high);
+        }
+        frames(&mut rows.native, 30);
+        assert!(cards(&mut rows.native).is_empty(), "it is past the edge");
+    }
+}
+
+#[gpui_kit::test]
+fn a_named_node_that_comes_from_a_row_out_of_sight_comes_in_over_that_edge_of_its_list(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    for (top, from) in [(0, 9), (6, 1)] {
+        let mut rows = Rows::draw(face_in(top, from), cx);
+        assert!(cards(&mut rows.native).is_empty());
+        rows.takes(face_in(top, top + 1), cx);
+        assert!(
+            cards(&mut rows.native).is_empty(),
+            "it starts past the edge"
+        );
+        frames(&mut rows.native, 12);
+        let [left, at, ..] = rows.card();
+        match from > top {
+            true => assert!(60. < at && at < PAPER, "{at}"),
+            false => assert!(at < 60., "{at}"),
+        }
+        frames(&mut rows.native, 20);
+        assert_eq!(rows.card(), [left, 60., 40., 40.]);
+    }
+}
+
+#[gpui_kit::test]
+fn a_named_node_called_back_on_its_way_out_of_sight_goes_on_from_where_it_is_drawn(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let mut rows = Rows::draw(face_in(0, 0), cx);
+    let began = rows.card();
+    rows.takes(face_in(0, 9), cx);
+    rows.card();
+    frames(&mut rows.native, 12);
+    let turned = rows.card();
+    assert!(began[1] + 5. < turned[1], "{turned:?}");
+    rows.takes(face_in(0, 0), cx);
+    let now = rows.card();
+    assert!(close(now, turned), "{now:?} {turned:?}");
+    frames(&mut rows.native, 32);
+    assert_eq!(rows.card(), began);
+}
+
+#[gpui_kit::test]
+fn a_named_node_sent_out_of_sight_and_back_between_two_drawings_is_drawn_once(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let mut rows = Rows::draw(face_in(0, 0), cx);
+    let [left, top, ..] = rows.card();
+    rows.takes(face_in(0, 9), cx);
+    rows.takes(face_in(0, 1), cx);
+    assert_eq!(rows.card(), [left, top, 40., 40.]);
+    frames(&mut rows.native, 32);
+    assert_eq!(rows.card(), [left, top + 60., 40., 40.]);
+}
+
+#[gpui_kit::test]
+fn a_named_node_taken_out_of_sight_from_beside_the_list_leaves_as_it_does(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let named = || lively_card(Some("face"), Vec::new());
+    let other = || container("other", None);
+    let mut rows = Rows::draw(paper(0, 0, other(), Some(named())), cx);
+    let began = rows.card();
+    rows.takes(paper(0, 9, named(), None), cx);
+    assert_eq!(rows.card(), began, "it is drawn leaving");
+    frames(&mut rows.native, 32);
+    assert!(cards(&mut rows.native).is_empty());
+}
+
+#[gpui_kit::test]
+fn a_named_node_come_out_of_sight_to_beside_the_list_enters(cx: &mut gpui_kit::TestAppContext) {
+    let named = || lively_card(Some("face"), Vec::new());
+    let mut rows = Rows::draw(paper(0, 11, named(), None), cx);
+    assert!(cards(&mut rows.native).is_empty());
+    rows.takes(paper(0, 12, named(), Some(named())), cx);
+    assert_eq!(rows.card()[1], PAPER + 30., "it comes in from thirty lower");
+    frames(&mut rows.native, 32);
+    assert_eq!(rows.card()[1], PAPER);
+}
+
+#[gpui_kit::test]
+fn a_named_node_that_slides_nowhere_comes_out_of_sight_and_goes_there_as_itself(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let named = || {
+        let motion = wire::Motion {
+            layout: None,
+            ..comes_and_goes(Some("face"))
+        };
+        let look = div().w(px(40.)).h(px(40.)).bg(red());
+        moving("card", look, motion, Vec::new())
+    };
+    let mut rows = Rows::draw(paper(0, 11, named(), None), cx);
+    assert!(cards(&mut rows.native).is_empty());
+    rows.takes(paper(0, 0, named(), None), cx);
+    assert_eq!(rows.card()[1], 30., "it comes in from thirty lower");
+    frames(&mut rows.native, 32);
+    let rests = rows.card();
+    assert_eq!(rests[1], 0.);
+    rows.takes(paper(0, 11, named(), None), cx);
+    assert_eq!(rows.card(), rests, "it is drawn leaving where it stood");
+    frames(&mut rows.native, 32);
+    assert!(cards(&mut rows.native).is_empty());
+}
+
+#[gpui_kit::test]
+fn a_named_node_that_goes_out_of_sight_as_its_row_leaves_is_drawn_leaving_once(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let named = || lively_card(Some("face"), Vec::new());
+    let look = div().w_full().h(px(60.)).flex_none();
+    let mut page = paper(0, 12, named(), None);
+    let list = &mut page.children_mut()[0].children_mut()[0];
+    list.children_mut()[0] = moving("removed", look, moves(), vec![named()]);
+    let mut rows = Rows::draw(page, cx);
+    let began = rows.card();
+    rows.takes(paper(0, 9, named(), None), cx);
+    assert_eq!(rows.card(), began);
+    frames(&mut rows.native, 32);
+    assert!(cards(&mut rows.native).is_empty());
+}
+
+#[gpui_kit::test]
+fn under_reduce_motion_a_named_node_is_out_of_sight_and_back_at_once(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let mut rows = Rows::draw(face_in(0, 0), cx);
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let began = rows.card();
+    rows.takes(face_in(0, 9), cx);
+    assert!(cards(&mut rows.native).is_empty());
+    rows.takes(face_in(0, 0), cx);
+    assert_eq!(rows.card(), began);
 }

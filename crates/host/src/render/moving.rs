@@ -42,6 +42,25 @@ enum Carried {
     Along,
 }
 
+/// Which way out of a list's sight a row lies.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Side {
+    Above,
+    Below,
+}
+
+/// Each row of a frame's lists, by its path, and its index there. A list draws those in sight alone.
+#[derive(Default)]
+struct Rows(HashMap<AuthoredPath, usize>);
+
+/// Where the next drawing of a named node starts from: the box it was drawn in, or the edge of its
+/// list where the row it stood in is out of sight.
+#[derive(Clone, Copy)]
+enum Start {
+    Stood(Placed),
+    Past(Side),
+}
+
 /// The box a node was drawn in, told from the one it has now: how far off, and its size where that
 /// differs too.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -109,9 +128,10 @@ pub(super) struct Played {
 }
 
 /// What is known of a node that a name took to another path, for the next drawing alone.
+#[derive(Default)]
 struct Came {
-    seen: Seen,
-    from: Option<Placed>,
+    seen: Option<Seen>,
+    from: Option<Start>,
 }
 
 #[derive(Clone)]
@@ -156,25 +176,35 @@ struct Placed {
     drawn: Bounds<Pixels>,
     laid: Point<Pixels>,
     ground: Bounds<Pixels>,
+    within: Bounds<Pixels>,
     moved: Option<Away>,
 }
 
+/// A node drawn leaving. One a name took to a row its list may not draw (`to`) gives way as soon as
+/// it is drawn there.
 struct Ghost {
     node: wire::Node,
     styles: super::DrawnStyles,
     path: AuthoredPath,
-    at: Bounds<Pixels>,
-    pose: StyleRefinement,
-    by: [f32; 2],
-    turn: [f32; 2],
-    timing: wire::Timing,
+    placed: Placed,
+    to: Option<AuthoredPath>,
+    leaves: Leaves,
+    reached: Rc<Cell<f32>>,
     id: u64,
     done: Rc<Cell<bool>>,
 }
 
+struct Leaves {
+    pose: StyleRefinement,
+    by: [f32; 2],
+    turn: [f32; 2],
+    timing: wire::Timing,
+    within: Option<Bounds<Pixels>>,
+}
+
 struct Place {
     path: AuthoredPath,
-    from: Option<Placed>,
+    from: Option<Start>,
     layout: bool,
     ground: Ground,
     places: Places,
@@ -191,6 +221,7 @@ struct Shifted<E> {
     cut: Option<Bounds<Pixels>>,
     place: Option<Place>,
     ends: Option<Rc<Cell<bool>>>,
+    gives_way_to: Option<(AuthoredPath, Places)>,
 }
 
 struct Swing {
@@ -253,12 +284,77 @@ impl Names {
         self.across(held_by, now).is_some_and(along)
     }
 
-    fn moved(&self, now: &Names) -> Vec<AuthoredPath> {
+    /// Where each node a name took elsewhere stood, and where it stands now.
+    fn moved(&self, now: &Names) -> HashMap<AuthoredPath, AuthoredPath> {
         let elsewhere = |(name, at): (&String, &AuthoredPath)| {
             let there = now.paths.get(name)?;
-            (there != at).then(|| there.clone())
+            (there != at).then(|| (at.clone(), there.clone()))
         };
         self.paths.iter().filter_map(elsewhere).collect()
+    }
+
+    fn goes_itself(&self, path: &AuthoredPath, now: &Names) -> bool {
+        matches!(self.across(path, now), Some((_, Carried::Itself)))
+    }
+}
+
+impl Side {
+    /// How far off `at` stands just past this edge of `within`.
+    fn past(self, within: Bounds<Pixels>, at: Bounds<Pixels>) -> Point<Pixels> {
+        let down = match self {
+            Side::Above => within.top() - at.bottom(),
+            Side::Below => within.bottom() - at.top(),
+        };
+        point(px(0.), down)
+    }
+}
+
+impl Rows {
+    fn of(root: &wire::Node) -> Self {
+        let mut rows = HashMap::new();
+        super::walk_authored_paths(root, None, &mut Vec::new(), &mut |node, path| {
+            for (at, child) in node.children().iter().enumerate() {
+                let Some(row) = wire::identity::row(node, at) else {
+                    return;
+                };
+                let mut path = path.clone();
+                if super::enter_scope(child, Some(row), &mut path) {
+                    rows.insert(path, row);
+                }
+            }
+        });
+        Self(rows)
+    }
+
+    fn hold(&self, path: &AuthoredPath) -> bool {
+        (1..=path.len()).any(|len| self.0.contains_key(&path[..len]))
+    }
+
+    /// Which way `there` lies from `here`, in the list that holds them both in rows of its own.
+    fn side(&self, here: &AuthoredPath, there: &AuthoredPath) -> Option<Side> {
+        let apart = here
+            .iter()
+            .zip(there)
+            .position(|(here, there)| here != there)?;
+        let row = |path: &AuthoredPath| self.0.get(&path[..=apart]);
+        Some(match row(there)? < row(here)? {
+            true => Side::Above,
+            false => Side::Below,
+        })
+    }
+}
+
+impl Ghost {
+    fn at(&self) -> Bounds<Pixels> {
+        Bounds::centered_at(self.placed.drawn.center(), self.placed.seen.size)
+    }
+
+    fn drawn(&self) -> Placed {
+        let by = self.leaves.by.map(|by| px(by * self.reached.get()));
+        Placed {
+            drawn: self.at() + point(by[0], by[1]),
+            ..self.placed
+        }
     }
 }
 
@@ -325,6 +421,11 @@ impl Played {
         self.seen.iter().filter(move |(_, seen)| seen.last == walk)
     }
 
+    fn drew(&self, path: &AuthoredPath) -> bool {
+        let seen = self.seen.get(&(path.clone(), None));
+        seen.is_some_and(|seen| seen.last == self.walk)
+    }
+
     #[cfg(test)]
     pub(super) fn arriving(&self) -> Vec<f32> {
         let arrivals = self.arrivals.values();
@@ -364,35 +465,50 @@ impl Moving {
         stands
     }
 
-    /// Takes what is known of each node to the path a name took it to in the new frame, and names
-    /// the paths names led to. What stood at one before is another node's and gives way.
-    fn follow(&mut self, was: &Names, owners: &[Holds]) -> Vec<AuthoredPath> {
-        let now = &self.names;
-        let moved = was.moved(now);
+    /// Takes what is known of each node to the path a name took it to in the new frame. What stood
+    /// at one before is another node's and gives way.
+    fn follow(
+        &mut self,
+        was: &Names,
+        moved: &HashMap<AuthoredPath, AuthoredPath>,
+        rows: &Rows,
+        owners: &[Holds],
+    ) {
         if moved.is_empty() {
-            return moved;
+            return;
         }
+        let now = &self.names;
         let mut places = self.places.borrow_mut();
         let undrawn = std::mem::take(&mut self.waiting);
-        let mut bring = |(path, id): &MotionOf, seen: &Seen, from: Option<Placed>| {
+        let mut bring = |(path, id): &MotionOf, seen: Option<&Seen>, from: Option<Start>| {
             let Some((to, carried)) = was.across(path, now) else {
                 return;
             };
             let from = from.filter(|_| id.is_none() && carried == Carried::Itself);
-            let seen = seen.clone();
+            let seen = seen.cloned();
             self.waiting.insert((to, id.clone()), Came { seen, from });
         };
         for owned in owners {
             for (of, seen) in owned.borrow().played.drawn() {
-                bring(of, seen, places.get(&of.0).copied());
+                bring(of, Some(seen), places.get(&of.0).copied().map(Start::Stood));
             }
         }
         for (of, came) in &undrawn {
-            bring(of, &came.seen, came.from);
+            bring(of, came.seen.as_ref(), came.from);
         }
         for (of, came) in undrawn {
             if was.across(&of.0, now).is_none() {
                 self.waiting.entry(of).or_insert(came);
+            }
+        }
+        let went = moved.iter().filter(|(from, _)| was.goes_itself(from, now));
+        for (from, to) in went.filter(|_| self.drawn) {
+            let leaving = |ghost: &&Ghost| ghost.to.as_ref() == Some(to);
+            let leaving = self.ghosts.iter().find(leaving).map(Ghost::drawn);
+            let past = || rows.side(to, from).map(Start::Past);
+            if let Some(start) = leaving.map(Start::Stood).or_else(past) {
+                let came = self.waiting.entry((to.clone(), None)).or_default();
+                came.from.get_or_insert(start);
             }
         }
         let brought_to = self.waiting.keys().map(|(path, _)| path.clone());
@@ -403,7 +519,6 @@ impl Moving {
         for path in &taken {
             places.remove(path);
         }
-        moved
     }
 
     pub(super) fn begin(&mut self) {
@@ -437,69 +552,110 @@ impl Moving {
     pub(super) fn arrived(
         &mut self,
         was: &wire::Node,
-        now: &wire::Node,
+        root: &wire::Node,
         carried: Vec<AuthoredPath>,
         owners: &[Holds],
         styles: &super::DrawnStyles,
         scale: Option<f32>,
     ) -> Vec<AuthoredPath> {
         let names = std::mem::take(&mut self.names);
-        let kept = self.stands(now);
+        let kept = self.stands(root);
         let now = &self.names;
-        let places = self.places.borrow();
-        let mut gone = carried;
+        let moved = names.moved(now);
+        let rows = match moved.is_empty() {
+            true => Rows::default(),
+            false => Rows::of(root),
+        };
         let ghosts = &mut self.ghosts;
+        for ghost in ghosts.iter_mut() {
+            let to = ghost.to.take();
+            ghost.to = to.map(|to| moved.get(&to).cloned().unwrap_or(to));
+        }
+        let places = self.places.borrow();
+        let mut gone: Vec<AuthoredPath> = Vec::new();
         let made = &mut self.ghosts_made;
         super::walk_authored_paths(was, None, &mut Vec::new(), &mut |node, path| {
-            let exit = node
+            let motion = node
                 .interactivity()
-                .and_then(|interactivity| interactivity.motion.as_deref())
-                .and_then(|motion| motion.exit.as_ref());
-            let Some(exit) = exit else {
+                .and_then(|interactivity| interactivity.motion.as_deref());
+            let Some(motion) = motion else {
                 return;
             };
-            let identified = node.identity().is_some();
+            let to = moved.get(path);
+            let to = to.filter(|to| rows.hold(to) && names.goes_itself(path, now));
+            let past = to.and_then(|to| rows.side(path, to));
+            let past = past.zip(motion.layout.as_ref());
+            if past.is_none() && motion.exit.is_none() {
+                return;
+            }
+            let goes_with = |whole: &AuthoredPath| path.starts_with(whole);
             let stands_elsewhere = || {
                 let across = names.across(path, now);
                 across.is_some_and(|(to, _)| kept.contains(&to))
             };
-            let stays = kept.contains(path) || stands_elsewhere();
-            let goes_with_another = gone.iter().any(|whole| path.starts_with(whole));
-            let leaves = identified && !stays && !goes_with_another;
-            let Some(placed) = places.get(path).filter(|_| leaves) else {
+            let leaves = match to {
+                Some(_) => (owners.iter()).any(|owned| owned.borrow().played.drew(path)),
+                None => {
+                    let stays = kept.contains(path) || stands_elsewhere();
+                    node.identity().is_some() && !stays && !gone.iter().any(goes_with)
+                }
+            };
+            let leaves = leaves && !carried.iter().any(goes_with);
+            let placed = places.get(path).filter(|_| leaves);
+            let Some(placed) = placed.copied() else {
                 return;
             };
+            let leaves = match (past, &motion.exit) {
+                (Some((side, timing)), _) => {
+                    let by = side.past(placed.within, placed.drawn);
+                    Leaves {
+                        pose: StyleRefinement::default(),
+                        by: [by.x, by.y].map(f32::from),
+                        turn: UNTURNED,
+                        timing: timing.clone(),
+                        within: Some(placed.within),
+                    }
+                }
+                (None, Some(exit)) => Leaves {
+                    pose: exit
+                        .pose
+                        .style
+                        .map(|id| super::interactivity::drawn(styles, id, scale))
+                        .unwrap_or_default(),
+                    by: exit.pose.translate.unwrap_or_default(),
+                    turn: turn_of(&exit.pose),
+                    timing: exit.timing.clone(),
+                    within: None,
+                },
+                (None, None) => return,
+            };
             let goes_on = |name: &String| {
-                let was_carried = names.paths.contains_key(name);
-                was_carried && now.paths.contains_key(name)
+                let at = names.paths.get(name).filter(|at| *at != path);
+                at.is_some_and(|at| moved.contains_key(at) && names.goes_itself(at, now))
             };
             let mut node = node.clone();
             inert(&mut node, &goes_on);
-            let pose = exit
-                .pose
-                .style
-                .map(|id| super::interactivity::drawn(styles, id, scale))
-                .unwrap_or_default();
             *made += 1;
-            gone.push(path.clone());
+            if to.is_none() {
+                gone.push(path.clone());
+            }
             ghosts.push(Ghost {
                 node,
                 styles: styles.clone(),
                 path: path.clone(),
-                at: placed.seen,
-                pose,
-                by: exit.pose.translate.unwrap_or_default(),
-                turn: turn_of(&exit.pose),
-                timing: exit.timing.clone(),
+                placed,
+                to: to.cloned(),
+                leaves,
+                reached: Rc::default(),
                 id: *made,
-                done: Default::default(),
+                done: Rc::default(),
             });
         });
         drop(places);
-        let moved = self.follow(&names, owners);
+        self.follow(&names, &moved, &rows, owners);
         let mut places = self.places.borrow_mut();
         places.retain(|path, _| kept.contains(path));
-        moved
+        moved.into_values().collect()
     }
 
     fn take_moved(&self, path: &AuthoredPath) -> Option<Away> {
@@ -667,6 +823,7 @@ impl ViewTree {
             cut: None,
             place,
             ends: None,
+            gives_way_to: None,
         };
         let motion_of = motion_key(&path, native_id);
         let id = ElementId::Integer(motion_of);
@@ -691,21 +848,25 @@ impl ViewTree {
             false => None,
         };
         let gone = self.lowering == Lowering::Whole;
-        let enters = self.motions.drawn_before && !gone;
+        let entering = entering.filter(|_| self.motions.drawn_before && !gone);
         let mut owned = self.owned();
         let played = &mut owned.played;
         let walk = played.walk;
         let stood = played.seen.remove(&of);
+        let appears = |entering: Option<Play>| Seen {
+            look: look.clone(),
+            looks: Track::begins(entering, walk),
+            places: Track::begins(None, walk),
+            last: walk,
+            pressed,
+        };
         let seen = match (came, stood) {
-            (Some(came), _) => came.seen.arrives(look, motion, walk),
-            (None, Some(seen)) => seen.next(look, motion, moved, walk, pressed),
-            (None, None) => Seen {
-                look: look.clone(),
-                looks: Track::begins(entering.filter(|_| enters), walk),
-                places: Track::begins(None, walk),
-                last: walk,
-                pressed,
+            (Some(came), _) => match came.seen {
+                Some(seen) => seen.arrives(look, motion, walk),
+                None => appears(entering.filter(|_| motion.layout.is_none())),
             },
+            (None, Some(seen)) => seen.next(look, motion, moved, walk, pressed),
+            (None, None) => appears(entering),
         };
         let restart = seen.looks.generation;
         let element = match &seen.looks.play {
@@ -766,14 +927,16 @@ impl ViewTree {
             std::mem::swap(&mut self.styles, &mut ghost.styles);
             self.render_index = index;
             self.authored_path = path;
-            let at = ghost.at.origin - pane;
+            let at = ghost.at() - pane;
             let frame = div()
                 .absolute()
-                .left(at.x)
-                .top(at.y)
-                .w(ghost.at.size.width)
-                .h(ghost.at.size.height)
+                .left(at.left())
+                .top(at.top())
+                .w(at.size.width)
+                .h(at.size.height)
                 .child(node);
+            let to = ghost.to.clone();
+            let leaves = &ghost.leaves;
             let shifted = Shifted {
                 child: Some(frame),
                 drawn: None,
@@ -782,21 +945,22 @@ impl ViewTree {
                 slides: None,
                 at: Point::default(),
                 grown: 1.,
-                cut: None,
+                cut: leaves.within,
                 place: None,
                 ends: None,
+                gives_way_to: to.map(|to| (to, self.motions.places.clone())),
             };
             let swing = Swing {
                 from: Arc::new(StyleRefinement::default()),
-                to: Arc::new(ghost.pose.clone()),
+                to: Arc::new(leaves.pose.clone()),
                 by_from: [0.; 2],
-                by_to: ghost.by,
+                by_to: leaves.by,
                 turn_from: UNTURNED,
-                turn_to: ghost.turn,
+                turn_to: leaves.turn,
             };
             let ends = Some(ghost.done.clone());
             let id = ElementId::Integer(ghost.id);
-            let leaving = swing.play(shifted, id, &ghost.timing, Rc::default(), ends, 0);
+            let leaving = swing.play(shifted, id, &leaves.timing, ghost.reached.clone(), ends, 0);
             drawn.push(leaving.into_any_element());
         }
         self.motions.draws_ghosts = false;
@@ -1079,13 +1243,20 @@ impl<E: IntoElement + 'static> Shifted<E> {
             return on_its_way;
         };
         let laid = laid_box(bounds, window).origin;
+        let within = window.content_mask().bounds;
         let ground = place.ground.get();
         let mut places = place.places.borrow_mut();
         let was = places.get(&place.path).copied();
         let follows = place.layout && !crate::motion::reduced(cx);
         let on_this_ground = |stood: &Placed| follows && stood.ground == ground;
         let moved = match place.from {
-            Some(from) => on_this_ground(&from).then(|| Away::from(from.drawn, bounds)),
+            Some(Start::Stood(from)) => {
+                on_this_ground(&from).then(|| Away::from(from.drawn, bounds))
+            }
+            Some(Start::Past(side)) => follows.then(|| Away {
+                by: side.past(within, bounds),
+                size: None,
+            }),
             None => {
                 let was = was.filter(|was| on_this_ground(was) && was.laid != laid);
                 was.map(|was| {
@@ -1112,10 +1283,16 @@ impl<E: IntoElement + 'static> Shifted<E> {
                 drawn,
                 laid,
                 ground,
+                within,
                 moved,
             },
         );
         drawn
+    }
+
+    fn has_given_way(&self) -> bool {
+        let to = self.gives_way_to.as_ref();
+        to.is_some_and(|(to, places)| places.borrow().contains_key(to))
     }
 
     fn turned(&self, bounds: Bounds<Pixels>, window: &Window) -> TransformationMatrix {
@@ -1170,11 +1347,19 @@ impl<E: IntoElement + 'static> Element for Shifted<E> {
         window: &mut Window,
         cx: &mut App,
     ) {
+        if self.has_given_way() {
+            self.drawn = None;
+            if let Some(ends) = &self.ends {
+                ends.set(true);
+            }
+            return;
+        }
         let posed = point(px(self.by[0]), px(self.by[1]));
         let drawn_in = self.drawn_in(bounds, window, cx);
         self.at = posed + drawn_in.center() - bounds.center();
         self.grown = covers(bounds.size, drawn_in.size);
-        self.cut = (drawn_in.size != bounds.size).then(|| drawn_in + posed);
+        let resized = (drawn_in.size != bounds.size).then(|| drawn_in + posed);
+        self.cut = self.cut.or(resized);
         let (at, turned) = (self.at, self.turned(bounds, window));
         let mask = self.cut.map(|bounds| ContentMask { bounds });
         if let Some(drawn) = self.drawn.as_mut() {

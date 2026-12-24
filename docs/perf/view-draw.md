@@ -40,7 +40,10 @@ what else it holds, and a motion or a hover inside a row costs the same.
   the field, so it reaches its owner by `Standing::while_drawn`. A node
   that a name (`Motion::shared`) takes to another path has its motion taken
   there from the drawing it was in, for the next drawing alone
-  (`Moving::follow`).
+  (`Moving::follow`). A list draws the rows in sight alone, so a name can lead
+  to a row that is not drawn: the node is then drawn leaving past that edge of
+  the list, for as long as it is not drawn where it stands (`Ghost::to`), and
+  one from such a row comes in over the edge (`Start::Past`).
 - A framed view is kept the same way: a change beside its frame leaves its
   drawing. What it puts in a layer of the tree around it (a frame that shares
   the pane's layer, a control over a scroller outside it) is placed again in
