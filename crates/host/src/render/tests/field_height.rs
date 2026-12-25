@@ -1,5 +1,5 @@
 //! A field that grows with its text is as tall as the rows the text wraps to, and draws no scroll
-//! bar, in every frame it is drawn in.
+//! bar, in every frame it is drawn in. One whose lines do not wrap has its bar under its last row.
 use super::*;
 use crate::render::inputs::Engine;
 use crate::session::TextSize;
@@ -286,5 +286,111 @@ fn a_focused_paragraph_is_as_tall_as_its_place(cx: &mut gpui_kit::TestAppContext
     assert!(
         wrong.is_empty(),
         "as (column, width, (where its rows end, where its place ends)): {wrong:?}"
+    );
+}
+
+const FITS: &str = "fn main() {\n    open();\n}";
+const RUNS_PAST: &str = "fn main() {\n    open(\"a line that is longer than the field is wide, so it runs past the edge and scrolls\");\n}";
+
+fn code(key: &str, text: &str) -> wire::Node {
+    let mut style = (div().w(px(400.)))
+        .text_size(gpui_kit::rems(BODY))
+        .whitespace_nowrap();
+    area(key, None, text, style.style().clone())
+}
+
+/// How far the sideways bar of the one field drawn lies under its last row, or none where it draws
+/// no such bar.
+fn bar_under_the_last_row(
+    tree: &Entity<ViewTree>,
+    native: &mut gpui_kit::VisualTestContext,
+) -> Option<f32> {
+    once_settled(tree, native);
+    native.update(|window, cx| {
+        let state = areas(tree, cx).pop().expect("the field");
+        let state = state.read(cx);
+        let last_row = state.value().lines().count() - 1;
+        let rows = state.row_bounds(last_row).expect("the last row is drawn");
+        let rows_end = f32::from(rows.bottom());
+        let field_end = f32::from(state.input_bounds().bottom());
+        let bar = (window.painted_quads().into_iter())
+            .filter(|quad| quad.background.as_solid().is_some_and(|color| color.a > 0.))
+            .find(|quad| quad.bounds.size.width > quad.bounds.size.height);
+        let under = bar.map(|bar| bar.bounds.top().as_f32() / window.scale_factor() - rows_end);
+        if under.is_none() {
+            assert!(field_end - rows_end < 1., "no room is left where no bar is");
+        }
+        under
+    })
+}
+
+#[gpui_kit::test]
+fn a_line_past_the_edge_brings_a_bar_that_lies_under_the_last_row(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let (tree, mut native) = opened(cx, size(px(900.), px(900.)));
+    for scale in [1., 1.25, 1.5, 2.] {
+        native.simulate_scale_factor_change(scale);
+        in_its_first_frame(&tree, &mut native, code(&format!("fits-{scale}"), FITS));
+        assert_eq!(bar_under_the_last_row(&tree, &mut native), None);
+        let past = code(&format!("past-{scale}"), RUNS_PAST);
+        in_its_first_frame(&tree, &mut native, past);
+        let under = bar_under_the_last_row(&tree, &mut native).expect("a bar is drawn");
+        assert!(
+            under >= 0.,
+            "the bar lies {under} under the last row at {scale}"
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn a_line_wider_than_the_longest_by_bytes_makes_room_for_its_bar(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let (tree, mut native) = opened(cx, size(px(900.), px(900.)));
+    let most_bytes = "가".repeat(29);
+    let widest = "x".repeat(84);
+    assert!(most_bytes.len() > widest.len());
+    let text = format!("{most_bytes}\n{widest}");
+    in_its_first_frame(&tree, &mut native, code("mixed", &text));
+    let under = bar_under_the_last_row(&tree, &mut native).expect("a bar is drawn");
+    assert!(under >= 0., "the bar lies {under} under the last row");
+}
+
+#[gpui_kit::test]
+fn a_capped_field_scrolled_to_its_end_or_to_its_caret_shows_its_last_row_above_its_bar(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let (tree, mut native) = opened(cx, size(px(900.), px(900.)));
+    let text = [RUNS_PAST; 8].join("\n");
+    let capped = |key: &str| {
+        let mut style = (div().w(px(400.)).max_h(px(120.)))
+            .text_size(gpui_kit::rems(BODY))
+            .whitespace_nowrap();
+        area(key, None, &text, style.style().clone())
+    };
+    in_its_first_frame(&tree, &mut native, capped("scrolled"));
+    native.update(|_, cx| {
+        let state = areas(&tree, cx).pop().expect("the field");
+        let past_the_end = gpui_kit::point(px(0.), px(-10_000.));
+        state.update(cx, |state, cx| state.set_scroll_offset(past_the_end, cx));
+    });
+    let under = bar_under_the_last_row(&tree, &mut native).expect("a bar is drawn");
+    assert!(
+        under >= 0.,
+        "scrolled, the bar lies {under} under the last row"
+    );
+    in_its_first_frame(&tree, &mut native, capped("typed-in"));
+    native.update(|window, cx| {
+        let state = areas(&tree, cx).pop().expect("the field");
+        let last_row = gpui_kit::base::input::Position::new(text.lines().count() as u32 - 1, 0);
+        state.update(cx, |state, cx| {
+            state.set_cursor_position(last_row, window, cx)
+        });
+    });
+    let under = bar_under_the_last_row(&tree, &mut native).expect("a bar is drawn");
+    assert!(
+        under >= 0.,
+        "at the caret, the bar lies {under} under the last row"
     );
 }

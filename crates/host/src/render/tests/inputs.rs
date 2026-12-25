@@ -1019,8 +1019,8 @@ fn a_nowrap_field_keeps_each_line_whole_inside_its_box(cx: &mut gpui_kit::TestAp
         "a wrapping field held {wrapped:?}"
     );
     assert!(
-        whole.height < leading * 1.5,
-        "a nowrap field broke into {whole:?}"
+        whole.height < leading * 2.,
+        "a nowrap field broke into {whole:?}: one row and its bar's room are less than two rows"
     );
     assert_eq!(
         whole.width,

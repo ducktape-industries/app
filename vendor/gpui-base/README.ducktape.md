@@ -107,13 +107,22 @@ Published sources and the Apache-2.0 license retained.
   then snapped to device pixels, a part of a pixel wider or narrower, and painting it keeps the rows it was
   laid out for (`laid_wrap_width`). So does the copy of a focused field the host paints over its place, which
   is laid out again at the snapped width (`Textarea::over_its_place`).
+  Rows that do not wrap stand above the bar a line past the edge brings, which takes its height under them
+  (`bar_height`), from the rows shown where the field is capped; the published field draws that bar over its
+  last row, which can then be neither read nor pressed. What is left above the bar is the field's own height
+  to all that scrolls it, so an end or a caret scrolled to stands clear of the bar. The width that brings the
+  bar is the longest line's as measured (`longest_line_width`); where drawing finds a wider one, the next
+  frame lays the field out for it.
   Files: `src/input/base/element.rs`, `src/input/base/state.rs`, `src/input/textarea/mod.rs`.
   Tests: `crates/host/src/render/tests/field_height.rs`:
   `a_wrapped_paragraph_fits_its_box_at_any_scale_and_text_size`,
   `a_paragraph_in_a_list_fits_its_box_in_every_frame`,
   `a_paragraph_fits_its_box_as_its_width_grows_and_shrinks`,
   `a_paragraph_with_a_drawn_mention_fits_its_box_in_its_first_frame`,
-  `a_focused_paragraph_is_as_tall_as_its_place`.
+  `a_focused_paragraph_is_as_tall_as_its_place`,
+  `a_line_past_the_edge_brings_a_bar_that_lies_under_the_last_row`,
+  `a_line_wider_than_the_longest_by_bytes_makes_room_for_its_bar`,
+  `a_capped_field_scrolled_to_its_end_or_to_its_caret_shows_its_last_row_above_its_bar`.
 - **The window picks the scroller.** The published field takes every scroll over it, so a page and a field in
   it each took their own share of one gesture. The field offers itself to the window (`scroll_offer`,
   `vendor/gpui` README, The window owns each scroll gesture), over its padding as over its text, and moves

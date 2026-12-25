@@ -2362,6 +2362,105 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
         (state.is_multi_line() && state.soft_wrap).then(|| text_width - RIGHT_MARGIN)
     }
 
+    /// The width of the longest line, unwrapped: the longest by bytes, or `laid_out`, the widest
+    /// line drawn, where that is wider. Kept with what it depends on, so that layout and prepaint
+    /// go by one width.
+    fn longest_line_width(
+        state: &InputBaseState<M>,
+        font: &gpui::Font,
+        text_size: Pixels,
+        wrap_width: Option<Pixels>,
+        laid_out: Pixels,
+        is_windowed: bool,
+        window: &mut Window,
+    ) -> Pixels {
+        let longest_row = state.display_map.longest_row();
+        let longest_line = state.text.slice_line(longest_row);
+        let key = LongestLineKey {
+            document_revision: state.document_revision,
+            row: longest_row,
+            len: longest_line.len(),
+            font: font.clone(),
+            text_size,
+            wrap_width,
+            tab_size: state.mode.tab_size().tab_size,
+        };
+        let cached = state
+            .longest_line_width
+            .take()
+            .filter(|(cached_key, _)| *cached_key == key);
+        let width = match cached {
+            Some((_, width)) => width,
+            None if is_windowed
+                && longest_line.len() >= WINDOWED_LINE_MIN_BYTES
+                && let Some(cells) = state.long_lines.borrow_mut().index(
+                    longest_row,
+                    longest_line,
+                    state.document_revision,
+                    window,
+                ) =>
+            {
+                // A cell-indexed line is measured without shaping it.
+                cells.width()
+            }
+            None => {
+                let longest_line: SharedString = longest_line.to_string().into();
+                let tab_stop =
+                    tab_stop_width(window.text_system(), &key.font, text_size, key.tab_size);
+                let shaped = window.text_system().shape_line(
+                    longest_line.clone(),
+                    text_size,
+                    &[TextRun {
+                        len: longest_line.len(),
+                        font: key.font.clone(),
+                        color: gpui::black(),
+                        background_color: None,
+                        underline: None,
+                        strikethrough: None,
+                    }],
+                    wrap_width,
+                );
+                expanded_width(&shaped, &longest_line, tab_stop)
+            }
+        };
+        let width = width.max(laid_out);
+        state.longest_line_width.set(Some((key, width)));
+        width
+    }
+
+    /// The height an auto-growing field `width` wide keeps under its rows for its horizontal bar,
+    /// once a line runs past the field. Over the rows, that bar would hide the last one.
+    fn bar_height(
+        state: &InputBaseState<M>,
+        font: &gpui::Font,
+        text_size: Pixels,
+        width: Pixels,
+        window: &mut Window,
+        cx: &App,
+    ) -> Pixels {
+        let scrolls_sideways = state.mode.is_auto_grow() && !state.soft_wrap;
+        if !scrolls_sideways {
+            return px(0.);
+        }
+        let (_, _, reserved) = Self::text_columns(state, px(0.), width, cx);
+        let longest_bytes = (state.text)
+            .slice_line(state.display_map.longest_row())
+            .len();
+        let longest = if state.tokens_visible() {
+            (state.token_layout_cache.as_ref()).map_or(px(0.), |cache| cache.unwrapped_width)
+        } else if longest_bytes >= WINDOWED_LINE_MIN_BYTES {
+            // Measured only as it is drawn, and wider than any field.
+            width
+        } else {
+            Self::longest_line_width(state, font, text_size, None, px(0.), false, window)
+        };
+        if runs_past(longest + reserved, width) {
+            Scrollbar::horizontal(&state.scroll_handle).full_width(cx)
+        } else {
+            px(0.)
+        }
+    }
+
     /// [`Self::wrap_width`] once the field was laid out. Snapping its box to device pixels moves
     /// the width by less than one, which can still put a word on another row, so an auto-growing
     /// field keeps the width its height was laid out for.
@@ -2378,8 +2477,12 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
     }
 
     /// The width an auto-growing field needs for its rows to break only where text may: its widest
-    /// piece no row breaks, and what stands beside the text.
+    /// piece no row breaks, and what stands beside the text. A field whose rows do not wrap needs
+    /// none, since it scrolls.
     fn least_width(state: &InputBaseState<M>, window: &Window, cx: &App) -> Pixels {
+        if !state.soft_wrap {
+            return px(0.);
+        }
         let (_, _, reserved) = Self::text_columns(state, px(0.), px(0.), cx);
         let text_system = window.text_system();
         let (font, font_size) = state.display_map.font();
@@ -4316,6 +4419,12 @@ fn pad_frame_corners(
         .collect()
 }
 
+/// Whether a line of a field `width` wide, `longest` with what stands beside it, runs past the
+/// field and scrolls.
+fn runs_past(longest: Pixels, width: Pixels) -> bool {
+    longest + RIGHT_MARGIN > width
+}
+
 fn snap_frame_outline(
     points: &[Point<Pixels>],
     stroke_width: Pixels,
@@ -4430,18 +4539,21 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
             style.size.height = line_height.into();
         };
 
-        if !(state.mode.is_auto_grow() && state.soft_wrap) {
+        if !state.mode.is_auto_grow() {
             return (window.request_layout(style, [], cx), tokens);
         }
-        // Auto grow: the rows are only known once the text is wrapped at the width layout gives
-        // the field. Measured, it wraps at the offered width and takes its rows in the same
-        // layout pass, at least as tall as its parent: the rows of the layout before, which
-        // `style` holds, would keep it too tall when they become fewer.
+        // Auto grow: the rows, or the bar under rows that do not wrap, are only known at the width
+        // layout gives the field. Measured, it wraps at the offered width and takes its rows in
+        // the same layout pass, at least as tall as its parent: the rows of the layout before,
+        // which `style` holds, would keep it too tall when they become fewer.
         style.size.height = gpui::Length::Auto;
         style.min_size.height = relative(1.).into();
         let over_its_place = state.over_its_place;
         let field = self.state.clone();
         let scale_factor = window.scale_factor();
+        let text_style = window.text_style();
+        let font = text_style.font();
+        let text_size = text_style.font_size.to_pixels(window.rem_size());
         let layout_id = window.request_measured_layout(
             style,
             move |known_dimensions, available_space, window, cx| {
@@ -4449,7 +4561,8 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
                     AvailableSpace::Definite(width) => Some(width),
                     _ => None,
                 });
-                let rows = field.update(cx, |state, cx| {
+                let height = field.update(cx, |state, cx| {
+                    let mut bar = px(0.);
                     if let Some(width) = width {
                         // No gutter in auto grow; only a left scrollbar's
                         // clearance comes off the width, as in prepaint.
@@ -4462,12 +4575,19 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
                         };
                         state.display_map.on_layout_changed(wrap_width, cx);
                         state.mode.update_auto_grow(&state.display_map);
+                        // The box this leaves is snapped to device pixels, at most one
+                        // narrower, and its rows keep clear of a bar at that width too.
+                        let snapped = width - px(1. / scale_factor);
+                        bar = Self::bar_height(state, &font, text_size, snapped, window, cx);
                     }
-                    state.mode.max_rows().min(state.mode.rows())
+                    let rows = state.mode.rows() * line_height + bar;
+                    // A capped field gives the bar its room out of the rows it shows, down to one.
+                    let cap = state.mode.max_rows() * line_height;
+                    rows.min(cap.max(line_height + bar))
                 });
                 size(
                     width.unwrap_or_else(|| Self::least_width(field.read(cx), window, cx)),
-                    ceil_to_device_pixel(rows * line_height, scale_factor),
+                    ceil_to_device_pixel(height, scale_factor),
                 )
             },
         );
@@ -4550,7 +4670,18 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
             Self::text_columns(&state, line_number_width, bounds.size.width, cx);
         let text_width = bounds.size.width - reserved_width;
 
+        // From here the field is what its rows are seen in, and its bar lies below: how far they
+        // scroll, the row a caret is brought to and a page of rows all go by this height.
+        let bar_height = Self::bar_height(
+            state,
+            &style.font(),
+            text_size,
+            bounds.size.width,
+            window,
+            cx,
+        );
         let mut bounds = bounds;
+        bounds.size.height = (bounds.size.height - bar_height).max(px(0.));
         let wrap_width = Self::laid_wrap_width(&state, text_width, window.scale_factor());
 
         let wrapping_indent = state.wrapping_indent;
@@ -4833,58 +4964,25 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
                     .unwrap_or(px(0.))
             };
 
-            let longest_row = state.display_map.longest_row();
-            let longest_line = state.text.slice_line(longest_row);
-            let key = LongestLineKey {
-                document_revision: state.document_revision,
-                row: longest_row,
-                len: longest_line.len(),
-                font: style.font(),
+            let laid_for = state.longest_line_width.take();
+            let laid_width = laid_for.as_ref().map(|(_, width)| *width);
+            state.longest_line_width.set(laid_for);
+            longest_line_width = Self::longest_line_width(
+                state,
+                &style.font(),
                 text_size,
                 wrap_width,
-                tab_size: state.mode.tab_size().tab_size,
-            };
-            let cached = state
-                .longest_line_width
-                .take()
-                .filter(|(cached_key, _)| *cached_key == key);
-            longest_line_width = match cached {
-                Some((_, width)) => width.max(widest_laid_out_line),
-                None if text_window.is_some()
-                    && longest_line.len() >= WINDOWED_LINE_MIN_BYTES
-                    && let Some(cells) = state.long_lines.borrow_mut().index(
-                        longest_row,
-                        longest_line,
-                        state.document_revision,
-                        window,
-                    ) =>
-                {
-                    // A cell-indexed line is measured without shaping it.
-                    cells.width().max(widest_laid_out_line)
-                }
-                None => {
-                    let longest_line: SharedString = longest_line.to_string().into();
-                    let tab_stop =
-                        tab_stop_width(window.text_system(), &key.font, text_size, key.tab_size);
-                    let shaped = window.text_system().shape_line(
-                        longest_line.clone(),
-                        text_size,
-                        &[TextRun {
-                            len: longest_line.len(),
-                            font: key.font.clone(),
-                            color: gpui::black(),
-                            background_color: None,
-                            underline: None,
-                            strikethrough: None,
-                        }],
-                        wrap_width,
-                    );
-                    expanded_width(&shaped, &longest_line, tab_stop).max(widest_laid_out_line)
-                }
-            };
-            state
-                .longest_line_width
-                .set(Some((key, longest_line_width)));
+                widest_laid_out_line,
+                text_window.is_some(),
+                window,
+            );
+            // Drawing the lines found one wider than the field was laid out for, so the next
+            // frame lays it out with the bar that line brings.
+            let found_a_wider = laid_width.is_some_and(|laid| laid < longest_line_width);
+            let is_laid_out_again = state.mode.is_auto_grow() && found_a_wider;
+            if is_laid_out_again {
+                window.request_animation_frame();
+            }
         }
         if state.tokens_visible() {
             longest_line_width = if let Some(width) = wrap_width {
@@ -4935,7 +5033,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
             )
         };
         let mut scroll_size = size(
-            if longest_line_width + reserved_width + RIGHT_MARGIN > bounds.size.width {
+            if runs_past(longest_line_width + reserved_width, bounds.size.width) {
                 longest_line_width + reserved_width + RIGHT_MARGIN
             } else {
                 longest_line_width
@@ -5141,17 +5239,17 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
         let hover_definition_hitbox = M::hover_definition_hitbox(state, window, cx);
         let indent_guides_path =
             self.layout_indent_guides(state, &bounds, &last_layout, &text_style, window);
-        state
-            .editor_scrollbar_snapshot
-            .set(Some(EditorScrollbarSnapshot::new(
-                input_bounds,
-                &last_layout,
-                scroll_size,
-                scroll_height_f64,
-                cursor_scroll_offset,
-                final_scroll_y_f64,
-                state,
-            )));
+        let mut scrollbar = EditorScrollbarSnapshot::new(
+            input_bounds,
+            &last_layout,
+            scroll_size,
+            scroll_height_f64,
+            cursor_scroll_offset,
+            final_scroll_y_f64,
+            state,
+        );
+        scrollbar.layout.bounds.size.height += bar_height;
+        state.editor_scrollbar_snapshot.set(Some(scrollbar));
         let fold_icon_layout =
             self.layout_fold_icons(original_x, &bounds, &last_layout, window, cx);
         let folded_lines = self.layout_folded_lines(
@@ -5187,7 +5285,9 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
         );
         let line_decoration_layout =
             self.layout_line_decorations(original_x, &bounds, &last_layout, cx);
-        let frame = input_bounds.extend(self.state.read(cx).editor_paddings);
+        let mut around = self.state.read(cx).editor_paddings;
+        around.bottom += bar_height;
+        let frame = input_bounds.extend(around);
         let frame_hitbox = window.insert_hitbox(frame, HitboxBehavior::Normal);
         let hitbox = window.insert_hitbox(input_bounds, HitboxBehavior::Normal);
         self.request_reveal(
