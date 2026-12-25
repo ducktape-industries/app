@@ -15,6 +15,11 @@ pub(super) struct Visits {
 }
 
 impl Visits {
+    pub(super) fn goes_elsewhere(handed: Option<&Destination>, intents: &[Intent]) -> bool {
+        let visits = |intent: &Intent| matches!(intent, Intent::Navigate(Navigation::Visit(_)));
+        handed.is_some() || intents.iter().any(visits)
+    }
+
     pub(super) fn follow(
         &mut self,
         handed: Option<Destination>,

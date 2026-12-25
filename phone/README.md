@@ -167,6 +167,8 @@ on one screen writes one as its battery moves, and the time the app was ended in
   both, and draws and shows its own place alone.
 - `views`, by program: `ticks`, `ticking_ms` (from a tick's call to its landing, its wait to run included), `fuel`, and
   `renders`, how often the host built that program's drawing again.
+- `draws`, only while Debug mode is on: what each draw was for and its time since the counters were last cleared, not
+  since the line before (`docs/perf/draws.md`).
 
 ## The artifact sheet
 

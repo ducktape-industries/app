@@ -43,7 +43,7 @@ use crate::{
     KeptKey, Keymap, LineLayout, MissingGlyphSink, Pixels, PlatformGestures, PlatformInput, Point,
     Priority, RenderGlyphParams, RenderImage, RenderImageParams, RenderSvgParams, ScaledPixels,
     Scene, ShapedGlyph, ShapedRun, SharedString, Size, SvgRenderer, SystemWindowTab, Task, Window,
-    WindowControlArea, hash, point, px, size, window::keyboard_hold::Written,
+    WindowControlArea, asking, hash, point, px, size, window::keyboard_hold::Written,
 };
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 use anyhow::bail;
@@ -2434,6 +2434,7 @@ impl PlatformInputHandler {
     }
 
     pub fn replace_text_in_range(&mut self, replacement_range: Option<Range<usize>>, text: &str) {
+        let _asking = asking("text");
         self.cx
             .update(|window, cx| {
                 if window.keyboard.waits() {
@@ -2452,6 +2453,7 @@ impl PlatformInputHandler {
         new_text: &str,
         new_selected_range: Option<Range<usize>>,
     ) {
+        let _asking = asking("text");
         self.cx
             .update(|window, cx| {
                 if window.keyboard.waits() {
@@ -2472,6 +2474,7 @@ impl PlatformInputHandler {
 
     #[cfg_attr(target_os = "windows", allow(dead_code))]
     pub fn unmark_text(&mut self) {
+        let _asking = asking("text");
         self.cx
             .update(|window, cx| {
                 if window.keyboard.waits() {
@@ -2484,6 +2487,7 @@ impl PlatformInputHandler {
     }
 
     pub fn paste(&mut self, item: ClipboardItem) {
+        let _asking = asking("text");
         self.cx
             .update(|window, cx| {
                 if window.keyboard.waits() {
@@ -2577,6 +2581,7 @@ impl PlatformInputHandler {
     }
 
     pub fn dispatch_input(&mut self, input: &str, window: &mut Window, cx: &mut App) {
+        let _asking = asking("text");
         self.handler.replace_text_in_range(None, input, window, cx);
     }
 

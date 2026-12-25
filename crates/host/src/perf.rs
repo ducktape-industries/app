@@ -3,10 +3,11 @@
 //! instance, keyed by `(Key, stage)`. Off, every hook is one relaxed atomic
 //! load: [`time`] returns `None` before it reads the clock and the writers
 //! return before the lock. On, a sample costs a lock, a map lookup and one
-//! ring write. `ducktape::perf` is the one tracing target: the per-tick fuel
+//! write into a ring or a histogram. `ducktape::perf` is the one tracing target: the per-tick fuel
 //! event and one debug event per sample, filtered at the callsite, plus
 //! `perf_summary` and `view_perf` at info.
 
+use hdrhistogram::Histogram;
 use rt::time::Instant;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -14,6 +15,9 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
 use crate::runtime::WindowKey;
+
+#[cfg(feature = "ui")]
+pub mod draws;
 
 struct Switch {
     on: AtomicBool,
@@ -180,6 +184,11 @@ fn reading(metric: &Metric) -> Reading {
             sum: samples.sum,
             max: samples.max,
         },
+        Metric::Spread(spread) => Reading::Samples {
+            n: spread.values.len(),
+            sum: spread.sum,
+            max: spread.values.max(),
+        },
     }
 }
 
@@ -200,6 +209,7 @@ enum Metric {
     Count(u64),
     Gauge { max: u64, last: u64 },
     Hist(Samples),
+    Spread(Spread),
 }
 
 struct Samples {
@@ -231,6 +241,28 @@ impl Samples {
 
     fn recent(&self) -> &[u64] {
         &self.ring[..(self.n as usize).min(PERCENTILE_SAMPLE_WINDOW)]
+    }
+}
+
+/// Every value since the last reset, each to two digits.
+struct Spread {
+    values: Histogram<u32>,
+    sum: u64,
+}
+
+impl Spread {
+    fn of(value: u64) -> Self {
+        let mut spread = Self {
+            values: Histogram::new(2).expect("a histogram holds two digits"),
+            sum: 0,
+        };
+        spread.push(value);
+        spread
+    }
+
+    fn push(&mut self, value: u64) {
+        self.values += value;
+        self.sum += value;
     }
 }
 
@@ -326,6 +358,13 @@ pub fn record(key: Key, stage: &'static str, value: u64) {
     write(key, stage, value, true, |metric| match metric {
         Metric::Hist(samples) => samples.push(value),
         other => *other = fresh_hist(value),
+    });
+}
+
+pub fn spread(key: Key, stage: &'static str, value: u64) {
+    write(key, stage, value, true, |metric| match metric {
+        Metric::Spread(spread) => spread.push(value),
+        other => *other = Metric::Spread(Spread::of(value)),
     });
 }
 
@@ -470,6 +509,23 @@ fn json_of(metrics: &[&Metric]) -> serde_json::Value {
                 "p95": at(95),
                 "max": max,
                 "last": last,
+            })
+        }
+        Metric::Spread(first) => {
+            let (mut values, mut sum) = (first.values.clone(), first.sum);
+            for metric in &metrics[1..] {
+                if let Metric::Spread(spread) = metric {
+                    values += &spread.values;
+                    sum += spread.sum;
+                }
+            }
+            json!({
+                "n": values.len(),
+                "sum": sum,
+                "mean": sum.checked_div(values.len()).unwrap_or(0),
+                "p50": values.value_at_quantile(0.5),
+                "p95": values.value_at_quantile(0.95),
+                "max": values.max(),
             })
         }
     }

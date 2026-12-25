@@ -4,6 +4,7 @@
 use super::moving::Flight;
 use super::*;
 use crate::motion::{self, Motion, Slide, Tween};
+use crate::perf::draws;
 use std::collections::HashSet;
 use std::rc::Rc;
 
@@ -29,6 +30,7 @@ pub(super) struct PageMotion {
     tween: Option<Tween>,
     slide: Slide,
     carries: Names,
+    pressed_at: Option<rt::time::Instant>,
 }
 
 /// The page a view shows after Back, which a swipe back uncovers.
@@ -99,6 +101,7 @@ impl ViewTree {
         styles: &wire::Styles,
         cx: &mut Context<Self>,
     ) -> Option<AuthoredPath> {
+        let pressed_at = self.answers_press.take();
         let was = std::mem::replace(&mut self.page, page);
         let (Some((from, depth)), Some((_, to))) = (was, &self.page) else {
             self.page_motion = None;
@@ -185,7 +188,12 @@ impl ViewTree {
             true => motion::stack(pop, cx),
             false => motion::fades_while_a_name_flies(flight.lasts),
         };
+        let pressed_at = pressed_at.filter(|_| !pop);
+        if let Some(at) = pressed_at {
+            draws::since(at, "page.came");
+        }
         self.page_motion = Some(PageMotion {
+            pressed_at,
             leaving,
             pop,
             motion,
@@ -226,6 +234,10 @@ impl ViewTree {
         let undrawn = (self.page_motion.as_ref()).is_some_and(|moving| moving.tween.is_none());
         let (path, _) = self.page.as_ref().filter(|_| undrawn)?;
         Some(path.clone())
+    }
+
+    pub(crate) fn set_answers_press(&mut self, pressed_at: Option<rt::time::Instant>) {
+        self.answers_press = pressed_at;
     }
 
     fn returns_with_this_frame(&self) -> bool {
@@ -338,6 +350,7 @@ impl ViewTree {
             tween: None,
             slide,
             carries: Names::default(),
+            pressed_at: None,
         });
     }
 
@@ -372,10 +385,16 @@ impl ViewTree {
         // where the screens are, the other page, and whether it is the one
         // on top
         let (placed, other, over) = if let Some(moving) = self.page_motion.as_mut() {
+            let starts = moving.tween.is_none();
             let tween = *moving.tween.get_or_insert_with(|| {
                 Tween::thrown(moving.from, 1., moving.velocity, moving.motion, cx)
             });
             let now = motion::now(cx);
+            let progress = tween.at(now);
+            let has_moved = !starts && progress != moving.from;
+            if has_moved && let Some(at) = moving.pressed_at.take() {
+                draws::since(at, "page.moves");
+            }
             if tween.done(now) {
                 let landed = moving.carries.clone();
                 self.page_motion = None;
@@ -390,7 +409,6 @@ impl ViewTree {
             // it is still moving at `now`: one clock read for the frame
             // asked for and the place drawn
             window.request_animation_frame();
-            let progress = tween.at(now);
             let placed = moving.slide.at(progress, tween.time(now), moving.pop);
             (placed, moving.leaving.clone(), moving.pop)
         } else if let Some(finger) = &self.finger {

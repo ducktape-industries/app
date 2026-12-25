@@ -16,6 +16,9 @@ the door reports each one less what it held at the last `POST /perf/reset`
 (`ax::measure`); before any reset, and for a window shown since, it reports
 the whole histogram.
 
+These time every draw alike, and one made in two passes as two. What each was
+for, and whether it was of the whole window, is in [draws.md](draws.md).
+
 ## First present
 
 With the counters on, `first_present` (`src/shell/launch.rs`) reads a

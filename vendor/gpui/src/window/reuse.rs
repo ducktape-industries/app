@@ -366,6 +366,7 @@ impl Window {
     /// `view` renders from its state as it is now, so a change made to it earlier in this draw is
     /// not kept for the next.
     pub(crate) fn drawing_now(&mut self, view: EntityId) {
+        self.views_drawn += 1;
         self.invalidator.forget_view(view);
     }
 

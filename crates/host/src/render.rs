@@ -406,6 +406,7 @@ pub struct ViewTree {
     /// from the page before it while that moves (`page_motion.rs`).
     page: Option<page_motion::Shown>,
     page_motion: Option<page_motion::PageMotion>,
+    answers_press: Option<rt::time::Instant>,
     /// Under touch, each page a deeper one was pushed over, by its own
     /// depth, as it was last drawn: what the edge swipe uncovers under the
     /// page on top; and the swipe dragging that page off.
@@ -594,6 +595,7 @@ impl ViewTree {
             sheet_portal: Default::default(),
             page,
             page_motion: None,
+            answers_press: None,
             kept: Default::default(),
             finger: None,
             title_row: Default::default(),

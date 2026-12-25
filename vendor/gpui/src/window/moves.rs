@@ -1,7 +1,7 @@
 //! What looks different as time passes. An element says so where it paints, and the view it is in is
 //! drawn again at that moment, with nothing around it: a mark that turns costs its own place.
 
-use super::Window;
+use super::{Window, asking};
 use crate::{App, Bounds, EntityId, Pixels};
 use gpui_util::collections::FxHashMap;
 use std::{num::NonZeroU32, time::Duration};
@@ -107,6 +107,7 @@ impl Window {
     /// Marks the views that look different by now for the draw of this frame.
     pub(super) fn mark_moved(&mut self, cx: &App) {
         let clock = cx.motion_clock();
+        let _asking = asking("motion");
         let invalidator = &self.invalidator;
         self.rendered_frame.moves.retain(|view, at| {
             let stands = *at > clock;

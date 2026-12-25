@@ -1,5 +1,6 @@
 //! A view's page change, and the swipe back that drags the page on top off the one Back shows.
 use super::*;
+use crate::perf::draws::told::{drawn_for, listen};
 use std::time::Duration;
 
 const WIDTH: f32 = 390.;
@@ -110,6 +111,37 @@ fn drawn(native: &mut gpui_kit::VisualTestContext, key: &str) -> bool {
 
 fn moving(tree: &Entity<ViewTree>, native: &gpui_kit::VisualTestContext) -> bool {
     tree.read_with(native, |tree, _| tree.page_moving())
+}
+
+#[gpui_kit::test]
+fn a_page_a_press_opens_is_timed_until_it_moves(cx: &mut gpui_kit::TestAppContext) {
+    let _on = crate::perf::on_for_test();
+    cx.update(listen);
+    let waits = || {
+        let shell = crate::perf::snapshot(false)["shell"].take();
+        ["page.came", "page.moves"].map(|stage| shell[stage]["n"].as_u64())
+    };
+    let press = |tree: &Entity<ViewTree>, native: &mut gpui_kit::VisualTestContext| {
+        let now = rt::time::Instant::now();
+        tree.update(native, |tree, _| tree.set_answers_press(Some(now)))
+    };
+    let (tree, mut native) = open(cx, page("rooms", 0));
+    drawn_for("open");
+    press(&tree, &mut native);
+    show(&tree, &mut native, page("room", 1));
+    assert_eq!(waits(), [Some(1), None], "it stands off the edge");
+    assert!(!drawn_for("open").is_empty(), "its first drawing");
+    plays(&tree, &mut native, 3);
+    assert_eq!(waits(), [Some(1), Some(1)], "from the press, once");
+    later(&tree, &mut native, Duration::from_secs(1));
+    press(&tree, &mut native);
+    show(&tree, &mut native, page("rooms", 0));
+    plays(&tree, &mut native, 3);
+    assert_eq!(
+        waits(),
+        [Some(1), Some(1)],
+        "a page gone back to is not one"
+    );
 }
 
 #[gpui_kit::test]

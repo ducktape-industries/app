@@ -372,11 +372,18 @@ Published sources and the Apache-2.0 license retained.
   - A reader is told only the nodes of the part, and a node keeps what it stands in and what takes its
     press. Whoever hands these on keeps the whole tree for a reader that comes on later, as
     `crates/a11y-platform` does.
+  - `App::tell_of_draws` has the app told of each draw: what it was for, why it was of the whole window if
+    it was (`Whole`, one for each reason above), how many views rendered and the time it took, and the
+    time showing it took (`window/asks.rs`). What a draw is for is said by `asking` around the code that
+    marks: gpui says it for an input, for text, for `Window::moves`, for the callbacks of the next frame and
+    for what the platform tells of the window, and the app for its own. One that wants no draw told
+    has no clock read for it. A draw is everything from what was asked until a frame stands ready: a view
+    drawn once more before anything is shown is of the same one.
   - `VisualTestContext::take_shown` tells a test which boxes were shown, and
     `Window::unlike_drawn_whole` what the window has other than when all of it is drawn at that moment.
 
-  Files: `src/window/alone.rs`, `src/window/moves.rs`, `src/window/unlike.rs`, `src/window/reuse.rs`,
-  `src/window/a11y.rs`, `src/window/a11y/debug.rs`, `src/window.rs`, `src/view.rs`,
+  Files: `src/window/alone.rs`, `src/window/asks.rs`, `src/window/moves.rs`, `src/window/unlike.rs`,
+  `src/window/reuse.rs`, `src/window/a11y.rs`, `src/window/a11y/debug.rs`, `src/window.rs`, `src/view.rs`,
   `src/elements/part.rs`, `src/elements/mod.rs`, `src/scene.rs`, `src/key_dispatch.rs`,
   `src/tab_stop.rs`, `src/taffy.rs`, `src/taffy/kept.rs`, `src/text_system.rs`,
   `src/text_system/line_layout.rs`, `src/style.rs`, `src/app.rs`, `src/app/context.rs`,
@@ -394,7 +401,11 @@ Published sources and the Apache-2.0 license retained.
   `marks_of_different_rounds_are_shown_in_the_same_frames`,
   `a_repeat_outside_what_its_pane_shows_plays_nothing`, `a_repeat_plays_on_in_a_pane_the_window_reuses`,
   `a_repeat_rests_under_reduce_motion`, `a_repeat_inside_a_repeat_moves_with_both`;
-  `crates/host/src/render/tests/inputs.rs`: `a_caret_blinks_and_its_view_renders_nothing`.
+  `crates/host/src/render/tests/inputs.rs`: `a_caret_blinks_and_its_view_renders_nothing`;
+  `crates/host/src/render/tests/asks.rs`:
+  `a_draw_is_for_the_pointer_the_wheel_or_the_program_that_asked`;
+  `crates/host/src/render/tests/gpui_reuse.rs`: `a_draw_that_draws_a_view_once_more_is_told_as_one`;
+  `crates/host/src/perf/draws/tests.rs`: `one_that_wants_no_draw_told_is_told_of_none`.
 - **A moving picture shows its frames as a part.** The published animated `img` asks for a frame on
   every frame it draws, so a GIF on screen re-renders its whole view at the display's refresh rate
   whatever its frames' delays, and `RenderImage` holds every frame decoded, so what a picture costs in

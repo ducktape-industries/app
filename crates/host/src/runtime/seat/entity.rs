@@ -1790,6 +1790,7 @@ impl Seat {
         // the frame came with the person's press or key: a sound it starts
         // (a microphone's monitor, a recording) may start
         let pressed = view.pressed();
+        let pressed_at = view.pressed_at().filter(|_| crate::perf::on());
         let min_width = self.layout_min(view);
         let zoom = crate::session::text_scale(self.placed.text_size, cx);
         let body = view
@@ -1798,6 +1799,12 @@ impl Seat {
         let first_tree = ticks == 0 && view.ticks == 1;
         let back_queued = view.back_queued();
         drop(locked);
+        let opens = !same || super::visits::Visits::goes_elsewhere(handed.as_ref(), &intents);
+        let _asking = gpui_kit::asking(match pressed {
+            _ if opens => "open",
+            true => "reply",
+            false => "program",
+        });
         let intents = (self.visits).follow(handed, intents, self.tree.as_ref(), cx);
 
         // a pane draws a placed seat's tree; nothing draws an unplaced or
@@ -1830,6 +1837,7 @@ impl Seat {
                 (Some(tree), None) => tree.update(cx, |tree, cx| {
                     tree.set_pictures(pictures);
                     tree.set_pressed(pressed);
+                    tree.set_answers_press(pressed_at);
                     tree.set_trace_frame(rev);
                     tree.set_back_queued(back_queued);
                     tree.replace_touched(root, &asked, touched, cx)

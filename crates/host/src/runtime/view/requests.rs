@@ -239,7 +239,12 @@ impl View {
     /// Whether this view's activation is fresh: a press or key within
     /// [`super::ACTIVATION_EXPIRY`], not taken yet.
     pub fn pressed(&self) -> bool {
-        self.activation.as_ref().is_some_and(super::Press::fresh)
+        self.pressed_at().is_some()
+    }
+
+    pub fn pressed_at(&self) -> Option<rt::time::Instant> {
+        let press = self.activation.as_ref();
+        press.filter(|press| press.fresh()).map(super::Press::when)
     }
 
     /// Whether this view's activation is fresh, taking it: the gated call

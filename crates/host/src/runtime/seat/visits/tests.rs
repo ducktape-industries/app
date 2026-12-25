@@ -4,6 +4,7 @@ use super::super::first_frame_tests::{Opened, frames_in_order, open, ticks_of};
 use super::super::*;
 use super::*;
 use crate::history::{Arrival, History, Return};
+use crate::perf::draws::told::{drawn_for, listen};
 use crate::runtime::{Topic, Turn};
 use gpui_kit::{InputEvent as _, Styled as _, TestAppContext, VisualTestContext, div, px};
 use std::cell::RefCell;
@@ -167,6 +168,19 @@ fn visit(place: &[u8]) -> Option<Navigation> {
 
 fn replace(place: &[u8]) -> Option<Navigation> {
     Some(Navigation::Replace(place.to_vec()))
+}
+
+#[gpui_kit::test]
+fn the_draw_of_another_page_is_told_apart_from_a_change_in_it(cx: &mut TestAppContext) {
+    cx.update(listen);
+    let frames = [page(2000., None), page(500., None), page(400., None)];
+    let mut desk = Desk::open(cx, "visits-drawn", &frames);
+    drawn_for("open");
+    desk.follows_a_link("two");
+    assert!(!drawn_for("open").is_empty(), "the link's page");
+    desk.hears_an_answer("more");
+    assert_eq!(ticks_of(&desk.mounted), 3);
+    assert!(!drawn_for("program").is_empty(), "what came into it");
 }
 
 #[gpui_kit::test]

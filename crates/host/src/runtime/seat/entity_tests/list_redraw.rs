@@ -25,6 +25,7 @@ fn list(rows: Vec<wire::Node>) -> wire::Frame {
 }
 
 fn answer(cx: &mut TestAppContext, reply: wire::Frame) -> usize {
+    cx.update(crate::perf::draws::told::listen);
     let network = crate::runtime::Network::new();
     let quiet = wire::Frame {
         unchanged: true,
@@ -54,6 +55,8 @@ fn redrawing_the_missing_row_as_missing_fails_before_another_draw(cx: &mut TestA
 #[gpui_kit::test]
 fn providing_the_requested_row_settles_the_draw(cx: &mut TestAppContext) {
     assert_eq!(answer(cx, list(vec![wire::Node::empty()])), 1);
+    let drawn = crate::perf::draws::told::drawn_for("program");
+    assert!(!drawn.is_empty(), "the row is said to be the program's");
 }
 
 #[gpui_kit::test]

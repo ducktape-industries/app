@@ -180,6 +180,7 @@ impl ViewTree {
             }
         });
         let slid_off = self.turn_page(page, &root, &styles, cx);
+        let _asking = slid_off.is_some().then(|| gpui_kit::asking("open"));
         self.focus_targets
             .retain(|key, (kind, _)| focusable.get(key) == Some(kind));
         self.view_focus_targets

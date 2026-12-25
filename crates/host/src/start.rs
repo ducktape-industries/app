@@ -70,6 +70,7 @@ fn started(boot: Boot, process: Process, cx: &mut App) -> (Host, Inbound) {
     // the device's own rows, whichever network comes
     center.lock().open_device();
     crate::perf::mark("boot");
+    crate::perf::draws::keep(cx);
     let shared = Shared::new(crate::runtime::Network::new(), center.clone(), roster, cx);
     crate::session::telling::follow_unkept(unkept, center, shared.toast.clone(), cx);
     if shared.prefs.read(cx).get().debug {

@@ -17,6 +17,7 @@ in the agent manual:
 | [view-tick.md](view-tick.md) | a seated view's ticks: fuel, frames, requests, host calls, sockets, memory, faults |
 | [view-draw.md](view-draw.md) | drawing a view's tree: renders, cache hits, layout and paint passes, floating fields, a11y |
 | [shell.md](shell.md) | the shell: startup, windows and their layers, idle frames, switches, entity methods, rail, I/O, RSS |
+| [draws.md](draws.md) | each draw of a window: what it was for, whether all of it was drawn, and its time |
 | [gpui-frames.md](gpui-frames.md) | gpui's own frame profiler: histograms, first present, per-frame times |
 | [debug-mode.md](debug-mode.md) | what Debug mode shows: the phone's Settings and the Memory pane |
 
@@ -61,7 +62,7 @@ Stage names are flat and carry their group as a prefix (`tick.call`,
 One key's JSON is therefore one object of stage to value, the same in
 `/perf`, `perf_summary` and `view_perf`.
 
-A stage holds one of three kinds:
+A stage holds one of four kinds:
 
 - A counter (`count`), a number.
 - A gauge (`gauge`), its largest and latest value: `{max, last}`.
@@ -69,6 +70,9 @@ A stage holds one of three kinds:
   for samples that are not times: fuel, bytes, a count per tick). They keep
   `n`, `sum`, `max` and `last` since the last reset, and the last 256 in a
   ring for `p50` and `p95`: `{n, sum, mean, p50, p95, max, last}`.
+- A spread (`spread`), for what is asked of a whole day of use: `p50` and
+  `p95` of every value since the last reset, to two digits:
+  `{n, sum, mean, p50, p95, max}`.
 
 `mark` and `mark_at` keep a startup milestone in ms since launch, the first
 time it is reached. `reset` clears the counters and samples and keeps the

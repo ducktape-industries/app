@@ -37,6 +37,10 @@ impl Press {
         Self::at(rt::time::Instant::now())
     }
 
+    pub fn when(&self) -> rt::time::Instant {
+        self.at
+    }
+
     /// Within [`ACTIVATION_EXPIRY`] and not spent.
     pub fn fresh(&self) -> bool {
         let spent = self.spent.load(std::sync::atomic::Ordering::Acquire);

@@ -6,6 +6,7 @@ use super::Phone;
 use super::stack::{Stack, Tab};
 use crate::os::Battery;
 use ducktape_host::backend::app_log::Log;
+use ducktape_host::perf::draws;
 use ducktape_host::platform::{self, Frames};
 use ducktape_host::runtime::Backgrounded;
 use ducktape_host::spent::{self, Spent};
@@ -111,6 +112,8 @@ struct Line<'a> {
     frames_drawn: u64,
     frames_shown: u64,
     views: BTreeMap<&'static str, ViewLine>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    draws: Option<serde_json::Value>,
 }
 
 /// What one program's views took then.
@@ -146,6 +149,7 @@ impl<'a> Line<'a> {
             frames_drawn: now.frames.drawn - before.frames.drawn,
             frames_shown: now.frames.shown - before.frames.shown,
             views: views.collect(),
+            draws: draws::so_far(),
         }
     }
 

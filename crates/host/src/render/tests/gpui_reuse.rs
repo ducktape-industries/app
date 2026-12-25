@@ -1,11 +1,12 @@
 //! Which cached views gpui draws again, and that what it takes from the last frame is what a fresh
 //! drawing would have been: `vendor/gpui`'s own rules, which the owners of a view's tree stand on.
+use crate::perf::draws::told::{drawn, listen};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, AnyView, App, AvailableSpace, BoxShadow, Context, DrawnBounds, Entity, FocusHandle,
     Hsla, MouseButton, Role, ScrollHandle, SharedString, StyledText, TestAppContext, TextLayout,
-    TextRun, VisualTestContext, Window, black, blue, canvas, deferred, div, green, point, px, red,
-    size,
+    TextRun, VisualTestContext, Whole, Window, black, blue, canvas, deferred, div, green, point,
+    px, red, size,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
@@ -690,8 +691,7 @@ fn a_view_told_of_a_change_as_the_one_around_it_draws_shows_it_then(cx: &mut Tes
     assert_eq!(renders([&root, &outer, &inner], &native), [3, 2, 2]);
 }
 
-#[gpui_kit::test]
-fn a_view_the_pointer_left_as_something_came_over_it_is_not_shown_hovered(cx: &mut TestAppContext) {
+fn one_that_is_covered(cx: &mut TestAppContext) -> ([Entity<Piece>; 2], Rc<Cell<bool>>) {
     let view = piece(cx, |_, _| {
         div()
             .id("under")
@@ -708,6 +708,36 @@ fn a_view_the_pointer_left_as_something_came_over_it_is_not_shown_hovered(cx: &m
             .child(AnyView::from(held.clone()).cached(sized(50., 50.)))
             .children(over)
     });
+    ([view, root], covered)
+}
+
+#[gpui_kit::test]
+fn a_draw_that_draws_a_view_once_more_is_told_as_one(cx: &mut TestAppContext) {
+    let ([view, root], covered) = one_that_is_covered(cx);
+    let mut native = open(&root, cx);
+    native.update(|_, cx| listen(cx));
+    native.simulate_mouse_move(point(px(20.), px(20.)), None, Default::default());
+    native.run_until_parked();
+    let [before] = renders([&view], &native);
+    drawn();
+    covered.set(true);
+    let asking = gpui_kit::asking("cover");
+    change(&root, &mut native);
+    drop(asking);
+    let [after] = renders([&view], &native);
+    assert!(after > before, "it is under the pointer no more");
+    let told = drawn();
+    let [one] = &told[..] else {
+        panic!("{told:?}");
+    };
+    assert_eq!(one.asked_by, ["cover"]);
+    assert_eq!(one.whole, Some(Whole::Unkept));
+    assert!(one.views > 2, "those of the first pass and the covered");
+}
+
+#[gpui_kit::test]
+fn a_view_the_pointer_left_as_something_came_over_it_is_not_shown_hovered(cx: &mut TestAppContext) {
+    let ([_, root], covered) = one_that_is_covered(cx);
     let mut native = open(&root, cx);
     native.simulate_mouse_move(point(px(20.), px(20.)), None, Default::default());
     native.run_until_parked();

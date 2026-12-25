@@ -2,6 +2,7 @@
 
 use super::moves::{following, moving, talk_of};
 use super::*;
+use crate::perf::draws::told::{drawn_for, listen};
 use crate::runtime::Touched;
 use gpui_kit::{Bounds, ScaledPixels, VisualTestContext};
 use std::time::Duration;
@@ -24,7 +25,7 @@ fn renders(tree: &Entity<ViewTree>, native: &VisualTestContext) -> u64 {
     tree.read_with(native, |tree, _| tree.renders)
 }
 
-fn display_frames(count: usize, native: &VisualTestContext) {
+pub(super) fn display_frames(count: usize, native: &VisualTestContext) {
     for _ in 0..count {
         native.executor().advance_clock(Duration::from_micros(8334));
         native.run_until_parked();
@@ -32,7 +33,7 @@ fn display_frames(count: usize, native: &VisualTestContext) {
     }
 }
 
-fn seated(
+pub(super) fn seated(
     root: wire::Node,
     cx: &mut gpui_kit::TestAppContext,
 ) -> (Entity<ViewTree>, VisualTestContext) {
@@ -50,7 +51,7 @@ fn seated(
     (tree, native)
 }
 
-fn painted(native: &mut VisualTestContext, colour: u32) -> Bounds<gpui_kit::Pixels> {
+pub(super) fn painted(native: &mut VisualTestContext, colour: u32) -> Bounds<gpui_kit::Pixels> {
     let quads = native.update(|window, _| window.painted_quads());
     let quad = (quads.iter())
         .find(|quad| quad.background.as_solid() == Some(gpui_kit::rgb(colour).into()))
@@ -58,7 +59,7 @@ fn painted(native: &mut VisualTestContext, colour: u32) -> Bounds<gpui_kit::Pixe
     quad.bounds.map(|side| px(side.0 / 2.))
 }
 
-fn page(answer: &str) -> wire::Node {
+pub(super) fn page(answer: &str) -> wire::Node {
     let row = |key: &str, colour: u32, said: &str| {
         let look = div().w_full().bg(gpui_kit::rgb(colour)).style().clone();
         container_with_style(key, look, [text(&format!("{key}-text"), said)])
@@ -154,16 +155,21 @@ fn a_letter_typed_shows_its_field_and_no_more(cx: &mut gpui_kit::TestAppContext)
         field.update(cx, |field, cx| field.focus(window, cx));
         field
     });
+    native.update(|_, cx| listen(cx));
     display_frames(4, &native);
     native.simulate_input("a");
     display_frames(4, &native);
     native.take_shown();
+    drawn_for("text");
     let before = renders(&tree, &native);
     let list_ends = painted(&mut native, 0x112233).top() + px(120.);
     native.simulate_input("b");
     display_frames(1, &native);
     let place = Bounds::from_corners(point(px(0.), list_ends), point(px(300.), px(200.)));
     within(native.take_shown(), place, "a letter");
+    let typed = drawn_for("text");
+    assert!(!typed.is_empty(), "the letter is said to be typed");
+    assert!(typed.iter().all(Option::is_none), "{typed:?}");
     assert_eq!(renders(&tree, &native), before);
     let holds = field.read_with(&native, |field, _| field.value().to_string());
     assert!(holds.ends_with("ab"), "{holds}");

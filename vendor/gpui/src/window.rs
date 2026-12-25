@@ -75,6 +75,7 @@ use uuid::Uuid;
 pub(crate) mod a11y;
 mod a11y_scroll;
 mod alone;
+mod asks;
 pub(crate) mod keyboard_hold;
 mod moves;
 mod native_view;
@@ -84,6 +85,7 @@ pub(crate) mod reuse;
 mod unlike;
 
 pub use a11y::A11ySubtreeBuilder;
+pub use asks::{Asking, DrawTeller, Drew, Showed, Whole, asking};
 pub use keyboard_hold::{InputDispatch, KeptKey, KeyboardHold};
 pub use moves::Moves;
 use native_view::NativeViewState;
@@ -93,6 +95,7 @@ pub use reuse::DrawnBounds;
 use self::{
     a11y::{A11y, ROOT_NODE_ID},
     alone::{Changed, DrawnBy},
+    asks::{AskedBy, Timed},
     keyboard_hold::Keyboard,
     moves::NextMoves,
     reuse::{Answer, Answers, DeferredId, ViewReuse},
@@ -150,6 +153,7 @@ struct WindowInvalidatorInner {
     pub dirty: bool,
     pub draw_phase: DrawPhase,
     pub dirty_views: FxHashSet<EntityId>,
+    pub asked_by: AskedBy,
     pub update_count: usize,
     #[cfg(feature = "profiler")]
     pub frame_dirty: FrameDirtyAccumulator,
@@ -182,6 +186,7 @@ impl WindowInvalidator {
                 dirty: true,
                 draw_phase: DrawPhase::None,
                 dirty_views: FxHashSet::default(),
+                asked_by: AskedBy::default(),
                 update_count: 0,
                 #[cfg(feature = "profiler")]
                 frame_dirty: FrameDirtyAccumulator::default(),
@@ -205,6 +210,7 @@ impl WindowInvalidator {
         inner.update_count += 1;
         inner.dirty_views.insert(view);
         if inner.draw_phase == DrawPhase::None {
+            inner.asked_by.ask();
             #[cfg(feature = "profiler")]
             let dirty_at = Self::record_frame_dirty(&mut inner);
             let became_dirty = !inner.dirty;
@@ -236,6 +242,7 @@ impl WindowInvalidator {
         inner.dirty = dirty;
         if dirty {
             inner.update_count += 1;
+            inner.asked_by.ask();
         }
         #[cfg(feature = "profiler")]
         let dirty_at = dirty.then(|| Self::record_frame_dirty(&mut inner));
@@ -294,6 +301,10 @@ impl WindowInvalidator {
 
     pub fn take_views(&self) -> FxHashSet<EntityId> {
         mem::take(&mut self.inner.borrow_mut().dirty_views)
+    }
+
+    fn take_asked_by(&self) -> AskedBy {
+        mem::take(&mut self.inner.borrow_mut().asked_by)
     }
 
     pub fn replace_views(&self, views: FxHashSet<EntityId>) {
@@ -1754,6 +1765,8 @@ pub struct Window {
     /// What there is to show since the window was last shown.
     changed: Changed,
     drawn_by: Option<DrawnBy>,
+    pub(crate) views_drawn: usize,
+    show_teller: Option<DrawTeller>,
     /// Tracks recent input event timestamps to determine if input is arriving at a high rate.
     /// Used to selectively enable VRR optimization only when input rate exceeds 60fps.
     pub(crate) input_rate_tracker: Rc<RefCell<InputRateTracker>>,
@@ -2508,6 +2521,7 @@ impl Window {
                     false => next_frame_callbacks.take(),
                 };
                 if !pending_next_frame_callbacks.is_empty() {
+                    let _asking = asking("next_frame");
                     handle
                         .update(&mut cx, |_, window, cx| {
                             for callback in pending_next_frame_callbacks {
@@ -2632,6 +2646,7 @@ impl Window {
         platform_window.on_visual_viewport_changed(Box::new({
             let mut cx = cx.to_async();
             move || {
+                let _asking = asking("window");
                 handle
                     .update(&mut cx, |_, window, _| window.refresh())
                     .with_context(|| {
@@ -2646,6 +2661,7 @@ impl Window {
         platform_window.on_insets_changed(Box::new({
             let mut cx = cx.to_async();
             move |_| {
+                let _asking = asking("window");
                 handle
                     .update(&mut cx, |_, window, _| window.refresh())
                     .with_context(|| {
@@ -2657,6 +2673,7 @@ impl Window {
         platform_window.on_resize(Box::new({
             let mut cx = cx.to_async();
             move |_, _| {
+                let _asking = asking("window");
                 handle
                     .update(&mut cx, |_, window, cx| window.bounds_changed(cx))
                     .with_context(|| format!("handling resize for window {:?}", handle.window_id()))
@@ -2666,6 +2683,7 @@ impl Window {
         platform_window.on_moved(Box::new({
             let mut cx = cx.to_async();
             move || {
+                let _asking = asking("window");
                 handle
                     .update(&mut cx, |_, window, cx| window.bounds_changed(cx))
                     .with_context(|| format!("handling move for window {:?}", handle.window_id()))
@@ -2685,6 +2703,7 @@ impl Window {
                 // synchronously invoke this callback while App is already borrowed.
                 foreground_executor
                     .spawn(async move {
+                        let _asking = asking("window");
                         handle
                             .update(&mut cx, |_, window, cx| window.appearance_changed(cx))
                             .with_context(|| {
@@ -2701,6 +2720,7 @@ impl Window {
         platform_window.on_button_layout_changed(Box::new({
             let mut cx = cx.to_async();
             move || {
+                let _asking = asking("window");
                 handle
                     .update(&mut cx, |_, window, cx| window.button_layout_changed(cx))
                     .with_context(|| {
@@ -2715,6 +2735,7 @@ impl Window {
         platform_window.on_active_status_change(Box::new({
             let mut cx = cx.to_async();
             move |active| {
+                let _asking = asking("window");
                 if !active {
                     keyboard_hold::give_all(handle, &mut cx);
                 }
@@ -2764,6 +2785,7 @@ impl Window {
         platform_window.on_hover_status_change(Box::new({
             let mut cx = cx.to_async();
             move |active| {
+                let _asking = asking("window");
                 handle
                     .update(&mut cx, |_, window, _| {
                         window.hovered.set(active);
@@ -2784,6 +2806,7 @@ impl Window {
                 if keyboard_hold::says_where_keys_go(&event) {
                     keyboard_hold::give_all(handle, &mut cx);
                 }
+                let _asking = asking(event.kind_name());
                 handle
                     .update(&mut cx, |_, window, cx| window.dispatch_event(event, cx))
                     .with_context(|| {
@@ -2989,6 +3012,8 @@ impl Window {
             next_move: None,
             changed: Changed::Whole,
             drawn_by: None,
+            views_drawn: 0,
+            show_teller: None,
             input_rate_tracker,
             #[cfg(feature = "profiler")]
             window_profiler: profiler::WindowProfiler::new(handle.window_id())?,
@@ -4434,6 +4459,30 @@ impl Window {
     /// the contents of the new [`Scene`], use [`Self::present`].
     #[profiling::function]
     pub fn draw(&mut self, cx: &mut App) -> ArenaClearNeeded {
+        let timed = Timed::begin(cx.draw_teller);
+        let mut asked_by = AskedBy::default();
+        let mut whole = None;
+        self.views_drawn = 0;
+        if self.platform_window.prepare_frame() {
+            let _asking = asking("window");
+            self.refresh();
+        }
+        let drawn = loop {
+            asked_by.join(self.invalidator.take_asked_by());
+            let (drawn, was_whole) = self.draw_pass(cx);
+            whole = whole.or(was_whole);
+            if !self.redraws() {
+                break drawn;
+            }
+            drawn.clear(cx);
+        };
+        self.show_teller = timed.map(|timed| timed.drew(asked_by, whole, self.views_drawn));
+        (self.draw_observers.clone()).retain(|callback| callback(self, cx));
+        drawn
+    }
+
+    /// One pass of a draw, and why it was of the whole window if it was.
+    fn draw_pass(&mut self, cx: &mut App) -> (ArenaClearNeeded, Option<Whole>) {
         // Drain every draw in profiler builds so a previous frame's
         // first-invalidation timestamp can't be attributed to this one.
         #[cfg(feature = "profiler")]
@@ -4445,9 +4494,6 @@ impl Window {
         // This ensures that multiple test Apps have isolated arenas.
         let arena_scope = ElementArenaScope::enter(&cx.element_arena);
 
-        if self.platform_window.prepare_frame() {
-            self.refresh();
-        }
         self.invalidate_entities();
         self.begin_reuse(cx);
         cx.entities.clear_accessed();
@@ -4495,8 +4541,8 @@ impl Window {
             }
         }
         let marked = mem::take(&mut self.reuse.marked);
-        let is_in_parts = self.draw_parts(marked, cx);
-        if !is_in_parts {
+        let whole = self.draw_parts(marked, cx).err();
+        if whole.is_some() {
             self.draw_whole(cx);
         }
         #[cfg(any(test, feature = "test-support"))]
@@ -4571,7 +4617,7 @@ impl Window {
         }
 
         debug_assert!(self.rendered_entity_stack.is_empty());
-        self.record_entities_accessed(is_in_parts, cx);
+        self.record_entities_accessed(whole.is_none(), cx);
         self.reset_cursor_style(cx);
         self.refreshing = false;
         self.invalidator.set_phase(DrawPhase::None);
@@ -4597,13 +4643,7 @@ impl Window {
 
         // Exit the scope to obtain the arena-clear token this draw owes; the
         // scope's teardown itself happens in `ElementArenaScope::drop`.
-        let drawn = arena_scope.exit(&cx.element_arena);
-        if self.redraws() {
-            drawn.clear(cx);
-            return self.draw(cx);
-        }
-        (self.draw_observers.clone()).retain(|callback| callback(self, cx));
-        drawn
+        (arena_scope.exit(&cx.element_arena), whole)
     }
 
     /// Draws the window from its root into the frame that stands from now on.
@@ -4669,6 +4709,7 @@ impl Window {
         let _foreground_turn = profiler::journal::foreground_turn();
         #[cfg(feature = "profiler")]
         let present_start = Instant::now();
+        let timed = Timed::begin(self.show_teller.take());
         let viewport_size = self.viewport_size.scale(self.scale_factor);
         let changed = mem::take(&mut self.changed).boxes(viewport_size);
         let scene = &mut self.rendered_frame.scene;
@@ -4679,6 +4720,9 @@ impl Window {
         if !is_shown {
             scene.settle();
             self.platform_window.draw(scene);
+        }
+        if let Some(timed) = timed {
+            timed.showed(!is_shown);
         }
         #[cfg(feature = "profiler")]
         self.window_profiler.record_present(

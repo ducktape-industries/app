@@ -5,7 +5,7 @@
 //! window, which is always drawn right.
 
 use super::{
-    DrawPhase, Frame, HitTest, HitboxId, PaintIndex, PrepaintStateIndex, Window,
+    DrawPhase, Frame, HitTest, HitboxId, PaintIndex, PrepaintStateIndex, Whole, Window,
     reuse::{Answer, Around, Painted, Prepainted, Reach},
 };
 use crate::{
@@ -63,7 +63,6 @@ impl Changed {
 
 /// What the whole window was drawn by, beside what each view answers for. A part is drawn alone only
 /// into a window drawn by the same.
-#[derive(PartialEq)]
 pub(super) struct DrawnBy {
     focus: Option<FocusId>,
     is_active: bool,
@@ -72,6 +71,32 @@ pub(super) struct DrawnBy {
     viewport_size: Size<Pixels>,
     rem_size: Pixels,
     scale_factor: f32,
+}
+
+impl DrawnBy {
+    fn unlike(&self, now: &Self) -> Option<Whole> {
+        let Self {
+            focus,
+            is_active,
+            is_read_aloud,
+            fonts,
+            viewport_size,
+            rem_size,
+            scale_factor,
+        } = self;
+        let is_as_large = *viewport_size == now.viewport_size
+            && *rem_size == now.rem_size
+            && *scale_factor == now.scale_factor;
+        let stands = [
+            (*focus == now.focus, Whole::Focus),
+            (*is_active == now.is_active, Whole::Active),
+            (*is_read_aloud == now.is_read_aloud, Whole::ReadAloud),
+            (*fonts == now.fonts, Whole::Fonts),
+            (is_as_large, Whole::Size),
+        ];
+        let moved = stands.into_iter().find(|(stands, _)| !stands);
+        moved.map(|(_, what)| what)
+    }
 }
 
 /// What a part is drawn by: where its records are in the last frame, and what it lies in.
@@ -150,18 +175,22 @@ impl Window {
         }
     }
 
-    /// Whether the last frame is still what the window looks like, but for the views marked since.
-    fn stands_as_drawn(&self) -> bool {
+    fn drawn_otherwise(&self) -> Option<Whole> {
         #[cfg(any(feature = "inspector", debug_assertions))]
         if self.inspector.is_some() {
-            return false;
+            return Some(Whole::Overlaid);
         }
         #[cfg(feature = "profiler")]
         if self.debug_frame_overlay.mode() != crate::DebugFrameOverlayMode::Hidden {
-            return false;
+            return Some(Whole::Overlaid);
         }
-        let now = self.draws_by();
-        !self.refreshing && self.drawn_by.as_ref() == Some(&now)
+        if self.refreshing {
+            return Some(Whole::Refreshed);
+        }
+        match &self.drawn_by {
+            None => Some(Whole::First),
+            Some(drawn_by) => drawn_by.unlike(&self.draws_by()),
+        }
     }
 
     /// Whether no font came since the last frame was drawn, by which every line in it was laid out.
@@ -170,16 +199,17 @@ impl Window {
         fonts == Some(self.text_system.font_generation())
     }
 
-    /// Draws each view that was marked with nothing around it, and answers whether that is all this
-    /// draw is for.
-    pub(super) fn draw_parts(&mut self, marked: Vec<EntityId>, cx: &mut App) -> bool {
-        if marked.is_empty() || !self.stands_as_drawn() {
-            return false;
+    pub(super) fn draw_parts(&mut self, marked: Vec<EntityId>, cx: &mut App) -> Result<(), Whole> {
+        if let Some(why) = self.drawn_otherwise() {
+            return Err(why);
+        }
+        if marked.is_empty() {
+            return Err(Whole::Unmarked);
         }
         let mut parts: Vec<EntityId> = Vec::new();
         for view in marked {
             let Some(part) = self.rendered_frame.dispatch_tree.kept_around(view) else {
-                return false;
+                return Err(Whole::Unkept);
             };
             self.add_part(&mut parts, part);
         }
@@ -189,21 +219,21 @@ impl Window {
                 DrawnAlone::Drawn => {
                     drawn.insert(part);
                     if !self.add_marked_since(&mut parts, &drawn) {
-                        return false;
+                        return Err(Whole::Unkept);
                     }
                 }
                 DrawnAlone::Again => parts.push(part),
                 DrawnAlone::Outgrew => {
                     let around = self.holds_what_moved(part);
-                    let Some(around) = around.filter(|_| self.has_the_fonts_drawn_by()) else {
-                        return false;
-                    };
-                    self.add_part(&mut parts, around);
+                    if !self.has_the_fonts_drawn_by() {
+                        return Err(Whole::Fonts);
+                    }
+                    self.add_part(&mut parts, around.ok_or(Whole::Outgrew)?);
                 }
             }
         }
         self.reuse.again.clear();
-        true
+        Ok(())
     }
 
     /// The nearest view around `part` that keeps its drawing and has all in it that `part` moved, or
