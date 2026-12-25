@@ -214,8 +214,9 @@ pub(crate) struct ViewReuse {
     pub(super) marked: Vec<EntityId>,
     /// The view now drawn with nothing around it drawn.
     pub(super) alone: Option<EntityId>,
-    /// The layout nodes around the last part drawn that no longer lie as they were drawn.
-    pub(super) moved: Vec<LayoutId>,
+    /// The layout nodes around the part drawn alone that no longer lie as they were drawn, where it
+    /// does not fit where it stood.
+    pub(super) moved: Option<Vec<LayoutId>>,
     /// The view that draws some of the last part drawn.
     pub(super) along: Option<EntityId>,
     /// The focus that had asked to be seen before the part now drawn.
@@ -832,9 +833,8 @@ impl Window {
             layout_engine.lay_at(kept, at);
         }
         self.layout_engine = Some(layout_engine);
-        let fits = moved.is_none();
-        self.reuse.moved = moved.unwrap_or_default();
-        fits
+        self.reuse.moved = moved;
+        self.reuse.moved.is_none()
     }
 
     fn prepainted(
@@ -898,8 +898,8 @@ impl Window {
         let start = self.paint_index();
         self.reuse_paint(range);
         let end = self.paint_index();
-        let through = (self.pose(), self.content_mask());
-        if through != (painted.pose, painted.content_mask)
+        let (pose, content_mask) = (self.pose(), self.content_mask());
+        if (pose, content_mask) != (painted.pose, painted.content_mask)
             || end.scene_index - start.scene_index != operations
         {
             self.draw_again(view);
@@ -907,6 +907,8 @@ impl Window {
         GroupHitboxes::read_again(&painted.groups, cx);
         Painted {
             range: self.in_painting(start..end),
+            pose,
+            content_mask,
             through: self.element_transform_stack.last().cloned(),
             ..painted
         }

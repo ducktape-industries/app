@@ -98,6 +98,32 @@ fn the_frame_a_look_changes_on_starts_from_the_look_it_had(cx: &mut gpui_kit::Te
     assert!(painted(&mut native, red()), "the change starts from red");
 }
 
+#[gpui_kit::test]
+fn what_stands_still_is_drawn_once_and_asks_for_no_frame(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(gpui_kit::init);
+    let (tree, native) = super::redraw::seated(container("root", [card(red())]), cx);
+    let drawn = super::redraw::renders(&tree, &native);
+    super::alone::display_frames(2, &native);
+    assert_eq!(super::redraw::renders(&tree, &native), drawn);
+}
+
+#[gpui_kit::test]
+fn a_change_that_takes_no_time_is_there_from_its_first_frame(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(gpui_kit::init);
+    let at_once = |colour: gpui_kit::Hsla| {
+        let mut card = card(colour);
+        let motion = card.interactivity_mut().unwrap().motion.as_mut();
+        motion.unwrap().change.as_mut().unwrap().duration_ms = 0;
+        container("root", [card])
+    };
+    let (tree, mut native) = super::redraw::seated(at_once(red()), cx);
+    assert!(painted(&mut native, red()));
+    tree.update(&mut native, |tree, cx| {
+        tree.replace(at_once(blue()), &[], cx)
+    });
+    assert!(painted(&mut native, blue()));
+}
+
 fn posed(style: gpui_kit::StyleRefinement) -> wire::Pose {
     wire::Pose {
         style: Some(crate::render::test_style(style)),

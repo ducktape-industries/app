@@ -48,8 +48,12 @@ line costs its row, and one that takes another line costs the list around it
   What the tree does once in a frame that draws any of it is `ViewTree::passes`,
   run by the first of it to be drawn, so there the tree tells the owners of what
   follows a scroller whose share of the pose has changed (`Follows::scroll`,
-  `settle`), and the shell that floats its controls over the title row
-  (`tell_of_title_row`).
+  `left_behind`), and the shell that floats its controls over the title row
+  (`tell_of_title_row`). A layout moves a scroller too, as a list that opens at
+  its end or gains a row, so the tree asks once more when the draw is over
+  (`passed`), and who is left behind draws in the next frame. That draw is not
+  followed by another of its kind: a head that shrinks as its list moves makes
+  room in that list, which could move it back for ever.
 - State the tree keeps for a node (its links, claims, pictures, motions) is
   held by the drawing of the owner it stands in (`Owned`), so a row that
   scrolled away leaves none behind, and one that was kept keeps its own. What

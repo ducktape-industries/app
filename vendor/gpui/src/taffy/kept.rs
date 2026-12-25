@@ -7,7 +7,11 @@ use super::{
 use crate::{App, Bounds, Pixels, Point, Size, Style, Window};
 use gpui_util::collections::{FxHashMap, FxHashSet};
 use slotmap::{DefaultKey, SecondaryMap};
-use std::{cell::RefCell, mem, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    mem,
+    rc::Rc,
+};
 use taffy::{TaffyTree, TraversePartialTree as _, geometry, tree::NodeId};
 
 type Asked = (Size<Option<Pixels>>, Size<AvailableSpace>, Size<Pixels>);
@@ -36,11 +40,23 @@ pub(crate) struct KeptLayout {
     nodes: RefCell<Vec<NodeId>>,
     within: Vec<Rc<KeptLayout>>,
     left: Rc<RefCell<Vec<NodeId>>>,
+    came_apart: Cell<bool>,
 }
 
 impl KeptLayout {
     pub(crate) fn root(&self) -> LayoutId {
         self.root
+    }
+
+    /// Says that the nodes went to elements that came out otherwise. What they hold from then on is
+    /// not what the layout around the view was made by.
+    pub(crate) fn comes_apart(&self) {
+        self.came_apart.set(true);
+    }
+
+    /// Whether the view can only be laid out anew, along with what is around it.
+    pub(crate) fn has_come_apart(&self) -> bool {
+        self.came_apart.get()
     }
 }
 
@@ -225,6 +241,7 @@ impl TaffyLayoutEngine {
             nodes: RefCell::new(self.kept.nodes.split_off(began.nodes)),
             within: self.kept.within.split_off(began.within),
             left: self.kept.left.clone(),
+            came_apart: Cell::default(),
         });
         self.kept.owner = began.owner;
         self.kept.adoption = began.adoption;
@@ -340,6 +357,7 @@ impl TaffyLayoutEngine {
             nodes: RefCell::new(nodes),
             within,
             left: self.kept.left.clone(),
+            came_apart: Cell::default(),
         });
         self.kept.within.push(kept.clone());
         kept

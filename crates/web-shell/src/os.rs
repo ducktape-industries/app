@@ -26,6 +26,8 @@ use wasm_bindgen::{JsCast as _, JsValue};
 
 thread_local! {
     static TONGUE: std::cell::Cell<Tongue> = const { std::cell::Cell::new(Tongue::English) };
+    static TOUCH_FIRST: Option<web_sys::MediaQueryList> =
+        (crate::node::page().match_media("(pointer: coarse)")).ok().flatten();
 }
 
 /// The language the shell speaks, for what the page says in elements of its own.
@@ -104,11 +106,7 @@ fn faulted(english: &str, korean: &str, error: &JsValue) -> Phrase {
 }
 
 pub(crate) fn touch_is_the_primary_pointer() -> bool {
-    crate::node::page()
-        .match_media("(pointer: coarse)")
-        .ok()
-        .flatten()
-        .is_some_and(|query| query.matches())
+    TOUCH_FIRST.with(|asked| asked.as_ref().is_some_and(|asked| asked.matches()))
 }
 
 impl WebOs {

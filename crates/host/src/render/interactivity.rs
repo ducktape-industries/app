@@ -62,12 +62,12 @@ pub(super) fn apply<E: StatefulInteractiveElement>(
     // a finger leaves no hover: on a touch device gpui would keep the
     // hover where the last tap landed, so a view's hover look is not drawn
     // there (its pressed look, `active`, is)
-    let hovers = !crate::contract::os().facts().touch_first;
-    if let Some(style) = interactivity.hover.filter(|_| hovers) {
+    let hovers = || !crate::contract::os().facts().touch_first;
+    if let Some(style) = interactivity.hover.filter(|_| hovers()) {
         let style = drawn(styles, style, scale);
         element = element.hover(move |_| style);
     }
-    if let Some(group) = interactivity.group_hover.as_ref().filter(|_| hovers) {
+    if let Some(group) = interactivity.group_hover.as_ref().filter(|_| hovers()) {
         let style = drawn(styles, group.style, scale);
         element = element.group_hover(group.group.clone(), move |_| style);
     }
@@ -381,9 +381,8 @@ fn apply_keyboard<E: StatefulInteractiveElement>(
 }
 
 fn parsed(keys: &[wire::gpui::SharedString]) -> Vec<Keystroke> {
-    let os = super::key_os();
     keys.iter()
-        .filter_map(|key| Keystroke::parse_with_os(key, os).ok())
+        .filter_map(|key| Keystroke::parse_with_os(key, super::key_os()).ok())
         .collect()
 }
 

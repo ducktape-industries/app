@@ -651,7 +651,7 @@ impl ViewTree {
         }
         let tree = cx.entity().downgrade();
         cx.defer(move |cx| {
-            let _ = tree.update(cx, |tree, _| tree.passing = false);
+            let _ = tree.update(cx, |tree, cx| tree.passed(cx));
         });
         self.motions.begin();
         cx.emit(super::Drawn);
@@ -673,8 +673,32 @@ impl ViewTree {
         self.let_fields_float(moving || over, cx);
     }
 
+    fn passed(&mut self, cx: &mut Context<Self>) {
+        self.passing = false;
+        let left_behind = self.left_behind(None, cx.entity_id());
+        self.catches_up = !self.catches_up && !left_behind.is_empty();
+        if self.catches_up {
+            for view in left_behind {
+                App::notify(cx, view);
+            }
+        }
+    }
+
+    fn left_behind(&self, now: Option<EntityId>, tree: EntityId) -> Vec<EntityId> {
+        let is_elsewhere = |drawn: &Follows| self.scrolled(&drawn.scroll, &drawn.at) != drawn.share;
+        (self.holds().iter())
+            .map(|owned| owned.borrow())
+            .filter(|owned| owned.view.is_none() || owned.view != now)
+            .filter(|owned| owned.follows.iter().any(is_elsewhere))
+            .map(|owned| owned.view.unwrap_or(tree))
+            .collect()
+    }
+
     fn settle(&mut self, now: Option<EntityId>, cx: &mut Context<Self>) {
         self.owners.retain(|owned| owned.strong_count() > 0);
+        for view in self.left_behind(now, cx.entity_id()) {
+            App::notify(cx, view);
+        }
         let mut links = HashSet::new();
         let mut claims = HashSet::new();
         let mut pinned = HashSet::new();
@@ -685,14 +709,6 @@ impl ViewTree {
             claims.extend(owned.claims.iter().cloned());
             pinned.extend(owned.pictures.iter().copied());
             coloured.extend(owned.code.iter().copied());
-            let is_elsewhere =
-                |drawn: &Follows| self.scrolled(&drawn.scroll, &drawn.at) != drawn.share;
-            let is_another = owned.view.is_none() || owned.view != now;
-            let was_scrolled = is_another && owned.follows.iter().any(is_elsewhere);
-            if was_scrolled {
-                let view = owned.view.unwrap_or(cx.entity_id());
-                App::notify(cx, view);
-            }
         }
         self.links.retain(|key, _| links.contains(key));
         self.revealed.retain(|path| claims.contains(path));

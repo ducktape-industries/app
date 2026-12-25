@@ -364,6 +364,85 @@ fn a_view_that_moves_as_it_gains_or_loses_a_text_measures_the_ones_it_has(cx: &m
     moved_as_it_comes_out_otherwise(&["a word", "the rest"], &["a word"], cx);
 }
 
+fn moved_as_a_line_comes(
+    tall: Option<f32>,
+    cx: &mut TestAppContext,
+) -> ([Entity<Piece>; 2], VisualTestContext) {
+    let top = Rc::new(Cell::new(10.));
+    let shown = Rc::new(Cell::new("a word"));
+    let words = shown.clone();
+    let row = piece(cx, move |_, _| div().child(words.get()));
+    let page = piece(cx, move |_, _| {
+        column()
+            .when_some(tall, |page, tall| page.h(px(tall)))
+            .child(row.clone().retained())
+            .child(boxed(10., 10.).bg(blue()))
+    });
+    let (held, height) = (page.clone(), top.clone());
+    let root = piece(cx, move |_, _| {
+        column()
+            .size_full()
+            .child(boxed(5., height.get()))
+            .child(held.clone().retained())
+    });
+    let mut native = open(&root, cx);
+    top.set(20.);
+    shown.set("a word\nand another");
+    change(&root, &mut native);
+    ([root, page], native)
+}
+
+fn is_where_a_whole_drawing_has_it(native: &mut VisualTestContext) {
+    let below = tops_and_opacities_painted_in(blue(), native);
+    native.update(|window, _| window.refresh());
+    native.run_until_parked();
+    assert_eq!(below, tops_and_opacities_painted_in(blue(), native));
+}
+
+#[gpui_kit::test]
+fn a_view_that_moves_as_it_grows_moves_what_is_under_it(cx: &mut TestAppContext) {
+    let (_, mut native) = moved_as_a_line_comes(None, cx);
+    is_where_a_whole_drawing_has_it(&mut native);
+}
+
+#[gpui_kit::test]
+fn a_view_that_moves_as_it_grows_is_laid_out_anew_in_the_one_that_has_room(
+    cx: &mut TestAppContext,
+) {
+    let ([root, page], mut native) = moved_as_a_line_comes(Some(200.), cx);
+    assert_eq!(
+        renders([&root, &page], &native),
+        [2, 3],
+        "the page once as it moved and once as what is in it grew"
+    );
+    is_where_a_whole_drawing_has_it(&mut native);
+}
+
+#[gpui_kit::test]
+fn a_view_that_moves_as_it_grows_in_the_one_drawn_alone_moves_what_is_under_it(
+    cx: &mut TestAppContext,
+) {
+    let top = Rc::new(Cell::new(10.));
+    let shown = Rc::new(Cell::new("a word"));
+    let (height, words) = (top.clone(), shown.clone());
+    let row = piece(cx, move |_, _| div().child(words.get()));
+    let page = piece(cx, move |_, _| {
+        column()
+            .h(px(200.))
+            .child(boxed(5., height.get()))
+            .child(row.clone().retained())
+            .child(boxed(10., 10.).bg(blue()))
+    });
+    let held = page.clone();
+    let root = piece(cx, move |_, _| div().child(held.clone().retained()));
+    let mut native = open(&root, cx);
+    top.set(20.);
+    shown.set("a word\nand another");
+    change(&page, &mut native);
+    assert_eq!(renders([&root], &native), [1]);
+    is_where_a_whole_drawing_has_it(&mut native);
+}
+
 #[gpui_kit::test]
 fn a_window_that_changes_scale_lays_out_anew_what_its_views_had_kept(cx: &mut TestAppContext) {
     let row = piece(cx, |_, _| boxed(10., 10.).bg(red()));
@@ -712,20 +791,23 @@ fn one_that_is_covered(cx: &mut TestAppContext) -> ([Entity<Piece>; 2], Rc<Cell<
 }
 
 #[gpui_kit::test]
-fn a_draw_that_draws_a_view_once_more_is_told_as_one(cx: &mut TestAppContext) {
+fn a_view_found_wrong_is_drawn_once_more_alone_in_the_same_draw(cx: &mut TestAppContext) {
     let ([view, root], covered) = one_that_is_covered(cx);
     let mut native = open(&root, cx);
     native.update(|_, cx| listen(cx));
     native.simulate_mouse_move(point(px(20.), px(20.)), None, Default::default());
     native.run_until_parked();
-    let [before] = renders([&view], &native);
+    let [around, covers] = renders([&root, &view], &native);
     drawn();
     covered.set(true);
     let asking = gpui_kit::asking("cover");
     change(&root, &mut native);
     drop(asking);
-    let [after] = renders([&view], &native);
-    assert!(after > before, "it is under the pointer no more");
+    assert_eq!(
+        renders([&root, &view], &native),
+        [around + 1, covers + 1],
+        "neither was drawn for nothing"
+    );
     let told = drawn();
     let [one] = &told[..] else {
         panic!("{told:?}");
@@ -749,6 +831,32 @@ fn a_view_the_pointer_left_as_something_came_over_it_is_not_shown_hovered(cx: &m
     covered.set(false);
     change(&root, &mut native);
     assert_eq!(tops_and_opacities_painted_in(red(), &mut native).len(), 1);
+}
+
+#[gpui_kit::test]
+fn a_view_in_the_one_something_came_over_is_not_shown_hovered(cx: &mut TestAppContext) {
+    let ([under, _], _) = one_that_is_covered(cx);
+    let inner = under.clone();
+    let around = piece(cx, move |_, _| {
+        div().child(AnyView::from(inner.clone()).cached(sized(50., 50.)))
+    });
+    let covered = Rc::new(Cell::new(false));
+    let (held, cover) = (around.clone(), covered.clone());
+    let root = piece(cx, move |_, _| {
+        let over = (cover.get()).then(|| boxed(50., 50.).absolute().top_0().left_0().occlude());
+        div()
+            .size_full()
+            .child(AnyView::from(held.clone()).cached(sized(50., 50.)))
+            .children(over)
+    });
+    let mut native = open(&root, cx);
+    native.simulate_mouse_move(point(px(20.), px(20.)), None, Default::default());
+    native.run_until_parked();
+    assert_eq!(tops_and_opacities_painted_in(red(), &mut native).len(), 1);
+    covered.set(true);
+    change(&root, &mut native);
+    assert_eq!(tops_and_opacities_painted_in(red(), &mut native).len(), 0);
+    assert_eq!(tops_and_opacities_painted_in(blue(), &mut native).len(), 1);
 }
 
 #[gpui_kit::test]

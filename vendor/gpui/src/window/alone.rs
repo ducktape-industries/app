@@ -240,7 +240,7 @@ impl Window {
     /// The nearest view around `part` that keeps its drawing and has all in it that `part` moved, or
     /// that is drawn along with it.
     fn holds_what_moved(&mut self, part: EntityId) -> Option<EntityId> {
-        let moved = mem::take(&mut self.reuse.moved);
+        let moved = self.reuse.moved.take().unwrap_or_default();
         let along = self.reuse.along.take();
         let mut around = self.rendered_frame.dispatch_tree.kept_outside(part)?;
         loop {
@@ -298,6 +298,11 @@ impl Window {
         if self.reuse.along.is_some() {
             return DrawnAlone::Outgrew;
         }
+        let has_come_apart =
+            (self.kept_view(&place.id)).is_some_and(|state| state.has_come_apart());
+        if has_come_apart {
+            return DrawnAlone::Outgrew;
+        }
         let nodes = place.prepaint.start.a11y_nodes_index..place.prepaint.end.a11y_nodes_index;
         let around = (self.kept_view(&place.id))
             .and_then(|state| state.stands.as_ref())
@@ -328,7 +333,7 @@ impl Window {
 
         self.reuse.along = self.drawn_outside(&place, &self.next_frame);
         let outgrew = self.reuse.along.is_some()
-            || self.reuse.again.contains(&view)
+            || self.reuse.moved.is_some()
             || !self.next_frame.deferred_draws.is_empty()
             || !self.next_frame.tooltip_requests.is_empty()
             || self.requested_autoscroll.is_some()
@@ -360,8 +365,7 @@ impl Window {
         let is_other_outside = has_other_fonts || held_a_stop != holds_a_stop;
         if self.reuse.redraw || is_other_outside {
             self.mouse_hit_test = hovered_before;
-            let outgrew = is_other_outside || self.reuse.again.contains(&view);
-            return self.take_back(place, outgrew);
+            return self.take_back(place, is_other_outside);
         }
         self.reuse.alone = None;
         self.graft(place, around.start, paint_start, around.reach, cx);
@@ -512,7 +516,6 @@ impl Window {
     /// Leaves the last frame as it was. The views in the part moved their records out of it, or
     /// wrote down places in the frame that is given up, so none of them has a last drawing.
     fn take_back(&mut self, place: Place, outgrew: bool) -> DrawnAlone {
-        let view = place.view.entity_id();
         self.step_out();
         self.reuse.alone = None;
         self.reuse.redraw = false;
@@ -521,7 +524,6 @@ impl Window {
         self.reuse.replayed.clear();
         let prepainted = mem::take(&mut self.reuse.prepainted);
         self.reuse.again.extend(prepainted);
-        self.reuse.again.remove(&view);
 
         let (last, next) = (&mut self.rendered_frame, &mut self.next_frame);
         last.element_states.extend(next.element_states.drain());

@@ -13,7 +13,8 @@ use smallvec::SmallVec;
 /// An animation that can be applied to an element.
 #[derive(Clone)]
 pub struct Animation {
-    /// The amount of time for which this animation should run
+    /// The amount of time for which this animation should run.
+    /// One that takes none stands at its end from the first time it is drawn.
     pub duration: Duration,
     /// Whether to repeat this animation when it finishes
     pub oneshot: bool,
@@ -482,19 +483,24 @@ impl<E: IntoElement + 'static> Element for AnimationElement<E> {
                 state.animation_ix = state.animation_ix.min(self.animations.len() - 1);
                 let animation_ix = state.animation_ix;
                 let duration = self.animations[animation_ix].duration;
+                let takes_no_time = duration.is_zero();
 
-                let elapsed = if self.animations[animation_ix].synced && !duration.is_zero() {
+                let elapsed = if self.animations[animation_ix].synced && !takes_no_time {
                     let elapsed = now - cx.synced_animation_epoch;
                     // Reduce modulo the duration before f32 conversion, which loses sub-second precision at scale.
                     Duration::from_nanos((elapsed.as_nanos() % duration.as_nanos()) as u64)
                 } else {
                     now - state.start
                 };
-                let mut delta = elapsed.as_secs_f32() / duration.as_secs_f32();
-                let mut finished = delta > 1.0;
+                let mut delta = if takes_no_time {
+                    1.0
+                } else {
+                    elapsed.as_secs_f32() / duration.as_secs_f32()
+                };
+                let mut finished = takes_no_time || delta > 1.0;
                 let mut next_step = None;
                 if let Some(steps) = self.animations[animation_ix].steps
-                    && !duration.is_zero()
+                    && !takes_no_time
                 {
                     // Steps rarely start on a whole nanosecond, so count them in integers.
                     let (elapsed, duration) = (elapsed.as_nanos(), duration.as_nanos());

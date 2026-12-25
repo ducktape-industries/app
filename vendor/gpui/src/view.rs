@@ -391,6 +391,10 @@ impl ViewElementState {
     pub(crate) fn layout_root(&self) -> Option<LayoutId> {
         Some(self.layout.as_ref()?.kept.root())
     }
+
+    pub(crate) fn has_come_apart(&self) -> bool {
+        (self.layout.as_ref()).is_some_and(|layout| layout.kept.has_come_apart())
+    }
 }
 
 struct ViewLayout {
@@ -615,7 +619,7 @@ fn request_kept_layout(
         let state = window.element_state_mut::<Box<ViewElementState>>(global_id);
         let kept = state
             .and_then(|state| state.layout.as_ref())
-            .filter(|layout| layout.inputs == inputs)
+            .filter(|layout| layout.inputs == inputs && !layout.kept.has_come_apart())
             .map(|layout| layout.kept.clone());
         if let Some(kept) = kept {
             return request_layout_again(entity_id, global_id, kept, inputs, window, cx, render);
@@ -850,18 +854,17 @@ fn prepaint_rendered(
             let kept = window.end_layout_again(began, root, cx);
             if window.fits_where_it_lay(&kept, stands, cx) {
                 element.prepaint(window, cx);
-            } else {
-                window.draw_again(entity_id);
             }
             return (element, Some(kept));
         }
         let changed = window.must_draw(entity_id);
-        let began = window.begin_adoption(kept, changed);
+        let began = window.begin_adoption(kept.clone(), changed);
         let root = element.request_layout(window, cx);
         if window.end_adoption(began, root, cx) {
             element.prepaint(window, cx);
             return (element, None);
         }
+        kept.comes_apart();
         window.draw_again(entity_id);
         if window.draws_alone() {
             return (element, None);

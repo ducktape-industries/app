@@ -200,7 +200,10 @@ Published sources and the Apache-2.0 license retained.
     `ViewElement::holding` lets a cached view's drawing hold a value for just as long as it is kept.
   - What cannot be known until a view is painted (a look its hover changed, an autoscroll that took
     its drawing back) puts it in the window's `again` set, and the window draws once more before it
-    presents. That set only grows, so it ends.
+    presents. That set only grows, so it ends. The view is then drawn alone, with everything in it
+    anew. Not so one whose elements came out otherwise than the layout it kept: that layout has come
+    apart from what is around it (`KeptLayout::has_come_apart`) and no longer says what the view around
+    it was laid out by, so that one is drawn, and the view is laid out anew in it.
   - A mark is never lost. A view that only reads an entity is still redrawn by a notify on itself or on
     a view in it, never by that entity's. A mark made during a draw counts for every view the draw has
     not reached; one made for a view already drawn, by itself or by one it holds, waits for the next
@@ -256,6 +259,7 @@ Published sources and the Apache-2.0 license retained.
   `what_a_view_reads_only_as_it_paints_still_draws_it`,
   `a_view_told_of_a_change_as_the_one_around_it_draws_shows_it_then`,
   `a_view_the_pointer_left_as_something_came_over_it_is_not_shown_hovered`,
+  `a_view_in_the_one_something_came_over_is_not_shown_hovered`,
   `a_view_in_a_group_that_was_drawn_again_still_answers_its_hover`,
   `a_view_answers_the_group_that_came_to_be_around_it`,
   `the_state_a_view_made_as_it_was_laid_out_outlives_the_frames_that_reuse_it`,
@@ -264,6 +268,9 @@ Published sources and the Apache-2.0 license retained.
   `a_line_a_retained_text_shows_is_not_shaped_again`,
   `a_view_that_moves_as_one_of_its_texts_changes_its_size_measures_the_others_too`,
   `a_view_that_moves_as_it_gains_or_loses_a_text_measures_the_ones_it_has`,
+  `a_view_that_moves_as_it_grows_moves_what_is_under_it`,
+  `a_view_that_moves_as_it_grows_is_laid_out_anew_in_the_one_that_has_room`,
+  `a_view_that_moves_as_it_grows_in_the_one_drawn_alone_moves_what_is_under_it`,
   `the_accessibility_tree_holds_a_view_that_was_reused`,
   `a_reader_presses_what_was_drawn_alone`,
   `a_view_out_of_sight_draws_as_it_leaves_and_once_any_of_it_is_seen`,
@@ -411,7 +418,7 @@ Published sources and the Apache-2.0 license retained.
   `crates/host/src/render/tests/inputs.rs`: `a_caret_blinks_and_its_view_renders_nothing`;
   `crates/host/src/render/tests/asks.rs`:
   `a_draw_is_for_the_pointer_the_wheel_or_the_program_that_asked`;
-  `crates/host/src/render/tests/gpui_reuse.rs`: `a_draw_that_draws_a_view_once_more_is_told_as_one`;
+  `crates/host/src/render/tests/gpui_reuse.rs`: `a_view_found_wrong_is_drawn_once_more_alone_in_the_same_draw`;
   `crates/host/src/perf/draws/tests.rs`: `one_that_wants_no_draw_told_is_told_of_none`.
 - **A moving picture shows its frames as a part.** The published animated `img` asks for a frame on
   every frame it draws, so a GIF on screen re-renders its whole view at the display's refresh rate
@@ -454,6 +461,15 @@ Published sources and the Apache-2.0 license retained.
   Files: `src/elements/animation.rs`.
   Tests: `crates/host/src/render/tests/motion.rs`:
   `a_look_turned_back_on_its_way_starts_from_where_it_is_drawn`.
+- **An animation that takes no time is at its end from its first frame.** The published one divides by
+  its length, so one of none is no number on the frame it starts in, and the shortest it can play asks
+  for a frame more, in which its view is drawn again. A chain keeps its element, and so the state of
+  what is in it, while there is nothing to play: the host gives every box that may move such a one, and
+  a box that stands still asks for nothing.
+  Files: `src/elements/animation.rs`.
+  Tests: `crates/host/src/render/tests/motion.rs`:
+  `what_stands_still_is_drawn_once_and_asks_for_no_frame`,
+  `a_change_that_takes_no_time_is_there_from_its_first_frame`.
 - **An animation that moves nothing plays under Reduce Motion.** The published `AnimationElement`
   draws a chain at its end under Reduce Motion, so a delay that keeps something on screen for a while
   takes it away at once: what a person was to read is never shown to those who asked for less

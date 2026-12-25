@@ -341,6 +341,34 @@ fn a_row_that_comes_or_changes_shows_its_own_place_on_its_way(cx: &mut gpui_kit:
 }
 
 #[gpui_kit::test]
+fn a_look_follows_a_list_that_opens_at_its_end_with_nothing_else_drawn(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let look = div().w(px(80.)).h(px(60.)).bg(gpui_kit::rgb(0x112233));
+    let follows = following("talk", Some(50.), false);
+    let head = moving("head", look, follows, Vec::new());
+    let row = |at: usize| {
+        let look = div().h(px(60.));
+        moving(&format!("row-{at}"), look, Default::default(), Vec::new())
+    };
+    let look = div().w_full().h(px(200.));
+    let mut talk = talk_of(
+        (0..30).map(row).collect(),
+        wire::ListSizingBehavior::Auto,
+        look,
+    );
+    if let wire::Node::List { alignment, .. } = &mut talk {
+        *alignment = wire::ListAlignment::Bottom;
+    }
+    cx.update(gpui_kit::init);
+    let root = container("root", [head, talk]);
+    let window = cx.open_window(size(px(300.), px(400.)), |_, _| ViewTree::new(root));
+    let mut native = VisualTestContext::from_window(window.into(), cx);
+    native.run_until_parked();
+    assert_eq!(painted(&mut native, 0x112233).size.height, px(20.));
+}
+
+#[gpui_kit::test]
 fn a_row_drawn_alone_follows_its_list_to_where_the_layout_left_it(
     cx: &mut gpui_kit::TestAppContext,
 ) {

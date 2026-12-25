@@ -516,6 +516,7 @@ pub struct ViewTree {
     faded: bool,
     recoloured: moving::Recoloured,
     passing: bool,
+    catches_up: bool,
     took_a_frame: bool,
     motions: moving::Moving,
     #[cfg(test)]
@@ -580,6 +581,7 @@ impl ViewTree {
             faded: false,
             recoloured: Default::default(),
             passing: false,
+            catches_up: false,
             took_a_frame: false,
             hears_keys: false,
             links: HashMap::new(),

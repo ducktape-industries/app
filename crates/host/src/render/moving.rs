@@ -77,7 +77,7 @@ struct Away {
 }
 
 const STILL: wire::Timing = wire::Timing {
-    duration_ms: 1,
+    duration_ms: 0,
     delay_ms: 0,
     curve: wire::Curve {
         bezier: None,
@@ -1517,7 +1517,7 @@ fn slides<E: IntoElement + Styled + 'static>(
 }
 
 pub(super) fn legs(timing: &wire::Timing, leaves: bool) -> Vec<Animation> {
-    let animation = Animation::new(Duration::from_millis(u64::from(timing.duration_ms.max(1))));
+    let animation = Animation::new(Duration::from_millis(u64::from(timing.duration_ms)));
     let animation = match timing.curve.steps.filter(|steps| *steps > 0) {
         Some(steps) => animation.with_steps(steps as usize),
         None => {
