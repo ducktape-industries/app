@@ -1050,8 +1050,13 @@ mod tests {
         node.write_http(answering.local_addr().unwrap()).unwrap();
         let stands = || read_in(folder.path(), &[]).remove(0).stands;
         assert_eq!(stands(), Stands::Runs);
-        drop(answering);
-        assert!(matches!(stands(), Stands::Down { said: Some(_), .. }));
+        let kept_open = std::net::TcpStream::connect(answering.local_addr().unwrap()).unwrap();
+        node.write_http(kept_open.local_addr().unwrap()).unwrap();
+        let down = Stands::Down {
+            said: ended_on(None),
+            log: None,
+        };
+        assert_eq!(stands(), down);
         node.write_http("192.0.2.7:62409".parse().unwrap()).unwrap();
         assert_eq!(stands(), Stands::Runs, "an address elsewhere is not asked");
     }

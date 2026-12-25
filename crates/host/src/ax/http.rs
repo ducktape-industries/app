@@ -8,9 +8,14 @@ use std::cell::RefCell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// The only listener the door opens: 127.0.0.1, on `port`.
-fn bind(port: u16) -> std::io::Result<TcpListener> {
-    TcpListener::bind((Ipv4Addr::LOCALHOST, port))
+type Connections = Box<dyn FnMut() -> std::io::Result<TcpStream> + Send>;
+
+/// The only listener the door opens: 127.0.0.1, on `port`, with the port it got.
+fn listen(port: u16) -> std::io::Result<(u16, Connections)> {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))?;
+    let port = listener.local_addr()?.port();
+    let next = move || listener.accept().map(|(stream, _)| stream);
+    Ok((port, Box::new(next)))
 }
 
 #[derive(Debug, Serialize, Deserialize, PartialEq)]
@@ -127,10 +132,13 @@ pub fn follow(
 }
 
 pub fn open(port: u16) -> Option<(Calls, Opened)> {
-    open_in(port, Ok(door_file()))
+    open_in(|| listen(port), Ok(door_file()))
 }
 
-fn open_in(port: u16, file: Result<PathBuf, String>) -> Option<(Calls, Opened)> {
+fn open_in(
+    listen: impl FnOnce() -> std::io::Result<(u16, Connections)>,
+    file: Result<PathBuf, String>,
+) -> Option<(Calls, Opened)> {
     // the door file's path is settled, and its directory there, before the
     // port is taken: a door no client can learn of is never opened. The
     // directory is the shell's to make and make private (`contract::Dirs`);
@@ -147,8 +155,7 @@ fn open_in(port: u16, file: Result<PathBuf, String>) -> Option<(Calls, Opened)> 
             return None;
         }
     };
-    let opened = bind(port).and_then(|listener| Ok((listener.local_addr()?.port(), listener)));
-    let (port, listener) = match opened {
+    let (port, connections) = match listen() {
         Ok(opened) => opened,
         Err(error) => {
             // a door file left by a run before names a door that is not
@@ -170,7 +177,7 @@ fn open_in(port: u16, file: Result<PathBuf, String>) -> Option<(Calls, Opened)> 
     std::thread::Builder::new()
         .name("ax-door".into())
         .spawn(move || {
-            accept(listener, &token, &closing, left, |request| {
+            accept(connections, &token, &closing, left, |request| {
                 let (reply, answer) = oneshot::channel();
                 sender.unbounded_send((request, reply)).ok()?;
                 Some(answer)
@@ -204,14 +211,15 @@ fn open_in(port: u16, file: Result<PathBuf, String>) -> Option<(Calls, Opened)> 
 /// finish on their own threads. A listener that fails closes the door, since
 /// nothing tells when it would take a connection again.
 fn accept(
-    listener: TcpListener,
+    mut connections: Connections,
     token: &str,
     closed: &AtomicBool,
     left: std::sync::mpsc::Sender<()>,
     answer: impl Fn(Request) -> Option<oneshot::Receiver<Reply>> + Sync,
 ) {
     std::thread::scope(|scope| {
-        for stream in listener.incoming() {
+        loop {
+            let stream = connections();
             if closed.load(Ordering::SeqCst) {
                 break;
             }
@@ -226,7 +234,7 @@ fn accept(
             let answer = &answer;
             scope.spawn(move || serve(stream, token, answer));
         }
-        drop(listener);
+        drop(connections);
         drop(left);
     });
 }
@@ -772,13 +780,12 @@ mod tests {
     /// routes, and what reached its `answer`. Its thread outlives the test:
     /// `accept` never returns.
     fn door() -> (u16, std::sync::mpsc::Receiver<Request>) {
-        let listener = bind(0).unwrap();
-        let port = listener.local_addr().unwrap().port();
+        let (port, connections) = listen(0).unwrap();
         let (heard, seen) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let left = std::sync::mpsc::channel().0;
             accept(
-                listener,
+                connections,
                 TOKEN,
                 &AtomicBool::new(false),
                 left,
@@ -861,22 +868,42 @@ mod tests {
         drop(slow);
     }
 
+    type Listened = std::io::Result<(u16, Connections)>;
+
+    fn told_when_let_go() -> (impl FnOnce() -> Listened, std::sync::mpsc::Receiver<()>) {
+        let (held, let_go) = std::sync::mpsc::channel::<()>();
+        let listen = move || {
+            let (port, mut connections) = listen(0)?;
+            let next = move || {
+                let _listening = &held;
+                connections()
+            };
+            Ok((port, Box::new(next) as Connections))
+        };
+        (listen, let_go)
+    }
+
+    fn is_let_go(listener: &std::sync::mpsc::Receiver<()>) -> bool {
+        listener.try_recv() == Err(std::sync::mpsc::TryRecvError::Disconnected)
+    }
+
     /// An open door has its file, naming a port that answers; closed, the
-    /// file goes, its calls end once its thread let the listener go, and
-    /// the port is free again.
+    /// file goes, its calls end once its thread let the listener go.
     #[test]
     fn a_closed_door_takes_its_file_and_frees_its_port() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("ax-door.json");
-        let (calls, opened) = open_in(0, Ok(path.clone())).unwrap();
+        let (listen, listener) = told_when_let_go();
+        let (calls, opened) = open_in(listen, Ok(path.clone())).unwrap();
         let door: DoorFile =
             serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         let (status, _) = send(door.port, &request_with("wrong", "GET", "/tree", "")).unwrap();
         assert_eq!(status, 401);
+        assert!(!is_let_go(&listener), "the open door let its port go");
         drop(opened);
+        assert!(is_let_go(&listener), "the closed door still holds its port");
         assert!(!path.exists(), "the file outlived the door");
         assert!(futures::executor::block_on(calls.collect::<Vec<_>>()).is_empty());
-        bind(door.port).expect("the closed door still holds its port");
     }
 
     /// Closing the door frees its port at once, while a call it took is
@@ -887,7 +914,8 @@ mod tests {
     fn a_closed_door_frees_its_port_with_a_call_in_flight() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("ax-door.json");
-        let (mut calls, opened) = open_in(0, Ok(path.clone())).unwrap();
+        let (listen, listener) = told_when_let_go();
+        let (mut calls, opened) = open_in(listen, Ok(path.clone())).unwrap();
         let door: DoorFile =
             serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         let mut waiting = TcpStream::connect((Ipv4Addr::LOCALHOST, door.port)).unwrap();
@@ -896,8 +924,7 @@ mod tests {
             .unwrap();
         let (_, reply) = futures::executor::block_on(calls.next()).unwrap();
         drop(opened);
-        let again = bind(door.port).expect("the closed door still holds its port");
-        drop(again);
+        assert!(is_let_go(&listener), "the closed door still holds its port");
         drop(reply);
         let mut answer = String::new();
         waiting.read_to_string(&mut answer).unwrap();
@@ -909,7 +936,7 @@ mod tests {
     fn a_caller_that_leaves_ends_its_call() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("ax-door.json");
-        let (mut calls, _opened) = open_in(0, Ok(path.clone())).unwrap();
+        let (mut calls, _opened) = open_in(|| listen(0), Ok(path.clone())).unwrap();
         let door: DoorFile =
             serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         let mut leaving = TcpStream::connect((Ipv4Addr::LOCALHOST, door.port)).unwrap();
@@ -927,7 +954,7 @@ mod tests {
     fn a_reply_names_the_seats_still_working() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("ax-door.json");
-        let (mut calls, _opened) = open_in(0, Ok(path.clone())).unwrap();
+        let (mut calls, _opened) = open_in(|| listen(0), Ok(path.clone())).unwrap();
         let door: DoorFile =
             serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         let asked = |working: &[&str]| {
@@ -958,12 +985,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let missing = dir.path().join("forgotten");
         let path = missing.join("ax-door.json");
-        let held = bind(0).unwrap();
-        let port = held.local_addr().unwrap().port();
-        drop(held);
-        assert!(open_in(port, Ok(path)).is_none());
+        let listen = || panic!("a door with no file took a port");
+        assert!(open_in(listen, Ok(path)).is_none());
         assert!(!missing.exists(), "the door made the directory itself");
-        bind(port).expect("the port was taken by a door with no file");
     }
 
     /// Quitting leaves a door file another app has since written in its
@@ -987,12 +1011,11 @@ mod tests {
     /// port now.
     #[test]
     fn a_door_that_cannot_bind_takes_a_stale_file_away() {
-        let held = bind(0).unwrap();
-        let port = held.local_addr().unwrap().port();
+        let (port, _held) = listen(0).unwrap();
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("ax-door.json");
         std::fs::write(&path, r#"{"port":1,"token":"stale"}"#).unwrap();
-        assert!(open_in(port, Ok(path.clone())).is_none());
+        assert!(open_in(|| listen(port), Ok(path.clone())).is_none());
         assert!(!path.exists(), "the stale door file stayed");
     }
 
@@ -1000,11 +1023,8 @@ mod tests {
     /// bound, so the port stays free.
     #[test]
     fn a_door_with_no_file_path_binds_nothing() {
-        let held = bind(0).unwrap();
-        let port = held.local_addr().unwrap().port();
-        drop(held);
-        assert!(open_in(port, Err("no cache dir".into())).is_none());
-        bind(port).expect("the port was taken by a door no client can use");
+        let listen = || panic!("a door no client can use took a port");
+        assert!(open_in(listen, Err("no cache dir".into())).is_none());
     }
 
     /// A wrong token with a large declared body is 401 at once: the caller

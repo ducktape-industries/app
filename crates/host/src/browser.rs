@@ -160,18 +160,33 @@ mod tests {
 
     #[tokio::test]
     async fn a_newer_catch_takes_its_port_over_and_a_dropped_one_frees_it() {
-        let free = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
-        let port = free.local_addr().unwrap().port();
-        drop(free);
+        let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let port = listener.local_addr().unwrap().port();
         let back = format!("http://127.0.0.1:{port}/back");
+        let refused = catch(&back, Tongue::English).err();
+        assert!(
+            matches!(refused, Some(Refused::Held(_))),
+            "a port a program holds is not caught: {refused:?}"
+        );
+        let (_taken_over, seated) = futures::channel::oneshot::channel();
+        let held = Held {
+            token: TOKENS.fetch_add(1, Ordering::Relaxed),
+            listener,
+            _taken_over,
+        };
+        HELD.lock().unwrap().insert(port, held);
         let (first, older) = catch(&back, Tongue::English).unwrap();
+        assert!(seated.await.is_err(), "the catch that held the port ends");
         let (second, newer) = catch(&back, Tongue::English).unwrap();
         assert!(older.await.is_err(), "the older catch ends refused");
         drop(second);
         assert!(newer.await.is_err(), "dropping a catch ends it");
         drop(first);
-        let freed = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port));
-        assert!(freed.is_ok(), "the port is free once no catch holds it");
+        assert!(
+            !HELD.lock().unwrap().contains_key(&port),
+            "the port is held once every catch on it is dropped"
+        );
         assert_eq!(
             catch("http://example.com:1455/back", Tongue::English).err(),
             Some(Refused::NotLoopback)

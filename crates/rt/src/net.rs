@@ -195,11 +195,11 @@ mod tests {
 
     #[tokio::test]
     async fn the_request_back_to_its_path_answers_whatever_else_comes_first() {
-        let free = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
-        let port = free.local_addr().unwrap().port();
-        drop(free);
-        let back = Loopback::parse(&format!("http://127.0.0.1:{port}/back")).unwrap();
+        let mut back = Loopback::parse("http://127.0.0.1:1455/back").unwrap();
+        back.port = 0;
         let listener = back.bind().unwrap();
+        let port = listener.local_addr().unwrap().port();
+        back.port = port;
         let held = Loopback::parse(&format!("http://localhost:{port}")).unwrap();
         assert!(held.bind().is_err());
         let browser = async {

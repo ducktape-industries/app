@@ -107,10 +107,15 @@ A crate's tests run at once in one process, on a machine other builds keep busy.
 on what they share fails by chance, and takes whatever change is staged out of `main`'s line.
 
 - An address nothing answers at is a fixed low port (`http://127.0.0.1:9`), which the OS hands to
-  nobody. A port bound and let go is given to the next test that binds one. A test that holds a way
+  nobody. A port bound and let go is given to the next test that binds one. A test that needs the
+  address to refuse asks the near end of a connection it keeps open (`TcpStream::local_addr`), since
+  a sandbox may turn a low port away with an error of its own (compute's does). A test that holds a way
   for such an address takes one no other test holds a way for, since the whole process shares the
   list of ways: in noded-client `unanswered` (`crates/noded-client/src/ways/tests.rs`) hands out one
   a call, and in host only `crates/host/src/runtime/kernel/tests/door.rs` holds one.
+- A test never binds again a port something let go. That a component let its port go is read from the
+  listener's own end (`told_when_let_go` in `crates/host/src/ax/http.rs`), since the OS may have
+  given the port to another test by then.
 - What passes with time is told by the executor's clock (gpui's `BackgroundExecutor::now`, tokio's
   paused clock), which a test moves itself, never by `Instant::now` or a real sleep. A paused tokio
   clock moves itself while the runtime waits for a socket; `stopped_clock` in
