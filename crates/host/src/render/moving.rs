@@ -453,14 +453,37 @@ impl Away {
     }
 }
 
-pub(super) fn names_in_both(was: &wire::Node, now: &wire::Node) -> HashSet<String> {
-    let was = Names::of(was).paths;
-    if was.is_empty() {
-        return HashSet::new();
+/// The names two pages both hold, and how long the slowest of them takes from the one to the other.
+#[derive(Default)]
+pub(super) struct Flight {
+    pub(super) names: HashSet<String>,
+    pub(super) lasts: Duration,
+}
+
+impl Flight {
+    pub(super) fn between(was: &wire::Node, now: &wire::Node) -> Self {
+        let was = Names::of(was).paths;
+        if was.is_empty() {
+            return Self::default();
+        }
+        let now_at = Names::of(now).paths;
+        let names = was.into_keys().filter(|name| now_at.contains_key(name));
+        let mut flight = Self {
+            names: names.collect(),
+            lasts: Duration::ZERO,
+        };
+        super::walk_authored_paths(now, None, &mut Vec::new(), &mut |node, _| {
+            let flies = name_of(node).is_some_and(|name| flight.names.contains(name));
+            let motion = node.interactivity().filter(|_| flies);
+            let motion = motion.and_then(|held| held.motion.as_deref());
+            if let Some(timing) = motion.and_then(goes) {
+                let takes = timing.delay_ms.saturating_add(timing.duration_ms);
+                let takes = Duration::from_millis(u64::from(takes));
+                flight.lasts = flight.lasts.max(takes);
+            }
+        });
+        flight
     }
-    let now = Names::of(now).paths;
-    let names = was.into_keys().filter(|name| now.contains_key(name));
-    names.collect()
 }
 
 fn goes(motion: &wire::Motion) -> Option<&wire::Timing> {

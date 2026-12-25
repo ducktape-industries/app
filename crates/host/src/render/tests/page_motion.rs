@@ -3,6 +3,7 @@ use super::*;
 use std::time::Duration;
 
 const WIDTH: f32 = 390.;
+const FLIES: Duration = Duration::from_millis(400);
 
 fn page(key: &str, depth: u32) -> wire::Node {
     page_of(key, depth, vec![text(&format!("{key}-words"), key)])
@@ -151,13 +152,18 @@ fn a_push_and_a_pop_slide_and_land_still(cx: &mut gpui_kit::TestAppContext) {
 }
 
 fn held_at(page: &str, depth: u32, id: &str, top: f32, side: f32) -> wire::Node {
+    let face = named_at("face", FLIES, id, top, side);
+    page_of(page, depth, vec![face])
+}
+
+fn named_at(name: &str, flies: Duration, id: &str, top: f32, side: f32) -> wire::Node {
     let motion = wire::Motion {
         moves: Some(wire::Moves {
             timing: wire::Timing {
-                duration_ms: 400,
+                duration_ms: flies.as_millis() as u32,
                 ..Default::default()
             },
-            name: Some("face".into()),
+            name: Some(name.into()),
             slides: true,
             ..Default::default()
         }),
@@ -170,7 +176,7 @@ fn held_at(page: &str, depth: u32, id: &str, top: f32, side: f32) -> wire::Node 
         .w(px(side))
         .h(px(side));
     let mut look = look;
-    let face = wire::Node::Container(view_wire::ContainerNode {
+    wire::Node::Container(view_wire::ContainerNode {
         id: Some(named_id(id)),
         style: crate::render::test_style(look.style().clone()),
         interactivity: Some(Box::new(wire::Interactivity {
@@ -178,8 +184,7 @@ fn held_at(page: &str, depth: u32, id: &str, top: f32, side: f32) -> wire::Node 
             ..Default::default()
         })),
         children: Vec::new(),
-    });
-    page_of(page, depth, vec![face])
+    })
 }
 
 #[gpui_kit::test]
@@ -261,12 +266,38 @@ fn a_line_of_words_starts_where_its_box_starts_and_is_as_tall(cx: &mut gpui_kit:
 }
 
 #[gpui_kit::test]
+fn the_pages_fade_for_as_long_as_the_slowest_name_between_them_flies(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    crate::contract::testing::touch_first_for_test(true);
+    let step = Duration::from_millis(50);
+    let holding = |page: &str, depth: u32, top: f32, slowest: Duration| {
+        let named = |name: &str, flies: Duration| {
+            named_at(name, flies, &format!("{page}-{name}"), top, 40.)
+        };
+        let held = vec![named("face", step), named("name", slowest)];
+        page_of(page, depth, held)
+    };
+    let (tree, mut native) = open(cx, holding("people", 0, 300., step));
+    for slowest in [Duration::from_millis(200), Duration::from_millis(600)] {
+        for (page, depth, top) in [("person", 1, 60.), ("people", 0, 300.)] {
+            show(&tree, &mut native, holding(page, depth, top, slowest));
+            later(&tree, &mut native, slowest - step);
+            assert!(moving(&tree, &native), "{page} came before its name");
+            later(&tree, &mut native, step);
+            assert!(!moving(&tree, &native), "{page} is still coming");
+        }
+    }
+    crate::contract::testing::touch_first_for_test(false);
+}
+
+#[gpui_kit::test]
 fn under_a_finger_the_page_slides_with_what_it_holds(cx: &mut gpui_kit::TestAppContext) {
     let people = || held_at("people", 0, "row", 300., 40.);
     crate::contract::testing::touch_first_for_test(true);
     let (tree, mut native) = open(cx, people());
     show(&tree, &mut native, held_at("person", 1, "head", 60., 80.));
-    later(&tree, &mut native, crate::motion::CARRIED.0.duration);
+    later(&tree, &mut native, FLIES);
     assert!(drag(&tree, &mut native, 0.5));
     tree.update(&mut native, |tree, _| tree.back_heard());
     show(&tree, &mut native, people());
@@ -708,7 +739,7 @@ fn a_row_under_one_name_in_both_pages_goes_where_a_finger_takes_its_page(
     };
     let (tree, mut native) = open(cx, named("rooms", 0));
     show(&tree, &mut native, named("room", 1));
-    later(&tree, &mut native, crate::motion::CARRIED.0.duration);
+    later(&tree, &mut native, Duration::from_millis(200));
     for progress in [0.25, 0.5] {
         assert!(drag(&tree, &mut native, progress));
         rows_move_with_their_pages(&mut native, "under the finger, under one name");

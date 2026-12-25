@@ -1,6 +1,7 @@
 //! A view's page change, moved as the phone moves a screen: a frame whose first marked container
 //! (`wire::Interactivity::page`) is at another depth slides over the page before it, or off it.
 //! iOS's swipe back, routed here by the shell, drags the page on top off the one Back shows.
+use super::moving::Flight;
 use super::*;
 use crate::motion::{self, Motion, Slide, Tween};
 use std::collections::HashSet;
@@ -156,10 +157,11 @@ impl ViewTree {
         let (ends, bar) = (self.title_row.ends.clone(), self.title_row.bar);
         let home_bar = self.own_home_bar();
         let still = led || motion::reduced(cx);
-        let carries: Names = match still {
-            true => Names::default(),
-            false => Rc::new(super::moving::names_in_both(&tree.root, now)),
+        let flight = match still {
+            true => Flight::default(),
+            false => Flight::between(&tree.root, now),
         };
+        let carries = Rc::new(flight.names);
         let gone_on = Rc::downgrade(&carries);
         let leaving = cx.new(|cx| {
             let mut tree = ViewTree::new(tree);
@@ -181,7 +183,7 @@ impl ViewTree {
         }
         let (motion, slide) = match carries.is_empty() {
             true => motion::stack(pop, cx),
-            false => motion::CARRIED,
+            false => motion::fades_while_a_name_flies(flight.lasts),
         };
         self.page_motion = Some(PageMotion {
             leaving,

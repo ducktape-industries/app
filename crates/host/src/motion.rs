@@ -407,20 +407,6 @@ const CROSS_FADE: Slide = Slide {
     fade: Some((0., 1.)),
 };
 
-pub const CARRIED: (Motion, Slide) = (
-    Motion {
-        duration: ms(400),
-        curve: Curve::EaseInOut,
-        slides: false,
-    },
-    Slide {
-        over: 0.,
-        under: 0.,
-        dim: 0.,
-        fade: Some((0., 0.5)),
-    },
-);
-
 #[cfg(feature = "ui")]
 /// A push (or a pop when `pop`): its motion and how its screens move.
 pub fn stack(pop: bool, cx: &App) -> (Motion, Slide) {
@@ -436,6 +422,14 @@ pub fn stack(pop: bool, cx: &App) -> (Motion, Slide) {
         (true, false) => idiom.pushed,
     };
     (motion, slide)
+}
+
+pub fn fades_while_a_name_flies(flight: Duration) -> (Motion, Slide) {
+    let motion = Motion {
+        duration: flight,
+        ..FADE
+    };
+    (motion, CROSS_FADE)
 }
 
 /// One part of a motion made of several: when it begins once the motion did, how long it takes and on what curve.
