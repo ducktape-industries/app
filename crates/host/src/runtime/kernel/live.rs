@@ -77,11 +77,9 @@ impl Tracks {
     }
 }
 
-pub(in crate::runtime) fn quit() -> impl Future<Output = ()> {
-    close(&super::super::networks())
-}
-
-fn close(networks: &[Arc<crate::runtime::Network>]) -> impl Future<Output = ()> + use<> {
+pub(in crate::runtime) fn close(
+    networks: &[Arc<crate::runtime::Network>],
+) -> impl Future<Output = ()> + use<> {
     let held: Vec<_> = networks
         .iter()
         .filter_map(|network| network.connection.lock().expect("views rpc").live.take())

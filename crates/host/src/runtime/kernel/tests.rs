@@ -1656,6 +1656,7 @@ fn a_node_method_reaches_any_program() {
 
 pub(in crate::runtime) const NEVER: std::time::Duration = std::time::Duration::from_secs(10);
 
+#[track_caller]
 pub(in crate::runtime) fn waited<T>(event: impl std::future::Future<Output = T>) -> T {
     handle()
         .block_on(async { tokio::time::timeout(NEVER, event).await })

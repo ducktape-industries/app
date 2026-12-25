@@ -2,7 +2,8 @@
 //! time, never on real time: `film` (`--ignored`, `FILM_OUT` a folder) writes each scene as GIFs, before
 //! (every motion dropped, as a host before motion drew it) and after. Tests read gpui's scene (motion.rs).
 use super::*;
-use gpui_kit::{AnyWindowHandle, HeadlessAppContext, PlatformHeadlessRenderer};
+use gpui_kit::AnyWindowHandle;
+use picture_pixels::{RenderingApp, rendering_app};
 use std::time::Duration;
 
 const FRAME: Duration = Duration::from_millis(20);
@@ -37,20 +38,14 @@ impl Render for Framed {
 }
 
 struct Camera {
-    cx: HeadlessAppContext,
+    cx: RenderingApp,
     window: AnyWindowHandle,
     tree: Entity<ViewTree>,
 }
 
 impl Camera {
     fn open(width: f32, height: f32, first: wire::Node) -> Self {
-        let text = Arc::new(crate::fonts::font_fallback::text_system());
-        let mut cx = HeadlessAppContext::with_platform(text, Arc::new(()), || {
-            let renderer: Box<dyn PlatformHeadlessRenderer> =
-                Box::new(gpui_wgpu::WgpuHeadlessRenderer::new()?);
-            Ok(Some(renderer))
-        });
-        cx.update(gpui_kit::init);
+        let mut cx = rendering_app(Arc::new(()));
         let tree = cx.new(|_| ViewTree::new(first));
         let held = tree.clone();
         let window: AnyWindowHandle = cx
@@ -68,7 +63,7 @@ impl Camera {
     }
 
     fn draw(&mut self) {
-        self.tree.update(&mut self.cx, |_, cx| cx.notify());
+        self.tree.update(&mut *self.cx, |_, cx| cx.notify());
         self.cx
             .update_window(self.window, |_, window, cx| {
                 window.refresh();
@@ -88,7 +83,7 @@ impl Camera {
 
     fn show(&mut self, root: wire::Node) -> Shot {
         self.tree
-            .update(&mut self.cx, |tree, cx| tree.replace(root, &[], cx));
+            .update(&mut *self.cx, |tree, cx| tree.replace(root, &[], cx));
         self.draw();
         self.shot()
     }

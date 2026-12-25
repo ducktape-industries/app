@@ -42,7 +42,7 @@ impl Render for RealIcons {
 #[test]
 #[ignore = "measurement: prints resident memory and the ledger, asserts nothing of them"]
 fn a_window_of_4096_icons() {
-    let mut cx = crate::render::tests::picture_pixels::rendering_app();
+    let mut cx = crate::render::tests::picture_pixels::rendering_app(Arc::new(()));
     let window = cx
         .open_window(size(px(1536.), px(1536.)), |_, cx| {
             cx.new(|_| RealIcons { count: 0 })

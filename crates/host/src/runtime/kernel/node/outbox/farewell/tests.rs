@@ -209,6 +209,7 @@ fn left_by_an_earlier_run(stand: &Stand, path: &std::path::Path, call: &methods:
     handle().block_on(kept.write(key, "request-test", call.clone()));
 }
 
+#[track_caller]
 fn held(asked: &mut mpsc::UnboundedReceiver<Ask>) -> Write {
     match waited(asked.recv()) {
         Some(Ask::Hold(_, write)) => *write,
@@ -259,6 +260,56 @@ fn a_farewell_its_app_never_said_is_said_by_the_next_under_the_key_it_was_left_u
 }
 
 #[test]
+fn quitting_holds_no_seat_it_has_not_come_to() {
+    let mut stand = Stand::new();
+    stand.leaves(Some(op(&[1]))).unwrap();
+    let Stand {
+        view, mut asked, ..
+    } = stand;
+    let network = own_network();
+    let as_walked: Vec<_> = {
+        let mut seats = crate::runtime::lock(&network.seats);
+        seats.extend([0, 1].map(|n| (("walked-test", n), crate::runtime::Mounted::seat())));
+        seats.values().cloned().collect()
+    };
+    let [first, next] = &as_walked[..] else {
+        panic!("two seats");
+    };
+    crate::runtime::lock(first).slot = crate::runtime::Slot::Ready(Box::new(view));
+    let at_work = crate::runtime::lock(next);
+    let quit = std::thread::spawn({
+        let network = network.clone();
+        move || farewells(&[network])
+    });
+    let Some(Ask::Hold(_, write)) = handle().block_on(asked.recv()) else {
+        panic!("the first seat's farewell is held");
+    };
+    let holders = Arc::strong_count(next);
+    drop(at_work);
+    drop(write);
+    handle().block_on(quit.join().unwrap());
+    crate::runtime::lock(&network.seats).clear();
+    assert_eq!(holders, 2, "the network and this test alone");
+}
+
+#[test]
+fn quitting_waits_for_the_farewells_of_its_own_networks_alone() {
+    let mut stand = Stand::new();
+    stand.leaves(Some(op(&[1]))).unwrap();
+    let Stand {
+        view, mut asked, ..
+    } = stand;
+    drop(view);
+    let write = held(&mut asked);
+    let mut another = std::pin::pin!(farewells(&[Network::new()]));
+    assert!(!waiting(another.as_mut()), "none is of that network");
+    let mut quit = std::pin::pin!(farewells(&[own_network()]));
+    assert!(waiting(quit.as_mut()), "until a block carries it");
+    drop(write);
+    handle().block_on(quit);
+}
+
+#[test]
 fn quitting_sends_every_farewell_and_waits_for_it() {
     let mut stand = Stand::new();
     stand.leaves(Some(op(&[1]))).unwrap();
@@ -269,7 +320,7 @@ fn quitting_sends_every_farewell_and_waits_for_it() {
     crate::runtime::lock(&seat).slot = crate::runtime::Slot::Ready(Box::new(view));
     let network = own_network();
     crate::runtime::lock(&network.seats).insert(("request-test", 0), seat);
-    let mut quit = std::pin::pin!(farewells());
+    let mut quit = std::pin::pin!(farewells(std::slice::from_ref(&network)));
     let held = handle().block_on(asked.recv());
     let Some(Ask::Hold(_, write)) = held else {
         panic!("the farewell is held");

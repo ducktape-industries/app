@@ -493,7 +493,12 @@ fn quitting_hands_the_log_over_before_it_drains() {
         .post(DEV, &silent, "chat", "Chat", post("last", ""), 1);
     let release = crate::runtime::kernel::tests::held(&path.to_string_lossy());
 
-    let mut drained = std::pin::pin!(crate::runtime::quitting(&center, Vec::new(), ()));
+    let mut drained = std::pin::pin!(crate::runtime::quitting_among(
+        Vec::new(),
+        &center,
+        Vec::new(),
+        ()
+    ));
     assert!(crate::runtime::kernel::tests::waiting(drained.as_mut()));
     release.send(()).unwrap();
     futures::executor::block_on(drained);

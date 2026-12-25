@@ -3,7 +3,7 @@
 //! as `ducktape-app --render-tree` draws it, the bundled assets in, with no display.
 use super::*;
 use gpui_kit::component::{ActiveTheme as _, Root, Theme, ThemeMode};
-use gpui_kit::{HeadlessAppContext, PlatformHeadlessRenderer};
+use picture_pixels::rendering_app;
 
 struct Framed(Entity<ViewTree>);
 
@@ -21,15 +21,8 @@ impl Render for Framed {
 }
 
 fn drawn(tree: Tree, width: f32, height: f32, dark: bool) -> image::RgbaImage {
-    let text = Arc::new(crate::fonts::font_fallback::text_system());
-    let assets = Arc::new(gpui_kit::assets::AllAssets);
-    let mut cx = HeadlessAppContext::with_platform(text, assets, || {
-        let renderer: Box<dyn PlatformHeadlessRenderer> =
-            Box::new(gpui_wgpu::WgpuHeadlessRenderer::new()?);
-        Ok(Some(renderer))
-    });
+    let mut cx = rendering_app(Arc::new(gpui_kit::assets::AllAssets));
     cx.update(|cx| {
-        gpui_kit::init(cx);
         crate::theme::configure_native_theme(cx);
         let mode = if dark {
             ThemeMode::Dark

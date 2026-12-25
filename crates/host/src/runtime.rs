@@ -87,17 +87,30 @@ use kernel::handle;
 /// instance asked of the disk so far waited for on this thread
 /// (`fs::settled`: a setting changed as the app quits is kept). The returned
 /// future waits on every in-order queue (store files, the logs, banners), on
-/// the live session's close (`kernel::live::quit`) and on each view's
-/// farewell (`kernel::farewells`); gpui gives it `SHUTDOWN_TIMEOUT` (200 ms).
+/// the live session's close (`kernel::live::close`) and on each view's
+/// farewell (`kernel::farewells`), one of a network left before among them;
+/// gpui gives it `SHUTDOWN_TIMEOUT` (200 ms).
 pub fn quitting(
     center: &notify::CenterHandle,
-    left: Vec<futures::future::LocalBoxFuture<'static, ()>>,
+    mut left: Vec<futures::future::LocalBoxFuture<'static, ()>>,
     kept: impl Sized,
 ) -> impl Future<Output = ()> {
+    let networks = networks();
+    left.push(Box::pin(kernel::farewells_under_way()));
+    quitting_among(networks, center, left, kept)
+}
+
+fn quitting_among<K>(
+    networks: Vec<Arc<Network>>,
+    center: &notify::CenterHandle,
+    left: Vec<futures::future::LocalBoxFuture<'static, ()>>,
+    kept: K,
+) -> impl Future<Output = ()> + use<K> {
     center.lock().flush();
     let drained = kernel::drain();
-    let live = kernel::live::quit();
-    let farewells = kernel::farewells();
+    let live = kernel::live::close(&networks);
+    let farewells = kernel::farewells(&networks);
+    drop(networks);
     drop(kept);
     noded_client::fs::settled();
     async move {

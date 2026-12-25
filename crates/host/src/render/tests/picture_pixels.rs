@@ -1,8 +1,9 @@
-//! Pictures as a real renderer draws them: wgpu's headless renderer (on a
-//! box with no GPU, Mesa's software Vulkan) draws the scene the window
-//! painted, and the test reads its pixels back.
+//! Pictures as a real renderer draws them: wgpu's headless renderer (Mesa's software one on a box with
+//! no GPU) draws what the window painted, and the test reads its pixels back. A process has one such
+//! device and wgpu panics in a thread that waits seconds for it, so one app at a time holds `DEVICE`.
 use super::*;
-use gpui_kit::{HeadlessAppContext, PlatformHeadlessRenderer};
+use gpui_kit::{AssetSource, HeadlessAppContext, PlatformHeadlessRenderer};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 const SQUARE: &[u8] =
     br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><path d="M0 0h24v24H0z"/></svg>"#;
@@ -10,15 +11,40 @@ const WHITE: [u8; 4] = [255, 255, 255, 255];
 const RED: [u8; 4] = [255, 0, 0, 255];
 const BLUE: [u8; 4] = [0, 0, 255, 255];
 
-pub(in crate::render) fn rendering_app() -> HeadlessAppContext {
+static DEVICE: Mutex<()> = Mutex::new(());
+
+pub(in crate::render) struct RenderingApp {
+    cx: HeadlessAppContext,
+    _device: MutexGuard<'static, ()>,
+}
+
+impl std::ops::Deref for RenderingApp {
+    type Target = HeadlessAppContext;
+
+    fn deref(&self) -> &HeadlessAppContext {
+        &self.cx
+    }
+}
+
+impl std::ops::DerefMut for RenderingApp {
+    fn deref_mut(&mut self) -> &mut HeadlessAppContext {
+        &mut self.cx
+    }
+}
+
+pub(in crate::render) fn rendering_app(assets: Arc<dyn AssetSource>) -> RenderingApp {
+    let device = DEVICE.lock().unwrap_or_else(PoisonError::into_inner);
     let text = Arc::new(crate::fonts::font_fallback::text_system());
-    let mut cx = HeadlessAppContext::with_platform(text, Arc::new(()), || {
+    let mut cx = HeadlessAppContext::with_platform(text, assets, || {
         let renderer: Box<dyn PlatformHeadlessRenderer> =
             Box::new(gpui_wgpu::WgpuHeadlessRenderer::new()?);
         Ok(Some(renderer))
     });
     cx.update(gpui_kit::init);
-    cx
+    RenderingApp {
+        cx,
+        _device: device,
+    }
 }
 
 fn glyph(style: gpui_kit::Div) -> wire::Node {
@@ -49,7 +75,7 @@ fn painted_at<const N: usize>(
     child: wire::Node,
     at: [(u32, u32); N],
 ) -> [[u8; 4]; N] {
-    let mut cx = rendering_app();
+    let mut cx = rendering_app(Arc::new(()));
     let root = wire::Node::Container(view_wire::ContainerNode {
         id: Some(named_id("page")),
         style: crate::render::test_style(page.size_full().bg(rgb(0xffffff)).style().clone()),
@@ -263,7 +289,7 @@ impl Render for Painted {
 }
 
 fn picture(commands: &[wire::CanvasCommand], painter: Painter) -> image::RgbaImage {
-    let mut cx = rendering_app();
+    let mut cx = rendering_app(Arc::new(()));
     let commands: Rc<[wire::CanvasCommand]> = commands.into();
     let window = cx
         .open_window(size(px(240.), px(140.)), |_, cx| {

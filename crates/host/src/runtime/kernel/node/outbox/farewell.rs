@@ -113,8 +113,8 @@ impl Farewell {
             drop(open_until_it_lands);
         });
         let mut under_way = under_way();
-        under_way.retain(|going| !going.is_finished());
-        under_way.push(going);
+        under_way.retain(|(_, going)| !going.is_finished());
+        under_way.push((connection.on.clone(), going));
     }
 }
 
@@ -183,29 +183,40 @@ async fn say_those_of_the_seated_key(node: &Node, path: &std::path::Path) {
     }
 }
 
-fn under_way() -> std::sync::MutexGuard<'static, Vec<rt::task::Task>> {
-    static UNDER_WAY: Mutex<Vec<rt::task::Task>> = Mutex::new(Vec::new());
+type UnderWay = Vec<(crate::runtime::roster::On, rt::task::Task)>;
+
+fn under_way() -> std::sync::MutexGuard<'static, UnderWay> {
+    static UNDER_WAY: Mutex<UnderWay> = Mutex::new(Vec::new());
     UNDER_WAY
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-pub(in crate::runtime) fn farewells() -> impl Future<Output = ()> {
-    for network in crate::runtime::networks() {
-        let seats: Vec<_> = crate::runtime::lock(&network.seats)
-            .values()
-            .cloned()
-            .collect();
-        for seat in seats {
-            if let crate::runtime::Slot::Ready(view) = &mut crate::runtime::lock(&seat).slot {
+pub(in crate::runtime) fn farewells(networks: &[Arc<Network>]) -> impl Future<Output = ()> + use<> {
+    for network in networks {
+        for seat in crate::runtime::lock(&network.seats).values() {
+            if let crate::runtime::Slot::Ready(view) = &mut crate::runtime::lock(seat).slot {
                 view.say_farewell();
             }
         }
     }
-    let going = std::mem::take(&mut *under_way());
-    async move {
-        futures::future::join_all(going).await;
-    }
+    said_to_the_end(under_way_of(|on| {
+        networks.iter().any(|network| on.is(network))
+    }))
+}
+
+pub(in crate::runtime) fn farewells_under_way() -> impl Future<Output = ()> {
+    said_to_the_end(under_way_of(|_| true))
+}
+
+fn under_way_of(whose: impl Fn(&crate::runtime::roster::On) -> bool) -> Vec<rt::task::Task> {
+    let mut under_way = under_way();
+    let those = under_way.extract_if(.., |(on, _)| whose(on));
+    those.map(|(_, going)| going).collect()
+}
+
+async fn said_to_the_end(going: Vec<rt::task::Task>) {
+    futures::future::join_all(going).await;
 }
 
 #[cfg(test)]

@@ -130,6 +130,10 @@ impl On {
         self.0.upgrade()
     }
 
+    pub(super) fn is(&self, network: &Arc<Network>) -> bool {
+        std::ptr::eq(self.0.as_ptr(), Arc::as_ptr(network))
+    }
+
     pub(super) async fn session_past_the_keys_opening(&self) -> Option<Props> {
         let mut key = self.get()?.key.subscribe();
         let opening = wire::encode(&wire::methods::KeyState::Opening);
@@ -706,7 +710,10 @@ fn every() -> &'static Mutex<Vec<std::sync::Weak<Network>>> {
 }
 
 /// Every network the app holds now, each held by its owner (the shell's
-/// network entities, a host's own): what a device-wide act walks.
+/// network entities, a host's own): what a device-wide act walks. It reads
+/// their seats under `Network::seats`' lock and keeps none, since a view ends
+/// as its pane closes only while nothing else holds its seat; a test hands the
+/// act its own networks (`quitting_among`), never this process's.
 pub(super) fn networks() -> Vec<Arc<Network>> {
     let mut every = lock(every());
     every.retain(|held| held.strong_count() > 0);

@@ -5,44 +5,40 @@ use super::*;
 use crate::memory::{Group, Owned};
 
 pub(crate) fn owners() -> Vec<Owned> {
+    owners_among(&networks())
+}
+
+fn owners_among(networks: &[Arc<Network>]) -> Vec<Owned> {
     let mut owners = Vec::new();
     let mut named: HashMap<[u8; 32], String> = HashMap::new();
-    let seats: Vec<_> = networks()
-        .iter()
-        .flat_map(|network| {
-            lock(&network.seats)
-                .iter()
-                .map(|(key, seat)| (*key, seat.clone()))
-                .collect::<Vec<_>>()
-        })
-        .collect();
-    for ((program, instance), seat) in seats {
-        let seat = lock(&seat);
-        match &seat.slot {
-            Slot::Ready(view) => {
-                let name = format!("{program}/{instance}");
-                owners.push(Owned {
-                    group: Group::View,
-                    name: name.clone(),
-                    bytes: view.memory_bytes() as u64,
-                    resident: view.memory_resident(),
-                    clean: false,
-                });
-                owners.push(Owned {
-                    group: Group::Pictures,
-                    name,
-                    bytes: view.pictures.bytes(),
-                    resident: None,
-                    clean: false,
-                });
-                if let Some(hash) = view.hash {
-                    named.entry(hash).or_insert_with(|| program.to_owned());
+    for network in networks {
+        for ((program, instance), seat) in lock(&network.seats).iter() {
+            match &lock(seat).slot {
+                Slot::Ready(view) => {
+                    let name = format!("{program}/{instance}");
+                    owners.push(Owned {
+                        group: Group::View,
+                        name: name.clone(),
+                        bytes: view.memory_bytes() as u64,
+                        resident: view.memory_resident(),
+                        clean: false,
+                    });
+                    owners.push(Owned {
+                        group: Group::Pictures,
+                        name,
+                        bytes: view.pictures.bytes(),
+                        resident: None,
+                        clean: false,
+                    });
+                    if let Some(hash) = view.hash {
+                        named.entry(hash).or_insert_with(|| (*program).to_owned());
+                    }
                 }
+                Slot::Compiled(code) => {
+                    (named.entry(code.hash)).or_insert_with(|| (*program).to_owned());
+                }
+                _ => {}
             }
-            Slot::Compiled(code) => {
-                named.entry(code.hash).or_insert_with(|| program.to_owned());
-            }
-            _ => {}
         }
     }
     for (mut owned, code) in crate::memory::tracked() {
@@ -98,7 +94,7 @@ mod tests {
             Some(hash),
         );
         buffer.set(1234, None);
-        let reading = owners();
+        let reading = owners_among(std::slice::from_ref(&network));
         lock(&network.seats).clear();
         let owned = reading
             .iter()
@@ -118,7 +114,7 @@ mod tests {
         let seat = Mounted::seat();
         lock(&seat).slot = Slot::Ready(Box::new(crate::runtime::kernel::tests::view()));
         lock(&network.seats).insert(("owners-tests-view", 7), seat);
-        let listed = owners()
+        let listed = owners_among(&[Network::new(), network.clone()])
             .iter()
             .any(|owned| owned.group == Group::View && owned.name == "owners-tests-view/7");
         lock(&network.seats).clear();
