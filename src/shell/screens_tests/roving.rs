@@ -38,6 +38,13 @@ pub(super) fn tab_to(native: &mut VisualTestContext, id: &str) {
     panic!("Tab never reached {id}");
 }
 
+pub(super) fn press_by_key(native: &mut VisualTestContext, id: &str) {
+    tab_to(native, id);
+    let keystroke = gpui_kit::Keystroke::parse("enter").unwrap();
+    native.simulate_keystrokes("enter");
+    native.simulate_event(gpui_kit::KeyUpEvent { keystroke });
+}
+
 fn arrows(native: &mut VisualTestContext, steps: &[(&str, &str)]) {
     for (key, id) in steps {
         native.simulate_keystrokes(key);

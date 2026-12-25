@@ -24,7 +24,7 @@ fn focus_inside(window: &mut Window, cx: &mut gpui_kit::App, role: Role, name: &
     })
 }
 
-fn focused_node(window: &mut Window, cx: &mut gpui_kit::App) -> Option<(Role, String)> {
+pub(super) fn focused_node(window: &mut Window, cx: &mut gpui_kit::App) -> Option<(Role, String)> {
     let held = crate::shell::layers::tests::holding(window, cx)?;
     let held = held.borrow();
     let name = held.native.label.as_ref().map(ToString::to_string);

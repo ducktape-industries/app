@@ -13,6 +13,7 @@ use ducktape_host::runtime::notify::OpensIn;
 use ducktape_host::session::{KnownNetwork, NetworkAction, Surface};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use noded_client::endpoint::has_address;
 use std::rc::Rc;
 
 const INTRO: Both<&str> = Both::new(
@@ -452,15 +453,20 @@ fn node_row(
             ink,
         )
     });
-    let marked = in_use.then(|| {
-        sans(500, 12.)
-            .text_color(ink.muted)
-            .flex_shrink_0()
-            .child(words(
-                SharedString::from(format!("settings/node/{}/in-use", node.url)),
-                t.says("In use", "사용 중"),
-            ))
-    });
+    let in_use = in_use.then(|| t.says("In use", "사용 중"));
+    let id = format!("settings/node/{}", node.url);
+    let host = Words::as_is(node.host().to_owned());
+    let named = match has_address(&node.url) {
+        true => ink::copyable(id, host, node.url.clone(), ink)
+            .beside(in_use)
+            .into_any_element(),
+        false => {
+            let in_use =
+                in_use.map(|in_use| words(SharedString::from(format!("{id}/in-use")), in_use));
+            let host = words(SharedString::from(id), host);
+            ink::marked(div().min_w_0().truncate().child(host), in_use, ink).into_any_element()
+        }
+    };
     div()
         .flex()
         .items_center()
@@ -469,23 +475,12 @@ fn node_row(
         .border_b_1()
         .border_color(ink.line)
         .child(
-            div()
+            sans(400, 14.)
+                .text_color(ink.ink)
                 .flex_1()
                 .min_w_0()
                 .flex()
-                .items_baseline()
-                .gap(px(8.))
-                .child(
-                    sans(400, 14.)
-                        .text_color(ink.ink)
-                        .min_w_0()
-                        .truncate()
-                        .child(words(
-                            SharedString::from(format!("settings/node/{}", node.url)),
-                            Words::as_is(node.host().to_owned()),
-                        )),
-                )
-                .children(marked),
+                .child(named),
         )
         .children(actions)
 }
@@ -495,19 +490,8 @@ fn name(size: f32, weight: u16, ink: &Ink) -> Div {
 }
 
 fn titled(name: impl IntoElement, current: bool, ink: &Ink, t: Tongue) -> Div {
-    let mark = current.then(|| {
-        sans(500, 12.)
-            .text_color(ink.muted)
-            .flex_shrink_0()
-            .child(words("settings/network/current", t.says("Current", "현재")))
-    });
-    div()
-        .min_w_0()
-        .flex()
-        .items_baseline()
-        .gap(px(8.))
-        .child(name)
-        .children(mark)
+    let current = current.then(|| words("settings/network/current", t.says("Current", "현재")));
+    ink::marked(name, current, ink)
 }
 
 fn section(title: Words, rows: impl IntoIterator<Item = Div>, ink: &Ink) -> Div {

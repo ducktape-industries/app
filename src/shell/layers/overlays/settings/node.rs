@@ -8,6 +8,7 @@ use ducktape_host::contract::Door;
 use ducktape_host::locale::{Both, Tongue, Words};
 use ducktape_host::session::{Down, LocalNodes, LocalNodesShown, NodeRun, StopWhy};
 use gpui_kit::*;
+use noded_client::endpoint::host_of;
 use noded_client::wire::OnRouter;
 use std::path::{Path, PathBuf};
 
@@ -126,7 +127,11 @@ pub(super) fn section(
         .children(detail.map(|detail| {
             let detail = ink::words("settings/node/detail", detail);
             sans(400, 13.).text_color(ink.muted).child(detail)
-        }));
+        }))
+        .children(match run {
+            NodeRun::Running { address, .. } => Some(answers_at(address, ink, t)),
+            _ => None,
+        });
     let line = div()
         .flex()
         .items_center()
@@ -165,6 +170,26 @@ pub(super) fn section(
     }));
     rows.extend(door.map(|door| way_in(door, ink, t)));
     div().flex().flex_col().children(rows)
+}
+
+fn answers_at(address: &str, ink: &Ink, t: Tongue) -> Div {
+    let host = host_of(address);
+    let name = t.says(
+        format!("Copy the address of this computer's node, {host}"),
+        format!("이 컴퓨터의 노드 주소 {host} 복사"),
+    );
+    let host = Words::as_is(host.to_owned());
+    sans(400, 13.)
+        .text_color(ink.muted)
+        .min_w_0()
+        .flex()
+        .items_baseline()
+        .gap(px(6.))
+        .child(div().flex_none().child(ink::words(
+            "settings/node/detail",
+            t.says("Answers at", "주소"),
+        )))
+        .child(ink::copyable("settings/node/address", host, address.to_owned(), ink).named(name))
 }
 
 fn way_in(door: &Door, ink: &Ink, t: Tongue) -> Div {
@@ -275,14 +300,7 @@ fn state(run: &NodeRun, ink: &Ink, t: Tongue) -> (Words, Option<Words>, Hsla) {
             )),
             ink.muted,
         ),
-        NodeRun::Running { address, .. } => {
-            let at = address.trim_start_matches("http://");
-            (
-                t.says("Running", "실행 중"),
-                Some(t.says(format!("Answers at {at}"), format!("{at}에서 응답"))),
-                ink.ink,
-            )
-        }
+        NodeRun::Running { .. } => plain(t.says("Running", "실행 중"), ink.ink),
         NodeRun::Stopping {
             why: StopWhy::Restart,
             ..

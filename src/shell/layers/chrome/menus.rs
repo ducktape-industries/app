@@ -14,6 +14,7 @@ use ducktape_host::locale::{Tongue, Words};
 use ducktape_host::session::{KnownNetwork, Link, NetworkAction, SWITCHER_TAIL, Standing, Surface};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use noded_client::endpoint::has_address;
 
 impl Chrome {
     pub(super) fn node_menu(
@@ -86,7 +87,7 @@ impl Chrome {
             ),
             _ => None,
         };
-        let copy = {
+        let copy = has_address(&states.connected_rpc).then(|| {
             let url = states.connected_rpc.clone();
             self.menu_row(
                 "copy-node",
@@ -94,8 +95,30 @@ impl Chrome {
                 move |cx| crate::shell::spoken::copy(url.clone(), cx),
                 ink,
             )
-        };
-        let body = div()
+        });
+        let actions = (retry.map(|label| {
+            let press = self.on_session(Session::poll_now);
+            self.menu_row("node-retry", label, press, ink)
+        }))
+        .into_iter()
+        .chain(copy)
+        .chain(states.view.map(|view| {
+            let net = self.net.clone();
+            self.menu_row(
+                "node-view",
+                t.says("This node…", "이 노드…"),
+                self.closing(
+                    Overlay::Menu(Popover::Node),
+                    self.on_windows(move |windows, cx| {
+                        windows.open_view(&net, view, Some("here"), cx)
+                    }),
+                ),
+                ink,
+            )
+        }))
+        .chain(self.other_nodes(&states.networks, ink, t))
+        .collect::<Vec<_>>();
+        let facts = div()
             .pb(px(6.))
             .flex()
             .flex_col()
@@ -124,35 +147,28 @@ impl Chrome {
             )
             .children(heard)
             .child(div().h(px(1.)).mb(px(6.)).bg(ink.line))
-            .children(rows)
-            .child(div().h(px(1.)).my(px(6.)).bg(ink.line))
-            .child(
-                div()
+            .children(rows);
+        let body = match actions.is_empty() {
+            true => {
+                let facts = (facts.id("node-facts"))
+                    .control(Role::Group, t.says("Node facts", "노드 정보"))
+                    .focusable()
+                    .tab_stop(true);
+                crate::a11y::focus_shown(facts, ink.ink).into_any_element()
+            }
+            false => {
+                let menu = div()
                     .id("node-actions")
                     .control(Role::Menu, t.says("Node actions", "노드 작업"))
                     .flex()
                     .flex_col()
-                    .children(retry.map(|label| {
-                        let press = self.on_session(Session::poll_now);
-                        self.menu_row("node-retry", label, press, ink)
-                    }))
-                    .child(copy)
-                    .children(states.view.map(|view| {
-                        let net = self.net.clone();
-                        self.menu_row(
-                            "node-view",
-                            t.says("This node…", "이 노드…"),
-                            self.closing(
-                                Overlay::Menu(Popover::Node),
-                                self.on_windows(move |windows, cx| {
-                                    windows.open_view(&net, view, Some("here"), cx)
-                                }),
-                            ),
-                            ink,
-                        )
-                    }))
-                    .children(self.other_nodes(&states.networks, ink, t)),
-            );
+                    .children(actions);
+                facts
+                    .child(div().h(px(1.)).my(px(6.)).bg(ink.line))
+                    .child(menu)
+                    .into_any_element()
+            }
+        };
         self.popover(Popover::Node, 340., body, ink, window, cx)
     }
 

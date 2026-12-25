@@ -767,6 +767,95 @@ fn settings_networks_lists_each_network_and_its_page_offers_each_of_its_nodes(
     find(&away, "Button", "Forget http://127.0.0.1:2");
 }
 
+fn testpond_page(url: &str, cx: &mut TestAppContext) -> (Entity<WindowRoot>, VisualTestContext) {
+    let mut seed = seeds::desk();
+    seed.session.network = "testpond-9".into();
+    seed.session.founded = 9;
+    seed.session.connected_rpc = url.into();
+    let node = crate::backend::RecentEndpoint {
+        url: url.into(),
+        network: "testpond-9".into(),
+        founded: 9,
+        genesis: Some([9; 32]),
+        ..Default::default()
+    };
+    seed.known = ducktape_host::session::KnownState::reached(vec![node]);
+    let networks = Overlay::Settings(SettingsPage::Networks);
+    let (view, mut native) = open((seed, networks), cx);
+    activate(&mut native);
+    super::layers::tests::press("Open testpond-9", &mut native);
+    (view, native)
+}
+
+fn copied(native: &mut VisualTestContext) -> Option<String> {
+    let copied = native.read_from_clipboard().and_then(|item| item.text());
+    native.write_to_clipboard(gpui_kit::ClipboardItem::new_string("before".into()));
+    copied
+}
+
+#[gpui_kit::test]
+fn a_press_on_a_nodes_address_copies_it_and_shows_that_it_did(cx: &mut TestAppContext) {
+    use super::layers::tests::{native as control, press, show};
+    use ducktape_host::session::NodeRun;
+    const URL: &str = "http://127.0.0.1:53244";
+    let (view, mut native) = testpond_page(URL, cx);
+    let nodes = entities(&view, &mut native).common.local_nodes.clone();
+    nodes.update(&mut native, |nodes, cx| {
+        let run = NodeRun::Running {
+            address: URL.into(),
+            refused: None,
+        };
+        nodes.seed("/nodes/9".into(), ("testpond-9".into(), 9), run, cx)
+    });
+    let shown = |native: &mut VisualTestContext| {
+        native.update(draw);
+        native.update(|window, _| window.drawn_as("done-for-a-moment").count())
+    };
+    assert_eq!(shown(&mut native), 0);
+    assert_eq!(told::spoken(&mut native), None);
+    let said = |native: &mut VisualTestContext| told::spoken(native).map(|(_, said)| said);
+    let addresses = [
+        "Copy 127.0.0.1:53244",
+        "Copy the address of this computer's node, 127.0.0.1:53244",
+    ];
+    for (nth, address) in addresses.into_iter().enumerate() {
+        press(address, &mut native);
+        assert_eq!(copied(&mut native).as_deref(), Some(URL), "{address}");
+        assert_eq!(shown(&mut native), nth + 1, "{address}");
+        assert_eq!(said(&mut native).as_deref(), Some("Copied"), "{address}");
+    }
+
+    roving::press_by_key(&mut native, "shell:settings/node/address");
+    assert_eq!(copied(&mut native).as_deref(), Some(URL));
+
+    show(&view, Some(Overlay::Menu(Popover::Node)), &mut native);
+    native.update(|window, cx| {
+        draw(window, cx);
+        let row = control(None, "copy-node", window, cx);
+        ducktape_host::ax::natives::press(&row, "click", window, cx)
+            .unwrap_or_else(|(_, why)| panic!("{why}"));
+    });
+    assert_eq!(copied(&mut native).as_deref(), Some(URL));
+}
+
+#[gpui_kit::test]
+fn a_node_reached_without_an_address_offers_none_to_copy(cx: &mut TestAppContext) {
+    use super::layers::tests::{drawn, named, show};
+    let (view, mut native) = testpond_page("https://ab.cd.invalid", cx);
+    let copies = |native: &mut VisualTestContext| -> Vec<String> {
+        let names = drawn(native).into_iter().map(|(_, name, _)| name);
+        names.filter(|name| name.starts_with("Copy")).collect()
+    };
+    assert_eq!(copies(&mut native), Vec::<String>::new());
+    show(&view, Some(Overlay::Menu(Popover::Node)), &mut native);
+    assert_eq!(copies(&mut native), Vec::<String>::new());
+
+    assert!(!named(&drawn(&mut native), "Node actions"));
+    native.update(draw);
+    let keys = native.update(overlays::focused_node);
+    assert_eq!(keys, Some((gpui_kit::Role::Group, "Node facts".to_owned())));
+}
+
 #[gpui_kit::test]
 fn the_notification_centre_lists_rows_under_the_bell(cx: &mut TestAppContext) {
     use crate::runtime::notify::{CenterHandle, Permission, Settings};

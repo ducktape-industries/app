@@ -5,8 +5,10 @@
 
 use crate::a11y::Control as _;
 use ducktape_host::locale::Words;
+use ducktape_host::motion::FADE;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use std::time::Duration;
 
 /// The canvas's colors for one appearance.
 #[derive(Clone, Copy)]
@@ -367,31 +369,74 @@ pub(super) fn radio_button(
     crate::a11y::keyboard(button, ink.ring(false)).into_any_element()
 }
 
-struct Copied(Option<(SharedString, SharedString)>);
+const DONE_STANDS: Duration = Duration::from_millis(1500);
 
-impl Global for Copied {}
+/// How often a control was pressed to copy, known for as long as the control is drawn.
+pub(super) struct Copies(Entity<u64>);
 
+impl Copies {
+    pub(super) fn of(id: &SharedString, window: &mut Window, cx: &mut App) -> Self {
+        Self(window.use_keyed_state(id.clone(), cx, |_, _| 0))
+    }
+
+    pub(super) fn times(&self, cx: &App) -> u64 {
+        *self.0.read(cx)
+    }
+
+    pub(super) fn copy(&self, text: String, cx: &mut App) {
+        super::spoken::copy(text, cx);
+        self.0.update(cx, |times, cx| {
+            *times += 1;
+            cx.notify()
+        });
+    }
+}
+
+pub(super) fn done_for_a_moment(times: u64, done: Div, rests: Div) -> Div {
+    let place = div().relative().flex_none();
+    if times == 0 {
+        return place.child(rests);
+    }
+    let legs = || {
+        let stands = Animation::new(DONE_STANDS).with_steps(1).essential();
+        let goes = Animation::new(FADE.duration).with_easing(ease_in_out);
+        vec![stands, goes]
+    };
+    let gone = |leg: usize, now: f32| match leg {
+        0 => 0.,
+        _ => now,
+    };
+    let rests = rests.with_animations(("rests", times), legs(), move |rests, leg, now| {
+        rests.opacity(gone(leg, now))
+    });
+    let done = done
+        .debug_selector(|| "done-for-a-moment".to_owned())
+        .absolute()
+        .inset_0()
+        .with_animations(("done", times), legs(), move |done, leg, now| {
+            done.opacity(1. - gone(leg, now))
+        });
+    place.child(rests).child(done)
+}
+
+/// A button that copies a text made as it is pressed.
 #[derive(IntoElement)]
 pub(super) struct CopyButton {
     id: SharedString,
     label: Words,
     name: Option<Words>,
-    mark: SharedString,
     text: Box<dyn Fn(&App) -> String>,
     ink: Ink,
 }
 
-/// A copy button whose text is made as it is pressed; it says Copied until something else is.
 pub(super) fn copy_button_of(
     id: impl Into<SharedString>,
     label: Words,
     text: impl Fn(&App) -> String + 'static,
     ink: &Ink,
 ) -> CopyButton {
-    let id = id.into();
     CopyButton {
-        mark: id.clone(),
-        id,
+        id: id.into(),
         label,
         name: None,
         text: Box::new(text),
@@ -406,14 +451,7 @@ pub(super) fn copy_button(
     ink: &Ink,
 ) -> CopyButton {
     let text = text.into();
-    CopyButton {
-        id: id.into(),
-        label,
-        name: None,
-        mark: text.clone(),
-        text: Box::new(move |_| text.to_string()),
-        ink: *ink,
-    }
+    copy_button_of(id, label, move |_| text.to_string(), ink)
 }
 
 impl CopyButton {
@@ -424,41 +462,139 @@ impl CopyButton {
             ..self
         }
     }
-
-    fn said(&self, cx: &App) -> (Words, Words) {
-        let copied = cx
-            .try_global::<Copied>()
-            .and_then(|copied| copied.0.as_ref());
-        let name = self.name.as_ref().unwrap_or(&self.label);
-        match copied == Some(&(self.id.clone(), self.mark.clone())) {
-            true => {
-                let copied = ducktape_host::locale::says(cx, "Copied", "복사됨");
-                (copied.clone(), copied)
-            }
-            false => (self.label.clone(), name.clone()),
-        }
-    }
 }
 
 impl RenderOnce for CopyButton {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let (said, name) = self.said(cx);
-        let copied = (self.id.clone(), self.mark);
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let copies = Copies::of(&self.id, window, cx);
+        let copied = ducktape_host::locale::says(cx, "Copied", "복사됨");
+        let room = div().h_0().overflow_hidden().invisible();
+        let done = crate::a11y::said_otherwise(div().flex().justify_center().child(copied.clone()));
+        let said = done_for_a_moment(
+            copies.times(cx),
+            div().child(done),
+            div().child(self.label.clone()),
+        )
+        .flex()
+        .flex_col()
+        .items_center()
+        .child(room.child(copied));
         let text = self.text;
         button_named(
             self.id,
             said,
-            name,
+            self.name.unwrap_or(self.label),
             Kind::Small,
-            move |cx| {
-                let text = text(cx);
-                super::spoken::copy(text, cx);
-                cx.set_global(Copied(Some(copied.clone())));
-                cx.refresh_windows();
-            },
+            move |cx| copies.copy(text(cx), cx),
             &self.ink,
         )
     }
+}
+
+/// A value read where it stands and copied whole by a press on it, in the type around it.
+#[derive(IntoElement)]
+pub(super) struct Copyable {
+    id: SharedString,
+    shown: Words,
+    name: Option<Words>,
+    beside: Option<Words>,
+    text: SharedString,
+    ink: Ink,
+}
+
+pub(super) fn copyable(
+    id: impl Into<SharedString>,
+    shown: Words,
+    text: impl Into<SharedString>,
+    ink: &Ink,
+) -> Copyable {
+    Copyable {
+        id: id.into(),
+        shown,
+        name: None,
+        beside: None,
+        text: text.into(),
+        ink: *ink,
+    }
+}
+
+impl Copyable {
+    pub(super) fn named(self, name: Words) -> Self {
+        Self {
+            name: Some(name),
+            ..self
+        }
+    }
+
+    pub(super) fn beside(self, said: Option<Words>) -> Self {
+        Self {
+            beside: said,
+            ..self
+        }
+    }
+}
+
+impl RenderOnce for Copyable {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let Self {
+            id,
+            shown,
+            name,
+            beside,
+            text,
+            ink,
+        } = self;
+        let copies = Copies::of(&id, window, cx);
+        let name = name.unwrap_or_else(|| {
+            ducktape_host::locale::says(cx, format!("Copy {shown}"), format!("{shown} 복사"))
+        });
+        let glyph = |path, lit| on_the_line(icon(path, lit).size(px(14.)));
+        let mark = done_for_a_moment(
+            copies.times(cx),
+            glyph("icons/check.svg", ink.ok),
+            glyph("icons/copy.svg", ink.muted),
+        );
+        let hover = ink.surface;
+        let value = reaching(div())
+            .id(id)
+            .control(Role::Button, name)
+            .when_some(beside.clone(), |value, said| value.aria_description(said))
+            .min_w_0()
+            .px(px(4.))
+            .mx(px(-4.))
+            .flex()
+            .items_baseline()
+            .gap(px(8.))
+            .cursor_pointer()
+            .hover(move |style| style.bg(hover))
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                copies.copy(text.to_string(), cx)
+            })
+            .child(marked(
+                div().min_w_0().truncate().child(shown),
+                beside,
+                &ink,
+            ))
+            .child(mark);
+        crate::a11y::keyboard(value, ink.ring(false))
+    }
+}
+
+pub(super) fn marked(name: impl IntoElement, mark: Option<impl IntoElement>, ink: &Ink) -> Div {
+    let mark = mark.map(|mark| {
+        sans(500, 12.)
+            .text_color(ink.muted)
+            .flex_shrink_0()
+            .child(mark)
+    });
+    div()
+        .min_w_0()
+        .flex()
+        .items_baseline()
+        .gap(px(8.))
+        .child(name)
+        .children(mark)
 }
 
 pub(super) fn drawn(
@@ -762,9 +898,9 @@ mod tests {
         }
     }
 
-    struct Copies;
+    struct CopyButtons;
 
-    impl gpui_kit::Render for Copies {
+    impl gpui_kit::Render for CopyButtons {
         fn render(
             &mut self,
             _: &mut gpui_kit::Window,
@@ -772,62 +908,57 @@ mod tests {
         ) -> impl gpui_kit::IntoElement {
             use gpui_kit::ParentElement as _;
             let ink = Ink::of(design::Look::default(), false);
+            let button = |id: &'static str, label: &'static str, text: &'static str| {
+                super::copy_button(id, Words::as_is(label), text, &ink)
+            };
             gpui_kit::div()
                 .flex()
                 .flex_col()
-                .child(super::copy_button(
-                    "socket",
-                    Words::as_is("Copy"),
-                    "/run/ducktape.sock",
-                    &ink,
-                ))
-                .child(super::copy_button(
-                    "guide",
-                    Words::as_is("Copy instructions"),
-                    "Run the agent",
-                    &ink,
-                ))
+                .child(button("socket", "Copy", "/run/ducktape.sock"))
+                .child(button("guide", "Copy instructions", "Run the agent"))
         }
     }
 
     #[gpui_kit::test]
-    fn a_copy_button_says_copied_until_something_else_is_copied(cx: &mut gpui_kit::TestAppContext) {
-        use gpui_kit::{Modifiers, MouseButton, point, px};
-        cx.update(gpui_kit::init);
-        let window = cx.open_window(gpui_kit::size(px(400.), px(200.)), |_, _| Copies);
+    fn a_copy_button_says_copied_for_a_moment_at_every_press(cx: &mut gpui_kit::TestAppContext) {
+        use crate::shell::layers::tests::{frame, press};
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            ducktape_host::ax::natives::serve(cx);
+        });
+        let size = gpui_kit::size(gpui_kit::px(400.), gpui_kit::px(200.));
+        let window = cx.open_window(size, |_, _| CopyButtons);
         let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
-        let ink = Ink::of(design::Look::default(), false);
-        let said = |native: &mut gpui_kit::VisualTestContext, id, label: &'static str, text| {
-            native.update(|_, cx| {
-                super::copy_button(id, Words::as_is(label), text, &ink)
-                    .said(cx)
-                    .0
-                    .to_string()
+        let words = |native: &mut gpui_kit::VisualTestContext| -> Vec<String> {
+            frame(native);
+            frame(native);
+            native.update(|window, _| {
+                let words = window.painted_words().map(|(words, _)| words.to_string());
+                words.collect()
             })
         };
-        let press = |native: &mut gpui_kit::VisualTestContext, y: f32| {
-            let at = point(px(6.), px(y));
-            native.simulate_mouse_move(at, None::<MouseButton>, Modifiers::none());
-            native.simulate_click(at, Modifiers::none());
-        };
-        let socket = "/run/ducktape.sock";
-        assert_eq!(said(&mut native, "socket", "Copy", socket), "Copy");
-        press(&mut native, 10.);
-        let copied = native.read_from_clipboard().and_then(|item| item.text());
-        assert_eq!(copied.as_deref(), Some(socket));
-        assert_eq!(said(&mut native, "socket", "Copy", socket), "Copied");
-        assert_eq!(
-            said(&mut native, "socket", "Copy", "/run/other.sock"),
-            "Copy",
-            "a new text reads its label again"
-        );
-        press(&mut native, 50.);
-        let guide = "Run the agent";
-        assert_eq!(
-            said(&mut native, "guide", "Copy instructions", guide),
-            "Copied"
-        );
-        assert_eq!(said(&mut native, "socket", "Copy", socket), "Copy");
+        for less_motion in [false, true] {
+            native.update(|_, cx| cx.set_reduce_motion(less_motion));
+            assert_eq!(words(&mut native), ["Copy", "Copy instructions"]);
+            for (pressed, text, says) in [
+                (
+                    "Copy",
+                    "/run/ducktape.sock",
+                    ["Copied", "Copy instructions"],
+                ),
+                ("Copy instructions", "Run the agent", ["Copy", "Copied"]),
+                ("Copy instructions", "Run the agent", ["Copy", "Copied"]),
+            ] {
+                press(pressed, &mut native);
+                let copied = native.read_from_clipboard().and_then(|item| item.text());
+                assert_eq!(copied.as_deref(), Some(text));
+                assert_eq!(words(&mut native), says);
+                native.executor().advance_clock(super::DONE_STANDS);
+                words(&mut native);
+                native.executor().advance_clock(super::FADE.duration * 2);
+                assert_eq!(words(&mut native), ["Copy", "Copy instructions"]);
+            }
+        }
     }
 
     /// WCAG 2.2's contrast ratio of two opaque colors.
