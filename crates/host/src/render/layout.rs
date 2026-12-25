@@ -173,7 +173,8 @@ impl ViewTree {
                 element = element.track_focus(&handle);
             }
             // the node claims: the scroller around it is brought to it
-            if interactivity.aria.active_descendant {
+            let is_brought = interactivity.aria.active_descendant && self.claim_is_shown(window);
+            if is_brought {
                 element = match style.overflow.y == Some(Overflow::Scroll) {
                     true => element.child(over_padding(&style.padding, self.reveals(&path, cx))),
                     false => element.child(self.reveals(&path, cx)),

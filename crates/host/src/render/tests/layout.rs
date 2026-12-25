@@ -491,6 +491,103 @@ fn a_claimed_row_below_the_fold_is_scrolled_into_view(cx: &mut gpui_kit::TestApp
     );
 }
 
+fn page_over_a_line() -> wire::Node {
+    let places = (0..3).map(|n| {
+        let mut place = container_with_style(
+            &format!("place-{n}"),
+            div().size(px(40.)).flex_shrink_0().style().clone(),
+            [],
+        );
+        if let wire::Node::Container(view_wire::ContainerNode { interactivity, .. }) = &mut place {
+            let interactivity = interactivity.get_or_insert_default();
+            interactivity.role = Some(gpui_kit::Role::ListBoxOption);
+            interactivity.aria.label = Some(format!("Place {n}").into());
+            interactivity.aria.selected = Some(n == 2);
+            interactivity.aria.active_descendant = n == 2;
+        }
+        place
+    });
+    let style = div().flex().flex_shrink_0().style().clone();
+    let mut line = container_with_style("line", style, places);
+    if let wire::Node::Container(view_wire::ContainerNode { interactivity, .. }) = &mut line {
+        let interactivity = interactivity.get_or_insert_default();
+        interactivity.role = Some(gpui_kit::Role::ListBox);
+        interactivity.aria.label = Some("Places".into());
+        interactivity.aria.orientation = Some(gpui_kit::accesskit::Orientation::Horizontal);
+        interactivity.focusable = true;
+        interactivity.tab_stop = Some(true);
+    }
+    let above = div().h(px(300.)).flex_shrink_0().style().clone();
+    let mut style = div()
+        .flex()
+        .flex_col()
+        .w(px(200.))
+        .h(px(100.))
+        .style()
+        .clone();
+    style.overflow.y = Some(gpui_kit::Overflow::Scroll);
+    container_with_style(
+        "page",
+        style,
+        [container_with_style("above", above, []), line],
+    )
+}
+
+#[gpui_kit::test]
+fn a_page_goes_to_a_place_along_a_line_only_once_the_line_has_the_keys(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    let window = cx.open_window(size(px(300.), px(200.)), |_, _| {
+        ViewTree::new(page_over_a_line())
+    });
+    let tree = window.root(cx).unwrap();
+    let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+    let stands = |native: &mut gpui_kit::VisualTestContext| {
+        native.update(|window, cx| {
+            for _ in 0..3 {
+                crate::render::draw_frame(window, cx);
+            }
+            tree.read_with(cx, |tree, _| {
+                f32::from(tree.scrolls[&vec![named_id("page")]].handle.offset().y)
+            })
+        })
+    };
+    let to_the_line = |native: &mut gpui_kit::VisualTestContext| {
+        native.update(|window, cx| {
+            tree.update(cx, |tree, cx| {
+                let target = vec![named_id("page"), named_id("line")];
+                tree.execute_widget_command(wire::WidgetCommand::Focus { target }, window, cx)
+                    .unwrap();
+            })
+        })
+    };
+    assert_eq!(stands(&mut native), 0., "it opens at its top");
+    to_the_line(&mut native);
+    assert_eq!(
+        stands(&mut native),
+        -240.,
+        "the place (300..340) sits on the bottom edge"
+    );
+    native.update(|window, cx| window.blur(cx));
+    tree.read_with(&native, |tree, _| {
+        tree.scrolls[&vec![named_id("page")]]
+            .handle
+            .set_offset(gpui_kit::point(px(0.), px(0.)))
+    });
+    assert_eq!(
+        stands(&mut native),
+        0.,
+        "a line without the keys leaves the page be"
+    );
+    to_the_line(&mut native);
+    assert_eq!(
+        stands(&mut native),
+        -240.,
+        "the keys are back, and so is the page"
+    );
+}
+
 #[gpui_kit::test]
 fn a_sideways_scroller_draws_a_bar_that_drags_it_sideways(cx: &mut gpui_kit::TestAppContext) {
     cx.update(gpui_kit::init);

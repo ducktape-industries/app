@@ -5,6 +5,7 @@
 //! Image, Svg, UniformList, List, ResizeHandle). `ViewTree::presentation` also lives
 //! here for now, though it is not accessibility: it is the native state
 //! carried across a view generation (see its doc).
+use super::boundary::Composite;
 use super::*;
 
 /// What one wire node is to assistive technology: the role it plays, the
@@ -220,16 +221,31 @@ impl ViewTree {
             }
             None => return,
         };
-        self.owned().composites.push((path, handle));
+        let along_a_line =
+            interactivity.aria.orientation == Some(gpui_kit::accesskit::Orientation::Horizontal);
+        self.owned().composites.push(Composite {
+            at: path,
+            handle,
+            along_a_line,
+        });
+    }
+
+    fn composite_around(&self) -> Option<Composite> {
+        let path = &self.authored_path;
+        (self.holds().iter())
+            .flat_map(|owned| owned.borrow().composites.clone())
+            .filter(|composite| path.starts_with(&composite.at))
+            .max_by_key(|composite| composite.at.len())
     }
 
     fn claim_counts(&self, window: &Window) -> bool {
-        let path = &self.authored_path;
-        let owner = (self.holds().iter())
-            .flat_map(|owned| owned.borrow().composites.clone())
-            .filter(|(at, _)| path.starts_with(at))
-            .max_by_key(|(at, _)| at.len());
-        owner.is_none_or(|(_, handle)| handle.is_focused(window))
+        self.composite_around()
+            .is_none_or(|composite| composite.handle.is_focused(window))
+    }
+
+    pub(super) fn claim_is_shown(&self, window: &Window) -> bool {
+        self.composite_around()
+            .is_none_or(|composite| !composite.along_a_line || composite.handle.is_focused(window))
     }
 }
 
@@ -344,7 +360,8 @@ impl ViewTree {
                 #[cfg(test)]
                 self.claimed.push(self.authored_path.clone());
             }
-            if node.identity().is_some() {
+            let is_brought = node.identity().is_some() && self.claim_is_shown(window);
+            if is_brought {
                 let path = self.authored_path.clone();
                 self.owned().claims.insert(path);
             }

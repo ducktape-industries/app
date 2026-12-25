@@ -48,6 +48,14 @@ pub(super) struct Follows {
     pub(super) share: f32,
 }
 
+/// A node that takes the keys for the rows inside it.
+#[derive(Clone)]
+pub(super) struct Composite {
+    pub(super) at: AuthoredPath,
+    pub(super) handle: FocusHandle,
+    pub(super) along_a_line: bool,
+}
+
 /// What an owner's drawing holds of its tree's state, for as long as gpui keeps the drawing.
 #[derive(Default)]
 pub(super) struct Owned {
@@ -55,7 +63,7 @@ pub(super) struct Owned {
     pub(super) played: super::moving::Played,
     pub(super) links: HashSet<AuthoredPath>,
     pub(super) claims: HashSet<AuthoredPath>,
-    pub(super) composites: Vec<(AuthoredPath, FocusHandle)>,
+    pub(super) composites: Vec<Composite>,
     pub(super) consumers: Vec<super::interactivity::Consumer>,
     pub(super) pictures: HashSet<u64>,
     pub(super) code: HashSet<super::code::Key>,
