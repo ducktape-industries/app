@@ -46,6 +46,7 @@ pub struct WebPlatform {
     cursor_visible: Rc<Cell<bool>>,
     last_cursor_css: Rc<Cell<&'static str>>,
     gestures: Rc<WebGestures>,
+    reader: crate::a11y::ScreenReader,
     _cursor_restore_listeners: Vec<EventListenerHandle>,
     accessibility_preferences_listeners: RefCell<Vec<EventListenerHandle>>,
 }
@@ -216,6 +217,7 @@ impl WebPlatform {
             cursor_visible,
             last_cursor_css,
             gestures,
+            reader: Default::default(),
             _cursor_restore_listeners: cursor_restore_listeners,
             accessibility_preferences_listeners: RefCell::default(),
         }
@@ -232,6 +234,10 @@ impl WebPlatform {
         user_agent: &str,
     ) -> anyhow::Result<FetchHttpClient> {
         FetchHttpClient::with_user_agent(self.foreground_executor.to_send(), user_agent)
+    }
+
+    pub fn screen_reader(&self) -> crate::a11y::ScreenReader {
+        self.reader.clone()
     }
 
     pub fn on_graphics_unavailable(&self, told: impl FnOnce(&anyhow::Error) + 'static) {
@@ -447,6 +453,7 @@ impl Platform for WebPlatform {
             self.browser_window.clone(),
             self.window_lifecycle.clone(),
             self.active_window.clone(),
+            self.reader.clone(),
         );
         match window {
             Ok(window) => {

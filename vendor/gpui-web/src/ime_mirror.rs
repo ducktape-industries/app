@@ -182,6 +182,12 @@ impl ImeMirror {
         self.element.as_ref()
     }
 
+    /// The element, for what is said of it to a screen reader and for its focus. What it holds is this
+    /// module's alone to write.
+    pub(crate) fn element(&self) -> &web_sys::HtmlElement {
+        self.element.as_ref()
+    }
+
     pub(crate) fn focus(&self) {
         Self::focus_element(&self.element);
     }

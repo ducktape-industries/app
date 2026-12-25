@@ -108,13 +108,21 @@ AX-115 is held nowhere: a field with a visible caption that is not its label wou
 
 ### 1.4 What VoiceOver on the iPhone needs of a screen
 
-The iPhone's adapter is ours (`vendor/accesskit-ios`, wired in `vendor/gpui-ios/src/ios/accessibility.rs`): it makes UIKit's elements out of the same tree, by the rules in its `src/elements.rs`. Three of them ask something of whoever draws a screen, on the phone or in a view:
+The iPhone's adapter is ours (`vendor/accesskit-ios`, wired in `vendor/gpui-ios/src/ios/accessibility.rs`): it makes UIKit's elements out of the same tree, by the rules in `vendor/accesskit-ios/src/elements.rs`. Three of them ask something of whoever draws a screen, on the phone or in a view:
 
 - **A screen has a title, and the title is a `Heading`.** The phone has no windows to name, so the first heading is what tells VoiceOver that another screen is here: it says the title and starts reading there. A screen without one comes in silence. A page that slides in, a sheet and a dialog are each a screen.
 - **What is leaving is hidden.** A page that slides off, a sheet going down and a node playing its exit are drawn for a moment beside what replaced them. Whoever draws them so wraps them in `a11y::leaving` (`crates/host/src/a11y.rs`), or the reader meets two titles, takes neither for a new screen, and can press what is gone. The host does it for every view (`render::tests::leaving`) and the phone's shell for its own screens, tabs, sheets, alert, networks drawer and notices (`shell::tests::leaving`).
 - **A thing that is pressed says so by its role.** A node with the role of a place (`Dialog`, `List`, `Toolbar`, `Region`) is one the reader goes into, whatever it listens to: a sheet's panel takes presses only so that its scrim does not. Any other node that listens for a click, a `Button` or a bare one, is one element, with the plain words in it as its name; what is pressable inside it stands as an element of its own after it.
 
 A `description` is said right after the name, and the two-finger scrub is the Escape key, then the phone's own Back.
+
+### 1.5 What a screen reader in a browser needs of a screen
+
+A browser's adapter is ours too (`crates/a11y-web`, whose README has its rules): it keeps the tree on the page as elements with ARIA's roles. Three of ARIA's own rules ask something of whoever draws a screen:
+
+- **A control is heard by its name alone.** What stands in a button, a tab or a row of a list is told of to nobody, so what a person must know to press it is in its name or its `description`.
+- **A person jumps from heading to heading.** A screen's title and each part's title are `Heading`s, with their `level`.
+- **A press on what a control holds is a control of its own.** A row that holds a button is two stops for a reader, the row and the button, and each needs a name that says which row it is of.
 
 ## 2. Coverage
 

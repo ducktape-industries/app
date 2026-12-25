@@ -189,6 +189,7 @@ async fn boot() {
             gpui_kit::web::CanvasFontFallback::EmojiAndCjk,
         ),
     );
+    let reader = platform.screen_reader();
     platform.on_graphics_unavailable(|error| show_stopped(&format!("{error:#}")));
     let http = Arc::new(platform.fetch_http_client());
     let platform = ducktape_host::platform::wrap(platform);
@@ -200,8 +201,8 @@ async fn boot() {
         Shell::Desk => application.with_assets(crate::icons::PageIcons),
     };
     let os = crate::os::WebOs::new(disk, shell);
-    let handle =
-        application.run_embedded(move |cx: &mut App| launch(node, path, os, setup, shell, cx));
+    let handle = application
+        .run_embedded(move |cx: &mut App| launch(node, path, os, setup, shell, reader, cx));
     APP.with(|app| *app.borrow_mut() = Some(handle));
 }
 
@@ -237,6 +238,7 @@ fn launch(
     os: crate::os::WebOs,
     setup: Option<String>,
     shell: Shell,
+    reader: gpui_kit::web::ScreenReader,
     cx: &mut App,
 ) {
     gpui_kit::init(cx);
@@ -256,6 +258,7 @@ fn launch(
     ducktape_host::theme::configure_native_theme(cx);
     let os: Arc<dyn OsServices> = Arc::new(os);
     ducktape_host::contract::install(os.clone());
+    crate::reader::offer(reader);
     let links = opened_by(&path);
     let node =
         node.or_else(|| crate::node::reached_before(&links, &ducktape_host::backend::networks()));

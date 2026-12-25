@@ -14,7 +14,7 @@ edition = "2024"
 name = "gpui_platform_web"
 version = "0.3.0"
 build = false
-publish = true
+publish = false
 autolib = false
 autobins = false
 autoexamples = false
@@ -60,6 +60,9 @@ features = [
     "const_new",
 ]
 
+[target.'cfg(target_family = "wasm")'.dependencies.accesskit]
+version = "0.24.0"
+
 [target.'cfg(target_family = "wasm")'.dependencies.anyhow]
 version = "1.0.86"
 
@@ -69,6 +72,9 @@ default-features = false
 
 [target.'cfg(target_family = "wasm")'.dependencies.console_error_panic_hook]
 version = "0.1.7"
+
+[target.'cfg(target_family = "wasm")'.dependencies.ducktape-a11y-web]
+path = "../../crates/a11y-web"
 
 [target.'cfg(target_family = "wasm")'.dependencies.futures]
 version = "0.3.34"

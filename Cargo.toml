@@ -32,7 +32,7 @@ resolver = "2"
 # renderer, and dev-dependencies the published manifest dropped) and `gpui` (as a member every
 # optional feature it has would resolve, its hot reload's and stacker's crates with them), nor `gpui-macros` and
 # `gpui-pre-macros` (the published manifests drop the gpui their tests need).
-members = ["crates/phone", "crates/wake-extension", "crates/host-jsc", "crates/host-web", "crates/artifact-fence", "crates/web-shell", "crates/wake-web", "crates/found", "vendor/*"]
+members = ["crates/a11y-web", "crates/phone", "crates/wake-extension", "crates/host-jsc", "crates/host-web", "crates/artifact-fence", "crates/web-shell", "crates/wake-web", "crates/found", "vendor/*"]
 exclude = ["vendor/gpui", "vendor/gpui-macros", "vendor/gpui-pre-macros", "vendor/gpui-web", "vendor/gpui-wgpu", "vendor/sysinfo"]
 
 [workspace.package]

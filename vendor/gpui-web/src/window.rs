@@ -1,3 +1,4 @@
+use crate::a11y::{ScreenReader, WebA11y};
 use crate::display::WebDisplay;
 use crate::events::{
     ClickState, EventListenerHandle, TouchIds, WebEventListeners, is_mac_platform,
@@ -10,10 +11,10 @@ use std::sync::Arc;
 use std::{cell::Cell, cell::RefCell, rc::Rc};
 
 use gpui::{
-    AnyWindowHandle, Bounds, Capslock, Decorations, DevicePixels, DispatchEventResult,
-    FrameRequestSource, GpuSpecs, KeptKey, KeyDownEvent, Modifiers, MouseButton, Pixels,
-    PlatformAtlas, PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow, Point,
-    PromptButton, PromptLevel, RequestFrameOptions, ResizeEdge, Scene, Size,
+    A11yCallbacks, AnyWindowHandle, Bounds, Capslock, Decorations, DevicePixels,
+    DispatchEventResult, FrameRequestSource, GpuSpecs, KeptKey, KeyDownEvent, Modifiers,
+    MouseButton, Pixels, PlatformAtlas, PlatformDisplay, PlatformInput, PlatformInputHandler,
+    PlatformWindow, Point, PromptButton, PromptLevel, RequestFrameOptions, ResizeEdge, Scene, Size,
     TextInputConfiguration, TextInputStateChange, WindowAppearance, WindowBackgroundAppearance,
     WindowBounds, WindowControlArea, WindowControls, WindowDecorations, WindowInsets, WindowParams,
     WindowVisibility, px,
@@ -58,6 +59,7 @@ pub(crate) struct WebWindowInner {
     pub(crate) browser_window: web_sys::Window,
     pub(crate) canvas: web_sys::HtmlCanvasElement,
     pub(crate) ime_mirror: ImeMirror,
+    pub(crate) a11y: WebA11y,
     pub(crate) viewport: RefCell<WebViewport>,
     pub(crate) has_device_pixel_support: bool,
     pub(crate) is_mac: bool,
@@ -98,6 +100,7 @@ pub struct WebWindow {
     display: Rc<dyn PlatformDisplay>,
     lifecycle: Rc<Cell<WebWindowLifecycle>>,
     active_window: Rc<RefCell<Option<AnyWindowHandle>>>,
+    reader: ScreenReader,
     _raf_closure: Closure<dyn FnMut()>,
     _resize_observer: Option<web_sys::ResizeObserver>,
     _resize_observer_closure: Closure<dyn FnMut(js_sys::Array)>,
@@ -153,6 +156,7 @@ impl WebWindow {
         browser_window: web_sys::Window,
         lifecycle: Rc<Cell<WebWindowLifecycle>>,
         active_window: Rc<RefCell<Option<AnyWindowHandle>>>,
+        reader: ScreenReader,
     ) -> anyhow::Result<Self> {
         let document = browser_window
             .document()
@@ -179,6 +183,7 @@ impl WebWindow {
             .flatten()
             .is_some_and(|query| query.matches());
         let ime_mirror = ImeMirror::new(&document, &body, touch_input)?;
+        let a11y = WebA11y::new(&canvas)?;
         let mut viewport = WebViewport::new(&document)?;
         viewport.update(&browser_window, &canvas)?;
 
@@ -212,6 +217,7 @@ impl WebWindow {
             browser_window,
             canvas,
             ime_mirror,
+            a11y,
             viewport: RefCell::new(viewport),
             has_device_pixel_support,
             is_mac,
@@ -232,6 +238,8 @@ impl WebWindow {
             raf_id: Cell::new(None),
             raf_function: RefCell::new(None),
         });
+
+        reader.reads(&inner);
 
         let raf_closure = inner.create_raf_closure();
         inner.wake_frame_loop();
@@ -272,6 +280,7 @@ impl WebWindow {
             display,
             lifecycle,
             active_window,
+            reader,
             _raf_closure: raf_closure,
             _resize_observer: resize_observer,
             _resize_observer_closure: resize_observer_closure,
@@ -397,6 +406,17 @@ impl WebWindow {
                 },
             );
         })
+    }
+}
+
+impl WebWindow {
+    fn tell_whether_it_types(&self, change: TextInputStateChange) {
+        let types = match change {
+            TextInputStateChange::FocusGained => true,
+            TextInputStateChange::FocusLost => false,
+            TextInputStateChange::SelectionChanged | TextInputStateChange::ContentChanged => return,
+        };
+        self.inner.with_a11y(|adapter| adapter.set_typing(types));
     }
 }
 
@@ -629,6 +649,7 @@ impl Drop for WebWindow {
 
         let canvas: &web_sys::Element = self.inner.canvas.as_ref();
         canvas.remove();
+        self.inner.a11y.remove();
         self.inner.ime_mirror.remove();
         self.active_window.borrow_mut().take();
         self.lifecycle.set(WebWindowLifecycle::Closed);
@@ -817,7 +838,7 @@ impl PlatformWindow for WebWindow {
                     && inner.state.borrow().is_active
                 {
                     inner.suppress_focus_status_events.set(true);
-                    inner.ime_mirror.focus();
+                    inner.focus_keyboard();
                     inner.suppress_focus_status_events.set(false);
                 }
             }
@@ -847,6 +868,14 @@ impl PlatformWindow for WebWindow {
         self.inner.viewport.borrow().insets.clone()
     }
 
+    fn a11y_init(&self, callbacks: A11yCallbacks) {
+        self.inner.init_a11y(callbacks, &self.reader);
+    }
+
+    fn a11y_tree_update(&self, tree_update: accesskit::TreeUpdate) {
+        self.inner.with_a11y(|adapter| adapter.update(tree_update));
+    }
+
     fn text_input_state_changed(&self, change: TextInputStateChange) {
         // React to editability transitions, not each frame: manually dismissing
         // the keyboard must remain effective until another editing gesture.
@@ -859,6 +888,7 @@ impl PlatformWindow for WebWindow {
                 TextInputStateChange::FocusLost => self.hide_soft_keyboard(),
                 TextInputStateChange::SelectionChanged | TextInputStateChange::ContentChanged => {}
             }
+            self.tell_whether_it_types(change);
             return;
         }
         match change {
@@ -873,6 +903,7 @@ impl PlatformWindow for WebWindow {
             }
             TextInputStateChange::SelectionChanged | TextInputStateChange::ContentChanged => {}
         }
+        self.tell_whether_it_types(change);
     }
 
     fn prompt(

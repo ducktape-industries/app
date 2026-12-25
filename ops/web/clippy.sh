@@ -10,9 +10,9 @@ lint() {
   # shellcheck disable=SC2086
   ${CARGO_CLIPPY:-cargo} clippy --locked --keep-going --target wasm32-unknown-unknown "$@" -- -D warnings || failed=1
 }
-lint -p ducktape-rt -p noded-client -p view-runner -p ducktape-host-web -p ducktape-push -p ducktape-wake-web
+lint -p ducktape-rt -p noded-client -p view-runner -p ducktape-host-web -p ducktape-push -p ducktape-wake-web -p ducktape-a11y-web
 export NODED_FAKE=none
-lint -p ducktape-host-web -p ducktape-web-store -p ducktape-rt -p noded-client --tests
+lint -p ducktape-host-web -p ducktape-web-store -p ducktape-rt -p noded-client -p ducktape-a11y-web --tests
 unset NODED_FAKE
 lint -p ducktape-host --no-default-features --features ui
 lint -p ducktape-web-shell --all-targets

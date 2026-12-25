@@ -253,6 +253,7 @@ impl OsServices for WebOs {
         if let Some(root) = root {
             let _ = root.set_attribute("lang", tongue.tag());
         }
+        crate::reader::speak();
     }
 
     fn tongue(&self) -> Tongue {

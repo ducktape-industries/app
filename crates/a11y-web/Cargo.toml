@@ -1,0 +1,24 @@
+# ducktape-a11y-web: AccessKit's adapter for a browser page. It keeps, over the canvas gpui draws on, one element for
+# each thing of the window's accessibility tree, so a screen reader reads, moves through and presses the window as it
+# does any page. `vendor/gpui-web` runs it, as gpui's Linux and macOS platforms run AccessKit's own adapters. It knows no
+# gpui. What the page holds is worked out natively (`page`), and the browser's half (`dom`) writes it.
+
+[package]
+name = "ducktape-a11y-web"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+accesskit = "0.24"
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+wasm-bindgen = "0.2"
+web-sys = { version = "0.3", features = ["CssStyleDeclaration", "Document", "DomRect", "Element", "Event", "EventTarget", "FocusOptions", "HtmlElement", "MouseEvent", "Node", "PointerEvent", "Window", "console"] }
+
+[target.'cfg(target_family = "wasm")'.dev-dependencies]
+js-sys = "0.3"
+wasm-bindgen-futures = "0.4"
+wasm-bindgen-test = "=0.3.78"
+web-sys = { version = "0.3", features = ["HtmlCollection", "HtmlTextAreaElement", "MouseEventInit", "PointerEventInit"] }

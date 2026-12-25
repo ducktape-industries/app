@@ -8,6 +8,8 @@ pub mod canvas_fallback;
 pub use canvas_fallback::CanvasFontFallback;
 
 #[cfg(target_family = "wasm")]
+mod a11y;
+#[cfg(target_family = "wasm")]
 mod canvas_text;
 #[cfg(target_family = "wasm")]
 mod dispatcher;
@@ -36,6 +38,8 @@ mod viewport;
 #[cfg(target_family = "wasm")]
 mod window;
 
+#[cfg(target_family = "wasm")]
+pub use a11y::ScreenReader;
 #[cfg(target_family = "wasm")]
 pub use dispatcher::WebDispatcher;
 #[cfg(target_family = "wasm")]

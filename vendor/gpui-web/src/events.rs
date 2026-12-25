@@ -28,7 +28,7 @@ pub struct WebEventListeners {
 /// invoked after being dropped". Keeping the target alongside the closure
 /// lets `Drop` unregister the listener first.
 pub(crate) struct EventListenerHandle {
-    target: web_sys::EventTarget,
+    targets: Vec<web_sys::EventTarget>,
     event_name: &'static str,
     closure: Closure<dyn FnMut(JsValue)>,
 }
@@ -39,12 +39,22 @@ impl EventListenerHandle {
         event_name: &'static str,
         handler: impl FnMut(JsValue) + 'static,
     ) -> Self {
+        Self::add_to([target], event_name, handler)
+    }
+
+    fn add_to<const N: usize>(
+        targets: [&web_sys::EventTarget; N],
+        event_name: &'static str,
+        handler: impl FnMut(JsValue) + 'static,
+    ) -> Self {
         let closure = Closure::<dyn FnMut(JsValue)>::new(handler);
-        target
-            .add_event_listener_with_callback(event_name, closure.as_ref().unchecked_ref())
-            .ok();
+        for target in targets {
+            target
+                .add_event_listener_with_callback(event_name, closure.as_ref().unchecked_ref())
+                .ok();
+        }
         Self {
-            target: target.clone(),
+            targets: targets.map(Clone::clone).into(),
             event_name,
             closure,
         }
@@ -54,25 +64,27 @@ impl EventListenerHandle {
     /// Needed for events like `wheel` which are passive by default in modern
     /// browsers. Removal does not need to match the `passive` option, so
     /// `Drop` works the same as for [`EventListenerHandle::add`].
-    fn add_non_passive(
-        target: &web_sys::EventTarget,
+    fn add_non_passive<const N: usize>(
+        targets: [&web_sys::EventTarget; N],
         event_name: &'static str,
         handler: impl FnMut(JsValue) + 'static,
     ) -> Self {
         let closure = Closure::<dyn FnMut(JsValue)>::new(handler);
-        let target_js: &JsValue = target.as_ref();
         let callback_js: &JsValue = closure.as_ref();
         let options = js_sys::Object::new();
         js_sys::Reflect::set(&options, &"passive".into(), &false.into()).ok();
-        if let Ok(add_fn_val) = js_sys::Reflect::get(target_js, &"addEventListener".into()) {
-            if let Ok(add_fn) = add_fn_val.dyn_into::<js_sys::Function>() {
-                add_fn
-                    .call3(target_js, &event_name.into(), callback_js, &options)
-                    .ok();
+        for target in targets {
+            let target_js: &JsValue = target.as_ref();
+            if let Ok(add_fn_val) = js_sys::Reflect::get(target_js, &"addEventListener".into()) {
+                if let Ok(add_fn) = add_fn_val.dyn_into::<js_sys::Function>() {
+                    add_fn
+                        .call3(target_js, &event_name.into(), callback_js, &options)
+                        .ok();
+                }
             }
         }
         Self {
-            target: target.clone(),
+            targets: targets.map(Clone::clone).into(),
             event_name,
             closure,
         }
@@ -81,12 +93,14 @@ impl EventListenerHandle {
 
 impl Drop for EventListenerHandle {
     fn drop(&mut self) {
-        self.target
-            .remove_event_listener_with_callback(
-                self.event_name,
-                self.closure.as_ref().unchecked_ref(),
-            )
-            .ok();
+        for target in &self.targets {
+            target
+                .remove_event_listener_with_callback(
+                    self.event_name,
+                    self.closure.as_ref().unchecked_ref(),
+                )
+                .ok();
+        }
     }
 }
 
@@ -207,7 +221,23 @@ impl WebWindowInner {
         event_name: &'static str,
         handler: impl FnMut(JsValue) + 'static,
     ) -> EventListenerHandle {
-        EventListenerHandle::add(self.canvas.as_ref(), event_name, handler)
+        EventListenerHandle::add_to(self.pointed_at(), event_name, handler)
+    }
+
+    /// What a pointer comes to: the canvas, or what lies over it for a screen reader.
+    fn pointed_at(&self) -> [&web_sys::EventTarget; 2] {
+        [self.canvas.as_ref(), self.a11y.overlay.as_ref()]
+    }
+
+    /// Keys come to the hidden field, or while a screen reader is read to, to the element that has the
+    /// focus.
+    fn listen_keys(
+        self: &Rc<Self>,
+        event_name: &'static str,
+        handler: impl FnMut(JsValue) + 'static,
+    ) -> EventListenerHandle {
+        let targets = [self.ime_mirror.event_target(), self.a11y.overlay.as_ref()];
+        EventListenerHandle::add_to(targets, event_name, handler)
     }
 
     fn listen_input(
@@ -218,12 +248,17 @@ impl WebWindowInner {
         EventListenerHandle::add(self.ime_mirror.event_target(), event_name, handler)
     }
 
-    fn listen_non_passive(
-        self: &Rc<Self>,
-        event_name: &'static str,
-        handler: impl FnMut(JsValue) + 'static,
-    ) -> EventListenerHandle {
-        EventListenerHandle::add_non_passive(self.canvas.as_ref(), event_name, handler)
+    /// Where `event` is in the canvas, whichever of [`Self::pointed_at`] it came to.
+    fn position_of(&self, event: &web_sys::MouseEvent) -> Point<Pixels> {
+        let canvas: &web_sys::EventTarget = self.canvas.as_ref();
+        if event.target().as_ref() == Some(canvas) {
+            return mouse_position_in_element(event);
+        }
+        let over = self.canvas.get_bounding_client_rect();
+        point(
+            px((f64::from(event.client_x()) - over.left()) as f32),
+            px((f64::from(event.client_y()) - over.top()) as f32),
+        )
     }
 
     fn dispatch_input(&self, input: PlatformInput) -> Option<DispatchEventResult> {
@@ -248,7 +283,7 @@ impl WebWindowInner {
             event.prevent_default();
 
             let pointer_type = event.pointer_type();
-            let position = pointer_position_in_element(&event);
+            let position = this.position_of(&event);
             this.gesture_start_visual_viewport_height
                 .set(this.visual_viewport_height());
 
@@ -256,7 +291,9 @@ impl WebWindowInner {
             // delivering pointermove/pointerup here; otherwise a release
             // outside the canvas is never seen and `pressed_button` stays
             // stuck. The capture is released implicitly on pointerup.
-            this.canvas.set_pointer_capture(event.pointer_id()).ok();
+            let heard_by = event.current_target().and_then(|on| on.dyn_into().ok());
+            let heard_by: &web_sys::Element = heard_by.as_ref().unwrap_or(&this.canvas);
+            heard_by.set_pointer_capture(event.pointer_id()).ok();
 
             if pointer_type == "touch" {
                 // Android can reopen a manually dismissed keyboard on the
@@ -311,7 +348,7 @@ impl WebWindowInner {
                 first_mouse: false,
             }));
 
-            this.ime_mirror.focus();
+            this.focus_keyboard();
         })
     }
 
@@ -331,7 +368,7 @@ impl WebWindowInner {
             let event: web_sys::PointerEvent = event.unchecked_into();
             event.prevent_default();
 
-            let position = pointer_position_in_element(&event);
+            let position = this.position_of(&event);
 
             if event.pointer_type() == "touch" {
                 let Some(touch_id) = this.touch_ids.borrow_mut().end(event.pointer_id()) else {
@@ -467,7 +504,7 @@ impl WebWindowInner {
                 this.dispatch_input(PlatformInput::Touch(TouchEvent {
                     id: touch_id,
                     phase: TouchPhase::Cancelled,
-                    position: pointer_position_in_element(&event),
+                    position: this.position_of(&event),
                     predicted_position: None,
                     force: None,
                 }));
@@ -481,12 +518,16 @@ impl WebWindowInner {
     /// transfer pointer-event cancellation to the corresponding touch event.
     /// During native scrolling, touchend may be non-cancelable.
     fn register_touch_end(self: &Rc<Self>) -> EventListenerHandle {
-        self.listen_non_passive("touchend", move |event: JsValue| {
-            let event: web_sys::Event = event.unchecked_into();
-            if event.cancelable() {
-                event.prevent_default();
-            }
-        })
+        EventListenerHandle::add_non_passive(
+            self.pointed_at(),
+            "touchend",
+            move |event: JsValue| {
+                let event: web_sys::Event = event.unchecked_into();
+                if event.cancelable() {
+                    event.prevent_default();
+                }
+            },
+        )
     }
 
     /// See [`ImeMirror::schedule_sync`].
@@ -578,7 +619,7 @@ impl WebWindowInner {
             let event: web_sys::PointerEvent = event.unchecked_into();
             event.prevent_default();
 
-            let position = pointer_position_in_element(&event);
+            let position = this.position_of(&event);
 
             if event.pointer_type() == "touch" {
                 let Some(touch_id) = this.touch_ids.borrow().active(event.pointer_id()) else {
@@ -630,7 +671,7 @@ impl WebWindowInner {
         self.listen("pointerleave", move |event: JsValue| {
             let event: web_sys::PointerEvent = event.unchecked_into();
 
-            let position = pointer_position_in_element(&event);
+            let position = this.position_of(&event);
             let modifiers = modifiers_from_mouse_event(&event, this.is_mac);
             let current_pressed = this.pressed_button.get();
 
@@ -656,12 +697,12 @@ impl WebWindowInner {
 
     fn register_wheel(self: &Rc<Self>) -> EventListenerHandle {
         let this = Rc::clone(self);
-        self.listen_non_passive("wheel", move |event: JsValue| {
+        EventListenerHandle::add_non_passive(self.pointed_at(), "wheel", move |event: JsValue| {
             let event: web_sys::WheelEvent = event.unchecked_into();
             event.prevent_default();
 
             let mouse_event: &web_sys::MouseEvent = event.as_ref();
-            let position = mouse_position_in_element(mouse_event);
+            let position = this.position_of(mouse_event);
             let modifiers = modifiers_from_wheel_event(mouse_event, this.is_mac);
 
             let delta_mode = event.delta_mode();
@@ -713,7 +754,7 @@ impl WebWindowInner {
                 return;
             }
             this.dispatch_input(PlatformInput::FileDrop(FileDropEvent::Entered {
-                position: mouse_position_in_element(event.as_ref()),
+                position: this.position_of(&event),
                 paths: ExternalPaths(Default::default()),
             }));
         })
@@ -726,7 +767,7 @@ impl WebWindowInner {
             event.prevent_default();
             if FILE_DRAG.get() {
                 this.dispatch_input(PlatformInput::FileDrop(FileDropEvent::Pending {
-                    position: mouse_position_in_element(event.as_ref()),
+                    position: this.position_of(&event),
                 }));
             }
         })
@@ -734,7 +775,13 @@ impl WebWindowInner {
 
     fn register_dragleave(self: &Rc<Self>) -> EventListenerHandle {
         let this = Rc::clone(self);
-        self.listen("dragleave", move |_: JsValue| {
+        self.listen("dragleave", move |event: JsValue| {
+            let event: web_sys::DragEvent = event.unchecked_into();
+            let onto = event.related_target().and_then(|onto| onto.dyn_into().ok());
+            let onto: Option<&web_sys::Node> = onto.as_ref();
+            if onto.is_some() && this.a11y.overlay.contains(onto) {
+                return;
+            }
             if FILE_DRAG.replace(false) {
                 this.dispatch_input(PlatformInput::FileDrop(FileDropEvent::Exited));
             }
@@ -754,7 +801,7 @@ impl WebWindowInner {
                 }
                 return;
             }
-            let position = mouse_position_in_element(event.as_ref());
+            let position = this.position_of(&event);
             if entered {
                 this.dispatch_input(PlatformInput::FileDrop(FileDropEvent::Exited));
             }
@@ -768,7 +815,7 @@ impl WebWindowInner {
 
     fn register_key_down(self: &Rc<Self>) -> EventListenerHandle {
         let this = Rc::clone(self);
-        self.listen_input("keydown", move |event: JsValue| {
+        self.listen_keys("keydown", move |event: JsValue| {
             let event: web_sys::KeyboardEvent = event.unchecked_into();
 
             let modifiers = modifiers_from_keyboard_event(&event, this.is_mac);
@@ -795,6 +842,7 @@ impl WebWindowInner {
             // from delivering the corresponding beforeinput/input events.
             if this.touch_input
                 && this.ime_mirror.virtual_keyboard_enabled()
+                && this.ime_mirror.is_focused()
                 && this.state.borrow().input_handler.is_some()
                 && !modifiers.platform
                 && !modifiers.control
@@ -853,7 +901,7 @@ impl WebWindowInner {
 
     fn register_key_up(self: &Rc<Self>) -> EventListenerHandle {
         let this = Rc::clone(self);
-        self.listen_input("keyup", move |event: JsValue| {
+        self.listen_keys("keyup", move |event: JsValue| {
             let event: web_sys::KeyboardEvent = event.unchecked_into();
 
             let modifiers = modifiers_from_keyboard_event(&event, this.is_mac);
@@ -1556,11 +1604,6 @@ fn compute_key_char(
     }
 
     None
-}
-
-fn pointer_position_in_element(event: &web_sys::PointerEvent) -> Point<Pixels> {
-    let mouse_event: &web_sys::MouseEvent = event.as_ref();
-    mouse_position_in_element(mouse_event)
 }
 
 /// How far ahead of the raw pointer position predictions may reach.

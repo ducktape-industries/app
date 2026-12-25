@@ -3852,6 +3852,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "ducktape-a11y-web"
+version = "0.1.0"
+dependencies = [
+ "accesskit 0.24.1",
+ "js-sys",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "wasm-bindgen-test",
+ "web-sys",
+]
+
+[[package]]
 name = "ducktape-app"
 version = "0.1.0"
 dependencies = [
@@ -6588,9 +6600,11 @@ dependencies = [
 name = "gpui_platform_web"
 version = "0.3.0"
 dependencies = [
+ "accesskit 0.24.1",
  "anyhow",
  "async-channel",
  "console_error_panic_hook",
+ "ducktape-a11y-web",
  "futures",
  "gpui",
  "gpui_http_client",
