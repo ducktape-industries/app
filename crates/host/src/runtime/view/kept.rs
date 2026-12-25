@@ -77,6 +77,7 @@ fn by_the_person(event: &wire::Event) -> Option<Act> {
         E::MouseExit { .. }
         | E::ModifiersChanged { .. }
         | E::Hover { .. }
+        | E::FocusWithin { .. }
         | E::RichTextHover { .. }
         | E::TooltipRequest { .. }
         | E::Theme { .. }

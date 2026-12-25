@@ -67,6 +67,7 @@ pub(super) struct Owned {
     pub(super) links: HashSet<AuthoredPath>,
     pub(super) claims: HashSet<AuthoredPath>,
     pub(super) composites: Vec<Composite>,
+    pub(super) row_holders: Vec<(AuthoredPath, bool)>,
     pub(super) consumers: Vec<super::interactivity::Consumer>,
     pub(super) pictures: HashSet<u64>,
     pub(super) code: HashSet<super::code::Key>,

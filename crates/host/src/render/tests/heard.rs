@@ -28,6 +28,11 @@ impl Told {
         self.focus.as_ref().map(|id| &self.nodes[id]["aria"])
     }
 
+    pub(super) fn named(&self, label: &str) -> &Value {
+        let mut nodes = self.nodes.values().map(|node| &node["aria"]);
+        nodes.find(|aria| aria["label"] == label).unwrap()
+    }
+
     /// Each node's role and words, in the order they are read, those with no words left out.
     fn read_aloud(&self) -> Vec<String> {
         let is_a_child = |id: &String| {

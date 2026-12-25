@@ -17,6 +17,8 @@ pub(crate) struct TabStopMap {
     by_id: FxHashMap<FocusId, usize>,
     nodes: Vec<TabStopNode>,
     sorted: bool,
+    /// How many of the open stretches that Tab passes the next insertion is in.
+    passed: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -24,6 +26,8 @@ pub enum TabStopOperation {
     Insert(FocusHandle),
     Group(TabIndex),
     GroupEnd,
+    Passed,
+    PassedEnd,
 }
 
 impl TabStopOperation {
@@ -77,7 +81,7 @@ impl TabStopMap {
         self.sorted = false;
         self.nodes.push(TabStopNode {
             node_insertion_index: self.insertion_history.len() - 1,
-            tab_stop: focus_handle.tab_stop,
+            tab_stop: focus_handle.tab_stop && self.passed == 0,
             path,
         });
     }
@@ -93,12 +97,25 @@ impl TabStopMap {
         self.current_path.0.pop();
     }
 
+    /// What is inserted until `end_passed` is no stop of the Tab key and keeps its place in the
+    /// order. It stands in the history, so a part of it that is replayed is passed there too.
+    pub fn begin_passed(&mut self) {
+        self.insertion_history.push(TabStopOperation::Passed);
+        self.passed += 1;
+    }
+
+    pub fn end_passed(&mut self) {
+        self.insertion_history.push(TabStopOperation::PassedEnd);
+        self.passed -= 1;
+    }
+
     pub fn clear(&mut self) {
         self.current_path.0.clear();
         self.insertion_history.clear();
         self.by_id.clear();
         self.nodes.clear();
         self.sorted = false;
+        self.passed = 0;
     }
 
     pub fn next(&mut self, focused_id: Option<&FocusId>) -> Option<FocusHandle> {
@@ -156,6 +173,8 @@ impl TabStopMap {
                 TabStopOperation::Insert(focus_handle) => self.insert(focus_handle),
                 TabStopOperation::Group(tab_index) => self.begin_group(*tab_index),
                 TabStopOperation::GroupEnd => self.end_group(),
+                TabStopOperation::Passed => self.begin_passed(),
+                TabStopOperation::PassedEnd => self.end_passed(),
             }
         }
     }

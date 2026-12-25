@@ -114,7 +114,7 @@ pub const RULES: [Rule; 45] = [
     rule(
         "AX-021",
         Error,
-        "Every node offering focus in the first snapshot is focused once in the walk, or is the nearest node offering focus above a focused node that offers none (the keys are in it), or had the keys as a dialog or menu the walk closed opened, or is a modal dialog the walk stays in.",
+        "Every node offering focus in the first snapshot is focused once in the walk, or is the nearest node offering focus above a focused node that offers none (the keys are in it), or had the keys as a dialog or menu the walk closed opened, or is a modal dialog the walk stays in, or stands in a row of a list that takes the keys itself.",
     ),
     rule(
         "AX-022",
@@ -1019,6 +1019,19 @@ fn holds(node: &AxNode) -> bool {
     has(node, "focused") || node.more.active_descendant.is_some()
 }
 
+fn is_in_a_walked_row<'a>(snapshot: &Snapshot<'a>, node: &'a AxNode) -> bool {
+    let is_a_row =
+        |node: &AxNode| matches!(node.role.as_str(), "Row" | "ListBoxOption" | "TreeItem");
+    let holds_rows =
+        |node: &&AxNode| matches!(node.role.as_str(), "Grid" | "Table" | "ListBox" | "Tree");
+    let mut above = snapshot.ancestors(node);
+    let list = above
+        .any(is_a_row)
+        .then(|| above.find(holds_rows))
+        .flatten();
+    list.is_some_and(|list| offers(list, "focus") || holds(list))
+}
+
 fn walk_rules(reading: &Reading, tally: &mut Tally) {
     let snapshots = &reading.snapshots;
     let Some(first) = snapshots.first() else {
@@ -1070,6 +1083,7 @@ fn walk_rules(reading: &Reading, tally: &mut Tally) {
                 .iter()
                 .any(|other| other.id == node.id && holds(other))
         }) || through.contains(node.id.as_str())
+            || is_in_a_walked_row(&opened, node)
             || holds(node)
                 && opened.ancestors(node).any(|above| {
                     matches!(above.role.as_str(), "Dialog" | "Menu") && closed(&above.id)

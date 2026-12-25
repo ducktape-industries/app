@@ -149,7 +149,8 @@ impl ViewTree {
         if takes_focus || interactivity.focus_visible.is_some() {
             return element;
         }
-        if window.is_a11y_active() && !heirs::holds_a_stop(node) {
+        let is_heard_alone = window.is_a11y_active() && !heirs::holds_a_stop(node, &self.styles);
+        if is_heard_alone {
             if interactivity.role.is_none() {
                 element = element.role(Role::Group);
             }
@@ -189,7 +190,7 @@ impl KeyScrolled for Rows {
     }
 }
 
-fn claims(node: &wire::Node) -> bool {
+pub(super) fn claims(node: &wire::Node) -> bool {
     let claims_itself = |it: &wire::Interactivity| it.aria.active_descendant;
     node.interactivity().is_some_and(claims_itself) || node.children().iter().any(claims)
 }

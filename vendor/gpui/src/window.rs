@@ -5750,6 +5750,15 @@ impl Window {
         }
     }
 
+    /// Executes the given closure within what the Tab key passes: a focus handle painted in it is no
+    /// tab stop, and keeps its place in the order, so Tab from it goes on to the next stop outside.
+    pub fn without_tab_stops<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        self.next_frame.tab_stops.begin_passed();
+        let result = f(self);
+        self.next_frame.tab_stops.end_passed();
+        result
+    }
+
     /// Defers the drawing of the given element, scheduling it to be painted on top of the currently-drawn tree
     /// at a later time. The `priority` parameter determines the drawing order relative to other deferred elements,
     /// with higher values being drawn on top.

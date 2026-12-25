@@ -103,10 +103,12 @@ impl ViewTree {
         let mut tooltip_routes = std::collections::HashSet::new();
         let mut page = None;
         let mut placed = super::placed::Placed::default();
+        let mut keys = super::keys::Found::default();
         walk_authored_paths(&root, None, &mut Vec::new(), &mut |node, path| {
             tooltip_routes.extend(tooltip_route(node));
             super::page_motion::first(&mut page, node, path);
             placed.found(node, path);
+            keys.found(node, path);
             self.webs.heard(node, path, cx);
             let named_container = match node {
                 wire::Node::Container(view_wire::ContainerNode {
@@ -184,6 +186,7 @@ impl ViewTree {
                 _ => {}
             }
         });
+        let walks = keys.walks(focusable.keys());
         let slid_off = self.turn_page(page, &root, &styles, cx);
         let _asking = slid_off.is_some().then(|| gpui_kit::asking("open"));
         let is_linked = |key: &AuthoredPath| {
@@ -195,7 +198,7 @@ impl ViewTree {
             && self.fields.keys().all(|key| fields.contains_key(key))
             && self.links.keys().all(is_linked);
         if !stays {
-            self.names_heirs(&root, &dialogs, cx);
+            self.names_heirs(&root, &drawn, &dialogs, cx);
         }
         self.focus_targets
             .retain(|key, (kind, _)| focusable.get(key) == Some(kind));
@@ -283,6 +286,7 @@ impl ViewTree {
         let over_the_rest = self.places.over_the_rest();
         let mut touched = self.arrived(&mut root, &styles, touched);
         touched.extend(self.owners_below(&brought));
+        touched.extend(self.keys_found(keys, walks));
         touched.extend(let_go.map(super::sensors::Holding::into_path));
         touched.extend(self.page_yet_to_move());
         touched.extend(self.stands_again.keys().cloned());

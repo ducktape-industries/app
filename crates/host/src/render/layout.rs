@@ -180,7 +180,16 @@ impl ViewTree {
                 };
             }
             // the node claims: the scroller around it is brought to it
-            let is_brought = interactivity.aria.active_descendant && self.claim_is_shown(window);
+            let is_claimed = interactivity.aria.active_descendant;
+            let is_ringed = is_claimed && self.is_walked_by_keys(window, cx);
+            if is_ringed {
+                let ring = keys::ring(&style, cx);
+                element = match style.overflow.y == Some(Overflow::Scroll) {
+                    true => element.child(over_padding(&style.padding, ring)),
+                    false => element.child(ring),
+                };
+            }
+            let is_brought = is_claimed && self.claim_is_shown(window);
             if is_brought {
                 element = match style.overflow.y == Some(Overflow::Scroll) {
                     true => element.child(over_padding(&style.padding, self.reveals(&path, cx))),

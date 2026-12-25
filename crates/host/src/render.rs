@@ -64,6 +64,7 @@ pub use drawn::DrawnStyles;
 mod inputs;
 mod inspect;
 mod interactivity;
+mod keys;
 mod layout;
 mod measure;
 mod moving;
@@ -454,6 +455,8 @@ pub struct ViewTree {
     /// opener, which gets focus back if focus went with the dialog.
     opener: Option<(FocusHandle, WeakFocusHandle)>,
     heirs: Vec<heirs::Heir>,
+    walks: HashMap<AuthoredPath, keys::Walks>,
+    hearers: HashMap<AuthoredPath, keys::Hearer>,
     within: hush::Within,
     unseen: bool,
     layer_from: usize,
@@ -618,6 +621,8 @@ impl ViewTree {
             dialogs_without_keys: Default::default(),
             opener: None,
             heirs: Vec::new(),
+            walks: HashMap::new(),
+            hearers: HashMap::new(),
             within: Default::default(),
             unseen: false,
             layer_from: 0,
@@ -678,10 +683,16 @@ impl ViewTree {
         let root = std::mem::replace(&mut tree.root, wire::Node::empty());
         tree.sync_lists(&root);
         tree.motions.begins_with(&root);
+        let (mut keys, mut named) = (keys::Found::default(), Vec::new());
         walk_authored_paths(&root, None, &mut Vec::new(), &mut |node, path| {
             tree.placed.found(node, path);
             tree.webs.hold(node, path);
+            keys.found(node, path);
+            if let wire::Node::Container(view_wire::ContainerNode { id: Some(_), .. }) = node {
+                named.push(path.clone());
+            }
         });
+        tree.walks = keys.walks(named.iter());
         tree.root = root;
         tree
     }
@@ -904,6 +915,7 @@ impl ViewTree {
             None => element,
         };
         let element = self.marked(node, entered_scope, place, element, cx);
+        let element = self.met_by_the_keys(node, element, window, cx);
         let capture = self.send_trace && entered_scope;
         let element = match self.perf_key.filter(|_| capture) {
             Some(key) => send_trace::recorded(

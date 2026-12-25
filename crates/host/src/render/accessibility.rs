@@ -248,11 +248,15 @@ impl ViewTree {
         interactivity: &wire::Interactivity,
         cx: &mut Context<Self>,
     ) {
-        let named = interactivity.role.is_some() && node.identity().is_some();
-        if !named {
+        let named = interactivity.role.filter(|_| node.identity().is_some());
+        let Some(role) = named else {
             return;
-        }
+        };
         let path = self.authored_path.clone();
+        if keys::holds_rows(role) {
+            let is_walked = keys::takes_the_keys(interactivity);
+            self.owned().row_holders.push((path.clone(), is_walked));
+        }
         let handle = match interactivity.focus_handle {
             Some(id) => self
                 .view_focus_targets
@@ -278,17 +282,12 @@ impl ViewTree {
         });
     }
 
-    fn composite_around(&self) -> Option<Composite> {
+    pub(super) fn composite_around(&self) -> Option<Composite> {
         let path = &self.authored_path;
         (self.holds().iter())
             .flat_map(|owned| owned.borrow().composites.clone())
             .filter(|composite| path.starts_with(&composite.at))
             .max_by_key(|composite| composite.at.len())
-    }
-
-    fn claim_counts(&self, window: &Window) -> bool {
-        self.composite_around()
-            .is_none_or(|composite| composite.handle.is_focused(window))
     }
 
     pub(super) fn claim_is_shown(&self, window: &Window) -> bool {
@@ -412,8 +411,11 @@ impl ViewTree {
             element = element.aria_orientation(value);
         }
         if aria.active_descendant {
-            if self.claim_counts(window) {
-                element = element.aria_active_descendant();
+            if let Some(claim) = self.claim(window, cx) {
+                element = match claim {
+                    keys::Claim::List => element.aria_active_descendant(),
+                    keys::Claim::Field(field) => element.aria_active_descendant_of(&field),
+                };
                 #[cfg(test)]
                 self.claimed.push(self.authored_path.clone());
             }

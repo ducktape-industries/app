@@ -451,7 +451,16 @@ impl ViewTree {
         let field = engine!(&engine, |state| crate::a11y::field_node(
             field, state, window, cx
         ));
-        self.named(announce(field, accessible)).into_any_element()
+        let mut field = self.named(announce(field, accessible));
+        let is_open = self
+            .walks
+            .get(&self.authored_path)
+            .map(|walks| walks.is_open);
+        if let Some(is_open) = is_open.filter(|_| !multiline && !secure) {
+            let combo_box = field.role(gpui_kit::Role::EditableComboBox);
+            field = combo_box.aria_expanded(is_open);
+        }
+        field.into_any_element()
     }
 
     pub(super) fn field_pixels(

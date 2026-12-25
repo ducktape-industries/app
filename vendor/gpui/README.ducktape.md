@@ -563,6 +563,15 @@ Published sources and the Apache-2.0 license retained.
   Tests: `crates/host/src/a11y/tests.rs`: `a_control_the_keys_come_to_is_shown_by_every_scroller_around_it`,
   `a_control_shown_once_leaves_the_page_where_it_is_scrolled_after`,
   `a_press_moves_no_page_nor_the_first_key_after_it`.
+- **A row can hold stops that Tab passes.** A list is one stop of the Tab key and its arrows walk its
+  rows, yet each link and button drawn in a row was a stop, so a room was dozens of presses deep. The
+  published crate has a tab stop or none, said by each handle, and a view that is kept keeps what its
+  handles said. `Window::without_tab_stops` paints what stands in a row the arrows are not on: its
+  handles take the keys from a press and keep their place in the order, and Tab goes past them. The
+  order's history holds where that begins and ends, as it holds a tab group, since a kept view and one
+  drawn alone (`TabStopMap::graft`) put stops back from the history and paint nothing.
+  Files: `src/tab_stop.rs`, `src/window.rs`.
+  Tests: `crates/host/src/render/tests/keys.rs`.
 - **A test reads the words a frame painted.** The published window keeps no record of its text, so
   nothing tells a word drawn from a word a screen reader is given. `Window::painted_words` lists each
   string an element drew, with where, in builds with `test-support` alone. They are kept among the
