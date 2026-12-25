@@ -38,10 +38,6 @@ impl LauncherLayer {
             cx,
         );
         let focused = self.fields.endpoint.focused(window, cx);
-        let border = match note {
-            Some(_) => ink.danger,
-            None => ink.field,
-        };
         let below = match (&note, session.connecting) {
             (Some(note), _) => Some(alert("connect-error", note.clone(), &ink)),
             (None, true) => {
@@ -75,7 +71,7 @@ impl LauncherLayer {
         let form = field(
             "endpoint-label",
             t.says("Node address or access info", "노드 주소 또는 접속 정보"),
-            field_box(input, focused, border, 44., &ink)
+            field_box(input, focused, note.is_some(), 44., &ink)
                 .font_family(theme::FAMILY_MONO)
                 .into_any_element(),
             below,

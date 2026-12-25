@@ -602,17 +602,13 @@ impl OverlayLayer {
             cx,
         );
         let focused = self.view_memory.focused(window, cx);
-        let border = match refused {
-            Some(_) => ink.danger,
-            None => ink.field,
-        };
         div()
             .w(px(220.))
             .flex()
             .flex_col()
             .gap(px(6.))
             .child(
-                ink::field_box(input, focused, border, 32., ink)
+                ink::field_box(input, focused, refused.is_some(), 32., ink)
                     .font_family(super::super::super::theme::FAMILY_MONO),
             )
             .children(refused.map(|refused| {
@@ -643,17 +639,13 @@ impl OverlayLayer {
             cx,
         );
         let focused = self.launcher_shortcut.focused(window, cx);
-        let border = match refused {
-            Some(_) => ink.danger,
-            None => ink.field,
-        };
         div()
             .w(px(220.))
             .flex()
             .flex_col()
             .gap(px(6.))
             .child(
-                ink::field_box(input, focused, border, 32., ink)
+                ink::field_box(input, focused, refused.is_some(), 32., ink)
                     .font_family(super::super::super::theme::FAMILY_MONO),
             )
             .children(refused.map(|refused| ink::alert("launcher-shortcut-refused", refused, ink)))

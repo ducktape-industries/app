@@ -231,7 +231,7 @@ impl HaloLogPane {
             .border_color(ink.line)
             .child(drawn::state(run, ink, t))
             .child(
-                ink::field_box(search, focused, ink.strong, 34., ink)
+                ink::field_box(search, focused, false, 34., ink)
                     .flex_1()
                     .min_w(px(200.)),
             )

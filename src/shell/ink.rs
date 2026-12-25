@@ -17,9 +17,10 @@ pub(super) struct Ink {
     pub(super) muted: Hsla,
     /// hairlines
     pub(super) line: Hsla,
-    /// a switch off, the segmented row's frame, a window's frame on the desk
+    /// the segmented row's frame, a window's frame on the desk
     pub(super) strong: Hsla,
-    /// a text field's border: 3:1 against the page and a chosen row
+    /// the border of what is found by its border alone, a text field, a switch
+    /// off and a check box: 3:1 against the page and a chosen row
     /// (AX-121; owner, 2026-09-28)
     pub(super) field: Hsla,
     /// the figure's panel, a chosen row
@@ -506,24 +507,7 @@ pub(super) fn switch(
     flip: impl Fn(&mut App) + 'static,
     ink: &Ink,
 ) -> Stateful<Div> {
-    let track = div()
-        .w(px(36.))
-        .h(px(20.))
-        .p(px(3.))
-        .flex()
-        .items_center()
-        .when(on, |track| track.justify_end())
-        .rounded_full()
-        .border_1()
-        .border_color(match on {
-            true => ink.ink,
-            false => ink.strong,
-        })
-        .when(on, |track| track.bg(ink.ink))
-        .child(div().size(px(12.)).rounded_full().bg(match on {
-            true => ink.bg,
-            false => ink.muted,
-        }));
+    let track = track(on, ink);
     crate::a11y::keyboard(
         div()
             .id(id)
@@ -669,17 +653,20 @@ pub(super) fn on_the_line(mark: impl IntoElement) -> Div {
 }
 
 /// `<input>`'s box around a bare field: `height 44px; padding 0 12px;
-/// border 1px solid field; font 400 15px`. `border` recolors it (an
-/// error's danger). While the field is `focused` the box
-/// wears its ring, and the ring's ink hides that colour: the note under the
-/// field still says it.
+/// border 1px solid field; font 400 15px`, the border in danger's colour where
+/// what was typed `is_refused`. While the field is `focused` the box wears its
+/// ring, whose ink hides that colour: the note under the field still says it.
 pub(super) fn field_box(
     field: AnyElement,
     focused: bool,
-    border: Hsla,
+    is_refused: bool,
     height: f32,
     ink: &Ink,
 ) -> Div {
+    let border = match is_refused {
+        true => ink.danger,
+        false => ink.field,
+    };
     let field_box = sans(400, 15.)
         .h(px(tall(height)))
         .px(px(12.))
@@ -693,6 +680,37 @@ pub(super) fn field_box(
     crate::a11y::around_field(field_box, focused, ink.ring(false))
 }
 
+/// A check box's square.
+pub(super) fn check_mark(on: bool, ink: &Ink) -> Div {
+    div()
+        .size(px(16.))
+        .flex_shrink_0()
+        .border(px(1.5))
+        .border_color(ink.field)
+        .when(on, |mark| mark.bg(ink.ink))
+}
+
+fn track(on: bool, ink: &Ink) -> Div {
+    div()
+        .w(px(36.))
+        .h(px(20.))
+        .p(px(3.))
+        .flex()
+        .items_center()
+        .when(on, |track| track.justify_end())
+        .rounded_full()
+        .border_1()
+        .border_color(match on {
+            true => ink.ink,
+            false => ink.field,
+        })
+        .when(on, |track| track.bg(ink.ink))
+        .child(div().size(px(12.)).rounded_full().bg(match on {
+            true => ink.bg,
+            false => ink.muted,
+        }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Ink, Words};
@@ -704,15 +722,32 @@ mod tests {
     fn a_focused_fields_box_wears_the_field_mark() {
         let ink = Ink::of(design::Look::default(), false);
         let field = || gpui_kit::div().into_any_element();
-        let mut on = super::field_box(field(), true, ink.danger, 44., &ink);
+        let mut on = super::field_box(field(), true, true, 44., &ink);
         assert_eq!(
             on.style().box_shadow,
             Some(vec![crate::a11y::field_mark(ink.ring(false))])
         );
         assert_eq!(on.style().border_color, Some(ink.ring(false)));
-        let mut off = super::field_box(field(), false, ink.danger, 44., &ink);
+        let mut off = super::field_box(field(), false, true, 44., &ink);
         assert_eq!(off.style().box_shadow, None);
         assert_eq!(off.style().border_color, Some(ink.danger));
+    }
+
+    /// What is found by its border alone is drawn with the one that reads at 3:1.
+    #[test]
+    fn a_field_a_switch_off_and_a_check_box_have_the_field_border() {
+        for dark in [false, true] {
+            let ink = Ink::of(design::Look::default(), dark);
+            let empty = gpui_kit::div().into_any_element();
+            let marks = [
+                super::field_box(empty, false, false, 44., &ink),
+                super::track(false, &ink),
+                super::check_mark(false, &ink),
+            ];
+            for mut mark in marks {
+                assert_eq!(mark.style().border_color, Some(ink.field));
+            }
+        }
     }
 
     struct Copies;

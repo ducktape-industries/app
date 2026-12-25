@@ -8,7 +8,6 @@ use ducktape_host::locale::{Both, Tongue, Words};
 use ducktape_teardown::{
     AccountKeys, Ended, Ending, Held, OnChain, Plan, Row, Standing, State, Step, Walk, What, Why,
 };
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 const KEPT: Both<&str> = Both::new(
@@ -870,12 +869,7 @@ fn check(
 ) -> AnyElement {
     let id = id.into();
     let teardown = teardown.clone();
-    let mark = div()
-        .size(px(16.))
-        .flex_shrink_0()
-        .border(px(1.5))
-        .border_color(ink.strong)
-        .when(on, |mark| mark.bg(ink.ink));
+    let mark = check_mark(on, ink);
     crate::a11y::keyboard(
         div()
             .id(id)

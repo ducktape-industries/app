@@ -80,9 +80,7 @@ impl LauncherLayer {
                 "account-name-label",
                 t.says("Name", "이름"),
                 sans(400, 22.)
-                    .child(
-                        field_box(name, focused, ink.field, 56., &ink).text_size(px(ink::fit(22.))),
-                    )
+                    .child(field_box(name, focused, false, 56., &ink).text_size(px(ink::fit(22.))))
                     .into_any_element(),
                 Some(below),
                 &ink,

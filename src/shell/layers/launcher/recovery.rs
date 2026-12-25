@@ -70,17 +70,7 @@ impl LauncherLayer {
             .child(field(
                 "restore-phrase-label",
                 t.says("Recovery key", "복구 키"),
-                field_box(
-                    phrase,
-                    focused,
-                    match failed {
-                        true => ink.danger,
-                        false => ink.field,
-                    },
-                    44.,
-                    &ink,
-                )
-                .into_any_element(),
+                field_box(phrase, focused, failed, 44., &ink).into_any_element(),
                 failed.then(|| alert("unlock-error", account.error.of(t).clone(), &ink)),
                 &ink,
             ))
@@ -318,7 +308,7 @@ impl LauncherLayer {
         let input = field.input(keys[blank], typed, cx);
         let focused = field.focused(window, cx);
         cell.child(
-            field_box(input, focused, ink.field, 38., ink)
+            field_box(input, focused, false, 38., ink)
                 .px(px(8.))
                 .flex_1()
                 .min_w_0(),

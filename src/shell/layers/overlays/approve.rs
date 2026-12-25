@@ -73,7 +73,7 @@ impl OverlayLayer {
                         .child(field(
                             "approve-code-label",
                             t.says("Code", "코드"),
-                            field_box(code, focused, ink.field, 44., &ink)
+                            field_box(code, focused, false, 44., &ink)
                                 .font_family(super::super::super::theme::FAMILY_MONO)
                                 .into_any_element(),
                             error,

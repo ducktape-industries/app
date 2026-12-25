@@ -82,14 +82,10 @@ impl LauncherLayer {
                 cx,
             );
             let focused = self.fields.password.focused(window, cx);
-            let border = match failed {
-                true => ink.danger,
-                false => ink.field,
-            };
             field(
                 "password-label",
                 t.says("Password for this device's key", "이 기기 키의 비밀번호"),
-                field_box(input, focused, border, 44., &ink).into_any_element(),
+                field_box(input, focused, failed, 44., &ink).into_any_element(),
                 failed.then(|| alert("unlock-error", account.error.of(t).clone(), &ink)),
                 &ink,
             )

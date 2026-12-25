@@ -147,11 +147,7 @@ impl LauncherLayer {
             cx,
         );
         let focused = native.focused(window, cx);
-        let border = match &refused {
-            Some(_) => ink.danger,
-            None => ink.field,
-        };
-        let boxed = field_box(input, focused, border, 44., ink)
+        let boxed = field_box(input, focused, refused.is_some(), 44., ink)
             .when(mono, |boxed| boxed.font_family(theme::FAMILY_MONO));
         let standing = caption.map(|caption| {
             note(
