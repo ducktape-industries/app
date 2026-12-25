@@ -4,8 +4,11 @@ use super::{BUNDLED_FACES, fallback_chain, mono_fallback_chain};
 use gpui_kit::{FontRun, FontStyle, FontWeight, PlatformTextSystem, font, px};
 use gpui_wgpu::CosmicTextSystem;
 use std::borrow::Cow;
+use std::sync::Arc;
 
 const EMOJI_FACE: &[u8] = include_bytes!("../../../../assets/fonts/NotoColorEmoji.ttf");
+const MISSING_FAMILY_FACE: &[u8] =
+    include_bytes!("../../../../assets/fonts/IBMPlexSans-Regular.ttf");
 
 pub fn text_system() -> CosmicTextSystem {
     let system = CosmicTextSystem::new_without_system_fonts(super::FAMILY_UI);
@@ -14,7 +17,7 @@ pub fn text_system() -> CosmicTextSystem {
             BUNDLED_FACES
                 .iter()
                 .copied()
-                .chain([EMOJI_FACE])
+                .chain([EMOJI_FACE, MISSING_FAMILY_FACE])
                 .map(Cow::Borrowed)
                 .collect(),
         )
@@ -139,4 +142,13 @@ fn semibold_hangul_falls_back_to_its_own_weight() {
     };
     assert_eq!(face_of(0), Some(primary));
     assert_eq!(face_of(1), Some(hangul));
+}
+
+#[test]
+fn a_family_nobody_installed_is_drawn_in_the_face_gpui_falls_back_to() {
+    let gpui_name_of_ibm_plex_sans = ".ZedSans";
+    let system = Arc::new(text_system());
+    let missing = gpui_kit::TextSystem::new(system.clone()).resolve_font(&font("Not Installed"));
+    let face = system.font_id(&font(gpui_name_of_ibm_plex_sans)).unwrap();
+    assert_eq!(missing, face);
 }

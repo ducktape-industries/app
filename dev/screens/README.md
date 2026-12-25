@@ -3,8 +3,9 @@
 `dev/screens/png.sh FRAME_JSON OUT_PNG [WxH] [light|dark]` draws one whole
 serialized `view_wire::Frame` (a tree and its style table) to a PNG with no
 display: the host's headless wgpu renderer (Mesa's lavapipe where there is no
-GPU), the app's theme, the bundled faces, Noto Color Emoji and the bundled
-assets (`gpui_kit::assets::AllAssets`, so a view's icons draw). It creates no
+GPU), the app's theme, the bundled faces, Noto Color Emoji, IBM Plex Sans (the face
+gpui draws a family nobody installed in, so no font of the machine is needed) and the bundled assets
+(`gpui_kit::assets::AllAssets`, so a view's icons draw). It creates no
 node or network runtime and needs no X server, so it runs in a compute run.
 The size defaults to 1100x760, the theme to light. It is an ignored host test
 (`crates/host/src/render/tests/snap.rs`, Linux only) the script runs with
