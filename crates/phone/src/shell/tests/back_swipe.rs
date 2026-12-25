@@ -269,7 +269,7 @@ fn held_by(root: &Entity<Root>, cx: &mut VisualTestContext) -> String {
 }
 
 fn now(root: &Entity<Root>, cx: &mut VisualTestContext) -> swipe::Shown {
-    root.read_with(cx, |root, cx| root.swipe_shown(cx))
+    cx.update(|window, cx| root.read(cx).swipe_shown(window, cx))
 }
 
 #[gpui_kit::test]

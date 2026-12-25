@@ -50,8 +50,8 @@
 //!  KeyBinding::new("cmd-k left", pane::SplitLeft, Some("Pane"))
 
 use crate::{
-    Action, ActionRegistry, App, DispatchPhase, EntityId, FocusId, GlobalElementId, KeyBinding,
-    KeyContext, Keymap, Keystroke, ModifiersChangedEvent, Pixels, Point, Window,
+    Action, ActionRegistry, App, ContentMask, DispatchPhase, EntityId, FocusId, GlobalElementId,
+    KeyBinding, KeyContext, Keymap, Keystroke, ModifiersChangedEvent, Pixels, Point, Window,
 };
 use gpui_util::collections::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
@@ -95,7 +95,18 @@ pub(crate) struct DispatchNode {
     kept_as: Option<GlobalElementId>,
     /// How far scrolls have taken the view since it was drawn.
     scrolled: Point<Pixels>,
+    /// Set for a view that keeps its drawing.
+    clip: Option<Clip>,
     parent: Option<DispatchNodeId>,
+}
+
+/// What clips a view from around it.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct Clip {
+    /// The clip it stands in, inside the view around it, which a scroll of that view takes along.
+    pub(crate) own: ContentMask<Pixels>,
+    /// The same as everything around that view clips it in turn.
+    pub(crate) within: ContentMask<Pixels>,
 }
 
 pub(crate) struct ReusedSubtree {
@@ -401,6 +412,16 @@ impl DispatchTree {
         self.active_node().scrolled = scrolled;
     }
 
+    /// Says what clips the view at the active node.
+    pub fn set_clip(&mut self, clip: Clip) {
+        self.active_node().clip = Some(clip);
+    }
+
+    pub fn clip(&self, view_id: EntityId) -> Option<Clip> {
+        let node_id = self.view_node_ids.get(&view_id)?;
+        self.nodes[node_id.0].clip
+    }
+
     pub fn scrolled(&self, view_id: EntityId) -> Option<Point<Pixels>> {
         let node_id = self.view_node_ids.get(&view_id)?;
         Some(self.nodes[node_id.0].scrolled)
@@ -439,6 +460,7 @@ impl DispatchTree {
         source: &mut Self,
         focus: Option<FocusId>,
         scrolled: Point<Pixels>,
+        within: ContentMask<Pixels>,
     ) -> ReusedSubtree {
         let new_range = self.nodes.len()..self.nodes.len() + old_range.len();
 
@@ -452,7 +474,7 @@ impl DispatchTree {
             .take(old_range.len())
         {
             let source_node_id = DispatchNodeId(source_node_id);
-            while let Some(source_ancestor) = source_stack.last() {
+            while let Some((source_ancestor, _)) = source_stack.last() {
                 if source_node.parent == Some(*source_ancestor) {
                     break;
                 } else {
@@ -461,11 +483,18 @@ impl DispatchTree {
                 }
             }
 
-            source_stack.push(source_node_id);
+            let within = source_stack.last().map_or(within, |(_, within)| *within);
+            let clip = source_node.clip.map(|clip| {
+                let own = clip.own.moved(scrolled);
+                let within = own.intersect(&within);
+                Clip { own, within }
+            });
+            source_stack.push((source_node_id, clip.map_or(within, |clip| clip.within)));
             if source_node.focus_id.is_some() && source_node.focus_id == focus {
                 contains_focus = true;
             }
             self.move_node(source_node, scrolled);
+            self.active_node().clip = clip;
         }
 
         while !source_stack.is_empty() {

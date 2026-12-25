@@ -4,7 +4,7 @@
 //! as does a resize handle that is dragged sideways (`sensors.rs`).
 //! And what hears a pinch, for the two fingers the phone's launcher reads.
 use super::*;
-use gpui_kit::Overflow;
+use gpui_kit::{DrawnBounds, Overflow};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SidewaysDrag {
@@ -21,6 +21,13 @@ impl SidewaysDrag {
         };
         goes_its_way && self.bounds.contains(&start)
     }
+}
+
+/// What takes a sideways drag, by the place a scroll takes along with the row it is in.
+#[derive(Clone, Copy)]
+pub(super) struct TakesDrags {
+    pub(super) at: DrawnBounds,
+    pub(super) only: Option<wire::Pans>,
 }
 
 #[derive(Clone, Copy)]
@@ -53,15 +60,19 @@ impl Ways {
         }
     }
 
-    fn drag_over(self, bounds: Bounds<Pixels>) -> Option<SidewaysDrag> {
+    fn drags_over(self, at: DrawnBounds) -> Option<TakesDrags> {
         let only = match (self.left, self.right) {
             (false, false) => return None,
             (true, true) => None,
             (true, false) => Some(wire::Pans::Left),
             (false, true) => Some(wire::Pans::Right),
         };
-        Some(SidewaysDrag { bounds, only })
+        Some(TakesDrags { at, only })
     }
+}
+
+fn shown(at: DrawnBounds, window: &Window) -> Option<Bounds<Pixels>> {
+    Some(at.was_shown(window)).filter(|shown| !shown.is_empty())
 }
 
 impl ViewTree {
@@ -95,16 +106,13 @@ impl ViewTree {
                     .filter(|_| sideways)
                     .map(Ways::left_to_scroll);
                 let bounds = handle.as_ref().map_or(bounds, ScrollHandle::bounds);
-                let shown = bounds.intersect(&window.content_mask().bounds);
-                let in_sight = shown.size.width > px(0.) && shown.size.height > px(0.);
                 let ways = [panned, scrolled].into_iter().flatten().reduce(Ways::or);
-                let drag = ways
-                    .filter(|_| in_sight)
-                    .and_then(|ways| ways.drag_over(shown));
-                owner.drags_sideways(drag);
+                let at = window.drawn_bounds(bounds);
+                owner.drags_sideways(ways.and_then(|ways| ways.drags_over(at)));
             },
             |_, _, _, _| {},
         )
+        .moving_along()
         .absolute()
         .inset_0();
         element.child(super::layout::over_padding(&style.padding, mark))
@@ -121,26 +129,35 @@ impl ViewTree {
         let owner = self.standing();
         let mark = canvas(
             move |bounds, window, _| {
-                let shown = bounds.intersect(&window.content_mask().bounds);
-                let in_sight = shown.size.width > px(0.) && shown.size.height > px(0.);
-                owner.hears_pinches(in_sight.then_some(shown));
+                owner.hears_pinches(window.drawn_bounds(bounds));
             },
             |_, _, _, _| {},
         )
+        .moving_along()
         .absolute()
         .inset_0();
         element.child(super::layout::over_padding(&style.padding, mark))
     }
 
-    pub fn pinched(&self, cx: &App) -> Vec<Bounds<Pixels>> {
-        let framed =
-            (self.drawn_frame_trees(cx).into_iter()).flat_map(|frame| frame.read(cx).pinched(cx));
-        self.pinched_drawn().into_iter().chain(framed).collect()
+    pub fn pinched(&self, window: &Window, cx: &App) -> Vec<Bounds<Pixels>> {
+        let framed = (self.drawn_frame_trees(cx).into_iter())
+            .flat_map(|frame| frame.read(cx).pinched(window, cx));
+        (self.pinched_drawn().into_iter())
+            .filter_map(|at| shown(at, window))
+            .chain(framed)
+            .collect()
     }
 
-    pub fn sideways(&self, cx: &App) -> Vec<SidewaysDrag> {
-        let framed =
-            (self.drawn_frame_trees(cx).into_iter()).flat_map(|frame| frame.read(cx).sideways(cx));
-        self.sideways_drawn().into_iter().chain(framed).collect()
+    pub fn sideways(&self, window: &Window, cx: &App) -> Vec<SidewaysDrag> {
+        let framed = (self.drawn_frame_trees(cx).into_iter())
+            .flat_map(|frame| frame.read(cx).sideways(window, cx));
+        let taken = |TakesDrags { at, only }| {
+            let bounds = shown(at, window)?;
+            Some(SidewaysDrag { bounds, only })
+        };
+        (self.sideways_drawn().into_iter())
+            .filter_map(taken)
+            .chain(framed)
+            .collect()
     }
 }

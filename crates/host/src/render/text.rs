@@ -109,7 +109,7 @@ impl Element for RichParagraph {
     ) -> Self::PrepaintState {
         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
         self.content.prepaint(window, cx);
-        let clip = window.content_mask().bounds;
+        let clip = window.clipped_by();
         self.participant = super::pointer::register(
             &self.id,
             &self.order,

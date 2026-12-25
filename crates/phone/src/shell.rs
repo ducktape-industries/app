@@ -1639,7 +1639,7 @@ impl Root {
             }
     }
 
-    fn swipe_shown(&self, cx: &App) -> swipe::Shown {
+    fn swipe_shown(&self, window: &Window, cx: &App) -> swipe::Shown {
         let is_covered = self.drawn.joining(cx) || self.scan.is_some();
         if is_covered {
             return swipe::Shown::default();
@@ -1651,9 +1651,10 @@ impl Root {
             open: self.swipe_opens(cx),
             tabs: lifted && self.can_page(cx),
             drawer: lifted && self.drawer.is_some(),
-            claimed: (tree.as_ref()).map_or_else(Vec::new, |tree| tree.read(cx).sideways(cx)),
+            claimed: (tree.as_ref())
+                .map_or_else(Vec::new, |tree| tree.read(cx).sideways(window, cx)),
             pinched: (tree.filter(|_| !self.covered(cx)))
-                .map_or_else(Vec::new, |tree| tree.read(cx).pinched(cx)),
+                .map_or_else(Vec::new, |tree| tree.read(cx).pinched(window, cx)),
         }
     }
 
@@ -2521,7 +2522,7 @@ impl Root {
         }
         self.keys_stand(window, cx);
         self.tell_the_bars(cx);
-        swipe::publish(self.swipe_shown(cx));
+        swipe::publish(self.swipe_shown(window, cx));
     }
 
     fn tell_the_bars(&mut self, cx: &App) {

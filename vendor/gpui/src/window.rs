@@ -98,7 +98,7 @@ use self::{
     asks::{AskedBy, Timed},
     keyboard_hold::Keyboard,
     moves::NextMoves,
-    reuse::{Answer, Answers, DeferredId, Moved, ViewReuse},
+    reuse::{Answer, Answers, ClippedView, DeferredId, Hears, Moved, UNCLIPPED, ViewReuse},
 };
 use crate::util::{
     atomic_incr_if_not_zero, ceil_to_device_pixel, floor_to_device_pixel, round_half_toward_zero,
@@ -941,19 +941,37 @@ pub struct Hitbox {
     pub content_mask: ContentMask<Pixels>,
     /// Flags that specify hitbox behavior.
     pub behavior: HitboxBehavior,
+    /// What clips it inside the view it is in, and that view.
+    clip: ContentMask<Pixels>,
+    view: Option<EntityId>,
 }
 
 impl Hitbox {
-    /// The hitbox `by` from where it was. What clips it went along if it is in a view that is in
-    /// sight, all it holds lying `within` what clips the view, and stands still if nothing of it is.
-    fn moved(&self, by: Point<Pixels>, within: Option<&Bounds<Pixels>>) -> Self {
-        let mut moved = self.clone();
-        moved.bounds.origin += by;
-        if let Some(within) = within {
-            let clip = moved.content_mask.bounds + by;
-            moved.content_mask.bounds = clip.intersect(within);
+    /// A hitbox in no window, for a test of what is told of one.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn placeholder(bounds: Bounds<Pixels>, clip: Bounds<Pixels>) -> Self {
+        let content_mask = ContentMask { bounds: clip };
+        Self {
+            id: HitboxId::placeholder(),
+            bounds,
+            content_mask,
+            behavior: HitboxBehavior::Normal,
+            clip: content_mask,
+            view: None,
         }
-        moved
+    }
+
+    /// The hitbox `by` from where it was. What clips it in its view goes along, and what clips that
+    /// view is as `views` has it now.
+    fn moved(&self, by: Point<Pixels>, views: &DispatchTree) -> Self {
+        let clip = self.clip.moved(by);
+        let around = self.view.and_then(|view| views.clip(view));
+        Self {
+            bounds: self.bounds + by,
+            content_mask: around.map_or(clip, |around| clip.intersect(&around.within)),
+            clip,
+            ..self.clone()
+        }
     }
 
     /// Checks if the hitbox is currently hovered. Returns `false` during keyboard input modality
@@ -1209,8 +1227,8 @@ pub(crate) struct PaintIndex {
 #[derive(Clone)]
 pub(crate) enum Debugged {
     Selector(String),
-    /// Words painted, in the part of their text the content mask shows.
-    Words(SharedString),
+    /// Words painted, in the part of their text that is not clipped in the view they are in.
+    Words(SharedString, Option<EntityId>),
 }
 
 /// What of `part` lies above `over`, below it, and to the left and the right of it.
@@ -1248,7 +1266,7 @@ impl Frame {
         self.debug_bounds = (self.debug_bounds_records.iter())
             .filter_map(|(debugged, bounds)| match debugged {
                 Debugged::Selector(selector) => Some((selector.clone(), *bounds)),
-                Debugged::Words(_) => None,
+                Debugged::Words(..) => None,
             })
             .collect();
     }
@@ -3136,6 +3154,19 @@ impl ContentMask<Pixels> {
         let bounds = self.bounds.intersect(&other.bounds);
         ContentMask { bounds }
     }
+
+    pub(crate) fn moved(&self, by: Point<Pixels>) -> Self {
+        ContentMask {
+            bounds: self.bounds + by,
+        }
+    }
+}
+
+impl ContentMask<ScaledPixels> {
+    pub(crate) fn intersect(&self, other: &Self) -> Self {
+        let bounds = self.bounds.intersect(&other.bounds);
+        ContentMask { bounds }
+    }
 }
 
 impl Window {
@@ -4417,7 +4448,7 @@ impl Window {
 
     #[inline]
     fn snapped_content_mask(&self) -> ContentMask<ScaledPixels> {
-        let bounds = self.cover_bounds(self.content_mask().bounds);
+        let bounds = self.cover_bounds(self.clip_in_view().bounds);
         match self.element_transform_stack.last() {
             Some((transformation, screen)) => ContentMask {
                 bounds: transformation
@@ -5156,7 +5187,7 @@ impl Window {
                             .iter()
                             .copied(),
                     );
-                    self.reuse_prepaint(prepaint_range, Point::default(), None);
+                    self.reuse_prepaint(prepaint_range, Point::default(), UNCLIPPED);
                 }
                 let prepaint_end = self.prepaint_index();
                 if reused {
@@ -5241,14 +5272,9 @@ impl Window {
         &mut self,
         range: Range<PrepaintStateIndex>,
         scrolled: Point<Pixels>,
-        within: Option<&Bounds<Pixels>>,
+        within: ContentMask<Pixels>,
     ) {
         let first_hitbox = self.next_frame.hitboxes.len();
-        self.next_frame.hitboxes.extend(
-            self.rendered_frame.hitboxes[range.start.hitboxes_index..range.end.hitboxes_index]
-                .iter()
-                .map(|hitbox| hitbox.moved(scrolled, within)),
-        );
         self.next_frame.tooltip_requests.extend(
             self.rendered_frame.tooltip_requests
                 [range.start.tooltips_index..range.end.tooltips_index]
@@ -5271,6 +5297,13 @@ impl Window {
             &mut self.rendered_frame.dispatch_tree,
             self.focus,
             scrolled,
+            within,
+        );
+        let views = &self.next_frame.dispatch_tree;
+        self.next_frame.hitboxes.extend(
+            self.rendered_frame.hitboxes[range.start.hitboxes_index..range.end.hitboxes_index]
+                .iter()
+                .map(|hitbox| hitbox.moved(scrolled, views)),
         );
 
         if reused_subtree.contains_focus() {
@@ -5434,7 +5467,7 @@ impl Window {
     ) -> R {
         self.invalidator.debug_assert_paint_or_prepaint();
         if let Some(mask) = mask {
-            let mask = mask.intersect(&self.content_mask());
+            let mask = mask.intersect(&self.clip_in_view());
             self.content_mask_stack.push(mask);
             let result = f(self);
             self.content_mask_stack.pop();
@@ -5499,15 +5532,29 @@ impl Window {
             self.element_transform_stack.pop();
             return result;
         }
-        let local = composed.inverse().transform_bounds(screen.bounds);
         let scale_factor = self.scale_factor();
-        let local = Bounds {
-            origin: local.origin.map(|value| px(value.0 / scale_factor)),
-            size: local.size.map(|value| px(value.0 / scale_factor)),
+        let local_to = |shown: Bounds<ScaledPixels>| {
+            let local = composed.inverse().transform_bounds(shown);
+            Bounds {
+                origin: local.origin.map(|value| px(value.0 / scale_factor)),
+                size: local.size.map(|value| px(value.0 / scale_factor)),
+            }
         };
+        let around = self.reuse.clips.last().map(|around| ClippedView {
+            by: ContentMask {
+                bounds: local_to(self.cover_bounds(around.by.bounds)),
+            },
+            ..*around
+        });
         self.element_transform_stack.push((composed, screen));
-        self.content_mask_stack.push(ContentMask { bounds: local });
+        self.content_mask_stack.push(ContentMask {
+            bounds: local_to(screen.bounds),
+        });
+        self.reuse.clips.extend(around);
         let result = f(self);
+        if around.is_some() {
+            self.reuse.clips.pop();
+        }
         self.content_mask_stack.pop();
         self.element_transform_stack.pop();
         result
@@ -5634,18 +5681,14 @@ impl Window {
         self.element_opacity
     }
 
-    /// Obtain the current content mask. This method should only be called during element drawing.
+    /// Obtain the current content mask, for what an element does by how much of it is in sight now.
+    /// The view it is in is then drawn again wherever a scroll has an edge cut it. For what an
+    /// element paints there is [`Self::paints_within`], and for what it keeps past its drawing
+    /// [`Self::clipped_by`]. This method should only be called during element drawing.
     pub fn content_mask(&self) -> ContentMask<Pixels> {
         self.invalidator.debug_assert_paint_or_prepaint();
-        self.content_mask_stack
-            .last()
-            .cloned()
-            .unwrap_or_else(|| ContentMask {
-                bounds: Bounds {
-                    origin: Point::default(),
-                    size: self.viewport_size,
-                },
-            })
+        self.goes_by_what_is_in_sight();
+        self.clip()
     }
 
     /// Provide elements in the called function with a new namespace in which their identifiers must be unique.
@@ -6141,7 +6184,7 @@ impl Window {
         self.invalidator.debug_assert_paint();
 
         let scale_factor = self.scale_factor();
-        let content_mask = self.content_mask();
+        let content_mask = self.clip_in_view();
         let opacity = self.element_opacity();
         let color: Background = color.into();
         let transformation = self.element_transformation();
@@ -6496,7 +6539,7 @@ impl Window {
         cx: &mut App,
     ) -> Result<()> {
         let seen = bounds.intersect(&image_bounds);
-        if !seen.intersect(&self.content_mask().bounds).is_empty() {
+        if data.reel().is_some() && seen.intersects(&self.content_mask().bounds) {
             let shown_by = (self.handle, self.current_view());
             if let Some(stands) = reel::go_to(&data, self.draw_clock, shown_by, cx) {
                 self.moves(seen, Moves::After(stands));
@@ -6762,14 +6805,15 @@ impl Window {
         self.invalidator.debug_assert_prepaint();
 
         self.reaches(bounds);
-        let content_mask = self.content_mask();
         let id = self.next_hitbox_id;
         self.next_hitbox_id = self.next_hitbox_id.next();
         let hitbox = Hitbox {
             id,
             bounds,
-            content_mask,
+            content_mask: self.clip(),
             behavior,
+            clip: self.clip_in_view(),
+            view: self.reuse.clips.last().map(|around| around.view),
         };
         self.a11y.take_hitbox(&hitbox);
         self.next_frame.hitboxes.push(hitbox.clone());
@@ -7000,6 +7044,8 @@ impl Window {
         mut listener: impl FnMut(&Event, DispatchPhase, &mut Window, &mut App) + 'static,
     ) {
         self.invalidator.debug_assert_paint();
+        let heard = Hears::of(TypeId::of::<Event>());
+        self.reuse.hears.set(self.reuse.hears.get().and(heard));
 
         self.next_frame.mouse_listeners.push(Some(Box::new(
             move |event: &dyn Any, phase: DispatchPhase, window: &mut Window, cx: &mut App| {
@@ -7543,7 +7589,7 @@ impl Window {
     }
 
     fn dispatch_mouse_event(&mut self, event: &dyn Any, cx: &mut App) {
-        self.draw_moved_at_pointer(cx);
+        self.draw_moved_at_pointer(event, cx);
         self.mouse_hit_test = match self.scroll_gesture.is_meant() {
             true => self.rendered_frame.scrolled_at(self.mouse_position()),
             false => self.rendered_frame.hit_test(self.mouse_position()),
@@ -8697,7 +8743,12 @@ impl Window {
     pub fn painted_words(&self) -> impl Iterator<Item = (&SharedString, Bounds<Pixels>)> {
         let records = self.rendered_frame.debug_bounds_records.iter();
         records.filter_map(|(debugged, bounds)| match debugged {
-            Debugged::Words(words) => Some((words, *bounds)),
+            Debugged::Words(words, view) => {
+                let views = &self.rendered_frame.dispatch_tree;
+                let around = view.and_then(|view| views.clip(view));
+                let seen = around.map_or(*bounds, |around| bounds.intersect(&around.within.bounds));
+                (!seen.is_empty()).then_some((words, seen))
+            }
             Debugged::Selector(_) => None,
         })
     }
@@ -8714,11 +8765,12 @@ impl Window {
 
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn record_painted_words(&mut self, words: &str, bounds: Bounds<Pixels>) {
-        let seen = bounds.intersect(&self.content_mask().bounds);
+        let seen = bounds.intersect(&self.clip_in_view().bounds);
         if seen.is_empty() || self.element_opacity == 0. {
             return;
         }
-        let words = Debugged::Words(SharedString::from(words.to_owned()));
+        let view = self.reuse.clips.last().map(|around| around.view);
+        let words = Debugged::Words(SharedString::from(words.to_owned()), view);
         self.next_frame.record_debug_bounds(words, seen);
     }
 

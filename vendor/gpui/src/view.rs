@@ -909,11 +909,13 @@ pub(crate) fn paint_view(
                 let mut state = state.unwrap_or_default();
                 state.painted = match prepainted {
                     PrepaintedView::Drawn(element) => {
-                        let began = window.begin_painting(cx);
+                        let is_whole = (state.prepainted.as_ref())
+                            .is_some_and(|prepainted| prepainted.is_drawn_whole());
+                        let began = window.begin_painting(entity_id, is_whole, cx);
                         let ((), accessed) =
                             cx.detect_accessed_entities(true, |cx| element.paint(window, cx));
                         state.accessed.extend(accessed);
-                        Some(window.end_painting(began, cx))
+                        Some(window.end_painting(entity_id, began, cx))
                     }
                     PrepaintedView::Replayed(last) => {
                         (last.take()).map(|last| window.replay_paint(entity_id, *last, cx))

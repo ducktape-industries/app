@@ -1,7 +1,7 @@
-//! What a scroll draws: the rows it takes over an edge of what shows them, and the one under the
-//! pointer. The last drawing of every other row stands, in sight and out of it, with all it holds:
-//! its motion, the scroll and the words in it, a press that began there, and what a reader is told
-//! of it. Whatever asks where a row is has to hear where it stands now.
+//! What a scroll draws: the rows it brings in sight that were drawn far from there. The last drawing
+//! of every other row stands, in sight, cut by an edge and out of sight, with all it holds: its
+//! motion, the scroll and the words in it, a press that began there, and what a reader is told of
+//! it. Whatever asks where a row is has to hear where it stands now.
 use super::dialog_focus::{handled, holder};
 use super::embedded::wheel;
 use super::long_press::{finger, held_past_long_press};
@@ -56,7 +56,8 @@ fn shown_on_the_way(was: Pixels, handle: &ScrollHandle) -> BTreeSet<String> {
     passed_within(px(0.), was, handle)
 }
 
-/// The rows such a scroll takes to within `slack` of what is seen.
+/// The rows that a scroll from `was` to where the scroller stands now has within `slack` of what is
+/// seen, on its way too.
 fn passed_within(slack: Pixels, was: Pixels, handle: &ScrollHandle) -> BTreeSet<String> {
     let (view, now) = (handle.bounds().dilate(slack), handle.offset().y);
     let passes = |at: &usize| {
@@ -68,31 +69,50 @@ fn passed_within(slack: Pixels, was: Pixels, handle: &ScrollHandle) -> BTreeSet<
     (0..ROWS).filter(passes).map(key).collect()
 }
 
-/// Asserts that a scroll from `was` to where the scroller stands now drew each row that an edge cut
-/// before it or after and the one the pointer is on, and no row far from both. What a row holds may
-/// reach a little past its own box, as a line higher than the row does.
-fn assert_drawn_on_the_way(drawn: &BTreeSet<String>, was: Pixels, handle: &ScrollHandle, by: f32) {
-    let near = px(8.);
-    let (view, now, at) = (handle.bounds(), handle.offset().y, over_the_rows().y);
-    let is_whole = |row: Bounds<Pixels>, slack: Pixels| {
-        view.top() + slack <= row.top() && row.bottom() + slack <= view.bottom()
-    };
-    let is_at_pointer =
-        |row: Bounds<Pixels>, slack: Pixels| row.top() - slack <= at && at < row.bottom() + slack;
-    let rows_drawn = |slack: Pixels| {
-        let passed = passed_within(slack, was, handle);
-        let is_drawn = |row: &usize| {
-            let row = handle.bounds_for_item(*row).expect("a row");
-            let stood = [was, now].map(|offset| row + point(px(0.), offset));
-            stood.iter().any(|row| is_at_pointer(*row, slack))
-                || !stood.iter().all(|row| is_whole(*row, slack))
+/// The rows of a scroller that were drawn for wherever a scroll takes them: no further from what is
+/// seen than that is long.
+struct DrawnNear {
+    handle: ScrollHandle,
+    /// Those a little nearer, and with them those a little further.
+    rows: [BTreeSet<String>; 2],
+}
+
+/// What a row holds may reach a little past its own box, as a line higher than the row does.
+const LITTLE: Pixels = px(8.);
+
+impl DrawnNear {
+    fn new(handle: ScrollHandle) -> Self {
+        let rows = Self::near(&handle);
+        Self { handle, rows }
+    }
+
+    fn near(handle: &ScrollHandle) -> [BTreeSet<String>; 2] {
+        let far = handle.bounds().size.height;
+        [far - LITTLE, far + LITTLE].map(|far| passed_within(far, handle.offset().y, handle))
+    }
+
+    /// Asserts that a scroll by `by`, from `was` to where the scroller stands now, drew the rows it
+    /// brought in sight that were not drawn near, and no other but those the pointer came to or
+    /// left, which may look otherwise for it.
+    fn assert_drawn(&mut self, drawn: &BTreeSet<String>, was: Pixels, by: f32) {
+        let (now, at) = (self.handle.offset().y, over_the_rows().y);
+        let is_met = |row: &usize| {
+            let row = self.handle.bounds_for_item(*row).expect("a row");
+            [was, now].iter().any(|offset| {
+                let row = row + point(px(0.), *offset);
+                row.top() - LITTLE <= at && at < row.bottom() + LITTLE
+            })
         };
-        let drawn = (0..ROWS).filter(is_drawn).map(key);
-        drawn.filter(|row| passed.contains(row)).collect()
-    };
-    let (must, may): (BTreeSet<_>, BTreeSet<_>) = (rows_drawn(px(0.)), rows_drawn(near));
-    assert!(must.is_subset(drawn), "by {by}: {drawn:?}, not {must:?}");
-    assert!(drawn.is_subset(&may), "by {by}: {drawn:?}, not {may:?}");
+        let met: BTreeSet<_> = (0..ROWS).filter(is_met).map(key).collect();
+        let [surely_near, maybe_near] = &self.rows;
+        let must = &passed_within(px(0.), was, &self.handle) - maybe_near;
+        let may = &(&passed_within(LITTLE, was, &self.handle) - surely_near) | &met;
+        assert!(must.is_subset(drawn), "by {by}: {drawn:?}, not {must:?}");
+        assert!(drawn.is_subset(&may), "by {by}: {drawn:?}, not {may:?}");
+        for (rows, near) in self.rows.iter_mut().zip(Self::near(&self.handle)) {
+            *rows = &(&*rows - drawn) | &(drawn & &near);
+        }
+    }
 }
 
 /// A tree seated as the phone seats one, where a held finger selects words.
@@ -148,9 +168,7 @@ fn rows_drawn_by(
 }
 
 #[gpui_kit::test]
-fn a_scroll_draws_the_rows_it_takes_over_an_edge_and_the_one_under_the_pointer(
-    cx: &mut gpui_kit::TestAppContext,
-) {
+fn a_scroll_draws_the_rows_it_brings_in_sight_once(cx: &mut gpui_kit::TestAppContext) {
     cx.update(gpui_kit::init);
     type Seat =
         fn(wire::Node, &mut gpui_kit::TestAppContext) -> (Entity<ViewTree>, VisualTestContext);
@@ -158,12 +176,13 @@ fn a_scroll_draws_the_rows_it_takes_over_an_edge_and_the_one_under_the_pointer(
     for (seat, rows) in (seats.into_iter()).flat_map(|seat| [(seat, all_rows()), (seat, lines())]) {
         let (tree, mut native) = seat(pane(rows, Vec::new()), cx);
         let handle = scroller(&tree, &native);
-        for by in [-9., -9., -7.3, -40., 25., -900., 1., 900., -9.] {
+        let mut near = DrawnNear::new(handle.clone());
+        for by in [-9., -9., -7.3, -40., 25., -900., 1., 900., -9., -450., -9.] {
             let was = handle.offset().y;
             let drawn = rows_drawn_by(&tree, &mut native, |native| {
                 wheel(native, over_the_rows(), by)
             });
-            assert_drawn_on_the_way(&drawn, was, &handle, by);
+            near.assert_drawn(&drawn, was, by);
         }
     }
 }
@@ -273,13 +292,60 @@ fn whatever_a_row_holds_goes_with_a_scroll(cx: &mut gpui_kit::TestAppContext) {
     let (tree, mut native) = seated(pane(rows, Vec::new()), cx);
     super::motion::frames(&mut native, 40);
     let handle = scroller(&tree, &native);
+    let mut near = DrawnNear::new(handle.clone());
     for by in [-9., -9., -7.3, -400., -6., 11.] {
         let was = handle.offset().y;
         let drawn = rows_drawn_by(&tree, &mut native, |native| {
             wheel(native, over_the_rows(), by)
         });
-        assert_drawn_on_the_way(&drawn, was, &handle, by);
+        near.assert_drawn(&drawn, was, by);
     }
+}
+
+#[gpui_kit::test]
+fn a_row_a_finger_pulls_aside_goes_with_a_scroll_and_takes_the_pull_where_it_is(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    crate::contract::testing::touch_first_for_test(true);
+    cx.update(gpui_kit::init);
+    let pulled = |at: usize| {
+        let mut row = row(&key(at), RED, 1);
+        let hears = interactive(&mut row);
+        hears.on_scroll_wheel = Some(31);
+        hears.pans = Some(wire::Pans::Left);
+        hears.on_pinch = Some(32);
+        row
+    };
+    let rows = (0..ROWS).map(pulled).collect();
+    let (tree, mut native) = on_a_phone(pane(rows, Vec::new()), cx);
+    let handle = scroller(&tree, &native);
+    let mut near = DrawnNear::new(handle.clone());
+    let mut scrolled = px(0.);
+    for by in [-9., -9., -400., 25.] {
+        let was = handle.offset().y;
+        let drawn = rows_drawn_by(&tree, &mut native, |native| {
+            wheel(native, over_the_rows(), by)
+        });
+        near.assert_drawn(&drawn, was, by);
+        scrolled += px(by);
+        assert_eq!(handle.offset().y, scrolled);
+
+        let (taken, pinched) = native.update(|window, cx| {
+            let tree = tree.read(cx);
+            (tree.sideways(window, cx), tree.pinched(window, cx))
+        });
+        let view = handle.bounds();
+        let about = view.dilate(px(0.5));
+        let is_in_sight = |bounds: &gpui_kit::Bounds<Pixels>| bounds.is_contained_within(&about);
+        assert!(taken.iter().all(|drag| is_in_sight(&drag.bounds)));
+        assert!(pinched.iter().all(is_in_sight));
+        let middle = |row| (handle.bounds_for_item(row).expect("a row") + handle.offset()).center();
+        for at in (0..ROWS).map(middle).filter(|at| view.contains(at)) {
+            assert!(taken.iter().any(|drag| drag.takes(at, px(-30.))), "{at:?}");
+            assert!(pinched.iter().any(|over| over.contains(&at)), "{at:?}");
+        }
+    }
+    crate::contract::testing::touch_first_for_test(false);
 }
 
 #[gpui_kit::test]
@@ -747,15 +813,14 @@ fn the_row_that_is_typed_into_goes_with_each_scroll(cx: &mut gpui_kit::TestAppCo
     let at = handle.bounds_for_item(1).expect("the field's row").center();
     native.simulate_click(at, Default::default());
     native.run_until_parked();
+    let mut near = DrawnNear::new(handle.clone());
     for by in [-60., -60., -400., -9., -300., 9.] {
         let was = handle.offset().y;
         let mut drawn = rows_drawn_by(&tree, &mut native, |native| {
             wheel(native, over_the_rows(), by)
         });
         assert!(drawn.remove(&key(1)), "scrolled by {by}");
-        let is_shown = shown_on_the_way(was, &handle).contains(&key(1));
-        drawn.extend(is_shown.then(|| key(1)));
-        assert_drawn_on_the_way(&drawn, was, &handle, by);
+        near.assert_drawn(&drawn, was, by);
     }
 }
 

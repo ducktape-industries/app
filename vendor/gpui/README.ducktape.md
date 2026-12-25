@@ -187,18 +187,42 @@ Published sources and the Apache-2.0 license retained.
     too, and each letter a line did not paint as it stood outside the content mask
     (`Window::reaches_unpainted`).
     - Nothing of it is in sight (`is_unseen`): not where it was drawn, not where it is now, nor
-      between them. It was made out of sight, so every place its records tell is one that nobody sees
-      or points at, on the side it left by. A group's hitbox may be another, as nobody sees what that
-      changes. So a view draws once more as it leaves sight, and before any of it comes back.
-    - All of it is in sight (`is_whole_in_sight`), where the last frame had it and where it is now,
-      along each way it was scrolled. What clips it from outside took nothing from what it painted,
-      so what it painted, with the clips in it, and its hitboxes are moved by the distance
-      (`Primitive::moved`, `Hitbox::moved`). A clip in the view goes with it, and the one around it
-      stands, so what goes by a clip after the frame asks for it (`Window::hitbox_clip`). Its listeners are not: they hold the places they were
-      drawn at. So it is not taken while the pointer is on the place it was drawn at or on the one it
-      has now, and before a pointer event is told to anyone, each moved view that the pointer comes to
-      so is drawn where it stands (`Window::draw_moved_at_pointer`). What it holds (element state,
-      focus, tab stops) stays in both cases.
+      between them. Every place its records tell is then one that nobody sees or points at, on the
+      side it left by. A group's hitbox may be another, as nobody sees what that changes. A view that
+      was not drawn whole holds only what its own clip let through, so it has to be out of that one,
+      not only out of sight: a scroller in a row that is cut now shows it once the row is moved, and
+      nobody asks it again.
+    - Its drawing holds all of it (`LastDrawing::holds_all`), so what clips it from outside can clip
+      it where it is now as it would one drawn there, wherever an edge cuts it. What it painted, with
+      the clips in it, and its hitboxes are moved by the distance (`Primitive::moved`,
+      `Hitbox::moved`), and what clips the view from around it stands.
+  - What clips a view from around it is kept apart from what clips things in it, and the two meet only
+    where something is shown or met. A view that keeps its drawing starts a clip of its own: in the
+    scene that is `PaintOperation::StartClip` around what it paints, on its node in the dispatch tree
+    a `Clip`, and a `Hitbox` holds its clip in the view and which view that is. A view is drawn whole
+    (`Window::draws_whole`), with nothing left out for being out of sight, if it fits in what clips
+    it, lies no further from it than that is long, and nothing transforms it. One drawing then does
+    for wherever a scroll takes it. A larger one is painted as far as it shows, so a page of 5,000
+    lines paints those in sight, and it draws again as an edge cuts it; one that was drawn further
+    away draws once as it comes in sight.
+  - `Window::content_mask` answers all that clips an element, and a view in which something asks for
+    it goes by what is in sight: it draws again where an edge cuts it or did. That is the safe
+    default, as whoever asks may do anything by it. Two do not ask that. What an element leaves out of
+    what it paints goes by `Window::paints_within`, which reaches past the edges that cut a view drawn
+    whole, and what keeps a clip past the drawing goes by `Window::clipped_by`. A place kept past it is
+    asked for whether it was in sight as it is used (`DrawnBounds::was_in_sight`), and a hitbox for its
+    clip (`Window::hitbox_clip`).
+  - The listeners of a view that moved hold the places they were drawn at. So before a pointer event is
+    told to anyone, each moved view that the pointer comes to, at the place it was drawn or the one it
+    has now, is drawn where it stands (`Window::draw_moved_at_pointer`), with those in it, if
+    something in it listens for such an event (`Hears`). A scroll and a finger's own events are told
+    from the others there, since they come once a frame while a list goes by, and few rows listen for
+    them. What hears every mouse event (`Window::on_any_mouse_event`) goes by hitboxes, which moved. A
+    view in which the pointer comes to something or leaves it, as a scroll takes the view along, is not
+    taken but drawn (`Window::moves_at_pointer`). Where the pointer is on something else for another
+    reason, the hit test finds it once all is prepainted (`Window::settle_hit_test`), and in a part drawn
+    alone everything prepainted by then is drawn again with it. What a view holds (element state, focus,
+    tab stops) stays in both cases.
   - Each element says whether it may be moved so (`Element::moves_along`). `false` is the default,
     since a wrong `true` shows a thing where it is not and a wrong `false` costs a drawing: an element
     that hands a place it was given to something that uses it after that frame stays, and the view
@@ -286,12 +310,13 @@ Published sources and the Apache-2.0 license retained.
   `src/text_system/line_layout.rs`.
   Tests: `what_is_painted_turned_is_turned_the_same_where_a_scroll_takes_it`;
   `crates/host/src/render/tests/out_of_sight.rs`:
-  `a_scroll_draws_the_rows_it_takes_over_an_edge_and_the_one_under_the_pointer`,
+  `a_scroll_draws_the_rows_it_brings_in_sight_once`,
   `a_tab_to_a_row_out_of_sight_moves_the_list_to_it_or_not_at_all`,
   `the_row_that_is_typed_into_goes_with_each_scroll`,
   `a_press_that_no_pointer_made_tells_where_the_button_is_now`;
   `crates/host/src/render/tests/gpui_reuse.rs`:
   `a_cached_view_that_draws_keeps_the_unchanged_ones_in_it`,
+  `a_scroll_that_takes_the_pointer_from_row_to_row_draws_those_two`,
   `a_view_taken_with_the_one_around_it_is_found_where_it_went`,
   `a_view_in_a_deferred_element_is_kept_as_the_one_beside_it_draws`,
   `a_change_reaches_a_deferred_element_that_was_taken_whole`,
@@ -320,8 +345,11 @@ Published sources and the Apache-2.0 license retained.
   `a_view_that_moves_as_it_grows_in_the_one_drawn_alone_moves_what_is_under_it`,
   `the_accessibility_tree_holds_a_view_that_was_reused`,
   `a_reader_presses_what_was_drawn_alone`,
-  `a_view_out_of_sight_draws_as_it_leaves_and_once_any_of_it_is_seen`,
-  `a_view_in_sight_draws_only_as_an_edge_cuts_it_or_the_pointer_is_on_it`,
+  `a_view_draws_once_for_wherever_a_scroll_takes_it_and_an_edge_cuts_it`,
+  `a_view_that_goes_by_what_is_in_sight_draws_as_an_edge_cuts_it`,
+  `a_view_larger_than_what_clips_it_draws_as_an_edge_cuts_it`,
+  `what_a_scroller_in_a_view_cuts_stays_cut_where_a_scroll_takes_the_view`,
+  `what_a_scroller_does_below_the_edge_that_cuts_it_shows_once_a_scroll_has_it_in_sight`,
   `what_a_scroll_moved_in_sight_is_as_it_is_drawn_there`,
   `a_view_goes_along_with_a_scroll_after_what_it_holds_was_drawn_alone`,
   `a_moved_view_is_drawn_where_it_stands_before_the_pointer_meets_it`,
@@ -334,7 +362,7 @@ Published sources and the Apache-2.0 license retained.
   `a_view_out_of_sight_draws_when_the_keys_come_to_it_or_leave`,
   `what_a_view_out_of_sight_deferred_goes_where_a_scroll_takes_it`,
   `a_reader_is_told_where_a_scroll_has_what_was_not_drawn`,
-  `a_view_with_no_area_draws_once_it_comes_in_sight`,
+  `a_view_with_no_area_that_goes_by_what_is_in_sight_draws_once_it_is`,
   `a_view_that_something_outside_it_goes_by_draws_on_each_scroll`,
   `a_place_kept_from_a_drawing_tells_where_a_scroll_has_it_now`,
   `a_drag_whose_press_was_scrolled_away_begins_from_where_the_view_is_now`,

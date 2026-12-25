@@ -446,7 +446,7 @@ fn a_pointer_that_lost_its_release_lets_go(cx: &mut gpui_kit::TestAppContext) {
 fn a_handle_dragged_sideways_keeps_the_swipe_back_off_it(cx: &mut gpui_kit::TestAppContext) {
     let mut phone = Phone::draws(split_by(A_FINGER_WIDE, None, None), cx);
     let tree = phone.tree.clone();
-    let taken = phone.native.update(|_, cx| tree.read(cx).sideways(cx));
+    let taken = (phone.native).update(|window, cx| tree.read(cx).sideways(window, cx));
     let [handle] = taken[..] else {
         panic!("not one box takes a sideways drag: {taken:?}");
     };

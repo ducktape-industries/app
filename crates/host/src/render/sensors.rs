@@ -1,6 +1,7 @@
 //! The pointer-shaped nodes: ResizeHandle (a divider with a `grip` and a
 //! drag) and Sensor (tells its child's bounds when it comes into view and
 //! when they change).
+use super::sideways::TakesDrags;
 use super::*;
 use crate::render::native_id;
 use gpui_kit::{TouchDragEvent, TouchPhase};
@@ -71,12 +72,8 @@ fn finger(
     let view = cx.entity().downgrade();
     canvas(
         move |bounds, window, _| {
-            let shown = bounds.intersect(&window.content_mask().bounds);
-            let in_sight = shown.size.width > px(0.) && shown.size.height > px(0.);
-            owner.drags_sideways((goes_sideways && in_sight).then_some(SidewaysDrag {
-                bounds: shown,
-                only: None,
-            }));
+            let at = window.drawn_bounds(bounds);
+            owner.drags_sideways(goes_sideways.then_some(TakesDrags { at, only: None }));
             window.insert_hitbox(bounds, HitboxBehavior::Normal)
         },
         move |_, hitbox, window, _| {

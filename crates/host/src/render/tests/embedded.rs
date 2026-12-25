@@ -941,7 +941,7 @@ fn a_sideways_scroller_in_a_drawn_frame_takes_a_sideways_drag_over_the_tree_arou
     let network = crate::runtime::Network::new();
     let (tree, _inner, mut native) =
         framed(&network, cx, "frames-sideways", code_block(), 100., 0.);
-    let claimed = native.update(|_, cx| tree.read(cx).sideways(cx));
+    let claimed = native.update(|window, cx| tree.read(cx).sideways(window, cx));
     crate::contract::testing::touch_first_for_test(false);
     let [code] = claimed[..] else {
         panic!("not one box takes a sideways drag: {claimed:?}");
@@ -993,7 +993,7 @@ fn a_frame_kept_out_of_sight_takes_no_sideways_drag(cx: &mut gpui_kit::TestAppCo
     let mut taken = |page: wire::Node| {
         tree.update(&mut native, |tree, cx| tree.replace(page, &[], cx));
         native.update(crate::render::draw_frame);
-        native.update(|_, cx| tree.read(cx).sideways(cx).len())
+        native.update(|window, cx| tree.read(cx).sideways(window, cx).len())
     };
     assert_eq!(taken(page_with_frame(0., 0.)), 1);
     let unseen = || with_its_frame_put_out_of_sight(page_with_frame(0., 0.));

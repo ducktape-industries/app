@@ -218,9 +218,11 @@ impl Drop for Registration {
 impl Registration {
     /// What was painted last, where a scroll has it now.
     fn facts(&self, window: &Window) -> ElementSnapshot {
+        let (drawn, facts) = (self.drawn.get(), self.facts.borrow().clone());
         ElementSnapshot {
-            bounds: self.drawn.get().now(window),
-            ..self.facts.borrow().clone()
+            bounds: drawn.now(window),
+            visible: facts.visible && !drawn.was_shown(window).is_empty(),
+            ..facts
         }
     }
 
@@ -299,7 +301,7 @@ pub(crate) fn record_text(
         id[..id.len() - 1].to_vec()
     });
     let clipped = bounds
-        .intersect(&window.content_mask().bounds)
+        .intersect(&window.clipped_by())
         .intersect(&Bounds::new(Default::default(), window.viewport_size()));
     let text = TextSnapshot {
         path,
@@ -612,15 +614,10 @@ impl<E: Element<PrepaintState = Option<Hitbox>> + InteractiveElement> Element fo
             .inner
             .interactivity()
             .compute_style(id, paint.0.as_ref(), window, cx);
-        let clipped = bounds
-            .intersect(&window.content_mask().bounds)
-            .intersect(&Bounds::new(Default::default(), window.viewport_size()));
         {
             let mut facts = paint.1.facts.borrow_mut();
-            facts.visible = style.visibility != Visibility::Hidden
-                && style.opacity.unwrap_or(1.) > 0.
-                && clipped.size.width > px(0.)
-                && clipped.size.height > px(0.);
+            facts.visible =
+                style.visibility != Visibility::Hidden && style.opacity.unwrap_or(1.) > 0.;
             facts.focused = self
                 .focus
                 .as_ref()

@@ -6,7 +6,7 @@
 
 use super::{
     DrawPhase, Frame, HitTest, HitboxId, PaintIndex, PrepaintStateIndex, Whole, Window,
-    reuse::{Answer, Around, Painted, Prepainted, Reach},
+    reuse::{Answer, Around, ClippedView, Painted, Prepainted, Reach},
 };
 use crate::{
     AnyView, App, Bounds, EntityId, GlobalElementId, GroupHitboxes, Pixels, Point, ScaledPixels,
@@ -458,10 +458,16 @@ impl Window {
         self.begin(place.prepainted.within, last, reach);
         self.step_where(&place.id);
 
+        let view = place.view.entity_id();
+        self.reuse.part_is_whole = place.prepainted.is_whole;
+        if let Some(clip) = self.rendered_frame.dispatch_tree.clip(view) {
+            let by = clip.within;
+            self.content_mask_stack.push(clip.own);
+            self.reuse.clips.push(ClippedView { view, by });
+        }
         let inputs = &place.prepainted.inputs.around;
         self.text_style_stack.push(inputs.text_style.clone().into());
         self.rem_size_override_stack.push(inputs.rem_size);
-        self.content_mask_stack.push(inputs.content_mask);
         self.element_opacity = inputs.pose.opacity;
         let stands = self
             .kept_view(&place.id)
@@ -489,8 +495,14 @@ impl Window {
 
     fn paint_part(&mut self, place: &Place, prepainted: &mut PrepaintedView, cx: &mut App) {
         let painted = &place.painted;
+        let view = place.view.entity_id();
+        let by = painted.clip.within;
         self.content_mask_stack.clear();
-        self.content_mask_stack.push(painted.content_mask);
+        self.content_mask_stack.push(painted.clip.own);
+        self.reuse.clips.clear();
+        self.reuse.clips.push(ClippedView { view, by });
+        let around = (self.rendered_frame.scene).clipped_from(place.paint.start.scene_index);
+        self.next_frame.scene.clip_part(around);
         self.element_opacity = painted.pose.opacity;
         self.element_transform_stack.clear();
         self.element_transform_stack.extend(painted.through);
@@ -498,7 +510,6 @@ impl Window {
         for (name, hitbox) in &groups {
             GroupHitboxes::push(name.clone(), *hitbox, cx);
         }
-        let view = place.view.entity_id();
         paint_view(view, Some(&place.id), prepainted, self, cx);
         for (name, _) in &groups {
             GroupHitboxes::pop(name, cx);
@@ -511,6 +522,7 @@ impl Window {
         self.text_style_stack.clear();
         self.rem_size_override_stack.clear();
         self.content_mask_stack.clear();
+        self.reuse.clips.clear();
         self.element_offset_stack.clear();
         self.element_transform_stack.clear();
         self.element_opacity = 1.;
@@ -819,9 +831,7 @@ impl Window {
         };
         let accessed = state.accessed.clone();
         let mut inside = state.stands.as_ref().map(|stands| stands.groups.clone());
-        let Some((painted_reach, groups)) =
-            (state.painted.as_ref()).map(|painted| (painted.reach, painted.groups.clone()))
-        else {
+        let Some(part) = state.painted.clone() else {
             return;
         };
         for (_, id) in &place.around {
@@ -833,8 +843,10 @@ impl Window {
                 prepainted.reach.takes_in(reach);
             }
             if let Some(painted) = &mut state.painted {
-                painted.reach = painted.reach.join(&painted_reach);
-                for (name, hitbox) in &groups {
+                painted.reach = painted.reach.join(&part.reach);
+                painted.asks_sight |= part.asks_sight;
+                painted.hears = painted.hears.and(part.hears);
+                for (name, hitbox) in &part.groups {
                     let is_inside = (inside.iter().flatten())
                         .any(|(inner, id)| inner == name && Some(*id) == *hitbox);
                     if !is_inside && !painted.groups.iter().any(|(known, _)| known == name) {

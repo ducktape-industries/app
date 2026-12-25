@@ -388,8 +388,10 @@ fn a_photo_marked_the_whole_screen_goes_under_the_clock_and_the_home_bar(
         assert_eq!(bounds("photo"), drawn, "marked: {marked}");
         assert_eq!(bounds("ground"), drawn, "marked: {marked}");
         assert_eq!(bounds("name").top(), px(50.), "marked: {marked}");
-        let (mark, pinched) =
-            native.update(|_, cx| (tree.read(cx).full_bleed(), tree.read(cx).pinched(cx)));
+        let (mark, pinched) = native.update(|window, cx| {
+            let tree = tree.read(cx);
+            (tree.full_bleed(), tree.pinched(window, cx))
+        });
         assert_eq!(mark, marked.then_some(wire::FullBleed { dark: true }));
         assert_eq!(pinched, [drawn], "marked: {marked}");
         native.simulate_event(gpui_kit::PinchEvent {

@@ -65,8 +65,8 @@ pub(super) struct Owned {
     pub(super) consumers: Vec<super::interactivity::Consumer>,
     pub(super) pictures: HashSet<u64>,
     pub(super) code: HashSet<super::code::Key>,
-    pub(super) sideways: Vec<super::SidewaysDrag>,
-    pub(super) pinched: Vec<Bounds<Pixels>>,
+    pub(super) sideways: Vec<super::sideways::TakesDrags>,
+    pub(super) pinched: Vec<gpui_kit::DrawnBounds>,
     pub(super) frames: Vec<Rc<super::embedded::Drawn>>,
     pub(super) floating: Option<Rc<super::floating::Floating>>,
     pub(super) draws_by_fields_that_float: bool,
@@ -169,12 +169,12 @@ pub(super) struct Standing {
 }
 
 impl Standing {
-    pub(super) fn drags_sideways(&self, drag: Option<super::SidewaysDrag>) {
-        self.owned.borrow_mut().sideways.extend(drag);
+    pub(super) fn drags_sideways(&self, takes: Option<super::sideways::TakesDrags>) {
+        self.owned.borrow_mut().sideways.extend(takes);
     }
 
-    pub(super) fn hears_pinches(&self, over: Option<Bounds<Pixels>>) {
-        self.owned.borrow_mut().pinched.extend(over);
+    pub(super) fn hears_pinches(&self, at: gpui_kit::DrawnBounds) {
+        self.owned.borrow_mut().pinched.push(at);
     }
 
     pub(super) fn while_drawn(self) -> impl Fn() -> Option<Self> + use<> {
@@ -544,13 +544,13 @@ impl ViewTree {
         holds(&self.root_owner, &self.owners)
     }
 
-    pub(super) fn sideways_drawn(&self) -> Vec<super::SidewaysDrag> {
+    pub(super) fn sideways_drawn(&self) -> Vec<super::sideways::TakesDrags> {
         (self.holds().iter())
             .flat_map(|owned| owned.borrow().sideways.clone())
             .collect()
     }
 
-    pub(super) fn pinched_drawn(&self) -> Vec<Bounds<Pixels>> {
+    pub(super) fn pinched_drawn(&self) -> Vec<gpui_kit::DrawnBounds> {
         (self.holds().iter())
             .flat_map(|owned| owned.borrow().pinched.clone())
             .collect()

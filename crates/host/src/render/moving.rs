@@ -5,10 +5,10 @@ use super::boundary::{Holds, Lowering};
 use super::*;
 use gpui_kit::{
     AbsoluteLength, Animation, AnimationElement, AnimationExt as _, AnyElement, App, Bounds,
-    Canvas, ContentMask, DefiniteLength, ElementId, EntityId, Fill, GlobalElementId, Hsla,
-    InspectorElementId, IntoElement, LayoutId, Length, Moves, Pixels, Point, Refineable as _, Rgba,
-    Size, StyleRefinement, Styled, TransformationMatrix, Visibility, WeakEntity, Window, canvas,
-    div, ease_in_out, point, px, size,
+    Canvas, ContentMask, DefiniteLength, DrawnBounds, ElementId, EntityId, Fill, GlobalElementId,
+    Hsla, InspectorElementId, IntoElement, LayoutId, Length, Moves, Pixels, Point, Refineable as _,
+    Rgba, Size, StyleRefinement, Styled, TransformationMatrix, Visibility, WeakEntity, Window,
+    canvas, div, ease_in_out, point, px, size,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -224,7 +224,15 @@ struct Placed {
     ground: Bounds<Pixels>,
     within: Bounds<Pixels>,
     moved: Option<Away>,
-    painted: bool,
+    painted: Painted,
+}
+
+/// Where a frame painted a node: over the whole window, or in what holds it.
+#[derive(Clone, Copy)]
+enum Painted {
+    Nowhere,
+    Over,
+    In(DrawnBounds),
 }
 
 /// A node drawn leaving. One a name took to a row its list may not draw (`to`) gives way as soon as
@@ -528,14 +536,30 @@ impl Placed {
     }
 }
 
+impl Painted {
+    fn was_in_sight(self, window: &Window) -> bool {
+        match self {
+            Self::Nowhere => false,
+            Self::Over => true,
+            Self::In(stood) => stood.was_in_sight(window),
+        }
+    }
+}
+
 impl Ghost {
-    /// Has it leave from where the last frame had it, as it is first drawn leaving.
-    fn sets_off(&mut self, window: &Window) {
-        self.placed = self.placed.stood(window);
+    /// Has it leave from where the last frame had it, as it is first drawn leaving. Answers false
+    /// where that frame had none of it in sight, so there is nothing to see leave.
+    fn sets_off(&mut self, window: &Window) -> bool {
+        let was_in_sight = self.placed.painted.was_in_sight(window);
+        self.placed = Placed {
+            painted: Painted::Over,
+            ..self.placed.stood(window)
+        };
         if let Some(side) = self.leaves.past.take() {
             let by = side.past(self.placed.within, self.placed.drawn);
             self.leaves.by = [by.x, by.y].map(f32::from);
         }
+        was_in_sight
     }
 
     fn at(&self) -> Bounds<Pixels> {
@@ -1004,7 +1028,8 @@ impl Moving {
                 }
             };
             let placed = places.get(path).copied();
-            let Some(placed) = placed.filter(|placed| leaves && placed.painted) else {
+            let was_painted = |placed: &Placed| !matches!(placed.painted, Painted::Nowhere);
+            let Some(placed) = placed.filter(|placed| leaves && was_painted(placed)) else {
                 return;
             };
             let still = wire::Exit::default();
@@ -1409,8 +1434,8 @@ impl ViewTree {
         let mut ghosts = std::mem::take(&mut self.motions.ghosts);
         self.motions.draws_ghosts = true;
         let mut drawn = Vec::new();
+        ghosts.retain_mut(|ghost| ghost.sets_off(window));
         for ghost in &mut ghosts {
-            ghost.sets_off(window);
             let mut path = ghost.path.clone();
             if wire::identity::segment(ghost.copied.root().identity().cloned(), None).is_some() {
                 path.pop();
@@ -1751,7 +1776,7 @@ impl<E: IntoElement + Styled + 'static> Shifted<E> {
             return (on_its_way, is_brought);
         };
         let laid = laid_box(bounds, window).origin;
-        let within = window.content_mask().bounds;
+        let within = window.clipped_by();
         let ground = place.ground.get();
         let mut places = place.places.borrow_mut();
         let was = places.get(&place.path).copied();
@@ -1803,7 +1828,7 @@ impl<E: IntoElement + Styled + 'static> Shifted<E> {
                 ground,
                 within,
                 moved,
-                painted: false,
+                painted: Painted::Nowhere,
             },
         );
         let is_brought = moved.map_or(is_brought, |moved| moved.brought);
@@ -1814,10 +1839,11 @@ impl<E: IntoElement + Styled + 'static> Shifted<E> {
         let Some(place) = &self.place else {
             return;
         };
-        let flew = self.posed.is_none();
-        let in_sight = flew | window.content_mask().bounds.intersects(&(bounds + self.at));
         if let Some(placed) = place.places.borrow_mut().get_mut(&place.path) {
-            placed.painted = in_sight;
+            placed.painted = match self.posed {
+                Some(_) => Painted::In(window.drawn_bounds(bounds + self.at)),
+                None => Painted::Over,
+            };
         }
     }
 

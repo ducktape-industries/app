@@ -66,6 +66,8 @@ pub struct Scene {
     is_grafted: bool,
     /// The box around all that was painted since a view last set it, what was clipped away too.
     pub(crate) reach: Bounds<ScaledPixels>,
+    /// What clips what is painted now from around the view it is in, for each view it is in.
+    clips: Vec<ContentMask<ScaledPixels>>,
 }
 
 /// What a scene shows in some boxes, laid one under another as a scene of its own: rendered in one
@@ -109,6 +111,7 @@ impl Scene {
         self.native_views.clear();
         self.is_grafted = false;
         self.reach = Bounds::default();
+        self.clips.clear();
     }
 
     pub fn len(&self) -> usize {
@@ -149,8 +152,8 @@ impl Scene {
             self.primitive_bounds
                 .insert(layer.bounds, layer.max_kind, layer.max_shared_kind);
         for index in layer.primitives.into_iter().flatten() {
-            if let PaintOperation::Primitive(primitive, _) = &self.paint_operations[index] {
-                let primitive = primitive.clone();
+            if let PaintOperation::Primitive(primitive, shown) = &self.paint_operations[index] {
+                let primitive = primitive.shown_by(shown);
                 self.push_primitive(primitive, order);
             }
         }
@@ -165,10 +168,10 @@ impl Scene {
     fn insert_layer_around_native_views(&mut self, layer: Layer) {
         let mut part = Vec::new();
         for index in layer.primitives.into_iter().flatten() {
-            let PaintOperation::Primitive(primitive, _) = &self.paint_operations[index] else {
+            let PaintOperation::Primitive(primitive, shown) = &self.paint_operations[index] else {
                 continue;
             };
-            let primitive = primitive.clone();
+            let primitive = primitive.shown_by(shown);
             if primitive.kind() == PrimitiveKind::NativeView {
                 self.insert_layer_part(std::mem::take(&mut part));
                 self.insert_layer_part(vec![primitive]);
@@ -203,8 +206,21 @@ impl Scene {
     pub fn insert_primitive(&mut self, primitive: impl Into<Primitive>) {
         let primitive = primitive.into();
         self.reach = self.reach.join(&primitive.painted_bounds());
-        let clipped_bounds = primitive.clipped_bounds();
+        if primitive.clipped_bounds().is_empty() {
+            return;
+        }
+        let clip = match self.clips.last() {
+            Some(around) => primitive.content_mask().intersect(around),
+            None => *primitive.content_mask(),
+        };
+        let clipped_bounds = primitive.painted_bounds().intersect(&clip.bounds);
+        let shown = Shown {
+            clip,
+            bounds: clipped_bounds,
+        };
         if clipped_bounds.is_empty() {
+            self.paint_operations
+                .push(PaintOperation::Primitive(primitive, shown));
             return;
         }
 
@@ -225,10 +241,41 @@ impl Scene {
             let order = self
                 .primitive_bounds
                 .insert(clipped_bounds, kind, kind.max_shared_kind());
-            self.push_primitive(primitive.clone(), order);
+            self.push_primitive(primitive.shown_by(&shown), order);
         }
         self.paint_operations
-            .push(PaintOperation::Primitive(primitive, clipped_bounds));
+            .push(PaintOperation::Primitive(primitive, shown));
+    }
+
+    /// Clips what is painted up to [`Self::pop_clip`] by `clip` too. It is kept apart from the clip
+    /// of each primitive, and so a replay may have one move under the other.
+    pub(crate) fn push_clip(&mut self, clip: ContentMask<ScaledPixels>) {
+        let within = match self.clips.last() {
+            Some(around) => clip.intersect(around),
+            None => clip,
+        };
+        self.clips.push(within);
+        self.paint_operations
+            .push(PaintOperation::StartClip { clip, within });
+    }
+
+    pub(crate) fn pop_clip(&mut self) {
+        self.clips.pop();
+        self.paint_operations.push(PaintOperation::EndClip);
+    }
+
+    /// What clips the operations from `index` on, where a clip starts right before them.
+    pub(crate) fn clipped_from(&self, index: usize) -> Option<ContentMask<ScaledPixels>> {
+        match self.paint_operations.get(index.checked_sub(1)?)? {
+            PaintOperation::StartClip { within, .. } => Some(*within),
+            _ => None,
+        }
+    }
+
+    /// Clips all of a part that is to stand among the operations of another scene, as those around
+    /// it there do.
+    pub(crate) fn clip_part(&mut self, within: Option<ContentMask<ScaledPixels>>) {
+        self.clips = within.into_iter().collect();
     }
 
     fn push_primitive(&mut self, primitive: Primitive, order: DrawOrder) {
@@ -271,6 +318,12 @@ impl Scene {
                 }
                 PaintOperation::StartLayer => self.push_layer(),
                 PaintOperation::EndLayer => self.pop_layer(),
+                PaintOperation::StartClip { clip, .. } => {
+                    let mut clip = *clip;
+                    clip.bounds.origin += by;
+                    self.push_clip(clip)
+                }
+                PaintOperation::EndClip => self.pop_clip(),
             }
         }
     }
@@ -289,8 +342,11 @@ impl Scene {
             .chain(&grafted)
             .try_fold(Bounds::default(), |changed, operation| match operation {
                 PaintOperation::Primitive(Primitive::NativeView(_), _) => None,
-                PaintOperation::Primitive(_, shown) => Some(changed.join(shown)),
-                PaintOperation::StartLayer | PaintOperation::EndLayer => Some(changed),
+                PaintOperation::Primitive(_, shown) => Some(changed.join(&shown.bounds)),
+                PaintOperation::StartLayer
+                | PaintOperation::EndLayer
+                | PaintOperation::StartClip { .. }
+                | PaintOperation::EndClip => Some(changed),
             });
 
         self.paint_operations.splice(range, grafted);
@@ -324,13 +380,14 @@ impl Scene {
                 PaintOperation::StartLayer => unopened += 1,
                 PaintOperation::EndLayer if unopened > 0 => unopened -= 1,
                 PaintOperation::EndLayer => scene.pop_layer(),
+                PaintOperation::StartClip { .. } | PaintOperation::EndClip => {}
                 PaintOperation::Primitive(primitive, shown) => {
                     for (region, at) in &laid {
-                        if shown.intersects(region) {
+                        if shown.bounds.intersects(region) {
                             for _ in 0..mem::take(&mut unopened) {
                                 scene.push_layer();
                             }
-                            scene.insert_primitive(primitive.laid(region, *at));
+                            scene.insert_primitive(primitive.shown_by(shown).laid(region, *at));
                         }
                     }
                 }
@@ -384,7 +441,8 @@ impl Scene {
         }
         let mut first_painted: Vec<(NativeViewId, HitboxId)> = Vec::new();
         for operation in &self.paint_operations {
-            if let PaintOperation::Primitive(Primitive::NativeView(native_view), _) = operation
+            if let PaintOperation::Primitive(Primitive::NativeView(native_view), shown) = operation
+                && !shown.bounds.is_empty()
                 && !first_painted.iter().any(|(id, _)| *id == native_view.id)
             {
                 first_painted.push((native_view.id, native_view.hitbox_id));
@@ -515,10 +573,22 @@ impl PrimitiveKind {
 }
 
 pub(crate) enum PaintOperation {
-    /// What was painted, and the box it shows.
-    Primitive(Primitive, Bounds<ScaledPixels>),
+    /// What was painted, as the view it is in clips it.
+    Primitive(Primitive, Shown),
     StartLayer,
     EndLayer,
+    /// What clips a view from around it, and that as clipped by all around it in turn.
+    StartClip {
+        clip: ContentMask<ScaledPixels>,
+        within: ContentMask<ScaledPixels>,
+    },
+    EndClip,
+}
+
+/// What of a primitive all that clips it shows.
+pub(crate) struct Shown {
+    clip: ContentMask<ScaledPixels>,
+    bounds: Bounds<ScaledPixels>,
 }
 
 #[derive(Clone, Debug)]
@@ -583,6 +653,12 @@ impl Primitive {
 
     fn clipped_bounds(&self) -> Bounds<ScaledPixels> {
         self.painted_bounds().intersect(&self.content_mask().bounds)
+    }
+
+    fn shown_by(&self, shown: &Shown) -> Self {
+        let mut primitive = self.clone();
+        *primitive.content_mask_mut() = shown.clip;
+        primitive
     }
 
     /// The primitive as it is painted `by` from where it was, with its clip and what it is painted

@@ -309,13 +309,14 @@ fn a_strip_that_stays_covers_what_goes_on_under_it(cx: &mut gpui_kit::TestAppCon
 }
 
 #[gpui_kit::test]
-fn a_scroll_under_what_stays_draws_the_rows_it_cuts_and_none_out_of_sight(
+fn a_scroll_under_what_stays_draws_no_row_it_cuts_again_and_none_out_of_sight(
     cx: &mut gpui_kit::TestAppContext,
 ) {
     const ROWS: usize = 60;
     let mut desk = shown(cx, Some(BAR), list(ROWS, true, None));
     let first = f32::from(BAR.height) + TITLE + NOW + STRIP;
     let mut was = 0.;
+    let mut drawn_before = BTreeSet::new();
     for at in [12., 28., 90., 130., 210., 610.] {
         let before = renders(&desk.tree, &desk.native);
         desk.scroll_to(at);
@@ -323,21 +324,17 @@ fn a_scroll_under_what_stays_draws_the_rows_it_cuts_and_none_out_of_sight(
         let drawn: BTreeSet<_> = drawn.filter(|name| name.starts_with("row-")).collect();
         let top = |row: &usize| first + *row as f32 * ROW;
         let passes = |row: &usize| top(row) - at < HEIGHT && top(row) + ROW - was > TITLE + STRIP;
-        let is_whole =
-            |row: &usize, at: f32| top(row) - at >= TITLE + STRIP && top(row) + ROW - at <= HEIGHT;
-        let is_cut = |row: &usize| !(is_whole(row, was) && is_whole(row, at));
-        let passed: Vec<_> = (0..ROWS).filter(passes).collect();
         let named = |row: usize| format!("row-{row}");
-        let cut: BTreeSet<_> = (passed.iter().copied().filter(is_cut)).map(named).collect();
-        let passed: BTreeSet<_> = passed.into_iter().map(named).collect();
-        assert!(
-            cut.is_subset(&drawn),
-            "from {was} to {at}: {drawn:?}, not {cut:?}"
-        );
+        let passed: BTreeSet<_> = (0..ROWS).filter(passes).map(named).collect();
         assert!(
             drawn.is_subset(&passed),
             "from {was} to {at}: {drawn:?}, not {passed:?}"
         );
+        assert!(
+            drawn.is_disjoint(&drawn_before),
+            "from {was} to {at}: {drawn:?} after {drawn_before:?}"
+        );
+        drawn_before.extend(drawn);
         was = at;
     }
     desk.done();
