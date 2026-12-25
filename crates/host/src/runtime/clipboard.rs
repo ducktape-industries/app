@@ -1,7 +1,6 @@
-//! The clipboard, read and written on the window thread for one view.
-//! `clipboard.files` reads what a paste would take: the files and
-//! pictures on it, held for the view as a pick's are (`picker`), and its
-//! text, in one answer, since the paste key is one activation.
+//! The clipboard, read and written on the window thread for one view. A browser's page is answered
+//! late, once the person lets it read, so a read starts under the press and is waited for.
+//! `clipboard.files` holds the files and pictures as a pick's are (`picker`), its text beside them.
 #[cfg(feature = "ui")]
 use super::Seat;
 use super::View;
@@ -12,7 +11,9 @@ use super::wire::{
 #[cfg(feature = "ui")]
 use super::{kernel, picker};
 #[cfg(feature = "ui")]
-use gpui_kit::{ClipboardEntry, Context};
+use futures::FutureExt as _;
+#[cfg(feature = "ui")]
+use gpui_kit::{ClipboardEntry, ClipboardItem, ClipboardReadError, Context, Task};
 
 #[derive(Default)]
 pub(super) struct Clipboard {
@@ -68,24 +69,55 @@ pub(super) fn mount(view: &mut View, cx: &mut Context<Seat>) {
     for (id, request) in std::mem::take(&mut view.clipboard.pending) {
         match request {
             Request::Read => {
-                let mut text = String::new();
-                if let Some(item) = cx.read_from_clipboard() {
-                    for entry in item.entries() {
-                        if let ClipboardEntry::String(value) = entry {
-                            text.push_str(value.text());
-                        }
-                    }
+                let mut read = cx.read_from_clipboard_async();
+                match (&mut read).now_or_never() {
+                    Some(read) => view.reply(id, seen(read).map(|entries| words(&entries))),
+                    None => text(view, id, read),
                 }
-                view.reply(id, Ok(wire::encode(&methods::Clipboard { text })));
             }
             Request::Write(text) => {
                 cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
                 view.done(id);
             }
-            Request::Files => files(view, id, cx),
+            Request::Files => files(view, id, cx.read_from_clipboard_async()),
             Request::Image(picture) => image(view, id, picture, cx),
         }
     }
+}
+
+#[cfg(feature = "ui")]
+type Read = Result<Option<ClipboardItem>, ClipboardReadError>;
+
+#[cfg(feature = "ui")]
+fn seen(read: Read) -> Result<Vec<ClipboardEntry>, wire::Error> {
+    let why = match read {
+        Ok(item) => return Ok(item.map(|item| item.entries).unwrap_or_default()),
+        Err(ClipboardReadError::UnsupportedContent) => return Ok(Vec::new()),
+        Err(ClipboardReadError::Unavailable) => {
+            "The browser lets no page at this address read the clipboard."
+        }
+        Err(ClipboardReadError::Denied(_)) => {
+            "The browser did not let this page read the clipboard. Allow it for this site, then \
+             paste again."
+        }
+    };
+    Err(picker::fault(why.to_owned()))
+}
+
+#[cfg(feature = "ui")]
+fn words(entries: &[ClipboardEntry]) -> Vec<u8> {
+    let mut text = String::new();
+    for entry in entries {
+        if let ClipboardEntry::String(value) = entry {
+            text.push_str(value.text());
+        }
+    }
+    wire::encode(&methods::Clipboard { text })
+}
+
+#[cfg(feature = "ui")]
+fn text(view: &mut View, id: u64, read: Task<Read>) {
+    kernel::spawn_reply(view, id, async move { Ok(words(&seen(read.await)?)) });
 }
 
 #[cfg(feature = "ui")]
@@ -136,10 +168,11 @@ fn image(view: &mut View, id: u64, picture: methods::SaveFile, cx: &mut Context<
 }
 
 #[cfg(feature = "ui")]
-fn files(view: &mut View, id: u64, cx: &mut Context<Seat>) {
-    let (mut text, mut paths, mut pictures) = (String::new(), Vec::new(), Vec::new());
-    if let Some(item) = cx.read_from_clipboard() {
-        for entry in item.entries() {
+fn files(view: &mut View, id: u64, read: Task<Read>) {
+    let held = view.picker.held();
+    kernel::spawn_reply(view, id, async move {
+        let (mut text, mut paths, mut pictures) = (String::new(), Vec::new(), Vec::new());
+        for entry in seen(read.await)? {
             match entry {
                 ClipboardEntry::String(value) => text.push_str(value.text()),
                 ClipboardEntry::ExternalPaths(external) => {
@@ -147,13 +180,10 @@ fn files(view: &mut View, id: u64, cx: &mut Context<Seat>) {
                 }
                 ClipboardEntry::Image(image) => {
                     let name = format!("image.{}", image.format.extension());
-                    pictures.push((name, image.bytes.clone()));
+                    pictures.push((name, image.bytes));
                 }
             }
         }
-    }
-    let held = view.picker.held();
-    kernel::spawn_reply(view, id, async move {
         let opened = rt::task::blocking(move || {
             let mut files = pictures
                 .into_iter()
@@ -174,8 +204,71 @@ fn files(view: &mut View, id: u64, cx: &mut Context<Seat>) {
 
 #[cfg(all(test, feature = "ui"))]
 mod tests {
-    use super::picture_format;
-    use gpui_kit::ImageFormat;
+    use super::*;
+    use crate::runtime::kernel::tests::view;
+    use gpui_kit::{ImageFormat, TestAppContext};
+
+    fn heard(view: &View) -> kernel::Answer {
+        let mut changes = view.replies.changes();
+        let mut events = Vec::new();
+        rt::task::handle().block_on(async {
+            view.replies.drain_into(&mut events);
+            while events.is_empty() {
+                changes.changed().await.expect("the replies are alive");
+                view.replies.drain_into(&mut events);
+            }
+        });
+        match events.pop() {
+            Some(wire::Event::Response { result, .. }) => result,
+            other => panic!("no answer: {other:?}"),
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_clipboard_that_answers_later_is_waited_for(cx: &mut TestAppContext) {
+        let later = |cx: &TestAppContext| {
+            let (allow, allowed) = tokio::sync::oneshot::channel::<()>();
+            let read = cx.background_executor.spawn(async move {
+                allowed.await.expect("the person answers");
+                Ok(Some(ClipboardItem::new_string("two".to_owned())))
+            });
+            (allow, read)
+        };
+        type Ask = fn(&mut View, u64, Task<Read>);
+        type Words = fn(&[u8]) -> String;
+        let of_read: Words = |bytes| wire::decode::<methods::Clipboard>(bytes).unwrap().text;
+        let of_files: Words = |bytes| wire::decode::<methods::Pasted>(bytes).unwrap().text;
+        for (ask, words) in [(text as Ask, of_read), (files as Ask, of_files)] {
+            let mut view = view();
+            let (allow, read) = later(cx);
+            ask(&mut view, 1, read);
+            cx.run_until_parked();
+            let mut events = Vec::new();
+            view.replies.drain_into(&mut events);
+            assert_eq!(events, [], "answered before the clipboard was read");
+            allow.send(()).expect("the read waits");
+            cx.run_until_parked();
+            let answered = heard(&view).expect("the clipboard was read");
+            assert_eq!(words(&answered), "two");
+        }
+    }
+
+    #[test]
+    fn a_browser_that_hands_no_clipboard_over_is_said_to() {
+        let mut view = view();
+        let denied = ClipboardReadError::Denied("NotAllowedError".into());
+        text(&mut view, 1, Task::ready(Err(denied)));
+        let refusal = heard(&view).unwrap_err();
+        assert_eq!(refusal.code, refusal::HOST_FAULT);
+        assert!(refusal.message.contains("Allow it for this site"));
+        text(
+            &mut view,
+            2,
+            Task::ready(Err(ClipboardReadError::UnsupportedContent)),
+        );
+        let held: methods::Clipboard = wire::decode(&heard(&view).unwrap()).unwrap();
+        assert_eq!(held.text, "", "what no view takes is no clipboard at all");
+    }
 
     #[test]
     fn a_picture_is_known_by_its_bytes_and_an_svg_by_its_name() {
