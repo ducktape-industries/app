@@ -14,10 +14,11 @@
 //! sends it, as a picture while one is wanted, to the stream loop
 //! ([`crate::backend::stream`]), which waits for it with a time limit.
 //! The device's disconnect and the session's runtime error are sent the
-//! same way, as Gone, and on iOS its interruption (Busy while another
-//! has the camera, else Gone with why: `ios::interrupted`); a phone's
-//! pictures are turned upright (`ios::upright`). Dropping a [`Camera`]
-//! stops the session (the light off) and takes it apart.
+//! same way, as Gone. On iOS an interruption ends neither the session nor
+//! the camera: it is sent as a pause with why (`ios::interrupted`), and its
+//! end as the camera given back, whose pictures the system starts again by
+//! itself. A phone's pictures are turned upright (`ios::upright`). Dropping
+//! a [`Camera`] stops the session (the light off) and takes it apart.
 use ducktape_locale::{Phrase, phrase};
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -275,32 +276,42 @@ pub(crate) fn open(id: &str) -> Result<Camera, Status> {
                 session.addInput(&input);
                 session.addOutput(&output);
                 #[cfg(target_os = "ios")]
-                crate::ios::upright(&output);
+                {
+                    crate::ios::upright(&output);
+                    crate::ios::beside_other_apps(&session);
+                }
             }
             session.commitConfiguration();
             let center = NSNotificationCenter::defaultCenter();
-            let observe = |name, object: &AnyObject, why: fn(&NSNotification) -> Status| {
+            type Said = fn(&NSNotification) -> Result<Got, Status>;
+            let observe = |name, object: &AnyObject, said: Said| {
                 let tell = tell.clone();
-                let gone = RcBlock::new(move |notification: NonNull<NSNotification>| {
+                let heard = RcBlock::new(move |notification: NonNull<NSNotification>| {
                     // SAFETY: the notification the center lends for this call
-                    let _ = tell.send(Err(why(notification.as_ref())));
+                    let _ = tell.send(said(notification.as_ref()));
                 });
                 center.addObserverForName_object_queue_usingBlock(
                     Some(name),
                     Some(object),
                     None,
-                    &gone,
+                    &heard,
                 )
             };
-            let unsaid = |_: &NSNotification| Status::Gone(Phrase::default());
+            let gone: Said = |_| Err(Status::Gone(Phrase::default()));
             let observers = vec![
-                observe(AVCaptureDeviceWasDisconnectedNotification, &device, unsaid),
-                observe(AVCaptureSessionRuntimeErrorNotification, &session, unsaid),
+                observe(AVCaptureDeviceWasDisconnectedNotification, &device, gone),
+                observe(AVCaptureSessionRuntimeErrorNotification, &session, gone),
                 #[cfg(target_os = "ios")]
                 observe(
                     objc2_av_foundation::AVCaptureSessionWasInterruptedNotification,
                     &session,
-                    crate::ios::interrupted,
+                    |interruption| Ok(Got::Paused(crate::ios::interrupted(interruption))),
+                ),
+                #[cfg(target_os = "ios")]
+                observe(
+                    objc2_av_foundation::AVCaptureSessionInterruptionEndedNotification,
+                    &session,
+                    |_| Ok(Got::Resumed),
                 ),
             ];
             let camera = Camera {

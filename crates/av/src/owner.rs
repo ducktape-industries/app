@@ -1,6 +1,8 @@
 //! One owner a device kind: a piece or a call leases a device, and the owner keeps one session
 //! thread for each device some lease names, which opens it, gives it to every lease of it, and
-//! closes it once its last lease goes, before it opens that device again.
+//! closes it once its last lease goes, before it opens that device again. A device the system
+//! paused is one a new lease asks for anew: it is told nothing of the pause, and the session thread
+//! opens the device again for it.
 use ducktape_locale::Phrase;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -28,6 +30,7 @@ struct Session {
     device: Option<String>,
     told: Option<(Status, Phrase)>,
     wake: Option<Box<dyn Fn() + Send>>,
+    asked_again: bool,
 }
 
 struct Held<S: ?Sized> {
@@ -82,11 +85,12 @@ impl<S: ?Sized + Sink + 'static> Owner<S> {
         let id = state.next;
         state.next += 1;
         let open = state.session(&device).is_some();
-        let joins = state
-            .session(&device)
-            .and_then(|session| session.told.as_ref());
-        if let Some((status, name)) = joins {
-            sink.told(status, name);
+        if let Some(session) = state.session(&device) {
+            match &session.told {
+                Some((Status::Paused(_), _)) => session.asked_again = true,
+                Some((status, name)) => sink.told(status, name),
+                None => {}
+            }
         }
         state.held.push(Held {
             id,
@@ -107,6 +111,7 @@ impl<S: ?Sized + Sink + 'static> Owner<S> {
             device: device.clone(),
             told: None,
             wake: None,
+            asked_again: false,
         });
         let served = device.clone();
         let spawned = std::thread::Builder::new()
@@ -164,6 +169,7 @@ impl<S: ?Sized + Sink + 'static> Owner<S> {
         if state.wants(device) {
             if let Some(session) = state.session(device) {
                 session.wake = None;
+                session.asked_again = false;
             }
             return true;
         }
@@ -173,6 +179,12 @@ impl<S: ?Sized + Sink + 'static> Owner<S> {
 
     pub(crate) fn wants(&self, device: &Option<String>) -> bool {
         self.state().wants(device)
+    }
+
+    pub(crate) fn asked_again(&self, device: &Option<String>) -> bool {
+        self.state()
+            .session(device)
+            .is_some_and(|session| std::mem::take(&mut session.asked_again))
     }
 
     pub(crate) fn sinks(&self, device: &Option<String>) -> Vec<Arc<S>> {
@@ -328,5 +340,38 @@ mod tests {
         assert_eq!(OWNER.leased("missing"), 1);
         drop(missing_lease);
         assert_eq!(OWNER.leased("missing"), 0);
+    }
+
+    static PAUSED: Owner<Seen> = Owner::new("test-paused", paused);
+
+    fn paused(owner: &'static Owner<Seen>, device: &Option<String>) -> Option<Status> {
+        let (changed, change) = mpsc::channel();
+        owner.on_change(device, move || {
+            let _ = changed.send(());
+        });
+        owner.set_status(device, Status::Paused(Phrase::as_is("hot")));
+        while owner.wants(device) {
+            let _ = change.recv();
+            if owner.asked_again(device) {
+                owner.set_status(device, Status::Live);
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn a_lease_of_a_paused_device_asks_for_it_anew_and_is_told_no_pause() {
+        let ((first, told_first), (second, told_second)) = (seen(), seen());
+        let first_lease = PAUSED.lease(None, first);
+        let status = |told: &mpsc::Receiver<News>| {
+            let news = told.recv_timeout(Duration::from_secs(30));
+            news.expect("news").0
+        };
+        assert_eq!(status(&told_first), Status::Paused(Phrase::as_is("hot")));
+        let second_lease = PAUSED.lease(None, second);
+        assert_eq!(status(&told_second), Status::Live);
+        assert_eq!(status(&told_first), Status::Live);
+        assert!(!PAUSED.asked_again(&None), "asked for once");
+        drop((first_lease, second_lease));
     }
 }

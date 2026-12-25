@@ -45,6 +45,8 @@ pub struct AccountState {
     pub quiz: Option<[usize; 3]>,
     pub approve: Approving,
     pub link: Linking,
+    /// The network's identity is from before codes: no device gets on an account by one there.
+    pub before_codes: bool,
     /// A passkey ceremony is in the browser.
     pub passkey_waiting: bool,
     pub passkeys_refused: Option<Phrase>,
@@ -659,6 +661,36 @@ impl Account {
         .detach();
     }
 
+    fn ask_codes(&mut self, cx: &mut Context<Self>) {
+        let (client, network) = (self.client(), self.seat.clone());
+        let chain = network.chain().to_owned();
+        let work = async move { backend::join::takes_codes(&client, &network).await };
+        spawn_on_runtime(cx, work, move |this, takes, cx| {
+            if this.seat.chain() == chain {
+                this.codes_taken(takes, cx);
+            }
+        })
+        .detach();
+    }
+
+    /// The network's programs moved: an identity from before codes may be a newer one now.
+    pub(super) fn programs_moved(&mut self, cx: &mut Context<Self>) {
+        if self.state.before_codes {
+            self.ask_codes(cx);
+        }
+    }
+
+    /// What the network says of codes, as the account step comes up: one from before them is offered no code there. A
+    /// node that did not answer leaves it as it was.
+    pub fn codes_taken(&mut self, takes: Result<(), Unjoined>, cx: &mut Context<Self>) {
+        let before_codes = match takes {
+            Ok(()) => false,
+            Err(Unjoined::BeforeCodes) => true,
+            Err(_) => return,
+        };
+        self.edit(|state| state.before_codes = before_codes, cx);
+    }
+
     fn key_elsewhere(&self) -> Option<bool> {
         let seated = self.state.signer_key();
         let read = self.elsewhere.as_ref().filter(|(key, _)| key == seated);
@@ -984,10 +1016,13 @@ impl Account {
             },
             cx,
         );
-        if let Some(reader) = reader {
-            self.read_askable(reader, cx);
-            self.move_key(reader, cx);
-            self.read_recovery_words(cx);
+        match reader {
+            Some(reader) => {
+                self.read_askable(reader, cx);
+                self.move_key(reader, cx);
+                self.read_recovery_words(cx);
+            }
+            None => self.ask_codes(cx),
         }
         let due = std::mem::take(&mut self.recovery_key_due);
         if due {
@@ -1421,6 +1456,10 @@ impl Account {
                 self.edit(|state| state.link = Linking::Waiting(code, None), cx);
                 self.link_wait(joining, cx);
             }
+            Err(Unjoined::BeforeCodes) => {
+                self.codes_taken(Err(Unjoined::BeforeCodes), cx);
+                self.end_link(cx);
+            }
             Err(why) => self.link_ended(why, cx),
         }
     }
@@ -1662,6 +1701,7 @@ impl Account {
     pub fn create_account(&mut self, cx: &mut Context<Self>) {
         let _timed = timed();
         self.ask_passkeys(cx);
+        self.ask_codes(cx);
         if !self.state.signer_key().is_empty() {
             self.show(
                 Screen::Account {
@@ -1701,6 +1741,17 @@ impl Account {
             }
             None => self.passkey_first().then(|| KEY_MAY_GO.said(tongue)),
         }
+    }
+
+    /// What stands in place of a code where the network takes none.
+    pub fn told_before_codes(&self, tongue: Tongue) -> Option<Words> {
+        let network = self.seat.network();
+        self.state.before_codes.then(|| {
+            tongue.says(
+                format!("{network} can't add this device from another one yet. Whoever runs the network has to update it first. An account created here now is a new one, separate from yours."),
+                format!("{network}에서는 아직 다른 기기로 이 기기를 추가할 수 없습니다. 네트워크를 운영하는 사람이 먼저 업데이트해야 합니다. 지금 계정을 만들면 기존 계정과 별개인 새 계정이 생깁니다."),
+            )
+        })
     }
 
     /// Enter on a new account's name.

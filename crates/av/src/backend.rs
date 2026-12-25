@@ -215,13 +215,15 @@ fn serve_camera(owner: &'static Owner<CameraFeed>, device: &Option<String>) -> O
 pub(crate) enum End {
     /// It showed pictures and stopped, and nothing says why.
     Silent,
+    /// The system has it paused, and someone asks for it anew.
+    AskedAgain,
     Said(Status),
 }
 
 impl End {
     fn told(self) -> Status {
         match self {
-            End::Silent => Status::Gone(Phrase::default()),
+            End::Silent | End::AskedAgain => Status::Gone(Phrase::default()),
             End::Said(status) => status,
         }
     }
@@ -235,6 +237,7 @@ fn reopened(
     loop {
         match serve() {
             Ok(Some(End::Silent)) => lost = Some(End::Silent),
+            Ok(Some(End::AskedAgain)) => lost = None,
             Ok(ended) => return ended.map(End::told),
             Err(unopened) => return Some(lost.map_or(unopened, End::told)),
         }
@@ -253,6 +256,12 @@ pub(crate) enum Got {
     Nothing,
     Frame,
     Picture(Picture),
+    /// The system stopped it for a while, and why; the same source goes on once it is given back.
+    #[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
+    Paused(Phrase),
+    /// The system gave it back.
+    #[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
+    Resumed,
 }
 
 #[cfg(any(
@@ -308,7 +317,8 @@ pub(crate) const CAMERA_FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(5);
 pub(crate) trait Pictures {
     fn keep(&self) -> bool;
     fn feeds(&self) -> Vec<Arc<CameraFeed>>;
-    fn live(&self);
+    fn tell(&self, status: Status);
+    fn asked_again(&self) -> bool;
 }
 
 impl Pictures for Arc<CameraFeed> {
@@ -320,8 +330,12 @@ impl Pictures for Arc<CameraFeed> {
         vec![self.clone()]
     }
 
-    fn live(&self) {
-        self.set_status(Status::Live);
+    fn tell(&self, status: Status) {
+        self.set_status(status);
+    }
+
+    fn asked_again(&self) -> bool {
+        false
     }
 }
 
@@ -336,17 +350,49 @@ impl Pictures for Cameras<'_> {
         CAMERAS.sinks(self.0)
     }
 
-    fn live(&self) {
-        CAMERAS.set_status(self.0, Status::Live);
+    fn tell(&self, status: Status) {
+        CAMERAS.set_status(self.0, status);
+    }
+
+    fn asked_again(&self) -> bool {
+        CAMERAS.asked_again(self.0)
+    }
+}
+
+/// What a stream waits for: a picture, for so long since then, or the system to give the camera
+/// back, for as long as that takes. Only the system's word ends a pause: a picture that was on its
+/// way as the camera stopped may come after it, and is let go.
+enum Awaits {
+    First(Instant),
+    Next(Instant),
+    Resume,
+}
+
+impl Awaits {
+    fn over(&self) -> Option<End> {
+        match self {
+            Awaits::First(since) if since.elapsed() > CAMERA_FIRST_FRAME_TIMEOUT => {
+                Some(End::Said(Status::Failed(phrase(
+                    "The camera sent no picture.",
+                    "카메라에서 영상이 오지 않습니다.",
+                ))))
+            }
+            Awaits::Next(since) if since.elapsed() > CAMERA_FRAME_SILENCE_TIMEOUT => {
+                Some(End::Silent)
+            }
+            _ => None,
+        }
     }
 }
 
 pub(crate) fn stream(mut camera: impl Source, to: &impl Pictures) -> Option<End> {
-    let opened = Instant::now();
-    let mut last: Option<Instant> = None;
+    let mut awaits = Awaits::First(Instant::now());
     let ended = loop {
         if !to.keep() {
             break None;
+        }
+        if to.asked_again() {
+            break Some(End::AskedAgain);
         }
         let feeds = to.feeds();
         let wanted = feeds.iter().any(|feed| feed.read());
@@ -357,23 +403,25 @@ pub(crate) fn stream(mut camera: impl Source, to: &impl Pictures) -> Option<End>
         let got = camera.next(CAMERA_STOP_POLL_INTERVAL, wanted, mirror);
         match got {
             Err(status) => break Some(End::Said(status)),
-            Ok(Got::Nothing) => match last {
-                Some(at) if at.elapsed() > CAMERA_FRAME_SILENCE_TIMEOUT => {
-                    break Some(End::Silent);
+            Ok(Got::Nothing) => {
+                if let Some(over) = awaits.over() {
+                    break Some(over);
                 }
-                None if opened.elapsed() > CAMERA_FIRST_FRAME_TIMEOUT => {
-                    break Some(End::Said(Status::Failed(phrase(
-                        "The camera sent no picture.",
-                        "카메라에서 영상이 오지 않습니다.",
-                    ))));
-                }
-                _ => {}
-            },
+            }
+            Ok(Got::Paused(why)) => {
+                awaits = Awaits::Resume;
+                to.tell(Status::Paused(why));
+            }
+            Ok(Got::Resumed) => {
+                awaits = Awaits::First(Instant::now());
+                to.tell(Status::Starting);
+            }
+            Ok(Got::Frame | Got::Picture(_)) if matches!(awaits, Awaits::Resume) => {}
             Ok(got) => {
-                if last.is_none() {
-                    to.live();
+                if !matches!(awaits, Awaits::Next(_)) {
+                    to.tell(Status::Live);
                 }
-                last = Some(Instant::now());
+                awaits = Awaits::Next(Instant::now());
                 if let Got::Picture(picture) = got
                     && let Some((newest, others)) = feeds.split_first()
                 {
@@ -1079,9 +1127,92 @@ mod tests {
             (Some(Status::Busy), 0),
             "never opened"
         );
+        let asked_again = || Ok(Some(End::AskedAgain));
+        assert_eq!(
+            served(vec![silent(), asked_again(), Err(Status::Busy)]),
+            (Some(Status::Busy), 2),
+            "opened anew, so told why it does not open"
+        );
         let unplugged = Status::Gone(phrase("The camera was unplugged.", "카메라가 빠졌습니다."));
         let said = Ok(Some(End::Said(unplugged.clone())));
         assert_eq!(served(vec![silent(), said]), (Some(unplugged), 1));
+    }
+
+    struct Scripted(std::vec::IntoIter<Got>);
+
+    impl Source for Scripted {
+        fn next(&mut self, _: Duration, _: bool, _: bool) -> Result<Got, Status> {
+            self.0.next().ok_or(Status::NoDevice)
+        }
+    }
+
+    #[derive(Default)]
+    struct Told {
+        statuses: Mutex<Vec<Status>>,
+        asks_again_once: Option<Status>,
+    }
+
+    impl Pictures for Told {
+        fn keep(&self) -> bool {
+            true
+        }
+
+        fn feeds(&self) -> Vec<Arc<CameraFeed>> {
+            Vec::new()
+        }
+
+        fn tell(&self, status: Status) {
+            self.statuses.lock().unwrap().push(status);
+        }
+
+        fn asked_again(&self) -> bool {
+            let told = self.statuses.lock().unwrap();
+            self.asks_again_once.is_some() & (told.last() == self.asks_again_once.as_ref())
+        }
+    }
+
+    #[test]
+    fn a_camera_the_system_pauses_is_kept_and_goes_on_where_it_stopped() {
+        let hot = || Phrase::as_is("The phone cools down.");
+        let script = vec![
+            Got::Paused(hot()),
+            Got::Frame,
+            Got::Nothing,
+            Got::Resumed,
+            Got::Frame,
+            Got::Frame,
+            Got::Paused(hot()),
+            Got::Frame,
+        ];
+        let told = Told::default();
+        let ended = stream(Scripted(script.into_iter()), &told);
+        assert_eq!(ended, Some(End::Said(Status::NoDevice)), "ended by a pause");
+        let paused = Status::Paused(hot());
+        assert_eq!(
+            *told.statuses.lock().unwrap(),
+            [paused.clone(), Status::Starting, Status::Live, paused],
+            "a picture on its way as the camera stopped ended the pause"
+        );
+
+        let long_ago = Instant::now() - CAMERA_FIRST_FRAME_TIMEOUT * 2;
+        assert_eq!(Awaits::Next(long_ago).over(), Some(End::Silent));
+        assert!(matches!(
+            Awaits::First(long_ago).over(),
+            Some(End::Said(Status::Failed(_)))
+        ));
+        assert_eq!(Awaits::Resume.over(), None, "a pause has no length");
+    }
+
+    #[test]
+    fn a_paused_camera_someone_asks_for_anew_is_opened_again() {
+        let hot = Phrase::as_is("The phone cools down.");
+        let told = Told {
+            asks_again_once: Some(Status::Paused(hot.clone())),
+            ..Told::default()
+        };
+        let script = vec![Got::Frame, Got::Paused(hot), Got::Frame];
+        let ended = stream(Scripted(script.into_iter()), &told);
+        assert_eq!(ended, Some(End::AskedAgain));
     }
 
     #[test]

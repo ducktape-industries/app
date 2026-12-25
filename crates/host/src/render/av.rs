@@ -1125,7 +1125,7 @@ pub(super) fn told(
             )
         }
         Status::Busy => (wire::MediaStatus::Busy, String::new()),
-        Status::Gone(why) => (wire::MediaStatus::Gone, why.of(t).to_string()),
+        Status::Gone(why) | Status::Paused(why) => (wire::MediaStatus::Gone, why.of(t).to_string()),
         Status::NoDevice => match kind {
             ducktape_av::Kind::Screen => (wire::MediaStatus::Unsupported, String::new()),
             _ => (wire::MediaStatus::NoDevice, String::new()),
@@ -1807,6 +1807,16 @@ mod tests {
         let gone = gone(Tongue::English);
         assert_eq!(gone.status, wire::MediaStatus::Gone);
         assert_eq!(gone.detail, "A call took the microphone.");
+        let paused = told(
+            &ducktape_av::State {
+                status: ducktape_av::Status::Paused(Phrase::as_is("The phone cools down.")),
+                ..Default::default()
+            },
+            ducktape_av::Kind::Camera,
+            Tongue::English,
+        );
+        assert_eq!(paused.status, wire::MediaStatus::Gone);
+        assert_eq!(paused.detail, "The phone cools down.");
         let unheard = told(
             &ducktape_av::State {
                 playback: ducktape_av::Playback::Failed(phrase(

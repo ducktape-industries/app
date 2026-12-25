@@ -10,10 +10,11 @@ use ducktape_host::haptics::Pressed as _;
 use ducktape_host::locale::{Tongue, Words};
 use gpui_kit::accesskit::Live;
 use gpui_kit::{
-    AppContext as _, Context, Div, Edges, Entity, EventEmitter, FontWeight,
+    App, AppContext as _, Context, Div, Edges, Entity, EventEmitter, FontWeight,
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, Role, Stateful,
     Styled as _, Subscription, Window, div, px, svg,
 };
+use std::rc::Rc;
 use view_wire::methods::Haptic;
 
 const OF_THE_WINDOW: f32 = 0.72;
@@ -24,7 +25,11 @@ enum Ends {
     Shut,
 }
 
+/// Opens the camera to scan through, as the screen comes up and on each Try again.
+pub(super) type Opens = Rc<dyn Fn(&mut App) -> Entity<Scanner>>;
+
 struct Scan {
+    opens: Opens,
     scanner: Entity<Scanner>,
     read_another: bool,
     _heard: [Subscription; 2],
@@ -34,18 +39,12 @@ struct Scan {
 impl EventEmitter<Ends> for Scan {}
 
 pub(super) fn open(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
-    let scanner = cx.new(Scanner::new);
-    over(root, scanner, window, cx);
+    over(root, Rc::new(|cx| cx.new(Scanner::new)), window, cx);
 }
 
-pub(super) fn over(
-    root: &mut Root,
-    scanner: Entity<Scanner>,
-    window: &mut Window,
-    cx: &mut Context<Root>,
-) {
+pub(super) fn over(root: &mut Root, opens: Opens, window: &mut Window, cx: &mut Context<Root>) {
     window.blur(cx);
-    let scan = cx.new(|cx| Scan::through(scanner, window, cx));
+    let scan = cx.new(|cx| Scan::through(opens, window, cx));
     let ended = cx.subscribe_in(
         &scan,
         window,
@@ -59,17 +58,20 @@ pub(super) fn over(
 }
 
 impl Scan {
-    fn through(scanner: Entity<Scanner>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn through(opens: Opens, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let in_front = cx.observe_window_activation(window, |this, window, cx| {
-            let stopped = blocked(&this.scanner.read(cx).state(cx).status, Tongue::of(cx));
-            if window.is_window_active() && stopped.is_some() {
-                this.scanner = cx.new(Scanner::new);
-                this._heard = Self::hears(&this.scanner, cx);
-                cx.notify();
+            let opens_by_itself = matches!(
+                this.scanner.read(cx).state(cx).status,
+                Status::Starting | Status::Live | Status::Paused(_)
+            );
+            if window.is_window_active() & !opens_by_itself {
+                this.try_again(cx);
             }
         });
+        let scanner = opens(cx);
         Self {
             _heard: Self::hears(&scanner, cx),
+            opens,
             scanner,
             read_another: false,
             _in_front: in_front,
@@ -83,6 +85,12 @@ impl Scan {
                 this.read(&said.0, cx)
             }),
         ]
+    }
+
+    fn try_again(&mut self, cx: &mut Context<Self>) {
+        self.scanner = (self.opens)(cx);
+        self._heard = Self::hears(&self.scanner, cx);
+        cx.notify();
     }
 
     fn read(&mut self, said: &str, cx: &mut Context<Self>) {
@@ -211,32 +219,34 @@ fn blocked(status: &Status, t: Tongue) -> Option<(Words, Words)> {
                 "이 휴대폰에는 열 수 있는 카메라가 없습니다.",
             ),
         ),
+        Status::Paused(why) => (
+            t.says("The camera is paused", "카메라가 잠시 멈췄습니다"),
+            why.of(t).clone(),
+        ),
         Status::Gone(why) | Status::Failed(why) => (unusable(), why.of(t).clone()),
     })
 }
 
-/// Why nothing is read, in the middle of the screen and clear of its header, `top` of the notch.
+/// Why nothing is read, in the middle of the screen and clear of its header, `top` of the notch, and what may
+/// change it: the system's settings where the camera is off, else another try.
 fn refused(
     status: &Status,
     (said, why): (Words, Words),
     top: Pixels,
     palette: Palette,
     t: Tongue,
+    cx: &mut Context<Scan>,
 ) -> Stateful<Div> {
     let page = ducktape_av::settings_page(Kind::Camera).filter(|_| *status == Status::Denied);
-    let settings = page.map(|page| {
-        let label = t.says("Open settings", "폰 설정 열기");
-        join::button(
-            "scan/settings",
-            label,
-            join::Kind::Small,
-            None,
-            false,
-            palette,
-        )
-        .mt(px(look::gap::LG))
-        .on_press(move |_, _, cx| crate::os::open_settings(page, cx))
-    });
+    let pressed = |id, label| {
+        join::button(id, label, join::Kind::Small, None, false, palette).mt(px(look::gap::LG))
+    };
+    let way_on = match page {
+        Some(page) => pressed("scan/settings", t.says("Open settings", "폰 설정 열기"))
+            .on_press(move |_, _, cx| crate::os::open_settings(page, cx)),
+        None => pressed("scan/again", t.says("Try again", "다시 시도"))
+            .on_press(cx.listener(|this, _, _, cx| this.try_again(cx))),
+    };
     let paste = t.says(
         "Or go back and paste the invite.",
         "돌아가서 초대를 붙여 넣어도 됩니다.",
@@ -275,7 +285,7 @@ fn refused(
                 .children((!why.is_empty()).then(|| line().child(why))),
         )
         .child(line().says("scan/paste", paste))
-        .children(settings);
+        .child(way_on);
     look::scrolls("scan/refused/page", join::SCAN.said(t), palette)
         .absolute()
         .inset_0()
@@ -326,16 +336,17 @@ impl Render for Scan {
         let scanner = self.scanner.read(cx);
         let status = scanner.state(cx).status;
         let camera = scanner.camera().cloned();
+        let why = blocked(&status, t);
         let screen = div()
             .id("scan")
             .relative()
             .size_full()
             .bg(palette.background());
-        let screen = match blocked(&status, t) {
+        let screen = match why {
             None => screen
                 .children(camera.map(|camera| div().absolute().inset_0().child(camera)))
                 .child(self.sought(side, palette, t)),
-            Some(why) => screen.child(refused(&status, why, safe.top, palette, t)),
+            Some(why) => screen.child(refused(&status, why, safe.top, palette, t, cx)),
         };
         screen.child(header(&safe, palette, t, cx))
     }

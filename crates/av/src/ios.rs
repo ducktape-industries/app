@@ -17,9 +17,12 @@
 //! to end deactivates it, so the person's music plays on.
 //!
 //! A call, an alarm or another app taking the microphone ends the piece
-//! as Gone, with the reason; a camera another has is Busy, at open or
-//! taken from this one. The app going to the background ends either as
-//! Gone (the system stops the camera there; Try again opens it). A route
+//! as Gone, with the reason, and so does the app going to the background.
+//! What the system stops a camera for (the background, another app that
+//! takes it, heat) only pauses it, and it goes on by itself
+//! ([`interrupted`]); one another app has at open is Busy. A camera goes on
+//! while another app shares the screen, where iOS lets it
+//! ([`beside_other_apps`]). A route
 //! that moves under an open microphone is told to it: a picked
 //! microphone no longer heard is Gone, the monitor stops on the
 //! loudspeaker ([`crate::backend::moved`]).
@@ -30,11 +33,13 @@ use std::sync::{Arc, Mutex};
 use block2::RcBlock;
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::{NSObjectProtocol, ProtocolObject};
+use objc2::sel;
 use objc2_av_foundation::{
     AVCaptureAutoFocusRangeRestriction, AVCaptureDevice, AVCaptureDeviceDiscoverySession,
     AVCaptureDevicePosition, AVCaptureDeviceTypeBuiltInUltraWideCamera,
-    AVCaptureDeviceTypeBuiltInWideAngleCamera, AVCaptureSessionInterruptionReason,
-    AVCaptureSessionInterruptionReasonKey, AVCaptureVideoDataOutput,
+    AVCaptureDeviceTypeBuiltInWideAngleCamera, AVCaptureSession,
+    AVCaptureSessionInterruptionReason, AVCaptureSessionInterruptionReasonKey,
+    AVCaptureVideoDataOutput,
 };
 use objc2_avf_audio::{
     AVAudioSession, AVAudioSessionCategoryOptions, AVAudioSessionCategoryPlayAndRecord,
@@ -191,7 +196,22 @@ pub(crate) fn upright(output: &AVCaptureVideoDataOutput) {
     }
 }
 
-pub(crate) fn interrupted(notification: &NSNotification) -> Status {
+/// Has iOS leave the camera on while another app shares the screen, as it does since iOS 18 for an app that takes
+/// calls (`voip` in `phone/ios/Info.plist`). A session set so is never stopped as
+/// `VideoDeviceNotAvailableWithMultipleForegroundApps`, which iPhones also give with one app in front.
+pub(crate) fn beside_other_apps(session: &AVCaptureSession) {
+    // SAFETY: the session's documented properties, read where the system has them (iOS 16) and set where it says
+    // they may be, before the session runs
+    unsafe {
+        let named = session.respondsToSelector(sel!(isMultitaskingCameraAccessSupported));
+        let supported = named && session.isMultitaskingCameraAccessSupported();
+        if supported {
+            session.setMultitaskingCameraAccessEnabled(true);
+        }
+    }
+}
+
+pub(crate) fn interrupted(notification: &NSNotification) -> Phrase {
     // SAFETY: an AVFoundation constant, there since iOS 9
     let key = unsafe { AVCaptureSessionInterruptionReasonKey };
     let reason = number(notification, key).map(AVCaptureSessionInterruptionReason);
@@ -199,7 +219,10 @@ pub(crate) fn interrupted(notification: &NSNotification) -> Status {
         Some(
             AVCaptureSessionInterruptionReason::AudioDeviceInUseByAnotherClient
             | AVCaptureSessionInterruptionReason::VideoDeviceInUseByAnotherClient,
-        ) => return Status::Busy,
+        ) => Both::new(
+            "Another app or a call is using the camera.",
+            "다른 앱이나 통화가 카메라를 쓰고 있습니다.",
+        ),
         Some(AVCaptureSessionInterruptionReason::VideoDeviceNotAvailableInBackground) => Both::new(
             "The camera stopped while the app was in the background.",
             "앱이 백그라운드에 있는 동안 카메라가 꺼졌습니다.",
@@ -207,8 +230,8 @@ pub(crate) fn interrupted(notification: &NSNotification) -> Status {
         Some(
             AVCaptureSessionInterruptionReason::VideoDeviceNotAvailableWithMultipleForegroundApps,
         ) => Both::new(
-            "The camera works only with the app on the whole screen.",
-            "앱이 화면 전체를 쓸 때만 카메라가 켜집니다.",
+            "The phone stops the camera while another app's video or window is on the screen. Close it. If there is none, restart the phone.",
+            "다른 앱의 영상이나 창이 화면에 떠 있으면 휴대폰이 카메라를 끕니다. 떠 있는 것을 닫으세요. 아무것도 없으면 휴대폰을 껐다 켜세요.",
         ),
         Some(AVCaptureSessionInterruptionReason::VideoDeviceNotAvailableDueToSystemPressure) => {
             Both::new(
@@ -221,7 +244,7 @@ pub(crate) fn interrupted(notification: &NSNotification) -> Status {
             "휴대폰이 카메라를 껐습니다.",
         ),
     };
-    Status::Gone(why.into())
+    why.into()
 }
 
 fn number(notification: &NSNotification, key: &NSString) -> Option<isize> {
@@ -1020,12 +1043,11 @@ mod tests {
         assert_eq!(read(began), Some(AVAudioSessionInterruptionType::Began));
         assert_eq!(read(ended), Some(AVAudioSessionInterruptionType::Ended));
         let taken = AVCaptureSessionInterruptionReason::VideoDeviceInUseByAnotherClient.0;
-        assert_eq!(interrupted(&told(camera, reason, taken)), Status::Busy);
         let away = AVCaptureSessionInterruptionReason::VideoDeviceNotAvailableInBackground.0;
-        assert!(matches!(
-            interrupted(&told(camera, reason, away)),
-            Status::Gone(why) if why.of(Tongue::English).contains("background")
-        ));
+        for (why, says) in [(taken, "Another app"), (away, "background")] {
+            let said = interrupted(&told(camera, reason, why));
+            assert!(said.of(Tongue::English).contains(says), "{said:?}");
+        }
     }
 
     static ONE_SESSION: Mutex<()> = Mutex::new(());

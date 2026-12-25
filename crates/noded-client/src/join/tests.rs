@@ -525,8 +525,13 @@ async fn a_request_of_a_kind_this_app_does_not_know_asks_for_its_update_and_is_a
 #[tokio::test]
 async fn a_network_from_before_codes_and_a_text_that_is_no_code_are_said_so() {
     let node = Node::new().await;
-    node.chain.lock().unwrap().before_codes = true;
     let client = node.client();
+    assert_eq!(takes_codes(&client, NET, &NEW).await, Ok(()));
+    node.chain.lock().unwrap().before_codes = true;
+    assert_eq!(
+        takes_codes(&client, NET, &NEW).await,
+        Err(Unjoined::BeforeCodes)
+    );
     assert_eq!(
         ask_to_join(&client, NET, &NEW).await.err(),
         Some(Unjoined::BeforeCodes)

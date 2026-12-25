@@ -62,7 +62,11 @@ impl Camera {
         self.feed.tap()
     }
 
-    #[cfg(all(test, feature = "scan", not(target_family = "wasm")))]
+    #[cfg(all(
+        any(test, feature = "test-support"),
+        feature = "scan",
+        not(target_family = "wasm")
+    ))]
     pub(crate) fn fed(feed: Arc<CameraFeed>, cx: &mut Context<Self>) -> Self {
         let lease = feed.stopping();
         Self::on(feed, lease, ObjectFit::Cover, cx)

@@ -51,14 +51,23 @@ fn reaches(root: &Entity<Root>, shared: &Shared, invite: &str, cx: &mut VisualTe
 
 pub(super) fn scan(root: &Entity<Root>, cx: &mut VisualTestContext) -> Entity<Scanner> {
     let scanner = cx.new(|_| Scanner::default());
+    let opened = scanner.clone();
+    scan_through(root, move |_| opened.clone(), cx);
+    assert!(cx.debug_bounds("scan/square").is_some(), "no scan is drawn");
+    scanner
+}
+
+fn scan_through(
+    root: &Entity<Root>,
+    opens: impl Fn(&mut App) -> Entity<Scanner> + 'static,
+    cx: &mut VisualTestContext,
+) {
     cx.update(|window, cx| {
         root.update(cx, |root, cx| {
-            super::super::scan::over(root, scanner.clone(), window, cx)
+            super::super::scan::over(root, std::rc::Rc::new(opens), window, cx)
         })
     });
     run_out(cx);
-    assert!(cx.debug_bounds("scan/square").is_some(), "no scan is drawn");
-    scanner
 }
 
 fn scans(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
@@ -129,6 +138,47 @@ fn back_leaves_the_scan_for_the_screen_it_was_opened_from(cx: &mut TestAppContex
     click("scan/close", cx);
     assert!(!scans(&root, cx));
     assert_eq!(sheet_up(&root, cx), (Some(Sheet::Switch), false));
+}
+
+#[gpui_kit::test]
+fn a_camera_that_stopped_says_why_and_is_tried_again_on_a_press(cx: &mut TestAppContext) {
+    use ducktape_av::Status;
+    let (root, _, cx) = on_a_network(cx);
+    let hot = || Phrase::as_is("The phone cools down.");
+    let ways = |cx: &mut VisualTestContext| {
+        ["scan/square", "scan/again", "scan/settings"].map(|id| cx.debug_bounds(id).is_some())
+    };
+    let off = match ducktape_av::settings_page(ducktape_av::Kind::Camera) {
+        Some(_) => [false, false, true],
+        None => [false, true, false],
+    };
+    let stops_as = |status: Status| {
+        let stops = std::cell::Cell::new(Some(status));
+        move |cx: &mut App| match stops.take() {
+            Some(status) => cx.new(|cx| Scanner::at_for_test(status, cx)),
+            None => cx.new(|_| Scanner::default()),
+        }
+    };
+    for (status, offers) in [
+        (Status::Live, [true, false, false]),
+        (Status::Denied, off),
+        (Status::NoDevice, [false, true, false]),
+        (Status::Failed(hot()), [false, true, false]),
+        (Status::Paused(hot()), [false, true, false]),
+    ] {
+        scan_through(&root, stops_as(status.clone()), cx);
+        assert_eq!(ways(cx), offers, "{status:?}");
+        click("scan/close", cx);
+        assert!(!scans(&root, cx));
+    }
+    scan_through(&root, stops_as(Status::Paused(hot())), cx);
+    click("scan/again", cx);
+    assert!(scans(&root, cx));
+    assert_eq!(
+        ways(cx),
+        [true, false, false],
+        "the camera that stopped is still the one looked through"
+    );
 }
 
 #[gpui_kit::test]

@@ -124,7 +124,7 @@ pub(super) fn microphone_item(status: Status, t: Tongue) -> Option<methods::Voic
         Status::Gone(why) if why.is_empty() => {
             phrase("The microphone is gone.", "마이크 연결이 끊어졌습니다.")
         }
-        Status::Gone(why) | Status::Failed(why) => why,
+        Status::Gone(why) | Status::Paused(why) | Status::Failed(why) => why,
     };
     let problem = wire_line(problem.of(t));
     Some(methods::VoiceItem::Microphone { problem })

@@ -614,6 +614,8 @@ impl Session {
             Self::hear(heard, cx, |this, cx| {
                 this.network.deployments_checked();
                 this.ask_status(cx);
+                this.account
+                    .update(cx, |account, cx| account.programs_moved(cx));
             })
         });
         let identity = identity.map(|heard| {

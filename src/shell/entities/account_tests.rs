@@ -804,15 +804,37 @@ fn a_code_that_ended_stays_until_the_person_asks_for_another(cx: &mut TestAppCon
 
         account.link_again(cx);
         assert_eq!(account.get().link, Linking::Asking);
-        account.link_asked(Err(Unjoined::BeforeCodes), cx);
-        assert_eq!(
-            account.get().link,
-            Linking::Ended(String::new(), Unjoined::BeforeCodes)
-        );
+        account.link_asked(Err(Unjoined::Failed(Phrase::as_is("no"))), cx);
+        assert_eq!(account.get().link.code(), "");
+        assert!(matches!(account.get().link, Linking::Ended(..)));
 
         account.link_cancel(cx);
         assert_eq!(account.get().link, Linking::Off);
     });
+}
+
+#[gpui_kit::test]
+fn a_network_from_before_codes_is_waited_on_for_none(cx: &mut TestAppContext) {
+    let (account, screen) = account_step(cx);
+    let told = |cx: &mut TestAppContext| {
+        account.read_with(cx, |account, _| {
+            account.told_before_codes(Tongue::English).is_some()
+        })
+    };
+    assert!(!told(cx));
+    account.update(cx, |account, cx| {
+        account.link_start(cx);
+        account.link_asked(Err(Unjoined::BeforeCodes), cx);
+    });
+    assert_eq!(state(&account, cx).link, Linking::Off);
+    assert_eq!(shown(&screen, cx), "Account");
+    assert!(told(cx));
+
+    let unanswered = Unjoined::Failed(Phrase::as_is("no answer"));
+    account.update(cx, |account, cx| account.codes_taken(Err(unanswered), cx));
+    assert!(told(cx), "a node that did not answer changed its mind");
+    account.update(cx, |account, cx| account.codes_taken(Ok(()), cx));
+    assert!(!told(cx));
 }
 
 struct NeverLandingCall(std::rc::Rc<std::cell::Cell<bool>>);

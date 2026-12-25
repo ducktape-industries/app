@@ -37,6 +37,17 @@ impl Scanner {
         }
     }
 
+    /// One whose camera is where `status` says.
+    #[cfg(feature = "test-support")]
+    pub fn at_for_test(status: crate::Status, cx: &mut Context<Self>) -> Self {
+        let feed = std::sync::Arc::new(crate::backend::CameraFeed::default());
+        feed.set_status(status);
+        let camera = cx.new(|cx| Camera::fed(feed, cx));
+        let mut scanner = Self::default();
+        scanner.read(camera, cx);
+        scanner
+    }
+
     /// The camera whose pictures are read, to draw; none until the cameras are listed.
     pub fn camera(&self) -> Option<&Entity<Camera>> {
         self.camera.as_ref()

@@ -46,6 +46,19 @@ impl LauncherLayer {
         let passkeys = self.account.read(cx).offers_passkeys();
         let passkey_first = self.account.read(cx).passkey_first();
         let told = self.account.read(cx).told_before_a_new_account(t);
+        let from_another_device = match self.account.read(cx).told_before_codes(t) {
+            Some(why) => ink::note("before-codes", why, ink.muted).into_any_element(),
+            None => link_running(
+                "link-device",
+                t.says(
+                    "Add this device from another device",
+                    "다른 기기에서 이 기기 추가",
+                ),
+                self.on_account(Account::link_start),
+                false,
+                &ink,
+            ),
+        };
         let below = match account.error.is_empty() {
             true => ink::note(
                 "account-name-note",
@@ -131,16 +144,7 @@ impl LauncherLayer {
                         }))
                         .into_any_element(),
                 ),
-                Some(link_running(
-                    "link-device",
-                    t.says(
-                        "Add this device from another device",
-                        "다른 기기에서 이 기기 추가",
-                    ),
-                    self.on_account(Account::link_start),
-                    false,
-                    &ink,
-                )),
+                Some(from_another_device),
                 Some(
                     div()
                         .flex()

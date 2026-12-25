@@ -699,6 +699,7 @@ impl Join {
         let creating = busy && !passkey_waiting;
         let passkeys = self.shared.account.read(cx).offers_passkeys();
         let told = self.shared.account.read(cx).told_before_a_new_account(t);
+        let before_codes = self.shared.account.read(cx).told_before_codes(t);
         let problem = (!account.error.is_empty()).then(|| account.error.of(t).clone());
         let focused = self.name.read(cx).focus_handle(cx).is_focused(window);
         let header = header(session, palette, cx);
@@ -836,6 +837,24 @@ impl Join {
         )
         .opens()
         .on_press(cx.listener(|this, _, _, cx| this.add_phone(cx)));
+        let add = match before_codes {
+            Some(why) => a11y::live(
+                div().id("join/before-codes"),
+                Role::Status,
+                Live::Polite,
+                why.clone(),
+            )
+            .debug_selector(|| "join/before-codes".into())
+            .px(px(look::GUTTER))
+            .py(px(look::gap::SM))
+            .child(
+                palette
+                    .text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
+                    .child(why),
+            )
+            .into_any_element(),
+            None => add.into_any_element(),
+        };
         let body = look::scrolls("join/account", create.clone(), palette)
             .flex_1()
             .child(form)
@@ -1587,6 +1606,35 @@ pub(super) mod tests {
         drop(join);
         passkeys_for_test(None);
         keeps_keys_for_test(Some(true));
+    }
+
+    #[gpui_kit::test]
+    fn a_network_from_before_codes_says_so_in_place_of_the_row_that_leads_to_one(
+        cx: &mut TestAppContext,
+    ) {
+        let (join, shared, cx) = on_the_account_step(cx);
+        let shown = |cx: &mut VisualTestContext| join.read_with(cx, |join, cx| join.shown(cx));
+        let drawn = |cx: &mut VisualTestContext| {
+            ["join/add-phone", "join/before-codes"].map(|id| cx.debug_bounds(id).is_some())
+        };
+        assert_eq!(drawn(cx), [true, false]);
+        press(cx, "join/add-phone");
+        assert_eq!(shown(cx), Some(Step::Code));
+        (shared.account).update(cx, |account, cx| {
+            account.link_asked(Err(Unjoined::BeforeCodes), cx)
+        });
+        cx.run_until_parked();
+        assert_eq!(shown(cx), Some(Step::Name), "a code that cannot come");
+        assert_eq!(drawn(cx), [false, true]);
+
+        (shared.account).update(cx, |account, cx| account.codes_taken(Ok(()), cx));
+        cx.run_until_parked();
+        assert_eq!(drawn(cx), [true, false], "the network updated since");
+        (shared.account).update(cx, |account, cx| {
+            account.codes_taken(Err(Unjoined::BeforeCodes), cx)
+        });
+        cx.run_until_parked();
+        assert_eq!(drawn(cx), [false, true]);
     }
 
     #[gpui_kit::test]

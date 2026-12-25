@@ -139,6 +139,8 @@ ndk-context = "0.1"
 delivery.workspace = true
 push-contract.workspace = true
 ducktape-host = { path = "../host", features = ["reach", "test-support"] }
+# a camera that stopped, for the scan over it (`shell/tests/invites.rs`)
+ducktape-av = { path = "../av", features = ["scan", "test-support"] }
 # an invite signed as a node signs its own (`shell/tests/invites.rs`)
 node-seal = { workspace = true, features = ["reach"] }
 commonware-cryptography.workspace = true

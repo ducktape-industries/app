@@ -17,6 +17,10 @@ pub enum Next {
     Joined(u64, String),
 }
 
+pub async fn takes_codes(client: &RpcClient, seat: &NetworkSeat) -> Result<(), Unjoined> {
+    join::takes_codes(client, seat.network(), &*seat.query_signer()).await
+}
+
 pub async fn ask_to_join(client: &RpcClient, seat: &NetworkSeat) -> Result<Joining, Unjoined> {
     let key = seated(seat)?;
     join::ask_to_join(client, seat.network(), &key).await

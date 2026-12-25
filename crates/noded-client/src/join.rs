@@ -206,6 +206,17 @@ impl Joining {
     }
 }
 
+/// Whether the network's identity lets a device on by a code: one from before codes knows no such query.
+pub async fn takes_codes(
+    client: &Client,
+    network: &str,
+    signer: &dyn Signer,
+) -> Result<(), Unjoined> {
+    let nobodys = 0;
+    let told = standing(client, network, nobodys, signer).await;
+    told.map(drop).map_err(unanswered)
+}
+
 pub async fn ask_to_join(
     client: &Client,
     network: &str,

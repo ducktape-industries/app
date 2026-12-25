@@ -1632,6 +1632,81 @@ fn a_moved_identity_role_moves_the_watch_the_session_follows(cx: &mut TestAppCon
     assert_eq!(watching().len(), 4, "an unmoved binding re-armed");
 }
 
+async fn a_query_answered(node: &tokio::net::TcpListener, reply: &identity::Reply) {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let (mut stream, _) = node.accept().await.unwrap();
+    let mut head = Vec::new();
+    while !head.ends_with(b"\r\n\r\n") {
+        head.push(stream.read_u8().await.unwrap());
+    }
+    let head = String::from_utf8(head).unwrap().to_lowercase();
+    let length = head.split("content-length: ").nth(1).unwrap();
+    let length = length.split("\r\n").next().unwrap().parse().unwrap();
+    let mut asked = vec![0; length];
+    stream.read_exact(&mut asked).await.unwrap();
+    let reply = abi::encode(&abi::encode(reply));
+    let head = format!(
+        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        reply.len()
+    );
+    let answer = [head.as_bytes(), &reply].concat();
+    stream.write_all(&answer).await.unwrap();
+}
+
+#[gpui_kit::test]
+async fn an_identity_updated_under_the_account_step_is_asked_of_codes_again(
+    cx: &mut TestAppContext,
+) {
+    use super::slice::on_runtime;
+    use commonware_cryptography::{Signer as _, ed25519};
+    use futures::StreamExt as _;
+    cx.executor().allow_parking();
+    WATCHED.with(|watched| watched.borrow_mut().clear());
+    let node = on_runtime(tokio::net::TcpListener::bind("127.0.0.1:0"));
+    let node = node.await.unwrap();
+    let origin = format!("http://{}", node.local_addr().unwrap());
+    let session = cx.update(session);
+    let (_, account, _) = session.read_with(cx, |session, _| session.parts());
+    let (source, _) = source(|_| {
+        Ok(NodeStatus {
+            roles: abi::Roles::from_iter([(abi::role::PROGRAMS, "programs")]),
+            ..testnet(7)
+        })
+    });
+    session.update(cx, |session, cx| {
+        session.watching_with(crate::backend::rpc_client(ORIGIN), watched);
+        session.seed_connected(on_node(), source, cx);
+        session.node_watched(true, cx);
+        session.node_watched(false, cx);
+    });
+    let seat = account.update(cx, |account, cx| {
+        account.seed_network(&origin, "session-test", "");
+        let identity = abi::Roles::from_iter([(abi::role::IDENTITY, "identity")]);
+        let client = account.client();
+        client.heard_roles(&identity);
+        client.heard(noded_client::wire::Tip {
+            height: 7,
+            id: [3; 32],
+        });
+        account.codes_taken(Err(noded_client::join::Unjoined::BeforeCodes), cx);
+        account.seat().clone()
+    });
+    let key = ed25519::PrivateKey::from_seed(41);
+    seat.seat_key(std::sync::Arc::new(key)).await;
+    cx.run_until_parked();
+    let (told, mut takes) = futures::channel::mpsc::unbounded();
+    let _observing = cx.update(|cx| {
+        cx.observe(&account, move |account, cx| {
+            if !account.read(cx).get().before_codes {
+                let _ = told.unbounded_send(());
+            }
+        })
+    });
+    written("programs");
+    on_runtime(a_query_answered(&node, &identity::Reply::Asking(None))).await;
+    assert_eq!(takes.next().await, Some(()), "it still offers no code");
+}
+
 fn written(program: &str) {
     WATCHED.with(|watched| {
         let watched = watched.borrow();

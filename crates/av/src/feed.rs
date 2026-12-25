@@ -64,6 +64,8 @@ pub enum Status {
     Live,
     Denied,
     Busy,
+    /// The system stopped it for a while and gives it back by itself: why, in a line.
+    Paused(Phrase),
     /// It went away while open: why, in a line, where the system says
     /// (a call took it), else empty.
     Gone(Phrase),
@@ -122,7 +124,7 @@ pub fn speaker_problem(status: &Status) -> Phrase {
         Status::Gone(why) if why.is_empty() => {
             phrase("The speaker is gone.", "스피커 연결이 끊어졌습니다.")
         }
-        Status::Gone(why) | Status::Failed(why) => why.clone(),
+        Status::Gone(why) | Status::Paused(why) | Status::Failed(why) => why.clone(),
     }
 }
 
