@@ -5,6 +5,7 @@
 //! A node its person started without the app is only read, and shown while it is down: that same press takes it over.
 use ducktape_locale::{Both, Phrase};
 use std::collections::{BTreeMap, BTreeSet};
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
@@ -75,6 +76,20 @@ pub struct LocalNodesShown {
     pub ungiven: Option<Phrase>,
     /// Whether the OS opens the app at login, as last read or set.
     pub login: Option<Result<bool, Phrase>>,
+}
+
+/// This computer's own node of one network. One the app runs is it by answering where the network is reached too: one
+/// just founded has its network read only later.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NodeHere {
+    /// The nodes here are still being read, or one of them did not read, and why.
+    Unread(Option<Phrase>),
+    /// None is here.
+    None,
+    /// One is, and it does not run now.
+    Down,
+    /// One runs, and answers at this address.
+    At(String),
 }
 
 /// What moves a workspace's node.
@@ -500,6 +515,9 @@ pub struct LocalNodes {
     networks: BTreeMap<PathBuf, (String, u64)>,
     /// Each down node the app does not run, by the network it holds and the port it answers at.
     apart: BTreeMap<PathBuf, ((String, u64), u16)>,
+    up_apart: BTreeMap<(String, u64), Option<String>>,
+    own_read: bool,
+    apart_read: bool,
     unlisted: Option<Phrase>,
     unread_apart: Option<Phrase>,
     looking: Option<Task<()>>,
@@ -537,6 +555,9 @@ impl LocalNodes {
             renewed: BTreeMap::new(),
             networks: BTreeMap::new(),
             apart: BTreeMap::new(),
+            up_apart: BTreeMap::new(),
+            own_read: false,
+            apart_read: false,
             unlisted: None,
             unread_apart: None,
             looking: None,
@@ -584,6 +605,38 @@ impl LocalNodes {
         self.networks.insert(workspace.clone(), network);
         self.runs.insert(workspace, run);
         cx.notify();
+    }
+
+    pub fn here(&self, origin: &str, network: &(String, u64)) -> NodeHere {
+        let own = (self.networks.iter()).filter(|(_, held)| *held == network);
+        let own: Vec<_> = (own.map(|(workspace, _)| self.runs.get(workspace))).collect();
+        let up_own = own.iter().find_map(|run| running_at((*run)?));
+        let up_apart = self.up_apart.get(network);
+        let up = up_own
+            .or_else(|| self.own_reached_at(origin))
+            .or_else(|| up_apart.cloned().flatten());
+        if let Some(address) = up {
+            return NodeHere::At(address);
+        }
+        let down_apart = self.apart.values().any(|(held, _)| held == network);
+        let is_down = !own.is_empty() || up_apart.is_some() || down_apart;
+        if is_down {
+            return NodeHere::Down;
+        }
+        let why = (self.unlisted.as_ref())
+            .or(self.unread_apart.as_ref())
+            .or(self.unnamed.values().next());
+        let is_read = self.local.is_none() || (self.own_read && self.apart_read);
+        match (why, is_read) {
+            (None, true) => NodeHere::None,
+            (why, _) => NodeHere::Unread(why.cloned()),
+        }
+    }
+
+    fn own_reached_at(&self, origin: &str) -> Option<String> {
+        let port = noded_client::endpoint::port_on_this_computer(origin)?;
+        let mut up = self.runs.values().filter_map(running_at);
+        up.find(|address| noded_client::endpoint::port_on_this_computer(address) == Some(port))
     }
 
     pub fn asks_login(&self, prefs: &Prefs) -> bool {
@@ -769,6 +822,8 @@ impl LocalNodes {
 
     fn looked(&mut self, read: Vec<Result<Apart, Phrase>>, cx: &mut Context<Self>) {
         self.unread_apart = read.iter().find_map(|one| one.clone().err());
+        self.apart_read = true;
+        self.up_apart = up_apart_of(&read);
         let mut gone: BTreeSet<PathBuf> = self.apart.keys().cloned().collect();
         for one in read.into_iter().flatten() {
             let (said, log) = match one.stands {
@@ -915,6 +970,7 @@ impl LocalNodes {
     }
 
     fn listed(&mut self, kept: Result<Vec<Kept>, Phrase>) -> Vec<Kept> {
+        self.own_read = true;
         match kept {
             Ok(kept) => {
                 self.networks = networks_of(&kept);
@@ -1112,6 +1168,26 @@ impl LocalNodes {
             let _ = done.send(removed.clone());
         }
     }
+}
+
+fn up_apart_of(read: &[Result<Apart, Phrase>]) -> BTreeMap<(String, u64), Option<String>> {
+    (read.iter().flatten())
+        .filter_map(|one| match one.stands {
+            Stands::Runs => Some((one.network.clone(), Some(address_of(one.at)))),
+            Stands::Starts => Some((one.network.clone(), None)),
+            Stands::Down { .. } => None,
+        })
+        .collect()
+}
+
+fn address_of(at: SocketAddr) -> String {
+    let is_every_address = at.ip().is_unspecified();
+    let ip = match at {
+        _ if !is_every_address => at.ip(),
+        SocketAddr::V4(_) => Ipv4Addr::LOCALHOST.into(),
+        SocketAddr::V6(_) => Ipv6Addr::LOCALHOST.into(),
+    };
+    format!("http://{}", SocketAddr::new(ip, at.port()))
 }
 
 fn copied(key: &Path, to: &Path) -> Result<(), Phrase> {

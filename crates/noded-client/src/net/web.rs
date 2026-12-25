@@ -285,12 +285,12 @@ impl Answer {
     }
 
     pub(crate) fn plain(&self) -> bool {
-        self.response
-            .headers()
-            .get("content-type")
-            .ok()
-            .flatten()
+        self.header("content-type")
             .is_some_and(|value| value.starts_with("text/plain"))
+    }
+
+    pub(crate) fn header(&self, name: &str) -> Option<String> {
+        self.response.headers().get(name).ok().flatten()
     }
 
     pub(crate) async fn bytes(mut self) -> Result<Bytes> {

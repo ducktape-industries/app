@@ -495,6 +495,11 @@ impl Answer {
         plain(self.0.headers())
     }
 
+    pub(crate) fn header(&self, name: &str) -> Option<String> {
+        let value = self.0.headers().get(name)?;
+        value.to_str().ok().map(str::to_owned)
+    }
+
     pub(crate) async fn bytes(self) -> Result<Bytes> {
         let mut pieces = self.pieces();
         let mut whole = BytesMut::new();

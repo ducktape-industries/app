@@ -3,6 +3,7 @@
 //! there as that node, never the URL it is known by alone.
 use super::*;
 use crate::backend::address_client;
+use noded_client::Listing;
 use noded_client::hex::hex_decode;
 
 pub(in crate::runtime::kernel) fn door(node: Node, ask: Vec<u8>) -> Answered {
@@ -17,9 +18,9 @@ pub(in crate::runtime::kernel) fn door(node: Node, ask: Vec<u8>) -> Answered {
 
 async fn at_the_node(client: &RpcClient) -> Result<Option<methods::HaloDoor>, wire::Error> {
     let halo = match client.listed().await {
-        Ok(halo) => halo,
+        Ok(Listing::Listed(halo)) => halo,
+        Ok(Listing::Unlisted { .. }) => return Ok(None),
         Err(noded_client::Error::Failed { status: 404, .. }) => None,
-        Err(noded_client::Error::Failed { status: 503, .. }) => return Ok(None),
         Err(error) => return Err(refused(error)),
     };
     let node = client.status().await.map_err(refused)?.identity;

@@ -23,6 +23,7 @@ pub mod ids;
 pub mod join;
 pub mod keyring;
 pub mod landing;
+mod listing;
 mod net;
 mod session;
 #[cfg(not(target_family = "wasm"))]
@@ -30,6 +31,7 @@ pub mod ways;
 pub mod wire;
 pub mod words;
 
+pub use listing::Listing;
 #[cfg(not(target_family = "wasm"))]
 pub use net::{Settled, Socket};
 
@@ -311,17 +313,6 @@ impl Client {
 
     pub async fn artifact(&self) -> Result<Option<wire::Artifact>> {
         answered(self.reads.get(&self.url(route::ARTIFACT))).await
-    }
-
-    pub async fn listed(&self) -> Result<Option<Vec<u8>>> {
-        let answer = self.http.get(&self.url(route::LISTED)).await?;
-        let status = answer.status();
-        let body = answer.bytes().await?;
-        if status != 200 {
-            let sentence = String::from_utf8_lossy(&body).into_owned();
-            return Err(Error::Failed { status, sentence });
-        }
-        Ok(node_wire::listed_halo(&body))
     }
 
     pub fn heard(&self, tip: Tip) {

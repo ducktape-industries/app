@@ -165,6 +165,39 @@ fn each_attempt_reaches_the_node_from_the_start(cx: &mut TestAppContext) {
 
 #[cfg(feature = "reach")]
 #[gpui_kit::test]
+fn a_halo_joins_by_the_way_the_app_reaches_the_node_and_waits_while_that_is_being_found(
+    cx: &mut TestAppContext,
+) {
+    use super::Direct;
+    use node_seal::reach::Pass;
+    let session = cx.update(session);
+    let named_by_no_address = crate::backend::open_access(access_to(4));
+    let mut joined_by = |url: &str, direct: Option<Direct>| {
+        session.update(cx, |session, cx| {
+            let reached = SessionState {
+                connected_rpc: url.to_owned(),
+                direct,
+                ..on_node()
+            };
+            session.seed(reached, cx);
+            session.joined_by()
+        })
+    };
+    let by_link = joined_by(&named_by_no_address, Some(Direct::Open));
+    let by_link = by_link.and_then(|text| Pass::read(&text).ok());
+    assert_eq!(by_link, Some(access_to(4)));
+    for unknown in [Some(Direct::Opening), Some(Direct::Absent), None] {
+        assert_eq!(joined_by(&named_by_no_address, unknown), None);
+    }
+    let by_address = Some(ORIGIN.to_owned());
+    for told in [Some(Direct::Open), Some(Direct::Absent), None] {
+        assert_eq!(joined_by(ORIGIN, told), by_address);
+    }
+    assert_eq!(joined_by(ORIGIN, Some(Direct::Opening)), None);
+}
+
+#[cfg(feature = "reach")]
+#[gpui_kit::test]
 fn a_test_that_lets_go_of_its_nodes_leaves_another_tests_reached(cx: &mut TestAppContext) {
     use crate::backend::reach::{reaching, tend};
     let session = cx.update(session);

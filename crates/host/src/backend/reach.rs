@@ -162,14 +162,22 @@ pub fn reaching(url: &str) -> Option<watch::Receiver<Reaching>> {
 /// for this device's halo key.
 pub async fn vouched(signer: &dyn noded_client::Signer, node: &[u8; 32]) -> Option<Vec<u8>> {
     let halo = reach()?.key();
-    let vouched = Proof::vouched(node, &halo);
-    let signature = signer.sign(VOUCHED, &vouched).await.ok()?;
+    vouched_for(signer, node, &halo).await.ok()
+}
+
+pub async fn vouched_for(
+    signer: &dyn noded_client::Signer,
+    node: &[u8; 32],
+    halo: &[u8; 32],
+) -> Result<Vec<u8>, noded_client::SignError> {
+    let vouched = Proof::vouched(node, halo);
+    let signature = signer.sign(VOUCHED, &vouched).await?;
     let proof = Proof::Account {
         scheme: signer.scheme(),
         key: signer.public_key(),
         signature,
     };
-    Some(proof.write())
+    Ok(proof.write())
 }
 
 /// What a person reads of `reaching`: the node's own refusal alone where one came, whichever

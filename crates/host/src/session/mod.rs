@@ -43,12 +43,12 @@ pub use founding::{
     named,
 };
 pub use halo::{
-    Halo, HaloState, Hosted, Refused as HaloRefused, Ruled, Run as HaloRun, Slot, Switch,
+    Halo, HaloState, Hosted, NodeHalo, Refused as HaloRefused, Ruled, Run as HaloRun, Slot, Switch,
 };
 pub use known::{Known, KnownState, Wearer};
 pub use local_nodes::{
-    KeySettled, LocalNodes, LocalNodesShown, NodeRun, Why as StopWhy, forgotten as node_forgotten,
-    removed as node_removed,
+    KeySettled, LocalNodes, LocalNodesShown, NodeHere, NodeRun, Why as StopWhy,
+    forgotten as node_forgotten, removed as node_removed,
 };
 pub use networks::{
     KnownNetwork, NetworkAction, SWITCHER_TAIL, Surface, chain_of_node, known_networks,

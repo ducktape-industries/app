@@ -677,12 +677,29 @@ pruned/future lower height, transport failures and malformed JSON remain errors.
 The method is advertised by `host.methods` and uses the ordinary node-task
 lifecycle/cancellation path; no new role, scheduler or node roll is involved.
 
+## Whose halo runs here
+
+A computer takes part in a network's halo work once. Where it runs a node of the network, that node
+runs a halo in itself (core's README), so the app starts none: `LocalNodes::here` says whether such a
+node is here, the app's or one started without it, and `session/halo.rs` asks it at `/v1/listed` which halo
+it runs. Settings › Networks then shows that halo, with its key and what its owner rules for it, in place
+of the switch, or why it does not run or is not known.
+
+A halo that joined stays on its network for good, so the app starts one only where there is certainly none:
+on a computer with no node of the network, once all of its nodes were read, and beside a node that says it
+is set to run none (`node_wire::HALO_HEADER`; no other refusal says so). Where a halo of the app joined
+before, that one goes on beside the node's: programs may be placed on it. It runs while the app is open and
+its person leaves the switch on. A new halo joins by the way this app reaches the node
+(`Session::joined_by`): the node's access info where the app's own link to it is open, else its address. The
+account signed in here vouches for the halo's own key (`contract::Vouch`), so a network none of whose
+validators names an address, as one kept at home is, lets it in.
+
 ## A halo's door
 
 The optional `chain.door` method answers where a halo takes plain HTTP from this computer, and the
 halo's key. For the halo at the connected node's address (`HaloAt::Node`) the host asks the node's
 `/v1/listed`, which names it once its network lists it; `halo` is `None` from a node older than
-that answer, and the whole answer is `None` where the node runs no halo. The host also asks the
+that answer, and the whole answer is `None` where the network lists no halo of the node's now. The host also asks the
 address itself which node answers there, past the way through its coordinators: `address` is `None`
 unless it is this node, since the URL a node is known by outlives a tunnel or a name. For the halo the app runs itself
 (`HaloAt::Computer`) the host reads its own run: `None` before it serves, once it ended, and on a

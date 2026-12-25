@@ -14,7 +14,7 @@ use super::super::{
     Down, Failure, KnownState, Link, Outside, Prefs, Renewal, Session, SessionState, Slice,
     StatusSource, telling,
 };
-use super::{LocalNodes, NodeRun, Removal};
+use super::{LocalNodes, NodeHere, NodeRun, Removal};
 use crate::contract::{Apart, Door, Fetched, Kept, LocalNode, NodeEnd, Release, Stands, Started};
 use crate::runtime::notify::CenterHandle;
 
@@ -686,6 +686,91 @@ fn launched_beside(read: Looked, cx: &mut TestAppContext) -> (&'static Played, E
     cx.run_until_parked();
     assert_eq!(played.asked(), ["workspaces", "give"]);
     (played, nodes)
+}
+
+fn here(nodes: &Entity<LocalNodes>, cx: &mut TestAppContext) -> NodeHere {
+    nodes.read_with(cx, |nodes, _| nodes.here(SOMEWHERE_ELSE, &home()))
+}
+
+#[gpui_kit::test]
+fn no_node_of_a_network_is_here_only_once_the_apps_and_every_other_are_read(
+    cx: &mut TestAppContext,
+) {
+    let (played, nodes) = launched(cx);
+    assert_eq!(here(&nodes, cx), NodeHere::Unread(None));
+    played.found(Ok(Vec::new()));
+    cx.run_until_parked();
+    assert_eq!(here(&nodes, cx), NodeHere::Unread(None));
+    played.looked(Vec::new());
+    cx.run_until_parked();
+    assert_eq!(here(&nodes, cx), NodeHere::None);
+}
+
+#[gpui_kit::test]
+fn a_node_that_does_not_read_is_never_taken_for_none(cx: &mut TestAppContext) {
+    let unread = || Phrase::as_is("the folder does not open");
+    let says_why = NodeHere::Unread(Some(unread()));
+    let (played, nodes) = launched(cx);
+    played.found(Err(unread()));
+    played.looked(Vec::new());
+    cx.run_until_parked();
+    assert_eq!(here(&nodes, cx), says_why);
+
+    let (played, nodes) = launched(cx);
+    let unnamed = Kept {
+        network: Err(unread()),
+        ..kept("/a", true)
+    };
+    played.found(Ok(vec![unnamed]));
+    played.looked(Vec::new());
+    cx.run_until_parked();
+    assert_eq!(here(&nodes, cx), says_why);
+
+    let (_, nodes) = launched_beside(vec![Err(unread())], cx);
+    assert_eq!(here(&nodes, cx), says_why);
+}
+
+#[gpui_kit::test]
+fn the_node_a_network_was_just_founded_on_is_here_before_its_network_is_read(
+    cx: &mut TestAppContext,
+) {
+    let (played, nodes) = launched(cx);
+    played.found(Ok(vec![kept("/a", false)]));
+    played.looked(Vec::new());
+    cx.run_until_parked();
+    played.started("/a");
+    cx.run_until_parked();
+    let reached_at = |origin: &str, cx: &mut TestAppContext| {
+        nodes.read_with(cx, |nodes, _| nodes.here(origin, &home()))
+    };
+    let answers = NodeHere::At(ADDRESS.to_owned());
+    assert_eq!(reached_at(ADDRESS, cx), answers);
+    assert_eq!(reached_at("http://localhost:8545", cx), answers);
+    assert_eq!(reached_at(SOMEWHERE_ELSE, cx), NodeHere::None);
+}
+
+#[gpui_kit::test]
+fn the_node_here_answers_at_its_address_while_it_runs_whoever_started_it(cx: &mut TestAppContext) {
+    let answers = NodeHere::At(ADDRESS.to_owned());
+    let (played, nodes) = launched_with(holds_home(false), cx);
+    assert_eq!(here(&nodes, cx), NodeHere::Down);
+    played.started("/a");
+    cx.run_until_parked();
+    assert_eq!(here(&nodes, cx), answers);
+
+    let (played, nodes) = launched_beside(apart(Stands::Runs), cx);
+    assert_eq!(here(&nodes, cx), answers);
+    let mut looks = |read: Looked| {
+        nodes.update(cx, |nodes, cx| nodes.look_apart(cx));
+        cx.run_until_parked();
+        played.looked(read);
+        cx.run_until_parked();
+        here(&nodes, cx)
+    };
+    assert_eq!(looks(apart(Stands::Starts)), NodeHere::Down);
+    assert_eq!(looks(apart(Stands::Runs)), answers);
+    assert_eq!(looks(refused_apart()), NodeHere::Down);
+    assert_eq!(looks(Vec::new()), NodeHere::None);
 }
 
 #[gpui_kit::test]

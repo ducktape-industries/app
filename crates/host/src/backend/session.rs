@@ -438,6 +438,16 @@ impl NetworkSeat {
         })
     }
 
+    pub async fn signer_once_seated(&self) -> Option<Seated> {
+        let moves = self.seats.seat_moves();
+        loop {
+            if let Ok(signer) = self.seated_signer() {
+                return Some(signer);
+            }
+            moves.recv().await.ok()?;
+        }
+    }
+
     pub fn seated_scheme(&self) -> Result<abi::Scheme, SignError> {
         Ok(self.open().ok_or_else(locked_seat)?.scheme())
     }

@@ -3908,6 +3908,7 @@ dependencies = [
  "libc",
  "mach2 0.6.0",
  "node-home",
+ "node-seal",
  "noded-client",
  "objc2 0.5.2",
  "objc2-app-kit 0.2.2",

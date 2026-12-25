@@ -11,7 +11,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use super::halo_log::Kept;
 use ducktape_host::backend::app_log::ShellLines;
 use ducktape_host::contract::{
-    HaloAsked, HaloEnd, HaloLine, HaloLog, HaloServing, HaloStop, HaloTold, Halos,
+    HaloAsked, HaloEnd, HaloLine, HaloLog, HaloServing, HaloStop, HaloTold, Halos, Vouch,
 };
 use ducktape_host::locale::{Phrase, phrase};
 use futures::channel::mpsc::UnboundedSender;
@@ -19,6 +19,7 @@ use futures::channel::oneshot;
 use halo_node::Reach;
 use halo_node::process::{self, Bootstrap, Ended, RunBy};
 use node_home::{Holder, Settings, Workspace};
+use node_seal::reach::Proof;
 use tracing::field::{Field, Visit};
 use tracing_subscriber::Layer;
 use tracing_subscriber::layer::Context;
@@ -113,7 +114,11 @@ impl Halos for Runs {
         self.served_at(&folder_of(network, founded).ok()?)
     }
 
-    fn start(&self, asked: HaloAsked, told: UnboundedSender<HaloTold>) {
+    fn joined(&self, network: &str, founded: u64) -> bool {
+        folder_of(network, founded).is_ok_and(|folder| joined_in(&folder))
+    }
+
+    fn start(&self, asked: HaloAsked, vouch: Vouch, told: UnboundedSender<HaloTold>) {
         let folder = match folder_of(&asked.network, asked.founded) {
             Ok(folder) => folder,
             Err(said) => return tell_end(&told, unstarted(said)),
@@ -126,7 +131,7 @@ impl Halos for Runs {
             let folder = folder.clone();
             std::thread::Builder::new()
                 .name(format!("halo {}", asked.network))
-                .spawn(move || RUNS.ran(&asked, folder, stopped))
+                .spawn(move || RUNS.ran(&asked, folder, vouch, stopped))
         };
         if let Err(error) = running {
             self.finished(&folder, |_| unstarted(said(error)));
@@ -261,9 +266,15 @@ impl Runs {
         self.gone.notify_all();
     }
 
-    fn ran(&'static self, asked: &HaloAsked, folder: PathBuf, stopped: oneshot::Receiver<()>) {
+    fn ran(
+        &'static self,
+        asked: &HaloAsked,
+        folder: PathBuf,
+        vouch: Vouch,
+        stopped: oneshot::Receiver<()>,
+    ) {
         retire_released_binary();
-        let run = AssertUnwindSafe(|| self.served(asked, &folder, stopped));
+        let run = AssertUnwindSafe(|| self.served(asked, &folder, vouch, stopped));
         let end = match catch_unwind(run) {
             Ok(end) => end,
             Err(panic) => HaloEnd::Stopped(HaloStop::Crashed(panicked(panic.as_ref()))),
@@ -275,6 +286,7 @@ impl Runs {
         &'static self,
         asked: &HaloAsked,
         folder: &Path,
+        vouch: Vouch,
         stopped: oneshot::Receiver<()>,
     ) -> HaloEnd {
         let workspace = Workspace::at(folder);
@@ -303,18 +315,29 @@ impl Runs {
         };
         let by = RunBy::Host {
             stop: stopped,
+            vouch: proven_by(vouch),
             serving,
             reach,
-            vouch: Arc::new(|_, _| {
-                let refused = "this app gives no word for its halo yet".to_owned();
-                Box::pin(std::future::ready(Err(refused)))
-            }),
         };
         let ran = process::run(
             &workspace, None, &flags, &bootstrap, None, None, None, by, &hold,
         );
         end_of(ran)
     }
+}
+
+fn joined_in(folder: &Path) -> bool {
+    matches!(Workspace::at(folder).halo_node(), Ok(Some(_)))
+}
+
+fn proven_by(vouch: Vouch) -> halo_node::Vouch {
+    Arc::new(move |node, halo| {
+        let vouched = vouch(node, halo);
+        Box::pin(async move {
+            Proof::read(&vouched.await?)
+                .ok_or_else(|| "the account's word does not read".to_owned())
+        })
+    })
 }
 
 fn flags() -> Settings {

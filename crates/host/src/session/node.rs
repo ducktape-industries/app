@@ -1585,6 +1585,29 @@ impl Session {
         self.follow_direct(cx);
     }
 
+    pub fn joined_by(&self) -> Option<String> {
+        let url = &self.state.connected_rpc;
+        let is_told = self.state.direct != Some(Direct::Opening);
+        let is_an_address = !url.is_empty() && backend::has_address(url);
+        let by_address = (is_told && is_an_address).then(|| url.clone());
+        self.access_reached().or(by_address)
+    }
+
+    #[cfg(not(feature = "reach"))]
+    fn access_reached(&self) -> Option<String> {
+        None
+    }
+
+    #[cfg(feature = "reach")]
+    fn access_reached(&self) -> Option<String> {
+        if self.state.direct != Some(Direct::Open) {
+            return None;
+        }
+        let mut held = backend::held_access().into_iter();
+        let reached = held.find(|held| held.url == self.state.connected_rpc)?;
+        Some(reached.pass.write())
+    }
+
     #[cfg(not(feature = "reach"))]
     fn follow_direct(&mut self, _: &mut Context<Self>) {}
 
@@ -1688,22 +1711,16 @@ impl Session {
     #[cfg(feature = "reach")]
     fn vouch(&mut self, url: String, node: [u8; 32], cx: &mut Context<Self>) {
         let seat = self.keys.of(&self.state.chain, &self.state.network);
-        let moves = self.keys.seat_moves();
         let at = url.clone();
         let task = cx.spawn(async move |this, cx| {
-            let mut noted = false;
-            loop {
-                if let Ok(signer) = seat.seated_signer() {
-                    let vouched = async move { backend::reach::vouched(&signer, &node).await };
-                    if let Some(proof) = on_runtime(vouched).await {
-                        backend::note_proof(&url, proof);
-                        noted = true;
-                    }
-                    break;
-                }
-                if moves.recv().await.is_err() {
-                    break;
-                }
+            let vouched = async move {
+                let signer = seat.signer_once_seated().await?;
+                backend::reach::vouched(&signer, &node).await
+            };
+            let proof = on_runtime(vouched).await;
+            let noted = proof.is_some();
+            if let Some(proof) = proof {
+                backend::note_proof(&url, proof);
             }
             let _ = this.update(cx, |this, cx| {
                 let ours = (this.vouching.as_ref()).is_some_and(|(at, _)| *at == url);

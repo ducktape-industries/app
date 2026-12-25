@@ -264,6 +264,7 @@ global-hotkey = "0.9.0"
 ducktape-host = { path = "crates/host", features = ["reach"] }
 halo-node.workspace = true
 node-home.workspace = true
+node-seal = { workspace = true, features = ["reach"] }
 
 [dev-dependencies]
 # a program's words as a card test gives them
