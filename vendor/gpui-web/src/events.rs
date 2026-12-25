@@ -5,6 +5,7 @@ use std::{
     rc::Rc,
 };
 
+use ducktape_a11y_web::TypingField;
 use gpui::{
     Capslock, ClipboardEntry, ClipboardItem, ClipboardString, DispatchEventResult, ExternalPaths,
     FileDropEvent, GestureTuning, Image, ImageFormat, KeyDownEvent, KeyUpEvent, Keystroke,
@@ -236,7 +237,8 @@ impl WebWindowInner {
         event_name: &'static str,
         handler: impl FnMut(JsValue) + 'static,
     ) -> EventListenerHandle {
-        let targets = [self.ime_mirror.event_target(), self.a11y.overlay.as_ref()];
+        let [typed_in, waiting] = self.ime_mirror.event_targets();
+        let targets = [typed_in, waiting, self.a11y.overlay.as_ref()];
         EventListenerHandle::add_to(targets, event_name, handler)
     }
 
@@ -245,7 +247,7 @@ impl WebWindowInner {
         event_name: &'static str,
         handler: impl FnMut(JsValue) + 'static,
     ) -> EventListenerHandle {
-        EventListenerHandle::add(self.ime_mirror.event_target(), event_name, handler)
+        EventListenerHandle::add_to(self.ime_mirror.event_targets(), event_name, handler)
     }
 
     /// Where `event` is in the canvas, whichever of [`Self::pointed_at`] it came to.

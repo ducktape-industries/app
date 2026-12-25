@@ -2,7 +2,7 @@
 //! one is read to, the window's AccessKit tree lies over the canvas as elements (`ducktape-a11y-web`),
 //! which hand their pointers and keys to the canvas's listeners.
 
-use ducktape_a11y_web::Adapter;
+use ducktape_a11y_web::{Adapter, TypingField};
 use gpui::A11yCallbacks;
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
@@ -129,7 +129,7 @@ impl WebWindowInner {
         let adapter = Adapter::new(
             &self.a11y.overlay,
             &self.canvas,
-            self.ime_mirror.element(),
+            self.ime_mirror.clone(),
             act,
             type_in,
             write_the_typed_words,

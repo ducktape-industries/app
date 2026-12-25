@@ -8,7 +8,7 @@ mod dom;
 pub mod page;
 
 #[cfg(target_family = "wasm")]
-pub use dom::{Adapter, overlay};
+pub use dom::{Adapter, TypingField, overlay};
 
 pub const FIELD: &str = "ax-keys";
 const SPEAKER: &str = "ax-spoken";

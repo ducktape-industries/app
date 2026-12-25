@@ -19,6 +19,13 @@ use crate::{
     page::{Edit, Key, Page, Part, Place},
 };
 
+/// The page's hidden field that text is typed in, which whoever draws the canvas keeps and fills.
+pub trait TypingField {
+    fn element(&self) -> &HtmlElement;
+    fn become_another_element(&self);
+    fn focus(&self);
+}
+
 /// The tree of one window on the page it is drawn on, from when a reader is there until it is dropped.
 pub struct Adapter {
     held: Rc<Held>,
@@ -29,7 +36,7 @@ struct Held {
     document: web_sys::Document,
     window: web_sys::Window,
     canvas: Element,
-    typing_field: HtmlElement,
+    typing_field: Rc<dyn TypingField>,
     typing_field_says: RefCell<Vec<&'static str>>,
     typed_field: Cell<Option<NodeId>>,
     root: HtmlElement,
@@ -87,7 +94,7 @@ impl Adapter {
     pub fn new(
         overlay: &HtmlElement,
         canvas: &Element,
-        field: &HtmlElement,
+        typing_field: Rc<dyn TypingField>,
         ask: impl Fn(ActionRequest) + 'static,
         open_keyboard: impl Fn() + 'static,
         write_the_typed_words: impl Fn() + 'static,
@@ -96,7 +103,7 @@ impl Adapter {
         let document = window.document().ok_or("no document")?;
         let root = overlay.clone();
         style(&root, &[("display", "block")])?;
-        field.set_id(FIELD);
+        typing_field.element().set_id(FIELD);
         let announcer = document.create_element("div")?.dyn_into::<HtmlElement>()?;
         announcer.set_attribute("role", "status")?;
         announcer.set_id(SPEAKER);
@@ -105,7 +112,7 @@ impl Adapter {
             document,
             window,
             canvas: canvas.clone(),
-            typing_field: field.clone(),
+            typing_field,
             typing_field_says: RefCell::default(),
             typed_field: Cell::default(),
             root,
@@ -139,18 +146,14 @@ impl Adapter {
             ("focusin", Held::focused),
             ("scroll", Held::scrolled),
         ];
-        let on_the_field = Listener::new(
-            &held.typing_field,
-            "focus",
-            Rc::downgrade(&held),
-            Held::typed_in,
-        );
+        let of = Rc::downgrade(&held);
+        let on_the_page = Listener::new(&held.document, "focus", of, Held::typed_in);
         let heard = heard.map(|(event, hear)| {
             let of = Rc::downgrade(&held);
             Listener::new(&held.root, event, of, hear)
         });
         Ok(Self {
-            _heard: (heard.into_iter().chain([on_the_field])).collect::<Result<_, _>>()?,
+            _heard: (heard.into_iter().chain([on_the_page])).collect::<Result<_, _>>()?,
             held,
         })
     }
@@ -183,10 +186,11 @@ impl Adapter {
             held.next_frames_edits.replace(changes.next_frame);
             held.wait_for_a_frame()?;
         }
+        self.focus()?;
         if changes.typed_words_are_others {
             (held.write_the_typed_words)();
         }
-        self.focus()
+        Ok(())
     }
 
     pub fn set_typing(&self, typing: bool) -> Result<(), JsValue> {
@@ -209,10 +213,7 @@ impl Drop for Adapter {
         held.on_a_frame.take();
         held.root.set_text_content(None);
         log_a_refusal(style(&held.root, &[("display", "none")]));
-        held.typing_field.remove_attribute("id").ok();
-        for attribute in held.typing_field_says.take() {
-            held.typing_field.remove_attribute(attribute).ok();
-        }
+        log_a_refusal(held.take_the_typing_fields_name());
     }
 }
 
@@ -320,26 +321,24 @@ impl Held {
 
     fn focus(&self) -> Result<(), JsValue> {
         let page = self.page.borrow();
-        let field = page.typed_fields_attributes();
+        let says = page.typed_fields_attributes();
         let typed = page.typed_field();
         let takes_text = page.takes_text();
         let is_for_another = typed.is_some() && typed != self.typed_field.get();
-        if takes_text {
-            self.call_the_typing_field(field.unwrap_or_default())?;
-        }
         let elements = self.elements.borrow();
         let focused = page
             .element_with_the_focus()
             .and_then(|key| elements.get(&key));
+        let field = self.typing_field.element();
         let on = match takes_text {
-            true => &self.typing_field,
+            true => field,
             false => focused.unwrap_or(&self.root),
         };
         let has = self.document.active_element();
         let is_ours = has.as_ref().is_none_or(|has| {
             let has: &Node = has;
             self.root.contains(Some(has))
-                || self.typing_field.is_same_node(Some(has))
+                || field.is_same_node(Some(has))
                 || self.canvas.is_same_node(Some(has))
                 || self
                     .document
@@ -348,41 +347,56 @@ impl Held {
         });
         let is_there = has.is_some_and(|has| on.is_same_node(Some(&has)));
         let moves = is_ours && (!is_there || is_for_another);
+        let on = on.clone();
+        drop((elements, page));
+        if takes_text {
+            let comes_to_another = moves && is_for_another;
+            if comes_to_another {
+                self.take_the_typing_fields_name()?;
+                self.typing_field.become_another_element();
+                self.typing_field.element().set_id(FIELD);
+                self.typed_field.set(typed);
+            }
+            self.call_the_typing_field(says.unwrap_or_default())?;
+            if moves {
+                self.typing_field.focus();
+            }
+            if comes_to_another {
+                (self.write_the_typed_words)();
+            }
+            return Ok(());
+        }
         if moves {
-            let takes_no_focus_yet = !takes_text && !on.has_attribute("tabindex");
-            if takes_no_focus_yet {
+            if !on.has_attribute("tabindex") {
                 on.set_attribute("tabindex", "-1")?;
             }
             let options = FocusOptions::new();
             options.set_prevent_scroll(true);
-            let on = on.clone();
-            drop((elements, page));
             self.moves_the_focus_itself.set(true);
-            let left = match is_there {
-                true => on.blur(),
-                false => Ok(()),
-            };
-            let moved = left.and_then(|()| on.focus_with_options(&options));
+            let moved = on.focus_with_options(&options);
             self.moves_the_focus_itself.set(false);
             moved?;
         }
-        if !takes_text {
-            self.call_the_typing_field(vec![("aria-hidden", "true".to_owned())])?;
-        }
-        Ok(())
+        self.call_the_typing_field(vec![("aria-hidden", "true".to_owned())])
+    }
+
+    fn take_the_typing_fields_name(&self) -> Result<(), JsValue> {
+        self.typing_field.element().remove_attribute("id")?;
+        self.call_the_typing_field(Vec::new())
     }
 
     fn call_the_typing_field(&self, says: Vec<(&'static str, String)>) -> Result<(), JsValue> {
+        let field = self.typing_field.element();
         let says_now = says.iter().map(|(attribute, _)| *attribute).collect();
         let was = self.typing_field_says.replace(says_now);
         for attribute in was {
             if !says.iter().any(|(kept, _)| *kept == attribute) {
-                self.typing_field.remove_attribute(attribute)?;
+                field.remove_attribute(attribute)?;
             }
         }
         for (attribute, value) in says {
-            if self.typing_field.get_attribute(attribute).as_deref() != Some(&value) {
-                self.typing_field.set_attribute(attribute, &value)?;
+            if field.get_attribute(attribute).as_deref() != Some(&value) {
+                field.set_attribute(attribute, &value)?;
             }
         }
         Ok(())
@@ -445,6 +459,7 @@ impl Held {
         let changes = (self.page.borrow_mut()).expect_the_keys_in_a_pressed_field(pressed);
         if let Some(changes) = changes {
             log_a_refusal(self.write(changes.now));
+            log_a_refusal(self.focus());
             (self.open_keyboard)();
         }
         (self.ask)(asked);
@@ -464,7 +479,12 @@ impl Held {
         }
     }
 
-    fn typed_in(&self, _: Event) {
+    fn typed_in(&self, event: Event) {
+        let came_to = event.target();
+        let field: &EventTarget = self.typing_field.element();
+        if came_to.as_ref() != Some(field) {
+            return;
+        }
         let page = self.page.borrow();
         self.typed_field.set(page.typed_field());
         let says = page.typed_fields_attributes().unwrap_or_default();

@@ -18,21 +18,50 @@ struct Desk {
     on: On,
     asked: Asked,
     types: Rc<Cell<usize>>,
-    written: Rc<Cell<usize>>,
+    typed_words: Rc<RefCell<&'static str>>,
 }
 
 /// What the page holds without a reader.
 struct On {
     canvas: Element,
     overlay: HtmlElement,
-    field: HtmlElement,
+    field: Rc<Field>,
+}
+
+/// The hidden field as gpui-web keeps it: an element that is typed in and one that waits.
+struct Field {
+    elements: [HtmlTextAreaElement; 2],
+    turn: Cell<usize>,
+}
+
+impl Field {
+    fn typed_in(&self) -> &HtmlTextAreaElement {
+        &self.elements[self.turn.get()]
+    }
+}
+
+impl TypingField for Field {
+    fn element(&self) -> &HtmlElement {
+        self.typed_in()
+    }
+
+    fn become_another_element(&self) {
+        self.turn.set(1 - self.turn.get());
+    }
+
+    fn focus(&self) {
+        self.element().focus().unwrap();
+        self.elements[1 - self.turn.get()].set_value("");
+    }
 }
 
 impl Drop for On {
     fn drop(&mut self) {
         self.canvas.remove();
         self.overlay.remove();
-        self.field.remove();
+        for element in &self.field.elements {
+            element.remove();
+        }
     }
 }
 
@@ -42,32 +71,36 @@ impl Desk {
         let body = document.body().unwrap();
         let canvas = document.create_element("canvas").unwrap();
         body.append_child(&canvas).unwrap();
-        let field = document.create_element("textarea").unwrap();
-        body.append_child(&field).unwrap();
-        let field: HtmlTextAreaElement = field.dyn_into().unwrap();
+        let elements = [(); 2].map(|()| {
+            let field = document.create_element("textarea").unwrap();
+            body.append_child(&field).unwrap();
+            field.dyn_into().unwrap()
+        });
+        let turn = Cell::default();
+        let field = Rc::new(Field { elements, turn });
         let (asked, types) = (Asked::default(), Rc::new(Cell::new(0)));
         let (asks, typed) = (asked.clone(), types.clone());
-        let written = Rc::new(Cell::new(0));
-        let writes = written.clone();
+        let typed_words = Rc::new(RefCell::new(""));
+        let (words, written_in) = (typed_words.clone(), field.clone());
         let overlay = overlay(&canvas).unwrap();
         let adapter = Adapter::new(
             &overlay,
             &canvas,
-            &field,
+            field.clone(),
             move |request| asks.borrow_mut().push(request),
             move || typed.set(typed.get() + 1),
-            move || writes.set(writes.get() + 1),
+            move || written_in.typed_in().set_value(&words.borrow()),
         );
         Self {
             adapter: adapter.unwrap(),
             on: On {
                 canvas,
                 overlay,
-                field: field.into(),
+                field,
             },
             asked,
             types,
-            written,
+            typed_words,
         }
     }
 
@@ -216,17 +249,14 @@ fn the_focus_of_the_page_is_gpuis() {
         desk.adapter.held.document.active_element().as_ref(),
         Some(desk.on.overlay.as_ref())
     );
-    assert_eq!(
-        desk.on.field.get_attribute("aria-hidden").as_deref(),
-        Some("true")
-    );
+    let says = |attribute| desk.on.field.element().get_attribute(attribute);
+    assert_eq!(says("aria-hidden").as_deref(), Some("true"));
     desk.tell(nodes(), 2);
     assert_eq!(desk.focused(), "ax-2");
     assert_eq!(desk.asked(), [], "it is where gpui has it");
 
     desk.tell(nodes(), 3);
     assert_eq!(desk.focused(), FIELD);
-    let says = |attribute| desk.on.field.get_attribute(attribute);
     assert_eq!(says("aria-label").as_deref(), Some("Name"));
     assert_eq!(says("aria-placeholder").as_deref(), Some("Kim"));
     assert_eq!(says("aria-hidden"), None);
@@ -240,6 +270,7 @@ fn the_focus_of_the_page_is_gpuis() {
     desk.tell(nodes(), 2);
     assert_eq!(says("aria-label"), None);
     desk.element("ax-3-face").click();
+    assert_eq!(desk.focused(), FIELD);
     assert_eq!(desk.asked(), [(Action::Focus, 3)]);
     assert_eq!(desk.types.get(), 1, "and its keyboard opens in the press");
     desk.tell(nodes(), 2);
@@ -255,44 +286,69 @@ fn the_focus_of_the_page_is_gpuis() {
 }
 
 #[wasm_bindgen_test]
-fn the_keys_come_anew_to_each_field_typed_in() {
+fn the_focus_goes_to_another_element_for_each_field_typed_in() {
     let desk = Desk::new();
-    let came = Rc::new(Cell::new(0));
-    let comes = came.clone();
-    let hear = Closure::<dyn FnMut()>::new(move || comes.set(comes.get() + 1));
-    let heard = hear.as_ref().unchecked_ref();
-    (desk.on.field)
-        .add_event_listener_with_callback("focus", heard)
-        .unwrap();
     let field = |label, words| {
         let mut field = named(Role::TextInput, label);
         field.set_value(words);
         field
     };
-    let form = |name, city| vec![(2, field("Name", name)), (3, field("City", city))];
     let tell = |name, city, focus| {
-        desk.tell(form(name, city), focus);
+        desk.typed_words
+            .replace(if focus == 2 { name } else { city });
+        desk.tell(
+            vec![(2, field("Name", name)), (3, field("City", city))],
+            focus,
+        );
+        let has: HtmlTextAreaElement = desk.element(FIELD).dyn_into().unwrap();
         assert_eq!(desk.focused(), FIELD);
-        (came.get(), desk.written.get())
+        assert_eq!(&has, desk.on.field.typed_in());
+        let label = has.get_attribute("aria-label").unwrap();
+        ((label, has.value()), has)
     };
-    assert_eq!(tell("Kim", "", 2), (1, 1));
-    assert_eq!(tell("Kim", "Seoul", 2), (1, 1), "of another field");
-    assert_eq!(tell("Kim", "", 3), (2, 2), "a reader is told of each");
+    let says = |label: &str, words: &str| (label.to_owned(), words.to_owned());
+    let (said, name) = tell("Kim", "", 2);
+    assert_eq!(said, says("Name", "Kim"));
+    let (said, typed_on) = tell("Kim Lee", "Seoul", 2);
+    assert_eq!(said, says("Name", "Kim Lee"));
+    assert_eq!(name, typed_on, "or an input method would be broken off");
+
+    let (said, city) = tell("Kim Lee", "Seoul", 3);
+    assert_eq!(said, says("City", "Seoul"));
+    assert_ne!(name, city, "a browser tells of a focus that moves alone");
+    assert_eq!(
+        (name.id(), name.get_attribute("aria-label")),
+        Default::default()
+    );
+    assert_eq!(name.value(), "");
+    let (said, emptied) = tell("Kim Lee", "", 3);
+    assert_eq!(said, says("City", ""), "sent, and the field is empty");
+    assert_eq!(city, emptied);
+
     assert_eq!(desk.asked(), [], "gpui moved it");
-    assert_eq!(tell("Kim", "Seoul", 3), (2, 3));
-    assert_eq!(tell("Kim", "", 3), (2, 4), "sent, and the field is empty");
+
+    desk.typed_words.replace("Kim Lee");
+    desk.element("ax-2-face").click();
+    let pressed: HtmlTextAreaElement = desk.element(FIELD).dyn_into().unwrap();
+    assert_ne!(pressed, city);
+    assert_eq!(
+        desk.focused(),
+        FIELD,
+        "a phone opens a keyboard in the press"
+    );
+    let (said, name) = tell("Kim Lee", "", 2);
+    assert_eq!(said, says("Name", "Kim Lee"));
+    assert_eq!(name, pressed, "gpui came after it");
 }
 
 #[wasm_bindgen_test]
 fn the_hidden_field_says_what_it_is_as_the_keys_come() {
     let desk = Desk::new();
     desk.tell(vec![(3, named(Role::TextInput, "Name"))], 1);
-    let says = |attribute| desk.on.field.get_attribute(attribute);
+    let says = |attribute| desk.on.field.element().get_attribute(attribute);
     assert_eq!(says("aria-hidden").as_deref(), Some("true"));
-    desk.element("ax-3-face").click();
-    desk.on.field.focus().unwrap();
+    desk.on.field.focus();
     assert_eq!(says("aria-hidden"), None, "or Chromium hides it no more");
-    assert_eq!(says("aria-label").as_deref(), Some("Name"));
 }
 
 #[wasm_bindgen_test]
@@ -498,6 +554,6 @@ fn nothing_is_left_when_it_goes() {
     drop(adapter);
     let shown = on.overlay.get_bounding_client_rect();
     assert!(shown.width() == 0. && on.overlay.child_element_count() == 0);
-    let said = ["id", "role", "aria-label"].map(|said| on.field.has_attribute(said));
+    let said = ["id", "role", "aria-label"].map(|said| on.field.element().has_attribute(said));
     assert_eq!(said, [false; 3]);
 }

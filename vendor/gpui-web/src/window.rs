@@ -58,7 +58,7 @@ pub(crate) struct WebWindowMutableState {
 pub(crate) struct WebWindowInner {
     pub(crate) browser_window: web_sys::Window,
     pub(crate) canvas: web_sys::HtmlCanvasElement,
-    pub(crate) ime_mirror: ImeMirror,
+    pub(crate) ime_mirror: Rc<ImeMirror>,
     pub(crate) a11y: WebA11y,
     pub(crate) viewport: RefCell<WebViewport>,
     pub(crate) has_device_pixel_support: bool,
@@ -182,7 +182,7 @@ impl WebWindow {
             .ok()
             .flatten()
             .is_some_and(|query| query.matches());
-        let ime_mirror = ImeMirror::new(&document, &body, touch_input)?;
+        let ime_mirror = Rc::new(ImeMirror::new(&document, &body, touch_input)?);
         let a11y = WebA11y::new(&canvas)?;
         let mut viewport = WebViewport::new(&document)?;
         viewport.update(&browser_window, &canvas)?;
