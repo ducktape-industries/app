@@ -1,13 +1,13 @@
-//! The writes this app holds for a network until each has its outcome (`op.submit`, `op.held`): one queue a network,
-//! each write signed on the newest head heard and stepped on every head after (`noded_client::landing`). A guest's
-//! write is a packet its home network sends, so the home's outbox holds it: until a home block carries it, then until
-//! the home's crosspond names its result. Once a write naming uploads (`op.put`) applies, the outbox ends their
-//! custody, and forgets each once that has ended too.
+//! The writes this app holds for a network until each has its outcome (`op.submit`, `op.held`), one queue a network:
+//! ARCHITECTURE.md, When a write goes and How a write ends. A guest's write is a packet its home network's outbox
+//! holds, and a write naming uploads (`op.put`) has the outbox end their custody once it applies.
 
 use super::*;
 use crate::runtime::roster::{Guest, Network};
+use futures::StreamExt as _;
+use futures::stream::FuturesUnordered;
 use noded_client::Signer as _;
-use noded_client::landing::{Landed, Landing};
+use noded_client::landing::{Holding, Landed, Landing};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Weak};
 use tokio::sync::{mpsc, oneshot};
@@ -60,14 +60,50 @@ impl By {
 
 /// One write the outbox holds until its outcome is known.
 struct Write {
+    number: u64,
     by: By,
     key: Vec<u8>,
     call: methods::Call,
-    signer: backend::Seated,
-    landing: Landing,
     answer: Option<oneshot::Sender<Answer>>,
     bulk: bool,
+    a_node_may_hold_it: bool,
+    stepped_on: Option<u64>,
+    at_rest: Option<Going>,
+}
+
+impl Write {
+    fn new(by: By, call: methods::Call, going: Going) -> Self {
+        Self {
+            number: 0,
+            by,
+            key: going.signer.public_key(),
+            call,
+            answer: None,
+            bulk: false,
+            a_node_may_hold_it: false,
+            stepped_on: None,
+            at_rest: Some(going),
+        }
+    }
+}
+
+/// What a step of a write works on; the write is without it while the step is under way.
+struct Going {
+    signer: backend::Seated,
+    landing: Landing,
     packet: Option<Packet>,
+}
+
+/// Each write of a kind has its turn, in the order they were held, before any has a second: the last one's number, or 0.
+#[derive(Default)]
+struct Round(u64);
+
+/// A step that is over: the write it was of, the head it went on, and how the write ended if it did.
+struct Stepped {
+    number: u64,
+    on: u64,
+    going: Going,
+    end: Option<End>,
 }
 
 /// The packet a guest's write is, followed at its home network's crosspond.
@@ -302,15 +338,15 @@ async fn hold_write(
         ),
     };
     let (answer, answered) = oneshot::channel();
-    let write = Write {
-        by: By::View(Asker { program, visiting }),
-        key: signer.public_key(),
-        landing,
-        call,
+    let going = Going {
         signer,
+        landing,
+        packet,
+    };
+    let write = Write {
         answer: Some(answer),
         bulk,
-        packet,
+        ..Write::new(By::View(Asker { program, visiting }), call, going)
     };
     sender.hold(write)?;
     answered.await.unwrap_or_else(|_| Err(let_go()))
@@ -403,10 +439,13 @@ fn ask(outbox: &WeakAsks, ask: Ask) {
 struct Outbox {
     client: Option<RpcClient>,
     heads: Option<Heads>,
+    tip: Option<noded::Tip>,
     writes: Vec<Write>,
     ended: Vec<Ended>,
     hearers: Vec<Hearer>,
     numbered: u64,
+    sending: Round,
+    asking: Round,
     uploads: HashMap<Digest, u64>,
     uploaded: u64,
 }
@@ -417,6 +456,8 @@ enum Woke {
     Asked(Option<Ask>),
     /// The heads feed's next item.
     Head(Answer),
+    /// A step of a write is over.
+    Stepped(Box<Stepped>),
 }
 
 fn tip_of(head: &[u8]) -> Option<noded::Tip> {
@@ -427,32 +468,117 @@ fn tip_of(head: &[u8]) -> Option<noded::Tip> {
     })
 }
 
+async fn next_head(slot: Option<Arc<Slot<Answer>>>) -> Answer {
+    match slot {
+        Some(slot) => slot.take().await,
+        None => std::future::pending().await,
+    }
+}
+
 impl Outbox {
     fn slot(&self) -> Option<Arc<Slot<Answer>>> {
         self.heads.as_ref().map(|(_, slot)| slot.clone())
     }
 
     async fn run(mut self, mut asked: mpsc::UnboundedReceiver<Ask>) {
+        let mut steps = FuturesUnordered::new();
         loop {
-            let woke = match self.slot() {
-                Some(slot) => tokio::select! {
-                    ask = asked.recv() => Woke::Asked(ask),
-                    head = slot.take() => Woke::Head(head),
-                },
-                None => Woke::Asked(asked.recv().await),
+            while let Some(step) = self.set_off() {
+                steps.push(step);
+            }
+            let woke = tokio::select! {
+                ask = asked.recv() => Woke::Asked(ask),
+                head = next_head(self.slot()) => Woke::Head(head),
+                Some(stepped) = steps.next() => Woke::Stepped(Box::new(stepped)),
             };
-            match woke {
-                Woke::Asked(None) => return self.let_go_of_what_views_asked(let_go()),
-                Woke::Asked(Some(ask)) => self.take(ask),
-                Woke::Head(head) => self.heard(head).await,
+            let ended = match woke {
+                Woke::Asked(Some(ask)) => {
+                    self.take(ask);
+                    continue;
+                }
+                Woke::Head(Ok(head)) => {
+                    self.tip = tip_of(&head).or(self.tip);
+                    continue;
+                }
+                Woke::Stepped(stepped) => {
+                    self.stepped(*stepped).await;
+                    self.follow();
+                    continue;
+                }
+                Woke::Asked(None) => None,
+                Woke::Head(Err(ended)) => Some(ended),
+            };
+            while let Some(stepped) = steps.next().await {
+                self.stepped(stepped).await;
+            }
+            match ended {
+                Some(ended) => self.heads_ended(ended),
+                None => return self.let_go_of_what_views_asked(let_go()),
             }
         }
+    }
+
+    fn set_off(&mut self) -> Option<impl Future<Output = Stepped> + use<>> {
+        let (client, tip) = (self.client.clone()?, self.tip?);
+        let at = (self.next(false, tip)).or_else(|| self.next(true, tip))?;
+        let write = &mut self.writes[at];
+        let going = write.at_rest.take()?;
+        Some(step(write.number, going, client, tip))
+    }
+
+    fn next(&mut self, a_node_may_hold_it: bool, tip: noded::Tip) -> Option<usize> {
+        let mut kind = (self.writes.iter().enumerate())
+            .filter(move |(_, write)| write.a_node_may_hold_it == a_node_may_hold_it);
+        if kind.clone().any(|(_, write)| write.at_rest.is_none()) {
+            return None;
+        }
+        let round = match a_node_may_hold_it {
+            true => &mut self.asking,
+            false => &mut self.sending,
+        };
+        let is_due = |(_, write): &(usize, &Write)| write.stepped_on != Some(tip.height);
+        let still_to_go = |due: &(usize, &Write)| is_due(due) & (due.1.number > round.0);
+        let next = (kind.clone().find(still_to_go)).or_else(|| kind.find(is_due));
+        round.0 = next.map_or(0, |(_, write)| write.number);
+        next.map(|(at, _)| at)
+    }
+
+    async fn stepped(&mut self, stepped: Stepped) {
+        let Stepped {
+            number,
+            on,
+            going,
+            end,
+        } = stepped;
+        let Some(at) = (self.writes.iter()).position(|write| write.number == number) else {
+            return;
+        };
+        let write = &mut self.writes[at];
+        write.a_node_may_hold_it = going.a_node_may_hold_it();
+        write.stepped_on = Some(on);
+        let Some(end) = end else {
+            write.at_rest = Some(going);
+            return;
+        };
+        let write = self.writes.remove(at);
+        if let Ok((methods::Submitted::Applied { output, .. }, _)) = &end {
+            self.applied(&write, &going, output).await;
+        }
+        self.end(write, going.as_its_view_reads_it(end));
+    }
+
+    fn hold(&mut self, write: Write) {
+        self.numbered += 1;
+        self.writes.push(Write {
+            number: self.numbered,
+            ..write
+        });
     }
 
     fn take(&mut self, ask: Ask) {
         match ask {
             Ask::Hold(client, write) => {
-                self.writes.push(*write);
+                self.hold(*write);
                 self.reach(client);
             }
             Ask::Reach(client) => self.reach(client),
@@ -472,15 +598,20 @@ impl Outbox {
             .as_ref()
             .is_none_or(|reached| reached.endpoint() != client.endpoint());
         if moved {
-            self.heads = None;
+            self.unfollow();
         }
         self.client = Some(client);
         self.follow();
     }
 
+    fn unfollow(&mut self) {
+        self.heads = None;
+        self.tip = None;
+    }
+
     fn follow(&mut self) {
         if self.writes.is_empty() {
-            self.heads = None;
+            self.unfollow();
             return;
         }
         if self.heads.is_none() {
@@ -508,19 +639,9 @@ impl Outbox {
         }
     }
 
-    async fn heard(&mut self, head: Answer) {
-        let head = match head {
-            Ok(head) => head,
-            Err(ended) => {
-                self.heads = None;
-                return self.let_go_of_what_views_asked(ended);
-            }
-        };
-        let (Some(tip), Some(client)) = (tip_of(&head), self.client.clone()) else {
-            return;
-        };
-        self.pass(&client, tip).await;
-        self.follow();
+    fn heads_ended(&mut self, why: wire::Error) {
+        self.unfollow();
+        self.let_go_of_what_views_asked(why);
     }
 
     fn let_go_of_what_views_asked(&mut self, why: wire::Error) {
@@ -529,33 +650,17 @@ impl Outbox {
             .partition(|write| write.by.view().is_some());
         self.writes = own;
         for write in asked {
-            let end = match write.landing.unknown_if_a_node_may_hold_it() {
-                Some(unknown) => ended(unknown),
-                None => Err(why.clone()),
-            };
-            self.end(write, end);
+            let in_doubt = write.at_rest.as_ref().and_then(|going| {
+                let unknown = going.landing.unknown_if_a_node_may_hold_it()?;
+                Some(going.as_its_view_reads_it(ended(unknown)))
+            });
+            self.end(write, in_doubt.unwrap_or_else(|| Err(why.clone())));
         }
     }
 
-    async fn pass(&mut self, client: &RpcClient, tip: noded::Tip) {
-        let mut at = 0;
-        while at < self.writes.len() {
-            match step(&mut self.writes[at], client, tip).await {
-                Some(end) => {
-                    let write = self.writes.remove(at);
-                    if let Ok((methods::Submitted::Applied { output, .. }, _)) = &end {
-                        self.applied(client, &write, output).await;
-                    }
-                    self.end(write, end);
-                }
-                None => at += 1,
-            }
-        }
-    }
-
-    async fn applied(&mut self, client: &RpcClient, write: &Write, output: &[u8]) {
+    async fn applied(&mut self, write: &Write, going: &Going, output: &[u8]) {
         match &write.by {
-            By::View(_) if write.packet.is_none() => self.end_custody(client, write).await,
+            By::View(_) if going.packet.is_none() => self.end_custody(write, going).await,
             By::View(_) => {}
             By::Outbox { upload, blobs } => {
                 let taken = abi::decode::<u64>(output).unwrap_or_default();
@@ -568,33 +673,30 @@ impl Outbox {
         }
     }
 
-    async fn end_custody(&mut self, client: &RpcClient, applied: &Write) {
+    async fn end_custody(&mut self, applied: &Write, going: &Going) {
         let named = self.uploads_named(&applied.call.body);
-        if named.is_empty() {
+        let Some(client) = self.client.clone().filter(|_| !named.is_empty()) else {
             return;
-        }
+        };
         let Ok(target) = client.bound(abi::role::BLOBS).await else {
             return;
         };
-        let network = applied.landing.network();
+        let network = going.landing.network();
         for (upload, blobs) in named {
             let taken = blob::contract::Op::Taken {
                 blobs: blobs.iter().copied().map(abi::BlobId::Sha256).collect(),
             };
             let body = abi::encode(&taken);
-            self.writes.push(Write {
-                by: By::Outbox { upload, blobs },
-                key: applied.key.clone(),
+            let going = Going {
+                signer: going.signer.clone(),
                 landing: Landing::new(network, &target, body.clone()),
-                call: methods::Call {
-                    target: target.clone(),
-                    body,
-                },
-                signer: applied.signer.clone(),
-                answer: None,
-                bulk: false,
                 packet: None,
-            });
+            };
+            let call = methods::Call {
+                target: target.clone(),
+                body,
+            };
+            self.hold(Write::new(By::Outbox { upload, blobs }, call, going));
         }
     }
 
@@ -621,10 +723,6 @@ impl Outbox {
         let Some(asker) = write.by.view() else {
             return;
         };
-        let answer = match write.packet {
-            Some(_) => answer.map(|(submitted, ran)| (as_the_guest_reads_it(submitted), ran)),
-            None => answer,
-        };
         let encoded = match write.bulk {
             true => answer
                 .clone()
@@ -639,8 +737,7 @@ impl Outbox {
             .answer
             .take()
             .is_some_and(|waiting| waiting.send(encoded).is_ok());
-        self.numbered += 1;
-        let number = self.numbered;
+        let number = write.number;
         let end = methods::HeldEnd {
             call: write.call,
             answer,
@@ -661,36 +758,66 @@ impl Outbox {
     }
 }
 
-async fn step(write: &mut Write, client: &RpcClient, tip: noded::Tip) -> Option<End> {
-    let carried_at_home = write
-        .packet
-        .as_ref()
-        .and_then(|packet| Some((packet, packet.sent?)));
-    if let Some((packet, sent)) = carried_at_home {
-        return delivered(packet, sent, client).await;
+async fn step(number: u64, mut going: Going, client: RpcClient, tip: noded::Tip) -> Stepped {
+    let end = going.step(&client, tip).await;
+    Stepped {
+        number,
+        on: tip.height,
+        going,
+        end,
     }
-    let landed = write.landing.on_head(client, &write.signer, tip).await?;
-    let end = ended(landed);
-    let Some(packet) = &mut write.packet else {
-        return Some(end);
-    };
-    let (frame, until, output) = match end {
-        Ok((
-            methods::Submitted::Applied {
-                frame,
-                until,
-                output,
-            },
-            _,
-        )) => (frame, until, output),
-        end => return Some(end),
-    };
-    match abi::decode::<u64>(&output) {
-        Ok(seq) => {
-            packet.sent = Some(SentPacket { frame, until, seq });
-            None
+}
+
+impl Going {
+    fn a_node_may_hold_it(&self) -> bool {
+        let holding = self.landing.holding();
+        matches!(
+            holding,
+            Holding::Signed {
+                may_be_held: true,
+                ..
+            }
+        )
+    }
+
+    fn as_its_view_reads_it(&self, end: End) -> End {
+        match self.packet {
+            Some(_) => end.map(|(submitted, ran)| (as_the_guest_reads_it(submitted), ran)),
+            None => end,
         }
-        Err(_) => Some(Ok((methods::Submitted::InDoubt { frame, until }, 0))),
+    }
+
+    async fn step(&mut self, client: &RpcClient, tip: noded::Tip) -> Option<End> {
+        let carried_at_home = self
+            .packet
+            .as_ref()
+            .and_then(|packet| Some((packet, packet.sent?)));
+        if let Some((packet, sent)) = carried_at_home {
+            return delivered(packet, sent, client).await;
+        }
+        let landed = self.landing.on_head(client, &self.signer, tip).await?;
+        let end = ended(landed);
+        let Some(packet) = &mut self.packet else {
+            return Some(end);
+        };
+        let (frame, until, output) = match end {
+            Ok((
+                methods::Submitted::Applied {
+                    frame,
+                    until,
+                    output,
+                },
+                _,
+            )) => (frame, until, output),
+            end => return Some(end),
+        };
+        match abi::decode::<u64>(&output) {
+            Ok(seq) => {
+                packet.sent = Some(SentPacket { frame, until, seq });
+                None
+            }
+            Err(_) => Some(Ok((methods::Submitted::InDoubt { frame, until }, 0))),
+        }
     }
 }
 

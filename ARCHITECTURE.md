@@ -197,6 +197,12 @@ programs and then moves the pin here.
   place: the node stops and is let go (`What::LetGo`), and the folder stays.
   `walk_tests.rs` holds a walk at every step in every such state, and a new
   step joins it there.
+- **When a write goes.** A network's outbox (`crates/host/src/runtime/kernel/node/outbox.rs`)
+  signs a write on the newest head it heard and sends it as soon as it is held:
+  it waits for no next head, and for no answer about the writes sent before it,
+  which are asked about beside it. The writes no node has yet go one after
+  another in the order they were held, and so do the questions about the others:
+  each has its turn before any has a second, however many heads come meanwhile.
 - **How a write ends.** A write ends applied, refused or in doubt, and
   `crates/noded-client/src/landing.rs` decides which. It is signed again only
   when the node's answer covers every block that could have carried the frame

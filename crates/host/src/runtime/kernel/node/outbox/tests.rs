@@ -51,15 +51,14 @@ fn write(
 ) -> (Write, oneshot::Receiver<Answer>) {
     let signer = seat.seated_signer().expect("a key is seated");
     let (answer, answered) = oneshot::channel();
-    let write = Write {
-        by: By::View(here(program)),
-        key: signer.public_key(),
-        call: call(body),
+    let going = Going {
         landing: Landing::new(seat.network().as_bytes(), "chat", body.to_vec()),
         signer,
-        answer: Some(answer),
-        bulk: false,
         packet: None,
+    };
+    let write = Write {
+        answer: Some(answer),
+        ..Write::new(By::View(here(program)), call(body), going)
     };
     (write, answered)
 }
@@ -77,9 +76,14 @@ fn guest_write(
         link: LINK,
         sent: None,
     };
+    let going = write.at_rest.expect("no step of it is under way");
+    let going = Going {
+        packet: Some(packet),
+        ..going
+    };
     let write = Write {
         by: By::View(there("chat")),
-        packet: Some(packet),
+        at_rest: Some(going),
         ..write
     };
     (write, answered)
@@ -94,7 +98,22 @@ fn knows_its_crosspond(client: &RpcClient) {
 }
 
 async fn pass(outbox: &mut Outbox, client: &RpcClient, height: u64) {
-    outbox.pass(client, tip(height)).await;
+    outbox.client = Some(client.clone());
+    outbox.tip = Some(tip(height));
+    every_step(outbox).await;
+}
+
+async fn every_step(outbox: &mut Outbox) {
+    let mut steps = FuturesUnordered::new();
+    loop {
+        while let Some(step) = outbox.set_off() {
+            steps.push(step);
+        }
+        match steps.next().await {
+            Some(stepped) => outbox.stepped(stepped).await,
+            None => return,
+        }
+    }
 }
 
 /// How a fake chain's node answers a frame sent to it.
@@ -111,7 +130,8 @@ enum Answering {
 /// A node on a local socket that keeps every frame sent to it and finds the ones a test carried.
 #[derive(Clone)]
 struct Chain {
-    answering: Answering,
+    answering: std::sync::Arc<std::sync::Mutex<Answering>>,
+    lookup_waits: std::sync::Arc<std::sync::Mutex<Option<std::sync::mpsc::Receiver<()>>>>,
     covers: noded::Covers,
     packet: std::sync::Arc<std::sync::Mutex<Option<crosspond_contract::Status>>>,
     sent: std::sync::Arc<std::sync::Mutex<Vec<noded::Frame>>>,
@@ -136,6 +156,10 @@ impl Chain {
     fn answer(&self, route: &str, body: &[u8]) -> (&'static str, Vec<u8>) {
         match route {
             noded::route::TX_FIND => {
+                let waits = self.lookup_waits.lock().unwrap().take();
+                if let Some(waits) = waits {
+                    let _ = waits.recv();
+                }
                 let ask: noded::TxFind = abi::decode(body).unwrap();
                 let id = ask.hash;
                 let carried = self.carried.lock().unwrap().clone();
@@ -165,7 +189,7 @@ impl Chain {
                 let submit: noded::Submit = abi::decode(body).unwrap();
                 let frame = abi::decode(&submit.frame).unwrap();
                 self.sent.lock().unwrap().push(frame);
-                match &self.answering {
+                match &*self.answering.lock().unwrap() {
                     Answering::Pools => {
                         let pooled = noded::Submitted::Preconfirmed(receipt(applied(Vec::new())));
                         ("200 OK", abi::encode(&pooled))
@@ -193,7 +217,8 @@ fn chain_covering(answering: Answering, covers: noded::Covers) -> (RpcClient, Ch
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let client = RpcClient::new(format!("http://{}", listener.local_addr().unwrap()));
     let chain = Chain {
-        answering,
+        answering: std::sync::Arc::new(std::sync::Mutex::new(answering)),
+        lookup_waits: Default::default(),
         covers,
         packet: Default::default(),
         sent: Default::default(),
@@ -202,10 +227,13 @@ fn chain_covering(answering: Answering, covers: noded::Covers) -> (RpcClient, Ch
     let served = chain.clone();
     std::thread::spawn(move || {
         for mut stream in listener.incoming().flatten() {
-            let (line, body) = read_request(&mut stream);
-            let route = line.split(' ').nth(1).unwrap().to_owned();
-            let (status, answer) = served.answer(&route, &body);
-            respond(&mut stream, status, &answer);
+            let served = served.clone();
+            std::thread::spawn(move || {
+                let (line, body) = read_request(&mut stream);
+                let route = line.split(' ').nth(1).unwrap().to_owned();
+                let (status, answer) = served.answer(&route, &body);
+                respond(&mut stream, status, &answer);
+            });
         }
     });
     (client, chain)
@@ -252,7 +280,7 @@ async fn a_write_is_signed_on_the_head_heard_and_answers_once_a_block_carries_it
     let (client, chain) = chain(Answering::Pools);
     let mut outbox = Outbox::default();
     let (write, mut answered) = write(&network, "chat", &[1]);
-    outbox.writes.push(write);
+    outbox.hold(write);
     pass(&mut outbox, &client, 7).await;
     let sent = chain.sent();
     assert_eq!(sent.len(), 1);
@@ -282,7 +310,7 @@ async fn a_send_whose_answer_was_lost_sends_the_same_frame_on_the_next_head() {
     let (client, chain) = chain(Answering::Loses);
     let mut outbox = Outbox::default();
     let (write, _answered) = write(&network, "chat", &[1]);
-    outbox.writes.push(write);
+    outbox.hold(write);
     pass(&mut outbox, &client, 7).await;
     pass(&mut outbox, &client, 7).await;
     assert_eq!(chain.sent().len(), 1, "nothing more on the same head");
@@ -300,7 +328,7 @@ async fn a_frame_no_block_carried_by_its_window_is_signed_anew_on_the_head_heard
     let (client, chain) = chain(Answering::Pools);
     let mut outbox = Outbox::default();
     let (write, _answered) = write(&network, "chat", &[1]);
-    outbox.writes.push(write);
+    outbox.hold(write);
     pass(&mut outbox, &client, 7).await;
     pass(&mut outbox, &client, 7 + 256).await;
     pass(&mut outbox, &client, 7 + 257).await;
@@ -318,7 +346,7 @@ async fn the_program_refusing_a_carried_write_is_its_answer() {
     let (client, chain) = chain(Answering::Pools);
     let mut outbox = Outbox::default();
     let (write, answered) = write(&network, "chat", &[1]);
-    outbox.writes.push(write);
+    outbox.hold(write);
     pass(&mut outbox, &client, 7).await;
     let refusal = abi::Refusal::new(abi::reason::ALREADY_EXISTS, "that name is taken");
     chain.carry(&chain.sent()[0], abi::Outcome::Rejected(refusal));
@@ -343,7 +371,7 @@ async fn the_node_refusing_a_frame_ends_the_write_unless_it_names_the_anchor_or_
         let refusal = abi::Refusal::new(kept, "said by the node");
         let (client, _chain) = chain(Answering::Refuses(refusal));
         let mut outbox = Outbox::default();
-        outbox.writes.push(write(&network, "chat", &[1]).0);
+        outbox.hold(write(&network, "chat", &[1]).0);
         pass(&mut outbox, &client, 7).await;
         assert_eq!(
             outbox.writes.len(),
@@ -355,7 +383,7 @@ async fn the_node_refusing_a_frame_ends_the_write_unless_it_names_the_anchor_or_
     let (client, _chain) = chain(Answering::Refuses(refusal));
     let mut outbox = Outbox::default();
     let (write, answered) = write(&network, "chat", &[1]);
-    outbox.writes.push(write);
+    outbox.hold(write);
     pass(&mut outbox, &client, 7).await;
     let refused = answered.await.unwrap().unwrap_err();
     assert_eq!(refused.code, abi::reason::UNAUTHORIZED);
@@ -369,16 +397,99 @@ async fn writes_go_out_in_the_order_they_were_held_and_two_alike_are_two_frames(
     let (client, chain) = chain(Answering::Pools);
     let mut outbox = Outbox::default();
     for body in [[1], [2], [2]] {
-        outbox.writes.push(write(&network, "chat", &body).0);
+        outbox.hold(write(&network, "chat", &body).0);
     }
     pass(&mut outbox, &client, 7).await;
     let sent = chain.sent();
-    let bodies: Vec<Vec<u8>> = sent
-        .iter()
-        .map(|frame| frame.body.payload.clone())
-        .collect();
-    assert_eq!(bodies, [vec![1], vec![2], vec![2]]);
+    assert_eq!(bodies(&chain), [[1], [2], [2]]);
     assert_ne!(sent[1].body.id(), sent[2].body.id(), "each its own salt");
+}
+
+fn bodies(chain: &Chain) -> Vec<Vec<u8>> {
+    let sent = chain.sent().into_iter();
+    sent.map(|frame| frame.body.payload).collect()
+}
+
+#[tokio::test]
+async fn a_write_held_between_heads_goes_out_on_the_last_one_heard() {
+    let network = network("between");
+    seated(&network).await;
+    let (client, chain) = chain(Answering::Pools);
+    let mut outbox = Outbox::default();
+    outbox.hold(write(&network, "chat", &[1]).0);
+    pass(&mut outbox, &client, 7).await;
+    outbox.hold(write(&network, "chat", &[2]).0);
+    every_step(&mut outbox).await;
+    assert_eq!(bodies(&chain), [[1], [2]]);
+    assert_eq!(chain.sent()[1].body.anchor, tip(7), "no next head is due");
+}
+
+#[tokio::test]
+async fn a_write_goes_out_while_the_node_is_asked_what_became_of_another() {
+    let network = network("beside");
+    seated(&network).await;
+    let (client, chain) = chain(Answering::Pools);
+    let mut outbox = Outbox::default();
+    for body in [[1], [2]] {
+        outbox.hold(write(&network, "chat", &body).0);
+    }
+    pass(&mut outbox, &client, 7).await;
+    let mut steps = FuturesUnordered::new();
+    let (unanswered, waits) = std::sync::mpsc::channel();
+    *chain.lookup_waits.lock().unwrap() = Some(waits);
+    outbox.tip = Some(tip(8));
+    steps.push(outbox.set_off().expect("the first is looked up"));
+    assert!(outbox.set_off().is_none(), "one lookup at a time");
+    outbox.hold(write(&network, "chat", &[3]).0);
+    steps.push(outbox.set_off().expect("the third is sent beside it"));
+    let sent = steps.next().await.unwrap();
+    outbox.stepped(sent).await;
+    assert_eq!(bodies(&chain), [[1], [2], [3]]);
+    assert_eq!(chain.sent()[2].body.anchor, tip(8));
+    drop(unanswered);
+    let looked_up = steps.next().await.unwrap();
+    outbox.stepped(looked_up).await;
+    assert_eq!(outbox.writes.len(), 3, "each is held until a block has it");
+}
+
+#[tokio::test]
+async fn a_write_no_node_took_is_sent_again_before_one_held_after_it() {
+    let network = network("untaken");
+    seated(&network).await;
+    let unknown_there = abi::Refusal::new(abi::reason::ANCHOR, "the node is behind");
+    let (client, chain) = chain(Answering::Refuses(unknown_there));
+    let mut outbox = Outbox::default();
+    outbox.hold(write(&network, "chat", &[1]).0);
+    pass(&mut outbox, &client, 7).await;
+    *chain.answering.lock().unwrap() = Answering::Pools;
+    outbox.tip = Some(tip(8));
+    outbox.hold(write(&network, "chat", &[2]).0);
+    every_step(&mut outbox).await;
+    assert_eq!(bodies(&chain), [[1], [1], [2]]);
+}
+
+#[tokio::test]
+async fn every_write_has_its_turn_though_a_head_comes_during_each_step() {
+    let network = network("turns");
+    seated(&network).await;
+    let unknown_there = abi::Refusal::new(abi::reason::ANCHOR, "the node is behind");
+    for answering in [Answering::Pools, Answering::Refuses(unknown_there)] {
+        let (client, _chain) = chain(answering);
+        let mut outbox = Outbox::default();
+        for body in [[1], [2], [3]] {
+            outbox.hold(write(&network, "chat", &body).0);
+        }
+        pass(&mut outbox, &client, 7).await;
+        let mut turns = Vec::new();
+        for height in 8..14 {
+            outbox.tip = Some(tip(height));
+            let step = outbox.set_off().expect("each head finds one due");
+            let gone = |write: &&Write| write.at_rest.is_none();
+            turns.push(outbox.writes.iter().find(gone).unwrap().number);
+            outbox.stepped(step.await).await;
+        }
+        assert_eq!(turns, [1, 2, 3, 1, 2, 3]);
+    }
 }
 
 #[tokio::test]
@@ -388,10 +499,10 @@ async fn the_heads_feed_ending_ends_every_held_write_with_its_refusal() {
     let mut outbox = Outbox::default();
     let (first, first_answered) = write(&network, "chat", &[1]);
     let (second, second_answered) = write(&network, "chat", &[2]);
-    outbox.writes.push(first);
-    outbox.writes.push(second);
+    outbox.hold(first);
+    outbox.hold(second);
     let ended = wire::Error::new(refusal::RPC_CLIENT, "the node refused its heads");
-    outbox.heard(Err(ended)).await;
+    outbox.heads_ended(ended);
     assert!(outbox.writes.is_empty());
     for answered in [first_answered, second_answered] {
         let answer = answered.await.unwrap().unwrap_err();
@@ -410,7 +521,7 @@ async fn a_node_that_no_longer_covers_the_window_never_causes_a_second_signing()
     let (client, chain) = chain_covering(Answering::Pools, newest_blocks);
     let mut outbox = Outbox::default();
     let (write, answered) = write(&network, "chat", &[1]);
-    outbox.writes.push(write);
+    outbox.hold(write);
     pass(&mut outbox, &client, 7).await;
     pass(&mut outbox, &client, 5000).await;
     let sent = chain.sent();
@@ -431,10 +542,10 @@ async fn the_heads_feed_ending_leaves_a_write_already_sent_in_doubt() {
     let (client, chain) = chain(Answering::Loses);
     let mut outbox = Outbox::default();
     let (write, answered) = write(&network, "chat", &[1]);
-    outbox.writes.push(write);
+    outbox.hold(write);
     pass(&mut outbox, &client, 7).await;
     let ended = wire::Error::new(refusal::NODE_FAILED, "the node refused its heads");
-    outbox.heard(Err(ended)).await;
+    outbox.heads_ended(ended);
     assert_eq!(
         submitted(answered.await.unwrap()),
         methods::Submitted::InDoubt {
@@ -450,7 +561,7 @@ async fn guest_answer(status: crosspond_contract::Status) -> methods::Submitted 
     let (client, chain) = chain(Answering::Pools);
     let mut outbox = Outbox::default();
     let (write, mut answered) = guest_write(&network, &client);
-    outbox.writes.push(write);
+    outbox.hold(write);
     pass(&mut outbox, &client, 7).await;
     chain.carry(&chain.sent()[0], applied(abi::encode(&9u64)));
     pass(&mut outbox, &client, 8).await;
@@ -574,13 +685,10 @@ fn asked_of(network: &Network) -> mpsc::UnboundedReceiver<Ask> {
     asked
 }
 
-fn head(height: u64) -> Answer {
-    let tip = tip(height);
-    Ok(wire::encode(&methods::Head {
-        height,
-        time: 0,
-        id: tip.id,
-    }))
+async fn hears(outbox: &mut Outbox, height: u64) {
+    outbox.tip = Some(tip(height));
+    every_step(outbox).await;
+    outbox.follow();
 }
 
 #[tokio::test]
@@ -606,17 +714,17 @@ async fn a_guests_write_outlives_the_visited_network_and_ends_from_the_node_its_
     };
     let mut answered = tokio::spawn(hold(node, "chat", call(&[1])));
     outbox.take(asked.recv().await.unwrap());
-    outbox.heard(head(7)).await;
+    hears(&mut outbox, 7).await;
     let frame = before.sent()[0].clone();
     before.carry(&frame, applied(abi::encode(&9u64)));
-    outbox.heard(head(8)).await;
-    outbox.heard(head(9)).await;
+    hears(&mut outbox, 8).await;
+    hears(&mut outbox, 9).await;
     assert!(futures::poll!(&mut answered).is_pending());
     drop(there);
     home.take(&moved_to, &seat, false);
     outbox.take(asked.recv().await.unwrap());
     *after.packet.lock().unwrap() = Some(crosspond_contract::Status::Done(Ok(vec![5])));
-    outbox.heard(head(10)).await;
+    hears(&mut outbox, 10).await;
     assert_eq!(
         submitted(answered.await.unwrap()),
         methods::Submitted::Applied {
@@ -654,7 +762,7 @@ async fn a_redirected_send_goes_nowhere_else_and_waits_for_the_next_head() {
     );
     let node = fake_node(vec![(noded::route::SUBMIT, Mode::Redirect(to))]);
     let mut outbox = Outbox::default();
-    outbox.writes.push(write(&network, "chat", &[1]).0);
+    outbox.hold(write(&network, "chat", &[1]).0);
     pass(&mut outbox, &node.node.client, 7).await;
     let reached = elsewhere.accepted.load(std::sync::atomic::Ordering::SeqCst);
     assert_eq!(reached, 0);
@@ -682,7 +790,7 @@ async fn a_key_locked_before_its_write_is_signed_ends_it_locked() {
     let (client, chain) = chain(Answering::Pools);
     let mut outbox = Outbox::default();
     let (write, answered) = write(&network, "chat", &[1]);
-    outbox.writes.push(write);
+    outbox.hold(write);
     network.seats().lock_signer();
     pass(&mut outbox, &client, 7).await;
     assert_eq!(
@@ -708,12 +816,12 @@ async fn a_view_hears_its_programs_held_writes_and_the_ends_its_asker_was_gone_f
     let mut outbox = Outbox::default();
     let (gone, answered) = write(&network, "chat", &[1]);
     drop(answered);
-    outbox.writes.push(gone);
-    outbox.writes.push(write(&network, "pages", &[2]).0);
+    outbox.hold(gone);
+    outbox.hold(write(&network, "pages", &[2]).0);
     pass(&mut outbox, &client, 7).await;
     chain.carry(&chain.sent()[0], applied(Vec::new()));
     pass(&mut outbox, &client, 8).await;
-    outbox.writes.push(write(&network, "chat", &[3]).0);
+    outbox.hold(write(&network, "chat", &[3]).0);
     let (first, numbers) = hearing(&mut outbox, here("chat"), Some(key));
     let methods::Held::Now { holding, ended } = first else {
         panic!("the first item is Now")
@@ -737,8 +845,8 @@ async fn a_guests_write_is_told_to_the_view_there_and_never_to_the_home_view_of_
     let key = seated(&home).await;
     let (client, _chain) = chain(Answering::Pools);
     let mut outbox = Outbox::default();
-    outbox.writes.push(write(&home, "chat", &[2]).0);
-    outbox.writes.push(guest_write(&home, &client).0);
+    outbox.hold(write(&home, "chat", &[2]).0);
+    outbox.hold(guest_write(&home, &client).0);
     for (asker, asked) in [(here("chat"), 2), (there("chat"), 1)] {
         let (first, _) = hearing(&mut outbox, asker, Some(key.clone()));
         let its_own = methods::Held::Now {
@@ -764,7 +872,7 @@ async fn an_end_its_asker_took_is_told_to_hearers_and_not_kept() {
     };
     outbox.hear(hearer, now);
     let (write, answered) = write(&network, "chat", &[1]);
-    outbox.writes.push(write);
+    outbox.hold(write);
     pass(&mut outbox, &client, 7).await;
     chain.carry(&chain.sent()[0], applied(Vec::new()));
     pass(&mut outbox, &client, 8).await;
@@ -848,7 +956,7 @@ async fn an_applied_write_ends_the_custody_of_the_uploads_it_names_and_no_view_h
     outbox.take(Ask::Uploaded(vec![[9; 32]]));
     let named = abi::encode(&("photos", [[9u8; 32], [7; 32]]));
     let (write, _answered) = write(&network, "chat", &named);
-    outbox.writes.push(write);
+    outbox.hold(write);
     pass(&mut outbox, &client, 7).await;
     assert_eq!(chain.sent().len(), 1, "nothing ends before it applies");
     chain.carry(&chain.sent()[0], applied(Vec::new()));
@@ -866,7 +974,7 @@ async fn an_applied_write_ends_the_custody_of_the_uploads_it_names_and_no_view_h
         }
     );
     let ended = wire::Error::new(refusal::RPC_CLIENT, "the node refused its heads");
-    outbox.heard(Err(ended)).await;
+    outbox.heads_ended(ended);
     assert_eq!(outbox.writes.len(), 2, "held for the next node");
     assert_eq!(
         outbox.uploads.len(),
@@ -893,7 +1001,7 @@ async fn a_refused_write_leaves_the_uploads_it_names_in_custody() {
     let mut outbox = Outbox::default();
     outbox.take(Ask::Uploaded(vec![[7; 32]]));
     let (write, _answered) = write(&network, "chat", &[7; 32]);
-    outbox.writes.push(write);
+    outbox.hold(write);
     pass(&mut outbox, &client, 7).await;
     let refusal = abi::Refusal::new(abi::reason::ALREADY_EXISTS, "that name is taken");
     chain.carry(&chain.sent()[0], abi::Outcome::Rejected(refusal));
@@ -912,10 +1020,11 @@ async fn names_and_applies(
     height: u64,
 ) {
     let (write, _answered) = write(network, "chat", &[7; 32]);
-    outbox.writes.push(write);
+    outbox.hold(write);
     pass(outbox, client, height).await;
-    let named = chain.sent();
-    chain.carry(named.last().unwrap(), applied(Vec::new()));
+    let mut sent = chain.sent().into_iter().rev();
+    let named = sent.find(|frame| frame.body.target == "chat");
+    chain.carry(&named.expect("the write went out"), applied(Vec::new()));
     pass(outbox, client, height + 1).await;
 }
 
@@ -974,7 +1083,7 @@ async fn a_guests_write_ends_no_custody_at_home() {
         (abi::role::BLOBS, "blobs"),
         (abi::role::CROSSPOND, "crosspond"),
     ]));
-    outbox.writes.push(write);
+    outbox.hold(write);
     pass(&mut outbox, &client, 7).await;
     chain.carry(&chain.sent()[0], applied(abi::encode(&9u64)));
     *chain.packet.lock().unwrap() = Some(crosspond_contract::Status::Done(Ok(Vec::new())));
