@@ -421,6 +421,7 @@ impl ViewTree {
         let layout = styled.layout().clone();
         let rich_id: ElementId = "rich-text".into();
         let mut interactive = InteractiveText::new(rich_id, styled);
+        self.lifts = pointer::LiftSpec::links(text, marks, || pointer::Laid::Text(layout.clone()));
         let linked = match on_click {
             Some(handler) if !clickable_ranges.is_empty() => {
                 Some(self.linked_box(&native_id, text, clickable_ranges, *handler, window, cx))

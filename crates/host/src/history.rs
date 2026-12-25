@@ -2,6 +2,9 @@
 //! A place is bytes only its seat's view reads; the empty place is that view's root.
 //! What is stepped back from lies ahead, and Forward leads there until the person goes somewhere new.
 //! A stacked window shows one seat's one page at a time, so its last visit leaves to its root.
+//! A window split into places shows several seats, and Back and Forward walk the visits of the place
+//! the person is in (`stand_among`): going from one place to another is no visit, and what is done
+//! in one leaves what lies ahead in the others.
 use crate::runtime::AuthoredPath;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
@@ -61,6 +64,9 @@ pub struct History {
     places: BTreeMap<u64, Arc<[u8]>>,
     handed_behind: BTreeSet<u64>,
     stacked: bool,
+    /// The seats of the place the person is in, whose visits stand last in both lists; none where the
+    /// window is one place.
+    among: Option<BTreeSet<u64>>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -119,12 +125,33 @@ impl History {
         }
     }
 
+    pub fn stand_among(&mut self, seats: &[u64]) {
+        for visits in [&mut self.visits, &mut self.forward] {
+            visits.sort_by_key(|visit| seats.contains(&visit.seat));
+        }
+        self.among = Some(seats.iter().copied().collect());
+    }
+
+    fn is_here(&self, visit: &Visit) -> bool {
+        let among = self.among.as_ref();
+        among.is_none_or(|among| among.contains(&visit.seat))
+    }
+
+    fn walked(&self) -> &[Visit] {
+        let elsewhere = self.visits.iter().rposition(|visit| !self.is_here(visit));
+        &self.visits[elsewhere.map_or(0, |at| at + 1)..]
+    }
+
     pub fn current(&self) -> Option<u64> {
-        self.visits.last().map(|visit| visit.seat)
+        self.walked().last().map(|visit| visit.seat)
     }
 
     pub fn ahead(&self) -> Ahead {
-        match self.visits.as_slice() {
+        self.ahead_over(&self.walked().iter().collect::<Vec<_>>())
+    }
+
+    fn ahead_over(&self, visits: &[&Visit]) -> Ahead {
+        match visits {
             [] => Ahead::Root,
             [only] if self.leads_nowhere_from(only) => Ahead::Root,
             [only] => Ahead::SeatRoot(only.seat),
@@ -150,6 +177,15 @@ impl History {
         self.ahead() != Ahead::Root
     }
 
+    pub fn leads_back_among(&self, seats: &[u64]) -> bool {
+        self.ahead_over(&self.visits_of(seats)) != Ahead::Root
+    }
+
+    fn visits_of(&self, seats: &[u64]) -> Vec<&Visit> {
+        let visits = self.visits.iter();
+        visits.filter(|visit| seats.contains(&visit.seat)).collect()
+    }
+
     pub fn hand_behind(&mut self, seat: u64) {
         self.handed_behind.insert(seat);
     }
@@ -168,7 +204,8 @@ impl History {
     }
 
     fn goes_somewhere_new(&mut self, visit: Visit) {
-        self.forward.clear();
+        let elsewhere = self.forward.iter().rposition(|ahead| !self.is_here(ahead));
+        self.forward.truncate(elsewhere.map_or(0, |at| at + 1));
         self.visits.push(visit);
     }
 
@@ -275,8 +312,14 @@ impl History {
         latest.map(|at| at > 0)
     }
 
+    pub fn before_among(&self, seat: u64, seats: &[u64]) -> Option<bool> {
+        let visits = self.visits_of(seats);
+        let latest = visits.iter().rposition(|visit| visit.seat == seat);
+        latest.map(|at| at > 0)
+    }
+
     pub fn back(&mut self) -> Return {
-        match (self.visits.len(), self.stacked) {
+        match (self.walked().len(), self.stacked) {
             (0, _) | (1, false) => Return::Root,
             (1, true) => self.leave_the_last(),
             _ => self.return_to_the_visit_before(),
@@ -284,17 +327,18 @@ impl History {
     }
 
     pub fn forward(&mut self) -> Return {
-        let Some(next) = self.forward.pop() else {
+        let leads_on = self.forward.last().is_some_and(|next| self.is_here(next));
+        if !leads_on {
             return Return::Root;
-        };
-        self.visits.push(next);
+        }
+        self.visits.extend(self.forward.pop());
         self.stand_at_the_last(Way::Forward)
     }
 
     pub fn back_asked(&mut self) -> Return {
-        let last = self.visits.last();
+        let last = self.walked().last();
         let rooted = last.is_none_or(|visit| self.stands_on_its_root(visit));
-        match (self.visits.len(), self.stacked || !rooted) {
+        match (self.walked().len(), self.stacked || !rooted) {
             (1, true) => self.leave_the_last(),
             _ => self.back(),
         }

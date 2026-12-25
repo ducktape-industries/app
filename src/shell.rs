@@ -55,9 +55,6 @@ pub(in crate::shell) use layers::WindowRoot;
 #[cfg(test)]
 mod first_frame_tests;
 mod pane_drag;
-mod pane_hold;
-#[cfg(test)]
-mod pane_hold_tests;
 mod panes;
 #[cfg(test)]
 pub(in crate::shell) mod panes_tests;

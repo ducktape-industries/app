@@ -871,7 +871,10 @@ pub struct Scrollbar {
     /// being dragged for some complex interactions for reducing CPU usage.
     max_fps: usize,
     styles: ScrollbarStyles,
+    on_track: Option<OnTrack>,
 }
+
+type OnTrack = fn(Axis, &Hitbox, &mut Window, &mut App);
 
 impl Scrollbar {
     /// Create a new scrollbar.
@@ -893,7 +896,14 @@ impl Scrollbar {
             horizontal_viewport_bounds: None,
             use_layout_bounds: false,
             styles: ScrollbarStyles::default(),
+            on_track: None,
         }
+    }
+
+    /// `told` hears of each track that shows as it is laid out: its axis and what a press on it hits.
+    pub fn on_track(mut self, told: OnTrack) -> Self {
+        self.on_track = Some(told);
+        self
     }
 
     /// Create with horizontal scrollbar.
@@ -1641,6 +1651,9 @@ impl Element for Scrollbar {
             let bar_hitbox = window.with_content_mask(Some(ContentMask { bounds }), |window| {
                 window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal)
             });
+            if let Some(told) = self.on_track.filter(|_| visible) {
+                told(axis, &bar_hitbox, window, cx);
+            }
 
             states.push(AxisPrepaintState {
                 axis,

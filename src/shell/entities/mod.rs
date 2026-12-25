@@ -61,7 +61,7 @@ pub(crate) use overlays::act_of_key;
 pub(crate) use overlays::{
     ActSpot, Hosted, Overlay, Overlays, Picked, Popover, RowNetwork, SettingsPage, Spot, SpotRow,
 };
-pub(crate) use pane_drawn::{PaneDrawn, PaneSources, Panes, StripDrawn};
+pub(crate) use pane_drawn::{PaneDrawn, PaneSources, Panes, StripDrawn, TabDrawn};
 pub(crate) use programs_drawn::{ProgramsDrawn, ProgramsSources};
 pub(crate) use root_drawn::{RootDrawn, RootSources};
 pub(crate) use seats::DeskSeats;

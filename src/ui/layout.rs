@@ -1,24 +1,27 @@
-//! Which view is where: each native window's panes, their frames on the
-//! desk, their stacking and focus. Each window's `Desk` (a
+//! Which view is where: each native window's panes, the places its desk is
+//! shared between, and which pane has the keys. Each window's `Desk` (a
 //! `shell::entities` slice) holds one and moves it by its methods; the
-//! shell draws it and reports the desk's size. The desk seats each
-//! program's view in a window of its own, free to move, resize and
-//! overlap wholly inside the desk: a frame and a place in the stacking order.
+//! shell draws it and reports the desk's size. What is open fills the desk,
+//! or the desk is split into places that share it with no gap and no pane
+//! over another (`split::Split`). A place holds every pane opened in it and
+//! shows one; the pane with the keys is always one that shows.
 //! While the network's programs are unread, the panes that need them are kept
-//! where they are and are not on the desk: `stacking`, `covered`, `under` and
-//! `front` answer over the panes that are, so no reader takes the others away.
+//! where they are and are not on the desk: `shown`, `covered` and `front`
+//! answer over the panes that are, so no reader takes the others away.
+
+mod split;
+pub(crate) use split::{Axis, LINE, Line, Split};
 
 use crate::runtime::Network;
 use ducktape_host::session::TextSize;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+/// The least any pane is as wide as; a view that says it needs more has more (`least_width`).
 pub(crate) const MIN_WIDTH: f32 = 320.;
 pub(crate) const MIN_HEIGHT: f32 = 220.;
-const CASCADE: f32 = 28.;
-const NEW_WINDOW_DESK_SHARE: (f32, f32) = (0.6, 0.7);
-pub(crate) const INSET: f32 = 12.;
+/// How far from a pane's middle, as a share of the way to its sides, what is let go still opens in it whole.
+const MIDDLE: f32 = 0.25;
 pub(crate) const TITLE: f32 = 32.;
-pub(crate) const BORDER: f32 = 1.;
 pub(crate) use crate::render::GRAB;
 
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -27,29 +30,6 @@ pub(crate) struct Frame {
     pub(crate) y: f32,
     pub(crate) w: f32,
     pub(crate) h: f32,
-}
-
-impl Frame {
-    pub(crate) fn clamped(self, desk: (f32, f32), min_w: f32) -> Self {
-        let w = self.w.max(min_w).min(desk.0);
-        let h = self.h.max(MIN_HEIGHT).min(desk.1);
-        Self {
-            x: self.x.min(desk.0 - w).max(0.),
-            y: self.y.min(desk.1 - h).max(0.),
-            w,
-            h,
-        }
-    }
-
-    /// The frame as drawn while `over` of the desk's top is stood over: its foot is where it was.
-    pub(crate) fn below(self, over: f32) -> Self {
-        let y = self.y.max(over);
-        Self {
-            y,
-            h: (self.y + self.h - y).max(0.),
-            ..self
-        }
-    }
 }
 
 pub(crate) const EMPTY: &str = "";
@@ -67,6 +47,12 @@ pub(crate) fn retired(program: &str) -> bool {
 pub(crate) fn fresh_instance() -> u64 {
     static NEXT_INSTANCE: AtomicU64 = AtomicU64::new(1);
     NEXT_INSTANCE.fetch_add(1, Ordering::Relaxed)
+}
+
+/// How narrow a pane of `program`'s may be: what its view says, as far as `network` knows it yet.
+pub(crate) fn least_width(network: &Network, program: &str) -> f32 {
+    let says = network.min_width(program);
+    says.map_or(MIN_WIDTH, |says| says.max(MIN_WIDTH))
 }
 
 /// Which pane of a program an opening takes, when the desk has one.
@@ -95,14 +81,13 @@ pub(crate) struct Pane {
     /// `is_view` tells them apart.
     pub(crate) program: &'static str,
     pub(crate) instance: u64,
-    pub(crate) frame: Option<Frame>,
-    pub(crate) z: u64,
     pub(crate) title: Option<String>,
-    pub(crate) by_hand: bool,
     pub(crate) showing: Option<String>,
     pub(crate) item: Option<String>,
     pub(crate) opened_for: Option<String>,
     pub(crate) text_size: Option<TextSize>,
+    /// How narrow it may be; `Layout::settle` keeps it what its view says.
+    pub(crate) least: f32,
 }
 
 impl Pane {
@@ -110,14 +95,12 @@ impl Pane {
         Self {
             program,
             instance: fresh_instance(),
-            frame: None,
-            z: 0,
             title: None,
-            by_hand: false,
             showing: None,
             item: None,
             opened_for: None,
             text_size: None,
+            least: MIN_WIDTH,
         }
     }
 
@@ -166,51 +149,52 @@ impl Pane {
         ducklink::mint(chain, self.program, &route)
             .or_else(|| ducklink::mint(chain, self.program, &[]))
     }
-
-    pub(crate) fn min_width(&self, network: &Network) -> f32 {
-        let view = self.is_view().then(|| network.min_width(self.program));
-        view.flatten()
-            .map_or(MIN_WIDTH, |min_width| MIN_WIDTH.max(min_width + 2.))
-    }
-
-    pub(crate) fn width(&self, network: &Network) -> Option<f32> {
-        let view = self.is_view().then(|| network.width(self.program));
-        view.flatten().map(|width| width + 2. * BORDER)
-    }
-
-    pub(crate) fn height(&self, network: &Network) -> Option<f32> {
-        let view = self.is_view().then(|| network.height(self.program));
-        view.flatten().map(|height| height + 2. * BORDER + TITLE)
-    }
 }
 
-/// `over` is how much of the desk's top a notice stands over: the panes are drawn under it and
-/// their frames keep still.
+/// `over` is how much of the desk's top a notice stands over: the places stay where they are, and what
+/// is under it is what of them is seen.
+/// `alone` is a split desk showing only the pane with the keys, the split kept for when it is wanted back.
 #[derive(Clone, Default, Debug, PartialEq)]
 pub(crate) struct Layout {
     pub(crate) panes: Vec<Pane>,
+    split: Split,
     focused: usize,
-    top: u64,
     unread: bool,
     pub(crate) desk: Option<(f32, f32)>,
     pub(crate) over: f32,
     pub(crate) initialized: bool,
-    pub(crate) held: Option<Held>,
-    pub(crate) filled: bool,
+    alone: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Held {
-    pub(crate) instance: u64,
-    frame: Frame,
-    filled: bool,
+/// Where something let go over the desk opens: on that side of the pane `at`, or in its place; on a bare
+/// desk, all of it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Landing {
+    pub(crate) at: Option<u64>,
+    pub(crate) side: Option<Side>,
+}
+
+/// What a person carries over the desk: a pane of it by its strip, or something that opens in a pane that
+/// may be this narrow.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Moving {
+    Pane(u64),
+    New(f32),
+}
+
+/// `landing` comes with the room it takes, the others with the frame of the pane each is a side of.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Offer {
+    pub(crate) landing: Option<(Landing, Frame)>,
+    pub(crate) nearest: Option<(Landing, Frame)>,
+    pub(crate) others: Vec<(Landing, Frame)>,
 }
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum PaneMessage {
     Select(&'static str),
     Open(&'static str),
-    Split(&'static str),
+    Another(&'static str),
     Close(usize),
     Focus(usize),
     PopOut {
@@ -223,13 +207,9 @@ pub(crate) enum PaneMessage {
     Cycle {
         forward: bool,
     },
-    Fill,
-    Hold(usize),
-    Release {
-        keep: bool,
-    },
-    Frame(usize, Frame),
-    Snap(Side),
+    Alone(usize),
+    Side(Side),
+    Put(usize, Landing),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -241,10 +221,6 @@ pub(crate) enum Side {
 }
 
 impl Layout {
-    pub(crate) fn desk(&self) -> (f32, f32) {
-        self.desk.unwrap_or_default()
-    }
-
     /// The network's programs are unread: the panes that need them are off the desk.
     pub(crate) fn unread(&self) -> bool {
         self.unread
@@ -259,72 +235,270 @@ impl Layout {
         pane.is_some_and(|pane| !(self.unread && pane.needs_programs()))
     }
 
-    /// The pane in front of the ones on the desk: it has the keys, and is what a key acts on.
+    fn index_of(&self, instance: u64) -> Option<usize> {
+        self.panes.iter().position(|pane| pane.instance == instance)
+    }
+
+    /// The pane that has the keys, and is what a key acts on.
     pub(crate) fn front(&self) -> Option<usize> {
         let kept = Some(self.focused).filter(|&index| self.on_the_desk(index));
-        kept.or_else(|| self.stacking().last().copied())
+        kept.or_else(|| self.tops().first().copied())
     }
 
     pub(crate) fn front_pane(&self) -> Option<&Pane> {
         self.front().map(|index| &self.panes[index])
     }
 
-    /// The pane last put in front, on the desk or not: what an opening, the history and the
-    /// arrangement on disk go by. What a person sees in front is `front`.
+    /// The pane last given the keys, on the desk or not: what an opening, the history and the
+    /// arrangement on disk go by. What a person sees with the keys is `front`.
     pub(crate) fn focused(&self) -> usize {
         self.focused
     }
 
-    pub(crate) fn fills(&self, index: usize) -> bool {
-        self.filled && self.front() == Some(index)
+    pub(crate) fn split(&self) -> &Split {
+        &self.split
+    }
+
+    pub(crate) fn alone(&self) -> bool {
+        self.alone
+    }
+
+    fn top_of(&self, held: &[u64]) -> Option<u64> {
+        held.iter().rev().copied().find(|&instance| {
+            let index = self.index_of(instance);
+            index.is_some_and(|index| self.on_the_desk(index))
+        })
+    }
+
+    /// What each place shows, whether or not the others stand beside it now.
+    fn tops(&self) -> Vec<usize> {
+        let places = self.split.places().into_iter();
+        places
+            .filter_map(|held| self.index_of(self.top_of(held)?))
+            .collect()
+    }
+
+    /// What the places share: the desk, whatever stands over its top.
+    fn whole(&self) -> Option<Frame> {
+        self.desk.map(|(w, h)| Frame { x: 0., y: 0., w, h })
+    }
+
+    /// What of the desk is seen: what is under what stands over its top.
+    fn page(&self) -> Option<Frame> {
+        self.whole().map(|desk| desk.under(self.over))
+    }
+
+    /// The desk as it is seen: every place that shows something, or only the pane with the keys where
+    /// it stands alone or the desk is too small for them all.
+    fn seen(&self) -> Option<Split> {
+        let shows_all = !self.alone & self.all_fits();
+        if shows_all {
+            return self.every_place();
+        }
+        self.front_pane()
+            .map(|pane| Split::Place(vec![pane.instance]))
+    }
+
+    fn every_place(&self) -> Option<Split> {
+        self.split.seen(&|held| self.top_of(held))
+    }
+
+    fn all_fits(&self) -> bool {
+        let Some((desk, all)) = self.whole().zip(self.every_place()) else {
+            return true;
+        };
+        all.fits(desk, &|instance| self.least(instance))
+    }
+
+    fn least(&self, instance: u64) -> f32 {
+        let index = self.index_of(instance);
+        index.map_or(MIN_WIDTH, |index| self.panes[index].least)
+    }
+
+    /// Each pane as wide as its view says it must be, as far as `network` knows it yet.
+    pub(crate) fn settle(&mut self, network: &Network) {
+        for pane in &mut self.panes {
+            pane.least = least_width(network, pane.program);
+        }
+    }
+
+    pub(crate) fn shown(&self) -> Vec<usize> {
+        let seen = self.seen();
+        let places = seen.iter().flat_map(|seen| seen.places());
+        places
+            .flatten()
+            .filter_map(|&at| self.index_of(at))
+            .collect()
+    }
+
+    /// What each place shows, where the desk shows one of them at a time; none where it shows them all.
+    pub(crate) fn one_at_a_time(&self) -> Vec<usize> {
+        let tops = self.tops();
+        let shows_them_all = self.shown().len() == tops.len();
+        match shows_them_all {
+            true => Vec::new(),
+            false => tops,
+        }
     }
 
     pub(crate) fn covered(&self, index: usize) -> bool {
-        !self.on_the_desk(index) || (self.filled && self.front() != Some(index))
+        !self.shown().contains(&index)
     }
 
-    pub(crate) fn beneath(&self, index: usize) -> bool {
-        !self.filled && self.under_others(index)
+    /// Where each pane that shows stands on the desk, whatever stands over its top.
+    pub(crate) fn placed(&self) -> Vec<(usize, Frame)> {
+        let Some((desk, seen)) = self.whole().zip(self.seen()) else {
+            return Vec::new();
+        };
+        seen.frames(desk, &|instance| self.least(instance))
+            .into_iter()
+            .filter_map(|(instance, frame)| Some((self.index_of(instance)?, frame)))
+            .collect()
     }
 
-    fn under_others(&self, index: usize) -> bool {
-        let Some(frame) = self.panes.get(index).and_then(|pane| pane.frame) else {
-            return false;
-        };
-        let order = self.stacking();
-        let Some(rank) = order.iter().position(|&at| at == index) else {
-            return false;
-        };
-        let above: Vec<Frame> = order[rank + 1..]
-            .iter()
-            .filter_map(|&at| self.panes[at].frame)
-            .collect();
-        let (left, top) = (frame.x - GRAB, frame.y - GRAB);
-        let (right, bottom) = (frame.x + frame.w + GRAB, frame.y + frame.h + GRAB);
-        let (right, bottom) = match self.desk {
-            Some((w, h)) => (right.min(w), bottom.min(h)),
-            None => (right, bottom),
-        };
-        let (left, top) = match self.desk {
-            Some(_) => (left.max(0.), top.max(0.)),
-            None => (left, top),
-        };
-        let reach = Frame {
-            x: left,
-            y: top,
-            w: (right - left).max(0.),
-            h: (bottom - top).max(0.),
-        };
-        covers(&above, reach)
+    /// What is seen of each pane that shows, from the page's own corner.
+    pub(crate) fn frames(&self) -> Vec<(usize, Frame)> {
+        let placed = self.placed().into_iter();
+        placed
+            .map(|(index, frame)| (index, frame.under(self.over)))
+            .collect()
     }
 
-    pub(crate) fn shown(&self) -> Option<&'static str> {
+    pub(crate) fn frame(&self, index: usize) -> Option<Frame> {
+        let mut frames = self.frames().into_iter();
+        frames.find_map(|(at, frame)| (at == index).then_some(frame))
+    }
+
+    /// The room the pane has where it stands, or would have were it the one its place shows.
+    pub(crate) fn room(&self, index: usize) -> Option<Frame> {
+        let instance = self.panes.get(index)?.instance;
+        let place = self.split.place(instance).unwrap_or_default();
+        let mut frames = self.frames().into_iter();
+        let its_place = frames.find(|&(at, _)| place.contains(&self.panes[at].instance));
+        its_place.map(|(_, frame)| frame).or_else(|| self.page())
+    }
+
+    /// The lines a person can take hold of: none while the desk shows less than its split.
+    pub(crate) fn lines(&self) -> Vec<Line> {
+        let stands_whole = !self.unread & self.seen().is_some_and(|seen| seen.is_shared());
+        let Some(desk) = self.whole().filter(|_| stands_whole) else {
+            return Vec::new();
+        };
+        let lines = self.split.lines(desk, &|instance| self.least(instance));
+        let seen = |line: Line| Line {
+            at: line.at.under(self.over),
+            ..line
+        };
+        lines.into_iter().map(seen).collect()
+    }
+
+    /// Whether the pane with the keys stands alone on a desk that is split; none where there is no other place to show.
+    pub(crate) fn stands_alone(&self) -> Option<bool> {
+        let is_split = self.every_place().is_some_and(|all| all.is_shared());
+        (is_split & self.all_fits()).then_some(self.alone)
+    }
+
+    /// Where what is carried opens, let go at `point` of the page.
+    pub(crate) fn landing(&self, point: (f32, f32), moving: Moving) -> Option<Landing> {
+        self.page().filter(|page| page.holds(point))?;
+        let frames = self.frames();
+        if frames.is_empty() {
+            return Some(Landing::default());
+        }
+        let (index, frame) = frames.into_iter().find(|(_, frame)| {
+            let reach = Frame {
+                w: frame.w + LINE,
+                h: frame.h + LINE,
+                ..*frame
+            };
+            reach.holds(point)
+        })?;
+        let at = Some(self.panes[index].instance);
+        let to = |side| Landing { at, side };
+        let side = frame.side_at(point, |side| self.takes(to(Some(side)), moving));
+        Some(to(side)).filter(|&landing| self.takes(landing, moving))
+    }
+
+    /// What a person carrying something over the desk is shown at `point` of the page, which may be past its
+    /// edges: the room it would take, else the nearest it could, and the other sides it could go to.
+    pub(crate) fn offer(&self, point: (f32, f32), moving: Moving) -> Option<Offer> {
+        let page = self.page()?;
+        let landing = self.landing(point, moving);
+        let nearest = landing.or_else(|| self.landing(page.nearest_to(point), moving));
+        let of_its_pane = |landing: Landing| {
+            let index = landing.at.and_then(|at| self.index_of(at));
+            (
+                landing,
+                index.and_then(|index| self.frame(index)).unwrap_or(page),
+            )
+        };
+        let sides = [Side::Left, Side::Right, Side::Top, Side::Bottom].map(Some);
+        let shown = self
+            .frames()
+            .into_iter()
+            .map(|(index, _)| self.panes[index].instance);
+        let every = shown.flat_map(|at| sides.map(|side| Landing { at: Some(at), side }));
+        let others = every.filter(|&other| Some(other) != nearest && self.takes(other, moving));
+        Some(Offer {
+            landing: landing.and_then(|landing| Some((landing, self.room_at(landing, moving)?))),
+            nearest: nearest.map(of_its_pane),
+            others: others.map(of_its_pane).collect(),
+        })
+    }
+
+    /// The desk once what is carried is let go there.
+    fn let_go(&self, landing: Landing, moving: Moving) -> Option<Layout> {
+        let mut after = self.clone();
+        match moving {
+            Moving::Pane(instance) => after.put(self.index_of(instance)?, landing),
+            Moving::New(least) => {
+                after.settle_on_what_is_seen();
+                let pane = Pane {
+                    least,
+                    ..Pane::new(EMPTY)
+                };
+                after.land_new(pane, landing);
+            }
+        }
+        Some(after)
+    }
+
+    fn takes(&self, landing: Landing, moving: Moving) -> bool {
+        let stays = match (moving, landing.at) {
+            (Moving::Pane(instance), Some(at)) if at == instance => {
+                !self.leaves_one_behind(at, landing.side)
+            }
+            _ => false,
+        };
+        let has_room = || {
+            let after = self.let_go(landing, moving);
+            after.is_some_and(|after| after.all_fits())
+        };
+        !stays && (landing.side.is_none() || has_room())
+    }
+
+    fn leaves_one_behind(&self, instance: u64, side: Option<Side>) -> bool {
+        let shares_its_place = self
+            .split
+            .place(instance)
+            .is_some_and(|held| held.len() > 1);
+        side.is_some() & shares_its_place
+    }
+
+    /// The room what is let go there takes, from the page's own corner.
+    fn room_at(&self, landing: Landing, moving: Moving) -> Option<Frame> {
+        let after = self.let_go(landing, moving)?;
+        after.frame(after.focused)
+    }
+
+    pub(crate) fn program_shown(&self) -> Option<&'static str> {
         let focused = self.panes.get(self.focused).filter(|pane| pane.is_view());
-        let front = || {
-            let views = self.panes.iter().filter(|pane| pane.is_view());
-            views.max_by_key(|pane| pane.z)
+        let shown = || {
+            let shown = self.tops().into_iter().map(|index| &self.panes[index]);
+            let views = shown.chain(&self.panes);
+            views.into_iter().find(|pane| pane.is_view())
         };
-        focused.or_else(front).map(|pane| pane.program)
+        focused.or_else(shown).map(|pane| pane.program)
     }
 
     pub(crate) fn clear(&mut self) {
@@ -338,78 +512,41 @@ impl Layout {
 
     pub(crate) fn restored(
         panes: Vec<Pane>,
+        split: Split,
         focused: usize,
-        filled: bool,
+        alone: bool,
         desk: Option<(f32, f32)>,
     ) -> Self {
-        let top = panes.iter().map(|pane| pane.z).max().unwrap_or(0);
+        let instances: Vec<u64> = panes.iter().map(|pane| pane.instance).collect();
+        let focused = focused.min(panes.len().saturating_sub(1));
+        let mut split = split.of(&instances);
+        if let Some(&front) = instances.get(focused) {
+            split.raise(front);
+        }
         Self {
-            focused: focused.min(panes.len().saturating_sub(1)),
-            filled: filled && !panes.is_empty(),
+            focused,
+            alone: alone && split.is_shared(),
+            split,
             panes,
-            top,
             desk,
             over: 0.,
             initialized: true,
-            held: None,
             unread: false,
         }
     }
 
-    pub(crate) fn measure(&mut self, desk: (f32, f32)) {
-        let Some(old) = self.desk.replace(desk).filter(|old| *old != desk) else {
-            return;
-        };
-        let scale = |at: f32, old: f32, new: f32| {
-            let (old, new) = (old - 2. * INSET, new - 2. * INSET);
-            match old > 0. && new > 0. {
-                true => INSET + (at - INSET) * new / old,
-                false => at,
-            }
-        };
-        let fit = |frame: Frame| {
-            let (x0, x1) = (
-                scale(frame.x, old.0, desk.0),
-                scale(frame.x + frame.w, old.0, desk.0),
-            );
-            let (y0, y1) = (
-                scale(frame.y, old.1, desk.1),
-                scale(frame.y + frame.h, old.1, desk.1),
-            );
-            Frame {
-                x: x0,
-                y: y0,
-                w: x1 - x0,
-                h: y1 - y0,
-            }
-        };
-        for pane in &mut self.panes {
-            pane.frame = pane.frame.map(fit);
-        }
+    fn keys(&self) -> Option<u64> {
+        self.panes.get(self.focused).map(|pane| pane.instance)
     }
 
-    pub(crate) fn settle(&mut self, network: &Network) {
-        if let Some(desk) = self.desk {
-            self.place(desk, network);
-        }
-        let front = self.front_pane().map(|pane| pane.instance);
-        self.held = self.held.filter(|held| front == Some(held.instance));
-    }
-
-    fn raise(&mut self, index: usize) {
-        self.top += 1;
-        if let Some(pane) = self.panes.get_mut(index) {
-            pane.z = self.top;
-        }
+    fn give_keys(&mut self, instance: u64) {
+        self.focused = self.index_of(instance).unwrap_or(0);
     }
 
     pub(crate) fn select(&mut self, program: &'static str) -> bool {
-        if self
-            .panes
-            .get(self.focused)
-            .is_some_and(|pane| pane.program == program)
-        {
-            return self.focus(self.focused);
+        let focused = self.panes.get(self.focused);
+        if focused.is_some_and(|pane| pane.program == program) {
+            return false;
         }
         if let Some(index) = self.panes.iter().position(|pane| pane.program == program) {
             return self.focus(index);
@@ -426,70 +563,85 @@ impl Layout {
         if let Some(index) = self.panes.iter().position(|pane| seat.takes(pane, program)) {
             return self.focus(index);
         }
-        self.split(program);
+        self.another(program);
         true
     }
 
+    /// `program` where the pane with the keys was.
     pub(crate) fn load(&mut self, program: &'static str) {
         let mut pane = Pane::new(program);
         let Some(index) = self.front() else {
+            self.split.put_over(self.keys(), pane.instance);
             self.panes.push(pane);
             self.focused = self.panes.len() - 1;
-            return self.raise(self.focused);
+            return;
         };
         let current = &mut self.panes[index];
-        pane.frame = current.frame;
-        pane.by_hand = current.by_hand;
-        pane.z = current.z;
+        self.split.rename(current.instance, pane.instance);
         pane.text_size = current.text_size;
         *current = pane;
         self.focused = index;
     }
 
+    /// The keys to the next place where the desk is split, else what was opened before or after in its one place.
     pub(crate) fn cycle(&mut self, forward: bool) -> bool {
-        let mut order = self.stacking();
-        if order.len() < 2 {
+        let Some(front) = self.front() else {
             return false;
+        };
+        let tops = self.tops();
+        if tops.len() > 1 {
+            let at = tops.iter().position(|&index| index == front).unwrap_or(0);
+            let next = match forward {
+                true => at + 1,
+                false => at + tops.len() - 1,
+            };
+            self.focused = tops[next % tops.len()];
+            return true;
         }
-        match forward {
-            true => order.rotate_left(1),
-            false => order.rotate_right(1),
-        }
-        for &index in &order {
-            self.raise(index);
-        }
-        self.focused = order[order.len() - 1];
+        let instance = self.panes[front].instance;
+        let mut held = self.split.place(instance).unwrap_or_default().to_vec();
+        let at = held.iter().position(|&other| other == instance);
+        held.rotate_left(at.unwrap_or(0));
+        let is_there = |other: &&u64| {
+            let index = self.index_of(**other);
+            index.is_some_and(|index| self.on_the_desk(index))
+        };
+        let mut others = held.iter().skip(1);
+        let next = match forward {
+            true => others.find(is_there),
+            false => others.rfind(is_there),
+        };
+        let Some(&next) = next else {
+            return false;
+        };
+        self.split.turn_to(next);
+        self.give_keys(next);
         true
     }
 
-    pub(crate) fn split(&mut self, program: &'static str) {
+    /// `program` in a pane of its own over the one with the keys.
+    pub(crate) fn another(&mut self, program: &'static str) {
         let pane = Pane::new(program);
         let finds_nothing = self.unread && pane.is_empty();
         if finds_nothing {
             return;
         }
-        let index = if self.panes.is_empty() {
-            0
-        } else {
-            self.focused + 1
-        };
+        self.insert(pane, self.focused + 1);
+    }
+
+    fn insert(&mut self, pane: Pane, index: usize) {
+        self.split.put_over(self.keys(), pane.instance);
+        let index = index.min(self.panes.len());
         self.panes.insert(index, pane);
         self.focused = index;
-        self.raise(index);
     }
 
     pub(crate) fn open_beside(&mut self, program: &'static str, showing: String) {
-        let index = match self.panes.iter().position(|pane| pane.program == program) {
-            Some(index) => {
-                self.focus(index);
-                index
-            }
-            None => {
-                self.split(program);
-                self.focused
-            }
+        match self.panes.iter().position(|pane| pane.program == program) {
+            Some(index) => _ = self.focus(index),
+            None => self.another(program),
         };
-        self.panes[index].showing = Some(showing);
+        self.panes[self.focused].showing = Some(showing);
     }
 
     pub(crate) fn open_new(
@@ -499,227 +651,218 @@ impl Layout {
         beside: Option<u64>,
         in_front: bool,
     ) -> u64 {
-        let asking = beside
-            .and_then(|instance| self.panes.iter().position(|pane| pane.instance == instance));
-        let index = match (asking, self.panes.is_empty()) {
-            (_, true) => 0,
-            (Some(at), false) => at + 1,
-            (None, false) => self.focused + 1,
-        };
+        let asking = beside.and_then(|instance| self.index_of(instance));
+        let index = asking.unwrap_or(self.focused) + 1;
         let pane = Pane {
             opened_for,
             ..Pane::new(program)
         };
         let instance = pane.instance;
+        let kept = self.keys().filter(|_| !in_front);
+        let Some(kept) = kept else {
+            self.insert(pane, index);
+            return instance;
+        };
+        let place = beside.filter(|_| asking.is_some()).unwrap_or(kept);
+        self.split.put_under(Some(place), instance);
         self.panes.insert(index, pane);
-        let shifted = self.panes.len() > 1 && index <= self.focused;
-        let kept = self.focused + usize::from(shifted);
-        self.raise(index);
-        match in_front {
-            true => self.focused = index,
-            false => {
-                self.focused = kept;
-                self.raise(kept);
-            }
-        }
+        self.give_keys(kept);
         instance
     }
 
+    /// `program` where `landing` says, with the keys, showing `opened_for` or its root. A pane of it covered
+    /// by another is brought out for it, which changes no place on the desk; one in sight stays where it is,
+    /// and a second opens. So the room it takes is what `offer` showed, whatever is open already.
+    pub(crate) fn open_at(
+        &mut self,
+        program: &'static str,
+        opened_for: Option<String>,
+        landing: Landing,
+    ) -> u64 {
+        self.settle_on_what_is_seen();
+        let shows = |pane: &Pane| match &opened_for {
+            Some(item) => pane.holds(program, item),
+            None => Seat::Root.takes(pane, program),
+        };
+        let at = landing.at.and_then(|at| self.index_of(at));
+        let onto_itself = at.filter(|&at| landing.side.is_none() & shows(&self.panes[at]));
+        if let Some(index) = onto_itself {
+            self.focus(index);
+            return self.panes[index].instance;
+        }
+        let tops = self.tops();
+        let mut others = (0..self.panes.len()).filter(|index| Some(*index) != at);
+        let covered = others.find(|index| !tops.contains(index) & shows(&self.panes[*index]));
+        let Some(covered) = covered else {
+            let pane = Pane {
+                opened_for,
+                ..Pane::new(program)
+            };
+            return self.land_new(pane, landing);
+        };
+        let instance = self.panes[covered].instance;
+        self.split.take(instance);
+        self.land(instance, landing);
+        instance
+    }
+
+    fn land_new(&mut self, pane: Pane, landing: Landing) -> u64 {
+        let instance = pane.instance;
+        self.panes.push(pane);
+        self.land(instance, landing);
+        instance
+    }
+
+    /// The pane at `index` where `landing` says, with the keys.
+    pub(crate) fn put(&mut self, index: usize, landing: Landing) {
+        let Some(instance) = self.panes.get(index).map(|pane| pane.instance) else {
+            return;
+        };
+        let lands_on_itself = landing.at == Some(instance);
+        if lands_on_itself && !self.leaves_one_behind(instance, landing.side) {
+            return self.give_keys(instance);
+        }
+        self.settle_on_what_is_seen();
+        let left = (self.split.place(instance).into_iter().flatten().rev())
+            .find(|&&other| other != instance)
+            .copied();
+        self.split.take(instance);
+        let at = match lands_on_itself {
+            true => left,
+            false => landing.at,
+        };
+        self.land(instance, Landing { at, ..landing });
+    }
+
+    fn land(&mut self, instance: u64, landing: Landing) {
+        let at = landing.at.filter(|&at| self.split.place(at).is_some());
+        match at.zip(landing.side) {
+            Some((at, side)) => self.split.halve(at, side, vec![instance]),
+            None => self.split.put_over(at.or(self.keys()), instance),
+        }
+        let covers = at.filter(|_| landing.side.is_none());
+        let covered = covers.and_then(|at| self.index_of(at));
+        let covers_an_empty_one = covered.filter(|&index| self.panes[index].is_empty());
+        if let Some(index) = covers_an_empty_one {
+            self.split.take(self.panes[index].instance);
+            self.panes.remove(index);
+        }
+        self.give_keys(instance);
+    }
+
+    /// A split kept behind the pane that stands alone is let go: what is done next is done to what is seen.
+    fn settle_on_what_is_seen(&mut self) {
+        let front = self.front_pane().map(|pane| pane.instance);
+        if let Some(front) = front.filter(|_| self.alone) {
+            self.split.join(front);
+            self.alone = false;
+            self.give_keys(front);
+        }
+    }
+
+    /// The pane with the keys at that side of the desk and the rest beside it: what was opened before it
+    /// in its place, or an empty pane where there was nothing. In a split its place goes there whole.
+    pub(crate) fn split_to(&mut self, side: Side) {
+        let Some(front) = self.front_pane() else {
+            return;
+        };
+        let (instance, is_empty) = (front.instance, front.is_empty());
+        let before = self.clone();
+        self.settle_on_what_is_seen();
+        let held = match self.split.is_shared() {
+            true => self.split.take_place(instance),
+            false => {
+                self.split.take(instance);
+                vec![instance]
+            }
+        };
+        let nothing_beside = self.split.places().concat().is_empty();
+        let finds_nothing = self.unread | is_empty;
+        if nothing_beside && finds_nothing {
+            *self = before;
+            return;
+        }
+        self.give_keys(instance);
+        if nothing_beside {
+            self.insert(Pane::new(EMPTY), self.focused + 1);
+        }
+        self.split.at_the_edge(side, held);
+        if !self.all_fits() {
+            *self = before;
+        }
+    }
+
+    pub(crate) fn toggle_alone(&mut self, index: usize) {
+        self.focus(index);
+        self.alone = self.stands_alone().is_some_and(|alone| !alone);
+    }
+
+    /// The `line`th line taken to `at`, from the page's own corner.
+    pub(crate) fn move_line(&mut self, line: usize, at: f32) {
+        let Some((desk, held)) = self.whole().zip(self.lines().get(line).copied()) else {
+            return;
+        };
+        let at = match held.axis {
+            Axis::Across => at,
+            Axis::Down => at + self.over,
+        };
+        let mut split = std::mem::take(&mut self.split);
+        split.move_line(desk, line, at, &|instance| self.least(instance));
+        self.split = split;
+    }
+
+    pub(crate) fn even_out(&mut self, line: usize) {
+        if let Some(desk) = self.whole() {
+            let mut split = std::mem::take(&mut self.split);
+            split.even_out(desk, line, &|instance| self.least(instance));
+            self.split = split;
+        }
+    }
+
+    /// The keys to the pane at `index`: where it shows, or in the place that has them now.
     pub(crate) fn focus(&mut self, index: usize) -> bool {
-        if index >= self.panes.len() {
+        let Some(instance) = self.panes.get(index).map(|pane| pane.instance) else {
             return false;
+        };
+        let before = (self.focused, self.split.clone());
+        let at = self.keys();
+        let shows = self.tops().contains(&index) | (at == Some(instance));
+        if !shows {
+            self.split.take(instance);
+            self.split.put_over(at, instance);
         }
-        let on_top = self.panes[index].z == self.top;
-        if self.focused == index && on_top {
-            return false;
-        }
+        self.split.raise(instance);
         self.focused = index;
-        self.raise(index);
-        true
+        before != (self.focused, self.split.clone())
     }
 
     pub(crate) fn close(&mut self, index: usize) -> Option<Pane> {
-        if index >= self.panes.len() {
-            return None;
-        }
+        let instance = self.panes.get(index)?.instance;
+        let places = self.split.places();
+        let place = places.iter().position(|held| held.contains(&instance));
+        let place = place.unwrap_or(0);
+        let leaves_its_place = places[place].len() < 2;
+        let had_keys = self.focused == index;
+        let keys = self.keys().filter(|_| !had_keys);
+        self.split.take(instance);
         let pane = self.panes.remove(index);
-        self.focused = (0..self.panes.len())
-            .max_by_key(|&index| self.panes[index].z)
-            .unwrap_or(0);
-        if self.panes.is_empty() {
-            self.filled = false;
-        }
+        let next = match leaves_its_place {
+            true => place.saturating_sub(1),
+            false => place,
+        };
+        let shown = self
+            .split
+            .places()
+            .get(next)
+            .and_then(|held| held.last().copied());
+        self.give_keys(keys.or(shown).unwrap_or_default());
+        let left_alone = had_keys & leaves_its_place;
+        self.alone &= self.split.is_shared() & !left_alone;
         Some(pane)
     }
 
-    pub(crate) fn popin(&mut self, mut pane: Pane) {
-        pane.frame = None;
-        pane.by_hand = false;
-        self.panes.push(pane);
-        self.focused = self.panes.len() - 1;
-        self.raise(self.focused);
-    }
-
-    pub(crate) fn place(&mut self, desk: (f32, f32), network: &Network) {
-        for index in 0..self.panes.len() {
-            if self.panes[index].frame.is_some() {
-                continue;
-            }
-            let beneath = self
-                .panes
-                .iter()
-                .filter(|pane| pane.frame.is_some())
-                .max_by_key(|pane| pane.z)
-                .and_then(|pane| pane.frame);
-            let pane = &self.panes[index];
-            let w = pane
-                .width(network)
-                .unwrap_or((desk.0 * NEW_WINDOW_DESK_SHARE.0).round())
-                .max(pane.min_width(network))
-                .min(desk.0);
-            let h = pane
-                .height(network)
-                .unwrap_or((desk.1 * NEW_WINDOW_DESK_SHARE.1).round())
-                .max(MIN_HEIGHT)
-                .min(desk.1);
-            let frame = match beneath {
-                None => Frame {
-                    x: ((desk.0 - w) / 2.).round(),
-                    y: ((desk.1 - h) / 2.).round(),
-                    w,
-                    h,
-                },
-                Some(under) => {
-                    let mut x = under.x + CASCADE;
-                    let mut y = under.y + CASCADE;
-                    if x + w > desk.0 || y + h > desk.1 {
-                        x = INSET;
-                        y = INSET;
-                    }
-                    Frame { x, y, w, h }
-                }
-            };
-            self.panes[index].frame = Some(frame);
-        }
-        for pane in &mut self.panes {
-            let Some(mut frame) = pane.frame else {
-                continue;
-            };
-            let sized_by_its_view = !pane.by_hand;
-            let width = pane.width(network).filter(|_| sized_by_its_view);
-            if let Some(width) = width {
-                let w = width.max(pane.min_width(network)).min(desk.0);
-                let x = frame.x + ((frame.w - w) / 2.).round();
-                frame.x = x.min(desk.0 - w).max(0.);
-                frame.w = w;
-            }
-            let height = pane.height(network).filter(|_| sized_by_its_view);
-            if let Some(height) = height {
-                let h = height.max(MIN_HEIGHT).min(desk.1);
-                let y = frame.y + ((frame.h - h) / 2.).round();
-                frame.y = y.min(desk.1 - h).max(0.);
-                frame.h = h;
-            }
-            pane.frame = Some(frame.clamped(desk, pane.min_width(network)));
-        }
-    }
-
-    pub(crate) fn set_frame(
-        &mut self,
-        index: usize,
-        frame: Frame,
-        desk: (f32, f32),
-        network: &Network,
-    ) -> bool {
-        let valid = [frame.x, frame.y, frame.w, frame.h]
-            .iter()
-            .all(|v| v.is_finite());
-        match self.panes.get_mut(index) {
-            Some(pane) if valid => {
-                let frame = Some(frame.clamped(desk, pane.min_width(network)));
-                pane.by_hand |= pane.frame != frame;
-                pane.frame = frame;
-                true
-            }
-            _ => false,
-        }
-    }
-
-    pub(crate) fn snap(&mut self, side: Side, network: &Network) {
-        let Some(index) = self.front() else {
-            return;
-        };
-        let desk = self.desk();
-        let (w, h) = (desk.0 - 2. * INSET, desk.1 - 2. * INSET);
-        if w <= 0. || h <= 0. {
-            return;
-        }
-        let (half_w, half_h) = ((w / 2.).round(), (h / 2.).round());
-        let frame = match side {
-            Side::Left => Frame {
-                x: INSET,
-                y: INSET,
-                w: half_w,
-                h,
-            },
-            Side::Right => Frame {
-                x: INSET + half_w,
-                y: INSET,
-                w: w - half_w,
-                h,
-            },
-            Side::Top => Frame {
-                x: INSET,
-                y: INSET,
-                w,
-                h: half_h,
-            },
-            Side::Bottom => Frame {
-                x: INSET,
-                y: INSET + half_h,
-                w,
-                h: h - half_h,
-            },
-        };
-        if self.set_frame(index, frame, desk, network) {
-            self.filled = false;
-        }
-    }
-
-    pub(crate) fn toggle_fill(&mut self) {
-        self.filled = !self.filled && self.front().is_some();
-    }
-
-    pub(crate) fn hold(&mut self, index: usize) {
-        let filled = self.filled;
-        let held = self.panes.get(index).and_then(|pane| {
-            pane.frame.map(|frame| Held {
-                instance: pane.instance,
-                frame,
-                filled,
-            })
-        });
-        self.held = match self.held {
-            Some(_) => None,
-            None => held,
-        };
-        if self.held.is_some() {
-            self.filled = false;
-        }
-    }
-
-    pub(crate) fn release(&mut self, keep: bool, desk: (f32, f32), network: &Network) {
-        let Some(held) = self.held.take().filter(|_| !keep) else {
-            return;
-        };
-        if let Some(pane) = self
-            .panes
-            .iter_mut()
-            .find(|pane| pane.instance == held.instance)
-        {
-            pane.frame = Some(held.frame.clamped(desk, pane.min_width(network)));
-            self.filled = held.filled;
-        }
+    pub(crate) fn popin(&mut self, pane: Pane) {
+        self.insert(pane, self.panes.len());
     }
 
     pub(crate) fn set_title(&mut self, instance: u64, title: Option<String>) -> bool {
@@ -769,58 +912,6 @@ impl Layout {
             _ => false,
         }
     }
-
-    pub(crate) fn under(&self, at: (f32, f32)) -> Option<usize> {
-        let (w, h) = self.desk();
-        if !(0. ..w).contains(&at.0) || !(self.over..h).contains(&at.1) {
-            return None;
-        }
-        if self.filled {
-            return self.front();
-        }
-        self.stacking().into_iter().rev().find(|&index| {
-            self.panes[index].frame.is_some_and(|frame| {
-                (frame.x - GRAB..frame.x + frame.w + GRAB).contains(&at.0)
-                    && (frame.y - GRAB..frame.y + frame.h + GRAB).contains(&at.1)
-            })
-        })
-    }
-
-    pub(crate) fn stacking(&self) -> Vec<usize> {
-        let panes = 0..self.panes.len();
-        let mut order: Vec<usize> = panes.filter(|&index| self.on_the_desk(index)).collect();
-        order.sort_by_key(|&index| self.panes[index].z);
-        order
-    }
-}
-
-fn covers(above: &[Frame], reach: Frame) -> bool {
-    let cuts = |low: f32, high: f32, sides: &dyn Fn(&Frame) -> [f32; 2]| {
-        let mut cuts: Vec<f32> = above
-            .iter()
-            .flat_map(sides)
-            .filter(|at| (low..high).contains(at))
-            .chain([low, high])
-            .collect();
-        cuts.sort_by(f32::total_cmp);
-        cuts.dedup();
-        cuts
-    };
-    let xs = cuts(reach.x, reach.x + reach.w, &|frame| {
-        [frame.x, frame.x + frame.w]
-    });
-    let ys = cuts(reach.y, reach.y + reach.h, &|frame| {
-        [frame.y, frame.y + frame.h]
-    });
-    xs.windows(2).all(|x| {
-        ys.windows(2).all(|y| {
-            let at = ((x[0] + x[1]) / 2., (y[0] + y[1]) / 2.);
-            above.iter().any(|frame| {
-                (frame.x..frame.x + frame.w).contains(&at.0)
-                    && (frame.y..frame.y + frame.h).contains(&at.1)
-            })
-        })
-    })
 }
 
 #[cfg(test)]

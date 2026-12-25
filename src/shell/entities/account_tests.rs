@@ -995,7 +995,7 @@ fn desktop(cx: &mut TestAppContext) -> (Entities, WindowKey) {
     cx.run_until_parked();
     desk_of(&entities, key, cx).update(cx, |desk, cx| {
         desk.resize((1280., 764.), cx);
-        desk.split(EMPTY, cx);
+        desk.another(EMPTY, cx);
     });
     (entities, key)
 }

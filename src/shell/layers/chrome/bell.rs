@@ -5,6 +5,7 @@
 use super::{Chrome, Cleared};
 use crate::a11y::Control as _;
 use crate::clock::{compact_notification_age, local_midnight, spoken_notification_age};
+use crate::render::pointer::{Load, lifts};
 use crate::runtime::notify::{EntriesRev, Entry, OpensIn};
 use crate::shell::entities::{
     MenuStates, Net, Notifications, Overlay, Overlays, Popover, SettingsPage, Windows,
@@ -382,6 +383,7 @@ fn row(ix: usize, keys: Option<FocusHandle>, drawn: &Drawn, cx: &App) -> AnyElem
         true => Words::default(),
         false => t.says("Unread. ", "읽지 않음. "),
     };
+    let carried_as = title.to_string();
     let said = Words::joined([unread, Words::joined([title, body], ": ")], "");
     let age = spoken_notification_age(entry.at, drawn.now, t);
     let folded = (entry.count > 1).then(|| {
@@ -419,6 +421,15 @@ fn row(ix: usize, keys: Option<FocusHandle>, drawn: &Drawn, cx: &App) -> AnyElem
         keys.as_ref(),
         ink.ink,
     );
+    let shown = match entry.link.is_empty() {
+        true => shown.into_any_element(),
+        false => lifts(
+            SharedString::from(format!("carried/notif/{id}")),
+            Load::Address(entry.link.clone().into()),
+            carried_as,
+            shown,
+        ),
+    };
     under_its_day(&entry, above, drawn, t)
         .child(shown)
         .into_any_element()

@@ -235,7 +235,7 @@ impl EmptyPane {
         let front = layout
             .front_pane()
             .is_some_and(|pane| pane.instance == *instance);
-        if front && layout.held.is_none() {
+        if front {
             command
                 .field
                 .update(cx, |field, cx| field.focus(window, cx));

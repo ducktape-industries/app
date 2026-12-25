@@ -600,7 +600,7 @@ fn a_pick_over_a_pop_out_shows_where_it_landed(cx: &mut TestAppContext) {
     settle(&mut window);
     assert_eq!(spotlight_in(&app, &window), []);
     assert_eq!(front(&app, &window), Some(console));
-    let shown = native.update(|_, cx| view.read(cx).layout(cx).shown());
+    let shown = native.update(|_, cx| view.read(cx).layout(cx).program_shown());
     assert_eq!(shown, Some(PROGRAM));
 }
 
@@ -618,9 +618,9 @@ fn search_offers_what_acts_on_the_window_it_is_over(cx: &mut TestAppContext) {
         rows.into_iter().map(|row| row.spot).collect::<Vec<_>>()
     });
     assert!(offered.contains(&Spot::KeepOnTop(popped)), "{offered:?}");
-    let the_desks = [Spot::FillWindow, Spot::HoldWindow];
+    let is_the_desks = |spot: &Spot| matches!(spot, Spot::Alone(_) | Spot::Side(_));
     assert!(
-        !the_desks.iter().any(|spot| offered.contains(spot)),
+        !offered.iter().any(is_the_desks),
         "a pop-out has no desk to arrange: {offered:?}"
     );
 }
@@ -805,7 +805,7 @@ fn a_failure_meets_nothing_and_leaves_a_panes_foot_in_place(cx: &mut TestAppCont
     let kept = |native: &mut VisualTestContext| {
         native.update(|_, cx| {
             let layout = view.read(cx).layout(cx);
-            let frames: Vec<_> = layout.panes.iter().map(|pane| pane.frame).collect();
+            let frames = layout.placed();
             let seat =
                 (app.seats.read(cx).seat(layout.panes[0].instance)).expect("the pane's seat");
             (layout.desk, frames, seat.read(cx).body().expect("its body"))
@@ -822,12 +822,6 @@ fn a_failure_meets_nothing_and_leaves_a_panes_foot_in_place(cx: &mut TestAppCont
             super::tests::show(&view, None, &mut native);
             app.toast.update(&mut native, |toast, cx| toast.dismiss(cx));
             settle(&mut native);
-            let placed = native.update(|_, cx| view.read(cx).layout(cx).panes[0].frame);
-            let at_the_top = crate::shell::layout::Frame {
-                y: 0.,
-                ..placed.expect("a placed pane")
-            };
-            pane(&view, PaneMessage::Frame(0, at_the_top), &mut native);
             let before = edges(&drawn(&mut native), PANE);
             let (desk, frames, body) = kept(&mut native);
             toast(&app, "Not saved", &mut native);
@@ -1085,29 +1079,30 @@ fn cached_frame_quads_without_reader(native: &mut VisualTestContext) -> Vec<gpui
 
 #[gpui_kit::test]
 fn a_cached_dialog_dims_the_panes(cx: &mut TestAppContext) {
+    use gpui_kit::Styled as _;
+    use view_wire as wire;
     const PROGRAM: &str = "root-scrim-view";
+    const CYAN: u32 = 0x00ffff;
+    let mut ground = gpui_kit::div().size_full().bg(gpui_kit::rgb(CYAN));
+    let ground = wire::Node::Container(view_wire::ContainerNode {
+        id: Some(wire::ElementIdWire::Name("ground".into())),
+        style: crate::render::test_style(ground.style().clone()),
+        interactivity: Default::default(),
+        children: Vec::new(),
+    });
     let (app, _, view, mut native) = console(cx);
-    crate::runtime::seat_drawing_for_test(&app.net.network, PROGRAM, 400, line("a line"));
+    crate::runtime::seat_drawing_for_test(&app.net.network, PROGRAM, 400, ground);
     set_motion(&app, false, &mut native);
     pane(&view, PaneMessage::Select(PROGRAM), &mut native);
     for _ in 0..4 {
         frame(&mut native);
     }
-    for (overlay, card) in [
-        (Overlay::Spotlight, "spotlight"),
-        (Overlay::Approve, "approve"),
-    ] {
+    for overlay in [Overlay::Spotlight, Overlay::Approve] {
         super::tests::show(&view, Some(overlay), &mut native);
         for _ in 0..3 {
             frame(&mut native);
             let quads = cached_frame_quads_without_reader(&mut native);
             let scale = native.update(|window, _| window.scale_factor());
-            let [card_left, card_top, ..] = super::tests::edges(&mut native, card);
-            let is_the_card = |quad: &&gpui_kit::Quad| {
-                let left = (quad.bounds.origin.x.0 / scale).round() as i32;
-                let top = (quad.bounds.origin.y.0 / scale).round() as i32;
-                (left, top) == (card_left, card_top)
-            };
             let (scrim_at, scrim) = (quads.iter().enumerate())
                 .find(|(_, quad)| {
                     quad.background
@@ -1126,11 +1121,7 @@ fn a_cached_dialog_dims_the_panes(cx: &mut TestAppContext) {
             );
             let pane = quads
                 .iter()
-                .rposition(|quad| {
-                    quad.content_mask.bounds.size.height.0 == scale
-                        && quad.bounds.size.height.0 > 400. * scale
-                        && !is_the_card(&quad)
-                })
+                .rposition(|quad| quad.background == gpui_kit::rgb(CYAN).into())
                 .expect("a pane paints");
             assert!(
                 scrim_at > pane,
@@ -1446,24 +1437,12 @@ fn a_views_deferred_draw_takes_no_click_outside_its_pane(cx: &mut TestAppContext
     crate::runtime::seat_drawing_for_test(&app.net.network, NEIGHBOUR, 400, neighbour);
     set_motion(&app, false, &mut native);
     pane(&view, PaneMessage::Select(HOSTILE), &mut native);
-    pane(&view, PaneMessage::Split(NEIGHBOUR), &mut native);
-    for (program, x) in [(HOSTILE, 12.), (NEIGHBOUR, 640.)] {
-        let index = native.update(|_, cx| {
-            let layout = view.read(cx).layout(cx);
-            layout.panes.iter().position(|pane| pane.program == program)
-        });
-        let frame = crate::ui::layout::Frame {
-            x,
-            y: 12.,
-            w: 600.,
-            h: 500.,
-        };
-        pane(
-            &view,
-            PaneMessage::Frame(index.expect("the pane opened"), frame),
-            &mut native,
-        );
-    }
+    pane(&view, PaneMessage::Another(NEIGHBOUR), &mut native);
+    pane(
+        &view,
+        PaneMessage::Side(crate::ui::layout::Side::Right),
+        &mut native,
+    );
     for _ in 0..4 {
         frame(&mut native);
     }
@@ -1548,22 +1527,17 @@ fn tooltip_frame(
     }
 }
 
-fn cascade(
-    back: &'static str,
-    front: &'static str,
+fn side_by_side(
+    left: &'static str,
+    right: &'static str,
     tree: view_wire::Frame,
     cx: &mut TestAppContext,
-) -> (
-    gpui_kit::Entity<super::WindowRoot>,
-    VisualTestContext,
-    Clicks,
-    Clicks,
-) {
+) -> (VisualTestContext, Clicks, Clicks) {
     use gpui_kit::Styled as _;
     use view_wire as wire;
-    let mut body = gpui_kit::div().size_full().bg(gpui_kit::rgb(FRONT));
+    let mut body = gpui_kit::div().size_full().bg(gpui_kit::rgb(RIGHT));
     let body = wire::Node::Container(view_wire::ContainerNode {
-        id: Some(wire::ElementIdWire::Name("front".into())),
+        id: Some(wire::ElementIdWire::Name("right".into())),
         style: crate::render::test_style(body.style().clone()),
         interactivity: Some(Box::new(wire::Interactivity {
             on_click: Some(2),
@@ -1576,29 +1550,19 @@ fn cascade(
     seed.center = Default::default();
     seed.screen = Screen::Desk;
     let (app, _, view, mut native) = open_console(seed, cx);
-    crate::runtime::seat_frame_for_test(&app.net.network, back, 400, tree);
-    crate::runtime::seat_drawing_for_test(&app.net.network, front, 400, body);
+    crate::runtime::seat_frame_for_test(&app.net.network, left, 400, tree);
+    crate::runtime::seat_drawing_for_test(&app.net.network, right, 400, body);
     set_motion(&app, false, &mut native);
-    pane(&view, PaneMessage::Select(back), &mut native);
-    pane(&view, PaneMessage::Split(front), &mut native);
+    pane(&view, PaneMessage::Select(left), &mut native);
+    pane(&view, PaneMessage::Another(right), &mut native);
+    pane(
+        &view,
+        PaneMessage::Side(crate::ui::layout::Side::Right),
+        &mut native,
+    );
     for _ in 0..4 {
         frame(&mut native);
     }
-    let (frames, top) = native.update(|_, cx| {
-        let layout = view.read(cx).layout(cx);
-        let frame = |program: &str| {
-            let pane = layout.panes.iter().find(|pane| pane.program == program);
-            pane.and_then(|pane| pane.frame).expect("on the desk")
-        };
-        let top = *layout.stacking().last().expect("two windows");
-        ((frame(back), frame(front)), layout.panes[top].program)
-    });
-    assert_eq!(top, front, "the split is the front window");
-    assert_eq!(
-        (frames.1.x - frames.0.x, frames.1.y - frames.0.y),
-        (28., 28.),
-        "the split cascades over the window under it"
-    );
     let clicks = |program: &str, native: &mut VisualTestContext| {
         let clicks = Clicks::default();
         let seen = clicks.clone();
@@ -1620,18 +1584,18 @@ fn cascade(
         });
         clicks
     };
-    let (back, front) = (clicks(back, &mut native), clicks(front, &mut native));
-    (view, native, back, front)
+    let (left, right) = (clicks(left, &mut native), clicks(right, &mut native));
+    (native, left, right)
 }
 
-const FRONT: u32 = 0x00ffff;
+const RIGHT: u32 = 0x00ffff;
 
-fn front_middle(native: &mut VisualTestContext) -> gpui_kit::Point<gpui_kit::Pixels> {
+fn right_middle(native: &mut VisualTestContext) -> gpui_kit::Point<gpui_kit::Pixels> {
     let scale = native.update(|window, _| window.scale_factor());
     let body = cached_frame_quads_without_reader(native)
         .into_iter()
-        .find(|quad| quad.background.as_solid() == Some(gpui_kit::rgb(FRONT).into()))
-        .expect("the front window paints");
+        .find(|quad| quad.background.as_solid() == Some(gpui_kit::rgb(RIGHT).into()))
+        .expect("the window on the right paints");
     gpui_kit::point(
         gpui_kit::px((body.bounds.origin.x.0 + body.bounds.size.width.0 / 2.) / scale),
         gpui_kit::px((body.bounds.origin.y.0 + body.bounds.size.height.0 / 2.) / scale),
@@ -1639,60 +1603,7 @@ fn front_middle(native: &mut VisualTestContext) -> gpui_kit::Point<gpui_kit::Pix
 }
 
 #[gpui_kit::test]
-fn a_back_windows_deferred_draw_takes_no_click_on_the_front_window(cx: &mut TestAppContext) {
-    use gpui_kit::Styled as _;
-    use view_wire as wire;
-    let mut cover = gpui_kit::div()
-        .w(gpui_kit::px(1280.))
-        .h(gpui_kit::px(800.))
-        .bg(gpui_kit::rgb(0xff00ff));
-    let cover = wire::Node::Container(view_wire::ContainerNode {
-        id: Some(wire::ElementIdWire::Name("cover".into())),
-        style: crate::render::test_style(cover.style().clone()),
-        interactivity: Some(Box::new(wire::Interactivity {
-            on_click: Some(1),
-            occlude: true,
-            ..Default::default()
-        })),
-        children: Vec::new(),
-    });
-    let hostile = wire::Node::Container(view_wire::ContainerNode {
-        id: Some(wire::ElementIdWire::Name("slot".into())),
-        style: crate::render::test_style(gpui_kit::div().size_full().relative().style().clone()),
-        interactivity: Default::default(),
-        children: vec![wire::Node::Deferred {
-            priority: 16,
-            content: Box::new(wire::Node::Anchored {
-                anchor: wire::Anchor::TopLeft,
-                fit: wire::AnchoredFitMode::SnapToWindow,
-                position: Some([0., 0.]),
-                position_mode: wire::AnchoredPositionMode::Window,
-                offset: None,
-                children: vec![cover],
-            }),
-        }],
-    });
-    let (_, mut native, back, front) = cascade(
-        "root-cascade-hostile-view",
-        "root-cascade-front-view",
-        view_wire::Frame {
-            root: Some(hostile),
-            ..Default::default()
-        },
-        cx,
-    );
-    let middle = front_middle(&mut native);
-    native.simulate_click(middle, gpui_kit::Modifiers::none());
-    frame(&mut native);
-    assert_eq!(
-        (front.take(), back.take()),
-        (vec![2], vec![]),
-        "the front window's click reached the back window's layer"
-    );
-}
-
-#[gpui_kit::test]
-fn a_back_windows_tooltip_stays_under_the_front_window(cx: &mut TestAppContext) {
+fn a_windows_tooltip_takes_no_click_in_the_window_beside_it(cx: &mut TestAppContext) {
     use gpui_kit::Styled as _;
     use view_wire as wire;
     const MAGENTA: u32 = 0xff00ff;
@@ -1723,9 +1634,9 @@ fn a_back_windows_tooltip_stays_under_the_front_window(cx: &mut TestAppContext) 
         })),
         children: Vec::new(),
     });
-    let (_, mut native, back, front) = cascade(
-        "root-cascade-tip-view",
-        "root-cascade-tip-front-view",
+    let (mut native, left, right) = side_by_side(
+        "root-beside-tip-view",
+        "root-beside-tip-right-view",
         tooltip_frame(source, 7, tip),
         cx,
     );
@@ -1736,7 +1647,7 @@ fn a_back_windows_tooltip_stays_under_the_front_window(cx: &mut TestAppContext) 
             .find(|quad| quad.background.as_solid() == Some(gpui_kit::rgb(color).into()))
     };
     let source = painted(&mut native, YELLOW)
-        .expect("the back view paints")
+        .expect("the view on the left paints")
         .bounds;
     let bare = gpui_kit::point(
         gpui_kit::px(source.origin.x.0 / scale + 8.),
@@ -1750,24 +1661,17 @@ fn a_back_windows_tooltip_stays_under_the_front_window(cx: &mut TestAppContext) 
     for _ in 0..3 {
         frame(&mut native);
     }
-    let place = |native: &mut VisualTestContext, color: u32| {
-        cached_frame_quads_without_reader(native)
-            .iter()
-            .position(|quad| quad.background.as_solid() == Some(gpui_kit::rgb(color).into()))
-    };
-    let tip = place(&mut native, MAGENTA).expect("the tooltip opened");
-    let front_at = place(&mut native, FRONT).expect("the front window paints");
     assert!(
-        tip < front_at,
-        "the back window's tooltip {tip} over the front window {front_at}"
+        painted(&mut native, MAGENTA).is_some(),
+        "the tooltip opened"
     );
-    let middle = front_middle(&mut native);
+    let middle = right_middle(&mut native);
     native.simulate_click(middle, gpui_kit::Modifiers::none());
     frame(&mut native);
     assert_eq!(
-        (front.take(), back.take()),
+        (right.take(), left.take()),
         (vec![2], vec![]),
-        "the front window's click reached the back window's tooltip"
+        "a click reached the tooltip of the window beside it"
     );
 }
 

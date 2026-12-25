@@ -2,6 +2,7 @@
 //! shell's entities, cached where it can be.
 
 mod artifact_pane;
+mod carried;
 mod chrome;
 #[cfg(test)]
 mod chrome_tests;
@@ -25,6 +26,7 @@ pub(super) mod tests;
 mod toast;
 
 pub(super) use artifact_pane::ArtifactPane;
+pub(super) use carried::CarriedLayer;
 pub(super) use chrome::{
     BAR, Chrome, Inset, NETWORK_RAIL, SIDEBAR, chrome_inset, sidebar_width_of, tab_label,
     view_inset,
@@ -41,7 +43,7 @@ pub(super) use memory_pane::MemoryPane;
 pub(crate) use overlays::Kept;
 pub(super) use overlays::{OverlayLayer, dialog_size};
 #[cfg(test)]
-pub(super) use panes::{BORDER, FILL_STRIP};
-pub(super) use panes::{PaneLayer, PaneView, TITLE, view_body};
+pub(super) use panes::STRIP;
+pub(super) use panes::{PaneLayer, TITLE, view_body};
 pub(super) use root::WindowRoot;
 pub(super) use toast::{Column, Notices};

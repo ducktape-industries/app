@@ -7,7 +7,7 @@ use super::open_networks::Opened;
 use super::tests::{desk_of, entities};
 use super::{Entities, Screen, SessionEvent, SessionState, Windows};
 use crate::runtime::WindowKey;
-use crate::ui::layout::{Frame, Layout};
+use crate::ui::layout::{Frame, Layout, Side, Split};
 use gpui_kit::{Bounds, Pixels, TestAppContext, WindowBounds, point, px, size};
 
 const HOME: &str = "home#0a0a0a0a";
@@ -83,7 +83,8 @@ fn close(app: &Entities, key: WindowKey, cx: &mut TestAppContext) {
 }
 
 type Shape = (
-    Vec<(&'static str, Option<Frame>, u64, bool, Option<String>)>,
+    Vec<(&'static str, Option<Frame>, Option<String>)>,
+    Split,
     usize,
     bool,
 );
@@ -93,9 +94,22 @@ fn shape(app: &Entities, key: WindowKey, cx: &TestAppContext) -> Shape {
         let layout = desk.get();
         let panes = layout.panes.iter().map(|pane| {
             let showing = pane.showing.clone();
-            (pane.program, pane.frame, pane.z, pane.by_hand, showing)
+            let at = layout
+                .panes
+                .iter()
+                .position(|it| it.instance == pane.instance);
+            let frame = at.and_then(|at| layout.frame(at));
+            (pane.program, frame, showing)
         });
-        (panes.collect(), layout.focused(), layout.filled)
+        let nth = |instance| {
+            let at = layout
+                .panes
+                .iter()
+                .position(|pane| pane.instance == instance);
+            at.map(|at| at as u64)
+        };
+        let split = layout.split().map(&nth);
+        (panes.collect(), split, layout.focused(), layout.alone())
     })
 }
 
@@ -120,22 +134,10 @@ fn a_restart_opens_the_windows_it_quit_with(cx_a: &mut TestAppContext, cx_b: &mu
     desk.update(cx_a, |desk, cx| {
         desk.resize(DESK, cx);
         desk.seed("chat", cx);
-        desk.split("calendar", cx);
-        desk.split("files", cx);
-        let left = Frame {
-            x: 40.,
-            y: 30.,
-            w: 700.,
-            h: 500.,
-        };
-        let right = Frame {
-            x: 520.,
-            y: 180.,
-            w: 640.,
-            h: 480.,
-        };
-        desk.set_frame(0, left, cx);
-        desk.set_frame(1, right, cx);
+        desk.another("calendar", cx);
+        desk.split_to(Side::Right, cx);
+        desk.move_line(0, 700., cx);
+        desk.another("files", cx);
     });
     let instances = desk.read_with(cx_a, |desk, _| {
         let panes = desk.get().panes.iter();
@@ -169,6 +171,7 @@ fn a_restart_opens_the_windows_it_quit_with(cx_a: &mut TestAppContext, cx_b: &mu
     );
     let kept = (shape(&before, console, cx_a), shape(&before, popped, cx_a));
     assert_eq!(kept.0.0.len(), 2, "two panes on the desk");
+    assert!(kept.0.1.is_shared(), "beside each other");
     before.windows.update(cx_a, |windows, cx| windows.quit(cx));
     close(&before, popped, cx_a);
     close(&before, console, cx_a);
@@ -225,7 +228,7 @@ fn each_network_keeps_its_own_windows(cx_a: &mut TestAppContext, cx_b: &mut Test
     desk.update(cx_a, |desk, cx| {
         desk.resize(DESK, cx);
         desk.seed("chat", cx);
-        desk.split("files", cx);
+        desk.another("files", cx);
     });
     before.windows.update(cx_a, |windows, cx| {
         windows.pop_out(console, 1, None, None, cx)
@@ -243,11 +246,11 @@ fn each_network_keeps_its_own_windows(cx_a: &mut TestAppContext, cx_b: &mut Test
 fn full_size_and_a_float_read_back_as_they_were_kept() {
     let frame = at(10., 20., 800., 600.);
     let mut console = Layout::default();
-    console.split("chat");
+    console.another("chat");
     let mut call = Layout::default();
-    call.split("call");
+    call.another("call");
     let mut files = Layout::default();
-    files.split("files");
+    files.another("files");
     let empty = Layout::default();
     let seen = |bounds| Seen {
         display: Some("primary".into()),
@@ -369,7 +372,7 @@ fn a_later_launch_opens_the_console_as_it_closed(cx: &mut TestAppContext) {
     seeded(&app, console, cx);
     let desk = desk_of(&app, console, cx);
     desk.update(cx, |desk, cx| {
-        desk.split("files", cx);
+        desk.another("files", cx);
         let instance = desk.get().panes[1].instance;
         desk.set_showing(instance, "home/tech".into(), cx);
         desk.focus(0, cx);
@@ -397,7 +400,7 @@ fn a_later_launch_opens_the_console_as_it_closed(cx: &mut TestAppContext) {
 fn a_console_opened_again_leaves_its_open_pop_out_alone(cx: &mut TestAppContext) {
     let (app, console) = launched("popped-stays#2e2e2e2e", cx);
     seeded(&app, console, cx);
-    desk_of(&app, console, cx).update(cx, |desk, cx| desk.split("files", cx));
+    desk_of(&app, console, cx).update(cx, |desk, cx| desk.another("files", cx));
     let popped = app
         .windows
         .update(cx, |windows, cx| {
@@ -427,7 +430,7 @@ fn closed_and_locked_then_unlocked(
 ) {
     let (app, console) = launched(chain, cx);
     seeded(&app, console, cx);
-    desk_of(&app, console, cx).update(cx, |desk, cx| desk.split("files", cx));
+    desk_of(&app, console, cx).update(cx, |desk, cx| desk.another("files", cx));
     let kept_at = place(&app, console, size(px(1040.), px(700.)), cx);
     let kept = shape(&app, console, cx);
     assert_eq!(kept.0.len(), 2, "two panes on the desk");
@@ -469,7 +472,7 @@ fn a_console_locked_and_then_closed_comes_back_whole_once_unlocked(cx: &mut Test
 fn a_pop_out_closed_after_its_console_comes_back_with_it(cx: &mut TestAppContext) {
     let (app, console) = launched("popped-last#30303030", cx);
     seeded(&app, console, cx);
-    desk_of(&app, console, cx).update(cx, |desk, cx| desk.split("files", cx));
+    desk_of(&app, console, cx).update(cx, |desk, cx| desk.another("files", cx));
     let popped = app
         .windows
         .update(cx, |windows, cx| {
@@ -497,8 +500,8 @@ fn a_console_opened_again_opens_no_second_artifact_window_or_float(cx: &mut Test
     seeded(&app, console, cx);
     let desk = desk_of(&app, console, cx);
     let floats = desk.update(cx, |desk, cx| {
-        desk.split(ARTIFACT, cx);
-        desk.split("files", cx);
+        desk.another(ARTIFACT, cx);
+        desk.another("files", cx);
         desk.get().panes[2].instance
     });
     app.windows.update(cx, |windows, cx| {
@@ -911,7 +914,7 @@ fn opened_after_a_start_at_login_the_app_has_every_window_it_quit_with(
     let (before, console) = launched(LOGIN, cx_a);
     on_node(&before, LOGIN, LOGIN_NODE, cx_a);
     seeded(&before, console, cx_a);
-    desk_of(&before, console, cx_a).update(cx_a, |desk, cx| desk.split("files", cx));
+    desk_of(&before, console, cx_a).update(cx_a, |desk, cx| desk.another("files", cx));
     let popped = before
         .windows
         .update(cx_a, |windows, cx| {

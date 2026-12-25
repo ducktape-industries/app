@@ -4,6 +4,7 @@ use super::super::super::ink::*;
 use super::super::fields;
 use super::{ASK_PLACEHOLDER, CARD_EDGE, OverlayLayer, card_edge, dialog_fit, scrim};
 use crate::a11y::{Control as _, Named as _};
+use crate::render::pointer::{Load, lifts};
 use crate::shell::entities::{Overlay, Picked, Spot, SpotlightMode, SpotlightState, actions};
 use crate::shell::keys;
 use ducktape_host::locale::{Tongue, Words};
@@ -182,6 +183,8 @@ impl OverlayLayer {
             }
             let (overlays, app, key) = (self.overlays.clone(), self.app.clone(), self.key);
             let ran = row.picked();
+            let carried = address(&ran, &self.app.session.read(cx).get().chain);
+            let name = row.title.to_string();
             let held = row.held;
             let picked = nth == pick;
             let chord = chords
@@ -205,84 +208,91 @@ impl OverlayLayer {
             let about = Words::joined(about, ", ");
             at.push(if nth == 0 { 0 } else { children });
             children += 1;
-            list = list.child(
-                sans(400, design::type_scale::BODY as f32)
-                    .id(SharedString::from(format!("spotlight/{nth}")))
-                    .control(Role::ListBoxOption, row.title.clone())
-                    .aria_description(about)
-                    .aria_selected(picked)
-                    .when(picked, |row| row.aria_active_descendant_of(&typed))
-                    .when_some(chord.clone(), |row, chord| row.aria_keyshortcuts(chord))
-                    .flex()
-                    .items_center()
-                    .flex_shrink_0()
-                    .gap(px(design::spacing::LG as f32))
-                    .mx(px(design::spacing::XXS as f32))
-                    .px(px((design::spacing::BLOCK - design::spacing::XXS) as f32))
-                    .h(px(ROW))
-                    .cursor_pointer()
-                    .when(picked, |row| row.bg(ink.raised))
-                    .on_click(move |_, _, cx| {
-                        actions::picked(&overlays, &app, key, Some(ran.clone()), cx)
-                    })
-                    .child(
-                        div()
-                            .flex_none()
-                            .size(px(design::height::HIT as f32))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .bg(if picked { ink.bg } else { ink.raised })
-                            .text_color(ink.ink)
-                            .child(
-                                gpui_kit::component::Icon::new(icon)
-                                    .size(px(design::height::ICON as f32)),
-                            ),
+            let line = sans(400, design::type_scale::BODY as f32)
+                .id(SharedString::from(format!("spotlight/{nth}")))
+                .control(Role::ListBoxOption, row.title.clone())
+                .aria_description(about)
+                .aria_selected(picked)
+                .when(picked, |row| row.aria_active_descendant_of(&typed))
+                .when_some(chord.clone(), |row, chord| row.aria_keyshortcuts(chord))
+                .flex()
+                .items_center()
+                .flex_shrink_0()
+                .gap(px(design::spacing::LG as f32))
+                .mx(px(design::spacing::XXS as f32))
+                .px(px((design::spacing::BLOCK - design::spacing::XXS) as f32))
+                .h(px(ROW))
+                .cursor_pointer()
+                .when(picked, |row| row.bg(ink.raised))
+                .on_click(move |_, _, cx| {
+                    actions::picked(&overlays, &app, key, Some(ran.clone()), cx)
+                })
+                .child(
+                    div()
+                        .flex_none()
+                        .size(px(design::height::HIT as f32))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .bg(if picked { ink.bg } else { ink.raised })
+                        .text_color(ink.ink)
+                        .child(
+                            gpui_kit::component::Icon::new(icon)
+                                .size(px(design::height::ICON as f32)),
+                        ),
+                )
+                .child(
+                    sans(
+                        if picked { 500 } else { 400 },
+                        design::type_scale::BODY as f32,
                     )
-                    .child(
-                        sans(
-                            if picked { 500 } else { 400 },
-                            design::type_scale::BODY as f32,
-                        )
+                    .min_w_0()
+                    .truncate()
+                    .text_color(ink.ink)
+                    .child(row.title),
+                )
+                .child(
+                    sans(400, design::type_scale::SECONDARY as f32)
+                        .flex_1()
                         .min_w_0()
                         .truncate()
-                        .text_color(ink.ink)
-                        .child(row.title),
-                    )
-                    .child(
-                        sans(400, design::type_scale::SECONDARY as f32)
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
+                        .text_color(ink.muted)
+                        .when(!narrow, |meta| meta.child(row.meta)),
+                )
+                .when(held, |line| {
+                    line.child(
+                        sans(500, 11.)
+                            .flex_none()
+                            .px(px(6.))
+                            .border_1()
+                            .border_color(ink.line)
                             .text_color(ink.muted)
-                            .when(!narrow, |meta| meta.child(row.meta)),
+                            .child(held_open),
                     )
-                    .when(held, |line| {
-                        line.child(
-                            sans(500, 11.)
-                                .flex_none()
-                                .px(px(6.))
-                                .border_1()
-                                .border_color(ink.line)
-                                .text_color(ink.muted)
-                                .child(held_open),
-                        )
-                    })
-                    .when_some(chord.filter(|_| !narrow), |line, chord| {
-                        line.child(keycap(&ink, chord))
-                    })
-                    .when_some(row.network, |line, network| {
-                        line.child(chip(&ink, Words::as_is(network.label)))
-                    })
-                    .when(!narrow, |line| {
-                        line.child(
-                            sans(400, design::type_scale::CAPTION as f32)
-                                .flex_none()
-                                .text_color(ink.muted)
-                                .child(row.kind.of(t).clone()),
-                        )
-                    }),
-            );
+                })
+                .when_some(chord.filter(|_| !narrow), |line, chord| {
+                    line.child(keycap(&ink, chord))
+                })
+                .when_some(row.network, |line, network| {
+                    line.child(chip(&ink, Words::as_is(network.label)))
+                })
+                .when(!narrow, |line| {
+                    line.child(
+                        sans(400, design::type_scale::CAPTION as f32)
+                            .flex_none()
+                            .text_color(ink.muted)
+                            .child(row.kind.of(t).clone()),
+                    )
+                });
+            list = list.child(match carried {
+                Some(address) => lifts(
+                    ("spotlight/carried", nth),
+                    Load::Address(address.into()),
+                    name,
+                    line,
+                ),
+                None => line.into_any_element(),
+            });
         }
         if count == 0 {
             list = list.child(none_listed(&state, &ink, t));
@@ -564,6 +574,17 @@ fn chip(ink: &Ink, label: Words) -> Div {
         .child(label)
 }
 
+/// What a row opens, where a person can carry it to a place on the desk as well.
+fn address(picked: &Picked, here: &str) -> Option<String> {
+    match &picked.spot {
+        Spot::Link(link) => Some(link.clone()),
+        Spot::Open(program) => {
+            ducklink::mint(picked.chain.as_deref().unwrap_or(here), program, &[])
+        }
+        _ => None,
+    }
+}
+
 fn lead(spot: &Spot) -> IconName {
     use crate::backend::Appearance;
     match spot {
@@ -575,7 +596,9 @@ fn lead(spot: &Spot) -> IconName {
         Spot::Act(_) => IconName::PanelLeft,
         Spot::Settings => IconName::Settings,
         Spot::Notifications => IconName::Bell,
-        Spot::FillWindow | Spot::HoldWindow | Spot::KeepOnTop(_) => IconName::PanelLeft,
+        Spot::Alone(false) => IconName::Maximize,
+        Spot::Alone(true) => IconName::Minimize,
+        Spot::Side(_) | Spot::KeepOnTop(_) => IconName::PanelLeft,
         Spot::Help => IconName::Info,
         Spot::Account | Spot::CreateAccount => IconName::User,
         Spot::Lock => IconName::EyeOff,

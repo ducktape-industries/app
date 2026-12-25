@@ -5,7 +5,7 @@ use super::*;
 use crate::shell::PaneMessage;
 use crate::shell::entities::Entities;
 use crate::shell::layers::tests::pane;
-use crate::ui::layout::HELP;
+use crate::ui::layout::{HELP, Side};
 use ducktape_host::session::Link;
 
 const RAIL: f32 = crate::shell::layers::NETWORK_RAIL;
@@ -16,12 +16,11 @@ pub(super) fn sidebar(programs: &[&str], windows: &[(&'static str, Option<&str>)
     seed.roster = crate::runtime::Roster::listing(programs);
     let mut layout = crate::ui::layout::Layout::default();
     for (program, title) in windows {
-        layout.split(program);
+        layout.another(program);
         let instance = layout.panes[layout.focused()].instance;
         layout.set_title(instance, title.map(Into::into));
     }
-    layout.measure((1280. - RAIL - crate::shell::layers::SIDEBAR, 800.));
-    layout.settle(&crate::runtime::Network::new());
+    layout.desk = Some((1280. - RAIL - crate::shell::layers::SIDEBAR, 800.));
     layout.initialized = true;
     seed.layout = Some(layout);
     seed
@@ -135,7 +134,7 @@ fn a_refusal_is_said_by_the_networks_own_mark_and_leaves_with_a_press(cx: &mut T
     linked(&app, refused(), &mut native);
     let after = desk(&mut native);
     assert_eq!((after.desk, after.over), (before.desk, before.over));
-    assert_eq!(after.panes[0].frame, before.panes[0].frame);
+    assert_eq!(after.frame(0), before.frame(0));
     let marks = |native: &mut VisualTestContext| {
         ["refused/mark", "app-mark/place"].map(|at| native.debug_bounds(at).is_some())
     };
@@ -369,7 +368,7 @@ fn the_desk_and_the_dot_follow_the_sidebar(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_window_dragged_left_stops_at_the_sidebar(cx: &mut TestAppContext) {
+fn the_columns_edge_is_pulled_beside_a_window_and_kept_once_let_go(cx: &mut TestAppContext) {
     use crate::shell::panes_tests::drag;
     let seed = sidebar(
         &["side-left", "side-front"],
@@ -377,22 +376,8 @@ fn a_window_dragged_left_stops_at_the_sidebar(cx: &mut TestAppContext) {
     );
     let (view, mut native) = open(seed, cx);
     let at = instances(&view, &mut native);
-    let frame = |native: &mut VisualTestContext| {
-        view.read_with(native, |view, cx| view.layout(cx).panes[0].frame.unwrap())
-    };
-    let start = frame(&mut native);
-    let title = (RAIL + 220. + start.x + 100., start.y + 15.);
-    drag(&mut native, title, (-500., title.1));
-    let stopped = frame(&mut native);
-    assert_eq!((stopped.x, stopped.y, stopped.w), (0., start.y, start.w));
-    native.update(drawn);
-    assert_eq!(
-        crate::shell::layers::tests::edges(&mut native, "pane/0")[0],
-        (RAIL + 220.) as i32,
-        "at the column's edge"
-    );
-    pane(&view, PaneMessage::Focus(1), &mut native);
-    let column = (RAIL + 218., stopped.y + stopped.h / 2.);
+    pane(&view, PaneMessage::Side(Side::Right), &mut native);
+    let column = (RAIL + 218., 400.);
     drag(&mut native, column, (column.0 + 80., column.1));
     let app = entities(&view, &mut native);
     assert_eq!(
@@ -412,7 +397,11 @@ fn a_window_dragged_left_stops_at_the_sidebar(cx: &mut TestAppContext) {
         Some((1280. - RAIL - 300., 800.)),
         "the desk beside it"
     );
-    assert_eq!(front(&view, &mut native), at[1], "the column raised it");
+    assert_eq!(
+        front(&view, &mut native),
+        at[1],
+        "the window beside it took the press"
+    );
 }
 
 #[gpui_kit::test]

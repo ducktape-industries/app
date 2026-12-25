@@ -1,7 +1,8 @@
 //! The root view of one OS window: thin, uncached, laying the window's
 //! layers out as siblings. On the desk: the chrome (`Chrome`, console
 //! only; the bar across the top, or the sidebar down the left),
-//! the panes (`PaneLayer`), the dialog open over them (`OverlayLayer`) and
+//! the panes (`PaneLayer`), the dialog open over them (`OverlayLayer`), what a
+//! person carries over all of it (`CarriedLayer`, console only) and
 //! the node's breath (`StatusDot`). Before the desk the console draws its
 //! launcher screen (`LauncherLayer`) and the figure over the well that
 //! screen lays out. What the window says (`Notices`) stands over the desk or
@@ -15,7 +16,7 @@
 //! The root holds what is the window's own and not a layer's: its focus
 //! (the keys' fallback), the key context the keymap reads, the actions a
 //! window answers (`keys.rs`), the pane messages the layers send through
-//! it (`panes.rs`, `pane_hold.rs`), and the switch timer.
+//! it (`panes.rs`), and the switch timer.
 
 use super::super::entities::{
     Account, Derived, Desk, Entities, Observed, Overlay, Overlays, Raised, RootDrawn, Stands,
@@ -23,8 +24,8 @@ use super::super::entities::{
 use super::super::spoken::Voice;
 use super::super::{WindowKey, WindowKind, ink, layout, theme};
 use super::{
-    BAR, Chrome, Column, LauncherLayer, NETWORK_RAIL, Notices, OverlayLayer, PaneLayer, StatusDot,
-    sidebar_width_of,
+    BAR, CarriedLayer, Chrome, Column, LauncherLayer, NETWORK_RAIL, Notices, OverlayLayer,
+    PaneLayer, StatusDot, sidebar_width_of,
 };
 use crate::a11y::Named as _;
 use crate::render::deferred::HOST_BAND;
@@ -51,8 +52,9 @@ pub(in crate::shell) struct WindowRoot {
     /// The menu bar or the sidebar, and its menus (the console only).
     pub(in crate::shell) chrome: Option<Entity<Chrome>>,
     /// The panes, drawn: one `PaneView` per pane, the keys' handoff between
-    /// them, the pointer's and the keyboard's hold on one.
+    /// them, the lines between their places.
     pub(in crate::shell) panes: Entity<PaneLayer>,
+    carried: Option<Entity<CarriedLayer>>,
     pub(in crate::shell) overlay_layer: Option<Entity<OverlayLayer>>,
     /// The launcher screens (the console only).
     launcher: Option<Entity<LauncherLayer>>,
@@ -137,8 +139,12 @@ impl WindowRoot {
         let voice = cx.new(|cx| Voice::new(window, cx));
         let panes = {
             let (app, root, this) = (app.clone(), focus.clone(), cx.weak_entity());
-            cx.new(|cx| PaneLayer::new(app, key, kind, own, root, this, window, cx))
+            cx.new(|cx| PaneLayer::new(app, key, kind, own.clone(), root, this, window, cx))
         };
+        let carried = console.then(|| {
+            let (page, this) = (panes.read(cx).page.clone(), cx.weak_entity());
+            cx.new(|cx| CarriedLayer::new(&app, key, &own, page, this, window, cx))
+        });
         let subscriptions = [
             // a switch to this window is timed to the frame that shows it
             // (`Windows` hears the activation too: the front, the hold)
@@ -168,6 +174,7 @@ impl WindowRoot {
             account: app.account.clone(),
             chrome,
             panes,
+            carried,
             overlay_layer,
             launcher,
             opening,
@@ -474,8 +481,14 @@ impl Render for WindowRoot {
                     ),
                     (false, false) => (console.flex_col(), seat.min_h_0().w_full()),
                 };
+                let pointer = match &self.carried {
+                    Some(carried) => crate::render::pointer::with_a_hand(carried.read(cx).hand()),
+                    None => crate::render::pointer::Layer.into_element(),
+                };
+                let carried = (self.carried.clone())
+                    .map(|carried| deferred(carried).with_priority(HOST_BAND + 4));
                 console
-                    .child(crate::render::pointer::Layer)
+                    .child(pointer)
                     .children(chrome)
                     // the panes: a layer of their own, measuring the desk they sit on
                     .child(seat.child(under(desk)))
@@ -486,6 +499,7 @@ impl Render for WindowRoot {
                             .map(|dot| deferred(dot).with_priority(HOST_BAND - 1)),
                     )
                     .children(opening.map(|opening| deferred(opening).with_priority(HOST_BAND - 1)))
+                    .children(carried)
                     .into_any_element()
             }
         };

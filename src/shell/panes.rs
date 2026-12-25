@@ -38,6 +38,14 @@ pub(in crate::shell) fn label(
     )
 }
 
+/// The key that keeps a menu's pick, as this machine's keyboards name it.
+pub(super) fn keep_key() -> &'static str {
+    match super::keys::mac_labels() {
+        true => "Return",
+        false => "Enter",
+    }
+}
+
 impl WindowRoot {
     pub(super) fn pane_message(
         &mut self,
@@ -57,6 +65,12 @@ impl WindowRoot {
                 let at = at.or_else(|| {
                     let layout = self.layout(cx);
                     let pane = layout.panes.get(index);
+                    let in_a_split = layout.stands_alone() == Some(false);
+                    let frame = layout.frame(index).filter(|_| in_a_split);
+                    let frame = frame.map(|frame| layout::Frame {
+                        y: frame.y + layout.over,
+                        ..frame
+                    });
                     let drawn = self.drawn.read(cx).get();
                     let inset = super::layers::chrome_inset(
                         drawn.layout,
@@ -66,7 +80,7 @@ impl WindowRoot {
                         window.bounds(),
                         window.zoom(),
                         inset,
-                        pane.and_then(|pane| pane.frame),
+                        frame,
                         window.display(cx).map(|display| display.bounds()),
                         pane.map_or(super::windows::POPOUT_MIN, |pane| {
                             super::windows::popout_min(&network, pane.program)
@@ -109,5 +123,27 @@ impl WindowRoot {
         cx: &mut Context<Self>,
     ) {
         self.pane_message(PaneMessage::Open(program), window, cx);
+    }
+
+    /// The window with the keys, while the desk's own keys are heard.
+    fn desk_pane(&self, cx: &gpui_kit::App) -> Option<usize> {
+        self.layout(cx).front().filter(|_| self.desk_keys(cx))
+    }
+
+    pub(super) fn pane_alone(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(index) = self.desk_pane(cx) {
+            self.pane_message(PaneMessage::Alone(index), window, cx);
+        }
+    }
+
+    pub(super) fn pane_to_side(
+        &mut self,
+        side: layout::Side,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.desk_pane(cx).is_some() {
+            self.pane_message(PaneMessage::Side(side), window, cx);
+        }
     }
 }

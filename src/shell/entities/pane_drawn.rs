@@ -2,14 +2,14 @@
 //! words (`StripDrawn`), where a title says more than the program's own name (`beside`), and the link it shows.
 //! One set per pane, made the first time a pane's views ask and let go once the pane leaves the desk.
 use super::{Desk, Notifications, Prefs, Rail, Slice};
-use crate::shell::{WindowKind, pane_hold, panes};
+use crate::shell::{WindowKind, panes};
 use crate::ui::layout::Frame;
 use ducktape_host::locale::Words;
 use ducktape_host::session::{Derived, Reads, Trails};
 use gpui_kit::{App, AppContext as _, Context, Entity, Subscription};
 use std::collections::BTreeMap;
 
-/// A pane's place on its desk, its frame's words and the ink its frame is drawn in.
+/// A pane's place on its desk, its words and the ink it is drawn in.
 #[derive(Clone, Default, PartialEq)]
 pub(crate) struct PaneDrawn {
     pub(crate) here: bool,
@@ -17,26 +17,35 @@ pub(crate) struct PaneDrawn {
     pub(crate) program: &'static str,
     pub(crate) title: Option<String>,
     pub(crate) label: Words,
-    pub(crate) hold_words: ducktape_host::locale::Words,
     pub(crate) frame: Option<Frame>,
-    pub(crate) focused: bool,
-    pub(crate) multi: bool,
     pub(crate) on_desk: bool,
-    pub(crate) filled: bool,
-    pub(crate) held: bool,
     pub(crate) strip_grows: bool,
     pub(crate) dark: bool,
 }
 
-/// What a pane's title strip shows: never its frame, so a drag leaves it still.
+/// A place of a split that shows one of them at a time, by the pane it shows.
+#[derive(Clone, PartialEq)]
+pub(crate) struct TabDrawn {
+    pub(crate) index: usize,
+    pub(crate) instance: u64,
+    pub(crate) program: &'static str,
+    pub(crate) label: Words,
+    pub(crate) title: Option<String>,
+}
+
+/// What a pane's title strip shows: never its frame, so a line dragged leaves it still. `alone` is the pane
+/// shown alone on a desk that is split, none where nothing else would show; `tabs` are the places of a split
+/// that shows one of them at a time, its own among them, none where the desk shows them all.
 #[derive(Clone, Default, PartialEq)]
 pub(crate) struct StripDrawn {
     pub(crate) here: bool,
     pub(crate) index: usize,
+    pub(crate) instance: u64,
     pub(crate) focused: bool,
     pub(crate) leads_back: bool,
     pub(crate) on_desk: bool,
-    pub(crate) filled: bool,
+    pub(crate) alone: Option<bool>,
+    pub(crate) tabs: Vec<TabDrawn>,
     pub(crate) title: Option<String>,
     pub(crate) within: Vec<String>,
     pub(crate) program: &'static str,
@@ -124,20 +133,14 @@ impl PaneSources {
         let rows = reads.read(&self.rail).rows();
         let t = ducktape_host::locale::read(reads);
         let label = panes::label(rows, pane.program, t);
-        let on_desk = self.kind == WindowKind::Console && pane.frame.is_some();
         PaneDrawn {
             here: true,
             index,
             program: pane.program,
             title: beside(&label, &[], pane.title.as_ref()),
             label,
-            hold_words: pane_hold::hold_words(rows, pane.program, t),
-            frame: pane.frame,
-            focused: layout.front() == Some(index),
-            multi: layout.panes.len() > 1,
-            on_desk,
-            filled: on_desk && layout.fills(index),
-            held: layout.held.is_some_and(|held| held.instance == instance),
+            frame: layout.frame(index),
+            on_desk: self.kind == WindowKind::Console,
             strip_grows: pane.is_view() && reads.read(&self.notifications).asking(pane.program),
             dark: reads.read(&self.prefs).get().dark(),
         }
@@ -154,22 +157,36 @@ impl PaneSources {
         };
         let pane = &layout.panes[index];
         let prefs = reads.read(&self.prefs).get();
-        let on_desk = self.kind == WindowKind::Console && pane.frame.is_some();
+        let on_desk = self.kind == WindowKind::Console;
         let within = (reads.read(&self.trails))
             .within(pane.program, pane.item.as_deref().unwrap_or_default())
             .to_vec();
-        let label = panes::label(
-            reads.read(&self.rail).rows(),
-            pane.program,
-            ducktape_host::locale::read(reads),
-        );
+        let label = |program| {
+            let rows = reads.read(&self.rail).rows();
+            panes::label(rows, program, ducktape_host::locale::read(reads))
+        };
+        let tab = |index: usize| {
+            let pane = &layout.panes[index];
+            let label = label(pane.program);
+            TabDrawn {
+                index,
+                instance: pane.instance,
+                program: pane.program,
+                title: beside(&label, &[], pane.title.as_ref()),
+                label,
+            }
+        };
+        let tabs = layout.one_at_a_time().into_iter().map(tab).collect();
+        let label = label(pane.program);
         StripDrawn {
             here: true,
             index,
+            instance,
             focused: layout.front() == Some(index),
-            leads_back: layout.front() == Some(index) && reads.read(&self.desk).leads_back(),
+            leads_back: reads.read(&self.desk).leads_back_from(instance),
             on_desk,
-            filled: on_desk && layout.fills(index),
+            alone: layout.stands_alone().filter(|_| on_desk),
+            tabs,
             title: beside(&label, &within, pane.title.as_ref()),
             within,
             program: pane.program,

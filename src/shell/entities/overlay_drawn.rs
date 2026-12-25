@@ -1,7 +1,7 @@
 //! What one window's overlay layer draws, derived at the top: the dialog open over its desk, the
 //! states that dialog or page of Settings shows and no other's, and Spotlight's rows as
 //! `spotlight.rs` orders them, or Ask's networks. With none open it holds only the login question.
-use super::spotlight::{AskDrawn, AskNetwork, Mode, SpotlightState, row_networks};
+use super::spotlight::{Arranges, AskDrawn, AskNetwork, Mode, SpotlightState, row_networks};
 use super::{
     Account, Desk, Known, Net, Notifications, Overlay, Overlays, Prefs, Rail, Reached, Screen,
     Session, SettingsPage, Slice, Spot, SpotNetwork, SpotRow, Spotlight, Teardown, Windows, listed,
@@ -257,7 +257,7 @@ impl OverlaySources {
         }
         let windows = reads.read(&self.windows.upgrade()?);
         let arranges = self.kind == crate::shell::WindowKind::Console;
-        let framed = arranges && framed(reads.read(&self.desk).get());
+        let desk = arranges.then(|| Arranges::of(reads.read(&self.desk).get()));
         let known = reads.read(&self.known).get();
         let held = reads.read(&self.held_nets).get();
         let networks = spot_networks(windows, held, known, prefs, reads);
@@ -265,7 +265,7 @@ impl OverlaySources {
         let over = windows
             .spotlight_host(Some(self.key))
             .filter(|_| self.keeps_above);
-        let offered = offered_on(&networks, windows, prefs, over, framed, t);
+        let offered = offered_on(&networks, windows, prefs, over, desk.flatten(), t);
         let chain_in_front = windows.chain_in_front(reads);
         let mut rows = spotlight.found(offered, &prefs.spotlight_recent, &chain_in_front);
         let bodies = spotlight.bodies(&row_networks(&networks), &rows);
@@ -320,12 +320,12 @@ pub(crate) fn offered_on(
     windows: &Windows,
     prefs: &Prefs,
     keeps_above: Option<crate::shell::WindowKey>,
-    framed: bool,
+    desk: Option<Arranges>,
     t: ducktape_host::locale::Tongue,
 ) -> Vec<SpotRow> {
     let headless = prefs.layout_or_default() == crate::backend::Layout::Headless;
     let on_top = keeps_above.map(|key| (key, windows.on_top(key)));
-    listed(networks, t, headless, framed, on_top)
+    listed(networks, t, headless, desk, on_top)
 }
 
 pub(crate) fn spot_networks<'a>(
@@ -393,8 +393,4 @@ fn reached<'a>(
         without_an_account: account.standing() == Standing::NoAccount,
         held,
     }
-}
-
-pub(crate) fn framed(layout: &crate::ui::layout::Layout) -> bool {
-    layout.front_pane().is_some_and(|pane| pane.frame.is_some())
 }

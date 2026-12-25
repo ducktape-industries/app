@@ -14,7 +14,7 @@ dependencies = [
 [[package]]
 name = "access-contract"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=06901ec6a70c845503699af27e2bb3d27c6c922f#06901ec6a70c845503699af27e2bb3d27c6c922f"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=df800a568e2a9693ca7eac8bcd780b45e733de42#df800a568e2a9693ca7eac8bcd780b45e733de42"
 dependencies = [
  "abi",
  "borsh",
@@ -1184,7 +1184,7 @@ dependencies = [
 [[package]]
 name = "awaits-contract"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=06901ec6a70c845503699af27e2bb3d27c6c922f#06901ec6a70c845503699af27e2bb3d27c6c922f"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=df800a568e2a9693ca7eac8bcd780b45e733de42#df800a568e2a9693ca7eac8bcd780b45e733de42"
 dependencies = [
  "abi",
  "borsh",
@@ -1483,7 +1483,7 @@ dependencies = [
 [[package]]
 name = "blobs-contract"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=06901ec6a70c845503699af27e2bb3d27c6c922f#06901ec6a70c845503699af27e2bb3d27c6c922f"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=df800a568e2a9693ca7eac8bcd780b45e733de42#df800a568e2a9693ca7eac8bcd780b45e733de42"
 dependencies = [
  "blob",
  "program",
@@ -1932,7 +1932,7 @@ dependencies = [
 [[package]]
 name = "chat-contract"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=06901ec6a70c845503699af27e2bb3d27c6c922f#06901ec6a70c845503699af27e2bb3d27c6c922f"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=df800a568e2a9693ca7eac8bcd780b45e733de42#df800a568e2a9693ca7eac8bcd780b45e733de42"
 dependencies = [
  "abi",
  "borsh",
@@ -2639,7 +2639,7 @@ checksum = "3d52eff69cd5e647efe296129160853a42795992097e8af39800e1060caeea9b"
 [[package]]
 name = "conversations-contract"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=06901ec6a70c845503699af27e2bb3d27c6c922f#06901ec6a70c845503699af27e2bb3d27c6c922f"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=df800a568e2a9693ca7eac8bcd780b45e733de42#df800a568e2a9693ca7eac8bcd780b45e733de42"
 dependencies = [
  "abi",
  "borsh",
@@ -3224,7 +3224,7 @@ checksum = "a31eee39dddec8330830986fcd7625edb5a24ec90ea038215273bbc3adb08ac6"
 [[package]]
 name = "crosspond-contract"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=06901ec6a70c845503699af27e2bb3d27c6c922f#06901ec6a70c845503699af27e2bb3d27c6c922f"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=df800a568e2a9693ca7eac8bcd780b45e733de42#df800a568e2a9693ca7eac8bcd780b45e733de42"
 dependencies = [
  "abi",
  "awaits-contract",
@@ -3531,7 +3531,7 @@ dependencies = [
 [[package]]
 name = "describe"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=06901ec6a70c845503699af27e2bb3d27c6c922f#06901ec6a70c845503699af27e2bb3d27c6c922f"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=df800a568e2a9693ca7eac8bcd780b45e733de42#df800a568e2a9693ca7eac8bcd780b45e733de42"
 dependencies = [
  "abi",
  "borsh",
@@ -3542,7 +3542,7 @@ dependencies = [
 [[package]]
 name = "design"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=06901ec6a70c845503699af27e2bb3d27c6c922f#06901ec6a70c845503699af27e2bb3d27c6c922f"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=df800a568e2a9693ca7eac8bcd780b45e733de42#df800a568e2a9693ca7eac8bcd780b45e733de42"
 dependencies = [
  "abi",
  "identity-contract",
@@ -4503,7 +4503,7 @@ dependencies = [
 [[package]]
 name = "egress-contract"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=06901ec6a70c845503699af27e2bb3d27c6c922f#06901ec6a70c845503699af27e2bb3d27c6c922f"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=df800a568e2a9693ca7eac8bcd780b45e733de42#df800a568e2a9693ca7eac8bcd780b45e733de42"
 dependencies = [
  "abi",
  "borsh",
@@ -4780,7 +4780,7 @@ dependencies = [
 [[package]]
 name = "error"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=06901ec6a70c845503699af27e2bb3d27c6c922f#06901ec6a70c845503699af27e2bb3d27c6c922f"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=df800a568e2a9693ca7eac8bcd780b45e733de42#df800a568e2a9693ca7eac8bcd780b45e733de42"
 dependencies = [
  "borsh",
  "serde",
@@ -4946,7 +4946,7 @@ dependencies = [
 [[package]]
 name = "files-contract"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=06901ec6a70c845503699af27e2bb3d27c6c922f#06901ec6a70c845503699af27e2bb3d27c6c922f"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=df800a568e2a9693ca7eac8bcd780b45e733de42#df800a568e2a9693ca7eac8bcd780b45e733de42"
 dependencies = [
  "abi",
  "blob",
@@ -6724,7 +6724,7 @@ dependencies = [
 [[package]]
 name = "halo-contract"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=06901ec6a70c845503699af27e2bb3d27c6c922f#06901ec6a70c845503699af27e2bb3d27c6c922f"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=df800a568e2a9693ca7eac8bcd780b45e733de42#df800a568e2a9693ca7eac8bcd780b45e733de42"
 dependencies = [
  "abi",
  "borsh",
@@ -6735,7 +6735,7 @@ dependencies = [
 [[package]]
 name = "halo-extension-model-contract"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=06901ec6a70c845503699af27e2bb3d27c6c922f#06901ec6a70c845503699af27e2bb3d27c6c922f"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=df800a568e2a9693ca7eac8bcd780b45e733de42#df800a568e2a9693ca7eac8bcd780b45e733de42"
 dependencies = [
  "abi",
  "borsh",
@@ -6751,7 +6751,7 @@ dependencies = [
 [[package]]
 name = "halo-extension-rank-contract"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=06901ec6a70c845503699af27e2bb3d27c6c922f#06901ec6a70c845503699af27e2bb3d27c6c922f"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=df800a568e2a9693ca7eac8bcd780b45e733de42#df800a568e2a9693ca7eac8bcd780b45e733de42"
 dependencies = [
  "abi",
  "borsh",
@@ -6763,7 +6763,7 @@ dependencies = [
 [[package]]
 name = "halo-extension-transcripts-contract"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=06901ec6a70c845503699af27e2bb3d27c6c922f#06901ec6a70c845503699af27e2bb3d27c6c922f"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=df800a568e2a9693ca7eac8bcd780b45e733de42#df800a568e2a9693ca7eac8bcd780b45e733de42"
 dependencies = [
  "abi",
  "borsh",
@@ -6773,7 +6773,7 @@ dependencies = [
 [[package]]
 name = "halo-extension-workspace-contract"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=06901ec6a70c845503699af27e2bb3d27c6c922f#06901ec6a70c845503699af27e2bb3d27c6c922f"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=df800a568e2a9693ca7eac8bcd780b45e733de42#df800a568e2a9693ca7eac8bcd780b45e733de42"
 dependencies = [
  "abi",
  "borsh",
@@ -6846,7 +6846,7 @@ dependencies = [
 [[package]]
 name = "halo-queue"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=06901ec6a70c845503699af27e2bb3d27c6c922f#06901ec6a70c845503699af27e2bb3d27c6c922f"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=df800a568e2a9693ca7eac8bcd780b45e733de42#df800a568e2a9693ca7eac8bcd780b45e733de42"
 dependencies = [
  "abi",
  "awaits-contract",
@@ -6887,7 +6887,7 @@ dependencies = [
 [[package]]
 name = "harness-contract"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=06901ec6a70c845503699af27e2bb3d27c6c922f#06901ec6a70c845503699af27e2bb3d27c6c922f"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=df800a568e2a9693ca7eac8bcd780b45e733de42#df800a568e2a9693ca7eac8bcd780b45e733de42"
 dependencies = [
  "abi",
  "awaits-contract",
@@ -7485,7 +7485,7 @@ checksum = "3d3067d79b975e8844ca9eb072e16b31c3c1c36928edf9c6789548c524d0d954"
 [[package]]
 name = "identity"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=06901ec6a70c845503699af27e2bb3d27c6c922f#06901ec6a70c845503699af27e2bb3d27c6c922f"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=df800a568e2a9693ca7eac8bcd780b45e733de42#df800a568e2a9693ca7eac8bcd780b45e733de42"
 dependencies = [
  "abi",
  "access-contract",
@@ -7505,7 +7505,7 @@ dependencies = [
 [[package]]
 name = "identity-contract"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=06901ec6a70c845503699af27e2bb3d27c6c922f#06901ec6a70c845503699af27e2bb3d27c6c922f"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=df800a568e2a9693ca7eac8bcd780b45e733de42#df800a568e2a9693ca7eac8bcd780b45e733de42"
 dependencies = [
  "abi",
  "borsh",
@@ -8973,12 +8973,12 @@ dependencies = [
 [[package]]
 name = "mls-check"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=06901ec6a70c845503699af27e2bb3d27c6c922f#06901ec6a70c845503699af27e2bb3d27c6c922f"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=df800a568e2a9693ca7eac8bcd780b45e733de42#df800a568e2a9693ca7eac8bcd780b45e733de42"
 
 [[package]]
 name = "mls-groups"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=06901ec6a70c845503699af27e2bb3d27c6c922f#06901ec6a70c845503699af27e2bb3d27c6c922f"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=df800a568e2a9693ca7eac8bcd780b45e733de42#df800a568e2a9693ca7eac8bcd780b45e733de42"
 dependencies = [
  "abi",
  "borsh",
@@ -8993,7 +8993,7 @@ dependencies = [
 [[package]]
 name = "mls-keys"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=06901ec6a70c845503699af27e2bb3d27c6c922f#06901ec6a70c845503699af27e2bb3d27c6c922f"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=df800a568e2a9693ca7eac8bcd780b45e733de42#df800a568e2a9693ca7eac8bcd780b45e733de42"
 dependencies = [
  "abi",
  "borsh",
@@ -9006,7 +9006,7 @@ dependencies = [
 [[package]]
 name = "mls-member"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=06901ec6a70c845503699af27e2bb3d27c6c922f#06901ec6a70c845503699af27e2bb3d27c6c922f"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=df800a568e2a9693ca7eac8bcd780b45e733de42#df800a568e2a9693ca7eac8bcd780b45e733de42"
 dependencies = [
  "borsh",
  "chacha20poly1305 0.11.0",
@@ -9026,7 +9026,7 @@ dependencies = [
 [[package]]
 name = "mls-view"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=06901ec6a70c845503699af27e2bb3d27c6c922f#06901ec6a70c845503699af27e2bb3d27c6c922f"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=df800a568e2a9693ca7eac8bcd780b45e733de42#df800a568e2a9693ca7eac8bcd780b45e733de42"
 dependencies = [
  "borsh",
  "ducklink",
@@ -9043,7 +9043,7 @@ dependencies = [
 [[package]]
 name = "model-wire"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=06901ec6a70c845503699af27e2bb3d27c6c922f#06901ec6a70c845503699af27e2bb3d27c6c922f"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=df800a568e2a9693ca7eac8bcd780b45e733de42#df800a568e2a9693ca7eac8bcd780b45e733de42"
 dependencies = [
  "base64 0.22.1",
  "p256 0.14.0",
@@ -9067,7 +9067,7 @@ dependencies = [
 [[package]]
 name = "moves"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=06901ec6a70c845503699af27e2bb3d27c6c922f#06901ec6a70c845503699af27e2bb3d27c6c922f"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=df800a568e2a9693ca7eac8bcd780b45e733de42#df800a568e2a9693ca7eac8bcd780b45e733de42"
 dependencies = [
  "abi",
  "borsh",
@@ -9394,7 +9394,7 @@ dependencies = [
 [[package]]
 name = "notifications-contract"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=06901ec6a70c845503699af27e2bb3d27c6c922f#06901ec6a70c845503699af27e2bb3d27c6c922f"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=df800a568e2a9693ca7eac8bcd780b45e733de42#df800a568e2a9693ca7eac8bcd780b45e733de42"
 dependencies = [
  "abi",
  "borsh",
@@ -10290,7 +10290,7 @@ dependencies = [
 [[package]]
 name = "openmls"
 version = "0.9.2"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=06901ec6a70c845503699af27e2bb3d27c6c922f#06901ec6a70c845503699af27e2bb3d27c6c922f"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=df800a568e2a9693ca7eac8bcd780b45e733de42#df800a568e2a9693ca7eac8bcd780b45e733de42"
 dependencies = [
  "log",
  "openmls_libcrux_crypto",
@@ -10516,7 +10516,7 @@ dependencies = [
 [[package]]
 name = "ownership-contract"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=06901ec6a70c845503699af27e2bb3d27c6c922f#06901ec6a70c845503699af27e2bb3d27c6c922f"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=df800a568e2a9693ca7eac8bcd780b45e733de42#df800a568e2a9693ca7eac8bcd780b45e733de42"
 dependencies = [
  "abi",
  "access-contract",
@@ -10576,7 +10576,7 @@ dependencies = [
 [[package]]
 name = "pages-contract"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=06901ec6a70c845503699af27e2bb3d27c6c922f#06901ec6a70c845503699af27e2bb3d27c6c922f"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=df800a568e2a9693ca7eac8bcd780b45e733de42#df800a568e2a9693ca7eac8bcd780b45e733de42"
 dependencies = [
  "abi",
  "borsh",
@@ -11337,7 +11337,7 @@ dependencies = [
 [[package]]
 name = "program"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=06901ec6a70c845503699af27e2bb3d27c6c922f#06901ec6a70c845503699af27e2bb3d27c6c922f"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=df800a568e2a9693ca7eac8bcd780b45e733de42#df800a568e2a9693ca7eac8bcd780b45e733de42"
 dependencies = [
  "abi",
  "blob",
@@ -11367,7 +11367,7 @@ dependencies = [
 [[package]]
 name = "program-derive"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=06901ec6a70c845503699af27e2bb3d27c6c922f#06901ec6a70c845503699af27e2bb3d27c6c922f"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=df800a568e2a9693ca7eac8bcd780b45e733de42#df800a568e2a9693ca7eac8bcd780b45e733de42"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -11378,7 +11378,7 @@ dependencies = [
 [[package]]
 name = "programs"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=06901ec6a70c845503699af27e2bb3d27c6c922f#06901ec6a70c845503699af27e2bb3d27c6c922f"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=df800a568e2a9693ca7eac8bcd780b45e733de42#df800a568e2a9693ca7eac8bcd780b45e733de42"
 dependencies = [
  "abi",
  "access-contract",
@@ -11398,7 +11398,7 @@ dependencies = [
 [[package]]
 name = "programs-contract"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=06901ec6a70c845503699af27e2bb3d27c6c922f#06901ec6a70c845503699af27e2bb3d27c6c922f"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=df800a568e2a9693ca7eac8bcd780b45e733de42#df800a568e2a9693ca7eac8bcd780b45e733de42"
 dependencies = [
  "abi",
  "borsh",
@@ -11564,7 +11564,7 @@ dependencies = [
 [[package]]
 name = "push-contract"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=06901ec6a70c845503699af27e2bb3d27c6c922f#06901ec6a70c845503699af27e2bb3d27c6c922f"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=df800a568e2a9693ca7eac8bcd780b45e733de42#df800a568e2a9693ca7eac8bcd780b45e733de42"
 dependencies = [
  "abi",
  "base64 0.22.1",
@@ -11635,7 +11635,7 @@ dependencies = [
 [[package]]
 name = "quickchat-contract"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=06901ec6a70c845503699af27e2bb3d27c6c922f#06901ec6a70c845503699af27e2bb3d27c6c922f"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=df800a568e2a9693ca7eac8bcd780b45e733de42#df800a568e2a9693ca7eac8bcd780b45e733de42"
 dependencies = [
  "abi",
  "borsh",
@@ -12288,7 +12288,7 @@ dependencies = [
 [[package]]
 name = "rmp-serde"
 version = "1.3.1"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=06901ec6a70c845503699af27e2bb3d27c6c922f#06901ec6a70c845503699af27e2bb3d27c6c922f"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=df800a568e2a9693ca7eac8bcd780b45e733de42#df800a568e2a9693ca7eac8bcd780b45e733de42"
 dependencies = [
  "rmp",
  "serde",
@@ -12722,7 +12722,7 @@ dependencies = [
 [[package]]
 name = "scheduler-contract"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=06901ec6a70c845503699af27e2bb3d27c6c922f#06901ec6a70c845503699af27e2bb3d27c6c922f"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=df800a568e2a9693ca7eac8bcd780b45e733de42#df800a568e2a9693ca7eac8bcd780b45e733de42"
 dependencies = [
  "abi",
  "borsh",
@@ -12803,7 +12803,7 @@ checksum = "1c107b6f4780854c8b126e228ea8869f4d7b71260f962fefb57b996b8959ba6b"
 [[package]]
 name = "seal"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=06901ec6a70c845503699af27e2bb3d27c6c922f#06901ec6a70c845503699af27e2bb3d27c6c922f"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=df800a568e2a9693ca7eac8bcd780b45e733de42#df800a568e2a9693ca7eac8bcd780b45e733de42"
 dependencies = [
  "chacha20poly1305 0.11.0",
  "hkdf 0.12.4",
@@ -12815,7 +12815,7 @@ dependencies = [
 [[package]]
 name = "sealed-notice"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=06901ec6a70c845503699af27e2bb3d27c6c922f#06901ec6a70c845503699af27e2bb3d27c6c922f"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=df800a568e2a9693ca7eac8bcd780b45e733de42#df800a568e2a9693ca7eac8bcd780b45e733de42"
 dependencies = [
  "conversations-contract",
  "mls-check",
@@ -13144,7 +13144,7 @@ dependencies = [
 [[package]]
 name = "sessions-contract"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=06901ec6a70c845503699af27e2bb3d27c6c922f#06901ec6a70c845503699af27e2bb3d27c6c922f"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=df800a568e2a9693ca7eac8bcd780b45e733de42#df800a568e2a9693ca7eac8bcd780b45e733de42"
 dependencies = [
  "abi",
  "borsh",
@@ -13704,7 +13704,7 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 [[package]]
 name = "store"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=06901ec6a70c845503699af27e2bb3d27c6c922f#06901ec6a70c845503699af27e2bb3d27c6c922f"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=df800a568e2a9693ca7eac8bcd780b45e733de42#df800a568e2a9693ca7eac8bcd780b45e733de42"
 dependencies = [
  "abi",
  "borsh",
@@ -13861,7 +13861,7 @@ dependencies = [
 [[package]]
 name = "subscriptions-contract"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=06901ec6a70c845503699af27e2bb3d27c6c922f#06901ec6a70c845503699af27e2bb3d27c6c922f"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=df800a568e2a9693ca7eac8bcd780b45e733de42#df800a568e2a9693ca7eac8bcd780b45e733de42"
 dependencies = [
  "abi",
  "borsh",
@@ -13906,7 +13906,7 @@ dependencies = [
 [[package]]
 name = "symbols"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=06901ec6a70c845503699af27e2bb3d27c6c922f#06901ec6a70c845503699af27e2bb3d27c6c922f"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=df800a568e2a9693ca7eac8bcd780b45e733de42#df800a568e2a9693ca7eac8bcd780b45e733de42"
 
 [[package]]
 name = "symphonia"
@@ -14252,7 +14252,7 @@ dependencies = [
 [[package]]
 name = "text-reads"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=06901ec6a70c845503699af27e2bb3d27c6c922f#06901ec6a70c845503699af27e2bb3d27c6c922f"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=df800a568e2a9693ca7eac8bcd780b45e733de42#df800a568e2a9693ca7eac8bcd780b45e733de42"
 dependencies = [
  "aho-corasick",
  "borsh",
@@ -15221,7 +15221,7 @@ dependencies = [
 [[package]]
 name = "valset-contract"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=06901ec6a70c845503699af27e2bb3d27c6c922f#06901ec6a70c845503699af27e2bb3d27c6c922f"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=df800a568e2a9693ca7eac8bcd780b45e733de42#df800a568e2a9693ca7eac8bcd780b45e733de42"
 dependencies = [
  "abi",
  "borsh",
@@ -15245,12 +15245,12 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 [[package]]
 name = "view-abi"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=06901ec6a70c845503699af27e2bb3d27c6c922f#06901ec6a70c845503699af27e2bb3d27c6c922f"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=df800a568e2a9693ca7eac8bcd780b45e733de42#df800a568e2a9693ca7eac8bcd780b45e733de42"
 
 [[package]]
 name = "view-gpui"
 version = "0.3.10"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=06901ec6a70c845503699af27e2bb3d27c6c922f#06901ec6a70c845503699af27e2bb3d27c6c922f"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=df800a568e2a9693ca7eac8bcd780b45e733de42#df800a568e2a9693ca7eac8bcd780b45e733de42"
 dependencies = [
  "accesskit 0.24.1",
  "anyhow",
@@ -15274,7 +15274,7 @@ dependencies = [
 [[package]]
 name = "view-gpui-macros"
 version = "0.3.10"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=06901ec6a70c845503699af27e2bb3d27c6c922f#06901ec6a70c845503699af27e2bb3d27c6c922f"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=df800a568e2a9693ca7eac8bcd780b45e733de42#df800a568e2a9693ca7eac8bcd780b45e733de42"
 dependencies = [
  "heck 0.5.0",
  "proc-macro-crate",
@@ -15312,7 +15312,7 @@ dependencies = [
 [[package]]
 name = "view-wire"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=06901ec6a70c845503699af27e2bb3d27c6c922f#06901ec6a70c845503699af27e2bb3d27c6c922f"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=df800a568e2a9693ca7eac8bcd780b45e733de42#df800a568e2a9693ca7eac8bcd780b45e733de42"
 dependencies = [
  "borsh",
  "describe",
@@ -16838,7 +16838,7 @@ dependencies = [
 [[package]]
 name = "words"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=06901ec6a70c845503699af27e2bb3d27c6c922f#06901ec6a70c845503699af27e2bb3d27c6c922f"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=df800a568e2a9693ca7eac8bcd780b45e733de42#df800a568e2a9693ca7eac8bcd780b45e733de42"
 dependencies = [
  "store",
  "unicode-normalization",

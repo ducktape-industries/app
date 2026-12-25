@@ -667,11 +667,13 @@ pub(super) fn bar(
     handle: &(impl gpui_base::ScrollbarHandle + Clone),
     axis: gpui_base::ScrollbarAxis,
 ) -> gpui_base::Scrollbar {
-    gpui_base::Scrollbar::new(handle)
+    let bar = gpui_base::Scrollbar::new(handle)
         .axis(axis)
-        .id(host_id("scrollbar"))
-        .mode(match crate::contract::os().facts().touch_first {
-            true => gpui_base::ScrollbarMode::Scrolling,
-            false => gpui_base::ScrollbarMode::Always,
-        })
+        .id(host_id("scrollbar"));
+    match crate::contract::os().facts().touch_first {
+        true => bar.mode(gpui_base::ScrollbarMode::Scrolling),
+        false => {
+            (bar.mode(gpui_base::ScrollbarMode::Always)).on_track(super::pointer::keeps_its_track)
+        }
+    }
 }

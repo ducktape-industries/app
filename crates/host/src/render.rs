@@ -488,6 +488,7 @@ pub struct ViewTree {
     held_keys: Vec<interactivity::HeldKey>,
     long_pressed: Option<interactivity::Pressed>,
     tip_source: Option<pointer::TipSpec>,
+    lifts: Option<pointer::LiftSpec>,
 
     pictures: Arc<PictureBytes>,
     reader: Option<crate::runtime::pictures::PictureReader>,
@@ -661,6 +662,7 @@ impl ViewTree {
             held_keys: Vec::new(),
             long_pressed: None,
             tip_source: None,
+            lifts: None,
             sensors: HashMap::new(),
             placed,
             webs: Default::default(),
@@ -889,6 +891,7 @@ impl ViewTree {
         self.unseen |= self.is_drawn_unseen(node);
         let outer_pressed_at = self.pressed_at.take();
         let outer_tip_source = self.tip_source.take();
+        let outer_lifts = self.lifts.take();
         self.unselected |= node
             .interactivity()
             .and_then(|interactivity| interactivity.role)
@@ -932,6 +935,11 @@ impl ViewTree {
         };
         let element = match std::mem::replace(&mut self.tip_source, outer_tip_source) {
             Some(spec) => self.tipped(spec, entered_scope, place, element, cx),
+            None => element,
+        };
+        let lifts = std::mem::replace(&mut self.lifts, outer_lifts);
+        let element = match lifts.or_else(|| self.lifts_of(node)) {
+            Some(spec) => self.lifting(spec, entered_scope, place, element, cx),
             None => element,
         };
         let element = self.marked(node, entered_scope, place, element, cx);

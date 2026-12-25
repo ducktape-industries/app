@@ -150,10 +150,12 @@ programs and then moves the pin here.
   With one, Back is the window's and returns there. With none there is nowhere
   to return to, and the view leaves its pages one by one down to its root.
   On the phone what a view has open over itself shuts first, as its root then
-  hears Back (`on_back`). A frame the view holds as part of its own screen
-  (`body`) is asked before the view is, so a sheet open in a room's messages
-  shuts and the room stays. A frame under a sheet or a dialog of the view's is not
-  asked, one inside it is (`Seat::back_goes_to`).
+  hears Back (`on_back`). On a desk, Back and Forward go through the visits of
+  the place that has the keys and no other's, so they never take them to the pane
+  beside it (`History::stand_among`). A frame the view holds as part of its own
+  screen (`body`) is asked before the view is, so a sheet open in a room's
+  messages shuts and the room stays. A frame under a sheet or a dialog of the
+  view's is not asked, one inside it is (`Seat::back_goes_to`).
 - **Host and view runner.** `crates/view-runner` is the contract between the
   host and whatever runs a view's code (wasmtime, JavaScriptCore, the page's
   WebAssembly); its README holds the rules every runner keeps.
@@ -378,10 +380,36 @@ gives every view a window of its own. A phone holds one network, so changing it
 there leaves the one before: its views close, its node is let go and its programs
 stop (`Net::leave`).
 
-A pane nobody sees is not drawn, and nothing else of it stops. Where one pane
-fills the desk (`Layout::covered`), and in a desk or a window that shows
-nothing, the others keep their view, hear and tell what they do in front (their
-title and place, notices, what a widget command asks), and their trees are let
+What is open on a console fills the desk, or shares it. The desk is a tree
+(`src/ui/layout/split.rs`): each branch divides its room side by side or one
+over another, and each leaf is a place, holding every pane opened in it and
+showing one. So no pane stands over another or moves about freely, a line between
+two is moved or pressed twice to make them even, and closing a pane shows what was open
+in its place, or gives its room to the neighbours. A view says how narrow it can
+be used (its `MIN_WINDOW_WIDTH`), and its pane is never narrower (`Pane::least`):
+the ones beside it make room, and a side is taken only where all of them still
+have what they need. A desk too small for its places, or
+one pane of it shown alone, shows the one with the keys, and the others are tabs
+in its strip (`Layout::one_at_a_time`) until it shows them all again.
+
+Whatever the network names is carried to a side of the desk the same way, wherever it
+is shown. A node of a view says the address it stands for
+(`Interactivity.resource`), and words say it with the link they are marked by;
+the app says it of its own tabs, tiles and rows. That address is all that
+crosses. The window's hand (`crates/host/src/render/pointer/carry.rs`) lifts it,
+`Layout::offer` says where it may land, `CarriedLayer`
+(`src/shell/layers/carried.rs`) draws that from the moment it is lifted, and
+letting it go opens it there (`Layout::open_at`). The place shown is the place it
+takes, whatever is open already: a pane of it in sight stays and a second opens, and
+one that lay under another is brought out. No view learns that a desk
+is shared and the app never learns which program a row is of, so a program
+written later is carried with nothing added here. Only a window that takes what is carried
+has a hand: a phone, a pop-out and a window of its own have none.
+
+A pane nobody sees is not drawn, and nothing else of it stops. Beneath the one its
+place shows, behind one shown alone (`Layout::covered`), and in a desk or a window
+that shows nothing, a pane keeps its view, hears and tells what it does in front (its
+title and place, notices, what a widget command asks), and its trees are let
 be: the newest stays with the view, and the seat takes it in as the pane comes
 into sight (`Seat::rests`), with nothing read again. A view that reads
 `Event::Drawn` is told it rests with the next thing it hears, makes no tree
@@ -390,10 +418,7 @@ them. Two things take a tree in all the same: a widget command, which may name
 a part only the newer tree has, and a device, a track, a sound or a page in the
 pane or a frame in it, or a voice call in that frame, from the tree that places
 it until the one that ends it. What is heard or sent opens as that tree arrives
-(`ViewTree::run_placed`), not as it is drawn. Where no pane fills the desk
-every window on it is drawn, under others or not; one wholly under others is
-told only that nobody sees it (`Layout::beneath`, `host.visible`), since what
-came into it is not read yet.
+(`ViewTree::run_placed`), not as it is drawn.
 
 A notice is of one network, from the program that posts it to the row a person
 reads, and carries that network's chain (`Notice::chain`). Whatever raises, files,

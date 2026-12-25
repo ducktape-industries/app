@@ -39,6 +39,14 @@ macro_rules! engine {
     };
 }
 
+impl Engine {
+    /// The character whose place is nearest `at` as the text is laid out.
+    pub(super) fn character_at(&self, at: Point<Pixels>, cx: &App) -> usize {
+        let (character, _) = engine!(self, |state| state.read(cx).index_for_mouse_position(at));
+        character
+    }
+}
+
 #[derive(Clone)]
 pub(super) enum Contract {
     Line(Entity<TextInput<gpui_kit::base::input::InputMode>>),
@@ -418,6 +426,8 @@ impl ViewTree {
             }
         }
         let engine = field.engine.clone();
+        self.lifts =
+            pointer::LiftSpec::links(value, marks, || pointer::Laid::Field(engine.clone()));
         field.look = Some(FieldLook {
             style: style.clone(),
             disabled: options.disabled,

@@ -318,6 +318,7 @@ mod alone;
 mod asks;
 mod axis_lock;
 mod boundary;
+mod carried;
 mod code;
 mod consumed_keys;
 mod detents;

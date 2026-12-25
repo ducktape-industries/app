@@ -14,6 +14,7 @@ const MOST_SIDE: f32 = 8192.;
 
 static SOURCE_KEYS: LazyLock<RandomState> = LazyLock::new(RandomState::new);
 
+#[derive(Clone)]
 pub(super) enum GlyphSource {
     Data(Arc<[u8]>),
     Asset(SharedString),

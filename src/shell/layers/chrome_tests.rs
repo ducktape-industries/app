@@ -226,13 +226,10 @@ fn the_apps_own_window_stays_over_why_no_program_is_read(cx: &mut TestAppContext
 }
 
 #[gpui_kit::test]
-fn the_apps_own_window_behind_a_filled_program_is_shown_while_no_program_is_read(
-    cx: &mut TestAppContext,
-) {
+fn the_apps_own_window_behind_a_program_is_shown_while_no_program_is_read(cx: &mut TestAppContext) {
     let (app, _, view, mut native) = console(cx);
     open_help(&app, &mut native);
     pane(&view, PaneMessage::Focus(0), &mut native);
-    pane(&view, PaneMessage::Fill, &mut native);
     assert!(!drawn_pane(1, &mut native), "the program fills the desk");
     listed(&app, Roster::unlisted("no route"), &mut native);
     assert!(drawn_pane(1, &mut native), "a pane nobody sees covers Help");
@@ -337,14 +334,14 @@ fn a_node_away_is_said_beside_its_dot_and_only_where_the_desk_does_not_say_it(
     );
 }
 
-/// A pane dragged to a new frame (the pointer's move on a held title)
-/// moves the desk (`Desk::set_frame`, one notify) and nothing else:
-/// nothing the chrome reads, so the bar stays cached. The press draws the
-/// chrome once (gpui's `div` calls `window.refresh()` for a pending click,
-/// and again on the release that clears its active state); the frames
-/// between them are the drag's, and the move is measured alone.
+/// The line between two panes moves the desk (`Desk::move_line`, one notify)
+/// as the pointer pulls it, and nothing the chrome reads, so the bar stays
+/// cached. The press draws the chrome once (gpui's `div` calls
+/// `window.refresh()` for a pending click, and again on the release that
+/// clears its active state); the frames between them are the drag's, and the
+/// move is measured alone.
 #[gpui_kit::test]
-fn a_drag_frame_moves_the_desk_once_and_leaves_the_chrome_cached(cx: &mut TestAppContext) {
+fn a_line_pulled_moves_the_desk_once_and_leaves_the_chrome_cached(cx: &mut TestAppContext) {
     use crate::shell::layers;
     use gpui_kit::{MouseButton, MouseDownEvent, MouseMoveEvent, PlatformInput};
     const PROGRAM: &str = "chrome-drag-view";
@@ -352,23 +349,29 @@ fn a_drag_frame_moves_the_desk_once_and_leaves_the_chrome_cached(cx: &mut TestAp
     let (app, key, view, mut native) = console(cx);
     crate::runtime::seat_for_test(&app.net.network, PROGRAM, 400);
     pane(&view, PaneMessage::Select(PROGRAM), &mut native);
+    pane(&view, PaneMessage::Another(PROGRAM), &mut native);
+    pane(
+        &view,
+        PaneMessage::Side(crate::ui::layout::Side::Right),
+        &mut native,
+    );
     for _ in 0..3 {
         frame(&mut native);
     }
-    let mut moved = native
-        .update(|_, cx| view.read(cx).layout(cx).panes[0].frame)
-        .expect("the pane has no frame");
-    let title = gpui_kit::point(px(moved.x + 100.), px(layers::BAR + moved.y + 15.));
-    let to = gpui_kit::point(title.x + px(40.), title.y + px(30.));
-    moved.x += 40.;
-    moved.y += 30.;
+    let line = |native: &mut VisualTestContext| {
+        native.update(|_, cx| view.read(cx).layout(cx).lines()[0].at)
+    };
+    let stood = line(&mut native);
+    let taken = gpui_kit::point(
+        px(layers::NETWORK_RAIL + stood.x),
+        px(layers::BAR + stood.h / 2.),
+    );
+    let to = gpui_kit::point(taken.x + px(40.), taken.y + px(30.));
     let desk = native.update(|_, cx| view.read(cx).desk.clone());
-    // the press takes hold of the title (and draws the chrome once, as any
-    // press does: gpui's `div` refreshes the window for the pending click)
     native.update(|window, cx| {
         window.dispatch_event(
             PlatformInput::MouseDown(MouseDownEvent {
-                position: title,
+                position: taken,
                 button: MouseButton::Left,
                 modifiers: Default::default(),
                 click_count: 1,
@@ -381,7 +384,6 @@ fn a_drag_frame_moves_the_desk_once_and_leaves_the_chrome_cached(cx: &mut TestAp
     frame(&mut native);
     let chrome = window_count(key, "renders.chrome");
     let (told, _told) = crate::shell::entities::tests::notifies(&desk, &mut native);
-    // the pointer's move, as `pane_drag::follow` lands it
     native.update(|window, cx| {
         window.dispatch_event(
             PlatformInput::MouseMove(MouseMoveEvent {
@@ -394,13 +396,16 @@ fn a_drag_frame_moves_the_desk_once_and_leaves_the_chrome_cached(cx: &mut TestAp
     });
     native.run_until_parked();
     frame(&mut native);
-    let frame_now = native.update(|_, cx| view.read(cx).layout(cx).panes[0].frame);
-    assert_eq!(frame_now, Some(moved), "the drag never landed");
+    assert_eq!(
+        line(&mut native).x,
+        stood.x + 40.,
+        "the line never followed the pointer"
+    );
     assert_eq!(told.get(), 1, "the desk notified other than once");
     assert_eq!(
         window_count(key, "renders.chrome"),
         chrome,
-        "a drag frame drew the chrome"
+        "a pulled line drew the chrome"
     );
 }
 

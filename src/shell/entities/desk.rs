@@ -1,12 +1,12 @@
-//! One window's panes: which program is where, their frames on the desk,
-//! their stacking, which is in front, which the keyboard holds
-//! (`ui::layout::Layout`). Its layers observe it; its methods are its one
+//! One window's panes: which program is where, the places the desk is split
+//! between and which pane has the keys (`ui::layout::Layout`), and the visits
+//! Back walks, each place's its own. Its layers observe it; its methods are its one
 //! writer, each a compared edit of the layout (`Slice::edit`), so a move
 //! that changes nothing notifies nobody. What crosses windows (a pane
 //! popped out or back in, a pop-out closing with its pane) is `Windows`'.
 use super::{Rail, Slice};
 use crate::runtime::Network;
-use crate::ui::layout::{Frame, Layout, Pane, PaneMessage, Seat, Side};
+use crate::ui::layout::{Landing, Layout, Pane, PaneMessage, Seat, Side};
 use ducktape_host::history::{Arrival, History, Return, Stood};
 use ducktape_host::session::TextSize;
 use gpui_kit::{Context, Entity};
@@ -59,16 +59,24 @@ impl Desk {
         );
     }
 
-    pub(crate) fn network(&self) -> &Arc<Network> {
-        &self.network
-    }
-
-    pub(crate) fn leads_back(&self) -> bool {
-        self.history.leads_back()
+    /// Whether Back leads somewhere from the pane, in its own place.
+    pub(crate) fn leads_back_from(&self, instance: u64) -> bool {
+        self.history.leads_back_among(self.place_of(instance))
     }
 
     pub(crate) fn before(&self, instance: u64) -> bool {
-        self.history.before(instance).unwrap_or_default()
+        let place = self.place_of(instance);
+        self.history
+            .before_among(instance, place)
+            .unwrap_or_default()
+    }
+
+    fn place_of(&self, instance: u64) -> &[u64] {
+        self.layout
+            .get()
+            .split()
+            .place(instance)
+            .unwrap_or_default()
     }
 }
 
@@ -86,57 +94,65 @@ impl std::ops::DerefMut for Desk {
     }
 }
 
+/// The pane with the keys and the place it is in: what the visits go by.
+#[derive(PartialEq)]
+struct Standing {
+    panes: usize,
+    front: Option<u64>,
+    place: Vec<u64>,
+}
+
 fn timed() -> Option<crate::perf::Timer> {
     crate::perf::time(crate::perf::Key::Shell, "reducer.pane")
 }
 
 impl Desk {
-    fn moved(&mut self, edit: impl FnOnce(&mut Layout, &Network), cx: &mut Context<Self>) -> bool {
+    fn moved(&mut self, edit: impl FnOnce(&mut Layout), cx: &mut Context<Self>) -> bool {
         self.arrived(Arrival::Front, edit, cx)
     }
 
     fn arrived(
         &mut self,
         arrival: Arrival,
-        edit: impl FnOnce(&mut Layout, &Network),
+        edit: impl FnOnce(&mut Layout),
         cx: &mut Context<Self>,
     ) -> bool {
         let _timed = timed();
+        let before = self.standing();
         let network = &self.network;
-        let panes_before = self.pane_instances();
         let changed = self.layout.edit(
             |layout| {
                 layout.initialized = true;
-                edit(layout, network);
+                edit(layout);
                 layout.settle(network);
             },
             cx,
         );
-        self.visit_the_front(arrival, panes_before, cx);
+        self.visit_the_front(arrival, before, cx);
         changed
     }
 
-    fn pane_instances(&self) -> (usize, Option<u64>) {
+    fn standing(&self) -> Standing {
         let layout = self.layout.get();
         let front = layout.panes.get(layout.focused()).map(|pane| pane.instance);
-        (layout.panes.len(), front)
+        Standing {
+            panes: layout.panes.len(),
+            front,
+            place: front.map_or(Vec::new(), |front| self.place_of(front).to_vec()),
+        }
     }
 
-    fn visit_the_front(
-        &mut self,
-        arrival: Arrival,
-        panes_before: (usize, Option<u64>),
-        cx: &mut Context<Self>,
-    ) {
-        let panes = self.pane_instances();
-        if panes == panes_before {
+    fn visit_the_front(&mut self, arrival: Arrival, before: Standing, cx: &mut Context<Self>) {
+        let stands = self.standing();
+        if stands == before {
             return;
         }
         let led_back = self.history.leads_back();
         let layout = self.layout.get();
         self.history
             .retain(|seat| layout.panes.iter().any(|pane| pane.instance == seat));
-        if let Some(front) = panes.1 {
+        if let Some(front) = stands.front {
+            self.history.stand_among(&stands.place);
             self.history.arrive(front, arrival);
         }
         if led_back != self.history.leads_back() {
@@ -198,16 +214,16 @@ impl Desk {
             let stood = self.history.stood();
             ducktape_host::runtime::return_to(&self.network, program, seat, place, stood);
         }
-        self.moved(|layout, _| _ = layout.focus(index), cx);
+        self.moved(|layout| _ = layout.focus(index), cx);
         cx.notify();
     }
 
     pub(crate) fn select(&mut self, program: &'static str, cx: &mut Context<Self>) {
-        self.moved(|layout, _| _ = layout.select(program), cx);
+        self.moved(|layout| _ = layout.select(program), cx);
     }
 
     pub(crate) fn open(&mut self, program: &'static str, seat: Seat, cx: &mut Context<Self>) {
-        self.moved(|layout, _| _ = layout.open(program, seat), cx);
+        self.moved(|layout| _ = layout.open(program, seat), cx);
     }
 
     pub(crate) fn open_for_link(
@@ -216,19 +232,15 @@ impl Desk {
         seat: Seat,
         cx: &mut Context<Self>,
     ) {
-        self.arrived(
-            Arrival::Link,
-            |layout, _| _ = layout.open(program, seat),
-            cx,
-        );
+        self.arrived(Arrival::Link, |layout| _ = layout.open(program, seat), cx);
     }
 
     pub(crate) fn focus_for_link(&mut self, index: usize, cx: &mut Context<Self>) {
-        self.arrived(Arrival::Link, |layout, _| _ = layout.focus(index), cx);
+        self.arrived(Arrival::Link, |layout| _ = layout.focus(index), cx);
     }
 
-    pub(crate) fn split(&mut self, program: &'static str, cx: &mut Context<Self>) {
-        self.moved(|layout, _| layout.split(program), cx);
+    pub(crate) fn another(&mut self, program: &'static str, cx: &mut Context<Self>) {
+        self.moved(|layout| layout.another(program), cx);
     }
 
     pub(crate) fn open_beside(
@@ -237,7 +249,7 @@ impl Desk {
         showing: String,
         cx: &mut Context<Self>,
     ) {
-        self.moved(|layout, _| layout.open_beside(program, showing), cx);
+        self.moved(|layout| layout.open_beside(program, showing), cx);
     }
 
     pub(crate) fn open_new(
@@ -256,7 +268,7 @@ impl Desk {
         };
         self.arrived(
             front_arrival,
-            |layout, _| opened = layout.open_new(program, opened_for, beside, in_front),
+            |layout| opened = layout.open_new(program, opened_for, beside, in_front),
             cx,
         );
         let is_handed_a_route_behind = front_arrival != arrival;
@@ -266,18 +278,39 @@ impl Desk {
         opened
     }
 
+    pub(crate) fn open_at(
+        &mut self,
+        program: &'static str,
+        opened_for: Option<String>,
+        landing: Landing,
+        arrival: Arrival,
+        cx: &mut Context<Self>,
+    ) -> u64 {
+        let mut opened = 0;
+        self.arrived(
+            arrival,
+            |layout| opened = layout.open_at(program, opened_for, landing),
+            cx,
+        );
+        opened
+    }
+
+    pub(crate) fn put(&mut self, index: usize, landing: Landing, cx: &mut Context<Self>) {
+        self.moved(|layout| layout.put(index, landing), cx);
+    }
+
     pub(crate) fn focus(&mut self, index: usize, cx: &mut Context<Self>) {
-        self.moved(|layout, _| _ = layout.focus(index), cx);
+        self.moved(|layout| _ = layout.focus(index), cx);
     }
 
     pub(crate) fn close(&mut self, index: usize, cx: &mut Context<Self>) -> Option<Pane> {
         let mut taken = None;
-        self.moved(|layout, _| taken = layout.close(index), cx);
+        self.moved(|layout| taken = layout.close(index), cx);
         taken
     }
 
     pub(crate) fn popin(&mut self, pane: Pane, arrival: Arrival, cx: &mut Context<Self>) {
-        self.arrived(arrival, |layout, _| layout.popin(pane), cx);
+        self.arrived(arrival, |layout| layout.popin(pane), cx);
     }
 
     pub(crate) fn take_out(&mut self, index: usize, cx: &mut Context<Self>) -> Option<Crossing> {
@@ -297,44 +330,31 @@ impl Desk {
     }
 
     pub(crate) fn cycle(&mut self, forward: bool, cx: &mut Context<Self>) {
-        self.moved(|layout, _| _ = layout.cycle(forward), cx);
+        self.moved(|layout| _ = layout.cycle(forward), cx);
     }
 
-    pub(crate) fn fill(&mut self, cx: &mut Context<Self>) {
-        self.moved(|layout, _| layout.toggle_fill(), cx);
+    pub(crate) fn toggle_alone(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.moved(|layout| layout.toggle_alone(index), cx);
     }
 
-    pub(crate) fn snap(&mut self, side: Side, cx: &mut Context<Self>) {
-        self.moved(|layout, network| layout.snap(side, network), cx);
+    pub(crate) fn toggle_the_front_alone(&mut self, cx: &mut Context<Self>) {
+        if let Some(front) = self.get().front() {
+            self.toggle_alone(front, cx);
+        }
     }
 
-    pub(crate) fn set_frame(&mut self, index: usize, frame: Frame, cx: &mut Context<Self>) {
-        self.moved(
-            |layout, network| {
-                let desk = layout.desk();
-                layout.set_frame(index, frame, desk, network);
-            },
-            cx,
-        );
+    pub(crate) fn split_to(&mut self, side: Side, cx: &mut Context<Self>) {
+        self.moved(|layout| layout.split_to(side), cx);
     }
 
-    pub(crate) fn hold(&mut self, index: usize, cx: &mut Context<Self>) {
-        self.moved(|layout, _| layout.hold(index), cx);
-    }
-
-    pub(crate) fn release(&mut self, keep: bool, cx: &mut Context<Self>) {
-        self.moved(
-            |layout, network| {
-                let desk = layout.desk();
-                layout.release(keep, desk, network);
-            },
-            cx,
-        );
-    }
-
-    pub(crate) fn drop_hold(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn move_line(&mut self, line: usize, at: f32, cx: &mut Context<Self>) {
         let _timed = timed();
-        self.edit(|layout| layout.held = None, cx);
+        self.edit(|layout| layout.move_line(line, at), cx);
+    }
+
+    pub(crate) fn even_out(&mut self, line: usize, cx: &mut Context<Self>) {
+        let _timed = timed();
+        self.edit(|layout| layout.even_out(line), cx);
     }
 
     pub(crate) fn settle(&mut self, cx: &mut Context<Self>) {
@@ -374,13 +394,11 @@ impl Desk {
             self.history.hand_behind(pane.instance);
         }
         self.moved(
-            |layout, _| {
+            |layout| {
                 let opened = std::mem::replace(layout, kept);
                 layout.set_unread(opened.unread());
                 layout.over = opened.over;
-                if let Some(desk) = opened.desk {
-                    layout.measure(desk);
-                }
+                layout.desk = opened.desk.or(layout.desk);
                 for pane in opened.panes {
                     layout.popin(pane);
                 }
@@ -391,14 +409,7 @@ impl Desk {
 
     pub(crate) fn resize(&mut self, desk: (f32, f32), cx: &mut Context<Self>) {
         let _timed = timed();
-        let network = &self.network;
-        self.layout.edit(
-            |layout| {
-                layout.measure(desk);
-                layout.settle(network);
-            },
-            cx,
-        );
+        self.edit(|layout| layout.desk = Some(desk), cx);
     }
 
     pub(crate) fn stand_over(&mut self, over: f32, cx: &mut Context<Self>) {
@@ -409,7 +420,7 @@ impl Desk {
         if self.get().initialized {
             return;
         }
-        self.moved(|layout, _| _ = layout.select(program), cx);
+        self.moved(|layout| _ = layout.select(program), cx);
     }
 
     pub(crate) fn clear(&mut self, cx: &mut Context<Self>) {
@@ -427,14 +438,12 @@ impl Desk {
             PaneMessage::Open(program) => self.open(program, Seat::Any, cx),
             PaneMessage::Back => self.back(cx),
             PaneMessage::Forward => self.forward(cx),
-            PaneMessage::Split(program) => self.split(program, cx),
+            PaneMessage::Another(program) => self.another(program, cx),
             PaneMessage::Focus(index) => self.focus(index, cx),
             PaneMessage::Cycle { forward } => self.cycle(forward, cx),
-            PaneMessage::Fill => self.fill(cx),
-            PaneMessage::Snap(side) => self.snap(side, cx),
-            PaneMessage::Frame(index, frame) => self.set_frame(index, frame, cx),
-            PaneMessage::Hold(index) => self.hold(index, cx),
-            PaneMessage::Release { keep } => self.release(keep, cx),
+            PaneMessage::Alone(index) => self.toggle_alone(index, cx),
+            PaneMessage::Side(side) => self.split_to(side, cx),
+            PaneMessage::Put(index, landing) => self.put(index, landing, cx),
             PaneMessage::Close(index) => _ = self.close(index, cx),
             PaneMessage::PopOut { .. } | PaneMessage::PopIn => {}
         }

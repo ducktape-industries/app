@@ -289,3 +289,9 @@ Published sources and the Apache-2.0 license retained.
   still does, for a page of one level.
   Files: `src/text_selection.rs`, `src/lib.rs`.
   Tests: `copied_text_follows_the_levels_of_the_document`.
+- **A scroll bar says where its track is.** `Scrollbar::on_track` tells its owner each track that shows as it is
+  laid out, with the hitbox a press on it goes by. A bar lies over the end of what it scrolls, so an app whose rows
+  a person can drag away needs to know that a drag which begins there is the bar's; the published bar stops the
+  press where only its own ancestors hear of it.
+  Files: `src/scrollbar.rs`.
+  Tests: `crates/host/src/render/tests/carried.rs`: `a_drag_of_the_bar_over_rows_scrolls_them_and_carries_none`.

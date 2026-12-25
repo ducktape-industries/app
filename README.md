@@ -500,7 +500,7 @@ earlier one, and when each can go.
 | `src/os.rs`, `src/backend/` | the desktop's `OsServices` impl (its directories, the freedesktop / macOS banners, invites with the node this machine runs) and what only the desktop runs: the device key (core's `keystore::device`, with the Mac's Touch ID store in front of it), passkeys, recovery keys, `ducktape-app send` (`src/backend/send.rs`) and the JSON it converts (`src/backend/convert.rs`) |
 | `src/gateway/` | the app gateway: the socket outside sessions reach, the grants and the one right they give (`grants.rs`), the one route table the server dispatches by and tells a session (`routes.rs`), the routes, and the asks handed to the shell, whose router (`src/shell/entities/gateway.rs`) runs app verbs through Spotlight's one list (`src/shell/entities/actions.rs`), whose screen actions are the ones open views offer, kept and run by the host's one index of them (`crates/host/src/runtime/kernel/acts.rs`) |
 | `src/shell.rs`, `shell/` | the native chrome: the app's state as entities (`shell/entities/`, each written by its own methods) and each window's root with its layers (`shell/layers/`: launcher, menu bar, panes, dialogs, notices) |
-| `src/ui/layout.rs`, `src/shell/entities/{desk,windows}.rs` | panes floating on the desk, popped out into their own windows and back |
+| `src/ui/layout.rs`, `src/shell/entities/{desk,windows}.rs` | panes sharing the desk, popped out into their own windows and back |
 
 The shared client exposes `blob_ranges_stream(&[(BlobId, offset, length)])` for
 `POST /v1/blobs/ranges`. It streams raw blob-body slices in request order,

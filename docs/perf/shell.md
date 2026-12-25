@@ -76,10 +76,9 @@ What failed, or a node only a press brings back where the window has no bar or
 sidebar to say it in, stands under the title bar (`Notices`) and the page begins
 under it, so nothing a person types in or presses is ever under one. Its height
 is the root's to lay out and is read by every layer under it in that frame
-(`Stands`). The windows on the desk keep their frames: a notice never enters the
-desk's layout, a window is drawn from under it to the foot it had
-(`Frame::below`), so a composer and its Send stay where they were and a person's
-arrangement comes through untouched. The panes and an open dialog are drawn
+(`Stands`). The windows on the desk share what is under it (`Layout::over`), so
+each keeps its share and, at the foot of the desk, a composer and its Send stay
+where they were. The panes and an open dialog are drawn
 again once as a notice comes, goes or changes height, and not while it stays.
 What was done passes over the page and draws none of them.
 

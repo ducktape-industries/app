@@ -5,7 +5,7 @@ use super::tests::{active, desk_of, entities, notifies, programs};
 use super::{Entities, Overlay, SessionState, Windows};
 use crate::runtime::WindowKey;
 use crate::shell::WindowKind;
-use crate::ui::layout::{EMPTY, Frame};
+use crate::ui::layout::EMPTY;
 use ducktape_host::contract::testing::{TestHost, host_for_test, windows_asked_for_test};
 use ducktape_host::locale::{Both, Phrase, Tongue};
 use ducktape_host::session::Approving;
@@ -96,12 +96,12 @@ fn a_picked_view_opens_beside_the_focused_one(cx: &mut TestAppContext) {
     // a desk of many windows opens one more of its own
     let desk = desk_of(&app, key, cx);
     for _ in 0..16 {
-        desk.update(cx, |desk, cx| desk.split("files", cx));
+        desk.update(cx, |desk, cx| desk.another("files", cx));
     }
     let before = desk.read_with(cx, |desk, _| desk.get().panes.len());
     pick("calendar", cx);
     assert_eq!(
-        desk.read_with(cx, |desk, _| desk.get().shown()),
+        desk.read_with(cx, |desk, _| desk.get().program_shown()),
         Some("calendar")
     );
     assert_eq!(
@@ -116,7 +116,7 @@ fn a_picked_view_opens_beside_the_focused_one(cx: &mut TestAppContext) {
 fn pop_out_and_back_in_keep_the_pane(cx: &mut TestAppContext) {
     let (app, console) = console(cx);
     let desk = desk_of(&app, console, cx);
-    desk.update(cx, |desk, cx| desk.split("files", cx));
+    desk.update(cx, |desk, cx| desk.another("files", cx));
     let files = desk.read_with(cx, |desk, _| desk.get().panes[1].instance);
     app.windows.update(cx, |windows, cx| {
         windows.pop_out(console, 1, None, None, cx)
@@ -149,7 +149,7 @@ fn pop_out_and_back_in_keep_the_pane(cx: &mut TestAppContext) {
     );
     assert_eq!(window_count(&app, cx), 1);
     // an empty window has no view to carry out
-    desk.update(cx, |desk, cx| desk.split(EMPTY, cx));
+    desk.update(cx, |desk, cx| desk.another(EMPTY, cx));
     let focused = desk.read_with(cx, |desk, _| desk.get().focused());
     app.windows.update(cx, |windows, cx| {
         windows.pop_out(console, focused, None, None, cx)
@@ -165,7 +165,7 @@ fn pop_out_and_back_in_keep_the_pane(cx: &mut TestAppContext) {
 fn a_window_keeps_its_door_name(cx: &mut TestAppContext) {
     let (app, console) = console(cx);
     let desk = desk_of(&app, console, cx);
-    desk.update(cx, |desk, cx| desk.split("files", cx));
+    desk.update(cx, |desk, cx| desk.another("files", cx));
     app.windows.update(cx, |windows, cx| {
         windows.pop_out(console, 1, None, None, cx)
     });
@@ -488,8 +488,8 @@ fn an_outside_link_reaches_only_the_window_it_brings_forward(cx: &mut TestAppCon
     listed(&app, &[PROGRAM], cx);
     let desk = desk_of(&app, console, cx);
     desk.update(cx, |desk, cx| {
-        desk.split(PROGRAM, cx);
-        desk.split(PROGRAM, cx);
+        desk.another(PROGRAM, cx);
+        desk.another(PROGRAM, cx);
     });
     let open = |cx: &mut TestAppContext| {
         app.windows.update(cx, |windows, cx| {
@@ -655,8 +655,9 @@ fn a_views_link_window_opens_its_target_in_a_window_of_its_own(cx: &mut TestAppC
     let landed = Navigation::Visit(b"room/7".to_vec());
     let desk = desk_of(&app, opened, &native);
     desk.update(&mut native, |desk, cx| desk.navigate(pane, landed, cx));
-    let (leads_back, before) =
-        desk.read_with(&native, |desk, _| (desk.leads_back(), desk.before(pane)));
+    let (leads_back, before) = desk.read_with(&native, |desk, _| {
+        (desk.leads_back_from(pane), desk.before(pane))
+    });
     assert!(!leads_back, "nobody was anywhere else in its window");
     assert!(!before);
 }
@@ -1070,14 +1071,16 @@ fn an_appearance_change_syncs_the_theme(cx: &mut TestAppContext) {
     }
 }
 
-/// A drag frame moves the desk and leaves the chrome's slice still; a focus
-/// that brings another program forward moves it once.
+/// A line dragged between two windows moves the desk and leaves the chrome's
+/// slice still; a focus that brings another program forward moves it once.
 #[gpui_kit::test]
-fn the_chrome_follows_focus_and_not_frames(cx: &mut TestAppContext) {
+fn the_chrome_follows_focus_and_not_the_line_between_windows(cx: &mut TestAppContext) {
     let (app, key) = console(cx);
     let desk = desk_of(&app, key, cx);
     desk.update(cx, |desk, cx| {
-        desk.open("front-test-view", crate::ui::layout::Seat::Any, cx)
+        desk.resize((1200., 700.), cx);
+        desk.open("front-test-view", crate::ui::layout::Seat::Any, cx);
+        desk.split_to(crate::ui::layout::Side::Right, cx);
     });
     let chrome = app
         .windows
@@ -1087,11 +1090,12 @@ fn the_chrome_follows_focus_and_not_frames(cx: &mut TestAppContext) {
     assert_eq!(layout.focused(), 1);
     let (desks, _desks) = notifies(&desk, cx);
     let (chromes, _chromes) = notifies(&chrome, cx);
-    let mut frame: Frame = layout.panes[1].frame.expect("a pane on the desk");
-    frame.x += 10.;
-    desk.update(cx, |desk, cx| desk.set_frame(1, frame, cx));
-    assert_eq!(desks.get(), 1, "the frame did not move the desk");
-    assert_eq!(chromes.get(), 0, "a drag frame moved the chrome");
+    let stood = layout.lines()[0].at.x;
+    desk.update(cx, |desk, cx| desk.move_line(0, stood + 10., cx));
+    let stands = desk.read_with(cx, |desk, _| desk.get().lines()[0].at.x);
+    assert_eq!(stands, stood + 10.);
+    assert_eq!(desks.get(), 1, "the line did not move the desk");
+    assert_eq!(chromes.get(), 0, "a dragged line moved the chrome");
     desk.update(cx, |desk, cx| desk.focus(0, cx));
     assert_eq!(chromes.get(), 1, "the focus moved and the chrome did not");
     assert_eq!(
@@ -1101,22 +1105,13 @@ fn the_chrome_follows_focus_and_not_frames(cx: &mut TestAppContext) {
     assert_eq!(active(&app, cx), Some("chat"));
 }
 
-/// What opens over a window's desk is heard here: anything opening lets
-/// go of the desk's hold; a device approved closes "Add a device…", and
-/// its closing forgets what it found.
+/// What opens over a window's desk is heard here: a device approved closes
+/// "Add a device…", and its closing forgets what it found.
 #[gpui_kit::test]
 fn the_windows_follow_what_opens_over_a_desk(cx: &mut TestAppContext) {
     let (app, key) = console(cx);
-    let (desk, overlays) = app.windows.read_with(cx, |windows, _| {
-        let own = windows.own(key).unwrap();
-        (own.desk.clone(), own.overlays.clone())
-    });
-    let held = |cx: &TestAppContext| desk.read_with(cx, |desk, _| desk.get().held);
-    desk.update(cx, |desk, cx| desk.hold(0, cx));
-    assert!(held(cx).is_some());
-    overlays.update(cx, |it, cx| it.open(Overlay::Spotlight, cx));
-    assert_eq!(held(cx), None, "Search opened over a hold");
-
+    let overlays =
+        (app.windows).read_with(cx, |windows, _| windows.own(key).unwrap().overlays.clone());
     overlays.update(cx, |it, cx| it.open(Overlay::Approve, cx));
     app.account.update(cx, |account, cx| {
         let found = ducktape_host::session::tests::join_request(vec![7; 32]);
@@ -2875,8 +2870,8 @@ fn an_outside_link_to_an_item_a_pane_shows_brings_that_pane_forward(cx: &mut Tes
     listed(&app, &[PROGRAM], cx);
     let desk = desk_of(&app, console, cx);
     desk.update(cx, |desk, cx| {
-        desk.split(PROGRAM, cx);
-        desk.split(PROGRAM, cx);
+        desk.another(PROGRAM, cx);
+        desk.another(PROGRAM, cx);
     });
     let layout = desk.read_with(cx, |desk, _| desk.get().clone());
     let shown: Vec<u64> = (layout.panes.iter())
@@ -2923,8 +2918,8 @@ fn a_link_to_a_place_in_an_item_a_pane_shows_opens_there_once_its_view_names_the
     crate::runtime::seat_for_test(&app.net.network, PROGRAM, 200);
     let desk = desk_of(&app, console, cx);
     desk.update(cx, |desk, cx| {
-        desk.split(PROGRAM, cx);
-        desk.split(PROGRAM, cx);
+        desk.another(PROGRAM, cx);
+        desk.another(PROGRAM, cx);
     });
     cx.run_until_parked();
     let layout = desk.read_with(cx, |desk, _| desk.get().clone());
@@ -2973,7 +2968,7 @@ fn a_link_to_an_item_raises_no_pane_of_another_network(cx: &mut TestAppContext) 
     let (app, console) = console(cx);
     listed(&app, &[PROGRAM], cx);
     let desk = desk_of(&app, console, cx);
-    desk.update(cx, |desk, cx| desk.split(PROGRAM, cx));
+    desk.update(cx, |desk, cx| desk.another(PROGRAM, cx));
     let (at, there) = desk.read_with(cx, |desk, _| {
         let layout = desk.get();
         let at = (layout.panes.iter())
@@ -3011,7 +3006,7 @@ fn a_new_window_opens_on_the_network_of_the_window_that_asked(cx: &mut TestAppCo
     let (app, console) = console(cx);
     listed(&app, &[PROGRAM], cx);
     let desk = desk_of(&app, console, cx);
-    desk.update(cx, |desk, cx| desk.split(PROGRAM, cx));
+    desk.update(cx, |desk, cx| desk.another(PROGRAM, cx));
     let at = desk.read_with(cx, |desk, _| {
         (desk.get().panes.iter())
             .position(|pane| pane.program == PROGRAM)
@@ -3059,7 +3054,7 @@ fn a_pane_that_moves_names_no_item_until_its_new_place_is_answered(cx: &mut Test
     let (app, console) = console(cx);
     listed(&app, &[PROGRAM], cx);
     let desk = desk_of(&app, console, cx);
-    desk.update(cx, |desk, cx| desk.split(PROGRAM, cx));
+    desk.update(cx, |desk, cx| desk.another(PROGRAM, cx));
     let pane = desk.read_with(cx, |desk, _| {
         let layout = desk.get();
         (layout.panes.iter())
@@ -3230,7 +3225,7 @@ fn a_tagged_open_names_its_opener_once_the_view_names_its_item(cx: &mut TestAppC
     listed(&app, &[PROGRAM], cx);
     crate::runtime::seat_for_test(&app.net.network, PROGRAM, 200);
     let desk = desk_of(&app, key, cx);
-    desk.update(cx, |desk, cx| desk.split(PROGRAM, cx));
+    desk.update(cx, |desk, cx| desk.another(PROGRAM, cx));
     cx.run_until_parked();
     let instance = desk.read_with(cx, |desk, _| {
         let panes = &desk.get().panes;
@@ -3423,8 +3418,7 @@ fn a_link_to_a_place_in_the_item_a_covered_pane_shows_raises_that_pane(cx: &mut 
     turn(&app, &mut native);
     let desk = desk_of(&app, console, &native);
     desk.update(&mut native, |desk, cx| {
-        desk.split(PAGES, cx);
-        desk.fill(cx);
+        desk.another(PAGES, cx);
     });
     turn(&app, &mut native);
     let covered = desk.read_with(&native, |desk, _| {
@@ -3432,7 +3426,7 @@ fn a_link_to_a_place_in_the_item_a_covered_pane_shows_raises_that_pane(cx: &mut 
         let at = (layout.panes.iter()).position(|pane| pane.instance == chat);
         at.is_some_and(|at| layout.covered(at))
     });
-    assert!(covered, "the pages pane fills the desk over the chat pane");
+    assert!(covered, "the pages pane is over the chat pane");
     for (from, place) in [("sidebar", "room/1/2"), (PAGES, "room/1/3")] {
         app.windows.update(&mut native, |windows, cx| {
             windows.open_link(

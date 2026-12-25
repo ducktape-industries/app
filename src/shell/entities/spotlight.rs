@@ -5,6 +5,7 @@ use super::overlays::ActSpot;
 use super::{Picked, RowNetwork, Slice, Spot, SpotRow};
 use crate::backend::SpotlightRecent;
 use crate::runtime::{RailRow, Ships};
+use crate::ui::layout::{Layout, Side};
 use ducktape_host::backend::quickchat::AskableAgent;
 use ducktape_host::backend::quickchat::Asked;
 use ducktape_host::backend::search::{Bodies, Found};
@@ -249,11 +250,26 @@ fn owner_of(rail: &[RailRow], link: &str) -> String {
         .map_or(link.program, |listed| listed.label.clone())
 }
 
+/// What Search offers to do with a desk that shows something: its window with the keys to a side, or shown
+/// alone where the desk is split.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Arranges {
+    alone: Option<bool>,
+}
+
+impl Arranges {
+    pub(crate) fn of(layout: &Layout) -> Option<Self> {
+        layout.front().map(|_| Self {
+            alone: layout.stands_alone(),
+        })
+    }
+}
+
 pub(crate) fn listed(
     networks: &[SpotNetwork<'_>],
     t: Tongue,
     headless: bool,
-    framed: bool,
+    desk: Option<Arranges>,
     on_top: Option<(crate::shell::WindowKey, bool)>,
 ) -> Vec<SpotRow> {
     let row = |kind: Phrase, title: Words, meta: Words, spot, network| SpotRow {
@@ -394,14 +410,22 @@ pub(crate) fn listed(
             None,
         ));
     }
-    if framed {
-        for (title, spot) in [
-            (t.says("Fill window", "창 채우기"), Spot::FillWindow),
-            (
-                t.says("Move or size window", "창 옮기기·크기 바꾸기"),
-                Spot::HoldWindow,
-            ),
-        ] {
+    if let Some(Arranges { alone }) = desk {
+        let alone = alone.map(|alone| {
+            let title = match alone {
+                false => t.says("Show only this window", "이 창만 보기"),
+                true => t.says("Show the split again", "나눠 보기로 돌아가기"),
+            };
+            (title, Spot::Alone(alone))
+        });
+        let sides = [
+            (t.says("Split left", "왼쪽으로 나누기"), Side::Left),
+            (t.says("Split right", "오른쪽으로 나누기"), Side::Right),
+            (t.says("Split up", "위로 나누기"), Side::Top),
+            (t.says("Split down", "아래로 나누기"), Side::Bottom),
+        ];
+        let sides = sides.map(|(title, side)| (title, Spot::Side(side)));
+        for (title, spot) in alone.into_iter().chain(sides) {
             let meta = t.says("this desk", "이 데스크");
             rows.push(row(COMMAND.into(), title, meta, spot, None));
         }
@@ -962,7 +986,7 @@ mod tests {
             network("acme", Some(reached("acme-chain", &acme[..], true, true))),
             network("zeta", None),
         ];
-        let rows = listed(&networks, Tongue::English, false, false, None);
+        let rows = listed(&networks, Tongue::English, false, None, None);
         let programs: Vec<_> = (rows.iter())
             .filter(|row| row.kind == PROGRAM.into())
             .cloned()
@@ -1010,7 +1034,7 @@ mod tests {
         );
         assert_eq!(count("Account"), 0, "the console's own menu holds it");
         assert_eq!(
-            count("Fill window") + count("Keep on top"),
+            count("Show only this window") + count("Split right") + count("Keep on top"),
             0,
             "no window in front"
         );
@@ -1024,7 +1048,7 @@ mod tests {
             node: "https://duckpond.example".into(),
             reached: None,
         }];
-        let rows = listed(&networks, Tongue::English, true, false, None);
+        let rows = listed(&networks, Tongue::English, true, None, None);
         assert!(rows.iter().all(|row| row.network.is_none()));
         assert!(
             rows.iter()

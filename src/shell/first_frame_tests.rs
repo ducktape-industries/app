@@ -4,7 +4,7 @@
 //! against the body its root was laid out in.
 use super::entities::Screen;
 use super::layers::tests::{Seed, open_console};
-use super::layers::{BORDER, TITLE};
+use super::layers::{STRIP, TITLE};
 use gpui_kit::{Styled as _, TestAppContext, div};
 use view_wire as wire;
 
@@ -29,17 +29,10 @@ fn a_views_first_tick_carries_the_body_its_pane_lays_it_out_in(cx: &mut TestAppC
     assert_eq!(layout.panes.len(), 1);
     let pane = layout.panes[0].clone();
     assert_eq!(pane.program, PROGRAM);
-    let before = pane
-        .frame
-        .expect("the pane has a frame before its view loads");
-    assert_eq!(
-        (before.w, before.h),
-        (
-            (desk.0 * 0.6).round().max(crate::ui::layout::MIN_WIDTH),
-            (desk.1 * 0.7).round().max(crate::ui::layout::MIN_HEIGHT)
-        ),
-        "a new window's share of the desk"
-    );
+    let room = layout
+        .frame(0)
+        .expect("the pane has its room before its view loads");
+    assert_eq!((room.w, room.h), desk, "all of the desk");
     assert_eq!(counted(PROGRAM, "ticks"), None, "the view has not ticked");
     let seat = app
         .seats
@@ -59,19 +52,7 @@ fn a_views_first_tick_carries_the_body_its_pane_lays_it_out_in(cx: &mut TestAppC
     crate::runtime::seat_drawing_for_test(&app.net.network, PROGRAM, 900, card);
     native.run_until_parked();
     assert_eq!(counted(PROGRAM, "ticks"), Some(1), "the first tick ran");
-    let after = native.update(|_, cx| view.read(cx).layout(cx)).panes[0]
-        .frame
-        .expect("still framed");
-    assert_eq!(
-        after.w,
-        900. + 2. * BORDER,
-        "`Seated` widened the frame to the view's minimum"
-    );
-    assert_eq!(after.h, before.h);
-    let body = (
-        (before.w - 2. * BORDER).max(900.),
-        before.h - 2. * BORDER - TITLE,
-    );
+    let body = (room.w, room.h - STRIP);
     let ticks = crate::runtime::ticks_for_test(&app.net.network, PROGRAM);
     let viewport = ticks[0].iter().find_map(|event| match event {
         wire::Event::Viewport { width, height, .. } => Some((*width, *height)),
@@ -111,7 +92,6 @@ fn a_live_windows_view_is_laid_out_in_the_whole_window(cx: &mut TestAppContext) 
     let desk = layout.desk.expect("the desk is measured");
     assert_eq!(layout.panes.len(), 1, "the live view is seeded");
     let pane = layout.panes[0].clone();
-    assert!(pane.frame.is_some(), "the layout keeps a frame for it");
     let seat = app
         .seats
         .read_with(&native, |seats, _| seats.seat(pane.instance))
@@ -119,6 +99,6 @@ fn a_live_windows_view_is_laid_out_in_the_whole_window(cx: &mut TestAppContext) 
     assert_eq!(
         seat.read_with(&native, |seat, _| seat.body()),
         Some((desk.0, desk.1 - TITLE)),
-        "the body is the window's, not the frame's share of the desk"
+        "the body is the window's"
     );
 }

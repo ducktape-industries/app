@@ -8,15 +8,11 @@ use super::*;
 use crate::a11y::Control as _;
 use ducktape_host::locale::{Both, Tongue, Words};
 
-const CHORDED: [(Both<&str>, &str); 6] = [
+const CHORDED: [(Both<&str>, &str); 5] = [
     (Both::new("New window", "새 창"), "N"),
     (Both::new("Search", "검색"), "K"),
     (Both::new("Help", "도움말"), "/"),
-    (Both::new("Fill window", "창 채우기"), "⇧↩"),
-    (
-        Both::new("Move or size window", "창 옮기기·크기 바꾸기"),
-        "⇧M",
-    ),
+    (Both::new("Show only this window", "이 창만 보기"), "⇧↩"),
     (Both::new("Keep on top", "항상 위에"), "⇧T"),
 ];
 
@@ -87,12 +83,12 @@ pub(super) fn help_view(
         t.says(
             format!(
                 "Click a program's name in {names_in}. It opens in the window you are \
-                 in if that one is empty, brings its window to the front if it \
-                 is already open, and otherwise opens a window of its own."
+                 in, over what was there, which comes back once you close it. If the \
+                 desk shows it already, you go there."
             ),
             format!(
-                "{names_in}에서 프로그램 이름을 누르세요. 지금 창이 비어 있으면 그 창에서 열리고, \
-                 이미 열려 있으면 그 창을 앞으로 가져오고, 아니면 자기 창을 따로 엽니다."
+                "{names_in}에서 프로그램 이름을 누르세요. 지금 창 위에 열리고, 닫으면 그 자리에 \
+                 있던 것이 다시 보입니다. 이미 데스크에 보이고 있으면 그 창으로 갑니다."
             ),
         )
     });
@@ -111,50 +107,41 @@ pub(super) fn help_view(
     let open: Vec<Words> = click.into_iter().chain(open).collect();
     let windows = [
         t.says(
-            "Drag a title bar to move a window, and any edge or corner to size it. \
-             Double-click a title bar to fill the desk; again to put it back.",
-            "제목 막대를 끌면 창이 옮겨지고, 가장자리나 모서리를 끌면 크기가 바뀝니다. \
-             제목 막대를 두 번 누르면 데스크를 채우고, 한 번 더 누르면 되돌립니다.",
+            "Drag a program's name, a row or a link onto a side of a window: it opens there, \
+             beside what is open, in the place drawn as you drag. Let go in the middle and it \
+             opens over that window.",
+            "프로그램 이름이나 목록의 줄, 링크를 끌어 창의 한쪽에 놓으면, 끄는 동안 그려지는 \
+             그 자리에 나란히 열립니다. 가운데에 놓으면 그 창 위에 열립니다.",
+        ),
+        t.says(
+            "Drag a title bar to move its window to another side, and the line between two \
+             windows to size them. Double-click the line to make them even.",
+            "제목 막대를 끌면 창이 다른 자리로 옮겨지고, 창 사이의 선을 끌면 크기가 바뀝니다. \
+             선을 두 번 누르면 크기가 같아집니다.",
         ),
         chrome.buttons,
-        {
-            let (fill, hold) = (chord_label("⇧↩"), chord_label("⇧M"));
-            let size = match super::keys::mac_labels() {
-                true => "⌥",
-                false => "Alt",
-            };
-            t.says(
-                format!(
-                    "{fill} fills the desk with the window you are in; {hold} lets the arrows \
-                     move it ({size} sizes it)."
-                ),
-                format!(
-                    "{fill}은(는) 지금 창으로 데스크를 채웁니다. {hold}을(를) 누르면 화살표로 \
-                     창을 옮기고, {size}와 함께 누르면 크기를 바꿉니다."
-                ),
-            )
-        },
         t.says(
             format!(
-                "{} snaps the window you are in to the left, right, top or bottom \
-                 half of the desk.",
-                snap_label()
+                "{} or a double-click on a title bar shows only that window; again brings \
+                 the others back beside it.",
+                chord_label("⇧↩")
             ),
             format!(
-                "{}은(는) 지금 창을 데스크의 왼쪽, 오른쪽, 위, 아래 절반에 붙입니다.",
-                snap_label()
+                "{}이나 제목 막대 두 번 누르기는 그 창만 보여 주고, 한 번 더 하면 나머지가 \
+                 옆에 돌아옵니다.",
+                chord_label("⇧↩")
             ),
         ),
         t.says(
             format!(
-                "While Fill is on, whichever window comes forward fills the desk; \
-                 Restore or {} puts every window back.",
-                chord_label("⇧↩")
+                "{} splits the desk: the window you are in goes to its left, right, top or \
+                 bottom, and the rest stays beside it.",
+                side_label()
             ),
             format!(
-                "채우기가 켜져 있으면 앞으로 나오는 창이 데스크를 채웁니다. 되돌리기나 {}로 \
-                 모든 창을 원래대로 돌립니다.",
-                chord_label("⇧↩")
+                "{}은(는) 데스크를 나눕니다. 지금 창이 왼쪽, 오른쪽, 위, 아래로 가고 나머지는 \
+                 그 옆에 남습니다.",
+                side_label()
             ),
         ),
     ];
@@ -162,13 +149,13 @@ pub(super) fn help_view(
         t.says(
             format!(
                 "Shift-click a program's name, or press Shift+{} on it, to show it \
-                 in the window you are in.",
-                super::pane_hold::keep_key()
+                 in place of the window you are in.",
+                super::panes::keep_key()
             ),
             format!(
                 "프로그램 이름을 Shift와 함께 누르거나, 이름 위에서 Shift+{}를 누르면 \
-                 지금 창에 보여 줍니다.",
-                super::pane_hold::keep_key()
+                 지금 창 대신 보여 줍니다.",
+                super::panes::keep_key()
             ),
         )
     });
@@ -259,17 +246,16 @@ pub(super) fn help_view(
         )),
         Some((
             chord("⇧↩"),
-            t.says("Fill the desk with this window", "이 창으로 데스크 채우기"),
-        )),
-        Some((
-            chord("⇧M"),
-            t.says("Move this window with the arrows", "화살표로 이 창 옮기기"),
-        )),
-        Some((
-            Words::as_is(snap_label()),
             t.says(
-                "Snap this window to half the desk",
-                "이 창을 데스크 절반에 붙이기",
+                "Only this window, or the split again",
+                "이 창만 보기, 다시 나눠 보기",
+            ),
+        )),
+        Some((
+            Words::as_is(side_label()),
+            t.says(
+                "Split the desk, this window on that side",
+                "이 창을 그쪽에 두고 데스크 나누기",
             ),
         )),
         Some((
@@ -388,7 +374,7 @@ fn spotlight_words(search: &str, asks: bool, t: Tongue) -> Words {
     Words::as_is(format!("{finds} {sends}"))
 }
 
-fn snap_label() -> String {
+fn side_label() -> String {
     match super::keys::mac_labels() {
         true => "⌘⇧←→↑↓".to_owned(),
         false => "Ctrl Alt H L K J".to_owned(),

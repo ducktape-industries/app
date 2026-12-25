@@ -207,7 +207,10 @@ fn the_words_to_write_down_are_said_one_by_one_with_their_numbers(cx: &mut TestA
 #[gpui_kit::test]
 fn two_windows_of_one_program_are_told_apart_by_what_each_shows(cx: &mut TestAppContext) {
     let windows = [("chat", Some("general")), ("chat", Some("random"))];
-    let (_, mut native) = open(sidebar::sidebar(&["chat"], &windows), cx);
+    let mut seed = sidebar::sidebar(&["chat"], &windows);
+    let desk = seed.layout.as_mut().expect("the desk it opens with");
+    desk.split_to(crate::ui::layout::Side::Right);
+    let (_, mut native) = open(seed, cx);
     let nodes = told(&mut native);
     let mut closes: Vec<_> = nodes
         .iter()

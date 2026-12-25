@@ -1,108 +1,597 @@
-//! The pane model, moved by hand: selection, splitting, focus, pop-in,
-//! placement, clamping, rescaling, cycling.
+//! The desk's model, moved by hand: what opening, dropping, the keys and closing do to the panes
+//! and to the places they share.
 
 use super::*;
 
-const DESK: (f32, f32) = (1400., 860.);
+const DESK: (f32, f32) = (1401., 861.);
+/// Something new carried over the desk, whose view asks for no more than any pane has.
+const NEW: Moving = Moving::New(MIN_WIDTH);
+
+fn frame(x: f32, y: f32, w: f32, h: f32) -> Frame {
+    Frame { x, y, w, h }
+}
+
+const WHOLE: Frame = Frame {
+    x: 0.,
+    y: 0.,
+    w: DESK.0,
+    h: DESK.1,
+};
+
+fn desk(programs: &[&'static str]) -> Layout {
+    let mut layout = Layout {
+        desk: Some(DESK),
+        ..Layout::default()
+    };
+    for program in programs {
+        layout.another(program);
+    }
+    layout
+}
+
+fn index(layout: &Layout, program: &str) -> usize {
+    let mut panes = layout.panes.iter();
+    panes.position(|pane| pane.program == program).unwrap()
+}
+
+fn side_of(layout: &Layout, program: &str, side: Option<Side>) -> Landing {
+    Landing {
+        at: Some(layout.panes[index(layout, program)].instance),
+        side,
+    }
+}
+
+/// `program` let go on that side of `at`.
+fn dropped(layout: &mut Layout, program: &'static str, at: &str, side: Side) {
+    let landing = side_of(layout, at, Some(side));
+    layout.open_at(program, None, landing);
+}
+
+/// chat on the left, files on the right with the keys.
+fn pair() -> Layout {
+    let mut layout = desk(&["chat"]);
+    dropped(&mut layout, "files", "chat", Side::Right);
+    layout
+}
+
+fn seen(layout: &Layout) -> Vec<(&'static str, Frame)> {
+    let frames = layout.frames().into_iter();
+    frames
+        .map(|(index, frame)| (layout.panes[index].program, frame))
+        .collect()
+}
+
+fn programs(layout: &Layout) -> Vec<&'static str> {
+    seen(layout)
+        .into_iter()
+        .map(|(program, _)| program)
+        .collect()
+}
+
+fn front(layout: &Layout) -> &'static str {
+    layout.front_pane().unwrap().program
+}
+
+/// What shows shares the desk with no gap and no overlap, a line between each two.
+fn shares_the_desk(layout: &Layout) {
+    let area = |frame: Frame| frame.w * frame.h;
+    let frames: Vec<Frame> = seen(layout).into_iter().map(|(_, frame)| frame).collect();
+    let lines = layout.lines().into_iter().map(|line| area(line.at));
+    let taken: f32 = frames.iter().copied().map(area).chain(lines).sum();
+    assert_eq!(taken, area(WHOLE), "{frames:?}");
+    for (nth, one) in frames.iter().enumerate() {
+        for other in &frames[nth + 1..] {
+            let apart = one.x + one.w <= other.x
+                || other.x + other.w <= one.x
+                || one.y + one.h <= other.y
+                || other.y + other.h <= one.y;
+            assert!(apart, "{one:?} over {other:?}");
+        }
+    }
+}
 
 #[test]
 fn rail_selection_focuses_existing_or_replaces_only_focused() {
-    let network = crate::runtime::Network::new();
-    let mut layout = Layout::default();
+    let mut layout = desk(&[]);
     assert!(layout.select("chat"));
     let chat = layout.panes[0].instance;
-    layout.split("files");
+    layout.another("files");
     assert!(layout.select("chat"));
     assert_eq!(layout.focused, 0);
     assert_eq!(layout.panes[0].instance, chat);
     assert!(!layout.select("chat"));
-    layout.place(DESK, &network);
-    let frame = layout.panes[0].frame;
     assert!(layout.select("calendar"));
     assert_eq!(layout.panes.len(), 2);
-    assert_eq!(layout.panes[0].program, "calendar");
-    assert_eq!(
-        layout.panes[0].frame, frame,
-        "a replaced view keeps its window"
-    );
+    assert_eq!(seen(&layout), [("calendar", WHOLE)]);
     assert_ne!(layout.panes[0].instance, chat);
-    assert_eq!(layout.panes[1].program, "files");
+    layout.close(0);
+    assert_eq!(programs(&layout), ["files"], "chat was replaced");
 }
 
 #[test]
-fn split_opens_on_top_with_unique_instances_and_any_count() {
-    let mut layout = Layout::default();
-    layout.split("chat");
-    layout.split("files");
+fn what_opens_fills_the_desk_and_closing_it_shows_what_was_there() {
+    let mut layout = desk(&["chat", "files"]);
     assert!(layout.focus(0));
-    layout.split("chat");
+    layout.another("chat");
     assert_eq!(layout.focused, 1);
-    assert_eq!(layout.panes[1].program, "chat");
-    assert_eq!(
-        *layout.stacking().last().unwrap(),
-        1,
-        "the new window is on top"
-    );
     assert_ne!(layout.panes[0].instance, layout.panes[1].instance);
-    for _ in 0..64 {
-        layout.split("calendar");
+    layout.another("calendar");
+    assert_eq!(seen(&layout), [("calendar", WHOLE)]);
+    for under in ["chat", "chat", "files"] {
+        layout.close(layout.focused);
+        assert_eq!(seen(&layout), [(under, WHOLE)]);
     }
-    assert_eq!(layout.panes.len(), 67);
-    assert!(!layout.focus(67));
-}
-
-#[test]
-fn a_notice_takes_a_frames_top_and_leaves_its_foot() {
-    let frame = part(12., 12., 776., 576.).unwrap();
-    assert_eq!(Some(frame.below(60.)), part(12., 60., 776., 528.));
-    let lower = part(12., 100., 776., 300.).unwrap();
-    assert_eq!(lower.below(60.), lower);
-}
-
-#[test]
-fn focus_raises_and_closing_focuses_the_window_left_on_top() {
-    let mut layout = Layout::default();
-    for program in ["chat", "files", "calendar"] {
-        layout.split(program);
-    }
-    assert!(layout.focus(0));
-    assert_eq!(layout.stacking(), vec![1, 2, 0]);
-    layout.measure(DESK);
-    for (index, pane) in layout.panes.iter_mut().enumerate() {
-        pane.frame = part(INSET, INSET, 776., 576.);
-        pane.frame.as_mut().unwrap().x += index as f32 * 100.;
-    }
-    assert_eq!(layout.under((50., 50.)), Some(0), "the top of three");
-    assert_eq!(layout.under((250., 50.)), Some(0));
-    assert_eq!(
-        layout.under((850., 50.)),
-        Some(2),
-        "only the last reaches here"
-    );
-    assert_eq!(layout.under((990., 50.)), Some(2), "just past its border");
-    assert_eq!(layout.under((5., 5.)), None, "the desk's inset");
-    layout.panes[0].frame.as_mut().unwrap().x = -200.;
-    assert_eq!(layout.under((-50., 50.)), None, "off the desk");
-    assert_eq!(layout.under((50., 50.)), Some(0), "on the desk");
-    layout.panes[0].frame.as_mut().unwrap().x = INSET;
-    layout.over = 60.;
-    assert_eq!(layout.under((50., 50.)), None, "on the notice over it");
-    assert_eq!(layout.under((50., 70.)), Some(0), "below the notice");
-    layout.over = 0.;
-    assert!(!layout.focus(0), "already focused and on top");
-    assert!(layout.close(0).is_some());
-    assert_eq!(layout.focused, 1);
-    assert!(layout.close(1).is_some());
-    assert!(layout.close(0).is_some());
+    layout.close(layout.focused);
     assert!(layout.panes.is_empty());
+    assert!(seen(&layout).is_empty());
     assert!(layout.close(0).is_none());
     assert!(!layout.focus(0));
 }
 
 #[test]
+fn a_drop_on_a_side_halves_that_pane_into_the_place_it_was_shown() {
+    let near = [
+        (Side::Left, (10., 430.)),
+        (Side::Right, (1390., 430.)),
+        (Side::Top, (700., 10.)),
+        (Side::Bottom, (700., 850.)),
+    ];
+    for (side, point) in near {
+        let mut layout = desk(&["chat"]);
+        let landing = layout.landing(point, NEW).unwrap();
+        assert_eq!(landing, side_of(&layout, "chat", Some(side)));
+        let room = layout.offer(point, NEW).unwrap().landing;
+        layout.open_at("files", None, landing);
+        shares_the_desk(&layout);
+        assert_eq!((layout.shown().len(), front(&layout)), (2, "files"));
+        let took = layout.frame(layout.focused).unwrap();
+        assert_eq!(room, Some((landing, took)));
+        assert!(
+            (took.w * took.h - WHOLE.w * WHOLE.h / 2.).abs() < 1401.,
+            "{side:?}"
+        );
+    }
+}
+
+#[test]
+fn a_drop_in_the_middle_opens_over_that_pane_which_comes_back() {
+    let mut layout = pair();
+    let landing = layout.landing((350., 430.), NEW).unwrap();
+    assert_eq!(landing, side_of(&layout, "chat", None));
+    let room = layout.offer((350., 430.), NEW).unwrap().landing;
+    assert_eq!(room, Some((landing, frame(0., 0., 700., 861.))));
+    layout.open_at("task", None, landing);
+    assert_eq!(programs(&layout), ["task", "files"]);
+    layout.close(layout.focused);
+    assert_eq!(programs(&layout), ["chat", "files"]);
+    assert_eq!(front(&layout), "chat");
+}
+
+#[test]
+fn a_drop_over_an_empty_pane_takes_its_place() {
+    let mut layout = desk(&[EMPTY]);
+    let landing = layout.landing((700., 430.), NEW).unwrap();
+    layout.open_at("task", None, landing);
+    assert_eq!(layout.panes.len(), 1);
+    assert_eq!(seen(&layout), [("task", WHOLE)]);
+}
+
+#[test]
+fn a_drop_on_a_bare_desk_takes_all_of_it() {
+    let mut layout = desk(&[]);
+    let landing = layout.landing((10., 10.), NEW).unwrap();
+    let room = layout.offer((10., 10.), NEW).unwrap().landing;
+    assert_eq!(room, Some((landing, WHOLE)));
+    layout.open_at("task", None, landing);
+    assert_eq!(seen(&layout), [("task", WHOLE)]);
+}
+
+#[test]
+fn panes_split_and_split_again_share_the_desk_with_no_gap() {
+    let mut layout = pair();
+    dropped(&mut layout, "task", "files", Side::Bottom);
+    dropped(&mut layout, "pages", "chat", Side::Left);
+    shares_the_desk(&layout);
+    assert_eq!(
+        seen(&layout),
+        [
+            ("pages", frame(0., 0., 350., 861.)),
+            ("chat", frame(351., 0., 350., 861.)),
+            ("files", frame(702., 0., 699., 430.)),
+            ("task", frame(702., 431., 699., 430.)),
+        ]
+    );
+    layout.move_line(1, 640.);
+    shares_the_desk(&layout);
+    layout.put(
+        index(&layout, "task"),
+        side_of(&layout, "pages", Some(Side::Top)),
+    );
+    shares_the_desk(&layout);
+    assert_eq!(programs(&layout), ["task", "pages", "chat", "files"]);
+    layout.close(index(&layout, "chat"));
+    shares_the_desk(&layout);
+    assert_eq!(layout.panes.len(), 3);
+}
+
+#[test]
+fn a_side_with_no_room_for_a_pane_is_not_offered() {
+    let mut layout = desk(&["chat"]);
+    layout.desk = Some((700., 500.));
+    dropped(&mut layout, "files", "chat", Side::Left);
+    let side_at = |point| layout.landing(point, NEW).unwrap().side;
+    assert_eq!(side_at((5., 250.)), None, "a quarter is too narrow");
+    assert_eq!(
+        side_at((5., 20.)),
+        Some(Side::Top),
+        "half its height is not"
+    );
+    let offer = layout.offer((-50., 250.), NEW).unwrap();
+    let sides: Vec<_> = offer
+        .others
+        .iter()
+        .map(|(landing, _)| landing.side)
+        .collect();
+    let up_or_down = [Some(Side::Top), Some(Side::Bottom)];
+    assert_eq!(sides, up_or_down.repeat(2));
+    layout.desk = Some((600., 400.));
+    assert_eq!(layout.landing((5., 5.), NEW).unwrap().side, None);
+}
+
+/// `needs` for each pane of a program, as its view says it when it comes.
+fn needing(layout: &mut Layout, needs: &[(&str, f32)]) {
+    for &(program, least) in needs {
+        let its = |pane: &&mut Pane| pane.program == program;
+        layout
+            .panes
+            .iter_mut()
+            .filter(its)
+            .for_each(|pane| pane.least = least);
+    }
+}
+
+fn widths(layout: &Layout) -> Vec<f32> {
+    seen(layout).iter().map(|(_, frame)| frame.w).collect()
+}
+
+#[test]
+fn a_pane_is_never_narrower_than_its_view_says_it_must_be() {
+    let mut layout = pair();
+    needing(&mut layout, &[("files", 900.)]);
+    assert_eq!(widths(&layout), [500., 900.]);
+    shares_the_desk(&layout);
+    dropped(&mut layout, "task", "chat", Side::Bottom);
+    assert_eq!(widths(&layout), [500., 500., 900.]);
+    for (to, at) in [(900., 500.), (10., MIN_WIDTH), (450., 450.)] {
+        layout.move_line(0, to);
+        assert_eq!(layout.lines()[0].at.x, at);
+        shares_the_desk(&layout);
+    }
+    layout.even_out(0);
+    assert_eq!(widths(&layout), [500., 500., 900.], "as even as it can be");
+    layout.desk = Some((1220., 861.));
+    assert_eq!(programs(&layout), ["task"], "no room for them all");
+    layout.desk = Some((1221., 861.));
+    assert_eq!(widths(&layout), [320., 320., 900.]);
+    layout.desk = Some((2001., 861.));
+    assert_eq!(widths(&layout), [1000., 1000., 1000.], "the share it had");
+}
+
+#[test]
+fn the_others_make_room_for_the_ones_that_need_more_than_their_share() {
+    let mut layout = pair();
+    dropped(&mut layout, "task", "files", Side::Right);
+    needing(&mut layout, &[("files", 600.), ("task", 400.)]);
+    assert_eq!(widths(&layout), [399., 600., 400.]);
+    shares_the_desk(&layout);
+}
+
+#[test]
+fn a_side_is_offered_where_both_views_have_the_room_they_need() {
+    let mut layout = desk(&["chat"]);
+    needing(&mut layout, &[("chat", 560.)]);
+    let side = |layout: &Layout, least| {
+        let landing = layout.landing((5., 430.), Moving::New(least));
+        landing.unwrap().side
+    };
+    layout.desk = Some((921., 861.));
+    assert_eq!(side(&layout, 360.), Some(Side::Left));
+    assert_eq!(side(&layout, 361.), None);
+    let offer = layout.offer((5., 430.), Moving::New(360.)).unwrap();
+    let (landing, room) = offer.landing.unwrap();
+    layout.open_at("pages", None, landing);
+    needing(&mut layout, &[("pages", 360.)]);
+    assert_eq!(layout.frame(layout.focused), Some(room));
+    assert_eq!(widths(&layout), [360., 560.]);
+}
+
+#[test]
+fn what_is_in_sight_stays_there_and_opens_again_in_the_room_shown() {
+    let mut layout = pair();
+    dropped(&mut layout, "task", "files", Side::Right);
+    let point = (5., 430.);
+    let (landing, room) = layout.offer(point, NEW).unwrap().landing.unwrap();
+    layout.open_at("task", None, landing);
+    assert_eq!(programs(&layout), ["task", "chat", "files", "task"]);
+    assert_eq!(layout.frame(layout.focused), Some(room));
+    let before = layout.clone();
+    let onto_itself = side_of(&layout, "files", None);
+    let files = layout.open_at("files", None, onto_itself);
+    assert_eq!(Some(files), onto_itself.at);
+    assert_eq!((seen(&layout), front(&layout)), (seen(&before), "files"));
+    assert_eq!(layout.panes.len(), before.panes.len());
+}
+
+#[test]
+fn what_lies_under_another_pane_is_brought_out_into_the_room_shown() {
+    let mut layout = pair();
+    layout.open("task", Seat::Root);
+    let files = side_of(&layout, "files", None).at;
+    assert_eq!(programs(&layout), ["chat", "task"]);
+    let (landing, room) = layout.offer((5., 430.), NEW).unwrap().landing.unwrap();
+    assert_eq!(Some(layout.open_at("files", None, landing)), files);
+    assert_eq!(programs(&layout), ["files", "chat", "task"]);
+    assert_eq!(layout.frame(layout.focused), Some(room));
+    assert_eq!(layout.panes.len(), 3);
+    layout.close(index(&layout, "task"));
+    assert_eq!(programs(&layout), ["files", "chat"], "nothing under it now");
+}
+
+#[test]
+fn what_is_carried_is_shown_the_nearest_place_and_every_other() {
+    let layout = pair();
+    let left = side_of(&layout, "chat", Some(Side::Left));
+    let away = layout.offer((-200., 430.), NEW).unwrap();
+    let chat = (left, frame(0., 0., 700., 861.));
+    assert_eq!((away.landing, away.nearest), (None, Some(chat)));
+    assert_eq!(away.others.len(), 7);
+    let over = layout.offer((5., 430.), NEW).unwrap();
+    let half_of_it = frame(0., 0., 350., 861.);
+    assert_eq!(over.landing, Some((left, half_of_it)));
+    assert_eq!(over.nearest, Some(chat));
+    let files = layout.panes[layout.focused].instance;
+    let own = layout.offer((-200., 430.), Moving::Pane(files)).unwrap();
+    let elsewhere = own.others.iter().all(|(landing, _)| landing.at == left.at);
+    assert!(elsewhere, "a pane has no place beside itself");
+    assert_eq!(own.others.len(), 3);
+}
+
+#[test]
+fn a_pane_carried_by_its_strip_goes_where_it_is_let_go() {
+    let mut layout = pair();
+    let files = layout.panes[layout.focused].instance;
+    assert_eq!(
+        layout.landing((1390., 430.), Moving::Pane(files)),
+        None,
+        "its own"
+    );
+    let landing = layout.landing((10., 430.), Moving::Pane(files)).unwrap();
+    let room = layout
+        .offer((10., 430.), Moving::Pane(files))
+        .unwrap()
+        .landing;
+    layout.put(index(&layout, "files"), landing);
+    assert_eq!(programs(&layout), ["files", "chat"]);
+    let took = layout.frame(layout.focused).unwrap();
+    assert_eq!(room, Some((landing, took)), "with the room it leaves");
+    assert_eq!((layout.panes.len(), front(&layout)), (2, "files"));
+    layout.put(index(&layout, "files"), side_of(&layout, "chat", None));
+    assert_eq!(seen(&layout), [("files", WHOLE)]);
+    let landing = layout.landing((1390., 430.), Moving::Pane(files)).unwrap();
+    layout.put(index(&layout, "files"), landing);
+    assert_eq!(
+        programs(&layout),
+        ["chat", "files"],
+        "what stood under it shows beside it"
+    );
+}
+
+#[test]
+fn a_pane_changes_sides_on_a_desk_with_room_for_only_two() {
+    let mut layout = pair();
+    layout.desk = Some((700., 500.));
+    let files = layout.panes[layout.focused].instance;
+    let landing = layout.landing((5., 250.), Moving::Pane(files)).unwrap();
+    assert_eq!(landing.side, Some(Side::Left));
+    layout.put(index(&layout, "files"), landing);
+    assert_eq!(programs(&layout), ["files", "chat"]);
+}
+
+#[test]
+fn the_keys_split_the_desk_and_move_a_pane_about_it() {
+    let mut layout = desk(&["pages", "chat", "files"]);
+    layout.split_to(Side::Right);
+    assert_eq!(programs(&layout), ["chat", "files"]);
+    layout.split_to(Side::Left);
+    assert_eq!(programs(&layout), ["files", "chat"]);
+    layout.split_to(Side::Bottom);
+    assert_eq!(
+        seen(&layout),
+        [
+            ("chat", frame(0., 0., 1401., 430.)),
+            ("files", frame(0., 431., 1401., 430.)),
+        ]
+    );
+    assert_eq!((layout.panes.len(), front(&layout)), (3, "files"));
+    layout.close(index(&layout, "chat"));
+    assert_eq!(programs(&layout), ["pages", "files"]);
+}
+
+#[test]
+fn the_keys_split_one_pane_beside_an_empty_one_to_fill() {
+    let mut layout = desk(&["chat"]);
+    layout.split_to(Side::Left);
+    assert_eq!(programs(&layout), ["chat", EMPTY]);
+    assert_eq!(front(&layout), EMPTY);
+    let mut bare = desk(&[EMPTY]);
+    let before = bare.clone();
+    bare.split_to(Side::Left);
+    assert_eq!(bare, before, "an empty pane beside an empty one");
+    let mut small = desk(&["chat", "files"]);
+    small.desk = Some((600., 400.));
+    let before = small.clone();
+    small.split_to(Side::Left);
+    assert_eq!(small, before, "no room");
+}
+
+#[test]
+fn a_line_moves_as_far_as_its_panes_go_and_is_made_even() {
+    let mut layout = pair();
+    let line = Line {
+        axis: Axis::Across,
+        at: frame(700., 0., 1., 861.),
+    };
+    assert_eq!(layout.lines(), [line]);
+    for (to, at) in [(900., 900.), (10., MIN_WIDTH), (1390., 1080.)] {
+        layout.move_line(0, to);
+        assert_eq!(layout.lines()[0].at.x, at);
+        shares_the_desk(&layout);
+    }
+    layout.even_out(0);
+    assert_eq!(layout.lines(), [line]);
+}
+
+#[test]
+fn closing_a_pane_gives_its_room_to_its_neighbour() {
+    let mut layout = pair();
+    dropped(&mut layout, "task", "files", Side::Right);
+    layout.close(index(&layout, "files"));
+    assert_eq!(
+        seen(&layout),
+        [
+            ("chat", frame(0., 0., 1050., 861.)),
+            ("task", frame(1051., 0., 350., 861.)),
+        ]
+    );
+    assert_eq!(front(&layout), "task", "the keys stay");
+    layout.close(index(&layout, "task"));
+    assert_eq!(seen(&layout), [("chat", WHOLE)]);
+    assert_eq!(front(&layout), "chat");
+}
+
+#[test]
+fn a_pane_shown_alone_leaves_the_split_as_it_was() {
+    let mut layout = pair();
+    assert_eq!(layout.stands_alone(), Some(false));
+    layout.toggle_alone(1);
+    assert_eq!(seen(&layout), [("files", WHOLE)]);
+    assert_eq!(
+        (layout.stands_alone(), layout.lines()),
+        (Some(true), vec![])
+    );
+    assert_eq!(layout.one_at_a_time(), [0, 1]);
+    assert!(layout.focus(0));
+    assert_eq!(seen(&layout), [("chat", WHOLE)], "the keys take it along");
+    layout.toggle_alone(0);
+    assert_eq!(seen(&layout), seen(&pair()));
+    let mut one = desk(&["chat", "files"]);
+    one.toggle_alone(1);
+    assert_eq!((one.alone(), one.stands_alone()), (false, None));
+    assert!(one.one_at_a_time().is_empty());
+}
+
+#[test]
+fn a_drop_on_a_pane_that_stands_alone_splits_what_is_seen() {
+    let mut layout = pair();
+    layout.toggle_alone(1);
+    let landing = layout.landing((1390., 430.), NEW).unwrap();
+    layout.open_at("task", None, landing);
+    assert_eq!(programs(&layout), ["files", "task"]);
+    layout.close(index(&layout, "files"));
+    assert_eq!(programs(&layout), ["chat", "task"], "chat is not lost");
+}
+
+#[test]
+fn a_desk_too_small_for_its_split_shows_the_pane_with_the_keys() {
+    let mut layout = pair();
+    assert_eq!(layout.one_at_a_time(), Vec::<usize>::new());
+    layout.desk = Some((500., 861.));
+    assert_eq!(seen(&layout), [("files", frame(0., 0., 500., 861.))]);
+    assert_eq!((layout.stands_alone(), layout.lines()), (None, vec![]));
+    assert_eq!(layout.one_at_a_time(), [0, 1]);
+    layout.desk = Some(DESK);
+    assert_eq!(seen(&layout), seen(&pair()));
+}
+
+#[test]
+fn a_notice_over_the_desk_moves_no_panes_foot_and_undoes_no_split() {
+    let mut layout = desk(&["chat"]);
+    dropped(&mut layout, "files", "chat", Side::Bottom);
+    dropped(&mut layout, "task", "files", Side::Right);
+    layout.desk = Some((DESK.0, 2. * MIN_HEIGHT + LINE));
+    let line = |layout: &Layout| layout.lines()[0].at.y;
+    let (stood, between) = (seen(&layout), line(&layout));
+    assert_eq!(stood.len(), 3, "it only just fits");
+    layout.over = 60.;
+    let under = seen(&layout);
+    assert_eq!(under[0], ("chat", frame(0., 0., DESK.0, MIN_HEIGHT - 60.)));
+    for ((program, was), (still, now)) in stood.iter().zip(&under).skip(1) {
+        assert_eq!((program, was.x, was.w, was.h), (still, now.x, now.w, now.h));
+        assert_eq!(was.y - 60., now.y);
+    }
+    assert_eq!(line(&layout), between - 60.);
+}
+
+#[test]
+fn a_line_held_while_a_notice_stands_over_the_desk_goes_where_the_pointer_does() {
+    let mut layout = desk(&["chat"]);
+    dropped(&mut layout, "files", "chat", Side::Bottom);
+    layout.over = 60.;
+    layout.move_line(0, 300.);
+    assert_eq!(layout.lines()[0].at.y, 300.);
+    layout.over = 0.;
+    assert_eq!(layout.lines()[0].at.y, 360.);
+}
+
+#[test]
+fn opening_what_shows_gives_it_the_keys_and_anything_else_opens_where_they_are() {
+    let mut layout = pair();
+    assert!(layout.open("chat", Seat::Root));
+    assert_eq!((programs(&layout).len(), front(&layout)), (2, "chat"));
+    layout.open("task", Seat::Root);
+    assert_eq!(programs(&layout), ["task", "files"]);
+    layout.focus(index(&layout, "files"));
+    layout.open("chat", Seat::Root);
+    assert_eq!(programs(&layout), ["task", "chat"], "from under task");
+    layout.close(layout.focused);
+    assert_eq!(programs(&layout), ["task", "files"]);
+}
+
+#[test]
+fn opening_in_the_background_shows_nothing_new() {
+    let mut layout = pair();
+    let asking = layout.panes[0].instance;
+    layout.open_new("task", None, Some(asking), false);
+    assert_eq!(seen(&layout), seen(&pair()));
+    assert_eq!(front(&layout), "files");
+    layout.close(index(&layout, "chat"));
+    assert_eq!(programs(&layout), ["task", "files"]);
+}
+
+#[test]
+fn a_file_naming_panes_wrongly_still_holds_each_once() {
+    let panes: Vec<Pane> = ["chat", "files", "task"].map(Pane::new).into();
+    let ids: Vec<u64> = panes.iter().map(|pane| pane.instance).collect();
+    let place = |held: &[u64]| Split::Place(held.to_vec());
+    let parts = vec![
+        (-1., place(&[ids[0], ids[0]])),
+        (0., place(&[9_000_000])),
+        (3., place(&[ids[1], ids[0]])),
+    ];
+    let split = Split::Shared(Axis::Across, parts);
+    let layout = Layout::restored(panes, split, 2, false, Some(DESK));
+    let mut held = layout.split().places().concat();
+    held.sort_unstable();
+    assert_eq!(held, ids);
+    shares_the_desk(&layout);
+    assert_eq!(front(&layout), "task");
+    assert!(programs(&layout).contains(&"task"));
+}
+
+#[test]
 fn popout_and_popin_transfer_instance_and_add_a_window() {
     let mut source = Layout::default();
-    source.split("chat");
+    source.another("chat");
     let original = source.panes[0].instance;
     let pane = source.close(0).unwrap();
     assert!(source.panes.is_empty());
@@ -110,7 +599,7 @@ fn popout_and_popin_transfer_instance_and_add_a_window() {
     destination.popin(pane);
     assert_eq!(destination.panes[0].instance, original);
     for _ in 0..16 {
-        destination.split("files");
+        destination.another("files");
     }
     destination.focus(1);
     let pane = Pane::new("chat");
@@ -123,388 +612,9 @@ fn popout_and_popin_transfer_instance_and_add_a_window() {
 }
 
 #[test]
-fn the_first_window_opens_centred_and_later_ones_cascade_inside_it() {
-    let network = crate::runtime::Network::new();
-    let mut layout = Layout::default();
-    layout.split("chat");
-    layout.place(DESK, &network);
-    let first = layout.panes[0].frame.unwrap();
-    assert_eq!(first.x * 2. + first.w, DESK.0);
-    assert_eq!(first.y * 2. + first.h, DESK.1);
-    assert!(first.w < DESK.0 && first.h < DESK.1);
-    layout.split("files");
-    layout.place(DESK, &network);
-    let second = layout.panes[1].frame.unwrap();
-    assert_eq!((second.x, second.y), (first.x + CASCADE, first.y + CASCADE));
-    assert!(second.x + second.w <= DESK.0 && second.y + second.h <= DESK.1);
-}
-
-#[test]
-fn a_frame_stays_wholly_on_the_desk_and_invalid_input_is_refused() {
-    let network = crate::runtime::Network::new();
-    let mut layout = Layout::default();
-    layout.split("chat");
-    layout.place(DESK, &network);
-    let far = Frame {
-        x: 5000.,
-        y: -300.,
-        w: 10.,
-        h: 10.,
-    };
-    assert!(layout.set_frame(0, far, DESK, &network));
-    let kept = layout.panes[0].frame.unwrap();
-    assert_eq!(
-        kept,
-        Frame {
-            x: DESK.0 - MIN_WIDTH,
-            y: 0.,
-            w: MIN_WIDTH,
-            h: MIN_HEIGHT,
-        }
-    );
-    let window = Frame {
-        x: 200.,
-        y: 100.,
-        w: 600.,
-        h: 400.,
-    };
-    for (past, inside) in [
-        (
-            Frame {
-                x: DESK.0 - 100.,
-                ..window
-            },
-            Frame {
-                x: DESK.0 - 600.,
-                ..window
-            },
-        ),
-        (
-            Frame {
-                y: DESK.1 - 100.,
-                ..window
-            },
-            Frame {
-                y: DESK.1 - 400.,
-                ..window
-            },
-        ),
-        (Frame { x: -300., ..window }, Frame { x: 0., ..window }),
-        (Frame { y: -300., ..window }, Frame { y: 0., ..window }),
-    ] {
-        assert!(layout.set_frame(0, past, DESK, &network));
-        assert_eq!(layout.panes[0].frame, Some(inside), "{past:?}");
-    }
-    let kept = layout.panes[0].frame.unwrap();
-    let nan = Frame {
-        x: f32::NAN,
-        ..kept
-    };
-    assert!(!layout.set_frame(0, nan, DESK, &network));
-    assert!(!layout.set_frame(3, kept, DESK, &network));
-    assert_eq!(layout.panes[0].frame, Some(kept));
-}
-
-#[test]
-fn a_desk_that_shrinks_brings_every_window_back_inside() {
-    let network = crate::runtime::Network::new();
-    let mut layout = Layout::default();
-    layout.split("chat");
-    layout.split("files");
-    layout.measure(DESK);
-    layout.settle(&network);
-    let corner = Frame {
-        x: DESK.0 - 700.,
-        y: DESK.1 - 500.,
-        w: 700.,
-        h: 500.,
-    };
-    assert!(layout.set_frame(1, corner, DESK, &network));
-    let small = (600., 400.);
-    layout.measure(small);
-    layout.settle(&network);
-    for frame in layout.panes.iter().filter_map(|pane| pane.frame) {
-        assert!(frame.x >= 0. && frame.y >= 0., "{frame:?}");
-        assert!(
-            frame.x + frame.w <= small.0 && frame.y + frame.h <= small.1,
-            "{frame:?} on {small:?}"
-        );
-    }
-}
-
-#[test]
-fn a_window_is_never_narrower_than_its_view() {
-    let network = crate::runtime::Network::new();
-    let narrow = Frame {
-        x: 100.,
-        y: 100.,
-        w: 10.,
-        h: 400.,
-    };
-    assert_eq!(narrow.clamped(DESK, 682.).w, 682.);
-    assert_eq!(narrow.clamped((600., 400.), 682.).w, 600., "the desk");
-    let least = narrow.clamped((230., 150.), 682.);
-    assert_eq!(
-        (least.x, least.y, least.w, least.h),
-        (0., 0., 230., 150.),
-        "a desk smaller than a pane's least, as large letters leave it"
-    );
-    crate::runtime::seat_for_test(&network, "layout-wide-view", 680);
-    let mut layout = Layout::default();
-    layout.split("layout-wide-view");
-    layout.place(DESK, &network);
-    assert_eq!(layout.panes[0].min_width(&network), 682.);
-    assert!(layout.set_frame(0, narrow, DESK, &network));
-    assert_eq!(layout.panes[0].frame.unwrap().w, 682.);
-    crate::runtime::seat_for_test(&network, "layout-narrow-view", 280);
-    assert_eq!(
-        Pane::new("layout-narrow-view").min_width(&network),
-        MIN_WIDTH
-    );
-}
-
-#[test]
-fn a_window_opens_at_the_width_its_view_asks() {
-    let network = crate::runtime::Network::new();
-    let opened = |program: &'static str, desk: (f32, f32)| {
-        let mut layout = Layout::default();
-        layout.split(program);
-        layout.place(desk, &network);
-        layout
-    };
-    crate::runtime::seat_for_test(&network, "layout-asks-wide", 560);
-    crate::runtime::width_for_test(&network, "layout-asks-wide", 1200);
-    let mut layout = opened("layout-asks-wide", DESK);
-    let first = layout.panes[0].frame.unwrap();
-    assert_eq!(first.w, 1202., "the width and its border, past the share");
-    assert_eq!(first.x * 2. + first.w, DESK.0, "centred");
-    layout.split("layout-asks-wide");
-    layout.place(DESK, &network);
-    let second = layout.panes[1].frame.unwrap();
-    assert_eq!(
-        (second.x, second.y, second.w),
-        (first.x + CASCADE, first.y + CASCADE, 1202.),
-        "cascaded"
-    );
-    let narrow = (1000., 700.);
-    let frame = opened("layout-asks-wide", narrow).panes[0].frame.unwrap();
-    assert_eq!((frame.x, frame.w), (0., narrow.0), "the desk");
-    crate::runtime::seat_for_test(&network, "layout-asks-under-its-min", 900);
-    crate::runtime::width_for_test(&network, "layout-asks-under-its-min", 600);
-    let frame = opened("layout-asks-under-its-min", DESK).panes[0]
-        .frame
-        .unwrap();
-    assert_eq!(frame.w, 902., "the view's minimum and its border");
-    crate::runtime::seat_for_test(&network, "layout-asks-nothing", 560);
-    let frame = opened("layout-asks-nothing", DESK).panes[0].frame.unwrap();
-    assert_eq!(
-        frame.w,
-        (DESK.0 * NEW_WINDOW_DESK_SHARE.0).round(),
-        "the share"
-    );
-}
-
-#[test]
-fn a_late_width_widens_only_a_window_the_person_left_alone() {
-    let network = crate::runtime::Network::new();
-    let programs = [
-        "layout-late-alone",
-        "layout-late-sized",
-        "layout-late-right",
-    ];
-    let mut layout = Layout::default();
-    for program in programs {
-        layout.split(program);
-    }
-    layout.measure(DESK);
-    layout.settle(&network);
-    let left = layout.panes[0].frame.unwrap();
-    assert_eq!(
-        (left.w, left.x * 2. + left.w),
-        ((DESK.0 * NEW_WINDOW_DESK_SHARE.0).round(), DESK.0),
-        "no view yet: the share, centred"
-    );
-    assert!(layout.set_frame(0, left, DESK, &network));
-    assert!(!layout.panes[0].by_hand, "a press that moves nothing");
-    let by_hand = Frame {
-        w: 700.,
-        ..layout.panes[1].frame.unwrap()
-    };
-    assert!(layout.set_frame(1, by_hand, DESK, &network));
-    layout.panes[2].frame.as_mut().unwrap().x = 500.;
-    for program in programs {
-        crate::runtime::seat_for_test(&network, program, 560);
-        crate::runtime::width_for_test(&network, program, 1200);
-    }
-    layout.settle(&network);
-    let widened = layout.panes[0].frame.unwrap();
-    assert_eq!(
-        (widened.w, widened.y),
-        (1202., left.y),
-        "the width and its border"
-    );
-    assert_eq!(widened.x * 2. + widened.w, DESK.0, "about its own centre");
-    let right = layout.panes[2].frame.unwrap();
-    assert_eq!((right.x, right.w), (DESK.0 - 1202., 1202.), "on the desk");
-    assert_eq!(layout.panes[1].frame, Some(by_hand), "the person's");
-}
-
-#[test]
-fn filling_the_desk_and_filling_it_again_leaves_every_frame_as_it_was() {
-    let mut layout = held_pair();
-    let frames = |layout: &Layout| {
-        layout
-            .panes
-            .iter()
-            .map(|pane| pane.frame)
-            .collect::<Vec<_>>()
-    };
-    let before = frames(&layout);
-    layout.toggle_fill();
-    assert!(layout.filled);
-    assert_eq!(frames(&layout), before, "fill rewrites no frame");
-    layout.toggle_fill();
-    assert!(!layout.filled);
-    assert_eq!(frames(&layout), before);
-    layout.clear();
-    layout.toggle_fill();
-    assert!(!layout.filled, "an empty desk has nothing to fill");
-}
-
-#[test]
-fn fill_stays_on_as_windows_come_forward_until_the_last_one_closes() {
-    let mut layout = held_pair();
-    layout.toggle_fill();
-    assert!(layout.focus(0));
-    assert!(layout.cycle(true));
-    layout.split("calendar");
-    layout.popin(Pane::new("files"));
-    assert!(layout.filled, "kept through focus, cycle, split, pop-in");
-    layout.close(layout.focused);
-    assert!(layout.filled, "the window beneath the front fills");
-    while layout.panes.len() > 1 {
-        layout.close(0);
-    }
-    assert!(layout.filled);
-    layout.close(0);
-    assert!(!layout.filled, "the last window closed");
-}
-
-#[test]
-fn a_filled_desk_is_the_window_in_front_wherever_it_is_pressed() {
-    let mut layout = tiled(&[
-        ("chat", part(700., 430., 600., 400.)),
-        ("files", part(20., 20., 400., 300.)),
-    ]);
-    layout.measure(DESK);
-    assert_eq!(layout.under((800., 500.)), Some(0), "the window there");
-    layout.toggle_fill();
-    assert_eq!(layout.under((800., 500.)), Some(1), "the window in front");
-    assert_eq!(layout.under((DESK.0 + 5., 500.)), None, "off the desk");
-}
-
-#[test]
-fn a_title_is_set_once_and_empty_is_none() {
-    let mut layout = held_pair();
-    let instance = layout.panes[1].instance;
-    assert!(layout.set_title(instance, Some("#general".into())));
-    assert_eq!(layout.panes[1].title.as_deref(), Some("#general"));
-    assert_eq!(layout.panes[0].title, None, "the other pane's own");
-    assert!(
-        !layout.set_title(instance, Some("#general".into())),
-        "the same"
-    );
-    assert!(layout.set_title(instance, Some(String::new())));
-    assert_eq!(layout.panes[1].title, None, "empty is none");
-    assert!(!layout.set_title(instance, None));
-    assert!(
-        !layout.set_title(u64::MAX, Some("gone".into())),
-        "no such pane"
-    );
-}
-
-fn part(x: f32, y: f32, w: f32, h: f32) -> Option<Frame> {
-    Some(Frame { x, y, w, h })
-}
-
-fn tiled(frames: &[(&'static str, Option<Frame>)]) -> Layout {
-    let mut layout = Layout::default();
-    for &(program, frame) in frames {
-        layout.split(program);
-        layout.panes[layout.focused].frame = frame;
-    }
-    layout
-}
-
-#[test]
-fn closing_a_window_leaves_the_others_where_they_are() {
-    let (left, top) = (part(12., 12., 688., 836.), part(700., 12., 688., 418.));
-    let mut layout = tiled(&[
-        ("chat", left),
-        ("files", top),
-        ("calendar", part(700., 430., 688., 418.)),
-    ]);
-    layout.close(2);
-    assert_eq!(layout.panes[0].frame, left);
-    assert_eq!(layout.panes[1].frame, top);
-    layout.close(0);
-    assert_eq!(layout.panes[0].frame, top);
-}
-
-#[test]
-fn a_resized_desk_scales_every_window_with_it() {
-    let network = crate::runtime::Network::new();
-    let mut layout = tiled(&[
-        ("chat", part(12., 12., 688., 836.)),
-        (EMPTY, part(700., 12., 688., 836.)),
-    ]);
-    layout.measure(DESK);
-    let small = Frame {
-        x: 100.,
-        y: 80.,
-        w: 500.,
-        h: 400.,
-    };
-    layout.split("files");
-    layout.place(DESK, &network);
-    layout.set_frame(2, small, DESK, &network);
-    let big = (DESK.0 * 1.6, DESK.1 * 1.5);
-    layout.measure(big);
-    layout.settle(&network);
-    let (left, right) = (
-        layout.panes[0].frame.unwrap(),
-        layout.panes[1].frame.unwrap(),
-    );
-    assert_eq!((left.x, left.y), (INSET, INSET));
-    assert_eq!(left.x + left.w, right.x, "edge to edge stays flush");
-    assert_eq!(right.x + right.w, big.0 - INSET);
-    assert_eq!(left.h, big.1 - 2. * INSET);
-    let floating = layout.panes[2].frame.unwrap();
-    let share = |at: f32, of: f32, desk: f32| {
-        (at - INSET) / (desk - 2. * INSET) - (of - INSET) / (DESK.0 - 2. * INSET)
-    };
-    assert!(share(floating.x, small.x, big.0).abs() < 1e-4);
-    layout.measure(DESK);
-    layout.settle(&network);
-    let back = layout.panes[2].frame.unwrap();
-    for (a, b) in [
-        (back.x, small.x),
-        (back.y, small.y),
-        (back.w, small.w),
-        (back.h, small.h),
-    ] {
-        assert!((a - b).abs() < 1e-3, "{back:?} != {small:?}");
-    }
-    assert_eq!(
-        layout.panes[0].frame.unwrap().w + layout.panes[1].frame.unwrap().w,
-        DESK.0 - 2. * INSET
-    );
-}
-
-#[test]
 fn the_menu_bar_fills_an_empty_window_focuses_an_open_one_else_opens_another() {
     let mut layout = Layout::default();
-    layout.split(EMPTY);
+    layout.another(EMPTY);
     let empty = layout.panes[0].instance;
     assert!(layout.open("chat", Seat::Root));
     assert_eq!((layout.panes.len(), layout.panes[0].program), (1, "chat"));
@@ -519,7 +629,7 @@ fn the_menu_bar_fills_an_empty_window_focuses_an_open_one_else_opens_another() {
 fn a_programs_root_takes_only_a_pane_showing_its_root_and_a_route_takes_any_of_its_panes() {
     for program in ["chat", "pages"] {
         let mut layout = Layout::default();
-        layout.split(program);
+        layout.another(program);
         layout.panes[0].item = Some("an-item".into());
         layout.open(program, Seat::Root);
         assert_eq!(
@@ -545,14 +655,11 @@ fn a_programs_root_takes_only_a_pane_showing_its_root_and_a_route_takes_any_of_i
 
 #[test]
 fn cycling_visits_every_window_and_back_returns() {
-    let mut layout = Layout::default();
-    for program in ["chat", "files", "calendar"] {
-        layout.split(program);
-    }
+    let mut layout = desk(&["chat", "files", "calendar"]);
     let mut seen = vec![];
     for _ in 0..3 {
         assert!(layout.cycle(true));
-        assert_eq!(*layout.stacking().last().unwrap(), layout.focused);
+        assert_eq!(layout.shown(), [layout.focused]);
         seen.push(layout.focused);
     }
     assert_eq!(seen, vec![0, 1, 2]);
@@ -567,276 +674,83 @@ fn cycling_visits_every_window_and_back_returns() {
     assert!(!layout.cycle(true), "one window has nowhere to go");
 }
 
-fn held_pair() -> Layout {
-    let network = crate::runtime::Network::new();
-    let mut layout = Layout::default();
-    layout.split("chat");
-    layout.split("files");
-    layout.place(DESK, &network);
-    layout
-}
-
 #[test]
-fn the_keyboard_holds_a_window_once_it_has_a_frame() {
-    let network = crate::runtime::Network::new();
-    let mut layout = Layout::default();
-    layout.split("chat");
-    layout.hold(0);
-    assert_eq!(layout.held, None, "no frame yet: nothing to move");
-    layout.place(DESK, &network);
-    layout.hold(5);
-    assert_eq!(layout.held, None, "no such window");
-    layout.hold(0);
-    assert_eq!(
-        layout.held.map(|held| held.instance),
-        Some(layout.panes[0].instance)
-    );
-    layout.hold(0);
-    assert_eq!(layout.held, None, "holding it again lets it go");
-}
-
-#[test]
-fn letting_go_keeps_the_window_or_puts_it_back_as_it_was() {
-    let network = crate::runtime::Network::new();
-    let mut layout = held_pair();
-    let before = layout.panes[1].frame.unwrap();
-    layout.hold(1);
-    let moved = Frame {
-        x: before.x + 40.,
-        ..before
-    };
-    layout.set_frame(1, moved, DESK, &network);
-    layout.release(true, DESK, &network);
-    assert_eq!(layout.held, None);
-    assert_eq!(layout.panes[1].frame, Some(moved), "kept");
-
-    layout.hold(1);
-    layout.set_frame(1, Frame { w: 500., ..moved }, DESK, &network);
-    layout.release(false, DESK, &network);
-    assert_eq!(layout.panes[1].frame, Some(moved), "put back");
-}
-
-#[test]
-fn a_hold_leaves_fill_and_escape_puts_it_back() {
-    let network = crate::runtime::Network::new();
-    let mut layout = held_pair();
-    layout.toggle_fill();
-    let frame = layout.panes[1].frame;
-    layout.hold(1);
-    assert!(!layout.filled, "held: the window at its frame, to move");
-    let now = frame.unwrap();
-    layout.set_frame(
-        1,
-        Frame {
-            x: now.x + 20.,
-            ..now
-        },
-        DESK,
-        &network,
-    );
-    layout.release(false, DESK, &network);
-    assert_eq!((layout.panes[1].frame, layout.filled), (frame, true));
-    layout.hold(1);
-    layout.release(true, DESK, &network);
-    assert!(!layout.filled, "kept: fill stays off");
-}
-
-#[test]
-fn a_hold_ends_when_another_window_comes_to_the_front() {
-    let network = crate::runtime::Network::new();
-    let mut layout = held_pair();
-    layout.hold(1);
-    layout.settle(&network);
-    assert!(layout.held.is_some());
-    layout.focus(0);
-    layout.settle(&network);
-    assert_eq!(layout.held, None);
-}
-
-#[test]
-fn a_snapped_window_takes_its_half_of_the_desk_and_leaves_fill() {
-    let network = crate::runtime::Network::new();
-    let mut layout = Layout::default();
-    layout.split("chat");
-    layout.measure(DESK);
-    layout.place(DESK, &network);
-    layout.toggle_fill();
-    let (w, h) = (DESK.0 - 2. * INSET, DESK.1 - 2. * INSET);
-    for (side, want) in [
-        (Side::Left, part(INSET, INSET, w / 2., h)),
-        (Side::Right, part(INSET + w / 2., INSET, w / 2., h)),
-        (Side::Top, part(INSET, INSET, w, h / 2.)),
-        (Side::Bottom, part(INSET, INSET + h / 2., w, h / 2.)),
+fn cycling_a_split_goes_from_place_to_place() {
+    let mut layout = pair();
+    dropped(&mut layout, "task", "files", Side::Bottom);
+    for (forward, next) in [
+        (true, "chat"),
+        (true, "files"),
+        (false, "chat"),
+        (false, "task"),
     ] {
-        layout.snap(side, &network);
-        assert_eq!(layout.panes[0].frame, want, "{side:?}");
-        assert!(!layout.filled, "{side:?}");
-        assert!(layout.panes[0].by_hand, "{side:?}");
+        assert!(layout.cycle(forward));
+        assert_eq!(front(&layout), next);
+        assert_eq!(layout.shown().len(), 3);
     }
-}
-
-#[test]
-fn a_half_narrower_than_the_window_allows_stays_on_the_desk() {
-    let network = crate::runtime::Network::new();
-    let narrow = (500., 400.);
-    let mut layout = Layout::default();
-    layout.split("chat");
-    layout.measure(narrow);
-    layout.place(narrow, &network);
-    for side in [Side::Left, Side::Right] {
-        layout.snap(side, &network);
-        let frame = layout.panes[0].frame.unwrap();
-        assert_eq!(frame.w, MIN_WIDTH, "{side:?}");
-        assert!(
-            frame.x >= 0. && frame.x + frame.w <= narrow.0,
-            "{side:?}: {frame:?}"
-        );
-    }
-}
-
-#[test]
-fn a_window_is_beneath_only_where_the_windows_above_it_cover_it_and_its_grips() {
-    let pane = |program, z, x, y, w, h| Pane {
-        frame: Some(Frame { x, y, w, h }),
-        z,
-        ..Pane::new(program)
-    };
-    let layout = Layout::restored(
-        vec![
-            pane("harness", 1, 100., 100., 400., 300.),
-            pane("chat", 2, 50., 50., 300., 500.),
-            pane("telegram", 3, 340., 80., 600., 500.),
-        ],
-        2,
-        false,
-        Some(DESK),
-    );
-    assert!(layout.beneath(0), "two windows above cover it between them");
-    assert!(!layout.beneath(1));
-    assert!(!layout.beneath(2), "nothing is above the top window");
-    let mut gap = layout.clone();
-    gap.panes[2].frame = Some(Frame {
-        x: 360.,
-        y: 80.,
-        w: 600.,
-        h: 500.,
-    });
-    assert!(!gap.beneath(0), "a strip between them shows it");
-    let mut grips = layout.clone();
-    grips.panes[1].frame = Some(Frame {
-        x: 100.,
-        y: 50.,
-        w: 250.,
-        h: 500.,
-    });
-    assert!(!grips.beneath(0), "its grips past its left edge show");
-    let mut past_the_desk = layout.clone();
-    past_the_desk.panes[0].frame = Some(Frame {
-        x: 100.,
-        y: 100.,
-        w: 1310.,
-        h: 300.,
-    });
-    past_the_desk.panes[2].frame = Some(Frame {
-        x: 340.,
-        y: 80.,
-        w: 1060.,
-        h: 500.,
-    });
-    assert!(
-        past_the_desk.beneath(0),
-        "what runs past the desk's edge shows nowhere"
-    );
-    let filled = Layout::restored(layout.panes.clone(), 0, true, Some(DESK));
-    assert!(!filled.beneath(0), "the window filling the desk");
-}
-
-#[test]
-fn only_a_filled_window_covers_the_others() {
-    let pane = |program, z, x, y, w, h| Pane {
-        frame: Some(Frame { x, y, w, h }),
-        z,
-        ..Pane::new(program)
-    };
-    let panes = vec![
-        pane("harness", 1, 100., 100., 400., 300.),
-        pane("chat", 2, 50., 50., 600., 500.),
-        pane("telegram", 3, 0., 0., DESK.0, DESK.1),
-    ];
-    let covered = |filled| {
-        let layout = Layout::restored(panes.clone(), 1, filled, Some(DESK));
-        [0, 1, 2].map(|index| layout.covered(index))
-    };
-    assert_eq!(covered(false), [false; 3], "windows over it leave it drawn");
-    assert_eq!(covered(true), [true, false, true], "chat fills the desk");
-}
-
-/// Help beneath a program's window, which last had the keys.
-fn help_beneath(program: Frame, filled: bool) -> Layout {
-    let pane = |program, z, frame| Pane {
-        frame: Some(frame),
-        z,
-        ..Pane::new(program)
-    };
-    let help = Frame {
-        x: 100.,
-        y: 100.,
-        w: 400.,
-        h: 300.,
-    };
-    let panes = vec![pane(HELP, 1, help), pane("chat", 2, program)];
-    Layout::restored(panes, 1, filled, Some(DESK))
 }
 
 #[test]
 fn a_pane_off_the_desk_covers_nothing_and_has_no_keys_and_is_back_in_front() {
-    let over = Frame {
-        x: 50.,
-        y: 50.,
-        w: 600.,
-        h: 500.,
-    };
-    for filled in [true, false] {
-        let mut layout = help_beneath(over, filled);
-        assert_eq!(layout.covered(0), filled);
-        layout.set_unread(true);
-        assert!(!layout.covered(0), "filled: {filled}");
-        assert!(layout.covered(1));
-        assert_eq!(layout.stacking(), [0]);
-        assert_eq!(layout.front(), Some(0), "what a key acts on");
-        assert_eq!(layout.under((200., 200.)), Some(0));
-        assert!(!layout.cycle(true), "one window is on the desk");
-        layout.split(EMPTY);
-        assert_eq!(layout.panes.len(), 2, "nothing to find a program in");
-        layout.set_unread(false);
-        assert_eq!(layout.front(), Some(1), "chat is where it was");
-        assert_eq!((layout.covered(0), layout.fills(1)), (filled, filled));
-    }
+    let mut layout = desk(&[HELP, "chat"]);
+    assert!(layout.covered(0));
+    layout.set_unread(true);
+    assert!(!layout.covered(0));
+    assert!(layout.covered(1));
+    assert_eq!(layout.front(), Some(0), "what a key acts on");
+    assert!(!layout.cycle(true), "one window is on the desk");
+    layout.another(EMPTY);
+    assert_eq!(layout.panes.len(), 2, "nothing to find a program in");
+    layout.set_unread(false);
+    assert_eq!(layout.front(), Some(1), "chat is where it was");
+    assert!(layout.covered(0));
+}
+
+#[test]
+fn a_split_whose_programs_are_unread_is_there_once_they_are_read() {
+    let mut layout = desk(&["chat"]);
+    dropped(&mut layout, HELP, "chat", Side::Right);
+    let split = seen(&layout);
+    layout.set_unread(true);
+    assert_eq!(seen(&layout), [(HELP, WHOLE)]);
+    assert!(layout.lines().is_empty());
+    layout.set_unread(false);
+    assert_eq!(seen(&layout), split);
 }
 
 #[test]
 fn a_window_raised_over_a_pane_off_the_desk_stays_raised() {
-    let beside = Frame {
-        x: 300.,
-        y: 200.,
-        w: 600.,
-        h: 500.,
-    };
-    let mut layout = help_beneath(beside, false);
-    let both = (400., 300.);
-    assert_eq!(layout.under(both), Some(1));
+    let mut layout = desk(&[HELP, "chat"]);
     layout.set_unread(true);
-    assert_eq!(layout.under(both), Some(0));
-    assert_eq!(layout.under((800., 600.)), None, "chat is not there");
     assert!(
         layout.focus(0),
         "the press counts, though Help was in front"
     );
     layout.set_unread(false);
-    assert_eq!((layout.front(), layout.under(both)), (Some(0), Some(0)));
+    assert_eq!((layout.front(), layout.shown()), (Some(0), vec![0]));
     layout.close(0);
     layout.set_unread(true);
     assert_eq!(layout.front(), None, "a key acts on no window");
+}
+
+#[test]
+fn a_title_is_set_once_and_empty_is_none() {
+    let mut layout = pair();
+    let instance = layout.panes[1].instance;
+    assert!(layout.set_title(instance, Some("#general".into())));
+    assert_eq!(layout.panes[1].title.as_deref(), Some("#general"));
+    assert_eq!(layout.panes[0].title, None, "the other pane's own");
+    assert!(
+        !layout.set_title(instance, Some("#general".into())),
+        "the same"
+    );
+    assert!(layout.set_title(instance, Some(String::new())));
+    assert_eq!(layout.panes[1].title, None, "empty is none");
+    assert!(!layout.set_title(instance, None));
+    assert!(
+        !layout.set_title(u64::MAX, Some("gone".into())),
+        "no such pane"
+    );
 }
 
 #[test]
@@ -850,7 +764,7 @@ fn a_window_keeps_its_text_size_as_another_view_loads_into_it() {
     layout.load("files");
     assert_eq!(layout.panes[0].program, "files");
     assert_eq!(layout.panes[0].text_size, size);
-    layout.split("chat");
+    layout.another("chat");
     assert_eq!(
         layout.panes[1].text_size, None,
         "a new window starts at every window's size"

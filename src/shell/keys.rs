@@ -109,8 +109,7 @@ gpui_kit::actions!(
         CycleBack,
         GoBack,
         GoForward,
-        FillPane,
-        HoldPane,
+        PaneAlone,
         KeepOnTop,
         ToggleSpotlight,
         AskSpotlight,
@@ -136,36 +135,36 @@ pub(crate) struct SwitchNetwork(pub(crate) usize);
 
 #[derive(Clone, Debug, PartialEq, Action)]
 #[action(namespace = desk, no_json)]
-pub(crate) struct SnapPane(pub(crate) Side);
+pub(crate) struct PaneToSide(pub(crate) Side);
 
-pub(super) const SNAP_CMD: [(&str, Side); 4] = [
+pub(super) const SIDE_CMD: [(&str, Side); 4] = [
     ("cmd-shift-left", Side::Left),
     ("cmd-shift-right", Side::Right),
     ("cmd-shift-up", Side::Top),
     ("cmd-shift-down", Side::Bottom),
 ];
 
-pub(super) const SNAP_CTRL_ALT: [(&str, Side); 4] = [
+pub(super) const SIDE_CTRL_ALT: [(&str, Side); 4] = [
     ("ctrl-alt-h", Side::Left),
     ("ctrl-alt-l", Side::Right),
     ("ctrl-alt-k", Side::Top),
     ("ctrl-alt-j", Side::Bottom),
 ];
 
-pub(super) const SNAP_MAC_PAGE: [(&str, Side); 4] = [
+pub(super) const SIDE_MAC_PAGE: [(&str, Side); 4] = [
     ("ctrl-shift-left", Side::Left),
     ("ctrl-shift-right", Side::Right),
     ("ctrl-shift-up", Side::Top),
     ("ctrl-shift-down", Side::Bottom),
 ];
 
-pub(super) const FILL_CTRL_ALT: &str = "ctrl-alt-enter";
+pub(super) const ALONE_CTRL_ALT: &str = "ctrl-alt-enter";
 
-pub(super) fn snap_keys() -> [(&'static str, Side); 4] {
+pub(super) fn side_keys() -> [(&'static str, Side); 4] {
     match (mac(), on_a_mac_page()) {
-        (true, _) => SNAP_CMD,
-        (false, true) => SNAP_MAC_PAGE,
-        (false, false) => SNAP_CTRL_ALT,
+        (true, _) => SIDE_CMD,
+        (false, true) => SIDE_MAC_PAGE,
+        (false, false) => SIDE_CTRL_ALT,
     }
 }
 
@@ -192,14 +191,13 @@ pub(super) const ASKS: &str = "asks";
 
 pub(crate) fn bind(cx: &mut gpui_kit::App) {
     const DESK: Option<&str> = Some("Ducktape && desk");
-    const STEPS: Option<&str> = Some("Ducktape && on_desk && !overlay && !hold");
+    const STEPS: Option<&str> = Some("Ducktape && on_desk && !overlay");
     let [back, forward] = step_keys();
     let mut bindings = vec![
         KeyBinding::new(kept("n"), NewWindow, DESK),
         KeyBinding::new(secondary("/"), OpenHelp, DESK),
         KeyBinding::new(kept("w"), CloseWindow, Some(CONTEXT)),
-        KeyBinding::new(secondary("shift-enter"), FillPane, DESK),
-        KeyBinding::new(secondary("shift-m"), HoldPane, DESK),
+        KeyBinding::new(secondary("shift-enter"), PaneAlone, DESK),
         KeyBinding::new(kept("`"), CycleForward, DESK),
         KeyBinding::new(kept("~"), CycleForward, DESK),
         KeyBinding::new(kept("shift-`"), CycleBack, DESK),
@@ -225,11 +223,11 @@ pub(crate) fn bind(cx: &mut gpui_kit::App) {
     if !cfg!(target_arch = "wasm32") {
         bindings.push(KeyBinding::new(secondary("q"), Quit, None));
     }
-    for (stroke, side) in snap_keys() {
-        bindings.push(KeyBinding::new(stroke, SnapPane(side), DESK));
+    for (stroke, side) in side_keys() {
+        bindings.push(KeyBinding::new(stroke, PaneToSide(side), DESK));
     }
     if !mac_labels() {
-        bindings.push(KeyBinding::new(FILL_CTRL_ALT, FillPane, DESK));
+        bindings.push(KeyBinding::new(ALONE_CTRL_ALT, PaneAlone, DESK));
     }
     if super::windows::can_keep_above(cx) {
         bindings.push(KeyBinding::new(
@@ -279,12 +277,20 @@ fn menu_bar(on_top: bool, t: ducktape_host::locale::Tongue) -> Vec<Menu> {
             MenuItem::action(t.says("New Window", "새 윈도우"), NewWindow),
             MenuItem::action(t.says("Close", "닫기"), CloseWindow),
             MenuItem::separator(),
-            MenuItem::action(t.says("Fill", "채우기"), FillPane),
-            MenuItem::action(t.says("Left Half", "왼쪽 절반"), SnapPane(Side::Left)),
-            MenuItem::action(t.says("Right Half", "오른쪽 절반"), SnapPane(Side::Right)),
-            MenuItem::action(t.says("Top Half", "위쪽 절반"), SnapPane(Side::Top)),
-            MenuItem::action(t.says("Bottom Half", "아래쪽 절반"), SnapPane(Side::Bottom)),
-            MenuItem::action(t.says("Move or Size", "이동 또는 크기 조절"), HoldPane),
+            MenuItem::action(t.says("Show Only This Window", "이 창만 보기"), PaneAlone),
+            MenuItem::action(
+                t.says("Split Left", "왼쪽으로 나누기"),
+                PaneToSide(Side::Left),
+            ),
+            MenuItem::action(
+                t.says("Split Right", "오른쪽으로 나누기"),
+                PaneToSide(Side::Right),
+            ),
+            MenuItem::action(t.says("Split Up", "위로 나누기"), PaneToSide(Side::Top)),
+            MenuItem::action(
+                t.says("Split Down", "아래로 나누기"),
+                PaneToSide(Side::Bottom),
+            ),
             MenuItem::action(t.says("Keep on Top", "항상 위에"), KeepOnTop).checked(on_top),
             MenuItem::separator(),
             MenuItem::action(t.says("Next Window", "다음 윈도우"), CycleForward),
@@ -383,14 +389,15 @@ impl WindowRoot {
             .on_action(cx.listener(|this, _: &NewWindow, window, cx| {
                 match this.app.windows.read(cx).headless() {
                     true => this.another_window(window, cx),
-                    false => this.pane_message(PaneMessage::Split(layout::EMPTY), window, cx),
+                    false => this.pane_message(PaneMessage::Another(layout::EMPTY), window, cx),
                 }
             }))
-            .on_action(cx.listener(|this, _: &FillPane, window, cx| this.fill_pane(window, cx)))
-            .on_action(cx.listener(|this, _: &HoldPane, _, cx| this.hold_pane(cx)))
-            .on_action(cx.listener(|this, SnapPane(side): &SnapPane, window, cx| {
-                this.snap_pane(*side, window, cx)
-            }))
+            .on_action(cx.listener(|this, _: &PaneAlone, window, cx| this.pane_alone(window, cx)))
+            .on_action(
+                cx.listener(|this, PaneToSide(side): &PaneToSide, window, cx| {
+                    this.pane_to_side(*side, window, cx)
+                }),
+            )
             .on_action(cx.listener(|this, _: &TextLarger, _, cx| {
                 this.text_size(|size| Some(size.larger()), cx)
             }))
@@ -596,19 +603,14 @@ mod tests {
                 let window = context_of(kind, true, false);
                 let mut covered = window.clone();
                 covered.add("overlay");
-                let held = KeyContext::parse("hold").unwrap();
                 assert_eq!(
-                    resolve_in(stroke, vec![window.clone()], cx).as_deref(),
+                    resolve_in(stroke, vec![window], cx).as_deref(),
                     Some(action),
                     "{stroke} in {kind:?}"
                 );
                 for (stack, why) in [
                     (vec![context_of(kind, false, false)], "the launcher"),
                     (vec![covered], "what is over the window keeps its keys"),
-                    (
-                        vec![window, held],
-                        "a held window sizes itself by the arrows",
-                    ),
                 ] {
                     assert_eq!(resolve_in(stroke, stack, cx), None, "{stroke}: {why}");
                 }
@@ -656,37 +658,33 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn the_pane_chords_answer_on_the_desk_only(cx: &mut gpui_kit::TestAppContext) {
+    fn the_alone_chord_answers_on_the_desk_only(cx: &mut gpui_kit::TestAppContext) {
         cx.update(bind);
         let desk = "Ducktape console on_desk desk";
-        for (stroke, action) in [
-            ("secondary-shift-enter", "desk::FillPane"),
-            ("secondary-shift-m", "desk::HoldPane"),
-        ] {
-            assert_eq!(resolve(stroke, &[desk], cx).as_deref(), Some(action));
-            assert_eq!(resolve(stroke, &["Ducktape console"], cx), None);
-            assert_eq!(
-                resolve(stroke, &["Ducktape console on_desk overlay"], cx),
-                None,
-                "an overlay keeps its keys"
-            );
-        }
-        assert_eq!(resolve("secondary-enter", &[desk], cx), None);
-        assert_eq!(resolve("secondary-m", &[desk], cx), None);
+        let stroke = "secondary-shift-enter";
         assert_eq!(
-            resolve("secondary-shift-m", &[desk, "hold"], cx).as_deref(),
-            Some("desk::HoldPane")
+            resolve(stroke, &[desk], cx).as_deref(),
+            Some("desk::PaneAlone")
         );
+        assert_eq!(resolve(stroke, &["Ducktape console"], cx), None);
+        assert_eq!(
+            resolve(stroke, &["Ducktape console on_desk overlay"], cx),
+            None,
+            "an overlay keeps its keys"
+        );
+        for free in ["secondary-enter", "secondary-m", "secondary-shift-m"] {
+            assert_eq!(resolve(free, &[desk], cx), None, "{free}");
+        }
     }
 
     #[gpui_kit::test]
-    fn the_snap_chords_answer_on_the_desk_only(cx: &mut gpui_kit::TestAppContext) {
+    fn the_split_chords_answer_on_the_desk_only(cx: &mut gpui_kit::TestAppContext) {
         cx.update(bind);
         let desk = "Ducktape console on_desk desk";
-        for (stroke, side) in snap_keys() {
+        for (stroke, side) in side_keys() {
             assert_eq!(
                 resolve(stroke, &[desk], cx).as_deref(),
-                Some("desk::SnapPane"),
+                Some("desk::PaneToSide"),
                 "{stroke}: {side:?}"
             );
             assert_eq!(resolve(stroke, &["Ducktape console"], cx), None);
@@ -698,8 +696,8 @@ mod tests {
         }
         if !cfg!(target_os = "macos") {
             assert_eq!(
-                resolve(FILL_CTRL_ALT, &[desk], cx).as_deref(),
-                Some("desk::FillPane")
+                resolve(ALONE_CTRL_ALT, &[desk], cx).as_deref(),
+                Some("desk::PaneAlone")
             );
         }
     }
@@ -730,7 +728,7 @@ mod tests {
         for stroke in &owned {
             assert_eq!(resolve(stroke, &[desk], cx), None, "{stroke}");
         }
-        for (stroke, _) in SNAP_CTRL_ALT {
+        for (stroke, _) in SIDE_CTRL_ALT {
             assert!(!owned.iter().any(|it| it == stroke), "{stroke}");
         }
     }

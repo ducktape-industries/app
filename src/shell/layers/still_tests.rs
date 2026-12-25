@@ -74,7 +74,8 @@ fn desk(layout: Layout, cx: &mut TestAppContext) -> Opened {
     crate::runtime::seat_drawing_for_test(network, VIEW, 300, line("the view"));
     crate::runtime::seat_drawing_for_test(network, OTHER, 300, line("the other"));
     pane(&view, PaneMessage::Select(VIEW), &mut native);
-    pane(&view, PaneMessage::Split(OTHER), &mut native);
+    pane(&view, PaneMessage::Another(OTHER), &mut native);
+    pane(&view, PaneMessage::Side(layout::Side::Right), &mut native);
     block(&app, 7, &mut native);
     settle(&mut native);
     (app, key, view, native)
@@ -257,8 +258,15 @@ fn a_view_waking_draws_no_artifact_and_no_settings_beside_it(cx: &mut TestAppCon
     let _on = crate::perf::on_for_test();
     let (app, key, view, mut native) = desk(Layout::MenuBar, cx);
     let other = instance_of(&view, OTHER, &mut native);
-    pane(&view, PaneMessage::Split(layout::ARTIFACT), &mut native);
-    pane(&view, PaneMessage::Split(layout::SETTINGS), &mut native);
+    for (beside, over) in [(layout::ARTIFACT, VIEW), (layout::SETTINGS, OTHER)] {
+        let under_it = layout::Landing {
+            at: Some(instance_of(&view, over, &mut native)),
+            side: Some(layout::Side::Bottom),
+        };
+        pane(&view, PaneMessage::Another(beside), &mut native);
+        let front = native.update(|_, cx| view.read(cx).layout(cx).focused());
+        pane(&view, PaneMessage::Put(front, under_it), &mut native);
+    }
     settle(&mut native);
     let drawn = || counts(key, &["renders.artifact", "renders.overlays"]);
     let (before, tree) = (drawn(), tree_renders(OTHER));

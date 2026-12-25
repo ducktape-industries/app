@@ -3,6 +3,8 @@
 use ducktape_host::locale::{Phrase, Words, phrase};
 use gpui_kit::{App, AsyncApp, Entity};
 
+#[cfg(not(target_arch = "wasm32"))]
+use super::spotlight::Arranges;
 use super::{ActSpot, Entities, Overlays, Picked, Spot};
 use crate::runtime::acts::Ran;
 use crate::shell::WindowKey;
@@ -15,8 +17,7 @@ pub(crate) fn rows(app: &Entities, query: &str, cx: &App) -> Vec<super::SpotRow>
         |reads| {
             let windows = reads.read(&app.windows);
             let console = windows.console().and_then(|key| windows.own(key));
-            let framed = console
-                .is_some_and(|own| super::overlay_drawn::framed(reads.read(&own.desk).get()));
+            let desk = console.and_then(|own| Arranges::of(reads.read(&own.desk).get()));
             let known = reads.read(&app.common.known).get();
             let prefs = reads.read(&app.prefs).get();
             let held = reads.read(&app.nets).held();
@@ -24,7 +25,7 @@ pub(crate) fn rows(app: &Entities, query: &str, cx: &App) -> Vec<super::SpotRow>
             let t = ducktape_host::locale::read(reads);
             let keeps_above = windows.spotlight_host(None).filter(|_| can_keep_above);
             let offered =
-                super::overlay_drawn::offered_on(&nets, windows, prefs, keeps_above, framed, t);
+                super::overlay_drawn::offered_on(&nets, windows, prefs, keeps_above, desk, t);
             (offered, windows.chain_in_front(reads))
         },
         cx,
@@ -88,8 +89,8 @@ fn lands_on_the_console(spot: &Spot) -> bool {
         | Spot::CreateAccount
         | Spot::Notifications
         | Spot::Lock
-        | Spot::FillWindow
-        | Spot::HoldWindow
+        | Spot::Alone(_)
+        | Spot::Side(_)
         | Spot::Network(NetworkAction::Switch(_) | NetworkAction::Add) => true,
         Spot::Another(_)
         | Spot::Settings
@@ -150,16 +151,10 @@ fn act_said(app: &Entities, spot: ActSpot, cx: &mut App) {
 
 pub(crate) fn run(app: &Entities, picked: Picked, cx: &mut App) {
     let Picked { chain, spot } = picked;
-    let framed_pane = |cx: &App| {
+    let arranged = |cx: &App| {
         let windows = app.windows.read(cx);
-        let desk = windows
-            .console()
-            .and_then(|key| windows.own(key))?
-            .desk
-            .clone();
-        let layout = desk.read(cx).get();
-        let index = layout.front()?;
-        layout.panes[index].frame.map(|_| (desk, index))
+        let own = windows.console().and_then(|key| windows.own(key))?;
+        Some(own.desk.clone())
     };
     let net = match chain.as_deref() {
         Some(chain) => app.nets.read(cx).of_chain(chain, cx),
@@ -196,14 +191,14 @@ pub(crate) fn run(app: &Entities, picked: Picked, cx: &mut App) {
         }
         #[cfg(target_arch = "wasm32")]
         (Spot::Notifications, _) => {}
-        (Spot::FillWindow, _) => {
-            if let Some((desk, _)) = framed_pane(cx) {
-                desk.update(cx, |desk, cx| desk.fill(cx));
+        (Spot::Alone(_), _) => {
+            if let Some(desk) = arranged(cx) {
+                desk.update(cx, |desk, cx| desk.toggle_the_front_alone(cx));
             }
         }
-        (Spot::HoldWindow, _) => {
-            if let Some((desk, index)) = framed_pane(cx) {
-                desk.update(cx, |desk, cx| desk.hold(index, cx));
+        (Spot::Side(side), _) => {
+            if let Some(desk) = arranged(cx) {
+                desk.update(cx, |desk, cx| desk.split_to(side, cx));
             }
         }
         (Spot::KeepOnTop(key), _) => {

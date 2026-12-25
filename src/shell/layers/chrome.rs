@@ -30,10 +30,9 @@ use super::super::entities::{
     Session, SidebarSlot, Slice, Stands, WindowEntities, Windows,
 };
 use super::super::ink::{self, Copies, Ink, done_for_a_moment, mono, sans, words};
-use super::super::{
-    PaneMessage, WindowKey, WindowRoot, chord_label, keys, pane_hold, screens, theme,
-};
+use super::super::{PaneMessage, WindowKey, WindowRoot, chord_label, keys, panes, screens, theme};
 use crate::a11y::Control as _;
+use crate::render::pointer::{Load, lifts};
 use ducktape_host::locale::{Tongue, Words};
 use ducktape_host::motion;
 use ducktape_host::render::Landing;
@@ -1058,6 +1057,26 @@ impl Chrome {
         }
     }
 
+    /// `row`, from which a person can carry `program` to a place on the desk.
+    fn carried_from(
+        &self,
+        program: &str,
+        name: Words,
+        row: impl IntoElement,
+        cx: &App,
+    ) -> AnyElement {
+        let chain = &self.net.session.read(cx).get().chain;
+        match ducklink::mint(chain, program, &[]) {
+            Some(link) => lifts(
+                SharedString::from(format!("carried/{program}")),
+                Load::Address(link.into()),
+                name.to_string(),
+                row,
+            ),
+            None => row.into_any_element(),
+        }
+    }
+
     fn opening(
         &self,
         row: Stateful<Div>,
@@ -1066,10 +1085,10 @@ impl Chrome {
         t: Tongue,
     ) -> Stateful<Div> {
         let (click, keys) = (self.window.clone(), self.window.clone());
-        let key = pane_hold::keep_key();
+        let key = panes::keep_key();
         let here = t.says(
-            format!("Shift+{key} shows it in this window"),
-            format!("Shift+{key}를 누르면 이 창에 보여 줍니다"),
+            format!("Shift+{key} shows it in place of this window"),
+            format!("Shift+{key}를 누르면 이 창 대신 보여 줍니다"),
         );
         let told = has_window.then(|| window_open(t)).into_iter().chain([here]);
         row.aria_description(Words::joined(told, ". "))
@@ -1300,7 +1319,8 @@ impl Chrome {
                 .when(has_window, |tab| {
                     tab.child(under_the_label(window_open_mark(ink)))
                 });
-                self.opening(tab, program, has_window, t)
+                let tab = self
+                    .opening(tab, program, has_window, t)
                     .child(shown)
                     .when_some(tip, |tab, tip| tab.tooltip(ink::tip(tip)))
                     .when(row.note == Some(crate::runtime::Note::Failed), |tab| {
@@ -1312,8 +1332,8 @@ impl Chrome {
                                 .text_color(ink.muted)
                                 .child(badge.to_string()),
                         )
-                    })
-                    .into_any_element()
+                    });
+                self.carried_from(program, tab_label(row), tab, cx)
             })
             .collect();
         let titlebar = theme::traffic_lights(window);
@@ -1537,7 +1557,8 @@ impl Chrome {
                 let label = tab_label(row);
                 let overlays = self.overlays.clone();
                 let desk = self.window.clone();
-                crate::a11y::keyboard(
+                let name = label.clone();
+                let row = crate::a11y::keyboard(
                     sans(400, 14.)
                         .id(SharedString::from(format!(
                             "group-menu/{}",
@@ -1562,7 +1583,8 @@ impl Chrome {
                         })
                         .child(label),
                     ink.ink,
-                )
+                );
+                self.carried_from(program, name, row, cx)
             })
             .collect();
         let rows = self.menu_rows("group-menu", rows, window, cx).py(px(4.));

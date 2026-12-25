@@ -1,6 +1,7 @@
 //! The window's pointer router: one listener per pointer event, and what it decides: the text a
 //! left drag selects in the scope it began in (the nearest scroller or overlay, else the view's
-//! pane), which takes the window's keys so Copy reaches it, and which view tooltip is open.
+//! pane), which takes the window's keys so Copy reaches it, what a left drag carries instead
+//! (`carry`), and which view tooltip is open.
 use super::boundary::{Order, Reading};
 use super::*;
 use gpui_kit::{
@@ -13,6 +14,10 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::rc::{Rc, Weak};
+
+mod carry;
+pub use carry::{Carried, Hand, LetGo, Load, lifts, with_a_hand};
+pub(super) use carry::{Laid, LiftSpec};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) struct NodeKey {
@@ -39,8 +44,18 @@ impl ScopeKey {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Mark {
     Scope,
+    /// A press on it is its own: no text is selected by it.
     Claim,
+    /// A press on it and every move after it are its own: nothing around it is carried by it.
+    Keeps,
+    /// It hears the pointer's moves and its release: it moves what is in it by itself.
+    Follows,
     Surface,
+}
+
+fn follows(node: &wire::Node) -> Option<Mark> {
+    let heard = node.interactivity()?;
+    (heard.on_mouse_move.is_some() && heard.on_mouse_up.is_some()).then_some(Mark::Follows)
 }
 
 fn mark_of(node: &wire::Node, styles: &super::DrawnStyles) -> Option<Mark> {
@@ -48,7 +63,7 @@ fn mark_of(node: &wire::Node, styles: &super::DrawnStyles) -> Option<Mark> {
         .interactivity()
         .is_some_and(|interactivity| interactivity.consumes_click);
     match node {
-        wire::Node::Field { .. } | wire::Node::ResizeHandle { .. } => Some(Mark::Claim),
+        wire::Node::Field { .. } | wire::Node::ResizeHandle { .. } => Some(Mark::Keeps),
         _ if consumes => Some(Mark::Claim),
         wire::Node::UniformList { .. } | wire::Node::List { .. } | wire::Node::Overlay { .. } => {
             Some(Mark::Scope)
@@ -71,15 +86,15 @@ impl ViewTree {
         child: AnyElement,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let Some(mark) = mark_of(node, &self.styles) else {
-            return child;
-        };
-        let key = ScopeKey::Node(NodeKey {
-            tree: cx.entity_id(),
-            path: self.authored_path.clone(),
-            place: if entered { 0 } else { place },
-        });
-        Marked { mark, key, child }.into_any_element()
+        let marks = [mark_of(node, &self.styles), follows(node)];
+        marks.into_iter().flatten().fold(child, |child, mark| {
+            let key = ScopeKey::Node(NodeKey {
+                tree: cx.entity_id(),
+                path: self.authored_path.clone(),
+                place: if entered { 0 } else { place },
+            });
+            Marked { mark, key, child }.into_any_element()
+        })
     }
 }
 
@@ -149,6 +164,7 @@ pub(super) fn lifted(tree: EntityId, child: AnyElement) -> AnyElement {
     .into_any_element()
 }
 
+#[derive(Clone)]
 struct Region {
     mark: Mark,
     key: ScopeKey,
@@ -222,10 +238,20 @@ pub(super) struct Selection {
     cursor: Spot,
 }
 
+/// `Held` is a press on something that can be carried, which a move lifts; `Carrying` has it, pressed
+/// at `from`. One pressed `in_a_field` is carried without the field hearing it, which would select.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 enum Gesture {
     #[default]
     Idle,
+    Held {
+        at: Point<Pixels>,
+        in_a_field: bool,
+    },
+    Carrying {
+        from: Point<Pixels>,
+        in_a_field: bool,
+    },
     Selecting {
         at: Point<Pixels>,
         moved: bool,
@@ -233,7 +259,7 @@ enum Gesture {
 }
 
 enum Input<'a> {
-    Press(&'a MouseDownEvent),
+    Press(&'a MouseDownEvent, Option<Carried>),
     Move(&'a MouseMoveEvent),
     Release,
     Wheel,
@@ -251,6 +277,7 @@ struct Effects {
     tip: TipChange,
     claim: bool,
     keys: bool,
+    carry: Option<carry::Step>,
 }
 
 type Rows = Vec<Rc<RefCell<Participant>>>;
@@ -274,13 +301,16 @@ pub struct Router {
     open: Option<OpenTip>,
     held: bool,
     keys: Option<FocusHandle>,
+    hand: Option<WeakEntity<Hand>>,
+    sources: Vec<Weak<RefCell<carry::Source>>>,
+    in_hand: Option<Carried>,
 }
 
 impl Router {
     fn step(&mut self, input: Input, window: &Window) -> Effects {
         match input {
-            Input::Press(event) => {
-                let effects = self.press(event, window);
+            Input::Press(event, held) => {
+                let effects = self.press(event, held, window);
                 Effects {
                     tip: self.pressed_off(window),
                     ..effects
@@ -288,8 +318,12 @@ impl Router {
             }
             Input::Move(event) => {
                 let effects = self.moved(event, window);
+                let carrying = matches!(self.gesture, Gesture::Carrying { .. });
                 Effects {
-                    tip: self.hovered(window),
+                    tip: match carrying {
+                        true => self.left_window(),
+                        false => self.hovered(window),
+                    },
                     ..effects
                 }
             }
@@ -367,13 +401,27 @@ impl Router {
         (innermost.map(|region| region.borrow().key.clone()), None)
     }
 
-    fn press(&mut self, event: &MouseDownEvent, window: &Window) -> Effects {
+    fn press(&mut self, event: &MouseDownEvent, held: Option<Carried>, window: &Window) -> Effects {
         let before = self.selection.clone();
         self.took = false;
-        let claimed = self.regions().iter().any(|region| {
-            let region = region.borrow();
-            region.mark == Mark::Claim && region.hitbox.is_hovered(window)
-        });
+        let regions = self.regions();
+        let presses = |mark: Mark| {
+            let mut regions = regions.iter().map(|region| region.borrow());
+            regions.any(|region| region.mark == mark && region.hitbox.is_hovered(window))
+        };
+        let in_a_field = presses(Mark::Keeps);
+        let claimed = in_a_field || presses(Mark::Claim);
+        self.in_hand = held;
+        if self.in_hand.is_some() {
+            self.gesture = Gesture::Held {
+                at: event.position,
+                in_a_field,
+            };
+            if !claimed {
+                self.selection = None;
+            }
+            return self.views_painted_otherwise_than(&before);
+        }
         if claimed {
             self.gesture = Gesture::Idle;
             return Effects::default();
@@ -421,17 +469,19 @@ impl Router {
     }
 
     fn moved(&mut self, event: &MouseMoveEvent, window: &Window) -> Effects {
-        if self.gesture == Gesture::Idle {
-            return Effects::default();
+        let is_down = event.pressed_button == Some(MouseButton::Left);
+        match self.gesture {
+            Gesture::Idle => Effects::default(),
+            Gesture::Held { .. } | Gesture::Carrying { .. } => self.carry(event.position, is_down),
+            Gesture::Selecting { .. } if !is_down => self.release(),
+            Gesture::Selecting { .. } => {
+                self.gesture = Gesture::Selecting {
+                    at: event.position,
+                    moved: true,
+                };
+                self.follow(event.position, window)
+            }
         }
-        if event.pressed_button != Some(MouseButton::Left) {
-            return self.release();
-        }
-        self.gesture = Gesture::Selecting {
-            at: event.position,
-            moved: true,
-        };
-        self.follow(event.position, window)
     }
 
     fn follow(&mut self, at: Point<Pixels>, window: &Window) -> Effects {
@@ -460,9 +510,10 @@ impl Router {
     }
 
     fn release(&mut self) -> Effects {
-        let Gesture::Selecting { moved, .. } = std::mem::take(&mut self.gesture) else {
-            return Effects::default();
+        let Gesture::Selecting { moved, .. } = self.gesture else {
+            return self.let_go(carry::Step::LetGo);
         };
+        self.gesture = Gesture::Idle;
         let before = self.selection.clone();
         let taken = !self.text().is_empty();
         self.took = moved && taken;
@@ -479,13 +530,13 @@ impl Router {
         self.armed = false;
         match self.gesture {
             Gesture::Selecting { at, .. } => self.follow(at, window),
-            Gesture::Idle => Effects::default(),
+            _ => Effects::default(),
         }
     }
 
     fn wheeled(&self) -> Effects {
         Effects {
-            arm: self.gesture != Gesture::Idle,
+            arm: matches!(self.gesture, Gesture::Selecting { .. }),
             ..Effects::default()
         }
     }
@@ -908,18 +959,18 @@ pub fn region_at(
     cx: &App,
 ) -> Option<(&'static str, EntityId, Option<AuthoredPath>)> {
     let regions = router(window, cx)?.borrow_mut().regions();
-    let innermost = |mark: Mark| {
+    let innermost = |marks: &[Mark]| {
         regions
             .iter()
             .filter(|region| {
                 let region = region.borrow();
-                region.mark == mark && region.hitbox.is_hovered_at(at, window)
+                marks.contains(&region.mark) && region.hitbox.is_hovered_at(at, window)
             })
             .max_by_key(|region| region.borrow().depth)
     };
-    let (kind, region) = match innermost(Mark::Claim) {
+    let (kind, region) = match innermost(&[Mark::Claim, Mark::Keeps]) {
         Some(region) => ("claim", region),
-        None => ("scope", innermost(Mark::Scope)?),
+        None => ("scope", innermost(&[Mark::Scope])?),
     };
     let region = region.borrow();
     Some(match &region.key {
@@ -967,7 +1018,8 @@ fn element_id(mark: Mark, key: &ScopeKey) -> ElementId {
     key.hash(&mut hasher);
     let name = match mark {
         Mark::Scope => "selection-scope",
-        Mark::Claim => "selection-claim",
+        Mark::Claim | Mark::Keeps => "selection-claim",
+        Mark::Follows => "follows-the-pointer",
         Mark::Surface => "lifted-surface",
     };
     ElementId::NamedInteger(name.into(), hasher.finish())
@@ -1038,6 +1090,52 @@ impl Scopes {
     }
 }
 
+/// A region of the window that is `mark`, for as long as the element being laid out is there.
+fn stands(
+    mark: Mark,
+    key: &ScopeKey,
+    hitbox: Hitbox,
+    router: &Rc<RefCell<Router>>,
+    window: &mut Window,
+) {
+    let scopes = Scopes::around(window);
+    let trees = scopes.0.iter().map(ScopeKey::tree).chain([key.tree()]);
+    let stood = Region {
+        mark,
+        key: key.clone(),
+        depth: scopes.0.len(),
+        trees: trees.collect(),
+        hitbox,
+    };
+    let (region, new) = kept(element_id(mark, key), window, || stood.clone());
+    *region.borrow_mut() = stood;
+    if new {
+        router.borrow_mut().regions.push(Rc::downgrade(&region));
+    }
+}
+
+/// A scroll bar lies over the end of what it scrolls, and a pointer's press on its track is the bar's:
+/// nothing under it is carried by it. A finger's is what lies under it, so a phone's bars do not say this.
+pub(super) fn keeps_its_track(
+    axis: gpui_kit::Axis,
+    track: &Hitbox,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let Some(router) = router(window, cx) else {
+        return;
+    };
+    let within = Scopes::around(window).0.pop();
+    let within = within.unwrap_or(ScopeKey::Pane(window.current_view()));
+    let its_own = match axis {
+        gpui_kit::Axis::Vertical => "down",
+        gpui_kit::Axis::Horizontal => "across",
+    };
+    window.with_id(its_own, |window| {
+        stands(Mark::Keeps, &within, track.clone(), &router, window)
+    });
+}
+
 pub(super) fn painted(participant: u64, window: &Window, cx: &App) -> Option<Range<usize>> {
     router(window, cx)?.borrow_mut().painted(participant)
 }
@@ -1102,6 +1200,9 @@ fn apply(router: &Rc<RefCell<Router>>, effects: Effects, window: &mut Window, cx
         window.prevent_default();
         cx.stop_propagation();
     }
+    if let Some(step) = effects.carry {
+        carry::step(router, step, cx);
+    }
 }
 
 fn route(router: &Rc<RefCell<Router>>, input: Input, window: &mut Window, cx: &mut App) {
@@ -1113,7 +1214,8 @@ fn listen(router: &Rc<RefCell<Router>>, window: &mut Window) {
     let pressed = router.clone();
     window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
         if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
-            route(&pressed, Input::Press(event), window, cx);
+            let held = carry::pressed(&pressed, event, window, cx);
+            route(&pressed, Input::Press(event, held), window, cx);
         }
     });
     let moving = router.clone();
@@ -1195,37 +1297,15 @@ impl Element for Marked {
             self.child.prepaint(window, cx);
         }
         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
-        let scopes = Scopes::around(window);
-        let depth = scopes.0.len();
         let (mark, key) = (self.mark, self.key.clone());
-        let trees: Vec<EntityId> = (scopes.0.iter())
-            .map(ScopeKey::tree)
-            .chain([key.tree()])
-            .collect();
-        let made = || Region {
-            mark,
-            key: key.clone(),
-            depth,
-            trees: trees.clone(),
-            hitbox: hitbox.clone(),
-        };
-        let (region, new) = kept(element_id(mark, &key), window, made);
-        *region.borrow_mut() = Region {
-            mark,
-            key: key.clone(),
-            depth,
-            trees,
-            hitbox,
-        };
-        if new {
-            router.borrow_mut().regions.push(Rc::downgrade(&region));
-        }
+        stands(mark, &key, hitbox, &router, window);
         match mark {
             Mark::Surface => {}
             Mark::Scope => {
-                window.provide(scopes.and(key), |window| self.child.prepaint(window, cx));
+                let scopes = Scopes::around(window).and(key);
+                window.provide(scopes, |window| self.child.prepaint(window, cx));
             }
-            Mark::Claim => {
+            Mark::Claim | Mark::Keeps | Mark::Follows => {
                 self.child.prepaint(window, cx);
             }
         }
@@ -1408,19 +1488,26 @@ pub struct TipLayer;
 impl IntoElement for Layer {
     type Element = Routing;
     fn into_element(self) -> Routing {
-        Routing { selects: true }
+        Routing {
+            selects: true,
+            hand: None,
+        }
     }
 }
 
 impl IntoElement for TipLayer {
     type Element = Routing;
     fn into_element(self) -> Routing {
-        Routing { selects: false }
+        Routing {
+            selects: false,
+            hand: None,
+        }
     }
 }
 
 pub struct Routing {
     selects: bool,
+    hand: Option<WeakEntity<Hand>>,
 }
 
 impl Element for Routing {
@@ -1473,6 +1560,7 @@ impl Element for Routing {
             routers.insert(window_id, Rc::downgrade(&router));
         }
         router.borrow_mut().selects = self.selects;
+        router.borrow_mut().hand = self.hand.clone();
         if self.selects {
             let keys = (router.borrow_mut().keys)
                 .get_or_insert_with(|| cx.focus_handle())

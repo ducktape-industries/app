@@ -84,6 +84,26 @@ mod svg_canvas;
 use svg_canvas::SvgCanvas;
 
 impl ViewTree {
+    /// The first glyph drawn in the node, which it is known by.
+    pub(super) fn glyph_of(&self, node: &wire::Node) -> Option<GlyphSource> {
+        let its_own = match node {
+            wire::Node::Svg { source, .. } => match source {
+                wire::SvgSource::Data { hash, bytes } => {
+                    let held = || Some(self.pictures.vector.get(hash)?.bytes.clone());
+                    let brought = bytes.as_ref().map(|bytes| Arc::from(bytes.as_slice()));
+                    brought.or_else(held).map(GlyphSource::Data)
+                }
+                wire::SvgSource::Asset(path) if wire::safe_asset_path(path) => {
+                    Some(GlyphSource::Asset(path.clone().into()))
+                }
+                _ => None,
+            },
+            _ => None,
+        };
+        let children = || node.children().iter();
+        its_own.or_else(|| children().find_map(|child| self.glyph_of(child)))
+    }
+
     pub(super) fn vector(
         &mut self,
         node: &wire::Node,

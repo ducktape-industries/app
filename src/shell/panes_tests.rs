@@ -51,10 +51,10 @@ pub(super) fn console(
 }
 
 #[gpui_kit::test]
-fn pane_strip_ax_actions_split_close_and_move_instances(cx: &mut TestAppContext) {
+fn pane_strip_ax_actions_open_close_and_move_instances(cx: &mut TestAppContext) {
     let (app, key, view, mut native) = console(cx);
     let nodes = native.update(draw);
-    for control in ["split", "close", "popout"] {
+    for control in ["another", "close", "popout"] {
         let id = format!("console:pane/0/{control}");
         assert!(
             nodes
@@ -67,31 +67,22 @@ fn pane_strip_ax_actions_split_close_and_move_instances(cx: &mut TestAppContext)
     }
     const MANY: usize = 12;
     for expected in 2..=MANY {
-        native.update(|window, cx| press("pane/0/split", window, cx));
+        press_front("another", &view, &mut native);
         native.update(|window, cx| {
             draw(window, cx);
             assert_eq!(view.read(cx).layout(cx).panes.len(), expected);
         });
     }
-    native.update(|window, cx| {
-        let nodes = draw(window, cx);
-        assert!(
-            nodes
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|node| node["id"] == "console:pane/0/split")
-        );
-        press("pane/0/split", window, cx);
-        assert_eq!(view.read(cx).layout(cx).panes.len(), MANY + 1);
+    let instance = native.update(|_, cx| {
+        let layout = view.read(cx).layout(cx);
+        layout.panes[layout.focused()].instance
     });
-    let instance = native.update(|_, cx| view.read(cx).layout(cx).panes[0].instance);
     // the pane leaves for a window of its own, which `Windows` opens
-    native.update(|window, cx| press("pane/0/popout", window, cx));
+    press_front("popout", &view, &mut native);
     native.run_until_parked();
     let (popped_key, popped_handle, popped) = popped(&app, key, &mut native);
     native.update(|_, cx| {
-        assert_eq!(view.read(cx).layout(cx).panes.len(), MANY);
+        assert_eq!(view.read(cx).layout(cx).panes.len(), MANY - 1);
         assert_eq!(popped.read(cx).layout(cx).panes[0].instance, instance);
     });
     native.update(|_, cx| {
@@ -102,8 +93,8 @@ fn pane_strip_ax_actions_split_close_and_move_instances(cx: &mut TestAppContext)
     native.run_until_parked();
     native.update(|window, cx| {
         draw(window, cx);
-        assert_eq!(view.read(cx).layout(cx).panes.len(), MANY + 1);
-        assert_eq!(view.read(cx).layout(cx).panes[MANY].instance, instance);
+        assert_eq!(view.read(cx).layout(cx).panes.len(), MANY);
+        assert_eq!(view.read(cx).layout(cx).panes[MANY - 1].instance, instance);
         assert!(popped.read(cx).layout(cx).panes.is_empty());
         // its window went with it, and `Windows` heard so
         assert!(
@@ -111,8 +102,8 @@ fn pane_strip_ax_actions_split_close_and_move_instances(cx: &mut TestAppContext)
             "the pop-out's window is still listed"
         );
     });
-    for remaining in (0..=MANY).rev() {
-        native.update(|window, cx| press("pane/0/close", window, cx));
+    for remaining in (0..MANY).rev() {
+        press_front("close", &view, &mut native);
         native.update(|window, cx| {
             draw(window, cx);
             assert_eq!(view.read(cx).layout(cx).panes.len(), remaining);
@@ -120,48 +111,53 @@ fn pane_strip_ax_actions_split_close_and_move_instances(cx: &mut TestAppContext)
     }
 }
 
-#[gpui_kit::test]
-fn a_press_on_a_window_behind_brings_it_to_the_front(cx: &mut TestAppContext) {
-    let (_, _, view, mut native) = console(cx);
-    native.update(|window, cx| press("pane/0/split", window, cx));
-    let first = native.update(|window, cx| {
-        draw(window, cx);
-        let layout = view.read(cx).layout(cx);
-        assert_eq!(layout.focused(), 1);
-        layout.panes[0].frame.unwrap()
+/// A control of the strip of the window with the keys, pressed.
+fn press_front(control: &str, view: &Entity<WindowRoot>, native: &mut VisualTestContext) {
+    native.update(|window, cx| {
+        let front = view.read(cx).layout(cx).focused();
+        press(&format!("pane/{front}/{control}"), window, cx)
     });
-    // the second cascades down and right of the first: the first's
-    // top-left corner stays uncovered
-    let behind = gpui_kit::point(
-        px(layers::NETWORK_RAIL + first.x + 14.),
-        px(layers::BAR + first.y + 14.),
-    );
+}
+
+/// Two windows side by side, the second on the right with the keys.
+fn side_by_side(view: &Entity<WindowRoot>, native: &mut VisualTestContext) {
+    press_front("another", view, native);
+    pane(view, PaneMessage::Side(layout::Side::Right), native);
+    settle(native);
+    let layout = native.update(|_, cx| view.read(cx).layout(cx));
+    assert_eq!((layout.shown(), layout.focused()), (vec![0, 1], 1));
+}
+
+#[gpui_kit::test]
+fn a_press_on_the_other_window_of_a_split_gives_it_the_keys(cx: &mut TestAppContext) {
+    let (_, _, view, mut native) = console(cx);
+    side_by_side(&view, &mut native);
+    let title = gpui_kit::point(px(layers::NETWORK_RAIL + 100.), px(layers::BAR + 14.));
     // over a menu's backdrop the press closes the menu, and raises nothing
     show(&view, Some(Overlay::Menu(Popover::Account)), &mut native);
     native.update(|window, cx| {
         draw(window, cx);
     });
-    native.simulate_click(behind, gpui_kit::Modifiers::none());
+    native.simulate_click(title, gpui_kit::Modifiers::none());
     native.update(|window, cx| {
         draw(window, cx);
-        assert_eq!(view.read(cx).layout(cx).focused(), 1, "raised under a menu");
+        assert_eq!(view.read(cx).layout(cx).focused(), 1, "taken under a menu");
     });
     assert_eq!(open_now(&view, &mut native), None);
-    native.simulate_click(behind, gpui_kit::Modifiers::none());
+    native.simulate_click(title, gpui_kit::Modifiers::none());
     native.update(|window, cx| {
         draw(window, cx);
         let layout = view.read(cx).layout(cx);
         assert_eq!(layout.focused(), 0);
-        assert_eq!(layout.stacking(), vec![1, 0]);
+        assert_eq!(layout.shown(), [0, 1], "both stay where they are");
     });
     settle(&mut native);
     assert!(
         in_front(&mut native, &view),
-        "the raised window has the keys"
+        "the pressed window has the keys"
     );
     let keys = native.update(|window, cx| window.focused(cx));
-    // a double press where both title bars lie fills the front window alone
-    let title = gpui_kit::point(px(first.x + 100.), px(layers::BAR + first.y + 30.));
+    // a double press on its title bar shows it alone
     native.simulate_click(title, gpui_kit::Modifiers::none());
     settle(&mut native);
     assert_eq!(
@@ -179,14 +175,13 @@ fn a_press_on_a_window_behind_brings_it_to_the_front(cx: &mut TestAppContext) {
     native.update(|window, cx| {
         draw(window, cx);
         let layout = view.read(cx).layout(cx);
-        assert!(layout.filled, "the desk filled");
-        assert_eq!(layout.focused(), 0, "with the front window");
+        assert_eq!(layout.shown(), [0], "the pressed window alone");
     });
     settle(&mut native);
     assert_eq!(
         native.update(|window, cx| window.focused(cx)),
         keys,
-        "filling the front window moved the keys"
+        "showing it alone moved the keys"
     );
 }
 
@@ -246,71 +241,55 @@ fn bounds(native: &mut VisualTestContext, id: &str) -> [i64; 4] {
     })
 }
 
-/// Fill draws the window in front over the whole desk, edge to edge: no
-/// grips at its edges, not moved by its strip, its view laid out at the
-/// desk less the filled strip. Popped out, the window beneath fills; popped
-/// back in, it fills again. The strip's Restore puts it back at its frame.
+/// Alone, the window in front has the whole desk, edge to edge, its view laid out at the desk less
+/// its strip, and its own strip carries it nowhere; its button brings the split back as it was. What
+/// is popped out of a split leaves its room to the other, and comes back over it.
 #[gpui_kit::test]
-fn a_filled_window_covers_the_desk_and_restore_puts_it_back(cx: &mut TestAppContext) {
+fn a_window_shown_alone_covers_the_desk_and_its_button_brings_the_split_back(
+    cx: &mut TestAppContext,
+) {
     let (app, key, view, mut native) = console(cx);
-    native.update(|window, cx| press("pane/0/split", window, cx));
-    settle(&mut native);
-    let (index, frame, instance) = native.update(|_, cx| {
-        let layout = view.read(cx).layout(cx);
-        let pane = &layout.panes[layout.focused()];
-        (layout.focused(), pane.frame.unwrap(), pane.instance)
-    });
+    side_by_side(&view, &mut native);
+    let split = [pane_box(&mut native, 0), pane_box(&mut native, 1)];
     let (width, height) = layers::tests::WINDOW;
     let (bar, rail) = (layers::BAR, layers::NETWORK_RAIL);
-    pane(&view, PaneMessage::Fill, &mut native);
     let whole = [rail as i64, bar as i64, width as i64, height as i64];
-    assert_eq!(pane_box(&mut native, index), whole);
+    assert_eq!([split[0][0], split[1][2]], [whole[0], whole[2]]);
+    assert_eq!(split[1][0] - split[0][2], 1, "a line between them");
+    press_front("alone", &view, &mut native);
+    settle(&mut native);
+    assert_eq!(pane_box(&mut native, 1), whole);
     assert_eq!(
-        bounds(&mut native, &format!("pane/{index}/view")),
+        bounds(&mut native, "pane/1/view"),
         [
             rail as i64,
-            (bar + layers::FILL_STRIP) as i64,
+            (bar + layers::STRIP) as i64,
             width as i64,
             height as i64
         ],
-        "under the filled strip"
+        "under its strip"
     );
+    let instance = native.update(|_, cx| view.read(cx).layout(cx).panes[1].instance);
     let seat = native.update(|_, cx| app.seats.read(cx).seat(instance).unwrap());
     assert_eq!(
         native.update(|_, cx| seat.read(cx).body()),
-        Some((width - rail, height - bar - layers::FILL_STRIP)),
-        "its view is laid out at the filled size"
+        Some((width - rail, height - bar - layers::STRIP)),
+        "its view is laid out at the desk's size"
     );
-    // its right edge sizes nothing, its strip moves nothing
-    drag(
-        &mut native,
-        (width - 2., bar + 300.),
-        (width - 300., bar + 300.),
+    let strip = (width / 2., bar + 18.);
+    drag(&mut native, strip, (strip.0 + 80., bar + 120.));
+    assert_eq!(pane_box(&mut native, 1), whole);
+    press_front("split", &view, &mut native);
+    settle(&mut native);
+    assert_eq!(
+        [pane_box(&mut native, 0), pane_box(&mut native, 1)],
+        split,
+        "back as it was"
     );
-    drag(
-        &mut native,
-        (width / 2., bar + 18.),
-        (width / 2. + 80., bar + 120.),
-    );
-    native.update(|_, cx| {
-        let layout = view.read(cx).layout(cx);
-        assert!(layout.filled);
-        assert_eq!(layout.panes[index].frame, Some(frame), "the frame kept");
-    });
-    // out into a window of its own: the one beneath fills the desk
-    native.update(|window, cx| press(&format!("pane/{index}/popout"), window, cx));
+    press_front("popout", &view, &mut native);
     native.run_until_parked();
-    let front = |native: &mut VisualTestContext| {
-        native.update(|_, cx| {
-            let layout = view.read(cx).layout(cx);
-            let pane = &layout.panes[layout.focused()];
-            (layout.filled, layout.focused(), pane.instance, pane.frame)
-        })
-    };
-    let (filled, beneath, _, _) = front(&mut native);
-    assert!(filled, "popped out: still filled");
-    assert_eq!(pane_box(&mut native, beneath), whole);
-    // and back in: it comes forward, filling the desk
+    settle(&mut native);
+    assert_eq!(pane_box(&mut native, 0), whole);
     let (_, popped_handle, _) = popped(&app, key, &mut native);
     native.update(|_, cx| {
         popped_handle
@@ -319,41 +298,56 @@ fn a_filled_window_covers_the_desk_and_restore_puts_it_back(cx: &mut TestAppCont
     });
     native.run_until_parked();
     settle(&mut native);
-    let (filled, index, back, frame) = front(&mut native);
-    assert!(filled, "popped in: still filled");
-    assert_eq!(back, instance, "the window that came back is in front");
-    assert_eq!(pane_box(&mut native, index), whole);
-    let frame = frame.unwrap();
-    native.update(|window, cx| press(&format!("pane/{index}/restore"), window, cx));
-    settle(&mut native);
-    assert!(!native.update(|_, cx| view.read(cx).layout(cx).filled));
-    let at = |x: f32, y: f32| [(rail + x) as i64, (bar + y) as i64];
-    let [x0, y0] = at(frame.x, frame.y);
-    let [x1, y1] = at(frame.x + frame.w, frame.y + frame.h);
-    assert_eq!(
-        pane_box(&mut native, index),
-        [x0, y0, x1, y1],
-        "back at its frame"
-    );
+    let layout = native.update(|_, cx| view.read(cx).layout(cx));
+    assert_eq!(layout.panes[layout.focused()].instance, instance);
+    assert_eq!(pane_box(&mut native, layout.focused()), whole);
 }
 
-/// The window a filled desk covers is out of sight, and out of reach: Tab
-/// goes round the bar and the window in front, never onto the covered
-/// one's controls, and assistive technology lists none of them. Restore
-/// brings it back.
+/// A desk made too narrow for its split shows one window at a time, the others as tabs in its strip: a
+/// press on one shows it, and a desk made wide again shows them side by side.
 #[gpui_kit::test]
-fn tab_on_a_filled_desk_never_reaches_the_window_it_covers(cx: &mut TestAppContext) {
+fn a_split_a_narrow_desk_has_no_room_for_is_gone_between_by_its_tabs(cx: &mut TestAppContext) {
     let (_, _, view, mut native) = console(cx);
-    native.update(|window, cx| press("pane/0/split", window, cx));
+    side_by_side(&view, &mut native);
+    let shown =
+        |native: &mut VisualTestContext| native.update(|_, cx| view.read(cx).layout(cx).shown());
+    let tab = |native: &mut VisualTestContext, id: &str| {
+        let nodes = native.update(draw);
+        ids(&nodes).contains(&format!("console:{id}"))
+    };
+    let (_, height) = layers::tests::WINDOW;
+    let resized = |width: f32, native: &mut VisualTestContext| {
+        native.simulate_resize(gpui_kit::size(px(width), px(height)));
+        settle(native);
+    };
+    assert!(!tab(&mut native, "pane/1/show/0"));
+    resized(layers::NETWORK_RAIL + 600., &mut native);
+    assert_eq!(shown(&mut native), [1]);
+    native.update(|window, cx| press("pane/1/show/0", window, cx));
     settle(&mut native);
-    let covered = native.update(|_, cx| 1 - view.read(cx).layout(cx).focused());
+    assert_eq!(shown(&mut native), [0]);
+    assert!(tab(&mut native, "pane/0/show/1"));
+    resized(layers::tests::WINDOW.0, &mut native);
+    assert_eq!(shown(&mut native), [0, 1]);
+    assert!(!tab(&mut native, "pane/0/show/1"));
+}
+
+/// While one window of a split stands alone the other is out of sight, and out of reach: Tab
+/// goes round the bar and the window in front, never onto the covered
+/// one's controls, and assistive technology lists none of them. The split back,
+/// it is back.
+#[gpui_kit::test]
+fn tab_never_reaches_a_window_another_stands_alone_over(cx: &mut TestAppContext) {
+    let (_, _, view, mut native) = console(cx);
+    side_by_side(&view, &mut native);
+    let covered = 0;
     let mine = |id: &str| id.contains(&format!("pane/{covered}/"));
     let behind = native.update(|window, cx| {
         draw(window, cx);
         let pane = super::layers::tests::native(None, &format!("pane/{covered}"), window, cx);
         pane.borrow().at.clone()
     });
-    pane(&view, PaneMessage::Fill, &mut native);
+    pane(&view, PaneMessage::Alone(1), &mut native);
     settle(&mut native);
     let nodes = native.update(draw);
     assert!(!ids(&nodes).iter().any(|id| mine(id)), "listed: {nodes}");
@@ -373,10 +367,10 @@ fn tab_on_a_filled_desk_never_reaches_the_window_it_covers(cx: &mut TestAppConte
         seen.push(held);
     }
     assert!(
-        seen.iter().any(|id| id.ends_with("/restore")),
+        seen.iter().any(|id| id.ends_with("/split")),
         "Tab went round the window in front"
     );
-    pane(&view, PaneMessage::Fill, &mut native);
+    pane(&view, PaneMessage::Alone(1), &mut native);
     let nodes = native.update(draw);
     assert!(
         ids(&nodes).contains(&format!("console:pane/{covered}/close")),
@@ -479,7 +473,7 @@ fn a_mouses_side_buttons_and_the_keys_walk_the_desk_back_and_forward(cx: &mut Te
     use gpui_kit::NavigationDirection::{Back, Forward};
     let (_, _, view, mut native) = console(cx);
     settle(&mut native);
-    pane(&view, PaneMessage::Split("pane-ax-other"), &mut native);
+    pane(&view, PaneMessage::Another("pane-ax-other"), &mut native);
     settle(&mut native);
     assert_eq!(panes(&mut native, &view), (2, 1));
 
@@ -506,7 +500,7 @@ fn a_mouses_side_buttons_and_the_keys_walk_the_desk_back_and_forward(cx: &mut Te
     settle(&mut native);
 
     presses_side_button(Back, &mut native);
-    pane(&view, PaneMessage::Split("pane-ax-third"), &mut native);
+    pane(&view, PaneMessage::Another("pane-ax-third"), &mut native);
     settle(&mut native);
     presses_side_button(Forward, &mut native);
     let in_front = native.update(|_, cx| {
@@ -535,7 +529,9 @@ fn a_mouses_side_buttons_walk_the_places_of_a_window_of_its_own(cx: &mut TestApp
     settle(&mut own);
     for (toward, is_on_the_page) in [(Back, false), (Forward, true), (Back, false)] {
         presses_side_button(toward, &mut own);
-        let leads_back = desk.read_with(&own, |desk, _| desk.leads_back());
+        let leads_back = desk.read_with(&own, |desk, _| {
+            desk.leads_back_from(desk.get().panes[0].instance)
+        });
         assert_eq!(leads_back, is_on_the_page, "{toward:?}");
     }
 }
@@ -626,7 +622,7 @@ fn the_focused_window_is_the_active_program(cx: &mut TestAppContext) {
     });
     native.update(|window, cx| {
         view.update(cx, |view, cx| {
-            view.pane_message(PaneMessage::Split("pane-ax-other"), window, cx)
+            view.pane_message(PaneMessage::Another("pane-ax-other"), window, cx)
         })
     });
     assert_eq!(active(&app, &native), Some("pane-ax-other"));
@@ -744,7 +740,7 @@ fn a_view_the_model_selects_has_the_keys(cx: &mut TestAppContext) {
     native.update(|window, cx| {
         draw(window, cx);
         view.update(cx, |view, cx| {
-            view.pane_message(PaneMessage::Split("pane-ax-other"), window, cx)
+            view.pane_message(PaneMessage::Another("pane-ax-other"), window, cx)
         })
     });
     settle(&mut native);
@@ -1016,6 +1012,20 @@ fn help_opens_in_a_window_the_app_draws(cx: &mut TestAppContext) {
     });
 }
 
+/// The window with the keys on the right of the desk, as narrow as it goes.
+fn narrowed(view: &Entity<WindowRoot>, native: &mut VisualTestContext) -> f32 {
+    pane(view, PaneMessage::Side(layout::Side::Right), native);
+    native.update(|_, cx| {
+        let desk = view.read(cx).desk.clone();
+        desk.update(cx, |desk, cx| desk.move_line(0, f32::MAX, cx));
+    });
+    settle(native);
+    let layout = native.update(|_, cx| view.read(cx).layout(cx));
+    let wide = layout.frame(layout.focused()).map(|frame| frame.w);
+    assert_eq!(wide, Some(layout::MIN_WIDTH));
+    layout::MIN_WIDTH
+}
+
 /// Help in a window narrower than its page keeps the page's width and
 /// scrolls to the rest, rather than squeezing it.
 #[gpui_kit::test]
@@ -1028,21 +1038,7 @@ fn a_narrow_help_window_scrolls_rather_than_squeezes(cx: &mut TestAppContext) {
     native.update(|window, cx| {
         draw(window, cx);
     });
-    let narrow = layout::Frame {
-        x: 20.,
-        y: 20.,
-        w: 320.,
-        h: 400.,
-    };
-    let index = native.update(|_, cx| {
-        view.read(cx)
-            .layout(cx)
-            .panes
-            .iter()
-            .position(|pane| pane.program == layout::HELP)
-            .unwrap()
-    });
-    pane(&view, PaneMessage::Frame(index, narrow), &mut native);
+    narrowed(&view, &mut native);
     let width = |nodes: &serde_json::Value, id: &str| {
         nodes
             .as_array()
@@ -1072,46 +1068,28 @@ fn large_letters_in_a_narrow_help_window_are_read_without_scrolling_sideways(
 ) {
     let (app, _, view, mut native) = console(cx);
     native.simulate_text_scale_factor(2.);
+    native.simulate_resize(size(px(2560.), px(1600.)));
     settle(&mut native);
     open_help(&app, &mut native);
     settle(&mut native);
-    let narrow = layout::Frame {
-        x: 20.,
-        y: 20.,
-        w: 320.,
-        h: 300.,
-    };
-    let (_, help) = panes(&mut native, &view);
-    pane(&view, PaneMessage::Frame(help, narrow), &mut native);
-    settle(&mut native);
+    let wide = narrowed(&view, &mut native);
     let page = native.update(|window, cx| {
         let page = super::layers::tests::native(None, "help/page", window, cx);
         let page = page.borrow().shown.bounds(window);
         page.size.width
     });
-    assert!(page <= px(narrow.w), "{page:?}");
+    assert!(page <= px(wide), "{page:?}");
 }
 
-/// A window placed before its view came widens once the view draws: the
-/// tab seats it, says so (`Intent::Seated`), and the desk fits the window
-/// to the view's minimum and its border.
+/// A window opened before its view came says so once the view draws (`Intent::Seated`).
 #[gpui_kit::test]
-fn a_view_that_draws_widens_the_window_it_came_to(cx: &mut TestAppContext) {
+fn a_view_that_draws_says_it_is_seated(cx: &mut TestAppContext) {
     const PROGRAM: &str = "pane-seated-view";
     let (app, _, view, mut native) = console(cx);
     native.update(|window, cx| {
         draw(window, cx);
     });
     pane(&view, PaneMessage::Select(PROGRAM), &mut native);
-    let width = |native: &mut VisualTestContext| {
-        native.update(|_, cx| view.read(cx).layout(cx).panes[0].frame.unwrap().w)
-    };
-    let desk = layers::tests::WINDOW.0 - layers::NETWORK_RAIL;
-    assert_eq!(
-        width(&mut native),
-        (desk * 0.6).round(),
-        "60% of the desk, no view yet"
-    );
     let tab = native.update(|_, cx| {
         let instance = view.read(cx).layout(cx).panes[0].instance;
         app.seats
@@ -1136,7 +1114,23 @@ fn a_view_that_draws_widens_the_window_it_came_to(cx: &mut TestAppContext) {
         "{:?}",
         said.borrow()
     );
-    assert_eq!(width(&mut native), 1002.);
+}
+
+/// A view says how narrow it can be used as it comes, and its pane is that wide from then on: the one
+/// beside it makes room.
+#[gpui_kit::test]
+fn a_view_that_needs_more_than_its_half_has_it_as_it_comes(cx: &mut TestAppContext) {
+    const PROGRAM: &str = "pane-wide-view";
+    let (app, _, view, mut native) = console(cx);
+    pane(&view, PaneMessage::Select(PROGRAM), &mut native);
+    pane(&view, PaneMessage::Side(layout::Side::Left), &mut native);
+    settle(&mut native);
+    let [x0, y0, x1, y1] = pane_box(&mut native, 0);
+    assert!(x1 - x0 < 700, "half the desk is less than it needs");
+    crate::runtime::seat_for_test(&app.net.network, PROGRAM, 700);
+    settle(&mut native);
+    assert_eq!(pane_box(&mut native, 0), [x0, y0, x0 + 700, y1]);
+    assert_eq!(pane_box(&mut native, 1)[0], x0 + 701);
 }
 
 /// What came to nothing in a pane, where its view hears nothing of it (a folder dropped on it), stands
@@ -1262,64 +1256,269 @@ fn a_help_window_in_front_keeps_the_keys_in_its_box(cx: &mut TestAppContext) {
     });
 }
 
-/// A window held by its title bar follows the moves that come before the
-/// next frame: a quick hand's, or the AX door's drag, which presses, moves
-/// and lets go in one go.
+/// The line between two windows follows the moves that come before the next frame: a quick hand's, or
+/// the AX door's drag, which presses, moves and lets go in one go. Let go, it follows no more, and a
+/// double press makes the two even again.
 #[gpui_kit::test]
-fn help_follows_moves_that_come_before_a_frame(cx: &mut TestAppContext) {
-    use gpui_kit::{MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput};
-    let (app, _, view, mut native) = console(cx);
-    settle(&mut native);
-    open_help(&app, &mut native);
-    settle(&mut native);
-    let (index, start) = native.update(|_, cx| {
-        let layout = view.read(cx).layout(cx);
-        (
-            layout.focused(),
-            layout.panes[layout.focused()].frame.unwrap(),
-        )
+fn the_line_between_two_windows_follows_the_pointer_that_took_it(cx: &mut TestAppContext) {
+    let (_, _, view, mut native) = console(cx);
+    side_by_side(&view, &mut native);
+    let split = pane_box(&mut native, 0);
+    let line = split[2] as f32 + 0.5;
+    drag(&mut native, (line, 400.), (line + 120., 380.));
+    let [x0, y0, x1, y1] = split;
+    assert_eq!(pane_box(&mut native, 0), [x0, y0, x1 + 120, y1]);
+    assert_eq!(pane_box(&mut native, 1)[0], x1 + 121);
+    assert!(native.update(|_, cx| view.read(cx).panes.read(cx).line.is_none()));
+    native.simulate_event(gpui_kit::MouseDownEvent {
+        button: gpui_kit::MouseButton::Left,
+        position: gpui_kit::point(px(line + 120.), px(400.)),
+        modifiers: gpui_kit::Modifiers::none(),
+        click_count: 2,
+        first_mouse: false,
     });
-    let title = gpui_kit::point(px(start.x + 100.), px(layers::BAR + start.y + 15.));
-    let to = gpui_kit::point(title.x + px(40.), title.y + px(30.));
-    // one update: no frame is drawn between the press and the move
-    native.update(|window, cx| {
-        for event in [
-            PlatformInput::MouseDown(MouseDownEvent {
-                position: title,
-                button: MouseButton::Left,
-                modifiers: Default::default(),
-                click_count: 1,
-                first_mouse: false,
-            }),
-            PlatformInput::MouseMove(MouseMoveEvent {
-                position: to,
-                pressed_button: Some(MouseButton::Left),
-                modifiers: Default::default(),
-            }),
-            PlatformInput::MouseUp(MouseUpEvent {
-                position: to,
-                button: MouseButton::Left,
-                modifiers: Default::default(),
-                click_count: 1,
-            }),
-        ] {
-            window.dispatch_event(event, cx);
-        }
+    settle(&mut native);
+    assert_eq!(pane_box(&mut native, 0), split);
+}
+
+/// Tab reaches the line between two windows, and the arrows along its way move it, further with Shift.
+#[gpui_kit::test]
+fn the_line_between_two_windows_moves_by_the_arrows(cx: &mut TestAppContext) {
+    let (_, _, view, mut native) = console(cx);
+    side_by_side(&view, &mut native);
+    let [x0, y0, x1, y1] = pane_box(&mut native, 0);
+    let reached = (0..64).any(|_| {
+        native.update(|window, cx| {
+            window.focus_next(cx);
+            let nodes = draw(window, cx);
+            let mut nodes = nodes.as_array().unwrap().iter();
+            nodes.any(|node| node["role"] == "Splitter" && node["keys"] == true)
+        })
     });
-    let frame = native.update(|_, cx| view.read(cx).layout(cx).panes[index].frame.unwrap());
-    assert_eq!(
-        frame,
-        layout::Frame {
-            x: start.x + 40.,
-            y: start.y + 30.,
-            ..start
+    assert!(reached, "Tab never comes to the line");
+    for (stroke, moved) in [("right", 8), ("shift-right", 40), ("up", 40), ("left", 32)] {
+        key(&mut native, stroke);
+        assert_eq!(
+            pane_box(&mut native, 0),
+            [x0, y0, x1 + moved, y1],
+            "{stroke}"
+        );
+    }
+}
+
+fn chain() -> String {
+    let chain = ducklink::ChainId::of("carried", &[0; 32]);
+    chain.expect("a name and a genesis").to_string()
+}
+
+/// A console whose network lists `programs`, by a name links can be made of.
+fn console_listing(
+    programs: &[&'static str],
+    cx: &mut TestAppContext,
+) -> (Entities, WindowKey, Entity<WindowRoot>, VisualTestContext) {
+    let mut seed = super::layers::tests::Seed::boot();
+    seed.roster = crate::runtime::Roster::listing(programs);
+    seed.center = Default::default();
+    seed.screen = super::entities::Screen::Desk;
+    seed.session.connected = true;
+    seed.session.chain = chain();
+    super::layers::tests::open_console(seed, cx)
+}
+
+fn pointer(native: &mut VisualTestContext, event: impl gpui_kit::InputEvent) {
+    native.simulate_event(event);
+    frame(native);
+}
+
+/// The left button pressed at `from` and moved to `to`, still held.
+fn carried(native: &mut VisualTestContext, from: (f32, f32), to: (f32, f32)) {
+    native.update(draw);
+    let at = |(x, y)| gpui_kit::point(px(x), px(y));
+    pointer(
+        native,
+        gpui_kit::MouseDownEvent {
+            position: at(from),
+            click_count: 1,
+            ..Default::default()
         },
-        "Help stayed where the press found it"
     );
+    moved(native, to);
+}
+
+fn moved(native: &mut VisualTestContext, to: (f32, f32)) {
+    pointer(
+        native,
+        gpui_kit::MouseMoveEvent {
+            position: gpui_kit::point(px(to.0), px(to.1)),
+            pressed_button: Some(gpui_kit::MouseButton::Left),
+            modifiers: Default::default(),
+        },
+    );
+}
+
+fn let_go(native: &mut VisualTestContext, at: (f32, f32)) {
+    pointer(
+        native,
+        gpui_kit::MouseUpEvent {
+            position: gpui_kit::point(px(at.0), px(at.1)),
+            click_count: 1,
+            ..Default::default()
+        },
+    );
+    settle(native);
+}
+
+/// The place shown for what is carried, once it stands still.
+fn place(native: &mut VisualTestContext) -> Option<[i64; 4]> {
+    ducktape_host::frames::deliver(native, std::time::Duration::from_secs(1));
+    native.debug_bounds("carried/place")?;
+    Some(super::layers::tests::edges(native, "carried/place").map(i64::from))
+}
+
+fn programs(native: &mut VisualTestContext, view: &Entity<WindowRoot>) -> Vec<&'static str> {
+    native.update(|_, cx| {
+        let layout = view.read(cx).layout(cx);
+        let shown = layout.shown().into_iter();
+        shown.map(|index| layout.panes[index].program).collect()
+    })
+}
+
+/// A program's name taken from the bar shows where it would open from the moment it is taken, stands
+/// over the half it would have once it is over it, and opens there when let go.
+#[gpui_kit::test]
+fn a_name_carried_from_the_bar_opens_where_it_is_let_go(cx: &mut TestAppContext) {
+    const CARRIED: &str = "tests/carried-from-the-bar";
+    let (_, _, view, mut native) = console_listing(&["tests/stays", CARRIED], cx);
+    pane(&view, PaneMessage::Select("tests/stays"), &mut native);
+    settle(&mut native);
+    let slug = crate::runtime::slug(CARRIED);
+    let [x0, y0, x1, y1] = bounds(&mut native, &format!("rail/{slug}"));
+    let tab = ((x0 + x1) as f32 / 2., (y0 + y1) as f32 / 2.);
+    assert_eq!(place(&mut native), None);
+    carried(&mut native, tab, (tab.0 + 6., tab.1 + 2.));
+    let desk = pane_box(&mut native, 0);
+    let rests = place(&mut native).expect("a place is shown as it is taken");
     assert!(
-        native.update(|_, cx| view.read(cx).panes.read(cx).drag.is_none()),
-        "the release did not let go"
+        rests[0] > desk[0] && rests[1] > desk[1] && rests[3] < desk[3],
+        "{rests:?} rests inside {desk:?}"
     );
+    let right = (layers::tests::WINDOW.0 - 20., 400.);
+    moved(&mut native, right);
+    let shown = place(&mut native).unwrap();
+    let_go(&mut native, right);
+    assert_eq!(programs(&mut native, &view), ["tests/stays", CARRIED]);
+    assert_eq!(pane_box(&mut native, 1), shown, "where it was shown");
+    assert_eq!(place(&mut native), None);
+}
+
+/// What a program's view says its row stands for, and where a link in its words leads: each is carried
+/// out of the view it is in and opens on the side of the window it is let go on, with nothing in the
+/// app knowing the view.
+#[gpui_kit::test]
+fn a_row_and_a_link_carried_out_of_a_view_open_where_they_are_let_go(cx: &mut TestAppContext) {
+    use gpui_kit::Styled as _;
+    use view_wire as wire;
+    const LISTS: &str = "tests/lists-rows";
+    const LED_TO: &str = "tests/led-to";
+    const TALL: f32 = 20.;
+    let (app, _, view, mut native) = console_listing(&[LISTS, LED_TO], cx);
+    let address = |row: &str| ducklink::mint(&chain(), LED_TO, &["row", row]).expect("a link");
+    let row = wire::Node::Container(view_wire::ContainerNode {
+        id: Some(wire::ElementIdWire::Name("row".into())),
+        style: crate::render::test_style(gpui_kit::div().w_full().h(px(TALL)).style().clone()),
+        interactivity: Some(Box::new(wire::Interactivity {
+            resource: Some(address("7").into()),
+            ..Default::default()
+        })),
+        children: Vec::new(),
+    });
+    let mut words = line("See the row it is about");
+    if let wire::Node::RichText { marks, .. } = &mut words {
+        *marks = Box::new([wire::TextMark {
+            range: (0..23).into(),
+            mark: wire::Mark::Link(address("8")),
+        }]);
+    }
+    let rows = wire::Node::Container(view_wire::ContainerNode {
+        id: Some(wire::ElementIdWire::Name("rows".into())),
+        style: crate::render::test_style(
+            (gpui_kit::div().size_full().flex().flex_col())
+                .style()
+                .clone(),
+        ),
+        interactivity: None,
+        children: vec![row, words],
+    });
+    crate::runtime::seat_drawing_for_test(&app.net.network, LISTS, 320, rows);
+    pane(&view, PaneMessage::Select(LISTS), &mut native);
+    settle(&mut native);
+    let [x0, y0, x1, y1] = pane_box(&mut native, 0).map(|edge| edge as f32);
+    let on_line = |line: f32| (x0 + 40., y0 + layers::STRIP + TALL * (line + 0.5));
+    let sides = [
+        (on_line(0.), (x1 - 40., 400.)),
+        (on_line(1.), (x0 + 100., y1 - 40.)),
+    ];
+    for (opened, (from, to)) in sides.into_iter().enumerate() {
+        carried(&mut native, from, to);
+        let shown = place(&mut native).expect("a place is shown for it");
+        let_go(&mut native, to);
+        assert_eq!(
+            pane_box(&mut native, opened + 1),
+            shown,
+            "where it was shown"
+        );
+    }
+    let opened_for = native.update(|_, cx| {
+        let layout = view.read(cx).layout(cx);
+        let led_to = layout.panes.iter().filter(|pane| pane.program == LED_TO);
+        led_to
+            .map(|pane| pane.opened_for.clone().unwrap_or_default())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(opened_for, ["row/7", "row/8"]);
+}
+
+/// What is carried goes back with Escape, when a dialog opens over the desk, and when let go where
+/// nothing takes it: the desk is as it was.
+#[gpui_kit::test]
+fn what_is_carried_goes_back_with_escape_or_off_the_desk(cx: &mut TestAppContext) {
+    const CARRIED: &str = "tests/goes-back";
+    let (_, _, view, mut native) = console_listing(&["tests/stays-put", CARRIED], cx);
+    pane(&view, PaneMessage::Select("tests/stays-put"), &mut native);
+    settle(&mut native);
+    let slug = crate::runtime::slug(CARRIED);
+    let [x0, y0, x1, y1] = bounds(&mut native, &format!("rail/{slug}"));
+    let tab = ((x0 + x1) as f32 / 2., (y0 + y1) as f32 / 2.);
+    let right = (layers::tests::WINDOW.0 - 20., 400.);
+    carried(&mut native, tab, right);
+    assert!(place(&mut native).is_some());
+    key(&mut native, "escape");
+    assert_eq!(place(&mut native), None);
+    let_go(&mut native, right);
+    assert_eq!(programs(&mut native, &view), ["tests/stays-put"]);
+    carried(&mut native, tab, right);
+    show(&view, Some(Overlay::Approve), &mut native);
+    assert_eq!(place(&mut native), None);
+    let_go(&mut native, right);
+    show(&view, None, &mut native);
+    settle(&mut native);
+    assert_eq!(programs(&mut native, &view), ["tests/stays-put"]);
+    carried(&mut native, tab, (tab.0 + 60., tab.1));
+    let_go(&mut native, (tab.0 + 60., tab.1));
+    assert_eq!(programs(&mut native, &view), ["tests/stays-put"]);
+}
+
+/// A window goes by its strip to the side it is let go on.
+#[gpui_kit::test]
+fn a_window_carried_by_its_strip_changes_sides(cx: &mut TestAppContext) {
+    let (_, _, view, mut native) = console(cx);
+    side_by_side(&view, &mut native);
+    let before = [pane_box(&mut native, 0), pane_box(&mut native, 1)];
+    let strip = (before[1][0] as f32 + 100., layers::BAR + 14.);
+    let left = (layers::NETWORK_RAIL + 20., 400.);
+    drag(&mut native, strip, left);
+    assert_eq!(pane_box(&mut native, 1), before[0]);
+    assert_eq!(pane_box(&mut native, 0), before[1]);
 }
 
 /// A row of the bell's list clicked closes the menu and opens what the
@@ -1979,8 +2178,8 @@ fn a_closed_panes_pictures_stay_drawn_for_the_next_view(cx: &mut TestAppContext)
 }
 
 /// `Seat::keys_free`, as `PaneLayer` pushes it: a
-/// seat's keys are free only while its pane is in front, nothing is open
-/// over the desk and no hold is on; the back pane's never are.
+/// seat's keys are free only while its pane is in front and nothing is open
+/// over the desk; the back pane's never are.
 #[gpui_kit::test]
 fn a_seats_keys_are_free_only_in_front_with_nothing_over_the_desk(cx: &mut TestAppContext) {
     const FRONT: &str = "pane-keys-front-view";
@@ -1989,7 +2188,7 @@ fn a_seats_keys_are_free_only_in_front_with_nothing_over_the_desk(cx: &mut TestA
     crate::runtime::seat_for_test(&app.net.network, BACK, 400);
     crate::runtime::seat_for_test(&app.net.network, FRONT, 400);
     pane(&view, PaneMessage::Select(BACK), &mut native);
-    pane(&view, PaneMessage::Split(FRONT), &mut native);
+    pane(&view, PaneMessage::Another(FRONT), &mut native);
     let keys_free = |program: &str, native: &mut VisualTestContext| {
         native.update(|_, cx| {
             let layout = view.read(cx).layout(cx);
@@ -2018,17 +2217,6 @@ fn a_seats_keys_are_free_only_in_front_with_nothing_over_the_desk(cx: &mut TestA
     assert!(
         keys_free(FRONT, &mut native),
         "not free again once Spotlight closed"
-    );
-    let front = native.update(|_, cx| view.read(cx).layout(cx).focused());
-    pane(&view, PaneMessage::Hold(front), &mut native);
-    assert!(
-        !keys_free(FRONT, &mut native),
-        "free while the keyboard holds the pane"
-    );
-    pane(&view, PaneMessage::Release { keep: true }, &mut native);
-    assert!(
-        keys_free(FRONT, &mut native),
-        "not free again after the hold"
     );
 }
 
@@ -2096,7 +2284,9 @@ fn a_views_link_into_its_own_program_reaches_its_own_window_only(cx: &mut TestAp
     app.rail
         .update(&mut native, |rail, cx| rail.read_off(roster, cx));
     pane(&view, PaneMessage::Select(PROGRAM), &mut native);
-    pane(&view, PaneMessage::Split(PROGRAM), &mut native);
+    pane(&view, PaneMessage::Another(PROGRAM), &mut native);
+    let right = PaneMessage::Side(layout::Side::Right);
+    pane(&view, right, &mut native);
     // the second window's seat holds a view too
     crate::runtime::seat_for_test(&app.net.network, PROGRAM, 400);
     let turn = |native: &mut VisualTestContext| {
@@ -2156,7 +2346,9 @@ fn each_window_takes_the_title_its_own_view_gave(cx: &mut TestAppContext) {
     let (app, _, view, mut native) = console(cx);
     crate::runtime::seat_for_test(&app.net.network, PROGRAM, 400);
     pane(&view, PaneMessage::Select(PROGRAM), &mut native);
-    pane(&view, PaneMessage::Split(PROGRAM), &mut native);
+    pane(&view, PaneMessage::Another(PROGRAM), &mut native);
+    let right = PaneMessage::Side(layout::Side::Right);
+    pane(&view, right, &mut native);
     // the second window's seat holds a view too
     crate::runtime::seat_for_test(&app.net.network, PROGRAM, 400);
     let turn = |native: &mut VisualTestContext| {
@@ -2255,7 +2447,7 @@ fn a_popped_out_window_names_its_os_window(cx: &mut TestAppContext) {
         rail.read_off(Roster::listing(&[PROGRAM]), cx)
     });
     // the console keeps a window of its own, so its title is in play too
-    pane(&view, PaneMessage::Split(layout::EMPTY), &mut native);
+    pane(&view, PaneMessage::Another(layout::EMPTY), &mut native);
     pane(&view, PaneMessage::Select(PROGRAM), &mut native);
     let (_, handle, popped) = super::layers::tests::pop_out(&app, key, &view, &mut native);
     let mut out = VisualTestContext::from_window(handle, cx);
@@ -2580,15 +2772,6 @@ fn the_command_field_takes_the_keys_when_its_pane_comes_to_the_front(cx: &mut Te
         field,
         "back in front, the keys are not in the field"
     );
-
-    // held by the keyboard (⌘⇧M), its box keeps them for the arrows
-    key(&mut native, "secondary-shift-m");
-    settle(&mut native);
-    assert_eq!(
-        focused(&mut native),
-        Some(own),
-        "the field took the keys from a hold"
-    );
 }
 
 /// Help greets a new account and is plain help otherwise, and a Help
@@ -2630,6 +2813,18 @@ fn help_greets_a_new_account_and_titles_otherwise(cx: &mut TestAppContext) {
     assert_eq!(title(&mut native), "Ducktape help");
 }
 
+fn focus_control(id: &str, window: &mut Window, cx: &mut gpui_kit::App) {
+    for _ in 0..64 {
+        draw(window, cx);
+        let held = super::layers::tests::holding(window, cx);
+        if held.is_some_and(|held| held.borrow().id == id) {
+            return;
+        }
+        window.focus_next(cx);
+    }
+    panic!("Tab never reached {id}");
+}
+
 /// The window itself takes the keys once its last pane leaves, wherever
 /// they were (the bar, here); while something open over the desk holds
 /// them it keeps them, and they go to the window when it closes.
@@ -2640,8 +2835,7 @@ fn the_window_takes_the_keys_when_its_last_pane_leaves(cx: &mut TestAppContext) 
         native.update(|window, cx| view.read(cx).focus.is_focused(window))
     };
     settle(&mut native);
-    native
-        .update(|window, cx| super::pane_hold_tests::focus_control("rail-connection", window, cx));
+    native.update(|window, cx| focus_control("rail-connection", window, cx));
     settle(&mut native);
     assert!(!root_has_them(&mut native));
     pane(&view, PaneMessage::Close(0), &mut native);
@@ -2677,8 +2871,7 @@ fn the_window_takes_the_keys_when_its_last_pane_leaves(cx: &mut TestAppContext) 
         "Settings closed over a bare desk"
     );
     // and a later model notify leaves them where they went next
-    native
-        .update(|window, cx| super::pane_hold_tests::focus_control("rail-connection", window, cx));
+    native.update(|window, cx| focus_control("rail-connection", window, cx));
     settle(&mut native);
     toast(&app, "saved", &mut native);
     settle(&mut native);
@@ -2863,7 +3056,8 @@ fn a_pane_wake_re_renders_its_tree_and_not_the_siblings(cx: &mut TestAppContext)
     crate::runtime::seat_drawing_for_test(&app.net.network, FIRST, 400, line("first"));
     crate::runtime::seat_drawing_for_test(&app.net.network, SECOND, 400, line("second"));
     pane(&view, PaneMessage::Select(FIRST), &mut native);
-    pane(&view, PaneMessage::Split(SECOND), &mut native);
+    pane(&view, PaneMessage::Another(SECOND), &mut native);
+    pane(&view, PaneMessage::Side(layout::Side::Right), &mut native);
     for _ in 0..8 {
         frame(&mut native);
     }
@@ -2905,9 +3099,11 @@ fn a_switch_between_panes_or_windows_renders_no_view_tree(cx: &mut TestAppContex
     set_motion(&app, false, &mut native);
     for name in VIEWS {
         crate::runtime::seat_drawing_for_test(&app.net.network, name, 400, line(name));
-        pane(&view, PaneMessage::Split(name), &mut native);
+        pane(&view, PaneMessage::Another(name), &mut native);
     }
     let (_, out, _) = pop_out(&app, key, &view, &mut native);
+    pane(&view, PaneMessage::Focus(1), &mut native);
+    pane(&view, PaneMessage::Side(layout::Side::Left), &mut native);
     let mut windows = [VisualTestContext::from_window(out, &native), native];
     let settled = |windows: &mut [VisualTestContext; 2]| {
         for _ in 0..8 {
@@ -2992,7 +3188,7 @@ fn picture_seen(native: &mut VisualTestContext) -> Vec<[i32; 4]> {
 }
 
 /// A picture opened and put back lies in its place, and its room is not drawn anew, as a window
-/// opens in front of the room and closes again.
+/// opens beside the room and closes again.
 #[gpui_kit::test]
 fn a_picture_put_back_lies_still_as_a_window_opens_and_closes_beside_its_own(
     cx: &mut TestAppContext,
@@ -3007,7 +3203,8 @@ fn a_picture_put_back_lies_still_as_a_window_opens_and_closes_beside_its_own(
     }
     crate::runtime::seat_drawn_once_for_test(&app.net.network, ROOM, 400, pictured(false));
     pane(&view, PaneMessage::Select(FRONT), &mut native);
-    pane(&view, PaneMessage::Split(ROOM), &mut native);
+    pane(&view, PaneMessage::Another(ROOM), &mut native);
+    pane(&view, PaneMessage::Side(layout::Side::Right), &mut native);
     pane(&view, PaneMessage::Focus(0), &mut native);
     let passes = |count: usize, native: &mut VisualTestContext| {
         for _ in 0..count {
@@ -3032,7 +3229,7 @@ fn a_picture_put_back_lies_still_as_a_window_opens_and_closes_beside_its_own(
     }
     assert_eq!(picture_seen(&mut native), small, "back in its place");
     let drawn = tree_renders(ROOM);
-    for (panes, message) in [(3, PaneMessage::Split(NOW)), (2, PaneMessage::Close(1))] {
+    for (panes, message) in [(3, PaneMessage::Another(NOW)), (2, PaneMessage::Close(1))] {
         pane(&view, message, &mut native);
         for passed in 0..16 {
             passes(1, &mut native);
@@ -3160,14 +3357,14 @@ fn the_memory_window_comes_with_debug_mode_and_asks_for_no_frame(cx: &mut TestAp
 }
 
 #[gpui_kit::test]
-fn a_pane_is_hidden_under_a_filled_pane_and_in_a_hidden_window(cx: &mut TestAppContext) {
+fn a_pane_is_hidden_under_another_beside_one_alone_and_in_a_hidden_window(cx: &mut TestAppContext) {
     const FRONT: &str = "pane-presented-front-view";
     const BACK: &str = "pane-presented-back-view";
     let (app, _, view, mut native) = console(cx);
     crate::runtime::seat_for_test(&app.net.network, BACK, 400);
     crate::runtime::seat_for_test(&app.net.network, FRONT, 400);
     pane(&view, PaneMessage::Select(BACK), &mut native);
-    pane(&view, PaneMessage::Split(FRONT), &mut native);
+    pane(&view, PaneMessage::Another(FRONT), &mut native);
     let hidden = |program: &str, native: &mut VisualTestContext| {
         native.update(|_, cx| {
             let layout = view.read(cx).layout(cx);
@@ -3181,14 +3378,17 @@ fn a_pane_is_hidden_under_a_filled_pane_and_in_a_hidden_window(cx: &mut TestAppC
         })
     };
     assert!(!hidden(FRONT, &mut native));
-    assert!(!hidden(BACK, &mut native), "split, both are presented");
-    pane(&view, PaneMessage::Fill, &mut native);
-    native.run_until_parked();
-    assert!(!hidden(FRONT, &mut native), "the pane filling the desk");
-    assert!(hidden(BACK, &mut native), "under the pane filling the desk");
-    pane(&view, PaneMessage::Fill, &mut native);
-    native.run_until_parked();
-    assert!(!hidden(BACK, &mut native), "the fill let go");
+    assert!(hidden(BACK, &mut native), "under it");
+    let right = PaneMessage::Side(layout::Side::Right);
+    for (message, back_is_hidden) in [
+        (right, false),
+        (PaneMessage::Alone(1), true),
+        (PaneMessage::Alone(1), false),
+    ] {
+        pane(&view, message, &mut native);
+        assert!(!hidden(FRONT, &mut native), "{message:?}");
+        assert_eq!(hidden(BACK, &mut native), back_is_hidden, "{message:?}");
+    }
     native.simulate_visibility_change(gpui_kit::WindowVisibility::Hidden);
     native.run_until_parked();
     assert!(hidden(FRONT, &mut native), "its window hidden");
@@ -3200,7 +3400,7 @@ fn a_pane_is_hidden_under_a_filled_pane_and_in_a_hidden_window(cx: &mut TestAppC
 }
 
 #[gpui_kit::test]
-fn a_pane_wholly_under_another_is_drawn_and_told_nobody_sees_it(cx: &mut TestAppContext) {
+fn a_pane_under_another_is_told_nobody_sees_it_and_beside_it_that_they_do(cx: &mut TestAppContext) {
     const OVER: &str = "pane-over-view";
     const UNDER: &str = "pane-under-view";
     let (app, _, view, mut native) = console(cx);
@@ -3208,17 +3408,7 @@ fn a_pane_wholly_under_another_is_drawn_and_told_nobody_sees_it(cx: &mut TestApp
     crate::runtime::seat_for_test(&app.net.network, OVER, 320);
     native.update(|window, _| window.activate_window());
     pane(&view, PaneMessage::Select(UNDER), &mut native);
-    pane(&view, PaneMessage::Split(OVER), &mut native);
-    let put = |program: &str, (x, y, w, h), native: &mut VisualTestContext| {
-        let index = native.update(|_, cx| {
-            let layout = view.read(cx).layout(cx);
-            (layout.panes.iter()).position(|pane| pane.program == program)
-        });
-        let frame = layout::Frame { x, y, w, h };
-        let to = PaneMessage::Frame(index.expect("the pane opened"), frame);
-        pane(&view, to, native);
-        native.run_until_parked();
-    };
+    pane(&view, PaneMessage::Another(OVER), &mut native);
     let drawn_and_seen = |native: &mut VisualTestContext| {
         native.update(|_, cx| {
             let layout = view.read(cx).layout(cx);
@@ -3230,15 +3420,11 @@ fn a_pane_wholly_under_another_is_drawn_and_told_nobody_sees_it(cx: &mut TestApp
             })
         })
     };
-    put(UNDER, (100., 100., 340., 300.), &mut native);
-    put(OVER, (60., 60., 480., 440.), &mut native);
-    assert_eq!(drawn_and_seen(&mut native), [(true, false), (true, true)]);
-    put(OVER, (200., 60., 480., 440.), &mut native);
-    assert_eq!(
-        drawn_and_seen(&mut native),
-        [(true, true); 2],
-        "part of it shows"
-    );
+    assert_eq!(drawn_and_seen(&mut native), [(false, false), (true, true)]);
+    let right = PaneMessage::Side(layout::Side::Right);
+    pane(&view, right, &mut native);
+    native.run_until_parked();
+    assert_eq!(drawn_and_seen(&mut native), [(true, true); 2], "beside it");
 }
 
 #[test]
@@ -3333,12 +3519,16 @@ fn a_copied_link_stays_marked_as_a_window_opens_and_closes_before_its_own(cx: &m
         frame(native);
         native.update(|window, _| window.drawn_as("done-for-a-moment").count())
     };
-    pane(&view, PaneMessage::Split(LINKED), &mut native);
+    pane(&view, PaneMessage::Another(LINKED), &mut native);
+    pane(&view, PaneMessage::Side(layout::Side::Right), &mut native);
     assert_eq!(marked(&mut native), 0);
     native.update(|window, cx| press("pane/1/copy-link", window, cx));
     pane(&view, PaneMessage::Focus(0), &mut native);
     assert_eq!(marked(&mut native), 1);
-    for (panes, message) in [(3, PaneMessage::Split(LINKED)), (2, PaneMessage::Close(1))] {
+    for (panes, message) in [
+        (3, PaneMessage::Another(LINKED)),
+        (2, PaneMessage::Close(1)),
+    ] {
         pane(&view, message, &mut native);
         assert_eq!(marked(&mut native), 1, "{panes} windows");
         let there = native.update(|_, cx| view.read(cx).layout(cx).panes.len());
