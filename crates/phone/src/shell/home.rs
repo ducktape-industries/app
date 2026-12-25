@@ -268,11 +268,7 @@ fn answers(row: &RailRow, query: &str) -> bool {
 pub(super) const FILTER: Both<&'static str> = Both::new("Filter by name", "이름으로 찾기");
 
 fn search(field: &Entity<InputState>, focused: bool, palette: Palette, cx: &gpui_kit::App) -> Div {
-    let (edge, thick) = if focused {
-        (palette.foreground(), 2.)
-    } else {
-        (palette.border_strong(), 1.)
-    };
+    let (edge, thick) = palette.field_edge(false, focused);
     div().px(px(look::GUTTER)).child(
         div()
             .min_h(px(look::CONTROL))

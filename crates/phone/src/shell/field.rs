@@ -113,11 +113,7 @@ impl Field<'_> {
         )
     )]
     pub fn boxed(&self, palette: Palette) -> Stateful<Div> {
-        let (edge, thick) = match (self.under.refuses(), self.focused) {
-            (true, _) => (palette.danger(), 2.),
-            (false, true) => (palette.foreground(), 2.),
-            (false, false) => (palette.border_strong(), 1.),
-        };
+        let (edge, thick) = palette.field_edge(self.under.refuses(), self.focused);
         let (face, role) = match self.mono {
             true => (ducktape_host::fonts::FAMILY_MONO, look::SECONDARY),
             false => (ducktape_host::fonts::FAMILY_UI, look::BODY),

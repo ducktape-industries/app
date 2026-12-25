@@ -265,7 +265,7 @@ fn chevron(palette: Palette) -> Svg {
 pub fn toggle(on: bool, palette: Palette) -> Div {
     let ground = match on {
         true => palette.primary(),
-        false => palette.border_strong(),
+        false => palette.faint(),
     };
     div()
         .relative()

@@ -401,6 +401,15 @@ impl Palette {
         (ground, ink)
     }
 
+    /// The colour and the width of a field's edge, which nothing but the edge shows while it is empty.
+    pub fn field_edge(self, refused: bool, focused: bool) -> (Hsla, f32) {
+        match (refused, focused) {
+            (true, _) => (self.danger(), 2.),
+            (false, true) => (self.foreground(), 2.),
+            (false, false) => (self.faint(), 1.),
+        }
+    }
+
     /// The scrim under a sheet (theme.ts: black at 0.4, 0.55 in the dark).
     pub fn scrim(self) -> Hsla {
         let alpha = if self.dark { 0.55 } else { 0.4 };
@@ -515,23 +524,34 @@ mod tests {
         }
     }
 
+    fn contrast(one: Hsla, other: Hsla) -> f32 {
+        let [one, other] = [one, other].map(|colour| {
+            let Rgba { r, g, b, a } = colour.to_rgb();
+            [r, g, b, a]
+        });
+        design::look::contrast_of(one, other)
+    }
+
     #[test]
     fn every_glyph_reads_on_its_ground() {
-        let luminance = |colour: Hsla| {
-            let linear = |c: f32| match c <= 0.04045 {
-                true => c / 12.92,
-                false => ((c + 0.055) / 1.055).powf(2.4),
-            };
-            let Rgba { r, g, b, .. } = colour.to_rgb();
-            0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
-        };
         for palette in [LIGHT, DARK] {
             for tint in Tint::ALL {
                 let (ground, ink) = palette.tint(tint);
-                let (a, b) = (luminance(ground), luminance(ink));
-                let ratio = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+                let ratio = contrast(ground, ink);
                 assert!(ratio >= 3., "{tint:?} dark={}: {ratio:.2}", palette.dark);
             }
+        }
+    }
+
+    #[test]
+    fn a_field_and_a_switch_that_is_off_are_seen_on_the_page() {
+        use crate::shell::row::toggle;
+        for palette in [LIGHT, DARK] {
+            let (edge, _) = palette.field_edge(false, false);
+            let off = toggle(false, palette).style().background.clone();
+            assert_eq!(off, Some(edge.into()));
+            let ratio = contrast(edge, palette.background());
+            assert!(ratio >= 3., "dark={}: {ratio:.2}", palette.dark);
         }
     }
 }
