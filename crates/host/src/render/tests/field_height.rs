@@ -1,5 +1,6 @@
 //! A field that grows with its text is as tall as the rows the text wraps to, and draws no scroll
-//! bar, in every frame it is drawn in. One whose lines do not wrap has its bar under its last row.
+//! bar, in every frame it is drawn in. One whose lines do not wrap has its bar under its last row,
+//! and shows the start of its text until it holds the keyboard.
 use super::*;
 use crate::render::inputs::Engine;
 use crate::session::TextSize;
@@ -393,4 +394,51 @@ fn a_capped_field_scrolled_to_its_end_or_to_its_caret_shows_its_last_row_above_i
         under >= 0.,
         "at the caret, the bar lies {under} under the last row"
     );
+}
+
+#[gpui_kit::test]
+fn a_field_shows_the_start_of_its_text_until_it_holds_the_keyboard(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let (tree, mut native) = opened(cx, size(px(900.), px(900.)));
+    let handed = |times: u64, long: usize| {
+        let mut style = (div().w(px(400.)).max_h(px(120.)))
+            .text_size(gpui_kit::rems(BODY))
+            .whitespace_nowrap();
+        let past_the_edge = "x".repeat(84 * long);
+        let text = format!("{}\n{past_the_edge}", [FITS; 8].join("\n"));
+        let mut field = area("read", None, &text, style.style().clone());
+        if let wire::Node::Field { generation, .. } = &mut field {
+            *generation = times;
+        }
+        field
+    };
+    let scrolled = |native: &mut gpui_kit::VisualTestContext| {
+        once_settled(&tree, native);
+        native.update(|_, cx| {
+            let state = areas(&tree, cx).pop().expect("the field");
+            state.read(cx).scroll_offset()
+        })
+    };
+    let start = gpui_kit::point(px(0.), px(0.));
+    in_its_first_frame(&tree, &mut native, handed(1, 1));
+    assert_eq!(scrolled(&mut native), start, "handed its first text");
+    for times in 2..=3 {
+        native.update(|window, cx| window.blur(cx));
+        in_its_first_frame(&tree, &mut native, handed(times, 2));
+        assert_eq!(
+            scrolled(&mut native),
+            start,
+            "handed its text {times} times"
+        );
+        native.update(|window, cx| {
+            let state = areas(&tree, cx).pop().expect("the field");
+            state.update(cx, |state, cx| state.focus(window, cx));
+        });
+        let caret = scrolled(&mut native);
+        assert!(
+            (caret.x < px(0.)) & (caret.y < px(0.)),
+            "its caret, at the end, is in view each time it takes the keyboard: {caret:?}"
+        );
+    }
 }

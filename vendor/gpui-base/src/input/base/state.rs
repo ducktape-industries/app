@@ -544,6 +544,8 @@ pub struct InputBaseState<M: InputModeKind> {
     pub(super) revealed_viewport: Option<Bounds<Pixels>>,
     /// The gutter bounds, `None` without a gutter.
     pub(super) last_gutter_bounds: Option<Bounds<Pixels>>,
+    /// The selection the scroll last followed, while the field held the keyboard; one that differs
+    /// is brought into view. `None` once the scroll goes back to the start of the text.
     pub(super) last_selected_range: Option<CursorSelection>,
     /// The current edit batch, copied into an event when a change is emitted.
     pub(super) last_input_edits: Vec<(InputEdit, Rope)>,
@@ -1524,6 +1526,25 @@ impl<M: InputModeKind> InputBaseState<M> {
         cx.notify();
     }
 
+    /// Set the value of the input field and the selection in it, as
+    /// [`Self::set_value`] sets the value. The view shows the caret if the
+    /// field holds the keyboard, and the start of the text otherwise.
+    pub fn set_value_and_selection(
+        &mut self,
+        value: impl Into<super::InputContent>,
+        selection: Range<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_value(value, window, cx);
+        self.set_selected_range(selection, cx);
+        if !self.focus_handle.is_focused(window) {
+            self.deferred_scroll_offset = None;
+            self.deferred_scroll_y_f64 = None;
+            self.reset_scroll_to_start();
+        }
+    }
+
     /// Replace the entire text content.
     ///
     /// For editable inputs, this method records the replacement in the undo
@@ -1679,6 +1700,7 @@ impl<M: InputModeKind> InputBaseState<M> {
         self.scroll_handle.set_offset(point(px(0.), px(0.)));
         self.scroll_y_f64 = 0.0;
         self.last_synced_handle_y.set(px(0.));
+        self.last_selected_range = None;
         if self.is_single_line() {
             self.deferred_scroll_offset = Some(point(px(0.), px(0.)));
             self.deferred_scroll_y_f64 = Some(0.0);
@@ -9568,6 +9590,7 @@ mod tests {
                 state.set_value(text, window, cx);
                 let end = state.text.len();
                 state.set_selection(end, end);
+                state.focus(window, cx);
             });
         });
         cx.run_until_parked();
@@ -11582,7 +11605,10 @@ mod tests {
         let value = format!("https://example.com/v1/users?{}", "x=1&".repeat(120));
         cx.update(|window, cx| {
             cx.write_to_clipboard(ClipboardItem::new_string(value.clone()));
-            input.update(cx, |state, cx| state.paste(&Paste, window, cx));
+            input.update(cx, |state, cx| {
+                state.focus(window, cx);
+                state.paste(&Paste, window, cx);
+            });
         });
         cx.run_until_parked();
 

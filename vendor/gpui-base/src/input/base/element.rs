@@ -1583,7 +1583,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
         line_height: Pixels,
         window: &Window,
         cx: &App,
-    ) -> (f64, bool, bool) {
+    ) -> (f64, Follow, bool) {
         let state = self.state.read(cx);
         let initial_x = state.scroll_handle.offset().x;
         let initial_y_f64 = state.effective_scroll_y_f64();
@@ -1593,10 +1593,11 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
                 .last_layout
                 .as_ref()
                 .is_some_and(|old| old.line_height != line_height);
+        let focused = state.focus_handle.is_focused(window);
         let reveal_on_resize = resized
             && state.deferred_scroll_offset.is_none()
             && state.deferred_scroll_y_f64.is_none()
-            && state.focus_handle.is_focused(window)
+            && focused
             && state.prepaint_caret_geometry.is_some_and(|old| {
                 if old.resize_reveal_owned {
                     return (old.scroll_y_f64 - initial_y_f64).abs() <= f64::EPSILON
@@ -1611,9 +1612,13 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
                     && left >= viewport.left()
                     && left + caret.size.width <= viewport.right()
             });
+        let follow = Follow {
+            focused,
+            resized: reveal_on_resize,
+        };
 
         if state.is_single_line() {
-            return (0.0, reveal_on_resize, false);
+            return (0.0, follow, false);
         }
 
         let line_height_f64 = f64::from(f32::from(line_height));
@@ -1634,7 +1639,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
         if let Some(deferred_y) = state.deferred_scroll_y_f64 {
             return (
                 clamp_vertical_scroll_offset_f64(deferred_y, scroll_height_f64, input_height_f64),
-                reveal_on_resize,
+                follow,
                 false,
             );
         }
@@ -1645,7 +1650,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
                     scroll_height_f64,
                     input_height_f64,
                 ),
-                reveal_on_resize,
+                follow,
                 false,
             );
         }
@@ -1661,7 +1666,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
             cursor = ime_marked_range.end;
         }
         let is_selected_all = selected_range.len() == state.text.len();
-        let selection_changed = state.last_selected_range != Some(selected_range);
+        let selection_changed = focused && state.last_selected_range != Some(selected_range);
         let auto_scrolling = state.auto_scroll.is_active();
         if (selection_changed || reveal_on_resize) && !is_selected_all && !auto_scrolling {
             let display_row_for = |offset: usize| -> usize {
@@ -1705,7 +1710,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
 
         (
             clamp_vertical_scroll_offset_f64(scroll_y, scroll_height_f64, input_height_f64),
-            reveal_on_resize,
+            follow,
             resize_reveal_owned,
         )
     }
@@ -1715,11 +1720,12 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
         last_layout: &LastLayout,
         bounds: &mut Bounds<Pixels>,
         scroll_size: Size<Pixels>,
-        reveal_on_resize: bool,
+        follow: Follow,
         mut resize_reveal_owned: bool,
         cx: &mut App,
     ) -> (Vec<CursorRenderInfo>, Point<Pixels>, Option<usize>, bool) {
         let state = self.state.read(cx);
+        let reveal_on_resize = follow.resized;
 
         let line_height = last_layout.line_height;
         let visible_range = &last_layout.visible_range;
@@ -1799,7 +1805,8 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
             if is_active {
                 current_row = Some(cursor_row);
 
-                let selection_changed = state.last_selected_range != Some(*selection);
+                let selection_changed =
+                    follow.focused && state.last_selected_range != Some(*selection);
                 let auto_scrolling = state.auto_scroll.is_active();
                 if (selection_changed || reveal_on_resize) && !is_selected_all {
                     if selection_changed {
@@ -4253,6 +4260,14 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
     }
 }
 
+/// Why a frame may bring the caret into view. A field that holds the keyboard follows its caret and
+/// keeps showing it when its box changes size; any other stays where it is read.
+#[derive(Clone, Copy, Debug, Default)]
+struct Follow {
+    focused: bool,
+    resized: bool,
+}
+
 /// Layout data for a single caret, produced by [`TextElement::layout_cursors`].
 #[derive(Clone, Debug)]
 struct CursorRenderInfo {
@@ -4725,7 +4740,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
         // Spacers move every row below them, so they are placed once the text
         // is wrapped to this width and before anything is laid out by row.
         self.ask_for_spacers(cx);
-        let (resolved_scroll_y_f64, reveal_on_resize, resize_reveal_owned) =
+        let (resolved_scroll_y_f64, follow, resize_reveal_owned) =
             self.resolve_vertical_scroll_f64(bounds.size, line_height, window, cx);
         // A scroll can land on lines still waiting to be wrapped: wrap them before they are
         // drawn. Their new rows can bring more lines into view, so look again, a few times
@@ -5099,7 +5114,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
                 &last_layout,
                 &mut bounds,
                 scroll_size,
-                reveal_on_resize,
+                follow,
                 resize_reveal_owned,
                 cx,
             );
@@ -5384,7 +5399,9 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
             state.last_bounds = Some(bounds);
             state.last_cursor = Some(state.cursor());
             state.set_input_bounds(input_bounds, cx);
-            state.last_selected_range = Some(selected_range);
+            if focused {
+                state.last_selected_range = Some(selected_range);
+            }
             state.scroll_size = scroll_size;
             state.scroll_height_f64 = scroll_height_f64;
             state.update_scroll_offset_parts(cursor_scroll_offset.x, final_scroll_y_f64, cx);
@@ -8646,8 +8663,14 @@ mod tests {
             let scroll_size = input_bounds.size;
             let element = TextElement::new(editor.clone());
             let mut bounds = input_bounds;
-            let (baseline, _, _, _) =
-                element.layout_cursors(&layout, &mut bounds, scroll_size, false, false, cx);
+            let (baseline, _, _, _) = element.layout_cursors(
+                &layout,
+                &mut bounds,
+                scroll_size,
+                Follow::default(),
+                false,
+                cx,
+            );
 
             // Both a stale offset after deletion and a deferred scroll target must
             // be limited before either text or carets are positioned this frame.
@@ -8657,8 +8680,14 @@ mod tests {
                     state.deferred_scroll_offset = deferred;
                 });
                 let mut bounds = input_bounds;
-                let (carets, offset, _, _) =
-                    element.layout_cursors(&layout, &mut bounds, scroll_size, false, false, cx);
+                let (carets, offset, _, _) = element.layout_cursors(
+                    &layout,
+                    &mut bounds,
+                    scroll_size,
+                    Follow::default(),
+                    false,
+                    cx,
+                );
                 assert_eq!(offset.x, px(0.));
                 assert_eq!(bounds.origin.x, input_bounds.origin.x);
                 assert_eq!(carets.len(), baseline.len());
@@ -8698,8 +8727,14 @@ mod tests {
 
         let element = TextElement::new(editor.clone());
         let mut bounds = input_bounds;
-        let (carets, offset, _, _) =
-            element.layout_cursors(&layout, &mut bounds, scroll_size, false, false, cx);
+        let (carets, offset, _, _) = element.layout_cursors(
+            &layout,
+            &mut bounds,
+            scroll_size,
+            Follow::default(),
+            false,
+            cx,
+        );
         let caret = carets.first().expect("a caret").bounds;
         assert!(
             caret.left() <= input_bounds.right() + px(1.),
@@ -8789,8 +8824,14 @@ mod tests {
                         state.deferred_scroll_offset = Some(point(minimum, px(0.)));
                     });
                     let mut bounds = input_bounds;
-                    let (expected, _, _, _) =
-                        element.layout_cursors(&layout, &mut bounds, scroll_size, false, false, cx);
+                    let (expected, _, _, _) = element.layout_cursors(
+                        &layout,
+                        &mut bounds,
+                        scroll_size,
+                        Follow::default(),
+                        false,
+                        cx,
+                    );
 
                     for target in [minimum - px(100.), px(100.)] {
                         editor.update(cx, |state, _| {
@@ -8801,7 +8842,7 @@ mod tests {
                             &layout,
                             &mut bounds,
                             scroll_size,
-                            false,
+                            Follow::default(),
                             false,
                             cx,
                         );
@@ -8854,14 +8895,26 @@ mod tests {
                     state.deferred_scroll_offset = None;
                 });
                 let mut bounds = input_bounds;
-                let (baseline, _, _, _) =
-                    element.layout_cursors(&layout, &mut bounds, scroll_size, false, false, cx);
+                let (baseline, _, _, _) = element.layout_cursors(
+                    &layout,
+                    &mut bounds,
+                    scroll_size,
+                    Follow::default(),
+                    false,
+                    cx,
+                );
                 editor.update(cx, |state, _| {
                     state.deferred_scroll_offset = Some(point(px(-60.), px(0.)));
                 });
                 let mut bounds = input_bounds;
-                let (carets, offset, _, _) =
-                    element.layout_cursors(&layout, &mut bounds, scroll_size, false, false, cx);
+                let (carets, offset, _, _) = element.layout_cursors(
+                    &layout,
+                    &mut bounds,
+                    scroll_size,
+                    Follow::default(),
+                    false,
+                    cx,
+                );
                 assert_eq!(offset.x, px(-60.));
                 assert_eq!(carets.len(), 3);
                 for (caret, original) in carets.iter().zip(baseline) {

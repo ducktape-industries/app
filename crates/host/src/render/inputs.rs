@@ -891,8 +891,7 @@ impl Field {
             }
         }
         engine!(&self.engine, |state| state.update(cx, |state, cx| {
-            state.set_value(content, window, cx);
-            state.set_selected_range(selection, cx);
+            state.set_value_and_selection(content, selection, window, cx);
         }));
     }
 

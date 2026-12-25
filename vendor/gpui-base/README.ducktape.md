@@ -123,6 +123,16 @@ Published sources and the Apache-2.0 license retained.
   `a_line_past_the_edge_brings_a_bar_that_lies_under_the_last_row`,
   `a_line_wider_than_the_longest_by_bytes_makes_room_for_its_bar`,
   `a_capped_field_scrolled_to_its_end_or_to_its_caret_shows_its_last_row_above_its_bar`.
+- **A field follows its caret while it holds the keyboard.** The published field brings a caret it has not
+  drawn before into view whether or not anyone writes there. The app's fields are handed their text with the
+  caret at its end, so a code block one only reads opened scrolled to the end of its last line, with the
+  start of every line out of sight. Here a field shows the start of the text it is handed
+  (`set_value_and_selection`), stays where it is read, and brings its caret into view once it takes the
+  keyboard; what asks for a place by name (`set_selected_range`, a search) is scrolled to as before. So
+  two published tests, which type and paste into a field no one focused, focus it first.
+  Files: `src/input/base/element.rs`, `src/input/base/state.rs`.
+  Tests: `crates/host/src/render/tests/field_height.rs`:
+  `a_field_shows_the_start_of_its_text_until_it_holds_the_keyboard`.
 - **The window picks the scroller.** The published field takes every scroll over it, so a page and a field in
   it each took their own share of one gesture. The field offers itself to the window (`scroll_offer`,
   `vendor/gpui` README, The window owns each scroll gesture), over its padding as over its text, and moves
