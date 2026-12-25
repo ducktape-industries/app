@@ -4,13 +4,6 @@
 use super::*;
 use gpui_kit::{Role, Subscription};
 
-/// A list that a field's own arrows walk (`InputOptions::walks`), and whether it is drawn.
-#[derive(Clone, PartialEq)]
-pub(super) struct Walks {
-    list: wire::ElementIdWire,
-    pub(super) is_open: bool,
-}
-
 /// Whose keys a row that claims them is walked by.
 pub(super) enum Claim {
     List,
@@ -27,6 +20,18 @@ pub(super) struct Hearer {
 pub(super) fn walks(node: &wire::Node) -> Option<&wire::ElementIdWire> {
     match node {
         wire::Node::Field { options, .. } => options.walks.as_ref(),
+        _ => None,
+    }
+}
+
+/// The list a field says is there or not, as a combo box does.
+pub(super) fn opens(node: &wire::Node) -> Option<&wire::ElementIdWire> {
+    match node {
+        wire::Node::Field {
+            multiline: false,
+            secure: false,
+            ..
+        } => walks(node),
         _ => None,
     }
 }
@@ -48,18 +53,11 @@ pub(super) fn takes_the_keys(interactivity: &wire::Interactivity) -> bool {
 }
 
 impl ViewTree {
-    /// The fields that walk a list, and whether it is there: answers those that turned.
-    pub(super) fn find_walks(&mut self) -> Vec<AuthoredPath> {
-        let fields = self.index.all(&self.tree, index::Kind::Walks);
-        let walks = fields.into_iter().filter_map(|field| {
-            let list = walks(self.tree.node_at(&field.at)?)?.clone();
-            let is_open = self.index.has_container(&list);
-            Some((field.path, Walks { list, is_open }))
-        });
-        let before = std::mem::take(&mut self.walks);
-        self.walks = walks.collect();
-        let turned = (self.walks.iter()).filter(|(path, walks)| before.get(*path) != Some(*walks));
-        turned.map(|(path, _)| path.clone()).collect()
+    /// The fields that say one of `lists` is there or not.
+    pub(super) fn openers_of(&self, lists: &[wire::ElementIdWire]) -> Vec<AuthoredPath> {
+        let fields = lists.iter().filter_map(|list| self.index.walkers(list));
+        let says_so = |path: &&AuthoredPath| self.tree.find(path).and_then(opens).is_some();
+        fields.flatten().filter(says_so).cloned().collect()
     }
 
     pub(super) fn claim(&self, window: &Window, cx: &App) -> Option<Claim> {
@@ -69,17 +67,13 @@ impl ViewTree {
         if list.handle.is_focused(window) {
             return Some(Claim::List);
         }
-        let of_it = |(_, walks): &(&AuthoredPath, &Walks)| list.at.last() == Some(&walks.list);
-        let mut fields = self.walks.iter().filter(of_it).peekable();
-        fields.peek()?;
+        let fields = self.index.walkers(list.at.last()?)?;
         let held = window.focused(cx)?;
         let holds = |field: &AuthoredPath| {
             let field = self.fields.get(field);
             field.is_some_and(|field| field.focus_handle(cx) == held)
         };
-        fields
-            .any(|(field, _)| holds(field))
-            .then_some(Claim::Field(held))
+        (fields.iter().any(holds)).then_some(Claim::Field(held))
     }
 
     pub(super) fn is_walked_by_keys(&self, window: &Window, cx: &App) -> bool {

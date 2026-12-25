@@ -92,7 +92,7 @@ impl ViewTree {
         let was_styled = std::mem::replace(&mut self.styles, drawn);
         let was = std::mem::replace(&mut self.tree, now.clone());
 
-        let gone = self.index.turns(&was, &now, moved);
+        let turn = self.index.turns(&was, &now, moved);
         self.placed.turns(&was, &now, moved, &given);
         moved.each_in(&now, &mut |place, node| {
             self.webs.heard(node, &place.path, &given, cx)
@@ -107,8 +107,8 @@ impl ViewTree {
         let page = super::page_motion::shown(&now, &self.index);
         let turned = self.turn_page(page, &was, &was_styled, cx);
         let _asking = turned.is_some().then(|| gpui_kit::asking("open"));
-        if self.loses_a_handle(&stood, &gone) {
-            self.names_heirs(&was, &was_styled, &gone.stood, cx);
+        if self.loses_a_handle(&was, &stood, &turn) {
+            self.names_heirs(&was, &was_styled, &turn.stood, cx);
         }
         self.sheets_leave(&was, &was_styled, &stood, cx);
         let copies = self.copies_over();
@@ -116,14 +116,14 @@ impl ViewTree {
         for path in &stood {
             self.lets_go(path, cx);
         }
-        for id in &gone.focus_ids {
+        for id in &turn.focus_ids {
             self.view_focus_targets.remove(id);
         }
         if !copies.is_empty() {
             let index = &self.index;
             (self.view_focus_targets).retain(|id, _| index.has_focus_id(*id));
         }
-        for route in &gone.routes {
+        for route in &turn.routes {
             self.tooltips.remove(route);
         }
         self.fields_stand(&stood, asked);
@@ -168,7 +168,7 @@ impl ViewTree {
 
         let mut touched = self.arrived(&was, &was_styled, moved);
         touched.extend(self.owners_below(&brought));
-        touched.extend(self.find_walks());
+        touched.extend(self.openers_of(&turn.walked));
         touched.extend(let_go.map(super::sensors::Holding::into_path));
         touched.extend(self.page_yet_to_move());
         touched.extend(self.stands_again.keys().cloned());
@@ -186,28 +186,28 @@ impl ViewTree {
         }
     }
 
-    /// Whether what takes the keys at one of `paths`, or by a view's handle that is gone, has them
-    /// no more.
-    fn loses_a_handle(&self, paths: &HashSet<AuthoredPath>, gone: &index::Gone) -> bool {
-        let is_moved = |path: &[wire::ElementIdWire]| paths.contains(path);
-        let has_links = |path: &[wire::ElementIdWire]| {
+    /// Whether what took the keys in `was` at one of `paths`, or by a view's handle that is gone,
+    /// has them no more.
+    fn loses_a_handle(
+        &self,
+        was: &wire::Held,
+        paths: &HashSet<AuthoredPath>,
+        turn: &index::Turn,
+    ) -> bool {
+        let has_links = |tree: &wire::Held, path: &AuthoredPath| {
             let mut found = false;
-            (self.tree).each_own(path, &mut |_, node| found |= heirs::has_links(node));
+            tree.each_own(path, &mut |_, node| found |= heirs::has_links(node));
             found
         };
-        let loses_links = |key: &AuthoredPath| {
-            let holder = &key[..key.len().saturating_sub(1)];
-            (is_moved(key) || is_moved(holder)) && !(has_links(key) || has_links(holder))
-        };
+        let loses_links = |path: &AuthoredPath| has_links(was, path) & !has_links(&self.tree, path);
         let loses = |path: &AuthoredPath| {
             let node = self.tree.find(path);
             let target = self.focus_targets.get(path);
             target.is_some_and(|(kind, _)| !takes_focus(node, *kind))
                 || (self.fields.contains_key(path) && !is_a_field(node))
         };
-        paths.iter().any(loses)
-            || (gone.focus_ids.iter()).any(|id| self.view_focus_targets.contains_key(id))
-            || self.links.keys().any(loses_links)
+        paths.iter().any(|path| loses(path) || loses_links(path))
+            || (turn.focus_ids.iter()).any(|id| self.view_focus_targets.contains_key(id))
     }
 
     /// Lets go of what is kept at `path` for a node that is not there, or is another kind of node

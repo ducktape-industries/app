@@ -150,7 +150,9 @@ drawing: a letter in a page of thousands of lines costs its line there too.
   whole tree (is a sheet open, which row is the title's, what goes on moving) is
   a `Kind` of `crates/host/src/render/index.rs`, kept by what each frame moved,
   and is answered from there: no code walks the tree for it, and a new question
-  is a new kind.
+  is a new kind. A kind is answered whole, so it is for what a page holds a few
+  of. What each row may be is kept by what asks for it: the fields whose arrows
+  walk a list are kept by that list, and are asked for when it comes or leaves.
 - What is drawn after the view took it back (a node that fades, a sheet going
   down) is a copy, which no frame says anything of: what drawing it keeps is let
   go of with the first frame after it was drawn last (`render/copies.rs`).

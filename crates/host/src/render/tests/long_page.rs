@@ -33,6 +33,16 @@ fn page(children: Vec<wire::Node>) -> wire::Node {
     container_with_style("page", look, children)
 }
 
+/// A field whose arrows walk the list `walks`, as each block of a page has one for its menu.
+fn field(walks: &str) -> wire::Node {
+    let look = gpui_kit::StyleRefinement::default();
+    let mut field = area("field", Some("Words"), "words", look);
+    if let wire::Node::Field { options, .. } = &mut field {
+        options.walks = Some(named_id(walks));
+    }
+    field
+}
+
 /// The name of the line at `at` is a block of memory of its own: whatever goes through a page by the
 /// names of its lines, copies them or lets them go asks for one a line.
 fn line(at: usize) -> wire::Node {
@@ -40,7 +50,7 @@ fn line(at: usize) -> wire::Node {
         id: Some(wire::ElementIdWire::Path(format!("line-{at}").into_bytes())),
         style: crate::render::test_style(div().w_full().h(px(20.)).style().clone()),
         interactivity: None,
-        children: vec![text("words", "words")],
+        children: vec![text("words", "words"), field("menu")],
     })
 }
 
@@ -213,6 +223,31 @@ fn steps() -> Vec<(&'static str, wire::Node)> {
         ("a sheet lies over them", with_a_sheet(sheet())),
         ("it goes", rows(vec![row("c", 3), under()])),
         ("the rows leave", rows(Vec::new())),
+        (
+            "a field walks a list that is not there",
+            page(vec![field("menu")]),
+        ),
+        (
+            "the list comes",
+            page(vec![field("menu"), container("menu", [])]),
+        ),
+        (
+            "another field walks it too",
+            page(vec![
+                field("menu"),
+                container("menu", []),
+                container("aside", [field("menu")]),
+            ]),
+        ),
+        (
+            "the first walks another list",
+            page(vec![
+                field("people"),
+                container("menu", []),
+                container("aside", [field("menu")]),
+            ]),
+        ),
+        ("the fields leave", page(vec![container("menu", [])])),
         (
             "and are back",
             rows(vec![row("a", 1), row("b", 2), table()]),

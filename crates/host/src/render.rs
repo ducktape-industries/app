@@ -480,7 +480,6 @@ pub struct ViewTree {
     /// opener, which gets focus back if focus went with the dialog.
     opener: Option<(FocusHandle, WeakFocusHandle)>,
     heirs: Vec<heirs::Heir>,
-    walks: HashMap<AuthoredPath, keys::Walks>,
     hearers: HashMap<AuthoredPath, keys::Hearer>,
     within: hush::Within,
     unseen: bool,
@@ -656,7 +655,6 @@ impl ViewTree {
             dialogs_without_keys: Default::default(),
             opener: None,
             heirs: Vec::new(),
-            walks: HashMap::new(),
             hearers: HashMap::new(),
             within: Default::default(),
             unseen: false,
@@ -718,7 +716,6 @@ impl ViewTree {
         tree.lists_begin(&given);
         tree.motions.begins_with(&held);
         held.each(&mut |place, node| tree.webs.hold(node, &place.path, &given));
-        tree.find_walks();
         tree
     }
 

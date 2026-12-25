@@ -5,7 +5,7 @@ use super::*;
 use std::collections::HashSet;
 use std::hash::Hash;
 
-/// What a node is asked for as.
+/// What a node is asked for as: what a page holds a few of, since a kind is answered whole.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Kind {
     /// A container that says how deep a page it is.
@@ -21,11 +21,9 @@ pub(super) enum Kind {
     Embed,
     /// What goes on moving.
     GoesOn,
-    /// A field whose arrows walk a list.
-    Walks,
 }
 
-const KINDS: [Kind; 9] = [
+const KINDS: [Kind; 8] = [
     Kind::Page,
     Kind::TitleRow,
     Kind::Stays,
@@ -34,7 +32,6 @@ const KINDS: [Kind; 9] = [
     Kind::Cover,
     Kind::Embed,
     Kind::GoesOn,
-    Kind::Walks,
 ];
 
 impl Kind {
@@ -48,7 +45,6 @@ impl Kind {
             Self::Cover => boundary::covers(node),
             Self::Embed => matches!(node, wire::Node::Embed { .. }),
             Self::GoesOn => moving::goes_on(node),
-            Self::Walks => keys::walks(node).is_some(),
         }
     }
 }
@@ -62,16 +58,19 @@ pub(super) struct Index {
     routes: HashMap<u32, usize>,
     focus_ids: HashMap<u64, HashSet<AuthoredPath>>,
     containers: HashMap<wire::ElementIdWire, usize>,
+    /// The fields whose arrows walk a list, by the list.
+    walkers: HashMap<wire::ElementIdWire, HashSet<AuthoredPath>>,
     covers: usize,
 }
 
-/// What a frame took the last of out of the tree, and where each of the view's handles stood that
-/// it moved.
+/// The routes and the view's handles a frame took the last of out of the tree, where each handle
+/// stood that it moved, and the lists a field walks that it brought or took.
 #[derive(Default)]
-pub(super) struct Gone {
+pub(super) struct Turn {
     pub(super) routes: Vec<u32>,
     pub(super) focus_ids: Vec<u64>,
     pub(super) stood: HashMap<u64, AuthoredPath>,
+    pub(super) walked: Vec<wire::ElementIdWire>,
 }
 
 fn one_more<K: Eq + Hash>(counts: &mut HashMap<K, usize>, of: K) {
@@ -159,6 +158,10 @@ impl Index {
         if let Some(id) = container_id(node) {
             one_more(&mut self.containers, id.clone());
         }
+        if let Some(list) = keys::walks(node) {
+            let fields = self.walkers.entry(list.clone()).or_default();
+            fields.insert(place.path.clone());
+        }
         self.covers += covers_made(node);
     }
 
@@ -183,6 +186,13 @@ impl Index {
         if let Some(id) = container_id(node) {
             one_fewer(&mut self.containers, id);
         }
+        if let Some(list) = keys::walks(node) {
+            let fields = self.walkers.entry(list.clone()).or_default();
+            fields.remove(&place.path);
+            if fields.is_empty() {
+                self.walkers.remove(list);
+            }
+        }
         self.covers -= covers_made(node);
     }
 
@@ -192,19 +202,29 @@ impl Index {
         was: &wire::Held,
         now: &wire::Held,
         moved: &wire::Moved,
-    ) -> Gone {
-        let mut gone = Gone::default();
+    ) -> Turn {
+        let mut turn = Turn::default();
+        let mut walked = HashMap::new();
+        for tree in [was, now] {
+            moved.each_in(tree, &mut |_, node| {
+                let list = container_id(node).filter(|id| self.walkers.contains_key(*id));
+                let stood = list.map(|id| (id.clone(), self.has_container(id)));
+                walked.extend(stood);
+            });
+        }
         moved.each_in(was, &mut |place, node| {
             self.leaves(place, node);
-            gone.routes.extend(tooltip_route(node));
+            turn.routes.extend(tooltip_route(node));
             let stood = focus_id(node).map(|id| (id, place.path.clone()));
-            gone.stood.extend(stood);
+            turn.stood.extend(stood);
         });
         moved.each_in(now, &mut |place, node| self.comes(now, place, node));
-        gone.routes.retain(|route| !self.routes.contains_key(route));
+        turn.routes.retain(|route| !self.routes.contains_key(route));
         let is_gone = |id: &&u64| !self.has_focus_id(**id);
-        gone.focus_ids = gone.stood.keys().filter(is_gone).copied().collect();
-        gone
+        turn.focus_ids = turn.stood.keys().filter(is_gone).copied().collect();
+        walked.retain(|id, stood| self.has_container(id) != *stood);
+        turn.walked = walked.into_keys().collect();
+        turn
     }
 
     fn has(&self, kind: Kind) -> bool {
@@ -261,6 +281,11 @@ impl Index {
 
     pub(super) fn has_container(&self, id: &wire::ElementIdWire) -> bool {
         self.containers.contains_key(id)
+    }
+
+    /// The fields whose arrows walk `list`.
+    pub(super) fn walkers(&self, list: &wire::ElementIdWire) -> Option<&HashSet<AuthoredPath>> {
+        self.walkers.get(list)
     }
 
     pub(super) fn is_layered(&self) -> bool {

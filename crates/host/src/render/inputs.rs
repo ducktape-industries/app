@@ -452,13 +452,9 @@ impl ViewTree {
             field, state, window, cx
         ));
         let mut field = self.named(announce(field, accessible));
-        let is_open = self
-            .walks
-            .get(&self.authored_path)
-            .map(|walks| walks.is_open);
-        if let Some(is_open) = is_open.filter(|_| !multiline && !secure) {
+        if let Some(list) = keys::opens(node) {
             let combo_box = field.role(gpui_kit::Role::EditableComboBox);
-            field = combo_box.aria_expanded(is_open);
+            field = combo_box.aria_expanded(self.index.has_container(list));
         }
         field.into_any_element()
     }
