@@ -4,8 +4,8 @@ use crate::perf::draws::told::{drawn, listen};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, AnyView, App, AvailableSpace, Bounds, BoxShadow, Context, DragMoveEvent,
-    DrawnBounds, Entity, FocusHandle, Hsla, MouseButton, MouseDownEvent, Pixels, Point, Role,
-    ScrollHandle, SharedString, StyledText, TestAppContext, TextLayout, TextRun,
+    DrawnBounds, Entity, FocusHandle, GaveUp, Hsla, MouseButton, MouseDownEvent, Pixels, Point,
+    Role, ScrollHandle, SharedString, Stateful, StyledText, TestAppContext, TextLayout, TextRun,
     TransformationMatrix, VisualTestContext, Whole, Window, black, blue, canvas, deferred, div,
     fill, green, point, px, red, size,
 };
@@ -2244,6 +2244,50 @@ fn a_scroller_is_a_stop_only_while_none_came_to_a_view_in_it(cx: &mut TestAppCon
     }
 }
 
+/// A page that holds a scroller and a section with `row` in it, the section in the scroller or beside
+/// it. Answers the page, the scroller's view and the section.
+fn beside_or_in_a_scroller(
+    row: &Entity<Piece>,
+    is_in_it: bool,
+    scrolls: fn(Stateful<gpui_kit::Div>) -> Stateful<gpui_kit::Div>,
+    cx: &mut TestAppContext,
+) -> [Entity<Piece>; 3] {
+    let held = row.clone();
+    let section = piece(cx, move |_, _| column().child(held.clone().retained()));
+    let held = section.clone();
+    let scroller = piece(cx, move |_, _| {
+        let scroller = div().id("scroller").h(px(100.)).overflow_y_scroll();
+        let section = is_in_it.then(|| held.clone().retained());
+        scrolls(scroller.child(boxed(40., 300.)).children(section))
+    });
+    let held = (section.clone(), scroller.clone());
+    let page = piece(cx, move |_, _| {
+        let section = (!is_in_it).then(|| held.0.clone().retained());
+        column().children(section).child(held.1.clone().retained())
+    });
+    [page, scroller, section]
+}
+
+fn is_drawn_as_a_whole_window_is(native: &mut VisualTestContext) {
+    let unlike = native.update(|window, cx| window.unlike_drawn_whole(cx));
+    assert_eq!(unlike, [""; 0]);
+}
+
+/// How often each view renders as `row` changes, and what the draw gave up.
+fn rendered_for<const N: usize>(
+    row: &Entity<Piece>,
+    views: [&Entity<Piece>; N],
+    native: &mut VisualTestContext,
+) -> ([usize; N], Vec<GaveUp>) {
+    let before = renders(views, native);
+    drawn();
+    change(row, native);
+    let after = renders(views, native);
+    let given_up = drawn().into_iter().flat_map(|told| told.given_up);
+    let rendered = std::array::from_fn(|view| after[view] - before[view]);
+    (rendered, given_up.collect())
+}
+
 #[gpui_kit::test]
 fn a_stop_that_comes_or_goes_draws_no_more_than_the_scroller_it_is_in(cx: &mut TestAppContext) {
     for in_the_scroller in [false, true] {
@@ -2257,30 +2301,189 @@ fn a_stop_that_comes_or_goes_draws_no_more_than_the_scroller_it_is_in(cx: &mut T
                 false => row,
             }
         });
-        let held = row.clone();
-        let section = piece(cx, move |_, _| column().child(held.clone().retained()));
-        let held = section.clone();
-        let scrolls = piece(cx, move |_, _| {
-            let scroller = div().id("scroller").h(px(100.)).overflow_y_scroll();
-            let section = in_the_scroller.then(|| held.clone().retained());
-            let scroller = scroller.children(section).child(boxed(40., 300.));
-            scroller.scroll_by_keys()
-        });
-        let held = (section.clone(), scrolls.clone());
-        let page = piece(cx, move |_, _| {
-            let section = (!in_the_scroller).then(|| held.0.clone().retained());
-            column().children(section).child(held.1.clone().retained())
-        });
-        let views = [&page, &scrolls, &section];
-        let mut native = open(&page, cx);
+        let views = beside_or_in_a_scroller(
+            &row,
+            in_the_scroller,
+            |scroller| scroller.scroll_by_keys(),
+            cx,
+        );
+        let [page, scroller, section] = &views;
+        let mut native = open(page, cx);
+        native.update(|_, cx| listen(cx));
         for has in [true, false] {
-            let before = renders(views, &native);
             has_a_stop.set(has);
-            change(&row, &mut native);
-            let after = renders(views, &native);
-            let drawn: [usize; 3] = std::array::from_fn(|view| after[view] - before[view]);
+            let (rendered, given_up) = rendered_for(&row, [page, scroller, section], &mut native);
             let around = usize::from(in_the_scroller);
-            assert_eq!(drawn, [0, around, around], "holds a stop: {has}");
+            assert_eq!(rendered, [0, around, around], "holds a stop: {has}");
+            assert_eq!(given_up, vec![GaveUp::Stops; around]);
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn what_asks_to_be_seen_draws_no_more_than_the_scroller_it_is_in(cx: &mut TestAppContext) {
+    for in_the_scroller in [false, true] {
+        let [control] = handles(cx);
+        let comes = Rc::new(Cell::new(false));
+        let (come, handle) = (comes.clone(), control.clone());
+        let row = piece(cx, move |_, _| {
+            let row = boxed(40., 20.).id("row");
+            match come.get() {
+                true => row.track_focus(&handle).seen_by_keys(),
+                false => row,
+            }
+        });
+        let shows = |scroller: Stateful<gpui_kit::Div>| scroller.shows_what_keys_reach();
+        let views = beside_or_in_a_scroller(&row, in_the_scroller, shows, cx);
+        let [page, scroller, section] = &views;
+        let mut native = open(page, cx);
+        native.update(|window, cx| {
+            listen(cx);
+            window.focus(&control, cx);
+        });
+        native.simulate_keystrokes("shift");
+
+        comes.set(true);
+        let (rendered, given_up) = rendered_for(&row, [page, scroller, section], &mut native);
+        let around = usize::from(in_the_scroller);
+        assert_eq!(rendered, [0, around, around], "in it: {in_the_scroller}");
+        assert_eq!(given_up, vec![GaveUp::Seen; around]);
+        native.update(|window, cx| window.simulate_next_frame(cx));
+        native.run_until_parked();
+        is_drawn_as_a_whole_window_is(&mut native);
+    }
+}
+
+#[gpui_kit::test]
+fn what_a_reader_is_told_anew_draws_no_more_than_the_view_with_the_node_around_it(
+    cx: &mut TestAppContext,
+) {
+    let has_two = Rc::new(Cell::new(false));
+    let has = has_two.clone();
+    let row = piece(cx, move |_, _| {
+        let told = |id: &'static str| boxed(10., 5.).id(id).role(Role::ListItem);
+        let other = has.get().then(|| told("other"));
+        boxed(40., 20.).child(told("one")).children(other)
+    });
+    let held = row.clone();
+    let section = piece(cx, move |_, _| column().child(held.clone().retained()));
+    let held = section.clone();
+    let list = piece(cx, move |_, _| {
+        let list = column().id("list").role(Role::List);
+        list.child(held.clone().retained())
+    });
+    let held = list.clone();
+    let page = piece(cx, move |_, _| column().child(held.clone().retained()));
+    let mut native = open(&page, cx);
+    native.update(|window, cx| {
+        window.simulate_a11y();
+        listen(cx);
+    });
+    native.run_until_parked();
+    for two in [true, false] {
+        has_two.set(two);
+        let (rendered, given_up) = rendered_for(&row, [&page, &list, &section], &mut native);
+        assert_eq!(rendered, [0, 1, 1], "has two: {two}");
+        assert_eq!(given_up, [GaveUp::ReadAloud]);
+        let told = roles_within_roles(&mut native);
+        assert_eq!(told.len(), 2 + usize::from(two));
+        is_drawn_as_a_whole_window_is(&mut native);
+    }
+}
+
+#[gpui_kit::test]
+fn what_leaves_a_view_drawn_alone_leaves_no_state_behind(cx: &mut TestAppContext) {
+    let holds = Rc::new(Cell::new(true));
+    let has = holds.clone();
+    let row = piece(cx, move |_, _| {
+        let within = has.get().then(|| boxed(10., 10.).id("within"));
+        boxed(40., 20.).id("row").children(within)
+    });
+    let held = row.clone();
+    let section = piece(cx, move |_, _| column().child(held.clone().retained()));
+    let held = section.clone();
+    let page = piece(cx, move |_, _| column().child(held.clone().retained()));
+    let mut native = open(&page, cx);
+    native.update(|_, cx| listen(cx));
+    holds.set(false);
+    let (rendered, given_up) = rendered_for(&row, [&page, &section], &mut native);
+    assert_eq!((rendered, given_up), ([0, 0], Vec::new()));
+    is_drawn_as_a_whole_window_is(&mut native);
+}
+
+/// One that shows a hover, and `N` kept views over all of it that each cover it or not. Answers the
+/// page, the section they all lie in, the one under them and those over it.
+fn one_under<const N: usize>(
+    covers: &[Rc<Cell<bool>>; N],
+    cx: &mut TestAppContext,
+) -> ([Entity<Piece>; 3], [Entity<Piece>; N]) {
+    let ([under, _], _) = one_that_is_covered(cx);
+    let over = covers.clone().map(|covers| {
+        piece(cx, move |_, _| {
+            let cover = covers.get().then(|| boxed(50., 50.).occlude());
+            let over = boxed(50., 50.).absolute().top_0().left_0();
+            over.children(cover)
+        })
+    });
+    let held = (under.clone(), over.clone());
+    let section = piece(cx, move |_, _| {
+        let under = AnyView::from(held.0.clone()).cached(sized(50., 50.));
+        let over = held.1.iter().map(|over| over.clone().retained());
+        div().relative().child(under).children(over)
+    });
+    let held = section.clone();
+    let page = piece(cx, move |_, _| column().child(held.clone().retained()));
+    ([page, section, under], over)
+}
+
+#[gpui_kit::test]
+fn what_the_pointer_leaves_beside_a_view_drawn_alone_is_drawn_after_it_and_nothing_around_them(
+    cx: &mut TestAppContext,
+) {
+    let covers = [Rc::new(Cell::new(false))];
+    let ([page, section, under], [over]) = one_under(&covers, cx);
+    let mut native = open(&page, cx);
+    native.update(|_, cx| listen(cx));
+    native.simulate_mouse_move(point(px(20.), px(20.)), None, Default::default());
+    native.run_until_parked();
+    for is_covered in [true, false] {
+        covers[0].set(is_covered);
+        let views = [&page, &section, &over, &under];
+        let (rendered, given_up) = rendered_for(&over, views, &mut native);
+        assert_eq!(rendered, [0, 0, 1, 1], "covered: {is_covered}");
+        assert!(given_up.is_empty(), "{given_up:?}");
+        let hovered = tops_and_opacities_painted_in(red(), &mut native).len();
+        assert_eq!(hovered, usize::from(!is_covered));
+        is_drawn_as_a_whole_window_is(&mut native);
+    }
+}
+
+#[gpui_kit::test]
+fn a_view_that_one_part_uncovers_and_another_covers_is_drawn_by_where_the_pointer_ends(
+    cx: &mut TestAppContext,
+) {
+    for covers_first in [0, 1] {
+        let covers = [0, 1].map(|over| Rc::new(Cell::new(over == covers_first)));
+        let ([page, section, under], over) = one_under(&covers, cx);
+        let mut native = open(&page, cx);
+        native.simulate_mouse_move(point(px(20.), px(20.)), None, Default::default());
+        native.run_until_parked();
+        let the_other_covers = [covers_first == 1, covers_first == 0];
+        for (now, hovered) in [(the_other_covers, 0), ([false, false], 1)] {
+            covers.iter().zip(now).for_each(|(one, now)| one.set(now));
+            let before = renders([&page, &section, &under], &native);
+            native.update(|_, cx| {
+                for over in &over {
+                    over.update(cx, |_, cx| cx.notify());
+                }
+            });
+            native.run_until_parked();
+            let after = renders([&page, &section, &under], &native);
+            let rendered: [usize; 3] = std::array::from_fn(|view| after[view] - before[view]);
+            assert!(matches!(rendered, [0, 0, 0 | 1]), "{rendered:?}");
+            let shown = tops_and_opacities_painted_in(red(), &mut native).len();
+            assert_eq!(shown, hovered, "{covers_first} covered first, now {now:?}");
+            is_drawn_as_a_whole_window_is(&mut native);
         }
     }
 }
@@ -2299,12 +2502,11 @@ fn a_view_that_comes_to_defer_an_element_is_drawn_with_the_window_at_once(cx: &m
     let page = piece(cx, move |_, _| column().child(held.clone().retained()));
     let held = page.clone();
     let root = piece(cx, move |_, _| column().child(held.clone().retained()));
-    let views = [&root, &page, &section];
     let mut native = open(&root, cx);
-    let before = renders(views, &native);
+    native.update(|_, cx| listen(cx));
     opens.set(true);
-    change(&row, &mut native);
-    assert_eq!(renders(views, &native), before.map(|renders| renders + 1));
+    let (rendered, given_up) = rendered_for(&row, [&root, &page, &section], &mut native);
+    assert_eq!((rendered, given_up), ([1; 3], vec![GaveUp::OfTheWindow]));
 }
 
 #[gpui_kit::test]

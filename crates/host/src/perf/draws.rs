@@ -48,6 +48,12 @@ fn drew(drew: Drew) {
         let why = format!("draws.whole.{why:?}").to_lowercase();
         count(Key::Shell, intern(&why), 1);
     }
+    for tried in drew.given_up {
+        let why = format!("draws.given_up.{:?}", tried.why).to_lowercase();
+        spread(Key::Shell, intern(&why), tried.took.as_micros() as u64);
+        let views = intern(&format!("{why}.views"));
+        record(Key::Shell, views, tried.views as u64);
+    }
     for asked in drew.asked_by {
         let stage = intern(&format!("draw.{asked}.{extent}"));
         spread(Key::Shell, stage, took);

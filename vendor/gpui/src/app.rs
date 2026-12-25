@@ -60,8 +60,8 @@ use crate::{
     PowerMode, Priority, PromptBuilder, PromptButton, PromptHandle, PromptLevel, Render,
     RenderImage, RenderablePromptHandle, Reservation, ScreenCaptureSource, SharedString,
     SubscriberSet, Subscription, SvgRenderer, SystemNotification, SystemNotificationResponse, Task,
-    TextRenderingMode, TextSystem, ThermalState, Window, WindowAppearance, WindowButtonLayout,
-    WindowHandle, WindowId, WindowInvalidator, WindowingRequest,
+    TextRenderingMode, TextSystem, ThermalState, Whole, Window, WindowAppearance,
+    WindowButtonLayout, WindowHandle, WindowId, WindowInvalidator, WindowingRequest,
     colors::{Colors, GlobalColors},
     hash, init_app_menus,
 };
@@ -2599,7 +2599,7 @@ impl App {
     fn apply_refresh_effect(&mut self) {
         for window in self.windows.values_mut() {
             if let Some(window) = window.as_deref_mut() {
-                window.refreshing = true;
+                window.refreshing = Some(Whole::Refreshed);
                 window.invalidator.set_dirty(true);
             }
         }

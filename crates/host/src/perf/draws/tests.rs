@@ -1,6 +1,8 @@
 use super::*;
 use crate::perf::{on_for_test, snapshot};
-use gpui_kit::{Styled as _, TestAppContext, VisualTestContext, Whole, div, px, size};
+use gpui_kit::{
+    GaveUp, GivenUp, Styled as _, TestAppContext, VisualTestContext, Whole, div, px, size,
+};
 use std::time::Duration;
 
 struct Bare;
@@ -20,6 +22,7 @@ fn draw(what: &'static str, whole: Option<Whole>, us: u64) {
         asked_by: &[what],
         whole,
         views: 3,
+        given_up: &[],
         took: Duration::from_micros(us),
     });
 }
@@ -49,6 +52,30 @@ fn a_draw_is_counted_by_what_it_was_for_and_its_percentiles_are_of_all_of_them()
 
     let kept = so_far().expect("the counters are on");
     assert_eq!(kept[format!("draw.{WHAT}.part")], *part);
+}
+
+#[test]
+fn what_a_draw_gave_up_is_counted_by_why_with_its_time_and_views() {
+    let _on = on_for_test();
+    let tries = [(20, 700), (40, 900)].map(|(views, us)| GivenUp {
+        why: GaveUp::OfTheWindow,
+        views,
+        took: Duration::from_micros(us),
+    });
+    drew(Drew {
+        asked_by: &["given-up-test"],
+        whole: None,
+        views: 61,
+        given_up: &tries,
+        took: Duration::from_micros(2_000),
+    });
+    let shell = &snapshot(false)["shell"];
+    let (took, views) = (
+        &shell["draws.given_up.ofthewindow"],
+        &shell["draws.given_up.ofthewindow.views"],
+    );
+    assert_eq!((&took["n"], &took["sum"]), (&2.into(), &1_600.into()));
+    assert_eq!((&views["sum"], &views["max"]), (&60.into(), &40.into()));
 }
 
 #[gpui_kit::test]

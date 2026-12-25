@@ -79,6 +79,11 @@ pub(super) enum Answer {
     /// None that can change: a scroller of the view is a stop of the Tab key only while none lies in
     /// it, which whatever is drawn in it tells.
     GoesByStops,
+    /// None that can change: a scroller of the view shows a control in it that the keys come to.
+    ShowsWhatKeysReach,
+    /// None that can change: something in the view scrolls to what asks for it within
+    /// ([`Window::request_autoscroll`]).
+    TakesScrolls,
 }
 
 /// What a frame's views were answered.
@@ -243,11 +248,6 @@ pub(crate) struct PaintBegan {
     groups_read: usize,
 }
 
-pub(crate) struct LayoutStates {
-    from: usize,
-    inner: usize,
-}
-
 /// What was laid out of a part that does not fit where it stood, for what is drawn in its stead.
 pub(super) struct LaidAside {
     pub(super) id: GlobalElementId,
@@ -304,14 +304,12 @@ pub(crate) struct ViewReuse {
     /// The layout nodes around the part drawn alone that no longer lie as they were drawn, where it
     /// does not fit where it stood.
     pub(super) moved: Option<Vec<LayoutId>>,
-    /// The view that draws some of the last part drawn.
+    /// The view the last part drawn is drawn along with.
     pub(super) along: Option<EntityId>,
     pub(super) laid_aside: Option<LaidAside>,
     /// The focus that had asked to be seen before the part now drawn.
     pub(super) seen_focus: u64,
     marks_seen: usize,
-    /// The element states used at the layout of the views in the one now laid out.
-    pub(super) laid_out: Vec<Range<usize>>,
 }
 
 impl Drawing {
@@ -535,7 +533,9 @@ impl Window {
                 self.mark_view_dirty(view);
             }
         }
-        self.refreshing || self.dirty_views.contains(&view) || self.reuse.again.contains(&view)
+        self.refreshing.is_some()
+            || self.dirty_views.contains(&view)
+            || self.reuse.again.contains(&view)
     }
 
     /// `view` renders from its state as it is now, so a change made to it earlier in this draw is
@@ -585,7 +585,6 @@ impl Window {
         self.mark_answered_otherwise(cx);
         self.reuse.prepainted.clear();
         self.reuse.replayed.clear();
-        self.reuse.laid_out.clear();
         self.reuse.provided.clear();
         self.reuse.first_hitbox = self.next_hitbox_id;
         self.reuse.in_place = self.draws_in_place(cx);
@@ -627,7 +626,7 @@ impl Window {
     }
 
     /// Has each view whose last drawing was taken, with one of `moved` in it, drawn again.
-    pub(super) fn draw_hovered_again(&mut self, moved: &[HitboxId]) {
+    fn draw_hovered_again(&mut self, moved: &[HitboxId]) {
         let painted_by = |hitbox: &HitboxId| {
             let place =
                 (self.next_frame.hitboxes.iter()).position(|placed| placed.id == *hitbox)?;
@@ -696,7 +695,10 @@ impl Window {
             Answer::Keyboard(was) => self.last_input_was_keyboard() == was,
             Answer::Touch(was) => self.last_input_was_touch() == was,
             Answer::HoldsPointer(hitbox) => self.captured_hitbox == Some(hitbox),
-            Answer::DrawnIn(_) | Answer::GoesByStops => true,
+            Answer::DrawnIn(_)
+            | Answer::GoesByStops
+            | Answer::ShowsWhatKeysReach
+            | Answer::TakesScrolls => true,
         }
     }
 
@@ -1482,8 +1484,8 @@ impl Window {
         let aside = (self.reuse.laid_aside).take_if(|aside| aside.id == *id)?;
         let tree = &self.rendered_frame.dispatch_tree;
         let mut marked = self.invalidator.marked_views().into_iter();
-        let changed =
-            self.refreshing || marked.any(|marked| marked == view || tree.is_within(marked, view));
+        let changed = self.refreshing.is_some()
+            || marked.any(|marked| marked == view || tree.is_within(marked, view));
         if changed || !aside.laid_out.is_laid_out_by(inputs) {
             return None;
         }
@@ -1495,26 +1497,17 @@ impl Window {
         Some(aside.laid_out)
     }
 
-    pub(crate) fn begin_layout_states(&self) -> LayoutStates {
-        LayoutStates {
-            from: self.next_frame.accessed_element_states.len(),
-            inner: self.reuse.laid_out.len(),
-        }
+    pub(crate) fn begin_layout_states(&self) -> usize {
+        self.next_frame.accessed_element_states.len()
     }
 
-    /// The element states a view used at its layout, but for those of the cached views in it, which
-    /// answer for their own.
-    pub(crate) fn end_layout_states(&mut self, began: LayoutStates) -> Vec<Number> {
-        let used = &self.next_frame.accessed_element_states;
-        let mut own = Vec::new();
-        let mut from = began.from;
-        for inner in self.reuse.laid_out.drain(began.inner..) {
-            own.extend_from_slice(&used[from..inner.start]);
-            from = inner.end;
-        }
-        own.extend_from_slice(&used[from..]);
-        self.reuse.laid_out.push(began.from..used.len());
-        own
+    /// Takes the element states a view used at its layout out of the records, where they would stand
+    /// outside the view's own and stay once it is drawn alone without them.
+    pub(crate) fn end_layout_states(&mut self, began: usize) -> Vec<Number> {
+        let records = &mut self.next_frame.accessed_element_states;
+        let used = records[began..].to_vec();
+        self.element_states.cut(records, began);
+        used
     }
 
     /// Counts the element states a view used at its layout among its records, which hold only what
@@ -1554,6 +1547,12 @@ impl Window {
     /// The view drawn now has a scroller that keys move, a stop of the Tab key while none lies in it.
     pub(crate) fn goes_by_stops(&self) {
         self.answer(Answer::GoesByStops);
+    }
+
+    /// What asks to be seen in the scroller now drawn, which shows it.
+    pub(crate) fn take_to_be_seen(&mut self) -> Option<Bounds<Pixels>> {
+        self.answer(Answer::ShowsWhatKeysReach);
+        self.to_be_seen.take()
     }
 }
 

@@ -87,7 +87,7 @@ pub(crate) mod reuse;
 mod unlike;
 
 pub use a11y::A11ySubtreeBuilder;
-pub use asks::{Asking, DrawTeller, Drew, Showed, Whole, asking};
+pub use asks::{Asking, DrawTeller, Drew, GaveUp, GivenUp, Showed, Whole, asking};
 pub use keyboard_hold::{InputDispatch, KeptKey, KeyboardHold};
 pub use moves::Moves;
 use native_view::NativeViewState;
@@ -97,7 +97,7 @@ pub use reuse::DrawnBounds;
 use self::{
     a11y::{A11y, ROOT_NODE_ID},
     alone::{Changed, DrawnBy},
-    asks::{AskedBy, Timed},
+    asks::{AskedBy, Timed, Tries},
     keyboard_hold::Keyboard,
     moves::NextMoves,
     reuse::{Answer, Answers, ClippedView, DeferredId, Hears, Moved, UNCLIPPED, ViewReuse},
@@ -1828,6 +1828,7 @@ pub struct Window {
     changed: Changed,
     drawn_by: Option<DrawnBy>,
     pub(crate) views_drawn: usize,
+    tries: Tries,
     asked_at: Option<Instant>,
     show_teller: Option<DrawTeller>,
     /// Tracks recent input event timestamps to determine if input is arriving at a high rate.
@@ -1843,7 +1844,8 @@ pub struct Window {
     touch_prediction_enabled: bool,
     long_press_timer: Option<Task<()>>,
     long_press_capture: Option<EntityId>,
-    pub(crate) refreshing: bool,
+    /// Why every view is drawn in the next draw, if they all are.
+    pub(crate) refreshing: Option<Whole>,
     pub(crate) activation_observers: SingleSubscriberSet<AnyObserver>,
     pub(crate) draw_observers: SingleSubscriberSet<AnyObserver>,
     pub(crate) focus: Option<FocusId>,
@@ -3089,6 +3091,7 @@ impl Window {
             changed: Changed::Whole,
             drawn_by: None,
             views_drawn: 0,
+            tries: Tries::default(),
             asked_at: None,
             show_teller: None,
             input_rate_tracker,
@@ -3105,7 +3108,7 @@ impl Window {
             touch_prediction_enabled: true,
             long_press_timer: None,
             long_press_capture: None,
-            refreshing: false,
+            refreshing: None,
             activation_observers: SingleSubscriberSet::new(),
             draw_observers: SingleSubscriberSet::new(),
             focus: None,
@@ -3196,7 +3199,7 @@ impl Window {
             return;
         }
         if self.rendered_frame.dispatch_tree.draws_twice(view_id) {
-            self.refreshing = true;
+            self.refreshing.get_or_insert(Whole::InTwoPlaces);
             return;
         }
         for view_id in self
@@ -3278,7 +3281,7 @@ impl Window {
             "frame": {
                 "dirty": self.invalidator.is_dirty(),
                 "needs_present": self.needs_present.get(),
-                "refreshing": self.refreshing,
+                "refreshing": self.refreshing.is_some(),
                 "next_frame_callbacks": self.next_frame_callbacks.borrow().len(),
             },
             "gpu": platform_window.gpu_specs(),
@@ -3370,7 +3373,7 @@ impl Window {
     /// Mark the window as dirty, scheduling it to be redrawn on the next frame.
     pub fn refresh(&mut self) {
         if self.invalidator.not_drawing() {
-            self.refreshing = true;
+            self.refreshing = Some(Whole::Refreshed);
             self.invalidator.set_dirty(true);
         }
     }
@@ -4598,6 +4601,7 @@ impl Window {
         let mut asked_by = AskedBy::default();
         let mut whole = None;
         self.views_drawn = 0;
+        self.tries = Tries::told(timed.is_some());
         if self.platform_window.prepare_frame() {
             let _asking = asking("window");
             self.refresh();
@@ -4611,10 +4615,12 @@ impl Window {
             if !self.redraws() {
                 break drawn;
             }
+            self.tries.give_up(GaveUp::Stale, self.views_drawn);
             drawn.clear(cx);
         };
         self.asked_at = None;
-        self.show_teller = timed.map(|timed| timed.drew(asked_by, whole, self.views_drawn));
+        let tries = mem::take(&mut self.tries);
+        self.show_teller = timed.map(|timed| timed.drew(asked_by, whole, self.views_drawn, tries));
         (self.draw_observers.clone()).retain(|callback| callback(self, cx));
         drawn
     }
@@ -4671,7 +4677,7 @@ impl Window {
                 .as_mut()
                 .unwrap()
                 .clear_if_scale_factor_changed(self.scale_factor);
-            if self.scale_factor != self.last_atlas_scale_factor && self.refreshing {
+            if self.scale_factor != self.last_atlas_scale_factor && self.refreshing.is_some() {
                 let scale_factor = self.scale_factor;
                 self.sprite_atlas.remove_where(&mut |key| match key {
                     AtlasKey::Glyph(params) => params.scale_factor != scale_factor,
@@ -4688,6 +4694,7 @@ impl Window {
         let marked = mem::take(&mut self.reuse.marked);
         let whole = self.draw_parts(marked, cx).err();
         if whole.is_some() {
+            self.tries.begin(self.views_drawn);
             self.draw_whole(cx);
             self.reuse.read_unkept = cx.entities.take_accessed_unkept();
         }
@@ -4767,7 +4774,7 @@ impl Window {
         debug_assert!(self.rendered_entity_stack.is_empty());
         self.record_entities_accessed(whole.is_none(), cx);
         self.reset_cursor_style(cx);
-        self.refreshing = false;
+        self.refreshing = None;
         self.invalidator.set_phase(DrawPhase::None);
         // Focus listeners may move focus (e.g. a dock forwarding focus to its active
         // panel). `Window::focus` asks for no frame while a draw is in progress, so
@@ -5684,6 +5691,7 @@ impl Window {
     /// described in [`Self::request_autoscroll`].
     pub fn take_autoscroll(&mut self) -> Option<Bounds<Pixels>> {
         self.invalidator.debug_assert_prepaint();
+        self.answer(Answer::TakesScrolls);
         self.requested_autoscroll.take()
     }
 

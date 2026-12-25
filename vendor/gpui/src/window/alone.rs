@@ -5,8 +5,8 @@
 //! in the end the window, which is always drawn right. That one takes the part as it was laid out.
 
 use super::{
-    DrawPhase, Frame, HitTest, HitboxId, PaintIndex, PrepaintStateIndex, Whole, Window,
-    reuse::{Answer, Around, ClippedView, LaidAside, LayoutStates, Painted, Prepainted, Reach},
+    DrawPhase, Frame, GaveUp, HitTest, PaintIndex, PrepaintStateIndex, Whole, Window,
+    reuse::{Answer, Around, ClippedView, LaidAside, Painted, Prepainted, Reach},
 };
 use crate::{
     AnyView, App, Bounds, EntityId, GlobalElementId, GroupHitboxes, Pixels, Point, ScaledPixels,
@@ -106,7 +106,7 @@ struct Place {
     view: AnyView,
     id: GlobalElementId,
     /// The views around it that keep their drawing, the nearest first.
-    around: Vec<(EntityId, GlobalElementId)>,
+    around: Vec<Outer>,
     /// What the outermost of them lies in.
     root: Around,
     /// Where the records of what it lies in begin.
@@ -119,15 +119,34 @@ struct Place {
     accessed: FxHashSet<EntityId>,
 }
 
+/// A view around a part that keeps its drawing.
+struct Outer {
+    view: EntityId,
+    id: GlobalElementId,
+    /// The nodes a reader is told of in it, by their places in the last frame.
+    nodes: Range<usize>,
+}
+
 /// What came of drawing a part alone.
 enum DrawnAlone {
-    Drawn,
+    Drawn {
+        /// The views with something in them that the pointer comes to or leaves by the part.
+        pointed: Vec<EntityId>,
+    },
     /// Something it took from the last frame was wrong, and is now known.
     Again,
     /// It does not fit where it stood.
     Outgrew,
     /// It drew what only the window holds.
     OfTheWindow,
+}
+
+/// The views the pointer came to or left as parts were drawn. Each stands painted by the hit test
+/// before that.
+#[derive(Default)]
+struct Pointed {
+    waiting: FxHashSet<EntityId>,
+    drawn: FxHashSet<EntityId>,
 }
 
 /// How long the records of a part were, and are.
@@ -195,8 +214,8 @@ impl Window {
         if self.debug_frame_overlay.mode() != crate::DebugFrameOverlayMode::Hidden {
             return Some(Whole::Overlaid);
         }
-        if self.refreshing {
-            return Some(Whole::Refreshed);
+        if self.refreshing.is_some() {
+            return self.refreshing;
         }
         match &self.drawn_by {
             None => Some(Whole::First),
@@ -228,18 +247,25 @@ impl Window {
                 None => {}
             }
         }
+        let wrong_before = self.reuse.again.clone();
         let mut drawn = FxHashSet::default();
-        while let Some(part) = parts.pop() {
+        let mut pointed = Pointed::default();
+        while let Some(part) = self.next_part(&mut parts, &mut pointed)? {
             match self.draw_part(part, cx) {
-                DrawnAlone::Drawn => {
+                DrawnAlone::Drawn { pointed: by_part } => {
                     drawn.insert(part);
                     self.reuse.laid_aside = None;
+                    self.stands_as_drawn(part, &wrong_before);
+                    for view in by_part {
+                        self.mark_view_dirty(view);
+                        pointed.waiting.insert(view);
+                    }
                     if !self.add_marked_since(&mut parts, &drawn) {
                         return Err(Whole::Unkept);
                     }
                 }
                 DrawnAlone::Again => parts.push(part),
-                DrawnAlone::OfTheWindow => return Err(Whole::Outgrew),
+                DrawnAlone::OfTheWindow => return Err(Whole::OfTheWindow),
                 DrawnAlone::Outgrew => {
                     let around = self.holds_what_moved(part);
                     if !self.has_the_fonts_drawn_by() {
@@ -298,6 +324,37 @@ impl Window {
         in_parts
     }
 
+    /// `part` was just drawn as it is now, so what is drawn around it later in this draw takes it as
+    /// it stands. The views found wrong before the parts were drawn are still drawn anew each time,
+    /// by which the passes of a draw end ([`Self::redraws`]).
+    fn stands_as_drawn(&mut self, part: EntityId, wrong_before: &FxHashSet<EntityId>) {
+        (self.reuse.again).retain(|view| wrong_before.contains(view));
+        let tree = &self.rendered_frame.dispatch_tree;
+        (self.dirty_views).retain(|view| *view != part && !tree.is_within(*view, part));
+    }
+
+    /// The next part to draw. Those that hold what the pointer came to or left are the last, as a hover
+    /// goes by the hit test of the frame shown, which stands once nothing else is left to draw; what
+    /// was drawn since the pointer came or left is not drawn for it again. It ends: a view that the
+    /// pointer comes to or leaves once more, by how it was drawn for that, has the window drawn.
+    fn next_part(
+        &self,
+        parts: &mut Vec<EntityId>,
+        pointed: &mut Pointed,
+    ) -> Result<Option<EntityId>, Whole> {
+        if parts.is_empty() {
+            let stale = |view: &EntityId| self.dirty_views.contains(view);
+            for view in pointed.waiting.drain().filter(stale) {
+                if !pointed.drawn.insert(view) {
+                    return Err(Whole::Pointed);
+                }
+                let part = self.rendered_frame.dispatch_tree.kept_around(view);
+                self.add_part(parts, part.ok_or(Whole::Unkept)?);
+            }
+        }
+        Ok(parts.pop())
+    }
+
     /// Adds a part to those to draw, but for what lies in another.
     fn add_part(&self, parts: &mut Vec<EntityId>, part: EntityId) {
         let tree = &self.rendered_frame.dispatch_tree;
@@ -309,9 +366,12 @@ impl Window {
     }
 
     fn draw_part(&mut self, view: EntityId, cx: &mut App) -> DrawnAlone {
-        let Some(place) = self.place_of(view).filter(Place::holds_only_its_own) else {
+        let Some(place) = self.place_of(view) else {
             return DrawnAlone::Outgrew;
         };
+        if !place.holds_only_its_own() {
+            return DrawnAlone::OfTheWindow;
+        }
         self.reuse.along = self.drawn_outside(&place, &self.rendered_frame);
         if self.reuse.along.is_some() {
             return DrawnAlone::Outgrew;
@@ -332,11 +392,11 @@ impl Window {
         self.reuse.alone = Some(view);
         self.reuse.prepainted.clear();
         self.reuse.replayed.clear();
-        self.reuse.laid_out.clear();
         self.reuse.seen_focus = self.seen_focus;
         self.requested_autoscroll = None;
         self.to_be_seen = None;
 
+        self.tries.begin(self.views_drawn);
         self.invalidator.set_phase(DrawPhase::Prepaint);
         let node = self.next_frame.dispatch_tree.push_node();
         self.step_into(&place);
@@ -351,27 +411,19 @@ impl Window {
             || !self.next_frame.tooltip_requests.is_empty();
         if is_of_the_window {
             self.reuse.moved = None;
-            self.take_back(place, true);
-            return DrawnAlone::OfTheWindow;
+            return self.take_back(place, GaveUp::OfTheWindow);
         }
         self.reuse.along = self.drawn_outside(&place, &self.next_frame);
         if self.reuse.moved.is_some() {
             self.lay_aside(&place.id, prepainted, states);
-            return self.take_back(place, true);
+            return self.take_back(place, GaveUp::Moved);
         }
-        let outgrew = self.reuse.along.is_some()
-            || self.requested_autoscroll.is_some()
-            || self.to_be_seen.is_some()
-            || !self.a11y.part_fits();
-        if outgrew || self.reuse.redraw {
-            return self.take_back(place, outgrew);
+        if let Some(why) = self.gave_up_prepainting(&place) {
+            return self.take_back(place, why);
         }
-        let Some(hit_test) = self.hit_test_around(&place) else {
-            return self.take_back(place, true);
+        let Some((hit_test, pointed)) = self.hit_test_around(&place) else {
+            return self.take_back(place, GaveUp::OfTheWindow);
         };
-        if self.reuse.redraw {
-            return self.take_back(place, false);
-        }
         let hovered_before = mem::replace(&mut self.mouse_hit_test, hit_test);
 
         self.invalidator.set_phase(DrawPhase::Paint);
@@ -387,27 +439,65 @@ impl Window {
         let painted = paint_start.tab_handle_index;
         let holds_a_stop = self.next_frame.tab_stops.holds_a_stop_since(painted);
         if held_a_stop != holds_a_stop {
-            self.reuse.along = self.goes_by_stops_in(view);
+            self.reuse.along = self.nearest_around(view, Answer::GoesByStops);
         }
-        let is_other_outside = has_other_fonts || self.reuse.along.is_some();
-        if self.reuse.redraw || is_other_outside {
+        let why = if has_other_fonts {
+            Some(GaveUp::Fonts)
+        } else if self.reuse.along.is_some() {
+            Some(GaveUp::Stops)
+        } else {
+            self.reuse.redraw.then_some(GaveUp::Stale)
+        };
+        if let Some(why) = why {
             self.mouse_hit_test = hovered_before;
-            return self.take_back(place, is_other_outside);
+            return self.take_back(place, why);
         }
         self.reuse.alone = None;
         self.graft(place, around.start, paint_start, around.reach, cx);
-        DrawnAlone::Drawn
+        DrawnAlone::Drawn { pointed }
     }
 
-    /// The nearest view around `part` with a scroller that goes by whether a stop of the Tab key lies
-    /// in it.
-    fn goes_by_stops_in(&self, part: EntityId) -> Option<EntityId> {
+    /// Why the part cannot stand where it stood, now that it is prepainted, and what it is drawn
+    /// along with (`ViewReuse::along`): whoever goes by something in the part said so as it was drawn.
+    fn gave_up_prepainting(&mut self, place: &Place) -> Option<GaveUp> {
+        if self.reuse.along.is_some() {
+            return Some(GaveUp::DrawnIn);
+        }
+        let scrolls = self.requested_autoscroll.is_some();
+        let is_seen = self.to_be_seen.is_some();
+        for (asks, of, why) in [
+            (scrolls, Answer::TakesScrolls, GaveUp::Scrolls),
+            (is_seen, Answer::ShowsWhatKeysReach, GaveUp::Seen),
+        ] {
+            let around = asks.then(|| self.nearest_around(place.view.entity_id(), of));
+            self.reuse.along = around.flatten();
+            if self.reuse.along.is_some() {
+                return Some(why);
+            }
+        }
+        let reached = self.a11y.reached_by_part();
+        if !reached.is_empty() {
+            let holds = |outer: &&Outer| {
+                let mut reached = reached.iter();
+                reached.all(|at| at.is_some_and(|at| outer.nodes.contains(&at)))
+            };
+            self.reuse.along = place.around.iter().find(holds).map(|outer| outer.view);
+            return Some(match self.reuse.along {
+                Some(_) => GaveUp::ReadAloud,
+                None => GaveUp::OfTheWindow,
+            });
+        }
+        self.reuse.redraw.then_some(GaveUp::Stale)
+    }
+
+    /// The nearest view around `part` that was given `answer` as it was drawn.
+    fn nearest_around(&self, part: EntityId, answer: Answer) -> Option<EntityId> {
         let (tree, answers) = (
             &self.rendered_frame.dispatch_tree,
             self.rendered_frame.answers.borrow(),
         );
         (answers.iter())
-            .filter(|(_, answers)| answers.contains(&Answer::GoesByStops))
+            .filter(|(_, answers)| answers.contains(&answer))
             .map(|(view, _)| *view)
             .filter(|view| tree.is_within(part, *view))
             .reduce(|one, other| match tree.is_within(one, other) {
@@ -443,15 +533,19 @@ impl Window {
         let mut unscrolled = true;
         let mut within = prepainted.within;
         let mut around = Vec::new();
-        let mut began = Vec::new();
+        let mut records = Vec::new();
         while let Around::View(outer) = within {
             let id = self.rendered_frame.dispatch_tree.kept_as(outer)?;
             let state = self.kept_view(&id)?;
             let (prepainted, painted) = (state.prepainted.as_ref()?, state.painted.as_ref()?);
             unscrolled &= prepainted.scrolled == Point::default();
             within = prepainted.within;
-            began.push((prepainted.range.start.clone(), painted.range.start.clone()));
-            around.push((outer, id));
+            records.push((prepainted.range.clone(), painted.range.start.clone()));
+            around.push(Outer {
+                view: outer,
+                id,
+                nodes: 0..0,
+            });
         }
         let from = match within {
             Around::Deferred(id) => {
@@ -460,9 +554,13 @@ impl Window {
             }
             Around::Window | Around::View(_) => Default::default(),
         };
-        let (prepaint, paint) = (began.iter().rev()).fold(from, |(prepaint, paint), began| {
-            (began.0.after(&prepaint), began.1.after(&paint))
-        });
+        let mut began = from;
+        for (outer, (prepaint, paint)) in around.iter_mut().zip(records).rev() {
+            let end = prepaint.end.after(&began.0);
+            began = (prepaint.start.after(&began.0), paint.after(&began.1));
+            outer.nodes = began.0.a11y_nodes_index..end.a11y_nodes_index;
+        }
+        let (prepaint, paint) = began;
         unscrolled.then(|| Place {
             view,
             id,
@@ -493,9 +591,9 @@ impl Window {
         for id in place.id.iter() {
             self.element_id_stack.push(id.clone());
         }
-        for (view, id) in place.around.iter().rev() {
-            self.rendered_entity_stack.push(*view);
-            self.step_where(id);
+        for outer in place.around.iter().rev() {
+            self.rendered_entity_stack.push(outer.view);
+            self.step_where(&outer.id);
         }
         let (prepaint, paint) = place.began.clone();
         let last = Some((prepaint, paint, Point::default()));
@@ -579,7 +677,7 @@ impl Window {
 
     /// Holds what was laid out of the part, which does not fit, for what is drawn in its stead. Nothing
     /// in it was prepainted, so its last drawing and those of the views in it can still be taken.
-    fn lay_aside(&mut self, id: &GlobalElementId, part: PrepaintedView, states: LayoutStates) {
+    fn lay_aside(&mut self, id: &GlobalElementId, part: PrepaintedView, states: usize) {
         self.reuse.prepainted.clear();
         let element_states = self.end_layout_states(states);
         let PrepaintedView::Drawn(element) = part else {
@@ -597,7 +695,8 @@ impl Window {
 
     /// Leaves the last frame as it was. The views in the part moved their records out of it, or
     /// wrote down places in the frame that is given up, so none of them has a last drawing.
-    fn take_back(&mut self, place: Place, outgrew: bool) -> DrawnAlone {
+    fn take_back(&mut self, place: Place, why: GaveUp) -> DrawnAlone {
+        self.tries.give_up(why, self.views_drawn);
         self.step_out();
         self.reuse.alone = None;
         self.reuse.redraw = false;
@@ -620,27 +719,30 @@ impl Window {
             state.painted = Some(place.painted);
             state.accessed = place.accessed;
         }
-        match outgrew {
-            true => DrawnAlone::Outgrew,
-            false => DrawnAlone::Again,
+        match why {
+            GaveUp::Stale => DrawnAlone::Again,
+            GaveUp::OfTheWindow => DrawnAlone::OfTheWindow,
+            _ => DrawnAlone::Outgrew,
         }
     }
 
-    /// The hit test with the part where the last one of it was. None where the part has the pointer
-    /// come to or leave something outside it, which was painted by the test before.
-    fn hit_test_around(&mut self, place: &Place) -> Option<HitTest> {
+    /// The hit test with the part where the last one of it was, and the views with something in them
+    /// that the pointer comes to or leaves by it, outside the part or in a view of it whose last drawing
+    /// was taken: those were painted by the test before. None where the window alone holds such a thing.
+    fn hit_test_around(&self, place: &Place) -> Option<(HitTest, Vec<EntityId>)> {
         let was = place.prepaint.start.hitboxes_index..place.prepaint.end.hitboxes_index;
         let before = &self.rendered_frame.hitboxes[..was.start];
         let after = &self.rendered_frame.hitboxes[was.end..];
         let hitboxes = before.iter().chain(&self.next_frame.hitboxes).chain(after);
         let hit_test = HitTest::of(hitboxes, self.mouse_position);
         let moved = self.hover_moved(&hit_test);
-        let outside = |id: &HitboxId| before.iter().chain(after).any(|hitbox| hitbox.id == *id);
-        if moved.iter().any(outside) {
-            return None;
-        }
-        self.draw_hovered_again(&moved);
-        Some(hit_test)
+        let taken = (self.reuse.replayed.iter())
+            .flat_map(|(_, hitboxes)| &self.next_frame.hitboxes[hitboxes.clone()]);
+        let pointed = (before.iter().chain(after).chain(taken))
+            .filter(|hitbox| moved.contains(&hitbox.id))
+            .map(|hitbox| hitbox.view)
+            .collect::<Option<Vec<_>>>()?;
+        Some((hit_test, pointed))
     }
 
     /// Puts the part in the last frame, in the place of what it was drawn as there.
@@ -800,7 +902,7 @@ impl Window {
         let mut number =
             |id: &GlobalElementId| self.number_of_state(id, TypeId::of::<Box<ViewElementState>>());
         let part = number(&place.id);
-        let around = place.around.iter().map(|(_, id)| number(id));
+        let around = place.around.iter().map(|outer| number(&outer.id));
         let holders = [part].into_iter().chain(around).collect::<Vec<_>>();
         let holders = (holders.into_iter())
             .filter_map(|number| Some((number, started(self.kept_view_at(number)?)?)))
@@ -888,7 +990,7 @@ impl Window {
         let Some(part) = state.painted.clone() else {
             return;
         };
-        for (_, id) in &place.around {
+        for Outer { id, .. } in &place.around {
             let Some(state) = self.kept_view(id) else {
                 return;
             };

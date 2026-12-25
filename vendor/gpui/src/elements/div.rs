@@ -2625,7 +2625,7 @@ impl Interactivity {
                             let scroll_offset =
                                 self.clamp_scroll_position(bounds, &style, window, cx);
                             let asked_outside = (self.shows_what_keys_reach)
-                                .then(|| window.to_be_seen.take())
+                                .then(|| window.take_to_be_seen())
                                 .flatten();
                             let group =
                                 (self.group.clone()).zip(hitbox.as_ref().map(|hitbox| hitbox.id));
@@ -2635,7 +2635,7 @@ impl Interactivity {
                                 })
                             });
                             if self.shows_what_keys_reach {
-                                let asked = window.to_be_seen.take();
+                                let asked = window.take_to_be_seen();
                                 let shown = asked.map(|asked| self.show(asked, bounds, window));
                                 window.to_be_seen = shown.or(asked_outside);
                             }

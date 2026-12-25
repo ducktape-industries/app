@@ -75,8 +75,80 @@ pub enum Whole {
     Unmarked,
     /// A view that was marked, or what read an entity that was, lies in none that keeps its drawing.
     Unkept,
-    /// What a part moved or reached lies in no part around it.
+    /// What a part moved or is drawn along with lies in no part around it.
     Outgrew,
+    /// A part draws what only the window holds: a deferred element or a tooltip.
+    OfTheWindow,
+    /// The pointer came to a view or left it once more, by how it was drawn for that.
+    Pointed,
+    /// A view that was marked stands in two places, of which one alone is known, so every view is
+    /// drawn.
+    InTwoPlaces,
+}
+
+/// Why something drawn in a draw was given up, which is then all drawn again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GaveUp {
+    /// It took something of the last frame that was wrong, and is drawn once more without it.
+    Stale,
+    /// A part moved or resized what is around it.
+    Moved,
+    /// A part and another view draw some of each other.
+    DrawnIn,
+    /// A part scrolls to something, in a scroller around it.
+    Scrolls,
+    /// A part drew the control that has the keys for the first time, which a scroller around it
+    /// brings into sight.
+    Seen,
+    /// What a reader is told of a part does not fit what it is told around it.
+    ReadAloud,
+    /// A stop of the Tab key came to a part or left it, which a scroller around it goes by.
+    Stops,
+    /// A font came as a part was drawn.
+    Fonts,
+    /// A part has something only the window holds: a deferred element, a tooltip, a node at the root
+    /// of what a reader is told, or what the pointer comes to or leaves outside every part.
+    OfTheWindow,
+}
+
+/// One drawing within a draw, of a part or of the window, that was given up.
+#[derive(Debug)]
+pub struct GivenUp {
+    pub why: GaveUp,
+    /// How many views rendered in it.
+    pub views: usize,
+    pub took: Duration,
+}
+
+/// What was given up in the draw that goes on. Kept only for one that is told of.
+#[derive(Default)]
+pub(super) struct Tries {
+    is_told_of: bool,
+    began: Option<(Instant, usize)>,
+    given_up: Vec<GivenUp>,
+}
+
+impl Tries {
+    pub(super) fn told(is_told_of: bool) -> Self {
+        Self {
+            is_told_of,
+            ..Self::default()
+        }
+    }
+
+    /// Something is drawn from here on, with `views` rendered before it.
+    pub(super) fn begin(&mut self, views: usize) {
+        self.began = self.is_told_of.then(|| (Instant::now(), views));
+    }
+
+    pub(super) fn give_up(&mut self, why: GaveUp, views: usize) {
+        let given_up = self.began.take().map(|(began, before)| GivenUp {
+            why,
+            views: views - before,
+            took: began.elapsed(),
+        });
+        self.given_up.extend(given_up);
+    }
 }
 
 /// One draw of a window, all its passes together: one that finds a view drawn wrong draws that view
@@ -91,6 +163,8 @@ pub struct Drew<'a> {
     pub whole: Option<Whole>,
     /// How many views rendered in it.
     pub views: usize,
+    /// What was drawn in it and given up, in turn.
+    pub given_up: &'a [GivenUp],
     /// From its start until the frame stood ready to be shown.
     pub took: Duration,
 }
@@ -137,11 +211,18 @@ impl Timed {
         })
     }
 
-    pub(super) fn drew(self, asked_by: AskedBy, whole: Option<Whole>, views: usize) -> DrawTeller {
+    pub(super) fn drew(
+        self,
+        asked_by: AskedBy,
+        whole: Option<Whole>,
+        views: usize,
+        tries: Tries,
+    ) -> DrawTeller {
         (self.teller.drew)(Drew {
             asked_by: &asked_by.0,
             whole,
             views,
+            given_up: &tries.given_up,
             took: self.began.elapsed(),
         });
         self.teller

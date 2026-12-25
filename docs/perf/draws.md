@@ -14,6 +14,8 @@ of the main thread's clock.
 | `draw.<what>.part`, `draw.<what>.whole` | spread | the same draws, by what they were for |
 | `draw.<what>.views` | samples | how many views rendered in such a draw |
 | `draws.whole.<why>` | counter | why the whole window was drawn (`Whole` in `asks.rs`) |
+| `draws.given_up.<why>` | spread | what was drawn within a draw and given up, a part or the window, by why (`GaveUp` in `asks.rs`): the draw holds this time too |
+| `draws.given_up.<why>.views` | samples | how many views rendered in what was given up |
 | `shows.part`, `shows.whole` | spread | handing what was drawn to the graphics chip: the boxes that changed, or the window |
 | `page.came`, `page.moves` | spread | a page a press opened over another, as on a phone: from the press until its frame reached the app, and until the first frame drawn in which it has moved |
 
@@ -24,6 +26,10 @@ digits, where those of samples are of the last 256 ([README.md](README.md#the-re
 A draw runs from what was asked until a frame stands ready to be shown. Where a
 view turns out to be drawn wrong, as one the pointer is no longer over, it is
 drawn once more before anything is shown, and both passes are one draw here.
+So is a part that does not fit where it stood, and all that is drawn in its
+stead: a long draw with few views in sight is one that gave much up, and
+`draws.given_up` says why. `moved` costs little, as what was laid out is kept
+for what is drawn in its stead; any other has all of it render again.
 
 What `page.moves` has over `page.came` is the wait for the next frame of the
 display and the page's first drawing: the page moves from when its frame

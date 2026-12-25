@@ -120,12 +120,9 @@ impl A11yDebug {
             .collect()
     }
 
-    pub(crate) fn has_node(&self, id: NodeId) -> bool {
-        let mut nodes = self
-            .last_tree_update
-            .iter()
-            .flat_map(|update| &update.nodes);
-        nodes.any(|(known, _)| *known == id)
+    pub(crate) fn place_of(&self, id: NodeId) -> Option<usize> {
+        let nodes = &self.last_tree_update.as_ref()?.nodes;
+        nodes.iter().position(|(known, _)| *known == id)
     }
 
     /// Puts `nodes` in the place of those at `range`, and answers which ones those were.

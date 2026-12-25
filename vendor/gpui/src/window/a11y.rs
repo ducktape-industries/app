@@ -564,17 +564,23 @@ impl A11y {
         true
     }
 
-    /// Whether the part can stand where it stood, with what is around it as it is.
-    pub(crate) fn part_fits(&self) -> bool {
+    /// The nodes outside the part that go by what it is now, by their places in the last frame's tree,
+    /// with None for the root. There are none where the part can stand where it stood, with what is
+    /// around it as it is.
+    pub(crate) fn reached_by_part(&self) -> Vec<Option<usize>> {
         let Some(part) = &self.part else {
-            return true;
+            return Vec::new();
         };
         let was = self.debug.nodes(part.nodes.clone());
         let was = was.iter().map(|(id, _)| *id).collect::<FxHashSet<_>>();
         let came = (self.nodes.all_nodes.iter()).filter(|(id, _)| !was.contains(id));
-        !part.outgrew
-            && self.nodes.under_root() == part.outermost
-            && came.map(|(id, _)| *id).all(|id| !self.debug.has_node(id))
+        let mut reached = (came.filter_map(|(id, _)| self.debug.place_of(*id)))
+            .map(Some)
+            .collect::<Vec<_>>();
+        if part.outgrew || self.nodes.under_root() != part.outermost {
+            reached.push(part.around.and_then(|around| self.debug.place_of(around)));
+        }
+        reached
     }
 
     /// Puts the part in the last frame's tree, and answers what is told of it, if anything is.

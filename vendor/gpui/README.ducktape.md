@@ -465,18 +465,25 @@ Published sources and the Apache-2.0 license retained.
   - A part goes outward only as far as it reaches. The layout tree is kept from frame to frame, so the part
     is laid out in its place there; where that moves or resizes anything around it, the nearest kept view
     that holds all of what moved is drawn in its stead, and in the end the window. That needs the tree
-    whole around every part, up to what was laid out in a size it was given: a node let go of there
-    has every view around the part tried in turn, and so has a part that
-    scrolls to something or draws for the first time the control a key brought the keys to. One that
-    comes to hold a Tab stop, or holds none any more, is drawn along with the nearest view around it with
-    a scroller that keys move, which is a stop only while none lies in it (`Answer::GoesByStops`), and
-    alone where there is no such view. One of which another view draws some (`Window::drawn_in`) is drawn
-    along with that one. One that defers an element or asks for a tooltip has the window drawn at once,
-    as the window alone holds those.
+    whole around every part, up to what was laid out in a size it was given: where a node was let go of
+    there, the nearest view around the part that can be laid out in its place is drawn.
+  - No view around a part is drawn to find out whether it helps, as each one tried renders all that was
+    given up in it once more. What goes by something in the views it holds says so as it is drawn
+    (`Answer`), and the part is drawn along with the nearest view around it that did, or alone where none
+    did: one that scrolls to something, with a list or a field that takes that (`TakesScrolls`); one that
+    draws for the first time the control a key brought the keys to, with a scroller that shows it
+    (`ShowsWhatKeysReach`); one that comes to hold a Tab stop or holds none any more, with a scroller that
+    keys move, which is a stop only while none lies in it (`GoesByStops`). One of which another view draws
+    some (`Window::drawn_in`) is drawn along with that one, and one that a reader is told of otherwise
+    with the nearest that has the node around it. What the pointer comes to or leaves outside a part, as
+    that one changes under it, is drawn in the same draw once every other part is, and nothing is given
+    up: a hover goes by where the pointer is in the frame shown. One that defers an element or asks for a
+    tooltip has the window drawn at once, as the window alone holds those.
   - The window is drawn whole when it changed itself (`DrawnBy`: its size, scale, text size, fonts, where
     the keys are, whether it is in front or read aloud), when a font comes as a part is drawn, on `refresh`,
     and when a view that was marked, or what read an entity that was, lies in none that keeps its
-    drawing. A view that stands at two places is known at one of them alone (`DispatchTree`), so its
+    drawing. So it is where the pointer comes to a view or leaves it once more by how that one was drawn
+    for it. A view that stands at two places is known at one of them alone (`DispatchTree`), so its
     mark draws every view. That draw knows nothing of parts and is always right, so whatever a part
     cannot tell is left to it.
   - A notify therefore renders no view around the one it is on. A view that shows what another one
@@ -493,6 +500,9 @@ Published sources and the Apache-2.0 license retained.
     So what is taken as it was is named again by a count, with no look at its path or its text, and what no
     record names any more goes as the draw ends. The published crate has a map of each for either frame, and
     moves what is used from one to the other, which hashes the key of everything in sight on each draw.
+  - An element's state is recorded with the kept view that used it and nowhere else, also what the view used
+    as it was laid out (`end_layout_states`). So it goes with an element that leaves a view drawn alone, and
+    with a view that was laid out and not shown.
   - A part is drawn with nothing around it on the stack either. A value one element sets for those in
     it goes through `Window::provide` and is read by `Window::provided`, which a part drawn alone still
     finds; a thread-local or a global set while children draw is gone by then.
@@ -520,8 +530,8 @@ Published sources and the Apache-2.0 license retained.
     press. Whoever hands these on keeps the whole tree for a reader that comes on later, as
     `crates/a11y-platform` does.
   - `App::tell_of_draws` has the app told of each draw: what it was for, why it was of the whole window if
-    it was (`Whole`, one for each reason above), how many views rendered and the time it took, and the
-    time showing it took (`window/asks.rs`). What a draw is for is said by `asking` around the code that
+    it was (`Whole`, one for each reason above), how many views rendered and the time it took, what was
+    drawn in it and given up, each with why (`GivenUp`), and the time showing it took (`window/asks.rs`). What a draw is for is said by `asking` around the code that
     marks: gpui says it for an input, for text, for `Window::moves`, for the callbacks of the next frame and
     for what the platform tells of the window, and the app for its own. One that wants no draw told
     has no clock read for it. A draw is everything from what was asked until a frame stands ready: a view
@@ -546,6 +556,10 @@ Published sources and the Apache-2.0 license retained.
   `a_scroller_is_a_stop_only_while_none_came_to_a_view_in_it`,
   `a_stop_that_comes_or_goes_draws_no_more_than_the_scroller_it_is_in`,
   `a_view_that_comes_to_defer_an_element_is_drawn_with_the_window_at_once`,
+  `what_the_pointer_leaves_beside_a_view_drawn_alone_is_drawn_after_it_and_nothing_around_them`,
+  `a_view_that_one_part_uncovers_and_another_covers_is_drawn_by_where_the_pointer_ends`,
+  `what_asks_to_be_seen_draws_no_more_than_the_scroller_it_is_in`,
+  `what_a_reader_is_told_anew_draws_no_more_than_the_view_with_the_node_around_it`,
   `a_control_that_had_the_keys_before_it_was_drawn_is_brought_into_sight`,
   `what_grows_is_drawn_once_with_the_views_it_moved`,
   `a_view_told_of_a_change_after_it_outgrew_its_place_shows_it_then`,
