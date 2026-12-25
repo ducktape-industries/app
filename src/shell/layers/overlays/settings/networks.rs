@@ -212,9 +212,8 @@ impl OverlayLayer {
                         )
                         .child(sans(400, 18.).text_color(ink.muted).child("›"))
                         .on_click(move |_, _, cx| {
-                            windows.update(cx, |windows, cx| {
-                                windows.select_view(page.program(), &net, cx)
-                            })
+                            windows
+                                .update(cx, |windows, cx| windows.open_network_page(page, &net, cx))
                         }),
                     ink.ink,
                 ))

@@ -26,7 +26,7 @@ use ducktape_host::history::Arrival;
 use ducktape_host::locale::{Phrase, phrase};
 use ducktape_host::runtime::devices::allowed_on;
 use ducktape_host::runtime::{Link, ProgramList};
-use ducktape_host::session::{Elsewhere, Identified, Opening, StatusSource};
+use ducktape_host::session::{Elsewhere, Identified, NetworkPage, Opening, StatusSource};
 use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use futures::{FutureExt as _, StreamExt as _};
 use gpui_kit::{
@@ -2895,6 +2895,17 @@ impl Windows {
     pub(crate) fn select_view(&mut self, program: &'static str, on: &Net, cx: &mut Context<Self>) {
         let _timed = timed();
         self.open_seat(program, None, None, on, cx);
+    }
+
+    /// The page a network's own row in Settings opens, at the route its view names for it.
+    pub(crate) fn open_network_page(
+        &mut self,
+        page: NetworkPage,
+        on: &Net,
+        cx: &mut Context<Self>,
+    ) {
+        let route = page.route().map(str::to_owned);
+        self.open_seat(page.program(), route, None, on, cx);
     }
 
     pub(crate) fn open_another(

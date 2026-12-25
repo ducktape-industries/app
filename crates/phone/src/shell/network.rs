@@ -385,14 +385,20 @@ fn unreached(why: &Phrase, palette: Palette, t: Tongue) -> Div {
 fn settings_row(page: NetworkPage, palette: Palette, cx: &Context<Root>) -> Stateful<Div> {
     let t = Tongue::of(cx);
     let icon = match page {
-        NetworkPage::Settings(_) => "icons/sliders-horizontal.svg",
+        NetworkPage::Settings { .. } => "icons/sliders-horizontal.svg",
         NetworkPage::Logo(_) => "icons/image.svg",
     };
     Row::new("network/settings", icon, page.title(t), palette)
         .under(page.holds(t))
         .opens()
         .on_press(cx.listener(move |root, _, _, cx| {
-            root.open(page.program(), cx);
+            let program = page.program();
+            match page.route() {
+                Some(route) => root.open_at(program, route, cx),
+                None => {
+                    root.open(program, cx);
+                }
+            }
         }))
 }
 

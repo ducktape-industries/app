@@ -56,31 +56,45 @@ impl ProgramList {
     }
 }
 
-/// What a network's own row in Settings opens. The validators' view with no door of its own is the
-/// network's settings, its logo among them; a network from before that view has only its logo's page.
+/// What a network's own row in Settings opens. The network's settings, its logo among them, are the
+/// validators' view: all of it where that view has no door of its own, else the place `route` it names
+/// for them. A network from before either has only its logo's page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NetworkPage {
-    Settings(&'static str),
+    Settings {
+        program: &'static str,
+        route: Option<&'static str>,
+    },
     Logo(&'static str),
 }
+
+/// The route of the place a view names for the network's settings (`view_wire::manifest::Place`).
+const SETTINGS: &str = "settings";
 
 impl NetworkPage {
     pub fn program(self) -> &'static str {
         match self {
-            Self::Settings(program) | Self::Logo(program) => program,
+            Self::Settings { program, .. } | Self::Logo(program) => program,
+        }
+    }
+
+    pub fn route(self) -> Option<&'static str> {
+        match self {
+            Self::Settings { route, .. } => route,
+            Self::Logo(_) => None,
         }
     }
 
     pub fn title(self, t: Tongue) -> Words {
         match self {
-            Self::Settings(_) => t.says("Network settings", "네트워크 설정"),
+            Self::Settings { .. } => t.says("Network settings", "네트워크 설정"),
             Self::Logo(_) => t.says("Logo", "로고"),
         }
     }
 
     pub fn holds(self, t: Tongue) -> Option<Words> {
         match self {
-            Self::Settings(_) => None,
+            Self::Settings { .. } => None,
             Self::Logo(_) => Some(t.says(
                 "The picture everyone on this network sees.",
                 "이 네트워크의 모두에게 보이는 그림입니다.",
@@ -90,7 +104,7 @@ impl NetworkPage {
 
     pub fn opens(self, t: Tongue) -> Words {
         match self {
-            Self::Settings(_) => t.says("Open network settings", "네트워크 설정 열기"),
+            Self::Settings { .. } => t.says("Open network settings", "네트워크 설정 열기"),
             Self::Logo(_) => t.says("Open network logo", "네트워크 로고 열기"),
         }
     }
@@ -102,11 +116,19 @@ fn view_at<'a>(rows: &'a [RailRow], roles: &abi::Roles, role: &str) -> Option<&'
         .find(|row| row.program == program && row.ships == Ships::View)
 }
 
-fn network_page(rows: &[RailRow], roles: &abi::Roles) -> Option<NetworkPage> {
+fn network_page(
+    rows: &[RailRow],
+    roles: &abi::Roles,
+    names_settings: impl Fn(&str) -> bool,
+) -> Option<NetworkPage> {
     let validators = view_at(rows, roles, abi::role::VALIDATORS);
-    let settings = validators.filter(|row| row.door == Door::LinksOnly);
+    let settings = validators.and_then(|row| {
+        let route = names_settings(row.program).then_some(SETTINGS);
+        let is_all_of_it = row.door == Door::LinksOnly;
+        let program = row.program;
+        (is_all_of_it || route.is_some()).then_some(NetworkPage::Settings { program, route })
+    });
     let logo = || view_at(rows, roles, "profile").map(|row| NetworkPage::Logo(row.program));
-    let settings = settings.map(|row| NetworkPage::Settings(row.program));
     settings.or_else(logo)
 }
 
@@ -258,7 +280,11 @@ impl Rail {
     }
 
     pub fn network_page(&self) -> Option<NetworkPage> {
-        network_page(&self.rows, &self.roster.roles()?)
+        network_page(&self.rows, &self.roster.roles()?, |program| {
+            let listing = crate::runtime::listing(&self.network, program);
+            let mut places = listing.into_iter().flat_map(|listing| listing.places);
+            places.any(|place| place.route == SETTINGS)
+        })
     }
 
     pub fn computers_page(&self) -> Option<&'static str> {
@@ -582,9 +608,24 @@ mod tests {
             view("halo", Door::Rail),
             view("logos", Door::LinksOnly),
         ];
-        let settings = Some(NetworkPage::Settings("valset"));
-        assert_eq!(network_page(&rows, &roles), settings);
+        let settings = |route| {
+            let program = "valset";
+            Some(NetworkPage::Settings { program, route })
+        };
+        assert_eq!(network_page(&rows, &roles, |_| false), settings(None));
         assert_eq!(computers_page(&rows, &roles), Some("halo"));
+
+        let listed = [
+            view("valset", Door::Rail),
+            view("halo", Door::Rail),
+            view("logos", Door::LinksOnly),
+        ];
+        let names_settings = |program: &str| program == "valset";
+        assert_eq!(
+            network_page(&listed, &roles, names_settings),
+            settings(Some("settings")),
+            "a view with a door of its own opens at the place it names"
+        );
     }
 
     #[test]
@@ -604,11 +645,11 @@ mod tests {
             view("logos", Door::LinksOnly),
         ];
         assert_eq!(
-            network_page(&rows, &roles),
+            network_page(&rows, &roles, |_| false),
             Some(NetworkPage::Logo("logos"))
         );
         assert_eq!(computers_page(&rows, &roles), Some("valset"));
-        assert_eq!(network_page(&rows[..2], &roles), None);
+        assert_eq!(network_page(&rows[..2], &roles, |_| false), None);
     }
 
     fn named() -> Named<'static> {
