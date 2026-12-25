@@ -23,7 +23,8 @@ pub(super) struct Places {
     pub(super) owners: HashMap<AuthoredPath, Place>,
     pub(super) layered: bool,
     pub(super) sheet: bool,
-    pub(super) covered: bool,
+    covers: usize,
+    frames: HashMap<AuthoredPath, usize>,
 }
 
 /// What a node's drawing takes from the nodes around it.
@@ -193,6 +194,14 @@ fn covers(node: &wire::Node) -> bool {
 }
 
 impl Places {
+    pub(super) fn covered(&self) -> bool {
+        self.covers > 0
+    }
+
+    pub(super) fn covers_frame(&self, frame: &AuthoredPath) -> bool {
+        (self.frames.get(frame)).is_some_and(|stands_in| *stands_in != self.covers)
+    }
+
     pub(super) fn of(root: &wire::Node, was: &Self) -> Self {
         struct Walk<'a> {
             path: AuthoredPath,
@@ -202,17 +211,33 @@ impl Places {
             found: Places,
             shared: HashSet<AuthoredPath>,
         }
-        fn walk(node: &wire::Node, row: Option<usize>, under: bool, at: &mut Walk) {
+        fn walk(
+            node: &wire::Node,
+            row: Option<usize>,
+            under: bool,
+            stands_in: usize,
+            at: &mut Walk,
+        ) {
             let entered = enter_scope(node, row, &mut at.path);
             let pre = at.pre;
             at.pre += 1;
             at.found.layered |= layers(node);
             at.found.sheet |= matches!(node, wire::Node::Sheet { .. });
-            at.found.covered |= covers(node);
+            if matches!(node, wire::Node::Embed { .. }) {
+                at.found.frames.insert(at.path.clone(), stands_in);
+            }
             for (child_at, child) in node.children().iter().enumerate() {
                 at.index.push(child_at as u32);
                 let row = wire::identity::row(node, child_at);
-                walk(child, row, under || floats(node, child_at), at);
+                let floats = floats(node, child_at);
+                let stands_in = match covers(node) && floats {
+                    true => {
+                        at.found.covers += 1;
+                        at.found.covers
+                    }
+                    false => stands_in,
+                };
+                walk(child, row, under || floats, stands_in, at);
                 at.index.pop();
             }
             let below = !under && !at.index.is_empty();
@@ -242,7 +267,7 @@ impl Places {
             found: Self::default(),
             shared: HashSet::new(),
         };
-        walk(root, None, false, &mut at);
+        walk(root, None, false, 0, &mut at);
         let Walk {
             mut found, shared, ..
         } = at;

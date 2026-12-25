@@ -304,6 +304,12 @@ impl Frames {
         wakes
     }
 
+    pub(super) fn bodies_in_sight(&self) -> impl Iterator<Item = (&AuthoredPath, &Entity<Seat>)> {
+        (self.seated.iter())
+            .filter(|(_, frame)| frame.body && frame.placed.is_some_and(|(_, visible)| visible))
+            .map(|(path, frame)| (path, &frame.seat))
+    }
+
     fn wake(&mut self, path: &AuthoredPath, parent: &Parent, cx: &mut Context<Seat>) {
         let Some(wanted) = self.asleep.remove(path) else {
             return;

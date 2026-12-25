@@ -1563,9 +1563,7 @@ impl Root {
     fn back_moves(&self, cx: &App) -> Option<BackMoves> {
         match self.page(cx) {
             Page::Root(_) => {
-                let seat = self.seat_on_screen(cx)?;
-                let seat = seat.read(cx);
-                let tree = seat.tree().filter(|_| seat.hears_back())?;
+                let tree = self.back_goes_to(cx)?.read(cx).tree()?;
                 return Some(BackMoves::PageInView(tree, Uncovers::Parent));
             }
             Page::About(_) | Page::Group(_) | Page::Network(_) => return Some(BackMoves::Screen),
@@ -1574,12 +1572,11 @@ impl Root {
         let Some(seat) = self.seat_on_screen(cx) else {
             return Some(BackMoves::Screen);
         };
-        let seat = seat.read(cx);
-        let uncovers = match seat.hears_back() {
-            true => Some(Uncovers::Parent),
-            false => self.stack.read(cx).uncovers_within_its_seat(),
+        let (seat, uncovers) = match self.back_goes_to(cx) {
+            Some(hears) => (hears, Some(Uncovers::Parent)),
+            None => (seat, self.stack.read(cx).uncovers_within_its_seat()),
         };
-        let in_view = seat.tree().zip(uncovers);
+        let in_view = seat.read(cx).tree().zip(uncovers);
         let in_view = in_view.map(|(tree, uncovers)| BackMoves::PageInView(tree, uncovers));
         Some(in_view.unwrap_or(BackMoves::Screen))
     }
@@ -1899,7 +1896,7 @@ impl Root {
         if !self.pages.is_empty() {
             return self.pop_page(cx);
         }
-        if let Some(seat) = self.seat_on_screen(cx)
+        if let Some(seat) = self.back_goes_to(cx)
             && seat.update(cx, |seat, cx| seat.back(cx)) == Back::Heard
         {
             return;
@@ -1975,9 +1972,13 @@ impl Root {
         self.shared.seats.read(cx).seat(instance)
     }
 
+    fn back_goes_to(&self, cx: &App) -> Option<Entity<ducktape_host::runtime::Seat>> {
+        let front = self.seat_on_screen(cx)?;
+        ducktape_host::runtime::Seat::back_goes_to(&front, cx)
+    }
+
     fn view_hears_back(&self, cx: &App) -> bool {
-        self.seat_on_screen(cx)
-            .is_some_and(|seat| seat.read(cx).hears_back())
+        self.back_goes_to(cx).is_some()
     }
 
     fn at_first(&self, page: Page, cx: &App) -> bool {

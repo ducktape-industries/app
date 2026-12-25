@@ -198,6 +198,57 @@ fn all_that_holds_the_swipe_lets_it_go_however_it_ends(cx: &mut TestAppContext) 
     ducktape_host::contract::testing::touch_first_for_test(false);
 }
 
+#[gpui_kit::test]
+fn what_an_embedded_part_has_open_shuts_before_the_room_it_stands_in(cx: &mut TestAppContext) {
+    const PART: &str = "phone-back-part-test";
+    ducktape_host::contract::testing::touch_first_for_test(true);
+    let (root, stack, cx) = phone(cx);
+    let shared = root.read_with(cx, |root, _| root.shared.clone());
+    shared.rail.update(cx, |rail, cx| {
+        rail.read_off(Roster::listing(&[SWIPED, PART]), cx)
+    });
+    run_out(cx);
+    let network = &shared.net.network;
+    let part = view_wire::Frame {
+        root: Some(view_page_of("messages", 0, true, vec![actions()])),
+        ..Default::default()
+    };
+    ducktape_host::runtime::seat_ticking_for_test(network, PART, 320, &[part]);
+    let embed = view_wire::Node::Embed {
+        shares_layer: true,
+        id: view_wire::ElementIdWire::Name("part".into()),
+        link: format!("duck://{PART}/room/7"),
+        style: ducktape_host::render::test_style(div().size_full().style().clone()),
+        given: Vec::new(),
+        on_ask: None,
+        on_stopped: None,
+        flows: false,
+        retired_lend: false,
+        fits: false,
+        body: true,
+    };
+    let room = view_wire::Frame {
+        root: Some(view_page_of("room", 1, true, vec![embed])),
+        ..Default::default()
+    };
+    let ticks = [page_frame("rooms", 0, false, true), room];
+    open_ticking(&root, SWIPED, &ticks, cx);
+    run_out(cx);
+    let backs = |program: &str| {
+        ducktape_host::runtime::ticks_for_test(network, program)
+            .iter()
+            .flatten()
+            .filter(|event| matches!(event, view_wire::Event::Back { .. }))
+            .count()
+    };
+    assert!(!begins(&root, cx), "the swipe drags the room from under it");
+    root.update(cx, |root, cx| root.back(cx));
+    run_out(cx);
+    assert_eq!((backs(PART), backs(SWIPED)), (1, 0));
+    assert_eq!(top(&stack, cx), Some(SWIPED));
+    ducktape_host::contract::testing::touch_first_for_test(false);
+}
+
 fn held_by(root: &Entity<Root>, cx: &mut VisualTestContext) -> String {
     root.read_with(cx, |root, cx| {
         let tree = (root.seat_on_screen(cx)).and_then(|seat| seat.read(cx).tree());

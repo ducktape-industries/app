@@ -142,6 +142,11 @@ programs and then moves the pin here.
   view whether a visit is before the one it stands in. With one, Back is the
   window's and returns there. With none there is nowhere to return to, and the
   view leaves its pages one by one down to its root.
+  On the phone what a view has open over itself shuts first, as its root then
+  hears Back (`on_back`). A frame the view holds as part of its own screen
+  (`body`) is asked before the view is, so a sheet open in a room's messages
+  shuts and the room stays. A frame under a sheet or a dialog of the view's is not
+  asked, one inside it is (`Seat::back_goes_to`).
 - **Host and view runner.** `crates/view-runner` is the contract between the
   host and whatever runs a view's code (wasmtime, JavaScriptCore, the page's
   WebAssembly); its README holds the rules every runner keeps.

@@ -1082,9 +1082,16 @@ impl Seat {
         }
     }
 
-    /// What [`Seat::back`] would come to now, asked without going back: a
-    /// shell that lets the finger drag the program off asks first.
-    pub fn hears_back(&self) -> bool {
+    pub fn back_goes_to(front: &Entity<Self>, cx: &App) -> Option<Entity<Self>> {
+        let seat = front.read(cx);
+        let tree = seat.tree.as_ref().map(|tree| tree.read(cx));
+        let in_a_body = (seat.frames.bodies_in_sight())
+            .filter(|(frame, _)| tree.is_none_or(|tree| !tree.covers_frame(frame)))
+            .find_map(|(_, body)| Self::back_goes_to(body, cx));
+        in_a_body.or_else(|| seat.hears_back().then(|| front.clone()))
+    }
+
+    fn hears_back(&self) -> bool {
         let locked = lock(&self.mounted);
         match &locked.slot {
             Slot::Ready(view) => self.back_handler(view).is_some(),

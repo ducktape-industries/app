@@ -239,7 +239,7 @@ impl ViewTree {
             .page_motion
             .as_ref()
             .is_none_or(|moving| moving.tween.is_some_and(|tween| tween.done(now)));
-        still && !self.places.covered && self.finger.is_none()
+        still && !self.places.covered() && self.finger.is_none()
     }
 
     pub fn hold_page(&mut self, uncovers: Uncovers, cx: &mut Context<Self>) -> bool {

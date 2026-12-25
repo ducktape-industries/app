@@ -356,3 +356,68 @@ fn a_sent_post_that_lands_in_a_following_list_draws_its_list_again(
         );
     }
 }
+
+#[test]
+fn a_frame_is_covered_by_what_opens_over_it_and_never_by_what_holds_it() {
+    let frame = || wire::Node::Embed {
+        shares_layer: false,
+        id: named_id("frame"),
+        link: "test:frame".into(),
+        style: crate::render::plain_style(),
+        given: Vec::new(),
+        on_ask: None,
+        on_stopped: None,
+        flows: false,
+        retired_lend: false,
+        fits: false,
+        body: true,
+    };
+    let words = || line("words", "words");
+    let sheet = |key: &str, child: wire::Node| wire::Node::Sheet {
+        id: named_id(key),
+        label: Some("Sheet".into()),
+        style: crate::render::plain_style(),
+        detents: Vec::new(),
+        on_dismiss: None,
+        child: Box::new(child),
+        docks_below: None,
+    };
+    let dialog = |under: wire::Node, over: wire::Node| wire::Node::Overlay {
+        id: named_id("dialog"),
+        label: Some("Dialog".into()),
+        style: crate::render::plain_style(),
+        on_dismiss: None,
+        children: vec![under, over],
+    };
+    let alone = vec![frame()];
+    let under_a_sheet = vec![frame(), sheet("a", words())];
+    let in_a_sheet = vec![words(), sheet("a", frame())];
+    let in_the_lower_sheet = vec![sheet("a", frame()), sheet("b", words())];
+    let in_the_upper_sheet = vec![sheet("a", words()), sheet("b", frame())];
+    let under_a_dialog = vec![dialog(frame(), words())];
+    let in_a_dialog = vec![dialog(words(), frame())];
+    let in_a_dialog_over_a_sheet = vec![dialog(sheet("a", words()), frame())];
+    let in_a_sheet_under_a_dialog = vec![dialog(sheet("a", frame()), words())];
+    let cases = [
+        ("alone", alone, false),
+        ("under a sheet", under_a_sheet, true),
+        ("in a sheet", in_a_sheet, false),
+        ("in the lower sheet", in_the_lower_sheet, true),
+        ("in the upper sheet", in_the_upper_sheet, false),
+        ("under a dialog", under_a_dialog, true),
+        ("in a dialog", in_a_dialog, false),
+        ("in a dialog over a sheet", in_a_dialog_over_a_sheet, false),
+        ("in a sheet under a dialog", in_a_sheet_under_a_dialog, true),
+    ];
+    for (case, children, covered) in cases {
+        let root = container_with_style("root", div().style().clone(), children);
+        let places = super::super::boundary::Places::of(&root, &Default::default());
+        let mut frames = Vec::new();
+        crate::render::walk_authored_paths(&root, None, &mut Vec::new(), &mut |node, path| {
+            if matches!(node, wire::Node::Embed { .. }) {
+                frames.push(places.covers_frame(path));
+            }
+        });
+        assert_eq!(frames, [covered], "{case}");
+    }
+}

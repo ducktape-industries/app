@@ -85,6 +85,10 @@ impl ViewTree {
         self.touch_all(&moved, cx);
     }
 
+    pub(crate) fn covers_frame(&self, frame: &AuthoredPath) -> bool {
+        self.places.covers_frame(frame)
+    }
+
     pub(super) fn frames_drawing(&mut self, cx: &mut Context<Self>) {
         if self.frames.told.is_empty() {
             return;

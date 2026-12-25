@@ -324,23 +324,13 @@ fn draw_now(native: &mut VisualTestContext) {
     native.run_until_parked();
 }
 
-#[gpui_kit::test]
-fn a_frame_out_of_sight_is_hidden_keeps_its_seat_and_shows_it_again_until_its_embedder_lets_go(
+fn opened(
     cx: &mut TestAppContext,
-) {
-    let network = crate::runtime::Network::new();
-    const PARENT: &str = "frames-sight-parent";
-    const CHILD: &str = "frames-sight-child";
-    cx.update(gpui_kit::init);
-    crate::runtime::seat_for_test(&network, CHILD, 320);
-    crate::runtime::seat_drawing_for_test(
-        &network,
-        PARENT,
-        320,
-        framing(&["test:frames-sight-child"]),
-    );
+    network: &Arc<Network>,
+    parent: &'static str,
+) -> (Entity<Seat>, VisualTestContext) {
     let window = cx.open_window(size(px(400.), px(300.)), |window, cx| {
-        let seat = cx.new(|cx| Seat::on(network.clone(), PARENT, instance(), cx));
+        let seat = cx.new(|cx| Seat::on(network.clone(), parent, instance(), cx));
         let handle = window.window_handle();
         seat.update(cx, |seat, cx| {
             seat.set_opener(opener());
@@ -353,8 +343,23 @@ fn a_frame_out_of_sight_is_hidden_keeps_its_seat_and_shows_it_again_until_its_em
     });
     let root = window.root(cx).unwrap();
     let parent = root.read_with(cx, |root, _| root.seat.clone());
-    let mut native = VisualTestContext::from_window(window.into(), cx);
+    let native = VisualTestContext::from_window(window.into(), cx);
     native.run_until_parked();
+    (parent, native)
+}
+
+#[gpui_kit::test]
+fn a_frame_out_of_sight_is_hidden_keeps_its_seat_and_shows_it_again_until_its_embedder_lets_go(
+    cx: &mut TestAppContext,
+) {
+    let network = crate::runtime::Network::new();
+    const PARENT: &str = "frames-sight-parent";
+    const CHILD: &str = "frames-sight-child";
+    cx.update(gpui_kit::init);
+    crate::runtime::seat_for_test(&network, CHILD, 320);
+    let framing = framing(&["test:frames-sight-child"]);
+    crate::runtime::seat_drawing_for_test(&network, PARENT, 320, framing);
+    let (parent, mut native) = opened(cx, &network, PARENT);
     let path = vec![
         wire::ElementIdWire::Name("root".into()),
         wire::ElementIdWire::Name("frame-0".into()),
@@ -394,6 +399,115 @@ fn a_frame_out_of_sight_is_hidden_keeps_its_seat_and_shows_it_again_until_its_em
         shown(&parent, &native).is_empty(),
         "its embedder's seat let go lets every frame go"
     );
+}
+
+fn hears_back(mut root: wire::Node, handler: Option<u32>) -> wire::Node {
+    if let wire::Node::Container(node) = &mut root {
+        node.interactivity = Some(Box::new(wire::Interactivity {
+            on_back: handler,
+            ..Default::default()
+        }));
+    }
+    root
+}
+
+fn as_a_body(mut root: wire::Node) -> wire::Node {
+    if let wire::Node::Container(node) = &mut root {
+        for child in &mut node.children {
+            if let wire::Node::Embed { body, .. } = child {
+                *body = true;
+            }
+        }
+    }
+    root
+}
+
+fn sheet(child: wire::Node) -> wire::Node {
+    wire::Node::Sheet {
+        id: wire::ElementIdWire::Name("sheet".into()),
+        label: Some("Discussion".into()),
+        style: crate::render::plain_style(),
+        detents: Vec::new(),
+        on_dismiss: Some(8),
+        child: Box::new(child),
+        docks_below: None,
+    }
+}
+
+fn holding(children: Vec<wire::Node>) -> wire::Node {
+    let mut root = framing(&[]);
+    if let wire::Node::Container(node) = &mut root {
+        node.children = children;
+    }
+    root
+}
+
+#[gpui_kit::test]
+fn back_goes_to_the_body_in_sight_that_hears_it_and_then_to_its_embedder(cx: &mut TestAppContext) {
+    const PARENT: &str = "frames-back-parent";
+    const CHILD: &str = "frames-back-child";
+    cx.update(gpui_kit::init);
+    let preview = framing(&["test:frames-back-child"]);
+    let body = as_a_body(preview.clone());
+    let under_a_sheet = holding(vec![body.clone(), sheet(framing(&[]))]);
+    let in_a_sheet = holding(vec![sheet(body.clone())]);
+    let (part, whole) = (Some(2), Some(1));
+    let cases = [
+        ("both hear it", &body, part, whole, Some(CHILD)),
+        ("the body alone does", &body, part, None, Some(CHILD)),
+        ("the embedder alone does", &body, None, whole, Some(PARENT)),
+        ("neither does", &body, None, None, None),
+        (
+            "a sheet is over the body",
+            &under_a_sheet,
+            part,
+            whole,
+            Some(PARENT),
+        ),
+        (
+            "the body is in the sheet",
+            &in_a_sheet,
+            part,
+            whole,
+            Some(CHILD),
+        ),
+        ("it is a preview", &preview, part, whole, Some(PARENT)),
+    ];
+    for (case, page, part, whole, lands) in cases {
+        let network = crate::runtime::Network::new();
+        let part = hears_back(framing(&[]), part);
+        let page = hears_back(page.clone(), whole);
+        crate::runtime::seat_drawing_for_test(&network, CHILD, 320, part);
+        crate::runtime::seat_drawing_for_test(&network, PARENT, 320, page);
+        let (parent, mut native) = opened(cx, &network, PARENT);
+        draw_now(&mut native);
+        let frame = shown(&parent, &native).into_keys().next().expect("a frame");
+        let place = |visible: bool, native: &mut VisualTestContext| {
+            let placed = crate::render::FramePlaced {
+                path: frame.clone(),
+                body: (400., 300.),
+                visible,
+            };
+            parent.update(native, |seat, cx| seat.frame_placed(&placed, cx));
+        };
+        let goes_to = |native: &VisualTestContext| {
+            native.read(|cx| {
+                let seat = Seat::back_goes_to(&parent, cx)?;
+                Some(seat.read(cx).program())
+            })
+        };
+        place(true, &mut native);
+        draw_now(&mut native);
+        place(true, &mut native);
+        assert_eq!(goes_to(&native), lands, "{case}");
+        place(false, &mut native);
+        let left = whole.map(|_| PARENT);
+        assert_eq!(
+            goes_to(&native),
+            left,
+            "{case}, and the body is out of sight"
+        );
+    }
 }
 
 fn framed(
