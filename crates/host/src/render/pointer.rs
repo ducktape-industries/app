@@ -1053,10 +1053,6 @@ pub fn selected_text(window: &mut Window, cx: &mut App) -> String {
         .unwrap_or_default()
 }
 
-pub fn has_selection(window: &mut Window, cx: &mut App) -> bool {
-    !selected_text(window, cx).is_empty()
-}
-
 pub fn copy(window: &mut Window, cx: &mut App) {
     let text = selected_text(window, cx);
     if text.is_empty() {

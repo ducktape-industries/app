@@ -119,17 +119,9 @@ pub(super) fn copy_bundle(from: &Path, to: &Path) -> Result<(), Refusal> {
 
 const LSREGISTER: &str = "/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/LaunchServices.framework/Versions/A/Support/lsregister";
 
-#[cfg(test)]
-thread_local! {
-    pub(super) static LAUNCH_SERVICES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
 pub(super) fn launch_services(bundle: &Path, registered: bool) {
-    #[cfg(test)]
-    if !LAUNCH_SERVICES.with(std::cell::Cell::get) {
-        return;
-    }
-    if !cfg!(target_os = "macos") {
+    let registers = cfg!(target_os = "macos") && !cfg!(test);
+    if !registers {
         return;
     }
     let flag = match registered {

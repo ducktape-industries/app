@@ -3,15 +3,14 @@
 
 use std::ptr::{self, NonNull};
 
-use gpui_kit::{DevicePixels, Size};
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_core_foundation::{CFDictionary, CFNumber, CFRetained, CFType};
 use objc2_core_video::{
-    CVPixelBuffer, CVPixelBufferGetHeight, CVPixelBufferGetIOSurface, CVPixelBufferGetWidth,
-    CVPixelBufferPool, kCVPixelBufferHeightKey, kCVPixelBufferIOSurfacePropertiesKey,
-    kCVPixelBufferMetalCompatibilityKey, kCVPixelBufferPixelFormatTypeKey, kCVPixelBufferWidthKey,
-    kCVPixelFormatType_32BGRA, kCVReturnSuccess,
+    CVPixelBuffer, CVPixelBufferGetIOSurface, CVPixelBufferPool, kCVPixelBufferHeightKey,
+    kCVPixelBufferIOSurfacePropertiesKey, kCVPixelBufferMetalCompatibilityKey,
+    kCVPixelBufferPixelFormatTypeKey, kCVPixelBufferWidthKey, kCVPixelFormatType_32BGRA,
+    kCVReturnSuccess,
 };
 use objc2_io_surface::IOSurfaceRef;
 use objc2_metal::{
@@ -24,12 +23,6 @@ pub(crate) type Buffer = CFRetained<CVPixelBuffer>;
 
 pub(crate) fn copies() -> bool {
     MTLCreateSystemDefaultDevice().is_some()
-}
-
-pub(crate) fn size(buffer: &Buffer) -> Size<DevicePixels> {
-    let width = CVPixelBufferGetWidth(buffer) as i32;
-    let height = CVPixelBufferGetHeight(buffer) as i32;
-    gpui_kit::size(DevicePixels(width), DevicePixels(height))
 }
 
 /// The GPU the copies run on and the buffers of the page's current frame size.

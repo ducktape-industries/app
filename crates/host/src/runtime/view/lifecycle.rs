@@ -851,17 +851,6 @@ impl View {
                 .any(|event| !matches!(event, wire::Event::Response { .. }))
     }
 
-    /// The view's state, or why it does not hand it over now. A trap ends
-    /// the instance as one in `tick` does: the fault keeps it from being
-    /// entered again.
-    #[cfg(test)]
-    pub fn snapshot(&mut self) -> Result<Snapshot, String> {
-        self.running.begin_snapshot();
-        let landed = self.at_once();
-        self.snapshot_landed(landed)
-    }
-
-    /// What a `snapshot` answered, as [`Self::snapshot`] reads it.
     fn snapshot_landed(&mut self, landed: Landed) -> Result<Snapshot, String> {
         match landed {
             Landed::Snapshot(state) => Ok(Snapshot::Taken(state)),

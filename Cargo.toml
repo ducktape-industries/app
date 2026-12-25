@@ -61,7 +61,6 @@ borsh-json = { git = "duck://duckpond-725bcad1/forge/core", rev = "94b2fadf19ecd
 identity = { git = "duck://duckpond-725bcad1/forge/programs", rev = "69c4592503a3158803b6ac0189b783cae743b39b", package = "identity-contract" }
 # the identity program itself, whose code section a test reads
 identity-program = { git = "duck://duckpond-725bcad1/forge/programs", rev = "69c4592503a3158803b6ac0189b783cae743b39b", package = "identity" }
-valset = { git = "duck://duckpond-725bcad1/forge/programs", rev = "69c4592503a3158803b6ac0189b783cae743b39b", package = "valset-contract" }
 programs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "69c4592503a3158803b6ac0189b783cae743b39b", package = "programs-contract" }
 # the programs program itself, which answers a test's roster queries
 programs-program = { git = "duck://duckpond-725bcad1/forge/programs", rev = "69c4592503a3158803b6ac0189b783cae743b39b", package = "programs" }
@@ -76,9 +75,7 @@ attribution = { git = "duck://duckpond-725bcad1/forge/programs", rev = "69c45925
 # the notifications record's ops and queries: what a push wakes reads a notice's words, and a device says how far it received
 notifications-contract = { git = "duck://duckpond-725bcad1/forge/programs", rev = "69c4592503a3158803b6ac0189b783cae743b39b", package = "notifications-contract" }
 model = { git = "duck://duckpond-725bcad1/forge/programs", rev = "69c4592503a3158803b6ac0189b783cae743b39b", package = "halo-extension-model-contract" }
-model-wire = { git = "duck://duckpond-725bcad1/forge/programs", rev = "69c4592503a3158803b6ac0189b783cae743b39b" }
 crosspond-contract = { git = "duck://duckpond-725bcad1/forge/programs", rev = "69c4592503a3158803b6ac0189b783cae743b39b", package = "crosspond-contract" }
-egress-contract = { git = "duck://duckpond-725bcad1/forge/programs", rev = "69c4592503a3158803b6ac0189b783cae743b39b", package = "egress-contract" }
 sessions-contract = { git = "duck://duckpond-725bcad1/forge/programs", rev = "69c4592503a3158803b6ac0189b783cae743b39b", package = "sessions-contract" }
 files = { git = "duck://duckpond-725bcad1/forge/programs", rev = "69c4592503a3158803b6ac0189b783cae743b39b", package = "files-contract" }
 harness = { git = "duck://duckpond-725bcad1/forge/programs", rev = "69c4592503a3158803b6ac0189b783cae743b39b", package = "harness-contract" }
@@ -169,7 +166,6 @@ publisher = { package = "ducktape-publisher", path = "crates/publisher" }
 rt = { package = "ducktape-rt", path = "crates/rt" }
 # feature `call`: where Cisco's OpenH264 binary is (`codec::cisco`)
 ducktape-av = { path = "crates/av", optional = true }
-gpui-base = "=1.1.0"
 futures.workspace = true
 design.workspace = true
 sha2.workspace = true
@@ -194,11 +190,9 @@ view-wire = { workspace = true, features = ["manifest"] }
 program.workspace = true
 borsh-json.workspace = true
 abi.workspace = true
-borsh.workspace = true
 ducklink.workspace = true
 # the node's client, shared with the phone; `keyscheme`: the device keys keystore holds sign through it
 noded-client = { path = "crates/noded-client", features = ["keyscheme"] }
-mldsa.workspace = true
 # self-update: the state machine, the manifest and its signature
 # the release archive a self-update downloads (`.tar.gz`)
 flate2 = "1"
@@ -224,7 +218,6 @@ toml = "1"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 ducktape-host = { path = "crates/host", default-features = false, features = ["ui", "recovery"] }
-ducktape-host-web = { path = "crates/host-web" }
 gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-pre", "component", "assets"] }
 # a page on a Mac named so in its key labels (`src/shell/keys.rs`)
 web-sys = { version = "0.3", features = ["Navigator", "Window"] }
@@ -282,7 +275,6 @@ gpui-kit = { version = "=1.1.0", features = ["test-support"] }
 tokio-tungstenite.workspace = true
 tempfile.workspace = true
 keyscheme = { workspace = true, features = ["testkit"] }
-p256 = "0.13"
 identity-program.workspace = true
 programs.workspace = true
 

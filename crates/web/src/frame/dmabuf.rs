@@ -4,7 +4,7 @@
 use std::os::fd::BorrowedFd;
 use std::sync::Arc;
 
-use gpui_kit::{DevicePixels, RenderImage, Size};
+use gpui_kit::RenderImage;
 use gpui_wgpu::{Dmabuf, DmabufFormat, DmabufImage, DmabufPlane, DmabufRect};
 
 /// The texture the page's frames land in.
@@ -14,10 +14,7 @@ pub(crate) struct Dmabufs {
 }
 
 impl Dmabufs {
-    pub(crate) fn copy(
-        &mut self,
-        info: &cef::AcceleratedPaintInfo,
-    ) -> Option<(Arc<RenderImage>, Size<DevicePixels>)> {
+    pub(crate) fn copy(&mut self, info: &cef::AcceleratedPaintInfo) -> Option<Arc<RenderImage>> {
         let format = match info.format {
             cef::ColorType::BGRA_8888 => DmabufFormat::Bgra8,
             cef::ColorType::RGBA_8888 => DmabufFormat::Rgba8,
@@ -61,8 +58,7 @@ impl Dmabufs {
             return None;
         }
         let image = self.image.as_ref()?.image().clone();
-        let size = gpui_kit::size(DevicePixels(visible.width), DevicePixels(visible.height));
-        Some((image, size))
+        Some(image)
     }
 }
 

@@ -164,7 +164,7 @@ line breaks.
 - `doc-paths`: Every path a document names must exist in the tree, so a backticked path a changed
   `.md` file names that the tree doesn't hold fails, and so does one any `.md` file names that the
   change deletes. Another repository's paths follow its name: `core`, `programs`, `tools`,
-  `services`, `infra`, `chief-main`, `qa`, `programs-lab`, `landing`, `auth`.
+  `services`, `infra`, `programs-lab`, `landing`, `auth`.
 - `timers`: Nothing in the UI is timer-based, only event-driven: no timers, sleeps, intervals,
   timeouts, debounces or throttles in a crate that depends on gpui, gpui-kit or the view SDK. A
   state changes because an event arrived, never because time passed (orthory, mobile QA 72).

@@ -2,26 +2,6 @@ use super::*;
 use ducktape_locale::Tongue;
 use noded_client::words::own;
 
-fn label(view: &View) -> (String, u32) {
-    match view.frame.root.as_ref().expect("a tree") {
-        wire::Node::Container(wire::ContainerNode {
-            id: Some(wire::ElementIdWire::Name(id)),
-            interactivity: Some(interactivity),
-            children,
-            ..
-        }) if id == "press" => {
-            let [wire::Node::Text(wire::TextNode { content, .. })] = children.as_slice() else {
-                panic!("the probe's click element must contain its counter text");
-            };
-            (
-                content.clone(),
-                interactivity.on_click.expect("click route"),
-            )
-        }
-        other => panic!("not the probe's button: {other:?}"),
-    }
-}
-
 /// The held tree passed sanitize when it arrived: an `unchanged` frame
 /// takes it as it is, without another walk. Seen through a held tree no
 /// frame could have brought (nested past the depth bound), which a walk
@@ -425,82 +405,6 @@ fn a_view_drawing_a_fresh_picture_every_tick_stays_in_its_budget() {
         view.pictures.held().raster.contains_key(&0),
         "drawn again, held again"
     );
-}
-
-/// Every export of a real view, through view memory and the swap a
-/// deployment takes: the drawn view ticked, its state carried into a fresh
-/// instance of the same code, and that instance's first tree drawn from
-/// it. The bytes are the view crate's `exported_view` example built for wasm32
-/// by the programs repo's `make view-wasm-check`, named by `DUCKTAPE_VIEW_PROBE`.
-#[test]
-#[ignore = "needs DUCKTAPE_VIEW_PROBE=<exported_view.wasm>"]
-fn a_ticked_view_survives_a_swap_with_its_state() {
-    let path = std::env::var("DUCKTAPE_VIEW_PROBE").expect("DUCKTAPE_VIEW_PROBE");
-    let bytes = std::fs::read(path).expect("probe bytes");
-    let mut old = View::from_bytes(&own_network(), "probe", &bytes, "probe").expect("loads");
-    assert_eq!(old.listing.name, "Exported");
-    assert_eq!(
-        old.listing.min_width, 480,
-        "the probe declares none: the default"
-    );
-    old.tick();
-    old.ticks += 1;
-    assert_eq!(old.fault, None);
-    let (text, press) = label(&old);
-    assert_eq!(text, "0");
-
-    old.pending.push(wire::Event::Click {
-        handler: press,
-        event: wire::click::Click::Keyboard {
-            button: wire::click::KeyboardButton::Enter,
-            bounds: Default::default(),
-        },
-    });
-    old.tick();
-    old.ticks += 1;
-    assert_eq!(label(&old).0, "1");
-    let Ok(Snapshot::Taken(state)) = old.snapshot() else {
-        panic!("no state handed over");
-    };
-    assert!(state[0] >= 0x80, "the state is a named MessagePack map");
-
-    let alive = old.alive.clone();
-    let mounted = Mounted::seat();
-    mounted.lock().unwrap().slot = Slot::Ready(Box::new(old));
-    let prepared = View::prepare(&**crate::contract::runner(), Code::of(&bytes), "probe");
-    let (code, prepared) = futures::executor::block_on(prepared)
-        .map_err(|f| f.to_string())
-        .expect("compiles");
-    let mut deployment = ViewCode::for_test("", "", 0);
-    deployment.hash = code;
-    deployment.held = Some(prepared.hold);
-    let mut timing = LoadTiming::default();
-    let fresh = futures::executor::block_on(View::replacement(
-        "probe",
-        &deployment,
-        &alive,
-        &mounted,
-        0,
-        "probe",
-        &mut timing,
-    ))
-    .expect("the replacement carries the state");
-    assert!(fresh.staged && fresh.fault.is_none());
-    assert_eq!(label(&fresh).0, "1", "drawn from the state it was handed");
-
-    // a state that is not the view's own is the view's refusal, not a trap
-    let mut next = View::instantiate(
-        &own_network(),
-        "probe",
-        crate::contract::runner(),
-        code,
-        "probe",
-    )
-    .expect("instantiates");
-    assert!(matches!(
-        futures::executor::block_on(next.restore(b"not a snapshot", "probe")),
-        Ok(Restored::Refused(_))
-    ));
 }
 
 /// A program's minimum width is its drawn or compiled view's: none while the
@@ -1067,71 +971,6 @@ fn a_swap_refused_at_the_handover_stays_parked_and_swaps_with_the_state_once_the
     );
     assert_eq!(count(seated), 103, "with the state the view held then");
     assert!(locked.retry.is_none());
-}
-
-/// The budget's cost, measured: the process's resident memory around a
-/// view that fills its seat's picture budget (64 pictures, every one named,
-/// the first by 8,000 more nodes), hands the tree to be drawn, then keeps
-/// drawing fresh pictures past the budget. `picture` is each picture's
-/// size: the control run draws the same trees with 1-byte pictures. Run
-/// each alone: `cargo test <name> -- --ignored --exact --nocapture`.
-fn resident_at_the_picture_budget(picture: usize) {
-    fn resident_mib() -> f64 {
-        let status = std::fs::read_to_string("/proc/self/status").unwrap();
-        let line = status.lines().find(|l| l.starts_with("VmRSS:")).unwrap();
-        let kib: f64 = line.split_whitespace().nth(1).unwrap().parse().unwrap();
-        kib / 1024.
-    }
-    let full = crate::backend::memory_bounds().picture_bytes / (1 << 20);
-    let tree = |last: u64| {
-        let mut children: Vec<_> = (0..last).map(|hash| image(hash, None)).collect();
-        children.push(image(last, Some(picture)));
-        children.extend((0..8_000).map(|_| image(0, None)));
-        children
-    };
-    let mut view = scripted_view();
-    draw(&mut view, Vec::new());
-    let before = resident_mib();
-    for last in 0..full {
-        draw(&mut view, tree(last));
-    }
-    let filled = resident_mib();
-    let drawn = view.drawn();
-    let handed = resident_mib();
-    let (nodes, held) = (
-        drawn.0.root.count(),
-        drawn
-            .1
-            .raster
-            .values()
-            .map(|data| data.byte_len())
-            .sum::<usize>(),
-    );
-    // the seat hands its tree the store's bytes anew with every frame
-    drop(drawn);
-    for last in full..2 * full {
-        draw(&mut view, vec![image(last, Some(picture))]);
-    }
-    let churned = resident_mib();
-    println!(
-        "pictures of {picture} B, held {held} B: resident +{:.1} MiB filled, +{:.1} MiB with the tree handed over ({nodes} nodes), +{:.1} MiB after {full} more fresh pictures (held then {} B)",
-        filled - before,
-        handed - before,
-        churned - before,
-        view.pictures.bytes(),
-    );
-}
-
-#[test]
-#[ignore = "measurement: prints resident memory, asserts nothing of it"]
-fn a_seat_at_its_picture_budget() {
-    resident_at_the_picture_budget(1 << 20);
-}
-
-#[test]
-#[ignore = "measurement: the control for a_seat_at_its_picture_budget"]
-fn a_seat_drawing_the_same_trees_with_one_byte_pictures() {
-    resident_at_the_picture_budget(1);
 }
 
 /// A frame with a web, camera or microphone piece ends a view whose

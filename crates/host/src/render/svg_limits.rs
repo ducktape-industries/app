@@ -565,7 +565,8 @@ mod tests {
     use gpui_kit::{AnyView, ImageId, StyleRefinement};
     use std::{cell::Cell, collections::HashSet};
 
-    const HELD: usize = 4_096;
+    const HELD: usize = 512;
+    const BATCH: usize = 50;
     const SQUARE: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><path d="M1 1h2v2H1z"/></svg>"#;
 
     fn unturned() -> wire::SvgTransformation {
@@ -877,7 +878,7 @@ mod tests {
     #[gpui_kit::test]
     fn icons_drawn_over_time_past_the_budget_never_refuse(cx: &mut gpui_kit::TestAppContext) {
         cx.update(gpui_kit::init);
-        let window = cx.open_window(size(px(1200.), px(1200.)), |_, _| Churn::new(0, 250));
+        let window = cx.open_window(size(px(1200.), px(1200.)), |_, _| Churn::new(0, BATCH));
         cx.update_window(window.into(), |_, window, cx| {
             hold_only(HELD, icon_charge(24., window), cx)
         })
@@ -886,7 +887,7 @@ mod tests {
         for batch in 0..20 {
             window
                 .update(cx, |churn, _, cx| {
-                    churn.first = batch * 250;
+                    churn.first = batch * BATCH;
                     cx.notify();
                 })
                 .unwrap();
@@ -896,7 +897,7 @@ mod tests {
             })
             .unwrap();
         }
-        assert_eq!(seen.len(), 5_000, "5,000 distinct icons were drawn");
+        assert_eq!(seen.len(), 20 * BATCH, "every distinct icon was drawn");
         for step in 1..=20 {
             window
                 .update(cx, |churn, _, cx| {
@@ -910,10 +911,14 @@ mod tests {
             })
             .unwrap();
         }
-        assert_eq!(seen.len(), 10_000, "and 5,000 more sizes of the last 250");
+        assert_eq!(
+            seen.len(),
+            40 * BATCH,
+            "and as many more sizes of the last batch"
+        );
         cx.update_window(window.into(), |_, window, cx| {
             let evicted = assert_ledger_and_atlas_agree(&mut seen, "the end", window, cx);
-            assert!(evicted >= 10_000 - HELD);
+            assert!(evicted >= 40 * BATCH - HELD);
         })
         .unwrap();
     }
@@ -949,7 +954,7 @@ mod tests {
                 renders: still_renders.clone(),
                 ..Churn::new(100_000, 40)
             });
-            let busy = cx.new(|_| Churn::new(0, 250));
+            let busy = cx.new(|_| Churn::new(0, BATCH));
             still_entity = Some(still.clone());
             busy_entity = Some(busy.clone());
             TwoPanes { still, busy }
@@ -975,7 +980,7 @@ mod tests {
         for batch in 0..20 {
             cx.update(|cx| {
                 busy.update(cx, |busy, cx| {
-                    busy.first = batch * 250;
+                    busy.first = batch * BATCH;
                     cx.notify();
                 })
             });

@@ -137,7 +137,6 @@ store.workspace = true
 attribution.workspace = true
 model.workspace = true
 crosspond-contract.workspace = true
-egress-contract.workspace = true
 sessions-contract.workspace = true
 rand.workspace = true
 serde.workspace = true

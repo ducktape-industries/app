@@ -463,27 +463,6 @@ impl NetworkSeat {
         frame.map_err(unsigned)
     }
 
-    pub async fn seated_role_frame(
-        &self,
-        client: &RpcClient,
-        role: &str,
-        payload: Vec<u8>,
-    ) -> Result<Frame, Error> {
-        let key = self.open().ok_or_else(|| unsigned(locked_seat()))?;
-        let anchor = anchor(client).await?;
-        let target = client.bound(role).await.map_err(refused)?;
-        let frame = sign(
-            &*key,
-            self.network.as_bytes(),
-            anchor,
-            Some(salt()),
-            &target,
-            payload,
-        )
-        .await;
-        frame.map_err(unsigned)
-    }
-
     /// The seated key's public half.
     pub async fn seated_key(&self) -> Result<Vec<u8>, SignError> {
         let key = self.open().ok_or_else(locked_seat)?;
@@ -666,51 +645,6 @@ mod tests {
         assert!(
             seat(&one, "a").seated(),
             "another app's Lock locked this one"
-        );
-    }
-
-    fn node_binding(identity: &'static str) -> RpcClient {
-        use std::io::{BufRead as _, Write as _};
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let client = RpcClient::new(format!("http://{}", listener.local_addr().unwrap()));
-        std::thread::spawn(move || {
-            for mut stream in listener.incoming().flatten() {
-                let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
-                let mut line = String::new();
-                while reader.read_line(&mut line).unwrap_or(0) > 2 {
-                    line.clear();
-                }
-                let status = crate::backend::NodeStatus {
-                    roles: abi::Roles::from_iter([(abi::role::IDENTITY, identity)]),
-                    ..crate::session::tests::status(7)
-                };
-                let body = abi::encode(&status);
-                let head = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                    body.len()
-                );
-                let _ = stream.write_all(head.as_bytes());
-                let _ = stream.write_all(&body);
-            }
-        });
-        client
-    }
-
-    #[tokio::test]
-    async fn a_seated_role_frame_goes_where_its_own_status_read_binds_the_role() {
-        let bound = seat(&KeySeats::default(), "bound");
-        bound
-            .seat_key(Arc::new(ed25519::PrivateKey::from_seed(7)))
-            .await;
-        let client = node_binding("owner/identity");
-        client.heard_roles(&abi::Roles::from_iter([(abi::role::IDENTITY, "identity")]));
-        let frame = bound
-            .seated_role_frame(&client, abi::role::IDENTITY, vec![1])
-            .await
-            .unwrap();
-        assert_eq!(
-            frame.body.target, "owner/identity",
-            "the stale binding was used"
         );
     }
 

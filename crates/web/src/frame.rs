@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use gpui_kit::{Bounds, DevicePixels, Pixels, RenderImage, Size, Window};
+use gpui_kit::{Bounds, Pixels, RenderImage, Window};
 
 #[cfg(target_os = "linux")]
 mod dmabuf;
@@ -18,9 +18,9 @@ mod surface;
 pub(crate) enum Frame {
     /// A paint Chromium made on the CPU.
     Image(Arc<RenderImage>),
-    /// A renderer texture of ours, drawn as this image, of this size.
+    /// A renderer texture of ours, drawn as this image.
     #[cfg(target_os = "linux")]
-    Texture(Arc<RenderImage>, Size<DevicePixels>),
+    Texture(Arc<RenderImage>),
     /// An IOSurface-backed buffer gpui samples in place.
     #[cfg(target_os = "macos")]
     Surface(surface::Buffer),
@@ -83,8 +83,7 @@ impl Frames {
 
     #[cfg(target_os = "linux")]
     fn copy(&self, info: &cef::AcceleratedPaintInfo) -> Option<Frame> {
-        let (image, size) = self.dmabufs.borrow_mut().copy(info)?;
-        Some(Frame::Texture(image, size))
+        self.dmabufs.borrow_mut().copy(info).map(Frame::Texture)
     }
 
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
@@ -117,7 +116,7 @@ impl Frame {
                 let _ = window.paint_image(bounds, bounds, corners, image.clone(), false);
             }
             #[cfg(target_os = "linux")]
-            Frame::Texture(image, _) => {
+            Frame::Texture(image) => {
                 let _ = window.paint_image(bounds, bounds, corners, image.clone(), false);
             }
             #[cfg(target_os = "macos")]
@@ -125,21 +124,11 @@ impl Frame {
         }
     }
 
-    pub(crate) fn size(&self) -> Size<DevicePixels> {
-        match self {
-            Frame::Image(image) => image.size(),
-            #[cfg(target_os = "linux")]
-            Frame::Texture(_, size) => *size,
-            #[cfg(target_os = "macos")]
-            Frame::Surface(buffer) => surface::size(buffer),
-        }
-    }
-
     fn image(&self) -> Option<&Arc<RenderImage>> {
         match self {
             Frame::Image(image) => Some(image),
             #[cfg(target_os = "linux")]
-            Frame::Texture(image, _) => Some(image),
+            Frame::Texture(image) => Some(image),
             #[cfg(target_os = "macos")]
             Frame::Surface(_) => None,
         }

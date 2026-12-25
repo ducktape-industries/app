@@ -168,7 +168,7 @@ fn enter_presses_the_picked_link_while_words_are_selected(cx: &mut gpui_kit::Tes
     native.simulate_mouse_up(to, MouseButton::Left, Default::default());
     native.update(|window, cx| {
         crate::render::draw_frame(window, cx);
-        assert!(crate::render::pointer::has_selection(window, cx));
+        assert!(!crate::render::pointer::selected_text(window, cx).is_empty());
         window.focus_next(cx);
         crate::render::draw_frame(window, cx);
         window.dispatch_keystroke(Keystroke::parse("enter").unwrap(), cx);

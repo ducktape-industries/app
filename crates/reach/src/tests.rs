@@ -348,6 +348,7 @@ fn a_device_back_from_sleep_reaches_its_node_by_a_new_halo() {
         answered(&mut before).await;
         first.moves_behind(&silent).unwrap();
         let device = PrivateKey::from_seed(DEVICE).public_key();
+        home.member.unlink(&device);
         home.member.unlinked(&device).await;
         away.again.notify_one();
         asked.recv().await.unwrap();

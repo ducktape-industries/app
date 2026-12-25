@@ -292,20 +292,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
-    fn show_frames() {
-        for figure in ALL {
-            let clock = rt::time::Instant::now();
-            let cells = figure.frame(start(), 2.);
-            println!("== {figure:?} {:?}", clock.elapsed());
-            for row in cells.chunks(COLS) {
-                let line: String = row.iter().map(|&step| RAMP[step as usize]).collect();
-                println!("{}", line.trim_end());
-            }
-        }
-    }
-
-    #[test]
     fn every_figure_tumbles_inside_its_box() {
         for figure in ALL {
             let turn = |t: f32| start().then(rotation(TUMBLE[0] * t, TUMBLE[1] * t, TUMBLE[2] * t));

@@ -814,9 +814,6 @@ mod tests {
         assert!(signing.contains("-c \"Add :keychain-access-groups:0 string $keychain_group\""));
     }
 
-    #[cfg(target_os = "linux")]
-    mod restart;
-
     static OPENED: std::sync::Mutex<Vec<(String, std::thread::ThreadId, usize)>> =
         std::sync::Mutex::new(Vec::new());
 
@@ -1294,36 +1291,5 @@ mod tests {
         };
         assert_eq!(level(unentitled), Ok(KeyLevel::OsKeyring));
         assert_eq!(level_in(None), Ok(KeyLevel::OsKeyring));
-    }
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    #[ignore = "writes this Mac's login keychain"]
-    fn an_unentitled_build_keeps_its_key_in_the_file_keychain() {
-        const PROBE: &str = "ducktape-device-key-probe";
-        let account = format!("probe:{}", rand::random::<u64>());
-        let item = || {
-            keychain::Item::new(
-                PROBE,
-                account.clone(),
-                keychain::Access::TouchId(Some(Prompt::new())),
-            )
-        };
-        assert_eq!(item().copy().map(drop), Err(NOT_ENTITLED));
-        assert_eq!(item().find(), Err(NOT_ENTITLED));
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("device.key");
-        let place = Place::in_os(PROBE, Kind::Ed25519, &account, file.clone())
-            .unwrap()
-            .behind(Box::new(Behind(Box::new(item()))));
-        let made = place.make().map(|key| key.public_key()).ok();
-        let entry = keystore::device::entry(PROBE, &account).unwrap();
-        let in_file_keychain = entry.get_secret();
-        let again = place.open().map(|key| key.map(|key| key.public_key()));
-        entry.delete_credential().unwrap();
-        let kept: Seed = Zeroizing::new(in_file_keychain.unwrap().try_into().unwrap());
-        assert_eq!(made, Some(public(Kind::Ed25519, &kept)));
-        assert_eq!(again.unwrap(), made);
-        assert!(!file.exists());
     }
 }

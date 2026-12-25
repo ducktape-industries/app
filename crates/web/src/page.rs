@@ -818,15 +818,6 @@ impl Page {
         })
     }
 
-    pub fn painted_size(&self) -> Option<Size<Pixels>> {
-        let pixels = self.shown.as_ref()?.size();
-        let scale = self.shared.scale.get();
-        Some(size(
-            px(pixels.width.0 as f32 / scale),
-            px(pixels.height.0 as f32 / scale),
-        ))
-    }
-
     pub fn unavailable(&self) -> bool {
         crate::refused().is_some()
     }

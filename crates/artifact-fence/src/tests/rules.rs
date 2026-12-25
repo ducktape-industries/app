@@ -44,20 +44,27 @@ fn check(address: &str) {
 
 fn check_v4(bits: u32) {
     let ip = Ipv4Addr::from(bits);
-    for scheme in ["http", "https", "ws", "wss"] {
-        check(&format!("{scheme}://{ip}/"));
-        for prefix in [IPV4_MAPPED_PREFIX, RFC_6052_WELL_KNOWN_PREFIX] {
-            let ip = Ipv6Addr::from(u128::from(prefix) | u128::from(bits));
-            check(&format!("{scheme}://[{ip}]/"));
-        }
+    check(&format!("https://{ip}/"));
+    for prefix in [IPV4_MAPPED_PREFIX, RFC_6052_WELL_KNOWN_PREFIX] {
+        check_v6(u128::from(prefix) | u128::from(bits));
     }
 }
 
 fn check_v6(bits: u128) {
-    let ip = Ipv6Addr::from(bits);
-    for scheme in ["http", "https", "ws", "wss"] {
-        check(&format!("{scheme}://[{ip}]/"));
-    }
+    check(&format!("https://[{}]/", Ipv6Addr::from(bits)));
+}
+
+#[test]
+fn every_host_is_ruled_alike_on_the_web_and_socket_schemes() {
+    let hosts = |scheme| -> Vec<_> {
+        filters()
+            .iter()
+            .filter_map(|filter| filter.as_str().strip_prefix(scheme))
+            .collect()
+    };
+    let web = hosts("^https?://");
+    assert_eq!(web, hosts("^wss?://"));
+    assert_eq!(2 * web.len(), filters().len());
 }
 
 #[test]
@@ -111,6 +118,7 @@ fn literal_rules_match_hosts_not_usernames_paths_or_neighboring_names() {
         ("http://LOCALHOST./", true),
         ("http://a.b.localhost.../", true),
         ("ws://a_b.localhost:9222/?x=1", true),
+        ("wss://127.0.0.1:9222/", true),
         ("http://0x7f000001/", true),
         ("http://0177.0.0.1/", true),
         ("http://2130706433/?x=1", true),

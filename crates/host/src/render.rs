@@ -170,13 +170,6 @@ pub fn is_host_id(id: &ElementId) -> bool {
 /// program (`Seat::ax_mark`): the AX door reads the program off it.
 pub const VIEW_MARK: &str = "view/";
 
-pub fn view_mark(id: &ElementId) -> Option<&str> {
-    match id {
-        ElementId::NamedChild(_, name) if is_host_id(id) => name.strip_prefix(VIEW_MARK),
-        _ => None,
-    }
-}
-
 pub fn in_view(program: &str, segment: String) -> String {
     format!("{VIEW_MARK}{}/{segment}", crate::runtime::slug(program))
 }
