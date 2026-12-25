@@ -306,6 +306,74 @@ fn the_same_answer_to_one_question_twice_is(cx: &mut TestAppContext) {
     assert_eq!(rows_said_alike(["Theme", "Theme"], cx), 2);
 }
 
+/// The third of what a list in a message holds, and how many that list says it holds.
+struct Third(Option<usize>);
+
+impl gpui_kit::Render for Third {
+    #[cfg_attr(
+        not(target_arch = "wasm32"),
+        expect(
+            clippy::disallowed_methods,
+            reason = "each place is handed over as from_zero has it"
+        )
+    )]
+    fn render(
+        &mut self,
+        _: &mut gpui_kit::Window,
+        _: &mut gpui_kit::Context<Self>,
+    ) -> impl gpui_kit::IntoElement {
+        use gpui_kit::prelude::*;
+        use gpui_kit::{Role, div, px};
+        let [first, third] = [1, 3].map(|place| crate::a11y::from_zero(place).unwrap());
+        let option = div()
+            .id("option")
+            .role(Role::ListBoxOption)
+            .aria_label("Design")
+            .aria_position_in_set(third)
+            .size(px(24.));
+        let found = div()
+            .id("found")
+            .role(Role::ListBox)
+            .aria_label("Found")
+            .when_some(self.0, |list, of| list.aria_size_of_set(of))
+            .child(option);
+        let message = div()
+            .id("message")
+            .role(Role::Row)
+            .aria_label("Which one?")
+            .aria_position_in_set(first)
+            .child(found);
+        let messages = div()
+            .id("messages")
+            .role(Role::Grid)
+            .aria_label("Messages")
+            .aria_size_of_set(2)
+            .child(message);
+        div().child(messages)
+    }
+}
+
+#[gpui_kit::test]
+fn a_row_is_one_of_as_many_as_the_list_it_stands_in_says(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    for (of, broken) in [(None, 0), (Some(3), 0), (Some(2), 1)] {
+        let (_, cx) = cx.add_window_view(|_, _| Third(of));
+        cx.update(|window, _| window.simulate_a11y());
+        cx.run_until_parked();
+        let found = cx.update(|window, _| {
+            let tree = window.sent_a11y_tree();
+            let reading = audit::Reading {
+                snapshots: vec![snapshot("app/chat", tree.as_ref(), window, true)],
+                ..Default::default()
+            };
+            let report = audit::audit(&reading, false);
+            let broken = report.violations.iter();
+            broken.filter(|broken| broken.rule == "AX-112").count()
+        });
+        assert_eq!(found, broken, "of {of:?}");
+    }
+}
+
 struct ScrolledPast {
     names: usize,
 }

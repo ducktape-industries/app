@@ -657,6 +657,67 @@ listbox \"Rooms\"
 }
 
 #[test]
+fn a_row_is_one_of_as_many_as_the_list_around_it_says() {
+    let row = |place: usize| {
+        let row = node(11 + place as u64, Role::Row).named("Hello");
+        row.set(|row| row.set_position_in_set(place))
+    };
+    let list = |count: usize| {
+        let list = node(10, Role::Grid).named("Messages");
+        let list = list.set(|list| list.set_size_of_set(count));
+        list.with([node(9, Role::GenericContainer).with((0..count).map(row))])
+    };
+    let mut held = Held::of(window([list(2)]));
+    let told = "\
+grid \"Messages\"
+  row posinset=1 setsize=2 Hello
+  row posinset=2 setsize=2 Hello
+";
+    assert_eq!(held.read(), told);
+    let mut nodes = Vec::new();
+    list(3).lay(&mut nodes);
+    nodes.retain(|(id, _)| ![11, 12].map(NodeId).contains(id));
+    held.update(nodes, None, ROOT);
+    let told = "\
+grid \"Messages\"
+  row posinset=1 setsize=3 Hello
+  row posinset=2 setsize=3 Hello
+  row posinset=3 setsize=3 Hello
+";
+    assert_eq!(held.read(), told, "only the list and what came are told");
+}
+
+#[test]
+fn a_row_of_a_list_still_being_read_is_not_counted_in_the_one_around_that() {
+    let first = |role| node(21, role).set(|row| row.set_position_in_set(0));
+    for (holds, held) in [
+        (Role::ListBox, Role::ListBoxOption),
+        (Role::List, Role::ListItem),
+        (Role::TabList, Role::Tab),
+        (Role::RadioGroup, Role::RadioButton),
+        (Role::MenuBar, Role::MenuItem),
+        (Role::Table, Role::Row),
+        (Role::Feed, Role::Article),
+    ] {
+        let inner = node(20, holds).named("Found").with([first(held)]);
+        let message = node(11, Role::Row).named("Hello").with([inner]);
+        let message = message.set(|row| {
+            row.set_position_in_set(0);
+            row.set_size_of_set(5);
+        });
+        let list = node(10, Role::Grid).named("Messages").with([message]);
+        let list = list.set(|list| list.set_size_of_set(3));
+        let held = Held::of(window([list]));
+        let says = |id| {
+            let element = &held.elements[&Key::whole(NodeId(id))];
+            element.attributes.get("aria-setsize").cloned()
+        };
+        let told = [11, 21].map(says);
+        assert_eq!(told, ["5", "-1"].map(|of| Some(of.to_owned())), "{holds:?}");
+    }
+}
+
+#[test]
 fn a_list_whose_rows_open_is_a_tree() {
     let room = |id, words: &str| node(id, Role::ListBoxOption).named(words);
     let rooms = |folder: Told| {

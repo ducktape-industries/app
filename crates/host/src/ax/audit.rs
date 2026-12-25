@@ -186,7 +186,7 @@ pub const RULES: [Rule; 45] = [
     rule(
         "AX-112",
         Error,
-        "A row of a view set that says where its rows are has position and size.",
+        "A row of a view set that says where its rows are says its place, one of as many as it or its list says.",
     ),
     rule(
         "AX-113",
@@ -416,14 +416,18 @@ const NAMED_CONTAINER: [&str; 14] = [
     "Document",
 ];
 
-const SETS: [&str; 7] = [
+const SETS: [&str; 11] = [
+    "Feed",
+    "Grid",
     "List",
     "ListBox",
     "Menu",
     "MenuBar",
     "RadioGroup",
     "TabList",
+    "Table",
     "Tree",
+    "TreeGrid",
 ];
 
 const ARROWED: [&str; 7] = [
@@ -793,7 +797,13 @@ fn node_rules(
     if says_its_place {
         let pass = match (more.position_in_set, more.size_of_set) {
             (Some(position), Some(size)) => (1..=size).contains(&position),
-            (Some(_), None) => siblings().all(|other| other.more.size_of_set.is_none()),
+            (Some(position), None) => {
+                let mut above = snapshot.ancestors(node);
+                let list = above.find(|above| SETS.contains(&above.role.as_str()));
+                let held = list.and_then(|list| list.more.size_of_set);
+                let is_one_of_them = held.is_none_or(|held| position <= held);
+                is_one_of_them && siblings().all(|other| other.more.size_of_set.is_none())
+            }
             (None, _) => false,
         };
         tally.check("AX-112", node, pass, || {

@@ -133,7 +133,7 @@ pub(crate) fn told(node: &Node) -> Told {
     }
 }
 
-pub(crate) fn states(node: &Node, role: &str) -> Attributes {
+pub(crate) fn states(node: &Node, role: &str, of: Option<usize>) -> Attributes {
     let mut said = Attributes::new();
     let mut say = |attribute, value: Option<String>| {
         if let Some(value) = value.filter(|value| !value.is_empty()) {
@@ -144,10 +144,8 @@ pub(crate) fn states(node: &Node, role: &str) -> Attributes {
     let yes = |is: bool| is.then(|| "true".to_owned());
     let number = |number: Option<usize>| number.map(|number| number.to_string());
     let counted = |from_zero: Option<usize>| number(from_zero.map(|held| held + 1));
-    let set = node.position_in_set().map(|_| {
-        let size = node.size_of_set().map(|size| size.to_string());
-        size.unwrap_or_else(|| "-1".to_owned())
-    });
+    let of = of.map_or_else(|| "-1".to_owned(), |of| of.to_string());
+    let set = node.position_in_set().map(|_| of);
 
     say("aria-description", owned(node.description()));
     say("aria-roledescription", owned(node.role_description()));

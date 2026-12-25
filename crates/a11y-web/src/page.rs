@@ -248,6 +248,7 @@ impl Page {
     fn keep(&mut self, nodes: Vec<(NodeId, Node)>) -> HashSet<NodeId> {
         let mut stale = HashSet::with_capacity(nodes.len());
         let mut left = Vec::new();
+        let mut resized = Vec::new();
         for (id, node) in nodes {
             match node.is_modal() {
                 true => self.modals.insert(id),
@@ -275,6 +276,7 @@ impl Page {
             match self.nodes.get_mut(&id) {
                 Some(kept) => {
                     let was = std::mem::replace(&mut kept.node, node);
+                    resized.extend((was.size_of_set() != kept.node.size_of_set()).then_some(id));
                     left.extend(was.children().iter().map(|child| (*child, id)));
                 }
                 None => {
@@ -285,6 +287,11 @@ impl Page {
         for (child, parent) in left {
             self.let_go(child, parent);
         }
+        stale.extend(
+            resized
+                .into_iter()
+                .flat_map(|list| self.with_all_in_it(list)),
+        );
         stale
     }
 
@@ -829,7 +836,7 @@ impl Page {
     }
 
     fn said_of(&self, id: NodeId, node: &Node, role: &'static str) -> Attributes {
-        let mut attributes = states(node, role);
+        let mut attributes = states(node, role, self.size_of_its_set(id));
         let is_quiet = self.quiet.contains(&id);
         let role = match role {
             "alert" if is_quiet => "status",
@@ -838,6 +845,12 @@ impl Page {
         attributes.insert("role", role.to_owned());
         attributes.extend(is_quiet.then(|| ("aria-live", "off".to_owned())));
         attributes
+    }
+
+    fn size_of_its_set(&self, id: NodeId) -> Option<usize> {
+        let said = |id: NodeId| self.node(id)?.size_of_set();
+        let holds_it = |id: &NodeId| holds_a_set(self.told(*id));
+        said(id).or_else(|| said(self.around(id).find(holds_it)?))
     }
 
     fn only_repeats_its_words(&self, id: NodeId, said: &str) -> bool {
@@ -1056,6 +1069,14 @@ fn label(node: &Node) -> Option<&str> {
 fn text_of(node: &Node) -> &str {
     let value = node.value().filter(|value| !value.is_empty());
     value.or(node.label()).unwrap_or_default()
+}
+
+fn holds_a_set(told: Told) -> bool {
+    let is_another = matches!(
+        told,
+        Told::Frame("feed" | "list" | "menubar" | "radiogroup" | "table" | "tablist")
+    );
+    is_another || is_a_list(told)
 }
 
 fn is_a_list(told: Told) -> bool {
