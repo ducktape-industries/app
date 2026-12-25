@@ -576,7 +576,7 @@ fn own_row(program: &'static str, instance: u64) -> Option<serde_json::Value> {
 }
 
 /// RSS peak and current, in bytes, as `rss.peak` and `rss.current`: the
-/// current figure is where `/proc/self/statm` is (Linux, Android), none
+/// current figure is where `/proc/self/statm` is (Linux), none
 /// elsewhere. Nothing while off.
 pub fn sample_rss() {
     if !on() {

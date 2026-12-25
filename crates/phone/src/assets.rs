@@ -10,7 +10,7 @@ use std::borrow::Cow;
 use gpui_kit::assets::AllAssets;
 use gpui_kit::{AssetSource, SharedString};
 
-/// What the launchers register (`os/ios/ffi.rs`, `os/android/jni.rs`).
+/// What the launcher registers (`os/ios/ffi.rs`).
 #[cfg(not(target_family = "wasm"))]
 pub struct PhoneAssets;
 

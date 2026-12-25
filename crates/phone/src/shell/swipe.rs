@@ -1,5 +1,5 @@
-//! Where a swipe from anywhere begins: iOS's swipe back, and the tabs' at a tab root on either OS. A pinch is asked for alike.
-//! The OS asks ([`begins`], Android [`pages`], [`pinches`]) inside its touch handling, where the app is out of reach, so what
+//! Where a swipe from anywhere begins: the swipe back, and the tabs' at a tab root. A pinch is asked for alike.
+//! The OS asks ([`begins`], [`pinches`]) inside its touch handling, where the app is out of reach, so what
 //! stands once a draw is over is published ([`publish`]). The left edge's asks nothing; [`crosses`] judges either's release.
 
 use gpui_kit::{Bounds, Pixels, Point, px};
@@ -52,7 +52,7 @@ pub(super) fn published() -> Shown {
 
 #[cfg(test)]
 pub(super) fn begins_here(start: Point<Pixels>, moving: Point<Pixels>) -> bool {
-    begins_on(&published(), start, moving, Duration::ZERO, true)
+    begins_on(&published(), start, moving, Duration::ZERO)
 }
 
 /// Whether a swipe from anywhere begins: it came down at `start`, is
@@ -62,15 +62,7 @@ pub(super) fn begins_here(start: Point<Pixels>, moving: Point<Pixels>) -> bool {
 /// touch handling. It asks at the finger's first move of a point or two,
 /// so the way it goes is read from its speed, not from how far it went.
 pub fn begins(start: Point<Pixels>, moving: Point<Pixels>, held: Duration) -> bool {
-    begins_on(&shown(), start, moving, held, true)
-}
-
-/// [`begins`] on a phone whose Back is the system's own (Android): only
-/// the tabs' swipe begins. Its finger's way is read from how far it went
-/// to the touch slop (`moved`, each way), as `ViewPager` reads it: only
-/// its direction counts.
-pub fn pages(start: Point<Pixels>, moved: Point<Pixels>, held: Duration) -> bool {
-    begins_on(&shown(), start, moved, held, false)
+    begins_on(&shown(), start, moving, held)
 }
 
 /// Whether the last draw showed something at `at` that hears a pinch: no
@@ -83,15 +75,9 @@ fn shown() -> std::sync::MutexGuard<'static, Shown> {
     SHOWN.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn begins_on(
-    shown: &Shown,
-    start: Point<Pixels>,
-    moving: Point<Pixels>,
-    held: Duration,
-    back: bool,
-) -> bool {
+fn begins_on(shown: &Shown, start: Point<Pixels>, moving: Point<Pixels>, held: Duration) -> bool {
     let sideways = moving.x.abs() * 0.5 > moving.y.abs();
-    let goes = shown.tabs || shown.drawer || (back && shown.open && moving.x > px(0.));
+    let goes = shown.tabs || shown.drawer || (shown.open && moving.x > px(0.));
     sideways
         && goes
         && held < LONG_PRESS
@@ -139,8 +125,6 @@ mod tests {
             ..Shown::default()
         };
         let still = Duration::from_millis(80);
-        let begins_on =
-            |shown: &Shown, start, moving, held| begins_on(shown, start, moving, held, true);
         assert!(begins_on(&shown, at(200., 100.), at(300., 70.), still));
         assert!(
             !begins_on(&shown, at(200., 100.), at(300., 170.), still),
@@ -171,39 +155,29 @@ mod tests {
     }
 
     #[test]
-    fn the_tabs_swipe_begins_either_way_and_alone_on_android() {
+    fn the_tabs_swipe_begins_either_way() {
         let tabs = Shown {
             tabs: true,
             ..Shown::default()
         };
         let still = Duration::from_millis(80);
         let start = at(200., 300.);
+        assert!(begins_on(&tabs, start, at(-300., 70.), still), "leftward");
+        assert!(begins_on(&tabs, start, at(300., 70.), still), "rightward");
         assert!(
-            begins_on(&tabs, start, at(-300., 70.), still, true),
-            "leftward"
-        );
-        assert!(
-            begins_on(&tabs, start, at(300., 70.), still, false),
-            "rightward"
-        );
-        assert!(
-            !begins_on(&tabs, start, at(-70., 300.), still, true),
+            !begins_on(&tabs, start, at(-70., 300.), still),
             "a scroll down"
         );
         let rested = Duration::from_millis(600);
         assert!(
-            !begins_on(&tabs, start, at(-300., 0.), rested, true),
+            !begins_on(&tabs, start, at(-300., 0.), rested),
             "after a long press"
         );
         let open = Shown {
             open: true,
             ..Shown::default()
         };
-        assert!(begins_on(&open, start, at(300., 0.), still, true));
-        assert!(
-            !begins_on(&open, start, at(300., 0.), still, false),
-            "a swipe back began on Android"
-        );
+        assert!(begins_on(&open, start, at(300., 0.), still));
     }
 
     #[test]
@@ -221,7 +195,7 @@ mod tests {
             ..Shown::default()
         };
         assert!(
-            begins_on(&open, over, at(300., 0.), still, true),
+            begins_on(&open, over, at(300., 0.), still),
             "a swipe back did not begin over a row that drags left"
         );
         let tabs = Shown {
@@ -230,10 +204,10 @@ mod tests {
             ..Shown::default()
         };
         assert!(
-            !begins_on(&tabs, over, at(-300., 0.), still, true),
+            !begins_on(&tabs, over, at(-300., 0.), still),
             "the tabs took the row's own leftward drag"
         );
-        assert!(begins_on(&tabs, over, at(300., 0.), still, true));
+        assert!(begins_on(&tabs, over, at(300., 0.), still));
         let either_way = Shown {
             open: true,
             claimed: vec![ducktape_host::render::SidewaysDrag {
@@ -242,22 +216,20 @@ mod tests {
             }],
             ..Shown::default()
         };
-        assert!(!begins_on(&either_way, over, at(300., 0.), still, true));
+        assert!(!begins_on(&either_way, over, at(300., 0.), still));
     }
 
     #[test]
-    fn the_drawers_swipe_begins_either_way_on_either_os() {
+    fn the_drawers_swipe_begins_either_way() {
         let drawer = Shown {
             drawer: true,
             ..Shown::default()
         };
         let still = Duration::from_millis(80);
         let start = at(200., 300.);
-        for back in [true, false] {
-            assert!(begins_on(&drawer, start, at(-300., 70.), still, back));
-            assert!(begins_on(&drawer, start, at(300., 70.), still, back));
-            assert!(!begins_on(&drawer, start, at(-70., 300.), still, back));
-        }
+        assert!(begins_on(&drawer, start, at(-300., 70.), still));
+        assert!(begins_on(&drawer, start, at(300., 70.), still));
+        assert!(!begins_on(&drawer, start, at(-70., 300.), still));
     }
 
     #[test]

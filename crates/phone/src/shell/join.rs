@@ -1401,10 +1401,10 @@ pub(super) mod tests {
         use ducktape_host::contract::EditAction;
         use ducktape_host::contract::testing::edit_picked_for_test;
         cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
-        for action in [EditAction::SelectAll, EditAction::Paste] {
-            cx.cx.update(|cx| edit_picked_for_test(action, cx));
-            cx.run_until_parked();
-        }
+        cx.dispatch_action(gpui_kit::base::input::SelectAll);
+        cx.cx
+            .update(|cx| edit_picked_for_test(EditAction::Paste, cx));
+        cx.run_until_parked();
         field.read_with(cx, |field, _| field.value().to_string())
     }
 

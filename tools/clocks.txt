@@ -1,11 +1,9 @@
 # Every clock in this repository's own code and why it is one: how many lines, the file, the reason.
 # tools/clock-gate.sh reads this and fails when a clock comes or goes. The rule and what it allows: ARCHITECTURE.md, Time.
-1 crates/av/src/android.rs Capture: a camera or a screen that stops sending tells nobody, so the wait for its next picture ends and the silence is counted (`crates/av/src/backend.rs`).
 1 crates/av/src/apple.rs Capture: a camera or a screen that stops sending tells nobody, so the wait for its next picture ends and the silence is counted (`crates/av/src/backend.rs`).
 2 crates/av/src/backend.rs Capture: the silence after which a camera is gone, and how long its first picture may take, which no system reports.
 3 crates/av/src/broadcast.rs Capture: a camera or a screen that stops sending tells nobody, so the wait for its next picture ends and the silence is counted (`crates/av/src/backend.rs`); and how long whoever connects to the broadcast's port may take to say its token.
 1 crates/av/src/meter.rs Screen: someone speaks once their voice has been loud for a moment and stops once it has been quiet for one, which is what the mark shows.
-2 crates/av/src/projection.rs Capture: a camera or a screen that stops sending tells nobody, so the wait for its next picture ends and the silence is counted (`crates/av/src/backend.rs`); and pictures are taken no faster than the screen is shared at.
 1 crates/av/src/sck.rs Capture: a camera or a screen that stops sending tells nobody, so the wait for its next picture ends and the silence is counted (`crates/av/src/backend.rs`).
 2 crates/av/src/wayland.rs Capture: a camera or a screen that stops sending tells nobody, so the wait for its next picture ends and the silence is counted (`crates/av/src/backend.rs`); and pictures are taken no faster than the screen is shared at.
 2 crates/av/src/web/media.js Connection: sound is placed on the browser's own audio clock, and pictures leave no faster than the line's rung allows.
@@ -34,7 +32,6 @@
 1 ops/app-store-connect.swift App Store Connect says that a build is processed only when it is asked or to a public web address, which the signer has none of, so it is asked once a minute until it answers.
 1 ops/release-linux.sh A release is numbered by the time it was made, and one numbered ahead of the clock would hide every release after it.
 1 ops/testflight-archive.sh A build is numbered by the time it was made, and one numbered ahead of the clock would hide every build after it.
-4 phone/android/app/src/main/java/industries/ducktape/mobile/Ring.kt A ringing call's banner comes down at the time its notice names (`until`); three are the ring test's, which plays a caller.
 2 phone/ios/App.swift The ring test's, which plays a caller.
 2 src/backend/openh264.rs Connection: how long Cisco's server may take to connect and may stay silent.
 2 src/clock.rs Screen: how old a notice is, in words.

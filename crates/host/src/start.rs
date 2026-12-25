@@ -12,7 +12,7 @@ use gpui_kit::{App, AsyncApp};
 use tokio::sync::watch;
 
 /// What a shell draws from after `start`: the entities, the signals the
-/// host does not consume itself (`Back`, `InsetsChanged`, `MemoryWarning`,
+/// host does not consume itself (`Back`, `MemoryWarning`,
 /// and `Lifecycle`, for the networks the shell holds), handed on for the
 /// shell to act on, and the consent queue's wake.
 pub struct Host {
@@ -128,7 +128,7 @@ fn drain(
                     crate::runtime::notify::clicked(click, activation)
                 }
                 Signal::Edit(action) => {
-                    cx.update(|cx| crate::render::edit(action, cx));
+                    cx.update(|cx| crate::text_input::picked_by_the_os(action, cx));
                 }
                 other => {
                     let _ = to_shell.try_send(other);

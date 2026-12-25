@@ -42,9 +42,7 @@ registry, so what a test beside it draws would be counted too. What a test
 wants counted it draws on that thread.
 
 A phone reads `DUCKTAPE_PERF` once per process: the iOS simulator passes it
-as `SIMCTL_CHILD_DUCKTAPE_PERF=1 xcrun simctl launch …`, Android as an
-extra, `am start -e DUCKTAPE_PERF 1 …`, which `MainActivity` sets in the
-process environment before Rust starts.
+as `SIMCTL_CHILD_DUCKTAPE_PERF=1 xcrun simctl launch …`.
 
 ## The registry
 

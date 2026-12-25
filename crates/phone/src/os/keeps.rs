@@ -4,7 +4,7 @@ use ducktape_host::contract::KeepDone;
 use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-#[cfg(any(target_os = "ios", target_os = "android"))]
+#[cfg(target_os = "ios")]
 pub(crate) static KEEPS: Keeps = Keeps::new();
 
 pub(crate) struct Keeps(Mutex<Table>);

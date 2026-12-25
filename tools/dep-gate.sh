@@ -14,7 +14,7 @@ set -uo pipefail
 root=$(git rev-parse --show-toplevel) || { printf 'FAIL  git rev-parse --show-toplevel failed: not run inside the repository\n'; exit 1; }
 cd "$root"
 
-targets=(x86_64-unknown-linux-gnu aarch64-apple-darwin aarch64-apple-ios aarch64-linux-android wasm32-unknown-unknown)
+targets=(x86_64-unknown-linux-gnu aarch64-apple-darwin aarch64-apple-ios wasm32-unknown-unknown)
 status=0
 pass() { printf 'PASS  %s\n' "$1"; }
 fail() { printf 'FAIL  %s\n' "$1"; status=1; }
@@ -60,7 +60,7 @@ tree() {
 # features the shells that ship them turn on (`passkey`: keyscheme, and
 # `recovery`: keystore, commonware's ed25519 and core's mldsa, for the desktop
 # and the web shell; `light`: core's light client, for the web shell).
-host_banned=(ducktape-app ducktape-phone ducktape-host-jsc ducktape-updater updater tray-icon keyring commonware-cryptography keystore keyscheme mldsa ducktape-home cef gpui-pre-mobile jni ndk objc2-web-kit)
+host_banned=(ducktape-app ducktape-phone ducktape-host-jsc ducktape-updater updater tray-icon keyring commonware-cryptography keystore keyscheme mldsa ducktape-home cef objc2-web-kit)
 host_direct_banned=(gpui_platform_linux gpui_platform_macos gpui_platform_ios zbus)
 for target in "${targets[@]}"; do
     all=$(tree ducktape-host "$target") || { fail "cargo tree -p ducktape-host --target $target failed"; continue; }
@@ -99,30 +99,23 @@ else
     printf '%s\n' "$cfgs" | sed 's/^/      /'
 fi
 
-# Row 3: phone shell names no desktop. Row 4: no wasmtime on iOS. commonware's ed25519 (aws-lc)
-# is barred on Android alone, where the NDK by itself does not build it; iOS links it for the
-# host's `reach`.
+# Row 3: phone shell names no desktop. Row 4: no wasmtime on iOS.
 if [ -d crates/phone ]; then
     phone_banned=(ducktape-app ducktape-updater updater tray-icon keyring zbus cef)
-    for target in aarch64-apple-ios aarch64-linux-android; do
-        all=$(tree ducktape-phone "$target") || { fail "cargo tree -p ducktape-phone --target $target failed"; continue; }
-        banned=("${phone_banned[@]}")
-        if [ "$target" = aarch64-linux-android ]; then
-            banned+=(commonware-cryptography)
-        fi
-        found=$(names_in "$all" "${banned[@]}")
-        if [ -z "$found" ]; then
-            pass "phone tree on $target names no desktop crate"
-        else
-            fail "phone tree on $target names: $found"
-        fi
-    done
     if ! ios=$(tree ducktape-phone aarch64-apple-ios); then
         fail "cargo tree -p ducktape-phone --target aarch64-apple-ios failed"
-    elif [ -n "$(names_in "$ios" wasmtime)" ]; then
-        fail "phone tree on aarch64-apple-ios links wasmtime"
     else
-        pass "no wasmtime on aarch64-apple-ios"
+        found=$(names_in "$ios" "${phone_banned[@]}")
+        if [ -z "$found" ]; then
+            pass "phone tree on aarch64-apple-ios names no desktop crate"
+        else
+            fail "phone tree on aarch64-apple-ios names: $found"
+        fi
+        if [ -n "$(names_in "$ios" wasmtime)" ]; then
+            fail "phone tree on aarch64-apple-ios links wasmtime"
+        else
+            pass "no wasmtime on aarch64-apple-ios"
+        fi
     fi
 else
     skip "crates/phone does not exist yet (rows 3 and 4)"

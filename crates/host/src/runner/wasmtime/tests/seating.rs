@@ -4,7 +4,6 @@ use std::thread;
 
 fn threaded() -> WasmtimeRunner {
     WasmtimeRunner::with_view_threads(RunnerConfig {
-        signals_based_traps: true,
         cache_dir: None,
         compile_apart: None,
     })

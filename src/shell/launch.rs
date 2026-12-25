@@ -110,12 +110,10 @@ fn booted(
     let (host, inbound) = ducktape_host::start::start(
         ducktape_host::contract::Boot {
             os: os.clone(),
-            // Cranelift, signal-based traps, compiled code kept across
-            // launches under the cache and compiled in a child of this
-            // binary
+            // Cranelift, compiled code kept across launches under the cache
+            // and compiled in a child of this binary
             runner: Arc::new(ducktape_host::runner::WasmtimeRunner::with_view_threads(
                 ducktape_host::contract::RunnerConfig {
-                    signals_based_traps: true,
                     cache_dir: Some(os.dirs().cache.join("view-code")),
                     // Linux: the running binary even once an update
                     // replaced or removed its file

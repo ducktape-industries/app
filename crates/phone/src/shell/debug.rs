@@ -74,7 +74,7 @@ impl Readout {
     }
 
     /// The app's line: its memory now and at its peak, by the figure the
-    /// system keeps (iOS: its footprint; Linux and Android: its resident
+    /// system keeps (iOS: its footprint; Linux: its resident
     /// pages), one figure for both.
     pub fn app(&self, t: Tongue) -> Words {
         let shell = |stage: &str| {

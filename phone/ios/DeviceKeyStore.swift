@@ -11,10 +11,10 @@ import Security
 /// Keychain item, this device only; the seed is opened into this process's memory only to sign, and zeroed after.
 /// With no Secure Enclave (the simulator: see `enclave`) the seed itself is the Keychain item, this device only.
 ///
-/// A key lives as long as the app's container, as Android's does: Keychain items outlive the app, the keyring marks
+/// A key lives as long as the app's container: Keychain items outlive the app, the keyring marks
 /// that name a key's network (the app's Documents) do not. `phone/README.md`, Device keys, has the rule `claim` keeps.
 enum DeviceKeyStore {
-  /// The Enclave key that seals every seed: Android's seal alias.
+  /// The Enclave key that seals every seed.
   private static let sealTag = Data("ducktape:device-key-seal".utf8)
   /// A sealed seed's Keychain service, and a bare seed's (no Secure Enclave).
   private static let sealedService = "industries.ducktape.mobile.device-key.sealed"

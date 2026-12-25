@@ -12,8 +12,7 @@
 # (no keystore, ducktape-home): a signer is whatever implements `Signer`. `keyscheme` adds the impl
 # for every key core's crates hold (`keyscheme::Signer`), the desktop's and the browser's. It is off
 # by default because keyscheme links commonware-cryptography, which links aws-lc-rs on x86_64 and
-# aarch64 whatever its features, and aws-lc-sys does not build with the Android NDK alone; with it
-# off the graph's only TLS provider is ring.
+# aarch64 whatever its features; with it off the graph's only TLS provider is ring.
 
 [package]
 name = "noded-client"
@@ -58,10 +57,6 @@ http = "1"
 hyper-util = { version = "0.1", features = ["client-legacy", "http1", "tokio"] }
 tower-service = "0.3"
 socket2 = "0.6"
-
-[target.'cfg(unix)'.dependencies]
-# a held path (`fs`): std's own file lock refuses on Android before Rust 1.98
-rustix = { version = "1", features = ["fs"] }
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 wasm-bindgen = "0.2"

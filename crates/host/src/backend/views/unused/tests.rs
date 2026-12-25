@@ -48,7 +48,6 @@ impl Device {
 
 fn started(code: &Path) -> WasmtimeRunner {
     WasmtimeRunner::new(RunnerConfig {
-        signals_based_traps: true,
         cache_dir: Some(code.into()),
         compile_apart: None,
     })

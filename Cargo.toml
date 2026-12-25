@@ -46,7 +46,7 @@ ducktape-locale = { path = "crates/locale" }
 
 # --- sdk-line: crates/sdk of ducktape-industries/programs (view-wire, program, ducklink, design, describe). Every crate of that repo here and below sits on ONE rev, and the views this app seats are built at that rev. One built at another wire level runs all the same (J-085: each side reads what the other appended; the host sends a view only the events its level reads), and a failure of it names both wires and the node (`View::failure`). Which rev and why is in `git log -- Cargo.toml`. ---
 abi = { git = "duck://duckpond-725bcad1/forge/core", rev = "47e7b84e86fb4fb24734c94b17a2656eb3ddacb4", package = "abi" }
-# the account key: core's pure ML-DSA-65 (FIPS 204), signer included; it builds wherever noded-client does, Android too
+# the account key: core's pure ML-DSA-65 (FIPS 204), signer included; it builds wherever noded-client does
 mldsa = { git = "duck://duckpond-725bcad1/forge/core", rev = "47e7b84e86fb4fb24734c94b17a2656eb3ddacb4", package = "mldsa", features = ["signer"] }
 view-wire = { git = "duck://duckpond-725bcad1/forge/programs", rev = "06901ec6a70c845503699af27e2bb3d27c6c922f", package = "view-wire" }
 view-abi = { git = "duck://duckpond-725bcad1/forge/programs", rev = "06901ec6a70c845503699af27e2bb3d27c6c922f", package = "view-abi" }
@@ -128,11 +128,8 @@ tokio-tungstenite = { version = "0.24", features = ["rustls-tls-webpki-roots"] }
 # wasmtime — pinned exactly, matching the node's runtime: a program-owned view
 # executes in the same wasm semantics the kernel does.
 wasmtime = "=48.0.7"
-# --- the phone platforms (crates/phone): zed's gpui_platform_ios;
-# longbridge gpui-mobile's Android half, in
-# vendor/gpui-mobile (not on crates.io) ---
+# --- the phone's platform (crates/phone): zed's gpui_platform_ios ---
 gpui_platform_ios = "=0.3.0"
-gpui-pre-mobile = { path = "vendor/gpui-mobile", default-features = false }
 libc = "0.2"
 rpassword = "7"
 
@@ -313,9 +310,9 @@ inherits = "release"
 lto = "fat"
 codegen-units = 1
 
-# What a phone runs (`phone/Makefile`): gpui_platform_ios's ObjC entries and gm's
-# JNI ones have no unwind guard, so a panic aborts with its logged reason
-# instead of unwinding into UIKit or the JVM (wasm-mobile SPEC §13.3).
+# What a phone runs (`phone/Makefile`): gpui_platform_ios's ObjC entries
+# have no unwind guard, so a panic aborts with its logged reason instead of
+# unwinding into UIKit (wasm-mobile SPEC §13.3).
 [profile.phone]
 inherits = "release"
 panic = "abort"

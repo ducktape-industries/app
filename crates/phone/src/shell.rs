@@ -1,8 +1,7 @@
 //! The phone's one window: the host started once per process ([`launch`]),
-//! the window opened over it ([`open_window`]: once on iOS, once per
-//! Activity on Android), what the host hands on acted on (Back, a changed
-//! inset, memory pressure, the consent queue, a link, a notice the OS
-//! showed), and in the gate build the AX door.
+//! the window opened over it ([`open_window`]), what the host hands on
+//! acted on (Back, memory pressure, the consent queue, a link, a notice the
+//! OS showed), and in the gate build the AX door.
 //!
 //! The window draws the join ([`join`]) until the phone is on a network
 //! with an account, then the [`stack`]: a tab root (Home,
@@ -106,9 +105,9 @@ pub const WINDOW: &str = "phone";
 /// simulator's shared loopback.
 pub const DOOR_PORT: u16 = 7777;
 
-/// What the shell keeps for the process: the host's entities, the stack
-/// (an Android Activity made again finds it as it was), the window on
-/// screen, and the links the OS handed over before there was one.
+/// What the shell keeps for the process: the host's entities, the stack,
+/// the window on screen, and the links the OS handed over before there was
+/// one.
 struct Phone {
     shared: Shared,
     stack: Entity<Stack>,
@@ -132,10 +131,8 @@ impl Global for Phone {}
 pub fn launch(os: Arc<dyn OsServices>, cx: &mut App) {
     // first, as the desktop's `main` has it: `DUCKTAPE_PERF=1` in the
     // launch's environment turns the counters on (iOS:
-    // `SIMCTL_CHILD_DUCKTAPE_PERF=1 xcrun simctl launch`; Android has no
-    // launch environment, so `MainActivity` makes one of the
-    // `-e DUCKTAPE_PERF 1` extra), and the sampler reads the OS facts, so
-    // they are installed first (the instance `start` installs again)
+    // `SIMCTL_CHILD_DUCKTAPE_PERF=1 xcrun simctl launch`), and
+    // the sampler reads the OS facts, so they are installed first (the instance `start` installs again)
     ducktape_host::perf::start();
     gpui_kit::init(cx);
     let faces = ducktape_host::fonts::BUNDLED_FACES
@@ -516,9 +513,8 @@ fn opened(handle: AnyWindowHandle, root: &Entity<Root>, cx: &mut App) {
     follow_door(cx);
 }
 
-/// What the host hands on rather than consumes: Back walks the window (and
-/// past its last screen, the OS's own); a changed inset redraws; memory
-/// pressure lets go of every program not on the stack (SPEC §7.5).
+/// What the host hands on rather than consumes: Back walks the window;
+/// memory pressure lets go of every program not on the stack (SPEC §7.5).
 fn handed_on(signal: Signal, cx: &mut App) {
     match signal {
         Signal::MemoryWarning => {
@@ -576,11 +572,6 @@ fn handed_on(signal: Signal, cx: &mut App) {
                     .ok();
             }
         }
-        Signal::InsetsChanged => {
-            if let Some(root) = root(cx) {
-                root.update(cx, |_, cx| cx.notify());
-            }
-        }
         Signal::Lifecycle(phase) => {
             let session = cx.global::<Phone>().shared.session.clone();
             session.update(cx, |session, cx| session.lifecycle(phase, cx));
@@ -590,10 +581,10 @@ fn handed_on(signal: Signal, cx: &mut App) {
     }
 }
 
-/// Every seat of a program no longer open let go now, drawn or not: an
-/// Android trim in the background comes with no surface, so no draw would
-/// (SPEC §7.5). The seats that stay are kept where they are; the next draw
-/// places them again.
+/// Every seat of a program no longer open let go now, drawn or not: memory
+/// runs short in the background too, where no draw comes.
+/// The seats that stay are kept where they are; the next draw places them
+/// again.
 fn let_go_closed(stack: &Entity<Stack>, seats: &Entity<Seats>, cx: &mut App) {
     let kept = stack
         .read(cx)
@@ -779,8 +770,7 @@ enum BackMoves {
 }
 
 /// How far a tab's swipe settles once let go: as UIKit's pop, so it keeps
-/// the finger's speed (`Curve::thrown`), on Android too, whose pager
-/// (`ViewPager`) carries the fling into its settle as well.
+/// the finger's speed (`Curve::thrown`).
 const PAGER: motion::Motion = motion::IOS.push;
 
 /// The tab roots moving sideways at a tab root ([`Root::drag`]).
@@ -1000,8 +990,7 @@ impl Root {
                     cx.notify();
                 }
             }),
-            // the keyboard for the filter: gm is told, gpui_platform_ios raises it
-            // with the focused field itself (`OsServices::soft_keyboard`)
+            // the keyboard for the filter (`OsServices::soft_keyboard`)
             cx.on_focus(&focus, window, |_, window, cx| {
                 let up = SoftKeyboard::Show(Default::default());
                 ducktape_host::contract::os().soft_keyboard(window, up);
@@ -1886,14 +1875,13 @@ impl Root {
         cx.notify();
     }
 
-    /// Back (Android's button, iOS's edge): on the join, the account step
-    /// walks back on Android, the code to the name, the name to the address
-    /// (iOS's swipe does nothing there), and the address is the OS's own;
-    /// else the consent
-    /// sheet's ask is refused, an alert dismissed, a sheet closed, the
+    /// Back (the edge swipe, VoiceOver's scrub, a title row's `←`): on the
+    /// join, the account step walks back, the code to the name, the name to
+    /// the address (iOS's swipe does nothing there), and the address leads
+    /// nowhere; else the consent sheet's ask is refused, an alert dismissed, a sheet closed, the
     /// shell's page on top popped, each first; else the view on top, or the
     /// main view on its own root, goes back inside itself when its last frame's root asks to hear it; else the
-    /// stack pops; at Home, the OS's own (SPEC §7.6). A drag under way
+    /// stack pops; at Home nothing does (SPEC §7.6). A drag under way
     /// that this Back does not pop springs back; a view's page under the
     /// finger that the view does not hear it for slides back, and the
     /// tabs' swipe, held or settling, is over.
@@ -1932,10 +1920,7 @@ impl Root {
             return true;
         }
         match join::step(*self.shared.screen.read(cx).get()) {
-            Some(join::Step::Node) => {
-                crate::os::back_at_root();
-                return false;
-            }
+            Some(join::Step::Node) => return false,
             // iOS's Back is only the swipe, which the account step refuses
             // as Expo's code does (`gestureEnabled: false`): its way out is
             // its own Back button
@@ -1974,8 +1959,7 @@ impl Root {
         });
         let went = !matches!(popped, Popped::Nothing);
         match popped {
-            Popped::Nothing => crate::os::back_at_root(),
-            Popped::Screen => {}
+            Popped::Nothing | Popped::Screen => {}
             Popped::Place(program, instance, place) => {
                 let network = &self.shared.net.network;
                 let stood = self.stack.read(cx).stood();
@@ -2329,7 +2313,7 @@ impl Root {
             // kernel shows no other
             SeatsEvent::Show(_, _, place) => {
                 if let Some(page) = ducktape_host::render::av::settings_page(*place) {
-                    crate::os::open_settings(page, cx);
+                    ducktape_host::contract::open_web_page(page, cx);
                 }
             }
             SeatsEvent::Seated(program) => {

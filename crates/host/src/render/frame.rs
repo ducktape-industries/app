@@ -119,7 +119,7 @@ impl ViewTree {
         let copies = self.copies_over();
         stood.extend(self.kept_within(&copies));
         for path in &stood {
-            self.lets_go(path, cx);
+            self.lets_go(path);
         }
         for id in &turn.focus_ids {
             self.view_focus_targets.remove(id);
@@ -265,12 +265,10 @@ impl ViewTree {
 
     /// Lets go of what is kept at `path` for a node that is not there, or is another kind of node
     /// now.
-    fn lets_go(&mut self, path: &AuthoredPath, cx: &mut App) {
+    fn lets_go(&mut self, path: &AuthoredPath) {
         let node = self.tree.find(path);
         (self.focus_targets).take_if_at(path, |(kind, _)| !takes_focus(node, *kind));
-        if let Some(field) = (self.fields).take_if_at(path, |_| !is_a_field(node)) {
-            field.left(cx);
-        }
+        (self.fields).take_if_at(path, |_| !is_a_field(node));
         let is_a_handle = matches!(node, Some(wire::Node::ResizeHandle { .. }));
         (self.drags).take_if_at(path, |_| !is_a_handle);
         let is_a_sensor = matches!(node, Some(wire::Node::Sensor { .. }));

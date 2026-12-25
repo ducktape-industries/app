@@ -1,16 +1,14 @@
 # ducktape-phone — the phone shell: the blind host core (`crates/host`) in one
 # full-screen window on iOS (zed's `gpui_platform_ios`, our
-# `vendor/gpui-ios`) and Android (longbridge gpui-mobile's host-driven
-# path, our `vendor/gpui-mobile`). It gives the host its
-# `OsServices` (`src/os.rs`, one arm per OS), keeps this device's key in the
+# `vendor/gpui-ios`). It gives the host its
+# `OsServices` (`src/os.rs`), keeps this device's key in the
 # OS key store (`src/key`), and draws the phone's own chrome: the stack, the
 # main screen's seat or its own Home, and the dock (`src/shell`). It names no user program.
 #
-# Built per phone target, never with `--workspace` (feature unification would
+# Built for the phone's target, never with `--workspace` (feature unification would
 # switch on host features a phone must not link): `phone/Makefile`. The
-# library is an rlib here; the launchers take it as a static library (iOS) or
-# a shared one (Android) through `cargo rustc --crate-type`, so a Linux
-# workspace build links neither.
+# library is an rlib here; the launcher takes it as a static library
+# through `cargo rustc --crate-type`, so a Linux workspace build links none.
 
 [package]
 name = "ducktape-phone"
@@ -115,24 +113,6 @@ ducktape-av = { path = "../av", features = ["scan"] }
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-pre", "component"] }
 ducktape-host = { path = "../host", default-features = false, features = ["ui"] }
-
-[target.'cfg(target_os = "android")'.dependencies]
-# `device_info`: the model and the system's version App settings names
-# (`os::android::phone`), read from the properties Android's `Build` reads
-gpui-pre-mobile = { workspace = true, features = ["device_info"] }
-# gpui-mobile's own JNI and NDK versions: one of each in the graph
-jni = "0.22"
-# gm's NativeActivity glue, which names `android_main` (os/android/jni.rs)
-android-activity = "0.6"
-tracing = { workspace = true, features = ["log-always"] }
-ndk = { version = "0.9", features = ["nativewindow"] }
-# the camera and the microphone (the host's `av`); the glue hands av how
-# the Activity asks for a permission, and `ndk-context` the app's Context,
-# which av's JNI calls and cpal's AAudio host read
-ducktape-host = { path = "../host", features = ["av", "web"] }
-# the web pieces' pages, in WebViews (`os/android/pages.rs`, `Pages.kt`)
-ducktape-web = { path = "../web", features = ["native"] }
-ndk-context = "0.1"
 
 [dev-dependencies]
 # a sealed letter as a network sends it (`ringing`)

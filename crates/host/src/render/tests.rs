@@ -322,7 +322,6 @@ mod code;
 mod consumed_keys;
 mod detents;
 mod dialog_focus;
-mod edit_menu;
 mod element_cost;
 mod embedded;
 #[cfg(target_os = "linux")]
@@ -382,6 +381,7 @@ mod snap;
 mod stays;
 mod stood;
 mod title_row;
+mod touch_editing;
 mod uniform_list;
 mod variable_list;
 

@@ -27,20 +27,6 @@ pub(crate) fn opened(items: &dyn Items, carried: &str, languages: &str) -> Woken
     named_here(block_on(wake::opened(items, carried, languages)))
 }
 
-/// What a push says, a notice's words read from its network while the caller waits, which a network
-/// that does not answer makes long: what `opened` says is shown by then.
-#[cfg(any(target_os = "android", test))]
-pub(crate) fn woken(items: &dyn Items, carried: &str, languages: &str) -> Woken {
-    let read = waited(wake::woken(items, carried, languages));
-    match read {
-        Ok(woken) => named_here(woken),
-        Err(error) => {
-            tracing::error!(target: "ducktape::phone", %error, "a push was read with no network");
-            opened(items, carried, languages)
-        }
-    }
-}
-
 /// The end of a notice this phone bannered itself names that banner too.
 fn named_here(mut woken: Woken) -> Woken {
     if woken.kind == Kind::Over {
@@ -82,7 +68,7 @@ pub(crate) fn over(items: &dyn Items, id: &str) -> bool {
 }
 
 /// The ring `id` rings here no more: nothing waits for its end.
-#[cfg(any(target_os = "ios", target_os = "android"))]
+#[cfg(target_os = "ios")]
 pub(crate) fn settled(id: &str) {
     followed().remove(id);
 }
@@ -150,7 +136,7 @@ fn leaves() -> std::sync::MutexGuard<'static, BTreeMap<String, String>> {
 
 /// The ring `id` answered on this phone: its link opens once its network gave it. `failed` hears why
 /// nothing opens.
-#[cfg(any(target_os = "ios", target_os = "android"))]
+#[cfg(target_os = "ios")]
 pub(crate) fn answer(id: String, failed: impl FnOnce() + Send + 'static) {
     use ducktape_host::locale::Tongue;
     std::thread::spawn(move || match answered(&*crate::device::items(), &id) {
@@ -241,40 +227,42 @@ mod tests {
     }
 
     #[test]
-    fn both_launchers_hear_a_ring_its_end_and_a_push_that_does_not_read() {
+    fn a_launcher_hears_a_ring_its_end_and_a_push_that_does_not_read() {
         use push_contract::What;
         let items = enrolled();
-        let by = Some("ada".to_owned());
-        for heard in [opened, woken] {
-            let ring = handed(heard(
-                &items,
-                &letter(43, What::Ring { by: by.clone() }),
-                "ko-KR,en",
-            ));
+        let ring = handed(opened(
+            &items,
+            &letter(
+                43,
+                What::Ring {
+                    by: Some("ada".to_owned()),
+                },
+            ),
+            "ko-KR,en",
+        ));
+        assert_eq!(
+            (&ring["kind"], &ring["title"]),
+            (&"ring".into(), &"ada".into())
+        );
+        assert_eq!(ring["id"], "net#00000001/43");
+        let end = handed(opened(&items, &letter(44, What::Over { added: 43 }), "en"));
+        assert_eq!((&end["kind"], &end["id"]), (&"over".into(), &ring["id"]));
+        for unread in [letter(43, What::Notice), carried(&[250, 1])] {
+            let shown = handed(opened(&items, &unread, "ko-KR,en"));
             assert_eq!(
-                (&ring["kind"], &ring["title"]),
-                (&"ring".into(), &"ada".into())
+                (&shown["kind"], &shown["title"]),
+                (&"unread".into(), &"net".into())
             );
-            assert_eq!(ring["id"], "net#00000001/43");
-            let end = handed(heard(&items, &letter(44, What::Over { added: 43 }), "en"));
-            assert_eq!((&end["kind"], &end["id"]), (&"over".into(), &ring["id"]));
-            for unread in [letter(43, What::Notice), carried(&[250, 1])] {
-                let shown = handed(heard(&items, &unread, "ko-KR,en"));
-                assert_eq!(
-                    (&shown["kind"], &shown["title"]),
-                    (&"unread".into(), &"net".into())
-                );
-                assert_eq!(
-                    shown["body"],
-                    "새 알림이 왔습니다. Ducktape를 열어 확인하세요."
-                );
-            }
-            let nobodys = handed(heard(&items, "not a letter", "en"));
             assert_eq!(
-                (&nobodys["kind"], &nobodys["chain"]),
-                (&"unread".into(), &"".into())
+                shown["body"],
+                "새 알림이 왔습니다. Ducktape를 열어 확인하세요."
             );
         }
+        let nobodys = handed(opened(&items, "not a letter", "en"));
+        assert_eq!(
+            (&nobodys["kind"], &nobodys["chain"]),
+            (&"unread".into(), &"".into())
+        );
     }
 
     #[test]

@@ -92,10 +92,6 @@ impl Engine for Pages {
         // SAFETY: a Swift `@_cdecl` entry copying the C string, any thread.
         unsafe { ducktape_pages_steer(page, socket, kind, text.as_ptr()) }
     }
-
-    fn reads_duck_pages(&self) -> bool {
-        true
-    }
 }
 
 #[unsafe(no_mangle)]

@@ -2,7 +2,7 @@
 
 The meter pass: a view's wasm rewritten so it carries its own bounds.
 
-Wasmtime (the desktop and Android) counts a view's fuel, yields out of a
+Wasmtime (the desktop) counts a view's fuel, yields out of a
 call each time a slice of it is used, and bounds the view's memory at run
 time: the `memory.view_bytes` budget (`ViewLimits`: linear memory plus 8
 bytes per table element). JavaScriptCore (iOS) and a page's own

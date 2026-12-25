@@ -1,11 +1,7 @@
-# The phone builds (wasm-mobile SPEC §11.2). `crates/phone` is built per
-# phone target, never with `--workspace`, and as the library each launcher
-# takes: a shared one for the Android Activity, a static one for the iOS app.
+# The phone builds (wasm-mobile SPEC §11.2). `crates/phone` is built for
+# the phone's target, never with `--workspace`, and as the static library the
+# iOS app takes.
 #
-#   make android            the APK, x86_64 (the emulator); ANDROID_ABI=arm64-v8a for a phone
-#   make android-run        installs it and starts it (adb's one device)
-#   make android-check      the Kotlin compile alone (compileDebugKotlin, no Rust, no NDK); GRADLE_FLAGS=--offline as the gate runs it
-#   make android-store-test the Kotlin device key store run against a Keystore its test plays (on Linux; java and kotlinc on PATH, TINK=<the tink-android jar>)
 #   make ios-sim            the simulator app (on a Mac)
 #   make ios-check          the Swift type-checked alone against Phone.h: the app and its extensions (on a Mac; no Rust, no XcodeGen, no simulator)
 #   make ios-store-test     the device key store run against a Keychain its test plays (on a Mac; no Rust, no XcodeGen, no simulator)
@@ -18,12 +14,6 @@ ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/..)
 export CARGO_TARGET_DIR ?= $(ROOT)/target
 FEATURES ?=
 CARGO_FEATURES := $(if $(FEATURES),--features $(FEATURES))
-
-ANDROID_ABI ?= x86_64
-ANDROID_TRIPLE_x86_64 := x86_64-linux-android
-ANDROID_TRIPLE_arm64-v8a := aarch64-linux-android
-ANDROID_OUT := $(ROOT)/phone/android/app/build/rust
-APK := $(ROOT)/phone/android/app/build/outputs/apk/debug/app-debug.apk
 
 IOS_OUT := $(ROOT)/phone/ios/build/rust
 # rustc's `note: native-static-libs:` line, as the xcconfig the project
@@ -46,36 +36,7 @@ BUILD ?= 1
 
 IOS_SIM_PLATFORM = $$(xcrun --sdk iphonesimulator --show-sdk-platform-path)
 
-.PHONY: android android-run android-check android-store-test ios-sim ios-check ios-store-test ios-archive
-
-android:
-	cd $(ROOT) && cargo ndk -t $(ANDROID_ABI) -P 26 rustc -p ducktape-phone --lib --profile phone $(CARGO_FEATURES) --crate-type cdylib
-	mkdir -p $(ANDROID_OUT)/jniLibs/$(ANDROID_ABI) $(ANDROID_OUT)/assets/fonts
-	cp $(CARGO_TARGET_DIR)/$(ANDROID_TRIPLE_$(ANDROID_ABI))/phone/libducktape_phone.so $(ANDROID_OUT)/jniLibs/$(ANDROID_ABI)/
-	# gm reads the colour emoji face from the APK's assets
-	cp $(ROOT)/assets/fonts/NotoColorEmoji.ttf $(ANDROID_OUT)/assets/fonts/
-	# the quack every notice plays (Ring.kt)
-	mkdir -p $(ANDROID_OUT)/res/raw
-	cp $(ROOT)/assets/sounds/quack.wav $(ANDROID_OUT)/res/raw/
-	cd $(ROOT)/phone/android && ./gradlew --quiet assembleDebug
-
-android-check:
-	cd $(ROOT)/phone/android && ./gradlew --quiet $(GRADLE_FLAGS) :app:compileDebugKotlin
-
-ANDROID_STORE_TEST := $(ANDROID_OUT)/store-test
-android-store-test:
-	mkdir -p $(ANDROID_STORE_TEST)
-	echo 'void Java_industries_ducktape_devicekey_DeviceKeyStore_attach(void *env, void *store) {}' \
-		| cc -shared -fPIC -o $(ANDROID_STORE_TEST)/libducktape_phone.so -x c -
-	cd $(ROOT)/phone/android && kotlinc -include-runtime -classpath $(TINK) -d $(ANDROID_STORE_TEST)/test.jar \
-		app/src/main/java/industries/ducktape/devicekey/DeviceKeyStore.kt DeviceKeyStoreTest
-	java -Djava.library.path=$(ANDROID_STORE_TEST) -Djava.io.tmpdir=$(ANDROID_STORE_TEST) -classpath $(ANDROID_STORE_TEST)/test.jar:$(TINK) \
-		industries.ducktape.devicekey.test.MainKt
-
-android-run: android
-	adb install -r $(APK)
-	adb shell am force-stop industries.ducktape.mobile
-	adb shell am start -n industries.ducktape.mobile/.MainActivity
+.PHONY: ios-sim ios-check ios-store-test ios-archive
 
 # The static library, the frameworks rustc says it needs (an xcconfig the
 # XcodeGen project reads), the project, the app. On the shared Mac: four jobs.

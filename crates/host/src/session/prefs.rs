@@ -502,11 +502,8 @@ mod tests {
         for body in DYNAMIC_TYPE_BODY {
             assert_eq!(points(body as f32 / 17.), body, "iOS's own steps");
         }
-        let gnome_and_android = [0.85, 1., 1.15, 1.25, 1.3, 1.5, 1.8, 2.];
-        assert_eq!(
-            gnome_and_android.map(points),
-            [14, 17, 19, 21, 23, 28, 33, 33]
-        );
+        let gnome = [0.85, 1., 1.15, 1.25, 1.3, 1.5, 1.8, 2.];
+        assert_eq!(gnome.map(points), [14, 17, 19, 21, 23, 28, 33, 33]);
         assert_eq!((points(0.1), points(9.)), (14, 53));
     }
 

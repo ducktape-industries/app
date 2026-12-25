@@ -178,6 +178,5 @@ Someone who told their computer or phone once that they need larger letters, les
 |---|---|---|---|
 | macOS | nothing: Apple keeps Accessibility › Display › Text size to its own apps | Accessibility › Display › Reduce motion | Accessibility › Display › Increase contrast |
 | iOS | Dynamic Type, its larger accessibility sizes too | Accessibility › Motion › Reduce Motion | Accessibility › Display & Text Size › Increase Contrast |
-| Android | Font size | Accessibility › Remove animations | High contrast text, or, from Android 14, a contrast above the standard one |
 | Linux | Wayland: the settings portal's `text-scaling-factor`. X11: nothing more, since the desktop already draws the whole window larger by it | the settings portal's `reduced-motion`; with a portal from before it, GNOME's Animation Effects | the settings portal's `contrast` |
 | A browser | the browser's own font size, apart from the page's zoom | `prefers-reduced-motion: reduce` | `prefers-contrast: more` |

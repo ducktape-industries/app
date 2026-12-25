@@ -4,11 +4,8 @@
 //! and Account), the programs pushed over it, and every program opened since, each in its
 //! one seat, kept warm where it was left. Tabs show on the roots only; a
 //! pushed program fills the screen.
-//! The shape is gpui-mobile's example router (`is_tab_root`, a history
-//! pushed by `navigate_to`, `example/src/screens/mod.rs:132,191,288`).
 //!
-//! It lives as long as the process, not the window: an Android Activity
-//! made again finds the stack and the seats as they were (SPEC §7.5).
+//! It lives as long as the process, not the window.
 
 use ducktape_host::history::{Ahead, Arrival, History, Return, Stood};
 use ducktape_host::render::Uncovers;

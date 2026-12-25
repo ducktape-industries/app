@@ -47,7 +47,7 @@ blob is successfully held. no local."
   as jobs that run at once: `lint.toml`'s `gates` and `wasm` on any slot labelled `check`, and `gates.toml`'s `unit`,
   `host-features` and `wasm` on the fastest machines' slots, labelled `merge` (README.md). No change
   waits on a Mac: Mac-only code (macOS and iOS) is built on `main` by the stable release's macOS build
-  (`ops/release-macos.sh`) and the TestFlight archive (`ops/testflight-archive.sh`). Android's Rust is checked by no job: its C dependencies need the NDK, which no runner holds.
+  (`ops/release-macos.sh`) and the TestFlight archive (`ops/testflight-archive.sh`).
   It does not clone tools or invoke a shared execution wrapper.
   A failed check is read on forge: one in the merge line takes the change out of the line, told in the change's room. No check posts its outcome to a chat room; the one post a workflow makes is a stable release's notes, asked of the signer (below).
   No job states a time limit: a check ends when its run passes, fails or is lost.

@@ -243,7 +243,7 @@ fn refused(
     };
     let way_on = match page {
         Some(page) => pressed("scan/settings", t.says("Open settings", "폰 설정 열기"))
-            .on_press(move |_, _, cx| crate::os::open_settings(page, cx)),
+            .on_press(move |_, _, cx| ducktape_host::contract::open_web_page(page, cx)),
         None => pressed("scan/again", t.says("Try again", "다시 시도"))
             .on_press(cx.listener(|this, _, _, cx| this.try_again(cx))),
     };

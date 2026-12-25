@@ -81,7 +81,6 @@ mod app {
         WINDOW.with(|kept| *kept.borrow_mut() = Some(window));
         let caches = std::env::temp_dir().join("view-code");
         let runner = match JscRunner::new(RunnerConfig {
-            signals_based_traps: false,
             cache_dir: Some(caches),
             compile_apart: None,
         }) {

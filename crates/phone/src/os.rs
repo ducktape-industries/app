@@ -1,17 +1,13 @@
 //! What a phone gives the host core (`contract::OsServices`), and the one
-//! place the phone shell names an OS: an arm per phone, the shape of gpui's
-//! `current_platform`. Each arm is also where its launcher enters: the C ABI
-//! `main` the iOS launcher calls ([`ios`]), the JNI entries of the Android
-//! Activity ([`android`]).
+//! place the phone shell names an OS. The arm of an OS is also where its
+//! launcher enters: the C ABI `main` the iOS launcher calls ([`ios`]).
 //!
 //! Directories are the app container's, handed in by the launcher (as the
 //! Expo core takes its `data_dir`); keys are the Expo build's ([`crate::key`]);
 //! banners are the OS's own while the app is in front ([`PhoneBanners`]); no
 //! node runs here, so no invite is minted.
 
-#[cfg(target_os = "android")]
-pub mod android;
-#[cfg(any(target_os = "ios", target_os = "android", test))]
+#[cfg(any(target_os = "ios", test))]
 mod keeps;
 #[cfg(any(target_os = "ios", test))]
 mod sheets;
@@ -111,8 +107,8 @@ use ducktape_host::backend::Appearance;
 use ducktape_host::backend::app_log::{self, Launches};
 #[cfg(not(target_arch = "wasm32"))]
 use ducktape_host::contract::{
-    Banners, EditMenu, KeyKind, KeyRefusal, KeyStorage, Limits, MintInvite, Minted, NetworkKeys,
-    OsFacts, OsServices, Preload, RunnerConfig, Secrets, SoftKeyboard, TextFrame, ViewRunner,
+    Banners, KeyKind, KeyRefusal, KeyStorage, Limits, MintInvite, Minted, NetworkKeys, OsFacts,
+    OsServices, Preload, RunnerConfig, Secrets, SoftKeyboard, TextFrame, ViewRunner,
 };
 use ducktape_host::contract::{Dirs, Inbound, Signal};
 use ducktape_host::locale::Phrase;
@@ -122,8 +118,8 @@ use ducktape_host::runtime::notify::Notice;
 #[cfg(not(target_arch = "wasm32"))]
 use ducktape_host::runtime::notify::{Click, NoticeKind};
 #[cfg(not(target_arch = "wasm32"))]
-use gpui_kit::WindowInsets;
-use gpui_kit::{App, AppLifecyclePhase, Context, Subscription, Window};
+use gpui_kit::{App, WindowInsets};
+use gpui_kit::{AppLifecyclePhase, Context, Subscription, Window};
 use std::collections::HashSet;
 use std::path::Path;
 #[cfg(not(target_arch = "wasm32"))]
@@ -158,7 +154,7 @@ fn rung() -> std::sync::MutexGuard<'static, std::collections::BTreeSet<String>> 
 }
 
 /// A push rings `id` on this phone: this phone's own banner of it goes.
-#[cfg(any(target_os = "ios", target_os = "android", test))]
+#[cfg(any(target_os = "ios", test))]
 pub(crate) fn rings(id: &str) {
     let mut rung = rung();
     rung.insert(id.to_owned());
@@ -168,7 +164,7 @@ pub(crate) fn rings(id: &str) {
 }
 
 /// The ring `id` is over.
-#[cfg(any(target_os = "ios", target_os = "android", test))]
+#[cfg(any(target_os = "ios", test))]
 pub(crate) fn rang(id: &str) {
     rung().remove(id);
 }
@@ -185,7 +181,7 @@ fn bannered(id: &str, tag: &str, show: impl FnOnce() -> bool) -> bool {
 }
 
 /// The tag of this phone's own banner of the notice the push `id` told, once it is taken down.
-#[cfg(any(target_os = "ios", target_os = "android", test))]
+#[cfg(any(target_os = "ios", test))]
 pub(crate) fn left_to_our_banner(id: &str) -> Option<String> {
     LEFT_TO_OURS
         .lock()
@@ -212,7 +208,7 @@ pub fn send(signal: Signal) {
 /// A launcher's word on two fingers: `phase` 0 as they start, 1 as they
 /// move, 2 as they let go, 3 when the OS took them back.
 #[cfg_attr(
-    not(any(target_os = "ios", target_os = "android")),
+    not(target_os = "ios"),
     allow(dead_code, reason = "only a phone's launcher calls it")
 )]
 pub(crate) fn pinch(x: f32, y: f32, delta: f32, phase: u8) {
@@ -247,7 +243,7 @@ fn in_hand() -> String {
 }
 
 #[cfg_attr(
-    not(any(target_os = "ios", target_os = "android")),
+    not(target_os = "ios"),
     expect(dead_code, reason = "only a phone's lifecycle calls it")
 )]
 fn lifecycle(phase: AppLifecyclePhase) {
@@ -291,7 +287,7 @@ fn said() -> &'static (
 }
 
 /// Hands the shell what failed, to say to the person ([`sentences`]). Any thread.
-#[cfg(any(target_os = "ios", target_os = "android"))]
+#[cfg(target_os = "ios")]
 pub(crate) fn say(sentence: Phrase) {
     if let Err(error) = said().0.try_send(sentence) {
         tracing::error!(target: "ducktape::phone", %error, "a sentence for the person was lost");
@@ -302,8 +298,8 @@ pub(crate) fn sentences() -> async_channel::Receiver<Phrase> {
     said().1.clone()
 }
 
-/// A program's notice the OS showed (`App.swift`'s `Ring`, `Ring.kt`), as
-/// its push said it (`wake::Woken`, every value a string). This phone's own
+/// A program's notice the OS showed (`App.swift`'s `Ring`), as its
+/// push said it (`wake::Woken`, every value a string). This phone's own
 /// banner carries the same ([`banner_payload`]), and `at`, its row's time.
 #[derive(Clone, Debug, PartialEq)]
 pub struct OsNotice {
@@ -407,12 +403,10 @@ pub fn withdraw_notices(chain: &str, tags: &[String]) {
             let of_the_chain = id.rsplit_once('/').is_some_and(|(of, _)| of == chain);
             !(of_the_chain && gone.contains(held.as_str()))
         });
-    #[cfg(any(target_os = "ios", target_os = "android"))]
+    #[cfg(target_os = "ios")]
     let listed = serde_json::to_string(tags).unwrap_or_default();
     #[cfg(target_os = "ios")]
     ios::ffi::withdraw_notices(chain, &listed);
-    #[cfg(target_os = "android")]
-    android::jni::withdraw_notices(chain, &listed);
     #[cfg(test)]
     WITHDRAWN.with(|withdrawn| {
         withdrawn
@@ -428,9 +422,7 @@ pub(crate) fn show(woken: &wake::Woken) {
     let payload = serde_json::to_string(woken).unwrap_or_default();
     #[cfg(target_os = "ios")]
     ios::ffi::show(&payload);
-    #[cfg(target_os = "android")]
-    android::jni::show(&payload);
-    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    #[cfg(not(target_os = "ios"))]
     tracing::debug!(target: "ducktape::phone", payload, "a push read again");
 }
 
@@ -506,7 +498,7 @@ static ALERTS: Mutex<push::Allowed> = Mutex::new(push::Allowed::Yes);
 /// What the OS says of whether the person lets this app's notices show: 1 yes, 0 nobody asked yet, else no.
 /// The launcher tells it at launch and each time the app comes back in front; the registrar is woken when it
 /// moved.
-#[cfg(any(target_os = "ios", target_os = "android"))]
+#[cfg(target_os = "ios")]
 pub(crate) fn alerts_are(said: i32) {
     let allowed = match said {
         0 => push::Allowed::Unasked,
@@ -533,13 +525,10 @@ pub(crate) fn alerts() -> push::Allowed {
 pub(crate) fn allow_notices() {
     #[cfg(target_os = "ios")]
     ios::ffi::allow_notices();
-    #[cfg(target_os = "android")]
-    android::jni::allow_notices();
 }
 
 /// Which of Apple's servers this build's APNs tokens belong to
-/// (`production` or `sandbox`); an Android build's tokens have no such
-/// side, and the registrar sends none for them.
+/// (`production` or `sandbox`).
 pub fn push_environment() -> &'static str {
     #[cfg(target_os = "ios")]
     {
@@ -562,9 +551,8 @@ pub(crate) fn links_to_open() -> async_channel::Receiver<String> {
 }
 
 /// The host's directories inside the app container: `documents` is the
-/// directory the OS keeps and backs up (iOS `Documents`, Android
-/// `filesDir`), `caches` the one it may purge (iOS `Library/Caches`, Android
-/// `cacheDir`).
+/// directory the OS keeps and backs up (iOS `Documents`), `caches` the one
+/// it may purge (iOS `Library/Caches`).
 ///
 /// `remotes` is pinned to `<documents>/remotes`, where the Expo build kept
 /// its keyrings (mobile `node.rs:156`, `index.ts:15`): the keyring's name is
@@ -586,10 +574,10 @@ pub fn dirs(documents: &Path, caches: &Path) -> Dirs {
 }
 
 #[cfg_attr(
-    not(any(target_os = "ios", target_os = "android")),
+    not(target_os = "ios"),
     expect(dead_code, reason = "only a phone's launcher enters")
 )]
-pub(crate) fn install_log(caches: Option<&Path>, stderr: bool) {
+pub(crate) fn install_log(caches: Option<&Path>) {
     APP_LOG.get_or_init(|| {
         let launches = caches.map(|caches| Launches::in_dir(&caches.join("ducktape")));
         let begun = launches.as_ref().map(Launches::begin).transpose();
@@ -597,7 +585,7 @@ pub(crate) fn install_log(caches: Option<&Path>, stderr: bool) {
             Ok(file) => (file, None),
             Err(error) => (None, Some(error)),
         };
-        app_log::install(file, stderr, None);
+        app_log::install(file, true, None);
         if let Some(error) = unbegun {
             tracing::error!(target: "ducktape::phone", %error, "the app's log could not be begun");
         }
@@ -680,11 +668,7 @@ impl PhoneOs {
             ),
             one_layout: true,
             floats: false,
-            motion: if cfg!(target_os = "android") {
-                motion::ANDROID
-            } else {
-                motion::IOS
-            },
+            motion: motion::IOS,
             os_asks_notices: true,
             feeds_wait_for_screen: true,
         }
@@ -727,9 +711,7 @@ impl ducktape_host::contract::Files for PhoneFiles {
         let done = ducktape_host::files::opening_copies(done);
         #[cfg(target_os = "ios")]
         ios::ffi::pick(multiple, done);
-        #[cfg(target_os = "android")]
-        std::thread::spawn(move || done(android::jni::pick_files(multiple)));
-        #[cfg(not(any(target_os = "ios", target_os = "android")))]
+        #[cfg(not(target_os = "ios"))]
         {
             let _ = multiple;
             done(Err(NO_DIALOGS.into()));
@@ -768,19 +750,7 @@ fn preview_with_the_os(
     {
         ios::ffi::preview(paths, selected, done)
     }
-    #[cfg(target_os = "android")]
-    {
-        let paths = paths.to_vec();
-        let ticket = keeps::KEEPS.hand(done);
-        std::thread::spawn(move || {
-            keeps::KEEPS.answer(
-                ticket,
-                android::jni::preview_files(&paths, selected, ticket),
-            );
-        });
-        Box::new(move || keeps::KEEPS.unkeep(ticket))
-    }
-    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    #[cfg(not(target_os = "ios"))]
     {
         let _ = (paths, selected);
         done(Err(NO_DIALOGS.into()));
@@ -796,20 +766,7 @@ pub(crate) fn keep_with_the_os(
     ios::ffi::keep(path, done)
 }
 
-#[cfg(target_os = "android")]
-pub(crate) fn keep_with_the_os(
-    path: &Path,
-    done: ducktape_host::contract::KeepDone,
-) -> ducktape_host::contract::Unkeep {
-    let path = path.to_path_buf();
-    let ticket = keeps::KEEPS.hand(done);
-    std::thread::spawn(move || {
-        keeps::KEEPS.answer(ticket, android::jni::keep_file(&path, ticket));
-    });
-    Box::new(move || keeps::KEEPS.unkeep(ticket))
-}
-
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(not(target_os = "ios"))]
 pub(crate) fn keep_with_the_os(
     path: &Path,
     done: ducktape_host::contract::KeepDone,
@@ -819,7 +776,7 @@ pub(crate) fn keep_with_the_os(
     Box::new(|| {})
 }
 
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(not(target_os = "ios"))]
 const NO_DIALOGS: &str = "this build of the phone has no launcher to open a file dialog";
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -893,11 +850,7 @@ fn show_banner(payload: &str) -> bool {
     {
         ios::ffi::banner(payload)
     }
-    #[cfg(target_os = "android")]
-    {
-        android::jni::banner(payload)
-    }
-    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    #[cfg(not(target_os = "ios"))]
     {
         let _ = payload;
         #[cfg(test)]
@@ -924,7 +877,7 @@ impl ducktape_host::contract::Videos for Movies {
     }
 }
 
-#[cfg(any(target_os = "ios", target_os = "android"))]
+#[cfg(target_os = "ios")]
 pub(crate) fn on_key_store<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, KeyRefusal> + Send + 'static,
 ) -> rt::Fut<'static, Result<T, KeyRefusal>> {
@@ -938,7 +891,7 @@ pub(crate) fn on_key_store<T: Send + 'static>(
     })
 }
 
-#[cfg(any(target_os = "ios", target_os = "android"))]
+#[cfg(target_os = "ios")]
 fn kept_key(
     keyring: &str,
     kind: KeyKind,
@@ -949,7 +902,7 @@ fn kept_key(
     }
 }
 
-#[cfg(any(target_os = "ios", target_os = "android"))]
+#[cfg(target_os = "ios")]
 fn opened_key(keyring: &str, kind: KeyKind) -> Result<Arc<dyn noded_client::Signer>, KeyRefusal> {
     let key: Arc<dyn noded_client::Signer> = match kind {
         KeyKind::Ed25519 => {
@@ -975,7 +928,7 @@ impl OsServices for PhoneOs {
     }
 
     fn network_keys(&self, keyring: &str) -> rt::Fut<'static, Result<NetworkKeys, KeyRefusal>> {
-        #[cfg(any(target_os = "ios", target_os = "android"))]
+        #[cfg(target_os = "ios")]
         {
             let keyring = keyring.to_owned();
             on_key_store(move || {
@@ -986,7 +939,7 @@ impl OsServices for PhoneOs {
                 })
             })
         }
-        #[cfg(not(any(target_os = "ios", target_os = "android")))]
+        #[cfg(not(target_os = "ios"))]
         {
             let _ = keyring;
             Box::pin(std::future::ready(Err(KeyRefusal::NoStore(
@@ -999,12 +952,12 @@ impl OsServices for PhoneOs {
         &self,
         keyring: &str,
     ) -> rt::Fut<'static, Result<Arc<dyn noded_client::Signer>, KeyRefusal>> {
-        #[cfg(any(target_os = "ios", target_os = "android"))]
+        #[cfg(target_os = "ios")]
         {
             let keyring = keyring.to_owned();
             on_key_store(move || opened_key(&keyring, KeyKind::MlDsa65))
         }
-        #[cfg(not(any(target_os = "ios", target_os = "android")))]
+        #[cfg(not(target_os = "ios"))]
         {
             let _ = keyring;
             Box::pin(std::future::ready(Err(KeyRefusal::NoStore(
@@ -1014,11 +967,11 @@ impl OsServices for PhoneOs {
     }
 
     fn key_storage(&self, keyring: &str, kind: KeyKind) -> Result<KeyStorage, KeyRefusal> {
-        #[cfg(any(target_os = "ios", target_os = "android"))]
+        #[cfg(target_os = "ios")]
         {
             crate::key::storage(keyring, kind).map_err(KeyRefusal::Broken)
         }
-        #[cfg(not(any(target_os = "ios", target_os = "android")))]
+        #[cfg(not(target_os = "ios"))]
         {
             let _ = (keyring, kind);
             Err(KeyRefusal::NoStore(NO_STORE.into()))
@@ -1026,11 +979,11 @@ impl OsServices for PhoneOs {
     }
 
     fn secrets(&self) -> Option<&dyn Secrets> {
-        #[cfg(any(target_os = "ios", target_os = "android"))]
+        #[cfg(target_os = "ios")]
         {
             Some(&crate::key::PhoneSecrets)
         }
-        #[cfg(not(any(target_os = "ios", target_os = "android")))]
+        #[cfg(not(target_os = "ios"))]
         {
             None
         }
@@ -1050,7 +1003,7 @@ impl OsServices for PhoneOs {
         Some(&PhoneFiles)
     }
 
-    #[cfg(any(target_os = "ios", target_os = "android"))]
+    #[cfg(target_os = "ios")]
     fn lend(&self, lent: ducktape_host::contract::Lent) -> rt::Fut<'static, Result<(), Phrase>> {
         let items = crate::device::items();
         Box::pin(async move { push::lend(&*items, lent).await })
@@ -1072,22 +1025,13 @@ impl OsServices for PhoneOs {
     }
 
     fn feels(&self, _haptic: view_wire::methods::Haptic) -> bool {
-        #[cfg(target_os = "android")]
-        {
-            android::jni::plays_haptics()
-        }
-        #[cfg(not(target_os = "android"))]
-        {
-            cfg!(target_os = "ios")
-        }
+        cfg!(target_os = "ios")
     }
 
     fn haptic(&self, haptic: view_wire::methods::Haptic) {
         #[cfg(target_os = "ios")]
         ios::haptics::play(haptic);
-        #[cfg(target_os = "android")]
-        android::jni::play_haptic(haptic);
-        #[cfg(not(any(target_os = "ios", target_os = "android")))]
+        #[cfg(not(target_os = "ios"))]
         let _ = haptic;
     }
 
@@ -1102,11 +1046,7 @@ impl OsServices for PhoneOs {
             let limit = info.phys_footprint + remaining;
             (reaches <= filled && remaining > 0).then_some(limit)
         }
-        #[cfg(target_os = "android")]
-        {
-            mem_total_bytes(&std::fs::read_to_string("/proc/meminfo").ok()?)
-        }
-        #[cfg(not(any(target_os = "ios", target_os = "android")))]
+        #[cfg(not(target_os = "ios"))]
         None
     }
 
@@ -1130,27 +1070,11 @@ impl OsServices for PhoneOs {
         })
     }
 
-    /// gpui_platform_ios answers the safe area and the keyboard itself; gm's host
-    /// path answers neither, so Android's come from the Activity
-    /// ([`android::insets`]).
     fn insets(&self, window: &Window) -> WindowInsets {
-        #[cfg(target_os = "android")]
-        {
-            android::insets(window)
-        }
-        #[cfg(not(target_os = "android"))]
-        {
-            window.insets()
-        }
+        window.insets()
     }
 
     fn soft_keyboard(&self, window: &Window, want: SoftKeyboard) {
-        #[cfg(target_os = "android")]
-        {
-            let _ = window;
-            android::soft_keyboard(want);
-        }
-        #[cfg(not(target_os = "android"))]
         match want {
             SoftKeyboard::Show(keyboard) => {
                 #[cfg(target_os = "ios")]
@@ -1169,21 +1093,10 @@ impl OsServices for PhoneOs {
         let _ = frame;
     }
 
-    fn edit_menu(&self, window: &Window, menu: EditMenu) {
-        #[cfg(target_os = "android")]
-        android::edit_menu(window, menu);
-        #[cfg(not(target_os = "android"))]
-        let _ = window;
-        #[cfg(not(target_os = "android"))]
-        let _ = menu;
-    }
-
     fn open_web_page(&self, url: &str) -> bool {
-        #[cfg(target_os = "android")]
-        return android::jni::open_web_page(url);
         #[cfg(target_os = "ios")]
         return open_in_the_default_browser(url);
-        #[cfg(not(any(target_os = "ios", target_os = "android")))]
+        #[cfg(not(target_os = "ios"))]
         {
             let _ = url;
             false
@@ -1195,8 +1108,6 @@ impl OsServices for PhoneOs {
         KOREAN.store(korean, Ordering::Relaxed);
         #[cfg(target_os = "ios")]
         ios::ffi::speaks(korean);
-        #[cfg(target_os = "android")]
-        android::jni::speaks(korean);
     }
 
     fn tongue(&self) -> ducktape_host::locale::Tongue {
@@ -1226,15 +1137,12 @@ impl OsServices for PhoneOs {
 
 /// What runs the views (`contract::ViewRunner`): JavaScriptCore's page on
 /// iOS, where no process of ours may JIT (`ducktape_host_jsc`); wasmtime
-/// elsewhere, its traps without signals on Android (which make every arm64
-/// guest trap a clean error on libc 0.2.189: SPEC C3, S0-android §A).
-/// Either keeps its code in one folder under the cache. A runner iOS
+/// where the phone's shell is built for this computer. Either keeps its code in one folder under the cache. A runner iOS
 /// cannot make (not on the main thread, which the launch is) stops the
 /// phone with the reason logged.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn runner(dirs: &Dirs) -> Arc<dyn ViewRunner> {
     let config = RunnerConfig {
-        signals_based_traps: !cfg!(target_os = "android"),
         cache_dir: Some(dirs.cache.join("view-code")),
         compile_apart: None,
     };
@@ -1256,47 +1164,7 @@ pub fn runner(dirs: &Dirs) -> Arc<dyn ViewRunner> {
     }
 }
 
-#[cfg(any(target_os = "android", test))]
-mod edit_items {
-    use ducktape_host::contract::EditAction;
-    use gpui_kit::{Bounds, Pixels};
-
-    const ORDER: [EditAction; 4] = [
-        EditAction::Cut,
-        EditAction::Copy,
-        EditAction::Paste,
-        EditAction::SelectAll,
-    ];
-
-    pub(crate) fn codes(offers: &[EditAction]) -> Vec<i32> {
-        offers
-            .iter()
-            .filter_map(|offer| ORDER.iter().position(|item| item == offer))
-            .filter_map(|at| i32::try_from(at).ok())
-            .collect()
-    }
-
-    pub(crate) fn picked(code: i32) -> Option<EditAction> {
-        usize::try_from(code)
-            .ok()
-            .and_then(|at| ORDER.get(at))
-            .copied()
-    }
-
-    pub(crate) fn pixels(at: Bounds<Pixels>, scale: f32) -> [i32; 4] {
-        let edge = |points: Pixels, round: fn(f64) -> f64| {
-            round(f64::from(points) * f64::from(scale)) as i32
-        };
-        [
-            edge(at.left(), f64::floor),
-            edge(at.top(), f64::floor),
-            edge(at.right(), f64::ceil),
-            edge(at.bottom(), f64::ceil),
-        ]
-    }
-}
-
-#[cfg(not(any(target_os = "ios", target_os = "android", target_arch = "wasm32")))]
+#[cfg(not(any(target_os = "ios", target_arch = "wasm32")))]
 const NO_STORE: ducktape_host::locale::Both<&'static str> = ducktape_host::locale::Both::new(
     "This build runs on no phone, so it has no key store.",
     "이 빌드는 휴대폰에서 도는 것이 아니라 키 저장소가 없습니다.",
@@ -1304,7 +1172,7 @@ const NO_STORE: ducktape_host::locale::Both<&'static str> = ducktape_host::local
 
 #[cfg(not(target_arch = "wasm32"))]
 #[cfg_attr(
-    not(any(target_os = "ios", target_os = "android")),
+    not(target_os = "ios"),
     expect(dead_code, reason = "only a phone's launcher enters")
 )]
 pub(crate) fn opened(documents: PathBuf, caches: PathBuf) -> Arc<dyn OsServices> {
@@ -1324,14 +1192,12 @@ pub(crate) fn opened(documents: PathBuf, caches: PathBuf) -> Arc<dyn OsServices>
 
 #[cfg(not(target_arch = "wasm32"))]
 #[cfg_attr(
-    not(any(target_os = "ios", target_os = "android")),
+    not(target_os = "ios"),
     expect(dead_code, reason = "only a phone's launcher enters")
 )]
 pub(crate) fn start(os: Arc<dyn OsServices>, cx: &mut App) {
     #[cfg(target_os = "ios")]
     ios::pages::install();
-    #[cfg(target_os = "android")]
-    android::pages::install();
     crate::shell::launch(os, cx);
 }
 
@@ -1351,9 +1217,7 @@ fn client() -> String {
 }
 
 /// Follows the app's place on screen into the host: iOS's own phases and
-/// memory warnings; Android's window activation, which gm drives from the
-/// Activity's resume and pause (its memory warning comes from the Activity,
-/// [`android`]).
+/// memory warnings.
 pub fn follow<T: 'static>(window: &mut Window, cx: &mut Context<T>) -> Vec<Subscription> {
     let _ = &window;
     #[cfg(target_os = "ios")]
@@ -1363,17 +1227,7 @@ pub fn follow<T: 'static>(window: &mut Window, cx: &mut Context<T>) -> Vec<Subsc
             cx.on_memory_warning(|_| send(Signal::MemoryWarning)),
         ]
     }
-    #[cfg(target_os = "android")]
-    {
-        vec![cx.observe_window_activation(window, |_, window, _| {
-            lifecycle(if window.is_window_active() {
-                AppLifecyclePhase::Foreground
-            } else {
-                AppLifecyclePhase::Background
-            })
-        })]
-    }
-    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    #[cfg(not(target_os = "ios"))]
     {
         let _ = cx;
         Vec::new()
@@ -1382,18 +1236,14 @@ pub fn follow<T: 'static>(window: &mut Window, cx: &mut Context<T>) -> Vec<Subsc
 
 /// Keeps the system bars readable over the app's appearance (`dark`: the
 /// one the Account tab chose, or the system's): light content on dark (Expo
-/// `app/_layout.tsx` `<StatusBar style={dark ? 'light' : 'dark'} />`). iOS:
-/// the status bar's style; Android: the status and navigation bars' icons
-/// (`MainActivity.systemBars`; the theme's `values-night` flip follows the
-/// system only).
+/// `app/_layout.tsx` `<StatusBar style={dark ? 'light' : 'dark'} />`): iOS's
+/// status bar's style.
 pub fn system_bars(dark: bool) {
     #[cfg(target_os = "ios")]
     gpui_platform_ios::ios::set_status_bar_style(match dark {
         true => gpui_platform_ios::StatusBarContentStyle::Light,
         false => gpui_platform_ios::StatusBarContentStyle::Dark,
     });
-    #[cfg(target_os = "android")]
-    android::jni::system_bars(dark);
     let _ = dark;
 }
 
@@ -1403,8 +1253,7 @@ pub fn system_bars(dark: bool) {
 /// gpui_platform_ios reads `window.appearance()` from. System leaves them to the
 /// system (`Unspecified`). Called before the theme reads the window, which
 /// under System it must read without an override; a trait change UIKit
-/// lands later is heard as the window's appearance changing. Android draws
-/// its keyboard by the keyboard's own theme: nothing there.
+/// lands later is heard as the window's appearance changing.
 pub fn interface_style(appearance: Appearance) {
     #[cfg(target_os = "ios")]
     {
@@ -1457,8 +1306,7 @@ fn open_in_the_default_browser(url: &str) -> bool {
 /// Mach's `TASK_VM_INFO` `phys_footprint` and `ledger_phys_footprint_peak`,
 /// the figure iOS's memory limit counts and Xcode's memory gauge shows
 /// (dirty and compressed pages, not shared clean ones). Each is `None`
-/// where the kernel's answer does not reach it, and both are elsewhere
-/// (Android's resident figure is the host's, `/proc/self/statm`).
+/// where the kernel's answer does not reach it, and both are elsewhere.
 pub fn footprint_bytes() -> (Option<u64>, Option<u64>) {
     #[cfg(target_os = "ios")]
     {
@@ -1503,88 +1351,34 @@ fn vm_info() -> Option<(mach2::task_info::task_vm_info, usize)> {
         .then_some((info, count as usize * size_of::<natural_t>()))
 }
 
-/// The device's physical memory in bytes, from `/proc/meminfo`'s `MemTotal`.
-#[cfg(any(target_os = "android", test))]
-fn mem_total_bytes(meminfo: &str) -> Option<u64> {
-    let total = meminfo
-        .lines()
-        .find_map(|line| line.strip_prefix("MemTotal:"))?;
-    let kib: u64 = total.trim().strip_suffix("kB")?.trim().parse().ok()?;
-    Some(kib << 10)
-}
-
 /// The system, as a sentence names it ("Light and dark come from iOS's
 /// setting."): Expo `platform.system`.
-pub const SYSTEM: &str = if cfg!(target_os = "android") {
-    "Android"
-} else {
-    "iOS"
-};
+pub const SYSTEM: &str = "iOS";
 
 /// The key store, named where it does not say how it keeps the key: Expo
 /// `platform.keyStore`.
-pub const KEY_STORE: &str = if cfg!(target_os = "android") {
-    "Android Keystore"
-} else {
-    "iOS Keychain"
-};
+pub const KEY_STORE: &str = "iOS Keychain";
 
-/// This phone, as the Account tab names it (Expo `platform.phone`): the model
-/// and the system's version on Android; on iOS, where the Expo build read
-/// no model name, "iPhone" and the system's version (UIKit's
+/// This phone, as the Account tab names it (Expo `platform.phone`): the Expo
+/// build read no model name, so "iPhone" and the system's version (UIKit's
 /// `systemVersion`: major.minor, and the patch when there is one).
 pub fn phone() -> String {
-    #[cfg(target_os = "android")]
-    {
-        android::phone()
-    }
-    #[cfg(not(target_os = "android"))]
-    {
-        #[cfg(target_os = "ios")]
-        let version = {
-            let version = objc2_foundation::NSProcessInfo::processInfo().operatingSystemVersion();
-            match version.patchVersion {
-                0 => format!("{}.{}", version.majorVersion, version.minorVersion),
-                patch => format!("{}.{}.{patch}", version.majorVersion, version.minorVersion),
-            }
-        };
-        #[cfg(not(target_os = "ios"))]
-        let version = "";
-        format!("iPhone · iOS {version}")
-    }
-}
-
-/// Brings up a refused camera's or microphone's settings page
-/// (`render::av::settings_page`): a link the system opens on iOS; on
-/// Android the Activity starts it, gm's platform opening no link (its
-/// `open_url` only logs).
-pub fn open_settings(page: &str, cx: &App) {
-    #[cfg(target_os = "android")]
-    {
-        let _ = cx;
-        android::jni::open_settings(page);
-    }
-    #[cfg(not(target_os = "android"))]
-    ducktape_host::contract::open_web_page(page, cx);
-}
-
-/// What BACK does when the stack has nothing left to pop: Android puts the
-/// app behind the others; iOS has no such gesture.
-pub fn back_at_root() {
-    #[cfg(target_os = "android")]
-    android::jni::move_task_to_back();
+    #[cfg(target_os = "ios")]
+    let version = {
+        let version = objc2_foundation::NSProcessInfo::processInfo().operatingSystemVersion();
+        match version.patchVersion {
+            0 => format!("{}.{}", version.majorVersion, version.minorVersion),
+            patch => format!("{}.{}.{patch}", version.majorVersion, version.minorVersion),
+        }
+    };
+    #[cfg(not(target_os = "ios"))]
+    let version = "";
+    format!("iPhone · iOS {version}")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_device_memory_is_meminfos_total() {
-        let meminfo = "MemTotal:        3884512 kB\nMemFree:          120000 kB\n";
-        assert_eq!(mem_total_bytes(meminfo), Some(3884512 << 10));
-        assert_eq!(mem_total_bytes("MemFree:          120000 kB\n"), None);
-    }
 
     #[test]
     fn a_frame_the_phone_signs_names_the_phone_as_its_client() {
@@ -1631,31 +1425,10 @@ mod tests {
     }
 
     #[test]
-    fn the_activitys_edit_menu_gets_its_items_in_pixels_and_hands_back_each_pick() {
-        use ducktape_host::contract::EditAction;
-        let offers = [EditAction::Copy, EditAction::Paste, EditAction::SelectAll];
-        let codes = edit_items::codes(&offers);
-        assert_eq!(codes, [1, 2, 3], "not MainActivity's EDIT_ITEMS order");
-        let picks: Vec<_> = codes
-            .iter()
-            .filter_map(|code| edit_items::picked(*code))
-            .collect();
-        assert_eq!(picks, offers);
-        assert_eq!(edit_items::codes(&[EditAction::Cut]), [0]);
-        assert_eq!(edit_items::picked(4), None);
-        assert_eq!(edit_items::picked(-1), None);
-        let at = gpui_kit::Bounds::new(
-            gpui_kit::point(gpui_kit::px(10.5), gpui_kit::px(20.)),
-            gpui_kit::size(gpui_kit::px(30.), gpui_kit::px(8.25)),
-        );
-        assert_eq!(edit_items::pixels(at, 2.), [21, 40, 81, 57]);
-    }
-
-    #[test]
     fn push_tokens_are_kept_by_kind() {
         push_token("test-voip", "aa".into());
         push_token("test-voip", "bb".into());
-        push_token("test-fcm", "f".into());
+        push_token("test-alert", "f".into());
         assert_eq!(
             push_tokens().get("test-voip").map(String::as_str),
             Some("bb")
@@ -1663,10 +1436,10 @@ mod tests {
         push_token("test-voip", String::new());
         let taken_back = push_tokens().get("test-voip").cloned();
         assert_eq!(taken_back.as_deref(), Some(""));
-        assert!(push_tokens().contains_key("test-fcm"));
+        assert!(push_tokens().contains_key("test-alert"));
         assert!(push_tokens_moved().try_recv().is_ok());
         assert!(push_tokens_moved().try_recv().is_err());
-        push_token("test-fcm", "f".into());
+        push_token("test-alert", "f".into());
         assert!(
             push_tokens_moved().try_recv().is_err(),
             "an unmoved token woke it"
@@ -1675,9 +1448,9 @@ mod tests {
 
     #[test]
     fn only_a_worded_push_is_a_notice() {
-        let fcm = r#"{"kind":"notice","chain":"c#1","program":"chat","tag":"chat/#general",
+        let worded = r#"{"kind":"notice","chain":"c#1","program":"chat","tag":"chat/#general",
             "title":"ada","body":"hey","link":"duck://c/chat/general/7","group":""}"#;
-        let shown = OsNotice::of(fcm, 5, false, true).expect("a notice");
+        let shown = OsNotice::of(worded, 5, false, true).expect("a notice");
         assert_eq!(
             (
                 shown.notice.chain.as_str(),
@@ -1689,7 +1462,7 @@ mod tests {
         assert_eq!(shown.notice.link, "duck://c/chat/general/7");
         assert!((shown.at, shown.front, shown.opened) == (5, false, true));
         for kind in ["ring", "over", "unread"] {
-            let payload = fcm.replace("\"notice\"", &format!("\"{kind}\""));
+            let payload = worded.replace("\"notice\"", &format!("\"{kind}\""));
             assert_eq!(OsNotice::of(&payload, 5, false, false), None, "{kind}");
         }
         assert_eq!(

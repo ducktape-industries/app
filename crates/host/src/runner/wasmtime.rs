@@ -1,4 +1,4 @@
-//! The wasmtime [`ViewRunner`]: the desktop's and Android's. It compiles a
+//! The wasmtime [`ViewRunner`]: the desktop's. It compiles a
 //! view's code with Cranelift (`prepare`), once `view_meter::accepts` takes it
 //! (the rule the iOS runner applies too, so a view runs on every platform or on
 //! none), finds the compiled module by the code's sha256 while anything holds it, and runs
@@ -76,7 +76,7 @@ struct Compiler {
     engine: Engine,
     dir: Option<CodeDir>,
     settings: u64,
-    apart: Option<(PathBuf, [OsString; 3])>,
+    apart: Option<(PathBuf, [OsString; 2])>,
     making: Mutex<HashMap<[u8; 32], WeakShared<Making>>>,
     turn: Arc<tokio::sync::Mutex<()>>,
 }
@@ -85,9 +85,9 @@ type Made = Result<(Arc<Module>, CodeSource), Failure>;
 type Making = rt::Fut<'static, Made>;
 
 /// The argument that runs this binary as a compile child
-/// ([`compile_child`]), followed by `<signal traps 0|1> <cache dir> <file>
-/// <offset> <len> <sha256>`: the code is the file's `len` bytes from
-/// `offset` on, as the parent checked them (their hex sha256).
+/// ([`compile_child`]), followed by `<cache dir> <file> <offset> <len>
+/// <sha256>`: the code is the file's `len` bytes from `offset` on, as the
+/// parent checked them (their hex sha256).
 pub const COMPILE_APART: &str = "--compile-view";
 
 const CODE_FILE: &str = ".cwasm";
@@ -103,13 +103,12 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 /// The engine every compile and every load runs on: Cranelift at `Speed`,
-/// fuel on, the shell's trap mode. A parent and its compile child build it
-/// alike, so the file one writes is the file the other maps.
-fn engine(signals_based_traps: bool) -> Engine {
+/// fuel on. A parent and its compile child build it alike, so the file one
+/// writes is the file the other maps.
+fn engine() -> Engine {
     let mut wasm = Config::new();
     wasm.cranelift_opt_level(OptLevel::Speed);
     wasm.consume_fuel(true);
-    wasm.signals_based_traps(signals_based_traps);
     wasm.native_unwind_info(false);
     Engine::new(&wasm).expect("wasmtime engine")
 }
@@ -202,16 +201,12 @@ impl WasmtimeRunner {
         Self::running_calls(config, Calls::OnViewThreads)
     }
 
-    /// The [`engine`] in the shell's trap mode, compiled code kept under
-    /// `config.cache_dir` when there is one.
+    /// The [`engine`], compiled code kept under `config.cache_dir` when
+    /// there is one.
     fn running_calls(config: RunnerConfig, calls: Calls) -> Self {
-        let engine = engine(config.signals_based_traps);
-        let traps = OsString::from(match config.signals_based_traps {
-            true => "1",
-            false => "0",
-        });
+        let engine = engine();
         let apart = match (&config.cache_dir, config.compile_apart) {
-            (Some(dir), Some(exe)) => Some((exe, [COMPILE_APART.into(), traps, dir.into()])),
+            (Some(dir), Some(exe)) => Some((exe, [COMPILE_APART.into(), dir.into()])),
             _ => None,
         };
         let settings = settings(&engine);
@@ -1280,8 +1275,7 @@ pub fn compile_child(args: &[OsString]) -> i32 {
             .ok()
     };
     let called = || match args {
-        [traps, dir, file, offset, len, hash] if traps == "0" || traps == "1" => Some((
-            traps == "1",
+        [dir, file, offset, len, hash] => Some((
             dir,
             Path::new(file),
             number(offset)?,
@@ -1290,9 +1284,9 @@ pub fn compile_child(args: &[OsString]) -> i32 {
         )),
         _ => None,
     };
-    let Some((traps, dir, file, offset, len, checked)) = called() else {
+    let Some((dir, file, offset, len, checked)) = called() else {
         eprintln!(
-            "usage: {COMPILE_APART} <signal traps 0|1> <cache dir> <file> <offset> <len> <sha256>, the code the file's len bytes from offset on, as the parent checked them"
+            "usage: {COMPILE_APART} <cache dir> <file> <offset> <len> <sha256>, the code the file's len bytes from offset on, as the parent checked them"
         );
         return 2;
     };
@@ -1305,7 +1299,7 @@ pub fn compile_child(args: &[OsString]) -> i32 {
             return 2;
         }
     };
-    match compile_into(traps, dir.into(), &checked, &code) {
+    match compile_into(dir.into(), &checked, &code) {
         Ok(CodeSource::Disk) => print!("disk"),
         Ok(_) => print!("cold"),
         Err((exit, error)) => {
@@ -1352,16 +1346,10 @@ fn read_at(mut file: &std::fs::File, offset: u64, len: u64) -> std::io::Result<V
     }
 }
 
-/// Compiles `code` (sha256 `hash`) into the file in `dir` a parent with
-/// these `signals_based_traps` maps ([`code_file`]); whether it was there
-/// already.
-fn compile_into(
-    signals_based_traps: bool,
-    dir: PathBuf,
-    hash: &[u8; 32],
-    code: &[u8],
-) -> Result<CodeSource, (i32, String)> {
-    let engine = engine(signals_based_traps);
+/// Compiles `code` (sha256 `hash`) into the file in `dir` a parent maps
+/// ([`code_file`]); whether it was there already.
+fn compile_into(dir: PathBuf, hash: &[u8; 32], code: &[u8]) -> Result<CodeSource, (i32, String)> {
+    let engine = engine();
     let file = code_file(&dir, hash, settings(&engine));
     if mapped(&engine, &file).is_some() {
         return Ok(CodeSource::Disk);
@@ -1422,7 +1410,6 @@ mod tests {
             let code =
                 read_at(&file, 6, code.len() as u64).map_err(|error| (2, error.to_string()))?;
             compile_into(
-                true,
                 dir.path().into(),
                 &sha2::Sha256::digest(&code).into(),
                 &code,
@@ -1438,7 +1425,6 @@ mod tests {
             "{short}"
         );
         let runner = WasmtimeRunner::new(RunnerConfig {
-            signals_based_traps: true,
             cache_dir: Some(dir.path().into()),
             compile_apart: None,
         });
@@ -1456,15 +1442,11 @@ mod tests {
         )
         .expect("parses");
         let table = b".eh_frame";
-        for signals_based_traps in [true, false] {
-            let compiled = engine(signals_based_traps)
-                .precompile_module(&code)
-                .expect("compiles");
-            assert!(
-                !(compiled.windows(table.len())).any(|bytes| bytes == table),
-                "compiled code brings a native unwind table, which every module let go searches whole"
-            );
-        }
+        let compiled = engine().precompile_module(&code).expect("compiles");
+        assert!(
+            !(compiled.windows(table.len())).any(|bytes| bytes == table),
+            "compiled code brings a native unwind table, which every module let go searches whole"
+        );
     }
 
     fn a_view(answers: u32) -> Vec<u8> {
@@ -1480,7 +1462,6 @@ mod tests {
     fn one_code_asked_for_by_many_at_once_is_compiled_once() {
         let dir = tempfile::tempdir().expect("tempdir");
         let runner = WasmtimeRunner::new(RunnerConfig {
-            signals_based_traps: true,
             cache_dir: Some(dir.path().join("view-code")),
             compile_apart: Some(dir.path().join("no-such-binary")),
         });
@@ -1511,7 +1492,6 @@ mod tests {
         use sha2::Digest as _;
         let dir = tempfile::tempdir().expect("tempdir");
         let runner = WasmtimeRunner::new(RunnerConfig {
-            signals_based_traps: true,
             cache_dir: None,
             compile_apart: None,
         });
@@ -1546,7 +1526,6 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let runner = || {
             WasmtimeRunner::new(RunnerConfig {
-                signals_based_traps: true,
                 cache_dir: Some(dir.path().into()),
                 compile_apart: None,
             })
@@ -1579,14 +1558,13 @@ mod tests {
         )
         .expect("parses");
         let hash = [5; 32];
-        let runner = |traps| {
+        let runner = || {
             WasmtimeRunner::new(RunnerConfig {
-                signals_based_traps: traps,
                 cache_dir: Some(dir.path().into()),
                 compile_apart: None,
             })
         };
-        let (here, other) = (runner(true), runner(false));
+        let here = runner();
         let file = code_file(dir.path(), &hash, here.compiler.settings);
         assert_eq!(
             prepared(&here, hash, &code, PAGE).expect("compiles").source,
@@ -1595,21 +1573,18 @@ mod tests {
         assert!(file.exists(), "kept as its own file");
         // a later launch: nothing in memory, the file mapped
         assert_eq!(
-            prepared(&runner(true), hash, &code, PAGE)
-                .expect("maps")
-                .source,
+            prepared(&runner(), hash, &code, PAGE).expect("maps").source,
             CodeSource::Disk
         );
         // another engine's code under this engine's name
-        assert_ne!(here.compiler.settings, other.compiler.settings);
-        let _ = prepared(&other, hash, &code, PAGE).expect("compiles");
-        std::fs::copy(code_file(dir.path(), &hash, other.compiler.settings), &file)
-            .expect("copies");
+        let other = Engine::default();
+        assert_ne!(here.compiler.settings, settings(&other));
+        compile_to(&other, &code, &file).expect("compiles");
         assert!(
             mapped(&here.compiler.engine, &file).is_none(),
             "refused, not run"
         );
-        let again = prepared(&runner(true), hash, &code, PAGE).expect("compiles");
+        let again = prepared(&runner(), hash, &code, PAGE).expect("compiles");
         assert_eq!(again.source, CodeSource::Cold);
         assert!(
             mapped(&here.compiler.engine, &file).is_some(),
@@ -1650,7 +1625,7 @@ mod tests {
     fn code_whose_file_is_refused_says_why() {
         let dir = tempfile::tempdir().expect("tempdir");
         let file = dir.path().join("refused.cwasm");
-        let engine = engine(true);
+        let engine = engine();
         assert_eq!(warned(|| assert!(mapped(&engine, &file).is_none())), "");
         std::fs::write(&file, b"not compiled code").expect("write");
         let said = warned(|| assert!(mapped(&engine, &file).is_none()));
@@ -1668,7 +1643,7 @@ mod tests {
             (func (export "tick") (param i32 i32) (result i64) i64.const 0))"#,
         )
         .expect("parses");
-        let engine = engine(true);
+        let engine = engine();
         let file = code_file(dir.path(), &[6; 32], settings(&engine));
         compile_to(&engine, &code, &file).expect("compiles");
         let kept = std::fs::read(&file).expect("kept");
@@ -1706,7 +1681,6 @@ mod tests {
     #[test]
     fn a_grow_refused_at_the_modules_own_maximum_counts_nothing() {
         let runner = WasmtimeRunner::new(RunnerConfig {
-            signals_based_traps: true,
             cache_dir: None,
             compile_apart: None,
         });
@@ -1761,7 +1735,6 @@ mod tests {
     #[test]
     fn the_runner_takes_what_the_meter_accepts_and_nothing_else() {
         let runner = WasmtimeRunner::new(RunnerConfig {
-            signals_based_traps: true,
             cache_dir: None,
             compile_apart: None,
         });
@@ -1817,7 +1790,6 @@ mod tests {
     #[test]
     fn a_describe_module_is_taken_by_the_meters_rule() {
         let runner = WasmtimeRunner::new(RunnerConfig {
-            signals_based_traps: true,
             cache_dir: None,
             compile_apart: None,
         });
@@ -1850,7 +1822,6 @@ mod tests {
     #[test]
     fn a_kept_module_answers_on_one_instance_and_a_fresh_one_after_a_failed_call() {
         let runner = WasmtimeRunner::new(RunnerConfig {
-            signals_based_traps: true,
             cache_dir: None,
             compile_apart: None,
         });
@@ -1886,7 +1857,6 @@ mod tests {
     #[test]
     fn code_nothing_holds_is_freed() {
         let runner = WasmtimeRunner::new(RunnerConfig {
-            signals_based_traps: true,
             cache_dir: None,
             compile_apart: None,
         });
@@ -1933,7 +1903,6 @@ mod tests {
     #[test]
     fn a_module_without_snapshot_and_restore_seats_and_traps_when_asked() {
         let runner = WasmtimeRunner::new(RunnerConfig {
-            signals_based_traps: true,
             cache_dir: None,
             compile_apart: None,
         });
@@ -1964,7 +1933,6 @@ mod tests {
     #[test]
     fn a_module_carrying_its_notifier_runs_the_entries_its_seat_names() {
         let runner = WasmtimeRunner::new(RunnerConfig {
-            signals_based_traps: true,
             cache_dir: None,
             compile_apart: None,
         });

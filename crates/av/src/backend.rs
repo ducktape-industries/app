@@ -1,7 +1,6 @@
 //! THE SEAM: every call into a capture or playback library, and nothing of
 //! gpui. Cameras through our own capture (V4L2 on Linux in `v4l2.rs`,
-//! AVFoundation on macOS and iOS in `apple.rs`, Camera2 on Android in
-//! `android.rs`) driven by one stream loop here,
+//! AVFoundation on macOS and iOS in `apple.rs`) driven by one stream loop here,
 //! microphones and speakers through cpal; each device kind has one owner
 //! (`owner.rs`) whose session for each leased device leaves what it has in each lease's feed
 //! ([`CameraFeed`], [`MicFeed`]) for the gpui side to read. Another backend replaces this file and those
@@ -264,17 +263,10 @@ pub(crate) enum Got {
     Resumed,
 }
 
-#[cfg(any(
-    target_os = "linux",
-    target_os = "macos",
-    target_os = "android",
-    target_os = "ios"
-))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "ios"))]
 pub(crate) fn start_screen(feed: Arc<CameraFeed>) {
     #[cfg(target_os = "ios")]
     use crate::broadcast::open;
-    #[cfg(target_os = "android")]
-    use crate::projection::open;
     #[cfg(target_os = "macos")]
     use crate::sck::open;
     #[cfg(target_os = "linux")]
@@ -294,12 +286,7 @@ pub(crate) fn start_screen(feed: Arc<CameraFeed>) {
     }
 }
 
-#[cfg(any(
-    target_os = "linux",
-    target_os = "macos",
-    target_os = "android",
-    target_os = "ios"
-))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "ios"))]
 fn shared(opened: Result<impl Source, Status>, feed: &Arc<CameraFeed>) {
     let ended = match opened {
         Ok(screen) => stream(screen, feed).map(End::told),

@@ -313,7 +313,7 @@ pub unsafe extern "C" fn ducktape_phone_main(documents: *const c_char, caches: *
         )
     };
     let (documents, caches) = (documents.map(PathBuf::from), caches.map(PathBuf::from));
-    crate::os::install_log(caches.as_deref(), true);
+    crate::os::install_log(caches.as_deref());
     let (Some(documents), Some(caches)) = (documents, caches) else {
         tracing::error!(target: "ducktape::phone", "the launcher passed no app container");
         std::process::abort();

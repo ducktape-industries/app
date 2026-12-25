@@ -29,7 +29,6 @@ pub(crate) fn picked_by_the_os(action: EditAction, cx: &mut App) {
             EditAction::Cut => field.dispatch_action(&input::Cut, window, cx),
             EditAction::Copy => field.dispatch_action(&input::Copy, window, cx),
             EditAction::Paste => field.dispatch_action(&input::Paste, window, cx),
-            EditAction::SelectAll => field.dispatch_action(&input::SelectAll, window, cx),
         }
     });
 }

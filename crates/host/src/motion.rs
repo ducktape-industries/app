@@ -3,31 +3,22 @@
 //! 266633c), and as Material 3 moves a pointer window's stacked levels.
 //!
 //! What differs by OS is an [`Idiom`], the shell's to name
-//! (`OsFacts::motion`): [`IOS`], [`ANDROID`] or the desktop's [`POINTER`].
+//! (`OsFacts::motion`): [`IOS`] or the desktop's [`POINTER`].
 //!
 //! - A screen pushed or popped ([`Idiom::push`], the geometry in
 //!   [`stack`]): expo-router's `Stack` is react-native-screens' native
 //!   stack, UIKit's own push on iOS, which is not in any source; matched to
 //!   react-native-screens' own copy of it, `simple_push`
 //!   (`ios/RNSScreenStackAnimator.mm`: 0.5 s on UIKit's default spring, the
-//!   screen under moving 30 % left under a black layer at 0.1). On Android
-//!   the API 33+ default (`res/v33/anim-v33/rns_default_*.xml`): 450 ms on
-//!   `fast_out_extra_slow_in`, both screens 10 %, the top one fading in its
-//!   first 83 ms.
-//! - A sheet ([`Idiom::sheet`]): `@gorhom/bottom-sheet`
-//!   5.2.14's `ANIMATION_CONFIGS` (`src/constants.ts`): on iOS the spring
-//!   mass 3, stiffness 1000, damping 500 (UIKit's default spring again,
-//!   damping ratio 4.56), on Android 250 ms `Easing.out(Easing.exp)`; its
-//!   backdrop's opacity follows the panel's position, so the scrim fades at
-//!   the panel's own progress.
-//! - An alert ([`ALERT_IN`], [`ALERT_OUT`]): the kit `Dialog` is a React
-//!   Native `Modal` with `animationType="fade"`: Android's
-//!   `catalyst_fade_in`/`_out`, 200 ms on `accelerate_interpolator`; iOS's
-//!   cross-dissolve, UIKit's own. gpui scales no element, so iOS's alert
-//!   grows into place by its fade alone.
-//! - A notice that passes ([`TOAST_IN`], [`TOAST_OUT`]): Expo's iOS `Toasts`
-//!   comes and goes with no motion; Android's is the system toast, whose
-//!   `toast_enter`/`toast_exit` fade over 500 ms (`config_longAnimTime`).
+//!   screen under moving 30 % left under a black layer at 0.1).
+//! - A sheet ([`Idiom::sheet`]): `@gorhom/bottom-sheet` 5.2.14's
+//!   `ANIMATION_CONFIGS` (`src/constants.ts`) on iOS, the spring mass 3,
+//!   stiffness 1000, damping 500 (UIKit's default spring again, damping
+//!   ratio 4.56); its backdrop's opacity follows the panel's position, so
+//!   the scrim fades at the panel's own progress.
+//! - An alert ([`ALERT_IN`], [`ALERT_OUT`]) fades over 200 ms: gpui scales
+//!   no element, so iOS's alert grows into place by its fade alone.
+//! - A notice that passes ([`TOAST_IN`], [`TOAST_OUT`]) fades over 500 ms.
 //!   One that stands moves the page under it, so it slides as a sheet does.
 //!
 //! Reduce Motion ([`reduced`], the OS's setting as gpui holds it,
@@ -61,14 +52,9 @@ pub enum Curve {
     /// Started moving (a finger let go of what it dragged, [`Curve::thrown`]),
     /// the same spring with that speed at its start: `1 − e^(−ω₀t)(1 + (ω₀ − v)t)`.
     Spring,
-    /// Android's `fast_out_extra_slow_in`: the path
-    /// `M 0,0 C 0.05,0 0.133333,0.06 0.166666,0.4 C 0.208333,0.82 0.25,1 1,1`.
-    Emphasized,
-    /// `Easing.out(Easing.exp)`: `1 − 2^(−10t)`.
-    ExpOut,
-    /// Android's `decelerate_quad`: `1 − (1 − t)²`.
+    /// Quadratic ease-out: `1 − (1 − t)²`.
     Decelerate,
-    /// Android's `accelerate_quad`: `t²`.
+    /// Quadratic ease-in: `t²`.
     Accelerate,
     /// Quadratic ease-in-out: the cross-fade Reduce Motion puts in place of
     /// a slide.
@@ -105,15 +91,6 @@ impl Curve {
                 let seconds = duration.as_secs_f32();
                 (settle(t * seconds) / settle(seconds)).min(1.)
             }
-            Curve::Emphasized => {
-                let (a, b) = EMPHASIZED;
-                if t < a[3].0 {
-                    bezier_height_at_x(a, t)
-                } else {
-                    bezier_height_at_x(b, t)
-                }
-            }
-            Curve::ExpOut => 1. - 2f32.powf(-10. * t),
             Curve::Decelerate => 1. - (1. - t) * (1. - t),
             Curve::Accelerate => t * t,
             Curve::EaseInOut => {
@@ -130,13 +107,7 @@ impl Curve {
     }
 }
 
-type Segment = [(f32, f32); 4];
-const EMPHASIZED: (Segment, Segment) = (
-    [(0., 0.), (0.05, 0.), (0.133_333, 0.06), (0.166_666, 0.4)],
-    [(0.166_666, 0.4), (0.208_333, 0.82), (0.25, 1.), (1., 1.)],
-);
-
-fn bezier_height_at_x(segment: Segment, x: f32) -> f32 {
+fn bezier_height_at_x(segment: [(f32, f32); 4], x: f32) -> f32 {
     let at = |s: f32, axis: fn(&(f32, f32)) -> f32| {
         let [p0, p1, p2, p3] = segment.map(|point| axis(&point));
         let r = 1. - s;
@@ -266,39 +237,6 @@ pub const IOS: Idiom = Idiom {
     sheet: Motion {
         duration: ms(500),
         curve: Curve::Spring,
-        slides: true,
-    },
-};
-
-/// Android's: react-native-screens' v33 defaults over 450 ms (the pushed
-/// screen fades in from 50 ms over 83; a popped one fades out from 35) and
-/// gorhom's Android sheet.
-pub const ANDROID: Idiom = Idiom {
-    push: Motion {
-        duration: ms(450),
-        curve: Curve::Emphasized,
-        slides: true,
-    },
-    pop: Motion {
-        duration: ms(450),
-        curve: Curve::Emphasized,
-        slides: true,
-    },
-    pushed: Slide {
-        over: 0.1,
-        under: 0.1,
-        dim: 0.,
-        fade: Some((50. / 450., 83. / 450.)),
-    },
-    popped: Slide {
-        over: 0.1,
-        under: 0.1,
-        dim: 0.,
-        fade: Some((35. / 450., 83. / 450.)),
-    },
-    sheet: Motion {
-        duration: ms(250),
-        curve: Curve::ExpOut,
         slides: true,
     },
 };
@@ -732,10 +670,8 @@ mod tests {
         assert!(cx.update(|cx| reduced(cx)));
     }
 
-    const CURVES: [Curve; 7] = [
+    const CURVES: [Curve; 5] = [
         Curve::Spring,
-        Curve::Emphasized,
-        Curve::ExpOut,
         Curve::Decelerate,
         Curve::Accelerate,
         Curve::EaseInOut,
@@ -761,29 +697,26 @@ mod tests {
     }
 
     #[test]
-    fn the_springs_and_the_path_front_load_their_travel() {
+    fn the_spring_front_loads_its_travel() {
         let spring = Curve::Spring.at(0.3, ms(500));
         assert!((0.7..0.85).contains(&spring), "{spring}");
-        let path = Curve::Emphasized.at(0.166_666, ms(450));
-        assert!((path - 0.4).abs() < 1e-3, "{path}");
     }
 
     #[test]
     fn a_push_and_a_pop_mirror_each_other() {
-        for Idiom { pushed, popped, .. } in [IOS, ANDROID] {
-            let push = pushed.at(0., 0., false);
-            assert_eq!((push.top, push.under, push.dim), (pushed.over, 0., 0.));
-            let done = pushed.at(1., 1., false);
-            assert_eq!((done.top, done.opacity), (0., 1.));
-            assert_eq!((done.under, done.dim), (-pushed.under, pushed.dim));
-            for progress in [0., 0.25, 0.5, 1.] {
-                let push = pushed.at(progress, progress, false);
-                let pop = popped.at(1. - progress, 1. - progress, true);
-                assert_eq!(
-                    (push.top, push.under, push.dim),
-                    (pop.top, pop.under, pop.dim)
-                );
-            }
+        let Idiom { pushed, popped, .. } = IOS;
+        let push = pushed.at(0., 0., false);
+        assert_eq!((push.top, push.under, push.dim), (pushed.over, 0., 0.));
+        let done = pushed.at(1., 1., false);
+        assert_eq!((done.top, done.opacity), (0., 1.));
+        assert_eq!((done.under, done.dim), (-pushed.under, pushed.dim));
+        for progress in [0., 0.25, 0.5, 1.] {
+            let push = pushed.at(progress, progress, false);
+            let pop = popped.at(1. - progress, 1. - progress, true);
+            assert_eq!(
+                (push.top, push.under, push.dim),
+                (pop.top, pop.under, pop.dim)
+            );
         }
         let gone = CROSS_FADE.at(1., 1., true);
         assert_eq!((gone.top, gone.under, gone.opacity), (0., 0., 0.));

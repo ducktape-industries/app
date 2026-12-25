@@ -377,7 +377,7 @@ pub fn tab(
                 format!("{} · keyring {}", words(storage, t), drawn.keyring),
                 format!("{} · 키체인 {}", words(storage, t), drawn.keyring),
             ),
-            ok(storage),
+            storage.sealed,
         ),
         Some(Err(unread)) => (
             t.says(
@@ -1162,16 +1162,6 @@ fn caption(palette: Palette) -> Div {
 }
 
 fn words(storage: &KeyStorage, t: Tongue) -> Words {
-    let android = |english: &str, korean: &str| match storage.sealed {
-        true => t.says(
-            format!("Sealed by Android Keystore, {english}"),
-            format!("Android Keystore로 봉인, {korean}"),
-        ),
-        false => t.says(
-            format!("Android Keystore, {english}"),
-            format!("Android Keystore, {korean}"),
-        ),
-    };
     match storage.level {
         KeyLevel::SecureEnclave => t.says(
             "Sealed by the Secure Enclave, hardware-backed",
@@ -1181,22 +1171,10 @@ fn words(storage: &KeyStorage, t: Tongue) -> Words {
             "iOS Keychain, this device only, software-backed",
             "iOS 키체인, 이 기기에만, 소프트웨어로 보호",
         ),
-        KeyLevel::KeystoreStrongBox => {
-            android("hardware-backed (StrongBox)", "하드웨어로 보호 (StrongBox)")
-        }
-        KeyLevel::KeystoreTee => android("hardware-backed (TEE)", "하드웨어로 보호 (TEE)"),
-        KeyLevel::KeystoreSoftware => android("software-backed", "소프트웨어로 보호"),
         KeyLevel::OsKeyring => t.says("The system keyring", "시스템 키체인"),
         KeyLevel::File => t.says("A key file", "키 파일"),
         KeyLevel::Browser => t.says("This browser, not extractable", "이 브라우저, 꺼낼 수 없음"),
     }
-}
-
-fn ok(storage: &KeyStorage) -> bool {
-    matches!(
-        storage.level,
-        KeyLevel::KeystoreTee | KeyLevel::KeystoreStrongBox | KeyLevel::SecureEnclave
-    )
 }
 
 pub(super) fn day(ms: u64, t: Tongue) -> Words {
@@ -1222,16 +1200,10 @@ mod tests {
             words(&keychain, Tongue::English),
             "iOS Keychain, this device only, software-backed"
         );
-        assert!(!ok(&keychain));
-        let tee = kept(KeyLevel::KeystoreTee, true);
+        let enclave = kept(KeyLevel::SecureEnclave, true);
         assert_eq!(
-            words(&tee, Tongue::English),
-            "Sealed by Android Keystore, hardware-backed (TEE)"
-        );
-        assert!(ok(&tee));
-        assert_eq!(
-            words(&tee, Tongue::Korean),
-            "Android Keystore로 봉인, 하드웨어로 보호 (TEE)"
+            words(&enclave, Tongue::Korean),
+            "Secure Enclave로 봉인, 하드웨어로 보호"
         );
     }
 }

@@ -1,6 +1,6 @@
 # The phone app
 
-`crates/phone` (the shell) in the iOS launcher (`ios/`, XcodeGen) and the Android one (`android/`). How to build each:
+`crates/phone` (the shell) in the iOS launcher (`ios/`, XcodeGen). How to build it:
 the head of `Makefile`.
 
 ## Sheets
@@ -15,11 +15,9 @@ way and have no detents (`crates/phone/src/shell/sheet.rs`).
 
 ## The checks a change gets
 
-- **Kotlin:** run `make -C phone android-check` (`compileDebugKotlin` alone, no Rust and no NDK) directly in an ordinary build Pod for changes to `android/`, with its JDK, SDK and Gradle home supplied by the build environment.
 - **Swift:** `make -C phone ios-check` type-checks the app (`App.swift` and the files beside it against `Phone.h`) and each extension, with `swiftc -typecheck` (seconds; no Rust, XcodeGen or simulator). Nothing runs it on each change or push. It doesn't link, so an `@_cdecl` or `Phone.h` name Rust lacks shows only at `ios-sim` or the TestFlight archive.
 
 - **The iOS key store:** `make -C phone ios-store-test` runs `ios/DeviceKeyStore.swift` against a Keychain, defaults and a container its test (`ios/DeviceKeyStoreTest/main.swift`) plays, on a Mac in seconds. The TestFlight archive runs it first, so no build goes out over a store that fails it.
-- **The Android key store:** `make -C phone android-store-test TINK=<the tink-android jar>` runs the Kotlin `DeviceKeyStore` against a Keystore its test (`android/DeviceKeyStoreTest`) plays, on Linux with `java` and `kotlinc` on `PATH`; no Android SDK. Nothing runs it by itself: run it for a change to that file.
 
 ## What a screen reader and a keyboard meet
 
@@ -49,7 +47,7 @@ Back.
 
 ## Device keys
 
-`DeviceKeyStore` (`ios/DeviceKeyStore.swift`, and the Kotlin one beside `android/`'s launcher) keeps this device's keys. They are
+`DeviceKeyStore` (`ios/DeviceKeyStore.swift`) keeps this device's keys. They are
 kept for this device only, so a key deleted or written over is gone.
 
 **An answer that could not be read is never taken for "there is none".** Only an answer that says there is none lets
@@ -64,17 +62,13 @@ the store make a key or delete one; anything else refuses that one ask, changes 
   after a restart, refuses the ask. Builds before the file kept the mark in `UserDefaults`, which answers `false` for
   both, and for good in a process started before that unlock: `true` there still counts, and `false` is settled by
   reading the preferences file itself.
-- **Android:** Keystore's `getCertificate` and `containsAlias` answer none for any failure, so `getKey` says whether a key is
-  there. Before Android 12 it can say there is none wrongly too, and generating under an alias replaces its key, so the
-  one key this app generates in Keystore, which seals the seeds and the views' secrets, is made only while nothing is sealed.
 
-## The launchers' own words
+## The launcher's own words
 
-What a launcher says itself, with no Rust screen up (a ring's notice and its buttons, a page's bar, a saved picture's
-answer), is in English and Korean in the language the app speaks: `OsServices::speaks` hands it over at each choice, iOS
-keeps it in `Spoken` (`ios/App.swift`), Android in `Spoken.kt`, in shared preferences, so a ring that starts the app is
-worded in it too. A push is worded in it with the app closed, iOS's `Wake` extension included: the registrar keeps it
-where the push handlers read (`wake::speaks`). iOS's `Broadcast` and `Widgets` extensions follow the
+What the launcher says itself, with no Rust screen up (a ring's notice and its buttons, a page's bar, a saved picture's
+answer), is in English and Korean in the language the app speaks: `OsServices::speaks` hands it over at each choice and
+`Spoken` (`ios/App.swift`) keeps it. A push is worded in it with the app closed, the `Wake` extension's included: the
+registrar keeps it where the push handlers read (`wake::speaks`). The `Broadcast` and `Widgets` extensions follow the
 phone's own language, and so do the system's permission prompts, whose sentences are
 `ios/Localized/<language>.lproj/InfoPlist.strings`.
 
@@ -137,8 +131,7 @@ over `crates/av`'s `Scanner`). An invite an earlier app made, access info after 
 opens the same way. Whichever way it came, the node it names is reached at once, over
 Add a network where the phone is on a network already, which stays until the switch
 is done. The scan takes nothing but access info: any other code is said to be none.
-Android's build and a browser's read no access info (host feature `reach`), so they
-offer no scan.
+A browser reads no access info (host feature `reach`), so it offers no scan.
 
 ## The HTTPS links on iOS
 
@@ -172,12 +165,11 @@ poll or a render-function timestamp. The marker runs in GPUI paint after Home's 
 measure the compositor's scanout.
 
 The phone writes the desktop's log format (`ducktape_host::backend::app_log`: tracing's lines at `info` plus what
-`RUST_LOG` adds, a panic's backtrace as `app_panic`) to `app.log` in the app container's caches (`<Caches>/ducktape/`
-on iOS, `cacheDir/ducktape/` on Android). Each launch begins it afresh and keeps the one before as `app.previous.log`, and a launch whose log
+`RUST_LOG` adds, a panic's backtrace as `app_panic`) to `app.log` in the app container's caches (`<Caches>/ducktape/`). Each launch begins it afresh and keeps the one before as `app.previous.log`, and a launch whose log
 would pass 64 MiB turns it over the same way, so the two files hold at most 128 MiB.
-iOS writes it to stderr too (Xcode's console), and Android to logcat. Account › This phone › **Share the app's log**
-copies what the app took of the phone (below) and then both, the older first, to `ducktape-<phone>-<day>-<hhmm>Z.log` and hands the copy to the OS (iOS's share
-sheet, Android's create-document dialog). The shell removes the copy once the person is through.
+It goes to stderr too (Xcode's console). Account › This phone › **Share the app's log**
+copies what the app took of the phone (below) and then both, the older first, to `ducktape-<phone>-<day>-<hhmm>Z.log` and hands the copy to the OS (the share
+sheet). The shell removes the copy once the person is through.
 
 ## What the app takes of the phone
 
@@ -188,8 +180,7 @@ is in front, the heat iOS reports, the battery and its cable, and power saving. 
 on one screen writes one as its battery moves, and the time the app was ended in goes unwritten.
 
 - `until` (Unix seconds) and `awake_ms`: when that time ended, and how much of it the phone was awake.
-- `screen`, `in_front`, `heat`, `battery`, `charging`, `saves_power`: how the phone stood all through it. Nothing
-  reads them on Android yet: its heat is always `nominal` and the last three `null`.
+- `screen`, `in_front`, `heat`, `battery`, `charging`, `saves_power`: how the phone stood all through it.
 - `processor_ms`, `main_thread_ms`: the processor's time the app's process took, and its main thread's share, where
   screens are drawn. Views run in WebKit's own process on iOS and are in neither.
 - `frames_drawn`, `frames_shown`: how often the window, or a part of it alone, was laid out and painted anew, and how
@@ -212,23 +203,22 @@ in WebKit: `ios/Artifact.swift`, its Rust side `crates/phone/src/os/ios/artifact
   world the page can't reach) opens in place when the host serves it, else closes the sheet and opens in the app. A
   script's popup or departure is refused.
 - A script at document start, in every frame, deletes WebRTC's constructors.
-- Back or Escape closes it; a change to the followed file reloads it. Android keeps the link line.
+- Back or Escape closes it; a change to the followed file reloads it.
 
 ## Web pieces
 
 A view's web piece (`Node::Web`, the Browser view's tabs) draws in the phone's own web view: a WKWebView
-(`ios/InlinePages.swift`, Rust `crates/phone/src/os/ios/pages.rs`) or an Android WebView (`android/app/src/main/java/industries/ducktape/mobile/Pages.kt`,
-`crates/phone/src/os/android/pages.rs`), one per page, laid over the app at the box its piece last painted and hidden
+(`ios/InlinePages.swift`, Rust `crates/phone/src/os/ios/pages.rs`), one per page, laid over the app at the box its piece last painted and hidden
 when the piece is not painted (another tab, a pane away). `crates/web`'s feature `native` owns the page and the rule
 (`ducktape_web::loads`): https, or http on this device; anything else the page asks for goes to the app as a link, so
-a `duck://` address opens in the artifact sheet. A piece's own `duck://` page opens in place where the engine reads
-them (`Engine::reads_duck_pages`, iOS): each request is the host's read, as in the sheet, behind the same fence (its
-content rules, policy, no WebRTC, no stored data); Android shows it as a link to the sheet. A popup a person's tap asks for goes to the view when it takes new
-windows (the Browser opens a tab), else loads in place. On Android a touch that starts on a shown page is the page's.
+a `duck://` address opens in the artifact sheet. A piece's own `duck://` page opens in place:
+each request is the host's read, as in the sheet, behind the same fence (its
+content rules, policy, no WebRTC, no stored data). A popup a person's tap asks for goes to the view when it takes new
+windows (the Browser opens a tab), else loads in place.
 A page its view wrote itself (`data:text/html`, `ducktape_web::owned`) opens as the page's own address and as no
 navigation the page makes. On iOS a page's WebSockets to an address its view serves (`Web::serves`) are its view's: a
 document-start script stands each one in, its traffic crosses a script message handler and `evaluateJavaScript`, and
-a new document or a changed served list closes them; Android serves none yet.
+a new document or a changed served list closes them.
 
 ## How a build reaches TestFlight
 
@@ -301,7 +291,7 @@ App Store Connect takes builds only from a current Xcode: the machine behind the
 ## Swipe back
 
 Two recognizers of UIKit's follow a finger (`App.swift` `Swipe`): the left edge's always begins, and one from anywhere
-asks Rust first (`swipe::begins`), as the tabs' does on Android (`swipe::pages`). The OS asks inside its touch
+asks Rust first (`swipe::begins`). The OS asks inside its touch
 handling, where the app cannot be reached, so the answer is read off a copy (`swipe::publish`), and a screen that is
 still draws no other: what a copy says wrong, it says until something else draws. So
 
@@ -359,11 +349,5 @@ existing cancellable file lifecycle, and removes them after native completion.
 iOS presents a fullscreen multi-item Quick Look controller at the selected item.
 Its file presentations are serialized: a later request waits for native dismissal,
 retaining the active viewer's files and data source; cancelled queued requests are skipped.
-Android presents a fullscreen native dialog: platform gesture detectors provide
-pinch/pan, horizontal paging at fit scale, and native Previous/Next/Close controls.
-Android decoding and file writes/cleanup stay off the UI thread; decode completion
-updates only the selected item. Unreadable images keep their named position.
-Android Open with retains the existing OS image-opening/share/save path; temporary
-files remain held while that viewer is open and until this gallery closes.
 Back/Close returns to the chat message; this does not itself save a device file. Distribute a client
 with wire-level-8 `file.preview` support before deploying a view that uses it.

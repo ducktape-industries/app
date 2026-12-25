@@ -1,7 +1,7 @@
 # gpui_renderer_wgpu, ours
 
-The renderer, sprite atlas and text system that `vendor/gpui-linux`, `vendor/gpui-web` and
-`vendor/gpui-mobile` draw with. It is outside the app's workspace, because its published tests need zed's
+The renderer, sprite atlas and text system that `vendor/gpui-linux` and `vendor/gpui-web`
+draw with. It is outside the app's workspace, because its published tests need zed's
 own tree (fonts beside the crate, gpui's headless renderer), so none of its tests is a gate. The tests named
 below are its own: they run where the crate is checked out alone beside `vendor/gpui`.
 

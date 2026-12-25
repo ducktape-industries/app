@@ -99,8 +99,8 @@ pub fn title_row(name: Words, ends: &RowEnds, palette: Palette, cx: &App) -> Div
         .child(ends(RowEnd::More, cx))
 }
 
-/// The shell's controls in a title row, a view's or its own: `←` goes back as the swipe and
-/// Android's button do, `···` opens the menu of the program on top.
+/// The shell's controls in a title row, a view's or its own: `←` goes back as the swipe
+/// does, `···` opens the menu of the program on top.
 pub fn controls(root: WeakEntity<Root>) -> RowEnds {
     Rc::new(move |end, cx| {
         let palette = look::palette(cx);

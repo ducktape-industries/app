@@ -347,8 +347,7 @@ newest Linux archive of each channel.
   or the program its name: `crates/host/src/runtime/secret.rs` over each shell's
   `contract::Secrets`; the desktop's Secret Service or keychain item, or a
   file only this user reads with `DUCKTAPE_DEVICE_KEY_STORE=file`; the
-  iPhone's Keychain item, this device only; on Android a file sealed by the
-  Keystore key that seals the device key; a host with none refuses
+  iPhone's Keychain item, this device only; a host with none refuses
   `no_secret_store`). A view
   reaches only the capabilities its manifest declares. A view instance
   belongs to the key it was seated with: when the seated key moves to
@@ -644,10 +643,9 @@ own, so `crates/updater/release-keys.json` goes back to `[]` with it.
 These are written where each OS or forge reads them, and change by hand. `git grep` for the name
 finds every place of one:
 
-- **The app's id at Apple and Google, `industries.ducktape.mobile`**, the Mac's app and the phone's
-  alike: `packaging/Info.plist`, `phone/ios/` (`project.yml`, the `Info.plist` and entitlements
-  files, the keychain and pasteboard names in its Swift files) and
-  `phone/android/app/build.gradle.kts`, whose Firebase file is the publisher's own.
+- **The app's id at Apple, `industries.ducktape.mobile`**, the Mac's app and the phone's
+  alike: `packaging/Info.plist`, and `phone/ios/` (`project.yml`, the `Info.plist` and
+  entitlements files, the keychain and pasteboard names in its Swift files).
   `phone/ios/Ducktape.entitlements` also names the site whose links open the app.
 - **The desktop's own id, `dev.ducktape.app`**: Linux's desktop entry and the windows that answer to
   it, and the keychain group and service the device key is kept under (`ops/sign-app-macos.sh`,
@@ -739,5 +737,5 @@ are separate observations, and unknown paths differ from no observed path.
 ## License
 
 [Apache-2.0](LICENSE). What others made keeps its own license, beside it: each crate under `vendor/`, the
-typefaces in `assets/fonts`, libopus in `crates/av/opus` and the Gradle wrapper in `phone/android`. Cisco's
+typefaces in `assets/fonts` and libopus in `crates/av/opus`. Cisco's
 OpenH264 is fetched by the app, not held here, under `src/backend/openh264-license.txt`.

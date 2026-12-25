@@ -2,10 +2,10 @@
 //! before the OS hands them over stays enrolled, whether the person lets its notices show, and the store
 //! the OS's push handlers read too.
 use std::collections::BTreeMap;
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(not(target_os = "ios"))]
 use std::sync::Arc;
 
-#[cfg(any(target_os = "ios", target_os = "android"))]
+#[cfg(target_os = "ios")]
 use ducktape_host::locale::Phrase;
 use push::{Address, Allowed, Device, Kept, Kind, RelayAt, Woken};
 
@@ -34,9 +34,9 @@ impl Device for Handset {
     }
 
     fn items(&self) -> Kept {
-        #[cfg(any(target_os = "ios", target_os = "android"))]
+        #[cfg(target_os = "ios")]
         return items();
-        #[cfg(not(any(target_os = "ios", target_os = "android")))]
+        #[cfg(not(target_os = "ios"))]
         return Arc::new(push::Secrets);
     }
 
@@ -59,17 +59,17 @@ impl Device for Handset {
 }
 
 /// What a push is opened with, where the OS's own handler reads it.
-#[cfg(any(target_os = "ios", target_os = "android"))]
+#[cfg(target_os = "ios")]
 pub(crate) fn items() -> Kept {
     static ITEMS: std::sync::LazyLock<Kept> =
         std::sync::LazyLock::new(|| std::sync::Arc::new(wake::OneByOne::new(KeyStore)));
     ITEMS.clone()
 }
 
-#[cfg(any(target_os = "ios", target_os = "android"))]
+#[cfg(target_os = "ios")]
 struct KeyStore;
 
-#[cfg(any(target_os = "ios", target_os = "android"))]
+#[cfg(target_os = "ios")]
 impl wake::Store for KeyStore {
     fn get(&self, name: &str) -> Result<Option<Vec<u8>>, Phrase> {
         crate::key::wake_item(name)
@@ -100,14 +100,11 @@ fn held() -> Tokens {
 
 fn address_of(tokens: &Tokens, environment: &str) -> Option<Address> {
     let token = |kind: &str| tokens.get(kind).filter(|token| !token.is_empty()).cloned();
-    if let Some(alerts) = token("apns") {
-        return Some(Address::Apple {
-            token: alerts,
-            sandbox: environment == "sandbox",
-            voip: token("voip"),
-        });
-    }
-    token("fcm").map(|token| Address::Android { token })
+    Some(Address::Apple {
+        token: token("apns")?,
+        sandbox: environment == "sandbox",
+        voip: token("voip"),
+    })
 }
 
 #[cfg(test)]
@@ -131,7 +128,7 @@ mod tests {
 
     #[test]
     fn the_alert_token_is_the_address_and_carries_its_call_token() {
-        let have = tokens(&[("voip", "v1"), ("apns", "a1"), ("fcm", "f1")]);
+        let have = tokens(&[("voip", "v1"), ("apns", "a1")]);
         assert_eq!(
             address_of(&have, "production"),
             apple("a1", false, Some("v1"))
@@ -139,9 +136,8 @@ mod tests {
         assert_eq!(address_of(&have, "sandbox"), apple("a1", true, Some("v1")));
         let alone = tokens(&[("apns", "a1"), ("voip", "")]);
         assert_eq!(address_of(&alone, "production"), apple("a1", false, None));
-        let android = tokens(&[("apns", ""), ("voip", "v1"), ("fcm", "f1")]);
-        let address = Address::Android { token: "f1".into() };
-        assert_eq!(address_of(&android, "production"), Some(address));
+        let unnamed = tokens(&[("apns", ""), ("voip", "v1")]);
+        assert_eq!(address_of(&unnamed, "production"), None);
         assert_eq!(address_of(&tokens(&[("voip", "v1")]), "production"), None);
     }
 

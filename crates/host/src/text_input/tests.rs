@@ -323,10 +323,10 @@ fn the_oss_edit_menu_lands_in_the_focused_field_with_no_view_around_it(cx: &mut 
         |native: &VisualTestContext| state.read_with(native, |state, _| state.value().to_string());
     let copied = ClipboardItem::new_string("🦆abc\n".to_owned());
     native.cx.write_to_clipboard(copied);
-    pick(EditAction::SelectAll, &mut native);
+    native.dispatch_action(gpui_base::input::SelectAll);
     pick(EditAction::Paste, &mut native);
     assert_eq!(value(&native), "🦆abc");
-    pick(EditAction::SelectAll, &mut native);
+    native.dispatch_action(gpui_base::input::SelectAll);
     pick(EditAction::Cut, &mut native);
     assert_eq!(value(&native), "");
     let cut = native.cx.read_from_clipboard().and_then(|item| item.text());

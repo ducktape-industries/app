@@ -1,5 +1,5 @@
 //! The system's microphones and speakers coming and going, told to whoever waits for one. The
-//! system is listened to while anyone does; on Android the app says it ([`devices_changed`]).
+//! system is listened to while anyone does.
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::platform;
@@ -23,7 +23,7 @@ fn listeners() -> MutexGuard<'static, Listeners> {
 }
 
 /// A microphone or a speaker came or went, or the system gave one back.
-pub fn devices_changed() {
+pub(crate) fn devices_changed() {
     let told: Vec<Told> = listeners()
         .told
         .iter()

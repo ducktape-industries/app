@@ -262,7 +262,7 @@ passwords, codes and phrases.
 
 `rss.peak` and `rss.current` are gauges in bytes (`perf::sample_rss`): the
 peak from `getrusage`, the current figure from `/proc/self/statm` where
-there is one (Linux, Android). The `perf` thread samples them every second
+there is one (Linux). The `perf` thread samples them every second
 under `DUCKTAPE_PERF=1`; a shell that switches the counters on reads them
 when it shows them. A phone adds `footprint` and `footprint.peak`
 (`crates/phone/src/shell/debug.rs`). What Debug mode shows of memory is in

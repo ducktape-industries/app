@@ -14,11 +14,11 @@ set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 
 clocks() {
-    git ls-files -z -- '*.rs' '*.kt' '*.swift' '*.js' '*.ts' '*.sh' ':!vendor' ':!tests' ':!*/tests/*' ':!*/testdata/*' ':!*/examples/*' \
+    git ls-files -z -- '*.rs' '*.swift' '*.js' '*.ts' '*.sh' ':!vendor' ':!tests' ':!*/tests/*' ':!*/testdata/*' ':!*/examples/*' \
         ':!*tests.rs' ':!*test.rs' ':!*test.sh' ':!*.test.*' ':!tools/clock-gate*' |
         xargs -0 awk '
             BEGIN {
-                call = "(duration_since\\(|elapsed\\(|elapsedRealtime|uptimeMillis|currentTimeMillis|date \\+%s)"
+                call = "(duration_since\\(|elapsed\\(|date \\+%s)"
                 word = "(now|age)"
                 against = "([<>]=?|-[gl][te])"
                 clock_first = "(" call "[^;{},&]*|(^|[^a-z_])" word "([^a-z_;{},&][^;{},&]*)?) " against "( |$)"

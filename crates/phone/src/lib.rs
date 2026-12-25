@@ -3,11 +3,10 @@
 //! - [`os`]: what the phone gives the host (`contract::OsServices`): the
 //!   app container's directories, this device's key, the safe area and the
 //!   software keyboard, the facts and limits of a phone. ONE file names the
-//!   OS, with an arm per phone (`os/ios`, `os/android`); each arm is also
-//!   where its launcher enters (the C ABI `main` on iOS, the Activity's JNI
-//!   entries on Android).
+//!   OS, with an arm for iOS (`os/ios`), which is also where its launcher
+//!   enters (the C ABI `main`).
 //! - [`key`]: this device's key in the OS key store, the Expo build's own
-//!   store (`phone/ios/DeviceKeyStore.swift`, `phone/android/.../DeviceKeyStore.kt`)
+//!   store (`phone/ios/DeviceKeyStore.swift`)
 //!   under the Expo build's aliases, so a phone that ran the Expo app keeps
 //!   its key and its account.
 //! - [`assets`]: gpui-kit's catalog with its Lucide icons at the Expo
@@ -29,7 +28,7 @@ mod device;
 pub mod key;
 mod links;
 pub mod os;
-#[cfg(any(target_os = "ios", target_os = "android", test))]
+#[cfg(any(target_os = "ios", test))]
 mod ringing;
 pub mod shell;
 

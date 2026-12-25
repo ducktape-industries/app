@@ -183,7 +183,6 @@ impl Default for DeferredRunner {
     fn default() -> Self {
         Self {
             inner: WasmtimeRunner::new(crate::contract::RunnerConfig {
-                signals_based_traps: true,
                 cache_dir: None,
                 compile_apart: None,
             }),

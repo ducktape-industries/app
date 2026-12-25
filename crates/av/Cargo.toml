@@ -13,8 +13,7 @@
 # cpal for audio) over the camera capture we own: V4L2 on Linux
 # (`src/v4l2.rs`), AVFoundation on macOS and iOS (`src/apple.rs`, with
 # `src/mac.rs` and `src/ios.rs` for what each has of its own: on iOS the
-# app's audio session and its routes), Camera2 on Android
-# (`src/android.rs`). Another backend replaces those. The gpui side
+# app's audio session and its routes). Another backend replaces those. The gpui side
 # (`camera.rs`, `meter.rs`) reads only what they leave in a feed. Other
 # systems (Windows) are not built with `capture`: a build there is a
 # `--no-default-features` one, without av. In a browser (wasm32) the
@@ -26,7 +25,7 @@
 # on. Feature `call` adds a call's codecs (`src/codec.rs`): Opus for the
 # voice (libopus vendored in `opus/`, built by `build.rs`), H.264 for the
 # picture from each OS's own licensed source (`src/codec/videotoolbox.rs`
-# on macOS and iOS, `src/codec/mediacodec.rs` on Android, Cisco's prebuilt
+# on macOS and iOS, Cisco's prebuilt
 # OpenH264 loaded at run time on Linux, `src/codec/openh264.rs`): nothing
 # here compiles H.264 code, so no build of this crate carries it without
 # its patent licence.
@@ -48,7 +47,7 @@ capture = [
     "dep:objc2", "dep:block2", "dep:objc2-foundation", "dep:objc2-av-foundation",
     "dep:objc2-core-media", "dep:objc2-core-video", "dep:dispatch2", "dep:objc2-core-audio",
     "dep:objc2-avf-audio",
-    "dep:jni", "dep:ndk", "dep:ndk-context", "dep:ndk-sys", "dep:pulseaudio",
+    "dep:pulseaudio",
     "dep:ashpd", "dep:futures-channel", "dep:futures-lite", "dep:libloading",
     "dep:symphonia",
     "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:js-sys", "dep:web-time",
@@ -90,8 +89,8 @@ futures-channel = { version = "0.3", optional = true }
 futures-lite = { version = "2", optional = true }
 
 # Every OS but the browser: gpui-kit as the app names it; microphones and
-# speakers through cpal (ALSA on Linux, Core Audio on macOS and iOS, AAudio
-# on Android); a call's echo cancellation, noise suppression and gain,
+# speakers through cpal (ALSA on Linux, Core Audio on macOS and iOS);
+# a call's echo cancellation, noise suppression and gain,
 # WebRTC's audio processing as pure Rust, one path on every OS (sonora,
 # BSD-3-Clause)
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
@@ -159,16 +158,6 @@ objc2-screen-capture-kit = { version = "0.3", default-features = false, features
 # the device's model (`hw.machine`): only an iPhone has an earpiece
 libc = { workspace = true, optional = true }
 objc2-avf-audio = { version = "0.3", default-features = false, features = ["std", "AVAudioSession", "AVAudioSessionRoute", "AVAudioSessionTypes"], optional = true }
-
-# Android: the camera through the NDK's Camera2 (`ndk-sys`, its
-# `libcamera2ndk`) into an image reader (`ndk`'s); the permission, the
-# audio routes and the settings page through the app's Context over JNI
-# (`ndk-context`, which the phone's glue sets, as cpal's AAudio host needs)
-[target.'cfg(target_os = "android")'.dependencies]
-jni = { version = "0.22", optional = true }
-ndk = { version = "0.9", default-features = false, features = ["media", "api-level-26"], optional = true }
-ndk-context = { version = "0.1", optional = true }
-ndk-sys = { version = "0.6", optional = true }
 
 # a call's libopus, compiled from `opus/` (`build.rs`)
 [build-dependencies]

@@ -137,7 +137,6 @@ pub(super) struct Field {
     text_input: wire::TextInput,
     fills: bool,
     cap: Option<usize>,
-    menu_wanted: std::rc::Rc<std::cell::Cell<bool>>,
     look: Option<FieldLook>,
     rows: usize,
     wraps: bool,
@@ -280,7 +279,6 @@ impl ViewTree {
                 text_input: options.text_input,
                 fills: true,
                 cap: None,
-                menu_wanted: Default::default(),
                 look: None,
                 rows: 0,
                 wraps,
@@ -479,8 +477,9 @@ impl ViewTree {
         let contract = field.contract.clone();
         let fills = field.fills;
         let (_, style) = placed(&look.style);
-        let bridged = engine_edits_touched_text();
-        let menu_layer = bridged.then(|| edit_menu::layer(&engine, &field.menu_wanted));
+        let touch_handles = engine_edits_touched_text()
+            .then(|| touch_handles::layer(&engine))
+            .flatten();
         let focus = engine!(&engine, |state| state.read(cx).focus_handle(cx));
         let ringed = focus.is_focused(window) && !look.disabled && !look.caret_only;
         let touched = {
@@ -527,7 +526,7 @@ impl ViewTree {
                     .size_full()
                     .child(input.role(gpui_kit::component::RoleOverride::Presentational))
                     .child(contract.element())
-                    .children(menu_layer)
+                    .children(touch_handles)
                     .capture_any_mouse_down(touched)
                     .into_any_element()
             }
@@ -553,7 +552,7 @@ impl ViewTree {
                                     .when_some(token, |area, token| area.token(token)),
                             )
                             .child(contract.element())
-                            .children(menu_layer)
+                            .children(touch_handles)
                             .when(fills, |field| field.h_full())
                             .capture_any_mouse_down(touched),
                     );
@@ -678,7 +677,7 @@ impl ViewTree {
             return;
         };
         if engine_edits_touched_text() {
-            edit_menu::take_over(&field.engine, &field.menu_wanted, cx);
+            touch_handles::shut_the_kits_menu(&field.engine, cx);
         }
         let Some((event, typed)) = field.settle(Made::Observed, window, cx) else {
             return;
@@ -808,10 +807,6 @@ impl Field {
             kind: self.text_input.virtual_keyboard,
             secure: self.secure,
         }
-    }
-
-    pub(super) fn left(&self, cx: &mut App) {
-        edit_menu::left(engine!(&self.engine, |state| state.entity_id()), cx);
     }
 
     pub(super) fn focus_handle(&self, cx: &App) -> FocusHandle {
@@ -1622,7 +1617,7 @@ fn placed(
     (placed, drawn)
 }
 
-pub(super) mod edit_menu;
+mod touch_handles;
 
 mod keyboard {
     use super::*;

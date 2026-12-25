@@ -71,8 +71,8 @@ pub trait Signer: Send + Sync {
 pub struct SignError(pub Phrase);
 
 /// A core signer, whose key is in memory, so it never refuses. Feature `keyscheme`: core's crate
-/// links commonware-cryptography, and so aws-lc-rs, which an Android build cannot compile, so a
-/// client whose key is another (the phone's) leaves it off.
+/// links commonware-cryptography, and so aws-lc-rs, so a client whose key is another (the phone's)
+/// leaves it off.
 #[cfg(feature = "keyscheme")]
 impl<S: keyscheme::Signer> Signer for S {
     fn scheme(&self) -> abi::Scheme {

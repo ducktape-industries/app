@@ -13,30 +13,24 @@
 //! - picture: a camera's BGRA picture is scaled to the encoded size once,
 //!   in [`VideoEncoder::encode`], and handed to the OS's own H.264, the one
 //!   its vendor licenses: VideoToolbox on macOS and iOS
-//!   (`videotoolbox.rs`), MediaCodec on Android (`mediacodec.rs`), and on
-//!   Linux Cisco's prebuilt OpenH264, fetched onto the device by the app
-//!   ([`cisco`]) and loaded at run time (`openh264.rs`). Nothing here
-//!   compiles H.264 code. One stream shape on every OS, so each decodes
-//!   the others': Constrained Baseline, no frame reordering, Annex B
-//!   start codes, the parameter sets in front of every keyframe. A
-//!   keyframe comes first, after a size change and when asked
-//!   ([`VideoEncoder::keyframe`]); a receiver that joins, or lost a
+//!   (`videotoolbox.rs`), and on Linux Cisco's prebuilt OpenH264, fetched
+//!   onto the device by the app ([`cisco`]) and loaded at run time
+//!   (`openh264.rs`). Nothing here compiles H.264 code. One stream shape
+//!   on every OS, so each decodes the others': Constrained Baseline, no
+//!   frame reordering, Annex B start codes, the parameter sets in front of
+//!   every keyframe. A keyframe comes first, after a size change and when
+//!   asked ([`VideoEncoder::keyframe`]); a receiver that joins, or lost a
 //!   packet, asks, and the host asks once a group holds all the pictures
-//!   or bytes it may. A backend may add its own (MediaCodec takes no
-//!   "never").
+//!   or bytes it may.
 use std::time::Duration;
 
 use crate::Picture;
 
-#[cfg(target_os = "android")]
-mod mediacodec;
 #[cfg(target_os = "linux")]
 mod openh264;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod videotoolbox;
 
-#[cfg(target_os = "android")]
-use mediacodec as h264;
 #[cfg(target_os = "linux")]
 use openh264 as h264;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -960,7 +954,8 @@ pub(crate) mod tests {
     /// Each backend's stream, as its encoder wrote it (`write_golden`):
     /// 8 pictures of `pattern(160, 120, n)` at 2 Mb/s from a keyframe,
     /// each packet after its length. What every other backend's decoder
-    /// must read.
+    /// must read. MediaCodec's was written on an Android phone, whose
+    /// browser may send a call the same.
     const GOLDENS: [(&str, &[u8]); 3] = [
         ("openh264", include_bytes!("codec/golden/openh264.h264")),
         (

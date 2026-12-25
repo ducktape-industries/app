@@ -1,5 +1,5 @@
 //! The view runners this crate carries: wasmtime's (`WasmtimeRunner`,
-//! feature `wasmtime`), the desktop's and Android's; and, in the tests, the
+//! feature `wasmtime`), the desktop's; and, in the tests, the
 //! landed-later gate's (`deferred::DeferredRunner`). iOS runs views in
 //! JavaScriptCore (`crates/host-jsc`), with this crate's `wasmtime` off.
 

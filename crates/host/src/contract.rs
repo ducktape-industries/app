@@ -7,8 +7,7 @@
 //! once, read anywhere) and [`Inbound`] (OS events after start). Host to
 //! shell: what [`start`](crate::start::start) returns in
 //! [`Host`](crate::start::Host): the entities to draw, `signals` (the
-//! [`Signal`]s the host hands on: `Back`, `InsetsChanged`,
-//! `MemoryWarning`), and `consent`, one wake each time the consent queue
+//! [`Signal`]s the host hands on: `Back`, `MemoryWarning`), and `consent`, one wake each time the consent queue
 //! moves (`runtime::consent`: the shell shows the front ask and answers
 //! it); and [`Boot::open`], the shell's opener for what a banner click
 //! names, which `start` installs. Both are in what a shell must pass or
@@ -21,8 +20,8 @@
 //! [`testing::TestOs`].
 //!
 //! The view runner ([`ViewRunner`], its own trait handed to [`Boot`]
-//! beside `OsServices`) runs view code: wasmtime on the desktop and
-//! Android, JavaScriptCore on iOS. Every call into a view is
+//! beside `OsServices`) runs view code: wasmtime on the desktop,
+//! JavaScriptCore on iOS. Every call into a view is
 //! completion-shaped: it returns at once, and its answer lands on the
 //! seat's [`Landing`], before the call returns (wasmtime) or later (JSC).
 //! A tick completes when its frame lands, never by a timer.
@@ -100,25 +99,20 @@ pub trait OsServices: Send + Sync + 'static {
     /// OS banners: post and withdraw. A click comes back as
     /// [`Signal::BannerClick`].
     fn banners(&self) -> &dyn Banners;
-    /// Safe area and keyboard for `window`, as gpui's `WindowInsets`. Zero
-    /// on the desktop. Exists because gpui-mobile's `AndroidWindow`
-    /// implements none of `PlatformWindow::{insets, show_soft_keyboard,
-    /// hide_soft_keyboard}`; when it does, this and `soft_keyboard` go.
+    /// Safe area and keyboard for `window`, as gpui's `WindowInsets`, where
+    /// the shell's window reaches under them (the phone). Zero, the default,
+    /// on the desktop and in a browser.
     /// A host built without `ui` has neither; one built beside a
     /// shell that has them (one workspace build) takes the desktop's.
     #[cfg(feature = "ui")]
     fn insets(&self, _window: &Window) -> WindowInsets {
         WindowInsets::default()
     }
-    /// Show the software keyboard for the focused field, or hide it.
+    /// Show the software keyboard for the focused field, its keys the kind
+    /// the field names (gpui's own request names none), or hide it.
     /// Desktop: nothing.
     #[cfg(feature = "ui")]
     fn soft_keyboard(&self, _window: &Window, _want: SoftKeyboard) {}
-    /// Show the OS's own edit menu over a text field's touch selection, or
-    /// hide it, where the input engine owns touch editing. A pick closes it
-    /// and comes back as [`Signal::Edit`]. Desktop and iOS: nothing.
-    #[cfg(feature = "ui")]
-    fn edit_menu(&self, _window: &Window, _menu: EditMenu) {}
     /// Where the focused field sits and where its text is drawn, told on
     /// every frame it is focused, for an OS whose own text view takes the
     /// touches over the field and draws its caret (iOS). Elsewhere: nothing.
@@ -154,9 +148,9 @@ pub trait OsServices: Send + Sync + 'static {
     /// `tokio::task::spawn_blocking`).
     fn mint_invite(&self, ask: MintInvite) -> Option<Minted>;
     /// The shell's own file dialogs, where gpui's platform has none (the
-    /// phones: gpui_platform_ios answers its picker and save dialog "not yet
-    /// implemented", gpui-mobile's Android save "cancelled"). `None`, the
-    /// default: `file.pick` and `file.save` open gpui's (the desktop).
+    /// phone: gpui_platform_ios answers its picker and save dialog "not yet
+    /// implemented"). `None`, the default: `file.pick` and `file.save` open
+    /// gpui's (the desktop).
     fn files(&self) -> Option<&dyn Files> {
         None
     }
@@ -192,7 +186,7 @@ pub trait OsServices: Send + Sync + 'static {
         None
     }
     /// The cards on this device's lock screen; `None`, the default, where it keeps none (a computer,
-    /// a browser, an Android phone).
+    /// a browser).
     fn cards(&self) -> Option<&dyn Cards> {
         None
     }
@@ -883,12 +877,6 @@ pub enum KeyLevel {
     /// Apple: a this-device-only item in the data protection Keychain (on
     /// macOS read only after Touch ID or the login password).
     Keychain,
-    /// Android Keystore backed by StrongBox.
-    KeystoreStrongBox,
-    /// Android Keystore backed by the TEE.
-    KeystoreTee,
-    /// Android Keystore in software.
-    KeystoreSoftware,
     /// The desktop OS keyring (Secret Service, Credential Manager; on
     /// macOS the file keychain, for a build without the keychain
     /// entitlement).
@@ -980,20 +968,7 @@ pub struct Keyboard {
     pub secure: bool,
 }
 
-/// The edit menu a text field's touch selection wants where the input engine
-/// owns touch editing (`OsFacts::os_edits_touched_text` false): the OS's own,
-/// as its text views show it (Android's floating `ActionMode`).
-#[cfg(feature = "ui")]
-#[derive(Clone, Debug, PartialEq)]
-pub enum EditMenu {
-    /// Up beside the selection's box (window coordinates), offering these in order.
-    Show(Bounds<Pixels>, Vec<EditAction>),
-    /// Down.
-    Hide,
-}
-
-/// One item of the edit menu, and the pick a shell hands back as
-/// [`Signal::Edit`].
+/// An edit the person picks in the OS's own edit menu ([`Signal::Edit`]).
 #[cfg(feature = "ui")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EditAction {
@@ -1003,8 +978,6 @@ pub enum EditAction {
     Copy,
     /// Paste the clipboard over the selection.
     Paste,
-    /// Select the field's whole text.
-    SelectAll,
 }
 
 /// What the host made of a window the shell asked it to open
@@ -1032,8 +1005,8 @@ pub struct OsFacts {
     /// The OS's own text interaction owns touch editing in the focused
     /// field: its selection, handles, loupe and edit menu (iOS's
     /// `UITextInteraction`); the input engine still draws the caret with the
-    /// text. Where it does not, the input engine draws them all and a
-    /// touch-first OS shows its edit menu through `OsServices::edit_menu`.
+    /// text. Where it does not, the input engine draws the selection and its
+    /// handles, and a touch-first shell shows no edit menu.
     pub os_edits_touched_text: bool,
     /// What this device's key is labelled on the account it joins
     /// (`identity::DeviceKey.label`): "Desktop", "iPhone", ...
@@ -1053,9 +1026,9 @@ pub struct OsFacts {
     /// unknown requests; without it no layout of separate windows is
     /// offered either (`backend::layouts`). A browser's tab is one window.
     pub floats: bool,
-    /// How this OS moves a stack's screens and a sheet: [`motion::IOS`],
-    /// [`motion::ANDROID`], or the desktop's [`motion::POINTER`], which moves
-    /// only the pages a view marks under a pointer itself.
+    /// How this OS moves a stack's screens and a sheet: [`motion::IOS`] or
+    /// the desktop's [`motion::POINTER`], which moves only the pages a view
+    /// marks under a pointer itself.
     pub motion: motion::Idiom,
     /// The OS asks the person once whether the app may show notices at all
     /// (a phone's own prompt, and its Settings switch after), and no
@@ -1146,13 +1119,14 @@ pub enum Signal {
     /// gpui's phase. `Background` stops the status poll (and, with the
     /// runner cut, every tick); `Foreground` resumes them.
     Lifecycle(AppLifecyclePhase),
-    /// iOS `didReceiveMemoryWarning` / Android `onTrimMemory`.
+    /// iOS `didReceiveMemoryWarning`.
     MemoryWarning,
-    /// Android BACK from the Activity's dispatcher.
+    /// The OS's own way back outside the app's screens: VoiceOver's
+    /// two-finger scrub.
     Back,
     /// A sideways swipe under way: iOS's swipe back (from the left edge,
     /// or from anywhere the shell lets one begin), the screen on top
-    /// following it; or, on either OS, the tabs' at a tab root.
+    /// following it; or the tabs' at a tab root.
     Swipe {
         /// How far its finger is, in points to the right (negative to the
         /// left), from where it started.
@@ -1179,16 +1153,12 @@ pub enum Signal {
         /// Whether they start, move or let go.
         phase: gpui_kit::TouchPhase,
     },
-    /// The insets changed: re-read `OsServices::insets`, re-place.
-    InsetsChanged,
     /// A banner the host raised was clicked: the centre opens what it
     /// names, through [`Boot::open`].
     BannerClick(Click, Option<String>),
-    /// The person picked an edit action: an item of the edit menu the host
-    /// showed ([`OsServices::edit_menu`]), which the host applies to that
-    /// field, or one of the OS's own text interaction
-    /// (`OsFacts::os_edits_touched_text`), which it applies to the focused
-    /// field, a view's or the shell's own.
+    /// The person picked an edit action in the OS's own text interaction
+    /// (`OsFacts::os_edits_touched_text`), which the host applies to the
+    /// focused field, a view's or the shell's own.
     Edit(EditAction),
 }
 
@@ -1222,7 +1192,6 @@ pub(crate) fn test_runner() -> &'static Arc<crate::runner::WasmtimeRunner> {
     static HERE: OnceLock<Arc<crate::runner::WasmtimeRunner>> = OnceLock::new();
     HERE.get_or_init(|| {
         Arc::new(crate::runner::WasmtimeRunner::new(RunnerConfig {
-            signals_based_traps: true,
             cache_dir: Some(os().dirs().cache.join("view-code")),
             compile_apart: None,
         }))
@@ -1254,9 +1223,6 @@ pub use view_runner::{
 /// How a shell configures its runner.
 #[derive(Clone, Debug)]
 pub struct RunnerConfig {
-    /// wasmtime's signal-based traps: the desktop's default; off on Android
-    /// (an arm64 guest trap otherwise kills the process).
-    pub signals_based_traps: bool,
     /// Where compiled code is kept across launches; `None` keeps none.
     pub cache_dir: Option<PathBuf>,
     /// This binary, run as a child ([`crate::runner::COMPILE_APART`]) for
@@ -1737,23 +1703,13 @@ pub mod testing {
     /// The person picks `action` in the OS's own edit menu, as a shell's [`Signal::Edit`] says it.
     #[cfg(feature = "ui")]
     pub fn edit_picked_for_test(action: EditAction, cx: &mut gpui_kit::App) {
-        crate::render::edit(action, cx)
+        crate::text_input::picked_by_the_os(action, cx)
     }
 
     /// The text frames this test thread's focused fields told the OS since the last read.
     #[cfg(feature = "ui")]
     pub fn text_frames_told_for_test() -> Vec<TextFrame> {
         TEXT_FRAMES.take()
-    }
-
-    #[cfg(feature = "ui")]
-    thread_local! {
-        static EDIT_MENU: std::cell::RefCell<Vec<EditMenu>> = const { std::cell::RefCell::new(Vec::new()) };
-    }
-
-    #[cfg(all(test, feature = "ui"))]
-    pub(crate) fn edit_menu_told_for_test() -> Vec<EditMenu> {
-        EDIT_MENU.take()
     }
 
     thread_local! {
@@ -2130,11 +2086,6 @@ pub mod testing {
         #[cfg(feature = "ui")]
         fn text_frame(&self, _: &Window, frame: TextFrame) {
             TEXT_FRAMES.with_borrow_mut(|told| told.push(frame));
-        }
-
-        #[cfg(feature = "ui")]
-        fn edit_menu(&self, _: &Window, menu: EditMenu) {
-            EDIT_MENU.with_borrow_mut(|told| told.push(menu));
         }
 
         #[cfg(feature = "ui")]

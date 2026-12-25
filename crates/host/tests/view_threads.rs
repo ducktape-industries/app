@@ -28,7 +28,6 @@ const TRAPS: &str = r#"(module
 
 fn runner() -> WasmtimeRunner {
     WasmtimeRunner::with_view_threads(RunnerConfig {
-        signals_based_traps: true,
         cache_dir: None,
         compile_apart: None,
     })

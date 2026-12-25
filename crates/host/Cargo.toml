@@ -20,7 +20,7 @@ publish = false
 [features]
 default = ["wasmtime", "ui", "live-client", "sockets"]
 # the wasmtime view runner (`runner::WasmtimeRunner`) and `program.describe`
-# on it: the desktop and Android. Off for iOS, where views run in
+# on it: the desktop. Off for iOS, where views run in
 # JavaScriptCore (`crates/host-jsc`) and no process of ours may JIT.
 wasmtime = ["dep:wasmtime", "describe/host"]
 # The window half: gpui-kit and everything drawn with it (`render`, the
@@ -218,10 +218,10 @@ webpki = { package = "rustls-webpki", version = "0.103", default-features = fals
 
 # feature `web` only: CEF and everything that names it on a desktop, the phone's own web view on
 # a phone
-[target.'cfg(not(any(target_os = "ios", target_os = "android")))'.dependencies]
+[target.'cfg(not(target_os = "ios"))'.dependencies]
 ducktape-web = { path = "../web", optional = true, features = ["cef"] }
 
-[target.'cfg(any(target_os = "ios", target_os = "android"))'.dependencies]
+[target.'cfg(target_os = "ios")'.dependencies]
 ducktape-web = { path = "../web", optional = true, features = ["native"] }
 
 [dev-dependencies]
