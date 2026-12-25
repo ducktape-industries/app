@@ -787,6 +787,60 @@ fn testpond_page(url: &str, cx: &mut TestAppContext) -> (Entity<WindowRoot>, Vis
     (view, native)
 }
 
+#[gpui_kit::test]
+fn settings_offers_the_halo_the_programs_the_network_runs_and_a_new_one_once_it_is_installed(
+    cx: &mut TestAppContext,
+) {
+    use super::entities::DialogShown;
+    use ducktape_host::session::{HaloState, Hosted, Ruled, Slot};
+    let (view, mut native) = testpond_page("http://127.0.0.1:1", cx);
+    let app = entities(&view, &mut native);
+    let hosted = |program: &str, slot| Hosted {
+        program: program.to_owned(),
+        slot,
+    };
+    let placed = Some(Slot {
+        id: 1,
+        by_owner: false,
+    });
+    let allowed = Ruled {
+        programs: vec![hosted("owner/egress", placed), hosted("owner/sync", None)],
+        ..Ruled::default()
+    };
+    app.net.halo.update(&mut native, |halo, cx| {
+        let state = HaloState {
+            ruled: Some(Ok(allowed.clone())),
+            ..HaloState::default()
+        };
+        halo.seed(state, cx)
+    });
+    let offered = |runs: &[&str], native: &mut VisualTestContext| {
+        let roster = crate::runtime::Roster::listing(runs);
+        app.rail
+            .update(native, |rail, cx| rail.read_off(roster, cx));
+        native.run_until_parked();
+        let overlay = app.windows.read_with(native, |windows, _| {
+            let console = windows.console().expect("the console");
+            windows.own(console).expect("its entities").overlay.clone()
+        });
+        overlay.read_with(native, |overlay, _| {
+            let shown = overlay.get().states.as_ref().map(|states| &states.shown);
+            let Some(DialogShown::Networks(networks)) = shown else {
+                panic!("Settings › Networks is not open");
+            };
+            let ruled = networks.halo.ruled.clone();
+            ruled
+                .expect("it was read")
+                .expect("it was answered")
+                .programs
+        })
+    };
+    let one = offered(&["owner/egress"], &mut native);
+    assert_eq!(one, allowed.programs[..1]);
+    let both = offered(&["owner/egress", "owner/sync"], &mut native);
+    assert_eq!(both, allowed.programs);
+}
+
 fn copied(native: &mut VisualTestContext) -> Option<String> {
     let copied = native.read_from_clipboard().and_then(|item| item.text());
     native.write_to_clipboard(gpui_kit::ClipboardItem::new_string("before".into()));

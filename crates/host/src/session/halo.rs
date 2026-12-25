@@ -99,6 +99,16 @@ impl Ruled {
         self.allowed.iter().any(|grant| grant == SHELL)
     }
 
+    /// Without the programs the network does not run: the chain takes a slot for one of them, lists it nowhere and no
+    /// halo runs anything in it, so its switch would do nothing a person could see.
+    fn installed(self, runs: impl Fn(&str) -> bool) -> Self {
+        let programs = self.programs.into_iter();
+        Self {
+            programs: programs.filter(|it| runs(&it.program)).collect(),
+            ..self
+        }
+    }
+
     fn allowed_with_shell(&self, on: bool) -> Vec<String> {
         let mut allowed: Vec<String> = (self.allowed.iter())
             .filter(|grant| *grant != SHELL)
@@ -239,6 +249,15 @@ impl HaloState {
     pub fn read(&mut self, ruled: Result<Ruled, Refused>, switching: bool) {
         self.ruled = Some(ruled);
         self.sending = switching;
+    }
+
+    /// As Settings shows it: of the programs the network allows halo code, those it runs, as `runs` says.
+    pub fn shown(&self, runs: impl Fn(&str) -> bool) -> Self {
+        let ruled = self.ruled.clone();
+        Self {
+            ruled: ruled.map(|ruled| ruled.map(|ruled| ruled.installed(runs))),
+            ..self.clone()
+        }
     }
 
     pub fn starts(&self, on: bool) -> bool {
@@ -684,6 +703,12 @@ impl Halo {
 
     fn edit(&mut self, edit: impl FnOnce(&mut HaloState), cx: &mut Context<Self>) -> bool {
         super::slice::edit_compared(&mut self.state, edit, cx)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn seed(&mut self, state: HaloState, cx: &mut Context<Self>) {
+        self.state = state;
+        cx.notify();
     }
 }
 

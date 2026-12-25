@@ -179,12 +179,13 @@ impl OverlaySources {
             Overlay::Settings(SettingsPage::Networks) => {
                 let session = reads.read(&self.session).get();
                 let known = reads.read(&self.known).get();
+                let rail = reads.read(&self.rail);
                 DialogShown::Networks(Box::new(NetworksShown {
                     networks: networks_of(known, session),
                     name: session.network.clone(),
-                    page: reads.read(&self.rail).network_page(),
+                    page: rail.network_page(),
                     teardown: reads.read(&self.teardown).get().clone(),
-                    halo: reads.read(&self.halo).get().clone(),
+                    halo: (reads.read(&self.halo).get()).shown(|program| rail.runs(program)),
                     halo_on: known.halo_on(&session.chain),
                     nodes: reads.read(&self.nodes).shown(),
                     network: reads.read(&self.overlays).network().cloned(),

@@ -681,7 +681,8 @@ A computer takes part in a network's halo work once. Where it runs a node of the
 runs a halo in itself (core's README), so the app starts none: `LocalNodes::here` says whether such a
 node is here, the app's or one started without it, and `session/halo.rs` asks it at `/v1/listed` which halo
 it runs. Settings › Networks then shows that halo, with its key and what its owner rules for it, in place
-of the switch, or why it does not run or is not known.
+of the switch, or why it does not run or is not known. Of the programs the network allows halo code
+(the halo program's grants), it offers those the network runs: a slot of any other would run nothing.
 
 A halo that joined stays on its network for good, so the app starts one only where there is certainly none:
 on a computer with no node of the network, once all of its nodes were read, and beside a node that says it
