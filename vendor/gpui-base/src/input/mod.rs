@@ -89,6 +89,8 @@ mod spelling;
 mod state;
 #[path = "base/tab_stops.rs"]
 mod tab_stops;
+#[path = "base/taken_in.rs"]
+mod taken_in;
 mod textarea;
 pub use scrollbar_presentation::{EditorScrollbarContext, EditorScrollbarRenderer};
 #[path = "base/touch.rs"]

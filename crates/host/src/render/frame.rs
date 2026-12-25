@@ -54,7 +54,7 @@ impl ViewTree {
         }
     }
 
-    /// The view's new root and its style table, with the `Replace` asks
+    /// The view's new root and its style table, with the asks for an edit
     /// the host still holds for it (target and the revision each read): a
     /// field's edit log is kept from the oldest ask on it.
     pub fn replace(

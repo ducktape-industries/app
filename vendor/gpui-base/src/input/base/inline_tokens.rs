@@ -217,6 +217,32 @@ pub(super) struct TokenDelta {
     inserted: Vec<InlineTokenSpan>,
 }
 
+impl TokenDelta {
+    /// The part of it that lies whole in `piece` of the text the edit put in, with what the edit took
+    /// out where `takes_out` says that piece is the one in its place.
+    pub(super) fn of_a_piece(&self, piece: &Range<usize>, takes_out: bool) -> Option<Box<Self>> {
+        let is_whole = |span: &&InlineTokenSpan| {
+            piece.start <= span.range.start && span.range.end <= piece.end
+        };
+        let inserted: Vec<InlineTokenSpan> = (self.inserted.iter().filter(is_whole))
+            .map(|span| span.shifted(-(piece.start as isize)))
+            .collect();
+        let removed = if takes_out {
+            self.removed.clone()
+        } else {
+            Vec::new()
+        };
+        (!removed.is_empty() || !inserted.is_empty()).then(|| Box::new(Self { removed, inserted }))
+    }
+
+    pub(super) fn reversed(self) -> Self {
+        Self {
+            removed: self.inserted,
+            inserted: self.removed,
+        }
+    }
+}
+
 impl InlineTokenStore {
     fn replace(
         &mut self,
@@ -274,7 +300,8 @@ impl<M: InputModeKind> InputBaseState<M> {
         }
     }
     pub(super) fn normalize_token_range(&self, range: Range<usize>) -> Range<usize> {
-        if self.replaying_history {
+        let is_exact = self.replaying_history || self.taken_in.is_some();
+        if is_exact {
             return range;
         }
         if range.is_empty() {
@@ -336,13 +363,13 @@ impl<M: InputModeKind> InputBaseState<M> {
         }
         Ok(())
     }
-    fn replace_token(
-        &mut self,
+    /// Where `token` lands in place of `range`, or why this field holds no such token there.
+    fn token_place(
+        &self,
         range: Range<usize>,
-        token: InlineToken,
-        window: &mut Window,
+        token: &InlineToken,
         cx: &mut Context<Self>,
-    ) -> Result<(), InlineTokenError> {
+    ) -> Result<Range<usize>, InlineTokenError> {
         self.check_token_mode()?;
         token.validate()?;
         let text = self.text.to_string();
@@ -357,6 +384,24 @@ impl<M: InputModeKind> InputBaseState<M> {
         if !self.is_valid_input(&next, cx) {
             return Err(InlineTokenError::ValidationRejected);
         }
+        Ok(range)
+    }
+    pub(super) fn takes_token(
+        &self,
+        range: &Range<usize>,
+        token: &InlineToken,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.token_place(range.clone(), token, cx).is_ok()
+    }
+    fn replace_token(
+        &mut self,
+        range: Range<usize>,
+        token: InlineToken,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), InlineTokenError> {
+        let range = self.token_place(range, &token, cx)?;
         if self
             .token_spans()
             .iter()

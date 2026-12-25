@@ -4,9 +4,11 @@
 //! `Event::Text` at the host's `revision`. The view asks for an edit with
 //! `WidgetCommand::Replace` against the revision it has seen, and a stale
 //! ask is carried over what was typed since (`wire::rebase`), never
-//! dropped, so no key waits on the view and nothing typed is lost. The
-//! view's own text is adopted only on a fresh mount or when its
-//! `generation` moves; every other frame leaves the engine's text alone.
+//! dropped, so no key waits on the view and nothing typed is lost. What
+//! somebody else wrote comes with `WidgetCommand::TakeIn` the same way, and
+//! is no step of the writer's undo. The view's own text is adopted only on
+//! a fresh mount or when its `generation` moves; every other frame leaves
+//! the engine's text alone.
 
 use super::boundary::Standing;
 use super::*;
@@ -60,7 +62,7 @@ impl Contract {
 }
 
 enum Deferred {
-    Replace(wire::WidgetCommand),
+    Ask(wire::WidgetCommand),
     Adopt {
         generation: u64,
         value: String,
@@ -101,7 +103,7 @@ struct FieldLook {
 
 enum Made {
     Observed,
-    Asked(wire::Edit),
+    Asked(Vec<wire::Edit>),
     Adopted,
 }
 
@@ -965,8 +967,8 @@ impl Field {
 
     pub(super) fn frame(&mut self, revision: u64, queued: Option<u64>) {
         let held = self.deferred.iter().filter_map(|deferred| match deferred {
-            Deferred::Replace(wire::WidgetCommand::Replace { revision, .. }) => Some(*revision),
-            _ => None,
+            Deferred::Ask(command) => command.read_at().map(|(_, revision)| revision),
+            Deferred::Adopt { .. } => None,
         });
         let floor = held.chain(queued).fold(revision, u64::min);
         self.log.retain(|(at, _)| *at > floor);
@@ -986,24 +988,28 @@ impl Field {
         let mut edit = None;
         if changed {
             self.revision += 1;
-            edit = match made {
-                Made::Asked(edit) => Some(edit),
-                Made::Observed => {
-                    wire::changed_span(&self.text, &text).map(|(range, text)| wire::Edit {
+            let edits = match made {
+                Made::Asked(edits) => edits,
+                Made::Observed => wire::changed_span(&self.text, &text)
+                    .map(|(range, text)| wire::Edit {
                         range,
                         len: text.len() as u32,
                     })
-                }
-                Made::Adopted => None,
+                    .into_iter()
+                    .collect(),
+                Made::Adopted => Vec::new(),
             };
-            if let Some(edit) = edit {
-                self.log.push((self.revision, edit));
-                self.marks = wire::carry_marks(&self.marks, [edit]);
-                self.conceal = wire::carry_conceal(&self.conceal, [edit]);
-                self.colours = carry_colours(&self.colours, edit);
+            for each in &edits {
+                self.log.push((self.revision, *each));
+                self.colours = carry_colours(&self.colours, *each);
+            }
+            if !edits.is_empty() {
+                self.marks = wire::carry_marks(&self.marks, edits.iter().copied());
+                self.conceal = wire::carry_conceal(&self.conceal, edits.iter().copied());
                 self.paint_marks(cx);
                 self.conceal_markup(cx);
             }
+            edit = edits.into_iter().reduce(wire::Edit::then);
             if edit.is_none() {
                 self.colours.clear();
             }
@@ -1118,7 +1124,7 @@ impl Field {
         std::mem::take(&mut self.deferred)
             .into_iter()
             .filter_map(|deferred| match deferred {
-                Deferred::Replace(command) => self.ask(command, window, cx),
+                Deferred::Ask(command) => self.ask(command, window, cx),
                 Deferred::Adopt {
                     generation,
                     value,
@@ -1139,42 +1145,56 @@ impl Field {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<wire::Event> {
-        let wire::WidgetCommand::Replace { generation, .. } = &command else {
-            return None;
-        };
+        let (generation, revision) = command.read_at()?;
         match generation.cmp(&self.generation) {
             std::cmp::Ordering::Less => return None,
             std::cmp::Ordering::Greater => {
-                self.deferred.push(Deferred::Replace(command));
+                self.deferred.push(Deferred::Ask(command));
                 return None;
             }
             std::cmp::Ordering::Equal => {}
         }
         if self.composing(window, cx) {
-            self.deferred.push(Deferred::Replace(command));
+            self.deferred.push(Deferred::Ask(command));
             return None;
         }
-        let wire::WidgetCommand::Replace {
-            revision,
-            range,
-            text,
-            token,
-            cursor,
-            ..
-        } = command
-        else {
-            return None;
-        };
         let since: Vec<wire::Edit> = self
             .log
             .iter()
             .filter(|(at, _)| *at > revision)
             .map(|(_, edit)| *edit)
             .collect();
-        let rebased = wire::rebase(range, text.len(), cursor, since);
+        let edits = match command {
+            wire::WidgetCommand::Replace {
+                range,
+                text,
+                token,
+                cursor,
+                ..
+            } => {
+                let rebased = wire::rebase(range, text.len(), cursor, since);
+                vec![self.replace(rebased, text, token, window, cx)]
+            }
+            wire::WidgetCommand::TakeIn { edits, .. } => {
+                self.take_in(wire::rebase_taken(edits, &since), window, cx)
+            }
+            _ => return None,
+        };
+        self.settle(Made::Asked(edits), window, cx)
+            .and_then(|(event, _)| event)
+    }
+
+    fn replace(
+        &mut self,
+        rebased: wire::text::Rebased,
+        text: String,
+        token: Option<String>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> wire::Edit {
         let range = clamp(rebased.range, self.text.len());
         let replacement = rebased.replacement(&self.text, &text);
-        let edit = engine!(&self.engine, |state| state.update(cx, |state, cx| {
+        engine!(&self.engine, |state| state.update(cx, |state, cx| {
             state.set_selected_range(range, cx);
             let range = state.selected_range();
             let before = state.value().len();
@@ -1198,9 +1218,31 @@ impl Field {
                 range: range.into(),
                 len: len as u32,
             }
-        }));
-        self.settle(Made::Asked(edit), window, cx)
-            .and_then(|(event, _)| event)
+        }))
+    }
+
+    fn take_in(
+        &mut self,
+        edits: Vec<wire::TakenEdit>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Vec<wire::Edit> {
+        let end = self.text.len();
+        engine!(&self.engine, |state| state.update(cx, |state, cx| {
+            (edits.into_iter().rev())
+                .map(|edit| {
+                    let range = clamp(edit.range, end);
+                    let before = state.value().len();
+                    let token = edit.token.map(SharedString::from);
+                    let range = state.take_in(range, edit.text, token, window, cx);
+                    let len = state.value().len() + range.len() - before;
+                    wire::Edit {
+                        range: range.into(),
+                        len: len as u32,
+                    }
+                })
+                .collect()
+        }))
     }
 
     pub(super) fn cursor_command(

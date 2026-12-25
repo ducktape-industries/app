@@ -344,6 +344,7 @@ impl View {
         match command {
             C::FocusPrevious | C::FocusNext | C::FocusHandle { .. } => None,
             C::Replace { target, .. }
+            | C::TakeIn { target, .. }
             | C::Focus { target }
             | C::CursorFront { target }
             | C::CursorEnd { target }
@@ -365,6 +366,7 @@ impl View {
         match command {
             C::Focus { .. } | C::FocusHandle { .. } | C::FocusNext | C::FocusPrevious => true,
             C::Replace { .. }
+            | C::TakeIn { .. }
             | C::CursorFront { .. }
             | C::CursorEnd { .. }
             | C::Cursor { .. }

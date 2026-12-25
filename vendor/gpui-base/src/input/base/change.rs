@@ -41,4 +41,15 @@ impl Change {
             new_text: self.new_text.clone(),
         }
     }
+
+    /// The change that takes this one back.
+    pub(super) fn reversed(self) -> Self {
+        Self {
+            token_delta: (self.token_delta).map(|delta| Box::new(delta.reversed())),
+            old_range: self.new_range,
+            old_text: self.new_text,
+            new_range: self.old_range,
+            new_text: self.old_text,
+        }
+    }
 }

@@ -36,6 +36,7 @@ use super::{
     mask_pattern::normalize_number_input,
     mode::LayoutMode,
     selection::SelectionUnit,
+    taken_in::TakenIn,
     undo_manager::{EditIntent, UndoManager},
 };
 use crate::ScrollbarPlacement;
@@ -475,6 +476,8 @@ pub struct InputBaseState<M: InputModeKind> {
     pub(super) undo_manager: UndoManager,
     pub(super) inline_tokens: Option<Box<super::inline_tokens::InlineTokenStore>>,
     pub(super) pending_token: Option<super::InlineToken>,
+    /// What an edit in progress put in, where it is somebody else's. See [`Self::take_in`].
+    pub(super) taken_in: Option<Vec<TakenIn>>,
     pub(super) replaying_history: bool,
     pub(super) validated_token_edit: bool,
     pub(super) document_revision: u64,
@@ -1127,6 +1130,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             undo_manager,
             inline_tokens: None,
             pending_token: None,
+            taken_in: None,
             replaying_history: false,
             validated_token_edit: false,
             document_revision: 0,
@@ -1590,6 +1594,46 @@ impl<M: InputModeKind> InputBaseState<M> {
             let end = this.active_selection().end;
             this.set_cursor_to(end);
         });
+    }
+
+    /// Put `text` in place of `range` as somebody else's edit of this text, one atomic token where
+    /// `token` names it and this field takes it.
+    ///
+    /// It is no step of the undo history: undo goes on taking out what the writer wrote and redo
+    /// putting it back, wherever his words stand now. His cursors stay where they are in his words.
+    /// A range that cuts a token leaves it plain text. While an IME composition is open the text is
+    /// its own, so nothing is put in; ask again once it ended. Answers the bytes the words replaced.
+    pub fn take_in(
+        &mut self,
+        range: Range<usize>,
+        text: impl Into<SharedString>,
+        token: Option<SharedString>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Range<usize> {
+        if self.ime_marked_range.is_some() {
+            return range.start..range.start;
+        }
+        let text: SharedString = text.into();
+        let range = self.text.clip_offset(range.start, Bias::Left)
+            ..self.text.clip_offset(range.end, Bias::Right);
+        let mut selections: Vec<CursorSelection> = self.selections.iter().copied().collect();
+        self.taken_in = Some(Vec::new());
+        self.pending_token = token
+            .map(|id| super::InlineToken::new(id, text.clone()))
+            .filter(|token| self.takes_token(&range, token, cx));
+        let range_utf16 = self.range_to_utf16(&range);
+        self.with_edits_allowed(|this| {
+            this.replace_text_in_range_silent(Some(range_utf16), &text, window, cx)
+        });
+        self.pending_token = None;
+        let taken_in = self.taken_in.take().unwrap_or_default();
+        for selection in &mut selections {
+            selection.carry_over(&taken_in);
+        }
+        self.restore_selections(Some(selections));
+        self.update_preferred_column();
+        range
     }
 
     fn replace_text(
@@ -4043,6 +4087,15 @@ impl<M: InputModeKind> InputBaseState<M> {
     ) -> bool {
         self.document_revision = self.document_revision.wrapping_add(1);
         let token_delta = self.edit_tokens(range, new_text.len());
+        if let Some(taken_in) = self.taken_in.as_mut() {
+            let is_same_text = text.slice(range.clone()) == *new_text;
+            if !is_same_text {
+                let others = TakenIn::new(range.clone(), new_text.len());
+                self.undo_manager.take_in(others.clone());
+                taken_in.push(others);
+            }
+            return false;
+        }
         if self.undo_manager.is_ignoring() {
             return false;
         }
@@ -10415,6 +10468,58 @@ mod tests {
                 assert!(!state.undo_manager.has_undos());
             });
         });
+    }
+
+    #[gpui::test]
+    fn undo_takes_out_what_was_typed_and_leaves_what_was_taken_in(cx: &mut TestAppContext) {
+        let view = InputView::build_textarea(cx, |state| state.default_value("one two"));
+        view.window_handle
+            .update(cx, |_, window, cx| {
+                view.input.update(cx, |state, cx| {
+                    state.set_selected_range(3..3, cx);
+                    state.replace_text_in_range(None, "X", window, cx);
+                    state.replace_text_in_range(None, "Y", window, cx);
+                    state.take_in(4..4, "-", None, window, cx);
+                    state.take_in(0..0, "0 ", None, window, cx);
+                    assert_eq!(state.value(), "0 oneX-Y two");
+                    assert_eq!(state.selected_range(), 8..8);
+                    state.replace_text_in_range(None, "Z", window, cx);
+                    assert_eq!(state.value(), "0 oneX-YZ two");
+
+                    state.undo(&Undo, window, cx);
+                    assert_eq!(state.value(), "0 one- two");
+                    assert_eq!(state.selected_range(), 5..5);
+                    state.take_in(10..10, "!", None, window, cx);
+                    state.redo(&Redo, window, cx);
+                    assert_eq!(state.value(), "0 oneX-YZ two!");
+                    state.undo(&Undo, window, cx);
+                    assert_eq!(state.value(), "0 one- two!");
+                    assert!(!state.undo_manager.has_undos());
+                });
+            })
+            .unwrap();
+    }
+
+    #[gpui::test]
+    fn every_cursors_words_are_taken_out_where_they_stand(cx: &mut TestAppContext) {
+        let view = InputView::build_textarea(cx, |state| state.default_value("aa bb"));
+        view.window_handle
+            .update(cx, |_, window, cx| {
+                view.input.update(cx, |state, cx| {
+                    state.set_selected_range(2..2, cx);
+                    state.add_cursor_at(5, cx);
+                    state.replace_text_in_range(None, "!", window, cx);
+                    assert_eq!(state.value(), "aa! bb!");
+                    state.take_in(3..3, "?", None, window, cx);
+                    state.take_in(0..2, "cc", None, window, cx);
+                    assert_eq!(state.value(), "cc!? bb!");
+                    state.undo(&Undo, window, cx);
+                    assert_eq!(state.value(), "cc? bb");
+                    state.redo(&Redo, window, cx);
+                    assert_eq!(state.value(), "cc!? bb!");
+                });
+            })
+            .unwrap();
     }
 
     #[gpui::test]

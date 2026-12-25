@@ -180,6 +180,7 @@ impl ViewTree {
                 tab(trap.as_ref(), true, window, cx)
             }
             C::Replace { ref target, .. }
+            | C::TakeIn { ref target, .. }
             | C::Focus { ref target }
             | C::CursorFront { ref target }
             | C::CursorEnd { ref target }
@@ -251,7 +252,7 @@ impl ViewTree {
                     field.focus(window, cx);
                     None
                 }
-                C::Replace { .. } => field.ask(command.clone(), window, cx),
+                C::Replace { .. } | C::TakeIn { .. } => field.ask(command.clone(), window, cx),
                 _ => field.cursor_command(command, window, cx),
             };
             if let Some(event) = event {

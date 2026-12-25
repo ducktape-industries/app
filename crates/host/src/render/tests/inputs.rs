@@ -69,6 +69,12 @@ const UNDO: &str = if cfg!(target_os = "macos") {
     "ctrl-z"
 };
 
+const REDO: &str = if cfg!(target_os = "macos") {
+    "cmd-shift-z"
+} else {
+    "ctrl-y"
+};
+
 fn pressed(native: &mut gpui_kit::VisualTestContext, keys: &[&'static str]) {
     native.update(|window, cx| {
         for key in keys {
@@ -127,6 +133,174 @@ fn replace(
     text: &str,
 ) -> wire::WidgetCommand {
     replace_in(1, target, revision, range, text)
+}
+
+fn others(range: std::ops::Range<usize>, text: &str) -> wire::TakenEdit {
+    wire::TakenEdit {
+        range: range.into(),
+        text: text.into(),
+        token: None,
+    }
+}
+
+fn put_in(
+    tree: &Entity<ViewTree>,
+    native: &mut gpui_kit::VisualTestContext,
+    revision: u64,
+    edits: Vec<wire::TakenEdit>,
+) {
+    native.update(|window, cx| {
+        let command = wire::WidgetCommand::TakeIn {
+            target: vec![named_id("doc")],
+            generation: 1,
+            revision,
+            edits,
+        };
+        tree.update(cx, |tree, cx| {
+            tree.execute_widget_command(command, window, cx).unwrap()
+        });
+    });
+    native.run_until_parked();
+}
+
+fn document(
+    text: &str,
+    cx: &mut gpui_kit::TestAppContext,
+) -> (Entity<ViewTree>, gpui_kit::VisualTestContext) {
+    let look = div().w(px(240.)).h(px(80.)).style().clone();
+    let (tree, mut native) = mounted(area("doc", None, text, look), cx);
+    focus(&tree, &mut native, &[named_id("doc")]);
+    (tree, native)
+}
+
+#[gpui_kit::test]
+fn undo_takes_back_what_the_writer_wrote_and_leaves_what_others_did(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let (tree, mut native) = document("", cx);
+    let (events, _subscription) = emitted(&tree, &mut native);
+    native.simulate_input("mine");
+    native.run_until_parked();
+    let read = last_change(&events).revision;
+    native.simulate_input("!");
+    native.run_until_parked();
+    let heard = told(&events).len();
+    put_in(
+        &tree,
+        &mut native,
+        read,
+        vec![others(0..0, "theirs "), others(2..2, "xx")],
+    );
+    assert_eq!(text(&tree, &mut native), "theirs mixxne!");
+    let change = last_change(&events);
+    assert_eq!(told(&events).len(), heard + 1, "one answer to one ask");
+    assert_eq!(change.cursor, wire::TextRange::caret(14));
+    assert_eq!(
+        change.edit,
+        Some(wire::Edit {
+            range: (0..2).into(),
+            len: 11,
+        })
+    );
+    pressed(&mut native, &[UNDO]);
+    assert_eq!(text(&tree, &mut native), "theirs xx");
+    pressed(&mut native, &[REDO]);
+    assert_eq!(text(&tree, &mut native), "theirs mixxne!");
+    pressed(&mut native, &[UNDO, UNDO]);
+    assert_eq!(text(&tree, &mut native), "theirs xx");
+}
+
+#[gpui_kit::test]
+fn a_selection_keeps_its_words_as_others_write_around_and_inside_it(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let (tree, mut native) = document("one two", cx);
+    let (events, _subscription) = emitted(&tree, &mut native);
+    native.update(|window, cx| {
+        let command = wire::WidgetCommand::Select {
+            target: vec![named_id("doc")],
+            start: 4,
+            end: 7,
+        };
+        tree.update(cx, |tree, cx| {
+            tree.execute_widget_command(command, window, cx).unwrap()
+        });
+    });
+    let read = last_change(&events).revision;
+    let around = vec![others(0..3, "1"), others(5..5, "-"), others(7..7, "!")];
+    put_in(&tree, &mut native, read, around);
+    assert_eq!(text(&tree, &mut native), "1 t-wo!");
+    assert_eq!(last_change(&events).cursor, (2..6).into());
+}
+
+#[gpui_kit::test]
+fn what_others_wrote_waits_for_a_composition_and_undo_leaves_it(cx: &mut gpui_kit::TestAppContext) {
+    use gpui_kit::EntityInputHandler as _;
+    let look = div().w(px(240.)).h(px(80.)).style().clone();
+    let (tree, mut native) = mounted(area("doc", None, "ab", look), cx);
+    let state = native.update(|window, cx| {
+        let state = match &tree.read(cx).fields.values().next().unwrap().engine {
+            super::super::inputs::Engine::Area(state) => state.clone(),
+            super::super::inputs::Engine::Line(_) => unreachable!(),
+        };
+        state.update(cx, |state, cx| {
+            state.focus(window, cx);
+            state.set_selected_range(2..2, cx);
+            state.replace_and_mark_text_in_range(None, "ㅎ", None, window, cx);
+        });
+        state
+    });
+    native.run_until_parked();
+    put_in(&tree, &mut native, 0, vec![others(0..0, "x")]);
+    assert_eq!(text(&tree, &mut native), "abㅎ");
+    native.update(|window, cx| {
+        state.update(cx, |state, cx| {
+            state.replace_text_in_range(None, "하", window, cx)
+        });
+    });
+    native.run_until_parked();
+    assert_eq!(text(&tree, &mut native), "xab하");
+    pressed(&mut native, &[UNDO]);
+    assert_eq!(text(&tree, &mut native), "xab");
+}
+
+#[gpui_kit::test]
+fn a_mention_others_wrote_is_one_span_and_no_step_of_the_writers(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let (tree, mut native) = document("", cx);
+    let (events, _subscription) = emitted(&tree, &mut native);
+    native.simulate_input("hi");
+    native.run_until_parked();
+    let read = last_change(&events).revision;
+    let mention = wire::TakenEdit {
+        token: Some("<@1>".into()),
+        ..others(0..0, "@Alice")
+    };
+    put_in(&tree, &mut native, read, vec![mention, others(1..1, "-")]);
+    assert_eq!(text(&tree, &mut native), "@Aliceh-i");
+    let span = |range: std::ops::Range<usize>| wire::TextToken {
+        range: range.into(),
+        id: "<@1>".into(),
+    };
+    assert_eq!(last_change(&events).tokens, [span(0..6)]);
+    pressed(&mut native, &[UNDO]);
+    assert_eq!(text(&tree, &mut native), "@Alice-");
+    assert_eq!(last_change(&events).tokens, [span(0..6)]);
+}
+
+#[gpui_kit::test]
+fn what_the_writer_already_took_out_is_no_edit_and_tells_nothing(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let (tree, mut native) = document("ab", cx);
+    let (events, _subscription) = emitted(&tree, &mut native);
+    pressed(&mut native, &["end", "backspace"]);
+    assert_eq!(text(&tree, &mut native), "a");
+    let heard = told(&events).len();
+    put_in(&tree, &mut native, 0, vec![others(1..2, "")]);
+    assert_eq!(text(&tree, &mut native), "a");
+    assert_eq!(told(&events).len(), heard);
 }
 
 #[gpui_kit::test]

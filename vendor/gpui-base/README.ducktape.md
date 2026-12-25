@@ -133,6 +133,24 @@ Published sources and the Apache-2.0 license retained.
   Files: `src/input/base/state.rs`.
   Tests: `crates/host/src/text_input/tests.rs`:
   `the_oss_edit_menu_lands_in_the_focused_field_with_no_view_around_it`.
+- **Undo takes back only what the writer wrote.** The published field keeps every edit of its text in the
+  writer's undo history, so in a text that others write in too, undo took their words out as if he had
+  written them. `InputBaseState::take_in` puts in what somebody else wrote as no step of his: each step of
+  the history, to undo and to redo, is carried over it. What he wrote comes apart where others wrote inside
+  it, what he took out comes back whole ahead of what others wrote there, a step with nothing left goes, and
+  his typing goes on as one step through it. His cursors keep their places in his words, a caret ahead of what
+  others wrote exactly there. A token that what comes in cuts into becomes plain text, where the writer's own
+  edit takes the token whole.
+  Files: `src/input/mod.rs`, `src/input/base/taken_in.rs`, `src/input/base/state.rs`,
+  `src/input/base/undo_manager.rs`, `src/input/base/change.rs`, `src/input/base/inline_tokens.rs`.
+  Tests: `undo_takes_out_what_was_typed_and_leaves_what_was_taken_in`,
+  `every_cursors_words_are_taken_out_where_they_stand`,
+  `whatever_others_write_undo_takes_out_the_writers_letters_and_no_other`,
+  `an_open_bracket_is_closed_before_others_words_come_in`,
+  `pairs_closed_for_the_writer_come_back_where_they_stand`,
+  `crates/host/src/render/tests/inputs.rs`: `undo_takes_back_what_the_writer_wrote_and_leaves_what_others_did`,
+  `a_selection_keeps_its_words_as_others_write_around_and_inside_it`,
+  `a_mention_others_wrote_is_one_span_and_no_step_of_the_writers`.
 - **The window plays the caret's blink.** The published `CursorBlink::blinking` tells its input twice a second
   from a timer, so a window with a caret in it re-rendered and laid out the view around the field for as long
   as it stood there. `played_by_window` paints each caret under a stepped `Window::with_motion` (`vendor/gpui`

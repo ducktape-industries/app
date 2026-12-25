@@ -5,6 +5,7 @@ use super::auto_close::AutoClosedPairs;
 use crate::input::change::Change;
 
 use super::cursor::CursorSelection;
+use super::taken_in::TakenIn;
 
 const MAX_UNDO_TRANSACTIONS: usize = 1000;
 const MAX_CHANGES_PER_TRANSACTION: usize = 1000;
@@ -414,6 +415,28 @@ impl UndoManager {
         Some(replay)
     }
 
+    /// Somebody else changed the document. Each step of the writer's is carried over it, down both
+    /// stacks, and one that has nothing left to take back or put in again goes. An open bracket is
+    /// closed first, as undo closes it.
+    pub(super) fn take_in(&mut self, others: TakenIn) {
+        self.commit_all_transactions();
+        let mut earlier = vec![others.clone()];
+        for transaction in self.undo_transactions.iter_mut().rev() {
+            earlier = transaction.take_in_after(earlier);
+        }
+        let mut later = vec![others];
+        for transaction in self.redo_transactions.iter_mut().rev() {
+            later = transaction.take_in_before(later);
+        }
+        let is_newest_gone =
+            (self.undo_transactions.last()).is_some_and(|last| last.changes.is_empty());
+        self.coalescing_boundary |= is_newest_gone;
+        self.undo_transactions
+            .retain(|transaction| !transaction.changes.is_empty());
+        self.redo_transactions
+            .retain(|transaction| !transaction.changes.is_empty());
+    }
+
     #[cfg(test)]
     pub(super) fn has_undos(&self) -> bool {
         !self.undo_transactions.is_empty()
@@ -425,7 +448,83 @@ impl UndoManager {
     }
 }
 
+fn carry_places(
+    selections: &mut Option<Vec<CursorSelection>>,
+    auto_closed_pairs: &mut Option<AutoClosedPairs>,
+    others: &[TakenIn],
+) {
+    for selection in selections.iter_mut().flatten() {
+        selection.carry_over(others);
+    }
+    if let Some(pairs) = auto_closed_pairs {
+        for other in others.iter().rev() {
+            pairs.adjust(&other.range, other.len);
+        }
+    }
+}
+
 impl UndoTransaction {
+    /// Carry this transaction over `others`, which stand in the text it left, and answer them as
+    /// they read in the text it began in. The next keystroke still continues a batch whose cursors
+    /// are all there, and one cursor's typing at the end of its words.
+    fn take_in_after(&mut self, mut others: Vec<TakenIn>) -> Vec<TakenIn> {
+        carry_places(
+            &mut self.selections_after,
+            &mut self.auto_closed_pairs_after,
+            &others,
+        );
+        let batch_starts = self.changes.len() - self.last_batch_len;
+        let (mut carried, mut batch_len) = (Vec::new(), 0);
+        for (index, change) in std::mem::take(&mut self.changes)
+            .into_iter()
+            .enumerate()
+            .rev()
+        {
+            let (pieces, earlier) = change.carried_over(&others);
+            if index >= batch_starts {
+                batch_len += pieces.len();
+            }
+            carried.extend(pieces.into_iter().rev());
+            others = earlier;
+        }
+        carried.reverse();
+        self.changes = carried;
+        self.last_batch_len = match self.last_batch_len {
+            1 => batch_len.min(1),
+            whole if whole == batch_len => whole,
+            _ => 0,
+        };
+        carry_places(
+            &mut self.selections_before,
+            &mut self.auto_closed_pairs_before,
+            &others,
+        );
+        others
+    }
+
+    /// The same for a transaction taken back, with `others` in the text it is to begin in again.
+    fn take_in_before(&mut self, mut others: Vec<TakenIn>) -> Vec<TakenIn> {
+        carry_places(
+            &mut self.selections_before,
+            &mut self.auto_closed_pairs_before,
+            &others,
+        );
+        let mut carried = Vec::new();
+        for change in std::mem::take(&mut self.changes) {
+            let (pieces, later) = change.reversed().carried_over(&others);
+            carried.extend(pieces.into_iter().rev().map(Change::reversed));
+            others = later;
+        }
+        self.changes = carried;
+        self.last_batch_len = 0;
+        carry_places(
+            &mut self.selections_after,
+            &mut self.auto_closed_pairs_after,
+            &others,
+        );
+        others
+    }
+
     /// The changes contributed by the most recent batch, which are the ones a
     /// following batch has to be adjacent to.
     fn trailing_batch(&self) -> &[Change] {

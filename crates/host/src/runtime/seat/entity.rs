@@ -1768,11 +1768,9 @@ impl Seat {
         let asked: Vec<(wire::WidgetTarget, u64)> = view
             .widget_commands
             .iter()
-            .filter_map(|(_, command)| match command {
-                wire::WidgetCommand::Replace {
-                    target, revision, ..
-                } => Some((target.clone(), *revision)),
-                _ => None,
+            .filter_map(|(_, command)| {
+                let (_, revision) = command.read_at()?;
+                Some((View::command_target(command)?.to_vec(), revision))
             })
             .collect();
         let intents = std::mem::take(&mut view.intents);
