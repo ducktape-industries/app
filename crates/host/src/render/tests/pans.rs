@@ -160,6 +160,24 @@ fn a_drag_the_block_inside_scrolls_by_moves_the_block_and_not_the_row(
 }
 
 #[gpui_kit::test]
+fn a_swipe_past_the_end_of_the_block_inside_pulls_no_row(cx: &mut gpui_kit::TestAppContext) {
+    let mut row = seated(Some(wire::Pans::Left), cx);
+    for (phase, by) in [(Started, 0.), (Moved, -300.), (Moved, -30.), (Ended, 0.)] {
+        let event = gpui_kit::ScrollEvent {
+            position: point(px(50.), px(20.)),
+            delta: gpui_kit::ScrollDelta::Pixels(point(px(by), px(0.))),
+            touch_phase: phase,
+            ..Default::default()
+        };
+        row.native.update(|window, cx| {
+            let _ = window.dispatch_event(event.to_platform_input(), cx);
+            crate::render::draw_frame(window, cx);
+        });
+    }
+    assert!(row.heard.take().is_empty());
+}
+
+#[gpui_kit::test]
 fn a_pull_by_the_finger_that_caught_a_glide_starts_as_any_other(cx: &mut gpui_kit::TestAppContext) {
     use wire::interactivity::TouchPhase;
     let mut row = seated(Some(wire::Pans::Left), cx);

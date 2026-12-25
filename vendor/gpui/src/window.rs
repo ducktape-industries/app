@@ -7673,8 +7673,8 @@ impl Window {
             }
         }
 
-        if let Some((_, _, delta)) = scroll {
-            self.scroll_gesture.resolve(delta);
+        if let Some((_, source, delta)) = scroll {
+            self.scroll_gesture.resolve(delta, source);
         }
 
         // Bubble phase, where most normal handlers do their work.

@@ -609,11 +609,21 @@ fn page_scrolled(tree: &Entity<ViewTree>, native: &mut VisualTestContext) -> f32
 }
 
 pub(super) fn wheel(native: &mut VisualTestContext, at: Point<Pixels>, up: f32) {
+    swipe(native, at, gpui_kit::TouchPhase::Moved, up);
+}
+
+fn swipe(
+    native: &mut VisualTestContext,
+    at: Point<Pixels>,
+    touch_phase: gpui_kit::TouchPhase,
+    up: f32,
+) {
     native.update(|window, cx| {
         window.dispatch_event(
             gpui_kit::ScrollEvent {
                 position: at,
                 delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(up))),
+                touch_phase,
                 ..Default::default()
             }
             .to_platform_input(),
@@ -682,6 +692,24 @@ fn the_wheel_over_a_framed_list_in_a_scrolling_page_scrolls_the_list_and_not_the
         page_scrolled(&tree, &mut native) < 0.,
         "the wheel over the page moves it"
     );
+}
+
+#[gpui_kit::test]
+fn one_swipe_over_a_framed_list_goes_on_in_the_page_around_it(cx: &mut gpui_kit::TestAppContext) {
+    use gpui_kit::TouchPhase::{Ended, Moved, Started};
+    let network = crate::runtime::Network::new();
+    let (tree, inner, mut native) = framed_place(&network, cx, "frames-swipe-page", 100., 1000.);
+    let list = point(px(150.), px(150.));
+    let end = place_top(&inner, &mut native);
+    wheel(&mut native, list, 120.);
+    assert_ne!(place_top(&inner, &mut native), end);
+    swipe(&mut native, list, Started, 0.);
+    swipe(&mut native, list, Moved, -120.);
+    assert_eq!(place_top(&inner, &mut native), end);
+    assert_eq!(page_scrolled(&tree, &mut native), 0.);
+    swipe(&mut native, list, Moved, -40.);
+    swipe(&mut native, list, Ended, 0.);
+    assert_eq!(page_scrolled(&tree, &mut native), -40.);
 }
 
 #[gpui_kit::test]

@@ -1,10 +1,12 @@
-//! Which scroller a scroll gesture belongs to, and along which axis: the window
-//! picks one when the gesture's first movement arrives and keeps it until the
-//! gesture ends, so nested scrollers never split one gesture between them.
+//! Which scroller a scroll gesture moves, and along which axis: the window picks one when the
+//! gesture's first movement arrives, so nested scrollers never share a movement, and keeps it. A
+//! wheel's or a trackpad's gesture that runs it to its end goes on in the next one around it.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::{Axis, Pixels, Point, ScrollDelta, ScrollEvent, ScrollSource, TouchPhase, point, px};
+use crate::{
+    Along as _, Axis, Pixels, Point, ScrollDelta, ScrollEvent, ScrollSource, TouchPhase, point, px,
+};
 
 /// Names one scroller across frames, so a gesture stays with it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -133,6 +135,14 @@ impl ScrollTake {
         }
     }
 
+    /// The axis its scroller moves along for `delta`, and which way.
+    fn moves(self, delta: Point<Pixels>) -> (Axis, Pixels) {
+        match self {
+            Self::Along(axis) | Self::Across(axis) => (axis, self.apply(delta).along(axis)),
+            Self::Both => mostly(delta),
+        }
+    }
+
     /// `event` as its scroller takes it: the delta cut to the part it moves by.
     pub fn event(self, event: &ScrollEvent) -> ScrollEvent {
         let delta = match event.delta {
@@ -163,6 +173,15 @@ impl Latch {
             take,
             pans: offer.pans,
         }
+    }
+
+    /// `offer` as a gesture that goes mostly along `axis` moves it.
+    fn along(offer: &ScrollOffer, axis: Axis) -> Self {
+        let take = match offer.concurrent && offer.scrolls_x && offer.scrolls_y {
+            true => ScrollTake::Both,
+            false => ScrollTake::Along(axis),
+        };
+        Self::new(offer, take)
     }
 }
 
@@ -237,8 +256,12 @@ impl ScrollGesture {
         self.offers.push(offer);
     }
 
-    pub(crate) fn resolve(&mut self, delta: Point<Pixels>) {
+    pub(crate) fn resolve(&mut self, delta: Point<Pixels>, source: ScrollSource) {
         if delta.x != Pixels::ZERO || delta.y != Pixels::ZERO {
+            let goes_on = source == ScrollSource::Pointer && self.meant.is_none();
+            if let Some(held) = self.latch.filter(|_| goes_on) {
+                self.latch = around(&self.offers, held, delta).or(self.latch);
+            }
             if self.latch.is_none() {
                 self.latch = match self.meant {
                     Some(scroller) => meant(&self.offers, scroller, delta),
@@ -320,21 +343,27 @@ fn scrolls(offer: &ScrollOffer, axis: Axis) -> bool {
     }
 }
 
+/// Less room than this is none. Nobody sees it, and a scroller at its end can say it has some: it
+/// adds its offset and its reach up apart, and each sum rounds by itself.
+const UNSEEN: Pixels = px(0.5);
+
 fn has_room(offer: &ScrollOffer, axis: Axis, toward: Pixels) -> bool {
-    let (offset, max) = match axis {
-        Axis::Horizontal => (offer.offset.x, offer.max.x),
-        Axis::Vertical => (offer.offset.y, offer.max.y),
-    };
-    let (scrolled, max, toward) = (-offset.0, max.0, toward.0);
-    (toward > 0. && scrolled > 0.) || (toward < 0. && scrolled < max)
+    let scrolled = -offer.offset.along(axis);
+    let left = offer.max.along(axis) - scrolled;
+    (toward > Pixels::ZERO && scrolled > UNSEEN) || (toward < Pixels::ZERO && left > UNSEEN)
+}
+
+/// The axis `delta` mostly goes along, and which way.
+fn mostly(delta: Point<Pixels>) -> (Axis, Pixels) {
+    match delta.x.abs() > delta.y.abs() {
+        true => (Axis::Horizontal, delta.x),
+        false => (Axis::Vertical, delta.y),
+    }
 }
 
 /// `scroller` along the axis of `delta`, where it has room for it.
 fn meant(offers: &[ScrollOffer], scroller: ScrollTargetId, delta: Point<Pixels>) -> Option<Latch> {
-    let (axis, toward) = match delta.x.abs() > delta.y.abs() {
-        true => (Axis::Horizontal, delta.x),
-        false => (Axis::Vertical, delta.y),
-    };
+    let (axis, toward) = mostly(delta);
     offers
         .iter()
         .find(|offer| offer.target == scroller && !offer.pans)
@@ -342,34 +371,56 @@ fn meant(offers: &[ScrollOffer], scroller: ScrollTargetId, delta: Point<Pixels>)
         .map(|offer| Latch::new(offer, ScrollTake::Along(axis)))
 }
 
+/// Where a gesture goes on once the scroller it holds has no room left for `delta`: the next one
+/// around it that moves the same way and has some.
+fn around(offers: &[ScrollOffer], held: Latch, delta: Point<Pixels>) -> Option<Latch> {
+    let (axis, toward) = held.take.moves(delta);
+    let front_to_back = offers.iter().rev();
+    let mut outward = front_to_back.skip_while(|offer| offer.target != held.target);
+    outward
+        .next()
+        .filter(|holder| !holder.pans && !has_room(holder, axis, toward))?;
+    let turned = matches!(held.take, ScrollTake::Across(_));
+    outward
+        .filter(|offer| !offer.pans && scrolls(offer, axis))
+        .filter(|offer| !(turned && offer.restrict_to_axis))
+        .find(|offer| has_room(offer, axis, toward))
+        .map(|offer| match turned {
+            true => Latch::new(offer, held.take),
+            false => Latch::along(offer, axis),
+        })
+}
+
+/// The first of them with room that way; with none, the first.
+fn first_with_room<'a>(
+    mut front_to_back: impl Iterator<Item = &'a ScrollOffer> + Clone,
+    axis: Axis,
+    toward: Pixels,
+) -> Option<&'a ScrollOffer> {
+    let mut with_room = front_to_back.clone();
+    with_room
+        .find(|offer| has_room(offer, axis, toward))
+        .or_else(|| front_to_back.next())
+}
+
 fn pick<'a>(
     front_to_back: impl Iterator<Item = &'a ScrollOffer> + Clone,
     delta: Point<Pixels>,
 ) -> Option<Latch> {
-    let (axis, across, toward) = if delta.x.abs() > delta.y.abs() {
-        (Axis::Horizontal, Axis::Vertical, delta.x)
-    } else {
-        (Axis::Vertical, Axis::Horizontal, delta.y)
-    };
-    let along = front_to_back
-        .clone()
-        .find(|offer| scrolls(offer, axis) && has_room(offer, axis, toward))
-        .or_else(|| front_to_back.clone().find(|offer| scrolls(offer, axis)));
+    let (axis, toward) = mostly(delta);
+    let across = axis.invert();
+    let along = front_to_back.clone().filter(|offer| scrolls(offer, axis));
+    let along = first_with_room(along, axis, toward);
     let goes_up = axis == Axis::Vertical && toward < Pixels::ZERO;
     let grown = along
         .filter(|inner| goes_up && inner.offset.y >= Pixels::ZERO)
         .and_then(|_| front_to_back.clone().find(|offer| offer.grows));
     let along = grown.or(along);
     if let Some(offer) = along {
-        let take = match offer.concurrent && offer.scrolls_x && offer.scrolls_y {
-            true => ScrollTake::Both,
-            false => ScrollTake::Along(axis),
-        };
-        return Some(Latch::new(offer, take));
+        return Some(Latch::along(offer, axis));
     }
-    front_to_back
-        .clone()
-        .find(|offer| scrolls(offer, across) && !scrolls(offer, axis) && !offer.restrict_to_axis)
+    let turned = front_to_back.filter(|offer| scrolls(offer, across) && !offer.restrict_to_axis);
+    first_with_room(turned, across, toward)
         .map(|offer| Latch::new(offer, ScrollTake::Across(across)))
 }
 
@@ -432,11 +483,11 @@ mod tests {
         let mut gesture = ScrollGesture::default();
         gesture.begin(TouchPhase::Started);
         gesture.offer(offer(20., 56.));
-        gesture.resolve(Point::default());
+        gesture.resolve(Point::default(), ScrollSource::Touch);
         gesture.end(TouchPhase::Started, false);
         gesture.begin(TouchPhase::Ended);
         gesture.offer(offer(20., 56.));
-        gesture.resolve(Point::default());
+        gesture.resolve(Point::default(), ScrollSource::Touch);
         assert_eq!(gesture.settles_by(Point::default()), Some(px(20.)));
     }
 
@@ -452,7 +503,7 @@ mod tests {
             ..offer(0., 0.)
         };
         gesture.offer(aside);
-        gesture.resolve(point(px(-10.), px(0.)));
+        gesture.resolve(point(px(-10.), px(0.)), ScrollSource::Touch);
         assert_eq!(gesture.settles_by(point(px(-40.), px(0.))), None);
     }
 }

@@ -3375,7 +3375,24 @@ impl<M: InputModeKind> InputBaseState<M> {
     fn on_scroll(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
         match window.scroll_take(self.scroll_target) {
             Some(take) => self.on_scroll_wheel(&take.event(event), window, cx),
-            None => self.edit_menu_on_scroll(event.touch_phase, cx),
+            None => {
+                self.let_go_of_scroll(window, cx);
+                self.edit_menu_on_scroll(event.touch_phase, cx);
+            }
+        }
+    }
+
+    /// The window has the gesture move another scroller, as the one around text that came to its
+    /// end: a stretched end returns while the finger moves that one.
+    fn let_go_of_scroll(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.overscroll.is_dragging() {
+            return;
+        }
+        let now = cx.background_executor().now();
+        let view = cx.entity().entity_id();
+        self.wheel_hold.hold(false, false, now, window, view, cx);
+        if self.overscroll.interrupt_drag(now) {
+            cx.notify();
         }
     }
 
@@ -3585,8 +3602,10 @@ impl<M: InputModeKind> InputBaseState<M> {
     /// the event mostly moves on. At its end the wheel goes on to a scroll
     /// area around it, as nested scroll areas do on the web and on macOS.
     /// Text that bounces keeps its stretched end and the rest of a gesture it
-    /// has taken, so that the gesture bounces rather than spills over, and
-    /// stretches an end when no area around it takes the wheel.
+    /// has taken from a [`crate::ScrollBounce`] around it, and stretches an
+    /// end when no area around it takes the wheel. Any other scroller around
+    /// it gets the gesture from the window, and the text lets go
+    /// ([`Self::let_go_of_scroll`]).
     pub(super) fn takes_scroll(
         &self,
         event: &ScrollEvent,

@@ -56,11 +56,21 @@ Published sources and the Apache-2.0 license retained.
   its capture-phase listener (`Window::offer_scroll`, a `ScrollOffer`: its `ScrollTargetId`, axes,
   offset, reach), the window picks one scroller and one axis when the gesture's first movement
   arrives (`scroll_gesture.rs`), and only that scroller moves, by `Window::scroll_take` in its
-  bubble-phase listener, until the gesture ends. A gesture runs from `TouchPhase::Started` to
+  bubble-phase listener. A gesture runs from `TouchPhase::Started` to
   `Ended` or `Cancelled`, through a touch fling's momentum; an event with no phase (a wheel notch,
   a Mac fling, X11, the web) is a gesture of its own. The pick: along the gesture's main axis,
   the innermost scroller with room that way, else the innermost along that axis; with none, the
-  innermost one-axis scroller across it that does not `restrict_scroll_to_axis` takes it across.
+  innermost one-axis scroller across it with room that does not `restrict_scroll_to_axis` takes it
+  across.
+  A trackpad's gesture that runs its scroller to its end goes on, from the next movement, in the next
+  one around it that has room along the same axis, so nobody lifts a finger or moves the pointer to
+  scroll past a box. It goes outward alone: what a moving page brings under the pointer never takes the
+  gesture. A finger's gesture stays with the one scroller it took, as the phones' own do, since where its
+  glide comes to rest is settled for that one, and the next drag there moves the one around it. A pan is
+  no scroller to go on in, nor one to leave.
+  Room of half a pixel or less is none: a scroller adds its offset and its reach up apart, so at a scale
+  such as 1.5 one that stands at its end can say it has a thousandth of a pixel left, and it kept every
+  turn of the wheel for that.
   The published per-element axis lock (`OngoingScroll` in `div`) is gone from `div`; `OngoingScroll`
   itself stays for gpui-base's own areas, which give it the executor's time (`filter_at`, public
   here). A region beside a scroller that scrolls it (a scroll bar's gutter) offers the scroller's own
@@ -86,11 +96,25 @@ Published sources and the Apache-2.0 license retained.
   `a_wheel_notch_over_a_wide_block_moves_the_list_and_not_the_block`,
   `an_upright_trackpad_gesture_keeps_the_list_when_it_drifts_sideways`,
   `a_wheel_notch_over_a_lone_wide_block_moves_it_sideways`,
+  `a_sideways_swipe_past_the_end_of_a_block_leaves_the_list_still`,
+  `crates/host/src/render/tests/nested_scroll.rs`:
+  `one_swipe_goes_on_from_each_scroller_into_the_one_around_it`,
+  `a_swipe_the_room_took_leaves_the_thread_that_comes_under_it_still`,
+  `a_turn_of_the_wheel_over_a_list_at_its_end_moves_the_one_around_it`,
+  `a_finger_keeps_the_scroller_it_took_and_the_next_one_moves_the_one_around_it`,
+  `a_wheel_that_turns_a_strip_sideways_goes_on_in_the_strip_around_it`,
+  `a_swipe_that_turns_a_strip_goes_on_only_in_one_that_lets_itself_be_turned`,
+  `a_canvas_at_its_end_hands_what_is_around_it_one_axis`,
+  `a_wheel_over_a_full_field_leaves_the_list_around_it_still`,
+  `a_swipe_over_a_field_at_its_end_goes_on_in_the_list_around_it`,
+  `crates/host/src/render/tests/embedded.rs`:
+  `one_swipe_over_a_framed_list_goes_on_in_the_page_around_it`,
   `crates/host/src/render/tests/uniform_list.rs`: `the_wheel_over_the_bars_gutter_scrolls_the_list`,
   `crates/host/src/render/tests/pans.rs`:
   `a_pull_its_way_is_the_rows_and_comes_with_no_part_up_or_down`,
   `a_scroll_down_the_list_over_the_row_never_reaches_the_view`,
   `a_drag_the_block_inside_scrolls_by_moves_the_block_and_not_the_row`,
+  `a_swipe_past_the_end_of_the_block_inside_pulls_no_row`,
   `a_pull_by_the_finger_that_caught_a_glide_starts_as_any_other`,
   `a_finger_that_lands_while_a_pulls_glide_goes_on_can_tap`,
   `a_node_that_names_no_way_hears_every_scroll_over_it`, `crates/host/src/render/tests/detents.rs`:

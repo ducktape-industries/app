@@ -126,16 +126,21 @@ Published sources and the Apache-2.0 license retained.
 - **The window picks the scroller.** The published field takes every scroll over it, so a page and a field in
   it each took their own share of one gesture. The field offers itself to the window (`scroll_offer`,
   `vendor/gpui` README, The window owns each scroll gesture), over its padding as over its text, and moves
-  only by the part it is given. It may rest wherever it is left (`ScrollOffer::first_rest` is zero). A
-  gesture has one axis there, so two published tests expect less: sideways drift in a gesture that is
-  scrolling a field up or down moves nothing, and a swipe mostly along a table that fits is not the list's
-  around it.
+  only by the part it is given. It may rest wherever it is left (`ScrollOffer::first_rest` is zero). Text
+  that bounces is stretched by the movement that runs into its end. Where something around it has room,
+  the rest of the gesture moves that and the text lets go of its end, which springs back under the
+  fingers; where nothing has, the end stays stretched until they lift. The published test had the text
+  keep such a gesture. A gesture has one axis there, so two more published tests expect less: sideways
+  drift in a gesture that is scrolling a field up or down moves nothing, and a swipe mostly along a table
+  that fits is not the list's around it.
   Files: `src/input/base/state.rs`, `src/input/base/element.rs`, `src/scrollable_mask.rs`.
   Tests: `the_input_frame_scrolls_outside_the_text_hitbox`,
   `a_horizontal_delta_moves_nothing_during_an_acquired_vertical_gesture`,
   `horizontal_scroll_area_that_fits_leaves_the_list_its_own_axis`,
-  `crates/host/src/render/tests/axis_lock.rs`:
-  `a_wheel_over_a_full_field_leaves_the_list_around_it_still`.
+  `a_bouncing_textarea_springs_back_as_its_gesture_goes_on_around_it`,
+  `crates/host/src/render/tests/nested_scroll.rs`:
+  `a_wheel_over_a_full_field_leaves_the_list_around_it_still`,
+  `a_swipe_over_a_field_at_its_end_goes_on_in_the_list_around_it`.
 - **A paste into one line loses the breaks that end it.** The published one-line field turns each line break
   of a paste into a space, so a key or a token copied with the end of its line went in with a space after
   it. Breaks between words are still spaces.

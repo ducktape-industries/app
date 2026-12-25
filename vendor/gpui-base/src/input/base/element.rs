@@ -8206,39 +8206,33 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_bouncing_textarea_keeps_its_gesture_and_hands_on_the_next(cx: &mut TestAppContext) {
+    fn a_bouncing_textarea_springs_back_as_its_gesture_goes_on_around_it(cx: &mut TestAppContext) {
         use gpui::TouchPhase::{Ended, Moved, Started};
-        let (textarea, outer, mut cx) = nested_textarea(cx, true, NestedTextarea);
+        let (textarea, outer, mut cx) = nested_textarea(cx, true, PlainNestedTextarea);
+        let stretch =
+            |cx: &mut VisualTestContext| cx.update(|_, cx| textarea.read(cx).overscroll.offset());
         swipe_at_textarea(&mut cx, -40., Started);
-        for _ in 0..40 {
-            swipe_at_textarea(&mut cx, -40., Moved);
-        }
-        let (end, stretch) = cx.update(|_, cx| {
-            let state = textarea.read(cx);
-            (state.scroll_handle.offset().y, state.overscroll.offset())
-        });
-        assert!(end < px(0.), "the textarea scrolled to its end");
-        assert!(stretch < 0., "the rest of the gesture stretched its edge");
+        swipe_at_textarea(&mut cx, -2000., Moved);
+        assert!(stretch(&mut cx) < 0., "running into the end stretched it");
         assert_eq!(outer.offset().y, px(0.), "the area around it kept still");
 
-        swipe_at_textarea(&mut cx, 0., Ended);
+        swipe_at_textarea(&mut cx, -40., Moved);
         for _ in 0..120 {
             cx.executor()
                 .advance_clock(std::time::Duration::from_millis(16));
             cx.update(|window, cx| window.draw(cx).clear(cx));
         }
-        let stretch = cx.update(|_, cx| textarea.read(cx).overscroll.offset());
-        assert_eq!(stretch, 0., "the edge sprang back");
-
-        swipe_at_textarea(&mut cx, -40., Started);
-        swipe_at_textarea(&mut cx, -40., Moved);
-        assert!(
-            outer.offset().y < px(0.),
-            "a new gesture from the end scrolls the area around it: {:?}",
-            outer.offset().y
+        assert_eq!(outer.offset().y, px(-40.), "the same gesture goes on there");
+        assert_eq!(
+            stretch(&mut cx),
+            0.,
+            "with the fingers down the end is back"
         );
-        let stretch = cx.update(|_, cx| textarea.read(cx).overscroll.offset());
-        assert_eq!(stretch, 0., "and does not stretch the textarea");
+
+        swipe_at_textarea(&mut cx, 0., Ended);
+        swipe_at_textarea(&mut cx, -40., Started);
+        assert_eq!(outer.offset().y, px(-80.), "and so does a new one");
+        assert_eq!(stretch(&mut cx), 0., "which stretches nothing");
     }
 
     #[gpui::test]
