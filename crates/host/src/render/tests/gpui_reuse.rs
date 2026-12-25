@@ -486,6 +486,249 @@ fn what_grows_is_drawn_once_with_the_views_it_moved(cx: &mut TestAppContext) {
     assert_eq!(renders(rows.each_ref(), &native), [1; 4]);
 }
 
+/// A view that draws `held` in as many boxes as it is told, each `room` larger at its top than what
+/// is in it.
+fn in_boxes(
+    boxes: &Rc<Cell<usize>>,
+    room: f32,
+    held: impl Fn() -> AnyElement + 'static,
+    cx: &mut TestAppContext,
+) -> Entity<Piece> {
+    let boxes = boxes.clone();
+    piece(cx, move |_, _| {
+        (0..boxes.get()).fold(held(), |held, _| {
+            div().pt(px(room)).child(held).into_any_element()
+        })
+    })
+}
+
+fn change_at_once(pieces: &[&Entity<Piece>], native: &mut VisualTestContext) {
+    native.update(|_, cx| {
+        for piece in pieces {
+            piece.update(cx, |_, cx| cx.notify());
+        }
+    });
+    native.run_until_parked();
+}
+
+fn red_square() -> AnyElement {
+    boxed(10., 10.).bg(red()).into_any_element()
+}
+
+/// The view between one 20 tall and a blue one, in a page the window gives a size.
+fn in_a_page(view: &Entity<Piece>, cx: &mut TestAppContext) -> VisualTestContext {
+    let held = view.clone();
+    let page = piece(cx, move |_, _| {
+        column()
+            .child(boxed(5., 20.))
+            .child(held.clone().retained())
+            .child(boxed(10., 10.).bg(blue()))
+    });
+    let root = piece(cx, move |_, _| {
+        div().child(AnyView::from(page.clone()).cached(sized(200., 200.)))
+    });
+    open(&root, cx)
+}
+
+fn stands_in_the_page(room: f32, native: &mut VisualTestContext, said: &str) {
+    let tops = [red(), blue()].map(|color| tops_and_opacities_painted_in(color, native));
+    let expected = [vec![(20. + room, 1.)], vec![(30. + room, 1.)]];
+    assert_eq!(tops, expected, "{said}");
+}
+
+#[gpui_kit::test]
+fn a_view_that_comes_to_lie_in_more_boxes_or_fewer_stays_in_its_place(cx: &mut TestAppContext) {
+    for room in [0., 5.] {
+        let boxes = Rc::<Cell<usize>>::default();
+        let row = in_boxes(&boxes, room, red_square, cx);
+        let mut native = in_a_page(&row, cx);
+        for count in (0..16).flat_map(|nth| [nth / 4, nth % 4]) {
+            boxes.set(count);
+            change(&row, &mut native);
+            stands_in_the_page(count as f32 * room, &mut native, &format!("in {count}"));
+        }
+        let unlike = native.update(|window, cx| window.unlike_drawn_whole(cx));
+        assert_eq!(unlike, Vec::<String>::new());
+    }
+}
+
+/// Has a view and the one it holds each lie in every number of boxes after every other, both told of
+/// it at once where both change.
+fn each_after_each_other(least_around: usize, room: f32, cx: &mut TestAppContext) {
+    let boxes: [Rc<Cell<usize>>; 2] = Default::default();
+    boxes[0].set(least_around);
+    let inner = in_boxes(&boxes[1], room, red_square, cx);
+    let held = inner.clone();
+    let outer = in_boxes(
+        &boxes[0],
+        room,
+        move || held.clone().retained().into_any_element(),
+        cx,
+    );
+    let mut native = in_a_page(&outer, cx);
+    let counts = (0..9).map(|nth| [least_around + nth / 3, nth % 3]);
+    let counts = counts.collect::<Vec<_>>();
+    let mut stood = counts[0];
+    for one in &counts {
+        for other in &counts {
+            for now in [*one, *other] {
+                let was = std::mem::replace(&mut stood, now);
+                native.update(|_, cx| {
+                    for (at, view) in [&outer, &inner].into_iter().enumerate() {
+                        boxes[at].set(now[at]);
+                        if was[at] != now[at] {
+                            view.update(cx, |_, cx| cx.notify());
+                        }
+                    }
+                });
+                native.run_until_parked();
+                let above = (now[0] + now[1]) as f32 * room;
+                stands_in_the_page(above, &mut native, &format!("{was:?} then {now:?}"));
+            }
+        }
+    }
+    let unlike = native.update(|window, cx| window.unlike_drawn_whole(cx));
+    assert_eq!(unlike, Vec::<String>::new());
+}
+
+#[gpui_kit::test]
+fn a_view_and_the_one_in_it_stay_in_their_places_as_either_takes_more_boxes_or_fewer(
+    cx: &mut TestAppContext,
+) {
+    for room in [0., 5.] {
+        each_after_each_other(1, room, cx);
+    }
+}
+
+#[gpui_kit::test]
+fn a_view_that_draws_no_more_than_the_one_in_it_stays_in_its_place(cx: &mut TestAppContext) {
+    for room in [0., 5.] {
+        each_after_each_other(0, room, cx);
+    }
+}
+
+#[gpui_kit::test]
+fn a_view_laid_out_in_a_size_it_was_given_stays_there_in_more_boxes_or_fewer(
+    cx: &mut TestAppContext,
+) {
+    let boxes = Rc::<Cell<usize>>::default();
+    let row = in_boxes(&boxes, 5., red_square, cx);
+    let held = row.clone();
+    let holder = piece(cx, move |_, _| held.clone().retained());
+    let root = piece(cx, move |_, _| {
+        column()
+            .child(boxed(5., 20.))
+            .child(AnyView::from(holder.clone()).cached(sized(100., 100.)))
+    });
+    let mut native = open(&root, cx);
+    for count in [1, 0, 2, 1, 3, 0, 1] {
+        boxes.set(count);
+        change(&row, &mut native);
+        let tops = tops_and_opacities_painted_in(red(), &mut native);
+        assert_eq!(tops, [(20. + count as f32 * 5., 1.)], "in {count}");
+    }
+}
+
+/// A red square at the bottom of what is as tall as it is let be, in `count` boxes more than one.
+fn at_the_bottom(count: usize) -> AnyElement {
+    (0..=count).fold(red_square(), |held, _| {
+        column().justify_end().child(held).into_any_element()
+    })
+}
+
+fn all_of_a_window(view: &Entity<Piece>, cx: &mut TestAppContext) -> VisualTestContext {
+    let view = view.clone();
+    let window = cx.open_window(size(px(400.), px(400.)), move |_, _| Piece {
+        renders: 0,
+        draw: Rc::new(move |_, _| view.clone().retained().into_any_element()),
+    });
+    let native = VisualTestContext::from_window(window.into(), cx);
+    native.run_until_parked();
+    native
+}
+
+#[gpui_kit::test]
+fn a_view_that_is_all_a_window_draws_fills_it_in_more_boxes_or_fewer(cx: &mut TestAppContext) {
+    let boxes = Rc::<Cell<usize>>::default();
+    let count = boxes.clone();
+    let page = piece(cx, move |_, _| at_the_bottom(count.get()));
+    let mut native = all_of_a_window(&page, cx);
+    for count in [0, 1, 0, 2, 0] {
+        boxes.set(count);
+        change(&page, &mut native);
+        let tops = tops_and_opacities_painted_in(red(), &mut native);
+        assert_eq!(tops, [(390., 1.)], "in {count} more");
+    }
+}
+
+#[gpui_kit::test]
+fn a_view_that_is_all_a_window_draws_fills_it_as_it_boxes_the_one_it_draws(
+    cx: &mut TestAppContext,
+) {
+    let counts: [Rc<Cell<usize>>; 2] = Default::default();
+    let count = counts[1].clone();
+    let inner = piece(cx, move |_, _| at_the_bottom(count.get()));
+    let held = inner.clone();
+    let draws = move || held.clone().retained().into_any_element();
+    let outer = in_boxes(&counts[0], 5., draws, cx);
+    let mut native = all_of_a_window(&outer, cx);
+    for now in (0..16).flat_map(|nth| [nth / 4, nth % 4]) {
+        let [around, within] = [now / 2, now % 2];
+        counts[0].set(around);
+        counts[1].set(within);
+        change_at_once(&[&outer, &inner], &mut native);
+        let top = match around {
+            0 => 390.,
+            _ => 5.,
+        };
+        let tops = tops_and_opacities_painted_in(red(), &mut native);
+        assert_eq!(tops, [(top, 1.)], "in {around} around {within} more");
+        let unlike = native.update(|window, cx| window.unlike_drawn_whole(cx));
+        assert_eq!(unlike, Vec::<String>::new());
+    }
+}
+
+#[gpui_kit::test]
+fn a_view_that_draws_more_than_the_one_it_drew_stays_in_its_place(cx: &mut TestAppContext) {
+    let boxes = Rc::<Cell<usize>>::default();
+    let inner = in_boxes(&boxes, 5., red_square, cx);
+    let beside = piece(cx, |_, _| boxed(5., 0.));
+    let drawn_so = Rc::<Cell<usize>>::default();
+    let (held, so) = (inner.clone(), drawn_so.clone());
+    let outer = piece(cx, move |_, _| {
+        let inner = held.clone().retained();
+        match so.get() {
+            0 => inner.into_any_element(),
+            1 => div().text_size(px(20.)).child(inner).into_any_element(),
+            _ => div()
+                .child(inner)
+                .child(beside.clone().retained())
+                .into_any_element(),
+        }
+    });
+    let mut native = in_a_page(&outer, cx);
+    let (both, one) = ([&outer, &inner], [&inner]);
+    for more in [1, 2, 1, 2] {
+        let steps: [(usize, usize, &[&Entity<Piece>]); 6] = [
+            (2, 0, &both),
+            (2, 0, &one),
+            (2, more, &[&outer]),
+            (2, 0, &both),
+            (2, 0, &one),
+            (0, more, &both),
+        ];
+        for (count, so, changed) in steps {
+            boxes.set(count);
+            drawn_so.set(so);
+            change_at_once(changed, &mut native);
+            let said = format!("in {count}, drawn {so}");
+            stands_in_the_page(count as f32 * 5., &mut native, &said);
+        }
+    }
+    let unlike = native.update(|window, cx| window.unlike_drawn_whole(cx));
+    assert_eq!(unlike, Vec::<String>::new());
+}
+
 #[gpui_kit::test]
 fn a_view_told_of_a_change_after_it_outgrew_its_place_shows_it_then(cx: &mut TestAppContext) {
     let (tall, tells) = (Rc::new(Cell::new(10.)), Rc::new(Cell::new(false)));

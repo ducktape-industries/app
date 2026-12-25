@@ -16,7 +16,7 @@ use crate::{
     key_dispatch::Clip,
     numbered::Number,
     px,
-    taffy::{KeptLayout, LaidAt, LaidWithin, LayingOut, LayoutScopes},
+    taffy::{KeptLayout, LaidAt, LaidWithin, LayingAgain, LayingOut, LayoutScopes},
     view::{LaidOutView, ViewElementState},
 };
 use gpui_util::collections::{FxHashMap, FxHashSet};
@@ -1417,13 +1417,13 @@ impl Window {
         (self.layout_engine.as_mut().unwrap()).begin_adoption(kept, changed)
     }
 
-    pub(crate) fn begin_layout_again(&mut self, kept: Rc<KeptLayout>) -> LayingOut {
+    pub(crate) fn begin_layout_again(&mut self, kept: Rc<KeptLayout>) -> LayingAgain {
         self.layout_engine.as_mut().unwrap().begin_again(kept)
     }
 
     pub(crate) fn end_layout_again(
         &mut self,
-        began: LayingOut,
+        began: LayingAgain,
         root: LayoutId,
         cx: &mut App,
     ) -> Rc<KeptLayout> {

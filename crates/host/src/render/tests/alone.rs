@@ -386,6 +386,48 @@ fn a_row_that_comes_or_changes_shows_its_own_place_on_its_way(cx: &mut gpui_kit:
     }
 }
 
+/// A page with a row that holds a square, in `boxes` more boxes that look as the row does, and a
+/// square under it.
+fn in_boxes_like_the_row(boxes: usize) -> wire::Node {
+    let look = || div().pt(px(5.)).style().clone();
+    let square = |key: &str, colour: u32| {
+        let look = div().size(px(20.)).bg(gpui_kit::rgb(colour));
+        container_with_style(key, { look }.style().clone(), [])
+    };
+    let held = (0..boxes).fold(square("held", 0x112233), |held, _| {
+        wire::Node::Container(view_wire::ContainerNode {
+            id: None,
+            style: crate::render::test_style(look()),
+            interactivity: Default::default(),
+            children: vec![held],
+        })
+    });
+    let row = container_with_style("row", look(), [held]);
+    let look = div().size_full().flex().flex_col();
+    container_with_style(
+        "page",
+        { look }.style().clone(),
+        [row, square("under", 0x445566)],
+    )
+}
+
+#[gpui_kit::test]
+fn a_box_that_comes_to_hold_others_like_it_or_lets_them_go_stands_where_it_stood(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let (tree, mut native) = seated(in_boxes_like_the_row(0), cx);
+    for boxes in [1, 0, 2, 1, 0] {
+        let root = in_boxes_like_the_row(boxes);
+        native.update(|_, cx| tree.update(cx, |tree, cx| tree.replace(root, &[], cx)));
+        native.run_until_parked();
+        display_frames(1, &native);
+        let room = px(5. * (boxes + 1) as f32);
+        let tops = [0x112233, 0x445566].map(|colour| painted(&mut native, colour).top());
+        assert_eq!(tops, [room, room + px(20.)], "in {boxes} more");
+        stands_as_drawn_whole(&mut native, &format!("in {boxes} more"));
+    }
+}
+
 fn rolls(key: &str, colour: u32, holds: Vec<wire::Node>) -> wire::Node {
     let timing = wire::Timing {
         duration_ms: 300,

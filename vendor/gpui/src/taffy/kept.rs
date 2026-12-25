@@ -57,7 +57,8 @@ impl KeptLayout {
 
     /// Whether the view can only be laid out anew, along with what is around it.
     pub(crate) fn has_come_apart(&self) -> bool {
-        self.came_apart.get()
+        let all_it_draws = self.within.iter().find(|kept| kept.root == self.root);
+        self.came_apart.get() || all_it_draws.is_some_and(|kept| kept.has_come_apart())
     }
 }
 
@@ -119,6 +120,32 @@ pub(crate) struct LayingOut {
     within: usize,
     owner: LayoutOwner,
     adoption: Option<Adoption>,
+}
+
+/// Where the root of a kept layout lies.
+enum Held {
+    By {
+        around: NodeId,
+        at: usize,
+    },
+    /// It is laid out by itself, in this space if it was yet.
+    Alone(Option<Size<AvailableSpace>>),
+}
+
+/// The place of a view that is laid out again. Its new elements may take the root it had along, into
+/// a box around it or out of one, so only what was read before them says where the view lies.
+struct Seat {
+    root: NodeId,
+    was: Place,
+    held: Held,
+}
+
+/// Where the engine stood when it began to lay one view out again in its place, and what the view
+/// fills if it is all that the window draws.
+pub(crate) struct LayingAgain {
+    began: LayingOut,
+    seat: Seat,
+    filled: Option<Size<Pixels>>,
 }
 
 #[derive(Default)]
@@ -280,7 +307,7 @@ impl TaffyLayoutEngine {
         let cached = CachedNode {
             style,
             frame: self.cache.frame,
-            stretched: false,
+            stretched: None,
         };
         self.cache.nodes.insert(node_key(node), cached);
         for child in children {
@@ -322,16 +349,18 @@ impl TaffyLayoutEngine {
     pub(crate) fn place(&mut self, kept: &Rc<KeptLayout>) -> LayoutId {
         self.kept.within.push(kept.clone());
         let root = kept.root;
-        let node = &mut self.cache.nodes[node_key(root.into())];
-        if mem::take(&mut node.stretched) {
-            let style = node.style.to_taffy();
-            self.taffy
-                .set_style(root.into(), style)
-                .expect(EXPECT_MESSAGE);
-        }
+        self.unstretch(root.into());
         self.absolute_layout_bounds.remove(&root);
         self.absolute_outer_origins.remove(&root);
         root
+    }
+
+    fn unstretch(&mut self, node: NodeId) -> Option<Size<Pixels>> {
+        let cached = &mut self.cache.nodes[node_key(node)];
+        let filled = cached.stretched.take()?;
+        let style = cached.style.to_taffy();
+        self.taffy.set_style(node, style).expect(EXPECT_MESSAGE);
+        Some(filled)
     }
 
     /// Whether a measured node of `kept`, or of a layout kept in it, was asked for a size in this
@@ -382,9 +411,37 @@ impl TaffyLayoutEngine {
 
     /// Begins to lay a view that changed out again where `kept` lies. The nodes its elements ask
     /// for as they did before stay, up to the first that is another.
-    pub(crate) fn begin_again(&mut self, kept: Rc<KeptLayout>) -> LayingOut {
+    pub(crate) fn begin_again(&mut self, kept: Rc<KeptLayout>) -> LayingAgain {
+        self.remove_left();
+        let seat = self.seat_of(kept.root.into());
+        let filled = self.unstretch(kept.root.into());
         self.kept.last_owner.0 += 1;
-        self.adopt_for(self.kept.last_owner, kept, true)
+        let began = self.adopt_for(self.kept.last_owner, kept, true);
+        LayingAgain {
+            began,
+            seat,
+            filled,
+        }
+    }
+
+    fn seat_of(&self, root: NodeId) -> Seat {
+        let around = self.taffy.parent(root);
+        let space = self.roots.get(node_key(root)).copied();
+        let held = around.map_or(Held::Alone(space), |around| {
+            let at = self.taffy.child_ids(around).position(|child| child == root);
+            let at = at.expect("a node is among its parent's children");
+            Held::By { around, at }
+        });
+        Seat {
+            root,
+            was: self.settled_at(root),
+            held,
+        }
+    }
+
+    fn settled_at(&self, node: NodeId) -> Place {
+        let was = self.kept.was.get(&node).copied();
+        was.unwrap_or_else(|| place_of(&self.taffy, node))
     }
 
     /// Puts the view's layout as it is now in the place of the one it had. What is around it is
@@ -392,7 +449,11 @@ impl TaffyLayoutEngine {
     #[cfg_attr(feature = "stacker", stacksafe::stacksafe)]
     pub(crate) fn end_again(
         &mut self,
-        began: LayingOut,
+        LayingAgain {
+            began,
+            seat,
+            filled,
+        }: LayingAgain,
         root: LayoutId,
         window: &mut Window,
         cx: &mut App,
@@ -417,8 +478,12 @@ impl TaffyLayoutEngine {
             }
             self.taffy.mark_dirty(node).expect(EXPECT_MESSAGE);
         }
-        if adoption.kept.root != root {
-            self.take_place(adoption.kept.root.into(), root.into());
+        let root_now = NodeId::from(root);
+        if seat.root != root_now {
+            self.take_seat(seat, root_now);
+        }
+        if let Some(filled) = filled {
+            self.stretch_auto_size_to_fill(root, filled, window.scale_factor());
         }
         let kept = Rc::new(KeptLayout {
             owner,
@@ -432,19 +497,33 @@ impl TaffyLayoutEngine {
         kept
     }
 
-    fn take_place(&mut self, old: NodeId, new: NodeId) {
-        let was = self.kept.was.remove(&old);
-        let was = was.unwrap_or_else(|| place_of(&self.taffy, old));
+    fn take_seat(&mut self, seat: Seat, new: NodeId) {
+        let Seat {
+            root: old,
+            was,
+            held,
+        } = seat;
+        self.kept.was.remove(&old);
         self.kept.was.insert(new, was);
         self.kept.unsettled = true;
-        if let Some(parent) = self.taffy.parent(old) {
-            let at = self.taffy.child_ids(parent).position(|child| child == old);
-            let at = at.expect("a node is among its parent's children");
-            self.taffy
-                .replace_child_at_index(parent, at, new)
-                .expect(EXPECT_MESSAGE);
-        } else if let Some(space) = self.roots.remove(node_key(old)) {
-            self.roots.insert(node_key(new), space);
+        if let Some(holder) = self.taffy.parent(new) {
+            self.taffy.remove_child(holder, new).expect(EXPECT_MESSAGE);
+        }
+        match held {
+            Held::By { around, at } => {
+                if self.taffy.parent(old) == Some(around) {
+                    self.taffy.remove_child(around, old).expect(EXPECT_MESSAGE);
+                }
+                self.taffy
+                    .insert_child_at_index(around, at, new)
+                    .expect(EXPECT_MESSAGE);
+            }
+            Held::Alone(space) => {
+                self.roots.remove(node_key(old));
+                if let Some(space) = space {
+                    self.roots.insert(node_key(new), space);
+                }
+            }
         }
     }
 
@@ -469,15 +548,11 @@ impl TaffyLayoutEngine {
         let Some(space) = self.roots.get(node_key(top)).copied() else {
             return Some(Vec::new());
         };
-        let place = |engine: &Self, node: NodeId| {
-            let was = engine.kept.was.get(&node).copied();
-            was.unwrap_or_else(|| place_of(&engine.taffy, node))
-        };
-        let (_, top_was) = place(self, top);
+        let (_, top_was) = self.settled_at(top);
         let was = (around.iter())
             .map(|node| {
                 let children = self.taffy.child_ids(*node);
-                children.map(|child| (child, place(self, child))).collect()
+                (children.map(|child| (child, self.settled_at(child)))).collect()
             })
             .collect::<Vec<Vec<_>>>();
 
@@ -588,11 +663,6 @@ impl TaffyLayoutEngine {
         adoption.next += 1;
         for child in children {
             self.roots.remove(node_key(*child));
-        }
-        if (children.iter()).any(|child| self.taffy.parent(*child) != Some(node)) {
-            self.taffy
-                .set_children(node, children)
-                .expect(EXPECT_MESSAGE);
         }
         Some(node)
     }

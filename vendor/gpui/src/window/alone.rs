@@ -365,6 +365,14 @@ impl Window {
         }
     }
 
+    fn is_all_of_the_one_around(&mut self, view: EntityId, place: &Place) -> bool {
+        let tree = &self.rendered_frame.dispatch_tree;
+        let around = tree.kept_outside(view).and_then(|view| tree.kept_as(view));
+        let mut root_of = |id: &GlobalElementId| self.kept_view(id)?.layout_root();
+        let root = root_of(&place.id);
+        root.is_some() && root == around.and_then(|id| root_of(&id))
+    }
+
     fn draw_part(&mut self, view: EntityId, cx: &mut App) -> DrawnAlone {
         let Some(place) = self.place_of(view) else {
             return DrawnAlone::Outgrew;
@@ -379,6 +387,9 @@ impl Window {
         let has_come_apart =
             (self.kept_view(&place.id)).is_some_and(|state| state.has_come_apart());
         if has_come_apart {
+            return DrawnAlone::Outgrew;
+        }
+        if self.is_all_of_the_one_around(view, &place) {
             return DrawnAlone::Outgrew;
         }
         let nodes = place.prepaint.start.a11y_nodes_index..place.prepaint.end.a11y_nodes_index;

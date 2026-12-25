@@ -465,6 +465,11 @@ Published sources and the Apache-2.0 license retained.
     that holds all of what moved is drawn in its stead, and in the end the window. That needs the tree
     whole around every part, up to what was laid out in a size it was given: where a node was let go of
     there, the nearest view around the part that can be laid out in its place is drawn.
+  - A view laid out again takes the place its root had, and that place is read before its elements are laid
+    out (`Seat`): they may take that root along, into a box around it or out of the one it was, and then
+    the tree says where it lies now and no longer where the view does. A view that draws nothing but
+    another kept view has that one's root for its own. The two have one place, so the outer one is the
+    part (`is_all_of_the_one_around`), and what comes apart in the inner one has in the outer.
   - No view around a part is drawn to find out whether it helps, as each one tried renders all that was
     given up in it once more. What goes by something in the views it holds says so as it is drawn
     (`Answer`), and the part is drawn along with the nearest view around it that did, or alone where none
@@ -549,7 +554,8 @@ Published sources and the Apache-2.0 license retained.
   `a_mark_that_moves_shows_its_own_place_and_no_more`,
   `a_row_that_comes_or_changes_shows_its_own_place_on_its_way`,
   `a_letter_typed_shows_its_field_and_no_more`,
-  `an_answer_that_grows_is_drawn_alone_and_its_list_only_as_it_takes_another_line`;
+  `an_answer_that_grows_is_drawn_alone_and_its_list_only_as_it_takes_another_line`,
+  `a_box_that_comes_to_hold_others_like_it_or_lets_them_go_stands_where_it_stood`;
   `crates/host/src/render/tests/gpui_reuse.rs`: `a_reader_presses_what_was_drawn_alone`,
   `a_scroller_is_a_stop_only_while_none_came_to_a_view_in_it`,
   `a_stop_that_comes_or_goes_draws_no_more_than_the_scroller_it_is_in`,
@@ -560,6 +566,13 @@ Published sources and the Apache-2.0 license retained.
   `what_a_reader_is_told_anew_draws_no_more_than_the_view_with_the_node_around_it`,
   `a_control_that_had_the_keys_before_it_was_drawn_is_brought_into_sight`,
   `what_grows_is_drawn_once_with_the_views_it_moved`,
+  `a_view_that_comes_to_lie_in_more_boxes_or_fewer_stays_in_its_place`,
+  `a_view_and_the_one_in_it_stay_in_their_places_as_either_takes_more_boxes_or_fewer`,
+  `a_view_that_draws_no_more_than_the_one_in_it_stays_in_its_place`,
+  `a_view_laid_out_in_a_size_it_was_given_stays_there_in_more_boxes_or_fewer`,
+  `a_view_that_is_all_a_window_draws_fills_it_in_more_boxes_or_fewer`,
+  `a_view_that_is_all_a_window_draws_fills_it_as_it_boxes_the_one_it_draws`,
+  `a_view_that_draws_more_than_the_one_it_drew_stays_in_its_place`,
   `a_view_told_of_a_change_after_it_outgrew_its_place_shows_it_then`,
   `a_font_that_comes_as_a_view_is_drawn_alone_has_the_window_drawn`;
   `crates/host/src/render/tests/motion.rs`:

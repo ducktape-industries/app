@@ -25,7 +25,7 @@ type StackSafe<T> = T;
 
 mod kept;
 
-pub(crate) use kept::{KeptLayout, LaidAt, LaidWithin, LayingOut};
+pub(crate) use kept::{KeptLayout, LaidAt, LaidWithin, LayingAgain, LayingOut};
 
 type NodeContext = StackSafe<Box<dyn Measure>>;
 
@@ -170,8 +170,8 @@ struct CachedNode {
     style: LayoutStyle,
     /// The last frame the node was requested in.
     frame: u64,
-    /// Whether `stretch_auto_size_to_fill` changed the Taffy style since it was converted.
-    stretched: bool,
+    /// What `stretch_auto_size_to_fill` had the Taffy style fill since it was converted.
+    stretched: Option<Size<Pixels>>,
 }
 
 pub(crate) type LayoutScopes = FxHashMap<PathHash, LayoutScope>;
@@ -380,9 +380,9 @@ impl TaffyLayoutEngine {
                 node.frame, frame,
                 "layout node requested twice in one frame"
             );
-            if node.stretched || !node.style.matches(style, rem_size, scale_factor) {
+            if node.stretched.is_some() || !node.style.matches(style, rem_size, scale_factor) {
                 node.style = LayoutStyle::new(style, rem_size, scale_factor);
-                node.stretched = false;
+                node.stretched = None;
                 let taffy_style = node.style.to_taffy();
                 if taffy.style(id).expect(EXPECT_MESSAGE) != &taffy_style {
                     taffy.set_style(id, taffy_style).expect(EXPECT_MESSAGE);
@@ -399,14 +399,14 @@ impl TaffyLayoutEngine {
                 taffy.set_style(id, taffy_style).expect(EXPECT_MESSAGE);
                 let node = &mut cache.nodes[node_key(id)];
                 node.style = style;
-                node.stretched = false;
+                node.stretched = None;
                 id
             } else {
                 let id = taffy.new_leaf(taffy_style).expect(EXPECT_MESSAGE);
                 let node = CachedNode {
                     style,
                     frame,
-                    stretched: false,
+                    stretched: None,
                 };
                 cache.nodes.insert(node_key(id), node);
                 id
@@ -444,7 +444,7 @@ impl TaffyLayoutEngine {
         // The next request for this node must restore its style, unless it is stretched
         // again; it may not be a root by then.
         if let Some(node) = self.cache.nodes.get_mut(node_key(id.0)) {
-            node.stretched = true;
+            node.stretched = Some(size);
         }
         let mut style = style.clone();
         if stretch_width {
