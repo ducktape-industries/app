@@ -295,7 +295,23 @@ fn an_https_link_opens_in_the_system_browser_once_the_desk_is_up(cx: &mut TestAp
 }
 
 #[gpui_kit::test]
-fn an_opened_invite_goes_to_add_a_network_and_never_to_the_browser(cx: &mut TestAppContext) {
+fn an_invite_the_system_opens_goes_to_add_a_network(cx: &mut TestAppContext) {
+    adds_a_network(cx, |windows, invite, cx| {
+        windows.hold_links(vec![invite.into()], cx)
+    });
+}
+
+#[gpui_kit::test]
+fn an_invite_pressed_in_a_view_goes_to_add_a_network(cx: &mut TestAppContext) {
+    adds_a_network(cx, |windows, invite, cx| {
+        windows.open_link(&windows.home().clone(), invite, None, cx)
+    });
+}
+
+fn adds_a_network(
+    cx: &mut TestAppContext,
+    opened: impl FnOnce(&mut super::Windows, &str, &mut gpui_kit::Context<super::Windows>),
+) {
     let (app, _) = console(cx);
     app.session.update(cx, |session, cx| {
         let state = SessionState {
@@ -307,10 +323,9 @@ fn an_opened_invite_goes_to_add_a_network_and_never_to_the_browser(cx: &mut Test
     app.screen
         .update(cx, |screen, cx| screen.set(super::Screen::Desk, cx));
     listed(&app, &["browser", "chat"], cx);
-    let broken = format!("{}#DUCKTAPE-ACCESS:AB", publisher::LINKS);
-    let handed = vec![broken.clone()];
+    let broken = "duck://#AB";
     app.windows
-        .update(cx, |windows, cx| windows.hold_links(handed, cx));
+        .update(cx, |windows, cx| opened(windows, broken, cx));
     cx.run_until_parked();
     assert_eq!(cx.opened_url(), None);
     let added = (app.windows).read_with(cx, |windows, _| windows.home().session.clone());

@@ -144,7 +144,7 @@ pub(super) fn invite_signs(url: &str, namespace: &[u8], message: &[u8]) -> Optio
 pub fn device_invite(url: &str) -> Option<(Vec<u8>, String)> {
     let held = held_at(&networks(), url)?;
     let pass = Pass::inviting(held.pass.signed);
-    Some((pass.invite_key()?.to_vec(), pass.linked(publisher::LINKS)))
+    Some((pass.invite_key()?.to_vec(), pass.linked()))
 }
 
 /// The invite the node at `url` was opened with is spent: only its access info stays.

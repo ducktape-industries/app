@@ -187,6 +187,9 @@ impl Rail {
     /// `chain`, the chain in hand. Each shell opens it its own way (the
     /// desktop's desk, the phone's stack).
     pub fn opening(&self, link: &str, chain: &str, cx: &App) -> Opening {
+        if crate::backend::holds_access(link) {
+            return Opening::Invite;
+        }
         let parsed = self.parse_link(link);
         let network_in_hand = self.network_in_hand(cx);
         if let Some(elsewhere) = elsewhere(&parsed, chain) {
@@ -378,6 +381,8 @@ pub enum Opening {
         program: String,
         chain: ducklink::ChainId,
     },
+    /// The link is access info: the network it names is added.
+    Invite,
     /// An address for the system browser.
     Browser(String),
     /// Nothing opens; the notice says why.

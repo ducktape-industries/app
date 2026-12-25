@@ -52,17 +52,18 @@ fn a_nodes_access_is_replaced_only_by_its_own_higher_sequence() {
 }
 
 #[test]
-fn access_info_is_read_from_the_apps_link_and_as_text_and_is_no_address() {
+fn access_info_is_read_from_the_apps_link_and_the_older_ones_and_is_no_address() {
     let node = PrivateKey::decode(Copying(&[1; 32])).unwrap();
     let pass = pass(&node, 2, Some([5; 32]));
-    for text in [pass.linked(publisher::LINKS), pass.copied(), pass.write()] {
+    let older = format!("{}#{}", publisher::LINKS, pass.write().to_ascii_uppercase());
+    for text in [pass.linked(), older, pass.write()] {
         assert_eq!(access_pasted(&format!(" {text}\n")), Some(Ok(pass.clone())));
         assert_eq!(noded_client::endpoint::endpoint_origin(&text), None);
     }
-    assert!(holds_access(&format!(
-        "{}#DUCKTAPE-ACCESS:AB",
-        publisher::LINKS
-    )));
+    assert!(
+        holds_access("duck://#AB"),
+        "a cut link is told as no invite"
+    );
     for other in [URL, publisher::LINKS, "duck://home-725bcad1/chat/general"] {
         assert_eq!(access_pasted(other), None, "{other}");
     }

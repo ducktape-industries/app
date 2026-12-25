@@ -21,7 +21,7 @@ fn invite() -> String {
         signed: access.sign(&node),
         invite: Some([5; 32]),
     };
-    pass.linked(publisher::LINKS)
+    pass.linked()
 }
 
 fn on_a_network(cx: &mut TestAppContext) -> (Entity<Root>, Shared, &mut VisualTestContext) {
@@ -80,10 +80,18 @@ fn an_opened_invite_reaches_its_network_with_no_press(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn an_invite_pressed_in_a_view_reaches_its_network_too(cx: &mut TestAppContext) {
+    let (root, shared, cx) = on_a_network(cx);
+    let invite = invite();
+    root.update(cx, |root, cx| root.open_link(&invite, cx));
+    run_out(cx);
+    reaches(&root, &shared, &invite, cx);
+}
+
+#[gpui_kit::test]
 fn a_broken_invite_opened_is_said_under_the_field(cx: &mut TestAppContext) {
     let (root, _, cx) = on_a_network(cx);
-    let broken = format!("{}#DUCKTAPE-ACCESS:AB", publisher::LINKS);
-    root.update(cx, |root, cx| root.take_link(broken, cx));
+    root.update(cx, |root, cx| root.take_link("duck://#AB".into(), cx));
     run_out(cx);
     assert_eq!(sheet_up(&root, cx), (Some(Sheet::Switch), false));
     let join = root.read_with(cx, |root, _| root.join.clone());

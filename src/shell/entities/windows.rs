@@ -3291,6 +3291,7 @@ impl Windows {
             Opening::Elsewhere { program, chain } => {
                 self.open_elsewhere(on, &program, &chain, link, opens, cx)
             }
+            Opening::Invite => self.join_by(link.to_owned(), cx),
             Opening::Browser(url) => ducktape_host::contract::open_web_page(&url, cx),
             Opening::Nothing(said) => self.refused(said, cx),
             Opening::Waiting => self.held.push(HeldLink {

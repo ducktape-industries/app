@@ -107,7 +107,7 @@ fn access_to(seed: u64) -> node_seal::reach::Pass {
 
 #[cfg(feature = "reach")]
 fn pasted(pass: &node_seal::reach::Pass) -> String {
-    pass.linked(publisher::LINKS)
+    pass.linked()
 }
 
 #[cfg(feature = "reach")]

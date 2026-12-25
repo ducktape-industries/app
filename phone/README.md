@@ -128,17 +128,21 @@ custom-scheme link. The phone validates that grammar, then uses its existing
 login, network selection and view routing. Unrelated web pages stay web pages.
 Malformed link targets are rejected rather than sent back to the browser.
 
-The same page with access info after its `#` is an invite
-(`https://ducktape.industries/link/#DUCKTAPE-ACCESS:…`, written and read by core's
-`node_seal::reach::Pass`): what the computer's QR code holds. A phone's own Camera
-opens it here, and so does the app's Scan an invite QR (`crates/phone/src/shell/scan.rs`,
-over `crates/av`'s `Scanner`). Either way the node it names is reached at once, over
+## Invites
+
+An invite is `duck://#…`, access info written and read by core's `node_seal::reach::Pass`: what the
+computer's QR code holds and what a person copies. It opens here by the app's own scheme, from a press on it or
+from the phone's Camera, and by the app's Scan an invite QR (`crates/phone/src/shell/scan.rs`,
+over `crates/av`'s `Scanner`). An invite an earlier app made, access info after the `#` of the HTTPS page above,
+opens the same way. Whichever way it came, the node it names is reached at once, over
 Add a network where the phone is on a network already, which stays until the switch
 is done. The scan takes nothing but access info: any other code is said to be none.
 Android's build and a browser's read no access info (host feature `reach`), so they
 offer no scan.
 
-On iOS, `Ducktape.entitlements` declares `applinks:ducktape.industries`. The scene
+## The HTTPS links on iOS
+
+`Ducktape.entitlements` declares `applinks:ducktape.industries`. The scene
 delegate forwards browsing-web activities both at launch and while running to
 the existing URL input callback. The signing App ID and provisioning profile must
 also enable Associated Domains. The domain must serve a matching

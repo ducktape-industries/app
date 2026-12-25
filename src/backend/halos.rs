@@ -305,6 +305,10 @@ impl Runs {
             stop: stopped,
             serving,
             reach,
+            vouch: Arc::new(|_, _| {
+                let refused = "this app gives no word for its halo yet".to_owned();
+                Box::pin(std::future::ready(Err(refused)))
+            }),
         };
         let ran = process::run(
             &workspace, None, &flags, &bootstrap, None, None, None, by, &hold,

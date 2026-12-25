@@ -2103,24 +2103,28 @@ impl Root {
 
     fn take_link(&mut self, link: String, cx: &mut Context<Self>) {
         if ducktape_host::backend::holds_access(&link) {
-            let (root, window) = (cx.weak_entity(), self.window);
-            return cx.defer(move |cx| {
-                let brings = |root: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
-                    root.bring(&link, window, cx)
-                };
-                window
-                    .update(cx, |_, window, cx| {
-                        root.update(cx, |root, cx| brings(root, window, cx))
-                            .unwrap_or_default()
-                    })
-                    .unwrap_or_default();
-            });
+            return self.take_invite(link, cx);
         }
         let Some(link) = crate::links::incoming(link) else {
             self.refused(phrase("Invalid link", "잘못된 링크입니다"), cx);
             return;
         };
         self.open_link(&link, cx);
+    }
+
+    fn take_invite(&mut self, access: String, cx: &mut Context<Self>) {
+        let (root, window) = (cx.weak_entity(), self.window);
+        cx.defer(move |cx| {
+            let brings = |root: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                root.bring(&access, window, cx)
+            };
+            window
+                .update(cx, |_, window, cx| {
+                    root.update(cx, |root, cx| brings(root, window, cx))
+                        .unwrap_or_default()
+                })
+                .unwrap_or_default();
+        });
     }
 
     /// A row of the Notifications tab picked: read now, and what it is
@@ -2199,7 +2203,7 @@ impl Root {
         let nothing_listed = rail.rows().is_empty();
         let opening = match rail.opening(link, &chain, cx) {
             Opening::Elsewhere { .. } if chain.is_empty() => Opening::Waiting,
-            elsewhere @ Opening::Elsewhere { .. } => elsewhere,
+            anywhere @ (Opening::Elsewhere { .. } | Opening::Invite) => anywhere,
             _ if nothing_listed => Opening::Waiting,
             here => here,
         };
@@ -2228,6 +2232,7 @@ impl Root {
                 }
             }
             Opening::Elsewhere { chain, .. } => self.go_elsewhere(chain, link, cx),
+            Opening::Invite => self.take_invite(link.to_owned(), cx),
             Opening::Browser(url) => ducktape_host::contract::open_web_page(&url, cx),
             Opening::Nothing(said) => self.refused(said, cx),
             Opening::Waiting => self
