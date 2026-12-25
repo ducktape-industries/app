@@ -61,6 +61,10 @@ impl std::fmt::Debug for ListState {
 struct StateInner {
     scroll_target: ScrollTargetId,
     last_layout_bounds: Option<Bounds<Pixels>>,
+    /// Whether the list is drawn for the first time now. Somebody waits for that, so it lays out the
+    /// items in sight alone and the next drawing goes on past them. One as tall as its items is told by
+    /// its height, which takes both.
+    is_first_drawing: bool,
     last_padding: Option<Edges<Pixels>>,
     items: SumTree<ListItem>,
     scroll_anchor: Option<ScrollAnchor>,
@@ -336,6 +340,7 @@ impl ListState {
         Self(Rc::new(RefCell::new(StateInner {
             scroll_target: ScrollTargetId::new(),
             last_layout_bounds: None,
+            is_first_drawing: false,
             last_padding: None,
             items: Self::unmeasured_items(item_count, None),
             scroll_anchor: None,
@@ -1243,6 +1248,11 @@ impl StateInner {
             AvailableSpace::MinContent,
         );
 
+        let overdraw = match self.is_first_drawing {
+            true => px(0.),
+            false => self.overdraw,
+        };
+
         let mut cursor = old_items.cursor::<Count>(());
 
         // Assistive technology asks the row past those in sight into view, so one is laid out on
@@ -1256,7 +1266,7 @@ impl StateInner {
         for (ix, item) in cursor.by_ref().enumerate() {
             let visible_height = rendered_height - scroll_top.offset_in_item;
             let laid_out = visible_height < available_height || std::mem::take(&mut past_the_end);
-            if !laid_out && visible_height > available_height + self.overdraw {
+            if !laid_out && visible_height > available_height + overdraw {
                 break;
             }
 
@@ -1369,7 +1379,7 @@ impl StateInner {
         // Measure items in the leading overdraw
         if !provisional {
             let mut leading_overdraw = scroll_top.offset_in_item;
-            while past_the_start || leading_overdraw < self.overdraw || leading_overdraw == px(0.) {
+            while past_the_start || leading_overdraw < overdraw || leading_overdraw == px(0.) {
                 cursor.prev();
                 if let Some(item) = cursor.item() {
                     let size = if !past_the_start && let ListItem::Measured { size, .. } = item {
@@ -1767,6 +1777,8 @@ impl Element for List {
     ) -> ListPrepaintState {
         let state = &mut *self.state.0.borrow_mut();
         state.reset = false;
+        let tells_its_height = matches!(self.sizing_behavior, ListSizingBehavior::Infer);
+        state.is_first_drawing = state.last_layout_bounds.is_none() && !tells_its_height;
 
         let mut style = Style::default();
         style.refine(&self.style);
@@ -1819,12 +1831,11 @@ impl Element for List {
         };
 
         let item_width = bounds.size.width - padding.along(Axis::Horizontal);
-        let measuring_continues = state.measure_ahead(
-            size(item_width, bounds.size.height),
-            &mut self.render_item,
-            window,
-            cx,
-        );
+        let room = size(item_width, bounds.size.height);
+        let measuring_continues = match state.is_first_drawing {
+            true => state.items.summary().has_unmeasured,
+            false => state.measure_ahead(room, &mut self.render_item, window, cx),
+        };
         if measuring_continues {
             window.request_animation_frame();
         }

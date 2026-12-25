@@ -147,6 +147,15 @@ Published sources and the Apache-2.0 license retained.
   Files: `src/elements/list.rs`.
   Tests: `crates/host/src/render/tests/variable_list.rs`:
   `a_list_holding_every_row_measures_a_view_ahead_each_frame_until_it_reaches_its_height`.
+- **A list's first drawing is of what is in sight alone.** The published list lays out its overdraw in
+  the frame that first shows it, so whoever opened it waits for items nobody sees yet, more of them than
+  are in sight where the view is a phone's. Here that frame lays out the items in the view, and asks for
+  another while any is left unmeasured, which goes on past them as every later one does. A list as tall as
+  its items (`ListSizingBehavior::Infer`) takes its height from those past the view too, so it lays them
+  out at once.
+  Files: `src/elements/list.rs`.
+  Tests: `crates/host/src/render/tests/variable_list.rs`:
+  `a_list_draws_first_what_is_in_sight_and_goes_past_it_in_the_next_frame`.
 - **A list's bar counts the items nobody measured, and the list's padding.** The published list counts
   an item it has not measured as no height, so the bar of a long list stands nearly as tall as the
   list, and dragged to its foot it ends at the last item measured; its padding is left out of how far
@@ -433,11 +442,13 @@ Published sources and the Apache-2.0 license retained.
     is laid out in its place there; where that moves or resizes anything around it, the nearest kept view
     that holds all of what moved is drawn in its stead, and in the end the window. That needs the tree
     whole around every part, up to what was laid out in a size it was given: a node let go of there
-    has every view around the part tried in turn. So is a part that defers
-    an element, asks for a tooltip, scrolls to something or draws for the first time the control a key
-    brought the keys to, one that comes to hold a Tab stop or holds none any more, as a scroller around it
-    that keys move is a stop only while none lies in it, and one of which another view draws some
-    (`Window::drawn_in`), which is drawn along with that one.
+    has every view around the part tried in turn, and so has a part that
+    scrolls to something or draws for the first time the control a key brought the keys to. One that
+    comes to hold a Tab stop, or holds none any more, is drawn along with the nearest view around it with
+    a scroller that keys move, which is a stop only while none lies in it (`Answer::GoesByStops`), and
+    alone where there is no such view. One of which another view draws some (`Window::drawn_in`) is drawn
+    along with that one. One that defers an element or asks for a tooltip has the window drawn at once,
+    as the window alone holds those.
   - The window is drawn whole when it changed itself (`DrawnBy`: its size, scale, text size, fonts, where
     the keys are, whether it is in front or read aloud), when a font comes as a part is drawn, on `refresh`,
     and when a view that was marked, or what read an entity that was, lies in none that keeps its
@@ -503,6 +514,8 @@ Published sources and the Apache-2.0 license retained.
   `an_answer_that_grows_is_drawn_alone_and_its_list_only_as_it_takes_another_line`;
   `crates/host/src/render/tests/gpui_reuse.rs`: `a_reader_presses_what_was_drawn_alone`,
   `a_scroller_is_a_stop_only_while_none_came_to_a_view_in_it`,
+  `a_stop_that_comes_or_goes_draws_no_more_than_the_scroller_it_is_in`,
+  `a_view_that_comes_to_defer_an_element_is_drawn_with_the_window_at_once`,
   `a_control_that_had_the_keys_before_it_was_drawn_is_brought_into_sight`,
   `what_grows_is_drawn_once_with_the_views_it_moved`,
   `a_view_told_of_a_change_after_it_outgrew_its_place_shows_it_then`,

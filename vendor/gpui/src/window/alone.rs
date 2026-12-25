@@ -123,6 +123,8 @@ enum DrawnAlone {
     Again,
     /// It does not fit where it stood.
     Outgrew,
+    /// It drew what only the window holds.
+    OfTheWindow,
 }
 
 /// How long the records of a part were, and are.
@@ -234,6 +236,7 @@ impl Window {
                     }
                 }
                 DrawnAlone::Again => parts.push(part),
+                DrawnAlone::OfTheWindow => return Err(Whole::Outgrew),
                 DrawnAlone::Outgrew => {
                     let around = self.holds_what_moved(part);
                     if !self.has_the_fonts_drawn_by() {
@@ -341,14 +344,19 @@ impl Window {
         let around = self.reuse.prepainting.pop();
         let around = around.expect("a part is prepainted in what it lies in");
 
+        let is_of_the_window = !self.next_frame.deferred_draws.is_empty()
+            || !self.next_frame.tooltip_requests.is_empty();
+        if is_of_the_window {
+            self.reuse.moved = None;
+            self.take_back(place, true);
+            return DrawnAlone::OfTheWindow;
+        }
         self.reuse.along = self.drawn_outside(&place, &self.next_frame);
         if self.reuse.moved.is_some() {
             self.lay_aside(&place.id, prepainted, states);
             return self.take_back(place, true);
         }
         let outgrew = self.reuse.along.is_some()
-            || !self.next_frame.deferred_draws.is_empty()
-            || !self.next_frame.tooltip_requests.is_empty()
             || self.requested_autoscroll.is_some()
             || self.to_be_seen.is_some()
             || !self.a11y.part_fits();
@@ -375,7 +383,10 @@ impl Window {
         let held_a_stop = self.rendered_frame.tab_stops.holds_a_stop_in(stops);
         let painted = paint_start.tab_handle_index;
         let holds_a_stop = self.next_frame.tab_stops.holds_a_stop_since(painted);
-        let is_other_outside = has_other_fonts || held_a_stop != holds_a_stop;
+        if held_a_stop != holds_a_stop {
+            self.reuse.along = self.goes_by_stops_in(view);
+        }
+        let is_other_outside = has_other_fonts || self.reuse.along.is_some();
         if self.reuse.redraw || is_other_outside {
             self.mouse_hit_test = hovered_before;
             return self.take_back(place, is_other_outside);
@@ -383,6 +394,23 @@ impl Window {
         self.reuse.alone = None;
         self.graft(place, around.start, paint_start, around.reach, cx);
         DrawnAlone::Drawn
+    }
+
+    /// The nearest view around `part` with a scroller that goes by whether a stop of the Tab key lies
+    /// in it.
+    fn goes_by_stops_in(&self, part: EntityId) -> Option<EntityId> {
+        let (tree, answers) = (
+            &self.rendered_frame.dispatch_tree,
+            self.rendered_frame.answers.borrow(),
+        );
+        (answers.iter())
+            .filter(|(_, answers)| answers.contains(&Answer::GoesByStops))
+            .map(|(view, _)| *view)
+            .filter(|view| tree.is_within(part, *view))
+            .reduce(|one, other| match tree.is_within(one, other) {
+                true => one,
+                false => other,
+            })
     }
 
     /// The view that draws some of the part in `frame`, where that one is not in the part.

@@ -111,6 +111,8 @@ fn shown(cx: &mut gpui_kit::TestAppContext, page: wire::Node) -> Shown {
     let tree = phone.read_with(&native, |phone, _| phone.tree.clone());
     let mut shown = Shown { tree, native };
     shown.draw();
+    (shown.native).update(|window, cx| window.simulate_next_frame(cx));
+    shown.draw();
     shown
 }
 

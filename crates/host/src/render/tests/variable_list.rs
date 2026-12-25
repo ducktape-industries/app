@@ -123,6 +123,7 @@ fn missing_far_rows_emit_one_bounded_request_and_bottom_anchor_uses_tail_rows(
     let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
     native.update(|window, cx| {
         crate::render::draw_frame(window, cx);
+        window.simulate_next_frame(cx);
         crate::render::draw_frame(window, cx);
     });
     native.run_until_parked();
@@ -538,6 +539,7 @@ fn seated(
     let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
     native.update(|window, cx| {
         crate::render::draw_frame(window, cx);
+        window.simulate_next_frame(cx);
         crate::render::draw_frame(window, cx);
     });
     native.run_until_parked();
@@ -639,18 +641,46 @@ fn rows_lowered_past(
     native: &mut gpui_kit::VisualTestContext,
     last_drawn: usize,
 ) -> Vec<usize> {
-    tree.update(native, |tree, _| {
-        let list = tree
-            .variable_lists
-            .values_mut()
-            .next()
-            .expect("the list is mounted");
-        let past = (list.lowered.iter().copied())
-            .filter(|row| *row > last_drawn)
-            .collect();
-        list.lowered.clear();
-        past
-    })
+    let lowered = tree.update(native, |tree, _| rows_lowered(tree));
+    let past = lowered.into_iter().filter(|row| *row > last_drawn);
+    past.collect()
+}
+
+fn rows_lowered(tree: &mut ViewTree) -> Vec<usize> {
+    let list = tree.variable_lists.values_mut().next();
+    std::mem::take(&mut list.expect("the list is mounted").lowered)
+}
+
+#[gpui_kit::test]
+fn a_list_draws_first_what_is_in_sight_and_goes_past_it_in_the_next_frame(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let row_height = 70.;
+    let talk = chat_list(192, keyed_rows(192..256, row_height), 600., 0, vec![]);
+    let page = page_list(keyed_rows(0..64, row_height));
+    for (list, in_sight) in [(talk, 247..256), (page, 0..9)] {
+        let empty = container_with_style("empty", div().size_full().style().clone(), []);
+        let (tree, mut native) = seated(cx, empty);
+        let frame = |window: &mut Window, cx: &mut App| {
+            crate::render::draw_frame(window, cx);
+            let mut rows = tree.update(cx, |tree, _| rows_lowered(tree));
+            rows.sort_unstable();
+            rows.dedup();
+            rows
+        };
+        let (first, next) = native.update(|window, cx| {
+            tree.update(cx, |tree, cx| tree.replace(list, &[], cx));
+            let first = frame(window, cx);
+            window.simulate_next_frame(cx);
+            (first, frame(window, cx))
+        });
+        assert_eq!(first, in_sight.clone().collect::<Vec<_>>());
+        let past = next.iter().filter(|row| !in_sight.contains(row)).count();
+        assert!(
+            past as f32 * row_height > LIST_HEIGHT - row_height,
+            "past those in sight: {next:?}"
+        );
+    }
 }
 
 fn wheeled_to_the_end(

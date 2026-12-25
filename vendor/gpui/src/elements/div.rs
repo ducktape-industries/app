@@ -3689,9 +3689,12 @@ impl Interactivity {
         ) else {
             return;
         };
+        let scrolls = scrolled.reach() != Point::default();
+        if scrolls {
+            window.goes_by_stops();
+        }
         let stops = &mut window.next_frame.tab_stops;
-        let is_stop =
-            scrolled.reach() != Point::default() && !stops.holds_a_stop_since(stops_before);
+        let is_stop = scrolls && !stops.holds_a_stop_since(stops_before);
         if is_stop {
             stops.insert(&focus.clone().tab_stop(true));
         }

@@ -2211,6 +2211,69 @@ fn a_scroller_is_a_stop_only_while_none_came_to_a_view_in_it(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
+fn a_stop_that_comes_or_goes_draws_no_more_than_the_scroller_it_is_in(cx: &mut TestAppContext) {
+    for in_the_scroller in [false, true] {
+        let [button] = handles(cx);
+        let has_a_stop = Rc::new(Cell::new(false));
+        let has = has_a_stop.clone();
+        let row = piece(cx, move |_, _| {
+            let row = boxed(40., 20.).id("row");
+            match has.get() {
+                true => row.track_focus(&button.clone().tab_stop(true)),
+                false => row,
+            }
+        });
+        let held = row.clone();
+        let section = piece(cx, move |_, _| column().child(held.clone().retained()));
+        let held = section.clone();
+        let scrolls = piece(cx, move |_, _| {
+            let scroller = div().id("scroller").h(px(100.)).overflow_y_scroll();
+            let section = in_the_scroller.then(|| held.clone().retained());
+            let scroller = scroller.children(section).child(boxed(40., 300.));
+            scroller.scroll_by_keys()
+        });
+        let held = (section.clone(), scrolls.clone());
+        let page = piece(cx, move |_, _| {
+            let section = (!in_the_scroller).then(|| held.0.clone().retained());
+            column().children(section).child(held.1.clone().retained())
+        });
+        let views = [&page, &scrolls, &section];
+        let mut native = open(&page, cx);
+        for has in [true, false] {
+            let before = renders(views, &native);
+            has_a_stop.set(has);
+            change(&row, &mut native);
+            let after = renders(views, &native);
+            let drawn: [usize; 3] = std::array::from_fn(|view| after[view] - before[view]);
+            let around = usize::from(in_the_scroller);
+            assert_eq!(drawn, [0, around, around], "holds a stop: {has}");
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn a_view_that_comes_to_defer_an_element_is_drawn_with_the_window_at_once(cx: &mut TestAppContext) {
+    let opens = Rc::new(Cell::new(false));
+    let is_open = opens.clone();
+    let row = piece(cx, move |_, _| {
+        let menu = is_open.get().then(|| deferred(boxed(5., 5.).absolute()));
+        boxed(40., 20.).relative().children(menu)
+    });
+    let held = row.clone();
+    let section = piece(cx, move |_, _| column().child(held.clone().retained()));
+    let held = section.clone();
+    let page = piece(cx, move |_, _| column().child(held.clone().retained()));
+    let held = page.clone();
+    let root = piece(cx, move |_, _| column().child(held.clone().retained()));
+    let views = [&root, &page, &section];
+    let mut native = open(&root, cx);
+    let before = renders(views, &native);
+    opens.set(true);
+    change(&row, &mut native);
+    assert_eq!(renders(views, &native), before.map(|renders| renders + 1));
+}
+
+#[gpui_kit::test]
 fn a_control_that_had_the_keys_before_it_was_drawn_is_brought_into_sight(cx: &mut TestAppContext) {
     for is_a_stop in [true, false] {
         let [control] = handles(cx);

@@ -75,6 +75,9 @@ pub(super) enum Answer {
     HoldsPointer(HitboxId),
     /// None that can change: some of the view is drawn by this one.
     DrawnIn(EntityId),
+    /// None that can change: a scroller of the view is a stop of the Tab key only while none lies in
+    /// it, which whatever is drawn in it tells.
+    GoesByStops,
 }
 
 /// What a frame's views were answered.
@@ -691,7 +694,7 @@ impl Window {
             Answer::Keyboard(was) => self.last_input_was_keyboard() == was,
             Answer::Touch(was) => self.last_input_was_touch() == was,
             Answer::HoldsPointer(hitbox) => self.captured_hitbox == Some(hitbox),
-            Answer::DrawnIn(_) => true,
+            Answer::DrawnIn(_) | Answer::GoesByStops => true,
         }
     }
 
@@ -1543,6 +1546,11 @@ impl Window {
     /// same frame, whenever this one is, and once more when it hands nothing over any longer.
     pub fn drawn_in(&self, view: EntityId) {
         self.answer(Answer::DrawnIn(view));
+    }
+
+    /// The view drawn now has a scroller that keys move, a stop of the Tab key while none lies in it.
+    pub(crate) fn goes_by_stops(&self) {
+        self.answer(Answer::GoesByStops);
     }
 }
 
