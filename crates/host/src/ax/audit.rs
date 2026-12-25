@@ -86,7 +86,7 @@ pub const RULES: [Rule; 45] = [
     rule(
         "AX-012",
         Error,
-        "A node with press also offers focus, or holds the keys now, or sits in a composite that does, or in a list an open combo box walks, or (a node no element draws) under a node that does, or (shell) in a box without the keys whose chord hands them to it.",
+        "A node with press also offers focus, or holds the keys now, or sits in a composite that does, or in a list an open combo box walks, or (a node no element draws) under a node that does, or (shell) in a box without the keys whose chord hands them to it, or works it.",
     ),
     rule("AX-013", Error, "A Status or Alert is named."),
     rule("AX-014", Error, "A Heading or Label is named."),
@@ -94,7 +94,7 @@ pub const RULES: [Rule; 45] = [
     rule(
         "AX-016",
         Warn,
-        "No two press nodes in one scope share role and name.",
+        "No two press nodes in one scope share role and name, but rows of composites named apart.",
     ),
     rule(
         "AX-017",
@@ -222,7 +222,7 @@ pub const RULES: [Rule; 45] = [
     rule(
         "AX-125",
         Error,
-        "Words painted are said by a node that stands where they do: its name, value, description or placeholder.",
+        "Words painted are said by a node that stands where they do, in its name, value, description or placeholder, less the … that ends them.",
     ),
     rule(
         "AX-129",
@@ -695,12 +695,18 @@ fn node_rules(
         "two elements resolved to one path".to_owned()
     });
     if press {
+        let among = |node| {
+            let mut above = snapshot.ancestors(node);
+            let composite = above.find(|above| tree::COMPOSITES.contains(&above.role.as_str()));
+            composite.map(|composite| &composite.name)
+        };
         let twin = nodes.iter().find(|other| {
             other.id != node.id
                 && offers(other, "press")
                 && other.scope == node.scope
                 && other.role == node.role
                 && other.name == node.name
+                && among(other) == among(node)
         });
         tally.check("AX-016", node, twin.is_none(), || {
             format!("same role and name as {}", twin.map_or("", |twin| &twin.id))
@@ -1254,12 +1260,13 @@ fn escape_bound(window: &Window, cx: &App) -> bool {
 /// 2026-09-28), once until the focus moves, and never under a modal:
 /// there `escape` closes the modal (Spotlight, whose one Tab stop Tab
 /// comes back to, would close mid-walk). A stay the walk leaves so is not
-/// the focus coming back round. Where the focus starts, and after each
-/// press, when it sits in a composite with two rows or more (a grid, two
-/// cells) that has the keys and was not probed yet, the arrow probe: an arrow and the arrow
-/// back, `snap` after each ([`Arrows`], [`arrow_pairs`]); an arrow that
-/// moved nothing is followed by the next pair's instead. Focus goes back
-/// where it was — nowhere included.
+/// the focus coming back round. A composite with two rows or more (a grid,
+/// two cells) that has the keys where the focus starts or after a press is
+/// probed once ([`Probe`]), with the walk done: its arrows act, and a tab
+/// list's change what the walk goes through. The keys are given back to it
+/// then, and one that is gone by then is not probed; tab lists go last. One
+/// that closes as Tab leaves it is probed where it is met ([`goes_with_the_keys`]).
+/// Focus goes back where it was — nowhere included.
 ///
 /// All in the caller's one update: a key a view hears as an event the
 /// tree emits reaches it only once that update ends, so this is for tests
@@ -1292,7 +1299,9 @@ pub struct Observer<K, S> {
     reading: Reading,
     before: Option<FocusHandle>,
     probe: Option<Probe>,
-    probed: std::collections::HashSet<String>,
+    met: std::collections::HashSet<String>,
+    waiting: Vec<Waiting>,
+    gone_back_to: Option<String>,
     from: Option<FocusHandle>,
     presses: usize,
     most: usize,
@@ -1319,7 +1328,9 @@ impl<K: Fn(&str) -> bool, S: FnMut(&mut Window, &mut App) -> Vec<AxNode>> Observ
             reading: Reading::default(),
             before: window.focused(cx),
             probe: None,
-            probed: Default::default(),
+            met: Default::default(),
+            waiting: Vec::new(),
+            gone_back_to: None,
             from: None,
             presses: 0,
             most: 0,
@@ -1333,33 +1344,43 @@ impl<K: Fn(&str) -> bool, S: FnMut(&mut Window, &mut App) -> Vec<AxNode>> Observ
         observer.most = stops;
         observer.reading.modal = modal;
         let first = std::mem::take(&mut observer.reading.snapshots[0]);
-        observer.start_probe(&first);
+        observer.meet(&first, window, cx);
         observer.reading.snapshots[0] = first;
         observer
     }
 
-    fn start_probe(&mut self, nodes: &[AxNode]) {
+    fn meet(&mut self, nodes: &[AxNode], window: &Window, cx: &App) {
         let Some(composite) = arrowed(nodes).filter(|_| self.walk) else {
             return;
         };
-        if self.probed.insert(composite.id.clone()) {
-            let mut left = arrow_pairs(nodes, composite);
-            let [id, row] = spot(nodes, composite);
-            self.probe = Some(Probe {
-                arrows: Arrows {
-                    composite: composite.clone(),
-                    keys: vec![left.remove(0)],
-                    focused: [id, None, None],
-                    rows: [row, None, None],
-                },
-                left,
-                pressed: 0,
-            });
+        if !self.met.insert(composite.id.clone()) {
+            return;
+        }
+        let comes_back = !goes_with_the_keys(nodes, composite);
+        match window.focused(cx).filter(|_| comes_back) {
+            Some(keys) => self.waiting.push(Waiting {
+                composite: composite.id.clone(),
+                turns_the_screen: composite.role == "TabList",
+                keys,
+            }),
+            None => self.probe = Some(Probe::of(nodes, composite)),
         }
     }
 
-    /// Presses the next key: the probe's, then the walk's. False, pressing
-    /// nothing, once the walk is done.
+    fn go_back(&mut self, window: &mut Window, cx: &mut App) -> bool {
+        if self.waiting.is_empty() {
+            return false;
+        }
+        let first = self.waiting.iter().position(|it| !it.turns_the_screen);
+        let next = self.waiting.remove(first.unwrap_or_default());
+        next.keys.focus(window, cx);
+        self.gone_back_to = Some(next.composite);
+        true
+    }
+
+    /// Presses the next key: the probe's, then the walk's, then gives the
+    /// keys back to what is still to be probed. False, doing nothing, once
+    /// all of it is done.
     pub fn press(&mut self, window: &mut Window, cx: &mut App) -> bool {
         self.from = window.focused(cx);
         if let Some(probe) = &mut self.probe {
@@ -1381,7 +1402,7 @@ impl<K: Fn(&str) -> bool, S: FnMut(&mut Window, &mut App) -> Vec<AxNode>> Observ
         }
         let done = self.presses > 0 && (self.round || self.first.is_none());
         if !self.walk || done || self.presses >= 4 * (self.most + 1) {
-            return false;
+            return self.go_back(window, cx);
         }
         self.presses += 1;
         if self.next != "tab" {
@@ -1399,8 +1420,13 @@ impl<K: Fn(&str) -> bool, S: FnMut(&mut Window, &mut App) -> Vec<AxNode>> Observ
             [probe.arrows.focused[n], probe.arrows.rows[n]] = spot(&nodes, &probe.arrows.composite);
             return probe.arrows.focused[n] != probe.arrows.focused[n - 1];
         }
+        if let Some(id) = self.gone_back_to.take() {
+            let still_there = arrowed(&nodes).filter(|composite| composite.id == id);
+            self.probe = still_there.map(|composite| Probe::of(&nodes, composite));
+            return true;
+        }
         self.most = self.most.max(seen);
-        self.start_probe(&nodes);
+        self.meet(&nodes, window, cx);
         self.reading.take(nodes, outside, window, cx);
         let stayed = now.is_some() && now == self.from;
         self.escaped &= stayed;
@@ -1442,8 +1468,47 @@ impl<K: Fn(&str) -> bool, S: FnMut(&mut Window, &mut App) -> Vec<AxNode>> Observ
     }
 }
 
+/// A composite the walk met, to be probed once it is done, and what had the keys in it.
+struct Waiting {
+    composite: String,
+    turns_the_screen: bool,
+    keys: FocusHandle,
+}
+
+/// Whether `composite` closes as Tab leaves it: a menu, and what hangs in a
+/// dialog that is not modal.
+fn goes_with_the_keys(nodes: &[AxNode], composite: &AxNode) -> bool {
+    let snapshot = Snapshot::of(nodes);
+    let mut around = std::iter::once(composite).chain(snapshot.ancestors(composite));
+    around.any(|node| match node.role.as_str() {
+        "Menu" => true,
+        "Dialog" => !node.more.modal,
+        _ => false,
+    })
+}
+
+/// The arrow probe of a composite: an arrow and the arrow back, `snap`
+/// after each ([`Arrows`], [`arrow_pairs`]); an arrow that moved nothing is
+/// followed by the next pair's instead.
 struct Probe {
     arrows: Arrows,
     left: Vec<[&'static str; 2]>,
     pressed: usize,
+}
+
+impl Probe {
+    fn of(nodes: &[AxNode], composite: &AxNode) -> Self {
+        let mut left = arrow_pairs(nodes, composite);
+        let [id, row] = spot(nodes, composite);
+        Self {
+            arrows: Arrows {
+                composite: composite.clone(),
+                keys: vec![left.remove(0)],
+                focused: [id, None, None],
+                rows: [row, None, None],
+            },
+            left,
+            pressed: 0,
+        }
+    }
 }

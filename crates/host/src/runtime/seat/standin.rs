@@ -12,6 +12,8 @@ pub(super) const TRY_AGAIN: Both<&str> = Both::new("Try again", "다시 시도")
 pub struct Standin {
     pub title: Option<Both<&'static str>>,
     pub words: Phrase,
+    /// What a screen reader is told of it: a load's stage, which goes on, without how far it has come.
+    pub told: Phrase,
     pub loading: bool,
     pub retry: bool,
     pub report: Option<String>,
@@ -21,6 +23,7 @@ impl From<Phrase> for Standin {
     fn from(words: Phrase) -> Self {
         Standin {
             title: None,
+            told: words.clone(),
             words,
             loading: false,
             retry: false,
@@ -33,18 +36,32 @@ impl From<&Failure> for Standin {
     fn from(failure: &Failure) -> Self {
         Standin {
             title: Some(failure.title()),
-            words: failure.said(),
-            loading: false,
             retry: !failure.asks_again_by_itself(),
             report: match failure {
                 Failure::Trapped(stopped) | Failure::Wire(stopped) => Some(stopped.vm_dump.clone()),
                 _ => None,
             },
+            ..Standin::from(failure.said())
         }
     }
 }
 
-pub(super) fn stage_words(slot: &Slot) -> Phrase {
+impl From<&Slot> for Standin {
+    fn from(stage: &Slot) -> Self {
+        let words = stage_words(stage);
+        let told = match stage {
+            Slot::Fetching { .. } => phrase("Fetching the screen…", "화면을 받는 중…"),
+            _ => words.clone(),
+        };
+        Standin {
+            told,
+            loading: true,
+            ..Standin::from(words)
+        }
+    }
+}
+
+fn stage_words(slot: &Slot) -> Phrase {
     let size = |bytes: u64| match bytes < 1_000_000 {
         true => format!("{} KB", bytes.div_ceil(1000)),
         false => format!("{:.1} MB", bytes as f64 / 1e6),
@@ -97,6 +114,7 @@ impl Standin {
         let Standin {
             title,
             words,
+            told,
             loading,
             retry: offers_retry,
             report: _,
@@ -104,6 +122,7 @@ impl Standin {
         let t = Tongue::of(cx);
         let title = title.map(|title| title.said(t));
         let words = words.of(t).clone();
+        let told = told.of(t).clone();
         let says_retry = TRY_AGAIN.said(t);
         let seat = entity.read(cx);
         let network = seat.network();
@@ -123,6 +142,7 @@ impl Standin {
         };
         const RETRY: &str = "view-retry";
         const UNAVAILABLE: &str = "view-unavailable";
+        const STAGE: &str = "view-loading-stage";
         let reason = div()
             .id("view-standin")
             .max_w_full()
@@ -135,9 +155,16 @@ impl Standin {
             false => reason.items_center().gap_3(),
         };
         let said = match loading {
-            true => crate::a11y::words("view-loading-stage", words)
-                .in_view(program)
-                .into_any_element(),
+            true => {
+                let drawn = match words == told {
+                    true => div(),
+                    false => crate::a11y::said_otherwise(div()),
+                };
+                crate::a11y::live(div().id(STAGE), Role::Status, Live::Polite, told)
+                    .accessibility_id(crate::render::in_view(program, STAGE.to_owned()))
+                    .child(drawn.child(words))
+                    .into_any_element()
+            }
             false => crate::a11y::live(
                 div().id(UNAVAILABLE),
                 Role::Alert,

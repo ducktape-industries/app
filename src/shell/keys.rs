@@ -289,6 +289,10 @@ impl WindowRoot {
         let size = step(now);
         self.desk
             .update(cx, |desk, cx| desk.set_text_size(instance, size, cx));
+        let points = size.unwrap_or(every_window).points();
+        let t = ducktape_host::locale::Tongue::of(cx);
+        let said = t.says(format!("Text size {points}"), format!("글자 크기 {points}"));
+        super::spoken::say(said, cx);
     }
 
     pub(super) fn key_context(&self, cx: &gpui_kit::App) -> KeyContext {

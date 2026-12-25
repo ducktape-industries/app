@@ -73,7 +73,7 @@ impl Notice {
                 }));
             crate::a11y::live(
                 bar("view-update"),
-                Role::Alert,
+                Role::Status,
                 gpui_kit::accesskit::Live::Polite,
                 said.clone(),
             )

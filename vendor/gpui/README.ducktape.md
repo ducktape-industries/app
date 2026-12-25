@@ -215,7 +215,8 @@ Published sources and the Apache-2.0 license retained.
     now around the view, which may be a new one, and takes a reader's press on it as before. A drawing
     that `Window::transact` takes back takes its nodes with it. `Window::simulate_a11y` turns the tree on
     in a test, `Window::sent_a11y_tree` is the whole tree a reader then holds,
-    `Window::simulate_a11y_action` acts as a reader does, and what `TestAppContext::on_quit` registered
+    `Window::simulate_a11y_action` acts as a reader does, `Window::a11y_node_with_keys` is the field a
+    row beside it stands for, which the tree does not say, and what `TestAppContext::on_quit` registered
     runs as the test ends with its windows still open, so a test may look at what it leaves there.
     `Window::hitbox_index` is a hitbox's place in the frame shown, by which two listeners over one point
     tell which lies in front whatever frame each was drawn in.

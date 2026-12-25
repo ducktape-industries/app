@@ -69,6 +69,8 @@ pub(crate) use seats::DeskSeats;
 pub(crate) use sessions::Sessions;
 pub(crate) use sidebar_slot::SidebarSlot;
 pub(crate) use slot_feed::SlotFeed;
+#[cfg(test)]
+pub(crate) use spotlight::AskNetwork;
 pub(crate) use spotlight::{
     AgentRow, AskDrawn, Asking, Mode as SpotlightMode, Reached, SpotNetwork, Spotlight,
     SpotlightState, listed,

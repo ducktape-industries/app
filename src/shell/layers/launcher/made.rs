@@ -2,14 +2,15 @@
 
 use super::super::super::ink::*;
 use super::walk::Made;
-use ducktape_host::locale::Words;
+use crate::a11y::Control as _;
+use ducktape_host::locale::{Tongue, Words};
 use gpui_kit::*;
 
 const TAPE: u32 = 0xf5b81c;
 const STRIP: (f32, f32) = (34., 13.);
 const HANGS: [(f32, f32); 5] = [(0., -10.), (6., 0.), (30., 9.), (10., -5.), (22., 7.)];
 
-pub(super) fn taped(made: &[Made], ink: &Ink) -> Option<AnyElement> {
+pub(super) fn taped(made: &[Made], ink: &Ink, t: Tongue) -> Option<AnyElement> {
     if made.is_empty() {
         return None;
     }
@@ -48,6 +49,8 @@ pub(super) fn taped(made: &[Made], ink: &Ink) -> Option<AnyElement> {
             .child(tape(lean))
     });
     let cards = div()
+        .id("made")
+        .control(Role::Group, t.says("Made so far", "지금까지 만든 것"))
         .absolute()
         .inset_0()
         .overflow_hidden()

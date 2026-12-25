@@ -29,7 +29,7 @@ use super::super::entities::{
     MenuStates, Net, NetworksDrawn, Notifications, Observed, Overlay, Overlays, Popover, Prefs,
     Session, SidebarSlot, Slice, Stands, WindowEntities, Windows,
 };
-use super::super::ink::{Ink, mono, sans, words};
+use super::super::ink::{self, Ink, mono, sans, words};
 use super::super::{
     PaneMessage, WindowKey, WindowRoot, chord_label, keys, pane_hold, screens, theme,
 };
@@ -152,6 +152,8 @@ pub(in crate::shell) struct Chrome {
     dot: Entity<DotSlot>,
     pub(in crate::shell) menu: FocusHandle,
     stop: FocusHandle,
+    /// The keys' handle of each network's tile, by its node.
+    tiles: std::collections::HashMap<String, FocusHandle>,
     rail_cursor: Option<Row>,
     rail_scroll: ScrollHandle,
     bar_needs: f32,
@@ -201,7 +203,9 @@ impl Chrome {
                 window,
                 |this, _, cleared: &Cleared, window, cx| this.bell_cleared(cleared, window, cx),
             ),
-            cx.observe(&notifications, |this, _, cx| this.bell_rows_moved(cx)),
+            cx.observe_in(&notifications, window, |this, _, window, cx| {
+                this.bell_rows_moved(window, cx)
+            }),
             cx.observe(&own.frame, |this, _, cx| this.mark_follows(cx)),
         ];
         let mut this = Self {
@@ -234,6 +238,7 @@ impl Chrome {
             menu,
             stop,
             rail_cursor: None,
+            tiles: Default::default(),
             rail_scroll: ScrollHandle::default(),
             bar_needs: 0.,
             bar_made: 0,
@@ -303,6 +308,13 @@ impl Chrome {
         move |cx| {
             notifications.update(cx, |notifications, cx| call(notifications, cx));
         }
+    }
+
+    fn says_after(&self, run: impl Fn(&mut App) + 'static, said: Words) -> Box<dyn Fn(&mut App)> {
+        Box::new(move |cx| {
+            run(cx);
+            crate::shell::spoken::say(said.clone(), cx);
+        })
     }
 
     fn on_windows(
@@ -411,6 +423,13 @@ impl Chrome {
         body: impl IntoElement,
         ink: &Ink,
     ) -> AnyElement {
+        let reads = div()
+            .id(SharedString::from(format!("{id}-body")))
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .child(body);
+        let reads = crate::a11y::scrolls(reads, Role::Group, name.clone(), ink.ink);
         div()
             .id(id)
             .debug_selector(move || id.to_owned())
@@ -421,14 +440,7 @@ impl Chrome {
             .flex_col()
             .bg(ink.bg)
             .text_color(ink.ink)
-            .child(
-                div()
-                    .id(SharedString::from(format!("{id}-body")))
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .child(body),
-            )
+            .child(reads)
             .into_any_element()
     }
 
@@ -491,27 +503,29 @@ impl Chrome {
             .shadow_lg()
             .w(px(width))
             .child(body);
-        let menu = self.menu.clone();
         let corner = div()
             .absolute()
             .size_0()
             .track_focus(&self.menu)
-            .capture_key_down(move |event: &KeyDownEvent, window, cx| {
+            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 let down = match event.keystroke.key.as_str() {
                     "down" => true,
                     "up" => false,
                     _ => return,
                 };
+                if this.bell_rows_take(event, down, window) {
+                    return;
+                }
                 let step = |window: &mut Window, cx: &mut App, down| match down {
                     true => window.focus_next(cx),
                     false => window.focus_prev(cx),
                 };
                 cx.stop_propagation();
                 step(window, cx, down);
-                if !menu.contains_focused(window, cx) {
+                if !this.menu.contains_focused(window, cx) {
                     step(window, cx, !down);
                 }
-            })
+            }))
             .key_context(keys::MENU)
             .on_action(cx.listener(|this, _: &keys::MenuTab, window, cx| {
                 window.focus_next(cx);
@@ -591,6 +605,7 @@ impl Chrome {
             .max_h(px(room.max(0.)))
             .overflow_y_scroll()
             .child(body);
+        let body = crate::a11y::scrolls(body, Role::Group, name.clone(), ink.ink);
         self.hanging(
             id,
             Role::Dialog,
@@ -737,7 +752,7 @@ impl Chrome {
             item.child(div().text_color(ink.muted).child(t.says("Search", "검색")))
         })
         .child(
-            mono(400, 12.)
+            crate::a11y::said_otherwise(mono(400, 12.))
                 .text_color(ink.muted)
                 .px(px(5.))
                 .py(px(1.))
@@ -789,7 +804,10 @@ impl Chrome {
                             Role::Status,
                             accesskit::Live::Polite,
                             Tongue::of(cx).says(
-                                format!("{unread} unread notifications"),
+                                match unread {
+                                    1 => "1 unread notification".to_owned(),
+                                    _ => format!("{unread} unread notifications"),
+                                },
                                 format!("읽지 않은 알림 {unread}개"),
                             ),
                         )
@@ -808,10 +826,10 @@ impl Chrome {
                         .rounded_full()
                         .bg(ink.ink)
                         .text_color(ink.bg)
-                        .child(match unread {
+                        .child(crate::a11y::said_otherwise(div()).child(match unread {
                             ..=99 => unread.to_string(),
                             _ => "99+".to_owned(),
-                        }),
+                        })),
                     )
                 }),
         );
@@ -923,8 +941,8 @@ impl Chrome {
             )),
             Standing::Account(_, name) => {
                 let shown = match narrow {
-                    true => screens::initials(name),
-                    false => name.clone(),
+                    true => crate::a11y::said_otherwise(div()).child(screens::initials(name)),
+                    false => div().child(name.clone()),
                 };
                 let open = bar.open == Some(Overlay::Menu(Popover::Account));
                 let button = item(
@@ -978,30 +996,38 @@ impl Chrome {
         }
     }
 
-    fn opening(&self, row: Stateful<Div>, program: &'static str, t: Tongue) -> Stateful<Div> {
+    fn opening(
+        &self,
+        row: Stateful<Div>,
+        program: &'static str,
+        has_window: bool,
+        t: Tongue,
+    ) -> Stateful<Div> {
         let (click, keys) = (self.window.clone(), self.window.clone());
         let key = pane_hold::keep_key();
-        row.aria_description(t.says(
+        let here = t.says(
             format!("Shift+{key} shows it in this window"),
             format!("Shift+{key}를 누르면 이 창에 보여 줍니다"),
-        ))
-        .on_click(move |event: &ClickEvent, window, cx| {
-            let _ = click.update(cx, |desk, cx| match event.modifiers().shift {
-                true => desk.pane_message(PaneMessage::Select(program), window, cx),
-                false => desk.open_view(program, window, cx),
-            });
-        })
-        .on_key_down(move |event: &KeyDownEvent, window, cx| {
-            let stroke = &event.keystroke;
-            if stroke.modifiers == Modifiers::shift()
-                && matches!(stroke.key.as_str(), "enter" | "space")
-            {
-                cx.stop_propagation();
-                let _ = keys.update(cx, |desk, cx| {
-                    desk.pane_message(PaneMessage::Select(program), window, cx)
+        );
+        let told = has_window.then(|| window_open(t)).into_iter().chain([here]);
+        row.aria_description(Words::joined(told, ". "))
+            .on_click(move |event: &ClickEvent, window, cx| {
+                let _ = click.update(cx, |desk, cx| match event.modifiers().shift {
+                    true => desk.pane_message(PaneMessage::Select(program), window, cx),
+                    false => desk.open_view(program, window, cx),
                 });
-            }
-        })
+            })
+            .on_key_down(move |event: &KeyDownEvent, window, cx| {
+                let stroke = &event.keystroke;
+                if stroke.modifiers == Modifiers::shift()
+                    && matches!(stroke.key.as_str(), "enter" | "space")
+                {
+                    cx.stop_propagation();
+                    let _ = keys.update(cx, |desk, cx| {
+                        desk.pane_message(PaneMessage::Select(program), window, cx)
+                    });
+                }
+            })
     }
 }
 
@@ -1186,7 +1212,7 @@ impl Chrome {
                         .unwrap_or_default()
                         .into_any_element(),
                 };
-                let tip = narrow.then(|| SharedString::from(name.clone()));
+                let tip = narrow.then(|| name.clone());
                 let has_window = bar.tabs.listed.iter().any(|it| it.program == program);
                 let tab = crate::a11y::roving_item(
                     sans(400, 13.).id(SharedString::from(format!(
@@ -1211,14 +1237,9 @@ impl Chrome {
                 .when(has_window, |tab| {
                     tab.child(under_the_label(window_open_mark(ink)))
                 });
-                self.opening(tab, program, t)
+                self.opening(tab, program, has_window, t)
                     .child(shown)
-                    .when_some(tip, |tab, tip| {
-                        tab.tooltip(move |window, cx| {
-                            gpui_kit::component::tooltip::Tooltip::new(tip.clone())
-                                .build(window, cx)
-                        })
-                    })
+                    .when_some(tip, |tab, tip| tab.tooltip(ink::tip(tip)))
                     .when(row.note == Some(crate::runtime::Note::Failed), |tab| {
                         tab.child(div().size(px(5.)).rounded_full().bg(ink.danger))
                     })
@@ -1251,7 +1272,10 @@ impl Chrome {
             (bar.away == Some(Away::Refused)).then(|| self.refused_in_words(&bar, ink, t));
         div()
             .id("menubar")
-            .control(Role::MenuBar, Words::as_is("Ducktape"))
+            .control(
+                Role::Navigation,
+                t.says("Networks and programs", "네트워크와 프로그램"),
+            )
             .h(px(BAR))
             .w_full()
             .flex_shrink_0()
@@ -1284,15 +1308,19 @@ impl Chrome {
                 .flex()
                 .overflow_x_scroll()
                 .track_scroll(&self.rail_scroll)
-                .children(tabs)
-                .when(bar.tabs.rows.is_empty() && !bar.tabs.unread, |list| {
-                    list.child(
-                        sans(400, 13.).px(px(10.)).text_color(ink.muted).child(
-                            t.says("No programs listed yet", "아직 나열된 프로그램이 없습니다"),
-                        ),
-                    )
-                }),
+                .children(tabs),
             )
+            .when(bar.tabs.rows.is_empty() && !bar.tabs.unread, |bar| {
+                bar.child(
+                    sans(400, 13.)
+                        .px(px(10.))
+                        .text_color(ink.muted)
+                        .child(words(
+                            "no-programs",
+                            t.says("No programs listed yet", "아직 나열된 프로그램이 없습니다"),
+                        )),
+                )
+            })
             .child(drag_handle("menubar-handle", titlebar).min_w(px(8.)))
             .child(self.search(narrow, ink, t))
             .child(Self::hung(self.bell(&bar, ink, window, cx)))
@@ -1302,6 +1330,10 @@ impl Chrome {
             .child(self.gear(ink, t))
             .into_any_element()
     }
+}
+
+fn window_open(t: Tongue) -> Words {
+    t.says("Its window is open", "창이 열려 있음")
 }
 
 fn window_open_mark(ink: &Ink) -> Div {
@@ -1385,7 +1417,8 @@ impl Chrome {
             .text_color(ink.ink)
             .when(filled, |tab| tab.bg(surface))
             .when(has_window, |tab| {
-                tab.child(under_the_label(window_open_mark(ink)))
+                tab.aria_description(window_open(Tongue::of(cx)))
+                    .child(under_the_label(window_open_mark(ink)))
             })
             .on_click(move |_, _, cx| {
                 cx.stop_propagation();

@@ -133,7 +133,8 @@ pub struct Page {
     lists_whose_rows_open: HashSet<NodeId>,
     rows_that_open: HashSet<NodeId>,
     spoken_unasked: HashSet<NodeId>,
-    spoken_in_controls: String,
+    spoken: HashMap<NodeId, String>,
+    spoken_by_the_page: Vec<NodeId>,
     modals: HashSet<NodeId>,
     modal: Option<NodeId>,
     around_the_modal: Vec<NodeId>,
@@ -175,27 +176,44 @@ impl Page {
         stale.extend(self.find_the_typed_field());
         stale.extend(self.find_the_modal());
         let mut changes = self.write_elements(stale, first);
-        let said = self.what_controls_speak();
-        if self.spoken_in_controls != said {
-            changes.announce = (!first).then(|| said.clone());
-            self.spoken_in_controls = said;
-        }
+        changes.announce = self.what_the_page_speaks().filter(|_| !first);
         changes
     }
 
-    fn what_controls_speak(&self) -> String {
-        let is_in_one = |id: &NodeId| {
-            self.around(*id)
-                .any(|id| matches!(self.told(id), Told::Whole(_)))
-        };
+    /// What came to stand where no browser speaks it, and nothing where that is gone again.
+    fn what_the_page_speaks(&mut self) -> Option<String> {
         let mut speakers: Vec<NodeId> = self.spoken_unasked.iter().copied().collect();
-        speakers.retain(is_in_one);
+        speakers.retain(|id| self.told(*id) != Told::Frame("log"));
         speakers.sort();
-        let said = speakers.into_iter().map(|id| {
-            let name = self.node(id).and_then(label);
-            name.map_or_else(|| self.texts_inside(id).join(" "), str::to_owned)
-        });
-        said.collect::<Vec<_>>().join(", ")
+        let says = |id: &NodeId| {
+            let name = self.node(*id).and_then(label);
+            let words = name.map_or_else(|| self.texts_inside(*id).join(" "), str::to_owned);
+            (*id, words)
+        };
+        let now: HashMap<NodeId, String> = speakers.iter().map(says).collect();
+        speakers.retain(|id| self.no_browser_speaks(*id));
+        let (stand, came): (Vec<NodeId>, Vec<NodeId>) = speakers
+            .into_iter()
+            .partition(|id| self.spoken.get(id) == now.get(id));
+        self.spoken = now;
+        let words = came.iter().map(|id| self.spoken[id].as_str());
+        let words: Vec<&str> = words.filter(|words| !words.trim().is_empty()).collect();
+        if !words.is_empty() {
+            let words = words.join(", ");
+            self.spoken_by_the_page = came;
+            return Some(words);
+        }
+        let spoke = !self.spoken_by_the_page.is_empty();
+        self.spoken_by_the_page.retain(|id| stand.contains(id));
+        let is_over = spoke && self.spoken_by_the_page.is_empty();
+        is_over.then(String::new)
+    }
+
+    fn no_browser_speaks(&self, id: NodeId) -> bool {
+        let mut around = self.around(id);
+        let is_in_a_control = around.any(|id| matches!(self.told(id), Told::Whole(_)));
+        let mut around = std::iter::once(id).chain(self.around(id));
+        is_in_a_control || around.any(|id| self.is_behind_the_modal(id))
     }
 
     fn keep(&mut self, nodes: Vec<(NodeId, Node)>) -> HashSet<NodeId> {
@@ -642,6 +660,10 @@ impl Page {
         shown.holds.extend(actions);
         if self.is_behind_the_modal(id) {
             shown.attributes.insert("inert", String::new());
+        }
+        if self.modal == Some(id) {
+            let speaker = crate::SPEAKER.to_owned();
+            shown.attributes.insert("aria-owns", speaker);
         }
         shown
     }

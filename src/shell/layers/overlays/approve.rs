@@ -53,6 +53,7 @@ impl OverlayLayer {
                     "approve-code",
                     TextField {
                         label: t.says("Code", "코드"),
+                        hint: None,
                         private: false,
                         error: failed,
                         size: 15.,

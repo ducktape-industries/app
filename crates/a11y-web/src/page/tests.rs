@@ -520,6 +520,35 @@ fn a_status_in_a_button_is_spoken() {
 }
 
 #[test]
+fn what_comes_to_be_said_behind_a_dialog_is_spoken_by_the_page() {
+    let status = |id, words: &str| node(id, Role::Status).with([text(id + 1, words)]);
+    let log = |last: u64| node(30, Role::Log).with((31..last).map(|id| text(id, "Hello")));
+    let dialog = |holds: Option<Told>| {
+        (node(20, Role::Dialog)
+            .named("Settings")
+            .set(Node::set_modal))
+        .with(holds)
+    };
+    let mut held = Held::of(window([status(10, "Connected"), log(33)]));
+    held.told(
+        window([status(10, "Connected"), log(33), dialog(None)]),
+        ROOT,
+    );
+    assert!(held.said.is_empty(), "it was there before the dialog");
+    for copied in [12, 14] {
+        let behind = [status(10, "Connected"), status(copied, "Copied"), log(35)];
+        held.told(window(behind.into_iter().chain([dialog(None)])), ROOT);
+    }
+    assert_eq!(held.said, ["Copied", "Copied"], "a new one says it again");
+    let within = dialog(Some(status(40, "Saved")));
+    let behind = [status(10, "Connected"), status(14, "Copied"), log(35)];
+    held.told(window(behind.clone().into_iter().chain([within])), ROOT);
+    assert_eq!(held.said.len(), 2, "a browser speaks what is in the dialog");
+    held.told(window(behind), ROOT);
+    assert_eq!(held.said, ["Copied", "Copied", ""], "and what is uncovered");
+}
+
+#[test]
 fn a_place_is_counted_from_one_on_each_row_alone() {
     let row = |id, words: &str, place| {
         node(id, Role::ListBoxOption).named(words).set(|row| {
@@ -609,7 +638,7 @@ fn what_lies_behind_a_dialog_is_out_of_reach() {
 inert=
   button \"Rooms\"
 inert= behind
-dialog \"Delete?\"
+dialog \"Delete?\" owns=ax-spoken
   button \"Delete\"
 ";
     assert_eq!(held.read(), told);
@@ -634,13 +663,17 @@ fn of_two_dialogs_the_one_on_top_is_read() {
         "Delete?",
         vec![dialog(9, "Really?", vec![text(8, "Yes")])],
     );
-    let told = "dialog \"Delete?\"\n  dialog \"Really?\"\n    Yes\n";
+    let told = "\
+dialog \"Delete?\"
+  dialog \"Really?\" owns=ax-spoken
+    Yes
+";
     assert_eq!(read(window([within])), told);
     let beside = [10, 9].map(|id| dialog(id, "Delete?", vec![text(id + 20, "Yes")]));
     let told = "\
 dialog \"Delete?\" inert=
   Yes
-dialog \"Delete?\"
+dialog \"Delete?\" owns=ax-spoken
   Yes
 ";
     assert_eq!(read(window(beside)), told);

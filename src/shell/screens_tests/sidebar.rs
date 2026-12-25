@@ -490,5 +490,6 @@ fn the_sidebars_menus_hang_beside_it(cx: &mut TestAppContext) {
         let [_, y0, _, y1] =
             crate::shell::layers::tests::edges(&mut native, card).map(|at| at as f32);
         assert_eq!((y0, y1), (36. + 4., 160. - 40. - 4.), "{card}, short");
+        native.simulate_keystrokes("tab shift-tab");
     }
 }

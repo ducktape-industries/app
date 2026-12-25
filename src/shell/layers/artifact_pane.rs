@@ -8,7 +8,7 @@ mod explorer_tests;
 
 use super::super::WindowKey;
 use super::super::entities::{Derived, Desk, Entities, Net, Observed, Windows};
-use super::super::ink::{Ink, mono, sans, spinner};
+use super::super::ink::{self, Ink, mono, sans, spinner, words};
 use super::fields::{NativeInput, TextField};
 use crate::a11y::Control as _;
 use ducktape_host::locale::{Phrase, Tongue, Words, phrase};
@@ -184,21 +184,22 @@ impl ArtifactPane {
                 .text_color(ink.ink)
         };
         let (id, name, depth, glyph, current, press) = match row {
-            Row::Head(words) => {
-                return mono(500, 11.)
+            Row::Head(said) => {
+                let head = mono(500, 11.)
+                    .id(SharedString::from(format!("artifact-tree/{said}")))
                     .px(px(12.))
                     .pt(px(12.))
                     .pb(px(4.))
                     .text_color(ink.muted)
-                    .truncate()
-                    .child(words)
-                    .into_any_element();
+                    .truncate();
+                return crate::a11y::heading(head, 2, said).into_any_element();
             }
-            Row::Asking { depth } => {
+            Row::Asking { folder, depth } => {
+                let id = |part: &str| SharedString::from(format!("artifact-tree/{part}/{folder}"));
                 return line(depth)
                     .text_color(ink.muted)
-                    .child(t.says("Reading", "읽는 중"))
-                    .child(spinner("reading", ink.muted))
+                    .child(ink::status(id("reading"), t.says("Reading", "읽는 중")))
+                    .child(spinner(id("spinner"), ink.muted))
                     .into_any_element();
             }
             Row::Failed {
@@ -314,6 +315,7 @@ impl ArtifactPane {
                 "artifact-files-find",
                 TextField {
                     label: t.says("Find a page", "페이지 찾기"),
+                    hint: None,
                     private: false,
                     error: None,
                     size: 13.,
@@ -339,13 +341,18 @@ impl ArtifactPane {
             .bg(ink.surface)
             .child(div().p(px(8.)).children(find))
             .child(
-                div()
-                    .id("artifact-files-tree")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .pb(px(8.))
-                    .children(rows),
+                crate::a11y::scrolls(
+                    div()
+                        .id("artifact-files-tree")
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .pb(px(8.)),
+                    Role::Group,
+                    t.says("Files", "파일"),
+                    ink.ink,
+                )
+                .children(rows),
             )
             .into_any_element()
     }
@@ -427,7 +434,10 @@ impl ArtifactPane {
                     .min_w_0()
                     .truncate()
                     .text_color(ink.muted)
-                    .child(explorer::path_of(link)),
+                    .child(words(
+                        "artifact-path",
+                        Words::as_is(explorer::path_of(link)),
+                    )),
             )
             .child(
                 div()
@@ -462,19 +472,24 @@ impl ArtifactPane {
             Some(Ok(text)) => (Words::as_is(text.clone()), ink.ink),
             Some(Err(words)) => (words.of(t).clone(), ink.muted),
         };
+        let page = div()
+            .id("artifact-code-text")
+            .size_full()
+            .overflow_scroll()
+            .p(px(16.))
+            .bg(ink.bg);
         Some(
-            div()
-                .id("artifact-code-text")
-                .size_full()
-                .overflow_scroll()
-                .p(px(16.))
-                .bg(ink.bg)
+            crate::a11y::scrolls(page, Role::Document, t.says("Code", "코드"), ink.ink)
                 .child(
                     div()
                         .flex()
                         .items_center()
                         .gap(px(6.))
-                        .child(mono(400, 12.).text_color(color).child(text))
+                        .child(
+                            mono(400, 12.)
+                                .text_color(color)
+                                .child(words("artifact-code/said", text)),
+                        )
                         .when(read.is_none(), |line| {
                             line.child(spinner("artifact-code-reading", ink.muted))
                         }),
@@ -533,13 +548,13 @@ impl ArtifactPane {
     }
 }
 
-fn quiet(words: Words) -> AnyElement {
+fn quiet(said: Words) -> AnyElement {
     div()
         .size_full()
         .flex()
         .items_center()
         .justify_center()
-        .child(words)
+        .child(words("artifact-quiet", said))
         .into_any_element()
 }
 

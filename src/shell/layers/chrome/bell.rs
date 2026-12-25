@@ -1,15 +1,15 @@
 //! The bell's panel: the notification centre's rows as a list that lays
-//! out only the rows on screen, each read off the centre as it is drawn. Emptied by the person, it
-//! goes as `ducktape_host::emptied` has it.
+//! out only the rows on screen, each read off the centre as it is drawn; the rows are one Tab stop,
+//! and the arrows walk them past the fold. Emptied by the person, it goes as `ducktape_host::emptied` has it.
 
 use super::{Chrome, Cleared};
 use crate::a11y::Control as _;
-use crate::clock::{compact_notification_age, local_midnight};
+use crate::clock::{compact_notification_age, local_midnight, spoken_notification_age};
 use crate::runtime::notify::{EntriesRev, Entry, OpensIn};
 use crate::shell::entities::{
     MenuStates, Net, Notifications, Overlay, Overlays, Popover, SettingsPage, Windows,
 };
-use crate::shell::ink::{Ink, mono, sans, tall};
+use crate::shell::ink::{Ink, mono, reaching, sans, tall, words};
 use ducktape_host::emptied::{self, Emptied, Moment};
 use ducktape_host::locale::{Tongue, Words};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -20,6 +20,38 @@ pub(super) struct BellRows {
     rev: EntriesRev,
     ids: Vec<u64>,
     emptied: Option<Emptied>,
+    stop: FocusHandle,
+    kept: usize,
+}
+
+impl BellRows {
+    /// The row that takes the keys: the one they were on while it is in sight, else the first that
+    /// is, so that Tab always finds one drawn.
+    fn active(&self) -> usize {
+        let top = self.list.logical_scroll_top();
+        let after_the_cut = top.item_ix + usize::from(top.offset_in_item > px(0.));
+        let view = self.list.viewport_bounds();
+        let is_in_sight = |ix: &usize| match self.list.bounds_for_item(*ix) {
+            Some(row) => {
+                let most = row.size.height.min(view.size.height);
+                row.intersect(&view).size.height + px(1.) > most
+            }
+            None => (top.item_ix..self.ids.len()).contains(ix),
+        };
+        let found = [self.kept, after_the_cut].into_iter().find(is_in_sight);
+        found.unwrap_or(top.item_ix)
+    }
+
+    fn go_to(&mut self, ix: usize) {
+        self.kept = ix;
+        match self.list.bounds_for_item(ix) {
+            Some(_) => self.list.scroll_to_reveal_item(ix),
+            None => self.list.scroll_to(ListOffset {
+                item_ix: ix,
+                offset_in_item: px(0.),
+            }),
+        }
+    }
 }
 
 fn rows_of(count: usize, window: &Window) -> ListState {
@@ -50,6 +82,8 @@ impl Chrome {
                     rev: notifications.entries_rev().clone(),
                     ids,
                     emptied: None,
+                    stop: cx.focus_handle().tab_stop(true),
+                    kept: 0,
                 });
             }
             (false, true) => self.bell_rows = None,
@@ -66,11 +100,26 @@ impl Chrome {
         if let Some(emptied) = Emptied::of(cleared, shown, &rows.list, animations, cx) {
             rows.list = rows_of(0, window);
             rows.ids.clear();
+            rows.kept = 0;
             rows.emptied = Some(emptied);
         }
     }
 
-    pub(super) fn bell_rows_moved(&mut self, cx: &App) {
+    /// Whether the arrow is the rows' to take: they have the keys, and a row further that way. Past
+    /// their ends the bell goes on to its other controls.
+    pub(super) fn bell_rows_take(&self, event: &KeyDownEvent, down: bool, window: &Window) -> bool {
+        let Some(rows) = &self.bell_rows else {
+            return false;
+        };
+        let active = rows.active();
+        let has_more = match down {
+            true => active + 1 < rows.ids.len(),
+            false => active > 0,
+        };
+        has_more & rows.stop.is_focused(window) & !event.keystroke.modifiers.modified()
+    }
+
+    pub(super) fn bell_rows_moved(&mut self, window: &Window, cx: &App) {
         let Some(rows) = &mut self.bell_rows else {
             return;
         };
@@ -84,13 +133,18 @@ impl Chrome {
             rows.list.remeasure();
             return;
         }
+        let now_at = |ix: usize| {
+            let id = rows.ids.get(ix)?;
+            ids.iter().position(|row| row == id)
+        };
+        let has_keys = rows.stop.is_focused(window);
+        let under_the_keys = has_keys.then(|| now_at(rows.active())).flatten();
         let top = rows.list.logical_scroll_top();
-        let kept = (top != ListOffset::default())
-            .then(|| rows.ids.get(top.item_ix))
-            .flatten()
-            .and_then(|id| ids.iter().position(|row| row == id));
+        let is_scrolled = top != ListOffset::default();
+        let scrolled_to = is_scrolled.then(|| now_at(top.item_ix)).flatten();
+        rows.kept = under_the_keys.unwrap_or_default();
         rows.list.reset(ids.len());
-        if let Some(item_ix) = kept {
+        if let Some(item_ix) = scrolled_to {
             rows.list.scroll_to(ListOffset { item_ix, ..top });
         }
         rows.ids = ids;
@@ -115,10 +169,11 @@ impl Chrome {
             return div().into_any_element();
         };
         let (unread, count) = (drawn.bar.unread, rows.ids.len());
+        let active = rows.active();
         let small_link = |id: &'static str, text: Words, run: Box<dyn Fn(&mut App)>| {
             let hover = ink.ink;
             crate::a11y::keyboard(
-                sans(400, 13.)
+                reaching(sans(400, 13.))
                     .id(id)
                     .control(Role::Button, text)
                     .text_color(ink.muted)
@@ -140,19 +195,24 @@ impl Chrome {
             .flex_shrink_0()
             .border_b_1()
             .border_color(ink.line)
-            .child(sans(500, 14.).child(t.says("Notifications", "알림")))
-            .child(
-                mono(400, 12.)
-                    .flex_1()
-                    .text_color(ink.muted)
-                    .child(t.says(format!("{unread} unread"), format!("읽지 않음 {unread}개"))),
-            )
+            .child(crate::a11y::heading(
+                sans(500, 14.).id("notif-title"),
+                2,
+                t.says("Notifications", "알림"),
+            ))
+            .child(mono(400, 12.).flex_1().text_color(ink.muted).child(words(
+                "notif-unread",
+                t.says(format!("{unread} unread"), format!("읽지 않음 {unread}개")),
+            )))
             .when(unread > 0, |header| {
                 header.child(
                     small_link(
                         "notif-mark-all",
                         t.says("Mark all read", "모두 읽음으로 표시"),
-                        Box::new(self.on_notifications(Notifications::mark_all_read)),
+                        self.says_after(
+                            self.on_notifications(Notifications::mark_all_read),
+                            t.says("All read", "모두 읽음"),
+                        ),
                     )
                     .child(t.says("Mark all read", "모두 읽음으로 표시"))
                     .text_color(ink.ink)
@@ -183,15 +243,16 @@ impl Chrome {
                     })
                 });
                 let [quiet, here] = emptied::words(t);
+                let said = Words::joined([quiet.clone(), here.clone()], ". ");
                 let lines = [
-                    sans(500, 14.).child(quiet.clone()),
+                    sans(500, 14.).child(quiet),
                     sans(400, 13.).text_color(ink.muted).child(here),
                 ];
                 crate::a11y::live(
                     div().id("notif-empty"),
                     Role::Status,
                     accesskit::Live::Polite,
-                    quiet,
+                    said,
                 )
                 .relative()
                 .flex()
@@ -205,15 +266,34 @@ impl Chrome {
             }
             _ => {
                 let drawn = drawn();
-                list(rows.list.clone(), move |ix, _, cx| row(ix, &drawn, cx))
-                    .with_sizing_behavior(ListSizingBehavior::Infer)
-                    .min_h(px(0.))
-                    .into_any_element()
+                let stop = rows.stop.clone();
+                let keys = move |ix| (ix == active).then_some(&stop).cloned();
+                list(rows.list.clone(), move |ix, _, cx| {
+                    row(ix, keys(ix), &drawn, cx)
+                })
+                .with_sizing_behavior(ListSizingBehavior::Infer)
+                .min_h(px(0.))
+                .into_any_element()
             }
         };
-        let list = div()
-            .id("notif-rows")
-            .control(Role::Menu, t.says("Notifications", "알림"))
+        let moved = cx.weak_entity();
+        let list = crate::a11y::roving(
+            div()
+                .id("notif-rows")
+                .control(Role::Menu, t.says("Notifications", "알림")),
+            &rows.stop,
+            accesskit::Orientation::Vertical,
+            [active, count],
+            move |to, _, cx| {
+                let _ = moved.update(cx, |this, cx| {
+                    if let Some(rows) = &mut this.bell_rows {
+                        rows.go_to(to);
+                    }
+                    this.tools_moved(cx);
+                });
+            },
+        );
+        let list = list
             .flex()
             .flex_col()
             .max_h(px(
@@ -234,7 +314,10 @@ impl Chrome {
                     small_link(
                         "notif-clear-read",
                         t.says("Clear read", "읽은 알림 지우기"),
-                        Box::new(self.on_notifications(Notifications::clear_read)),
+                        self.says_after(
+                            self.on_notifications(Notifications::clear_read),
+                            t.says("Read notifications cleared", "읽은 알림을 지웠습니다"),
+                        ),
                     )
                     .child(t.says("Clear read", "읽은 알림 지우기")),
                 )
@@ -276,7 +359,7 @@ impl Chrome {
     }
 }
 
-fn row(ix: usize, drawn: &Drawn, cx: &App) -> AnyElement {
+fn row(ix: usize, keys: Option<FocusHandle>, drawn: &Drawn, cx: &App) -> AnyElement {
     let t = Tongue::of(cx);
     let Some((entry, above)) = drawn.notifications.read(cx).row_at(ix) else {
         return div().into_any_element();
@@ -296,9 +379,16 @@ fn row(ix: usize, drawn: &Drawn, cx: &App) -> AnyElement {
         false => t.says("Unread. ", "읽지 않음. "),
     };
     let said = Words::joined([unread, Words::joined([title, body], ": ")], "");
-    let age = compact_notification_age(entry.at, drawn.now, t);
-    let about = format!("{age} · {}", source(&entry, &drawn.programs));
-    let shown = crate::a11y::keyboard(
+    let age = spoken_notification_age(entry.at, drawn.now, t);
+    let folded = (entry.count > 1).then(|| {
+        t.says(
+            format!("{} notifications", entry.count),
+            format!("알림 {}개", entry.count),
+        )
+    });
+    let from = Words::as_is(source(&entry, &drawn.programs));
+    let about = Words::joined([age, from].into_iter().chain(folded), " · ");
+    let shown = crate::a11y::roving_item(
         face(&entry, drawn, t)
             .id(SharedString::from(format!("notif/{id}")))
             .control(Role::MenuItem, said)
@@ -322,6 +412,7 @@ fn row(ix: usize, drawn: &Drawn, cx: &App) -> AnyElement {
                     });
                 }
             }),
+        keys.as_ref(),
         ink.ink,
     );
     under_its_day(&entry, above, drawn, t)
@@ -348,8 +439,8 @@ fn under_its_day(entry: &Entry, above: Option<i64>, drawn: &Drawn, t: Tongue) ->
                 .border_b_1()
                 .border_color(ink.line)
                 .child(match today {
-                    true => t.says("Today", "오늘"),
-                    false => t.says("Earlier", "이전"),
+                    true => words("notif-today", t.says("Today", "오늘")),
+                    false => words("notif-earlier", t.says("Earlier", "이전")),
                 }),
         )
     })
@@ -399,7 +490,7 @@ fn face(entry: &Entry, drawn: &Drawn, t: Tongue) -> Div {
                 }),
         )
         .child(
-            sans(500, 12.)
+            crate::a11y::said_otherwise(sans(500, 12.))
                 .size(px(28.))
                 .flex_shrink_0()
                 .rounded_full()
@@ -444,7 +535,7 @@ fn face(entry: &Entry, drawn: &Drawn, t: Tongue) -> Div {
                         })
                         .child(div().flex_1())
                         .child(
-                            mono(400, 12.)
+                            crate::a11y::said_otherwise(mono(400, 12.))
                                 .flex_shrink_0()
                                 .text_color(ink.muted)
                                 .child(compact_notification_age(entry.at, now, t)),

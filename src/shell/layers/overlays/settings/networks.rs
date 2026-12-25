@@ -5,12 +5,13 @@ use super::super::OverlayLayer;
 use super::{halo, heading, node, setting};
 use crate::a11y::Control as _;
 use crate::shell::entities::{DialogShown, NetworksShown, Overlays, Phase, Session, Windows};
-use crate::shell::ink::{self, Ink, sans, words};
+use crate::shell::ink::{self, Ink, capitals, sans, words};
 use crate::shell::layers::teardown;
 use ducktape_host::backend::RecentEndpoint;
 use ducktape_host::locale::{Both, Tongue, Words};
 use ducktape_host::runtime::notify::OpensIn;
 use ducktape_host::session::{KnownNetwork, NetworkAction, Surface};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::rc::Rc;
 
@@ -109,7 +110,7 @@ impl OverlayLayer {
         let back = {
             let (overlays, hover) = (self.overlays.clone(), ink.ink);
             crate::a11y::keyboard(
-                sans(500, 13.)
+                ink::reaching(sans(500, 13.))
                     .id("settings/networks/back")
                     .control(
                         Role::Button,
@@ -119,7 +120,10 @@ impl OverlayLayer {
                     .text_color(ink.muted)
                     .hover(move |style| style.text_color(hover))
                     .on_click(move |_, _, cx| Overlays::show_network(&overlays, None, cx))
-                    .child(t.says("‹ Networks", "‹ 네트워크")),
+                    .child(
+                        crate::a11y::said_otherwise(div())
+                            .child(t.says("‹ Networks", "‹ 네트워크")),
+                    ),
                 ink.ink,
             )
         };
@@ -137,7 +141,7 @@ impl OverlayLayer {
                     format!("settings/apart/{url}"),
                     OpensIn::NewWindow.said(t),
                     t.says(
-                        format!("Open {} in a new window", network.name),
+                        format!("Open in a new window: {}", network.name),
                         format!("{}을(를) 새 창으로 열기", network.name),
                     ),
                 ),
@@ -159,7 +163,19 @@ impl OverlayLayer {
             .pt(px(12.))
             .pb(px(8.))
             .child(mark(network, ink))
-            .child(titled(network.label(), network.current(), 20., 600, ink, t).flex_1())
+            .child(
+                titled(
+                    crate::a11y::heading(
+                        name(20., 600, ink).id("settings/network/title"),
+                        2,
+                        Words::as_is(network.label()),
+                    ),
+                    network.current(),
+                    ink,
+                    t,
+                )
+                .flex_1(),
+            )
             .children(buttons);
         let settings = network
             .current()
@@ -173,6 +189,7 @@ impl OverlayLayer {
                     div()
                         .id("settings/network/page")
                         .control(Role::Button, page.opens(t))
+                        .when_some(page.holds(t), |row, holds| row.aria_description(holds))
                         .cursor_pointer()
                         .flex()
                         .items_center()
@@ -260,15 +277,16 @@ impl OverlayLayer {
         let ending = states.teardown.offered_for(&chain, node_here)?;
         let offer = teardown::offered(ending, &network.name, t);
         let teardown = self.teardown.clone();
-        let button = ink::button_named(
-            SharedString::from(format!("settings/end/{}", network.node_in_use().url)),
+        let button = ink::drawn(
+            SharedString::from(format!("settings/end/{}", network.node_in_use().url)).into(),
             offer.label,
             offer.name,
             ink::Kind::Small,
-            move |cx: &mut App| {
+            move |_, cx| {
                 let chain = chain.clone();
                 teardown.update(cx, |teardown, cx| teardown.open(chain, cx))
             },
+            ink::Press::Ready,
             ink,
         );
         let row = setting(offer.title, offer.hint, button, ink);
@@ -290,11 +308,13 @@ fn mark(network: &KnownNetwork, ink: &Ink) -> Div {
         .flex()
         .items_center()
         .justify_center()
-        .child(ducktape_host::render::network_mark(
-            &network.mark,
-            side,
-            div().bg(ink.surface).child(initial),
-        ))
+        .child(crate::a11y::said_otherwise(div().child(
+            ducktape_host::render::network_mark(
+                &network.mark,
+                side,
+                div().bg(ink.surface).child(initial),
+            ),
+        )))
 }
 
 fn listed(
@@ -335,6 +355,10 @@ fn listed(
         ))
     });
     let key = network.node().to_owned();
+    let told = match network.current() {
+        true => t.says(format!("Current · {through}"), format!("현재 · {through}")),
+        false => through.clone(),
+    };
     let named = {
         let open = open.clone();
         crate::a11y::keyboard(
@@ -344,6 +368,7 @@ fn listed(
                     Role::Button,
                     t.says(format!("Open {label}"), format!("{label} 열기")),
                 )
+                .aria_description(told)
                 .flex_1()
                 .min_w_0()
                 .flex()
@@ -353,7 +378,12 @@ fn listed(
                     cx.stop_propagation();
                     open(cx)
                 })
-                .child(titled(label.clone(), network.current(), 15., 500, ink, t))
+                .child(titled(
+                    name(15., 500, ink).child(label.clone()),
+                    network.current(),
+                    ink,
+                    t,
+                ))
                 .child(
                     sans(400, 13.)
                         .text_color(ink.muted)
@@ -380,7 +410,9 @@ fn listed(
             .child(mark(network, ink))
             .child(named)
             .children(switch)
-            .child(sans(400, 18.).text_color(ink.muted).child("›")),
+            .child(crate::a11y::said_otherwise(
+                sans(400, 18.).text_color(ink.muted).child("›"),
+            )),
     )
 }
 
@@ -424,7 +456,10 @@ fn node_row(
         sans(500, 12.)
             .text_color(ink.muted)
             .flex_shrink_0()
-            .child(t.says("In use", "사용 중"))
+            .child(words(
+                SharedString::from(format!("settings/node/{}/in-use", node.url)),
+                t.says("In use", "사용 중"),
+            ))
     });
     div()
         .flex()
@@ -445,32 +480,33 @@ fn node_row(
                         .text_color(ink.ink)
                         .min_w_0()
                         .truncate()
-                        .child(node.host().to_owned()),
+                        .child(words(
+                            SharedString::from(format!("settings/node/{}", node.url)),
+                            Words::as_is(node.host().to_owned()),
+                        )),
                 )
                 .children(marked),
         )
         .children(actions)
 }
 
-fn titled(label: String, current: bool, size: f32, weight: u16, ink: &Ink, t: Tongue) -> Div {
+fn name(size: f32, weight: u16, ink: &Ink) -> Div {
+    sans(weight, size).text_color(ink.ink).min_w_0().truncate()
+}
+
+fn titled(name: impl IntoElement, current: bool, ink: &Ink, t: Tongue) -> Div {
     let mark = current.then(|| {
         sans(500, 12.)
             .text_color(ink.muted)
             .flex_shrink_0()
-            .child(t.says("Current", "현재"))
+            .child(words("settings/network/current", t.says("Current", "현재")))
     });
     div()
         .min_w_0()
         .flex()
         .items_baseline()
         .gap(px(8.))
-        .child(
-            sans(weight, size)
-                .text_color(ink.ink)
-                .min_w_0()
-                .truncate()
-                .child(label),
-        )
+        .child(name)
         .children(mark)
 }
 
@@ -489,8 +525,5 @@ pub(super) fn eyebrow(title: Words, ink: &Ink) -> Div {
         .pb(px(8.))
         .border_b_1()
         .border_color(ink.line)
-        .child(words(
-            SharedString::from(title.clone()),
-            Words::as_is(title.to_uppercase()),
-        ))
+        .child(capitals(SharedString::from(title.clone()), title))
 }

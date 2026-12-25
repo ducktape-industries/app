@@ -11,3 +11,4 @@ pub mod page;
 pub use dom::{Adapter, overlay};
 
 pub const FIELD: &str = "ax-keys";
+const SPEAKER: &str = "ax-spoken";

@@ -6,6 +6,7 @@ use super::layers::tests::{
     frame, line, open_help, open_now, pane, polled, pop_out, popped, reconnecting, run_spot,
     select_view, set_motion, show, toast, tree_renders,
 };
+use super::screens_tests::told::{told, word};
 use super::*;
 use ducktape_host::locale::Phrase;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext, Window, px, size};
@@ -935,7 +936,7 @@ fn help_opens_in_a_window_the_app_draws(cx: &mut TestAppContext) {
             .iter()
             .filter_map(|node| node["id"].as_str())
             .collect();
-        assert!(ids.contains(&"console:help"), "{ids:?}");
+        assert!(ids.contains(&"console:help/page"), "{ids:?}");
         assert!(!ids.contains(&format!("console:pane/{index}/popout").as_str()));
     });
 }
@@ -976,10 +977,15 @@ fn a_narrow_help_window_scrolls_rather_than_squeezes(cx: &mut TestAppContext) {
             .and_then(|node| node["bounds"][2].as_i64())
             .unwrap_or_else(|| panic!("no {id}: {nodes}"))
     };
+    let nodes = told(&mut native);
+    let is_the_window = |node: &&serde_json::Value| {
+        (word(node, "role") == "Document") & (word(node, "name") == "Help")
+    };
+    let shown = nodes.iter().find(is_the_window);
+    let shown = shown.and_then(|node| node["bounds"][2].as_i64()).unwrap();
     native.update(|window, cx| {
-        draw(window, cx);
-        let nodes = crate::shell::layers::tests::natives("console", window, cx);
-        let (shown, page) = (width(&nodes, "help"), width(&nodes, "help/page"));
+        let nodes = draw(window, cx);
+        let page = width(&nodes, "help/page");
         // the page runs past the window: there is something to scroll to
         assert!(page > shown, "squeezed: page {page}, window {shown}");
     });
@@ -1386,6 +1392,102 @@ fn a_long_log_opens_the_bell_with_only_the_rows_on_screen_drawn(cx: &mut TestApp
     );
 }
 
+/// The bell's row that has the keys, in sight as it has them.
+fn bell_row_with_keys(native: &mut VisualTestContext) -> Option<String> {
+    let nodes = native.update(draw);
+    let held = native.update(crate::shell::layers::tests::holding)?;
+    let id = format!("console:{}", held.borrow().id);
+    if !id.starts_with("console:notif/") {
+        return None;
+    }
+    let ([_, top, _, bottom], [_, y0, _, y1]) = (bell_list(&nodes), bell_node(&nodes, &id));
+    let in_sight = top - 1..=bottom + 1;
+    assert!(
+        in_sight.contains(&y0) && in_sight.contains(&y1),
+        "{id} is out of sight: {nodes}"
+    );
+    Some(id)
+}
+
+#[gpui_kit::test]
+fn the_keys_walk_the_bell_past_the_rows_on_screen_and_on_to_its_other_controls(
+    cx: &mut TestAppContext,
+) {
+    let (app, _, view, mut native) = console(cx);
+    let posted = post_bell_rows(&app, 0..40, &mut native);
+    show(
+        &view,
+        Some(Overlay::Menu(Popover::Notifications)),
+        &mut native,
+    );
+    let row = |nth: usize| Some(format!("console:notif/{}", posted[39 - nth]));
+    native.update(draw);
+    assert_eq!(bell_row_with_keys(&mut native), None, "Mark all read");
+    native.simulate_keystrokes("tab");
+    assert_eq!(bell_row_with_keys(&mut native), row(0));
+    for nth in 1..20 {
+        native.simulate_keystrokes("down");
+        assert_eq!(bell_row_with_keys(&mut native), row(nth), "{nth} down");
+    }
+    native.simulate_keystrokes("up");
+    assert_eq!(bell_row_with_keys(&mut native), row(18));
+    native.simulate_keystrokes("home");
+    assert_eq!(bell_row_with_keys(&mut native), row(0));
+    native.simulate_keystrokes("end");
+    assert_eq!(bell_row_with_keys(&mut native), row(39));
+    native.simulate_keystrokes("down");
+    assert_eq!(bell_row_with_keys(&mut native), None, "past the last row");
+    native.simulate_keystrokes("up");
+    assert_eq!(bell_row_with_keys(&mut native), row(39));
+    native.simulate_keystrokes("shift-tab");
+    assert_eq!(bell_row_with_keys(&mut native), None, "Mark all read");
+    assert_eq!(
+        open_now(&view, &mut native),
+        Some(Overlay::Menu(Popover::Notifications))
+    );
+}
+
+#[gpui_kit::test]
+fn the_keys_stay_in_sight_as_the_bell_scrolls_under_them(cx: &mut TestAppContext) {
+    let (app, _, view, mut native) = console(cx);
+    let posted = post_bell_rows(&app, 0..400, &mut native);
+    show(
+        &view,
+        Some(Overlay::Menu(Popover::Notifications)),
+        &mut native,
+    );
+    native.update(draw);
+    native.simulate_keystrokes("tab down");
+    let second = Some(format!("console:notif/{}", posted[398]));
+    assert_eq!(bell_row_with_keys(&mut native), second);
+    post_bell_rows(&app, 400..401, &mut native);
+    assert_eq!(bell_row_with_keys(&mut native), second, "a notice came");
+    scroll_the_bell(&mut native);
+    let scrolled = bell_row_with_keys(&mut native);
+    assert!(scrolled.is_some_and(|row| Some(row) != second));
+    native.simulate_keystrokes("shift-tab");
+    assert_eq!(bell_row_with_keys(&mut native), None, "Mark all read");
+}
+
+fn scroll_the_bell(native: &mut VisualTestContext) {
+    let [left, top, right, bottom] = bell_list(&native.update(draw));
+    let middle = gpui_kit::point(
+        px((left + right) as f32 / 2.),
+        px((top + bottom) as f32 / 2.),
+    );
+    native.simulate_event(gpui_kit::MouseMoveEvent {
+        position: middle,
+        pressed_button: None,
+        modifiers: Default::default(),
+    });
+    frame(native);
+    native.simulate_event(gpui_kit::ScrollEvent {
+        position: middle,
+        delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-1500.))),
+        ..Default::default()
+    });
+}
+
 #[gpui_kit::test]
 fn a_notice_arriving_keeps_the_scrolled_bell_where_it_was(cx: &mut TestAppContext) {
     let (app, _, view, mut native) = console(cx);
@@ -1398,22 +1500,7 @@ fn a_notice_arriving_keeps_the_scrolled_bell_where_it_was(cx: &mut TestAppContex
     let nodes = native.update(draw);
     let newest = format!("console:notif/{}", posted[399]);
     assert_eq!(bell_top_row(&nodes), newest);
-    let [left, top, right, bottom] = bell_list(&nodes);
-    let middle = gpui_kit::point(
-        px((left + right) as f32 / 2.),
-        px((top + bottom) as f32 / 2.),
-    );
-    native.simulate_event(gpui_kit::MouseMoveEvent {
-        position: middle,
-        pressed_button: None,
-        modifiers: Default::default(),
-    });
-    frame(&mut native);
-    native.simulate_event(gpui_kit::ScrollEvent {
-        position: middle,
-        delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-1500.))),
-        ..Default::default()
-    });
+    scroll_the_bell(&mut native);
     let scrolled = bell_top_row(&native.update(draw));
     assert_ne!(scrolled, newest, "the wheel never scrolled the bell");
     post_bell_rows(&app, 400..401, &mut native);
@@ -1524,7 +1611,7 @@ fn a_bell_is_still_when_asked_to_be_or_when_no_one_emptied_it(cx: &mut TestAppCo
 
 #[gpui_kit::test]
 fn a_notice_arriving_while_the_rows_leave_brings_the_bell_back(cx: &mut TestAppContext) {
-    let (app, _, mut native) = bell_open_on_read_rows(0..3, cx);
+    let (app, view, mut native) = bell_open_on_read_rows(0..3, cx);
     clear_bell(&mut native);
     assert!(bell_frames(300, &mut native) > 0);
     let came = post_bell_rows(&app, 9..10, &mut native);
@@ -1532,6 +1619,55 @@ fn a_notice_arriving_while_the_rows_leave_brings_the_bell_back(cx: &mut TestAppC
     assert!(ids(&native.update(draw)).contains(&row), "the notice waits");
     assert!(!bell_is_empty(&mut native));
     assert_eq!(bell_frames(1000, &mut native), 0, "the duck plays unseen");
+    open_the_bell_again(&view, &mut native);
+}
+
+/// Opens the bell anew, so the keys stand on its first row: one that opened with no rows had them on
+/// what is under where the rows came.
+fn open_the_bell_again(view: &Entity<WindowRoot>, native: &mut VisualTestContext) {
+    show(view, None, native);
+    show(view, Some(Overlay::Menu(Popover::Notifications)), native);
+}
+
+#[gpui_kit::test]
+fn a_bell_row_says_how_many_notices_are_folded_in_it(cx: &mut TestAppContext) {
+    const PROGRAM: &str = "pane-bell-folded-view";
+    const KEPT: &str = "bell-folded#1";
+    let (app, _, view, mut native) = console(cx);
+    app.net.network.bind_for_test(KEPT);
+    app.session.update(&mut native, |_, cx| {
+        cx.emit(super::entities::SessionEvent::Connected {
+            origin: String::new(),
+        })
+    });
+    native.run_until_parked();
+    native.update(|_, cx| {
+        let settings = app.prefs.read(cx).get().notify.clone();
+        let mut center = app.notifications.read(cx).center().lock();
+        for (at, body) in [(0, "Two files"), (1, "Three files")] {
+            let post = view_wire::methods::Notification {
+                title: "Uploads".into(),
+                body: body.into(),
+                tag: "uploads".into(),
+                ..Default::default()
+            };
+            let _ = center.post(KEPT, &settings, PROGRAM, "Bell", post, at);
+        }
+    });
+    app.notifications.update(&mut native, |notifications, cx| {
+        _ = notifications.refresh(cx)
+    });
+    show(
+        &view,
+        Some(Overlay::Menu(Popover::Notifications)),
+        &mut native,
+    );
+    let nodes = told(&mut native);
+    let holds_both = |node: &serde_json::Value| {
+        let is_the_row = word(node, "name").contains("Uploads: Three files");
+        is_the_row & word(node, "description").contains("2 notifications")
+    };
+    assert!(nodes.iter().any(holds_both), "{nodes:?}");
 }
 
 #[gpui_kit::test]
@@ -1577,6 +1713,7 @@ fn a_bell_open_through_the_connect_lists_the_rows_it_counts(cx: &mut TestAppCont
         ids(&nodes).contains(&row),
         "counted and not listed: {nodes}"
     );
+    open_the_bell_again(&view, &mut native);
 }
 
 /// The updater's own row in the bell, a program the roster does not list:

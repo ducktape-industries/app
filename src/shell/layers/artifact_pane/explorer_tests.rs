@@ -68,9 +68,30 @@ fn the_first_page_roots_the_tree_at_its_folder_and_asks_it_once() {
                 current: false,
             },
             Row::Head(Words::as_is("/shared/design")),
-            Row::Asking { depth: 0 },
+            Row::Asking {
+                folder: DESIGN.into(),
+                depth: 0,
+            },
         ]
     );
+}
+
+#[test]
+fn two_folders_on_their_way_are_two_rows() {
+    let mut explorer = Explorer::default();
+    show(&mut explorer, &link("/index.html"));
+    let folders = listed(vec![folder("/app"), folder("/web")], None);
+    explorer.answered(&ask(DESIGN), folders);
+    let reading = ["/app", "/web"].map(|path| {
+        explorer.toggle(&link(path));
+        Row::Asking {
+            folder: link(path),
+            depth: 1,
+        }
+    });
+    let mut rows = explorer.rows(None, ducktape_host::locale::Tongue::English);
+    rows.retain(|row| matches!(row, Row::Asking { .. }));
+    assert_eq!(rows, reading);
 }
 
 #[test]

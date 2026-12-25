@@ -43,6 +43,7 @@ pub(super) enum Row {
         current: bool,
     },
     Asking {
+        folder: String,
         depth: usize,
     },
     More {
@@ -245,7 +246,12 @@ impl Explorer {
 
     fn tree(&self, folder: &str, depth: usize, current: Option<&str>, rows: &mut Vec<Row>) {
         let (entries, next) = match self.listed.get(folder) {
-            None | Some(Listing::Asked) => return rows.push(Row::Asking { depth }),
+            None | Some(Listing::Asked) => {
+                return rows.push(Row::Asking {
+                    folder: folder.to_owned(),
+                    depth,
+                });
+            }
             Some(Listing::Failed(words)) => {
                 return rows.push(Row::Failed {
                     folder: folder.to_owned(),

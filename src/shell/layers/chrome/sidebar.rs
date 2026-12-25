@@ -8,7 +8,7 @@ use super::{
 };
 use crate::a11y::Control as _;
 use crate::runtime::Seat;
-use crate::shell::ink::{Ink, sans};
+use crate::shell::ink::{Ink, sans, words};
 use crate::shell::{layout, theme};
 use ducktape_host::locale::Words;
 use ducktape_host::motion::loading_circle;
@@ -36,8 +36,11 @@ impl Chrome {
         };
         div()
             .id("sidebar")
-            .control(Role::MenuBar, Words::as_is("Ducktape"))
-            .aria_orientation(accesskit::Orientation::Vertical)
+            .control(
+                Role::Navigation,
+                ducktape_host::locale::Tongue::of(cx)
+                    .says("Networks and programs", "네트워크와 프로그램"),
+            )
             .size_full()
             .flex()
             .flex_col()
@@ -114,7 +117,7 @@ impl Chrome {
                     .min_w_0()
                     .text_color(ink.ink)
                     .truncate()
-                    .child(drawn.network),
+                    .child(words("sidebar/network", Words::as_is(drawn.network))),
             )
             .children(away_in_words(drawn.reached_for, &ink, t).map(|words| {
                 let circle = loading_circle(px(TURNING), ink.muted);

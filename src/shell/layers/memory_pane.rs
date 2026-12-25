@@ -5,7 +5,6 @@
 use super::super::WindowKey;
 use super::super::entities::{Derived, Entities, Observed, Windows};
 use super::super::ink::{Ink, Kind, button, h1, mono, sans, words};
-use crate::a11y::Control as _;
 use ducktape_host::locale::{Both, Tongue, Words};
 use ducktape_host::memory::{self, Figure, Group, OsMemory, Owned, Region};
 use gpui_kit::*;
@@ -302,11 +301,8 @@ fn page(
             ))
         }
     }
-    div()
-        .id("memory")
-        .control(Role::Document, t.says("Memory", "메모리"))
-        .size_full()
-        .overflow_scroll()
+    let page = div().id("memory").size_full().overflow_scroll();
+    crate::a11y::scrolls(page, Role::Document, t.says("Memory", "메모리"), ink.ink)
         .child(
             div()
                 .mx_auto()

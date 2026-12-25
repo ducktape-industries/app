@@ -10,6 +10,7 @@ mod overlays;
 mod roving;
 mod seeds;
 mod sidebar;
+pub(in crate::shell) mod told;
 use super::entities::{Account, AccountStep, Overlay, Popover, Screen, SettingsPage};
 use super::layers::tests::{Seed, entities, set_screen};
 use gpui_kit::{Entity, TestAppContext, VisualTestContext, Window, px, size};
@@ -134,7 +135,7 @@ fn an_old_password_key_reaches_unlock_with_its_button(cx: &mut TestAppContext) {
     });
     let nodes = native.update(draw);
     find(&nodes, "Button", "Unlock");
-    find(&nodes, "PasswordInput", "Password");
+    find(&nodes, "PasswordInput", "Password for this device's key");
     assert!(
         !nodes.to_string().contains("Opening this device"),
         "the key screen still waits: {nodes}"
@@ -157,7 +158,7 @@ fn sign_in_screens_keep_secret_fields_out_of_the_ax_value(cx: &mut TestAppContex
 
     native.update(|window, cx| type_into("password/field", "hunter2", window, cx));
     let nodes = native.update(draw);
-    let password = find(&nodes, "PasswordInput", "Password");
+    let password = find(&nodes, "PasswordInput", "Password for this device's key");
     assert!(
         password.get("value").is_none(),
         "password value leaked into the AX tree: {password}"
@@ -256,8 +257,8 @@ fn the_key_step_asks_nothing_about_accounts_and_the_account_step_does(cx: &mut T
     assert_eq!(find(&nodes, "TextInput", "Account name")["value"], "duck");
     find(&nodes, "Button", "Create account");
     find(&nodes, "Button", "Add this device from another device");
-    find(&nodes, "Button", "a passkey");
-    find(&nodes, "Button", "a recovery key");
+    find(&nodes, "Button", "Use a passkey");
+    find(&nodes, "Button", "Use a recovery key");
     find(&nodes, "Button", "Create with a passkey");
 
     native.update(|_, cx| {
@@ -270,7 +271,7 @@ fn the_key_step_asks_nothing_about_accounts_and_the_account_step_does(cx: &mut T
     let nodes = native.update(draw);
     find(&nodes, "Button", "Create account");
     find(&nodes, "Button", "Add this device from another device");
-    find(&nodes, "Button", "a recovery key");
+    find(&nodes, "Button", "Use a recovery key");
     let offered = nodes.as_array().unwrap().iter().any(|node| {
         let button = node["role"] == "Button";
         let name = node["name"].as_str().unwrap_or_default();
@@ -629,7 +630,7 @@ fn the_rail_has_a_tile_per_network_in_place_of_the_switcher(cx: &mut TestAppCont
     );
     find(&nodes, "Toolbar", "Networks");
     find(&nodes, "Button", "testkit#01010101, current network");
-    find(&nodes, "Button", "testkit#02020202");
+    find(&nodes, "Button", "testkit#02020202, connecting");
     let tiles = (nodes.as_array().unwrap().iter())
         .filter(|node| {
             let id = node["id"].as_str().unwrap_or_default();
@@ -641,6 +642,17 @@ fn the_rail_has_a_tile_per_network_in_place_of_the_switcher(cx: &mut TestAppCont
     find(&nodes, "Button", "Manage networks…");
 }
 
+/// The node at port `node` of the testkit founded as `network`.
+fn testkit(node: u16, network: u8) -> crate::backend::RecentEndpoint {
+    crate::backend::RecentEndpoint {
+        url: format!("http://127.0.0.1:{node}"),
+        network: "testkit".into(),
+        founded: network.into(),
+        genesis: Some([network; 32]),
+        ..Default::default()
+    }
+}
+
 fn two_testkits() -> Seed {
     let mut seed = Seed::boot();
     seed.roster = Default::default();
@@ -648,29 +660,8 @@ fn two_testkits() -> Seed {
     seed.session.connected = true;
     seed.session.network = "testkit".into();
     seed.session.connected_rpc = "http://127.0.0.1:1".into();
-    seed.known = ducktape_host::session::KnownState::reached(vec![
-        crate::backend::RecentEndpoint {
-            url: "http://127.0.0.1:1".into(),
-            network: "testkit".into(),
-            founded: 1,
-            genesis: Some([1; 32]),
-            ..Default::default()
-        },
-        crate::backend::RecentEndpoint {
-            url: "http://127.0.0.1:2".into(),
-            network: "testkit".into(),
-            founded: 2,
-            genesis: Some([2; 32]),
-            ..Default::default()
-        },
-        crate::backend::RecentEndpoint {
-            url: "http://127.0.0.1:3".into(),
-            network: "testkit".into(),
-            founded: 1,
-            genesis: Some([1; 32]),
-            ..Default::default()
-        },
-    ]);
+    let nodes = [(1, 1), (2, 2), (3, 1)].map(|(node, network)| testkit(node, network));
+    seed.known = ducktape_host::session::KnownState::reached(nodes.into());
     seed
 }
 
@@ -745,7 +736,9 @@ fn the_notification_centre_lists_rows_under_the_bell(cx: &mut TestAppContext) {
     let nodes = native.update(draw);
     find(&nodes, "Button", "Notifications");
     find(&nodes, "Dialog", "Notifications");
-    find(&nodes, "Status", "No new notifications");
+    let empty = ducktape_host::emptied::words(ducktape_host::locale::Tongue::English);
+    let empty = ducktape_host::locale::Words::joined(empty, ". ").to_string();
+    find(&nodes, "Status", &empty);
 
     let silent = Settings {
         banners: true,

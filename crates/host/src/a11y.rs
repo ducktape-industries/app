@@ -684,9 +684,10 @@ pub(crate) const AX_LEAVING: &str = "ax_leaving";
 
 pub(crate) const SAID_OTHERWISE: &str = "said-otherwise";
 
-/// Words drawn short (`5m`, initials, `⌘K`) inside a control or a label that
-/// says them in full, or a mark's by the name it stands for: AX-125 asks
-/// nothing of them. Never of words no node there says.
+/// Words drawn short (`5m`, initials, `⌘K`, `‹ Networks`) inside a control or a label that
+/// says them in full, a mark's by the name it stands for, or a tip's beside the
+/// control whose name it draws: AX-125 asks nothing of them. Never of words no
+/// node there says.
 pub fn said_otherwise<E: InteractiveElement>(element: E) -> E {
     element.debug_selector(|| SAID_OTHERWISE.to_owned())
 }

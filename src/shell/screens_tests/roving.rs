@@ -6,7 +6,7 @@
 //! Programs rail only moves the keys, and Return opens the program.
 use super::*;
 
-fn focus(native: &mut VisualTestContext) -> String {
+pub(super) fn focus(native: &mut VisualTestContext) -> String {
     native.update(|window, cx| {
         draw(window, cx);
         let held = crate::shell::layers::tests::holding(window, cx)
@@ -28,7 +28,7 @@ fn tab_round(native: &mut VisualTestContext) -> Vec<String> {
     panic!("Tab never came back round: {stops:?}");
 }
 
-fn tab_to(native: &mut VisualTestContext, id: &str) {
+pub(super) fn tab_to(native: &mut VisualTestContext, id: &str) {
     for _ in 0..60 {
         native.simulate_keystrokes("tab");
         if focus(native) == id {
@@ -94,16 +94,16 @@ fn a_settings_radio_group_is_one_tab_stop_whose_arrows_pick(cx: &mut TestAppCont
         .update(&mut native, |rail, cx| rail.read_off(roster, cx));
     native.update(draw);
     let stops = tab_round(&mut native);
-    assert_eq!(under(&stops, "theme/"), ["shell:theme/Dark"], "{stops:?}");
-    tab_to(&mut native, "shell:theme/Dark");
+    assert_eq!(under(&stops, "theme/"), ["shell:theme/1"], "{stops:?}");
+    tab_to(&mut native, "shell:theme/1");
     arrows(
         &mut native,
         &[
-            ("right", "shell:theme/System"),
-            ("right", "shell:theme/Light"),
-            ("left", "shell:theme/System"),
-            ("home", "shell:theme/Light"),
-            ("end", "shell:theme/System"),
+            ("right", "shell:theme/2"),
+            ("right", "shell:theme/0"),
+            ("left", "shell:theme/2"),
+            ("home", "shell:theme/0"),
+            ("end", "shell:theme/2"),
         ],
     );
     let appearance = view.read_with(&native, |view, cx| view.app.prefs.read(cx).get().appearance);
@@ -123,20 +123,17 @@ fn a_settings_radio_group_is_one_tab_stop_whose_arrows_pick(cx: &mut TestAppCont
     ] {
         assert_eq!(under(&stops, group).len(), 1, "{group}: {stops:?}");
     }
-    tab_to(
-        &mut native,
-        "shell:notify/other-network/Open in this window",
-    );
-    arrows(
-        &mut native,
-        &[("right", "shell:notify/other-network/Open in a new window")],
-    );
+    tab_to(&mut native, "shell:notify/other-network/0");
+    arrows(&mut native, &[("right", "shell:notify/other-network/1")]);
     let place = native.update(|_, cx| app.prefs.read(cx).get().notify.other_network);
     assert_eq!(
         place,
         crate::runtime::notify::OpensIn::NewWindow,
         "the arrow picked it"
     );
+    // no chain keeps a word on these two views, so the page walked as the test ends is another
+    tab_to(&mut native, "shell:settings/notifications");
+    arrows(&mut native, &[("up", "shell:settings/appearance")]);
 }
 
 #[gpui_kit::test]
@@ -145,7 +142,7 @@ fn a_click_on_the_settings_layout_row_saves_it(cx: &mut TestAppContext) {
     let settings = Overlay::Settings(SettingsPage::Appearance);
     let (view, mut native) = open((seeds::desk(), settings), cx);
     native.update(draw);
-    tab_to(&mut native, "shell:layout/Menu bar");
+    tab_to(&mut native, "shell:layout/0");
     let nodes = native.update(|window, cx| {
         draw(window, cx);
         crate::shell::layers::tests::natives("shell", window, cx)
@@ -219,13 +216,10 @@ fn a_device_of_one_window_is_offered_no_separate_windows(cx: &mut TestAppContext
     let settings = Overlay::Settings(SettingsPage::Appearance);
     let (_settings, mut native) = open((seeds::desk(), settings), cx);
     native.update(draw);
-    tab_to(&mut native, "shell:layout/Menu bar");
+    tab_to(&mut native, "shell:layout/0");
     arrows(
         &mut native,
-        &[
-            ("end", "shell:layout/Sidebar"),
-            ("right", "shell:layout/Menu bar"),
-        ],
+        &[("end", "shell:layout/1"), ("right", "shell:layout/0")],
     );
 }
 

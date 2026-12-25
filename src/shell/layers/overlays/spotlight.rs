@@ -2,7 +2,7 @@
 
 use super::super::super::ink::*;
 use super::super::fields;
-use super::{CARD_EDGE, OverlayLayer, card_edge, dialog_fit, scrim};
+use super::{ASK_PLACEHOLDER, CARD_EDGE, OverlayLayer, card_edge, dialog_fit, scrim};
 use crate::a11y::{Control as _, Named as _};
 use crate::shell::entities::{Overlay, Picked, Spot, SpotlightMode, actions};
 use crate::shell::keys;
@@ -13,6 +13,7 @@ use gpui_kit::*;
 
 mod ask;
 
+pub(super) use ask::AgentRows;
 use ask::AskKeys;
 
 const FIELD: f32 = design::height::CONTROL as f32 + 2. * design::spacing::MD as f32;
@@ -27,10 +28,36 @@ fn is_narrower_than_a_pop_out(window: &Window) -> bool {
     f32::from(window.viewport_size().width) < crate::shell::windows::POPOUT_MIN
 }
 
-#[cfg(target_os = "macos")]
-const SECONDARY: &str = "⌘";
-#[cfg(not(target_os = "macos"))]
-const SECONDARY: &str = "ctrl";
+/// A key a hint names: drawn as its cap, said as its name.
+#[derive(Clone, Copy)]
+pub(in crate::shell) enum Cap {
+    Enter,
+    Escape,
+    Tab,
+    Secondary,
+}
+
+impl Cap {
+    fn drawn(self) -> &'static str {
+        match self {
+            Self::Enter => "↵",
+            Self::Escape => "esc",
+            Self::Tab => "tab",
+            Self::Secondary if cfg!(target_os = "macos") => "⌘",
+            Self::Secondary => "ctrl",
+        }
+    }
+
+    pub(in crate::shell) fn said(self) -> &'static str {
+        match self {
+            Self::Enter => "Enter",
+            Self::Escape => "Esc",
+            Self::Tab => "Tab",
+            Self::Secondary if cfg!(target_os = "macos") => "Command",
+            Self::Secondary => "Ctrl",
+        }
+    }
+}
 
 impl OverlayLayer {
     pub(super) fn spotlight(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -71,9 +98,12 @@ impl OverlayLayer {
             true => t.says("Switch", "전환"),
             false => t.says("Open", "열기"),
         };
-        let mut verbs = vec![(opens, vec!["↵"])];
+        let mut verbs = vec![(opens, vec![Cap::Enter])];
         if another.is_some() {
-            verbs.push((t.says("New window", "새 창"), vec![SECONDARY, "↵"]));
+            verbs.push((
+                t.says("New window", "새 창"),
+                vec![Cap::Secondary, Cap::Enter],
+            ));
         }
         let network = (rows.get(pick))
             .and_then(|row| row.network.as_ref())
@@ -106,7 +136,7 @@ impl OverlayLayer {
                             .px(px(design::spacing::BLOCK as f32))
                             .pt(px(design::spacing::SM as f32))
                             .pb(px(design::spacing::XXS as f32))
-                            .child(head.said(t)),
+                            .child(words(("spotlight/section", nth), head.said(t))),
                     );
                 }
             }
@@ -119,12 +149,27 @@ impl OverlayLayer {
                 .find(|(name, _)| *name == row.title)
                 .map(|(_, chord)| chord.clone());
             let icon = lead(&row.spot);
+            let held_open = t.says("Open window", "열린 창");
+            let about = [
+                Some(row.kind.of(t).clone()),
+                Some(row.meta.clone()),
+                held.then(|| held_open.clone()),
+                row.network
+                    .as_ref()
+                    .map(|network| Words::as_is(network.label.clone())),
+                (row.network.as_ref())
+                    .filter(|network| !network.connected)
+                    .map(|_| t.says("not connected", "연결되지 않음")),
+            ];
+            let about = about.into_iter().flatten().filter(|said| !said.is_empty());
+            let about = Words::joined(about, ", ");
             at.push(if nth == 0 { 0 } else { children });
             children += 1;
             list = list.child(
                 sans(400, design::type_scale::BODY as f32)
                     .id(SharedString::from(format!("spotlight/{nth}")))
                     .control(Role::ListBoxOption, row.title.clone())
+                    .aria_description(about)
                     .aria_selected(picked)
                     .when(picked, |row| row.aria_active_descendant_of(&typed))
                     .when_some(chord.clone(), |row, chord| row.aria_keyshortcuts(chord))
@@ -180,7 +225,7 @@ impl OverlayLayer {
                                 .border_1()
                                 .border_color(ink.line)
                                 .text_color(ink.muted)
-                                .child(t.says("Open window", "열린 창")),
+                                .child(held_open),
                         )
                     })
                     .when_some(chord.filter(|_| !narrow), |line, chord| {
@@ -205,15 +250,25 @@ impl OverlayLayer {
                     .px(px(design::spacing::BLOCK as f32))
                     .py(px(design::spacing::LG as f32))
                     .text_color(ink.muted)
-                    .child(t.says(
-                        format!("Nothing matches \u{201c}{query}\u{201d}"),
-                        format!("\u{201c}{query}\u{201d}와(과) 맞는 항목이 없습니다"),
+                    .child(status(
+                        "spotlight/none",
+                        t.says(
+                            format!("Nothing matches \u{201c}{query}\u{201d}"),
+                            format!("\u{201c}{query}\u{201d}와(과) 맞는 항목이 없습니다"),
+                        ),
                     )),
             );
         }
+        let ask = ask.filter(|_| asks);
+        let field_said = match asks {
+            true => ASK_PLACEHOLDER.said(t),
+            false => t.says("Search", "검색"),
+        };
+        let sends_to = ask.as_ref().map(|ask| ask::sends_to(ask, t));
         let field = fields::bare("spotlight", &input, design::type_scale::TITLE as f32, false)
             .role_named_by_id(Role::EditableComboBox)
-            .aria_label(t.says("Search", "검색"))
+            .aria_label(field_said.clone())
+            .when_some(sends_to, |field, agent| field.aria_description(agent))
             .aria_value(input.read(cx).value().to_string())
             .aria_expanded(match asks {
                 true => state.menu.is_some(),
@@ -223,7 +278,7 @@ impl OverlayLayer {
             fields::inspected(
                 &input,
                 Some(Role::EditableComboBox),
-                Some(t.says("Search", "검색").into()),
+                Some(field_said.into()),
                 false,
                 cx,
             )
@@ -254,10 +309,11 @@ impl OverlayLayer {
             })
             .child(div().flex_1().child(field))
             .when(!narrow, |header| {
-                header.children(switch).child(keycap(&ink, "esc"))
+                header
+                    .children(switch)
+                    .child(keycap(&ink, Cap::Escape.drawn()))
             });
         let header = crate::a11y::around_field(header, focused && !popped, ink.ring(false));
-        let ask = ask.filter(|_| asks);
         let ask_keys = AskKeys {
             asks,
             menu: state.menu,
@@ -276,6 +332,10 @@ impl OverlayLayer {
         };
         let spotlight = self.spotlight.clone();
         let (switched, unlisted) = (spotlight.clone(), spotlight.clone());
+        let other = match state.mode {
+            SpotlightMode::Search => SpotlightMode::Ask,
+            SpotlightMode::Ask => SpotlightMode::Search,
+        };
         let lists_agents = state.menu.is_some();
         let scroll = self.spotlight_rows.clone();
         let (top, tall) = dialog_fit(self.room(window).1, self.inset(window, cx), 490., 84.);
@@ -310,7 +370,7 @@ impl OverlayLayer {
                 card.when(offers_ask, |card| {
                     card.key_context(keys::ASKS)
                         .on_action(move |_: &keys::SwitchMode, _, cx| {
-                            switched.update(cx, |spotlight, cx| spotlight.switch_mode(cx))
+                            ask::to_mode(other, &switched, cx)
                         })
                 })
                 .when(lists_agents, |card| {
@@ -376,7 +436,7 @@ fn fit_window(asked: std::rc::Rc<std::cell::Cell<Option<Pixels>>>, edge: f32) ->
 }
 
 fn keycap(ink: &Ink, label: impl Into<SharedString>) -> Div {
-    mono(400, design::type_scale::CAPTION as f32)
+    crate::a11y::said_otherwise(mono(400, design::type_scale::CAPTION as f32))
         .flex_none()
         .h(px(design::height::AVATAR as f32))
         .min_w(px(design::height::AVATAR as f32))
@@ -391,11 +451,7 @@ fn keycap(ink: &Ink, label: impl Into<SharedString>) -> Div {
         .child(label.into())
 }
 
-fn footer(
-    ink: &Ink,
-    network: Option<(String, bool)>,
-    verbs: Vec<(Words, Vec<&'static str>)>,
-) -> Div {
+fn footer(ink: &Ink, network: Option<(String, bool)>, verbs: Vec<(Words, Vec<Cap>)>) -> Div {
     let mut does = div()
         .flex()
         .flex_none()
@@ -410,8 +466,10 @@ fn footer(
                     .bg(ink.strong),
             );
         }
+        let caps: Vec<&str> = keys.iter().copied().map(Cap::said).collect();
+        let said = Words::as_is(format!("{verb}: {}", caps.join(" ")));
         does = does.child(
-            div()
+            crate::a11y::read_as(div().id(("spotlight/verb", nth)), said)
                 .flex()
                 .items_center()
                 .gap(px(design::spacing::XXS as f32))
@@ -421,7 +479,7 @@ fn footer(
                         .text_color(ink.ink)
                         .child(verb),
                 )
-                .children(keys.into_iter().map(|key| keycap(ink, key))),
+                .children(keys.into_iter().map(|key| keycap(ink, key.drawn()))),
         );
     }
     sans(400, design::type_scale::CAPTION as f32)
@@ -453,7 +511,7 @@ fn connection(ink: &Ink, network: Option<(String, bool)>) -> Div {
         true => ink.ok,
         false => ink.danger,
     };
-    named
+    crate::a11y::said_otherwise(named)
         .child(
             div()
                 .flex_none()

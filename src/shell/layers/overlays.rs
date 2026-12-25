@@ -41,6 +41,7 @@ mod spotlight;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use settings::Kept;
+pub(super) use spotlight::Cap;
 
 struct Shown;
 
@@ -64,6 +65,7 @@ pub(in crate::shell) struct OverlayLayer {
     view_memory: NativeInput,
     view_memory_refused: Option<Both<&'static str>>,
     spotlight_rows: gpui_kit::ScrollHandle,
+    agent_rows: spotlight::AgentRows,
     spotlight_fit: std::rc::Rc<std::cell::Cell<Option<gpui_kit::Pixels>>>,
     settings_rows: settings::Page,
     settings_moved: settings::Moved,
@@ -196,6 +198,7 @@ impl OverlayLayer {
             view_memory,
             view_memory_refused: None,
             spotlight_rows: Default::default(),
+            agent_rows: Default::default(),
             spotlight_fit: Default::default(),
             settings_rows: Default::default(),
             settings_moved: Default::default(),
@@ -214,6 +217,11 @@ impl OverlayLayer {
             _notices: None,
             _subscriptions: subscriptions,
         }
+    }
+
+    /// What holds the keys of the dialog that is open.
+    pub(super) fn modal(&self) -> &FocusHandle {
+        &self.modal
     }
 
     fn inset(&self, window: &Window, cx: &gpui_kit::App) -> Inset {

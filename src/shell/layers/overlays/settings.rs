@@ -190,6 +190,7 @@ impl OverlayLayer {
                 .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
         });
         let picked = self.overlays.clone();
+        let page_name = pages[at].1.clone();
         let body = div()
             .id("settings-body")
             .flex_1()
@@ -220,19 +221,38 @@ impl OverlayLayer {
                 .children(nav),
             )
             .child(
-                div()
-                    .id("settings-page")
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .flex()
-                    .flex_col()
-                    .overflow_y_scroll()
-                    .track_scroll(&page.scroll)
-                    .px(px(32.))
-                    .py(px(24.))
-                    .children(rows),
+                crate::a11y::scrolls(
+                    div()
+                        .id("settings-page")
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .flex()
+                        .flex_col()
+                        .overflow_y_scroll()
+                        .track_scroll(&page.scroll),
+                    Role::TabPanel,
+                    page_name,
+                    ink.ink,
+                )
+                .px(px(32.))
+                .py(px(24.))
+                .children(rows),
             );
+        if self.alone {
+            return div()
+                .id("settings-window")
+                .debug_selector(|| "settings-window".to_owned())
+                .track_focus(&self.modal)
+                .absolute()
+                .inset_0()
+                .flex()
+                .flex_col()
+                .bg(ink.bg)
+                .text_color(ink.ink)
+                .child(body)
+                .into_any_element();
+        }
         let shut = self.overlays.clone();
         let surface = ink.surface;
         let inset = self.inset(window, cx);
@@ -449,12 +469,14 @@ impl OverlayLayer {
         );
         let is_original = look == design::Look::default();
         let reset = self.pick_look(design::Look::default());
-        let reset = ink::button(
-            "look/reset",
-            t.says("Reset to Original", "원래대로 되돌리기"),
+        let to_original = t.says("Reset to Original", "원래대로 되돌리기");
+        let reset = ink::drawn(
+            "look/reset".into(),
+            to_original.clone(),
+            to_original,
             ink::Kind::Small,
-            move |cx| reset(cx),
-            is_original,
+            move |_, cx| reset(cx),
+            is_original.into(),
             ink,
         );
         vec![
@@ -555,7 +577,13 @@ impl OverlayLayer {
         cx.notify();
     }
 
-    fn view_memory_field(&self, ink: &Ink, window: &Window, cx: &gpui_kit::App) -> gpui_kit::Div {
+    fn view_memory_field(
+        &self,
+        hint: Words,
+        ink: &Ink,
+        window: &Window,
+        cx: &gpui_kit::App,
+    ) -> gpui_kit::Div {
         use gpui_kit::*;
         let refused = self.view_memory_refused;
         let input = self.view_memory.input(
@@ -567,6 +595,7 @@ impl OverlayLayer {
                     "프로그램 메모리, MiB",
                 ),
                 private: false,
+                hint: Some(hint),
                 error: refused.map(|refused| refused.said(Tongue::of(cx))),
                 size: 13.,
             },
@@ -593,6 +622,7 @@ impl OverlayLayer {
 
     fn launcher_shortcut_field(
         &self,
+        hint: Words,
         ink: &Ink,
         window: &Window,
         cx: &gpui_kit::App,
@@ -606,6 +636,7 @@ impl OverlayLayer {
             TextField {
                 label: t.says("Launcher shortcut", "런처 단축키"),
                 private: false,
+                hint: Some(hint),
                 error: refused.clone(),
                 size: 13.,
             },
@@ -709,6 +740,10 @@ impl OverlayLayer {
             ink,
             cx,
         );
+        let size_hint = says(
+            "The size of text in every window, in points. View › Larger Text and Smaller Text change only the window in front; Default Text Size sets it back to this.",
+            "모든 창의 글자 크기(포인트)입니다. 보기 › 글자 크게와 글자 작게는 앞에 있는 창만 바꾸고, 기본 글자 크기는 이 값으로 되돌립니다.",
+        );
         let text_size = {
             use gpui_kit::*;
             let sizes = &ducktape_host::session::DYNAMIC_TYPE_BODY;
@@ -729,11 +764,15 @@ impl OverlayLayer {
                 .gap(px(12.))
                 .child(
                     self.text_ruler
-                        .drawn("text-size", name, marks, picks, window, cx),
+                        .drawn("text-size", name, marks, picks, window, cx)
+                        .aria_description(size_hint.clone()),
                 )
-                .child(sans(400, every_window.points() as f32).child(says(
-                    "Rooms and pages read at this size.",
-                    "대화와 페이지의 글이 이 크기로 보입니다.",
+                .child(sans(400, every_window.points() as f32).child(words(
+                    "text-size/shown",
+                    says(
+                        "Rooms and pages read at this size.",
+                        "대화와 페이지의 글이 이 크기로 보입니다.",
+                    ),
                 )))
         };
         let motion = self.switch(
@@ -767,29 +806,28 @@ impl OverlayLayer {
             language,
             ink,
         ));
-        page.push(setting_below(
+        page.push(below(
             says("Text size", "글자 크기"),
-            says(
-                "The size of text in every window, in points. View › Larger Text and Smaller Text change only the window in front; Default Text Size sets it back to this.",
-                "모든 창의 글자 크기(포인트)입니다. 보기 › 글자 크게와 글자 작게는 앞에 있는 창만 바꾸고, 기본 글자 크기는 이 값으로 되돌립니다.",
-            ),
+            size_hint,
             text_size,
             ink,
         ));
         page.extend(tune);
         page.push(setting(says("Layout", "배치"), layout_hint, layout, ink));
         if headless {
-            page.push(setting(
+            let hint = says(
+                "A key combination that opens the launcher, even while another app is in front. Type one, like Ctrl+Alt+Space, and press Enter. Leave it empty for none.",
+                "다른 앱이 앞에 있어도 런처를 여는 키 조합입니다. Ctrl+Alt+Space처럼 입력하고 Enter를 누르세요. 비워 두면 없습니다.",
+            );
+            let field = self.launcher_shortcut_field(hint.clone(), ink, window, cx);
+            page.push(beside(
                 says("Launcher shortcut", "런처 단축키"),
-                says(
-                    "A key combination that opens the launcher, even while another app is in front. Type one, like Ctrl+Alt+Space, and press Enter. Leave it empty for none.",
-                    "다른 앱이 앞에 있어도 런처를 여는 키 조합입니다. Ctrl+Alt+Space처럼 입력하고 Enter를 누르세요. 비워 두면 없습니다.",
-                ),
-                self.launcher_shortcut_field(ink, window, cx),
+                hint,
+                field,
                 ink,
             ));
             #[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
-            page.push(setting_below(
+            page.push(below(
                 says("Your own key binder", "직접 정하는 단축키"),
                 says(
                     "Or make a shortcut for this command in your desktop's keyboard settings. While Ducktape is running, the command opens the launcher.",
@@ -840,13 +878,15 @@ impl OverlayLayer {
         let device_most =
             ducktape_host::session::view_mib(ducktape_host::backend::device_view_bytes());
         let tongue = Tongue::of(cx);
-        page.push(setting(
-            tongue.says("Program memory", "프로그램 메모리"),
-            tongue.says(
+        let hint = tongue.says(
                 format!("The most memory one program may use, in MiB. Leave it empty to allow this device's limit, {device_most} MiB. A change applies to programs opened after it; an open program keeps its old limit until you open it again."),
                 format!("프로그램 하나가 쓸 수 있는 최대 메모리(MiB)입니다. 비워 두면 이 기기의 한도인 {device_most} MiB까지 허용합니다. 바꾼 값은 그 뒤에 여는 프로그램부터 적용되고, 열려 있는 프로그램은 다시 열 때까지 이전 한도를 지킵니다."),
-            ),
-            self.view_memory_field(ink, window, cx),
+        );
+        let field = self.view_memory_field(hint.clone(), ink, window, cx);
+        page.push(beside(
+            tongue.says("Program memory", "프로그램 메모리"),
+            hint,
+            field,
             ink,
         ));
         page
@@ -994,7 +1034,7 @@ impl OverlayLayer {
                         &ink,
                     )
                 });
-                while_closed.push(setting(
+                while_closed.push(beside(
                     refused.title,
                     refused.body,
                     div().children(press),
@@ -1003,7 +1043,7 @@ impl OverlayLayer {
             }
             for said in registrar.said(cx) {
                 let network = Words::as_is(said.network);
-                while_closed.push(setting(network, said.notices.says(t), div(), &ink));
+                while_closed.push(beside(network, said.notices.says(t), div(), &ink));
             }
         }
         let while_closed = (!while_closed.is_empty())
@@ -1062,7 +1102,7 @@ impl OverlayLayer {
         on: bool,
         flip: Pick,
         ink: &Ink,
-    ) -> gpui_kit::AnyElement {
+    ) -> gpui_kit::Stateful<gpui_kit::Div> {
         ink::switch(id, name, on, move |cx| flip(cx), ink)
     }
 
@@ -1116,32 +1156,34 @@ impl OverlayLayer {
         .children(choices.into_iter().zip(swatches).enumerate().map(
             |(nth, ((label, on), swatch))| {
                 let picks = picks.clone();
+                let drawn = sans(if on { 500 } else { 400 }, 13.)
+                    .h(px(ink::tall(26.)))
+                    .px(px(10.))
+                    .flex()
+                    .items_center()
+                    .text_color(match on {
+                        true => ink.ink,
+                        false => ink.muted,
+                    })
+                    .when(chips, |cell| cell.border_1().border_color(line))
+                    .when(!chips && nth > 0, |cell| {
+                        cell.border_l_1().border_color(line)
+                    })
+                    .when(on, |cell| cell.bg(ink.surface))
+                    .when_some(swatch, |cell, colour| {
+                        cell.gap(px(6.))
+                            .child(div().size(px(10.)).rounded_full().bg(colour))
+                    })
+                    .child(label.clone());
                 crate::a11y::roving_item(
-                    sans(if on { 500 } else { 400 }, 13.)
-                        .id(SharedString::from(format!("{id}/{label}")))
-                        .control(Role::RadioButton, label.clone())
+                    ink::reaching(div())
+                        .id(SharedString::from(format!("{id}/{nth}")))
+                        .control(Role::RadioButton, label)
                         .aria_toggled(on.into())
-                        .h(px(ink::tall(26.)))
-                        .px(px(10.))
-                        .flex()
-                        .items_center()
                         .cursor_pointer()
-                        .text_color(match on {
-                            true => ink.ink,
-                            false => ink.muted,
-                        })
-                        .when(chips, |cell| cell.border_1().border_color(line))
-                        .when(!chips && nth > 0, |cell| {
-                            cell.border_l_1().border_color(line)
-                        })
-                        .when(on, |cell| cell.bg(ink.surface))
                         .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                         .on_click(move |_, _, cx| picks[nth](cx))
-                        .when_some(swatch, |cell, colour| {
-                            cell.gap(px(6.))
-                                .child(div().size(px(10.)).rounded_full().bg(colour))
-                        })
-                        .child(label),
+                        .child(drawn),
                     (nth == chosen).then_some(&stop),
                     ink.ink,
                 )
@@ -1187,16 +1229,23 @@ impl OverlayLayer {
                                     sans(400, 13.)
                                         .line_height(px(13. * 1.5))
                                         .text_color(ink.muted)
-                                        .child(words("Status/value", said)),
+                                        .child(ink::status("Status/value", said)),
                                 )
                                 .when(waits, |line| {
                                     line.child(ink::spinner("updates/waiting", ink.muted))
                                 }),
                         )
                         .when_some(bar, |column, (fraction, said)| {
+                            let track = div()
+                                .id("Status/bar")
+                                .control(Role::ProgressIndicator, t.says("Download", "내려받기"))
+                                .aria_min_numeric_value(0.)
+                                .aria_max_numeric_value(1.)
+                                .aria_numeric_value(f64::from(fraction.clamp(0., 1.)))
+                                .aria_value(said.to_string());
                             column
                                 .child(
-                                    div().mt(px(4.)).h(px(4.)).w_full().bg(ink.line).child(
+                                    track.mt(px(4.)).h(px(4.)).w_full().bg(ink.line).child(
                                         div()
                                             .h_full()
                                             .w(relative(fraction.clamp(0., 1.)))
@@ -1379,10 +1428,9 @@ fn preset_name(preset: design::look::Preset, t: Tongue) -> Words {
 
 fn heading(text: Words, ink: &Ink) -> gpui_kit::Div {
     use gpui_kit::*;
-    sans(600, 20.)
-        .text_color(ink.ink)
-        .pb(px(8.))
-        .child(words(SharedString::from(text.clone()), text))
+    let id = SharedString::from(text.clone());
+    let title = sans(600, 20.).id(id).text_color(ink.ink).pb(px(8.));
+    div().child(crate::a11y::heading(title, 2, text))
 }
 
 #[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
@@ -1414,28 +1462,27 @@ fn launch_command(ink: &Ink, t: Tongue) -> gpui_kit::Div {
                 .flex_1()
                 .min_w_0()
                 .text_color(ink.ink)
-                .child(command),
+                .child(words("launch-command", Words::as_is(command.to_string()))),
         )
-        .child(ink::copy_button(
-            "launch-command-copy",
-            t.says("Copy", "복사"),
-            copied,
-            ink,
-        ))
+        .child(
+            ink::copy_button("launch-command-copy", t.says("Copy", "복사"), copied, ink)
+                .named(t.says("Copy the command", "명령 복사")),
+        )
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 fn subheading(text: Words, ink: &Ink) -> gpui_kit::Div {
     use gpui_kit::*;
-    sans(600, 15.)
-        .text_color(ink.ink)
+    let id = SharedString::from(text.clone());
+    let title = sans(600, 15.).id(id).text_color(ink.ink);
+    div()
         .pt(px(8.))
         .pb(px(4.))
-        .child(words(SharedString::from(text.clone()), text))
+        .child(crate::a11y::heading(title, 3, text))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn copyable(id: &'static str, text: String, label: Words, ink: &Ink) -> gpui_kit::Div {
+fn copyable(id: &'static str, text: String, label: Words, name: Words, ink: &Ink) -> gpui_kit::Div {
     use gpui_kit::*;
     let copied = text.clone();
     div()
@@ -1450,9 +1497,12 @@ fn copyable(id: &'static str, text: String, label: Words, ink: &Ink) -> gpui_kit
                 .py(px(8.))
                 .bg(ink.surface)
                 .text_color(ink.ink)
-                .child(text),
+                .child(words(
+                    SharedString::from(format!("{id}/text")),
+                    Words::as_is(text),
+                )),
         )
-        .child(ink::copy_button(format!("{id}/copy"), label, copied, ink))
+        .child(ink::copy_button(format!("{id}/copy"), label, copied, ink).named(name))
 }
 
 fn pages(t: Tongue, lists_devices: bool) -> Vec<(gpui_kit::SharedString, Words, SettingsPage)> {
@@ -1500,7 +1550,29 @@ fn pages(t: Tongue, lists_devices: bool) -> Vec<(gpui_kit::SharedString, Words, 
     pages
 }
 
+/// A setting's name and hint beside its control, which says the hint as its description.
 fn setting(
+    label: Words,
+    hint: Words,
+    control: gpui_kit::Stateful<gpui_kit::Div>,
+    ink: &Ink,
+) -> gpui_kit::Div {
+    let control = gpui_kit::StatefulInteractiveElement::aria_description(control, hint.clone());
+    beside(label, hint, control, ink)
+}
+
+/// [`setting`] with its control below it.
+fn setting_below(
+    label: Words,
+    hint: Words,
+    control: gpui_kit::Stateful<gpui_kit::Div>,
+    ink: &Ink,
+) -> gpui_kit::Div {
+    let control = gpui_kit::StatefulInteractiveElement::aria_description(control, hint.clone());
+    below(label, hint, control, ink)
+}
+
+fn beside(
     label: Words,
     hint: Words,
     control: impl gpui_kit::IntoElement,
@@ -1534,7 +1606,7 @@ fn setting(
         .child(div().flex_shrink_0().child(control))
 }
 
-fn setting_below(
+fn below(
     label: Words,
     hint: Words,
     control: impl gpui_kit::IntoElement,
@@ -1617,13 +1689,10 @@ impl OverlayLayer {
                             .flex()
                             .items_baseline()
                             .gap(px(12.))
-                            .child(
-                                sans(500, 15.)
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .child(grant.session.clone()),
-                            )
+                            .child(sans(500, 15.).flex_1().min_w_0().truncate().child(words(
+                                SharedString::from(format!("settings/session/{id}")),
+                                Words::as_is(grant.session.clone()),
+                            )))
                             .child(crate::a11y::keyboard(
                                 sans(400, 14.)
                                     .id(SharedString::from(format!("settings/revoke/{id}")))
@@ -1631,7 +1700,7 @@ impl OverlayLayer {
                                         Role::Button,
                                         t.says(
                                             format!("Revoke {}", grant.session),
-                                            format!("{} 취소", grant.session),
+                                            format!("{} 권한 취소", grant.session),
                                         ),
                                     )
                                     .underline()
@@ -1648,16 +1717,22 @@ impl OverlayLayer {
         let read = sessions.read(cx);
         let connect = match read.connect() {
             Ok(connect) => vec![
-                setting_below(
+                below(
                     t.says("Gateway socket", "게이트웨이 소켓"),
                     t.says(
                         "Where the agent reaches the app. It is there while the app runs.",
                         "에이전트가 앱에 닿는 곳입니다. 앱이 실행되는 동안 있습니다.",
                     ),
-                    copyable("sessions/socket", connect.socket, t.says("Copy", "복사"), &ink),
+                    copyable(
+                        "sessions/socket",
+                        connect.socket,
+                        t.says("Copy", "복사"),
+                        t.says("Copy the gateway socket", "게이트웨이 소켓 복사"),
+                        &ink,
+                    ),
                     &ink,
                 ),
-                setting_below(
+                below(
                     t.says("Tell the agent", "에이전트에게 알려 주기"),
                     t.says(
                         "Paste this to the agent: where the gateway is, how to ask for access, and every request it can send.",
@@ -1667,6 +1742,10 @@ impl OverlayLayer {
                         "sessions/guide",
                         connect.guide,
                         t.says("Copy instructions", "안내 복사"),
+                        t.says(
+                            "Copy instructions for the agent",
+                            "에이전트에게 줄 안내 복사",
+                        ),
                         &ink,
                     ),
                     &ink,
@@ -2131,7 +2210,7 @@ mod tests {
         let nodes = drawn(&mut native);
         assert_eq!(
             said(&nodes, "While Ducktape is closed").as_deref(),
-            Some("WHILE DUCKTAPE IS CLOSED")
+            Some("While Ducktape is closed")
         );
         let title = "This browser has not allowed Ducktape notifications yet";
         assert_eq!(said(&nodes, title).as_deref(), Some(title));

@@ -58,12 +58,16 @@ impl OverlayLayer {
             .text_color(ink.ink)
             .border_1()
             .border_color(ink.line)
-            .child(sans(600, 16.).child(TITLE.said(t)))
+            .child(crate::a11y::heading(
+                sans(600, 16.).id("open-at-login/title"),
+                2,
+                TITLE.said(t),
+            ))
             .child(
                 sans(400, 13.)
                     .line_height(px(13. * 1.5))
                     .text_color(ink.muted)
-                    .child(SAID.said(t)),
+                    .child(ink::words("open-at-login/said", SAID.said(t))),
             )
             .child(
                 div()

@@ -35,6 +35,7 @@ impl LauncherLayer {
             "create-account-name",
             TextField {
                 label: t.says("Account name", "계정 이름"),
+                hint: None,
                 private: false,
                 error: (!account.error.is_empty()).then(|| account.error.of(t).clone()),
                 size: 22.,
@@ -86,7 +87,7 @@ impl LauncherLayer {
                 Some(below),
                 &ink,
             ))
-            .children(step_rows(&creating, &ink));
+            .children(step_rows(&creating, &ink, t));
         let (plain, with_passkey) = match passkey_first {
             true => (Kind::Secondary, Kind::Primary),
             false => (Kind::Primary, Kind::Secondary),
@@ -154,11 +155,11 @@ impl LauncherLayer {
                             ink.muted,
                         ))
                         .when(passkeys, |ways| {
-                            ways.child(link_running(
+                            ways.child(link_named(
                                 "passkey-sign-in",
                                 t.says("a passkey", "패스키"),
+                                t.says("Use a passkey", "패스키 사용"),
                                 self.on_account(Account::passkey_sign_in),
-                                true,
                                 &ink,
                             ))
                             .child(ink::note(
@@ -167,11 +168,11 @@ impl LauncherLayer {
                                 ink.muted,
                             ))
                         })
-                        .child(link_running(
+                        .child(link_named(
                             "recover",
                             t.says("a recovery key", "복구 키"),
+                            t.says("Use a recovery key", "복구 키 사용"),
                             self.on_account(Account::recover_show),
-                            true,
                             &ink,
                         ))
                         .into_any_element(),
@@ -249,7 +250,7 @@ impl LauncherLayer {
                 lead: Some(
                     t.says("Your browser asks for your passkey twice. If it is on your phone, choose the phone in that window.", "브라우저가 패스키를 두 번 묻습니다. 패스키가 휴대폰에 있으면 그 창에서 휴대폰을 고르세요."),
                 ),
-                body: step_rows(&passkey, &ink).collect(),
+                body: step_rows(&passkey, &ink, t).collect(),
             },
             window,
             cx,
@@ -331,7 +332,7 @@ impl LauncherLayer {
                 ))
                 .into_any_element(),
             div()
-                .children((!ended).then(|| div().children(step_rows(&approval, &ink))))
+                .children((!ended).then(|| div().children(step_rows(&approval, &ink, t))))
                 .into_any_element(),
             crate::a11y::live(
                 sans(400, 13.)

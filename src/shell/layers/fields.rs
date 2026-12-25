@@ -22,6 +22,7 @@ pub(in crate::shell) struct NativeInput {
 pub(in crate::shell) struct TextField {
     pub(in crate::shell) label: Words,
     pub(in crate::shell) private: bool,
+    pub(in crate::shell) hint: Option<Words>,
     pub(in crate::shell) error: Option<Words>,
     pub(in crate::shell) size: f32,
 }
@@ -88,6 +89,7 @@ impl NativeInput {
         let TextField {
             label,
             private,
+            hint,
             error,
             size,
         } = field;
@@ -115,11 +117,11 @@ impl NativeInput {
         if private {
             patch = patch.class_name(crate::a11y::AX_PRIVATE);
         }
-        let element = match error {
-            Some(error) => {
-                patch = patch.invalid();
-                element.aria_description(error)
-            }
+        if error.is_some() {
+            patch = patch.invalid();
+        }
+        let element = match error.or(hint) {
+            Some(told) => element.aria_description(told),
             None => element,
         };
         patch

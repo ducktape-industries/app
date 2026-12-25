@@ -436,6 +436,10 @@ impl A11y {
         }
     }
 
+    pub(crate) fn node_with_keys(&self) -> Option<NodeId> {
+        self.debug.focus().0
+    }
+
     /// Clear per-frame state and push the root node to start a new frame.
     pub(crate) fn begin_frame(&mut self) {
         self.last = LastTree {

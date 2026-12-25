@@ -28,20 +28,19 @@ pub(crate) fn chords(t: Tongue) -> Vec<(Words, String)> {
 }
 
 pub(super) fn help_view(
-    drawn: super::entities::HelpDrawn,
+    super::entities::HelpDrawn {
+        welcome,
+        words_open_messages,
+        dark,
+        layout,
+        asks,
+    }: super::entities::HelpDrawn,
     look: design::Look,
     on_top: bool,
     t: Tongue,
 ) -> gpui_kit::AnyElement {
     use super::ink::*;
     use gpui_kit::*;
-    let super::entities::HelpDrawn {
-        welcome,
-        words_open_messages,
-        dark,
-        layout,
-        asks,
-    } = drawn;
     let side = layout == crate::backend::Layout::Sidebar;
     let ink = Ink::of(look, dark);
     let chord = |key| Words::as_is(chord_label(key));
@@ -50,7 +49,7 @@ pub(super) fn help_view(
             .text_color(ink.muted)
             .pt(px(28.))
             .pb(px(8.))
-            .child(words(id, title))
+            .child(capitals(id, title))
     };
     let lines = |section: &'static str, texts: Vec<Words>| {
         texts.into_iter().enumerate().map(move |(n, text)| {
@@ -265,6 +264,16 @@ pub(super) fn help_view(
             ),
         )),
         Some((
+            Words::as_is(match super::keys::mac_labels() {
+                true => "⌥↑↓",
+                false => "Alt ↑↓",
+            }),
+            t.says(
+                "Move the network you are on up or down its list",
+                "고른 네트워크를 목록에서 위나 아래로 옮기기",
+            ),
+        )),
+        Some((
             Words::as_is(text_size_label()),
             t.says(
                 "This window's text larger, smaller, or back to Settings' text size",
@@ -280,6 +289,7 @@ pub(super) fn help_view(
                 ),
             )
         }),
+        Some((chord(","), t.says("Settings", "설정"))),
         Some((chord("/"), t.says("This help", "이 도움말"))),
         Some((
             Words::as_is("Esc"),
@@ -318,11 +328,8 @@ pub(super) fn help_view(
                     .child(words(SharedString::from(format!("keys/{n}")), what)),
             )
     });
-    div()
-        .id("help")
-        .control(Role::Document, t.says("Help", "도움말"))
-        .size_full()
-        .overflow_scroll()
+    let page = div().id("help").size_full().overflow_scroll();
+    crate::a11y::scrolls(page, Role::Document, t.says("Help", "도움말"), ink.ink)
         .child(
             div()
                 .id("help/page")
@@ -337,15 +344,15 @@ pub(super) fn help_view(
                 .flex_col()
                 .child(h1("heading", heading, &ink))
                 .child(div().pt(px(12.)).child(lead("lead", lead_text, &ink)))
-                .child(section("open", t.says("OPEN A PROGRAM", "프로그램 열기")))
+                .child(section("open", t.says("Open a program", "프로그램 열기")))
                 .children(lines("open", open))
-                .child(section("windows", t.says("WINDOWS", "창")))
+                .child(section("windows", t.says("Windows", "창")))
                 .children(lines("windows", windows.into()))
                 .child(section("bar", chrome.title))
                 .children(lines("bar", bar))
-                .child(section("account", t.says("YOUR ACCOUNT", "내 계정")))
+                .child(section("account", t.says("Your account", "내 계정")))
                 .children(lines("account", account.into()))
-                .child(section("keys", t.says("KEYS", "키")))
+                .child(section("keys", t.says("Keys", "키")))
                 .children(keys),
         )
         .into_any_element()
@@ -434,7 +441,7 @@ fn chrome_words(layout: crate::backend::Layout, t: Tongue) -> ChromeWords {
     match layout {
         Layout::Headless => ChromeWords {
             names_in: None,
-            title: t.says("EACH WINDOW'S TOP", "각 창의 위쪽"),
+            title: t.says("Each window's top", "각 창의 위쪽"),
             buttons: t.says(
                 "In a title bar, × closes the window.",
                 "제목 막대의 ×는 창을 닫습니다.",
@@ -452,7 +459,7 @@ fn chrome_words(layout: crate::backend::Layout, t: Tongue) -> ChromeWords {
         },
         Layout::MenuBar => ChromeWords {
             names_in: Some(t.says("the bar", "막대")),
-            title: t.says("THE BAR", "막대"),
+            title: t.says("The bar", "막대"),
             buttons: desk_buttons,
             line: t.says(
                 format!("Left to right: the programs; Search; {tail} {rail}"),
@@ -461,7 +468,7 @@ fn chrome_words(layout: crate::backend::Layout, t: Tongue) -> ChromeWords {
         },
         Layout::Sidebar => ChromeWords {
             names_in: Some(t.says("the column", "옆 목록")),
-            title: t.says("THE SIDEBAR", "사이드바"),
+            title: t.says("The sidebar", "사이드바"),
             buttons: desk_buttons,
             line: t.says(
                 format!(

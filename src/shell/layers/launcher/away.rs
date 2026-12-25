@@ -42,7 +42,7 @@ impl LauncherLayer {
             .gap(px(16.))
             .children(its_own_words)
             .children(its_steps)
-            .children(step_rows(&steps, ink));
+            .children(step_rows(&steps, ink, t));
         let press = down.press().map(|label| {
             let run = self.on_session(Session::poll_now);
             ink::button("bring-back", label.said(t), Kind::Primary, run, false, ink)

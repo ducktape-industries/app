@@ -6,6 +6,7 @@ use super::{Chrome, Hang, NetworksDrawn};
 use crate::a11y::Control as _;
 use crate::shell::entities::{NetworkTile, Overlay, Popover};
 use crate::shell::ink::{Ink, mono, sans};
+use crate::shell::spoken;
 use ducktape_host::locale::{Tongue, Words};
 use ducktape_host::motion::{self, Curve};
 use ducktape_host::render::{Worn, breathing, mark_place, network_mark};
@@ -25,10 +26,16 @@ const UNREAD_SHOWN_UP_TO: usize = 99;
 const TIP_HEIGHT: f32 = 47.;
 const MENU: f32 = 210.;
 const MENU_ROW: f32 = 28.;
+const MOVES_UP: i32 = 0;
+const MOVES_DOWN: i32 = 1;
+const OPENS_ITS_MENU: i32 = 2;
 const HOPS: [(Duration, f32); 2] = [
     (Duration::from_millis(260), 6.),
     (Duration::from_millis(160), 1.5),
 ];
+
+/// Moves a network's tile one place, down its list or up it.
+type Moves = std::rc::Rc<dyn Fn(bool, &mut App)>;
 
 #[derive(Clone)]
 struct DraggedTile {
@@ -50,7 +57,9 @@ impl Render for DraggedTile {
             .child(network_mark(
                 &self.picture,
                 px(TILE),
-                div().bg(self.fill).child(self.letter.clone()),
+                crate::a11y::said_otherwise(div())
+                    .bg(self.fill)
+                    .child(self.letter.clone()),
             ))
     }
 }
@@ -69,7 +78,9 @@ pub(super) fn tile_at(at: usize) -> [f32; 2] {
 
 /// The mark of the network in use, as its tile wears it.
 pub(super) fn worn(network: &KnownNetwork, ink: &Ink) -> Div {
-    let initial = div().bg(ink.ink).child(letter_of(&network.name));
+    let initial = crate::a11y::said_otherwise(div())
+        .bg(ink.ink)
+        .child(letter_of(&network.name));
     sans(500, 13.)
         .size(px(TILE))
         .flex()
@@ -126,7 +137,20 @@ impl Chrome {
         let tiles: Vec<AnyElement> = (drawn.tiles.iter().enumerate())
             .map(|(at, tile)| {
                 let face = self.tile_face(at, &drawn, hop, ink, window, cx);
-                self.network_tile(at, tile, face, drawn.open == Some(at), ink, cx)
+                let keys = (self.tiles.entry(tile.network.node().to_owned()))
+                    .or_insert_with(|| cx.focus_handle().tab_stop(true))
+                    .clone();
+                let place = [at, drawn.tiles.len()];
+                self.network_tile(
+                    place,
+                    tile,
+                    face,
+                    keys,
+                    drawn.open == Some(at),
+                    ink,
+                    window,
+                    cx,
+                )
             })
             .collect();
         let (windows, from, last, outline) = (
@@ -161,6 +185,9 @@ impl Chrome {
                     "up" => false,
                     _ => return,
                 };
+                if event.keystroke.modifiers.alt {
+                    return;
+                }
                 cx.stop_propagation();
                 match down {
                     true => window.focus_next(cx),
@@ -235,15 +262,19 @@ impl Chrome {
             .into_any_element()
     }
 
+    #[allow(clippy::too_many_arguments, reason = "one tile and where it stands")]
     fn network_tile(
         &self,
-        at: usize,
+        [at, count]: [usize; 2],
         tile: &NetworkTile,
         face: AnyElement,
+        keys: FocusHandle,
         open: bool,
         ink: &Ink,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let t = Tongue::of(cx);
         let network = &tile.network;
         let current = network.current();
         let menu = Overlay::Menu(Popover::NetworkTile(at));
@@ -252,22 +283,38 @@ impl Chrome {
         let unread = (!current)
             .then_some(tile.unread)
             .filter(|unread| *unread > 0);
-        let name = match (current, unread) {
-            (true, _) => Tongue::of(cx).says(
-                format!("{label}, current network"),
-                format!("{label}, 지금 네트워크"),
-            ),
-            (false, Some(unread)) => Tongue::of(cx).says(
-                format!("{label}, {unread} unread"),
-                format!("{label}, 읽지 않음 {unread}개"),
-            ),
-            (false, None) => Words::as_is(label.clone()),
+        let stands = match (current, tile.connecting) {
+            (true, _) => Some(t.says("current network", "지금 네트워크")),
+            (false, true) => Some(t.says("connecting", "연결하는 중")),
+            (false, false) => None,
         };
+        let waits =
+            unread.map(|count| t.says(format!("{count} unread"), format!("읽지 않음 {count}개")));
+        let name = [Some(Words::as_is(label.clone())), stands, waits];
+        let name = Words::joined(name.into_iter().flatten(), ", ");
+        let host = network.node_in_use().host().to_owned();
         let (fill, glyph) = inks(tile, ink);
         let group = tile_group(at);
         let switch = (network.offers(Surface::Switcher, false).into_iter().next())
             .map(|action| self.on_network(action));
-        let (toggle, toggle_by_key) = (self.toggle(menu), self.toggle(menu));
+        let (toggle, toggle_by_key, toggle_as_asked) =
+            (self.toggle(menu), self.toggle(menu), self.toggle(menu));
+        let moves = self.moves(network, [at, count], t);
+        let (moves_by_key, moves_as_asked) = (moves.clone(), moves);
+        let mut offered = Vec::new();
+        if at > 0 {
+            offered.push((MOVES_UP, t.says("Move up", "위로 옮기기").to_string()));
+        }
+        if at + 1 < count {
+            offered.push((MOVES_DOWN, t.says("Move down", "아래로 옮기기").to_string()));
+        }
+        if !current {
+            offered.push((
+                OPENS_ITS_MENU,
+                t.says("Open its menu", "메뉴 열기").to_string(),
+            ));
+        }
+        let told = keys.is_focused(window) && window.last_input_was_keyboard();
         let (windows, from) = (self.windows.clone(), self.session.clone());
         let (strong, outline) = (ink.strong, ink.ink);
         let dragged = DraggedTile {
@@ -281,7 +328,34 @@ impl Chrome {
             sans(500, 13.)
                 .id(SharedString::from(format!("network-rail/{node}")))
                 .control(Role::Button, name)
-                .aria_expanded(open)
+                .aria_description(host.clone())
+                .track_focus(&keys)
+                .on_a11y_action(
+                    AccessibleAction::CustomAction,
+                    move |data, _, cx| match data {
+                        Some(accesskit::ActionData::CustomAction(MOVES_UP)) => {
+                            moves_as_asked(false, cx)
+                        }
+                        Some(accesskit::ActionData::CustomAction(MOVES_DOWN)) => {
+                            moves_as_asked(true, cx)
+                        }
+                        Some(accesskit::ActionData::CustomAction(OPENS_ITS_MENU)) => {
+                            toggle_as_asked(cx)
+                        }
+                        _ => {}
+                    },
+                )
+                .on_key_down(move |event: &KeyDownEvent, _, cx| {
+                    let down = match event.keystroke.key.as_str() {
+                        "down" => true,
+                        "up" => false,
+                        _ => return,
+                    };
+                    if event.keystroke.modifiers == Modifiers::alt() {
+                        cx.stop_propagation();
+                        moves_by_key(down, cx);
+                    }
+                })
                 .size(px(TILE))
                 .flex_shrink_0()
                 .flex()
@@ -329,6 +403,12 @@ impl Chrome {
                 .child(face),
             ink.ink,
         );
+        let face = crate::a11y::Patch {
+            custom_actions: offered,
+            busy: tile.connecting,
+            ..Default::default()
+        }
+        .on(face);
         let mark = match current {
             true => div()
                 .absolute()
@@ -348,7 +428,7 @@ impl Chrome {
                 .group_hover(group.clone(), |style| style.visible()),
         };
         let badge = unread.map(|unread| {
-            sans(500, 11.)
+            crate::a11y::said_otherwise(sans(500, 11.))
                 .absolute()
                 .right(px(MARK))
                 .top(px(-MARK))
@@ -364,12 +444,14 @@ impl Chrome {
                 .child(unread_shown(unread))
         });
         let tip = deferred(
-            div()
+            crate::a11y::said_otherwise(div())
                 .absolute()
                 .left(px(NETWORK_RAIL + MARK))
                 .top(px((TILE - TIP_HEIGHT) / 2.))
-                .invisible()
-                .group_hover(group.clone(), |style| style.visible())
+                .when(!told, |tip| {
+                    tip.invisible()
+                        .group_hover(group.clone(), |style| style.visible())
+                })
                 .flex()
                 .flex_col()
                 .px(px(10.))
@@ -387,7 +469,7 @@ impl Chrome {
                     mono(400, 12.)
                         .text_color(ink.muted)
                         .whitespace_nowrap()
-                        .child(network.node_in_use().host().to_owned()),
+                        .child(host),
                 ),
         )
         .with_priority(crate::render::deferred::HOST_BAND + 1);
@@ -406,6 +488,30 @@ impl Chrome {
             .when(!open, |row| row.child(tip))
             .children(tile_menu)
             .into_any_element()
+    }
+
+    /// Moves `network` one place down its list, or up it, and says where it stands.
+    fn moves(&self, network: &KnownNetwork, [at, count]: [usize; 2], t: Tongue) -> Moves {
+        let (windows, from) = (self.windows.clone(), self.session.clone());
+        let (node, label) = (network.node().to_owned(), network.label());
+        std::rc::Rc::new(move |down, cx| {
+            let to = match down {
+                true => at + 1,
+                false => at.wrapping_sub(1),
+            };
+            if to >= count {
+                return;
+            }
+            let goes_before = to + usize::from(down);
+            let action = NetworkAction::Move(node.clone(), goes_before);
+            windows.update(cx, |windows, cx| windows.act(action, &from, cx));
+            let place = to + 1;
+            let said = t.says(
+                format!("{label}, {place} of {count}"),
+                format!("{label}, {count}개 중 {place}번째"),
+            );
+            spoken::say(said, cx);
+        })
     }
 
     fn tail_tile(&self, action: NetworkAction, ink: &Ink, t: Tongue) -> Stateful<Div> {

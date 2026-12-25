@@ -20,6 +20,7 @@
 use super::super::entities::{
     Account, Derived, Desk, Entities, Observed, Overlay, Overlays, Raised, RootDrawn, Stands,
 };
+use super::super::spoken::Voice;
 use super::super::{WindowKey, WindowKind, ink, layout, theme};
 use super::{
     BAR, Chrome, Column, LauncherLayer, NETWORK_RAIL, Notices, OverlayLayer, PaneLayer, StatusDot,
@@ -58,6 +59,7 @@ pub(in crate::shell) struct WindowRoot {
     opening: Option<OpeningMark>,
     notices: Notices,
     stands: Stands,
+    voice: Entity<Voice>,
     /// The node's breath over the bar's well (the console only).
     dot: Option<Entity<StatusDot>>,
     /// The handle the box a bar menu's card hangs from holds the keys by
@@ -123,6 +125,7 @@ impl WindowRoot {
         let dot = (console || view).then(|| cx.new(|cx| StatusDot::new(key, &own, cx)));
         let notices = Notices::new(&app, key, &own, cx);
         let stands = own.stands.clone();
+        let voice = cx.new(|cx| Voice::new(window, cx));
         let panes = {
             let (app, root, this) = (app.clone(), focus.clone(), cx.weak_entity());
             cx.new(|cx| PaneLayer::new(app, key, kind, own, root, this, window, cx))
@@ -161,6 +164,7 @@ impl WindowRoot {
             notices,
             stands,
             dot,
+            voice,
             menu,
             switching: None,
             focus,
@@ -242,20 +246,50 @@ impl WindowRoot {
     /// silently blurred with no dispatch path for Tab, Enter or Escape to
     /// reach at all.
     ///
-    /// What vanished sat in a menu that still shows (a row it cleared, one
-    /// menu giving way to the next): the keys stay in the menu, at its first
-    /// control, and it stays open.
+    /// What vanished sat in a menu, a dialog or a pane that still shows (a
+    /// row it cleared, one menu giving way to the next): the keys stay in
+    /// it. In a menu or a dialog they go to the control after where it
+    /// stood, else to the one before, and it stays open.
+    ///
+    /// On the launcher the keys go on so from any control: its screens are
+    /// read whole, and what is around one is no place to stand.
+    ///
+    /// gpui says so as it draws, and next tells whoever watches the keys,
+    /// so they move at once: a menu they were found outside of would close.
+    /// It draws no frame for keys moved then, so one is asked for after it.
     fn focus_lost(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(menu) = &self.menu
-            && window.focus_lost_restore_target(cx).as_ref() == Some(menu)
-        {
-            menu.focus(window, cx);
-            window.focus_next(cx);
-            // gpui draws no frame for a move made here: the ring shows now
-            cx.notify();
+        let around = window.focus_lost_restore_target(cx);
+        self.keys_go_on(around, window, cx);
+        cx.defer_in(window, |_, _, cx| cx.notify());
+    }
+
+    fn keys_go_on(
+        &mut self,
+        around: Option<FocusHandle>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(around) = around.filter(|around| *around != self.focus) else {
+            self.focus.focus(window, cx);
             return;
+        };
+        around.focus(window, cx);
+        let dialog = (self.overlay_layer.as_ref()).map(|layer| layer.read(cx).modal().clone());
+        let is_launcher = (self.kind == WindowKind::Console) & !self.on_desk(cx);
+        let screen = is_launcher.then(|| self.focus.clone());
+        let holds = |held: &FocusHandle| *held == around || held.contains(&around, window);
+        let holders = [self.menu.clone(), dialog, screen];
+        let Some(within) = holders.into_iter().flatten().find(holds) else {
+            return;
+        };
+        window.focus_next(cx);
+        if !within.contains_focused(window, cx) {
+            around.focus(window, cx);
+            window.focus_prev(cx);
         }
-        self.focus.focus(window, cx);
+        if !within.contains_focused(window, cx) {
+            within.focus(window, cx);
+        }
     }
 
     /// The console's launcher: a test's way to its fields and figure.
@@ -443,6 +477,7 @@ impl Render for WindowRoot {
             .text_color(ink.ink)
             .track_focus(&self.focus)
             .child(content)
+            .child(self.voice.clone())
     }
 }
 
@@ -466,12 +501,18 @@ fn key_opening(
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .child(t.says("Opening this device's key", "이 기기의 키를 여는 중"))
+                .child(ink::status(
+                    "key-opening/said",
+                    t.says("Opening this device's key", "이 기기의 키를 여는 중"),
+                ))
                 .child(ink::spinner("key-opening/mark", ink.muted)),
         )
-        .child(t.says(
-            "If the system shows no prompt, Unlock asks again.",
-            "시스템이 확인 창을 띄우지 않으면 잠금 해제를 눌러 다시 요청하세요.",
+        .child(ink::words(
+            "key-opening/next",
+            t.says(
+                "If the system shows no prompt, Unlock asks again.",
+                "시스템이 확인 창을 띄우지 않으면 잠금 해제를 눌러 다시 요청하세요.",
+            ),
         ))
         .child(ink::button(
             "unlock",

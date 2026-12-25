@@ -111,6 +111,7 @@ enum Says {
     Nothing,
     AsDrawn,
     InFull,
+    WithAStepToCome,
     AsItGoes,
 }
 
@@ -133,6 +134,7 @@ impl gpui_kit::Render for Spoken {
             Says::InFull => label("5 minutes ago")
                 .child(crate::a11y::said_otherwise(div()).child("5m"))
                 .into_any_element(),
+            Says::WithAStepToCome => label("Delay for 5m").child("5m…").into_any_element(),
             Says::AsItGoes => crate::a11y::leaving(div().id("goes"))
                 .child("5m")
                 .into_any_element(),
@@ -176,6 +178,132 @@ fn words_of_what_is_leaving_break_none(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn words_drawn_short_and_said_in_full_break_none(cx: &mut TestAppContext) {
     assert_eq!(broken_by_words(Says::InFull, cx), Vec::<&str>::new());
+}
+
+#[gpui_kit::test]
+fn the_dots_of_a_step_to_come_are_not_asked_of_a_name(cx: &mut TestAppContext) {
+    let broken = broken_by_words(Says::WithAStepToCome, cx);
+    assert_eq!(broken, Vec::<&str>::new());
+}
+
+struct Panes(usize);
+
+impl gpui_kit::Render for Panes {
+    fn render(
+        &mut self,
+        _: &mut gpui_kit::Window,
+        _: &mut gpui_kit::Context<Self>,
+    ) -> impl gpui_kit::IntoElement {
+        use gpui_kit::{InteractiveElement as _, ParentElement as _, Styled as _};
+        use gpui_kit::{Role, StatefulInteractiveElement as _, div, px};
+        let pane = |nth: usize| {
+            let shown = div()
+                .id("shown")
+                .size(px(24.))
+                .role(Role::Label)
+                .aria_label("Shown")
+                .accessibility_id(crate::render::in_view("files", "shown".to_owned()));
+            div()
+                .id(("pane", nth))
+                .role(Role::Group)
+                .aria_label(format!("Pane {nth}"))
+                .accessibility_id(format!("pane/{nth}"))
+                .child(shown)
+        };
+        div().children((0..self.0).map(pane))
+    }
+}
+
+/// The ids the door gives what `panes` windows of one program show.
+fn ids_shown(panes: usize, cx: &mut TestAppContext) -> Vec<String> {
+    cx.update(gpui_kit::init);
+    let (_, cx) = cx.add_window_view(|_, _| Panes(panes));
+    cx.update(|window, _| window.simulate_a11y());
+    cx.run_until_parked();
+    cx.update(|window, _| {
+        let tree = window.sent_a11y_tree();
+        let nodes = snapshot("app", tree.as_ref(), window, true);
+        let shown = nodes.into_iter().filter(|node| node.name == "Shown");
+        shown.map(|node| node.id).collect()
+    })
+}
+
+#[gpui_kit::test]
+fn a_program_in_one_window_is_named_by_itself(cx: &mut TestAppContext) {
+    assert_eq!(ids_shown(1, cx), ["app:files/shown"]);
+}
+
+#[gpui_kit::test]
+fn two_windows_of_one_program_are_named_by_where_each_stands(cx: &mut TestAppContext) {
+    let ids = ids_shown(2, cx);
+    let [first, second] = ids.as_slice() else {
+        panic!("{ids:?}");
+    };
+    assert!(first.ends_with("pane/0.shown"), "{ids:?}");
+    assert!(second.ends_with("pane/1.shown"), "{ids:?}");
+}
+
+struct Groups([&'static str; 2]);
+
+impl gpui_kit::Render for Groups {
+    fn render(
+        &mut self,
+        _: &mut gpui_kit::Window,
+        _: &mut gpui_kit::Context<Self>,
+    ) -> impl gpui_kit::IntoElement {
+        use gpui_kit::{InteractiveElement as _, ParentElement as _, Styled as _};
+        use gpui_kit::{Role, StatefulInteractiveElement as _, div, px};
+        let group = |nth: usize, name: &'static str| {
+            let row = div()
+                .id("row")
+                .role(Role::RadioButton)
+                .aria_label("System")
+                .aria_toggled(true.into())
+                .size(px(24.))
+                .on_click(|_, _, _| {});
+            div()
+                .id(("group", nth))
+                .role(Role::RadioGroup)
+                .aria_label(name)
+                .child(row)
+        };
+        div().children(
+            self.0
+                .iter()
+                .enumerate()
+                .map(|(nth, name)| group(nth, name)),
+        )
+    }
+}
+
+fn rows_said_alike(names: [&'static str; 2], cx: &mut TestAppContext) -> usize {
+    cx.update(gpui_kit::init);
+    let (_, cx) = cx.add_window_view(|_, _| Groups(names));
+    cx.update(|window, _| window.simulate_a11y());
+    cx.run_until_parked();
+    cx.update(|window, _| {
+        let tree = window.sent_a11y_tree();
+        let reading = audit::Reading {
+            snapshots: vec![snapshot("app", tree.as_ref(), window, true)],
+            ..Default::default()
+        };
+        let report = audit::audit(&reading, false);
+        let alike = report
+            .violations
+            .iter()
+            .filter(|broken| broken.rule == "AX-016");
+        alike.count()
+    })
+}
+
+#[gpui_kit::test]
+fn the_same_answer_to_two_questions_is_no_twin(cx: &mut TestAppContext) {
+    assert_eq!(rows_said_alike(["Language", "Theme"], cx), 0);
+}
+
+#[gpui_kit::test]
+fn the_same_answer_to_one_question_twice_is(cx: &mut TestAppContext) {
+    assert_eq!(rows_said_alike(["Theme", "Theme"], cx), 2);
 }
 
 struct ScrolledPast {
@@ -236,4 +364,160 @@ fn a_screen_with_no_name_or_two_breaks_a_rule(cx: &mut TestAppContext) {
         let broken = a_screen_scrolled_past_its_names_breaks(names, cx);
         assert_eq!(broken, ["AX-018"], "{names}");
     }
+}
+
+/// A window whose Tab goes to the next stop, as the shells' own does.
+struct Tabbed<V> {
+    view: gpui_kit::Entity<V>,
+    keys: gpui_kit::FocusHandle,
+}
+
+impl<V: gpui_kit::Render> gpui_kit::Render for Tabbed<V> {
+    fn render(
+        &mut self,
+        _: &mut gpui_kit::Window,
+        _: &mut gpui_kit::Context<Self>,
+    ) -> impl gpui_kit::IntoElement {
+        use gpui_kit::{InteractiveElement as _, ParentElement as _};
+        gpui_kit::div()
+            .track_focus(&self.keys)
+            .on_key_down(|event, window, cx| {
+                if event.keystroke.key == "tab" {
+                    window.focus_next(cx);
+                }
+            })
+            .child(self.view.clone())
+    }
+}
+
+/// What a reader of the tree finds of `view`, and what a Tab walk through it reads.
+fn walked<V: gpui_kit::Render>(
+    view: impl FnOnce(&mut gpui_kit::Context<V>) -> V,
+    cx: &mut TestAppContext,
+) -> (Vec<AxNode>, audit::Reading) {
+    use gpui_kit::AppContext as _;
+    cx.update(gpui_kit::init);
+    let (_, cx) = cx.add_window_view(|window, cx| {
+        let keys = cx.focus_handle();
+        keys.focus(window, cx);
+        Tabbed {
+            view: cx.new(view),
+            keys,
+        }
+    });
+    cx.update(|window, _| window.simulate_a11y());
+    cx.run_until_parked();
+    let read = |window: &mut gpui_kit::Window, _: &mut gpui_kit::App| {
+        let tree = window.sent_a11y_tree();
+        snapshot("app", tree.as_ref(), window, true)
+    };
+    let mut observer = cx
+        .update(|window, cx| audit::Observer::open(window, cx, true, false, |_: &str| true, read));
+    while cx.update(|window, cx| observer.press(window, cx)) {
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            crate::render::draw_frame(window, cx);
+            observer.read(window, cx)
+        });
+    }
+    let nodes = cx.update(read);
+    let reading = cx.update(|window, cx| observer.finish(window, cx));
+    (nodes, reading)
+}
+
+fn broken_by(reading: &audit::Reading, rule: &str) -> Vec<String> {
+    let report = audit::audit(reading, false);
+    let broken = report.errors().filter(|broken| broken.rule == rule);
+    broken.map(|broken| broken.message.clone()).collect()
+}
+
+struct TurnsToItsFirstScreen {
+    tabs: gpui_kit::FocusHandle,
+    page: usize,
+    is_further_in: bool,
+}
+
+impl gpui_kit::Render for TurnsToItsFirstScreen {
+    fn render(
+        &mut self,
+        _: &mut gpui_kit::Window,
+        cx: &mut gpui_kit::Context<Self>,
+    ) -> impl gpui_kit::IntoElement {
+        use gpui_kit::{InteractiveElement as _, ParentElement as _, Styled as _};
+        use gpui_kit::{Role, StatefulInteractiveElement as _, div, px};
+        let ink = crate::a11y::ink(cx);
+        let pressed = |id: &'static str, role: Role| {
+            let element = div().id(id).role(role).aria_label(id).size(px(24.));
+            element.on_click(|_, _, _| {})
+        };
+        let tab = |nth: usize| {
+            let stop = (nth == self.page).then_some(&self.tabs);
+            crate::a11y::roving_item(pressed(["One", "Two"][nth], Role::Tab), stop, ink)
+        };
+        let moved = cx.weak_entity();
+        let tabs = crate::a11y::roving(
+            div().id("tabs").role(Role::TabList).aria_label("Pages"),
+            &self.tabs,
+            gpui_kit::accesskit::Orientation::Horizontal,
+            [self.page, 2],
+            move |to, _, cx| {
+                let _ = moved.update(cx, |this: &mut Self, cx| {
+                    (this.page, this.is_further_in) = (to, false);
+                    cx.notify();
+                });
+            },
+        );
+        let back = || crate::a11y::keyboard(pressed("Back", Role::Button), ink);
+        div()
+            .child(tabs.children([0, 1].map(tab)))
+            .children(self.is_further_in.then(back))
+    }
+}
+
+#[gpui_kit::test]
+fn a_tab_lists_arrows_are_tried_once_the_walk_has_reached_what_they_take_away(
+    cx: &mut TestAppContext,
+) {
+    let view = |cx: &mut gpui_kit::Context<TurnsToItsFirstScreen>| TurnsToItsFirstScreen {
+        tabs: cx.focus_handle().tab_stop(true),
+        page: 0,
+        is_further_in: true,
+    };
+    let (_, reading) = walked(view, cx);
+    assert_eq!(broken_by(&reading, "AX-021"), Vec::<String>::new());
+    assert_eq!(reading.arrows.len(), 1, "the tab list was not tried");
+    assert_eq!(broken_by(&reading, "AX-107"), Vec::<String>::new());
+}
+
+struct FieldBesideItsList {
+    field: gpui_kit::FocusHandle,
+}
+
+impl gpui_kit::Render for FieldBesideItsList {
+    fn render(
+        &mut self,
+        _: &mut gpui_kit::Window,
+        _: &mut gpui_kit::Context<Self>,
+    ) -> impl gpui_kit::IntoElement {
+        use gpui_kit::{InteractiveElement as _, ParentElement as _, Styled as _};
+        use gpui_kit::{Role, StatefulInteractiveElement as _, div, px};
+        let named = |id: &'static str, role: Role| div().id(id).role(role).aria_label(id);
+        let row = named("ada", Role::ListBoxOption).size(px(24.));
+        let field = named("Find", Role::TextInput).size(px(24.));
+        div()
+            .child(field.track_focus(&self.field))
+            .child(named("Found", Role::ListBox).child(row.aria_active_descendant_of(&self.field)))
+    }
+}
+
+#[gpui_kit::test]
+fn a_field_says_which_row_of_the_list_beside_it_the_keys_are_on(cx: &mut TestAppContext) {
+    let view = |cx: &mut gpui_kit::Context<FieldBesideItsList>| FieldBesideItsList {
+        field: cx.focus_handle().tab_stop(true),
+    };
+    let (nodes, reading) = walked(view, cx);
+    let named = |name: &str| nodes.iter().find(|node| node.name == name).unwrap();
+    let row = Some(named("ada").id.clone());
+    assert_eq!(named("Find").more.active_descendant, row);
+    assert_eq!(broken_by(&reading, "AX-021"), Vec::<String>::new());
 }

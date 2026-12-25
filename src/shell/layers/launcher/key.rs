@@ -73,7 +73,8 @@ impl LauncherLayer {
             let input = self.fields.password.input(
                 "password",
                 TextField {
-                    label: t.says("Password", "비밀번호"),
+                    label: t.says("Password for this device's key", "이 기기 키의 비밀번호"),
+                    hint: None,
                     private: false,
                     error: failed.then(|| account.error.of(t).clone()),
                     size: 15.,
@@ -157,7 +158,7 @@ impl LauncherLayer {
                     t,
                 )
             }))
-            .children(step_rows(&opening_steps, &ink));
+            .children(step_rows(&opening_steps, &ink, t));
         let now = match (opening, awaiting) {
             (false, _) => None,
             (true, false) => Some(t.says("Waiting for the system", "시스템을 기다리는 중")),

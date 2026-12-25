@@ -2,8 +2,9 @@
 //! list every read serves. [`snapshot`] walks the tree in paint order under
 //! the topmost modal, drops what is hidden, zero-sized or off the viewport,
 //! masks what is secret, and words the states and actions; [`door_ids`]
-//! gives each node its stable id. The rest are the shapes of answers:
-//! [`compact`], [`offers`], [`delta`], [`nearest`].
+//! gives each node its stable id, which names the window a view stands in only
+//! where two windows of one program would share it. The rest are the shapes of
+//! answers: [`compact`], [`offers`], [`delta`], [`nearest`].
 use super::*;
 use gpui_kit::accesskit::{Affine, HasPopup, Invalid, Live, Orientation, Rect};
 
@@ -78,8 +79,9 @@ pub struct Properties {
     pub placeholder: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub keyboard_shortcut: Option<String>,
-    /// The door id of the focused node inside this composite: gpui moves
-    /// the tree's focus to the row that claims it, and sets the AccessKit
+    /// The door id of the focused node inside this composite, or of the row
+    /// a field with the keys walks in a list beside it: gpui moves the
+    /// tree's focus to the row that claims it, and sets the AccessKit
     /// property only on a web page's node, for the page's own focus.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub active_descendant: Option<String>,
@@ -279,7 +281,9 @@ pub fn snapshot(
                 Some((program, own)) => {
                     let view = format!("{name}/{program}");
                     if scope != view {
+                        let outside = path.join(".");
                         path.clear();
+                        path.extend(Some(outside).filter(|outside| !outside.is_empty()));
                     }
                     path.push(own.to_owned());
                     (format!("{name}:{program}/"), view, path)
@@ -406,6 +410,14 @@ pub fn snapshot(
                 above = parents[at];
             }
         }
+    }
+    let is_a_field = |id: &NodeId| nodes.get(id).is_some_and(|node| is_text_input(node.role()));
+    let field = window.a11y_node_with_keys().filter(is_a_field);
+    let walked = field.filter(|field| *field != focused);
+    let row = out.iter().find(|node| node.node == focused);
+    let row = row.map(|row| row.id.clone());
+    if let Some(field) = out.iter_mut().find(|node| Some(node.node) == walked) {
+        field.more.active_descendant = row;
     }
     out
 }

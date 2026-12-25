@@ -154,6 +154,7 @@ impl HaloLogPane {
             "halo-log/find",
             TextField {
                 label: find,
+                hint: None,
                 private: false,
                 error: None,
                 size: 13.,
@@ -394,7 +395,7 @@ fn whole(shown: &HaloLogLine, reader: &Entity<Reader>, ink: &Ink, t: Tongue) -> 
                     .flex_none()
                     .w(px(120.))
                     .truncate()
-                    .child(name),
+                    .child(words(("halo-log/name", n), name)),
             )
             .child(
                 mono(400, 12.)

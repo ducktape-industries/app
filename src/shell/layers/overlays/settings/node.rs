@@ -31,17 +31,14 @@ pub(super) fn login(shown: &LocalNodesShown, ink: &Ink, t: Tongue) -> Option<Div
         ink,
     );
     let unread = match &shown.login {
-        Some(Err(why)) => Some(
-            ink::note(
-                "settings/login/refused",
-                t.says(
-                    format!("Not done: {}", why.of(t)),
-                    format!("하지 못했습니다: {}", why.of(t)),
-                ),
-                ink.danger,
-            )
-            .py(px(8.)),
-        ),
+        Some(Err(why)) => Some(ink::undone(
+            "settings/login/refused",
+            t.says(
+                format!("Not done: {}", why.of(t)),
+                format!("하지 못했습니다: {}", why.of(t)),
+            ),
+            ink.danger,
+        )),
         _ => None,
     };
     let row = setting(LOGIN.said(t), LOGIN_HINT.said(t), switch, ink);
@@ -119,7 +116,11 @@ pub(super) fn section(
                 .flex()
                 .items_center()
                 .gap(px(6.))
-                .child(sans(500, 14.).text_color(color).child(title))
+                .child(
+                    sans(500, 14.)
+                        .text_color(color)
+                        .child(ink::status("settings/node/state", title)),
+                )
                 .children(waits.then(|| ink::spinner("settings/node/waiting", color))),
         )
         .children(detail.map(|detail| {
@@ -143,17 +144,14 @@ pub(super) fn section(
         refused: Some(why), ..
     } = run
     {
-        rows.push(
-            ink::note(
-                "settings/node/refused",
-                t.says(
-                    format!("Not stopped: {}", why.of(t)),
-                    format!("멈추지 못했습니다: {}", why.of(t)),
-                ),
-                ink.danger,
-            )
-            .py(px(8.)),
-        );
+        rows.push(ink::undone(
+            "settings/node/refused",
+            t.says(
+                format!("Not stopped: {}", why.of(t)),
+                format!("멈추지 못했습니다: {}", why.of(t)),
+            ),
+            ink.danger,
+        ));
     }
     let more = match down {
         Some(Down::Failed(failure)) => failure.more(t),
@@ -175,14 +173,22 @@ fn way_in(door: &Door, ink: &Ink, t: Tongue) -> Div {
         _ => ink.ink,
     };
     let (title, details) = said_of(door, t);
-    let line = |said: Words| sans(400, 13.).text_color(ink.muted).child(said);
+    let line = |(nth, said): (usize, Words)| {
+        sans(400, 13.)
+            .text_color(ink.muted)
+            .child(ink::words(("settings/node/way-in", nth), said))
+    };
     div()
         .flex()
         .flex_col()
         .gap(px(2.))
         .py(px(12.))
-        .child(sans(500, 14.).text_color(color).child(title))
-        .children(details.into_iter().map(line))
+        .child(
+            sans(500, 14.)
+                .text_color(color)
+                .child(ink::status("settings/node/door", title)),
+        )
+        .children(details.into_iter().enumerate().map(line))
 }
 
 const STILL_REACHED: Both<&str> =

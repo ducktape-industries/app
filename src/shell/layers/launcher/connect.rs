@@ -30,6 +30,7 @@ impl LauncherLayer {
             "endpoint",
             TextField {
                 label: t.says("Node address or access info", "노드 주소 또는 접속 정보"),
+                hint: None,
                 private: false,
                 error: note.clone(),
                 size: 15.,
@@ -65,7 +66,7 @@ impl LauncherLayer {
                             format!("{}에 닿는 중…", reaching),
                         ),
                     )
-                    .children(step_rows(&steps, &ink))
+                    .children(step_rows(&steps, &ink, t))
                     .into_any_element(),
                 )
             }
@@ -89,12 +90,15 @@ impl LauncherLayer {
             let forget_target = entry.url.clone();
             let name = network.name.clone();
             let danger = ink.danger;
-            let pick = div()
+            let pick = ink::reaching(div())
                 .id(SharedString::from(format!("recent/{}", entry.url)))
                 .control(
                     Role::Button,
                     ducktape_host::locale::Words::as_is(entry.label()),
                 )
+                .when_some(network.chain_told_apart(), |pick, chain| {
+                    pick.aria_description(chain)
+                })
                 .cursor_pointer()
                 .flex_1()
                 .min_w_0()
@@ -126,13 +130,15 @@ impl LauncherLayer {
                         .text_color(ink.muted)
                         .child(entry.host().to_owned()),
                 );
-            let forget = div()
+            let forget = ink::reaching(div())
+                .px(px(2. * REACH))
+                .mx(px(-2. * REACH))
                 .id(SharedString::from(format!("forget/{}", entry.url)))
                 .control(
                     Role::Button,
                     t.says(
-                        format!("Forget {}", entry.named()),
-                        format!("{} 잊기", entry.named()),
+                        format!("Forget {}", entry.label()),
+                        format!("{} 잊기", entry.label()),
                     ),
                 )
                 .cursor_pointer()

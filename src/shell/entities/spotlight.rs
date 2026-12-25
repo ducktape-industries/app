@@ -111,18 +111,8 @@ impl Spotlight {
         ran
     }
 
-    pub(crate) fn switch_mode(&mut self, cx: &mut Context<Self>) {
-        self.edit(SpotlightState::switched, cx);
-    }
-
     pub(crate) fn set_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
-        self.edit(
-            |spotlight| {
-                spotlight.mode = mode;
-                spotlight.menu = None;
-            },
-            cx,
-        );
+        self.edit(|spotlight| spotlight.turned_to(mode), cx);
     }
 
     pub(crate) fn show_menu(&mut self, at: usize, cx: &mut Context<Self>) {
@@ -545,11 +535,8 @@ impl SpotlightState {
         self.searched = Searched::default();
     }
 
-    fn switched(&mut self) {
-        self.mode = match self.mode {
-            Mode::Search => Mode::Ask,
-            Mode::Ask => Mode::Search,
-        };
+    fn turned_to(&mut self, mode: Mode) {
+        self.mode = mode;
         self.menu = None;
     }
 
@@ -1372,9 +1359,9 @@ mod ask_tests {
             menu: Some(2),
             ..SpotlightState::default()
         };
-        state.switched();
+        state.turned_to(Mode::Ask);
         assert_eq!((state.mode, state.menu), (Mode::Ask, None));
-        state.switched();
+        state.turned_to(Mode::Search);
         assert_eq!(state.mode, Mode::Search);
         state.open_in(Mode::Ask);
         assert_eq!((state.mode, state.query.as_str()), (Mode::Ask, ""));
@@ -1438,9 +1425,9 @@ mod body_tests {
         assert_eq!(state.to_search(), None);
         state.typed("plans".to_owned());
         assert_eq!(state.to_search().as_deref(), Some("plans"));
-        state.switched();
+        state.turned_to(Mode::Ask);
         assert_eq!(state.to_search(), None);
-        state.switched();
+        state.turned_to(Mode::Search);
         assert_eq!(state.to_search().as_deref(), Some("plans"));
     }
 

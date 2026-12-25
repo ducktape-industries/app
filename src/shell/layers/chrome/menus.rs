@@ -76,23 +76,22 @@ impl Chrome {
                 }
             }
         }
-        let heard =
-            match (ok, &chain.node) {
-                (false, Some(node)) => Some(div().px(px(16.)).pb(px(10.)).child(
-                    sans(400, 13.).text_color(ink.muted).child(last_heard(
-                        node.height,
-                        heard_age,
-                        t,
-                    )),
-                )),
-                _ => None,
-            };
+        let heard = match (ok, &chain.node) {
+            (false, Some(node)) => Some(
+                div().px(px(16.)).pb(px(10.)).child(
+                    sans(400, 13.)
+                        .text_color(ink.muted)
+                        .child(words("last-heard", last_heard(node.height, heard_age, t))),
+                ),
+            ),
+            _ => None,
+        };
         let copy = {
             let url = states.connected_rpc.clone();
             self.menu_row(
                 "copy-node",
                 t.says("Copy node address", "노드 주소 복사"),
-                move |cx| cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(url.clone())),
+                move |cx| crate::shell::spoken::copy(url.clone(), cx),
                 ink,
             )
         };
@@ -231,9 +230,7 @@ impl Chrome {
         rows = rows.child(self.menu_row(
             "copy-account",
             t.says("Copy account number", "계정 번호 복사"),
-            move |cx| {
-                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(number.to_string()))
-            },
+            move |cx| crate::shell::spoken::copy(number.to_string(), cx),
             ink,
         ));
         rows = rows
@@ -372,6 +369,7 @@ impl Chrome {
                     run,
                 )
                 .aria_toggled(current.into())
+                .aria_description(node.host().to_owned())
                 .flex()
                 .items_baseline()
                 .gap(px(12.))
@@ -450,7 +448,10 @@ impl Chrome {
                     .px(px(16.))
                     .py(px(12.))
                     .text_color(ink.muted)
-                    .child(t.says(format!("Networks · {count}"), format!("네트워크 · {count}"))),
+                    .child(words(
+                        "network-menu/count",
+                        t.says(format!("Networks · {count}"), format!("네트워크 · {count}")),
+                    )),
             )
             .children(rows)
             .child(

@@ -175,7 +175,7 @@ fn a_click_outside_a_menu_closes_it(cx: &mut TestAppContext) {
             draw(window, cx);
             crate::shell::layers::tests::natives("shell", window, cx)
         });
-        let bar = find(&nodes, "MenuBar", "Ducktape");
+        let bar = find(&nodes, "Navigation", "Networks and programs");
         let at = |n: usize| bar["bounds"][n].as_f64().unwrap() as f32;
         native.simulate_click(
             gpui_kit::point(px(at(0) + 3.), px((at(1) + at(3)) / 2.)),
@@ -505,7 +505,8 @@ fn a_menu_hangs_four_pixels_under_the_bar_at_every_scale(cx: &mut TestAppContext
             assert_eq!(card[1], 40, "{name} at {scale}x: {card:?}");
             if overlay == Overlay::Menu(Popover::Notifications) && scale == 1. {
                 let footer = find(&nodes, "Button", "Notification settings");
-                assert_eq!(footer["bounds"][1], 305, "{}", footer["bounds"]);
+                let edges = [1, 3].map(|edge| footer["bounds"][edge].as_i64().unwrap());
+                assert_eq!(edges[0] + edges[1], 305 + 326, "{edges:?}");
             }
         }
     }
@@ -992,7 +993,7 @@ fn an_agent_is_asked_from_spotlight_only_while_a_network_runs_quickchat(cx: &mut
     press("secondary-e", &mut native);
     assert_eq!(open_now(&view, &mut native), None);
     show(&view, &mut native, Some(Overlay::Spotlight));
-    assert!(!shows(&mut native, "Ask"), "no network answers an ask");
+    assert!(!shows(&mut native, "Ask mode"), "no network answers an ask");
     press("tab", &mut native);
     assert!(!shows(&mut native, chip), "Tab offered an ask");
     show(&view, &mut native, None);
@@ -1000,12 +1001,21 @@ fn an_agent_is_asked_from_spotlight_only_while_a_network_runs_quickchat(cx: &mut
     run(&["files", QUICKCHAT], &mut native);
     press("secondary-e", &mut native);
     assert_eq!(open_now(&view, &mut native), Some(Overlay::Spotlight));
-    assert!(shows(&mut native, "Ask"));
+    let asks = |native: &mut VisualTestContext| {
+        let nodes = native.update(draw);
+        let nodes = nodes.as_array().unwrap().iter();
+        let mut named = nodes.filter(|node| node["name"] == "Ask mode");
+        named.any(|node| node["role"] == "Button")
+    };
+    assert!(asks(&mut native));
     assert!(shows(&mut native, chip));
     press("tab", &mut native);
     assert!(!shows(&mut native, chip), "Tab goes back to Search");
+    let said = |native: &mut VisualTestContext| super::told::spoken(native).map(|(_, said)| said);
+    assert_eq!(said(&mut native).as_deref(), Some("Search mode"));
     press("tab", &mut native);
     assert!(shows(&mut native, chip));
+    assert_eq!(said(&mut native).as_deref(), Some("Ask mode"));
 
     native.simulate_input("plan");
     press("down", &mut native);
@@ -1023,7 +1033,7 @@ fn an_agent_is_asked_from_spotlight_only_while_a_network_runs_quickchat(cx: &mut
     assert_eq!(now(&native).menu, Some(0));
     assert_eq!(now(&native).searched.text, "", "an ask is no search");
     run(&["files"], &mut native);
-    assert!(!shows(&mut native, "Ask"));
+    assert!(!asks(&mut native));
     assert!(
         !shows(&mut native, chip),
         "Search is back once quickchat left"

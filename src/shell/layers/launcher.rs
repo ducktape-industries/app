@@ -64,18 +64,25 @@ fn rail(walked: &walk::Walk, now: Option<Words>, ink: &Ink, t: Tongue) -> Statef
     let at = at.unwrap_or_default();
     let phases = walked.path.iter().enumerate().map(|(nth, phase)| {
         let (here, phase) = (nth == at, phase.name(t));
-        let (mark, color, weight) = match nth.cmp(&at) {
+        let place = nth.cmp(&at);
+        let stands = match place {
+            std::cmp::Ordering::Less => t.says("done", "끝남"),
+            std::cmp::Ordering::Equal => t.says("now", "지금"),
+            std::cmp::Ordering::Greater => t.says("to come", "남음"),
+        };
+        let (mark, color, weight) = match place {
             std::cmp::Ordering::Less => (icon("icons/circle-check.svg", ink.ok), ink.ink, 400),
             std::cmp::Ordering::Equal => (icon("icons/circle-dot.svg", ink.ink), ink.ink, 600),
-            std::cmp::Ordering::Greater => (icon("icons/circle.svg", ink.faint), ink.muted, 400),
+            std::cmp::Ordering::Greater => (icon("icons/circle.svg", ink.muted), ink.muted, 400),
         };
         let name = match walked.network.filter(|_| here) {
             Some(network) => Words::as_is(format!("{phase} · {network}")),
             None => phase,
         };
         let now = now.clone().filter(|_| here);
-        div()
-            .id(SharedString::from(format!("flow/{nth}")))
+        let said = [Some(name.clone()), Some(stands), now.clone()];
+        let said = Words::joined(said.into_iter().flatten(), ", ");
+        crate::a11y::read_as(div().id(SharedString::from(format!("flow/{nth}"))), said)
             .flex()
             .flex_col()
             .gap(px(4.))
@@ -121,15 +128,16 @@ fn progress(label: Words, steps: &[Step], ink: &Ink, t: Tongue) -> AnyElement {
         0 => 0.,
         all => done as f32 / all as f32,
     };
+    let said = t.says(
+        format!("{label} · {done} of {} done", steps.len()),
+        format!("{label} · {}개 중 {done}개 완료", steps.len()),
+    );
     div()
         .id("progress")
         .flex()
         .flex_col()
         .gap(px(10.))
-        .child(sans(500, 13.).child(t.says(
-            format!("{label} · {done} of {} done", steps.len()),
-            format!("{label} · {}개 중 {done}개 완료", steps.len()),
-        )))
+        .child(sans(500, 13.).child(status("progress/said", said)))
         .child(
             div()
                 .h(px(4.))
@@ -152,7 +160,7 @@ fn progress_mark(progress: Progress, size: f32, ink: &Ink) -> Div {
     let lit = match progress {
         Progress::Done => ink.ok,
         Progress::Running => ink.ink,
-        Progress::Waiting => ink.faint,
+        Progress::Waiting => ink.muted,
         Progress::Failed => ink.danger,
     };
     let mark = match progress {
@@ -164,11 +172,31 @@ fn progress_mark(progress: Progress, size: f32, ink: &Ink) -> Div {
     sans(400, size).child(on_the_line(mark))
 }
 
-fn step_rows<'a>(steps: &'a [Step], ink: &'a Ink) -> impl Iterator<Item = AnyElement> + 'a {
+/// Where a step stands, which its mark alone draws.
+fn stands(progress: Progress, t: Tongue) -> Words {
+    match progress {
+        Progress::Waiting => t.says("to come", "남음"),
+        Progress::Running => t.says("under way", "하는 중"),
+        Progress::Done => t.says("done", "끝남"),
+        Progress::Failed => t.says("failed", "실패"),
+    }
+}
+
+fn step_rows<'a>(
+    steps: &'a [Step],
+    ink: &'a Ink,
+    t: Tongue,
+) -> impl Iterator<Item = AnyElement> + 'a {
     steps.iter().enumerate().map(move |(nth, step)| {
         let (color, weight) = named(step.progress, ink);
-        div()
-            .id(SharedString::from(format!("step/{nth}")))
+        let caption = (!step.caption.is_empty()).then(|| Words::as_is(step.caption.clone()));
+        let said = [
+            Some(Words::as_is(step.title.clone())),
+            Some(stands(step.progress, t)),
+            caption,
+        ];
+        let said = Words::joined(said.into_iter().flatten(), ", ");
+        crate::a11y::read_as(div().id(SharedString::from(format!("step/{nth}"))), said)
             .flex()
             .items_baseline()
             .gap(px(12.))
@@ -221,16 +249,14 @@ impl Footer {
             return None;
         }
         let back = back.map(|(key, text, run)| {
-            button(
-                key,
-                Words::as_is(format!("← {text}")),
-                Kind::Secondary,
-                run,
-                false,
-                ink,
-            )
+            let shown = crate::a11y::said_otherwise(div()).child(format!("← {text}"));
+            button_named(key, shown, text, Kind::Secondary, run, ink)
         });
-        let nudge = nudge.map(|nudge| sans(400, 13.).text_color(ink.muted).child(nudge));
+        let nudge = nudge.map(|nudge| {
+            sans(400, 13.)
+                .text_color(ink.muted)
+                .child(words("nudge", nudge))
+        });
         let (above, beside) = match narrow {
             true => (nudge, None),
             false => (None, nudge),
@@ -791,7 +817,10 @@ impl LauncherLayer {
                         _ => window.start_window_move(),
                     }
                 })
-                .child(sans(500, 13.).text_color(ink.ink).child("Ducktape"))
+                .child((sans(500, 13.).text_color(ink.ink)).child(ink::words(
+                    "launcher-titlebar/name",
+                    Words::as_is("Ducktape"),
+                )))
         });
         let picture = div()
             .id("launcher-figure")
@@ -814,10 +843,13 @@ impl LauncherLayer {
                     .justify_center()
                     .bg(ink.surface)
                     .child(Spin::shown(&self.spin))
-                    .children(made::taped(&made, &ink)),
+                    .children(made::taped(&made, &ink, Tongue::of(cx))),
             )
             .children(walked)
-            .child(tag("caption", caption, &ink));
+            .child(match caption.as_str().is_empty() {
+                true => ink::mono(400, 12.).child(caption),
+                false => tag("caption", caption, &ink),
+            });
         let column = div()
             .flex_grow_1()
             .flex_shrink_0()
@@ -833,7 +865,11 @@ impl LauncherLayer {
                     .flex_col()
                     .gap(px(14.))
                     .child(tag("step", label, &ink))
-                    .child(h1("headline", headline, &ink))
+                    .child(
+                        crate::a11y::Patch::default()
+                            .live(accesskit::Live::Polite)
+                            .on(h1("headline", headline.clone(), &ink)),
+                    )
                     .children(lead.map(|text| ink::lead("lead", text, &ink))),
             )
             .children(body);
@@ -844,14 +880,19 @@ impl LauncherLayer {
             .flex()
             .flex_col()
             .child(gpui_kit::base::PopupRoom::new(
-                div()
-                    .id("launcher-body")
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .flex_col()
-                    .overflow_y_scroll()
-                    .child(column),
+                crate::a11y::scrolls(
+                    div()
+                        .id("launcher-body")
+                        .flex_1()
+                        .min_h_0()
+                        .flex()
+                        .flex_col()
+                        .overflow_y_scroll(),
+                    Role::Group,
+                    headline,
+                    ink.ink,
+                )
+                .child(column),
             ))
             .children(footer.draw(&ink, wrap, narrow(window)));
         div()
@@ -920,7 +961,7 @@ fn closing(children: impl IntoIterator<Item = AnyElement>, ink: &Ink) -> Div {
 
 #[cfg(test)]
 mod tests {
-    use super::{Ink, Progress, Words, row, step_rows};
+    use super::{Ink, Progress, Tongue, Words, row, step_rows};
     use gpui_kit::{
         Context, IntoElement, ParentElement as _, Pixels, Render, Styled as _, TestAppContext,
         VisualTestContext, Window, div, px, size,
@@ -943,7 +984,10 @@ mod tests {
                     Progress::Running,
                 ),
             ];
-            div().flex().flex_col().children(step_rows(&steps, &ink))
+            div()
+                .flex()
+                .flex_col()
+                .children(step_rows(&steps, &ink, Tongue::English))
         }
     }
 
@@ -963,6 +1007,25 @@ mod tests {
             mark.top() - label.top(),
             mark.bottom() - label.bottom(),
         )
+    }
+
+    #[gpui_kit::test]
+    fn where_a_step_stands_is_said_with_its_name(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let (_, native) = cx.add_window_view(|_, _| Marks);
+        native.update(|window, _| window.simulate_a11y());
+        native.run_until_parked();
+        let tree = native.update(|window, _| window.sent_a11y_tree()).unwrap();
+        let said: Vec<_> = (tree.nodes.iter())
+            .filter_map(|(_, node)| node.label())
+            .collect();
+        assert_eq!(
+            said,
+            [
+                "Your key, done, Kept on this device",
+                "The network, under way, Its first block"
+            ]
+        );
     }
 
     #[gpui_kit::test]

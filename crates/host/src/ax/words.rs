@@ -8,6 +8,9 @@ use gpui_kit::accesskit::{Affine, Node, NodeId, Point, Rect, TreeUpdate};
 use gpui_kit::{Bounds, Pixels, Window};
 use std::collections::HashMap;
 
+/// Ends the words of what asks more before it acts. It is a sign to the eye: nobody says it.
+const STEP_TO_COME: char = '…';
+
 struct Said {
     at: Rect,
     words: Vec<String>,
@@ -42,7 +45,8 @@ pub(super) fn painted(update: Option<&TreeUpdate>, window: &Window) -> Vec<Paint
         .filter(|(_, at)| !is_short(*at) && !is_leaving(*at))
         .map(|(words, bounds)| {
             let (at, sought) = (scaled(bounds, scale), plain(words));
-            let says = |node: &Said| overlaps(node.at, at) && node.says(&sought);
+            let sought = sought.trim_end_matches(STEP_TO_COME);
+            let says = |node: &Said| overlaps(node.at, at) && node.says(sought);
             Painted {
                 said: said.iter().any(says),
                 words: words.to_string(),

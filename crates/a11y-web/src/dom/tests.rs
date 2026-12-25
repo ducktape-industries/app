@@ -291,6 +291,29 @@ async fn a_status_is_there_before_its_words() {
     assert_eq!(desk.element("ax-3").text_content().as_deref(), Some("Sent"));
 }
 
+#[wasm_bindgen_test]
+fn words_said_again_behind_a_dialog_come_as_a_new_element() {
+    let desk = Desk::new();
+    let mut dialog = named(Role::Dialog, "Settings");
+    dialog.set_modal();
+    desk.tell(vec![(9, dialog.clone())], 1);
+    let said = |id| {
+        desk.tell(
+            vec![(id, named(Role::Status, "Copied")), (9, dialog.clone())],
+            1,
+        );
+        let said = desk.element(SPEAKER).first_element_child();
+        said.expect("the page said nothing")
+    };
+    let (first, again) = (said(2), said(3));
+    assert_eq!(again.text_content().as_deref(), Some("Copied"));
+    assert_ne!(first, again, "a browser leaves out the same words");
+    assert_eq!(
+        desk.element("ax-9").get_attribute("aria-owns").as_deref(),
+        Some(SPEAKER)
+    );
+}
+
 fn rows(by: f64) -> Vec<(u64, Node)> {
     let at = |node: &mut Node, y0, y1| {
         node.set_bounds(Rect {

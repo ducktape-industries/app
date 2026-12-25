@@ -26,7 +26,7 @@ pub(super) struct Ink {
     pub(super) surface: Hsla,
     /// a step above `surface`: the layout thumbnails' chosen row
     pub(super) raised: Hsla,
-    /// quieter than `muted`: the layout thumbnails' idle rows
+    /// quieter than `muted`, and no word nor mark: the layout thumbnails' idle rows
     pub(super) faint: Hsla,
     /// the drawing in characters
     pub(super) figure: Hsla,
@@ -103,6 +103,15 @@ pub(super) fn tall(height: f32) -> f32 {
     (height * 0.82).round()
 }
 
+/// How far a press reaches past what is drawn, on each side it is given to: a line of type and a
+/// segment are 21 pixels tall, and the least a pointer is given is `design::height::HIT`.
+pub(super) const REACH: f32 = 2.;
+
+/// `element`, pressed [`REACH`] above and below what it draws, and as tall in its row as before.
+pub(super) fn reaching<E: Styled>(element: E) -> E {
+    element.py(px(REACH)).my(px(-REACH))
+}
+
 /// `font: <weight> <size>px 'Instrument Sans'`.
 pub(super) fn sans(weight: u16, size: f32) -> Div {
     div()
@@ -140,6 +149,15 @@ pub(super) fn h1(id: impl Into<ElementId>, text: Words, ink: &Ink) -> Stateful<D
         .child(text)
 }
 
+/// The heading of a part, drawn in capitals and said as it is written.
+pub(super) fn capitals(id: impl Into<ElementId>, title: Words) -> Stateful<Div> {
+    let heading = div()
+        .id(id)
+        .control(Role::Heading, title.clone())
+        .aria_value(SharedString::from(title.clone()));
+    crate::a11y::at_level(heading, 3).child(Words::as_is(title.to_uppercase()))
+}
+
 /// The lead under a headline: `400 16px/1.65`, in ink.
 pub(super) fn lead(id: impl Into<ElementId>, text: Words, ink: &Ink) -> Div {
     sans(400, 16.)
@@ -150,10 +168,22 @@ pub(super) fn lead(id: impl Into<ElementId>, text: Words, ink: &Ink) -> Div {
 
 /// A small muted note: `400 13px/1.55`.
 pub(super) fn note(id: impl Into<ElementId>, text: Words, color: Hsla) -> Div {
-    sans(400, 13.)
-        .line_height(px(13. * 1.55))
-        .text_color(color)
-        .child(words(id, text))
+    note_text(color).child(words(id, text))
+}
+
+pub(super) fn note_text(color: Hsla) -> Div {
+    sans(400, 13.).line_height(px(13. * 1.55)).text_color(color)
+}
+
+/// Words that change while they stand, said again as they do.
+pub(super) fn status(id: impl Into<ElementId>, text: Words) -> Stateful<Div> {
+    crate::a11y::live(
+        div().id(id),
+        Role::Status,
+        accesskit::Live::Polite,
+        text.clone(),
+    )
+    .child(text)
 }
 
 /// A step label or caption: `400 12px MONO`, muted.
@@ -224,6 +254,19 @@ pub(super) enum Kind {
     Danger,
 }
 
+/// The tip under a control the pointer rests on, or one drawn as a mark alone: the control's own
+/// name, so it is that control's to say.
+pub(super) fn tip(name: Words) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    use gpui_kit::component::tooltip::Tooltip;
+    move |window, cx| {
+        let name = name.clone();
+        let said = move |_: &mut Window, _: &mut App| {
+            crate::a11y::said_otherwise(div()).child(name.clone())
+        };
+        Tooltip::element(said).build(window, cx)
+    }
+}
+
 /// `<button>`: `height 44px; padding 0 18px; border 1.5px solid ink;
 /// font 500 15px`, filled for [`Kind::Primary`]. Off, it reads at 0.3;
 /// busy, the loading circle turns beside its words ([`Press`]). Pressed,
@@ -247,19 +290,19 @@ pub(super) fn button_on(
     press: impl Into<Press>,
     ink: &Ink,
 ) -> AnyElement {
-    drawn(id.into(), text.clone(), text, kind, run, press.into(), ink)
+    drawn(id.into(), text.clone(), text, kind, run, press.into(), ink).into_any_element()
 }
 
 pub(super) fn button_named(
     id: impl Into<ElementId>,
-    text: Words,
+    text: impl IntoElement,
     name: Words,
     kind: Kind,
     run: impl Fn(&mut App) + 'static,
     ink: &Ink,
 ) -> AnyElement {
     let run = move |_: &ClickEvent, cx: &mut App| run(cx);
-    drawn(id.into(), text, name, kind, run, Press::Ready, ink)
+    drawn(id.into(), text, name, kind, run, Press::Ready, ink).into_any_element()
 }
 
 pub(super) fn radio_mark(picked: bool) -> &'static str {
@@ -319,6 +362,7 @@ impl Global for Copied {}
 pub(super) struct CopyButton {
     id: SharedString,
     label: Words,
+    name: Option<Words>,
     mark: SharedString,
     text: Box<dyn Fn(&App) -> String>,
     ink: Ink,
@@ -336,6 +380,7 @@ pub(super) fn copy_button_of(
         mark: id.clone(),
         id,
         label,
+        name: None,
         text: Box::new(text),
         ink: *ink,
     }
@@ -351,6 +396,7 @@ pub(super) fn copy_button(
     CopyButton {
         id: id.into(),
         label,
+        name: None,
         mark: text.clone(),
         text: Box::new(move |_| text.to_string()),
         ink: *ink,
@@ -358,47 +404,59 @@ pub(super) fn copy_button(
 }
 
 impl CopyButton {
-    fn said(&self, cx: &App) -> Words {
+    /// What it copies, for one whose label doesn't say.
+    pub(super) fn named(self, name: Words) -> Self {
+        Self {
+            name: Some(name),
+            ..self
+        }
+    }
+
+    fn said(&self, cx: &App) -> (Words, Words) {
         let copied = cx
             .try_global::<Copied>()
             .and_then(|copied| copied.0.as_ref());
+        let name = self.name.as_ref().unwrap_or(&self.label);
         match copied == Some(&(self.id.clone(), self.mark.clone())) {
-            true => ducktape_host::locale::says(cx, "Copied", "복사됨"),
-            false => self.label.clone(),
+            true => {
+                let copied = ducktape_host::locale::says(cx, "Copied", "복사됨");
+                (copied.clone(), copied)
+            }
+            false => (self.label.clone(), name.clone()),
         }
     }
 }
 
 impl RenderOnce for CopyButton {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let said = self.said(cx);
+        let (said, name) = self.said(cx);
         let copied = (self.id.clone(), self.mark);
         let text = self.text;
-        button(
+        button_named(
             self.id,
             said,
+            name,
             Kind::Small,
             move |cx| {
                 let text = text(cx);
-                cx.write_to_clipboard(ClipboardItem::new_string(text));
+                super::spoken::copy(text, cx);
                 cx.set_global(Copied(Some(copied.clone())));
                 cx.refresh_windows();
             },
-            Press::Ready,
             &self.ink,
         )
     }
 }
 
-fn drawn(
+pub(super) fn drawn(
     id: ElementId,
-    text: Words,
+    text: impl IntoElement,
     name: Words,
     kind: Kind,
     run: impl Fn(&ClickEvent, &mut App) + 'static,
     press: Press,
     ink: &Ink,
-) -> AnyElement {
+) -> Stateful<Div> {
     let disabled = press != Press::Ready;
     let (bg, fg, edge) = match kind {
         Kind::Primary => (ink.ink, ink.bg, ink.ink),
@@ -439,7 +497,6 @@ fn drawn(
         ..Default::default()
     }
     .on(crate::a11y::keyboard(button, ink.ring(filled)))
-    .into_any_element()
 }
 
 pub(super) fn switch(
@@ -448,46 +505,56 @@ pub(super) fn switch(
     on: bool,
     flip: impl Fn(&mut App) + 'static,
     ink: &Ink,
-) -> AnyElement {
+) -> Stateful<Div> {
+    let track = div()
+        .w(px(36.))
+        .h(px(20.))
+        .p(px(3.))
+        .flex()
+        .items_center()
+        .when(on, |track| track.justify_end())
+        .rounded_full()
+        .border_1()
+        .border_color(match on {
+            true => ink.ink,
+            false => ink.strong,
+        })
+        .when(on, |track| track.bg(ink.ink))
+        .child(div().size(px(12.)).rounded_full().bg(match on {
+            true => ink.bg,
+            false => ink.muted,
+        }));
     crate::a11y::keyboard(
         div()
             .id(id)
             .control(Role::Switch, name)
             .aria_toggled(on.into())
-            .w(px(36.))
-            .h(px(20.))
-            .p(px(3.))
-            .flex()
-            .items_center()
-            .when(on, |track| track.justify_end())
+            .flex_none()
+            .p(px(REACH))
+            .m(px(-REACH))
             .cursor_pointer()
             .rounded_full()
-            .border_1()
-            .border_color(match on {
-                true => ink.ink,
-                false => ink.strong,
-            })
-            .when(on, |track| track.bg(ink.ink))
             .on_click(move |_, _, cx| flip(cx))
-            .child(div().size(px(12.)).rounded_full().bg(match on {
-                true => ink.bg,
-                false => ink.muted,
-            })),
-        ink.ring(on),
+            .child(track),
+        ink.ink,
     )
-    .into_any_element()
 }
 
 /// `<span role=alert>`: `400 13px/1.5` in danger, read out at once as it
 /// shows.
 pub(super) fn alert(id: &'static str, said: Words, ink: &Ink) -> AnyElement {
-    let alert = sans(400, 13.)
-        .line_height(px(13. * 1.5))
-        .id(id)
-        .text_color(ink.danger);
-    crate::a11y::live(alert, Role::Alert, accesskit::Live::Assertive, said.clone())
-        .child(said)
-        .into_any_element()
+    let alert = sans(400, 13.).line_height(px(13. * 1.5));
+    alerting(alert.text_color(ink.danger), id, said).into_any_element()
+}
+
+/// Why what was just pressed was not done, under its row in Settings: said as it comes.
+pub(super) fn undone(id: &'static str, said: Words, color: Hsla) -> Div {
+    div().py(px(8.)).child(alerting(note_text(color), id, said))
+}
+
+pub(super) fn alerting(drawn: Div, id: &'static str, said: Words) -> Stateful<Div> {
+    let drawn = drawn.id(id);
+    crate::a11y::live(drawn, Role::Alert, accesskit::Live::Assertive, said.clone()).child(said)
 }
 
 /// `<a>`: `400 15px`, underlined, in ink; `small` is the back link's
@@ -502,11 +569,33 @@ pub(super) fn link_running(
     link_pressed(id, text, run, small, Press::Ready, ink)
 }
 
+/// [`link_running`] whose words say what it does only beside the ones around it.
+pub(super) fn link_named(
+    id: &'static str,
+    text: Words,
+    name: Words,
+    run: impl Fn(&mut App) + 'static,
+    ink: &Ink,
+) -> AnyElement {
+    link(id, [text, name], run, true, Press::Ready, ink)
+}
+
 /// [`link_running`] that is off or busy as [`Press`] says: off, it reads at
 /// 0.3; busy, the loading circle turns after its words.
 pub(super) fn link_pressed(
     id: &'static str,
     text: Words,
+    run: impl Fn(&mut App) + 'static,
+    small: bool,
+    press: Press,
+    ink: &Ink,
+) -> AnyElement {
+    link(id, [text.clone(), text], run, small, press, ink)
+}
+
+fn link(
+    id: &'static str,
+    [text, name]: [Words; 2],
     run: impl Fn(&mut App) + 'static,
     small: bool,
     press: Press,
@@ -518,9 +607,9 @@ pub(super) fn link_pressed(
         false => (15., ink.ink),
     };
     let hover = ink.muted;
-    let link = sans(400, size)
+    let link = reaching(sans(400, size))
         .id(id)
-        .control(Role::Button, text.clone())
+        .control(Role::Button, name)
         .text_color(color)
         .underline()
         .when(press == Press::Off, |link| link.opacity(0.3))
@@ -665,6 +754,7 @@ mod tests {
             native.update(|_, cx| {
                 super::copy_button(id, Words::as_is(label), text, &ink)
                     .said(cx)
+                    .0
                     .to_string()
             })
         };
@@ -756,7 +846,6 @@ mod tests {
             vec![
                 ("the focus ring", ring, ink.bg),
                 ("the focus ring on a chosen row", ring, ink.surface),
-                ("the focus ring on a switch off", ring, ink.strong),
                 ("the focus ring on a filled button", inverted, ink.ink),
                 ("a chosen pane's frame, a switch on", ink.ink, ink.bg),
                 ("the node's dot, in sync", ink.ok, ink.bg),

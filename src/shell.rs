@@ -96,6 +96,7 @@ pub(crate) use launch::run;
 #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
 pub(crate) use launch::run_live;
 mod spin;
+mod spoken;
 mod theme;
 
 #[cfg(not(target_arch = "wasm32"))]

@@ -8595,6 +8595,12 @@ impl Window {
         self.a11y.is_active()
     }
 
+    /// The node of the last tree whose element has the keys. The tree's own focus is on the node
+    /// that stands for it, where one does ([`StatefulInteractiveElement::aria_active_descendant_of`]).
+    pub fn a11y_node_with_keys(&self) -> Option<accesskit::NodeId> {
+        self.a11y.node_with_keys()
+    }
+
     /// Builds an accessibility tree from the next frame on, as when assistive technology connects.
     #[cfg(any(test, feature = "test-support"))]
     pub fn simulate_a11y(&mut self) {

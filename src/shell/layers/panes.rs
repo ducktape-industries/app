@@ -62,8 +62,8 @@ pub(in crate::shell) fn strip_name(
 ) -> AnyElement {
     use super::super::ink::sans;
     let place = (!within.is_empty()).then(|| {
-        sans(400, 12.5)
-            .text_color(ink.faint)
+        crate::a11y::said_otherwise(sans(400, 12.5))
+            .text_color(ink.muted)
             .min_w_0()
             .truncate()
             .child(format!("{} /", within.join(" / ")))
@@ -596,6 +596,7 @@ impl PaneView {
             ..
         } = *drawn;
         let held = on_desk && drawn.held;
+        let window = SharedString::from(window_name(&drawn.label, drawn.program, Tongue::of(cx)));
         let body = crate::a11y::inspected(
             div()
                 .id(SharedString::from(format!("pane/{index}")))
@@ -604,9 +605,11 @@ impl PaneView {
                 .flex_col()
                 .bg(ink.bg)
                 .overflow_hidden()
-                .role_named_by_id(Role::Group),
+                .role_named_by_id(Role::Group)
+                .aria_label(window.clone()),
             || crate::a11y::Native {
                 role: Some(Role::Group),
+                label: Some(window.clone()),
                 ..Default::default()
             },
         );
@@ -755,6 +758,13 @@ enum PaneAction {
 }
 
 impl PaneAction {
+    fn is_of_one_window(self) -> bool {
+        match self {
+            Self::PopOut | Self::PopIn | Self::Close | Self::CopyLink => true,
+            Self::Split | Self::Restore | Self::Back => false,
+        }
+    }
+
     fn parts(
         self,
         label: &str,
@@ -762,10 +772,7 @@ impl PaneAction {
         t: Tongue,
     ) -> (&'static str, Words, gpui_kit::assets::IconName) {
         use gpui_kit::assets::IconName;
-        let window = match program {
-            layout::EMPTY => t.says("empty window", "빈 창"),
-            _ => t.says(format!("{label} window"), format!("{label} 창")),
-        };
+        let window = window_name(label, program, t);
         match self {
             Self::Split => (
                 "split",
@@ -857,7 +864,7 @@ impl Strip {
                 .and_then(|pane| pane.link(chain))
         };
         if let Some(link) = link {
-            cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(link));
+            crate::shell::spoken::copy(link, cx);
         }
     }
 
@@ -876,15 +883,17 @@ impl Strip {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let hover = ink.surface;
-        let (id, name, glyph) =
-            action.parts(&self.drawn.read(cx).get().label, program, Tongue::of(cx));
-        let tip = SharedString::from(name.clone());
+        let drawn = self.drawn.read(cx).get();
+        let (id, name, glyph) = action.parts(&drawn.label, program, Tongue::of(cx));
+        let tip = super::super::ink::tip(name.clone());
+        let name = match (action.is_of_one_window(), &drawn.title) {
+            (true, Some(title)) => Words::joined([name, Words::as_is(title.clone())], ", "),
+            _ => name,
+        };
         crate::a11y::keyboard(
             div()
                 .id(SharedString::from(format!("pane/{index}/{id}")))
-                .tooltip(move |window, cx| {
-                    gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
-                })
+                .tooltip(tip)
                 .control(Role::Button, name)
                 .size(px(28.))
                 .text_color(ink.muted)
@@ -997,13 +1006,23 @@ impl Strip {
             )
             .children(back)
             .when(on_desk || handle, |title| {
-                title.child(strip_name(
-                    &shown.label,
-                    &shown.within,
-                    shown.title.as_deref(),
-                    filled,
-                    ink,
-                ))
+                let title_said = shown.title.as_deref().unwrap_or_default();
+                let said = std::iter::once(&*shown.label)
+                    .chain(shown.within.iter().map(String::as_str))
+                    .chain(Some(title_said).filter(|said| !said.is_empty()));
+                let said = said.collect::<Vec<_>>().join(", ");
+                let named = div()
+                    .id(SharedString::from(format!("pane/{index}/title")))
+                    .min_w_0();
+                title.child(
+                    crate::a11y::read_as(named, Words::as_is(said)).child(strip_name(
+                        &shown.label,
+                        &shown.within,
+                        shown.title.as_deref(),
+                        filled,
+                        ink,
+                    )),
+                )
             })
             .child(div().flex_1().min_w_0())
             .children(tools)
@@ -1076,6 +1095,13 @@ impl Strip {
             }),
         ))
         .into_any_element()
+    }
+}
+
+fn window_name(label: &str, program: &str, t: Tongue) -> Words {
+    match program {
+        layout::EMPTY => t.says("empty window", "빈 창"),
+        _ => t.says(format!("{label} window"), format!("{label} 창")),
     }
 }
 

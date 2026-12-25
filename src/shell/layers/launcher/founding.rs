@@ -139,6 +139,7 @@ impl LauncherLayer {
             key,
             TextField {
                 label: label.clone(),
+                hint: None,
                 private: false,
                 error: refused.as_ref().map(|(_, why)| why.clone()),
                 size: 15.,
@@ -768,7 +769,6 @@ impl LauncherLayer {
             .collect();
         let list = div()
             .id("founding-choices")
-            .control(Role::Group, Words::as_is(products.input.title.clone()))
             .children(rows)
             .children(missed(&shown, &query, cx, &ink));
         let later = attached.later();
@@ -785,7 +785,7 @@ impl LauncherLayer {
             let choose = self.choose(&later.id);
             ink::button("founding-later", title, kind, choose, press, &ink)
         });
-        let boxed = self.choices_box(list, products, without, window, cx, &ink);
+        let boxed = self.choices_box((Role::Group, list), products, without, window, cx, &ink);
         Shown {
             headline: Words::as_is(products.input.title.clone()),
             lead: Some(Words::as_is(products.input.caption.clone())),
@@ -919,9 +919,7 @@ impl LauncherLayer {
         let picks: Vec<_> = shown.iter().map(|shown| self.choose(&shown.id)).collect();
         let scroll = self.choices.scroll.clone();
         let list = crate::a11y::roving(
-            div()
-                .id("founding-choices")
-                .control(Role::RadioGroup, Words::as_is(choosing.input.title.clone())),
+            div().id("founding-choices"),
             &self.choices.stop,
             accesskit::Orientation::Vertical,
             [at.unwrap_or_default(), shown.len()],
@@ -932,7 +930,7 @@ impl LauncherLayer {
         )
         .children(rows)
         .children(missed(&shown, &query, cx, ink));
-        self.choices_box(list, choosing, None, window, cx, ink)
+        self.choices_box((Role::RadioGroup, list), choosing, None, window, cx, ink)
     }
 
     fn query(&self, choosing: &Choosing, cx: &App) -> String {
@@ -944,7 +942,7 @@ impl LauncherLayer {
 
     fn choices_box(
         &self,
-        list: Stateful<Div>,
+        (role, list): (Role, Stateful<Div>),
         choosing: &Choosing,
         under: Option<AnyElement>,
         window: &mut Window,
@@ -957,6 +955,8 @@ impl LauncherLayer {
             .flex_col()
             .overflow_y_scroll()
             .track_scroll(&self.choices.scroll);
+        let title = Words::as_is(choosing.input.title.clone());
+        let list = crate::a11y::scrolls(list, role, title, ink.ring(false));
         let searched = self.choices.searched(choosing);
         let search = searched.then(|| self.search(window, cx, ink));
         let framed = div()
@@ -1018,6 +1018,7 @@ impl LauncherLayer {
             "founding-search",
             TextField {
                 label: Tongue::of(cx).says("Search", "검색"),
+                hint: None,
                 private: false,
                 error: None,
                 size: 15.,

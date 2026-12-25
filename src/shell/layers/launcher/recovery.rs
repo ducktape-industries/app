@@ -33,6 +33,7 @@ impl LauncherLayer {
             "restore-phrase",
             TextField {
                 label: t.says("Recovery key", "복구 키"),
+                hint: None,
                 private: true,
                 error: failed.then(|| account.error.of(t).clone()),
                 size: 15.,
@@ -83,7 +84,7 @@ impl LauncherLayer {
                 failed.then(|| alert("unlock-error", account.error.of(t).clone(), &ink)),
                 &ink,
             ))
-            .children(step_rows(&adding, &ink));
+            .children(step_rows(&adding, &ink, t));
         let add = ink::button(
             "recover-submit",
             match (retype, account.busy) {
@@ -250,20 +251,12 @@ impl LauncherLayer {
             div().flex_1().min_w_0().flex().flex_col().children(cells)
         });
         let columns: Vec<_> = columns.collect();
-        let name = match quiz {
-            Some(_) => t.says("Recovery words", "복구 단어"),
-            None => Words::as_is(phrase.to_owned()),
-        };
         let grid = div()
             .id("phrase")
-            .control(Role::Group, name)
+            .control(Role::Group, t.says("Recovery words", "복구 단어"))
             .flex()
             .gap(px(20.))
             .children(columns);
-        let grid = match quiz {
-            Some(_) => grid,
-            None => crate::a11y::private(grid),
-        };
         let sheet = div()
             .flex()
             .flex_col()
@@ -281,13 +274,16 @@ impl LauncherLayer {
         window: &mut Window,
         cx: &App,
         ink: &Ink,
-    ) -> Div {
-        let number = mono(400, 12.)
+    ) -> Stateful<Div> {
+        let t = Tongue::of(cx);
+        let label = t.says(format!("Word {}", nth + 1), format!("{}번째 단어", nth + 1));
+        let number = crate::a11y::said_otherwise(mono(400, 12.))
             .text_color(ink.muted)
             .w(px(20.))
             .flex_none()
             .child((nth + 1).to_string());
         let cell = div()
+            .id(("phrase-cell", nth))
             .h(px(WORD_H))
             .flex()
             .items_center()
@@ -295,18 +291,26 @@ impl LauncherLayer {
             .child(number);
         let blank = quiz.and_then(|asked| asked.iter().position(|asked| *asked == nth));
         let Some(blank) = blank else {
-            let shown = match quiz {
-                Some(_) => sans(400, 15.).text_color(ink.muted).child(HIDDEN),
-                None => sans(400, 15.).truncate().child(word.to_owned()),
+            let cell = cell.border_b_1().border_color(ink.line);
+            return match quiz {
+                Some(_) => {
+                    let hidden = t.says("hidden", "가려짐");
+                    crate::a11y::read_as(cell, Words::joined([label, hidden], ", "))
+                        .child(sans(400, 15.).text_color(ink.muted).child(HIDDEN))
+                }
+                None => {
+                    let word = Words::as_is(word.to_owned());
+                    let said = Words::joined([label, word.clone()], ", ");
+                    crate::a11y::private(crate::a11y::read_as(cell, said))
+                        .child(sans(400, 15.).truncate().child(word))
+                }
             };
-            return cell.border_b_1().border_color(ink.line).child(shown);
         };
         let keys = ["phrase-word-1", "phrase-word-2", "phrase-word-3"];
-        let label =
-            Tongue::of(cx).says(format!("Word {}", nth + 1), format!("{}번째 단어", nth + 1));
         let field = &self.fields.words[blank];
         let typed = TextField {
             label,
+            hint: None,
             private: true,
             error: None,
             size: 15.,

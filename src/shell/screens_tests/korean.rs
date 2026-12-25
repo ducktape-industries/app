@@ -1,6 +1,7 @@
-//! The shell's screens with Korean chosen: none of them holds words left in English. A name, an
-//! address, a key's label (`AS_IS`), a path, this build's version and the codec's credit line are
-//! the same in either language.
+//! Each of the shell's screens with Korean chosen: none of them holds words left in English, and as
+//! its window is left open, each is held to docs/ax.md when the test ends (`ax::held`). A name, an
+//! address, a key's label (`AS_IS`), a path, this build's version, the codec's credit line and the
+//! manual a person hands an agent for the app's gateway (`gateway::guide`) are the same in either language.
 use super::*;
 use ducktape_host::backend::{KeySeat, Retype};
 use ducktape_host::session::Linking;
@@ -11,12 +12,16 @@ const AS_IS: [&str; 24] = [
     "stable", "dev",
 ];
 const CREDIT: &str = "OpenH264 Video Codec provided by Cisco Systems, Inc.";
+const MANUAL: &str = "The Ducktape app on this computer serves a local gateway: ";
 
 fn left_in_english(native: &mut VisualTestContext) -> Vec<String> {
     native.update(draw);
     let version = crate::version();
     let mut left = native.update(|_, cx| ducktape_host::locale::left_in_english(&AS_IS, cx));
-    left.retain(|said| !said.starts_with('/') & (*said != version) & (said != CREDIT));
+    left.retain(|said| {
+        let is_the_same_in_both = said.starts_with('/') | said.starts_with(MANUAL);
+        !is_the_same_in_both & (*said != version) & (said != CREDIT)
+    });
     left
 }
 
@@ -66,6 +71,7 @@ fn every_launcher_screen_speaks_korean(cx: &mut TestAppContext) {
         },
         step(AccountStep::Name),
         step(AccountStep::Link),
+        step(AccountStep::Passkey),
         Screen::Founding,
         Screen::Layout,
     ];
@@ -100,11 +106,13 @@ fn the_desk_and_what_opens_over_it_speak_korean(cx: &mut TestAppContext) {
         Some(Overlay::Menu(Popover::Account)),
         Some(Overlay::Menu(Popover::Notifications)),
         Some(Overlay::Menu(Popover::Node)),
+        Some(Overlay::Menu(Popover::NetworkTile(0))),
         Some(Overlay::Settings(SettingsPage::Appearance)),
         Some(Overlay::Settings(SettingsPage::Notifications)),
         Some(Overlay::Settings(SettingsPage::Networks)),
         Some(Overlay::Settings(SettingsPage::Updates)),
         Some(Overlay::Settings(SettingsPage::Sessions)),
+        Some(Overlay::Settings(SettingsPage::Devices)),
         Some(Overlay::Settings(SettingsPage::About)),
     ];
     let mut left = Vec::new();

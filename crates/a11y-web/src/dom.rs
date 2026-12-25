@@ -15,7 +15,7 @@ use web_sys::{
 };
 
 use crate::{
-    FIELD,
+    FIELD, SPEAKER,
     page::{Edit, Key, Page, Part, Place},
 };
 
@@ -96,6 +96,7 @@ impl Adapter {
         field.set_id(FIELD);
         let announcer = document.create_element("div")?.dyn_into::<HtmlElement>()?;
         announcer.set_attribute("role", "status")?;
+        announcer.set_id(SPEAKER);
         root.append_child(&announcer)?;
         let held = Rc::new(Held {
             document,
@@ -162,7 +163,10 @@ impl Adapter {
         let changes = held.page.borrow_mut().update(update, scale);
         held.write(changes.now)?;
         if let Some(words) = changes.announce {
-            held.announcer.set_text_content(Some(&words));
+            let said = held.document.create_element("div")?;
+            said.set_text_content(Some(&words));
+            held.announcer.set_text_content(None);
+            held.announcer.append_child(&said)?;
         }
         if !changes.next_frame.is_empty() {
             held.next_frames_edits.replace(changes.next_frame);

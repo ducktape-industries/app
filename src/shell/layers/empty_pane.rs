@@ -15,6 +15,7 @@ use super::super::figure::Figure;
 use super::super::ink::{self, Ink};
 use super::super::spin::Spin;
 use super::super::{WindowKey, WindowKind, WindowRoot, chord_label};
+use super::overlays::Cap;
 use crate::a11y::{Control as _, Named as _};
 use crate::runtime::{ProgramList, RailRow, Ships};
 use ducktape_host::locale::{Phrase, Tongue, Words};
@@ -420,7 +421,10 @@ impl EmptyPane {
                     true => command_field(&field, !rows.is_empty(), cx),
                     false => sans(400, 17.)
                         .text_color(ink.muted)
-                        .child(t.says("Open a program", "프로그램 열기"))
+                        .child(words(
+                            "empty-window/unfocused",
+                            t.says("Open a program", "프로그램 열기"),
+                        ))
                         .into_any_element(),
                 }),
             );
@@ -440,6 +444,7 @@ impl EmptyPane {
                 )))
                 .control(Role::ListBoxOption, name.clone())
                 .aria_selected(picked)
+                .when_some(note.clone(), |row, note| row.aria_description(note))
                 .when(picked, |row| row.aria_active_descendant_of(&typed))
                 .flex()
                 .items_baseline()
@@ -468,16 +473,31 @@ impl EmptyPane {
         });
         let found = !programs.is_empty();
         let none_by_that_name = read && !found;
+        let (chord, secondary) = (chord_label("K"), Cap::Secondary.said());
         let hints = [
-            Tongue::of(cx).says("↑↓ pick", "↑↓ 고르기"),
-            Tongue::of(cx).says("↵ open", "↵ 열기"),
-            Tongue::of(cx).says(
-                format!("{} search everything", chord_label("K")),
-                format!("{} 전체 검색", chord_label("K")),
+            (
+                t.says("↑↓ pick", "↑↓ 고르기"),
+                t.says("Pick: Up or Down", "고르기: 위아래 화살표"),
             ),
-        ]
-        .into_iter()
-        .map(|hint| div().whitespace_nowrap().child(hint));
+            (
+                t.says("↵ open", "↵ 열기"),
+                t.says("Open: Enter", "열기: Enter"),
+            ),
+            (
+                t.says(
+                    format!("{chord} search everything"),
+                    format!("{chord} 전체 검색"),
+                ),
+                t.says(
+                    format!("Search everything: {secondary} K"),
+                    format!("전체 검색: {secondary} K"),
+                ),
+            ),
+        ];
+        let hints = hints.into_iter().enumerate().map(|(nth, (hint, said))| {
+            let line = div().id(("empty-window/hint", nth)).whitespace_nowrap();
+            crate::a11y::read_as(line, said).child(crate::a11y::said_otherwise(div()).child(hint))
+        });
         let rows = div()
             .id("empty-window/rows")
             .control(Role::ListBox, t.says("Programs", "프로그램"))
@@ -494,9 +514,12 @@ impl EmptyPane {
                         .px(px(16.))
                         .py(px(12.))
                         .text_color(ink.muted)
-                        .child(t.says(
-                            "Nothing here by that name.",
-                            "그런 이름의 프로그램이 없습니다.",
+                        .child(ink::status(
+                            "empty-window/none",
+                            t.says(
+                                "Nothing here by that name.",
+                                "그런 이름의 프로그램이 없습니다.",
+                            ),
                         )),
                 )
             });
@@ -621,7 +644,11 @@ fn desk_button(
             cx.stop_propagation();
             window.dispatch_action(action(), cx);
         })
-        .child(mono(400, 12.).text_color(ink.muted).child(chord_label(key)))
+        .child(
+            crate::a11y::said_otherwise(mono(400, 12.))
+                .text_color(ink.muted)
+                .child(chord_label(key)),
+        )
         .child(name);
     crate::a11y::keyboard(button, ink.ink)
         .aria_keyshortcuts(chord_label(key))

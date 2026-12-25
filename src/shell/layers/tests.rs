@@ -11,9 +11,10 @@ use super::WindowRoot;
 use crate::runtime::Roster;
 use crate::runtime::notify::CenterHandle;
 use crate::ui::layout::Layout;
+use ducktape_host::ax::held;
 use gpui_kit::{
     AnyWindowHandle, AppContext as _, Bounds, Entity, Styled as _, TestAppContext,
-    VisualTestContext, point, px, size,
+    VisualTestContext, WeakEntity, point, px, size,
 };
 use view_wire as wire;
 
@@ -84,6 +85,12 @@ pub(in crate::shell) fn open_live(
     })
 }
 
+/// The apps a test opened: each holds windows of its own.
+#[derive(Default)]
+struct Opened(Vec<WeakEntity<entities::Windows>>);
+
+impl gpui_kit::Global for Opened {}
+
 fn open_with(
     seed: impl Into<Seed>,
     cx: &mut TestAppContext,
@@ -91,6 +98,16 @@ fn open_with(
 ) -> (Entities, WindowKey, Entity<WindowRoot>, VisualTestContext) {
     cx.update(begun);
     let (app, layout) = cx.update(|cx| seeded(seed.into(), cx));
+    let windows = app.windows.downgrade();
+    cx.update(|cx| cx.default_global::<Opened>().0.push(windows));
+    held::at_the_end(cx, |window, cx| {
+        let mut opened = cx
+            .global::<Opened>()
+            .0
+            .iter()
+            .filter_map(WeakEntity::upgrade);
+        opened.find_map(|windows| told(windows.read(cx), window, cx))
+    });
     let key = app.windows.update(cx, open);
     cx.run_until_parked();
     if let Some(layout) = layout {
@@ -107,6 +124,28 @@ fn open_with(
     })
     .unwrap();
     (app, key, view, VisualTestContext::from_window(handle, cx))
+}
+
+fn told(
+    windows: &entities::Windows,
+    window: AnyWindowHandle,
+    cx: &gpui_kit::App,
+) -> Option<held::Told> {
+    let (name, key, _) = windows
+        .served()
+        .into_iter()
+        .find(|(_, _, handle)| *handle == window)?;
+    let own = windows.own(key)?;
+    let on_the_desk = *own.net.screen.read(cx).get() == Screen::Desk;
+    let chords = super::super::chords(ducktape_host::locale::Tongue::of(cx)).into_iter();
+    Some(held::Told {
+        name,
+        launcher: own.kind == WindowKind::Console && !on_the_desk,
+        fingers: false,
+        chords: chords
+            .map(|(name, chord)| (String::from(name), chord))
+            .collect(),
+    })
 }
 
 fn begun(cx: &mut gpui_kit::App) {

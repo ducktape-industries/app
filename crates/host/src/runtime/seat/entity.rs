@@ -32,7 +32,7 @@ use ducktape_locale::{Both, Phrase, Tongue, phrase};
 mod test_support;
 
 use super::notice::Notice;
-use super::standin::{Standin, stage_words};
+use super::standin::Standin;
 use super::*;
 use futures::FutureExt as _;
 use futures::future::LocalBoxFuture;
@@ -1461,26 +1461,11 @@ impl Seat {
                 if start_here(&mounted, program, cx) {
                     return self.turn(cx);
                 }
-                return self.show_standin(
-                    Standin {
-                        title: None,
-                        words: stage_words(&Slot::Loading),
-                        loading: true,
-                        retry: false,
-                        report: None,
-                    },
-                    cx,
-                );
+                return self.show_standin(Standin::from(&Slot::Loading), cx);
             }
             // on its way, or compiled and being started for this pane
             loading => {
-                let standin = Standin {
-                    title: None,
-                    words: stage_words(loading),
-                    loading: true,
-                    retry: false,
-                    report: None,
-                };
+                let standin = Standin::from(&*loading);
                 drop(locked);
                 return self.show_standin(standin, cx);
             }

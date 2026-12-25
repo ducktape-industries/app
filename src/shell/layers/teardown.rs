@@ -121,11 +121,18 @@ pub(super) fn offered(ending: Ending, name: &str, t: Tongue) -> Offered {
             t.says("Remove key…", "키 제거…"),
         ),
     };
+    let name = match ending {
+        Ending::Keys => t.says(
+            format!("Remove key for {name} from this computer"),
+            format!("이 컴퓨터에서 {name} 키 제거"),
+        ),
+        Ending::Node | Ending::Member => Said::of(ending, name, t).title,
+    };
     Offered {
         title,
         hint,
         label,
-        name: Said::of(ending, name, t).title,
+        name,
     }
 }
 
@@ -155,8 +162,20 @@ pub(super) fn sheet(
                 .flex()
                 .flex_col()
                 .gap(px(6.))
-                .child(sans(600, 20.).child(words("teardown-title", sheet.title)))
-                .child(note("teardown-lead", sheet.lead, ink.muted)),
+                .child(crate::a11y::heading(
+                    sans(600, 20.).id("teardown-title"),
+                    2,
+                    sheet.title,
+                ))
+                .child(
+                    crate::a11y::live(
+                        note_text(ink.muted).id("teardown-lead"),
+                        Role::Status,
+                        accesskit::Live::Polite,
+                        sheet.lead.clone(),
+                    )
+                    .child(sheet.lead),
+                ),
         )
         .children(sheet.body)
         .child(
@@ -541,7 +560,7 @@ fn section(id: &'static str, head: Words, rows: Vec<AnyElement>, ink: &Ink) -> A
         .child(
             sans(600, 11.)
                 .text_color(ink.muted)
-                .child(words(id, Words::as_is(head.to_uppercase()))),
+                .child(capitals(id, head)),
         )
         .child(
             div()
@@ -686,7 +705,7 @@ fn line(row: &Row, walk: &Walk, teardown: &Entity<Teardown>, ink: &Ink, t: Tongu
         State::Ended(ended) => {
             let (text, color) = match ended {
                 Ended::Done => (t.says("Done", "완료"), ink.ok),
-                Ended::Gone => (t.says("Gone", "사라짐"), ink.faint),
+                Ended::Gone => (t.says("Gone", "사라짐"), ink.muted),
                 Ended::Unknown | Ended::Refused(Why::InDoubt) => {
                     (t.says("Not known", "확인하지 못함"), ink.muted)
                 }
@@ -1009,12 +1028,13 @@ mod tests {
         let keys = What::Keys(PathBuf::from("/remotes/home-net"));
         let (app, computer, mut native) = home_net_page(None, keys.clone(), cx);
         let page = drawn(&mut native);
-        let remove_key = "Remove the key for home-net from this computer";
+        let remove_key = "Remove key for home-net from this computer";
+        let sheet = "Remove the key for home-net from this computer";
         assert!(named(&page, remove_key), "{page:?}");
         assert!(!named(&page, "End home-net"), "{page:?}");
         press(remove_key, &mut native);
         let confirming = drawn(&mut native);
-        assert!(named(&confirming, remove_key), "{confirming:?}");
+        assert!(named(&confirming, sheet), "{confirming:?}");
         assert!(
             named(
                 &confirming,
@@ -1053,7 +1073,7 @@ mod tests {
         let page = drawn(&mut native);
         assert!(named(&page, "End home-net"), "{page:?}");
         assert!(
-            !named(&page, "Remove the key for home-net from this computer"),
+            !named(&page, "Remove key for home-net from this computer"),
             "{page:?}"
         );
         press("End home-net", &mut native);
@@ -1126,7 +1146,7 @@ mod tests {
         for said in [
             "it does not run protocol 4",
             "It was started outside Ducktape. Once you start it here, Ducktape keeps it running.",
-            "Remove the key for home-net from this computer",
+            "Remove key for home-net from this computer",
         ] {
             assert!(named(&page, said), "{said}: {page:?}");
         }
@@ -1201,10 +1221,7 @@ mod tests {
     fn the_sheet_says_when_the_key_it_deletes_may_be_the_accounts_last(cx: &mut TestAppContext) {
         let keys = What::Keys(PathBuf::from("/remotes/home-net"));
         let (app, computer, mut native) = home_net_page(None, keys.clone(), cx);
-        press(
-            "Remove the key for home-net from this computer",
-            &mut native,
-        );
+        press("Remove key for home-net from this computer", &mut native);
         let only = "This computer keeps the only key of your account on home-net. Once it is deleted, nobody can use that account again.";
         let unread = "Can't tell whether your account on home-net has another key. If it has none, nobody can use it again.";
         let told = [
@@ -1230,10 +1247,7 @@ mod tests {
     ) {
         let keys = What::Keys(PathBuf::from("/remotes/home-net"));
         let (app, computer, mut native) = home_net_page(None, keys.clone(), cx);
-        press(
-            "Remove the key for home-net from this computer",
-            &mut native,
-        );
+        press("Remove key for home-net from this computer", &mut native);
         let mut walk = Walk::new(leaving(AccountKeys::Others, Vec::new(), &keys));
         walk.confirm();
         walk.started(0);
@@ -1255,10 +1269,7 @@ mod tests {
     fn a_size_and_a_state_stand_at_the_rows_end_whether_or_not_a_step_ran(cx: &mut TestAppContext) {
         let keys = What::Keys(PathBuf::from("/remotes/home-net"));
         let (app, _, mut native) = home_net_page(None, keys.clone(), cx);
-        press(
-            "Remove the key for home-net from this computer",
-            &mut native,
-        );
+        press("Remove key for home-net from this computer", &mut native);
         let mut plan = leaving(AccountKeys::Others, Vec::new(), &keys);
         plan.places.push(Place {
             what: What::DeviceKey("home-net".to_owned()),
@@ -1297,10 +1308,7 @@ mod tests {
     ) {
         let keys = What::Keys(PathBuf::from("/remotes/home-net"));
         let (app, computer, mut native) = home_net_page(None, keys.clone(), cx);
-        press(
-            "Remove the key for home-net from this computer",
-            &mut native,
-        );
+        press("Remove key for home-net from this computer", &mut native);
         let model = Model {
             provider: "anthropic".to_owned(),
             name: "claude-1".to_owned(),
@@ -1342,10 +1350,7 @@ mod tests {
     fn deletes_it_here_anyway(leave: State, told: &str, cx: &mut TestAppContext) {
         let keys = What::Keys(PathBuf::from("/remotes/home-net"));
         let (app, computer, mut native) = home_net_page(None, keys.clone(), cx);
-        press(
-            "Remove the key for home-net from this computer",
-            &mut native,
-        );
+        press("Remove key for home-net from this computer", &mut native);
         let mut plan = leaving(AccountKeys::Others, Vec::new(), &keys);
         if let OnChain::Read(standing) = &mut plan.chain {
             standing.seat = Seat::Member;
@@ -1394,10 +1399,7 @@ mod tests {
     ) {
         let keys = What::Keys(PathBuf::from("/remotes/home-net"));
         let (app, _computer, mut native) = home_net_page(None, keys.clone(), cx);
-        press(
-            "Remove the key for home-net from this computer",
-            &mut native,
-        );
+        press("Remove key for home-net from this computer", &mut native);
         let model = Model {
             provider: "anthropic".to_owned(),
             name: "claude-1".to_owned(),
@@ -1429,10 +1431,7 @@ mod tests {
     fn a_node_that_says_no_network_goes_only_once_the_person_ticks_it(cx: &mut TestAppContext) {
         let keys = What::Keys(PathBuf::from("/remotes/home-net"));
         let (app, computer, mut native) = home_net_page(None, keys.clone(), cx);
-        press(
-            "Remove the key for home-net from this computer",
-            &mut native,
-        );
+        press("Remove key for home-net from this computer", &mut native);
         let path = PathBuf::from("/nodes/9c0d1e2f");
         let unsaid = Unsaid {
             workspace: Workspace {
