@@ -123,9 +123,9 @@ pub(super) fn room(list: &mut gpui_kit::StyleRefinement) -> gpui_kit::StyleRefin
 
 /// A list's scroll handle as its bar sees it: the content less the padding the bar runs beside.
 #[derive(Clone)]
-struct Inset<H> {
-    handle: H,
-    height: Pixels,
+pub(super) struct Inset<H> {
+    pub(super) handle: H,
+    pub(super) height: Pixels,
 }
 
 impl<H: gpui_base::ScrollbarHandle> gpui_base::ScrollbarHandle for Inset<H> {
@@ -162,6 +162,7 @@ pub(super) fn beside_its_bar(
     scroll: &(impl gpui_base::ScrollbarHandle + Clone),
     target: gpui_kit::ScrollTargetId,
     scroll_inset: (Pixels, Pixels),
+    under: Pixels,
 ) -> impl IntoElement {
     let wheel = scroll.clone();
     let (above, below) = scroll_inset;
@@ -190,7 +191,11 @@ pub(super) fn beside_its_bar(
     let mut row = div();
     *row.style() = room;
     row.style().display.get_or_insert(gpui_kit::Display::Flex);
-    row.child(list).child(gutter)
+    if under == px(0.) {
+        return row.child(list).child(gutter);
+    }
+    let goes_on = div().absolute().inset_0().bottom(-under).flex();
+    row.relative().child(goes_on.child(list).child(gutter))
 }
 
 fn wheel_for(
@@ -396,6 +401,8 @@ impl ViewTree {
         self.stand_scroller_again(path);
         let mut style = Arc::unwrap_or_clone(self.style(*style));
         let room = room(&mut style);
+        let under = self.goes_under(path);
+        super::screen::end_clear_of(&mut style, under, window.rem_size());
         *list.style() = style;
         let list = list
             .flex_grow(1.)
@@ -412,7 +419,8 @@ impl ViewTree {
             &native_id,
             &scroll,
             scroll.scroll_target(),
-            (px(0.), px(0.)),
+            (px(0.), under),
+            under,
         )
         .into_any_element()
     }

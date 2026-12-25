@@ -415,7 +415,7 @@ impl ViewTree {
         out
     }
 
-    fn owner_of_path(&self, path: &[wire::ElementIdWire]) -> Option<EntityId> {
+    pub(super) fn owner_of_path(&self, path: &[wire::ElementIdWire]) -> Option<EntityId> {
         (1..=path.len())
             .rev()
             .find_map(|len| self.places.owners.get(&path[..len])?.view.as_ref())

@@ -196,6 +196,7 @@ impl ViewTree {
                 body: self.lent.as_ref().map_or(self.body, |lent| lent.body),
                 screen: self.screen.clone(),
                 under_the_bar: self.under_the_bar(),
+                home_bar: self.home_bar(),
             }),
             _ => None,
         };

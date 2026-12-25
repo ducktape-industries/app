@@ -158,6 +158,7 @@ impl Root {
     pub(super) fn network_page(
         &self,
         named: &'static str,
+        ends_above: gpui_kit::Pixels,
         palette: Palette,
         cx: &Context<Self>,
     ) -> Option<Div> {
@@ -174,6 +175,7 @@ impl Root {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
+            .pb(ends_above)
             .child(hero(&network, &drawn.networks, palette, t))
             .children(switch(&network, &going, palette, cx))
             .child(div().h(px(1.)).bg(palette.border()))

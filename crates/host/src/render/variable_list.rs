@@ -145,6 +145,8 @@ impl ViewTree {
         .with_sizing_behavior(ListSizingBehavior::Auto);
         let mut own = Arc::unwrap_or_clone(self.style(*style));
         let mut room = super::uniform::room(&mut own);
+        let under = self.goes_under(&key);
+        super::screen::end_clear_of(&mut own, under, window.rem_size());
         let scroll_inset = {
             let rem = window.rem_size();
             let height = gpui_kit::AbsoluteLength::from(state.viewport_bounds().size.height);
@@ -219,7 +221,7 @@ impl ViewTree {
                 .into_any_element()
         };
         let target = state.scroll_target();
-        super::uniform::beside_its_bar(room, drawn, &scope, &state, target, scroll_inset)
+        super::uniform::beside_its_bar(room, drawn, &scope, &state, target, scroll_inset, under)
             .into_any_element()
     }
 }

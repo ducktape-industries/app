@@ -100,6 +100,14 @@ impl ViewTree {
         if let Some(rise) = &rise {
             rise.stands_under_the_bar(Arc::make_mut(&mut style));
         }
+        let under = match id {
+            Some(_) => self.goes_under(&self.authored_path),
+            None => px(0.),
+        };
+        let room = (under > px(0.)).then(|| {
+            let scroller = Arc::make_mut(&mut style);
+            screen::room_over_the_home_bar(scroller, under, window.rem_size())
+        });
         let mut element = div();
         *element.style() = (*style).clone();
         crate::fonts::refine_fallbacks(element.style());
@@ -228,9 +236,10 @@ impl ViewTree {
             if let Some(drawn) = self.scrolls.get_mut(&self.authored_path) {
                 drawn.stays = passing.map_or_else(Default::default, |it| it.stays(first_rest));
             }
+            let bar = bar_over_the_home_bar(&handle, axis, under);
             element = element
                 .track_scroll(&handle)
-                .child(over_padding(&style.padding, bar(&handle, axis)));
+                .child(over_padding(&style.padding, bar));
             if self.follows.contains_key(&self.authored_path) {
                 let keeps = self.keeps_end(&self.authored_path, cx);
                 element = element.child(over_padding(&style.padding, keeps));
@@ -262,6 +271,10 @@ impl ViewTree {
                 part: stays::Part::Heading(style.text.font_size),
             }
             .into_any_element(),
+            None => element,
+        };
+        let element = match room {
+            Some(room) => room.child(element).into_any_element(),
             None => element,
         };
         match interactivity.page {
@@ -339,7 +352,9 @@ impl ViewTree {
     ) -> bool {
         let stays = (self.scrolls.get(key)).map_or_else(Default::default, |it| it.stays.clone());
         let offset = scroller.offset();
-        let to = stays.shows(scroller.viewport_bounds(), offset.y, top, bottom);
+        let mut view = scroller.viewport_bounds();
+        view.size.height -= self.goes_under(key);
+        let to = stays.shows(view, offset.y, top, bottom);
         if to == offset.y {
             return false;
         }
@@ -588,6 +603,22 @@ pub(super) fn bar_axis(style: &gpui_kit::StyleRefinement) -> Option<gpui_base::S
         (false, true) => Some(gpui_base::ScrollbarAxis::Vertical),
         (false, false) => None,
     }
+}
+
+fn bar_over_the_home_bar(
+    handle: &ScrollHandle,
+    axis: gpui_base::ScrollbarAxis,
+    under: Pixels,
+) -> AnyElement {
+    if under == px(0.) {
+        return bar(handle, axis).into_any_element();
+    }
+    let clear = super::uniform::Inset {
+        handle: handle.clone(),
+        height: under,
+    };
+    let bar = bar(&clear, axis).viewport_from_layout();
+    (div().absolute().inset_0().bottom(under).child(bar)).into_any_element()
 }
 
 pub(super) fn bar(

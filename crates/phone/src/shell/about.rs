@@ -21,6 +21,7 @@ use gpui_kit::{
 pub fn page(
     row: &RailRow,
     listing: Option<Listing>,
+    ends_above: gpui_kit::Pixels,
     palette: Palette,
     cx: &mut Context<Root>,
 ) -> Div {
@@ -95,6 +96,7 @@ pub fn page(
         .flex_1()
         .min_h_0()
         .overflow_y_scroll()
+        .pb(ends_above)
         .child(hero)
         .child(open)
         .child(div().h(px(1.)).bg(palette.border()));

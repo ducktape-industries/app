@@ -1011,6 +1011,7 @@ impl Render for ViewTree {
         cx.emit(Drawn);
         self.order_base = (cx.entity_id().as_u64() & u64::from(u32::MAX)) << 32;
         self.settle(cx);
+        self.find_the_foot(cx);
         self.frames_drawing(cx);
         if let Some((entry, opener)) = self.opener.take() {
             commands::dialog_exit(&entry, opener, window, cx);
@@ -1071,7 +1072,6 @@ impl Render for ViewTree {
                 .min_h_0()
         };
         let pane = whole()
-            .overflow_hidden()
             .on_scroll(cx.listener(|tree, _, _, _| tree.acted = true))
             .capture_any_mouse_down(cx.listener(|tree, _, _, _| tree.acted = true))
             .capture_any_mouse_up(cx.listener(|tree, _, _, _| tree.acted = true))
@@ -1086,6 +1086,7 @@ impl Render for ViewTree {
             .children(lifted)
             .children(in_pane)
             .children(over_window);
+        let pane = screen::cut_below(pane, self.own_home_bar());
         match own_screen {
             Some(screen) => whole()
                 .child(pane)

@@ -50,6 +50,10 @@ impl ViewTree {
                 Default::default()
             }
         };
+        let margin = Edges {
+            bottom: margin.bottom + self.home_bar(),
+            ..margin
+        };
         Fitted {
             children: children
                 .iter()

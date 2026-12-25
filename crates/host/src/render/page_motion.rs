@@ -154,6 +154,7 @@ impl ViewTree {
         };
         let (pictures, reader, body) = (self.pictures.clone(), self.reader.clone(), self.body);
         let (ends, bar) = (self.title_row.ends.clone(), self.title_row.bar);
+        let home_bar = self.own_home_bar();
         let still = led || motion::reduced(cx);
         let carries: Names = match still {
             true => Names::default(),
@@ -171,6 +172,7 @@ impl ViewTree {
             tree.body = body;
             tree.set_row_ends(ends, cx);
             tree.set_bar(bar, cx);
+            tree.set_home_bar(home_bar, cx);
             tree.motions.gone_on = gone_on;
             tree
         });
@@ -396,6 +398,8 @@ impl ViewTree {
         } else {
             return page;
         };
+        let below = self.below_the_page(&self.authored_path);
+        other.update(cx, |other, cx| other.set_home_bar(below, cx));
         // a press on the other page is no one's: over a pop it would
         // otherwise reach the page under it, unseen
         let other = crate::a11y::leaving(div().id(host_id("page-beside")))
@@ -413,27 +417,29 @@ impl ViewTree {
             div()
                 .absolute()
                 .top_0()
+                .bottom(-below)
                 .left(gpui_kit::relative(left))
-                .size_full()
+                .w_full()
+                .pb(below)
                 .bg(ground)
                 .child(on_it)
                 .child(content)
                 .child(off_it)
         };
-        div()
+        let both = div()
             .relative()
             .size_full()
-            .overflow_hidden()
             .child(screen(placed.under, under))
             .child(
                 div()
                     .absolute()
                     .inset_0()
+                    .bottom(-below)
                     .bg(rgb(0x000000))
                     .opacity(placed.dim),
             )
-            .child(screen(placed.top, top).opacity(placed.opacity))
-            .into_any_element()
+            .child(screen(placed.top, top).opacity(placed.opacity));
+        super::screen::cut_below(both, below).into_any_element()
     }
 
     pub(super) fn carries(&self, name: &str) -> bool {

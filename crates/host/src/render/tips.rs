@@ -38,6 +38,7 @@ impl ViewTree {
     }
 
     pub(super) fn tip_element(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let home_bar = self.home_bar();
         let tip = self.tip.as_mut()?;
         let held = self.tooltips.get(&tip.request)?;
         let another_character =
@@ -67,7 +68,10 @@ impl ViewTree {
                 position: Some(tip.at + point(px(1.), px(1.))),
                 local: false,
                 offset: Point::default(),
-                margin: Edges::default(),
+                margin: Edges {
+                    bottom: home_bar,
+                    ..Edges::default()
+                },
                 base: None,
                 shown: None,
             }

@@ -120,6 +120,7 @@ impl DeskSeats {
                         text_size: None,
                         over_window: false,
                         screen_past: Default::default(),
+                        home_bar: Default::default(),
                         before: false,
                     };
                     let layout = seating.desk.read(cx).get().clone();

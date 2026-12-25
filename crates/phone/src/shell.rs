@@ -781,6 +781,7 @@ struct Frame {
     active: bool,
     body: (f32, f32),
     past: gpui_kit::Edges<gpui_kit::Pixels>,
+    home_bar: gpui_kit::Pixels,
     width: f32,
     page: Option<Page>,
 }
@@ -2298,6 +2299,7 @@ impl Root {
         active: bool,
         body: (f32, f32),
         past: gpui_kit::Edges<gpui_kit::Pixels>,
+        home_bar: gpui_kit::Pixels,
         cx: &mut Context<Self>,
     ) {
         // while the stack moves, the program it left (or the one under the
@@ -2344,6 +2346,7 @@ impl Root {
                 let placed = Placed {
                     hidden: !shown,
                     screen_past,
+                    home_bar,
                     before: stack.before(opened.instance).unwrap_or(told_before),
                     ..Placed::default()
                 };
@@ -2441,7 +2444,8 @@ impl Root {
             self.drawer = None;
         }
         self.width = frame.width;
-        self.place(frame.handle, frame.active, frame.body, frame.past, cx);
+        let (past, home_bar) = (frame.past, frame.home_bar);
+        self.place(frame.handle, frame.active, frame.body, past, home_bar, cx);
         self.tell_the_bars(cx);
         let on_settings = frame.page == Some(Page::Root(Tab::Account));
         let slides = self.moving.is_some() || self.paging.is_some();
@@ -2796,9 +2800,9 @@ impl Root {
                 let page = home::row_of(self.drawn.rows(cx), program).map(|row| {
                     let listing =
                         ducktape_host::runtime::listing(&self.shared.net.network, row.program);
-                    about::page(&row, listing, palette, cx)
+                    about::page(&row, listing, edges.bottom, palette, cx)
                 });
-                let body = safe().flex().flex_col().pb(edges.bottom).children(page);
+                let body = safe().flex().flex_col().children(page);
                 layer.child(body)
             }
             Page::Group(group) => {
@@ -2812,8 +2816,8 @@ impl Root {
                 layer.child(body)
             }
             Page::Network(network) => {
-                let page = self.network_page(network, palette, cx);
-                let body = safe().flex().flex_col().pb(edges.bottom).children(page);
+                let page = self.network_page(network, edges.bottom, palette, cx);
+                let body = safe().flex().flex_col().children(page);
                 layer.child(body)
             }
             Page::Program(program, instance) => {
@@ -2969,7 +2973,12 @@ impl Render for Root {
         {
             self.renders += 1;
         }
-        let safe = ducktape_host::contract::os().insets(window).effective();
+        let insets = ducktape_host::contract::os().insets(window);
+        let safe = insets.effective();
+        let home_bar = match insets.ime.bottom > insets.safe_area.bottom {
+            true => px(0.),
+            false => safe.bottom,
+        };
         let palette = look::palette(cx);
         let viewport = window.viewport_size();
         let notice = self.notice_strip(&safe, palette, window, cx);
@@ -2998,6 +3007,7 @@ impl Render for Root {
                 top: safe.top + notice_settled,
                 ..safe
             },
+            home_bar,
             width: f32::from(viewport.width),
             page: (!joining).then_some(page),
         };

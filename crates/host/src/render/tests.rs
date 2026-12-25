@@ -324,6 +324,7 @@ mod gpui_clip;
 mod gpui_reuse;
 mod grip;
 mod held_keys;
+mod home_bar;
 mod host_ids;
 mod inputs;
 mod inspect;

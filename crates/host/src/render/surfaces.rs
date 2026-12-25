@@ -43,7 +43,12 @@ impl ViewTree {
                 wire::Node::Deferred { priority, .. } => *priority,
                 _ => 0,
             };
-            let placed = (self.taken_to_the_edges(shown))
+            let taken_to_the_edges = self.taken_to_the_edges(shown);
+            let under = match (&taken_to_the_edges, &self.portal) {
+                (None, Some(_)) => self.home_bar(),
+                _ => px(0.),
+            };
+            let placed = taken_to_the_edges
                 .or_else(|| self.portal.clone())
                 .map(|portal| (portal, priority));
             self.owned().placed_in_an_outer_layer |= placed.is_some();
@@ -68,6 +73,7 @@ impl ViewTree {
                     .flex()
                     .occlude(),
             );
+            super::screen::go_on_under(layer.style(), under, window.rem_size());
             if named {
                 layer = layer.on_scroll(|_, _, cx| cx.stop_propagation());
             }
@@ -123,11 +129,22 @@ impl ViewTree {
                 true => content.size_full(),
                 false => content,
             };
+            let ground_below = (fills && under > px(0.)).then(|| {
+                let ground = crate::theme::hsla(crate::theme::palette(cx).background);
+                div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .bottom_0()
+                    .h(under)
+                    .bg(ground)
+            });
+            let layer = layer.children(shade).children(ground_below);
             let layer = self.dialog(
                 path,
                 named,
                 nested,
-                layer.children(shade).child(content).children(own),
+                layer.child(content).children(own),
                 *on_dismiss,
                 node,
                 window,

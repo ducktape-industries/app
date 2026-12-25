@@ -570,6 +570,7 @@ impl ViewTree {
             true => PanWay::UpOrDown,
             false => PanWay::Down,
         };
+        let faded = drawn.map(|drawn| drawn.up.opacity).filter(|it| *it < 1.);
         let mut panel = div()
             .id(host_id("sheet-panel"))
             .relative()
@@ -597,7 +598,6 @@ impl ViewTree {
                 .inset_0()
             });
             let tall = drawn.map(|drawn| drawn.tall).filter(|_| !fitted);
-            let faded = drawn.map(|drawn| drawn.up.opacity).filter(|it| *it < 1.);
             let panned = grab.clone();
             panel = panel
                 .w_full()
@@ -637,6 +637,22 @@ impl ViewTree {
                 panel.child(div().absolute().inset_0().occlude())
             });
         let nested = has_named_overlay(child);
+        let home_bar = self.home_bar();
+        let under_the_home_bar = (compact && home_bar > px(0.)).then(|| {
+            let mut goes_on = div();
+            goes_on.style().background = style.background.clone();
+            goes_on
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom(-sunk)
+                .h(home_bar)
+                .when(style.background.is_none(), |it| {
+                    it.bg(crate::theme::hsla(palette.background))
+                })
+                .when_some(faded, |it, faded| it.opacity(faded))
+                .occlude()
+        });
         let scrim = div()
             .id(host_id("sheet-scrim"))
             .absolute()
@@ -671,11 +687,13 @@ impl ViewTree {
             .flex_col()
             .child(scrim)
             .child(panel)
+            .children(under_the_home_bar)
             .children(own);
         layer = match compact {
             true => layer.justify_end(),
             false => layer.justify_center().items_center().p(px(16.)),
         };
+        super::screen::go_on_under(layer.style(), home_bar, window.rem_size());
         let layer = match leaving {
             Some(_) => crate::a11y::leaving(layer).into_any_element(),
             None => {

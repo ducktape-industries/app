@@ -17,6 +17,7 @@ pub(super) struct Lent {
     pub(super) body: Option<gpui_kit::Size<Pixels>>,
     pub(super) screen: Option<super::screen::Screen>,
     pub(super) under_the_bar: Pixels,
+    pub(super) home_bar: Pixels,
 }
 
 pub(super) fn lent() -> Option<Lent> {
@@ -966,6 +967,7 @@ mod tests {
             body: None,
             screen: None,
             under_the_bar: px(0.),
+            home_bar: px(0.),
         });
         let frame = cx.new(|_| ViewTree::new(root));
         let id = frame.entity_id();
