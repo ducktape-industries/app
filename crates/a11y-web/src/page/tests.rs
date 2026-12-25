@@ -548,6 +548,86 @@ fn what_comes_to_be_said_behind_a_dialog_is_spoken_by_the_page() {
     assert_eq!(held.said, ["Copied", "Copied", ""], "and what is uncovered");
 }
 
+fn live(held: &Held, id: u64) -> [Option<&str>; 2] {
+    let said = &held.elements[&Key::whole(NodeId(id))].attributes;
+    ["role", "aria-live"].map(|name| said.get(name).map(String::as_str))
+}
+
+fn behind_a_dialog(holds: impl IntoIterator<Item = Told>, is_covered: bool) -> Told {
+    let dialog = node(20, Role::Dialog).set(Node::set_modal);
+    window(holds.into_iter().chain(is_covered.then_some(dialog)))
+}
+
+#[test]
+fn what_a_dialog_covered_is_quiet_until_it_has_new_words() {
+    let desk = |refused: &str, is_covered: bool| {
+        let status = node(10, Role::Status).with([text(11, "Connected")]);
+        let alert = node(12, Role::Alert).with([text(13, refused)]);
+        behind_a_dialog([status, alert], is_covered)
+    };
+    let (alert, words) = (Key::whole(NodeId(12)), Key::whole(NodeId(13)));
+    let mut held = Held::of(desk("Offline", false));
+    assert_eq!(live(&held, 12), [Some("alert"), None]);
+    for is_covered in [true, false] {
+        held.told(desk("Offline", is_covered), ROOT);
+        for id in [10, 12] {
+            assert_eq!(live(&held, id), [Some("status"), Some("off")]);
+        }
+    }
+    let changes = held.told(desk("Refused", false), ROOT);
+    assert!(changes.now.contains(&Edit::Hold(alert, Vec::new())));
+    assert_eq!(changes.next_frame, [Edit::Hold(alert, vec![words])]);
+    assert_eq!(live(&held, 12), [Some("alert"), None]);
+    assert_eq!(live(&held, 10), [Some("status"), Some("off")]);
+    assert_eq!(held.read(), "status\n  Connected\nalert\n  Refused\n");
+    held.told(desk("Offline", true), ROOT);
+    assert_eq!(held.said, ["Offline"], "the page says it");
+    held.told(desk("Offline", false), ROOT);
+    assert_eq!(live(&held, 12), [Some("status"), Some("off")]);
+    held.told(desk("Refused", true), ROOT);
+    let changes = held.told(desk("Closed", false), ROOT);
+    assert_eq!(changes.next_frame, [Edit::Hold(alert, vec![words])]);
+    assert_eq!(
+        live(&held, 12),
+        [Some("alert"), None],
+        "it came at the close"
+    );
+}
+
+#[test]
+fn a_log_a_dialog_covered_speaks_what_comes_to_it_alone() {
+    let desk = |last: u64, is_covered: bool| {
+        let log = node(30, Role::Log).with((31..last).map(|id| text(id, "Hello")));
+        behind_a_dialog([log], is_covered)
+    };
+    let mut held = Held::of(desk(33, true));
+    held.told(desk(33, false), ROOT);
+    assert_eq!(live(&held, 30), [Some("log"), Some("off")]);
+    let changes = held.told(desk(34, false), ROOT);
+    let (log, lines) = (Key::whole(NodeId(30)), [31, 32, 33].map(NodeId));
+    let holds = |edit: &Edit| matches!(edit, Edit::Hold(key, _) if *key == log);
+    assert_eq!(changes.now.iter().find(|edit| holds(edit)), None);
+    let lines = lines.map(Key::whole).to_vec();
+    assert_eq!(changes.next_frame, [Edit::Hold(log, lines)]);
+    assert_eq!(live(&held, 30), [Some("log"), None]);
+}
+
+#[test]
+fn what_has_the_keys_stays_on_the_page_as_the_words_beside_it_change() {
+    let desk = |refused: &str, is_covered: bool| {
+        let card = [text(11, refused), button(12, "Try again")];
+        behind_a_dialog([node(10, Role::Status).with(card)], is_covered)
+    };
+    let mut held = Held::of(desk("Refused", true));
+    held.told(desk("Refused", false), 12);
+    assert_eq!(live(&held, 10), [Some("status"), Some("off")]);
+    let changes = held.told(desk("No answer", false), 12);
+    let card = Key::whole(NodeId(10));
+    let holds = |edit: &Edit| matches!(edit, Edit::Hold(key, _) if *key == card);
+    assert_eq!(changes.now.iter().find(|edit| holds(edit)), None);
+    assert_eq!(live(&held, 10), [Some("status"), None]);
+}
+
 #[test]
 fn a_place_is_counted_from_one_on_each_row_alone() {
     let row = |id, words: &str, place| {

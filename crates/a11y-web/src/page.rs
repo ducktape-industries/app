@@ -135,6 +135,8 @@ pub struct Page {
     spoken_unasked: HashSet<NodeId>,
     spoken: HashMap<NodeId, String>,
     spoken_by_the_page: Vec<NodeId>,
+    quiet: HashSet<NodeId>,
+    waking: HashSet<NodeId>,
     modals: HashSet<NodeId>,
     modal: Option<NodeId>,
     around_the_modal: Vec<NodeId>,
@@ -175,27 +177,43 @@ impl Page {
         stale.extend(self.focus);
         stale.extend(self.find_the_typed_field());
         stale.extend(self.find_the_modal());
+        let came = self.find_what_came();
+        stale.extend(self.find_the_quiet(&came));
         let mut changes = self.write_elements(stale, first);
-        changes.announce = self.what_the_page_speaks().filter(|_| !first);
+        changes.announce = self.what_the_page_speaks(came).filter(|_| !first);
         changes
     }
 
-    /// What came to stand where no browser speaks it, and nothing where that is gone again.
-    fn what_the_page_speaks(&mut self) -> Option<String> {
-        let mut speakers: Vec<NodeId> = self.spoken_unasked.iter().copied().collect();
-        speakers.retain(|id| self.told(*id) != Told::Frame("log"));
-        speakers.sort();
+    fn find_what_came(&mut self) -> Vec<NodeId> {
         let says = |id: &NodeId| {
             let name = self.node(*id).and_then(label);
             let words = name.map_or_else(|| self.texts_inside(*id).join(" "), str::to_owned);
             (*id, words)
         };
-        let now: HashMap<NodeId, String> = speakers.iter().map(says).collect();
-        speakers.retain(|id| self.no_browser_speaks(*id));
-        let (stand, came): (Vec<NodeId>, Vec<NodeId>) = speakers
-            .into_iter()
-            .partition(|id| self.spoken.get(id) == now.get(id));
-        self.spoken = now;
+        let now: HashMap<NodeId, String> = self.spoken_unasked.iter().map(says).collect();
+        let before = std::mem::replace(&mut self.spoken, now);
+        let said = self.spoken.iter();
+        let came = said.filter(|(id, words)| before.get(*id) != Some(*words));
+        let mut came: Vec<NodeId> = came.map(|(id, _)| *id).collect();
+        came.sort();
+        came
+    }
+
+    fn find_the_quiet(&mut self, came: &[NodeId]) -> Vec<NodeId> {
+        let stays = |id: &NodeId| self.quiet.contains(id) && !came.contains(id);
+        let is_quiet = |id: &NodeId| self.no_browser_speaks(*id) || stays(id);
+        let live = self.spoken_unasked.iter().copied();
+        let (quiet, heard): (HashSet<NodeId>, HashSet<NodeId>) = live.partition(is_quiet);
+        self.waking = self.quiet.intersection(&heard).copied().collect();
+        let hushed = quiet.difference(&self.quiet);
+        let turned = hushed.chain(&self.waking).copied().collect();
+        self.quiet = quiet;
+        turned
+    }
+
+    /// What came to stand where no browser speaks it, and nothing where that is gone again.
+    fn what_the_page_speaks(&mut self, mut came: Vec<NodeId>) -> Option<String> {
+        came.retain(|id| self.is_spoken_by_the_page(*id));
         let words = came.iter().map(|id| self.spoken[id].as_str());
         let words: Vec<&str> = words.filter(|words| !words.trim().is_empty()).collect();
         if !words.is_empty() {
@@ -203,10 +221,21 @@ impl Page {
             self.spoken_by_the_page = came;
             return Some(words);
         }
-        let spoke = !self.spoken_by_the_page.is_empty();
-        self.spoken_by_the_page.retain(|id| stand.contains(id));
-        let is_over = spoke && self.spoken_by_the_page.is_empty();
+        let mut stands = std::mem::take(&mut self.spoken_by_the_page);
+        let spoke = !stands.is_empty();
+        stands.retain(|id| self.is_spoken_by_the_page(*id) && !came.contains(id));
+        let is_over = spoke && stands.is_empty();
+        self.spoken_by_the_page = stands;
         is_over.then(String::new)
+    }
+
+    fn is_spoken_by_the_page(&self, id: NodeId) -> bool {
+        let is_there = self.spoken.contains_key(&id);
+        is_there && !self.is_a_log(id) && self.no_browser_speaks(id)
+    }
+
+    fn is_a_log(&self, id: NodeId) -> bool {
+        self.told(id) == Told::Frame("log")
     }
 
     fn no_browser_speaks(&self, id: NodeId) -> bool {
@@ -496,19 +525,23 @@ impl Page {
             let shown = self.element(key);
             let before = self.shown.insert(key, shown.clone());
             let is_new = before.is_none();
-            let before = before.unwrap_or_default();
+            let mut before = before.unwrap_or_default();
             if is_new {
                 changes.now.push(Edit::Make(key));
             }
             changes
                 .now
                 .extend(attributes(key, &before.attributes, &shown.attributes));
+            let mut were: HashMap<Key, Option<Place>> = before.holds.iter().copied().collect();
+            if self.wakes_empty(key.node) {
+                changes.now.extend(emptied(key, &before));
+                before = Shown::default();
+            }
             let mut inside = Vec::new();
             if before.words != shown.words {
                 inside.push(Edit::Words(key, shown.words.clone()));
             }
             let words_last = !shown.words.is_empty();
-            let mut were: HashMap<Key, Option<Place>> = before.holds.iter().copied().collect();
             let holds = shown.holds.iter().map(|(key, _)| *key).collect::<Vec<_>>();
             if !(before.holds.iter().map(|(key, _)| key)).eq(&holds) {
                 inside.push(Edit::Hold(key, holds));
@@ -531,7 +564,8 @@ impl Page {
             if let Some(slide) = shown.slide.filter(|slide| before.slide != Some(*slide)) {
                 slides.push(Edit::Slide(key, slide));
             }
-            match is_new && !first && self.spoken_unasked.contains(&key.node) {
+            let comes = is_new && !first && self.spoken_unasked.contains(&key.node);
+            match comes || self.waking.contains(&key.node) {
                 true => changes.next_frame.extend(inside),
                 false => held.extend(inside),
             }
@@ -543,7 +577,14 @@ impl Page {
             }
         }
         changes.now.extend(slides);
+        self.waking.clear();
         changes
+    }
+
+    fn wakes_empty(&self, id: NodeId) -> bool {
+        let mut around = self.focus.into_iter().flat_map(|focus| self.around(focus));
+        let has_the_keys = around.any(|around| around == id);
+        self.waking.contains(&id) && !self.is_a_log(id) && !has_the_keys
     }
 
     fn drop_element(&mut self, key: Key, edits: &mut Vec<Edit>) {
@@ -702,8 +743,7 @@ impl Page {
         else {
             return Shown::default();
         };
-        let mut attributes = states(node, role);
-        attributes.insert("role", role.to_owned());
+        let mut attributes = self.said_of(id, node, role);
         let name = match label(node) {
             Some(label) => label.to_owned(),
             None => self.texts_inside(id).join(" "),
@@ -746,8 +786,7 @@ impl Page {
         let Some(node) = self.node(id) else {
             return Shown::default();
         };
-        let mut attributes = states(node, role);
-        attributes.insert("role", role.to_owned());
+        let mut attributes = self.said_of(id, node, role);
         let label = label(node);
         let value = node.value().filter(|value| !value.trim().is_empty());
         let children = self.children(id);
@@ -787,6 +826,18 @@ impl Page {
             holds: holds.unwrap_or_else(|| self.placed(id, children.into_iter().map(Key::whole))),
             ..Shown::default()
         }
+    }
+
+    fn said_of(&self, id: NodeId, node: &Node, role: &'static str) -> Attributes {
+        let mut attributes = states(node, role);
+        let is_quiet = self.quiet.contains(&id);
+        let role = match role {
+            "alert" if is_quiet => "status",
+            role => role,
+        };
+        attributes.insert("role", role.to_owned());
+        attributes.extend(is_quiet.then(|| ("aria-live", "off".to_owned())));
+        attributes
     }
 
     fn only_repeats_its_words(&self, id: NodeId, said: &str) -> bool {
@@ -1021,6 +1072,12 @@ fn is_spoken_unasked(node: &Node) -> bool {
         Told::Content("status" | "alert") | Told::Frame("log")
     );
     is_live || by_role
+}
+
+fn emptied(key: Key, shown: &Shown) -> impl Iterator<Item = Edit> + use<> {
+    let words = (!shown.words.is_empty()).then(|| Edit::Words(key, String::new()));
+    let holds = (!shown.holds.is_empty()).then(|| Edit::Hold(key, Vec::new()));
+    words.into_iter().chain(holds)
 }
 
 fn describe(attributes: &mut Attributes, words: &str) {

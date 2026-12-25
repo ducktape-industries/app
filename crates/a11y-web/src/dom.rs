@@ -267,7 +267,11 @@ impl Held {
     fn frame(&self) {
         self.awaited_frame.set(None);
         let then = self.next_frames_edits.take();
+        let puts_more_there = !then.is_empty();
         log_a_refusal(self.write(then));
+        if puts_more_there {
+            log_a_refusal(self.focus());
+        }
         let mut back = Vec::new();
         self.scrolled_by_a_reader.borrow_mut().retain(|key, was| {
             let elements = self.elements.borrow();

@@ -292,6 +292,19 @@ async fn a_status_is_there_before_its_words() {
 }
 
 #[wasm_bindgen_test]
+async fn the_keys_come_to_what_is_put_there_a_frame_later() {
+    let desk = Desk::new();
+    desk.tell(vec![(2, button("Send"))], 2);
+    let mut refused = Node::new(Role::Status);
+    refused.push_child(NodeId(4));
+    let again = button("Try again");
+    desk.tell(vec![(2, button("Send")), (3, refused), (4, again)], 4);
+    assert_eq!(desk.focused(), "ax-2", "the other is not there yet");
+    next_frame().await;
+    assert_eq!(desk.focused(), "ax-4");
+}
+
+#[wasm_bindgen_test]
 fn words_said_again_behind_a_dialog_come_as_a_new_element() {
     let desk = Desk::new();
     let mut dialog = named(Role::Dialog, "Settings");

@@ -27,7 +27,7 @@ A node is an element, and what stands in it stands in that element. These are th
 
 The browser's focus follows gpui's. It goes to the element of the node that has it, save where text is typed. What is typed, an input method's composition included, must go to gpui's one hidden field, and moving that field or its focus would break a composition off. So the field stays as it is and says what the typed field would: its name, value and state, and which row of a list its keys choose (`aria-activedescendant`). The typed field's own element holds it (`aria-owns`), so a reader finds it in its place.
 
-A focus that gpui moved asks gpui nothing back. It may move in the middle of a frame.
+A focus that gpui moved asks gpui nothing back. It may move in the middle of a frame. What has it may come on the next frame, with the words beside it (What is spoken unasked), and the browser's focus goes to it then.
 
 A field whose text is hidden is told by its length. The hidden field itself is a plain one, so a reader that speaks each letter as it is typed speaks a password's too.
 
@@ -56,3 +56,5 @@ gpui tells of the rows in sight and a few around them, and not of how far it has
 A browser speaks what comes to stand in a status, an alert or a log that is there already, wherever its reader reads. So one that comes later is made empty and gets its words on the next frame, and what is there when the reader comes is not spoken. What is there is the first tree that holds anything: gpui answers a reader with its root alone, and tells of the window with its next frame.
 
 Two such things no browser speaks: a status in a button ("Copied"), which ARIA tells nothing of, and one behind a dialog, which is out of reach. So their words go to an element of the page's own, each time in a new element there, since a browser leaves out words that are put where the same words stand. What stood there before the dialog came is not spoken as it comes, and nothing is spoken of a log behind one: its words are all it ever said, not what came to it. The topmost dialog holds that element (`aria-owns`): some browsers tell of nothing outside a dialog that covers.
+
+When a dialog goes, a browser tells its reader of all it covered as if that had just come: Chromium tells of the words of each as inserted, those that stood there before the dialog too. So what no browser speaks is quiet: its `aria-live` is off, and an alert is a status, since an alert is spoken for its role alone. It stays quiet once the dialog is gone. When it has new words it is live again and gets them as one that comes later does, empty first. Two keep what stands in them: a log, which would say all its lines again, and one with the keys in it, which would lose them.
