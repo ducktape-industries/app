@@ -8,6 +8,48 @@ Published sources and the Apache-2.0 license retained.
 
 ## Changes
 
+- **Assistive technology scrolls, and presses what is out of sight.** The published crate answers a
+  `Click` it has no listener for with a press at the middle of the node, wherever that is, so one on a
+  row scrolled away lands on what stands there, or nowhere; it answers no scroll at all, and its lists
+  tell of the rows in sight and no others, so a reader stops at the last of them. Here:
+  - A scroller is a node of the accessibility tree, `Role::GenericContainer` with `clips_children` and
+    the box it shows its content in, around what stands in it (`Window::with_scroller`, so each kind of
+    scroller has one, whatever role its element has or lacks). AccessKit's own filter leaves that role
+    out of what a platform tells, so a list's rows are still its own there. Every other node keeps its
+    whole box, clipped or not.
+  - Each node is held with the innermost scroller around it (`Placed`), and
+    `src/window/a11y_scroll.rs` answers for any of them: `ScrollIntoView` moves every scroller around it
+    the least that shows it, and nothing when it is in sight; `ScrollToPoint` puts it at a point;
+    `ScrollUp` and its three siblings turn a page of the innermost scroller with room that way.
+  - A `Click` with no listener is a press on that node and on nothing else. Each node is held with the
+    hitbox that takes its presses, and the press goes to the middle of what shows of it, or of the
+    largest part of that which nothing in front keeps presses from (`Frame::pressed_at`). A node of
+    which nothing shows is brought into sight first; one that is covered whole gets no press, nor does
+    what covers it. Words in a button are pressed where they are, and the button hears it.
+  - Several of these can come between two frames. A window that waits to be drawn is drawn before each,
+    so all of them start from where things are.
+  - Each of these is a `ScrollEvent` as a wheel over that scroller sends one, meant for it alone
+    (`ScrollGesture::meant_for`): whatever lies over the scroller does not stop it, the scrollers inside
+    it do not take it, and the gesture a finger has under way goes on.
+  - While assistive technology listens, `list` and `uniform_list` lay out one row more on either side of
+    those in sight, for it to ask into view.
+  - The browser has all of it: the tree and its actions were compiled out for wasm.
+
+  A new kind of scroller prepaints what it scrolls in `Window::with_scroller` and offers itself for
+  each scroll; both are all this needs of it.
+  Files: `src/window.rs`, `src/window/a11y.rs`, `src/window/a11y_scroll.rs`, `src/scroll_gesture.rs`,
+  `src/element.rs`, `src/elements/div.rs`, `src/elements/list.rs`, `src/elements/uniform_list.rs`.
+  Tests: `crates/host/src/render/tests/reader_scroll.rs`:
+  `a_reader_goes_from_row_to_row_past_the_edge_of_every_scroller`,
+  `a_reader_is_told_of_every_scroller_and_of_the_box_it_shows_its_rows_in`,
+  `a_press_on_a_row_out_of_sight_is_that_rows`, `a_press_on_a_row_in_sight_moves_nothing`,
+  `what_a_reader_asks_goes_on_from_what_it_asked_just_before`,
+  `a_press_lands_on_the_part_of_a_button_that_shows`,
+  `a_press_never_lands_on_what_lies_over_the_button_it_is_for`,
+  `a_row_in_a_scroller_out_of_sight_brings_both`,
+  `a_row_goes_to_the_edge_or_the_point_a_reader_names`,
+  `a_page_moves_the_innermost_scroller_with_room_that_way`,
+  `a_reader_scrolls_what_something_lies_over`.
 - **The window owns each scroll gesture.** The published scrollers (`div`'s `overflow_scroll`,
   `list`) each take their own share of every `ScrollEvent` under the pointer, so one wheel turn or
   trackpad swipe moves a page and the table inside it at once. Here each scroller offers itself from

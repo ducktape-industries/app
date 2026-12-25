@@ -212,6 +212,8 @@ pub enum ListHorizontalSizingBehavior {
 struct LayoutItemsResponse {
     max_item_width: Pixels,
     scroll_top: ListOffset,
+    /// How tall the item before the one at the scroll top is, where it is laid out too.
+    above: Pixels,
     item_layouts: VecDeque<ItemLayout>,
 }
 
@@ -1138,18 +1140,23 @@ impl StateInner {
 
         let mut cursor = old_items.cursor::<Count>(());
 
+        // Assistive technology asks the row past those in sight into view, so one is laid out on
+        // either side of them.
+        let mut past_the_end = window.is_a11y_active();
+        let mut past_the_start = window.is_a11y_active();
+        let mut above = px(0.);
+
         // Render items after the scroll top, including those in the trailing overdraw
         cursor.seek(&Count(scroll_top.item_ix), Bias::Right);
         for (ix, item) in cursor.by_ref().enumerate() {
             let visible_height = rendered_height - scroll_top.offset_in_item;
-            if visible_height > available_height + self.overdraw {
+            let laid_out = visible_height < available_height || std::mem::take(&mut past_the_end);
+            if !laid_out && visible_height > available_height + self.overdraw {
                 break;
             }
 
             let item_index = scroll_top.item_ix + ix;
-            let (size, ready) = if visible_height >= available_height
-                && let Some(size) = item.size()
-            {
+            let (size, ready) = if !laid_out && let Some(size) = item.size() {
                 (size, self.is_item_ready(item_index, cx))
             } else {
                 let mut element = render_item(item_index, window, cx);
@@ -1167,7 +1174,7 @@ impl StateInner {
                     anchor.position = scroll_top;
                 }
 
-                if visible_height < available_height {
+                if laid_out {
                     item_layouts.push_back(ItemLayout {
                         index: item_index,
                         element,
@@ -1257,14 +1264,25 @@ impl StateInner {
         // Measure items in the leading overdraw
         if !provisional {
             let mut leading_overdraw = scroll_top.offset_in_item;
-            while leading_overdraw < self.overdraw {
+            while past_the_start || leading_overdraw < self.overdraw {
                 cursor.prev();
                 if let Some(item) = cursor.item() {
-                    let size = if let ListItem::Measured { size, .. } = item {
+                    let size = if !past_the_start && let ListItem::Measured { size, .. } = item {
                         *size
                     } else {
-                        let mut element = render_item(cursor.start().0, window, cx);
-                        element.layout_as_root(available_item_space, window, cx)
+                        let index = cursor.start().0;
+                        let mut element = render_item(index, window, cx);
+                        let size = element.layout_as_root(available_item_space, window, cx);
+                        if std::mem::take(&mut past_the_start) {
+                            above = size.height;
+                            rendered_focused_item |= item.contains_focused(window, cx);
+                            item_layouts.push_front(ItemLayout {
+                                index,
+                                element,
+                                size,
+                            });
+                        }
+                        size
                     };
 
                     leading_overdraw += size.height;
@@ -1321,6 +1339,7 @@ impl StateInner {
         LayoutItemsResponse {
             max_item_width,
             scroll_top,
+            above,
             item_layouts,
         }
     }
@@ -1358,11 +1377,11 @@ impl StateInner {
             // Only paint the visible items, if there is actually any space for them (taking padding into account)
             if bounds.size.height > padding.top + padding.bottom {
                 let mut item_origin = bounds.origin + Point::new(padding.left, padding.top);
-                item_origin.y -= layout_response.scroll_top.offset_in_item;
+                item_origin.y -= layout_response.scroll_top.offset_in_item + layout_response.above;
                 let scroller = Some(self.scroll_target);
                 for item in &mut layout_response.item_layouts {
                     window.with_content_mask(Some(ContentMask { bounds }), |window| {
-                        window.with_scroller(scroller, |window| {
+                        window.with_scroller(scroller, bounds, |window| {
                             item.element.prepaint_at(item_origin, window, cx);
                         });
                     });

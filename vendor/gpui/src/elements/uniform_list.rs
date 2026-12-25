@@ -486,8 +486,10 @@ impl Element for UniformList {
                         / item_height_f64)
                         .ceil() as usize;
 
-                    let visible_range = first_visible_element_ix
-                        ..cmp::min(last_visible_element_ix, self.item_count);
+                    // Assistive technology asks for the row past the last one in sight.
+                    let beside = usize::from(window.is_a11y_active());
+                    let visible_range = first_visible_element_ix.saturating_sub(beside)
+                        ..cmp::min(last_visible_element_ix + beside, self.item_count);
 
                     let items = if y_flipped {
                         let flipped_range = self.item_count.saturating_sub(visible_range.end)
@@ -516,7 +518,7 @@ impl Element for UniformList {
                                 AvailableSpace::Definite(item_height),
                             );
                             item.layout_as_root(available_space, window, cx);
-                            window.with_scroller(scroller, |window| {
+                            window.with_scroller(scroller, bounds, |window| {
                                 item.prepaint_at(item_origin, window, cx);
                             });
                             frame_state.items.push(item);

@@ -74,6 +74,7 @@ use std::{
 use uuid::Uuid;
 
 pub(crate) mod a11y;
+mod a11y_scroll;
 pub(crate) mod keyboard_hold;
 mod native_view;
 mod prompts;
@@ -85,10 +86,8 @@ use native_view::NativeViewState;
 pub use native_view::{NativeView, NativeViewId};
 pub use reuse::DrawnBounds;
 
-#[cfg(not(target_family = "wasm"))]
-use self::a11y::ROOT_NODE_ID;
 use self::{
-    a11y::A11y,
+    a11y::{A11y, ROOT_NODE_ID},
     keyboard_hold::Keyboard,
     reuse::{Answer, Answers, DeferredId, ViewReuse},
 };
@@ -1135,6 +1134,25 @@ pub(crate) struct PaintIndex {
     painted_images_index: usize,
 }
 
+/// What of `part` lies above `over`, below it, and to the left and the right of it.
+fn beside(part: Bounds<Pixels>, over: Bounds<Pixels>) -> impl Iterator<Item = Bounds<Pixels>> {
+    let (from, to) = (part.origin, part.bottom_right());
+    let over = over.intersect(&part);
+    let (above, below) = match over.is_empty() {
+        true => (to, to),
+        false => (over.origin, over.bottom_right()),
+    };
+    [
+        (from, point(to.x, above.y)),
+        (point(from.x, below.y), to),
+        (point(from.x, above.y), point(above.x, below.y)),
+        (point(below.x, above.y), point(to.x, below.y)),
+    ]
+    .into_iter()
+    .map(|(from, to)| Bounds::from_corners(from, to))
+    .filter(|part| !part.is_empty())
+}
+
 impl Frame {
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn record_debug_bounds(&mut self, selector: String, bounds: Bounds<Pixels>) {
@@ -1241,6 +1259,45 @@ impl Frame {
             hit_test.hover_hitbox_count = hit_test.ids.len();
         }
         hit_test
+    }
+
+    /// Where a press within `bounds` reaches `hitbox`: the middle of what shows of it there, or of the
+    /// largest part of that which nothing in front keeps presses from.
+    pub(crate) fn pressed_at(
+        &self,
+        hitbox: HitboxId,
+        bounds: Bounds<Pixels>,
+    ) -> Option<Point<Pixels>> {
+        let shown = |hitbox: &Hitbox| hitbox.bounds.intersect(&hitbox.content_mask.bounds);
+        let at = self.hitboxes.iter().position(|placed| placed.id == hitbox)?;
+        let mut free = vec![shown(&self.hitboxes[at]).intersect(&bounds)];
+        for over in &self.hitboxes[at + 1..] {
+            if over.behavior != HitboxBehavior::Normal {
+                free = (free.into_iter())
+                    .flat_map(|part| beside(part, shown(over)))
+                    .collect();
+            }
+        }
+        let area = |part: &Bounds<Pixels>| part.size.width.0 * part.size.height.0;
+        (free.into_iter())
+            .filter(|part| !part.is_empty())
+            .max_by(|one, other| area(one).total_cmp(&area(other)))
+            .map(|part| part.center())
+    }
+
+    /// What stands at `position`, covered or not, for a scroll and nothing else.
+    pub(crate) fn scrolled_at(&self, position: Point<Pixels>) -> HitTest {
+        let stands = |hitbox: &&Hitbox| {
+            let bounds = hitbox.bounds.intersect(&hitbox.content_mask.bounds);
+            bounds.contains(&position)
+        };
+        HitTest {
+            ids: (self.hitboxes.iter().rev())
+                .filter(stands)
+                .map(|hitbox| hitbox.id)
+                .collect(),
+            hover_hitbox_count: 0,
+        }
     }
 
     pub(crate) fn focus_path(&self) -> SmallVec<[FocusId; 8]> {
@@ -2140,7 +2197,6 @@ impl Window {
         let accessibility_force_disabled = cx.accessibility_force_disabled;
         let a11y_active_flag = Arc::new(AtomicBool::new(false));
 
-        #[cfg(not(target_family = "wasm"))]
         if !accessibility_force_disabled {
             let mut initial_root_node = accesskit::Node::new(accesskit::Role::Window);
             if let Some(title) = &initial_window_title {
@@ -2164,7 +2220,7 @@ impl Window {
                         log::info!("Accessibility activated");
                         active_flag.store(true, SeqCst);
                         activation_sender
-                            .send_blocking(())
+                            .try_send(())
                             .with_context(|| {
                                 format!(
                                     "queuing accessibility activation for window {:?}",
@@ -2177,7 +2233,7 @@ impl Window {
                 },
                 action: Box::new(move |request| {
                     action_sender
-                        .send_blocking(request)
+                        .try_send(request)
                         .with_context(|| {
                             format!(
                                 "queuing accessibility action for window {:?}",
@@ -2192,7 +2248,7 @@ impl Window {
                         log::info!("Accessibility deactivated");
                         active_flag.store(false, SeqCst);
                         deactivation_sender
-                            .send_blocking(())
+                            .try_send(())
                             .with_context(|| {
                                 format!(
                                     "queuing accessibility deactivation for window {:?}",
@@ -6682,6 +6738,7 @@ impl Window {
             content_mask,
             behavior,
         };
+        self.a11y.take_hitbox(&hitbox);
         self.next_frame.hitboxes.push(hitbox.clone());
         hitbox
     }
@@ -6853,18 +6910,36 @@ impl Window {
         self.scroll_gesture.pan(target, event)
     }
 
-    /// Prepaints what stands inside the scroller `target`.
+    /// Prepaints what stands inside the scroller `target`, whose box is `bounds`. The accessibility
+    /// tree holds a scroller as one node, whether its content comes in one call or a row at a time.
     pub(crate) fn with_scroller<R>(
         &mut self,
         target: Option<crate::ScrollTargetId>,
+        bounds: Bounds<Pixels>,
         f: impl FnOnce(&mut Self) -> R,
     ) -> R {
         self.invalidator.debug_assert_prepaint();
         let around = self.scrollers.len();
+        let placed = self.placed(bounds);
+        let told =
+            target.is_some_and(|target| self.a11y.push_scroller(target, placed, self.scale_factor));
         self.scrollers.extend(target);
         let result = f(self);
         self.scrollers.truncate(around);
+        if told {
+            self.a11y.nodes.pop();
+        }
         result
+    }
+
+    /// Where the accessibility tree has an element whose box is `bounds`.
+    pub(crate) fn placed(&self, bounds: Bounds<Pixels>) -> a11y::Placed {
+        a11y::Placed {
+            bounds,
+            scroller: self.scrollers.last().copied(),
+            within: self.a11y.nodes.innermost(),
+            hitbox: None,
+        }
     }
 
     /// Whether what is being prepainted stands in a scroller that a scroll gesture, or the glide
@@ -7429,7 +7504,10 @@ impl Window {
     }
 
     fn dispatch_mouse_event(&mut self, event: &dyn Any, cx: &mut App) {
-        self.mouse_hit_test = self.rendered_frame.hit_test(self.mouse_position());
+        self.mouse_hit_test = match self.scroll_gesture.is_meant() {
+            true => self.rendered_frame.scrolled_at(self.mouse_position()),
+            false => self.rendered_frame.hit_test(self.mouse_position()),
+        };
 
         #[cfg(any(feature = "inspector", debug_assertions))]
         if self.is_inspector_picking(cx) {
@@ -8562,7 +8640,7 @@ impl Window {
     }
 
     /// Asks for an action as assistive technology does.
-    #[cfg(all(any(test, feature = "test-support"), not(target_family = "wasm")))]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn simulate_a11y_action(&mut self, request: accesskit::ActionRequest, cx: &mut App) {
         self.handle_a11y_action(request, cx);
     }
@@ -8590,8 +8668,10 @@ impl Window {
             .push((action, Box::new(listener)));
     }
 
-    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn handle_a11y_action(&mut self, request: accesskit::ActionRequest, cx: &mut App) {
+        // Several can come between two frames, and each is made of where the one before it left things.
+        self.draw_if_dirty(cx);
+
         // Take listeners out temporarily so the closures can borrow Window
         // mutably, then restore them afterward.
         if let Some(mut listeners) = self.a11y.action_listeners.remove(&request.target_node) {
@@ -8612,20 +8692,23 @@ impl Window {
         }
 
         // Fall back to built-in action handling.
+        let node = request.target_node;
+        if self.a11y_scroll(node, request.action, request.data.as_ref(), cx) {
+            return;
+        }
         match request.action {
             accesskit::Action::Click => {
-                if let Some(bounds) = self.a11y.node_bounds.get(&request.target_node).copied() {
-                    let center = bounds.center();
+                if let Some(position) = self.a11y_press_point(node, cx) {
                     let mouse_down = PlatformInput::MouseDown(crate::MouseDownEvent {
                         button: MouseButton::Left,
-                        position: center,
+                        position,
                         modifiers: Modifiers::default(),
                         click_count: 1,
                         first_mouse: false,
                     });
                     let mouse_up = PlatformInput::MouseUp(MouseUpEvent {
                         button: MouseButton::Left,
-                        position: center,
+                        position,
                         modifiers: Modifiers::default(),
                         click_count: 1,
                     });

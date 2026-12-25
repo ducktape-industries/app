@@ -185,9 +185,30 @@ pub(crate) struct ScrollGesture {
     /// The offer of the scroller the event being dispatched moves, or, while no movement chose
     /// one, of the one in front that says where it rests.
     stands: Option<(ScrollOffer, Pixels)>,
+    /// The one scroller it is for, when it was asked of that scroller and not made over it.
+    meant: Option<ScrollTargetId>,
+    /// The scroller it is for had room that way.
+    reached: bool,
 }
 
 impl ScrollGesture {
+    /// A gesture that moves `scroller` or nothing.
+    pub(crate) fn meant_for(scroller: ScrollTargetId) -> Self {
+        Self {
+            meant: Some(scroller),
+            ..Default::default()
+        }
+    }
+
+    pub(crate) fn is_meant(&self) -> bool {
+        self.meant.is_some()
+    }
+
+    /// Whether the scroller it was meant for had room that way.
+    pub(crate) fn reached(&self) -> bool {
+        self.reached
+    }
+
     pub(crate) fn begin(&mut self, phase: TouchPhase) {
         if phase == TouchPhase::Started {
             self.open = true;
@@ -219,7 +240,11 @@ impl ScrollGesture {
     pub(crate) fn resolve(&mut self, delta: Point<Pixels>) {
         if delta.x != Pixels::ZERO || delta.y != Pixels::ZERO {
             if self.latch.is_none() {
-                self.latch = pick(self.offers.iter().rev(), delta);
+                self.latch = match self.meant {
+                    Some(scroller) => meant(&self.offers, scroller, delta),
+                    None => pick(self.offers.iter().rev(), delta),
+                };
+                self.reached |= self.meant.is_some() && self.latch.is_some();
                 self.begins = self.open && !self.glides;
             }
             self.moved_vertically = self.latch.is_some_and(|latch| {
@@ -302,6 +327,19 @@ fn has_room(offer: &ScrollOffer, axis: Axis, toward: Pixels) -> bool {
     };
     let (scrolled, max, toward) = (-offset.0, max.0, toward.0);
     (toward > 0. && scrolled > 0.) || (toward < 0. && scrolled < max)
+}
+
+/// `scroller` along the axis of `delta`, where it has room for it.
+fn meant(offers: &[ScrollOffer], scroller: ScrollTargetId, delta: Point<Pixels>) -> Option<Latch> {
+    let (axis, toward) = match delta.x.abs() > delta.y.abs() {
+        true => (Axis::Horizontal, delta.x),
+        false => (Axis::Vertical, delta.y),
+    };
+    offers
+        .iter()
+        .find(|offer| offer.target == scroller && !offer.pans)
+        .filter(|offer| scrolls(offer, axis) && has_room(offer, axis, toward))
+        .map(|offer| Latch::new(offer, ScrollTake::Along(axis)))
 }
 
 fn pick<'a>(

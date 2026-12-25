@@ -152,6 +152,18 @@ fn in_window(node: &gpui_kit::accesskit::Node, inherited: Affine) -> (Affine, Op
     (transform, rect)
 }
 
+/// What stands under `id` as a platform tells it: a scroller's node is one no platform tells, and
+/// what it scrolls stands in its place.
+fn children(id: NodeId, nodes: &HashMap<NodeId, &gpui_kit::accesskit::Node>) -> Vec<NodeId> {
+    let held = nodes.get(&id).map_or(&[][..], |node| node.children());
+    held.iter()
+        .flat_map(|child| match nodes.get(child).map(|child| child.role()) {
+            Some(Role::GenericContainer) => children(*child, nodes),
+            _ => vec![*child],
+        })
+        .collect()
+}
+
 /// The visible nodes of `window`'s last tree, in tree order; empty before
 /// the window has built one. An active modal returns only its reachable
 /// subtree, matching what the door promises a screen reader can reach.
@@ -193,10 +205,9 @@ pub fn snapshot(
                          path: &[String],
                          parent: Option<usize>,
                          transform: Affine| {
-        let Some(node) = nodes.get(&id) else { return };
+        let children = children(id, &nodes);
         let mut seen: HashMap<Role, usize> = HashMap::new();
-        let segments: Vec<String> = node
-            .children()
+        let segments: Vec<String> = children
             .iter()
             .map(
                 |child| match nodes.get(child).filter(|child| child.author_id().is_none()) {
@@ -212,9 +223,9 @@ pub fn snapshot(
                 },
             )
             .collect();
-        for (child, segment) in node.children().iter().zip(segments).rev() {
+        for (child, segment) in children.into_iter().zip(segments).rev() {
             stack.push((
-                *child,
+                child,
                 prefix.to_owned(),
                 scope.to_owned(),
                 path.to_vec(),

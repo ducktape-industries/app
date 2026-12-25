@@ -348,6 +348,7 @@ mod picture_touch;
 mod pointer;
 mod press_release;
 mod primitives;
+mod reader_scroll;
 mod redraw;
 mod rich_tooltip;
 mod selection;

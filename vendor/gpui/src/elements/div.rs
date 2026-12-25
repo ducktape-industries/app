@@ -2148,7 +2148,7 @@ impl Element for Div {
                 }
 
                 window.with_image_cache(image_cache, |window| {
-                    window.with_scroller(scroller, |window| {
+                    window.with_scroller(scroller, bounds, |window| {
                         window.with_element_offset(scroll_offset, |window| {
                             if let Some(order_fn) = &self.prepaint_order_fn {
                                 let order = order_fn(window, cx);

@@ -104,9 +104,11 @@ use crate::*;
 
 pub(crate) mod debug;
 
-use crate::{App, Bounds, FocusId, Pixels, Point, SharedString, Window};
+use crate::{
+    App, Bounds, FocusId, Hitbox, HitboxId, Pixels, Point, ScrollTargetId, SharedString, Window,
+};
 use accesskit::{Action, NodeId, TreeUpdate};
-use gpui_util::collections::{FxHashMap, FxHashSet};
+use gpui_util::collections::{FxHashMap, FxHashSet, FxHasher};
 use smallvec::SmallVec;
 use std::hash::{Hash, Hasher};
 use std::sync::{
@@ -150,7 +152,7 @@ pub(crate) struct A11y {
     active_this_frame: bool,
     pub(crate) nodes: A11yNodeBuilder,
     pub(crate) focus_ids: FxHashMap<NodeId, FocusId>,
-    pub(crate) node_bounds: FxHashMap<NodeId, Bounds<Pixels>>,
+    pub(crate) node_bounds: FxHashMap<NodeId, Placed>,
     pub(crate) action_listeners: FxHashMap<NodeId, Vec<(Action, A11yActionListener)>>,
     /// The window's title, used to label the root node so assistive
     /// technology can tell windows apart.
@@ -169,12 +171,51 @@ pub(crate) struct A11y {
     pub(crate) view_type_names: FxHashMap<EntityId, &'static str>,
 }
 
+/// Where a node was drawn, in the window, and what it stands in.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Placed {
+    pub(crate) bounds: Bounds<Pixels>,
+    /// The innermost scroller around it.
+    pub(crate) scroller: Option<ScrollTargetId>,
+    /// The innermost node around it.
+    pub(crate) within: Option<NodeId>,
+    /// What takes the presses made on it, if it takes any.
+    pub(crate) hitbox: Option<HitboxId>,
+}
+
+impl Placed {
+    fn moved(self, by: Point<Pixels>) -> Self {
+        Self {
+            bounds: self.bounds + by,
+            ..self
+        }
+    }
+
+    pub(crate) fn rect(&self, scale_factor: f32) -> accesskit::Rect {
+        let scaled = |at: Pixels| f64::from(at.0 * scale_factor);
+        let (from, to) = (self.bounds.origin, self.bounds.bottom_right());
+        accesskit::Rect {
+            x0: scaled(from.x),
+            y0: scaled(from.y),
+            x1: scaled(to.x),
+            y1: scaled(to.y),
+        }
+    }
+}
+
+/// The node that stands for a scroller around what it scrolls.
+pub(crate) fn scroller_node_id(scroller: ScrollTargetId) -> NodeId {
+    let mut hasher = FxHasher::default();
+    ("scroller", scroller).hash(&mut hasher);
+    NodeId(hasher.finish())
+}
+
 /// What a reused view takes from the last frame's tree, beside its nodes.
 #[derive(Default)]
 struct LastTree {
     whole: bool,
     focus_ids: FxHashMap<NodeId, FocusId>,
-    node_bounds: FxHashMap<NodeId, Bounds<Pixels>>,
+    node_bounds: FxHashMap<NodeId, Placed>,
     action_listeners: FxHashMap<NodeId, Vec<(Action, A11yActionListener)>>,
 }
 
@@ -241,6 +282,40 @@ impl A11y {
 
     pub(crate) fn is_active(&self) -> bool {
         self.active_this_frame
+    }
+
+    /// Opens the node of a scroller, for what it scrolls to stand in. Its role is the one that
+    /// platforms leave out of what they tell, so a list's rows are still the list's own.
+    ///
+    /// Returns `false` where it opened none: no tree is built, or something else was told since the
+    /// scroller's own node closed.
+    pub(crate) fn push_scroller(
+        &mut self,
+        scroller: ScrollTargetId,
+        placed: Placed,
+        scale_factor: f32,
+    ) -> bool {
+        let id = scroller_node_id(scroller);
+        if !self.is_active() {
+            return false;
+        }
+        if self.nodes.has_node(id) {
+            return self.nodes.reopen(id);
+        }
+        let mut node = accesskit::Node::new(accesskit::Role::GenericContainer);
+        node.set_clips_children();
+        node.set_bounds(placed.rect(scale_factor));
+        self.node_bounds.insert(id, placed);
+        self.nodes.push(id, node)
+    }
+
+    /// Holds `hitbox` with the innermost node, if it is over the node's whole box: its element's.
+    pub(crate) fn take_hitbox(&mut self, hitbox: &Hitbox) {
+        let innermost = self.nodes.innermost();
+        let placed = innermost.and_then(|node| self.node_bounds.get_mut(&node));
+        if let Some(placed) = placed.filter(|placed| placed.bounds == hitbox.bounds) {
+            placed.hitbox.get_or_insert(hitbox.id);
+        }
     }
 
     pub(crate) fn set_focusable(&mut self, node_id: NodeId, focus_id: FocusId) {
@@ -347,7 +422,7 @@ impl A11y {
             self.node_bounds.extend(
                 last.node_bounds
                     .remove(&id)
-                    .map(|bounds| (id, bounds + scrolled)),
+                    .map(|placed| (id, placed.moved(scrolled))),
             );
             let listeners = last.action_listeners.remove(&id);
             self.action_listeners
@@ -572,6 +647,22 @@ impl A11yNodeBuilder {
         self.ids_stack.push(id);
         self.nodes_stack.push(node);
         true
+    }
+
+    /// The node that the next one is pushed into.
+    pub(crate) fn innermost(&self) -> Option<NodeId> {
+        self.ids_stack.last().copied()
+    }
+
+    /// Puts the node popped last back on the stack, if it is `id`.
+    fn reopen(&mut self, id: NodeId) -> bool {
+        let last = self.all_nodes.pop_if(|(last, _)| *last == id);
+        if let Some((id, node)) = last {
+            self.ids_stack.push(id);
+            self.nodes_stack.push(node);
+            return true;
+        }
+        false
     }
 
     /// Add a leaf node as a child of the current top-of-stack node, without
