@@ -5,6 +5,7 @@ use crate::{
 };
 use crate::{
     Empty, Window,
+    numbered::Number,
     taffy::{KeptLayout, LaidWithin},
     window::reuse::{LastPaint, LayoutInputs, Painted, PrepaintInputs, Prepainted, Stands},
 };
@@ -400,7 +401,7 @@ impl ViewElementState {
     pub(crate) fn laid_out(
         &self,
         element: AnyElement,
-        element_states: Vec<(GlobalElementId, TypeId)>,
+        element_states: Vec<Number>,
     ) -> Option<LaidOutView> {
         let layout = self.layout.as_ref()?;
         let fresh = FreshLayout {
@@ -441,7 +442,7 @@ impl LaidOutView {
 struct FreshLayout {
     layout: ViewLayout,
     accessed: FxHashSet<EntityId>,
-    element_states: Vec<(GlobalElementId, TypeId)>,
+    element_states: Vec<Number>,
 }
 
 /// A view between its prepaint and its paint.

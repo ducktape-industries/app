@@ -12,11 +12,12 @@ use crate::{
     AnyView, App, Bounds, EntityId, GlobalElementId, GroupHitboxes, Pixels, Point, ScaledPixels,
     Size, add_apart,
     key_dispatch::GraftedNodes,
+    numbered::Number,
     text_system::Graft,
     view::{PrepaintedView, ViewElementState, paint_view, prepaint_again},
 };
 use gpui_util::collections::FxHashSet;
-use std::{mem, ops::Range};
+use std::{any::TypeId, mem, ops::Range};
 
 /// What the window has other than when it was last shown.
 #[derive(Debug)]
@@ -114,6 +115,8 @@ struct Place {
     paint: Range<PaintIndex>,
     prepainted: Prepainted,
     painted: Painted,
+    /// What it read as it was drawn last, which the views around it read too.
+    accessed: FxHashSet<EntityId>,
 }
 
 /// What came of drawing a part alone.
@@ -435,6 +438,7 @@ impl Window {
         let view = state.view()?;
         let prepainted = state.prepainted.clone()?;
         let painted = state.painted.clone()?;
+        let accessed = state.accessed.clone();
 
         let mut unscrolled = true;
         let mut within = prepainted.within;
@@ -470,7 +474,13 @@ impl Window {
             began: (prepaint, paint),
             prepainted,
             painted,
+            accessed,
         })
+    }
+
+    fn kept_view_at(&mut self, number: Number) -> Option<&mut ViewElementState> {
+        self.element_state_at::<Box<ViewElementState>>(number)
+            .map(|state| &mut **state)
     }
 
     pub(super) fn kept_view(&mut self, id: &GlobalElementId) -> Option<&mut ViewElementState> {
@@ -598,17 +608,17 @@ impl Window {
         self.reuse.again.extend(prepainted);
 
         let (last, next) = (&mut self.rendered_frame, &mut self.next_frame);
-        last.element_states.extend(next.element_states.drain());
         (last.answers.get_mut()).extend(next.answers.get_mut().drain());
         last.moves.extend(next.moves.drain());
         last.moved.extend(next.moved.drain());
-        next.clear();
+        next.clear(&mut self.element_states);
         self.text_system.take_back_layouts();
         self.a11y.take_back_part();
         self.layout_engine.as_mut().unwrap().give_up_part();
         if let Some(state) = self.kept_view(&place.id) {
             state.prepainted = Some(place.prepainted);
             state.painted = Some(place.painted);
+            state.accessed = place.accessed;
         }
         match outgrew {
             true => DrawnAlone::Outgrew,
@@ -675,7 +685,7 @@ impl Window {
         }
         self.layout_engine.as_mut().unwrap().end_part();
         GroupHitboxes::forget_reads(cx);
-        self.next_frame.clear();
+        self.next_frame.clear(&mut self.element_states);
     }
 
     fn graft_records(
@@ -716,29 +726,19 @@ impl Window {
         let used = |range: &Range<PaintIndex>| {
             range.start.accessed_element_states_index..range.end.accessed_element_states_index
         };
-        let mut unused = last
-            .accessed_element_states
-            .splice(
-                used(was_painted),
-                next.accessed_element_states[used(&paint)].iter().cloned(),
-            )
-            .collect::<Vec<_>>();
+        self.element_states.graft(
+            &mut last.accessed_element_states,
+            used(was_painted),
+            &next.accessed_element_states[used(&paint)],
+        );
         let used = |range: &Range<PrepaintStateIndex>| {
             range.start.accessed_element_states_index..range.end.accessed_element_states_index
         };
-        unused.extend(
-            last.accessed_element_states.splice(
-                used(was),
-                next.accessed_element_states[used(&prepaint)]
-                    .iter()
-                    .cloned(),
-            ),
+        self.element_states.graft(
+            &mut last.accessed_element_states,
+            used(was),
+            &next.accessed_element_states[used(&prepaint)],
         );
-        let used = (next.accessed_element_states.iter()).collect::<FxHashSet<_>>();
-        for state in unused.iter().filter(|state| !used.contains(state)) {
-            last.element_states.remove(state);
-        }
-        last.element_states.extend(next.element_states.drain());
 
         let Range { start, end } = was_painted;
         last.mouse_listeners.splice(
@@ -797,17 +797,17 @@ impl Window {
             );
             Some((prepainted.within, starts))
         };
-        let around = place.around.iter().map(|(_, id)| id);
-        let holders = [&place.id]
-            .into_iter()
-            .chain(around)
-            .filter_map(|id| Some((id.clone(), started(self.kept_view(id)?)?)))
+        let mut number =
+            |id: &GlobalElementId| self.number_of_state(id, TypeId::of::<Box<ViewElementState>>());
+        let part = number(&place.id);
+        let around = place.around.iter().map(|(_, id)| number(id));
+        let holders = [part].into_iter().chain(around).collect::<Vec<_>>();
+        let holders = (holders.into_iter())
+            .filter_map(|number| Some((number, started(self.kept_view_at(number)?)?)))
             .collect::<Vec<_>>();
-        let kept = (self.rendered_frame.dispatch_tree.kept())
-            .cloned()
-            .collect::<Vec<_>>();
-        for id in kept {
-            let Some(state) = self.kept_view(&id) else {
+        let kept = (self.rendered_frame.dispatch_tree.kept()).collect::<Vec<_>>();
+        for number in kept {
+            let Some(state) = self.kept_view_at(number) else {
                 continue;
             };
             let Some((within, (prepaint_start, paint_start))) = started(state) else {
@@ -823,8 +823,8 @@ impl Window {
             }
             let holder = holders.iter().find(|(_, (around, _))| *around == within);
             match holder {
-                Some((holder, _)) if *holder == id => {
-                    if id != place.id {
+                Some((holder, _)) if *holder == number => {
+                    if number != part {
                         resized.prepaint(&mut prepaint.end);
                         resized.paint(&mut paint.end);
                     }
@@ -882,7 +882,8 @@ impl Window {
         let Some(state) = self.kept_view(&place.id) else {
             return;
         };
-        let accessed = state.accessed.clone();
+        let read_anew = state.accessed.difference(&place.accessed);
+        let read_anew = read_anew.copied().collect::<Vec<_>>();
         let mut inside = state.stands.as_ref().map(|stands| stands.groups.clone());
         let Some(part) = state.painted.clone() else {
             return;
@@ -891,7 +892,7 @@ impl Window {
             let Some(state) = self.kept_view(id) else {
                 return;
             };
-            state.accessed.extend(accessed.iter().copied());
+            state.accessed.extend(read_anew.iter().copied());
             if let Some(prepainted) = &mut state.prepainted {
                 prepainted.reach.takes_in(reach);
             }

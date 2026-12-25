@@ -31,6 +31,7 @@ use crate::{
 use crate::assets::frame_size;
 use crate::gestures::{GestureTuning, RecognizedTouchGesture, TouchGestureRecognizer};
 use crate::interactive::TouchEvent;
+use crate::numbered::{Number, Numbered};
 use crate::reel;
 use anyhow::{Context as _, Result, anyhow};
 use derive_more::{Deref, DerefMut};
@@ -1190,8 +1191,7 @@ pub(crate) struct DeferredDraw {
 pub(crate) struct Frame {
     pub(crate) focus: Option<FocusId>,
     pub(crate) window_active: bool,
-    pub(crate) element_states: FxHashMap<(GlobalElementId, TypeId), ElementStateBox>,
-    accessed_element_states: Vec<(GlobalElementId, TypeId)>,
+    accessed_element_states: Vec<Number>,
     pub(crate) mouse_listeners: Vec<Option<AnyMouseListener>>,
     pub(crate) dispatch_tree: DispatchTree,
     pub(crate) scene: Scene,
@@ -1296,7 +1296,6 @@ impl Frame {
         Frame {
             focus: None,
             window_active: false,
-            element_states: FxHashMap::default(),
             accessed_element_states: Vec::new(),
             mouse_listeners: Vec::new(),
             dispatch_tree,
@@ -1327,9 +1326,8 @@ impl Frame {
         }
     }
 
-    pub(crate) fn clear(&mut self) {
-        self.element_states.clear();
-        self.accessed_element_states.clear();
+    pub(crate) fn clear(&mut self, element_states: &mut ElementStates) {
+        element_states.cut(&mut self.accessed_element_states, 0);
         self.mouse_listeners.clear();
         self.dispatch_tree.clear();
         self.scene.clear();
@@ -1425,18 +1423,6 @@ impl Frame {
         self.focus
             .map(|focus_id| self.dispatch_tree.focus_path(focus_id))
             .unwrap_or_default()
-    }
-
-    pub(crate) fn finish(&mut self, prev_frame: &mut Self) {
-        for element_state_key in &self.accessed_element_states {
-            if let Some((element_state_key, element_state)) =
-                prev_frame.element_states.remove_entry(element_state_key)
-            {
-                self.element_states.insert(element_state_key, element_state);
-            }
-        }
-
-        self.scene.finish();
     }
 }
 
@@ -1803,6 +1789,7 @@ pub struct Window {
     pub(crate) image_cache_stack: Vec<AnyImageCache>,
     pub(crate) rendered_frame: Frame,
     pub(crate) next_frame: Frame,
+    pub(crate) element_states: ElementStates,
     next_hitbox_id: HitboxId,
     native_views: Vec<std::rc::Weak<NativeViewState>>,
     next_native_view_id: u64,
@@ -2134,6 +2121,9 @@ struct PendingInput {
     focus: Option<FocusId>,
     timeout: Option<PendingInputTimeout>,
 }
+
+/// What the elements of a window keep from one drawing to the next.
+pub(crate) type ElementStates = Numbered<(GlobalElementId, TypeId), Option<ElementStateBox>>;
 
 pub(crate) struct ElementStateBox {
     pub(crate) inner: Box<dyn Any>,
@@ -3065,6 +3055,7 @@ impl Window {
             keyboard: Keyboard::default(),
             rendered_frame: Frame::new(DispatchTree::new(cx.keymap.clone(), cx.actions.clone())),
             next_frame: Frame::new(DispatchTree::new(cx.keymap.clone(), cx.actions.clone())),
+            element_states: ElementStates::default(),
             next_frame_callbacks,
             next_hitbox_id: HitboxId(0),
             native_views: Vec::new(),
@@ -4701,6 +4692,7 @@ impl Window {
             self.reuse.read_unkept = cx.entities.take_accessed_unkept();
         }
         self.reuse.laid_aside = None;
+        self.element_states.sweep(|_| false);
         #[cfg(any(test, feature = "test-support"))]
         self.rendered_frame.scene.settle();
         self.dirty_views.clear();
@@ -4826,9 +4818,9 @@ impl Window {
         self.layout_engine.as_mut().unwrap().clear();
         self.text_system().finish_frame();
         GroupHitboxes::forget_reads(cx);
-        self.next_frame.finish(&mut self.rendered_frame);
+        self.next_frame.scene.finish();
         mem::swap(&mut self.rendered_frame, &mut self.next_frame);
-        self.next_frame.clear();
+        self.next_frame.clear(&mut self.element_states);
         self.image_atlas_cache.finish_frame(
             self.sprite_atlas.as_ref(),
             &self.rendered_frame.painted_images,
@@ -5330,11 +5322,10 @@ impl Window {
                 .iter_mut()
                 .map(|request| request.take()),
         );
-        self.next_frame.accessed_element_states.extend(
-            self.rendered_frame.accessed_element_states[range.start.accessed_element_states_index
-                ..range.end.accessed_element_states_index]
-                .iter()
-                .map(|(id, type_id)| (id.clone(), *type_id)),
+        self.element_states.record(
+            &mut self.next_frame.accessed_element_states,
+            &self.rendered_frame.accessed_element_states[range.start.accessed_element_states_index
+                ..range.end.accessed_element_states_index],
         );
         self.text_system
             .reuse_layouts(range.start.line_layout_index..range.end.line_layout_index);
@@ -5430,11 +5421,10 @@ impl Window {
                 .iter_mut()
                 .map(|listener| listener.take()),
         );
-        self.next_frame.accessed_element_states.extend(
-            self.rendered_frame.accessed_element_states[range.start.accessed_element_states_index
-                ..range.end.accessed_element_states_index]
-                .iter()
-                .map(|(id, type_id)| (id.clone(), *type_id)),
+        self.element_states.record(
+            &mut self.next_frame.accessed_element_states,
+            &self.rendered_frame.accessed_element_states[range.start.accessed_element_states_index
+                ..range.end.accessed_element_states_index],
         );
         self.next_frame.tab_stops.replay(
             &self.rendered_frame.tab_stops.insertion_history
@@ -5660,9 +5650,10 @@ impl Window {
             self.next_frame
                 .dispatch_tree
                 .truncate(index.dispatch_tree_index);
-            self.next_frame
-                .accessed_element_states
-                .truncate(index.accessed_element_states_index);
+            self.element_states.cut(
+                &mut self.next_frame.accessed_element_states,
+                index.accessed_element_states_index,
+            );
             self.text_system.truncate_layouts(index.line_layout_index);
         }
         result
@@ -5808,7 +5799,7 @@ impl Window {
     {
         self.invalidator.debug_assert_paint_or_prepaint();
 
-        let (key, state) = self.take_element_state(global_id, TypeId::of::<S>());
+        let (number, state) = self.take_element_state(global_id, TypeId::of::<S>());
 
         if let Some(any) = state {
             let ElementStateBox {
@@ -5845,7 +5836,7 @@ impl Window {
             let (result, state) = f(Some(state), self);
             state_box.replace(state);
             self.insert_element_state(
-                key,
+                number,
                 ElementStateBox {
                     inner: state_box,
                     #[cfg(debug_assertions)]
@@ -5856,7 +5847,7 @@ impl Window {
         } else {
             let (result, state) = f(None, self);
             self.insert_element_state(
-                key,
+                number,
                 ElementStateBox {
                     inner: Box::new(Some(state)),
                     #[cfg(debug_assertions)]
@@ -9139,29 +9130,31 @@ impl Window {
         let _ = self.dispatch_event(event, cx);
     }
 
+    /// The number an element's state is kept under, whether or not it has put any there yet.
+    fn number_of_state(&mut self, global_id: &GlobalElementId, state_type: TypeId) -> Number {
+        let key = (global_id.clone(), state_type);
+        let number = self.element_states.number(&key);
+        number.unwrap_or_else(|| self.element_states.add(key, None))
+    }
+
     #[inline(never)]
     fn take_element_state(
         &mut self,
         global_id: &GlobalElementId,
         state_type: TypeId,
-    ) -> ((GlobalElementId, TypeId), Option<ElementStateBox>) {
-        let key = (global_id.clone(), state_type);
-        self.next_frame.accessed_element_states.push(key.clone());
-        let state = self
-            .next_frame
-            .element_states
-            .remove(&key)
-            .or_else(|| self.rendered_frame.element_states.remove(&key));
-        (key, state)
+    ) -> (Number, Option<ElementStateBox>) {
+        let number = self.number_of_state(global_id, state_type);
+        self.element_states
+            .record(&mut self.next_frame.accessed_element_states, &[number]);
+        let state = self.element_states.get_mut(number).and_then(Option::take);
+        (number, state)
     }
 
     #[inline(never)]
-    fn insert_element_state(
-        &mut self,
-        key: (GlobalElementId, TypeId),
-        state: ElementStateBox,
-    ) -> Option<ElementStateBox> {
-        self.next_frame.element_states.insert(key, state)
+    fn insert_element_state(&mut self, number: Number, state: ElementStateBox) {
+        if let Some(kept) = self.element_states.get_mut(number) {
+            *kept = Some(state);
+        }
     }
 
     #[inline(never)]

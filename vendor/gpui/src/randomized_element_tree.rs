@@ -3049,7 +3049,6 @@ mod tests {
                 quads: scene.quads.iter().map(QuadSnapshot::from).collect(),
                 other_primitives,
                 element_ids: window
-                    .rendered_frame
                     .element_states
                     .keys()
                     .filter_map(|(global_id, _)| {

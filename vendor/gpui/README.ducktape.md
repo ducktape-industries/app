@@ -488,6 +488,11 @@ Published sources and the Apache-2.0 license retained.
     frame. One found not to fit only later renders again there, with all that was prepainted in it. The
     measured nodes asked for a size as it was laid out stay marked until the draw ends (`asked_again`), as
     their elements hold that answer and no longer what the last frame shows of them.
+  - What a part costs goes by what it draws, not by what the window keeps. Each element's state and each
+    line of text that was laid out is under a number (`numbered.rs`), and a frame's records name it by that.
+    So what is taken as it was is named again by a count, with no look at its path or its text, and what no
+    record names any more goes as the draw ends. The published crate has a map of each for either frame, and
+    moves what is used from one to the other, which hashes the key of everything in sight on each draw.
   - A part is drawn with nothing around it on the stack either. A value one element sets for those in
     it goes through `Window::provide` and is read by `Window::provided`, which a part drawn alone still
     finds; a thread-local or a global set while children draw is gone by then.
@@ -525,12 +530,13 @@ Published sources and the Apache-2.0 license retained.
     `Window::unlike_drawn_whole` what the window has other than when all of it is drawn at that moment.
 
   Files: `src/window/alone.rs`, `src/window/asks.rs`, `src/window/moves.rs`, `src/window/unlike.rs`,
-  `src/window/reuse.rs`, `src/window/a11y.rs`, `src/window/a11y/debug.rs`, `src/window.rs`, `src/view.rs`,
-  `src/elements/part.rs`, `src/elements/mod.rs`, `src/scene.rs`, `src/key_dispatch.rs`,
-  `src/tab_stop.rs`, `src/taffy.rs`, `src/taffy/kept.rs`, `src/text_system.rs`,
-  `src/text_system/line_layout.rs`, `src/style.rs`, `src/app.rs`, `src/app/context.rs`,
-  `src/platform.rs`, `src/platform/test/window.rs`, `src/app/test_context.rs`, `src/elements/svg.rs`,
-  `src/profiler.rs`, `src/profiler/journal.rs`, `Cargo.toml`, `examples/svg_animation.rs`.
+  `src/numbered.rs`, `src/randomized_element_tree.rs`, `src/window/reuse.rs`, `src/window/a11y.rs`,
+  `src/window/a11y/debug.rs`, `src/window.rs`, `src/view.rs`, `src/elements/part.rs`,
+  `src/elements/mod.rs`, `src/scene.rs`, `src/key_dispatch.rs`, `src/tab_stop.rs`, `src/taffy.rs`,
+  `src/taffy/kept.rs`, `src/text_system.rs`, `src/text_system/line_layout.rs`, `src/style.rs`,
+  `src/app.rs`, `src/app/context.rs`, `src/platform.rs`, `src/platform/test/window.rs`,
+  `src/app/test_context.rs`, `src/elements/svg.rs`, `src/profiler.rs`, `src/profiler/journal.rs`,
+  `Cargo.toml`, `examples/svg_animation.rs`.
   Tests: `crates/host/src/render/tests/alone.rs`:
   `a_mark_that_moves_shows_its_own_place_and_no_more`,
   `a_row_that_comes_or_changes_shows_its_own_place_on_its_way`,

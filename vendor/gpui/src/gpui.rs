@@ -43,6 +43,7 @@ mod inspector;
 mod interactive;
 mod key_dispatch;
 mod keymap;
+mod numbered;
 mod path_builder;
 mod path_winding;
 mod platform;

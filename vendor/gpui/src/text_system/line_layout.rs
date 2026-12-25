@@ -1,5 +1,9 @@
-use crate::{FontId, GlyphId, Pixels, PlatformTextSystem, Point, SharedString, Size, point, px};
-use gpui_util::collections::{FxHashMap, FxHashSet};
+use crate::{
+    FontId, GlyphId, Pixels, PlatformTextSystem, Point, SharedString, Size,
+    numbered::{Number, Numbered},
+    point, px,
+};
+use gpui_util::collections::FxHashSet;
 use itertools::Itertools;
 use smallvec::SmallVec;
 use std::{
@@ -653,34 +657,6 @@ impl WrappedLineLayout {
     }
 }
 
-/// Moves the layouts in `unused` that are held outside the cache into `cache`, and drops
-/// the rest. The two never share a key, so only the smaller map's entries are moved.
-fn keep_held_layouts<V>(
-    cache: &mut FxHashMap<Arc<CacheKey>, Arc<V>>,
-    unused: &mut FxHashMap<Arc<CacheKey>, Arc<V>>,
-) {
-    unused.retain(|_, layout| Arc::strong_count(layout) > 1);
-    if unused.len() > cache.len() {
-        std::mem::swap(cache, unused);
-    }
-    cache.extend(unused.drain());
-}
-
-/// Notes at `range` of what a frame `used` what a part drawn alone used in its place, and drops
-/// the layouts that were used there alone.
-fn graft_used<V>(
-    cache: &mut FxHashMap<Arc<CacheKey>, Arc<V>>,
-    used: &mut Vec<Arc<CacheKey>>,
-    range: Range<usize>,
-    grafted: &[Arc<CacheKey>],
-) {
-    for key in used.splice(range, grafted.iter().cloned()) {
-        if (cache.get(&key)).is_some_and(|layout| Arc::strong_count(layout) == 1) {
-            cache.remove(&key);
-        }
-    }
-}
-
 /// What a part of a frame was at, and what the part drawn alone in its place is at in its own.
 pub(crate) struct Graft<T> {
     pub was: Range<T>,
@@ -705,16 +681,47 @@ struct WrapScratch {
 
 #[derive(Default)]
 struct LineLayoutCacheState {
-    previous_frame: FrameCache,
-    current_frame: FrameCache,
+    lines: Layouts<LineLayout>,
+    wrapped_lines: Layouts<WrappedLineLayout>,
+    previous_frame: UsedLayouts,
+    current_frame: UsedLayouts,
 }
 
+type Layouts<V> = Numbered<Arc<CacheKey>, Arc<V>>;
+
 #[derive(Default)]
-struct FrameCache {
-    lines: FxHashMap<Arc<CacheKey>, Arc<LineLayout>>,
-    wrapped_lines: FxHashMap<Arc<CacheKey>, Arc<WrappedLineLayout>>,
-    used_lines: Vec<Arc<CacheKey>>,
-    used_wrapped_lines: Vec<Arc<CacheKey>>,
+struct UsedLayouts {
+    lines: Vec<Number>,
+    wrapped_lines: Vec<Number>,
+}
+
+impl LineLayoutCacheState {
+    /// Drops the layouts no frame uses, but for those that text which kept its measurement holds: it
+    /// is not shaped again. Wrapped lines go first, since they hold their unwrapped lines.
+    fn sweep(&mut self) {
+        self.wrapped_lines
+            .sweep(|layout| Arc::strong_count(layout) > 1);
+        self.lines.sweep(|layout| Arc::strong_count(layout) > 1);
+    }
+
+    fn use_line(&mut self, key: &dyn AsCacheKeyRef) -> Option<Arc<LineLayout>> {
+        let number = self.lines.number(key)?;
+        self.lines.record(&mut self.current_frame.lines, &[number]);
+        self.lines.get(number).cloned()
+    }
+
+    fn use_wrapped_line(&mut self, key: &dyn AsCacheKeyRef) -> Option<Arc<WrappedLineLayout>> {
+        let number = self.wrapped_lines.number(key)?;
+        self.wrapped_lines
+            .record(&mut self.current_frame.wrapped_lines, &[number]);
+        self.wrapped_lines.get(number).cloned()
+    }
+
+    fn give_up_current(&mut self) {
+        self.lines.cut(&mut self.current_frame.lines, 0);
+        self.wrapped_lines
+            .cut(&mut self.current_frame.wrapped_lines, 0);
+    }
 }
 
 #[derive(Clone, Default, PartialEq)]
@@ -763,8 +770,8 @@ impl LineLayoutCache {
         let frame = &state.current_frame;
         LineLayoutIndex {
             font_generation,
-            lines_index: frame.used_lines.len(),
-            wrapped_lines_index: frame.used_wrapped_lines.len(),
+            lines_index: frame.lines.len(),
+            wrapped_lines_index: frame.wrapped_lines.len(),
         }
     }
 
@@ -775,27 +782,21 @@ impl LineLayoutCache {
         {
             return;
         }
-        let mut state = self.state.borrow_mut();
         let LineLayoutCacheState {
+            lines,
+            wrapped_lines,
             previous_frame,
             current_frame,
-        } = &mut *state;
-
-        for key in &previous_frame.used_lines[range.start.lines_index..range.end.lines_index] {
-            if let Some((key, line)) = previous_frame.lines.remove_entry(key) {
-                current_frame.lines.insert(key, line);
-            }
-            current_frame.used_lines.push(key.clone());
-        }
-
-        for key in &previous_frame.used_wrapped_lines
-            [range.start.wrapped_lines_index..range.end.wrapped_lines_index]
-        {
-            if let Some((key, line)) = previous_frame.wrapped_lines.remove_entry(key) {
-                current_frame.wrapped_lines.insert(key, line);
-            }
-            current_frame.used_wrapped_lines.push(key.clone());
-        }
+        } = &mut *self.state.borrow_mut();
+        lines.record(
+            &mut current_frame.lines,
+            &previous_frame.lines[range.start.lines_index..range.end.lines_index],
+        );
+        wrapped_lines.record(
+            &mut current_frame.wrapped_lines,
+            &previous_frame.wrapped_lines
+                [range.start.wrapped_lines_index..range.end.wrapped_lines_index],
+        );
     }
 
     pub fn truncate_layouts(&self, index: LineLayoutIndex) {
@@ -803,79 +804,54 @@ impl LineLayoutCache {
         if index.font_generation != font_generation {
             return;
         }
-        let mut state = self.state.borrow_mut();
-        let current_frame = &mut state.current_frame;
-        current_frame.used_lines.truncate(index.lines_index);
-        current_frame
-            .used_wrapped_lines
-            .truncate(index.wrapped_lines_index);
+        let LineLayoutCacheState {
+            lines,
+            wrapped_lines,
+            current_frame,
+            ..
+        } = &mut *self.state.borrow_mut();
+        lines.cut(&mut current_frame.lines, index.lines_index);
+        wrapped_lines.cut(&mut current_frame.wrapped_lines, index.wrapped_lines_index);
     }
 
     pub fn finish_frame(&self) {
         let _font_generation = self.clear_if_font_generation_changed();
-        let LineLayoutCacheState {
-            previous_frame,
-            current_frame,
-        } = &mut *self.state.borrow_mut();
-        std::mem::swap(previous_frame, current_frame);
-        // Text that kept its measurement isn't shaped again, so the layouts it holds must
-        // stay cached. Wrapped lines go first, since they hold their unwrapped lines.
-        keep_held_layouts(
-            &mut previous_frame.wrapped_lines,
-            &mut current_frame.wrapped_lines,
-        );
-        keep_held_layouts(&mut previous_frame.lines, &mut current_frame.lines);
-        current_frame.used_lines.clear();
-        current_frame.used_wrapped_lines.clear();
+        let state = &mut *self.state.borrow_mut();
+        std::mem::swap(&mut state.previous_frame, &mut state.current_frame);
+        state.give_up_current();
+        state.sweep();
     }
 
     /// Puts the layouts used since the last frame in it, each of `grafts` in the place of what the
     /// frame used at its range, the later one first. What nothing uses or holds any more goes.
     pub fn graft_layouts(&self, grafts: [Graft<LineLayoutIndex>; 2]) {
         let _font_generation = self.clear_if_font_generation_changed();
-        let LineLayoutCacheState {
-            previous_frame,
-            current_frame,
-        } = &mut *self.state.borrow_mut();
+        let state = &mut *self.state.borrow_mut();
         for Graft { was, is } in grafts {
-            graft_used(
-                &mut previous_frame.wrapped_lines,
-                &mut previous_frame.used_wrapped_lines,
+            state.wrapped_lines.graft(
+                &mut state.previous_frame.wrapped_lines,
                 was.start.wrapped_lines_index..was.end.wrapped_lines_index,
-                &current_frame.used_wrapped_lines
+                &state.current_frame.wrapped_lines
                     [is.start.wrapped_lines_index..is.end.wrapped_lines_index],
             );
-            graft_used(
-                &mut previous_frame.lines,
-                &mut previous_frame.used_lines,
+            state.lines.graft(
+                &mut state.previous_frame.lines,
                 was.start.lines_index..was.end.lines_index,
-                &current_frame.used_lines[is.start.lines_index..is.end.lines_index],
+                &state.current_frame.lines[is.start.lines_index..is.end.lines_index],
             );
         }
-        self.keep_unused(previous_frame, current_frame);
+        state.give_up_current();
+        state.sweep();
     }
 
-    /// Gives the last frame back what was taken of it since.
+    /// Gives up what was used since the last frame.
     pub fn take_back_layouts(&self) {
-        let LineLayoutCacheState {
-            previous_frame,
-            current_frame,
-        } = &mut *self.state.borrow_mut();
-        self.keep_unused(previous_frame, current_frame);
-    }
-
-    fn keep_unused(&self, previous_frame: &mut FrameCache, current_frame: &mut FrameCache) {
-        previous_frame.lines.extend(current_frame.lines.drain());
-        previous_frame
-            .wrapped_lines
-            .extend(current_frame.wrapped_lines.drain());
-        current_frame.used_lines.clear();
-        current_frame.used_wrapped_lines.clear();
+        self.state.borrow_mut().give_up_current();
     }
 
     #[cfg(test)]
     pub(crate) fn last_frame_wrapped_line_count(&self) -> usize {
-        self.state.borrow().previous_frame.used_wrapped_lines.len()
+        self.state.borrow().previous_frame.wrapped_lines.len()
     }
 
     pub fn layout_wrapped_line<Text>(
@@ -900,23 +876,10 @@ impl LineLayoutCache {
             force_width: None,
         } as &dyn AsCacheKeyRef;
 
-        let state = self.state.borrow();
-        if let Some(layout) = state.current_frame.wrapped_lines.get(key) {
-            return layout.clone();
-        }
-        drop(state);
-
-        let mut state = self.state.borrow_mut();
-        let previous_frame_entry = state.previous_frame.wrapped_lines.remove_entry(key);
-        if let Some((key, layout)) = previous_frame_entry {
-            state
-                .current_frame
-                .wrapped_lines
-                .insert(key.clone(), layout.clone());
-            state.current_frame.used_wrapped_lines.push(key);
+        let kept = self.state.borrow_mut().use_wrapped_line(key);
+        if let Some(layout) = kept {
             layout
         } else {
-            drop(state);
             let text = SharedString::from(text);
             let unwrapped_layout = self.layout_line::<&SharedString>(&text, font_size, runs, None);
             let wrap_boundaries = if let Some(wrap_width) = wrap_width {
@@ -943,12 +906,11 @@ impl LineLayoutCache {
                 force_width: None,
             });
 
-            let mut state = self.state.borrow_mut();
+            let state = &mut *self.state.borrow_mut();
+            let number = state.wrapped_lines.add(key, layout.clone());
             state
-                .current_frame
                 .wrapped_lines
-                .insert(key.clone(), layout.clone());
-            state.current_frame.used_wrapped_lines.push(key);
+                .record(&mut state.current_frame.wrapped_lines, &[number]);
 
             layout
         }
@@ -975,20 +937,8 @@ impl LineLayoutCache {
             force_width,
         } as &dyn AsCacheKeyRef;
 
-        let state = self.state.borrow();
-        if let Some(layout) = state.current_frame.lines.get(key) {
-            return layout.clone();
-        }
-        drop(state);
-
-        let mut state = self.state.borrow_mut();
-        let LineLayoutCacheState {
-            previous_frame,
-            current_frame,
-        } = &mut *state;
-        if let Some((key, layout)) = previous_frame.lines.remove_entry(key) {
-            current_frame.lines.insert(key.clone(), layout.clone());
-            current_frame.used_lines.push(key);
+        let state = &mut *self.state.borrow_mut();
+        if let Some(layout) = state.use_line(key) {
             layout
         } else {
             let text = SharedString::from(text);
@@ -1009,8 +959,10 @@ impl LineLayoutCache {
                 force_width,
             });
             let layout = Arc::new(layout);
-            current_frame.lines.insert(key.clone(), layout.clone());
-            current_frame.used_lines.push(key);
+            let number = state.lines.add(key, layout.clone());
+            state
+                .lines
+                .record(&mut state.current_frame.lines, &[number]);
             layout
         }
     }
@@ -1165,7 +1117,7 @@ mod tests {
 
         text_system.shape_line(text.clone(), px(14.), &runs, None);
         let state = text_system.line_layout_cache.state.borrow();
-        let (key, _) = state.current_frame.lines.iter().next().unwrap();
+        let key = state.lines.keys().next().unwrap();
         assert_eq!(key.text.as_ptr(), text.as_ptr());
     }
 

@@ -14,9 +14,10 @@ use crate::{
     Point, ScaledPixels, ScrollEvent, ScrollTargetId, SharedString, Size, TextStyle, TouchEvent,
     TransformationMatrix,
     key_dispatch::Clip,
+    numbered::Number,
     px,
     taffy::{KeptLayout, LaidAt, LaidWithin, LayingOut, LayoutScopes},
-    view::LaidOutView,
+    view::{LaidOutView, ViewElementState},
 };
 use gpui_util::collections::{FxHashMap, FxHashSet};
 use std::{
@@ -576,7 +577,8 @@ impl Window {
 
     /// Says that the view now prepainted keeps its drawing in the element state at `id`.
     pub(crate) fn keeps_drawing(&mut self, id: &GlobalElementId) {
-        self.next_frame.dispatch_tree.set_kept(id.clone());
+        let state = self.number_of_state(id, TypeId::of::<Box<ViewElementState>>());
+        (self.next_frame.dispatch_tree).set_kept(id.clone(), state);
     }
 
     pub(super) fn begin_reuse(&mut self, cx: &App) {
@@ -1452,10 +1454,13 @@ impl Window {
     /// The state of an element, looked at without its being drawn.
     pub(crate) fn element_state_mut<S: 'static>(&mut self, id: &GlobalElementId) -> Option<&mut S> {
         let key = (id.clone(), TypeId::of::<S>());
-        let state = match self.next_frame.element_states.get_mut(&key) {
-            Some(state) => state,
-            None => self.rendered_frame.element_states.get_mut(&key)?,
-        };
+        let number = self.element_states.number(&key)?;
+        self.element_state_at(number)
+    }
+
+    /// The state kept under `number`, looked at without its element's being drawn.
+    pub(super) fn element_state_at<S: 'static>(&mut self, number: Number) -> Option<&mut S> {
+        let state = self.element_states.get_mut(number)?.as_mut()?;
         state.inner.downcast_mut::<Option<S>>()?.as_mut()
     }
 
@@ -1499,10 +1504,7 @@ impl Window {
 
     /// The element states a view used at its layout, but for those of the cached views in it, which
     /// answer for their own.
-    pub(crate) fn end_layout_states(
-        &mut self,
-        began: LayoutStates,
-    ) -> Vec<(GlobalElementId, TypeId)> {
+    pub(crate) fn end_layout_states(&mut self, began: LayoutStates) -> Vec<Number> {
         let used = &self.next_frame.accessed_element_states;
         let mut own = Vec::new();
         let mut from = began.from;
@@ -1517,8 +1519,9 @@ impl Window {
 
     /// Counts the element states a view used at its layout among its records, which hold only what
     /// comes at its prepaint.
-    pub(crate) fn hold_element_states(&mut self, states: Vec<(GlobalElementId, TypeId)>) {
-        self.next_frame.accessed_element_states.extend(states);
+    pub(crate) fn hold_element_states(&mut self, states: Vec<Number>) {
+        self.element_states
+            .record(&mut self.next_frame.accessed_element_states, &states);
     }
 }
 

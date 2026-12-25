@@ -138,7 +138,7 @@ impl Window {
             met: met.collect(),
             told: self.a11y.told(&frame.hitboxes),
             counts: [
-                ("element states", frame.element_states.len()),
+                ("element states", self.element_states.len()),
                 ("mouse listeners", frame.mouse_listeners.len()),
                 ("nodes", frame.dispatch_tree.len()),
                 ("input handlers", frame.input_handlers.len()),
