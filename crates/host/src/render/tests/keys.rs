@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 const NEAR: u32 = 7;
 
-fn acts(node: &mut wire::Node) -> &mut wire::Interactivity {
+pub(super) fn acts(node: &mut wire::Node) -> &mut wire::Interactivity {
     let wire::Node::Container(view_wire::ContainerNode { interactivity, .. }) = node else {
         unreachable!()
     };
@@ -153,6 +153,48 @@ fn a_row_drawn_before_the_field_that_walks_it_is_heard_too(cx: &mut gpui_kit::Te
     shown.focus(&["page", "people"]);
     let told = told_to_a_reader(&mut shown.native);
     assert_eq!(told.focused().unwrap()["label"], "Ada");
+}
+
+#[gpui_kit::test]
+fn a_press_in_a_field_leaves_the_page_where_it_is_until_another_row_is_marked(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let tall = |key: &str, height: f32| {
+        let style = div().h(px(height)).flex_none().style().clone();
+        container_with_style(key, style, [])
+    };
+    let page = |active: usize| {
+        let rows = ["Ada", "Bea"].iter().enumerate();
+        let rows = rows.map(|(at, name)| {
+            let mut marked = row(name, at == active, [tall("words", 40.)]);
+            acts(&mut marked).aria.selected = None;
+            marked
+        });
+        let mut style = div().size_full().flex().flex_col();
+        style.style().overflow.y = Some(gpui_kit::Overflow::Scroll);
+        let field = walking(input("Who", false, false));
+        let shows = [field, tall("between", 600.), list(rows)];
+        container_with_style("page", style.style().clone(), shows)
+    };
+    let scrolled = |shown: &Shown| {
+        let tree = shown.tree.read_with(&shown.native, |tree, _| {
+            tree.scrolled_for_test(&[named_id("page")])
+        });
+        tree.unwrap()
+    };
+    let mut shown = Shown::new(page(0), cx);
+    assert_eq!(scrolled(&shown), 0.);
+    let on_the_field = gpui_kit::point(px(10.), px(10.));
+    (shown.native).simulate_click(on_the_field, gpui_kit::Modifiers::none());
+    shown.drawn();
+    let told = told_to_a_reader(&mut shown.native);
+    assert_eq!(told.focused().unwrap()["label"], "Ada", "the field walks");
+    assert_eq!(scrolled(&shown), 0., "the press moves nothing");
+    shown.native.simulate_keystrokes("a");
+    shown.drawn();
+    assert_eq!(scrolled(&shown), 0., "no other row is marked yet");
+    shown.becomes(page(1));
+    assert!(scrolled(&shown) < -300., "Bea is brought into sight");
 }
 
 #[gpui_kit::test]

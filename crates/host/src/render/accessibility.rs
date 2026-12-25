@@ -290,9 +290,19 @@ impl ViewTree {
             .max_by_key(|composite| composite.at.len())
     }
 
-    pub(super) fn claim_is_shown(&self, window: &Window) -> bool {
-        self.composite_around()
-            .is_none_or(|composite| !composite.along_a_line || composite.handle.is_focused(window))
+    pub(super) fn claim_is_shown(&self, aria: &wire::Aria, window: &Window, cx: &App) -> bool {
+        if self.claim(window, cx).is_some() {
+            return true;
+        }
+        let Some(list) = self.composite_around() else {
+            return true;
+        };
+        let current = aria.current;
+        let is_current = current.is_some_and(|it| it != gpui_kit::accesskit::AriaCurrent::False);
+        let is_picked = aria.selected == Some(true) || is_current;
+        let scroller = self.nearest_above(&self.authored_path, self.layer_from);
+        let scrolls_itself = scroller.is_some_and(|(at, _)| at.starts_with(&list.at));
+        !list.along_a_line && (is_picked || scrolls_itself)
     }
 }
 
@@ -410,20 +420,14 @@ impl ViewTree {
         if let Some(value) = aria.orientation {
             element = element.aria_orientation(value);
         }
-        if aria.active_descendant {
-            if let Some(claim) = self.claim(window, cx) {
-                element = match claim {
-                    keys::Claim::List => element.aria_active_descendant(),
-                    keys::Claim::Field(field) => element.aria_active_descendant_of(&field),
-                };
-                #[cfg(test)]
-                self.claimed.push(self.authored_path.clone());
-            }
-            let is_brought = node.identity().is_some() && self.claim_is_shown(window);
-            if is_brought {
-                let path = self.authored_path.clone();
-                self.owned().claims.insert(path);
-            }
+        let claim = aria.active_descendant.then(|| self.claim(window, cx));
+        if let Some(claim) = claim.flatten() {
+            element = match claim {
+                keys::Claim::List => element.aria_active_descendant(),
+                keys::Claim::Field(field) => element.aria_active_descendant_of(&field),
+            };
+            #[cfg(test)]
+            self.claimed.push(self.authored_path.clone());
         }
         element = crate::a11y::Patch {
             live: aria.live,

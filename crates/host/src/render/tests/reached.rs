@@ -1,5 +1,7 @@
 //! What the keyboard reaches: brought into sight as the keys come to it, and moved by them (AX-132).
+use super::keys::acts;
 use super::*;
+use gpui_kit::Role;
 
 fn stop(key: &str, height: f32) -> wire::Node {
     let mut node = button(key, key);
@@ -129,6 +131,167 @@ fn a_press_moves_nothing(cx: &mut gpui_kit::TestAppContext) {
     assert_eq!(shown.scrolled(&["page"]), Some(0.));
     shown.a_key("a");
     assert_eq!(shown.scrolled(&["page"]), Some(0.), "a key pressed on it");
+}
+
+fn listed(name: &str, mark: u32, picked: Option<u32>) -> wire::Node {
+    let rows = (0..12).map(|at| {
+        let mut row = words(&format!("{name} {at}"), 40.);
+        let acts = acts(&mut row);
+        acts.role = Some(Role::ListBoxOption);
+        acts.on_click = Some(at);
+        acts.aria.label = Some(format!("{name} {at}").into());
+        acts.aria.selected = Some(picked == Some(at));
+        acts.aria.active_descendant = at == mark;
+        row
+    });
+    let mut style = div().w_full().flex().flex_col().flex_none();
+    let mut list = container_with_style(name, style.style().clone(), rows);
+    let acts = acts(&mut list);
+    acts.role = Some(Role::ListBox);
+    acts.aria.label = Some(name.to_owned().into());
+    acts.focusable = true;
+    acts.tab_stop = Some(true);
+    list
+}
+
+#[gpui_kit::test]
+fn a_page_of_two_lists_opens_at_its_top_and_goes_to_the_one_a_key_reaches(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let lists = vec![listed("ours", 0, None), listed("theirs", 0, None)];
+    let mut shown = Shown::new(scroller("page", lists), cx);
+    let page = ["page"];
+    assert_eq!(shown.scrolled(&page), Some(0.), "nobody is in either");
+    shown.a_key("a");
+    shown.focus(&["page", "theirs"]);
+    assert_eq!(
+        shown.scrolled(&page),
+        Some(-120.),
+        "its first row, 480..520"
+    );
+    shown.focus(&["page", "ours"]);
+    assert_eq!(shown.scrolled(&page), Some(0.), "and back");
+}
+
+#[gpui_kit::test]
+fn a_page_opens_at_the_picked_row_of_a_list_it_scrolls(cx: &mut gpui_kit::TestAppContext) {
+    let lists = vec![listed("ours", 0, None), listed("theirs", 3, Some(3))];
+    let shown = Shown::new(scroller("page", lists), cx);
+    assert_eq!(shown.scrolled(&["page"]), Some(-240.), "the row, 600..640");
+}
+
+#[gpui_kit::test]
+fn a_row_pressed_far_from_the_marked_one_stays_under_the_pointer(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let lists = |mark: u32| {
+        let lists = vec![listed("ours", mark, None), listed("theirs", 0, None)];
+        scroller("page", lists)
+    };
+    let mut shown = Shown::new(lists(0), cx);
+    let (events, _subscription) = emitted(&shown.tree, &mut shown.native);
+    let on_the_eleventh = point(px(50.), px(120.));
+    shown.native.simulate_event(gpui_kit::ScrollEvent {
+        position: on_the_eleventh,
+        delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-300.))),
+        ..Default::default()
+    });
+    shown.draws();
+    let page = ["page"];
+    assert_eq!(shown.scrolled(&page), Some(-300.));
+    let (left, none) = (gpui_kit::MouseButton::Left, gpui_kit::Modifiers::none());
+    (shown.native).simulate_mouse_down(on_the_eleventh, left, none);
+    shown.draws();
+    let holder = shown.native.update(|window, cx| {
+        let tree = shown.tree.read(cx);
+        keys_at(tree, window)
+    });
+    assert_eq!(holder.as_deref(), Some("page/ours"));
+    assert_eq!(shown.scrolled(&page), Some(-300.), "the press");
+    (shown.native).simulate_mouse_up(on_the_eleventh, left, none);
+    shown.draws();
+    assert_eq!(shown.scrolled(&page), Some(-300.), "and its release");
+    let pressed = |event: &wire::Event| match event {
+        wire::Event::Click { handler, .. } => Some(*handler),
+        _ => None,
+    };
+    let pressed: Vec<_> = events.borrow().iter().filter_map(pressed).collect();
+    assert_eq!(pressed, [10]);
+    shown.a_key("a");
+    assert_eq!(shown.scrolled(&page), Some(-300.), "no other row is marked");
+    (shown.tree).update(&mut shown.native, |tree, cx| {
+        tree.replace(lists(1), &[], cx)
+    });
+    shown.draws();
+    assert_eq!(shown.scrolled(&page), Some(-40.), "the arrow's row, 40..80");
+}
+
+fn page_over_a_line() -> wire::Node {
+    let places = (0..3).map(|n| {
+        let mut place = container_with_style(
+            &format!("place-{n}"),
+            div().size(px(40.)).flex_shrink_0().style().clone(),
+            [],
+        );
+        if let wire::Node::Container(view_wire::ContainerNode { interactivity, .. }) = &mut place {
+            let interactivity = interactivity.get_or_insert_default();
+            interactivity.role = Some(gpui_kit::Role::ListBoxOption);
+            interactivity.aria.label = Some(format!("Place {n}").into());
+            interactivity.aria.selected = Some(n == 2);
+            interactivity.aria.active_descendant = n == 2;
+        }
+        place
+    });
+    let style = div().flex().flex_shrink_0().style().clone();
+    let mut line = container_with_style("line", style, places);
+    if let wire::Node::Container(view_wire::ContainerNode { interactivity, .. }) = &mut line {
+        let interactivity = interactivity.get_or_insert_default();
+        interactivity.role = Some(gpui_kit::Role::ListBox);
+        interactivity.aria.label = Some("Places".into());
+        interactivity.aria.orientation = Some(gpui_kit::accesskit::Orientation::Horizontal);
+        interactivity.focusable = true;
+        interactivity.tab_stop = Some(true);
+    }
+    let above = div().h(px(300.)).flex_shrink_0().style().clone();
+    let mut style = div()
+        .flex()
+        .flex_col()
+        .w(px(200.))
+        .h(px(100.))
+        .style()
+        .clone();
+    style.overflow.y = Some(gpui_kit::Overflow::Scroll);
+    container_with_style(
+        "page",
+        style,
+        [container_with_style("above", above, []), line],
+    )
+}
+
+#[gpui_kit::test]
+fn a_page_goes_to_a_place_along_a_line_only_once_a_key_brings_the_keys_to_the_line(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let mut shown = Shown::new(page_over_a_line(), cx);
+    let (page, line) = (["page"], ["page", "line"]);
+    assert_eq!(shown.scrolled(&page), Some(0.), "it opens at its top");
+    shown.a_pointer();
+    shown.focus(&line);
+    assert_eq!(shown.scrolled(&page), Some(0.), "a pointer brought them");
+    shown.native.update(|window, cx| window.blur(cx));
+    shown.a_key("a");
+    shown.focus(&line);
+    let on_the_bottom_edge = Some(-240.);
+    assert_eq!(shown.scrolled(&page), on_the_bottom_edge, "300..340");
+    shown.native.update(|window, cx| window.blur(cx));
+    shown.tree.read_with(&shown.native, |tree, _| {
+        let page = &tree.scrolls[&vec![named_id("page")]];
+        page.handle.set_offset(point(px(0.), px(0.)));
+    });
+    shown.draws();
+    assert_eq!(shown.scrolled(&page), Some(0.), "a line without the keys");
+    shown.focus(&line);
+    assert_eq!(shown.scrolled(&page), on_the_bottom_edge, "they are back");
 }
 
 #[gpui_kit::test]

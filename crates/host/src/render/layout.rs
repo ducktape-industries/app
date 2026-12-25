@@ -189,12 +189,17 @@ impl ViewTree {
                     false => element.child(ring),
                 };
             }
-            let is_brought = is_claimed && self.claim_is_shown(window);
-            if is_brought {
-                element = match style.overflow.y == Some(Overflow::Scroll) {
-                    true => element.child(over_padding(&style.padding, self.reveals(&path, cx))),
-                    false => element.child(self.reveals(&path, cx)),
-                };
+            if is_claimed {
+                self.owned().claims.insert(path.clone());
+                if self.claim_is_shown(&interactivity.aria, window, cx) {
+                    let reveals = self.reveals(&path, cx);
+                    element = match style.overflow.y == Some(Overflow::Scroll) {
+                        true => element.child(over_padding(&style.padding, reveals)),
+                        false => element.child(reveals),
+                    };
+                } else {
+                    self.revealed.insert(path);
+                }
             }
         }
         // first, so a node inside that hears it too hears it first
