@@ -147,6 +147,23 @@ Published sources and the Apache-2.0 license retained.
   Files: `src/elements/list.rs`.
   Tests: `crates/host/src/render/tests/variable_list.rs`:
   `a_list_holding_every_row_measures_a_view_ahead_each_frame_until_it_reaches_its_height`.
+- **A list's bar counts the items nobody measured, and the list's padding.** The published list counts
+  an item it has not measured as no height, so the bar of a long list stands nearly as tall as the
+  list, and dragged to its foot it ends at the last item measured; its padding is left out of how far
+  the bar goes. Here what the bar and the keys read and set (`max_offset_for_scrollbar`,
+  `scroll_px_offset_for_scrollbar`, `set_offset_from_scrollbar`, `KeyScrolled`) counts each such item
+  as tall as those with a known height are on average (`ListItemSummary::unknown_heights`,
+  `HeightWith`); a drag keeps the average it began with, so the thumb stays under the pointer, and
+  the bar at its end takes the list to its last item. The items measured are then no longer one run
+  from an end of the list, so what moves a list from where it stands (`moved_by`, for the wheel and
+  `scroll_by`) goes over the items next to it, up to the first of no known height, and never by a sum
+  of heights over the whole list; what asks whether a list stands at its end asks the items below it
+  (`known_below`). A list always measures the item right above its view, so the wheel has one to go
+  over with no overdraw too.
+  Files: `src/elements/list.rs`.
+  Tests: `crates/host/src/render/tests/variable_list.rs`:
+  `the_bar_of_a_long_list_counts_the_rows_nobody_measured_and_a_drag_to_its_foot_lands_there`,
+  `after_the_bar_takes_a_list_over_rows_nobody_measured_the_wheel_moves_it_from_where_it_stands`.
 - **A view that draws again keeps the cached views in it that did not change.** The published crate
   reuses a cached view only while nothing around it draws: a view that draws again sets the window
   refreshing for as long as it does, so one changed row lays out and paints its whole pane. Here one

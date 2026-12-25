@@ -68,11 +68,18 @@ struct StateInner {
     overdraw: Pixels,
     reset: bool,
     scroll_handler: Option<Box<dyn FnMut(&ListScrollEvent, &mut Window, &mut App)>>,
-    scrollbar_drag_start_height: Option<Pixels>,
+    scrollbar_drag: Option<ScrollbarDrag>,
     measuring_behavior: ListMeasuringBehavior,
     item_measurement_ready: Option<Box<dyn Fn(usize, &App) -> bool>>,
     follow_state: FollowState,
     measures_ahead: bool,
+}
+
+/// The list's height, and that of an item it has not measured, as a drag of its scrollbar began.
+#[derive(Clone, Copy)]
+struct ScrollbarDrag {
+    height: Pixels,
+    unknown_item: Pixels,
 }
 
 #[derive(Clone, Copy)]
@@ -295,8 +302,15 @@ struct ListItemSummary {
     count: usize,
     height: Pixels,
     has_focus_handles: bool,
-    has_unknown_height: bool,
+    unknown_heights: usize,
     has_unmeasured: bool,
+}
+
+impl ListItemSummary {
+    /// The height with each item whose own is not known counted as `unknown_item`.
+    fn height_with(&self, unknown_item: Pixels) -> Pixels {
+        self.height + unknown_item * self.unknown_heights as f32
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -304,6 +318,12 @@ struct Count(usize);
 
 #[derive(Clone, Debug, Default)]
 struct Height(Pixels);
+
+/// A height that counts each item whose own is not known as `unknown_item`.
+struct HeightWith {
+    height: Pixels,
+    unknown_item: Pixels,
+}
 
 impl ListState {
     /// Construct a new list state, for storage on a view.
@@ -323,7 +343,7 @@ impl ListState {
             overdraw,
             scroll_handler: None,
             reset: false,
-            scrollbar_drag_start_height: None,
+            scrollbar_drag: None,
             measuring_behavior: ListMeasuringBehavior::default(),
             item_measurement_ready: None,
             follow_state: FollowState::default(),
@@ -398,7 +418,7 @@ impl ListState {
         state.reset = true;
         state.measuring_behavior.reset();
         state.set_scroll_anchor(None);
-        state.scrollbar_drag_start_height = None;
+        state.scrollbar_drag = None;
         state.items = Self::unmeasured_items(count, size_hint);
     }
 
@@ -483,7 +503,7 @@ impl ListState {
         let state = self.0.borrow();
         let bounds = state.last_layout_bounds?;
         let summary = state.items.summary();
-        if summary.has_unknown_height {
+        if summary.unknown_heights > 0 {
             return None;
         }
         let padding = state.last_padding.unwrap_or_default();
@@ -566,22 +586,7 @@ impl ListState {
             state.follow_state.stop_following();
         }
 
-        let mut cursor = state.items.cursor::<ListItemSummary>(());
-        cursor.seek(&Count(current_offset.item_ix), Bias::Right);
-
-        let start_pixel_offset = cursor.start().height + current_offset.offset_in_item;
-        let new_pixel_offset = (start_pixel_offset + distance).max(px(0.));
-        if new_pixel_offset > start_pixel_offset {
-            cursor.seek_forward(&Height(new_pixel_offset), Bias::Right);
-        } else {
-            cursor.seek(&Height(new_pixel_offset), Bias::Right);
-        }
-
-        let scroll_top = ListOffset {
-            item_ix: cursor.start().count,
-            offset_in_item: new_pixel_offset - cursor.start().height,
-        };
-        drop(cursor);
+        let scroll_top = state.moved_by(&current_offset, distance);
         state.set_scroll_anchor(Some(scroll_top));
     }
 
@@ -746,14 +751,17 @@ impl ListState {
     /// as items in the overdraw get measured, and help offset scroll position changes accordingly.
     pub fn scrollbar_drag_started(&self) {
         let mut state = self.0.borrow_mut();
-        state.scrollbar_drag_start_height = Some(state.items.summary().height);
+        state.scrollbar_drag = Some(ScrollbarDrag {
+            height: state.height_for_scrollbar(),
+            unknown_item: state.unknown_item(),
+        });
     }
 
     /// Called when the user stops dragging the scrollbar.
     ///
     /// See `scrollbar_drag_started`.
     pub fn scrollbar_drag_ended(&self) {
-        self.0.borrow_mut().scrollbar_drag_start_height.take();
+        self.0.borrow_mut().scrollbar_drag = None;
     }
 
     /// Returns `true` if the scrollbar is currently being dragged.
@@ -763,7 +771,7 @@ impl ListState {
     /// consumers that need to distinguish scrollbar drags from wheel/trackpad scrolls,
     /// e.g. to suppress auto-scroll behavior during manual positioning.
     pub fn is_scrollbar_dragging(&self) -> bool {
-        self.0.borrow().scrollbar_drag_start_height.is_some()
+        self.0.borrow().scrollbar_drag.is_some()
     }
 
     /// Set the offset from the scrollbar
@@ -771,7 +779,8 @@ impl ListState {
         self.0.borrow_mut().set_offset_from_scrollbar(point);
     }
 
-    /// Returns the maximum scroll offset according to the items we have measured.
+    /// Returns the maximum scroll offset, each item we have not measured counted as tall as
+    /// those we have are on average.
     /// This value remains constant while dragging to prevent the scrollbar from moving away unexpectedly.
     pub fn max_offset_for_scrollbar(&self) -> Point<Pixels> {
         let state = self.0.borrow();
@@ -794,7 +803,7 @@ impl ListState {
             return Point::new(px(0.), -state.max_scroll_offset());
         }
 
-        Point::new(px(0.), -state.scroll_top(&state.logical_scroll_top()))
+        Point::new(px(0.), -state.scroll_top_for_scrollbar())
     }
 
     /// Return the bounds of the viewport in pixels.
@@ -859,10 +868,46 @@ fn replace_item_range(
 impl StateInner {
     fn max_scroll_offset(&self) -> Pixels {
         let bounds = self.last_layout_bounds.unwrap_or_default();
-        let height = self
-            .scrollbar_drag_start_height
-            .unwrap_or_else(|| self.items.summary().height);
-        (height - bounds.size.height).max(px(0.))
+        let padding = self.last_padding.unwrap_or_default();
+        let content_height = self.height_for_scrollbar() + padding.top + padding.bottom;
+        (content_height - bounds.size.height).max(px(0.))
+    }
+
+    /// How tall an item is taken to be that nothing has measured: the mean of those whose height
+    /// is known. A drag of the scrollbar keeps the one it began with.
+    fn unknown_item(&self) -> Pixels {
+        if let Some(drag) = self.scrollbar_drag {
+            return drag.unknown_item;
+        }
+        let summary = self.items.summary();
+        let known = summary.count - summary.unknown_heights;
+        summary.height / known.max(1) as f32
+    }
+
+    fn height_for_scrollbar(&self) -> Pixels {
+        let live = || self.items.summary().height_with(self.unknown_item());
+        self.scrollbar_drag.map_or_else(live, |drag| drag.height)
+    }
+
+    fn scroll_top_for_scrollbar(&self) -> Pixels {
+        let top = self.logical_scroll_top();
+        let (above, ..) =
+            self.items
+                .find::<ListItemSummary, _>((), &Count(top.item_ix), Bias::Right);
+        above.height_with(self.unknown_item()) + top.offset_in_item
+    }
+
+    fn list_offset_from_scrollbar(&self, height: Pixels) -> ListOffset {
+        let unknown_item = self.unknown_item();
+        let at = HeightWith {
+            height,
+            unknown_item,
+        };
+        let (above, ..) = self.items.find::<ListItemSummary, _>((), &at, Bias::Right);
+        ListOffset {
+            item_ix: above.count,
+            offset_in_item: height - above.height_with(unknown_item),
+        }
     }
 
     fn visible_range(
@@ -892,18 +937,16 @@ impl StateInner {
             return;
         }
 
-        let padding = self.last_padding.unwrap_or_default();
-        let scroll_max =
-            (self.items.summary().height + padding.top + padding.bottom - height).max(px(0.));
-        let new_scroll_top = (self.scroll_top(scroll_top) - delta.y)
-            .max(px(0.))
-            .min(scroll_max);
-
-        if self.alignment == ListAlignment::Bottom && new_scroll_top == scroll_max {
-            self.set_scroll_anchor(None);
-        } else {
-            self.set_scroll_anchor(Some(self.list_offset_at_y(new_scroll_top)));
-        }
+        let distance = match delta.y > px(0.) {
+            true => -self.known_above(scroll_top, delta.y).min(delta.y),
+            false => -delta.y,
+        };
+        let (below, ends_there) = self.known_below(scroll_top, height, distance);
+        let distance = distance.min(below.max(px(0.)));
+        let stands_at_the_end = ends_there & (distance >= below);
+        let released = (self.alignment == ListAlignment::Bottom) & stands_at_the_end;
+        let position = (!released).then(|| self.moved_by(scroll_top, distance));
+        self.set_scroll_anchor(position);
 
         if delta.y > px(0.) {
             self.follow_state.stop_following();
@@ -953,13 +996,41 @@ impl StateInner {
         start.height + logical_scroll_top.offset_in_item
     }
 
-    fn list_offset_at_y(&self, y: Pixels) -> ListOffset {
-        let (start, ..) = self
-            .items
-            .find::<ListItemSummary, _>((), &Height(y), Bias::Right);
+    /// Where `top` goes by `distance` over the items next to it, up to the first of no known height.
+    fn moved_by(&self, top: &ListOffset, distance: Pixels) -> ListOffset {
+        let mut item_ix = top.item_ix;
+        let mut offset_in_item = top.offset_in_item + distance;
+        let mut cursor = self.items.cursor::<Count>(());
+        cursor.seek(&Count(item_ix), Bias::Right);
+        while offset_in_item < px(0.) {
+            cursor.prev();
+            let height = cursor.item().and_then(|item| item.size_hint());
+            let Some(size) = height else {
+                return ListOffset {
+                    item_ix,
+                    offset_in_item: px(0.),
+                };
+            };
+            item_ix -= 1;
+            offset_in_item += size.height;
+        }
+        while let Some(item) = cursor.item() {
+            let Some(size) = item.size_hint() else {
+                if item_ix > top.item_ix {
+                    offset_in_item = px(0.);
+                }
+                break;
+            };
+            if offset_in_item < size.height {
+                break;
+            }
+            item_ix += 1;
+            offset_in_item -= size.height;
+            cursor.next();
+        }
         ListOffset {
-            item_ix: start.count,
-            offset_in_item: y - start.height,
+            item_ix,
+            offset_in_item,
         }
     }
 
@@ -977,6 +1048,24 @@ impl StateInner {
             above += size.height;
         }
         above
+    }
+
+    /// How much of the list has a height below a view of `height` with `top` at its top, looking no
+    /// further than `enough`, and whether the list ends there.
+    fn known_below(&self, top: &ListOffset, height: Pixels, enough: Pixels) -> (Pixels, bool) {
+        let padding = self.last_padding.unwrap_or_default();
+        let mut below = padding.top + padding.bottom - top.offset_in_item - height;
+        let mut cursor = self.items.cursor::<Count>(());
+        cursor.seek(&Count(top.item_ix), Bias::Right);
+        while below <= enough {
+            let height = cursor.item().and_then(|item| item.size_hint());
+            let Some(size) = height else {
+                break;
+            };
+            below += size.height;
+            cursor.next();
+        }
+        (below, cursor.item().is_none())
     }
 
     fn is_item_ready(&self, index: usize, cx: &App) -> bool {
@@ -1280,7 +1369,7 @@ impl StateInner {
         // Measure items in the leading overdraw
         if !provisional {
             let mut leading_overdraw = scroll_top.offset_in_item;
-            while past_the_start || leading_overdraw < self.overdraw {
+            while past_the_start || leading_overdraw < self.overdraw || leading_overdraw == px(0.) {
                 cursor.prev();
                 if let Some(item) = cursor.item() {
                     let size = if !past_the_start && let ListItem::Measured { size, .. } = item {
@@ -1320,10 +1409,9 @@ impl StateInner {
         // (is_following is false), check whether the current scroll
         // position has returned to the bottom.
         if !provisional && self.follow_state.has_stopped_following() {
-            let padding = self.last_padding.unwrap_or_default();
-            let total_height = self.items.summary().height + padding.top + padding.bottom;
-            let scroll_offset = self.scroll_top(&scroll_top);
-            if scroll_offset + available_height >= total_height - px(1.0) {
+            let (below, ends_there) = self.known_below(&scroll_top, available_height, px(1.0));
+            let has_returned = ends_there & (below <= px(1.0));
+            if has_returned {
                 self.follow_state.start_following();
             }
         }
@@ -1483,26 +1571,21 @@ impl StateInner {
     // Scrollbar support
 
     fn set_offset_from_scrollbar(&mut self, point: Point<Pixels>) {
-        let Some(bounds) = self.last_layout_bounds else {
+        if self.last_layout_bounds.is_none() {
             return;
-        };
-        let height = bounds.size.height;
-
-        let padding = self.last_padding.unwrap_or_default();
+        }
         // Scrollbar drag positions are computed from the content height
         // captured at drag start, so map them back using the same height.
-        let content_height = self
-            .scrollbar_drag_start_height
-            .unwrap_or_else(|| self.items.summary().height);
-        let scroll_max = (content_height + padding.top + padding.bottom - height).max(px(0.));
+        let scroll_max = self.max_scroll_offset();
         let new_scroll_top = (-point.y).max(px(0.)).min(scroll_max);
 
         // If content grew during the drag, the frozen bottom is below the
-        // live bottom. Treat dragging to the frozen end as resuming tail follow.
+        // live bottom, and the items there may be taller than they were taken to be.
+        // Treat dragging to the frozen end as going to the live one, and as resuming tail follow.
         let dragged_to_end =
             scroll_max > px(0.) && new_scroll_top >= (scroll_max - px(1.0)).max(px(0.));
-        if dragged_to_end && matches!(self.follow_state, FollowState::Tail { .. }) {
-            self.follow_state = FollowState::Tail { is_following: true };
+        if dragged_to_end {
+            self.follow_state.start_following();
             let item_count = self.items.summary().count;
             self.set_scroll_anchor(Some(ListOffset {
                 item_ix: item_count,
@@ -1516,7 +1599,7 @@ impl StateInner {
         if self.alignment == ListAlignment::Bottom && new_scroll_top == scroll_max {
             self.set_scroll_anchor(None);
         } else {
-            self.set_scroll_anchor(Some(self.list_offset_at_y(new_scroll_top)));
+            self.set_scroll_anchor(Some(self.list_offset_from_scrollbar(new_scroll_top)));
         }
     }
 }
@@ -1528,9 +1611,9 @@ impl crate::KeyScrolled for ListState {
     fn reach(&self) -> Point<Pixels> {
         let state = self.0.borrow();
         let bounds = state.last_layout_bounds.unwrap_or_default();
-        let more = match state.items.summary().has_unknown_height {
-            true => bounds.size.height,
-            false => px(0.),
+        let more = match state.items.summary().unknown_heights {
+            0 => px(0.),
+            _ => bounds.size.height,
         };
         point(px(0.), state.max_scroll_offset() + more)
     }
@@ -1542,20 +1625,20 @@ impl crate::KeyScrolled for ListState {
     fn scroll_to(&self, offset: Point<Pixels>) {
         let from = -self.scroll_px_offset_for_scrollbar().y;
         let to = -offset.y;
-        if !self.0.borrow().items.summary().has_unknown_height {
+        if self.0.borrow().items.summary().unknown_heights == 0 {
             return self.set_offset_from_scrollbar(offset);
         }
         let state = &mut *self.0.borrow_mut();
-        let mut place = state.list_offset_at_y(to);
+        let mut place = state.list_offset_from_scrollbar(to);
         if to < from {
             state.follow_state.stop_following();
-            let top = state.list_offset_at_y(from);
+            let top = state.list_offset_from_scrollbar(from);
             place = match state.known_above(&top, from - to) {
                 above if above == px(0.) => ListOffset {
                     item_ix: top.item_ix.saturating_sub(1),
                     offset_in_item: px(0.),
                 },
-                above => state.list_offset_at_y(from - above.min(from - to)),
+                above => state.list_offset_from_scrollbar(from - above.min(from - to)),
             };
         }
         state.set_scroll_anchor(Some(place));
@@ -1844,7 +1927,7 @@ impl sum_tree::Item for ListItem {
                     px(0.)
                 },
                 has_focus_handles: focus_handle.is_some(),
-                has_unknown_height: size_hint.is_none(),
+                unknown_heights: usize::from(size_hint.is_none()),
                 has_unmeasured: true,
             },
             ListItem::Measured {
@@ -1853,7 +1936,7 @@ impl sum_tree::Item for ListItem {
                 count: 1,
                 height: size.height,
                 has_focus_handles: focus_handle.is_some(),
-                has_unknown_height: false,
+                unknown_heights: 0,
                 has_unmeasured: false,
             },
         }
@@ -1869,7 +1952,7 @@ impl sum_tree::ContextLessSummary for ListItemSummary {
         self.count += summary.count;
         self.height += summary.height;
         self.has_focus_handles |= summary.has_focus_handles;
-        self.has_unknown_height |= summary.has_unknown_height;
+        self.unknown_heights += summary.unknown_heights;
         self.has_unmeasured |= summary.has_unmeasured;
     }
 }
@@ -1893,6 +1976,12 @@ impl sum_tree::SeekTarget<'_, ListItemSummary, ListItemSummary> for Count {
 impl sum_tree::SeekTarget<'_, ListItemSummary, ListItemSummary> for Height {
     fn cmp(&self, other: &ListItemSummary, _: ()) -> std::cmp::Ordering {
         Ord::cmp(&self.0, &other.height)
+    }
+}
+
+impl sum_tree::SeekTarget<'_, ListItemSummary, ListItemSummary> for HeightWith {
+    fn cmp(&self, other: &ListItemSummary, _: ()) -> std::cmp::Ordering {
+        Ord::cmp(&self.height, &other.height_with(self.unknown_item))
     }
 }
 

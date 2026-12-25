@@ -1155,6 +1155,134 @@ fn a_list_that_scrolls_draws_its_bar_in_a_gutter_beside_its_rows(
     }
 }
 
+fn thumb(native: &mut gpui_kit::VisualTestContext) -> gpui_kit::Bounds<f32> {
+    let bar = bar_quads(native, 400. - 16.);
+    let shortest = (bar.into_iter()).min_by(|a, b| a.size.height.total_cmp(&b.size.height));
+    shortest.expect("a list longer than its view draws a thumb")
+}
+
+fn middle_of(thumb: gpui_kit::Bounds<f32>) -> gpui_kit::Point<gpui_kit::Pixels> {
+    point(
+        px(thumb.origin.x + thumb.size.width / 2.),
+        px(thumb.origin.y + thumb.size.height / 2.),
+    )
+}
+
+#[gpui_kit::test]
+fn the_bar_of_a_long_list_counts_the_rows_nobody_measured_and_a_drag_to_its_foot_lands_there(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    const ROWS: usize = 4_000;
+    let height_of = |row: usize| [20., 50., 80.][row % 3];
+    for beneath in [0., 60.] {
+        let sent = (0..60)
+            .map(|row| fixed_row(row as u64, height_of(row), 0x111111))
+            .collect();
+        let mut root = variable_list_node(ROWS, wire::ListAlignment::Top, 0, sent);
+        if let wire::Node::List { style, .. } = &mut root {
+            let padded = gpui_kit::StyleRefinement::default().size_full();
+            *style = crate::render::test_style(padded.pb(px(beneath)));
+        }
+        let (tree, mut native) = seated(cx, root);
+        let whole: f32 = (0..ROWS).map(height_of).sum();
+        let said = reach(&tree, &mut native) + LIST_HEIGHT - beneath;
+        assert!(
+            (said / whole - 1.).abs() < 0.1,
+            "after its first screen the list says {said}px of {whole}px"
+        );
+
+        let grabbed = middle_of(thumb(&mut native));
+        native.simulate_mouse_move(grabbed, None, Default::default());
+        native.simulate_mouse_down(grabbed, gpui_kit::MouseButton::Left, Default::default());
+        for y in [LIST_HEIGHT / 2., LIST_HEIGHT / 3.] {
+            let to = point(grabbed.x, px(y));
+            native.simulate_mouse_move(to, gpui_kit::MouseButton::Left, Default::default());
+            next_frame(&mut native);
+            next_frame(&mut native);
+            let at = middle_of(thumb(&mut native));
+            assert!(
+                (at.y - to.y).abs() < px(2.),
+                "the thumb stands at {at:?} under a finger at {to:?}"
+            );
+        }
+        let foot = point(grabbed.x, px(LIST_HEIGHT));
+        native.simulate_mouse_move(foot, gpui_kit::MouseButton::Left, Default::default());
+        native.simulate_mouse_up(foot, gpui_kit::MouseButton::Left, Default::default());
+        next_frame(&mut native);
+        next_frame(&mut native);
+        tree.read_with(&native, |tree, _| {
+            let list = tree.variable_lists.values().next().expect("the list");
+            let last = list.state.bounds_for_item(ROWS - 1);
+            let last = last.expect("the last row is drawn").bottom();
+            let end = list.state.viewport_bounds().bottom() - px(beneath);
+            assert!((last - end).abs() < px(1.), "{last:?} above {end:?}");
+            let gone = -list.state.scroll_px_offset_for_scrollbar().y;
+            let reach = list.state.max_offset_for_scrollbar().y;
+            assert!((gone - reach).abs() < px(1.), "{gone:?} of {reach:?}");
+        });
+    }
+}
+
+#[gpui_kit::test]
+fn after_the_bar_takes_a_list_over_rows_nobody_measured_the_wheel_moves_it_from_where_it_stands(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    const ROWS: u64 = 4_000;
+    const ROW: f32 = 50.;
+    let lists = [
+        (wire::ListAlignment::Top, 0.),
+        (wire::ListAlignment::Top, 160.),
+        (wire::ListAlignment::Bottom, 0.),
+        (wire::ListAlignment::Bottom, 160.),
+    ];
+    for (alignment, overdrawn) in lists {
+        let mut root = variable_list_node(ROWS as usize, alignment, 0, keyed_rows(0..ROWS, ROW));
+        if let wire::Node::List { overdraw, .. } = &mut root {
+            *overdraw = overdrawn;
+        }
+        let (tree, mut native) = seated(cx, root);
+        let end = ROWS as f32 * ROW - LIST_HEIGHT;
+        let stands = |native: &mut gpui_kit::VisualTestContext| {
+            let top = scroll_top(&tree, native);
+            (top.item_ix as f32 * ROW + f32::from(top.offset_in_item)).min(end)
+        };
+        for (dragged_to, turns) in [
+            (LIST_HEIGHT, [30.; 6]),
+            (LIST_HEIGHT / 2., [-30.; 6]),
+            (LIST_HEIGHT / 3., [30.; 6]),
+        ] {
+            let case = format!("{alignment:?}, {overdrawn}px drawn past the view, at {dragged_to}");
+            let grabbed = middle_of(thumb(&mut native));
+            let to = point(grabbed.x, px(dragged_to));
+            native.simulate_mouse_move(grabbed, None, Default::default());
+            native.simulate_mouse_down(grabbed, gpui_kit::MouseButton::Left, Default::default());
+            native.simulate_mouse_move(to, gpui_kit::MouseButton::Left, Default::default());
+            native.simulate_mouse_up(to, gpui_kit::MouseButton::Left, Default::default());
+            next_frame(&mut native);
+            next_frame(&mut native);
+            let began = stands(&mut native);
+            for up in turns {
+                let from = stands(&mut native);
+                wheel_frame(&mut native, &[up]);
+                let gone = (from - stands(&mut native)) * up.signum();
+                assert!(
+                    (-0.1..30.1).contains(&gone),
+                    "{case}: a turn of {up}px went {gone}px from {from}"
+                );
+            }
+            let gone = (began - stands(&mut native)).abs();
+            assert!(gone > 2. * ROW, "{case}: six turns went {gone}px");
+        }
+        let from = stands(&mut native);
+        wheel_frame(&mut native, &[-(end + from)]);
+        let to = stands(&mut native);
+        assert!(
+            (from + 1.0..from + LIST_HEIGHT).contains(&to),
+            "{alignment:?}: a turn as long as the list went from {from} to {to} of {end}"
+        );
+    }
+}
+
 #[gpui_kit::test]
 fn a_list_bar_ends_where_the_padding_its_rows_scroll_from_under_begins(
     cx: &mut gpui_kit::TestAppContext,
