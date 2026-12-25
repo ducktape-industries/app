@@ -619,6 +619,17 @@ Published sources and the Apache-2.0 license retained.
   Tests: `crates/host/src/a11y/tests.rs`: `a_control_the_keys_come_to_is_shown_by_every_scroller_around_it`,
   `a_control_shown_once_leaves_the_page_where_it_is_scrolled_after`,
   `a_press_moves_no_page_nor_the_first_key_after_it`.
+- **A mark can be painted over what an element holds.** The published crate paints an element's inset
+  shadows under its children, as CSS does, so a ring said by `focus_visible` was gone wherever a child
+  fills the control: an ink plate, a picture. While that style is worn its inset shadows are painted
+  once more after the children, and `shadows_over_children` paints others there whatever has the keys,
+  as a list needs for the row its arrows are on. Both are painted in the element's own bounds, so in a
+  scroller they stay where they are. `Window::painted_shadows` answers what was painted, for tests.
+  Files: `src/elements/div.rs`, `src/window.rs`.
+  Tests: `crates/host/src/render/tests/reached.rs`:
+  `the_ring_a_view_says_is_the_apps_and_is_over_what_the_control_holds`;
+  `crates/host/src/render/tests/keys.rs`:
+  `the_ring_round_a_row_is_a_line_of_ink_and_one_of_the_page_whatever_the_row_shows`.
 - **A row can hold stops that Tab passes.** A list is one stop of the Tab key and its arrows walk its
   rows, yet each link and button drawn in a row was a stop, so a room was dozens of presses deep. The
   published crate has a tab stop or none, said by each handle, and a view that is kept keeps what its

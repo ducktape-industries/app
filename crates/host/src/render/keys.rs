@@ -58,13 +58,6 @@ impl Found {
     }
 }
 
-pub(super) fn ring(row: &gpui_kit::StyleRefinement, cx: &App) -> Div {
-    let ring = div().absolute().inset_0().border_2();
-    let mut ring = ring.border_color(crate::a11y::ink(cx));
-    ring.style().corner_radii = row.corner_radii.clone();
-    ring
-}
-
 pub(super) fn holds_rows(role: Role) -> bool {
     matches!(role, Role::Grid | Role::Table | Role::ListBox | Role::Tree)
 }

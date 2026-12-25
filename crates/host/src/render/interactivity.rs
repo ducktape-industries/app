@@ -53,7 +53,9 @@ pub(super) fn apply<E: StatefulInteractiveElement>(
         element = element.in_focus(move |_| style);
     }
     if let Some(style) = interactivity.focus_visible {
-        let style = drawn(styles, style, scale);
+        let worn = drawn(styles, style, scale);
+        let unfocused = &element.interactivity().base_style;
+        let style = crate::a11y::with_the_apps_ring(worn, unfocused, cx);
         element = element.focus_visible(move |_| style);
     }
     if let Some(group) = &interactivity.group {

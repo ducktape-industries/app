@@ -90,6 +90,11 @@ impl Shown {
         self.drawn();
     }
 
+    fn a_key(&mut self, key: &str) {
+        self.native.simulate_keystrokes(key);
+        self.drawn();
+    }
+
     fn tab(&mut self) -> Option<String> {
         self.native.update(|window, cx| window.focus_next(cx));
         self.drawn();
@@ -246,4 +251,19 @@ fn tab_passes_what_stands_in_a_row_the_arrows_are_not_on(cx: &mut gpui_kit::Test
     let past = shown.tab();
     assert_eq!(past.as_deref(), Some("page/people/Bea/Bea-link"));
     assert_eq!(shown.tab().as_deref(), Some("page/after"));
+}
+
+#[gpui_kit::test]
+fn the_ring_round_a_row_is_a_line_of_ink_and_one_of_the_page_whatever_the_row_shows(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let photo = div().size(px(80.)).bg(gpui_kit::black()).style().clone();
+    let photo = container_with_style("photo", photo, []);
+    let page = container("page", [list([row("Ada", true, [photo])])]);
+    let mut shown = Shown::new(page, cx);
+    shown.focus(&["page", "people"]);
+    let over_the_photo = |shown: &mut Shown| ring_over(gpui_kit::black().into(), &mut shown.native);
+    assert!(over_the_photo(&mut shown).is_empty(), "no key was pressed");
+    shown.a_key("a");
+    assert_eq!(over_the_photo(&mut shown), ink_beside_the_page(cx));
 }

@@ -267,6 +267,27 @@ pub fn ring(color: Hsla) -> gpui_kit::BoxShadow {
     inset(color, 2.)
 }
 
+pub fn ring_seen_on_any_colour(cx: &App) -> Vec<gpui_kit::BoxShadow> {
+    let colors = &gpui_kit::base::Theme::global(cx).tokens.colors;
+    vec![inset(colors.background, 3.), ring(colors.ring)]
+}
+
+pub fn with_the_apps_ring(
+    mut worn: gpui_kit::StyleRefinement,
+    unfocused: &gpui_kit::StyleRefinement,
+    cx: &App,
+) -> gpui_kit::StyleRefinement {
+    let marks_its_edge = worn.border_color.is_some() | worn.box_shadow.is_some();
+    if marks_its_edge {
+        let stands = worn.box_shadow.take().or(unfocused.box_shadow.clone());
+        let mut shadows = stands.unwrap_or_default();
+        shadows.retain(|shadow| !shadow.inset);
+        shadows.extend(ring_seen_on_any_colour(cx));
+        worn.box_shadow = Some(shadows);
+    }
+    worn
+}
+
 pub const FIELD_MARK: f32 = 1.;
 
 /// What a focused field wears inside its edge: [`FIELD_MARK`] pixels in `color`.

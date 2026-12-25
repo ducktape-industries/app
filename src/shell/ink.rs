@@ -907,6 +907,11 @@ mod tests {
         });
     }
 
+    #[test]
+    fn of_the_two_lines_round_a_views_control_one_is_seen_on_any_ground() {
+        reach(9., |ink| vec![("ink beside the page", ink.ink, ink.bg)]);
+    }
+
     /// The ring is the theme's ink, so a view's field and link wear the
     /// colour the shell's buttons do.
     #[gpui_kit::test]

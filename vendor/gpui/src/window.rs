@@ -3904,6 +3904,12 @@ impl Window {
         self.rendered_frame.scene.quads.clone()
     }
 
+    /// Returns the shadows in the most recently rendered frame's scene, the lowest first.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn painted_shadows(&self) -> Vec<Shadow> {
+        self.rendered_frame.scene.shadows.clone()
+    }
+
     /// Returns the pictures in the most recently rendered frame's scene, each with the tile it shows.
     #[cfg(any(test, feature = "test-support"))]
     pub fn painted_images(&self) -> Vec<PolychromeSprite> {

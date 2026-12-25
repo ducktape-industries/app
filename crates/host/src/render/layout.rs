@@ -183,11 +183,7 @@ impl ViewTree {
             let is_claimed = interactivity.aria.active_descendant;
             let is_ringed = is_claimed && self.is_walked_by_keys(window, cx);
             if is_ringed {
-                let ring = keys::ring(&style, cx);
-                element = match style.overflow.y == Some(Overflow::Scroll) {
-                    true => element.child(over_padding(&style.padding, ring)),
-                    false => element.child(ring),
-                };
+                element = element.shadows_over_children(crate::a11y::ring_seen_on_any_colour(cx));
             }
             if is_claimed {
                 self.owned().claims.insert(path.clone());

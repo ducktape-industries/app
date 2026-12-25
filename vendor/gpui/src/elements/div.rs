@@ -16,8 +16,8 @@
 //! constructed by combining these two systems into an all-in-one element.
 
 use crate::{
-    Action, AnyDrag, AnyElement, AnyTooltip, AnyView, App, BackGestureEvent, Bounds, ClickEvent,
-    DispatchPhase, Display, Element, ElementId, Entity, EntityId, ExternalDragPayload,
+    Action, AnyDrag, AnyElement, AnyTooltip, AnyView, App, BackGestureEvent, Bounds, BoxShadow,
+    ClickEvent, DispatchPhase, Display, Element, ElementId, Entity, EntityId, ExternalDragPayload,
     ExternalDragPayloadSource, FileDropEvent, FocusHandle, Global, GlobalElementId, Hitbox,
     HitboxBehavior, HitboxId, InspectorElementId, KeyContext, KeyDownEvent, KeyUpEvent,
     KeyboardButton, KeyboardClickEvent, Keystroke, LayoutId, LongPressEvent, Modifiers,
@@ -1335,6 +1335,15 @@ pub trait InteractiveElement: Sized {
         self
     }
 
+    /// Paint these inset shadows over the element's children, in the element's own bounds.
+    fn shadows_over_children(mut self, shadows: Vec<BoxShadow>) -> Self
+    where
+        Self: Sized,
+    {
+        self.interactivity().shadows_over_children = shadows;
+        self
+    }
+
     /// Set the given styles to be applied when this element is focused via keyboard navigation.
     /// This is similar to CSS's `:focus-visible` pseudo-class - it only applies when the element
     /// is focused AND the user is navigating via keyboard (not mouse clicks).
@@ -2338,6 +2347,7 @@ pub struct Interactivity {
     pub(crate) focus_style: Option<Box<StyleRefinement>>,
     pub(crate) in_focus_style: Option<Box<StyleRefinement>>,
     pub(crate) focus_visible_style: Option<Box<StyleRefinement>>,
+    pub(crate) shadows_over_children: Vec<BoxShadow>,
     pub(crate) hover_style: Option<Box<StyleRefinement>>,
     pub(crate) group_hover_style: Option<GroupStyle>,
     pub(crate) active_style: Option<Box<StyleRefinement>>,
@@ -2893,11 +2903,37 @@ impl Interactivity {
                             );
                         });
                     });
+                    self.paint_marks_over_children(bounds, &style, window);
                 });
 
                 ((), element_state)
             },
         );
+    }
+
+    fn paint_marks_over_children(
+        &self,
+        bounds: Bounds<Pixels>,
+        style: &Style,
+        window: &mut Window,
+    ) {
+        let holds = |handle: &FocusHandle| handle.is_focused(window);
+        let is_worn = self.tracked_focus_handle.as_ref().is_some_and(holds)
+            && window.last_input_was_keyboard();
+        let worn = self.focus_visible_style.as_ref().filter(|_| is_worn);
+        let worn = worn.and_then(|worn| worn.box_shadow.as_deref());
+        let marks = [
+            worn.unwrap_or_default(),
+            self.shadows_over_children.as_slice(),
+        ];
+        if marks.iter().all(|mark| mark.is_empty()) {
+            return;
+        }
+        let corner_radii = style.corner_radii.to_pixels(window.rem_size());
+        let corner_radii = corner_radii.clamp_radii_for_quad_size(bounds.size);
+        for mark in marks {
+            window.paint_inset_shadows(bounds, corner_radii, mark);
+        }
     }
 
     #[cfg(debug_assertions)]

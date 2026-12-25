@@ -387,3 +387,44 @@ fn a_list_is_read_by_keys_past_the_rows_it_has_measured(cx: &mut gpui_kit::TestA
     shown.a_key("home");
     assert_eq!(shown.first_row(&list), 0);
 }
+
+#[gpui_kit::test]
+fn the_ring_a_view_says_is_the_apps_and_is_over_what_the_control_holds(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let (plate, disc) = (gpui_kit::red(), gpui_kit::blue());
+    let lined = div().shadow(vec![crate::a11y::ring(plate)]);
+    let bordered = div().border_2().border_color(disc);
+    let filled = |key: &str, said: gpui_kit::Div, ground: gpui_kit::Div| {
+        let mut control = stop(key, 40.);
+        if let wire::Node::Container(view_wire::ContainerNode {
+            interactivity,
+            children,
+            ..
+        }) = &mut control
+        {
+            let style = |mut drawn: gpui_kit::Div| drawn.style().clone();
+            let said = crate::render::test_style(style(said));
+            interactivity.get_or_insert_default().focus_visible = Some(said);
+            children.push(container_with_style(
+                "ground",
+                style(ground.size_full()),
+                [],
+            ));
+        }
+        control
+    };
+    let page = vec![
+        filled("send", lined, div().bg(plate)),
+        filled("play", bordered, div().rounded_full().bg(disc)),
+    ];
+    let mut shown = Shown::new(scroller("page", page), cx);
+    for (control, ground) in [("send", plate), ("play", disc)] {
+        let over_it = |shown: &mut Shown| ring_over(ground.into(), &mut shown.native);
+        shown.a_pointer();
+        shown.focus(&["page", control]);
+        assert!(over_it(&mut shown).is_empty(), "no key was pressed");
+        shown.a_key("a");
+        assert_eq!(over_it(&mut shown), ink_beside_the_page(cx));
+    }
+}

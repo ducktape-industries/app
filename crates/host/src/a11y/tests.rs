@@ -86,6 +86,33 @@ fn a_control_the_keys_come_to_is_shown_by_every_scroller_around_it(cx: &mut Test
 }
 
 #[gpui_kit::test]
+fn a_control_whose_edge_is_marked_wears_the_apps_ring_and_keeps_the_shadow_it_throws(
+    cx: &mut TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    let thrown = || gpui_kit::BoxShadow {
+        inset: false,
+        ..ring(gpui_kit::black())
+    };
+    let style = |mut drawn: gpui_kit::Div| drawn.style().clone();
+    let raised = style(div().shadow(vec![thrown()]));
+    cx.update(|cx| {
+        let [beside, line] = ring_seen_on_any_colour(cx).try_into().unwrap();
+        let ringed = Some(vec![thrown(), beside, line]);
+        let blue = || div().border_color(gpui_kit::blue());
+        for said in [
+            blue(),
+            blue().shadow(vec![thrown(), ring(gpui_kit::blue())]),
+        ] {
+            let worn = with_the_apps_ring(style(said), &raised, cx);
+            assert_eq!(worn.box_shadow, ringed);
+        }
+        let fades = style(div().opacity(0.5));
+        assert_eq!(with_the_apps_ring(fades.clone(), &raised, cx), fades);
+    });
+}
+
+#[gpui_kit::test]
 fn a_control_shown_once_leaves_the_page_where_it_is_scrolled_after(cx: &mut TestAppContext) {
     let (rows, cx) = Rows::drawn(cx);
     by_a_key(5, &rows, cx);

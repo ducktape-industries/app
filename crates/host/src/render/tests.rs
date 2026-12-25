@@ -56,6 +56,27 @@ fn container_with_style(
     })
 }
 
+fn ring_over(
+    ground: gpui_kit::Background,
+    native: &mut gpui_kit::VisualTestContext,
+) -> Vec<gpui_kit::Hsla> {
+    native.update(|window, _| {
+        let quads = window.painted_quads();
+        let ground = quads.iter().find(|quad| quad.background == ground);
+        let ground = ground.expect("the ground is painted").order;
+        let lines = window.painted_shadows().into_iter();
+        let over = lines.filter(|line| line.order > ground);
+        over.map(|line| line.color).collect()
+    })
+}
+
+fn ink_beside_the_page(cx: &gpui_kit::TestAppContext) -> [gpui_kit::Hsla; 2] {
+    cx.read(|cx| {
+        let colors = &gpui_kit::base::Theme::global(cx).tokens.colors;
+        [colors.background, colors.ring]
+    })
+}
+
 fn moves_by_itself(key: &str) -> wire::Node {
     let timing = wire::Timing {
         duration_ms: 200,
