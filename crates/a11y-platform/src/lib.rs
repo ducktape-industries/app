@@ -41,9 +41,17 @@ use raw_window_handle::{
 };
 use smallvec::SmallVec;
 
+/// The pictures the app's windows made since it began.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Frames {
+    pub drawn: u64,
+    pub shown: u64,
+}
+
 pub struct A11yPlatform {
     inner: Rc<dyn Platform>,
     windows: RefCell<HashMap<WindowId, Weak<WindowA11y>>>,
+    frames: Rc<Cell<Frames>>,
     waiting_anywhere: Rc<RefCell<Vec<oneshot::Sender<()>>>>,
 }
 
@@ -52,6 +60,7 @@ impl A11yPlatform {
         Rc::new(Self {
             inner,
             windows: RefCell::default(),
+            frames: Rc::default(),
             waiting_anywhere: Rc::default(),
         })
     }
@@ -61,6 +70,10 @@ impl A11yPlatform {
             .borrow()
             .get(&handle.window_id())
             .and_then(Weak::upgrade)
+    }
+
+    pub fn frames(&self) -> Frames {
+        self.frames.get()
     }
 
     pub fn spreads(&self, grown: Grown) {
@@ -83,6 +96,7 @@ pub struct WindowA11y {
     wrapped_adapter_active: Arc<AtomicBool>,
     wrapped_adapter_needs_whole: Arc<AtomicBool>,
     hidden: Cell<bool>,
+    frames: Rc<Cell<Frames>>,
     waiting_anywhere: Rc<RefCell<Vec<oneshot::Sender<()>>>>,
     spreads: spread::Spreads,
 }
@@ -164,6 +178,11 @@ impl WindowA11y {
     }
 
     fn drawing(&self) {
+        let frames = self.frames.get();
+        self.frames.set(Frames {
+            drawn: frames.drawn + 1,
+            ..frames
+        });
         self.frame_wanted.set(false);
         self.drawn_not_shown.set(true);
     }
@@ -174,6 +193,11 @@ impl WindowA11y {
     }
 
     fn presented(&self) {
+        let frames = self.frames.get();
+        self.frames.set(Frames {
+            shown: frames.shown + 1,
+            ..frames
+        });
         if !self.drawn_not_shown.replace(false) {
             return;
         }
@@ -375,6 +399,7 @@ impl Platform for A11yPlatform {
         let inner = self.inner.open_window(handle, options)?;
         let a11y = Rc::new(WindowA11y {
             hidden: Cell::new(!inner.visibility().is_visible()),
+            frames: self.frames.clone(),
             waiting_anywhere: self.waiting_anywhere.clone(),
             ..WindowA11y::default()
         });
@@ -1122,6 +1147,15 @@ mod frame_tests {
         a11y.request_begins();
         a11y.presented();
         assert_eq!(moved.try_recv(), Ok(None));
+    }
+
+    #[test]
+    fn a_picture_shown_twice_is_drawn_once_and_shown_twice() {
+        let a11y = WindowA11y::default();
+        a11y.drawing();
+        a11y.presented();
+        a11y.presented();
+        assert_eq!(a11y.frames.get(), Frames { drawn: 1, shown: 2 });
     }
 }
 

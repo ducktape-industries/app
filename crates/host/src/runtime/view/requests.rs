@@ -499,8 +499,17 @@ impl View {
         };
         crate::perf::record(key, "events_bytes", bytes.len() as u64);
         self.tick_call = crate::perf::time(key, "tick.call");
+        self.tick_began = Some(rt::time::Instant::now());
         self.ticking = true;
         self.running.begin_tick(bytes);
+    }
+
+    pub(super) fn tick_ended(&mut self) {
+        drop(self.tick_call.take());
+        self.ticking = false;
+        if let Some(began) = self.tick_began.take() {
+            crate::spent::ticked(self.program, began.elapsed(), self.fuel_used());
+        }
     }
 
     /// A tick's second half: its frame landed, shaped and merged into the
@@ -508,8 +517,7 @@ impl View {
     pub fn tick_landed(&mut self, landed: Landed) {
         use crate::perf;
         let key = self.perf_key();
-        drop(self.tick_call.take());
-        self.ticking = false;
+        self.tick_ended();
         let answer = match landed {
             Landed::Frame(frame) => Ok(frame),
             Landed::Fault(fault) => {

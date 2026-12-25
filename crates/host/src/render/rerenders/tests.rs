@@ -97,3 +97,24 @@ fn native_renders_inputs_and_arrivals_remain_separate(cx: &mut gpui_kit::TestApp
     assert_eq!(count("tree.changes"), 1);
     assert_eq!(count("activations"), 1);
 }
+
+#[gpui_kit::test]
+fn a_render_is_counted_to_its_program_with_the_counters_off(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(gpui_kit::init);
+    let _perf = perf::off_for_test();
+    let key = perf::Key::View {
+        program: "spent-renders",
+        instance: 1,
+    };
+    let window = cx.open_window(size(px(320.), px(240.)), |_: &mut Window, _| {
+        ViewTree::new(wire::Node::empty()).with_perf_key(key)
+    });
+    let tree = window.root(cx).unwrap();
+    let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+    let renders = || crate::spent::by_program()["spent-renders"].renders;
+    native.update(crate::render::draw_frame);
+    let before = renders();
+    tree.update(&mut native, |_, cx| cx.notify());
+    native.update(crate::render::draw_frame);
+    assert!(renders() > before);
+}

@@ -19,16 +19,18 @@ impl Handed {
 }
 
 #[test]
-fn a_shared_log_hands_the_os_both_launches_and_its_copy_is_gone_once_answered() {
+fn a_shared_log_hands_the_os_what_was_spent_and_both_launches_and_its_copy_is_gone_once_answered() {
     let dir = tempfile::tempdir().unwrap();
     let log = Launches::in_dir(&dir.path().join("logs"));
     writeln!(log.begin().unwrap(), "the launch before's line").unwrap();
     writeln!(log.begin().unwrap(), "this launch's line").unwrap();
+    let spent = Launches::of(&dir.path().join("logs"), "spent");
+    writeln!(spent.resume().unwrap(), "what was spent").unwrap();
     let (cache, files) = (dir.path().join("cache"), Handed::default());
     let (told, heard) = std::sync::mpsc::channel();
     let done: KeepDone = Box::new(move |answer| told.send(answer).unwrap());
     hand(
-        prepare(&log, &cache, "ducktape-test.log").unwrap(),
+        prepare(&[spent, log], &cache, "ducktape-test.log").unwrap(),
         |path, done| files.keep(path, done),
         done,
     );
@@ -42,7 +44,8 @@ fn a_shared_log_hands_the_os_both_launches_and_its_copy_is_gone_once_answered() 
         Some("ducktape-test.log")
     );
     assert!(path.starts_with(&cache), "{path:?} is not under the cache");
-    assert_eq!(text, "the launch before's line\nthis launch's line\n");
+    let expected = "what was spent\nthe launch before's line\nthis launch's line\n";
+    assert_eq!(text, expected);
     assert!(path.exists(), "the copy went before the OS answered");
     assert!(heard.try_recv().is_err(), "answered before the OS did");
 

@@ -1,5 +1,7 @@
-//! What the process knows of itself where targets differ: its number, the local time's offset, its pages and how many are resident.
+//! What the process knows of itself where targets differ: its number, the local time's offset, its pages, how many are resident and the processor's time it took.
 //! std's and libc's natively; in a browser a number drawn once a page and its `Date`, and none of what a page can't see.
+
+use std::time::Duration;
 
 #[cfg(not(target_family = "wasm"))]
 pub fn id() -> u32 {
@@ -49,15 +51,39 @@ pub fn resident(start: *const u8, len: usize) -> Option<u64> {
 }
 
 #[cfg(not(target_family = "wasm"))]
-pub fn max_rss() -> Option<u64> {
+fn usage() -> Option<libc::rusage> {
     // SAFETY: a plain libc call into a zeroed, stack-local rusage.
-    let usage = unsafe {
+    unsafe {
         let mut usage: libc::rusage = std::mem::zeroed();
-        if libc::getrusage(libc::RUSAGE_SELF, &mut usage) != 0 {
-            return None;
-        }
-        usage
+        (libc::getrusage(libc::RUSAGE_SELF, &mut usage) == 0).then_some(usage)
+    }
+}
+
+/// The processor's time every thread of the process took, ended ones too.
+#[cfg(not(target_family = "wasm"))]
+pub fn processor_time() -> Option<Duration> {
+    let usage = usage()?;
+    let took = |time: libc::timeval| {
+        Duration::from_secs(time.tv_sec as u64) + Duration::from_micros(time.tv_usec as u64)
     };
+    Some(took(usage.ru_utime) + took(usage.ru_stime))
+}
+
+/// The processor's time the calling thread took.
+#[cfg(not(target_family = "wasm"))]
+pub fn thread_processor_time() -> Option<Duration> {
+    // SAFETY: a plain libc call into a zeroed, stack-local timespec.
+    let time = unsafe {
+        let mut time: libc::timespec = std::mem::zeroed();
+        let answered = libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut time);
+        (answered == 0).then_some(time)
+    }?;
+    Some(Duration::new(time.tv_sec as u64, time.tv_nsec as u32))
+}
+
+#[cfg(not(target_family = "wasm"))]
+pub fn max_rss() -> Option<u64> {
+    let usage = usage()?;
     let bytes_each = if cfg!(target_vendor = "apple") {
         1
     } else {
@@ -105,6 +131,16 @@ pub fn resident_pages() -> Option<u64> {
     None
 }
 
+#[cfg(target_family = "wasm")]
+pub fn processor_time() -> Option<Duration> {
+    None
+}
+
+#[cfg(target_family = "wasm")]
+pub fn thread_processor_time() -> Option<Duration> {
+    None
+}
+
 #[cfg(all(test, not(target_family = "wasm")))]
 mod tests {
     use super::*;
@@ -124,6 +160,18 @@ mod tests {
         let counted = resident(touched.as_ptr(), touched.len()).expect("mincore answers");
         assert!(counted >= (size * 4) as u64, "{counted}");
         assert_eq!(resident(touched.as_ptr(), 0), Some(0));
+    }
+
+    #[test]
+    fn a_threads_time_is_its_own_and_within_the_processs() {
+        let (process, thread) = (processor_time().unwrap(), thread_processor_time().unwrap());
+        let mut sum = 0u64;
+        while thread_processor_time().unwrap() < thread + Duration::from_millis(20) {
+            sum = std::hint::black_box(sum.wrapping_add(1));
+        }
+        let elsewhere = std::thread::spawn(|| thread_processor_time().unwrap());
+        assert!(elsewhere.join().unwrap() < Duration::from_millis(20));
+        assert!(processor_time().unwrap() > process);
     }
 
     #[test]

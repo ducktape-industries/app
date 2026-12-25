@@ -146,8 +146,26 @@ The phone writes the desktop's log format (`ducktape_host::backend::app_log`: tr
 on iOS, `cacheDir/ducktape/` on Android). Each launch begins it afresh and keeps the one before as `app.previous.log`, and a launch whose log
 would pass 64 MiB turns it over the same way, so the two files hold at most 128 MiB.
 iOS writes it to stderr too (Xcode's console), and Android to logcat. Account › This phone › **Share the app's log**
-copies both, the older first, to `ducktape-<phone>-<day>-<hhmm>Z.log` and hands the copy to the OS (iOS's share
+copies what the app took of the phone (below) and then both, the older first, to `ducktape-<phone>-<day>-<hhmm>Z.log` and hands the copy to the OS (iOS's share
 sheet, Android's create-document dialog). The shell removes the copy once the person is through.
+
+## What the app takes of the phone
+
+`spent.log`, beside the app's log and over launches, is what a hot phone is read by: Debug mode is not needed, nothing is
+sent anywhere, and it leaves the phone only at the top of the shared log. `crates/phone/src/shell/spent.rs` writes a line
+of JSON each time one of these changes, about the time since the line before: the program or tab on show, whether the app
+is in front, the heat iOS reports, the battery and its cable, and power saving. No clock writes one: a phone left alone
+on one screen writes one as its battery moves, and the time the app was ended in goes unwritten.
+
+- `until` (Unix seconds) and `awake_ms`: when that time ended, and how much of it the phone was awake.
+- `screen`, `in_front`, `heat`, `battery`, `charging`, `saves_power`: how the phone stood all through it. Nothing
+  reads them on Android yet: its heat is always `nominal` and the last three `null`.
+- `processor_ms`, `main_thread_ms`: the processor's time the app's process took, and its main thread's share, where
+  screens are drawn. Views run in WebKit's own process on iOS and are in neither.
+- `frames_drawn`, `frames_shown`: how often the whole window was laid out and painted anew, and how often it was handed
+  to the display. A mark that loops shows frames and draws none.
+- `views`, by program: `ticks`, `ticking_ms` (from a tick's call to its landing, its wait to run included), `fuel`, and
+  `renders`, how often the host built that program's drawing again.
 
 ## The artifact sheet
 

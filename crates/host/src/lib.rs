@@ -86,6 +86,7 @@ pub mod secrets;
 pub(crate) mod send_trace;
 #[cfg(feature = "ui")]
 pub mod session;
+pub mod spent;
 #[cfg(feature = "ui")]
 pub mod start;
 #[cfg(feature = "ui")]

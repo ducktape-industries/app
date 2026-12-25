@@ -142,6 +142,14 @@ door's window list, an unnamed press going to the first window served.
 The app writes no line per frame or per tick: the file writer is a lock
 taken by whichever thread logs.
 
+### spent.log, on a phone
+
+What a phone keeps with the counters off: `crates/host/src/spent.rs` adds up each program's ticks, their time, their fuel
+and its renders, `ducktape_host::platform::frames` counts the windows' pictures, and the phone's shell writes both down
+with the heat and the battery each time the phone stands otherwise
+([What the app takes of the phone](../../phone/README.md#what-the-app-takes-of-the-phone)). A tick costs one clock pair,
+one lock and one lookup for it, whatever the switch says.
+
 ### Views: `perf.views` and `perf.record`
 
 Both need the view's manifest to declare the `perf` capability, which the

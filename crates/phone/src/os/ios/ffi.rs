@@ -38,6 +38,9 @@
 //!   that takes an answer, sent with no view of its network open
 //!   ([`crate::ringing::sent`]); `ducktape_phone_sent` hears what came of it.
 //! - `ducktape_phone_call_audio(active)`: CallKit's audio session up or down.
+//! - `ducktape_phone_battery(percent, charging, saves_power)`: how full the
+//!   battery is, whether it is on a cable and whether the phone saves power,
+//!   now and each time one of them changes.
 //! - `ducktape_phone_picked(ticket, paths, error)`: the launcher's answer to
 //!   the pick `ticket` ([`pick`]): a JSON array of its copies' paths, null
 //!   when cancelled; or what went wrong.
@@ -388,6 +391,16 @@ pub extern "C" fn ducktape_phone_swipe_let_go() {
 #[unsafe(no_mangle)]
 pub extern "C" fn ducktape_phone_swipe_cancel() {
     crate::os::send(ducktape_host::contract::Signal::SwipeCancelled);
+}
+
+/// The battery, for what the app takes of this phone (`shell::spent`).
+#[unsafe(no_mangle)]
+pub extern "C" fn ducktape_phone_battery(percent: u8, charging: u8, saves_power: u8) {
+    crate::os::battery_moved(crate::os::Battery {
+        percent,
+        charging: charging != 0,
+        saves_power: saves_power != 0,
+    });
 }
 
 /// Whether the screen at a point hears a pinch: UIKit asks before its

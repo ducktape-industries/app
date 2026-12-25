@@ -601,6 +601,40 @@ pub(crate) fn app_log() -> Option<&'static Launches> {
     APP_LOG.get().and_then(Option::as_ref)
 }
 
+/// The log of what the app takes of this phone, beside the app's own.
+pub(crate) fn spent_log() -> Option<Launches> {
+    let folder = app_log()?.path().parent()?;
+    Some(Launches::of(folder, "spent"))
+}
+
+/// The battery and whether the phone saves power, as the OS last told them.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Battery {
+    pub percent: u8,
+    pub charging: bool,
+    pub saves_power: bool,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+static BATTERY: OnceLock<(
+    async_channel::Sender<Battery>,
+    async_channel::Receiver<Battery>,
+)> = OnceLock::new();
+
+#[cfg(target_os = "ios")]
+pub(crate) fn battery_moved(battery: Battery) {
+    let (moves, _) = BATTERY.get_or_init(async_channel::unbounded);
+    if let Err(error) = moves.try_send(battery) {
+        tracing::error!(target: "ducktape::phone", %error, "a move of the battery was lost");
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn battery_moves() -> async_channel::Receiver<Battery> {
+    BATTERY.get_or_init(async_channel::unbounded).1.clone()
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 fn made(dirs: &Dirs) -> std::io::Result<()> {
     use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};

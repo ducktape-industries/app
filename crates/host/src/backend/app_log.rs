@@ -89,18 +89,17 @@ impl Launches {
         })
     }
 
-    pub fn copy_to(&self, to: &Path) -> io::Result<()> {
-        let mut copy = File::create_new(to)?;
+    pub fn copy_into(&self, copy: &mut File) -> io::Result<()> {
         for path in [&self.previous, &self.this] {
             match File::open(path) {
                 Ok(mut log) => {
-                    io::copy(&mut log, &mut copy)?;
+                    io::copy(&mut log, copy)?;
                 }
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
                 Err(error) => return Err(error),
             }
         }
-        copy.sync_all()
+        Ok(())
     }
 }
 

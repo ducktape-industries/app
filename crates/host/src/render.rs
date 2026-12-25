@@ -978,6 +978,9 @@ impl Render for ViewTree {
             self.renders += 1;
             self.claimed.clear();
         }
+        if let Some(crate::perf::Key::View { program, .. }) = self.perf_key {
+            crate::spent::rendered(program);
+        }
         let _timed = self.perf_key.and_then(|key| {
             crate::perf::count(key, "renders", 1);
             crate::perf::time(key, "render")

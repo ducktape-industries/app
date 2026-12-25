@@ -51,6 +51,10 @@ fn an_unchanged_frame_takes_the_held_tree_without_walking_it() {
 /// A view in WAT whose every tick answers the frame [`draw`] last wrote
 /// into its memory: the test plays the view one frame at a time.
 fn scripted_view() -> View {
+    scripted_view_of("scripted")
+}
+
+fn scripted_view_of(program: &'static str) -> View {
     let module = crate::runtime::view::prepared_for_test(
         r#"(module
             (memory (export "memory") 40)
@@ -62,10 +66,10 @@ fn scripted_view() -> View {
     );
     View::instantiate(
         &own_network(),
-        "scripted",
+        program,
         crate::contract::runner(),
         module,
-        "scripted",
+        program,
     )
     .unwrap()
 }
@@ -123,6 +127,18 @@ fn answer_bytes(view: &mut View, frame: &[u8]) {
     let answer = wire::abi::pack(at as u32, frame.len() as u32);
     memory[8..16].copy_from_slice(&answer.to_le_bytes());
     view.tick();
+}
+
+#[test]
+fn a_tick_is_counted_to_its_program_with_the_counters_off() {
+    let _off = crate::perf::off_for_test();
+    let mut view = scripted_view_of("spent-ticks");
+    draw(&mut view, Vec::new());
+    let first = view.fuel_used();
+    draw(&mut view, Vec::new());
+    let spent = crate::spent::by_program()["spent-ticks"];
+    assert_eq!((spent.ticks, spent.fuel), (2, first + view.fuel_used()));
+    assert!(!spent.ticking.is_zero());
 }
 
 /// The host holds the style table of the tree it holds: a whole frame's

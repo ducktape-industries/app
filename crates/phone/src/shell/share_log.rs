@@ -1,5 +1,6 @@
-//! Share the app's log, from the Account tab: a copy of its two files, the older first,
-//! named for this phone and the minute, handed to the OS for the person to send where they choose.
+//! Share the app's log, from the Account tab: what the app took of this phone (`spent.log`) and then the app's log,
+//! the older file of each first, copied into one named for this phone and the minute and handed to the OS for the
+//! person to send where they choose.
 
 use super::Root;
 use ducktape_host::backend::app_log::Launches;
@@ -7,6 +8,7 @@ use ducktape_host::contract::{KeepDone, Unkeep};
 use ducktape_host::locale::phrase;
 use gpui_kit::Context;
 use rt::time::{SystemTime, UNIX_EPOCH};
+use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -29,12 +31,15 @@ impl Root {
             .duration_since(UNIX_EPOCH)
             .map_or(0, |since| since.as_secs());
         let name = name(&crate::os::phone(), seconds);
+        let logs: Vec<Launches> = (crate::os::spent_log().into_iter())
+            .chain([log.clone()])
+            .collect();
         let cache = os.dirs().cache.clone();
         let toast = self.shared.toast.clone();
         cx.spawn(async move |_, cx| {
             let prepared = cx
                 .background_executor()
-                .spawn(async move { prepare(log, &cache, &name) })
+                .spawn(async move { prepare(&logs, &cache, &name) })
                 .await;
             let answer = match prepared {
                 Ok(prepared) => {
@@ -66,12 +71,12 @@ struct Prepared {
     path: PathBuf,
 }
 
-fn prepare(log: &Launches, cache: &Path, name: &str) -> std::io::Result<Prepared> {
+fn prepare(logs: &[Launches], cache: &Path, name: &str) -> std::io::Result<Prepared> {
     let folder = cache.join(format!(
         "log-share-{}",
         SHARES.fetch_add(1, Ordering::Relaxed)
     ));
-    match copied(log, &folder, name) {
+    match copied(logs, &folder, name) {
         Ok(path) => Ok(Prepared { folder, path }),
         Err(error) => {
             removed(&folder);
@@ -96,13 +101,17 @@ fn hand(
     drop(unkeep);
 }
 
-fn copied(log: &Launches, folder: &Path, name: &str) -> std::io::Result<PathBuf> {
+fn copied(logs: &[Launches], folder: &Path, name: &str) -> std::io::Result<PathBuf> {
     if folder.exists() {
         std::fs::remove_dir_all(folder)?;
     }
     std::fs::create_dir_all(folder)?;
     let path = folder.join(name);
-    log.copy_to(&path)?;
+    let mut copy = File::create_new(&path)?;
+    for log in logs {
+        log.copy_into(&mut copy)?;
+    }
+    copy.sync_all()?;
     Ok(path)
 }
 

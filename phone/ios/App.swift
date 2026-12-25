@@ -22,7 +22,34 @@ enum App {
     Swipe.shared.follow()
     Pinch.shared.follow()
     Ring.shared.follow()
+    Battery.shared.follow()
     ducktape_phone_main(documents, caches)
+  }
+}
+
+/// The battery and power saving, for what the app takes of this phone (`crates/phone/src/shell/spent.rs`): iOS says how
+/// full the battery is only while the device is asked to watch it.
+final class Battery {
+  static let shared = Battery()
+  private var observers: [NSObjectProtocol] = []
+
+  func follow() {
+    let moves: [NSNotification.Name] = [
+      UIApplication.didFinishLaunchingNotification, UIDevice.batteryLevelDidChangeNotification,
+      UIDevice.batteryStateDidChangeNotification, .NSProcessInfoPowerStateDidChange,
+    ]
+    observers = moves.map { move in
+      NotificationCenter.default.addObserver(forName: move, object: nil, queue: .main) { _ in Battery.tells() }
+    }
+  }
+
+  private static func tells() {
+    let device = UIDevice.current
+    device.isBatteryMonitoringEnabled = true
+    guard device.batteryLevel >= 0 else { return }
+    let charging = device.batteryState == .charging || device.batteryState == .full
+    let saves = ProcessInfo.processInfo.isLowPowerModeEnabled
+    ducktape_phone_battery(UInt8((device.batteryLevel * 100).rounded()), charging ? 1 : 0, saves ? 1 : 0)
   }
 }
 

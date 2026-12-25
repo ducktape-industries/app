@@ -137,6 +137,7 @@ pub(super) struct View {
     landing: async_channel::Receiver<Landed>,
     /// The tick in flight's `tick.call` timer: from its call to its landing.
     tick_call: Option<crate::perf::Timer>,
+    tick_began: Option<rt::time::Instant>,
     /// A tick begun, its frame not landed: whichever seat turns next waits
     /// for it before it begins another.
     ticking: bool,

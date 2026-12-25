@@ -404,8 +404,7 @@ impl View {
     }
 
     pub fn died_in_its_tick(&mut self, death: Landed) {
-        drop(self.tick_call.take());
-        self.ticking = false;
+        self.tick_ended();
         self.parked = Some(death);
     }
 
@@ -447,8 +446,7 @@ impl View {
     }
 
     pub fn left_its_tick(&mut self, landed: Landed) {
-        drop(self.tick_call.take());
-        self.ticking = false;
+        self.tick_ended();
         let faulted = matches!(landed, Landed::Fault(_));
         if faulted {
             self.end(unexpected(landed));
@@ -662,6 +660,7 @@ impl View {
             #[cfg(feature = "ui")]
                 call: _,
             tick_call: _,
+            tick_began: _,
             ticking: _,
             kept: _,
             parked: _,
@@ -1105,6 +1104,7 @@ impl View {
             runner: runner.clone(),
             landing,
             tick_call: None,
+            tick_began: None,
             ticking: false,
             kept: Kept::if_kept(),
             parked: None,

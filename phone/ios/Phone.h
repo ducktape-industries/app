@@ -65,6 +65,10 @@ void ducktape_phone_cards_moved(uint8_t network);
 // CallKit's audio session up (1) or down (0), for the voice the host plays and records. Main thread.
 void ducktape_phone_call_audio(uint8_t active);
 
+// How full the battery is in hundredths, whether it is on a cable and whether the phone saves power (1, else 0): at
+// launch and each time one of them changes (`App.swift` `Battery`). Main thread.
+void ducktape_phone_battery(uint8_t percent, uint8_t charging, uint8_t saves_power);
+
 // The answer to Rust's pick `ticket` (`App.swift` `Files`): `paths` a JSON array of the paths of the copies made, NULL
 // when the person cancelled; `error` what went wrong, else NULL. Main thread.
 void ducktape_phone_picked(uint64_t ticket, const char *paths, const char *error);

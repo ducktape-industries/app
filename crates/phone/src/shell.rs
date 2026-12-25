@@ -52,6 +52,8 @@ mod scan;
 mod share_log;
 mod sheet;
 mod slot;
+#[cfg(not(target_arch = "wasm32"))]
+mod spent;
 pub mod stack;
 pub mod swipe;
 
@@ -143,6 +145,7 @@ pub fn launch(os: Arc<dyn OsServices>, cx: &mut App) {
     let runner = crate::os::runner(os.dirs());
     let device = Arc::new(crate::device::Handset);
     started(os, runner, device, Session::boot_target(), cx);
+    spent::keep(cx);
 }
 
 /// The host started on `os` and `runner`, the phone's stack over it, the
