@@ -561,7 +561,7 @@ artifact pieces then show links and HTTPS opens in the system browser.
 
 CI is `.forge/workflows/lint.toml` and `gates.toml`, run once in `main`'s merge line on the
 squash commit a change lands, never on a push to `main`; `lint.toml` also runs on each change opened or
-given a new head: the license every crate states, format, clippy (`-D warnings`, native, the host features and
+given a new head, beside `compile.toml`, which lints there what only a page compiles (`ops/web/clippy.sh`): the license every crate states, format, clippy (`-D warnings`, native, the host features and
 the wasm crates), what the release-notes and upstream-check scripts say of themselves, and the tests of
 every library, binary and `tests/` folder, `cargo test --locked --workspace --tests`, so a test file runs
 from the day it is written (a manifest's `test = false` leaves out one that needs what no job has, by hand

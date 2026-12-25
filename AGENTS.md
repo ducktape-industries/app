@@ -40,9 +40,10 @@ blob is successfully held. no local."
   GitHub, and nobody opens a pull request or an issue there.
 - Forge runs `.forge/workflows/gates.toml` and `lint.toml` in `main`'s merge line: once, on the squash commit a
   change lands, each job a required status. `lint.toml` also runs on each change opened or given a new head,
-  so a format, lint or dependency-gate failure shows before the change asks to merge; a push to `main` runs
-  `release-development.toml` alone, the development release: one build at a time, each to its end, then the
-  newest commit that waited.
+  so a format, lint or dependency-gate failure shows before the change asks to merge, and `compile.toml` runs
+  the browser lint of the `wasm` job there (`ops/web/clippy.sh`), which no merge line asks for twice. A push to
+  `main` runs `compile.toml`, for the cache its next runs read, and `release-development.toml`, the development
+  release: one build at a time, each to its end, then the newest commit that waited.
   The workflows invoke Cargo fmt, clippy and tests directly, including their named feature and platform checks,
   as jobs that run at once: `lint.toml`'s `gates` on any slot labelled `check`, and `gates.toml`'s `unit`,
   `host-features` and `wasm` on the fastest machines' slots, labelled `merge` (README.md). No change
