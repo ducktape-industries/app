@@ -561,7 +561,7 @@ artifact pieces then show links and HTTPS opens in the system browser.
 
 CI is `.forge/workflows/lint.toml` and `gates.toml`, run once in `main`'s merge line on the
 squash commit a change lands, never on a push to `main`; `lint.toml` also runs on each change opened or
-given a new head, beside `compile.toml`, which lints there what only a page compiles (`ops/web/clippy.sh`): the license every crate states, format, clippy (`-D warnings`, native, the host features and
+given a new head: the license every crate states, format, clippy (`-D warnings`, native, the host features and
 the wasm crates), what the release-notes and upstream-check scripts say of themselves, and the tests of
 every library, binary and `tests/` folder, `cargo test --locked --workspace --tests`, so a test file runs
 from the day it is written (a manifest's `test = false` leaves out one that needs what no job has, by hand
@@ -572,8 +572,8 @@ A unit test the pods sandbox cannot run (it allows no UDP and no unix
 socket) is `#[ignore]`d with that reason, and
 `.forge/workflows/integration.toml` runs those with `-- --ignored` on the
 compute slots labelled `udp`, whose sandbox gives a run loopback UDP and Unix
-sockets of its own, on an `integration` dispatch only. `lint.toml`'s job leaves only
-pass or fail, so it asks for a slot labelled `check`. So do `gates.toml`'s, but they
+sockets of its own, on an `integration` dispatch only. `lint.toml`'s jobs leave only
+pass or fail, so they ask for a slot labelled `check`. So do `gates.toml`'s, but they
 ask for `merge` in its place: every change behind a landing waits for its slowest
 job, and compute hands a run to the machine holding the fewest, however fast that
 machine is. A network that hosts this repository rules `check` on the terms of the
@@ -585,8 +585,8 @@ because its machine may build nothing that ships takes both. The Linux jobs of `
 build what ships, and no release holds up the next landing. Every Linux job
 that builds, here and in the release workflows, runs cargo as the rust toolchain's
 `target-used cargo` and ends with `target-used sweep`, so its cache line keeps
-only the units its build used. The `wasm` job of `gates.toml` also runs every
-test written for a browser, in a headless Chrome (`ops/web/test.sh`, which finds the crates that hold one
+only the units its build used. The `wasm` job of `lint.toml` lints everything a page is built
+from (`ops/web/clippy.sh`), and that of `gates.toml` runs every test written for a browser, in a headless Chrome (`ops/web/test.sh`, which finds the crates that hold one
 by their `wasm_bindgen_test`).
 
 In a host layout test a seat can receive a `ListRequest` as soon as its

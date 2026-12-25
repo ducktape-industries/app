@@ -41,3 +41,12 @@ if [ -n "$hits" ]; then printf '%s\\n' "$hits"; echo 'a test names the live node
 
 [jobs.env]
 DUCKTAPE_CHANNEL = "stable"
+
+# Everything a page is built from, compiled and linted for wasm32: `gates` above builds the native targets alone,
+# so code only a page has would meet a compiler first in the merge line's browser tests (gates.toml#wasm). A job
+# of its own, since the two builds share nothing and run at once.
+[[jobs]]
+id = "wasm"
+runs-on = ["check"]
+image = "rust-1.96.1"
+steps = ["CARGO_CLIPPY='target-used cargo' ops/web/clippy.sh", "target-used sweep"]

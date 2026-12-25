@@ -1,7 +1,6 @@
 #!/bin/sh
-# Lints everything a page is built from, for wasm32 and held to clippy.toml beside this file. gates.toml#wasm
-# runs it on what lands and compile.toml#wasm on each change's head, so a crate added for the page is named
-# here alone. It goes through all of them and names every error before it fails.
+# Lints everything a page is built from, for wasm32 and held to clippy.toml beside this file (lint.toml#wasm).
+# It goes through all of them and names every error before it fails.
 set -eu
 cd "$(dirname "$0")/../.."
 CLIPPY_CONF_DIR=$PWD/ops/web
