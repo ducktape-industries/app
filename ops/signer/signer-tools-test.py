@@ -87,8 +87,6 @@ log("xcodebuild", key=Path(args[args.index("-authenticationKeyPath") + 1]).read_
     "swift": """
 args = sys.argv[1:]
 log("swift", notary_key=Path(os.environ["DUCKTAPE_NOTARY_KEY"]).read_text())
-if os.environ.get("STUB_SWIFT_FAILS"):
-    sys.exit(1)
 if args[1] == "profile":
     Path(args[4]).write_text("profile for " + args[2] + " " + args[3])
 """,
@@ -1003,25 +1001,13 @@ class TestFlight(unittest.TestCase):
                                            "message": f"TestFlight build 1792500000 of {commit}", "time": 1792500000}})
         self.assertEqual(self.rig.entries("aws"), [])
 
-    def test_it_gives_the_uploaded_build_to_the_external_testers_after_the_upload(self):
+    def test_an_upload_gives_the_build_to_no_outside_tester(self):
         ran = self.rig.run("testflight.sh")
         self.assertEqual(ran.returncode, 0, said(ran))
-        tools = [entry["tool"] for entry in self.rig.entries()]
-        self.assertLess(tools.index("xcodebuild"), tools.index("swift"))
-        [beta] = self.rig.entries("swift")
-        self.assertEqual(beta["argv"], [str(self.rig.repo / "ops" / "app-store-connect.swift"), "beta", "dev.ducktape.app",
-                                        "1792500000", str(self.rig.repo / "phone" / "ios" / "testflight" / "external.json")])
-        self.assertEqual(beta["notary_key"], NOTARY_KEY, "the .p8 as it was before base64")
-        self.assertEqual(beta["env"]["DUCKTAPE_NOTARY_KEY_ID"], SECRETS["notary-key-id"])
-        self.assertEqual(beta["env"]["DUCKTAPE_NOTARY_ISSUER"], SECRETS["notary-issuer"])
+        self.assertEqual(len(self.rig.entries("xcodebuild")), 1)
+        self.assertEqual(self.rig.entries("swift"), [], "nothing writes to App Store Connect after the upload")
         read = [entry["argv"][entry["argv"].index("-a") + 1] for entry in self.rig.entries("security")]
         self.assertEqual(set(read), {"notary-key", "notary-key-id", "notary-issuer"})
-
-    def test_a_failed_beta_step_fails_the_job_and_keeps_the_upload_and_its_tag(self):
-        ran = self.rig.run("testflight.sh", STUB_SWIFT_FAILS="1")
-        self.assertNotEqual(ran.returncode, 0)
-        self.assertEqual(len(self.rig.entries("xcodebuild")), 1)
-        self.assertEqual(json.loads((self.rig.out / "publish.json").read_text())["tag"]["name"], "testflight/1792500000")
 
     def test_an_archive_without_a_whole_build_number_is_not_uploaded(self):
         ran = self.rig.run("testflight.sh", STUB_BUILD="1.0")

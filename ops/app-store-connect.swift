@@ -1,6 +1,6 @@
 // The App Store Connect API as the signer's tools use it, through the notary key (DUCKTAPE_NOTARY_KEY, the .p8's path, DUCKTAPE_NOTARY_KEY_ID, DUCKTAPE_NOTARY_ISSUER).
 // `profile <bundle id> <certificate serial> <out>` writes the Developer ID provisioning profile developer-id.sh embeds (TN3137).
-// `beta <bundle id> <build> <external.json>` gives testflight.sh's uploaded build to the external testers and sends it to beta review.
+// `beta <bundle id> <build> <external.json>` gives an uploaded build to the external testers and sends it to beta review; no job runs it yet (phone/README.md, External testers).
 import CryptoKit
 import Foundation
 

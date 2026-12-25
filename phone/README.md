@@ -225,18 +225,25 @@ earlier one still builds for the desktop reaches TestFlight without waiting for 
    certificate through the App Store Connect API key (`-allowProvisioningUpdates`) and uploads it, and the signer tags
    the commit `testflight/<build>` on forge. App Store Connect processes the build (minutes) and offers it to the
    internal testers. TestFlight refuses a build number it already has, so a second run of one commit fails there.
-   Then the same tool waits for that processing and gives the build to the external testers
-   (`ops/app-store-connect.swift beta`, below).
+   No job gives a build to anyone else (External testers, below).
 
 ### External testers
 
 `ios/testflight/external.json` is what outside testers and Apple's beta review read: the beta app description,
 feedback email, marketing and privacy policy urls, what to test, the review notes (where the reviewer's network is and
 how to get in), and the external group's name with its public link cap (`public_link_limit`, `null` for invitations
-only). Each live upload writes it to App Store Connect, adds the build to that group and sends it to beta review when
-Apple asks for one. Whom Apple's review may call is typed once into App Store Connect (TestFlight, Test Information) by
-that person: no upload writes or holds it, and Apple takes no build for review without it.
-A change to the file reaches App Store Connect with the next uploaded build, once the signer's pinned checkout holds it.
+only).
+
+Outside testing is not open: the file's feedback email is empty, and no job sends the file or a build to outside testers.
+`ops/app-store-connect.swift beta <bundle id> <build> <external.json>`, with the notary key, is the command that would. It writes
+the file to App Store Connect, finds or makes the group with its public link, and reads the build once a minute until
+Apple has processed it (Apple sends a signer no event; a minute spends 60 of the key's 3600 hourly requests). Then it adds
+the build to the group and sends it to beta review when its external state is `READY_FOR_BETA_SUBMISSION`. It fails on a build
+that failed processing, and on an external state other than waiting, in or past review.
+
+The change that fills in the feedback email makes that command the last step of the signer's `testflight.sh`, so every upload
+from then on goes to outside testers. Whom Apple's review may call is typed once into App Store Connect (TestFlight, Test
+Information) by that person: no command writes or holds it, and Apple takes no build for review without it.
 
 Version `0.1.0` (`ios/Info.plist`), bundle id `industries.ducktape.mobile`, team `APPLE_TEAM` in `publisher.env`: the Expo app's App Store
 Connect record, so this build replaces it for testers.
