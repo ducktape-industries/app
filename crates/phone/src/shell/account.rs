@@ -399,8 +399,8 @@ pub fn tab(
         share.clone(),
         Some(caption(
             t.says(
-                "This launch's log and the one before, to send with a bug.",
-                "이번 실행과 바로 전 실행의 로그입니다. 버그를 알릴 때 함께 보내세요.",
+                "The app's log and a record of how much each screen used this phone. Send it with a bug.",
+                "앱 로그와, 화면마다 이 휴대폰을 얼마나 썼는지 적은 기록입니다. 버그를 알릴 때 함께 보내세요.",
             ),
             palette,
         )),
