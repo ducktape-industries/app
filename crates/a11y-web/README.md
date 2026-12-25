@@ -19,6 +19,7 @@ A node is an element, and what stands in it stands in that element. These are th
 - **A link in a text stands where its words do.** A text with links is one name with the links under it. It is cut where they stand.
 - **A list whose rows open is a tree.** ARIA has nothing but a tree's rows say whether they are open.
 - **What a screen offers to a reader alone is a button.** ARIA has nothing for a node's custom actions, as "Message actions" on a message. Each is a button after the node, one pixel large and beside the last, since an iPhone presses what lies at a point.
+- **A place and a level are counted from 1.** AccessKit holds a level, a place in a set, a row and a column from 0, and says how large a set is on what holds it too. ARIA counts from 1 and says the size on each row alone, -1 where a row says its place and nobody knows the size yet.
 - **What a dialog covers is out of reach** (`inert`), and a dialog says it is one that covers (`aria-modal`).
 - **A hidden node is no element.**
 

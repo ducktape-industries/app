@@ -143,6 +143,11 @@ pub(crate) fn states(node: &Node, role: &str) -> Attributes {
     let owned = |text: Option<&str>| text.map(str::to_owned);
     let yes = |is: bool| is.then(|| "true".to_owned());
     let number = |number: Option<usize>| number.map(|number| number.to_string());
+    let counted = |from_zero: Option<usize>| number(from_zero.map(|held| held + 1));
+    let set = node.position_in_set().map(|_| {
+        let size = node.size_of_set().map(|size| size.to_string());
+        size.unwrap_or_else(|| "-1".to_owned())
+    });
 
     say("aria-description", owned(node.description()));
     say("aria-roledescription", owned(node.role_description()));
@@ -155,11 +160,11 @@ pub(crate) fn states(node: &Node, role: &str) -> Attributes {
         "aria-expanded",
         node.is_expanded().map(|open| open.to_string()),
     );
-    say("aria-level", number(node.level()));
-    say("aria-posinset", number(node.position_in_set()));
-    say("aria-setsize", number(node.size_of_set()));
-    say("aria-rowindex", number(node.row_index()));
-    say("aria-colindex", number(node.column_index()));
+    say("aria-level", counted(node.level()));
+    say("aria-posinset", counted(node.position_in_set()));
+    say("aria-setsize", set);
+    say("aria-rowindex", counted(node.row_index()));
+    say("aria-colindex", counted(node.column_index()));
     say("aria-rowcount", number(node.row_count()));
     say("aria-colcount", number(node.column_count()));
     say("aria-rowspan", number(node.row_span()));

@@ -245,8 +245,8 @@ pub(super) fn header(
         .absolute()
         .inset_0()
         .control(Role::Heading, here.clone())
-        .aria_value(SharedString::from(here))
-        .aria_level(1);
+        .aria_value(SharedString::from(here));
+    let heading = a11y::at_level(heading, 1);
     div()
         .relative()
         .flex_none()

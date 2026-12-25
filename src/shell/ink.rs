@@ -130,11 +130,11 @@ pub(super) fn words(id: impl Into<ElementId>, text: Words) -> crate::a11y::Words
 /// its name and its value, as the presenter's headings carry them. One
 /// node: a `Text` inside would be a second one reading the same words.
 pub(super) fn h1(id: impl Into<ElementId>, text: Words, ink: &Ink) -> Stateful<Div> {
-    sans(400, 32.)
+    let title = sans(400, 32.)
         .id(id)
         .control(Role::Heading, text.clone())
-        .aria_value(SharedString::from(text.clone()))
-        .aria_level(1)
+        .aria_value(SharedString::from(text.clone()));
+    crate::a11y::at_level(title, 1)
         .line_height(px(fit(32.) * 1.18))
         .text_color(ink.ink)
         .child(text)

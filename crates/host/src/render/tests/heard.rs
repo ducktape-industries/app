@@ -219,6 +219,67 @@ fn a_list_its_view_did_not_name_is_not_named_by_all_it_holds(cx: &mut gpui_kit::
 }
 
 #[gpui_kit::test]
+fn a_place_is_told_from_zero_and_how_many_there_are_on_the_list(cx: &mut gpui_kit::TestAppContext) {
+    let mut title = with(
+        container("title", [text("words", "Files")]),
+        Role::Heading,
+        Some("Files"),
+    );
+    title.interactivity_mut().unwrap().aria.level = Some(2);
+    let rows = ["Notes", "Plans", "Reports"].into_iter().zip(1..);
+    let rows = rows.map(|(name, place)| {
+        let mut row = with(container(name, []), Role::ListBoxOption, Some(name));
+        let aria = &mut row.interactivity_mut().unwrap().aria;
+        aria.position_in_set = Some(place);
+        aria.size_of_set = Some(3);
+        row
+    });
+    let list = with(container("list", rows), Role::ListBox, Some("Files"));
+    let mut native = opened(container("root", [title, list]), cx);
+    let told = told_to_a_reader(&mut native);
+    let of_role = |role: &str| {
+        let nodes = told.nodes.values().map(|node| &node["aria"]);
+        nodes
+            .filter(|aria| aria["role"] == role)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(of_role("Heading")[0]["level"], 1);
+    assert_eq!(of_role("ListBox")[0]["size_of_set"], 3);
+    let place = |name: &str| {
+        let rows = of_role("ListBoxOption");
+        let row = rows.into_iter().find(|aria| aria["label"] == name);
+        row.unwrap()["position_in_set"].clone()
+    };
+    assert_eq!(["Notes", "Plans", "Reports"].map(place), [0, 1, 2]);
+}
+
+#[gpui_kit::test]
+fn a_list_still_being_read_says_each_rows_place_and_no_total(cx: &mut gpui_kit::TestAppContext) {
+    let mut rows = super::uniform_list::uniform_node("rows", 3, 0..3);
+    let wire::Node::UniformList { children, .. } = &mut rows else {
+        unreachable!()
+    };
+    for (row, place) in children.iter_mut().zip(1..) {
+        *row = with(row.clone(), Role::ListBoxOption, Some("A commit"));
+        row.interactivity_mut().unwrap().aria.position_in_set = Some(place);
+    }
+    let list = with(container("list", [rows]), Role::ListBox, Some("Commits"));
+    let mut native = opened(container("root", [list]), cx);
+    let told = told_to_a_reader(&mut native);
+    let said = |role: &str, what: &str| {
+        let nodes = told.nodes.values().map(|node| &node["aria"]);
+        let nodes = nodes.filter(|aria| aria["role"] == role);
+        let mut said: Vec<_> = nodes.map(|aria| aria[what].as_u64()).collect();
+        said.sort();
+        said
+    };
+    let places = [Some(0), Some(1), Some(2)];
+    assert_eq!(said("ListBoxOption", "position_in_set"), places);
+    assert_eq!(said("ListBoxOption", "size_of_set"), [None; 3]);
+    assert_eq!(said("ListBox", "size_of_set"), [None]);
+}
+
+#[gpui_kit::test]
 fn a_paragraph_with_no_link_in_it_is_heard(cx: &mut gpui_kit::TestAppContext) {
     let mut paragraph = rich();
     let wire::Node::RichText {

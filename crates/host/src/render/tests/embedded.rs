@@ -544,9 +544,18 @@ fn framed(
     top: f32,
     below: f32,
 ) -> (Entity<ViewTree>, Entity<ViewTree>, VisualTestContext) {
+    framed_in(network, cx, name, drawing, page_with_frame(top, below))
+}
+
+fn framed_in(
+    network: &std::sync::Arc<crate::runtime::Network>,
+    cx: &mut gpui_kit::TestAppContext,
+    name: &'static str,
+    drawing: wire::Node,
+    around: wire::Node,
+) -> (Entity<ViewTree>, Entity<ViewTree>, VisualTestContext) {
     cx.update(gpui_kit::init);
     crate::runtime::seat_drawing_for_test(network, name, 0, drawing);
-    let around = page_with_frame(top, below);
     let window = cx.open_window(size(px(300.), px(500.)), |_, _| ViewTree::new(around));
     let tree = window.root(cx).unwrap();
     let seat = cx.new(|cx| Seat::on(network.clone(), name, 1 << 46, cx));
@@ -1028,4 +1037,29 @@ fn a_photo_opened_in_a_frame_that_shares_its_screens_layer_is_the_whole_screen(
     assert_eq!(photo, screen);
     let mark = tree.read_with(&native, |tree, _| tree.full_bleed());
     assert_eq!(mark, Some(wire::FullBleed { dark: true }));
+}
+
+#[gpui_kit::test]
+fn the_keys_and_a_reader_go_into_a_frame_and_out_of_it(cx: &mut gpui_kit::TestAppContext) {
+    let network = crate::runtime::Network::new();
+    let answers = [button("approve", "Approve"), button("decline", "Decline")];
+    let card = axis_container("card", Axis::Column, answers);
+    let mut room = page_with_frame(10., 10.);
+    let wire::Node::Container(view_wire::ContainerNode { children, .. }) = &mut room else {
+        unreachable!()
+    };
+    children.insert(0, button("message", "Message"));
+    children.push(button("send", "Send"));
+    let (_, _, mut native) = framed_in(&network, cx, "frames-stops", card, room);
+    native.update(|window, _| window.simulate_a11y());
+    let mut stops_at = |goes: fn(&mut Window, &mut gpui_kit::App)| {
+        native.update(goes);
+        let told = super::heard::told_to_a_reader(&mut native);
+        let has_the_keys = told.focused().expect("a stop a reader is told of");
+        has_the_keys["label"].as_str().map(str::to_owned).unwrap()
+    };
+    let there: Vec<_> = (0..4).map(|_| stops_at(Window::focus_next)).collect();
+    assert_eq!(there, ["Message", "Approve", "Decline", "Send"]);
+    let back: Vec<_> = (0..3).map(|_| stops_at(Window::focus_prev)).collect();
+    assert_eq!(back, ["Decline", "Approve", "Message"]);
 }

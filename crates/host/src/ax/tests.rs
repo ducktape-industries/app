@@ -191,14 +191,14 @@ impl gpui_kit::Render for ScrolledPast {
         use gpui_kit::{InteractiveElement as _, ParentElement as _, Styled as _};
         use gpui_kit::{Role, StatefulInteractiveElement as _, div, px};
         let names = (0..self.names).map(|nth| {
-            div()
+            let name = div()
                 .id(("name", nth))
                 .role(Role::Heading)
-                .aria_level(1)
                 .aria_label("Add this phone")
                 .absolute()
                 .top(px(-200.))
-                .size(px(40.))
+                .size(px(40.));
+            crate::a11y::at_level(name, 1)
         });
         div().size_full().children(names)
     }

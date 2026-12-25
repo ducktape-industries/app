@@ -176,6 +176,9 @@ impl Held {
             "aria-selected",
             "aria-pressed",
             "aria-expanded",
+            "aria-level",
+            "aria-posinset",
+            "aria-setsize",
             "aria-valuenow",
             "aria-owns",
             "aria-controls",
@@ -514,6 +517,34 @@ fn a_status_in_a_button_is_spoken() {
     let mut held = Held::of(window([]));
     held.told(copy(Some("Copied")), ROOT);
     assert!(held.said.is_empty(), "it was there before the reader");
+}
+
+#[test]
+fn a_place_is_counted_from_one_on_each_row_alone() {
+    let row = |id, words: &str, place| {
+        node(id, Role::ListBoxOption).named(words).set(|row| {
+            row.set_position_in_set(place);
+            row.set_size_of_set(2);
+        })
+    };
+    let title = node(9, Role::Heading)
+        .named("Rooms")
+        .set(|title| title.set_level(0));
+    let rows = [row(11, "general", 0), row(12, "design", 1)];
+    let rooms = node(10, Role::ListBox).named("Rooms");
+    let rooms = rooms.set(|list| list.set_size_of_set(2)).with(rows);
+    let told = "\
+heading level=1 Rooms
+listbox \"Rooms\"
+  option \"general\" posinset=1 setsize=2
+  option \"design\" posinset=2 setsize=2
+";
+    assert_eq!(read(window([title, rooms])), told);
+    let first = node(11, Role::ListBoxOption).named("general");
+    let first = first.set(|row| row.set_position_in_set(0));
+    let rooms = node(10, Role::ListBox).named("Rooms").with([first]);
+    let told = "listbox \"Rooms\"\n  option \"general\" posinset=1 setsize=-1\n";
+    assert_eq!(read(window([rooms])), told, "a list still being read");
 }
 
 #[test]

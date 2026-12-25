@@ -27,11 +27,28 @@ pub fn heading<E: StatefulInteractiveElement + ParentElement>(
     said: crate::locale::Words,
 ) -> E {
     let value = SharedString::from(said.clone());
-    element
+    let element = element
         .control(Role::Heading, said.clone())
-        .aria_value(value)
-        .aria_level(level)
-        .child(said)
+        .aria_value(value);
+    at_level(element, level).child(said)
+}
+
+pub fn from_zero(counted_from_one: usize) -> Option<usize> {
+    counted_from_one.checked_sub(1)
+}
+
+#[cfg_attr(
+    not(target_arch = "wasm32"),
+    expect(
+        clippy::disallowed_methods,
+        reason = "it is what turns a level into AccessKit's"
+    )
+)]
+pub fn at_level<E: StatefulInteractiveElement>(element: E, level: usize) -> E {
+    match from_zero(level) {
+        Some(level) => element.aria_level(level),
+        None => element,
+    }
 }
 
 /// A clickable element as assistive technology meets it: in the tree as

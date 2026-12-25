@@ -416,6 +416,16 @@ const NAMED_CONTAINER: [&str; 14] = [
     "Document",
 ];
 
+const SETS: [&str; 7] = [
+    "List",
+    "ListBox",
+    "Menu",
+    "MenuBar",
+    "RadioGroup",
+    "TabList",
+    "Tree",
+];
+
 const ARROWED: [&str; 7] = [
     "Tree",
     "ListBox",
@@ -765,16 +775,20 @@ fn node_rules(
             format!("{:?} says work is in flight and is not busy", node.name)
         });
     }
+    let holds_a_set = SETS.contains(&role) && more.position_in_set.is_none();
     let positioned = more.position_in_set.is_some() || more.size_of_set.is_some();
     let siblings = || {
         nodes.iter().filter(|other| {
             other.scope == node.scope && other.more.parent == more.parent && other.role == node.role
         })
     };
-    if !shell(node) && (positioned || siblings().any(|other| other.more.size_of_set.is_some())) {
+    let is_in_a_set = positioned || siblings().any(|other| other.more.size_of_set.is_some());
+    let says_its_place = !shell(node) && !holds_a_set && is_in_a_set;
+    if says_its_place {
         let pass = match (more.position_in_set, more.size_of_set) {
             (Some(position), Some(size)) => (1..=size).contains(&position),
-            _ => false,
+            (Some(_), None) => siblings().all(|other| other.more.size_of_set.is_none()),
+            (None, _) => false,
         };
         tally.check("AX-112", node, pass, || {
             format!(

@@ -107,6 +107,10 @@ pub struct Properties {
     pub parent: Option<String>,
 }
 
+fn counted(from_zero: Option<usize>) -> Option<usize> {
+    from_zero.map(|held| held + 1)
+}
+
 impl Properties {
     fn of(node: &gpui_kit::accesskit::Node) -> Self {
         Self {
@@ -116,10 +120,10 @@ impl Properties {
                 Live::Assertive => Some("assertive"),
             }),
             modal: node.is_modal(),
-            level: node.level(),
+            level: counted(node.level()),
             placeholder: node.placeholder().map(truncate),
             keyboard_shortcut: node.keyboard_shortcut().map(str::to_owned),
-            position_in_set: node.position_in_set(),
+            position_in_set: counted(node.position_in_set()),
             size_of_set: node.size_of_set(),
             invalid: node.invalid().map(|invalid| match invalid {
                 Invalid::True => "true",
@@ -424,7 +428,7 @@ pub fn screen_names(update: Option<&TreeUpdate>) -> usize {
         if passed_by {
             continue;
         }
-        let named = node.role() == Role::Heading && node.level() == Some(1);
+        let named = node.role() == Role::Heading && counted(node.level()) == Some(1);
         names += usize::from(named);
         stack.extend(node.children());
     }

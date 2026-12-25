@@ -7,6 +7,7 @@
 //! carried across a view generation (see its doc).
 use super::boundary::Composite;
 use super::*;
+use crate::a11y::from_zero;
 
 /// What one wire node is to assistive technology: the role it plays, the
 /// name it is called, and the value and states it reports.
@@ -56,6 +57,45 @@ pub(super) fn descendant_text(node: &wire::Node) -> Option<String> {
     let mut words = Vec::new();
     gather(node, &mut words);
     named(&words.join(" "))
+}
+
+fn holds_a_set(role: gpui_kit::Role) -> bool {
+    use gpui_kit::Role;
+    matches!(
+        role,
+        Role::List
+            | Role::ListBox
+            | Role::Menu
+            | Role::MenuBar
+            | Role::RadioGroup
+            | Role::TabList
+            | Role::Tree
+    )
+}
+
+fn size_inside(node: &wire::Node) -> Option<usize> {
+    said_inside(node).flatten()
+}
+
+fn said_inside(node: &wire::Node) -> Option<Option<usize>> {
+    let said = |child: &wire::Node| {
+        let interactivity = child.interactivity();
+        let is_another_set = interactivity
+            .and_then(|it| it.role)
+            .is_some_and(holds_a_set);
+        let placed = interactivity.map(|it| (it.aria.position_in_set, it.aria.size_of_set));
+        match (is_another_set, placed) {
+            (true, _) => None,
+            (false, None | Some((None, None))) => said_inside(child),
+            (false, Some((_, size))) => Some(size),
+        }
+    };
+    let rows = match node {
+        wire::Node::UniformList { count, .. } => Some(Some(*count)),
+        wire::Node::List { item_count, .. } => Some(Some(*item_count)),
+        _ => None,
+    };
+    node.children().iter().find_map(said).or(rows)
 }
 
 /// The mapping from a wire node to what assistive technology hears, for the
@@ -258,6 +298,13 @@ impl ViewTree {
 }
 
 impl ViewTree {
+    #[cfg_attr(
+        not(target_arch = "wasm32"),
+        expect(
+            clippy::disallowed_methods,
+            reason = "each number it hands over went through from_zero"
+        )
+    )]
     pub(super) fn view_aria<E: gpui_kit::StatefulInteractiveElement + gpui_kit::Styled>(
         &mut self,
         mut element: E,
@@ -333,18 +380,23 @@ impl ViewTree {
             element = element.aria_max_numeric_value(value);
         }
         if let Some(value) = aria.level {
-            element = element.aria_level(value);
+            element = crate::a11y::at_level(element, value);
         }
-        if let Some(value) = aria.position_in_set.or(row.map(|(at, _)| at)) {
+        let place = aria.position_in_set.or(row.map(|(at, _)| at));
+        if let Some(value) = place.and_then(from_zero) {
             element = element.aria_position_in_set(value);
         }
-        if let Some(value) = aria.size_of_set.or(row.map(|(_, of)| of)) {
+        let holds_a_heard_set = || window.is_a11y_active() && role.is_some_and(holds_a_set);
+        let drawn = row.filter(|_| aria.position_in_set.is_none());
+        let size = aria.size_of_set.or(drawn.map(|(_, of)| of));
+        let size = size.or_else(|| holds_a_heard_set().then(|| size_inside(node)).flatten());
+        if let Some(value) = size {
             element = element.aria_size_of_set(value);
         }
-        if let Some(value) = aria.row_index {
+        if let Some(value) = aria.row_index.and_then(from_zero) {
             element = element.aria_row_index(value);
         }
-        if let Some(value) = aria.column_index {
+        if let Some(value) = aria.column_index.and_then(from_zero) {
             element = element.aria_column_index(value);
         }
         if let Some(value) = aria.row_count {

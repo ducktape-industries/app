@@ -561,8 +561,9 @@ fn convert(data: &Data) -> accesskit::Node {
     if let Some(placeholder) = &attributes.placeholder {
         node.set_placeholder(placeholder.as_str());
     }
-    if let Some(level) = attributes.hierarchical_level {
-        node.set_level(level);
+    let level = attributes.hierarchical_level;
+    if let Some(from_zero) = level.and_then(|level| level.checked_sub(1)) {
+        node.set_level(from_zero);
     }
     if let Some(url) = &attributes.url {
         node.set_url(url.as_str());
