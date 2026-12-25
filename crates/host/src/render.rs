@@ -1,6 +1,7 @@
 //! GPUI rendering of the existing WASM tree. Widget identities retain native
 //! input state; interaction uses the same semantic events the views consume.
 
+use crate::runtime::revised::Given;
 use ducktape_locale::{Tongue, Words};
 use gpui_base::StyledExt as _;
 use gpui_kit::MouseUpEvent;
@@ -45,6 +46,7 @@ pub mod call;
 mod canvas;
 mod code;
 mod commands;
+mod copies;
 pub mod deferred;
 mod detent;
 pub use detent::detent;
@@ -60,6 +62,7 @@ mod gif_frames;
 pub(crate) mod gpui_of;
 mod heirs;
 mod hush;
+mod index;
 pub use drawn::DrawnStyles;
 mod inputs;
 mod inspect;
@@ -246,13 +249,27 @@ struct InputPresentation {
 /// seat hands its [`ViewTree`] with each frame, and what a tooltip's
 /// content is kept as. An id means a style only beside its table.
 pub struct Tree {
-    pub root: wire::Node,
-    pub styles: wire::Styles,
+    pub(crate) held: Arc<wire::Held>,
+    pub(crate) styles: wire::Styles,
+    /// What the frames nobody drew commanded of its nodes.
+    pub(crate) given: Given,
+    /// Whether it is drawn in a box of the host's own, the size of the seat: a root that names no
+    /// size would take its content's, and a pane in it that fills it would have no height.
+    pub(crate) is_boxed: bool,
 }
 
 impl Tree {
+    pub fn of(root: wire::Node, styles: wire::Styles) -> Self {
+        Self {
+            held: Arc::new(wire::Held::new(root)),
+            styles,
+            given: Given::default(),
+            is_boxed: false,
+        }
+    }
+
     pub fn fills_its_body(&self) -> bool {
-        let Some(style) = (self.root.style()).and_then(|id| self.styles.get(id)) else {
+        let Some(style) = (self.held.root().style()).and_then(|id| self.styles.get(id)) else {
             return false;
         };
         matches!(
@@ -350,12 +367,20 @@ fn scaled(
 }
 
 /// The gpui entity that draws one view's wire tree and keeps the
-/// native state that outlives a frame, keyed by [`AuthoredPath`]. `replace`
-/// adopts each new root and retains every map to the paths it still mounts.
+/// native state that outlives a frame, keyed by [`AuthoredPath`]. `replace_moved`
+/// takes each new tree and lets go, of what the frame moved, what stands no more.
 pub struct ViewTree {
     // The frame being drawn.
-    root: wire::Node,
-    /// The table `root`'s nodes name their styles in.
+    tree: Arc<wire::Held>,
+    /// Whether `tree` is drawn in a box of the host's own (`Tree::is_boxed`).
+    is_boxed: bool,
+    index: index::Index,
+    /// The copy being drawn, of what the view has taken back.
+    copied: Option<copies::Copied>,
+    /// The paths of the copies drawn since the frame before, and of the sheet going down: what is
+    /// kept in each is let go of once it is over.
+    copies: std::collections::HashSet<AuthoredPath>,
+    /// The table the tree's nodes name their styles in.
     styles: DrawnStyles,
     /// The path of the node `node()` is drawing; pushed and popped on the way.
     authored_path: AuthoredPath,
@@ -387,7 +412,7 @@ pub struct ViewTree {
     /// A rich text with links: its Tab stop and the link its arrows picked.
     links: HashMap<AuthoredPath, text::links::Links>,
     sensors: HashMap<AuthoredPath, SensorState>,
-    /// The pieces of `root` that open something (`placed.rs`); none in a copy.
+    /// The pieces of `tree` that open something (`placed.rs`); none in a copy.
     placed: placed::Placed,
     /// The web pieces' pages (`web.rs`).
     webs: web::Pages,
@@ -509,7 +534,7 @@ pub struct ViewTree {
     owners: Vec<std::rc::Weak<std::cell::RefCell<boundary::Owned>>>,
     root_owner: boundary::Holds,
     owner: boundary::Holds,
-    pre: std::rc::Rc<std::cell::Cell<u64>>,
+    level: std::rc::Rc<boundary::Level>,
     entering: bool,
     lowering: boundary::Lowering,
     unpinned_on_release: Option<gpui_kit::Subscription>,
@@ -565,15 +590,25 @@ impl EventEmitter<KeyTaken> for ViewTree {}
 
 impl ViewTree {
     pub fn new(tree: impl Into<Tree>) -> Self {
-        let Tree { root, styles } = tree.into();
-        let page = page_motion::shown(&root);
-        let places = boundary::Places::of(&root, &Default::default());
+        let Tree {
+            held,
+            styles,
+            given,
+            is_boxed,
+        } = tree.into();
+        let index = index::Index::of(&held);
+        let page = page_motion::shown(&held, &index);
+        let placed = placed::Placed::of(&held, &given);
         let root_owner = boundary::Holds::default();
         let mut tree = Self {
             activation: Default::default(),
             held: Default::default(),
             keys_grant: false,
-            root,
+            tree: held.clone(),
+            is_boxed,
+            index,
+            copied: None,
+            copies: Default::default(),
             styles: DrawnStyles::new(styles),
             focus_targets: HashMap::new(),
             view_focus_targets: HashMap::new(),
@@ -631,7 +666,7 @@ impl ViewTree {
             long_pressed: None,
             tip_source: None,
             sensors: HashMap::new(),
-            placed: Default::default(),
+            placed,
             webs: Default::default(),
             media: Default::default(),
             videos: Default::default(),
@@ -666,11 +701,11 @@ impl ViewTree {
             popup_shown: None,
             over_window: false,
             tip: None,
-            places,
+            places: Default::default(),
             owners: Vec::new(),
             owner: root_owner.clone(),
             root_owner,
-            pre: Default::default(),
+            level: Default::default(),
             entering: false,
             lowering: Default::default(),
             unpinned_on_release: None,
@@ -680,20 +715,10 @@ impl ViewTree {
             #[cfg(test)]
             claimed: Vec::new(),
         };
-        let root = std::mem::replace(&mut tree.root, wire::Node::empty());
-        tree.sync_lists(&root);
-        tree.motions.begins_with(&root);
-        let (mut keys, mut named) = (keys::Found::default(), Vec::new());
-        walk_authored_paths(&root, None, &mut Vec::new(), &mut |node, path| {
-            tree.placed.found(node, path);
-            tree.webs.hold(node, path);
-            keys.found(node, path);
-            if let wire::Node::Container(view_wire::ContainerNode { id: Some(_), .. }) = node {
-                named.push(path.clone());
-            }
-        });
-        tree.walks = keys.walks(named.iter());
-        tree.root = root;
+        tree.lists_begin(&given);
+        tree.motions.begins_with(&held);
+        held.each(&mut |place, node| tree.webs.hold(node, &place.path, &given));
+        tree.find_walks();
         tree
     }
 
@@ -1056,10 +1081,15 @@ impl Render for ViewTree {
         self.passes(None, window, cx);
         self.starts_over(cx);
         let tip = self.tip_element(cx);
-        // drawn in place: nothing in the walk reads `self.root`
-        let root = std::mem::replace(&mut self.root, wire::Node::empty());
-        let node = self.node(&root, window, cx);
-        self.root = root;
+        let tree = self.tree.clone();
+        let node = match self.is_boxed {
+            true => {
+                (self.walked, self.render_index) = (1, 1);
+                let view = self.node(tree.root(), window, cx);
+                div().size_full().child(view).into_any_element()
+            }
+            false => self.node(tree.root(), window, cx),
+        };
         let ghosts = self.ghosts(window, cx);
         let left_sheet = self.leaving_sheet(window, cx);
         let carried_over =

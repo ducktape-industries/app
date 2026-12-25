@@ -51,6 +51,8 @@
 
 #[cfg(feature = "ui")]
 pub mod a11y;
+#[cfg(test)]
+mod allocations;
 #[cfg(feature = "door")]
 pub mod ax;
 pub mod backend;

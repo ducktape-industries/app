@@ -519,7 +519,7 @@ mod tests {
                 unreachable!()
             };
             *style = wire::StyleId(0);
-            Tree { root, styles }
+            Tree::of(root, styles)
         };
         let mut content = node(20., None);
         let wire::Node::Container(view_wire::ContainerNode { style, .. }) = &mut content else {

@@ -2,60 +2,49 @@
 //! frame that brings them arrives, and held by the node's authored path until whatever carries them out takes them, so a
 //! frame nobody drew loses none and a frame sent again repeats none.
 
-use super::{AuthoredPath, enter_scope, walk_authored_paths, wire};
+use super::{AuthoredPath, wire};
 use std::collections::HashMap;
 
-struct Held<C> {
-    revision: u64,
-    commands: Vec<C>,
+/// The newest revision heard of each node, and the commands nothing has carried out yet.
+pub(crate) struct Revised<C> {
+    heard: HashMap<AuthoredPath, u64>,
+    waiting: HashMap<AuthoredPath, Vec<C>>,
 }
-
-pub(crate) struct Revised<C>(HashMap<AuthoredPath, Held<C>>);
 
 impl<C> Default for Revised<C> {
     fn default() -> Self {
-        Self(HashMap::new())
+        Self {
+            heard: HashMap::new(),
+            waiting: HashMap::new(),
+        }
     }
 }
 
 impl<C: Clone> Revised<C> {
     pub(crate) fn heard(&mut self, path: &AuthoredPath, revision: u64, commands: &[C]) {
-        match self.0.get_mut(path) {
-            Some(held) if held.revision == revision => {}
-            Some(held) => {
-                held.revision = revision;
-                held.commands.extend_from_slice(commands);
-            }
-            None => {
-                let commands = commands.to_vec();
-                self.0.insert(path.clone(), Held { revision, commands });
-            }
+        if self.heard.get(path) == Some(&revision) {
+            return;
+        }
+        self.heard.insert(path.clone(), revision);
+        if !commands.is_empty() {
+            let waiting = self.waiting.entry(path.clone()).or_default();
+            waiting.extend_from_slice(commands);
         }
     }
 
+    #[cfg(any(feature = "web", feature = "av"))]
     pub(crate) fn take(&mut self, path: &AuthoredPath) -> Vec<C> {
-        let held = self.0.get_mut(path);
-        held.map_or_else(Vec::new, |held| std::mem::take(&mut held.commands))
+        self.waiting.remove(path).unwrap_or_default()
     }
 
     #[cfg(any(feature = "web", feature = "av"))]
     pub(crate) fn retain(&mut self, keeps: impl Fn(&AuthoredPath) -> bool) {
-        self.0.retain(|path, _| keeps(path));
+        self.heard.retain(|path, _| keeps(path));
+        self.waiting.retain(|path, _| keeps(path));
     }
 
-    fn holds(&self) -> bool {
-        self.0.values().any(|held| !held.commands.is_empty())
-    }
-
-    fn give(&mut self, path: &AuthoredPath, commands: &mut Vec<C>) {
-        let held = self.take(path);
-        if !held.is_empty() {
-            *commands = held;
-        }
-    }
-
-    fn let_go(&mut self) {
-        self.0.values_mut().for_each(|held| held.commands.clear());
+    fn take_all(&mut self) -> HashMap<AuthoredPath, Vec<C>> {
+        std::mem::take(&mut self.waiting)
     }
 }
 
@@ -64,13 +53,27 @@ impl<C: Clone> Revised<C> {
 pub struct NodeCommands {
     lists: Revised<wire::ListCommand>,
     scrolls: Revised<wire::list::UniformListScrollRequest>,
+    #[cfg(any(test, feature = "web"))]
     webs: Revised<wire::WebCommand>,
+    #[cfg(any(test, feature = "av"))]
     microphones: Revised<wire::MicCommand>,
 }
 
+/// What [`NodeCommands`] held, by the path of the node each was given: handed beside the tree,
+/// whose nodes say the commands of the newest frame alone.
+#[derive(Default)]
+pub struct Given {
+    lists: HashMap<AuthoredPath, Vec<wire::ListCommand>>,
+    scrolls: HashMap<AuthoredPath, Vec<wire::list::UniformListScrollRequest>>,
+    #[cfg(any(test, feature = "web"))]
+    webs: HashMap<AuthoredPath, Vec<wire::WebCommand>>,
+    #[cfg(any(test, feature = "av"))]
+    microphones: HashMap<AuthoredPath, Vec<wire::MicCommand>>,
+}
+
 impl NodeCommands {
-    pub(super) fn heard(&mut self, root: &wire::Node) {
-        walk_authored_paths(root, None, &mut Vec::new(), &mut |node, path| match node {
+    pub(super) fn heard(&mut self, node: &wire::Node, path: &AuthoredPath) {
+        match node {
             wire::Node::List {
                 revision, commands, ..
             } => self.lists.heard(path, *revision, commands),
@@ -78,66 +81,62 @@ impl NodeCommands {
                 revision,
                 scroll_request,
                 ..
-            } => self
-                .scrolls
-                .heard(path, *revision, scroll_request.as_slice()),
+            } => (self.scrolls).heard(path, *revision, scroll_request.as_slice()),
+            #[cfg(any(test, feature = "web"))]
             wire::Node::Web {
                 revision, commands, ..
             } => self.webs.heard(path, *revision, commands),
+            #[cfg(any(test, feature = "av"))]
             wire::Node::Microphone {
                 revision, commands, ..
             } => self.microphones.heard(path, *revision, commands),
             _ => {}
-        });
+        }
     }
 
-    pub fn hand(&mut self, root: &mut wire::Node) {
-        let holds = self.lists.holds()
-            || self.scrolls.holds()
-            || self.webs.holds()
-            || self.microphones.holds();
-        if !holds {
-            return;
-        }
-        self.hand_under(root, None, &mut Vec::new());
-        self.lists.let_go();
-        self.scrolls.let_go();
-        self.webs.let_go();
-        self.microphones.let_go();
-    }
-
-    fn hand_under(&mut self, node: &mut wire::Node, row: Option<usize>, path: &mut AuthoredPath) {
-        let entered_scope = enter_scope(node, row, path);
-        match node {
-            wire::Node::List { commands, .. } => self.lists.give(path, commands),
-            wire::Node::UniformList { scroll_request, .. } => {
-                let newest = self.scrolls.take(path).pop();
-                *scroll_request = newest.or(*scroll_request);
-            }
-            wire::Node::Web { commands, .. } => self.webs.give(path, commands),
-            wire::Node::Microphone { commands, .. } => self.microphones.give(path, commands),
-            _ => {}
-        }
-        for at in 0..node.children().len() {
-            let row = wire::identity::row(node, at);
-            self.hand_under(&mut node.children_mut()[at], row, path);
-        }
-        if entered_scope {
-            path.pop();
+    pub fn take(&mut self) -> Given {
+        Given {
+            lists: self.lists.take_all(),
+            scrolls: self.scrolls.take_all(),
+            #[cfg(any(test, feature = "web"))]
+            webs: self.webs.take_all(),
+            #[cfg(any(test, feature = "av"))]
+            microphones: self.microphones.take_all(),
         }
     }
 }
 
-pub(super) fn carries_commands(frame: &wire::Frame) -> bool {
-    fn within(node: &wire::Node) -> bool {
-        let here = match node {
-            wire::Node::List { commands, .. } => !commands.is_empty(),
-            wire::Node::UniformList { scroll_request, .. } => scroll_request.is_some(),
-            wire::Node::Web { commands, .. } => !commands.is_empty(),
-            wire::Node::Microphone { commands, .. } => !commands.is_empty(),
-            _ => false,
-        };
-        here || node.children().iter().any(within)
+impl Given {
+    pub(crate) fn to_list<'a>(
+        &'a self,
+        path: &AuthoredPath,
+        newest: &'a [wire::ListCommand],
+    ) -> &'a [wire::ListCommand] {
+        self.lists.get(path).map_or(newest, Vec::as_slice)
     }
-    super::view::arriving(frame).any(within)
+
+    pub(crate) fn to_uniform_list(
+        &self,
+        path: &AuthoredPath,
+    ) -> Option<&wire::list::UniformListScrollRequest> {
+        self.scrolls.get(path)?.last()
+    }
+
+    #[cfg(any(test, feature = "web"))]
+    pub(crate) fn to_web<'a>(
+        &'a self,
+        path: &AuthoredPath,
+        newest: &'a [wire::WebCommand],
+    ) -> &'a [wire::WebCommand] {
+        self.webs.get(path).map_or(newest, Vec::as_slice)
+    }
+
+    #[cfg(any(test, feature = "av"))]
+    pub(crate) fn to_microphone<'a>(
+        &'a self,
+        path: &AuthoredPath,
+        newest: &'a [wire::MicCommand],
+    ) -> &'a [wire::MicCommand] {
+        self.microphones.get(path).map_or(newest, Vec::as_slice)
+    }
 }

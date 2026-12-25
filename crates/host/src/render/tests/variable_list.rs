@@ -95,7 +95,7 @@ fn missing_far_rows_emit_one_bounded_request_and_bottom_anchor_uses_tail_rows(
         }
     }
     cx.update(gpui_kit::init);
-    let root = variable_list_node(
+    let root = filed_where_it_stands(variable_list_node(
         2_000,
         wire::ListAlignment::Bottom,
         1_998,
@@ -103,7 +103,7 @@ fn missing_far_rows_emit_one_bounded_request_and_bottom_anchor_uses_tail_rows(
             fixed_row(1998, 48., 0x111111),
             fixed_row(1999, 96., 0x222222),
         ],
-    );
+    ));
     let events = Rc::new(RefCell::new(Vec::new()));
     let received = events.clone();
     let window = cx.open_window(size(px(240.), px(120.)), |_, cx| {
@@ -144,14 +144,12 @@ fn missing_far_rows_emit_one_bounded_request_and_bottom_anchor_uses_tail_rows(
     );
     tree.read_with(&native, |tree, _| {
         let list = tree.variable_lists.values().next().unwrap();
-        assert!(list.rows.contains_key(&1_998) && list.rows.contains_key(&1_999));
-        assert!(matches!(
-            &*list.rows[&1_998],
-            wire::Node::Container(view_wire::ContainerNode {
-                id: Some(wire::ElementIdWire::Integer(1998)),
-                ..
-            })
-        ));
+        let path = tree.variable_lists.keys().next().unwrap();
+        let sent = tree.tree.find(path).unwrap();
+        let row = |index| super::super::variable_list::row(sent, index);
+        let id = |index| row(index).and_then(wire::Node::identity);
+        assert_eq!(id(1_998), Some(&wire::ElementIdWire::Integer(1998)));
+        assert!(row(1_999).is_some());
         assert!(list.state.logical_scroll_top().item_ix >= 1_998);
     });
 }
@@ -304,7 +302,7 @@ fn a_row_equal_by_its_ids_is_measured_again_under_another_table(cx: &mut gpui_ki
             unreachable!()
         };
         *style = wire::StyleId(0);
-        Tree { root, styles }
+        Tree::of(filed_where_it_stands(root), styles)
     };
     let window = cx.open_window(size(px(200.), px(240.)), |_, _| ViewTree::new(tree(20.)));
     let view = window.root(cx).unwrap();

@@ -3,7 +3,6 @@
 use super::alone::{display_frames, page, painted, seated};
 use super::*;
 use crate::perf::draws::told::{drawn_for, listen};
-use crate::runtime::Touched;
 use gpui_kit::{ScrollDelta, ScrollEvent};
 
 const LIT: u32 = 0x778899;
@@ -56,10 +55,7 @@ fn a_draw_is_for_the_pointer_the_wheel_or_the_program_that_asked(
     let longer = page_with_a_button(&format!("{answer}three"));
     native.update(|_, cx| {
         let _asking = gpui_kit::asking("program");
-        let touched = Touched::At(vec![vec![2, 1]]);
-        tree.update(cx, |tree, cx| {
-            tree.replace_touched(longer, &[], touched, cx)
-        })
+        tree.update(cx, |tree, cx| tree.replace(longer, &[], cx))
     });
     display_frames(2, &native);
     assert!(!drawn_for("program").is_empty(), "the answer grows");

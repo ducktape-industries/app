@@ -23,39 +23,16 @@ pub(super) struct Hearer {
     _moves: [Subscription; 2],
 }
 
-/// What a frame shows of the lists that fields walk and of the nodes told where the keys are.
-#[derive(Default)]
-pub(super) struct Found {
-    walks: Vec<(AuthoredPath, wire::ElementIdWire)>,
-    hearers: std::collections::HashSet<AuthoredPath>,
+/// The list the arrows of a field walk.
+pub(super) fn walks(node: &wire::Node) -> Option<&wire::ElementIdWire> {
+    match node {
+        wire::Node::Field { options, .. } => options.walks.as_ref(),
+        _ => None,
+    }
 }
 
-impl Found {
-    pub(super) fn found(&mut self, node: &wire::Node, path: &AuthoredPath) {
-        if let wire::Node::Field { options, .. } = node
-            && let Some(list) = &options.walks
-        {
-            self.walks.push((path.clone(), list.clone()));
-        }
-        if node
-            .interactivity()
-            .is_some_and(|it| it.on_focus_within.is_some())
-        {
-            self.hearers.insert(path.clone());
-        }
-    }
-
-    pub(super) fn walks<'a>(
-        &self,
-        named: impl Iterator<Item = &'a AuthoredPath> + Clone,
-    ) -> HashMap<AuthoredPath, Walks> {
-        let walks = self.walks.iter().map(|(field, list)| {
-            let is_open = named.clone().any(|path| path.last() == Some(list));
-            let list = list.clone();
-            (field.clone(), Walks { list, is_open })
-        });
-        walks.collect()
-    }
+pub(super) fn hears(node: &wire::Node) -> bool {
+    (node.interactivity()).is_some_and(|interactivity| interactivity.on_focus_within.is_some())
 }
 
 pub(super) fn holds_rows(role: Role) -> bool {
@@ -71,13 +48,16 @@ pub(super) fn takes_the_keys(interactivity: &wire::Interactivity) -> bool {
 }
 
 impl ViewTree {
-    pub(super) fn keys_found(
-        &mut self,
-        found: Found,
-        walks: HashMap<AuthoredPath, Walks>,
-    ) -> Vec<AuthoredPath> {
-        self.hearers.retain(|path, _| found.hearers.contains(path));
-        let before = std::mem::replace(&mut self.walks, walks);
+    /// The fields that walk a list, and whether it is there: answers those that turned.
+    pub(super) fn find_walks(&mut self) -> Vec<AuthoredPath> {
+        let fields = self.index.all(&self.tree, index::Kind::Walks);
+        let walks = fields.into_iter().filter_map(|field| {
+            let list = walks(self.tree.node_at(&field.at)?)?.clone();
+            let is_open = self.index.has_container(&list);
+            Some((field.path, Walks { list, is_open }))
+        });
+        let before = std::mem::take(&mut self.walks);
+        self.walks = walks.collect();
         let turned = (self.walks.iter()).filter(|(path, walks)| before.get(*path) != Some(*walks));
         turned.map(|(path, _)| path.clone()).collect()
     }

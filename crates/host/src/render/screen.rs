@@ -196,7 +196,7 @@ impl ViewTree {
     }
 
     fn foot(&self) -> Option<Foot> {
-        let (mut path, mut node, mut row) = (AuthoredPath::new(), &self.root, None);
+        let (mut path, mut node, mut row) = (AuthoredPath::new(), self.tree.root(), None);
         let mut last_named = None;
         loop {
             let named = enter_scope(node, row, &mut path);

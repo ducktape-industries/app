@@ -1,7 +1,6 @@
 //! What of a pane one change draws again: the owner it stands in and those around that one, never
 //! their siblings; and that what the window shows of the rest is what drawing it anew would show.
 use super::*;
-use crate::runtime::Touched;
 use gpui_kit::{Bounds, Hsla, ScaledPixels, VisualTestContext};
 use std::collections::BTreeMap;
 
@@ -80,12 +79,11 @@ pub(super) fn seated(
 pub(super) fn arrives_with_no_input(
     tree: &Entity<ViewTree>,
     next: &wire::Node,
-    touched: Touched,
     native: &mut VisualTestContext,
 ) {
     let next = next.clone();
     native.update(|_, cx| {
-        tree.update(cx, |tree, cx| tree.replace_touched(next, &[], touched, cx));
+        tree.update(cx, |tree, cx| tree.replace(next, &[], cx));
     });
     native.run_until_parked();
 }
@@ -142,8 +140,7 @@ fn a_change_in_one_row_draws_that_row_and_none_beside_it(cx: &mut gpui_kit::Test
     let before = renders(&tree, &native);
     let mut next = plain();
     next[1] = row("grace", BLUE, 1);
-    let at = Touched::At(vec![vec![1, 1, 0]]);
-    arrives_with_no_input(&tree, &pane(next, Vec::new()), at, &mut native);
+    arrives_with_no_input(&tree, &pane(next, Vec::new()), &mut native);
     assert_eq!(
         owners_drawn_since(&before, &tree, &native),
         ["grace-bar"],
@@ -186,8 +183,7 @@ fn a_change_in_one_row_of_a_list_draws_that_row_and_none_beside_it(
     let before = renders(&tree, &native);
     let mut next = plain();
     next[2] = row("mary", BLUE, 1);
-    let at = Touched::At(vec![vec![1, 2, 0]]);
-    arrives_with_no_input(&tree, &listed(next), at, &mut native);
+    arrives_with_no_input(&tree, &listed(next), &mut native);
     assert_eq!(owners_drawn_since(&before, &tree, &native), ["mary-bar"]);
     assert_eq!(painted(BLUE, &mut native), 1);
     assert_eq!(painted(RED, &mut native), 3);
@@ -220,8 +216,7 @@ fn a_motion_in_one_row_draws_that_row_and_none_beside_it(cx: &mut gpui_kit::Test
     };
     let (tree, mut native) = seated(moving(RED), cx);
     native.update(|_, cx| cx.set_reduce_motion(false));
-    let at = Touched::At(vec![vec![1, 1, 0]]);
-    arrives_with_no_input(&tree, &moving(BLUE), at, &mut native);
+    arrives_with_no_input(&tree, &moving(BLUE), &mut native);
     let mut played = 0;
     for _ in 0..8 {
         native
@@ -328,7 +323,7 @@ fn faded(key: &str, children: Vec<wire::Node>) -> wire::Node {
     container_with_style(key, dim, children)
 }
 
-fn steps() -> Vec<(&'static str, wire::Node, Touched)> {
+fn steps() -> Vec<(&'static str, wire::Node)> {
     let none = Vec::new;
     let changed = |at: usize, node: wire::Node| {
         let mut rows = plain();
@@ -353,72 +348,47 @@ fn steps() -> Vec<(&'static str, wire::Node, Touched)> {
         rows.push(faded("aside", inside));
         rows
     };
-    let at = |paths: &[&[u32]]| Touched::At(paths.iter().map(|path| path.to_vec()).collect());
     vec![
         (
             "a bar changes colour",
             pane(changed(2, row("mary", BLUE, 1)), none()),
-            at(&[&[1, 2, 0]]),
         ),
         (
             "another does, and the first goes back",
             pane(changed(3, row("jean", BLUE, 1)), none()),
-            at(&[&[1, 2, 0], &[1, 3, 0]]),
         ),
         (
             "a row grows and pushes those under it",
             pane(grown(), none()),
-            at(&[&[1, 0, 1], &[1, 3, 0]]),
         ),
-        ("a row comes in first", pane(entered(), none()), at(&[&[1]])),
-        (
-            "two rows change places",
-            pane(turned(), none()),
-            at(&[&[1]]),
-        ),
-        (
-            "rows go under a dim box",
-            pane(group(RED), none()),
-            at(&[&[1]]),
-        ),
-        (
-            "one of them changes there",
-            pane(group(BLUE), none()),
-            at(&[&[1, 3, 1, 0]]),
-        ),
-        (
-            "a menu opens over them",
-            pane(group(BLUE), vec![menu(RED)]),
-            at(&[&[]]),
-        ),
+        ("a row comes in first", pane(entered(), none())),
+        ("two rows change places", pane(turned(), none())),
+        ("rows go under a dim box", pane(group(RED), none())),
+        ("one of them changes there", pane(group(BLUE), none())),
+        ("a menu opens over them", pane(group(BLUE), vec![menu(RED)])),
         (
             "a row changes under it",
             pane(group(GREEN), vec![menu(RED)]),
-            at(&[&[1, 3, 1, 0]]),
         ),
         (
             "the menu changes over them",
             pane(group(GREEN), vec![menu(BLUE)]),
-            at(&[&[3, 0, 0, 0, 0]]),
         ),
         (
             "a sheet takes its place",
             pane(group(GREEN), vec![sheet(RED)]),
-            at(&[&[]]),
         ),
         (
             "a row changes behind it",
             pane(group(RED), vec![sheet(RED)]),
-            at(&[&[1, 3, 1, 0]]),
         ),
         (
             "the sheet changes over them",
             pane(group(RED), vec![sheet(BLUE)]),
-            at(&[&[3, 0, 0, 0]]),
         ),
-        ("it closes", pane(group(RED), none()), at(&[&[]])),
-        ("the rows leave", pane(none(), none()), at(&[&[1]])),
-        ("and are back", pane(plain(), none()), at(&[&[1]])),
+        ("it closes", pane(group(RED), none())),
+        ("the rows leave", pane(none(), none())),
+        ("and are back", pane(plain(), none())),
     ]
 }
 
@@ -436,9 +406,9 @@ fn what_a_pane_keeps_is_what_drawing_it_anew_would_show(cx: &mut gpui_kit::TestA
         assert_eq!(kept, anew, "{step}");
     };
     check("at first", &mut keeps, &mut draws);
-    for (step, next, touched) in steps() {
-        arrives_with_no_input(&kept, &next, touched.clone(), &mut keeps);
-        arrives_with_no_input(&anew, &next, touched, &mut draws);
+    for (step, next) in steps() {
+        arrives_with_no_input(&kept, &next, &mut keeps);
+        arrives_with_no_input(&anew, &next, &mut draws);
         check(step, &mut keeps, &mut draws);
     }
     for native in [&mut keeps, &mut draws] {
@@ -497,15 +467,14 @@ fn a_reader_is_told_of_the_rows_that_were_kept(cx: &mut gpui_kit::TestAppContext
         native.update(|window, _| window.simulate_a11y());
         native.run_until_parked();
     }
-    for (names, touched) in [
-        (vec!["ada", "jean", "mary"], vec![1, 1]),
-        (vec!["hedy", "ada", "jean", "mary"], vec![1]),
-        (vec!["hedy", "jean", "mary"], vec![1]),
+    for names in [
+        vec!["ada", "jean", "mary"],
+        vec!["hedy", "ada", "jean", "mary"],
+        vec!["hedy", "jean", "mary"],
     ] {
         let next = named(&names);
-        let touched = Touched::At(vec![touched]);
-        arrives_with_no_input(&kept, &next, touched.clone(), &mut keeps);
-        arrives_with_no_input(&anew, &next, touched, &mut draws);
+        arrives_with_no_input(&kept, &next, &mut keeps);
+        arrives_with_no_input(&anew, &next, &mut draws);
         draws.update(crate::render::refresh_and_draw);
         let told = depths_roles_and_names_told(&mut keeps);
         let listed = told.iter().filter(|(_, role, _)| role == "ListItem");
@@ -542,7 +511,7 @@ fn a_drag_from_a_line_that_came_in_first_copies_it_first(cx: &mut gpui_kit::Test
     };
     let (tree, mut native) = seated(said(&["beta", "gamma"]), cx);
     let next = said(&["alpha", "beta", "gamma"]);
-    arrives_with_no_input(&tree, &next, Touched::At(vec![vec![]]), &mut native);
+    arrives_with_no_input(&tree, &next, &mut native);
     let (from, to) = (point(px(1.), px(10.)), point(px(290.), px(50.)));
     native.simulate_mouse_move(from, None, Default::default());
     native.simulate_mouse_down(from, MouseButton::Left, Default::default());
@@ -585,7 +554,7 @@ fn the_inner_of_two_tooltips_answers_after_only_the_outer_box_was_drawn(
     };
     let (tree, mut native) = seated(page(GREEN), cx);
     let before = renders(&tree, &native);
-    arrives_with_no_input(&tree, &page(BLUE), Touched::At(vec![vec![0]]), &mut native);
+    arrives_with_no_input(&tree, &page(BLUE), &mut native);
     assert_eq!(owners_drawn_since(&before, &tree, &native), ["outer"]);
     let (events, _heard) = emitted(&tree, &mut native);
     native.simulate_mouse_move(point(px(20.), px(10.)), None, Default::default());

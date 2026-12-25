@@ -16,24 +16,24 @@ fn count(stage: &str) -> u64 {
 #[test]
 fn disabled_and_unattributed_arrivals_do_not_record() {
     let _perf = perf::off_for_test();
-    let root = wire::Node::empty();
+    let nothing = wire::Moved::default();
     let styles = wire::Styles::default();
-    arrived(Some(KEY), &root, &styles, &root, &styles);
+    arrived(Some(KEY), &nothing, &styles, &styles);
     perf::switch(true);
-    arrived(None, &root, &styles, &root, &styles);
+    arrived(None, &nothing, &styles, &styles);
     assert_eq!(count("tree.arrivals"), 0);
-    arrived(Some(KEY), &root, &styles, &root, &styles);
+    arrived(Some(KEY), &nothing, &styles, &styles);
     assert_eq!(count("tree.arrivals"), 1);
     assert_eq!(count("tree.changes"), 0);
     perf::switch(false);
-    arrived(Some(KEY), &root, &styles, &root, &styles);
+    arrived(Some(KEY), &nothing, &styles, &styles);
     assert_eq!(count("tree.arrivals"), 1);
 }
 
 #[test]
 fn reparsed_and_extended_styles_are_not_changed_data() {
     let _perf = perf::on_for_test();
-    let root = wire::Node::empty();
+    let nothing = wire::Moved::default();
     let styles = |width| {
         let mut styles = wire::Styles::default();
         styles
@@ -44,17 +44,17 @@ fn reparsed_and_extended_styles_are_not_changed_data() {
         styles
     };
     let previous = styles(12.);
-    arrived(Some(KEY), &root, &styles(12.), &root, &previous);
+    arrived(Some(KEY), &nothing, &styles(12.), &previous);
     let mut extended = previous.clone();
     extended
         .extend(vec![crate::render::wire_style(
             gpui_kit::StyleRefinement::default().w(px(17.)),
         )])
         .unwrap();
-    arrived(Some(KEY), &root, &extended, &root, &previous);
+    arrived(Some(KEY), &nothing, &extended, &previous);
     assert_eq!(count("tree.arrivals"), 2);
     assert_eq!(count("tree.changes"), 0);
-    arrived(Some(KEY), &root, &styles(173.), &root, &previous);
+    arrived(Some(KEY), &nothing, &styles(173.), &previous);
     assert_eq!(count("tree.arrivals"), 3);
     assert_eq!(count("tree.changes"), 1);
 }

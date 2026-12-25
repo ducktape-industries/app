@@ -340,8 +340,9 @@ impl Holding {
         }
     }
 
-    pub(super) fn lasts(&self, drags: &std::collections::HashSet<AuthoredPath>) -> bool {
-        !self.released && drags.contains(&self.path)
+    pub(super) fn lasts(&self, tree: &wire::Held) -> bool {
+        let handle = tree.find(&self.path);
+        !self.released && matches!(handle, Some(wire::Node::ResizeHandle { .. }))
     }
 
     pub(super) fn into_path(self) -> AuthoredPath {

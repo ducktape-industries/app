@@ -692,16 +692,13 @@ impl ViewTree {
         keystroke: Keystroke,
         at_micros: u64,
     ) -> Vec<wire::Event> {
-        let mut handlers = None;
-        super::walk_authored_paths(&self.root, None, &mut Vec::new(), &mut |node, at| {
-            if at == path && node.identity().is_some() {
-                handlers = node.interactivity().map(|listens| {
-                    [
-                        (listens.capture_key_up, wire::DispatchPhase::Capture),
-                        (listens.on_key_up, wire::DispatchPhase::Bubble),
-                    ]
-                });
-            }
+        let named = self.tree.find(path);
+        let named = named.filter(|node| node.identity().is_some());
+        let handlers = named.and_then(wire::Node::interactivity).map(|listens| {
+            [
+                (listens.capture_key_up, wire::DispatchPhase::Capture),
+                (listens.on_key_up, wire::DispatchPhase::Bubble),
+            ]
         });
         let event = wire::interactivity::KeyUp {
             at_micros,

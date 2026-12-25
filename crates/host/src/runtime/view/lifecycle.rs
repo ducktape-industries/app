@@ -685,7 +685,8 @@ impl View {
             installed_generation: _,
             from: _,
             frame_rev: _,
-            touched: _,
+            moved: _,
+            tree: _,
             placed_a_device: _,
             node_commands: _,
             tooltip_responses: _,
@@ -896,7 +897,7 @@ impl View {
 
     /// A restored instance's first ticks, until one leaves nothing owed
     /// (the resync a picture it names by hash alone may cost it,
-    /// `Pictures::adopt`): its whole tree, or it is no replacement. Its
+    /// `Pictures::hold`): its whole tree, or it is no replacement. Its
     /// requests wait for the first redraw.
     pub async fn first_frame(&mut self, shown: &str) -> Result<(), Phrase> {
         let mut requests = Vec::new();
@@ -908,7 +909,7 @@ impl View {
             if let Some(fault) = &self.fault {
                 return Err(words::own(format!("{shown}: {fault}")));
             }
-            if self.frame.root.is_none() {
+            if self.tree.now().is_none() {
                 return Err(phrase(
                     format!("{shown}: the replacement did not publish a complete tree"),
                     format!("{shown}: 새 버전이 화면 전체를 그리지 않았습니다"),
@@ -1117,7 +1118,8 @@ impl View {
             installed_generation: None,
             from: None,
             frame_rev: 0,
-            touched: Touched::Whole,
+            moved: Default::default(),
+            tree: Default::default(),
             placed_a_device: false,
             node_commands: Default::default(),
             tooltip_responses: Vec::new(),

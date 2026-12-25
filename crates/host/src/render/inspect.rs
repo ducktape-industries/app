@@ -220,7 +220,7 @@ impl ViewTree {
     /// reads as its engine holds it, a secure one never.
     pub fn inspect(&self, window: &Window, cx: &App) -> Vec<Inspected> {
         let mut nodes = Vec::new();
-        walk::<()>(&self.root, &mut |address, path, node| {
+        walk::<()>(self.tree.root(), &mut |address, path, node| {
             let mut seen = inspected(node, address);
             if let wire::Node::Field { secure, .. } = node {
                 seen.value = match secure {
@@ -240,7 +240,7 @@ impl ViewTree {
 
     pub fn listening(&self) -> Vec<Listening> {
         let mut found = Vec::new();
-        walk::<()>(&self.root, &mut |address, path, node| {
+        walk::<()>(self.tree.root(), &mut |address, path, node| {
             if let Some(interactivity) = node.interactivity() {
                 let listeners = pointer_listeners(interactivity);
                 if !listeners.is_empty() {
@@ -259,7 +259,7 @@ impl ViewTree {
     }
 
     pub fn authored(&self, address: &str) -> Option<AuthoredPath> {
-        walk(&self.root, &mut |at, path, _| {
+        walk(self.tree.root(), &mut |at, path, _| {
             (at == address).then(|| path.clone())
         })
     }
@@ -274,7 +274,7 @@ impl ViewTree {
         press: &str,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        let found = walk(&self.root, &mut |at, _, node| {
+        let found = walk(self.tree.root(), &mut |at, _, node| {
             (at == address).then(|| pressed(node, press))
         });
         let event = found.ok_or_else(|| format!("no node at {address}"))??;
@@ -292,7 +292,7 @@ impl ViewTree {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        let path = walk(&self.root, &mut |at, path, node| {
+        let path = walk(self.tree.root(), &mut |at, path, node| {
             (at == address).then(|| match node {
                 wire::Node::Field { .. } => Ok(path.clone()),
                 _ => Err(format!("{address} is a {}, not a field", kind(node))),

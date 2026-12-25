@@ -70,8 +70,7 @@ fn a_seated_frame_is_told_its_body_and_told_when_no_draw_reaches_it(
         "the frame lays out in its box's width and its cap"
     );
     tree.update(cx, |tree, cx| {
-        tree.root = empty;
-        cx.notify();
+        tree.replace(empty, &[], cx);
     });
     cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))
         .unwrap();
@@ -82,7 +81,7 @@ fn a_seated_frame_is_told_its_body_and_told_when_no_draw_reaches_it(
         "a frame the draw left out is out of sight"
     );
     tree.update(cx, |tree, cx| {
-        tree.root = framing(div().w_full().max_h(px(120.)));
+        tree.replace(framing(div().w_full().max_h(px(120.))), &[], cx);
         tree.set_frames(HashMap::from([(path(), Framed::Asleep)]), cx)
     });
     cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))
@@ -653,8 +652,7 @@ fn a_change_beside_a_frame_leaves_the_framed_view_as_it_was_drawn(
     let renders = |native: &VisualTestContext| inner.read_with(native, |inner, _| inner.renders);
     let before = renders(&native);
     native.update(|_, cx| {
-        let above = crate::runtime::Touched::At(vec![vec![0]]);
-        tree.update(cx, |tree, cx| tree.replace_touched(next, &[], above, cx));
+        tree.update(cx, |tree, cx| tree.replace(next, &[], cx));
     });
     native.run_until_parked();
     let painted = native.update(|window, _| window.painted_quads());

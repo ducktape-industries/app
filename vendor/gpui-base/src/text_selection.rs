@@ -210,6 +210,27 @@ impl TextSelectionSnapshot {
     }
 }
 
+/// Where a participant stands in the document: numbers, compared one level
+/// after the other.
+///
+/// A part of the document that counts its own participants gives them its own
+/// place and one number more, so none of them is numbered again when what stands
+/// before that part grows. A single number is a document of one level.
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct DocumentOrder(Vec<u64>);
+
+impl From<u64> for DocumentOrder {
+    fn from(order: u64) -> Self {
+        Self(vec![order])
+    }
+}
+
+impl From<Vec<u64>> for DocumentOrder {
+    fn from(levels: Vec<u64>) -> Self {
+        Self(levels)
+    }
+}
+
 /// Retained element state proving a participant is still in the window.
 ///
 /// A participant reports its geometry from `paint`, which a cached view
@@ -228,7 +249,7 @@ pub struct TextSelectionRegistration {
     /// The innermost element marked with
     /// [`crate::ElementExt::contain_text_selection`] around the participant.
     containment: Containment,
-    document_order: u64,
+    document_order: DocumentOrder,
     paint_order: bool,
     text_bounds: Vec<Bounds<Pixels>>,
     self_scroll: bool,
@@ -247,7 +268,7 @@ impl TextSelectionRegistration {
             scroll_offset: Point::default(),
             scope: TextSelectionScopeId::default(),
             containment: None,
-            document_order: 0,
+            document_order: DocumentOrder::default(),
             paint_order: false,
             text_bounds: Vec::new(),
             self_scroll: false,
@@ -320,8 +341,8 @@ impl TextSelectionRegistration {
     }
 
     /// Sets the stable logical document order.
-    pub fn with_document_order(mut self, document_order: u64) -> Self {
-        self.document_order = document_order;
+    pub fn with_document_order(mut self, document_order: impl Into<DocumentOrder>) -> Self {
+        self.document_order = document_order.into();
         self
     }
 
@@ -369,8 +390,8 @@ impl TextSelectionRegistration {
     }
 
     /// Returns the stable logical document order.
-    pub const fn document_order(&self) -> u64 {
-        self.document_order
+    pub const fn document_order(&self) -> &DocumentOrder {
+        &self.document_order
     }
 
     /// Returns the glyph-bearing bounds used to reject blank-only gestures.
@@ -1221,13 +1242,13 @@ pub enum TextSelectionEvent {
 }
 
 struct CopyItem {
-    document_order: u64,
+    document_order: DocumentOrder,
     callback: Option<CopyCallback>,
     fallback: String,
 }
 
 fn resolve_copy_items(mut items: Vec<CopyItem>, cx: &mut App) -> String {
-    items.sort_by_key(|item| item.document_order);
+    items.sort_by(|a, b| a.document_order.cmp(&b.document_order));
     items
         .into_iter()
         .map(|item| {
@@ -1405,7 +1426,7 @@ impl SelectableTextState {
         }
     }
 
-    fn copy_item(&self, document_order: u64) -> Option<CopyItem> {
+    fn copy_item(&self, document_order: DocumentOrder) -> Option<CopyItem> {
         (self.snapshot.is_some() || self.local_selection).then(|| CopyItem {
             document_order,
             callback: self.copy.clone(),
@@ -1562,7 +1583,7 @@ impl TextSelectionHandle {
     pub(crate) fn projected_copy_text(&self, cx: &App) -> Option<String> {
         self.0
             .read(cx)
-            .copy_item(0)
+            .copy_item(DocumentOrder::default())
             .filter(|item| item.callback.is_none())
             .map(|item| item.fallback)
     }
@@ -1754,7 +1775,7 @@ impl TextSelectionHandle {
 struct ParticipantRegistration {
     participant: WeakEntity<SelectableTextState>,
     registration: Rc<TextSelectionRegistration>,
-    document_order: u64,
+    document_order: DocumentOrder,
     generation: u64,
 }
 
@@ -1893,7 +1914,7 @@ impl TouchSelection {
 struct ParticipantPaintOrder {
     next: u64,
     painted: Vec<EntityId>,
-    last: Option<u64>,
+    last: Option<DocumentOrder>,
     dirty: bool,
     refresh_requested: bool,
 }
@@ -2172,7 +2193,7 @@ impl WindowSelectionState {
                     && participant.registration.paint_order
                 {
                     next += 1;
-                    participant.document_order = next;
+                    participant.document_order = next.into();
                 }
             }
             order.next = next;
@@ -2246,13 +2267,13 @@ impl WindowSelectionState {
         let document_order = if registration.paint_order {
             let mut order = self.paint_order.borrow_mut();
             let previous = previous.filter(|previous| previous.registration.paint_order);
-            let number = previous.map_or_else(
+            let number: DocumentOrder = previous.map_or_else(
                 || {
                     order.next += 1;
                     order.dirty = true;
-                    order.next
+                    order.next.into()
                 },
-                |previous| previous.document_order,
+                |previous| previous.document_order.clone(),
             );
             // Reparenting an element changes its keyed marker and may move it
             // among retained siblings. Geometry alone is not a topology change:
@@ -2270,14 +2291,14 @@ impl WindowSelectionState {
             }) {
                 order.dirty = true;
             }
-            let inverted = order.last.is_some_and(|last| last > number);
+            let inverted = order.last.as_ref().is_some_and(|last| *last > number);
             order.dirty |= inverted;
-            order.last = Some(number);
+            order.last = Some(number.clone());
             // As with geometry, a handle painted twice takes its last position.
             order.painted.push(selection.entity_id());
             number
         } else {
-            registration.document_order
+            registration.document_order.clone()
         };
         participants.insert(
             selection.entity_id(),
@@ -2397,7 +2418,9 @@ impl WindowSelectionState {
             .values()
             .filter_map(|registration| {
                 let participant = registration.participant.upgrade()?;
-                participant.read(cx).copy_item(registration.document_order)
+                participant
+                    .read(cx)
+                    .copy_item(registration.document_order.clone())
             })
             .collect()
     }
@@ -2500,8 +2523,8 @@ impl WindowSelectionState {
         }
         // Each end with its owner's viewport: an end scrolled out of its
         // participant gets no handle.
-        let mut start: Option<(u64, Bounds<Pixels>, bool)> = None;
-        let mut end: Option<(u64, Bounds<Pixels>, bool)> = None;
+        let mut start: Option<(DocumentOrder, Bounds<Pixels>, bool)> = None;
+        let mut end: Option<(DocumentOrder, Bounds<Pixels>, bool)> = None;
         for registration in self.participants.borrow().values() {
             let geometry = &registration.registration;
             if geometry.scope != self.active_scope || registration.participant.upgrade().is_none() {
@@ -2510,13 +2533,17 @@ impl WindowSelectionState {
             let Some((edge_start, edge_end)) = geometry.selection_edges else {
                 continue;
             };
-            let order = registration.document_order;
+            let order = &registration.document_order;
             let viewport = geometry.hitbox.bounds;
-            if start.is_none_or(|(best, ..)| order < best) {
-                start = Some((order, edge_start, caret_in_view(edge_start, viewport)));
+            if start.as_ref().is_none_or(|(best, ..)| order < best) {
+                start = Some((
+                    order.clone(),
+                    edge_start,
+                    caret_in_view(edge_start, viewport),
+                ));
             }
-            if end.is_none_or(|(best, ..)| order >= best) {
-                end = Some((order, edge_end, caret_in_view(edge_end, viewport)));
+            if end.as_ref().is_none_or(|(best, ..)| order >= best) {
+                end = Some((order.clone(), edge_end, caret_in_view(edge_end, viewport)));
             }
         }
         let edges = match (start, end) {
@@ -2555,7 +2582,7 @@ impl WindowSelectionState {
         if start == end {
             return Vec::new();
         }
-        let order = own.document_order;
+        let order = &own.document_order;
         let participants = self.participants.borrow();
         let others = participants.iter().filter(|(id, registration)| {
             **id != participant
@@ -2565,7 +2592,7 @@ impl WindowSelectionState {
         });
         let (mut earlier, mut later) = (false, false);
         for (_, registration) in others {
-            let other = registration.document_order;
+            let other = &registration.document_order;
             earlier |= other < order;
             later |= other > order;
         }
@@ -3217,11 +3244,12 @@ impl WindowSelectionState {
         if anchor == cursor {
             return TextSelectionCoverage::Bounded;
         }
-        let anchor_order = self.participants.borrow()[&anchor].document_order;
-        let cursor_order = self.participants.borrow()[&cursor].document_order;
+        let participants = self.participants.borrow();
+        let is_anchor_first =
+            participants[&anchor].document_order < participants[&cursor].document_order;
         if id != anchor && id != cursor {
             TextSelectionCoverage::Full
-        } else if (id == anchor) == (anchor_order < cursor_order) {
+        } else if (id == anchor) == is_anchor_first {
             TextSelectionCoverage::ToEnd
         } else {
             TextSelectionCoverage::FromStart
@@ -3250,13 +3278,12 @@ impl WindowSelectionState {
         if registration.registration.containment != anchor_registration.registration.containment {
             return false;
         }
-        let start = anchor_registration
-            .document_order
-            .min(cursor_registration.document_order);
-        let end = anchor_registration
-            .document_order
-            .max(cursor_registration.document_order);
-        (start..=end).contains(&registration.document_order) || id == anchor || id == cursor
+        let ends = [
+            &anchor_registration.document_order,
+            &cursor_registration.document_order,
+        ];
+        let between = ends[0].min(ends[1])..=ends[0].max(ends[1]);
+        between.contains(&&registration.document_order) || id == anchor || id == cursor
     }
 
     fn update_auto_scroll(
@@ -4921,7 +4948,7 @@ mod tests {
         assert_eq!(registration.bounds(), bounds);
         assert_eq!(registration.scroll_offset(), point(px(3.), px(4.)));
         assert_eq!(registration.scope(), scope);
-        assert_eq!(registration.document_order(), 9);
+        assert_eq!(registration.document_order(), &DocumentOrder::from(9));
         assert_eq!(registration.text_bounds(), &[bounds]);
 
         let (text, layout) = laid_out_runs(&["aé"], cx).pop().unwrap();
@@ -6046,6 +6073,25 @@ mod tests {
                 });
             })
             .unwrap();
+    }
+
+    #[gpui::test]
+    fn copied_text_follows_the_levels_of_the_document(cx: &mut TestAppContext) {
+        let said = |levels: &[u64], words: &str| CopyItem {
+            document_order: levels.to_vec().into(),
+            callback: None,
+            fallback: words.into(),
+        };
+        let items = vec![
+            said(&[2], "after it"),
+            said(&[1, 9], "its second row"),
+            said(&[1, 2, 7], "its first row"),
+            said(&[1], "a list"),
+        ];
+        cx.update(|cx| {
+            let copied = resolve_copy_items(items, cx);
+            assert_eq!(copied, "a list\nits first row\nits second row\nafter it");
+        });
     }
 
     #[gpui::test]

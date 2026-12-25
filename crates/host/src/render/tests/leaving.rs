@@ -166,3 +166,34 @@ fn a_node_its_view_took_away_is_met_no_more(cx: &mut gpui_kit::TestAppContext) {
     assert_eq!(drawn, ["gone", "kept"], "it is still drawn");
     assert_eq!(met, ["kept"]);
 }
+
+#[gpui_kit::test]
+fn nothing_is_kept_of_a_node_that_is_gone(cx: &mut gpui_kit::TestAppContext) {
+    let still = || labelled("kept", "kept", Default::default());
+    let mut inside = div().w(px(200.)).h(px(20.));
+    inside.style().overflow.y = Some(gpui_kit::Overflow::Scroll);
+    let inside = wire::Node::Container(view_wire::ContainerNode {
+        id: Some(named_id("inside")),
+        style: crate::render::test_style(inside.style().clone()),
+        interactivity: None,
+        children: vec![text("more", "more")],
+    });
+    let mut gone = goes("gone");
+    let wire::Node::Container(holder) = &mut gone else {
+        unreachable!("it is a container")
+    };
+    holder.children.push(inside);
+    let mut reader = Reader::of(container("view", [still(), gone]), cx);
+    let kept = |reader: &Reader| {
+        reader.tree.read_with(&reader.native, |tree, _| {
+            let mut kept = tree.kept_within(&[Vec::new()]);
+            kept.retain(|path| tree.tree.at(path).is_none());
+            kept.len()
+        })
+    };
+    reader.turns(container("view", [still()]));
+    assert_eq!(kept(&reader), 1, "the scroller is drawn while it goes");
+    reader.rests();
+    reader.turns(container("view", [still()]));
+    assert_eq!(kept(&reader), 0);
+}

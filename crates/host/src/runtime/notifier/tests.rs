@@ -425,8 +425,9 @@ fn a_cold_view_read_holds_no_blob_in_the_heap() {
     let _ = std::fs::remove_file(&kept);
     let node = FakeNode::new(Vec::new(), Vec::new(), vec![blob]);
     let client = node.asked_of.client.clone().unwrap();
-    let (read, largest) =
-        largest::watching(|| handle().block_on(view_of(&client, &id, false, || {})));
+    let (read, asked) =
+        crate::allocations::watching(|| handle().block_on(view_of(&client, &id, false, || {})));
+    let largest = asked.largest;
     let _ = std::fs::remove_file(&kept);
     assert!(
         largest < 64 << 10,
@@ -441,63 +442,6 @@ fn a_cold_view_read_holds_no_blob_in_the_heap() {
         "the view's own place"
     );
 }
-
-/// The largest block this thread asks the allocator for inside
-/// [`largest::watching`]; every other ask passes straight to the system's.
-pub(super) mod largest {
-    use std::alloc::{GlobalAlloc, Layout, System};
-    use std::cell::Cell;
-
-    thread_local! {
-        static LARGEST: Cell<Option<usize>> = const { Cell::new(None) };
-    }
-
-    fn asked(size: usize) {
-        let _ = LARGEST.try_with(|largest| {
-            if let Some(seen) = largest.get() {
-                largest.set(Some(seen.max(size)));
-            }
-        });
-    }
-
-    pub(super) struct Largest;
-
-    // SAFETY: each call is the system allocator's, passed on as it came
-    unsafe impl GlobalAlloc for Largest {
-        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-            asked(layout.size());
-            // SAFETY: the caller's contract, passed on
-            unsafe { System.alloc(layout) }
-        }
-
-        unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-            asked(layout.size());
-            // SAFETY: the caller's contract, passed on
-            unsafe { System.alloc_zeroed(layout) }
-        }
-
-        unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-            asked(new_size);
-            // SAFETY: the caller's contract, passed on
-            unsafe { System.realloc(ptr, layout, new_size) }
-        }
-
-        unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-            // SAFETY: the caller's contract, passed on
-            unsafe { System.dealloc(ptr, layout) }
-        }
-    }
-
-    /// `run`, and the largest block it asked for on this thread.
-    pub(in crate::runtime::notifier) fn watching<T>(run: impl FnOnce() -> T) -> (T, usize) {
-        LARGEST.set(Some(0));
-        let ran = run();
-        (ran, LARGEST.replace(None).unwrap_or(0))
-    }
-}
-
-#[global_allocator]
-static ALLOCATOR: largest::Largest = largest::Largest;
 
 #[test]
 fn a_new_key_on_the_session_starts_the_notifier_again_under_it() {

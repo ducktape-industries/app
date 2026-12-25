@@ -10,7 +10,6 @@ use view_wire as wire;
 pub struct DrawnStyles {
     wire: wire::Styles,
     held: Vec<Arc<kit::StyleRefinement>>,
-    host: Vec<Arc<kit::StyleRefinement>>,
 }
 
 impl DrawnStyles {
@@ -34,17 +33,12 @@ impl DrawnStyles {
                 .expect("the table holds every id below its length");
             self.held.push(Arc::new(drawn(style)));
         }
-        self.host = (0..)
-            .map_while(|n| wire.get(wire::StyleId(u32::MAX - n)))
-            .map(|style| Arc::new(drawn(style)))
-            .collect();
         self.wire = wire;
     }
 
     pub fn share(&self, id: wire::StyleId) -> Arc<kit::StyleRefinement> {
         self.held
             .get(id.0 as usize)
-            .or_else(|| self.host.get((u32::MAX - id.0) as usize))
             .expect("a sanitized tree names styles the table holds")
             .clone()
     }
@@ -56,7 +50,6 @@ impl std::ops::Index<wire::StyleId> for DrawnStyles {
     fn index(&self, id: wire::StyleId) -> &kit::StyleRefinement {
         self.held
             .get(id.0 as usize)
-            .or_else(|| self.host.get((u32::MAX - id.0) as usize))
             .expect("a sanitized tree names styles the table holds")
     }
 }

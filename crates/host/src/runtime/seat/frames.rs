@@ -99,10 +99,10 @@ pub(super) struct Frames {
     asleep: HashMap<AuthoredPath, Wanted>,
 }
 
-pub(super) fn wanted(root: &wire::Node) -> Vec<(AuthoredPath, Wanted)> {
-    let mut wanted = Vec::new();
-    crate::render::walk_authored_paths(root, None, &mut Vec::new(), &mut |node, path| {
-        if let wire::Node::Embed {
+/// The programs `tree` frames, by the path each stands at.
+pub(super) fn wanted(tree: &crate::render::ViewTree) -> Vec<(AuthoredPath, Wanted)> {
+    let of = |node: &wire::Node| match node {
+        wire::Node::Embed {
             link,
             body,
             given,
@@ -111,24 +111,20 @@ pub(super) fn wanted(root: &wire::Node) -> Vec<(AuthoredPath, Wanted)> {
             flows,
             fits,
             ..
-        } = node
-        {
-            let link = link.clone();
-            let (given, on_ask, on_stopped) = (given.clone(), *on_ask, *on_stopped);
-            wanted.push((
-                path.clone(),
-                Wanted {
-                    link,
-                    body: *body,
-                    given,
-                    on_ask,
-                    on_stopped,
-                    layout: FrameLayout::of(*flows, *fits),
-                },
-            ));
-        }
-    });
-    wanted
+        } => Some(Wanted {
+            link: link.clone(),
+            body: *body,
+            given: given.clone(),
+            on_ask: *on_ask,
+            on_stopped: *on_stopped,
+            layout: FrameLayout::of(*flows, *fits),
+        }),
+        _ => None,
+    };
+    let framed = tree.embeds().into_iter();
+    framed
+        .filter_map(|(path, node)| Some((path, of(node)?)))
+        .collect()
 }
 
 impl Frames {

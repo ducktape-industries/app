@@ -1,8 +1,9 @@
 //! The List node: variable-height rows in a gpui `ListState`. The view
 //! sends a window of rows from `range_start`; a row the list needs and does
 //! not have is asked for with one `ListRequest` per frame, and a row it has
-//! is rendered under the list's own authored path, which ends in the
-//! list's id: a list is a scope of its own (`wire::identity`).
+//! is rendered from the tree, never from a copy, under the list's own
+//! authored path, which ends in the list's id: a list is a scope of its own
+//! (`wire::identity`).
 //!
 //! Where the list stands (`ListScroll`) is reported once it has settled
 //! after any cause — a wheel, a drag, a view's `scroll_to`, a reveal, rows
@@ -16,12 +17,10 @@
 //! scroll reads `rolled`, never the state: where the list stood as the draw began, or as the list
 //! itself was rendered in it.
 use super::*;
+use std::collections::HashSet;
 
 pub(super) struct VariableList {
     pub(super) state: ListState,
-    pub(super) rows: HashMap<usize, std::rc::Rc<wire::Node>>,
-    row_offsets: std::rc::Rc<HashMap<usize, u64>>,
-    rows_span: u64,
     item_count: usize,
     revision: u64,
     zoom: Option<f32>,
@@ -72,6 +71,78 @@ fn rests(state: &ListState, alignment: ListAlignment) -> bool {
     }
 }
 
+/// Where the rows a list held stand once it took what its view said of it.
+#[derive(Default)]
+struct Shifts {
+    is_anew: bool,
+    splices: Vec<(std::ops::Range<usize>, usize)>,
+}
+
+impl Shifts {
+    fn to(&self, row: usize) -> Option<usize> {
+        let through = |row: usize, (left, came): &(std::ops::Range<usize>, usize)| match row {
+            _ if row < left.start => Some(row),
+            _ if row < left.end => None,
+            _ => Some(row - left.len() + came),
+        };
+        let stands = self.splices.iter().try_fold(row, through);
+        stands.filter(|_| !self.is_anew)
+    }
+}
+
+/// Which rows of a list a frame changed.
+#[derive(Clone, Copy)]
+enum Changed<'a> {
+    /// Those it moved something in.
+    These(&'a HashSet<usize>),
+    /// Those that differ from the ones before.
+    WhatDiffers,
+}
+
+/// The rows of `list`, each by its index among all the list has.
+fn rows(list: &wire::Node) -> impl Iterator<Item = (usize, &wire::Node)> {
+    (list.children().iter().enumerate())
+        .filter_map(|(at, row)| Some((wire::identity::row(list, at)?, row)))
+}
+
+/// The row `index` of `list`, where the view sent it.
+pub(super) fn row(list: &wire::Node, index: usize) -> Option<&wire::Node> {
+    let at = match list {
+        wire::Node::List { range_start, .. } => index.checked_sub(*range_start)?,
+        wire::Node::UniformList { indices, .. } => {
+            (indices.iter()).position(|sent| *sent as usize == index)?
+        }
+        _ => return None,
+    };
+    list.children().get(at)
+}
+
+/// Each row of `now` that is not as it was laid out in `was`.
+fn changed_rows(
+    was: Option<&wire::Node>,
+    now: &wire::Node,
+    shifts: &Shifts,
+    changed: Changed<'_>,
+) -> Vec<usize> {
+    let was = was.into_iter().flat_map(rows);
+    let held: HashMap<usize, (usize, &wire::Node)> = was
+        .filter_map(|(index, row)| Some((shifts.to(index)?, (index, row))))
+        .collect();
+    let is_as_it_was = |index: usize, row: &wire::Node| {
+        let Some((stood, held)) = held.get(&index) else {
+            return false;
+        };
+        let is_named_alike = held.identity() == row.identity();
+        let is_told_by_name = is_named_alike & (row.identity().is_some() | (*stood == index));
+        match changed {
+            Changed::These(rows) if is_told_by_name => !rows.contains(&index),
+            _ => *held == row,
+        }
+    };
+    let changed = rows(now).filter(|(index, row)| !is_as_it_was(*index, row));
+    changed.map(|(index, _)| index).collect()
+}
+
 fn says_where(command: &wire::ListCommand) -> bool {
     matches!(
         command,
@@ -94,10 +165,9 @@ impl ViewTree {
             sizing,
             request_handler,
             scroll_handler,
-            range_start,
+            commands,
             style,
             interactivity,
-            children,
             ..
         } = node
         else {
@@ -106,7 +176,7 @@ impl ViewTree {
         let key = path.clone();
         let scope = native_id(id);
         let zoom = self.text_scale;
-        self.sync_list(node);
+        self.sync_list(node, commands);
         let list = self
             .variable_lists
             .get_mut(&key)
@@ -117,9 +187,9 @@ impl ViewTree {
             list.inferred = None;
         }
         list.stands();
-        let (row_offsets, rows_span) = (list.row_offsets.clone(), list.rows_span);
         let state = list.state.clone();
-        let orders = self.rows_walked(row_offsets, rows_span);
+        let level = self.rows_level();
+        let listed = self.listed();
         let weak = cx.entity().downgrade();
         let render_key = key.clone();
         let standing = self.standing();
@@ -127,15 +197,15 @@ impl ViewTree {
         let native = gpui_kit::list(state.clone(), move |index, window, cx| {
             weak.update(cx, |this, cx| {
                 let list = this.variable_lists.get(&render_key);
-                let row = list.and_then(|list| list.rows.get(&index)).cloned();
                 let count = list.map_or(0, |list| list.item_count);
-                if let Some(row) = row {
-                    let parent = std::mem::replace(&mut this.authored_path, render_key.clone());
-                    this.next_row = Some((index + 1, count));
-                    let element = this.standing_at(&standing, |this| {
-                        this.in_row(&orders, index, |this| this.node(&row, window, cx))
+                let tree = listed.tree(this);
+                if let Some(row) = listed.in_it(&tree).and_then(|list| row(list, index)) {
+                    let element = this.drawn_in(&listed, |this| {
+                        this.next_row = Some((index + 1, count));
+                        this.standing_at(&standing, |this| {
+                            this.in_row(&level, index, |this| this.node(row, window, cx))
+                        })
                     });
-                    this.authored_path = parent;
                     #[cfg(test)]
                     if let Some(list) = this.variable_lists.get_mut(&render_key) {
                         list.lowered.push(index);
@@ -165,7 +235,7 @@ impl ViewTree {
         };
         if *sizing == wire::ListSizingBehavior::Infer {
             let cap = cap(&room, window.rem_size());
-            let rows = self.inferred_height(&key, *range_start, children, cap, window, cx);
+            let rows = self.inferred_height(&key, node, cap, window, cx);
             let (above, below) = scroll_inset;
             room.size.height = Some((rows + above + below).into());
             let weak = cx.entity().downgrade();
@@ -248,8 +318,7 @@ impl ViewTree {
     fn inferred_height(
         &mut self,
         key: &AuthoredPath,
-        range_start: usize,
-        children: &[wire::Node],
+        node: &wire::Node,
         cap: Option<gpui_kit::Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -268,7 +337,7 @@ impl ViewTree {
         let count = list.item_count;
         let mut height = px(0.);
         if width > px(0.) {
-            let orders = self.row_orders((range_start..).zip(children.iter()));
+            let (level, listed) = (self.rows_level(), self.listed());
             let measured = super::boundary::Lowering::Measured;
             let space = gpui_kit::size(
                 gpui_kit::AvailableSpace::Definite(width),
@@ -278,16 +347,14 @@ impl ViewTree {
                 if cap.is_some_and(|cap| height >= cap) {
                     break;
                 }
-                let list = self.variable_lists.get(key);
-                let row = list.and_then(|list| list.rows.get(&index)).cloned();
-                height += match row {
+                height += match row(node, index) {
                     Some(row) => {
-                        let parent = std::mem::replace(&mut self.authored_path, key.clone());
-                        self.next_row = Some((index + 1, count));
-                        let mut element = self.lowering(measured, |this| {
-                            this.in_row(&orders, index, |this| this.node(&row, window, cx))
+                        let mut element = self.drawn_in(&listed, |this| {
+                            this.next_row = Some((index + 1, count));
+                            this.lowering(measured, |this| {
+                                this.in_row(&level, index, |this| this.node(row, window, cx))
+                            })
                         });
-                        self.authored_path = parent;
                         element.layout_as_root(space, window, cx).height
                     }
                     None => unsent_row(),
@@ -316,46 +383,92 @@ impl ViewTree {
         })
     }
 
-    pub(super) fn sync_lists(&mut self, root: &wire::Node) {
-        let mut lists = vec![root];
-        while let Some(node) = lists.pop() {
-            self.sync_list(node);
-            self.take_rows(node);
-            self.sync_uniform_list(node);
-            lists.extend(node.children());
+    /// Every list of a tree none came before.
+    pub(super) fn lists_begin(&mut self, given: &Given) {
+        let tree = self.tree.clone();
+        tree.each(&mut |place, node| {
+            self.list_arrives(&place.path, None, node, given, Changed::WhatDiffers);
+        });
+    }
+
+    /// Lays out again the rows a frame changed of the lists it moved, and every row where styles
+    /// are named in another table.
+    pub(super) fn lists_arrive(
+        &mut self,
+        was: &wire::Held,
+        moved: &wire::Moved,
+        given: &Given,
+        turned: Option<&page_motion::Turned>,
+        is_another_table: bool,
+    ) {
+        let tree = self.tree.clone();
+        let of_the_page = |path: &AuthoredPath| turned.is_some_and(|turned| turned.holds(path));
+        if let Some(turned) = turned {
+            tree.each_below(turned.page(), &mut |place, node| {
+                let laid = turned.laid(&place.path);
+                self.list_arrives(&place.path, laid, node, given, Changed::WhatDiffers);
+            });
+        }
+        let mut rows = rows_moved(&tree, moved);
+        rows.retain(|path, _| !of_the_page(path));
+        moved.each_in(&tree, &mut |place, node| {
+            if of_the_page(&place.path) {
+                return;
+            }
+            let these = rows.remove(&place.path).unwrap_or_default();
+            let changed = match moved.is_anew(&place.path) {
+                true => Changed::WhatDiffers,
+                false => Changed::These(&these),
+            };
+            let was = was.find(&place.path);
+            self.list_arrives(&place.path, was, node, given, changed);
+        });
+        for (path, rows) in rows {
+            if let Some(list) = tree.find(&path) {
+                self.lays_out_again(list, rows.into_iter().collect());
+            }
+        }
+        if is_another_table {
+            let paths: Vec<_> = self.variable_lists.keys().cloned().collect();
+            for list in paths.iter().filter_map(|path| tree.find(path)) {
+                self.lays_out_again(list, rows_of(list));
+            }
         }
     }
 
-    fn take_rows(&mut self, node: &wire::Node) {
-        let wire::Node::List {
-            path,
-            range_start,
-            children,
-            ..
-        } = node
-        else {
+    fn list_arrives(
+        &mut self,
+        path: &AuthoredPath,
+        was: Option<&wire::Node>,
+        node: &wire::Node,
+        given: &Given,
+        changed: Changed<'_>,
+    ) {
+        match node {
+            wire::Node::UniformList { scroll_request, .. } => {
+                let newest = scroll_request.as_ref();
+                self.sync_uniform_list(node, given.to_uniform_list(path).or(newest));
+            }
+            wire::Node::List { commands, .. } => {
+                let shifts = self.sync_list(node, given.to_list(path, commands));
+                let was = was.filter(|was| matches!(was, wire::Node::List { .. }));
+                self.lays_out_again(node, changed_rows(was, node, &shifts, changed));
+            }
+            _ => {}
+        }
+    }
+
+    fn lays_out_again(&mut self, node: &wire::Node, changed: Vec<usize>) {
+        let wire::Node::List { path, children, .. } = node else {
             return;
         };
         let (trace, revision) = (
             self.perf_key.filter(|_| self.send_trace),
             self.trace_revision,
         );
-        let (row_offsets, rows_span) =
-            super::boundary::row_offsets((*range_start..).zip(children.iter()));
         let Some(list) = self.variable_lists.get_mut(path) else {
             return;
         };
-        let incoming = *range_start..range_start.saturating_add(children.len());
-        let mut changed = Vec::new();
-        for (index, row) in incoming.clone().zip(children) {
-            if list.rows.get(&index).map(|row| &**row) != Some(row) {
-                list.rows.insert(index, std::rc::Rc::new(row.clone()));
-                changed.push(index);
-            }
-        }
-        list.rows.retain(|index, _| incoming.contains(index));
-        list.row_offsets = row_offsets;
-        list.rows_span = rows_span;
         let rows_changed = !changed.is_empty();
         if let Some(view) = trace.filter(|_| rows_changed) {
             tracing::debug!(
@@ -366,7 +479,6 @@ impl ViewTree {
                 ?path,
                 revision,
                 ?changed,
-                range_start = *range_start,
                 rows = children.len(),
             );
         }
@@ -380,11 +492,12 @@ impl ViewTree {
         for index in changed {
             list.state.remeasure_items(index..index + 1);
         }
-        let holds_every_row = list.rows.len() == list.item_count;
+        let holds_every_row = children.len() == list.item_count;
         list.state.set_measures_ahead(holds_every_row);
     }
 
-    pub(super) fn sync_list(&mut self, node: &wire::Node) {
+    /// Brings the list's own state to what `node` says, by the `commands` its state has not taken.
+    fn sync_list(&mut self, node: &wire::Node, commands: &[wire::ListCommand]) -> Shifts {
         let wire::Node::List {
             path,
             item_count,
@@ -392,11 +505,10 @@ impl ViewTree {
             overdraw,
             following_tail,
             revision,
-            commands,
             ..
         } = node
         else {
-            return;
+            return Shifts::default();
         };
         let native_alignment = match alignment {
             wire::ListAlignment::Top => ListAlignment::Top,
@@ -425,9 +537,6 @@ impl ViewTree {
             state.set_scroll_handler(move |_, _, _| moves.set(true));
             VariableList {
                 state,
-                rows: HashMap::new(),
-                row_offsets: Default::default(),
-                rows_span: 0,
                 item_count: *item_count,
                 revision: *revision,
                 zoom,
@@ -448,7 +557,9 @@ impl ViewTree {
         });
         let previous_revision = list.revision;
         let unapplied = list.revision != *revision;
+        let mut shifts = Shifts::default();
         if created {
+            shifts.is_anew = true;
             for command in commands {
                 scroll(list, command);
             }
@@ -456,7 +567,7 @@ impl ViewTree {
                 trace.created(*following_tail, commands, &list.state);
             }
         } else if unapplied {
-            apply_commands(list, commands, trace);
+            apply_commands(list, commands, trace, &mut shifts);
             list.revision = *revision;
         }
         let count_differs = list.item_count != *item_count;
@@ -464,7 +575,7 @@ impl ViewTree {
             let host_count = list.item_count;
             let before = offset(&list.state);
             list.state.reset(*item_count);
-            list.rows.clear();
+            shifts.is_anew = true;
             list.item_count = *item_count;
             list.inferred = None;
             if let Some(trace) = trace {
@@ -476,6 +587,7 @@ impl ViewTree {
             self.told_where(path);
         }
         self.stand_list_again(path);
+        shifts
     }
 
     fn reveal_in_list(&mut self, key: &AuthoredPath, cx: &mut Context<Self>) {
@@ -534,6 +646,23 @@ impl ViewTree {
 
 fn unsent_row() -> gpui_kit::Pixels {
     px(44.)
+}
+
+fn rows_of(list: &wire::Node) -> Vec<usize> {
+    rows(list).map(|(index, _)| index).collect()
+}
+
+/// The rows `moved` changed something in, by the list each is a row of.
+fn rows_moved(tree: &wire::Held, moved: &wire::Moved) -> HashMap<AuthoredPath, HashSet<usize>> {
+    let mut rows: HashMap<AuthoredPath, HashSet<usize>> = HashMap::new();
+    for path in moved.own().chain(moved.anew()) {
+        for (len, above) in (1..=path.len()).zip(0..) {
+            if let Some(row) = tree.row(&path[..len]) {
+                rows.entry(path[..above].to_vec()).or_default().insert(row);
+            }
+        }
+    }
+    rows
 }
 
 fn cap(room: &gpui_kit::StyleRefinement, rem: gpui_kit::Pixels) -> Option<gpui_kit::Pixels> {
@@ -651,6 +780,7 @@ fn apply_commands(
     list: &mut VariableList,
     commands: &[wire::ListCommand],
     trace: Option<ListTrace<'_>>,
+    shifts: &mut Shifts,
 ) {
     for command in commands {
         let count_before = list.state.item_count();
@@ -658,7 +788,7 @@ fn apply_commands(
         match *command {
             wire::ListCommand::Reset { count } => {
                 list.state.reset(count);
-                list.rows.clear();
+                shifts.is_anew = true;
                 list.item_count = count;
             }
             wire::ListCommand::Splice { start, end, count } => {
@@ -666,19 +796,7 @@ fn apply_commands(
                 let start = start.min(current);
                 let end = end.clamp(start, current);
                 list.state.splice(start..end, count);
-                let delta = count as isize - (end - start) as isize;
-                list.rows = std::mem::take(&mut list.rows)
-                    .into_iter()
-                    .filter_map(|(index, row)| {
-                        if (start..end).contains(&index) {
-                            None
-                        } else if index >= end {
-                            Some(((index as isize + delta) as usize, row))
-                        } else {
-                            Some((index, row))
-                        }
-                    })
-                    .collect();
+                shifts.splices.push((start..end, count));
                 list.item_count = list.state.item_count();
             }
             wire::ListCommand::Remeasure { start, end } => {

@@ -10,7 +10,7 @@ use super::tests::wait_for_seat;
 use super::*;
 use gpui_kit::{
     Entity, IntoElement, ParentElement as _, Render, Styled as _, Subscription, TestAppContext,
-    VisualTestContext, div, px, size,
+    VisualTestContext, div, px, rgb, size,
 };
 use std::time::Duration;
 
@@ -1670,11 +1670,14 @@ fn an_unchanged_tick_redraws_nothing_and_holds_nothing(cx: &mut TestAppContext) 
     );
 }
 
-/// A 24 px row with nothing in it.
+/// The colour of [`row`].
+const ROW: u32 = 0x123456;
+
+/// A 24 px row with nothing in it but its colour.
 fn row() -> wire::Node {
     wire::Node::Container(view_wire::ContainerNode {
         id: None,
-        style: crate::render::test_style(div().h(px(24.)).w_full().style().clone()),
+        style: crate::render::test_style(div().h(px(24.)).w_full().bg(rgb(ROW)).style().clone()),
         interactivity: Default::default(),
         children: vec![],
     })
@@ -1710,8 +1713,9 @@ fn uniform(rows: std::ops::Range<u32>) -> wire::Node {
 /// asks for the rows (a tick, drawn next) and reports the list's scroll
 /// state (`UniformListState`), a third tick the view answers `unchanged`:
 /// that one draws nothing, so the open costs two draws, the one-row frame
-/// and the rows. Before, every tick notified the tree, and the state tick
-/// drew the same rows a third time.
+/// and the rows, and the second is the list's alone: the frame moved nothing
+/// else, whole as it came. Before, every tick notified the tree, and the
+/// state tick drew the same rows a third time.
 #[gpui_kit::test]
 fn a_uniform_lists_open_draws_its_two_frames_and_nothing_for_its_state(cx: &mut TestAppContext) {
     let network = crate::runtime::Network::new();
@@ -1734,14 +1738,21 @@ fn a_uniform_lists_open_draws_its_two_frames_and_nothing_for_its_state(cx: &mut 
             },
         ],
     );
-    let (seat, root, native) = open(&network, cx, PROGRAM, false);
+    let (seat, root, mut native) = open(&network, cx, PROGRAM, false);
     native.run_until_parked();
     assert_eq!(
         root.read_with(&native, |root, _| root.drawn.clone()),
         [(1, 1), (2, 2)],
         "draw 1 showed the one-row frame, draw 2 the rows asked for, and nothing drew for the state tick"
     );
-    assert_eq!((ticks_of(&seat, &native), renders_of(PROGRAM)), (3, 2));
+    let rows = native.update(|window, _| {
+        let quads = window.painted_quads();
+        let rows = quads.iter();
+        rows.filter(|quad| quad.background.as_solid() == Some(rgb(ROW).into()))
+            .count()
+    });
+    assert!(rows > 1, "the rows asked for are on the screen: {rows}");
+    assert_eq!((ticks_of(&seat, &native), renders_of(PROGRAM)), (3, 1));
 }
 
 /// A seat claimed or dropped moves what `Roster::rail` reads, so each wakes
@@ -3027,7 +3038,7 @@ fn a_death_under_a_kept_snapshot_is_taken_up_where_it_lands(cx: &mut TestAppCont
     assert_eq!(view.fault, None);
     assert_eq!(view.ticks, 2);
     assert_eq!(
-        wire::encode(&view.frame.root),
+        wire::encode(&view.root().cloned()),
         wire::encode(&keyed("two").root),
         "the revived view started from init: its second tick draws the second tree"
     );
@@ -3105,7 +3116,7 @@ fn a_death_in_the_background_under_a_kept_snapshot_is_taken_up_in_front(cx: &mut
     };
     assert_eq!(view.ticks, 2);
     assert_eq!(
-        wire::encode(&view.frame.root),
+        wire::encode(&view.root().cloned()),
         wire::encode(&keyed("two").root),
         "the revived view started from init: its second tick draws the second tree"
     );

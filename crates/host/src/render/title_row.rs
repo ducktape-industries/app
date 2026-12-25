@@ -29,21 +29,6 @@ pub(super) struct TitleRow {
     pub(super) last_drawn: stays::LastDrawn,
 }
 
-fn first(node: &wire::Node, row: Option<usize>, path: &mut AuthoredPath) -> Option<AuthoredPath> {
-    let entered_scope = enter_scope(node, row, path);
-    let marked = node.interactivity().is_some_and(|i| i.title_row.is_some());
-    let found = match marked {
-        true => Some(path.clone()),
-        false => (node.children().iter().enumerate())
-            .filter(|(at, _)| !boundary::floats(node, *at))
-            .find_map(|(at, child)| first(child, wire::identity::row(node, at), path)),
-    };
-    if entered_scope {
-        path.pop();
-    }
-    found
-}
-
 impl ViewTree {
     pub fn set_row_ends(&mut self, ends: Option<RowEnds>, cx: &mut Context<Self>) {
         self.title_row.ends = ends;
@@ -73,7 +58,10 @@ impl ViewTree {
 
     pub(super) fn find_title_row(&mut self) -> Vec<AuthoredPath> {
         let at = match self.title_row.ends {
-            Some(_) => first(&self.root, None, &mut Vec::new()),
+            Some(_) => {
+                let rows = self.index.in_the_pane(&self.tree, index::Kind::TitleRow);
+                rows.into_iter().next().map(|row| row.path)
+            }
             None => None,
         };
         let was = std::mem::replace(&mut self.title_row.at, at.clone());
@@ -81,8 +69,7 @@ impl ViewTree {
         let rows = [was, at].into_iter().flatten();
         let mut rows: Vec<_> = rows.filter(|_| moved).collect();
 
-        let rising =
-            (self.title_row.bar).and_then(|_| self.find_rising(&self.root, None, &mut Vec::new()));
+        let rising = self.title_row.bar.and_then(|_| self.find_rising());
         if self.title_row.rising != rising {
             let was = std::mem::replace(&mut self.title_row.rising, rising.clone());
             let found = [was, rising].into_iter().flatten();

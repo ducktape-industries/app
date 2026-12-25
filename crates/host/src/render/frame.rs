@@ -1,7 +1,8 @@
-//! A frame's arrival: `replace` adopts the view's new root and retains
-//! every native-state map to the paths it still mounts.
+//! A frame's arrival: `replace` adopts the view's new tree and lets go of the native state of each
+//! node it took away, asking of what the frame moved alone.
 
 use super::*;
+use std::collections::HashSet;
 
 impl ViewTree {
     /// The seat's picture bytes, handed with each root it draws: what a
@@ -21,10 +22,9 @@ impl ViewTree {
         responses: Vec<(wire::TooltipResponse, wire::Styles)>,
         cx: &mut Context<Self>,
     ) {
-        let routes = tooltip_routes(&self.root);
         let mut changed = false;
         for (response, styles) in responses {
-            if !routes.contains(&response.request) {
+            if !self.index.holds_route(response.request) {
                 continue;
             }
             let Some(content) = response.content else {
@@ -54,7 +54,7 @@ impl ViewTree {
         }
     }
 
-    /// The view's new root and its style table, with the asks for an edit
+    /// The view's new tree and its style table, with the asks for an edit
     /// the host still holds for it (target and the revision each read): a
     /// field's edit log is kept from the oldest ask on it.
     pub fn replace(
@@ -63,271 +63,272 @@ impl ViewTree {
         asked: &[(wire::WidgetTarget, u64)],
         cx: &mut Context<Self>,
     ) {
-        self.replace_touched(tree, asked, crate::runtime::Touched::Whole, cx)
+        let tree = tree.into();
+        let moved = wire::Moved::between(&self.tree, &tree.held);
+        self.replace_moved(tree, asked, &moved, cx)
     }
 
-    pub fn replace_touched(
+    /// [`Self::replace`], where `moved` says what the frames since the tree drawn now did to it:
+    /// nothing else of the tree is asked for.
+    pub fn replace_moved(
         &mut self,
-        tree: impl Into<Tree>,
+        tree: Tree,
         asked: &[(wire::WidgetTarget, u64)],
-        touched: crate::runtime::Touched,
+        moved: &wire::Moved,
         cx: &mut Context<Self>,
     ) {
-        let Tree { mut root, styles } = tree.into();
-        let styles_compatible = styles.extends(self.styles.wire());
-        super::rerenders::arrived(
-            self.perf_key,
-            &root,
-            &styles,
-            &self.root,
-            self.styles.wire(),
-        );
+        let Tree {
+            held: now,
+            styles,
+            given,
+            is_boxed,
+        } = tree;
+        let is_another_table = !styles.extends(self.styles.wire());
+        super::rerenders::arrived(self.perf_key, moved, &styles, self.styles.wire());
+        let over_the_rest = self.index.over_the_rest();
+        let was_boxed = std::mem::replace(&mut self.is_boxed, is_boxed);
         let mut drawn = self.styles.clone();
-        drawn.follow(styles.clone());
-        if !styles_compatible {
-            for list in self.variable_lists.values_mut() {
-                list.rows.clear();
-            }
-        }
-        let mut focusable = HashMap::new();
-        let mut view_focus_ids = std::collections::HashSet::new();
-        let mut fields = HashMap::new();
-        let mut linked = std::collections::HashSet::new();
-        let mut scrolls = std::collections::HashSet::new();
-        let mut uniform_lists = std::collections::HashSet::new();
-        let mut variable_lists = std::collections::HashSet::new();
-        let mut drags = std::collections::HashSet::new();
-        let mut dialogs = std::collections::HashSet::new();
-        let mut sheets = std::collections::HashSet::new();
-        let mut sensors = std::collections::HashSet::new();
-        let mut tooltip_routes = std::collections::HashSet::new();
-        let mut page = None;
-        let mut placed = super::placed::Placed::default();
-        let mut keys = super::keys::Found::default();
-        walk_authored_paths(&root, None, &mut Vec::new(), &mut |node, path| {
-            tooltip_routes.extend(tooltip_route(node));
-            super::page_motion::first(&mut page, node, path);
-            placed.found(node, path);
-            keys.found(node, path);
-            self.webs.heard(node, path, cx);
-            let named_container = match node {
-                wire::Node::Container(view_wire::ContainerNode {
-                    id: Some(_), style, ..
-                }) => Some(&drawn[*style]),
-                _ => None,
-            };
-            let scrolls_here = matches!(node, wire::Node::Embed { flows: false, .. })
-                || named_container.is_some_and(|style| super::layout::bar_axis(style).is_some());
-            if scrolls_here {
-                scrolls.insert(path.clone());
-            }
-            if matches!(
-                node,
-                wire::Node::Container(view_wire::ContainerNode { id: Some(_), .. })
-                    | wire::Node::ResizeHandle { .. }
-            ) {
-                focusable.insert(path.clone(), std::mem::discriminant(node));
-            }
-            match node {
-                wire::Node::Container(view_wire::ContainerNode { interactivity, .. })
-                | wire::Node::Image { interactivity, .. }
-                | wire::Node::Svg { interactivity, .. } => {
-                    if let Some(id) = interactivity.as_ref().and_then(|i| i.focus_handle) {
-                        view_focus_ids.insert(id);
-                    }
-                }
-                wire::Node::UniformList {
-                    path,
-                    interactivity,
-                    ..
-                } => {
-                    if let Some(id) = interactivity.as_ref().and_then(|i| i.focus_handle) {
-                        view_focus_ids.insert(id);
-                    }
-                    uniform_lists.insert(path.clone());
-                }
-                wire::Node::List {
-                    path,
-                    interactivity,
-                    ..
-                } => {
-                    if let Some(id) = interactivity.as_ref().and_then(|i| i.focus_handle) {
-                        view_focus_ids.insert(id);
-                    }
-                    variable_lists.insert(path.clone());
-                }
-                _ if super::heirs::has_links(node) => {
-                    linked.insert(path.clone());
-                }
-                wire::Node::Field { revision, .. } => {
-                    fields.insert(path.clone(), *revision);
-                }
-                wire::Node::ResizeHandle { interactivity, .. } => {
-                    if let Some(id) = interactivity.as_ref().and_then(|i| i.focus_handle) {
-                        view_focus_ids.insert(id);
-                    }
-                    drags.insert(path.clone());
-                }
-                wire::Node::Overlay {
-                    label, children, ..
-                } if named_overlay(label, children) => {
-                    dialogs.insert(path.clone());
-                }
-                wire::Node::Sheet { label, .. } => {
-                    sheets.insert(path.clone());
-                    scrolls.insert(path.clone());
-                    if named_sheet(label) {
-                        dialogs.insert(path.clone());
-                    }
-                }
-                wire::Node::Sensor { .. } => {
-                    sensors.insert(path.clone());
-                }
-                _ => {}
+        drawn.follow(styles);
+        let was_styled = std::mem::replace(&mut self.styles, drawn);
+        let was = std::mem::replace(&mut self.tree, now.clone());
+
+        let gone = self.index.turns(&was, &now, moved);
+        self.placed.turns(&was, &now, moved, &given);
+        moved.each_in(&now, &mut |place, node| {
+            self.webs.heard(node, &place.path, &given, cx)
+        });
+        let mut stood: HashSet<AuthoredPath> = HashSet::new();
+        moved.each_in(&was, &mut |place, _| {
+            if !stood.contains(&place.path) {
+                stood.insert(place.path.clone());
             }
         });
-        let walks = keys.walks(focusable.keys());
-        let slid_off = self.turn_page(page, &root, &styles, cx);
-        let _asking = slid_off.is_some().then(|| gpui_kit::asking("open"));
-        let is_linked = |key: &AuthoredPath| {
-            linked.contains(key) || (key.split_last()).is_some_and(|(_, at)| linked.contains(at))
-        };
-        let stays = (self.focus_targets.iter())
-            .all(|(key, (kind, _))| focusable.get(key) == Some(kind))
-            && (self.view_focus_targets.keys()).all(|id| view_focus_ids.contains(id))
-            && self.fields.keys().all(|key| fields.contains_key(key))
-            && self.links.keys().all(is_linked);
-        if !stays {
-            self.names_heirs(&root, &drawn, &dialogs, cx);
+
+        let page = super::page_motion::shown(&now, &self.index);
+        let turned = self.turn_page(page, &was, &was_styled, cx);
+        let _asking = turned.is_some().then(|| gpui_kit::asking("open"));
+        if self.loses_a_handle(&stood, &gone) {
+            self.names_heirs(&was, &was_styled, &gone.stood, cx);
         }
-        self.focus_targets
-            .retain(|key, (kind, _)| focusable.get(key) == Some(kind));
-        self.view_focus_targets
-            .retain(|id, _| view_focus_ids.contains(id));
-        self.fields.retain(|key, field| {
-            let kept = fields.contains_key(key);
-            if !kept {
-                field.left(cx);
-            }
-            kept
-        });
-        for (key, field) in self.fields.iter_mut() {
-            let queued = asked
-                .iter()
-                .filter(|(target, _)| key == target)
-                .map(|(_, revision)| *revision)
-                .min();
-            field.frame(fields[key], queued);
+        self.sheets_leave(&was, &was_styled, &stood, cx);
+        let copies = self.copies_over();
+        stood.extend(self.kept_within(&copies));
+        for path in &stood {
+            self.lets_go(path, cx);
         }
-        let dropped: Vec<AuthoredPath> = self
-            .sheets
-            .keys()
-            .filter(|key| !sheets.contains(*key))
-            .cloned()
-            .collect();
-        for key in dropped {
-            let Some(state) = self.sheets.remove(&key) else {
-                continue;
-            };
-            if !state.moves() {
-                continue;
-            }
-            let mut leaving = None;
-            walk_authored_paths(&self.root, None, &mut Vec::new(), &mut |node, path| {
-                if leaving.is_none() && *path == key && matches!(node, wire::Node::Sheet { .. }) {
-                    leaving = state.leave(node, &self.styles, path, cx);
-                }
-            });
-            if leaving.is_some() {
-                self.leaving = leaving;
-            }
+        for id in &gone.focus_ids {
+            self.view_focus_targets.remove(id);
         }
-        let leaving = self.leaving.as_ref().map(|leaving| &leaving.path);
-        let carried: Vec<AuthoredPath> = slid_off.into_iter().chain(leaving.cloned()).collect();
-        let kept = |key: &AuthoredPath| leaving.is_some_and(|path| key.starts_with(path));
-        self.scrolls
-            .retain(|key, _| scrolls.contains(key) || kept(key));
-        self.uniform_lists
-            .retain(|key, _| uniform_lists.contains(key) || kept(key));
-        self.variable_lists
-            .retain(|key, _| variable_lists.contains(key) || kept(key));
+        if !copies.is_empty() {
+            let index = &self.index;
+            (self.view_focus_targets).retain(|id, _| index.has_focus_id(*id));
+        }
+        for route in &gone.routes {
+            self.tooltips.remove(route);
+        }
+        self.fields_stand(&stood, asked);
+        let asks_every_scroller = is_another_table | turned.is_some();
+        match asks_every_scroller {
+            true => self.scrollers_let_go(&self.scrollers()),
+            false => self.scrollers_let_go(&stood),
+        }
         self.settles_no_scroller_let_go();
-        self.tooltips
-            .retain(|request, _| tooltip_routes.contains(request));
-        self.drags.retain(|key, _| drags.contains(key));
-        let let_go = self.holding.take_if(|holding| !holding.lasts(&drags));
-        let opener = &mut self.opener;
-        self.dialogs.retain(|key, dialog| {
-            let open = dialogs.contains(key);
-            if !open && let Some(was) = dialog.opener.take() {
-                *opener = Some((dialog.entry.clone(), was));
-            }
-            open
-        });
-        self.dialogs_without_keys
-            .retain(|key| dialogs.contains(key));
-        self.sensors.retain(|key, _| sensors.contains(key));
-        self.webs.retain(&placed);
-        self.media.retain(&placed);
-        self.videos.retain(&placed);
-        self.sounds.retain(&placed);
-        self.calls.retain(&placed);
-        self.placed = placed;
-        self.sync_lists(&root);
-        let owners = self.holds();
+        let let_go = self.holding.take_if(|holding| !holding.lasts(&now));
+        self.webs.retain(&self.placed);
+        self.media.retain(&self.placed);
+        self.videos.retain(&self.placed);
+        self.sounds.retain(&self.placed);
+        self.calls.retain(&self.placed);
+        self.lists_arrive(&was, moved, &given, turned.as_ref(), is_another_table);
+
+        let leaving = self.leaving.as_ref().map(|leaving| leaving.path.clone());
+        let slid_off = turned.map(|turned| turned.slid_off);
+        let frame = moving::Frame {
+            was: &was,
+            was_styled: &was_styled,
+            now: &now,
+            moved,
+        };
         let brought = self.motions.arrived(
-            &self.root,
-            &root,
-            carried,
-            &owners,
-            &self.styles,
+            frame,
+            slid_off.into_iter().chain(leaving).collect(),
+            || boundary::holds(&self.root_owner, &self.owners),
             self.text_scale,
         );
-        let over_the_rest = self.places.over_the_rest();
-        let mut touched = self.arrived(&mut root, &styles, touched);
+        for path in &stood {
+            if now.at(path).is_none() {
+                self.motions.forgets(path);
+            }
+            let (is_owner, unnamed) = (self.is_owner(path), self.index.going_on_in(path).count());
+            self.places.keep(path, is_owner, unnamed);
+        }
+        for copy in &copies {
+            self.motions.forgets_within(copy, &now);
+        }
+
+        let mut touched = self.arrived(&was, &was_styled, moved);
         touched.extend(self.owners_below(&brought));
-        touched.extend(self.keys_found(keys, walks));
+        touched.extend(self.find_walks());
         touched.extend(let_go.map(super::sensors::Holding::into_path));
         touched.extend(self.page_yet_to_move());
         touched.extend(self.stands_again.keys().cloned());
-        self.root = root;
-        self.styles = drawn;
         touched.extend(self.find_title_row());
         touched.extend(self.run_placed(cx));
         self.took_a_frame = true;
         self.touch_all(&touched, cx);
         let lies_over_it =
             self.leaving.is_some() || self.tip.is_some() || self.motions.go_over_it();
-        let is_whole =
-            touched.is_empty() || lies_over_it || over_the_rest != self.places.over_the_rest();
+        let is_drawn_otherwise =
+            was_boxed != is_boxed || over_the_rest != self.index.over_the_rest();
+        let is_whole = touched.is_empty() || lies_over_it || is_drawn_otherwise;
         if is_whole {
             cx.notify();
         }
     }
-}
 
-fn tooltip_route(node: &wire::Node) -> Option<u32> {
-    match node {
-        wire::Node::Container(view_wire::ContainerNode { interactivity, .. })
-        | wire::Node::UniformList { interactivity, .. }
-        | wire::Node::List { interactivity, .. }
-        | wire::Node::ResizeHandle { interactivity, .. }
-        | wire::Node::Image { interactivity, .. }
-        | wire::Node::Svg { interactivity, .. } => interactivity
-            .as_ref()
-            .and_then(|interactivity| interactivity.tooltip.as_ref())
-            .map(|tooltip| tooltip.request),
-        wire::Node::RichText { tooltip, .. } => *tooltip,
-        _ => None,
+    /// Whether what takes the keys at one of `paths`, or by a view's handle that is gone, has them
+    /// no more.
+    fn loses_a_handle(&self, paths: &HashSet<AuthoredPath>, gone: &index::Gone) -> bool {
+        let is_moved = |path: &[wire::ElementIdWire]| paths.contains(path);
+        let has_links = |path: &[wire::ElementIdWire]| {
+            let mut found = false;
+            (self.tree).each_own(path, &mut |_, node| found |= heirs::has_links(node));
+            found
+        };
+        let loses_links = |key: &AuthoredPath| {
+            let holder = &key[..key.len().saturating_sub(1)];
+            (is_moved(key) || is_moved(holder)) && !(has_links(key) || has_links(holder))
+        };
+        let loses = |path: &AuthoredPath| {
+            let node = self.tree.find(path);
+            let target = self.focus_targets.get(path);
+            target.is_some_and(|(kind, _)| !takes_focus(node, *kind))
+                || (self.fields.contains_key(path) && !is_a_field(node))
+        };
+        paths.iter().any(loses)
+            || (gone.focus_ids.iter()).any(|id| self.view_focus_targets.contains_key(id))
+            || self.links.keys().any(loses_links)
+    }
+
+    /// Lets go of what is kept at `path` for a node that is not there, or is another kind of node
+    /// now.
+    fn lets_go(&mut self, path: &AuthoredPath, cx: &mut App) {
+        let node = self.tree.find(path);
+        (self.focus_targets).take_if_at(path, |(kind, _)| !takes_focus(node, *kind));
+        if let Some(field) = (self.fields).take_if_at(path, |_| !is_a_field(node)) {
+            field.left(cx);
+        }
+        let is_a_handle = matches!(node, Some(wire::Node::ResizeHandle { .. }));
+        (self.drags).take_if_at(path, |_| !is_a_handle);
+        let is_a_sensor = matches!(node, Some(wire::Node::Sensor { .. }));
+        (self.sensors).take_if_at(path, |_| !is_a_sensor);
+        (self.hearers).take_if_at(path, |_| !node.is_some_and(keys::hears));
+        (self.sheets).take_if_at(path, |_| !is_a_sheet(node));
+        if !node.is_some_and(heirs::is_a_dialog) {
+            self.dialogs_without_keys.remove(path);
+            let closed = self.dialogs.remove(path);
+            let opener = closed.and_then(|dialog| Some((dialog.entry, dialog.opener?)));
+            self.opener = opener.or(self.opener.take());
+        }
+    }
+
+    /// Tells the fields at `paths`, and those an edit is asked of, the revision each has now.
+    fn fields_stand(&mut self, paths: &HashSet<AuthoredPath>, asked: &[(wire::WidgetTarget, u64)]) {
+        let targets = asked.iter().map(|(target, _)| target);
+        let paths: HashSet<&AuthoredPath> = paths.iter().chain(targets).collect();
+        for path in paths {
+            let Some(wire::Node::Field { revision, .. }) = self.tree.find(path) else {
+                continue;
+            };
+            let Some(field) = self.fields.get_mut(path) else {
+                continue;
+            };
+            let of_it = asked.iter().filter(|(target, _)| target == path);
+            field.frame(*revision, of_it.map(|(_, revision)| *revision).min());
+        }
+    }
+
+    /// Takes down each sheet at `paths` that the view dropped.
+    fn sheets_leave(
+        &mut self,
+        was: &wire::Held,
+        styles: &DrawnStyles,
+        paths: &HashSet<AuthoredPath>,
+        cx: &App,
+    ) {
+        for path in paths {
+            let node = self.tree.find(path);
+            let Some(state) = self.sheets.take_if_at(path, |_| !is_a_sheet(node)) else {
+                continue;
+            };
+            let sheet = was.find(path).filter(|_| state.moves());
+            let leaving = sheet.and_then(|sheet| state.leave(sheet, styles, path, cx));
+            self.copies.extend(leaving.as_ref().map(|_| path.clone()));
+            self.leaving = leaving.or(self.leaving.take());
+        }
+    }
+
+    pub(super) fn scrollers(&self) -> HashSet<AuthoredPath> {
+        let lists = (self.uniform_lists.keys()).chain(self.variable_lists.keys());
+        self.scrolls.keys().chain(lists).cloned().collect()
+    }
+
+    /// Lets go of each scroller at `paths` that is none any more, save in a sheet going down.
+    fn scrollers_let_go(&mut self, paths: &HashSet<AuthoredPath>) {
+        let leaving = self.leaving.as_ref().map(|leaving| leaving.path.clone());
+        let in_what_leaves =
+            |path: &&AuthoredPath| (leaving.as_ref()).is_some_and(|left| path.starts_with(left));
+        let tree = self.tree.clone();
+        for path in paths.iter().filter(|path| !in_what_leaves(path)) {
+            let node = tree.find(path);
+            if !node.is_some_and(|node| self.scrolls_here(node)) {
+                self.scrolls.remove(path);
+            }
+            if !matches!(node, Some(wire::Node::UniformList { .. })) {
+                self.uniform_lists.remove(path);
+            }
+            if !matches!(node, Some(wire::Node::List { .. })) {
+                self.variable_lists.remove(path);
+            }
+        }
+    }
+
+    fn scrolls_here(&self, node: &wire::Node) -> bool {
+        match node {
+            wire::Node::Container(view_wire::ContainerNode {
+                id: Some(_), style, ..
+            }) => super::layout::bar_axis(&self.styles[*style]).is_some(),
+            wire::Node::Embed { flows, .. } => !flows,
+            wire::Node::Sheet { .. } => true,
+            _ => false,
+        }
     }
 }
 
-fn tooltip_routes(root: &wire::Node) -> std::collections::HashSet<u32> {
-    let mut routes = std::collections::HashSet::new();
-    let mut pending = vec![root];
-    while let Some(node) = pending.pop() {
-        routes.extend(tooltip_route(node));
-        pending.extend(node.children());
+fn takes_focus(node: Option<&wire::Node>, kind: std::mem::Discriminant<wire::Node>) -> bool {
+    node.is_some_and(|node| std::mem::discriminant(node) == kind)
+}
+
+fn is_a_field(node: Option<&wire::Node>) -> bool {
+    matches!(node, Some(wire::Node::Field { .. }))
+}
+
+fn is_a_sheet(node: Option<&wire::Node>) -> bool {
+    matches!(node, Some(wire::Node::Sheet { .. }))
+}
+
+/// What a tree keeps by path.
+trait Kept<V> {
+    /// Takes out what is kept at `path`, if `is_let_go` says so of it.
+    fn take_if_at(&mut self, path: &AuthoredPath, is_let_go: impl FnOnce(&V) -> bool) -> Option<V>;
+}
+
+impl<V> Kept<V> for HashMap<AuthoredPath, V> {
+    fn take_if_at(&mut self, path: &AuthoredPath, is_let_go: impl FnOnce(&V) -> bool) -> Option<V> {
+        let is_kept = !is_let_go(self.get(path)?);
+        match is_kept {
+            true => None,
+            false => self.remove(path),
+        }
     }
-    routes
 }

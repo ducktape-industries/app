@@ -1,5 +1,4 @@
 use super::*;
-use crate::runtime::Touched;
 
 fn line(key: &str, text: &str) -> wire::Node {
     wire::Node::RichText {
@@ -47,13 +46,13 @@ fn part(key: &str, text: &str) -> wire::Node {
 }
 
 fn owners(root: &wire::Node) -> Vec<String> {
-    let mut keys: Vec<String> = (super::super::boundary::Places::of(root, &Default::default())
-        .owners
-        .keys())
-    .map(|key| format!("{:?}", key.last()))
-    .collect();
-    keys.sort();
-    keys
+    let tree = ViewTree::new(root.clone());
+    let mut keys = std::collections::BTreeSet::new();
+    crate::render::walk_authored_paths(root, None, &mut Vec::new(), &mut |_, path| {
+        let is_one = tree.is_owner(path);
+        keys.extend(is_one.then(|| format!("{:?}", path.last())));
+    });
+    keys.into_iter().collect()
 }
 
 fn named<const N: usize>(keys: [&str; N]) -> Vec<String> {
@@ -107,14 +106,9 @@ fn seated(cx: &mut gpui_kit::TestAppContext) -> (Entity<ViewTree>, gpui_kit::Vis
     (tree, native)
 }
 
-fn frame(
-    tree: &Entity<ViewTree>,
-    next: wire::Node,
-    touched: Touched,
-    native: &mut gpui_kit::VisualTestContext,
-) {
+fn frame(tree: &Entity<ViewTree>, next: wire::Node, native: &mut gpui_kit::VisualTestContext) {
     native.update(|window, cx| {
-        tree.update(cx, |tree, cx| tree.replace_touched(next, &[], touched, cx));
+        tree.update(cx, |tree, cx| tree.replace(next, &[], cx));
         window.draw(cx).clear(cx);
     });
     native.run_until_parked();
@@ -205,11 +199,9 @@ fn every_frame_the_tree_takes_in_draws_the_tree_and_says_so(cx: &mut gpui_kit::T
         })
     });
     let before = tree.read_with(&native, |tree, _| tree.renders);
-    let inside = Touched::At(vec![vec![1]]);
-    frame(&tree, page("one", "four", "three"), inside, &mut native);
+    frame(&tree, page("one", "four", "three"), &mut native);
     assert_eq!(said.get(), 1, "a patch");
-    let nothing = Touched::At(Vec::new());
-    frame(&tree, page("one", "four", "three"), nothing, &mut native);
+    frame(&tree, page("one", "four", "three"), &mut native);
     assert_eq!(said.get(), 2, "a frame that touched nothing");
     let after = tree.read_with(&native, |tree, _| tree.renders);
     assert_eq!(after, before + 2);
@@ -322,21 +314,11 @@ fn a_sent_post_that_lands_in_a_following_list_is_shown_landed(cx: &mut gpui_kit:
             wire::ListCommand::ScrollToEnd,
         ];
         let pending = posts(sent as usize, true, sent, arrived.clone());
-        native.update(|_, cx| {
-            tree.update(cx, |tree, cx| {
-                tree.replace_touched(pending, &[], Touched::Whole, cx)
-            })
-        });
+        native.update(|_, cx| tree.update(cx, |tree, cx| tree.replace(pending, &[], cx)));
         draw(&mut native);
         draw(&mut native);
-        let at = sent as u32;
-        let landed = Touched::At(vec![vec![0, 0, at, 0, 0]]);
         let landing = posts(sent as usize + 1, false, sent, arrived);
-        native.update(|_, cx| {
-            tree.update(cx, |tree, cx| {
-                tree.replace_touched(landing, &[], landed, cx)
-            })
-        });
+        native.update(|_, cx| tree.update(cx, |tree, cx| tree.replace(landing, &[], cx)));
         draw(&mut native);
         draw(&mut native);
         let unlike = native.update(|window, cx| window.unlike_drawn_whole(cx));
@@ -398,11 +380,11 @@ fn a_frame_is_covered_by_what_opens_over_it_and_never_by_what_holds_it() {
     ];
     for (case, children, covered) in cases {
         let root = container_with_style("root", div().style().clone(), children);
-        let places = super::super::boundary::Places::of(&root, &Default::default());
+        let tree = ViewTree::new(root.clone());
         let mut frames = Vec::new();
         crate::render::walk_authored_paths(&root, None, &mut Vec::new(), &mut |node, path| {
             if matches!(node, wire::Node::Embed { .. }) {
-                frames.push(places.covers_frame(path));
+                frames.push(tree.covers_frame(path));
             }
         });
         assert_eq!(frames, [covered], "{case}");

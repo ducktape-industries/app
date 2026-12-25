@@ -1,6 +1,5 @@
 use super::*;
 use crate::render::commands::ScrollRequest;
-use crate::runtime::Touched;
 
 fn row(key: u64) -> wire::Node {
     wire::Node::Container(view_wire::ContainerNode {
@@ -97,11 +96,7 @@ pub(super) fn shown(
     native: &mut gpui_kit::VisualTestContext,
     root: wire::Node,
 ) {
-    native.update(|_, cx| {
-        tree.update(cx, |tree, cx| {
-            tree.replace_touched(root, &[], Touched::Whole, cx)
-        })
-    });
+    native.update(|_, cx| tree.update(cx, |tree, cx| tree.replace(root, &[], cx)));
     for _ in 0..4 {
         draw(native);
     }

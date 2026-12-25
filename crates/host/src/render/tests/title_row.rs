@@ -117,10 +117,7 @@ fn the_controls_leave_a_row_nothing_else_changed(cx: &mut gpui_kit::TestAppConte
     assert_eq!(words(&mut native, "second"), (52., WIDTH - 52.));
 
     let after_another = page("room", 0, vec![marked("first", false), second]);
-    let page_alone = crate::runtime::Touched::At(vec![vec![0]]);
-    tree.update(&mut native, |tree, cx| {
-        tree.replace_touched(after_another, &[], page_alone, cx)
-    });
+    tree.update(&mut native, |tree, cx| tree.replace(after_another, &[], cx));
     native.run_until_parked();
     assert_eq!(words(&mut native, "first"), (52., WIDTH - 52.));
     assert_eq!(words(&mut native, "second"), (8., WIDTH - 8.));

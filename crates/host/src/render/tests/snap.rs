@@ -52,10 +52,7 @@ fn snap() {
     let mut frame: view_wire::Frame = serde_json::from_slice(&bytes).expect("a whole frame");
     let mut styles = view_wire::Styles::default();
     view_wire::sanitize(&mut frame, &mut styles).expect("a frame the host takes");
-    let tree = Tree {
-        root: frame.root.expect("a root"),
-        styles,
-    };
+    let tree = Tree::of(frame.root.expect("a root"), styles);
     let sized = var("SNAP_SIZE");
     let (width, height) = sized.split_once('x').expect("SNAP_SIZE is WxH");
     let (width, height): (f32, f32) = (width.parse().unwrap(), height.parse().unwrap());
@@ -89,10 +86,7 @@ fn a_bundled_icon_draws() {
         interactivity: Default::default(),
         children: vec![icon],
     });
-    let tree = Tree {
-        root: page,
-        styles: crate::render::test_styles(),
-    };
+    let tree = Tree::of(page, crate::render::test_styles());
     let image = drawn(tree, 60., 60., false);
     let scale = image.width() / 60;
     let inked = (0..30 * scale)

@@ -39,15 +39,34 @@ pub(super) fn opens(node: &wire::Node) -> Option<Opens> {
     }
 }
 
-/// Each piece that opens something, by its path; empty in a copy.
-#[derive(Default)]
+/// Each piece that opens something, by its path; empty in a copy. Those heard or sent stand in the
+/// order of the document.
+#[derive(Debug, Default, PartialEq)]
 pub(super) struct Placed {
     opens: HashMap<AuthoredPath, Opens>,
     heard_or_sent: Vec<(AuthoredPath, wire::Node)>,
 }
 
 impl Placed {
-    pub(super) fn found(&mut self, node: &wire::Node, path: &AuthoredPath) {
+    pub(super) fn of(tree: &wire::Held, given: &Given) -> Self {
+        let mut placed = Self::default();
+        tree.each(&mut |place, node| placed.found(node, &place.path));
+        placed.takes(given);
+        placed
+    }
+
+    /// Takes what the frames nobody drew commanded of each microphone.
+    fn takes(&mut self, given: &Given) {
+        #[cfg(feature = "av")]
+        for (path, node) in &mut self.heard_or_sent {
+            if let wire::Node::Microphone { commands, .. } = node {
+                *commands = given.to_microphone(path, commands).to_vec();
+            }
+        }
+        let _ = given;
+    }
+
+    fn found(&mut self, node: &wire::Node, path: &AuthoredPath) {
         let Some(opens) = opens(node) else {
             return;
         };
@@ -55,6 +74,25 @@ impl Placed {
             self.heard_or_sent.push((path.clone(), node.clone()));
         }
         self.opens.insert(path.clone(), opens);
+    }
+
+    /// Takes the tree from the one before to the one now.
+    pub(super) fn turns(
+        &mut self,
+        was: &wire::Held,
+        now: &wire::Held,
+        moved: &wire::Moved,
+        given: &Given,
+    ) {
+        moved.each_in(was, &mut |place, node| {
+            if opens(node).is_some() {
+                self.opens.remove(&place.path);
+                (self.heard_or_sent).retain(|(path, _)| *path != place.path);
+            }
+        });
+        moved.each_in(now, &mut |place, node| self.found(node, &place.path));
+        (self.heard_or_sent).sort_by_cached_key(|(path, _)| now.at(path));
+        self.takes(given);
     }
 
     pub(super) fn is_empty(&self) -> bool {

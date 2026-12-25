@@ -1,7 +1,7 @@
 //! The window's pointer router: one listener per pointer event, and what it decides: the text a
 //! left drag selects in the scope it began in (the nearest scroller or overlay, else the view's
 //! pane), which takes the window's keys so Copy reaches it, and which view tooltip is open.
-use super::boundary::Order;
+use super::boundary::{Order, Reading};
 use super::*;
 use gpui_kit::{
     DispatchPhase, DrawnBounds, EntityId, Global, Hitbox, HitboxBehavior, InputEvent as _,
@@ -208,10 +208,10 @@ pub(super) struct Participant {
     painted: Option<Range<usize>>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 struct Spot {
     id: u64,
-    order: u64,
+    order: Reading,
     index: usize,
 }
 
@@ -327,7 +327,7 @@ impl Router {
             .into_iter()
             .filter(|row| row.borrow().scope.as_ref() == Some(scope))
             .collect();
-        rows.sort_by_key(|row| {
+        rows.sort_by_cached_key(|row| {
             let row = row.borrow();
             (row.order.now(), row.id)
         });
@@ -392,7 +392,7 @@ impl Router {
                 let anchor = before
                     .as_ref()
                     .filter(|held| event.modifiers.shift && held.scope == scope)
-                    .map_or(cursor, |held| held.anchor);
+                    .map_or_else(|| cursor.clone(), |held| held.anchor.clone());
                 Some(Selection {
                     scope,
                     anchor,
@@ -400,7 +400,7 @@ impl Router {
                 })
             }
             (1, None, _) | (_, _, None) => None,
-            (clicks, _, Some(on)) => around(&rows, on, clicks).map(|(anchor, cursor)| Selection {
+            (clicks, _, Some(on)) => around(&rows, &on, clicks).map(|(anchor, cursor)| Selection {
                 scope,
                 anchor,
                 cursor,
@@ -651,7 +651,7 @@ impl Router {
         rows.iter()
             .filter_map(|row| {
                 let row = row.borrow();
-                covered(start, end, (row.order.now(), row.id), &row.text)
+                covered(&start, &end, &(row.order.now(), row.id), &row.text)
                     .map(|range| row.text[range].to_owned())
             })
             .filter(|text| !text.trim().is_empty())
@@ -665,7 +665,7 @@ impl Router {
         let (start, end) = ends(&selection, &rows)?;
         let row = rows.iter().find(|row| row.borrow().id == participant)?;
         let row = row.borrow();
-        covered(start, end, (row.order.now(), row.id), &row.text)
+        covered(&start, &end, &(row.order.now(), row.id), &row.text)
     }
 
     fn painted(&mut self, participant: u64) -> Option<Range<usize>> {
@@ -693,9 +693,10 @@ impl Router {
             let row = row.borrow();
             let inside = (selection.as_ref())
                 .is_some_and(|selection| row.scope.as_ref() == Some(&selection.scope));
-            let range = ends
-                .filter(|_| inside)
-                .and_then(|(start, end)| covered(start, end, (row.order.now(), row.id), &row.text));
+            let ends = ends.as_ref().filter(|_| inside);
+            let range = ends.and_then(|(start, end)| {
+                covered(start, end, &(row.order.now(), row.id), &row.text)
+            });
             let tells = range != row.painted && !notify.contains(&row.view);
             if tells {
                 notify.push(row.view);
@@ -773,7 +774,7 @@ fn caret(text: &str, layout: &TextLayout, at: Point<Pixels>) -> usize {
     })
 }
 
-fn around(rows: &Rows, on: Spot, clicks: usize) -> Option<(Spot, Spot)> {
+fn around(rows: &Rows, on: &Spot, clicks: usize) -> Option<(Spot, Spot)> {
     let row = rows.iter().find(|row| row.borrow().id == on.id)?;
     let row = row.borrow();
     let range = match clicks {
@@ -783,11 +784,11 @@ fn around(rows: &Rows, on: Spot, clicks: usize) -> Option<(Spot, Spot)> {
     (!range.is_empty()).then_some((
         Spot {
             index: range.start,
-            ..on
+            ..on.clone()
         },
         Spot {
             index: range.end,
-            ..on
+            ..on.clone()
         },
     ))
 }
@@ -817,11 +818,11 @@ fn line_at(text: &str, index: usize) -> Range<usize> {
     start..end
 }
 
-type At = ((u64, u64), usize);
+type At = ((Reading, u64), usize);
 
 fn ends(selection: &Selection, rows: &Rows) -> Option<(At, At)> {
-    let anchor = resolve(selection.anchor, selection.cursor.order, rows)?;
-    let cursor = resolve(selection.cursor, selection.anchor.order, rows)?;
+    let anchor = resolve(&selection.anchor, &selection.cursor.order, rows)?;
+    let cursor = resolve(&selection.cursor, &selection.anchor.order, rows)?;
     Some(if anchor <= cursor {
         (anchor, cursor)
     } else {
@@ -829,7 +830,7 @@ fn ends(selection: &Selection, rows: &Rows) -> Option<(At, At)> {
     })
 }
 
-fn resolve(spot: Spot, other: u64, rows: &Rows) -> Option<At> {
+fn resolve(spot: &Spot, other: &Reading, rows: &Rows) -> Option<At> {
     if let Some(row) = rows.iter().find(|row| row.borrow().id == spot.id) {
         let row = row.borrow();
         return Some((
@@ -837,7 +838,7 @@ fn resolve(spot: Spot, other: u64, rows: &Rows) -> Option<At> {
             row.text.floor_char_boundary(spot.index),
         ));
     }
-    match spot.order <= other {
+    match spot.order <= *other {
         true => rows.first().map(|row| {
             let row = row.borrow();
             ((row.order.now(), row.id), 0)
@@ -849,16 +850,16 @@ fn resolve(spot: Spot, other: u64, rows: &Rows) -> Option<At> {
     }
 }
 
-fn covered(start: At, end: At, row: (u64, u64), text: &str) -> Option<Range<usize>> {
-    if row < start.0 || row > end.0 {
+fn covered(start: &At, end: &At, row: &(Reading, u64), text: &str) -> Option<Range<usize>> {
+    if *row < start.0 || *row > end.0 {
         return None;
     }
-    let from = if row == start.0 {
+    let from = if *row == start.0 {
         text.floor_char_boundary(start.1)
     } else {
         0
     };
-    let to = if row == end.0 {
+    let to = if *row == end.0 {
         text.floor_char_boundary(end.1)
     } else {
         text.len()
@@ -872,26 +873,27 @@ mod covered_tests {
 
     #[test]
     fn rows_sharing_an_order_each_keep_their_own_ends() {
-        let long = (5, 1);
-        let short = (5, 2);
-        let start = (long, 8);
-        let end = (long, 12);
-        assert_eq!(covered(start, end, long, "0123456789abcdef"), Some(8..12));
-        assert_eq!(covered(start, end, short, "abc"), None);
-        let across = (short, 2);
-        assert_eq!(
-            covered(start, across, long, "0123456789abcdef"),
-            Some(8..16)
-        );
-        assert_eq!(covered(start, across, short, "abc"), Some(0..2));
+        let (long, short) = ((vec![5], 1), (vec![5], 2));
+        let start = (long.clone(), 8);
+        let end = (long.clone(), 12);
+        let letters = "0123456789abcdef";
+        assert_eq!(covered(&start, &end, &long, letters), Some(8..12));
+        assert_eq!(covered(&start, &end, &short, "abc"), None);
+        let across = (short.clone(), 2);
+        assert_eq!(covered(&start, &across, &long, letters), Some(8..16));
+        assert_eq!(covered(&start, &across, &short, "abc"), Some(0..2));
     }
 
     #[test]
     fn an_end_past_its_row_stops_at_the_row_and_a_char_boundary() {
-        let row = (3, 7);
-        assert_eq!(covered((row, 1), (row, 40), row, "héllo"), Some(1..6));
-        assert_eq!(covered((row, 2), (row, 6), row, "héllo"), Some(1..6));
-        assert_eq!(covered((row, 40), (row, 50), row, "abc"), None);
+        let row = (vec![3], 7);
+        let covered = |from, to, text| {
+            let (start, end) = ((row.clone(), from), (row.clone(), to));
+            covered(&start, &end, &row, text)
+        };
+        assert_eq!(covered(1, 40, "héllo"), Some(1..6));
+        assert_eq!(covered(2, 6, "héllo"), Some(1..6));
+        assert_eq!(covered(40, 50, "abc"), None);
     }
 }
 

@@ -295,33 +295,6 @@ pub struct Placed {
     pub before: bool,
 }
 
-/// The view's root, sized to the seat: a wire root that names no size
-/// would otherwise take its content's, and a Fill-sized pane inside it
-/// (a room, a document) collapses to zero height.
-///
-/// It carries no id: an id here would be one segment on every descendant's
-/// authored path that the view never sent and the AX door would read. An
-/// id-less `Container` gets GPUI's own synthetic element id
-/// (`ViewTree::container`) instead, so identity is unaffected.
-///
-/// Its style is the host's own, no entry of the view's table
-/// (`wire::Styles::host`).
-pub(super) fn native_root(tree: crate::render::Tree) -> crate::render::Tree {
-    use view_wire::gpui::Styled as _;
-    static FILL: std::sync::LazyLock<Arc<view_wire::gpui::StyleRefinement>> =
-        std::sync::LazyLock::new(|| {
-            Arc::new(view_wire::gpui::StyleRefinement::default().size_full())
-        });
-    let crate::render::Tree { root, mut styles } = tree;
-    let root = wire::Node::Container(view_wire::ContainerNode {
-        id: None,
-        style: styles.host(FILL.clone()),
-        interactivity: Default::default(),
-        children: vec![root],
-    });
-    crate::render::Tree { root, styles }
-}
-
 impl Seat {
     /// The seat on `network` of the pane with this layout `instance`, which
     /// is its key in the network's registry: a link's route waits for it by
@@ -1106,9 +1079,7 @@ impl Seat {
     /// frame that landed, while this seat's view draws it unfaulted.
     fn back_handler(&self, view: &View) -> Option<u32> {
         let heard = view.fault.is_none() && self.generation == view.seated_generation();
-        view.frame
-            .root
-            .as_ref()
+        view.root()
             .and_then(wire::Node::interactivity)
             .and_then(|interactivity| interactivity.on_back)
             .filter(|_| heard)
@@ -1741,11 +1712,9 @@ impl Seat {
         let moved = self.revision != view.frame_rev;
         let fresh = (!same || (moved && takes_moves)).then(|| {
             let (mut tree, pictures) = view.drawn();
-            let fills = tree.fills_its_body();
-            view.node_commands.hand(&mut tree.root);
-            let touched = view.take_touched().under(0);
+            tree.is_boxed = true;
             view.placed_a_device = false;
-            (native_root(tree), pictures, view.frame_rev, touched, fills)
+            (tree, pictures, view.frame_rev, view.take_moved())
         });
         #[cfg(any(test, feature = "test-support"))]
         let list_requests = (cx.is_test() && same && fresh.is_some())
@@ -1805,18 +1774,18 @@ impl Seat {
             self.min_width = min_width;
             cx.notify();
         }
-        if let Some((root, pictures, rev, touched, fills)) = fresh {
+        if let Some((drawn, pictures, rev, moved)) = fresh {
             #[cfg(any(test, feature = "test-support"))]
             if let Some(requests) = list_requests {
-                requests.check_redraw(self.program(), &root.root);
+                requests.check_redraw(self.program(), drawn.held.root());
             }
             let _replacing = crate::perf::time(key, "replace");
             self.revision = rev;
+            let fills = drawn.fills_its_body();
             if self.fills != fills {
                 self.fills = fills;
                 cx.notify();
             }
-            let framed = super::frames::wanted(&root.root);
             match (&self.tree, adopt) {
                 // the tree's own notify dirties its window; nothing the
                 // pane reads off the seat moved
@@ -1826,17 +1795,21 @@ impl Seat {
                     tree.set_answers_press(pressed_at);
                     tree.set_trace_frame(rev);
                     tree.set_back_queued(back_queued);
-                    tree.replace_touched(root, &asked, touched, cx)
+                    tree.replace_moved(drawn, &asked, &moved, cx)
                 }),
                 (_, adopt) => {
-                    self.mount(root, pictures, generation, key, adopt, cx);
+                    self.mount(drawn, pictures, generation, key, adopt, cx);
                     if let Some(tree) = &self.tree {
                         tree.update(cx, |tree, _| tree.set_trace_frame(rev));
                     }
                     cx.notify();
                 }
             }
-            self.reconcile_frames(framed, cx);
+            let framed = self
+                .tree
+                .as_ref()
+                .map(|tree| super::frames::wanted(tree.read(cx)));
+            self.reconcile_frames(framed.unwrap_or_default(), cx);
             if first_tree && crate::perf::on() {
                 // a fresh view's first tree: from this turn's start, the
                 // first to find it seated, to its tree mounted

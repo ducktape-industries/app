@@ -203,7 +203,8 @@ fn place_body(parent: &Entity<Seat>, link: &str, cx: &mut TestAppContext) -> Fra
         shares_layer: false,
         body: true,
     };
-    parent.update(cx, |seat, cx| seat.reconcile_frames(wanted(&node), cx));
+    let wanted = wanted(&crate::render::ViewTree::new(node));
+    parent.update(cx, |seat, cx| seat.reconcile_frames(wanted, cx));
     in_sight(parent, cx);
     shown(parent, cx)[&at("part")].clone()
 }
@@ -1263,7 +1264,7 @@ fn an_embed_that_fits_is_laid_out_to_fit_and_one_that_also_flows_flows() {
         body: false,
     };
     let laid_out = |flows: bool, fits: bool| -> Vec<FrameLayout> {
-        (wanted(&embed(flows, fits)).into_iter())
+        (wanted(&crate::render::ViewTree::new(embed(flows, fits))).into_iter())
             .map(|(_, wanted)| wanted.framing().layout)
             .collect()
     };

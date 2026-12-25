@@ -236,17 +236,13 @@ impl ViewTree {
     ) -> Result<(), String> {
         use wire::WidgetCommand as C;
         if matches!(command, C::Focus { .. }) {
-            let mut kind = None;
-            walk_authored_paths(&self.root, None, &mut Vec::new(), &mut |node, path| {
-                if path == target
-                    && matches!(
-                        node,
-                        wire::Node::Container(view_wire::ContainerNode { id: Some(_), .. })
-                    )
-                {
-                    kind = Some(std::mem::discriminant(node));
-                }
-            });
+            let named = |node: &&wire::Node| {
+                matches!(
+                    node,
+                    wire::Node::Container(view_wire::ContainerNode { id: Some(_), .. })
+                )
+            };
+            let kind = (self.tree.find(target).filter(named)).map(std::mem::discriminant);
             if let Some(kind) = kind {
                 let (_, handle) = self
                     .focus_targets

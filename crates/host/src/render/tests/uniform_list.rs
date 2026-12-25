@@ -102,15 +102,7 @@ fn uniform_list_measures_row_zero_and_emits_bounded_viewport_ranges(
     );
     tree.read_with(&native, |tree, _| {
         let state = tree.uniform_lists.get(&vec![named_id("uniform")]).unwrap();
-        assert_eq!(state.rows.len(), 1, "the first frame stores only row zero");
-        assert!(state.rows.contains_key(&0));
         assert!(state.requested.is_some());
-    });
-    native.update(|_, cx| tree.update(cx, |_, cx| cx.notify()));
-    native.update(crate::render::draw_frame);
-    tree.read_with(&native, |tree, _| {
-        let state = tree.uniform_lists.get(&vec![named_id("uniform")]).unwrap();
-        assert_eq!(state.replaced, 1, "row zero was taken once");
     });
 }
 
@@ -157,11 +149,6 @@ fn uniform_list_scroll_requests_far_rows_without_view_layout_or_unbounded_state(
         end - start <= 96 / 24 + 1,
         "the rows on screen: {start}..{end}"
     );
-    tree.read_with(&native, |tree, _| {
-        let state = tree.uniform_lists.get(&vec![named_id("uniform")]).unwrap();
-        assert_eq!(state.rows.len(), 1, "only the row the view sent is held");
-        assert!(state.rows.contains_key(&0));
-    });
 }
 
 #[gpui_kit::test]
@@ -223,23 +210,11 @@ fn uniform_list_row_cache_contains_only_the_current_frame(cx: &mut gpui_kit::Tes
     native.update(crate::render::draw_frame);
     native.run_until_parked();
     tree.read_with(&native, |tree, _| {
-        let state = tree.uniform_lists.get(&vec![named_id("uniform")]).unwrap();
-        assert!(
-            state.rows.contains_key(&0),
-            "measurement row survives patch"
-        );
-        assert!(state.rows.contains_key(&1_000));
-        assert_eq!(state.rows.len(), 21);
-        assert!(
-            state
-                .rows
-                .keys()
-                .all(|index| *index == 0 || *index >= 1_000)
-        );
-        assert!(
-            !state.rows.contains_key(&1),
-            "an old row callback cannot survive into the new frame"
-        );
+        let list = tree.tree.find(&[named_id("uniform")]).unwrap();
+        let sent = |index| super::super::variable_list::row(list, index).is_some();
+        assert!(sent(0), "the row the others are measured by");
+        assert!(sent(1_000) && sent(1_019));
+        assert!(!sent(1), "a row of the frame before is not in the new one");
     });
 }
 

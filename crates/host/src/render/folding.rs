@@ -26,7 +26,7 @@ pub(super) struct Height {
 }
 
 pub(super) struct Former {
-    children: Vec<wire::Node>,
+    copied: super::copies::Copied,
     styles: super::DrawnStyles,
     closed: Rc<Cell<bool>>,
 }
@@ -53,13 +53,14 @@ fn apart(a: Pixels, b: Pixels) -> bool {
 impl Former {
     pub(super) fn new(
         node: &wire::Node,
+        path: &AuthoredPath,
         styles: super::DrawnStyles,
         goes_on: &impl Fn(&String) -> bool,
     ) -> Self {
-        let mut children = node.children().to_vec();
-        (children.iter_mut()).for_each(|child| super::moving::inert(child, goes_on));
+        let mut node = node.clone();
+        (node.children_mut().iter_mut()).for_each(|child| super::moving::inert(child, goes_on));
         Self {
-            children,
+            copied: super::copies::Copied::of(node, path),
             styles,
             closed: Rc::default(),
         }
@@ -225,8 +226,10 @@ impl ViewTree {
         std::mem::swap(&mut self.styles, &mut former.styles);
         let draws_ghosts = std::mem::replace(&mut self.motions.draws_ghosts, true);
         let children = self.lowering(Lowering::Whole, |this| {
-            let held = former.children.iter();
-            held.map(|child| this.node(child, window, cx)).collect()
+            this.drawing_a_copy(&former.copied, |this| {
+                let held = former.copied.root().children().iter();
+                held.map(|child| this.node(child, window, cx)).collect()
+            })
         });
         self.motions.draws_ghosts = draws_ghosts;
         std::mem::swap(&mut self.styles, &mut former.styles);

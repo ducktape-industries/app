@@ -154,7 +154,7 @@ fn a_step_back_in_the_view_stands_what_it_draws_anew_and_leaves_what_stayed_on_s
     shown(&tree, &mut native, split("commit"));
     scrolls(&tree, &mut native, "list", -400.);
     tree.update(&mut native, |tree, cx| {
-        tree.replace_touched(split("log"), &[], crate::runtime::Touched::Whole, cx);
+        tree.replace(split("log"), &[], cx);
         tree.uncovers(left, cx);
     });
     native.update(crate::render::draw_frame);
@@ -172,7 +172,7 @@ fn stepped_back(
     tree.update(native, |tree, _| tree.leaves());
     shown(tree, native, page(40));
     tree.update(native, |tree, cx| {
-        tree.replace_touched(root, &[], crate::runtime::Touched::Whole, cx);
+        tree.replace(root, &[], cx);
         tree.uncovers(stood.clone(), cx);
     });
     for _ in 0..3 {

@@ -21,7 +21,7 @@ view's own thread. Every stage lands under the seat's key. Times are µs.
 | `tick.decode` | samples | decoding that frame |
 | `frame.full`, `frame.patch`, `frame.unchanged` | counter | what the frame was |
 | `requests`, `cancels` | samples | requests and cancels in one frame |
-| `merge` | samples | applying a patch frame to the held tree |
+| `merge` | samples | a frame taken into the tree the host holds: for patches, by what they moved |
 | `nodes` | gauge | the tree's node count, read only when it changed |
 | `picture_bytes` | gauge | the bytes of the pictures the view holds |
 | `memory` | gauge | the view's linear memory after a tick |

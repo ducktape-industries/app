@@ -304,7 +304,7 @@ still draws no other: what a copy says wrong, it says until something else draws
 - the copy is taken in one place, `Root::framed`, once a draw is over and what it no longer drew is gone, never in it;
 - whatever holds a swipe is read from what owns it then, and never from a note something must remember to take back: a
   box that takes the drag itself counts while the last draw placed it (`render/sideways.rs`), and a sheet or a menu
-  while the view's tree holds it (`Places::covered`);
+  while the view's tree holds it (`Index::is_covered`);
 - a change to any of it draws: a finger lifts by `Root::finger_lifts` alone, however its swipe ended, and a page that
   comes on top is drawn even where nothing in it changed (`ViewTree::page_yet_to_move`), since its slide starts and
   ends with its own draws;

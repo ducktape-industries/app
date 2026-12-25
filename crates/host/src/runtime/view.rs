@@ -170,11 +170,11 @@ pub(super) struct View {
     /// Requests wait for the native layout of a frame that still mounts
     /// their target, inside this instance only.
     pub widget_commands: Vec<(u64, wire::WidgetCommand)>,
-    /// The last frame, its `root` kept across `unchanged` ticks and patched
-    /// in place by a frame that carries patches instead of a tree.
+    /// The last frame, but for the tree or the patches it brought, which are in `tree`.
     pub frame: wire::Frame,
-    /// The style table of `frame.root`: a whole frame's entries, and each
-    /// one a later frame brought.
+    pub tree: super::held_twice::HeldTwice,
+    /// The style table of `tree`: a whole frame's entries, and each one a
+    /// later frame brought.
     pub styles: wire::Styles,
     pub frame_reports: wire::SanitizeReport,
     pub display_diagnostics: display_diagnostics::DisplayDiagnostics,
@@ -182,10 +182,11 @@ pub(super) struct View {
     /// The left state it started from, until it drew with the app in front: before its first frame, this is the state
     /// its pane has.
     pub from: Option<super::left::Left>,
-    /// Bumped when `frame.root` changes: the widget rebuilds when it sees a
+    /// Bumped when `tree` changes: the widget rebuilds when it sees a
     /// number it has not rendered.
     pub frame_rev: u64,
-    pub touched: Touched,
+    /// What moved in `tree` since the seat last took it.
+    pub moved: wire::Moved,
     pub placed_a_device: bool,
     pub node_commands: revised::NodeCommands,
     /// What the view built for tooltip routes since the seat last took
@@ -349,10 +350,13 @@ impl View {
     /// table, pictures named by hash alone, and the bytes those hashes
     /// resolve to, shared.
     #[cfg(feature = "ui")]
-    pub fn drawn(&self) -> (crate::render::Tree, Arc<crate::render::PictureBytes>) {
+    pub fn drawn(&mut self) -> (crate::render::Tree, Arc<crate::render::PictureBytes>) {
+        let held = self.tree.now().cloned();
         let tree = crate::render::Tree {
-            root: self.frame.root.clone().unwrap_or_else(wire::Node::empty),
+            held: held.unwrap_or_else(|| Arc::new(wire::Held::new(wire::Node::empty()))),
             styles: self.styles.clone(),
+            given: self.node_commands.take(),
+            is_boxed: false,
         };
         (tree, self.pictures.held())
     }
@@ -369,105 +373,40 @@ pub(super) async fn next(landing: &async_channel::Receiver<Landed>) -> Landed {
     })
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub enum Touched {
-    Whole,
-    At(Vec<Vec<u32>>),
-}
-
-impl Default for Touched {
-    fn default() -> Self {
-        Self::At(Vec::new())
-    }
-}
-
-#[derive(Clone, Copy)]
-enum Shift {
-    Insert(u32),
-    Remove(u32),
-    Move(u32, u32),
-}
-
-impl Shift {
-    fn of(self, index: u32) -> Option<u32> {
-        match self {
-            Self::Insert(at) => Some(if index >= at { index + 1 } else { index }),
-            Self::Remove(at) => match index.cmp(&at) {
-                std::cmp::Ordering::Less => Some(index),
-                std::cmp::Ordering::Equal => None,
-                std::cmp::Ordering::Greater => Some(index - 1),
-            },
-            Self::Move(from, to) => {
-                if index == from {
-                    return Some(to);
-                }
-                let out = if index > from { index - 1 } else { index };
-                Some(if out >= to { out + 1 } else { out })
-            }
-        }
-    }
-}
-
-impl Touched {
-    pub(super) fn follow(&mut self, frame: &wire::Frame) {
-        if frame.unchanged {
-            return;
-        }
-        let Self::At(paths) = self else {
-            return;
-        };
-        if frame.root.is_some() {
-            *self = Self::Whole;
-            return;
-        }
-        for patch in &frame.patches {
-            let (at, shift) = match patch {
-                wire::Patch::Replace { path, .. } => {
-                    for held in paths.iter_mut() {
-                        if held.len() > path.len() && held.starts_with(path) {
-                            held.truncate(path.len());
-                        }
-                    }
-                    (path, None)
-                }
-                wire::Patch::Props { path, .. } => (path, None),
-                wire::Patch::Insert { path, index, .. } => (path, Some(Shift::Insert(*index))),
-                wire::Patch::Remove { path, index } => (path, Some(Shift::Remove(*index))),
-                wire::Patch::Move { path, from, to } => (path, Some(Shift::Move(*from, *to))),
-            };
-            if let Some(shift) = shift {
-                let depth = at.len();
-                for held in paths.iter_mut() {
-                    if held.len() > depth && held.starts_with(at) {
-                        match shift.of(held[depth]) {
-                            Some(index) => held[depth] = index,
-                            None => held.truncate(depth),
-                        }
-                    }
-                }
-            }
-            paths.push(at.clone());
-        }
-        paths.sort();
-        paths.dedup();
-    }
-
-    pub fn under(self, index: u32) -> Self {
-        match self {
-            Self::Whole => Self::Whole,
-            Self::At(paths) => Self::At(
-                paths
-                    .into_iter()
-                    .map(|path| std::iter::once(index).chain(path).collect())
-                    .collect(),
-            ),
-        }
-    }
-}
-
 impl View {
-    pub fn take_touched(&mut self) -> Touched {
-        std::mem::take(&mut self.touched)
+    pub fn take_moved(&mut self) -> wire::Moved {
+        std::mem::take(&mut self.moved)
+    }
+
+    /// The root of the tree the newest frame left.
+    pub fn root(&self) -> Option<&wire::Node> {
+        self.tree.now().map(|tree| tree.root())
+    }
+
+    /// Brings the tree the host holds to `frame`, and says what sanitizing it cut; nothing for a
+    /// frame that leaves the tree as it is.
+    fn merge(
+        &mut self,
+        frame: &mut wire::Frame,
+    ) -> Result<Option<wire::SanitizeReport>, wire::Refused> {
+        if frame.unchanged {
+            return Ok(None);
+        }
+        (frame.arriving_mut()).for_each(|node| self.pictures.take(node));
+        let (moved, cuts) = match frame.root.take() {
+            Some(root) => (self.tree.put(root), Default::default()),
+            None => {
+                let patches = std::mem::take(&mut frame.patches);
+                self.tree.patch(patches, &self.styles)?
+            }
+        };
+        if let Some(tree) = self.tree.now() {
+            moved.each_in(tree, &mut |place, node| {
+                self.node_commands.heard(node, &place.path);
+            });
+        }
+        self.moved.merge(moved);
+        Ok(Some(cuts))
     }
 
     /// Ends the instance for `why`: it is never entered again.
@@ -559,30 +498,6 @@ pub fn prepared_on_for_test(
     hash
 }
 
-/// Brings the tree the host holds into `frame`: an `unchanged` frame takes
-/// it as is, a frame without a tree patches it, a frame with one replaces
-/// it. The flag is a tree the widget has to rebuild for; the report is what
-/// sanitizing the result cut.
-pub(super) fn merge(
-    held: &mut Option<wire::Node>,
-    frame: &mut wire::Frame,
-    styles: &wire::Styles,
-) -> Result<(bool, wire::SanitizeReport), wire::Refused> {
-    if frame.unchanged {
-        // the held tree passed when it arrived: taken as it is
-        frame.root = held.take();
-        return Ok((false, Default::default()));
-    }
-    if frame.root.is_some() {
-        return Ok((true, Default::default()));
-    }
-    let patches = std::mem::take(&mut frame.patches);
-    let mut root = held.as_ref().ok_or("no tree to patch")?.clone();
-    let report = wire::apply(&mut root, patches, styles)?;
-    frame.root = Some(root);
-    Ok((true, report))
-}
-
 /// What the host is willing to take from one tick's bytes: nothing in here
 /// is trusted — the counts, the tree.
 /// The frame's style entries join `styles`, the table of the tree the host
@@ -646,7 +561,8 @@ pub(super) fn unknowns(frame: &wire::Frame) -> Vec<&str> {
         .tooltip_responses
         .iter()
         .filter_map(|response| response.content.as_deref());
-    arriving(frame)
+    frame
+        .arriving()
         .chain(tooltips)
         .for_each(|node| walk(node, &mut out));
     out
@@ -656,17 +572,7 @@ pub(super) fn places_a_device(frame: &wire::Frame) -> bool {
     fn gated(node: &wire::Node) -> bool {
         !node.capabilities().is_empty() || node.children().iter().any(gated)
     }
-    arriving(frame).any(gated)
-}
-
-pub(super) fn arriving(frame: &wire::Frame) -> impl Iterator<Item = &wire::Node> {
-    let patched = frame.patches.iter().filter_map(|patch| match patch {
-        wire::Patch::Replace { node, .. }
-        | wire::Patch::Props { node, .. }
-        | wire::Patch::Insert { node, .. } => Some(node),
-        wire::Patch::Remove { .. } | wire::Patch::Move { .. } => None,
-    });
-    frame.root.iter().chain(patched)
+    frame.arriving().any(gated)
 }
 
 #[cfg(test)]

@@ -1864,9 +1864,8 @@ pub(super) fn swapped(
     fresh.farewell = fresh.farewell.take().or(left);
     let mut pictures = std::mem::take(&mut old.pictures);
     let own = std::mem::take(&mut fresh.pictures);
-    let mut none = wire::Node::empty();
-    let root = fresh.frame.root.as_mut().unwrap_or(&mut none);
-    if pictures.carry(own, root, old.program) {
+    pictures.carry(own);
+    if pictures.hold(fresh.tree.now(), old.program) {
         fresh.pending.push(wire::Event::Resync);
     }
     fresh.pictures = pictures;

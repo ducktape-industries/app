@@ -338,24 +338,13 @@ impl Pictures {
         self.bytes
     }
 
-    pub(super) fn adopt(&mut self, root: &mut wire::Node, program: &str) -> bool {
-        self.join(bytes_of(root));
-        self.hold(root, program)
+    /// Takes a frame's bytes out of the node it brought, which names them by hash from here on.
+    pub(super) fn take(&mut self, arriving: &mut wire::Node) {
+        self.join(bytes_of(arriving));
     }
 
-    pub(super) fn take(
-        &mut self,
-        content: &mut wire::Node,
-        root: &mut wire::Node,
-        program: &str,
-    ) -> bool {
-        self.join(bytes_of(content));
-        self.hold(root, program)
-    }
-
-    pub(super) fn carry(&mut self, fresh: Pictures, root: &mut wire::Node, program: &str) -> bool {
+    pub(super) fn carry(&mut self, fresh: Pictures) {
         self.join(Arc::unwrap_or_clone(fresh.held));
-        self.hold(root, program)
     }
 
     fn join(&mut self, fresh: PictureBytes) {
@@ -380,7 +369,8 @@ impl Pictures {
         }
     }
 
-    fn hold(&mut self, root: &mut wire::Node, program: &str) -> bool {
+    /// Past the budget, keeps what `tree` names, as far as it fits; says whether it evicted.
+    pub(super) fn hold(&mut self, tree: Option<&Arc<wire::Held>>, program: &str) -> bool {
         let budget = crate::backend::memory_bounds().picture_bytes;
         let count = self.held.raster.len() + self.held.vector.len();
         let within = charge(self.bytes, count) <= budget;
@@ -390,11 +380,11 @@ impl Pictures {
         let held = &self.held;
         let mut kept = PictureBytes::default();
         let mut bytes = 0;
-        each_picture(root, &mut |picture| {
+        let mut keep = |picture| {
             let count = kept.raster.len() + kept.vector.len();
             let fits = |len: usize| charge(bytes + len as u64, count + 1) <= budget;
             match picture {
-                Picture::Raster(hash, _) => {
+                Picture::Raster(hash) => {
                     if let Some(data) = held.raster.get(&hash)
                         && !kept.raster.contains_key(&hash)
                         && fits(data.byte_len())
@@ -403,7 +393,7 @@ impl Pictures {
                         kept.raster.insert(hash, data.clone());
                     }
                 }
-                Picture::Vector(hash, _) => {
+                Picture::Vector(hash) => {
                     if let Some(data) = held.vector.get(&hash)
                         && !kept.vector.contains_key(&hash)
                         && fits(data.bytes.len())
@@ -413,7 +403,10 @@ impl Pictures {
                     }
                 }
             }
-        });
+        };
+        if let Some(tree) = tree {
+            tree.each(&mut |_, node| picture(node).into_iter().for_each(&mut keep));
+        }
         if !self.evicted {
             self.evicted = true;
             tracing::warn!(
@@ -432,28 +425,35 @@ impl Pictures {
     }
 }
 
-enum Picture<'a> {
-    Raster(u64, &'a mut Option<wire::ImageData>),
-    Vector(u64, &'a mut Option<Vec<u8>>),
+enum Picture {
+    Raster(u64),
+    Vector(u64),
 }
 
-fn each_picture(root: &mut wire::Node, visit: &mut dyn FnMut(Picture<'_>)) {
-    root.for_each_mut(&mut |node| match node {
-        wire::Node::Image { hash, data, .. } => visit(Picture::Raster(*hash, data)),
+/// The picture a node names by its hash.
+fn picture(node: &wire::Node) -> Option<Picture> {
+    match node {
+        wire::Node::Image { hash, .. } => Some(Picture::Raster(*hash)),
+        wire::Node::Svg {
+            source: wire::SvgSource::Data { hash, .. },
+            ..
+        } => Some(Picture::Vector(*hash)),
+        _ => None,
+    }
+}
+
+fn bytes_of(arriving: &mut wire::Node) -> PictureBytes {
+    let mut raster = Vec::new();
+    let mut vector = Vec::new();
+    arriving.for_each_mut(&mut |node| match node {
+        wire::Node::Image { hash, data, .. } => {
+            raster.extend(data.take().map(|data| (*hash, data)));
+        }
         wire::Node::Svg {
             source: wire::SvgSource::Data { hash, bytes },
             ..
-        } => visit(Picture::Vector(*hash, bytes)),
+        } => vector.extend(bytes.take().map(|bytes| (*hash, bytes))),
         _ => {}
-    });
-}
-
-fn bytes_of(root: &mut wire::Node) -> PictureBytes {
-    let mut raster = Vec::new();
-    let mut vector = Vec::new();
-    each_picture(root, &mut |picture| match picture {
-        Picture::Raster(hash, data) => raster.extend(data.take().map(|data| (hash, data))),
-        Picture::Vector(hash, bytes) => vector.extend(bytes.take().map(|bytes| (hash, bytes))),
     });
     PictureBytes {
         raster: (raster.into_iter())
@@ -519,6 +519,11 @@ mod tests {
         }
     }
 
+    fn adopt(pictures: &mut Pictures, root: &mut wire::Node) -> bool {
+        pictures.take(root);
+        pictures.hold(Some(&Arc::new(wire::Held::new(root.clone()))), "test")
+    }
+
     fn held_vector(pictures: &Pictures, hash: u64) -> Option<Vec<u8>> {
         pictures
             .held()
@@ -573,10 +578,10 @@ mod tests {
     #[test]
     fn hidden_pictures_survive_remount_and_the_first_hash_value_wins() {
         let mut pictures = Pictures::default();
-        pictures.adopt(&mut vector(7, Some(b"first".to_vec())), "test");
-        pictures.adopt(&mut wire::Node::empty(), "test");
+        adopt(&mut pictures, &mut vector(7, Some(b"first".to_vec())));
+        adopt(&mut pictures, &mut wire::Node::empty());
         let mut conflicting = vector(7, Some(b"conflicting".to_vec()));
-        pictures.adopt(&mut conflicting, "test");
+        adopt(&mut pictures, &mut conflicting);
         assert_eq!(
             conflicting,
             vector(7, None),
@@ -588,23 +593,17 @@ mod tests {
 
     #[test]
     fn a_tooltips_pictures_are_held_and_named() {
-        let mut root = wire::Node::empty();
         let mut content = vector(9, Some(b"tip".to_vec()));
         let mut pictures = Pictures::default();
-        pictures.take(&mut content, &mut root, "test");
+        pictures.take(&mut content);
         assert_eq!(held_vector(&pictures, 9).as_deref(), Some(&b"tip"[..]));
-        let mut named = Vec::new();
-        each_picture(&mut content, &mut |picture| match picture {
-            Picture::Vector(hash, bytes) => named.push((hash, bytes.is_some())),
-            Picture::Raster(..) => {}
-        });
-        assert_eq!(named, [(9, false)], "named by hash alone");
+        assert_eq!(content, vector(9, None), "named by hash alone");
     }
 
     #[test]
     fn a_swap_carries_the_drawn_views_pictures_and_the_first_bytes_win() {
         let mut old = Pictures::default();
-        old.adopt(&mut vector(7, Some(b"first".to_vec())), "test");
+        adopt(&mut old, &mut vector(7, Some(b"first".to_vec())));
         let mut fresh = Pictures::default();
         let mut first_tree = wire::Node::Container(view_wire::ContainerNode {
             id: None,
@@ -615,9 +614,10 @@ mod tests {
                 vector(9, Some(b"new".to_vec())),
             ],
         });
-        fresh.adopt(&mut first_tree, "test");
+        adopt(&mut fresh, &mut first_tree);
+        old.carry(fresh);
         assert!(
-            !old.carry(fresh, &mut first_tree, "test"),
+            !old.hold(Some(&Arc::new(wire::Held::new(first_tree))), "test"),
             "under the budget"
         );
         assert_eq!(held_vector(&old, 7).as_deref(), Some(&b"first"[..]));
@@ -643,9 +643,9 @@ mod tests {
             style: crate::render::plain_style(),
             interactivity: Default::default(),
         };
-        pictures.adopt(&mut image, "test");
+        adopt(&mut pictures, &mut image);
         assert!(matches!(image, wire::Node::Image { data: None, .. }));
-        pictures.adopt(&mut image, "test");
+        adopt(&mut pictures, &mut image);
         assert!(matches!(
             pictures.held().raster.get(&11).map(|data| &**data),
             Some(wire::ImageData::Resource(key)) if key == "image:7"

@@ -3,7 +3,7 @@
 //! inside the dialog they were in. The view SDK's `testing/focus.rs` moves a test's keys by this rule.
 
 use super::*;
-use std::collections::HashSet;
+use std::collections::BTreeSet;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Held {
@@ -19,8 +19,9 @@ struct Stand {
     dialog: Option<AuthoredPath>,
 }
 
-/// Each with the place in this of the list whose row it stands in, where the arrows walk that list.
-type Stands = Vec<(Held, Stand, Option<usize>)>;
+/// Each with what takes the keys for the list whose row it stands in, where the arrows walk that
+/// list.
+type Stands = Vec<(Held, Stand, Option<Held>)>;
 
 pub(super) struct Heir {
     lost: FocusHandle,
@@ -36,112 +37,145 @@ pub(super) fn has_links(node: &wire::Node) -> bool {
     )
 }
 
-/// Whether the Tab key stops anywhere in `root`.
-pub(super) fn holds_a_stop(root: &wire::Node, styles: &DrawnStyles) -> bool {
-    let is_a_stop =
-        |(held, stand, _): &(Held, Stand, _)| stand.takes_tab || matches!(held, Held::Text(_));
-    stands(root, styles).iter().any(is_a_stop)
+/// The child of `node` that is the inside of a dialog.
+fn dialog_inside(node: &wire::Node) -> Option<usize> {
+    match node {
+        wire::Node::Overlay {
+            label, children, ..
+        } if named_overlay(label, children) => Some(1),
+        wire::Node::Sheet { label, .. } if named_sheet(label) => Some(0),
+        _ => None,
+    }
 }
 
-fn stands(root: &wire::Node, styles: &DrawnStyles) -> Stands {
-    let mut walk = Walk {
-        styles,
-        path: Vec::new(),
-        out: Vec::new(),
-    };
-    walk.stand(root, None, Around::default());
-    walk.out
+pub(super) fn is_a_dialog(node: &wire::Node) -> bool {
+    dialog_inside(node).is_some()
+}
+
+/// Whether the Tab key stops anywhere in `root`.
+pub(super) fn holds_a_stop(root: &wire::Node, styles: &DrawnStyles) -> bool {
+    fn stops(
+        node: &wire::Node,
+        row: Option<usize>,
+        path: &mut AuthoredPath,
+        mut around: Around,
+        styles: &DrawnStyles,
+    ) -> bool {
+        let entered_scope = enter_scope(node, row, path);
+        let is_a_stop =
+            |(held, stand, _): &(Held, Stand, _)| stand.takes_tab || matches!(held, Held::Text(_));
+        let found = around.meets(node, path, styles).iter().any(is_a_stop)
+            || (node.children().iter().enumerate()).any(|(at, child)| {
+                let inside = around.inside(node, at, path);
+                stops(child, wire::identity::row(node, at), path, inside, styles)
+            });
+        if entered_scope {
+            path.pop();
+        }
+        found
+    }
+    stops(root, None, &mut Vec::new(), Around::default(), styles)
+}
+
+/// What takes the keys at the node at `at`, by all that is around it from the root down.
+fn stands_at(tree: &wire::Held, at: &[u32], styles: &DrawnStyles) -> Stands {
+    let (mut node, mut path) = (tree.root(), Vec::new());
+    enter_scope(node, None, &mut path);
+    let mut around = Around::default();
+    let mut found = around.meets(node, &path, styles);
+    for step in at {
+        let step = *step as usize;
+        let Some(child) = node.children().get(step) else {
+            return Vec::new();
+        };
+        around = around.inside(node, step, &path);
+        enter_scope(child, wire::identity::row(node, step), &mut path);
+        found = around.meets(child, &path, styles);
+        node = child;
+    }
+    found
 }
 
 /// What of the nodes around a node decides whether Tab stops at it, and where its keys go.
-#[derive(Clone, Copy, Default)]
-struct Around<'a> {
-    dialog: Option<&'a AuthoredPath>,
+#[derive(Clone, Default)]
+struct Around {
+    dialog: Option<AuthoredPath>,
     list: Option<List>,
-    row_of: Option<usize>,
+    row_of: Option<Held>,
     is_passed: bool,
 }
 
-/// The nearest node that holds rows: its place among the stands, where the arrows walk it.
-#[derive(Clone, Copy)]
+/// The nearest node that holds rows: what takes its keys, where the arrows walk it.
+#[derive(Clone)]
 struct List {
-    walked: Option<usize>,
+    walked: Option<Held>,
 }
 
-struct Walk<'a> {
-    styles: &'a DrawnStyles,
-    path: AuthoredPath,
-    out: Stands,
-}
-
-impl Walk<'_> {
-    fn stand(&mut self, node: &wire::Node, row: Option<usize>, mut around: Around) {
-        let entered_scope = enter_scope(node, row, &mut self.path);
+impl Around {
+    /// What takes the keys at `node`, which stands at `path`; what is around it is around its
+    /// children from here on.
+    fn meets(&mut self, node: &wire::Node, path: &AuthoredPath, styles: &DrawnStyles) -> Stands {
         let hidden = Some(gpui_kit::Visibility::Hidden);
-        let style = node.style().map(|style| &self.styles[style]);
-        around.is_passed |= style.is_some_and(|style| style.visibility == hidden);
+        let style = node.style().map(|style| &styles[style]);
+        self.is_passed |= style.is_some_and(|style| style.visibility == hidden);
         let interactivity = node.interactivity().unwrap_or(wire::Interactivity::none());
         let takes_the_keys = keys::takes_the_keys(interactivity);
         let is_a_row = interactivity.role.is_some_and(keys::is_a_row) && !takes_the_keys;
-        let walked = around.list.filter(|_| is_a_row);
-        if let Some(walked) = walked.and_then(|list| list.walked) {
-            around.row_of = Some(walked);
-            around.is_passed |= !reached::claims(node);
+        let walked = self.list.as_ref().filter(|_| is_a_row);
+        if let Some(walked) = walked.and_then(|list| list.walked.clone()) {
+            self.row_of = Some(walked);
+            self.is_passed |= !reached::claims(node);
         }
-        let itself = self.out.len();
         let stops = (interactivity.tab_stop).unwrap_or(interactivity.tab_index.is_some());
+        let mut out = Vec::new();
         match node {
             wire::Node::Field { options, .. } => {
-                self.stands(Held::Field(self.path.clone()), !options.disabled, around)
+                out.push(self.stands(Held::Field(path.clone()), !options.disabled))
             }
-            _ if has_links(node) => self.stands(Held::Text(self.path.clone()), false, around),
+            _ if has_links(node) => out.push(self.stands(Held::Text(path.clone()), false)),
             _ if node.interactivity().is_some() => {
                 if node.identity().is_some() {
                     let takes_tab = takes_the_keys && stops;
-                    self.stands(Held::Path(self.path.clone()), takes_tab, around);
+                    out.push(self.stands(Held::Path(path.clone()), takes_tab));
                 }
                 if let Some(id) = interactivity.focus_handle {
-                    self.stands(Held::View(id), stops, around);
+                    out.push(self.stands(Held::View(id), stops));
                 }
             }
             _ => {}
         }
         if interactivity.role.is_some_and(keys::holds_rows) {
-            let walked = takes_the_keys.then_some(itself);
-            around.list = Some(List { walked });
+            let itself = out.first().map(|(held, ..)| held.clone());
+            let walked = itself.filter(|_| takes_the_keys);
+            self.list = Some(List { walked });
         }
-        let layer = match node {
-            wire::Node::Overlay {
-                label, children, ..
-            } if named_overlay(label, children) => Some(1),
-            wire::Node::Sheet { label, .. } if named_sheet(label) => Some(0),
-            _ => None,
-        };
-        let dialog = layer.map(|_| self.path.clone());
-        for (at, child) in node.children().iter().enumerate() {
-            let inside = dialog.as_ref().filter(|_| layer == Some(at));
-            let inside = inside.map_or(around, |dialog| Around {
-                dialog: Some(dialog),
-                ..Default::default()
-            });
-            self.stand(child, wire::identity::row(node, at), inside);
-        }
-        if entered_scope {
-            self.path.pop();
-        }
+        out
     }
 
-    fn stands(&mut self, held: Held, takes_tab: bool, around: Around) {
+    fn stands(&self, held: Held, takes_tab: bool) -> (Held, Stand, Option<Held>) {
         let stand = Stand {
-            takes_tab: takes_tab && !around.is_passed,
-            dialog: around.dialog.cloned(),
+            takes_tab: takes_tab && !self.is_passed,
+            dialog: self.dialog.clone(),
         };
-        self.out.push((held, stand, around.row_of));
+        (held, stand, self.row_of.clone())
+    }
+
+    /// What is around the child of `node` at `at`.
+    fn inside(&self, node: &wire::Node, at: usize, path: &AuthoredPath) -> Self {
+        match dialog_inside(node) == Some(at) {
+            true => Self {
+                dialog: Some(path.clone()),
+                ..Default::default()
+            },
+            false => self.clone(),
+        }
     }
 }
 
 fn heirs(was: &Stands, stays: &[bool]) -> Vec<Option<usize>> {
     let mut heirs = vec![None; was.len()];
+    let itself = (was.iter().enumerate()).map(|(at, (held, ..))| (held, at));
+    let itself: HashMap<&Held, usize> = itself.collect();
     let mut nearest = HashMap::new();
     for (at, (_, stand, _)) in was.iter().enumerate() {
         heirs[at] = nearest.get(&stand.dialog).copied();
@@ -151,6 +185,7 @@ fn heirs(was: &Stands, stays: &[bool]) -> Vec<Option<usize>> {
     }
     nearest.clear();
     for (at, (_, stand, list)) in was.iter().enumerate().rev() {
+        let list = (list.as_ref()).and_then(|list| itself.get(list).copied());
         let list = list.filter(|list| stays[*list]);
         let after = nearest.get(&stand.dialog).copied();
         heirs[at] = list.or(after).or(heirs[at]);
@@ -159,6 +194,17 @@ fn heirs(was: &Stands, stays: &[bool]) -> Vec<Option<usize>> {
         }
     }
     heirs
+}
+
+/// Where the node of the name `path` stands that takes the keys by the view's handle `id`.
+fn at_focus_id(tree: &wire::Held, path: &AuthoredPath, id: u64) -> Option<Vec<u32>> {
+    let mut found = None;
+    tree.each_own(path, &mut |place, node| {
+        if index::focus_id(node) == Some(id) {
+            found = Some(place.at.clone());
+        }
+    });
+    found
 }
 
 impl ViewTree {
@@ -193,33 +239,69 @@ impl ViewTree {
         }
     }
 
+    /// What took the keys of `tree`, of all that has a handle, in the order of the document. `ids`
+    /// says where the view's handles were that a frame moved since.
+    fn took_the_keys(
+        &self,
+        tree: &wire::Held,
+        styles: &DrawnStyles,
+        ids: &HashMap<u64, AuthoredPath>,
+    ) -> Stands {
+        let mut at = BTreeSet::new();
+        for path in self.focus_targets.keys().chain(self.fields.keys()) {
+            at.extend(tree.at(path));
+        }
+        for path in self.links.keys() {
+            at.extend(tree.at(path));
+            at.extend(path.split_last().and_then(|(_, holder)| tree.at(holder)));
+        }
+        for id in self.view_focus_targets.keys() {
+            let path = (ids.get(id)).or_else(|| self.index.with_focus_id(tree, *id));
+            at.extend(path.and_then(|path| at_focus_id(tree, path, *id)));
+        }
+        let stands = at.iter().flat_map(|at| stands_at(tree, at, styles));
+        stands.collect()
+    }
+
+    /// How `held` stands in the tree now, if it does.
+    fn stands_now(&self, held: &Held) -> Option<Stand> {
+        let at = match held {
+            Held::View(id) => {
+                let path = self.index.with_focus_id(&self.tree, *id)?;
+                at_focus_id(&self.tree, path, *id)?
+            }
+            Held::Path(path) | Held::Field(path) | Held::Text(path) => self.tree.at(path)?,
+        };
+        let stands = stands_at(&self.tree, &at, &self.styles).into_iter();
+        let mut itself = stands.filter(|(stands, ..)| stands == held);
+        itself.next().map(|(_, stand, _)| stand)
+    }
+
     pub(super) fn names_heirs(
         &mut self,
-        root: &wire::Node,
+        before: &wire::Held,
         styles: &DrawnStyles,
-        dialogs: &HashSet<AuthoredPath>,
+        ids: &HashMap<u64, AuthoredPath>,
         cx: &App,
     ) {
-        let was = stands(&self.root, &self.styles);
-        let now: HashMap<Held, Stand> = (stands(root, styles).into_iter())
-            .map(|(held, stand, _)| (held, stand))
-            .collect();
+        let was = self.took_the_keys(before, styles, ids);
+        let now: Vec<_> = was.iter().map(|(held, ..)| self.stands_now(held)).collect();
         let handles = was.iter().map(|(held, ..)| self.handles(held, cx));
         let handles: Vec<_> = handles.collect();
-        let stays = |(at, (held, stand, _)): (usize, &(Held, Stand, _))| {
-            stand.takes_tab && now.get(held) == Some(stand) && !handles[at].is_empty()
+        let stays = |(at, (_, stand, _)): (usize, &(Held, Stand, _))| {
+            stand.takes_tab && now[at].as_ref() == Some(stand) && !handles[at].is_empty()
         };
         let stays: Vec<_> = was.iter().enumerate().map(stays).collect();
         let heirs = heirs(&was, &stays);
-        for (at, (held, stand, _)) in was.iter().enumerate() {
-            if now.contains_key(held) {
+        for (at, (_, stand, _)) in was.iter().enumerate() {
+            if now[at].is_some() {
                 continue;
             }
             let entry = || {
                 let dialog = stand
                     .dialog
                     .as_ref()
-                    .filter(|dialog| dialogs.contains(*dialog))?;
+                    .filter(|dialog| self.tree.find(dialog).is_some_and(is_a_dialog))?;
                 Some((self.dialogs.get(dialog)?.entry.clone(), false))
             };
             let heir = heirs[at].map(|at| {

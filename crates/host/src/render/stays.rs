@@ -375,11 +375,11 @@ impl Element for RisingPart {
     }
 }
 
-fn title_row(node: &wire::Node) -> Option<wire::TitleRow> {
+pub(super) fn title_row(node: &wire::Node) -> Option<wire::TitleRow> {
     node.interactivity()?.title_row
 }
 
-fn stays(node: &wire::Node) -> bool {
+pub(super) fn stays(node: &wire::Node) -> bool {
     node.interactivity().is_some_and(|i| i.stays)
 }
 
@@ -516,49 +516,40 @@ impl ViewTree {
         rising.is_some_and(|rising| rising.scroller == self.authored_path)
     }
 
-    pub(super) fn find_rising(
-        &self,
-        node: &wire::Node,
-        row: Option<usize>,
-        path: &mut AuthoredPath,
-    ) -> Option<Rising> {
-        let entered = enter_scope(node, row, path);
-        let own = entered.then(|| self.rising_in(node, path)).flatten();
-        let found = own.or_else(|| {
-            (node.children().iter().enumerate())
-                .filter(|(at, _)| !boundary::floats(node, *at))
-                .find_map(|(at, child)| {
-                    self.find_rising(child, wire::identity::row(node, at), path)
-                })
-        });
-        if entered {
-            path.pop();
-        }
-        found
+    pub(super) fn find_rising(&self) -> Option<Rising> {
+        let rows = self.index.in_the_pane(&self.tree, index::Kind::TitleRow);
+        rows.into_iter().find_map(|row| self.rises(row))
     }
 
-    fn rising_in(&self, node: &wire::Node, path: &mut AuthoredPath) -> Option<Rising> {
-        let wire::Node::Container(view_wire::ContainerNode {
-            style, children, ..
-        }) = node
+    /// The marked `row`, where it rises: it and its scroller have a name, and it stands first there.
+    fn rises(&self, row: wire::Place) -> Option<Rising> {
+        let (first, scroller_at) = row.at.split_last()?;
+        let (_, scroller) = row.path.split_last()?;
+        let is_first = *first == 0 && !scroller.is_empty();
+        let is_named = |path: &[wire::ElementIdWire], at: &[u32]| {
+            self.tree.at(path).is_some_and(|stands| stands == at)
+        };
+        let is_it = is_first && is_named(scroller, scroller_at) && is_named(&row.path, &row.at);
+        let wire::Node::Container(view_wire::ContainerNode { style, .. }) =
+            self.tree.node_at(scroller_at).filter(|_| is_it)?
         else {
             return None;
         };
         let scrolls_down = self.style(*style).overflow.y == Some(Overflow::Scroll);
-        let (first, rest) = children.split_first().filter(|_| scrolls_down)?;
-        title_row(first).filter(|row| row.rises)?;
-        let scroller = path.clone();
-        let entered = enter_scope(first, wire::identity::row(node, 0), path);
-        let rising = entered.then(|| Rising {
-            scroller,
-            row: path.clone(),
-            heading: (first.children().first())
-                .and_then(|lead| heading(lead, wire::identity::row(first, 0), path)),
-            alone: !rest.iter().any(stays),
-        });
-        if entered {
-            path.pop();
-        }
-        rising
+        let node = self.tree.node_at(&row.at).filter(|_| scrolls_down)?;
+        title_row(node).filter(|row| row.rises)?;
+        let stays_too = |stays: &wire::Place| {
+            let beside = stays.at.split_last();
+            beside.is_some_and(|(child, holder)| holder == scroller_at && *child > 0)
+        };
+        let kept = self.index.all(&self.tree, index::Kind::Stays);
+        Some(Rising {
+            scroller: scroller.to_vec(),
+            heading: (node.children().first()).and_then(|lead| {
+                heading(lead, wire::identity::row(node, 0), &mut row.path.clone())
+            }),
+            alone: !kept.iter().any(stays_too),
+            row: row.path,
+        })
     }
 }

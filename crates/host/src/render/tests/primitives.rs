@@ -29,7 +29,8 @@ fn primitive_canvas_paints_in_the_first_frame_and_after_a_move(cx: &mut gpui_kit
             "no asynchronous image load needed"
         );
         tree.update(cx, |tree, cx| {
-            if let wire::Node::Canvas { commands, .. } = &mut tree.root
+            let mut moved = tree.tree.root().clone();
+            if let wire::Node::Canvas { commands, .. } = &mut moved
                 && let wire::CanvasCommand::Draw {
                     shape: wire::CanvasShape::Rectangle { position, .. },
                     ..
@@ -37,7 +38,7 @@ fn primitive_canvas_paints_in_the_first_frame_and_after_a_move(cx: &mut gpui_kit
             {
                 *position = [40., 25.];
             }
-            cx.notify();
+            tree.replace(moved, &[], cx);
         });
         window.draw(cx).clear(cx);
         assert!(

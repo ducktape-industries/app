@@ -63,27 +63,39 @@ pub(super) struct Finger {
     let_go: Option<LetGo>,
 }
 
-/// The page `root` shows: its first marked container.
-pub(super) fn shown(root: &wire::Node) -> Option<Shown> {
-    let mut page = None;
-    walk_authored_paths(root, None, &mut Vec::new(), &mut |node, path| {
-        first(&mut page, node, path)
-    });
-    page
+/// A page turned: where the one now shown stands, where the one before it stood, and the tree a
+/// page uncovered again was laid out from, with what stood above it.
+pub(super) struct Turned {
+    page: AuthoredPath,
+    pub(super) slid_off: AuthoredPath,
+    uncovered: Option<(Arc<wire::Held>, AuthoredPath)>,
 }
 
-/// Keeps `node` as the page shown if it is marked and none is yet: a walk's
-/// visit, in document order.
-pub(super) fn first(page: &mut Option<Shown>, node: &wire::Node, path: &AuthoredPath) {
-    if page.is_none()
-        && let Some(depth) = page_depth(node)
-    {
-        *page = Some((path.clone(), depth));
+impl Turned {
+    pub(super) fn page(&self) -> &AuthoredPath {
+        &self.page
+    }
+
+    pub(super) fn holds(&self, path: &AuthoredPath) -> bool {
+        path.starts_with(&self.page)
+    }
+
+    /// The node at `path` as it was when what stands there was last laid out.
+    pub(super) fn laid(&self, path: &AuthoredPath) -> Option<&wire::Node> {
+        let (tree, above) = self.uncovered.as_ref()?;
+        tree.find(path.strip_prefix(above.as_slice())?)
     }
 }
 
+/// The page `tree` shows: its first marked container.
+pub(super) fn shown(tree: &wire::Held, index: &index::Index) -> Option<Shown> {
+    let page = index.all(tree, index::Kind::Page).into_iter().next()?;
+    let depth = page_depth(tree.node_at(&page.at)?)?;
+    Some((page.path, depth))
+}
+
 /// The depth a node says it is a page at.
-fn page_depth(node: &wire::Node) -> Option<u32> {
+pub(super) fn page_depth(node: &wire::Node) -> Option<u32> {
     match node {
         wire::Node::Container(view_wire::ContainerNode {
             interactivity: Some(interactivity),
@@ -97,10 +109,10 @@ impl ViewTree {
     pub(super) fn turn_page(
         &mut self,
         page: Option<Shown>,
-        now: &wire::Node,
-        styles: &wire::Styles,
+        before: &wire::Held,
+        styled: &DrawnStyles,
         cx: &mut Context<Self>,
-    ) -> Option<AuthoredPath> {
+    ) -> Option<Turned> {
         let pressed_at = self.answers_press.take();
         let was = std::mem::replace(&mut self.page, page);
         let (Some((from, depth)), Some((_, to))) = (was, &self.page) else {
@@ -116,9 +128,7 @@ impl ViewTree {
             return None;
         }
         let pop = to < depth || returned;
-        if pop {
-            self.take_back_uncovered(to, styles, cx);
-        }
+        let uncovered = pop.then(|| self.take_back_uncovered(to, cx)).flatten();
         self.kept.retain(|kept, _| *kept < to.min(depth));
         let led = self.finger.is_some();
         let (start, velocity) = match (pop, self.finger.take()) {
@@ -126,8 +136,9 @@ impl ViewTree {
             _ => (0., 0.),
         };
         let mut leaving = None;
-        walk_authored_paths(&self.root, None, &mut Vec::new(), &mut |node, path| {
-            if leaving.is_none() && *path == from && page_depth(node).is_some() {
+        before.each_own(&from, &mut |_, node| {
+            let is_first = leaving.is_none() && page_depth(node).is_some();
+            if is_first {
                 leaving = Some(node.clone());
             }
         });
@@ -152,17 +163,14 @@ impl ViewTree {
             self.uniform_lists.extract_if(|p, _| theirs(p)).collect();
         let variable_lists: HashMap<_, _> =
             self.variable_lists.extract_if(|p, _| theirs(p)).collect();
-        let tree = Tree {
-            root,
-            styles: self.styles.wire().clone(),
-        };
+        let tree = Tree::of(root, styled.wire().clone());
         let (pictures, reader, body) = (self.pictures.clone(), self.reader.clone(), self.body);
         let (ends, bar) = (self.title_row.ends.clone(), self.title_row.bar);
         let home_bar = self.own_home_bar();
         let still = led || motion::reduced(cx);
         let flight = match still {
             true => Flight::default(),
-            false => Flight::between(&tree.root, now),
+            false => Flight::between(tree.held.root(), self.tree.root()),
         };
         let carries = Rc::new(flight.names);
         let gone_on = Rc::downgrade(&carries);
@@ -203,31 +211,36 @@ impl ViewTree {
             slide,
             carries,
         });
-        Some(from)
+        let (page, _) = self.page.clone()?;
+        Some(Turned {
+            page,
+            slid_off: from,
+            uncovered,
+        })
     }
 
-    fn take_back_uncovered(&mut self, depth: u32, styles: &wire::Styles, cx: &mut Context<Self>) {
-        let Some((page, _)) = self.page.clone() else {
-            return;
-        };
-        let Some(uncovered) = self.kept.remove(&depth) else {
-            return;
-        };
+    /// Gives the page shown again its scrollers and lists back, and answers what they were laid out
+    /// from: nothing, where the styles are named in another table now.
+    fn take_back_uncovered(
+        &mut self,
+        depth: u32,
+        cx: &mut Context<Self>,
+    ) -> Option<(Arc<wire::Held>, AuthoredPath)> {
+        let (page, _) = self.page.clone()?;
+        let uncovered = self.kept.remove(&depth)?;
         let around = page[..page.len().saturating_sub(1)].to_vec();
-        let styles_held = styles.extends(uncovered.read(cx).styles.wire());
+        let kept = uncovered.read(cx);
+        let styles_held = self.styles.wire().extends(kept.styles.wire());
+        let laid = styles_held.then(|| (kept.tree.clone(), around.clone()));
         uncovered.update(cx, |kept, _| {
             for (path, handle) in kept.scrolls.drain() {
                 self.scrolls
                     .insert([around.as_slice(), path.as_slice()].concat(), handle);
             }
             self.uniform_lists.extend(kept.uniform_lists.drain());
-            for (path, mut list) in kept.variable_lists.drain() {
-                if !styles_held {
-                    list.rows.clear();
-                }
-                self.variable_lists.insert(path, list);
-            }
+            self.variable_lists.extend(kept.variable_lists.drain());
         });
+        laid
     }
 
     pub(super) fn page_yet_to_move(&self) -> Option<AuthoredPath> {
@@ -255,7 +268,7 @@ impl ViewTree {
             .page_motion
             .as_ref()
             .is_none_or(|moving| moving.tween.is_some_and(|tween| tween.done(now)));
-        still && !self.places.covered() && self.finger.is_none()
+        still && !self.index.is_covered() && self.finger.is_none()
     }
 
     pub fn hold_page(&mut self, uncovers: Uncovers, cx: &mut Context<Self>) -> bool {
@@ -276,10 +289,7 @@ impl ViewTree {
         let uncovered = match kept {
             Some(kept) => kept.clone(),
             None => {
-                let blank = Tree {
-                    root: wire::Node::empty(),
-                    styles: wire::Styles::default(),
-                };
+                let blank = Tree::of(wire::Node::empty(), wire::Styles::default());
                 cx.new(|_| ViewTree::new(blank))
             }
         };

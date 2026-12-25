@@ -16,16 +16,15 @@ fn an_unchanged_frame_takes_the_held_tree_without_walking_it() {
             children: vec![child],
         })
     });
-    let mut held = Some(oversized.clone());
-    let mut frame = wire::Frame {
+    let mut view = scripted_view();
+    view.tree.put(oversized.clone());
+    let unchanged = wire::Frame {
         unchanged: true,
         ..Default::default()
     };
-    assert_eq!(
-        merge(&mut held, &mut frame, &wire::Styles::default()),
-        Ok((false, Default::default()))
-    );
-    assert_eq!(frame.root, Some(oversized), "the held tree, unwalked");
+    answer(&mut view, &unchanged);
+    assert_eq!(view.fault, None);
+    assert_eq!(view.root(), Some(&oversized), "the held tree, unwalked");
 }
 
 /// A view in WAT whose every tick answers the frame [`draw`] last wrote
@@ -157,7 +156,7 @@ fn the_host_holds_a_trees_styles_and_refuses_a_style_it_does_not_hold() {
     };
     answer(&mut view, &patch);
     assert_eq!((view.fault.as_deref(), view.styles.len()), (None, 2));
-    assert_eq!(view.frame.root, Some(boxed(1)));
+    assert_eq!(view.root(), Some(&boxed(1)));
     assert_eq!(
         view.styles[wire::StyleId(1)].size.height,
         view_wire::gpui::StyleRefinement::default()
@@ -180,11 +179,7 @@ fn the_host_holds_a_trees_styles_and_refuses_a_style_it_does_not_hold() {
         view.fault.as_deref(),
         Some("Container at []: a node names a style its table does not hold")
     );
-    assert_eq!(
-        view.frame.root,
-        Some(boxed(0)),
-        "the refused tree is not held"
-    );
+    assert_eq!(view.root(), Some(&boxed(0)), "the refused tree is not held");
 }
 
 /// The Sheet `id` holding `child`, opened at `detents`.
@@ -284,7 +279,7 @@ fn a_hostile_sheet_or_back_is_refused() {
     // the same, brought as a patch onto a tree the host already holds
     let mut view = scripted_view();
     draw(&mut view, vec![sheet("s9", vec![0.6], empty())]);
-    let shown = view.frame.root.clone();
+    let shown = view.root().cloned();
     view.pending.clear();
     answer(
         &mut view,
@@ -299,7 +294,8 @@ fn a_hostile_sheet_or_back_is_refused() {
     );
     assert_eq!(view.fault, None);
     assert_eq!(
-        view.frame.root, shown,
+        view.root().cloned(),
+        shown,
         "a second sheet by a patch is refused"
     );
     assert_eq!(view.pending, [wire::Event::Resync]);
@@ -352,9 +348,10 @@ fn a_picture_named_by_every_node_is_held_once() {
     draw(&mut view, vec![image(1, Some(PICTURE))]);
     draw(&mut view, (0..8_000).map(|_| image(1, None)).collect());
     let (tree, held) = view.drawn();
-    assert_eq!(tree.root.count(), 8_001);
+    let root = tree.held.root().clone();
+    assert_eq!(root.count(), 8_001);
     assert_eq!(
-        inline_picture_bytes(tree.root),
+        inline_picture_bytes(root),
         0,
         "the tree drawn names the picture by hash alone"
     );
@@ -1184,32 +1181,28 @@ fn commands_of_frames_merged_before_a_draw_reach_the_drawn_tree_once() {
             children: vec![list, uniform, web, microphone],
         })
     };
-    let drawn = |root: &wire::Node| match root.children() {
-        [
-            wire::Node::List { commands: list, .. },
-            wire::Node::UniformList { scroll_request, .. },
-            wire::Node::Web { commands: web, .. },
-            wire::Node::Microphone { commands: mic, .. },
-        ] => (list.clone(), *scroll_request, web.clone(), mic.clone()),
-        _ => unreachable!(),
-    };
     let mut held = revised::NodeCommands::default();
-    held.heard(&frame(1, Some(1)));
-    held.heard(&frame(2, Some(2)));
-    held.heard(&frame(2, Some(2)));
-    let mut first = frame(2, None);
-    held.hand(&mut first);
-    let both = (
-        vec![splice(1), splice(2)],
-        Some(scroll(2)),
-        vec![accept(1), accept(2)],
-        vec![record(1), record(2)],
+    for frame in [frame(1, Some(1)), frame(2, Some(2)), frame(2, Some(2))] {
+        crate::runtime::walk_authored_paths(&frame, None, &mut Vec::new(), &mut |node, path| {
+            held.heard(node, path)
+        });
+    }
+    let at = |id: &str| vec![name("root"), name(id)];
+    let given = held.take();
+    assert_eq!(given.to_list(&at("rows"), &[]), [splice(1), splice(2)]);
+    assert_eq!(given.to_uniform_list(&at("lines")), Some(&scroll(2)));
+    assert_eq!(given.to_web(&at("page"), &[]), [accept(1), accept(2)]);
+    assert_eq!(given.to_microphone(&at("mic"), &[]), [record(1), record(2)]);
+    let later = held.take();
+    let newest = [splice(3)];
+    assert_eq!(
+        later.to_list(&at("rows"), &newest),
+        newest,
+        "a batch reaches the tree once"
     );
-    assert_eq!(drawn(&first), both);
-    let mut later = frame(2, None);
-    held.hand(&mut later);
-    let nothing = (Vec::new(), None, Vec::new(), Vec::new());
-    assert_eq!(drawn(&later), nothing, "a batch reaches the tree once");
+    assert!(later.to_uniform_list(&at("lines")).is_none());
+    assert!(later.to_web(&at("page"), &[]).is_empty());
+    assert!(later.to_microphone(&at("mic"), &[]).is_empty());
 }
 
 #[test]

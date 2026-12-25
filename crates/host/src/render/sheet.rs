@@ -167,7 +167,7 @@ impl Drag {
 }
 
 pub(super) struct Leaving {
-    node: wire::Node,
+    copied: super::copies::Copied,
     styles: super::DrawnStyles,
     pub(super) path: AuthoredPath,
     moving: Moving,
@@ -194,7 +194,7 @@ impl SheetState {
         let drawn = self.drawn?;
         let under_way = self.moving.filter(Moving::goes);
         Some(Leaving {
-            node: node.clone(),
+            copied: super::copies::Copied::of(node.clone(), path),
             styles: styles.clone(),
             path: path.clone(),
             moving: under_way.unwrap_or_else(|| Moving::going(drawn, cx)),
@@ -778,7 +778,7 @@ impl ViewTree {
 
     pub(super) fn sheet_leaves(&self, cx: &App) -> bool {
         let still_leaves = |leaving: &Leaving| !leaving.moving.tween.done(motion::now(cx));
-        !self.places.sheet && self.leaving.as_ref().is_some_and(still_leaves)
+        !self.index.has_a_sheet() && self.leaving.as_ref().is_some_and(still_leaves)
     }
 
     pub(super) fn leaving_sheet(
@@ -786,14 +786,14 @@ impl ViewTree {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if self.places.sheet {
+        if self.index.has_a_sheet() {
             return None;
         }
         let leaves = self.sheet_leaves(cx);
         let mut leaving = self.leaving.take().filter(|_| leaves)?;
         let going = leaving.drawn(leaving.moving.tween.frame(window, cx));
         let mut path = leaving.path.clone();
-        if wire::identity::segment(leaving.node.identity().cloned(), None).is_some() {
+        if wire::identity::segment(leaving.copied.root().identity().cloned(), None).is_some() {
             path.pop();
         }
         let path = std::mem::replace(&mut self.authored_path, path);
@@ -801,7 +801,9 @@ impl ViewTree {
         std::mem::swap(&mut self.styles, &mut leaving.styles);
         self.leaving_at = Some(going);
         let drawn = self.lowering(super::boundary::Lowering::Whole, |this| {
-            this.node(&leaving.node, window, cx)
+            this.drawing_a_copy(&leaving.copied, |this| {
+                this.node(leaving.copied.root(), window, cx)
+            })
         });
         self.leaving_at = None;
         std::mem::swap(&mut self.styles, &mut leaving.styles);

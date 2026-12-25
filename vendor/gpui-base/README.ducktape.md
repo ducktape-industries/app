@@ -240,3 +240,10 @@ Published sources and the Apache-2.0 license retained.
   Files: `src/reduce_motion.rs`, `Cargo.toml`.
   Tests: `the_system_drives_the_flag_until_the_application_sets_it`,
   `a_change_is_followed_once_however_often_the_preference_is_applied`.
+- **A text's place in the document has levels.** `TextSelectionRegistration::with_document_order` took one number,
+  so whoever numbers the texts of a page numbered every text after a row that grew, and drew them again for it. It
+  takes a `DocumentOrder`, numbers compared one level after the other: a part of the page counts its own texts from
+  one, under its own place among its neighbours, and a row that grows moves no number outside it. A single number
+  still does, for a page of one level.
+  Files: `src/text_selection.rs`, `src/lib.rs`.
+  Tests: `copied_text_follows_the_levels_of_the_document`.

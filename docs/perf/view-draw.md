@@ -132,12 +132,44 @@ pane shares: an owner bounds what a small change costs and nothing else.
 `crates/host/src/render/tests/redraw.rs` holds these rules, against a window
 that is told to draw everything anew.
 
+## What a frame asks of the tree before it is drawn
+
+A frame carries what moved, and the host asks for no more on its way to the
+drawing: a letter in a page of thousands of lines costs its line there too.
+
+- `wire::Held` (programs `crates/sdk/view-wire/src/held.rs`) is a tree with each
+  named node filed under its path. A frame's patches fall into it where they
+  lie, what they brought is judged there, and the answer says what they moved
+  (`wire::Moved`): the names whose own nodes are others now, and those that
+  came.
+- The view holds that tree twice (`crates/host/src/runtime/held_twice.rs`), since
+  the screen draws one while the next frame falls into the other. Whoever keeps
+  one of the two past a frame has the next frame copy the page.
+- `ViewTree::replace_moved` (`crates/host/src/render/frame.rs`) asks what the
+  frame moved of the state it keeps for each node, by path. A question of the
+  whole tree (is a sheet open, which row is the title's, what goes on moving) is
+  a `Kind` of `crates/host/src/render/index.rs`, kept by what each frame moved,
+  and is answered from there: no code walks the tree for it, and a new question
+  is a new kind.
+- What is drawn after the view took it back (a node that fades, a sheet going
+  down) is a copy, which no frame says anything of: what drawing it keeps is let
+  go of with the first frame after it was drawn last (`render/copies.rs`).
+- What may cost the page: a tree that comes whole, a page that turns, and a node
+  with a handle that leaves (whoever takes the keys next is found among all that
+  have one).
+
+`crates/host/src/render/tests/long_page.rs` holds it by the blocks of memory a
+letter asks for beside hundreds of lines and beside thousands, and holds what is
+kept from frame to frame to what the whole tree says.
+
+## The stages
+
 | Stage | Kind | Where | What it measures |
 |---|---|---|---|
 | `draws` | counter | `seat_element` (`src/shell/layers/panes.rs`) | the pane drawing the seat |
 | `renders`, `render` | counter, samples | `ViewTree::render` | the tree rendered again, and that render's time |
 | `owners` | counter | `ViewTree::draw_boundary` (`crates/host/src/render/boundary.rs`) | owners of the tree drawn |
-| `replace` | samples | `Seat::turn` (`crates/host/src/runtime/seat/entity.rs`) | handing a fresh tree to the `ViewTree`; a pane nobody sees hands over none until it shows (`Seat::rests`) |
+| `replace` | samples | `Seat::turn` (`crates/host/src/runtime/seat/entity.rs`) | handing the `ViewTree` the tree and what the frames since the last one moved; a pane nobody sees hands over none until it shows (`Seat::rests`) |
 | `tree.arrivals`, `tree.changes` | counter | `crates/host/src/render/rerenders.rs` | trees that reached the renderer, and those that differed from the one before it (its root or an existing style definition; a style table only extended is not a change) |
 | `activations` | counter | `crates/host/src/render/commands.rs` | presses, keys and typing that activated a node |
 | `layout.request`, `layout.solve`, `prepaint`, `paint` | samples | `render::deferred::Layer` (`crates/host/src/render/deferred.rs`) | gpui's passes over the tree |

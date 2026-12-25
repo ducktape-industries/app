@@ -3,7 +3,6 @@
 use super::moves::{following, moving, talk_of};
 use super::*;
 use crate::perf::draws::told::{drawn_for, listen};
-use crate::runtime::Touched;
 use gpui_kit::{Bounds, ScaledPixels, VisualTestContext};
 use std::time::Duration;
 
@@ -100,12 +99,7 @@ fn an_answer_that_grows_is_drawn_alone_and_its_list_only_as_it_takes_another_lin
     let before = renders(&tree, &native);
     let one_line = painted(&mut native, 0x445566);
     let mut answered = |answer: &str| {
-        let touched = Touched::At(vec![vec![1, 1]]);
-        native.update(|_, cx| {
-            tree.update(cx, |tree, cx| {
-                tree.replace_touched(page(answer), &[], touched, cx)
-            })
-        });
+        native.update(|_, cx| tree.update(cx, |tree, cx| tree.replace(page(answer), &[], cx)));
         native.run_until_parked();
         display_frames(1, &native);
         let shown = native.take_shown();
@@ -304,26 +298,16 @@ fn a_row_that_comes_or_changes_shows_its_own_place_on_its_way(cx: &mut gpui_kit:
     native.take_shown();
     let top = painted(&mut native, 0x112233);
     let steps = [
-        (
-            "another look",
-            page(&[first, ("second", 0x99aabb)]),
-            vec![1, 1],
-            1.,
-        ),
+        ("another look", page(&[first, ("second", 0x99aabb)]), 1.),
         (
             "another row",
             page(&[first, ("second", 0x99aabb), third]),
-            vec![1],
             2.,
         ),
     ];
-    for (said, root, touched, nth) in steps {
+    for (said, root, nth) in steps {
         let before = renders(&tree, &native);
-        native.update(|_, cx| {
-            tree.update(cx, |tree, cx| {
-                tree.replace_touched(root, &[], Touched::At(vec![touched]), cx)
-            })
-        });
+        native.update(|_, cx| tree.update(cx, |tree, cx| tree.replace(root, &[], cx)));
         native.run_until_parked();
         display_frames(2, &native);
         native.take_shown();
@@ -395,13 +379,9 @@ fn a_row_drawn_alone_follows_its_list_to_where_the_layout_left_it(
     let tall = painted(&mut native, 0x112233).size.height;
     assert_eq!(tall, px(40.), "25 of the way of 50 gone");
 
-    for (words, touched) in [("one", vec![0, 1]), ("two", vec![0, 0])] {
+    for words in ["one", "two"] {
         let root = page(words, 110.);
-        native.update(|_, cx| {
-            tree.update(cx, |tree, cx| {
-                tree.replace_touched(root, &[], Touched::At(vec![touched]), cx)
-            })
-        });
+        native.update(|_, cx| tree.update(cx, |tree, cx| tree.replace(root, &[], cx)));
         native.run_until_parked();
         display_frames(1, &native);
     }

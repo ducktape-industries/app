@@ -27,6 +27,7 @@ pub mod code;
 pub mod consent;
 pub mod devices;
 mod faces;
+mod held_twice;
 mod kernel;
 mod keys;
 pub(crate) mod left;
@@ -76,7 +77,7 @@ use seat::{
     Load, LoadTiming, Loaded, Mounted, Registry, Slot, Unloaded, ViewCode, log_source,
     view_override,
 };
-pub use view::{Holding, Touched};
+pub use view::Holding;
 use view::{Redraw, Topic, View};
 
 #[cfg(test)]

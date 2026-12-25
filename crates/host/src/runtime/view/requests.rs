@@ -1,31 +1,5 @@
 use super::*;
 
-/// Whether `target` is the whole authored path of a node mounted in
-/// `root` (the ancestry [`enter_scope`] walks). A view names a
-/// command's target by the id it holds; the view SDK, which lowered every
-/// id above it, sends the whole path, so two scopes holding one id are two
-/// targets and neither is taken for the other.
-pub fn target_names_mounted_node(root: &wire::Node, target: &[wire::ElementIdWire]) -> bool {
-    fn contains(
-        node: &wire::Node,
-        row: Option<usize>,
-        path: &mut Vec<wire::ElementIdWire>,
-        target: &[wire::ElementIdWire],
-    ) -> bool {
-        let entered = enter_scope(node, row, path);
-        let found = entered && path == target
-            || target.starts_with(path)
-                && node.children().iter().enumerate().any(|(at, child)| {
-                    contains(child, wire::identity::row(node, at), path, target)
-                });
-        if entered {
-            path.pop();
-        }
-        found
-    }
-    contains(root, None, &mut Vec::new(), target)
-}
-
 pub fn theme_event(dark: bool, look: design::Look, level: u32) -> wire::Event {
     let reads_the_look = level >= wire::Event::THEME_LOOK_SINCE_LEVEL;
     if !reads_the_look {
@@ -394,10 +368,8 @@ impl View {
         let Some(target) = Self::command_target(command) else {
             return true;
         };
-        self.frame
-            .root
-            .as_ref()
-            .is_some_and(|root| target_names_mounted_node(root, target))
+        let named = self.tree.now().and_then(|tree| tree.find(target));
+        !target.is_empty() && named.is_some()
     }
 
     pub fn widget_request(&mut self, id: u64, payload: &[u8]) {
@@ -578,38 +550,21 @@ impl View {
                 perf::record(key, "requests", frame.requests.len() as u64);
                 perf::record(key, "cancels", frame.cancels.len() as u64);
                 let inherits = frame.root.is_none();
-                let mut previous = self.frame.root.take();
                 let mut accepted = true;
-                self.touched.follow(&frame);
                 self.placed_a_device |= super::places_a_device(&frame);
-                let commanded = revised::carries_commands(&frame);
                 let merging = perf::time(key, "merge");
-                let merged = merge(&mut previous, &mut frame, &self.styles)
+                let merged = self
+                    .merge(&mut frame)
                     .map_err(|refused| refused.to_string());
                 drop(merging);
                 match merged {
-                    Ok((false, _)) => {}
-                    Ok((true, report)) => {
-                        reports.merge(report);
+                    Ok(None) => {}
+                    Ok(Some(cuts)) => {
+                        reports.merge(cuts);
                         self.frame_rev += 1;
-                        if let Some(root) = &mut frame.root {
-                            if commanded {
-                                self.node_commands.heard(root);
-                            }
-                            if self.pictures.adopt(root, self.program) {
-                                self.pending.push(wire::Event::Resync);
-                            }
-                            if perf::on() {
-                                let mut nodes = 0;
-                                root.for_each_mut(&mut |_| nodes += 1);
-                                perf::gauge(key, "nodes", nodes);
-                                perf::gauge(key, "picture_bytes", self.pictures.bytes());
-                            }
-                        }
                     }
                     Err(refused) => {
                         accepted = false;
-                        frame.root = previous;
                         tracing::warn!(
                             target: "ducktape::app",
                             program = self.program,
@@ -628,17 +583,23 @@ impl View {
                     self.frame_reports = reports;
                     self.report_display_truncation();
                     for mut response in frame.tooltip_responses.drain(..) {
-                        if let (Some(content), Some(root)) =
-                            (&mut response.content, &mut frame.root)
-                            && self.pictures.take(content, root, self.program)
-                        {
-                            self.pending.push(wire::Event::Resync);
+                        if let Some(content) = &mut response.content {
+                            self.pictures.take(content);
                         }
                         self.tooltip_responses.push((response, self.styles.clone()));
                     }
                 }
+                if self.pictures.hold(self.tree.now(), self.program) {
+                    self.pending.push(wire::Event::Resync);
+                }
                 self.frame = frame;
                 if perf::on() {
+                    let mut nodes = 0;
+                    if let Some(tree) = self.tree.now() {
+                        tree.each(&mut |_, _| nodes += 1);
+                    }
+                    perf::gauge(key, "nodes", nodes);
+                    perf::gauge(key, "picture_bytes", self.pictures.bytes());
                     perf::gauge(key, "memory", self.running.memory_bytes() as u64);
                 }
             }
@@ -656,98 +617,5 @@ impl View {
                 self.frame_rev += 1;
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn container(id: &str, children: Vec<wire::Node>) -> wire::Node {
-        wire::Node::Container(view_wire::ContainerNode {
-            id: Some(wire::ElementIdWire::Name(id.into())),
-            style: crate::render::plain_style(),
-            interactivity: Default::default(),
-            children,
-        })
-    }
-
-    fn field(id: &str) -> wire::Node {
-        wire::Node::Field {
-            id: wire::ElementIdWire::Name(id.into()),
-            multiline: true,
-            value: String::new(),
-            cursor: Default::default(),
-            generation: 1,
-            revision: 0,
-            tokens: Default::default(),
-            claims: Default::default(),
-            marks: Default::default(),
-            edge_claims: Default::default(),
-            conceal: Default::default(),
-            options: Default::default(),
-            placeholder: String::new(),
-            secure: false,
-            on_change: Some(1),
-            on_key: None,
-            on_submit: None,
-            style: crate::render::plain_style(),
-            language: None,
-            drawn_tokens: Default::default(),
-            children: Vec::new(),
-        }
-    }
-
-    fn chat_shaped_tree() -> wire::Node {
-        container(
-            "chat-viewport",
-            vec![container(
-                "chat-root",
-                vec![container(
-                    "chat-panes",
-                    vec![container(
-                        "chat-room",
-                        vec![container(
-                            "draft-general",
-                            vec![field("draft-general/editor")],
-                        )],
-                    )],
-                )],
-            )],
-        )
-    }
-
-    #[test]
-    fn a_target_names_its_editor_by_the_whole_path() {
-        let tree = chat_shaped_tree();
-        let name = |name: &str| wire::ElementIdWire::Name(name.to_owned().into());
-        let whole = [
-            "chat-viewport",
-            "chat-root",
-            "chat-panes",
-            "chat-room",
-            "draft-general",
-            "draft-general/editor",
-        ]
-        .map(name);
-        assert!(target_names_mounted_node(&tree, &whole));
-        assert!(!target_names_mounted_node(
-            &tree,
-            &[name("draft-general/editor")]
-        ));
-        assert!(!target_names_mounted_node(&tree, &whole[1..]));
-    }
-
-    #[test]
-    fn an_unrelated_key_is_still_refused() {
-        let tree = chat_shaped_tree();
-        let target = [wire::ElementIdWire::Name("some-other-editor".into())];
-        assert!(!target_names_mounted_node(&tree, &target));
-    }
-
-    #[test]
-    fn an_empty_root_mounts_nothing() {
-        let target = [wire::ElementIdWire::Name("draft-general/editor".into())];
-        assert!(!target_names_mounted_node(&wire::Node::empty(), &target));
     }
 }

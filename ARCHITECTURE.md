@@ -28,7 +28,10 @@ in `Cargo.toml` at the sdk line, and a live shape only grows.
   `wire::Node`s or patches to the tree the host holds, a style table the
   nodes name by id, requests and cancels. The host sanitizes the tree and
   the table (a frame naming a style no entry stands for is refused) and
-  draws them with native GPUI controls. Events go back as `wire::Event`
+  draws them with native GPUI controls. Of patches it judges and asks what
+  they moved, never the rest of the tree
+  ([docs/perf/view-draw.md](docs/perf/view-draw.md)).
+  Events go back as `wire::Event`
   values carrying the view's own handler ids. A view answers a key in a
   later frame, and that answer may move the focus. So a key it takes, one it
   claims or consumes or that presses what the focus is on, keeps what is

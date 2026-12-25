@@ -5,9 +5,8 @@ use crate::perf;
 
 pub(super) fn arrived(
     key: Option<perf::Key>,
-    root: &wire::Node,
+    moved: &wire::Moved,
     styles: &wire::Styles,
-    previous: &wire::Node,
     previous_styles: &wire::Styles,
 ) {
     let Some(key) = key.filter(|_| perf::on()) else {
@@ -18,7 +17,7 @@ pub(super) fn arrived(
             let id = wire::StyleId(index as u32);
             styles.get(id) == previous_styles.get(id)
         });
-    let unchanged = root == previous && same_definitions;
+    let unchanged = moved.is_empty() && same_definitions;
     perf::count(key, "tree.arrivals", 1);
     if !unchanged {
         perf::count(key, "tree.changes", 1);

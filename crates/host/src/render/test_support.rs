@@ -93,10 +93,7 @@ pub fn answered(
 
 impl From<wire::Node> for Tree {
     fn from(root: wire::Node) -> Self {
-        Self {
-            root,
-            styles: test_styles(),
-        }
+        Self::of(root, test_styles())
     }
 }
 

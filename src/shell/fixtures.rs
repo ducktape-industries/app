@@ -20,10 +20,7 @@ pub(crate) fn render_tree_fixture() {
     .expect("decode wire frame");
     let mut styles = view_wire::Styles::default();
     view_wire::sanitize(&mut frame, &mut styles).expect("a frame the host takes");
-    let tree = crate::render::Tree {
-        root: frame.root.expect("a whole frame"),
-        styles,
-    };
+    let tree = crate::render::Tree::of(frame.root.expect("a whole frame"), styles);
     let option = |name: &str| {
         args.windows(2)
             .find(|pair| pair[0] == name)

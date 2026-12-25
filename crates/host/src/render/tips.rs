@@ -56,10 +56,7 @@ impl ViewTree {
         let view = match &tip.drawn {
             Some((content, view)) if Arc::ptr_eq(content, &held.content) => view.clone(),
             _ => {
-                let tree = Tree {
-                    root: (*held.content).clone(),
-                    styles: held.styles.wire().clone(),
-                };
+                let tree = Tree::of((*held.content).clone(), held.styles.wire().clone());
                 let shared = (self.pictures.clone(), self.reader.clone());
                 let view =
                     super::tooltip_containment::build(cx.entity().downgrade(), tree, shared, cx);

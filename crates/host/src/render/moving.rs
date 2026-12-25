@@ -29,17 +29,26 @@ pub(super) type Recoloured = Rc<[(Hsla, Hsla)]>;
 type MotionOf = (AuthoredPath, Option<ElementId>);
 type Brought = HashMap<MotionOf, Came>;
 
-/// The names a frame gives (`wire::Moves::name`), each to one node: where that node stands, and
-/// the name of what stands at a path.
-#[derive(Default)]
+/// The names a frame gives (`wire::Moves::name`): the nodes that carry each, and the one a node
+/// at a path carries. One that two nodes carry is no one's.
+#[derive(Default, PartialEq)]
 struct Names {
-    paths: HashMap<String, AuthoredPath>,
+    met: HashMap<String, HashSet<AuthoredPath>>,
     at: HashMap<AuthoredPath, String>,
 }
 
-/// The names met in a walk of a frame: one that two nodes carry is no one's.
+/// The names as the frame before gave them, told by where they may differ from those of now.
+struct Were<'a> {
+    now: &'a Names,
+    said: Said,
+}
+
+/// What the names said of each name and each path that a frame touched.
 #[derive(Default)]
-struct Met(HashMap<String, Option<AuthoredPath>>);
+struct Said {
+    paths: HashMap<String, Option<AuthoredPath>>,
+    at: HashMap<AuthoredPath, Option<String>>,
+}
 
 /// How a node came to another path: by a name of its own, or along with what holds it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -54,10 +63,6 @@ enum Side {
     Above,
     Below,
 }
-
-/// Each row of a frame's lists, by its path, and its index there. A list draws those in sight alone.
-#[derive(Default)]
-struct Rows(HashMap<AuthoredPath, usize>);
 
 /// Where the next drawing of a named node starts from: the box it was drawn in, or the edge of its
 /// list where the row it stood in is out of sight.
@@ -112,6 +117,14 @@ pub(super) fn fades_in<E: Styled + IntoElement + 'static>(picture: E, shown: Sho
         .into_any_element()
 }
 
+/// A frame as it arrives: the tree before, in its styles, the one now and what the frame moved.
+pub(super) struct Frame<'a> {
+    pub(super) was: &'a wire::Held,
+    pub(super) was_styled: &'a super::DrawnStyles,
+    pub(super) now: &'a wire::Held,
+    pub(super) moved: &'a wire::Moved,
+}
+
 #[derive(Default)]
 pub(super) struct Moving {
     names: Names,
@@ -126,9 +139,8 @@ pub(super) struct Moving {
     ghosts_made: u64,
     pub(super) draws_ghosts: bool,
     pressed: Option<u64>,
-    standing: Rc<HashSet<AuthoredPath>>,
-    stand_now: Rc<HashSet<AuthoredPath>>,
-    stood_before: Rc<HashSet<AuthoredPath>>,
+    turned: Turned,
+    turned_before: Turned,
     pub(super) gone_on: Weak<HashSet<String>>,
     pub(super) presses: super::ripple::Presses,
     heights: super::folding::Heights,
@@ -139,6 +151,13 @@ pub(super) struct Moving {
     flew: Rc<Cell<bool>>,
     pub(super) formers: HashMap<AuthoredPath, super::folding::Former>,
     pub(super) inks: Option<super::dust::Inks>,
+}
+
+/// The nodes with a name that a tree came to hold and those it lost, from one drawing to the next.
+#[derive(Default)]
+struct Turned {
+    came: HashSet<AuthoredPath>,
+    left: HashSet<AuthoredPath>,
 }
 
 /// What one owner of the tree plays, from one drawing of it to the next.
@@ -209,7 +228,7 @@ struct Placed {
 /// A node drawn leaving. One a name took to a row its list may not draw (`to`) gives way as soon as
 /// it is drawn there.
 struct Ghost {
-    node: wire::Node,
+    copied: super::copies::Copied,
     styles: super::DrawnStyles,
     path: AuthoredPath,
     placed: Placed,
@@ -294,47 +313,139 @@ pub(super) struct Round {
     moves: Moves,
 }
 
-impl Met {
-    fn saw(&mut self, node: &wire::Node, path: &AuthoredPath) {
-        if let Some(name) = name_of(node) {
-            (self.0.entry(name.clone()))
-                .and_modify(|at| *at = None)
-                .or_insert_with(|| Some(path.clone()));
+impl Turned {
+    fn comes(&mut self, path: &AuthoredPath) {
+        if !self.left.remove(path) {
+            self.came.insert(path.clone());
         }
     }
 
-    fn names(self) -> Names {
-        let paths = (self.0.into_iter()).filter_map(|(name, at)| Some((name, at?)));
-        let paths: HashMap<String, AuthoredPath> = paths.collect();
-        let at = paths.iter().map(|(name, at)| (at.clone(), name.clone()));
-        Names {
-            at: at.collect(),
-            paths,
+    fn leaves(&mut self, path: &AuthoredPath) {
+        if !self.came.remove(path) {
+            self.left.insert(path.clone());
         }
+    }
+
+    /// Whether what stands at `path`, or does not, stood there before all this.
+    fn stood(&self, path: &[wire::ElementIdWire], stands: bool) -> bool {
+        self.left.contains(path) | (stands & !self.came.contains(path))
     }
 }
 
 impl Names {
     fn of(root: &wire::Node) -> Self {
-        let mut met = Met::default();
+        let mut names = Self::default();
         super::walk_authored_paths(root, None, &mut Vec::new(), &mut |node, path| {
-            met.saw(node, path)
+            if let Some(name) = name_of(node) {
+                names.saw(name, path);
+            }
         });
-        met.names()
+        names
     }
+
+    fn saw(&mut self, name: &str, path: &AuthoredPath) {
+        self.at.insert(path.clone(), name.to_owned());
+        let met = self.met.entry(name.to_owned()).or_default();
+        met.insert(path.clone());
+    }
+
+    fn lost(&mut self, name: &str, path: &AuthoredPath) {
+        self.at.remove(path);
+        let Some(met) = self.met.get_mut(name) else {
+            return;
+        };
+        met.remove(path);
+        if met.is_empty() {
+            self.met.remove(name);
+        }
+    }
+
+    /// Takes the names from the tree before to the one now, and answers what they said of what the
+    /// frame moved.
+    fn turn(&mut self, was: &wire::Held, now: &wire::Held, moved: &wire::Moved) -> Said {
+        let mut said = Said::default();
+        for tree in [was, now] {
+            moved.each_in(tree, &mut |place, node| {
+                if let Some(name) = name_of(node) {
+                    let path = self.path(name).cloned();
+                    said.paths.entry(name.clone()).or_insert(path);
+                    let name = self.at.get(&place.path).cloned();
+                    said.at.entry(place.path.clone()).or_insert(name);
+                }
+            });
+        }
+        moved.each_in(was, &mut |place, node| {
+            if let Some(name) = name_of(node) {
+                self.lost(name, &place.path);
+            }
+        });
+        moved.each_in(now, &mut |place, node| {
+            if let Some(name) = name_of(node) {
+                self.saw(name, &place.path);
+            }
+        });
+        said
+    }
+}
+
+impl Named for Names {
+    fn path(&self, name: &str) -> Option<&AuthoredPath> {
+        let met = self.met.get(name)?;
+        met.iter().next().filter(|_| met.len() == 1)
+    }
+
+    fn name(&self, path: &[wire::ElementIdWire]) -> Option<&String> {
+        self.at.get(path).filter(|name| self.path(name).is_some())
+    }
+}
+
+impl Named for Were<'_> {
+    fn path(&self, name: &str) -> Option<&AuthoredPath> {
+        match self.said.paths.get(name) {
+            Some(path) => path.as_ref(),
+            None => self.now.path(name),
+        }
+    }
+
+    fn name(&self, path: &[wire::ElementIdWire]) -> Option<&String> {
+        let name = match self.said.at.get(path) {
+            Some(name) => name.as_ref(),
+            None => self.now.at.get(path),
+        };
+        name.filter(|name| self.path(name).is_some())
+    }
+}
+
+impl Were<'_> {
+    /// Where each node a name took elsewhere stood, and where it stands now.
+    fn moved(&self) -> HashMap<AuthoredPath, AuthoredPath> {
+        let elsewhere = |(name, at): (&String, &Option<AuthoredPath>)| {
+            let (at, there) = (at.as_ref()?, self.now.path(name)?);
+            (there != at).then(|| (at.clone(), there.clone()))
+        };
+        self.said.paths.iter().filter_map(elsewhere).collect()
+    }
+}
+
+trait Named {
+    /// Where the one node that carries `name` stands.
+    fn path(&self, name: &str) -> Option<&AuthoredPath>;
+
+    /// The name of what stands at `path`.
+    fn name(&self, path: &[wire::ElementIdWire]) -> Option<&String>;
 
     /// Where what stood at `path` stands under the names of `now`, when a name took it elsewhere:
     /// the nearest name that both frames give, its own before one of a node that holds it, says so,
     /// unless a nearer one brought another node there.
     fn across(&self, path: &[wire::ElementIdWire], now: &Names) -> Option<(AuthoredPath, Carried)> {
         let (held, there) = (1..=path.len()).rev().find_map(|held| {
-            let name = self.at.get(&path[..held])?;
-            Some((held, now.paths.get(name)?))
+            let name = self.name(&path[..held])?;
+            Some((held, now.path(name)?))
         })?;
         let to = [there.as_slice(), &path[held..]].concat();
         let is_anothers = |at: usize| {
-            let name = now.at.get(&to[..at]);
-            name.is_some_and(|name| self.paths.contains_key(name))
+            let name = now.name(&to[..at]);
+            name.is_some_and(|name| self.path(name).is_some())
         };
         let is_taken = (there.len() + 1..=to.len()).any(is_anothers);
         if is_taken || to == path {
@@ -358,15 +469,6 @@ impl Names {
         self.across(held_by, now).is_some_and(along)
     }
 
-    /// Where each node a name took elsewhere stood, and where it stands now.
-    fn moved(&self, now: &Names) -> HashMap<AuthoredPath, AuthoredPath> {
-        let elsewhere = |(name, at): (&String, &AuthoredPath)| {
-            let there = now.paths.get(name)?;
-            (there != at).then(|| (at.clone(), there.clone()))
-        };
-        self.paths.iter().filter_map(elsewhere).collect()
-    }
-
     fn goes_itself(&self, path: &AuthoredPath, now: &Names) -> bool {
         matches!(self.across(path, now), Some((_, Carried::Itself)))
     }
@@ -383,39 +485,44 @@ impl Side {
     }
 }
 
-impl Rows {
-    fn of(root: &wire::Node) -> Self {
-        let mut rows = HashMap::new();
-        super::walk_authored_paths(root, None, &mut Vec::new(), &mut |node, path| {
-            for (at, child) in node.children().iter().enumerate() {
-                let Some(row) = wire::identity::row(node, at) else {
-                    return;
-                };
-                let mut path = path.clone();
-                if super::enter_scope(child, Some(row), &mut path) {
-                    rows.insert(path, row);
-                }
-            }
-        });
-        Self(rows)
-    }
+/// Whether a node with an id of its own stands at `path`.
+fn stands(tree: &wire::Held, path: &[wire::ElementIdWire]) -> bool {
+    (tree.find(path)).is_some_and(|node| node.identity().is_some())
+}
 
-    fn hold(&self, path: &AuthoredPath) -> bool {
-        (1..=path.len()).any(|len| self.0.contains_key(&path[..len]))
-    }
+/// The names that `frame` moved of `tree`, a holder before what it holds, each with whether all
+/// below it moved too.
+fn in_document_order<'a>(
+    tree: &wire::Held,
+    frame: &'a wire::Moved,
+) -> impl Iterator<Item = (&'a AuthoredPath, bool)> {
+    let own = frame.own().map(|path| (path, false));
+    let named = own.chain(frame.anew().map(|path| (path, true)));
+    let mut named: Vec<_> = named
+        .filter_map(|(path, is_whole)| Some((tree.at(path)?, path, is_whole)))
+        .collect();
+    named.sort_by(|a, b| a.0.cmp(&b.0));
+    named
+        .into_iter()
+        .map(|(_, path, is_whole)| (path, is_whole))
+}
 
-    /// Which way `there` lies from `here`, in the list that holds them both in rows of its own.
-    fn side(&self, here: &AuthoredPath, there: &AuthoredPath) -> Option<Side> {
-        let apart = here
-            .iter()
-            .zip(there)
-            .position(|(here, there)| here != there)?;
-        let row = |path: &AuthoredPath| self.0.get(&path[..=apart]);
-        Some(match row(there)? < row(here)? {
-            true => Side::Above,
-            false => Side::Below,
-        })
-    }
+fn stands_in_a_row(tree: &wire::Held, path: &AuthoredPath) -> bool {
+    (1..=path.len()).any(|len| tree.row(&path[..len]).is_some())
+}
+
+/// Which way `there` lies from `here`, in the list of `tree` that holds them both in rows of its
+/// own.
+fn side(tree: &wire::Held, here: &AuthoredPath, there: &AuthoredPath) -> Option<Side> {
+    let apart = here
+        .iter()
+        .zip(there)
+        .position(|(here, there)| here != there)?;
+    let row = |path: &AuthoredPath| tree.row(&path[..=apart]);
+    Some(match row(there)? < row(here)? {
+        true => Side::Above,
+        false => Side::Below,
+    })
 }
 
 impl Placed {
@@ -486,12 +593,13 @@ pub(super) struct Flight {
 
 impl Flight {
     pub(super) fn between(was: &wire::Node, now: &wire::Node) -> Self {
-        let was = Names::of(was).paths;
-        if was.is_empty() {
+        let was = Names::of(was);
+        if was.met.is_empty() {
             return Self::default();
         }
-        let now_at = Names::of(now).paths;
-        let names = was.into_keys().filter(|name| now_at.contains_key(name));
+        let now_at = Names::of(now);
+        let names = was.met.keys().filter(|name| was.path(name).is_some());
+        let names = names.filter(|name| now_at.path(name).is_some()).cloned();
         let mut flight = Self {
             names: names.collect(),
             lasts: Duration::ZERO,
@@ -615,53 +723,75 @@ impl Played {
 }
 
 impl Moving {
-    pub(super) fn begins_with(&mut self, root: &wire::Node) {
-        self.stands(root);
+    #[cfg(test)]
+    pub(super) fn has_the_names_of(&self, root: &wire::Node) -> bool {
+        self.names == Names::of(root)
     }
 
-    fn stands(&mut self, root: &wire::Node) -> Rc<HashSet<AuthoredPath>> {
-        let mut stands = HashSet::new();
-        let mut empty = HashSet::new();
-        let mut over = HashSet::new();
-        let mut met = Met::default();
-        super::walk_authored_paths(root, None, &mut Vec::new(), &mut |node, path| {
-            if node.identity().is_none() {
-                return;
+    pub(super) fn begins_with(&mut self, tree: &wire::Held) {
+        tree.each(&mut |place, node| {
+            if let Some(name) = name_of(node) {
+                self.names.saw(name, &place.path);
             }
-            stands.insert(path.clone());
-            met.saw(node, path);
-            let closes = height_of(node).is_some_and(|height| height.duration_ms > 0);
-            let is_shut = node.children().is_empty() && closes;
-            if is_shut {
-                empty.insert(path.clone());
-            }
-            let motion = node.interactivity().and_then(|held| held.motion.as_deref());
-            let moves = motion.and_then(|motion| motion.moves.as_ref());
-            if moves.is_some_and(|moves| moves.above) {
-                over.insert(path.clone());
+            self.meets(node, &place.path);
+        });
+    }
+
+    fn meets(&mut self, node: &wire::Node, path: &AuthoredPath) {
+        if is_shut(node) {
+            self.empty.insert(path.clone());
+        }
+        if goes_above(node) {
+            self.over.insert(path.clone());
+        }
+    }
+
+    /// Takes what is told of each node from the tree before to the one now.
+    fn turns(&mut self, was: &wire::Held, now: &wire::Held, moved: &wire::Moved) {
+        moved.each_in(was, &mut |place, node| {
+            self.empty.remove(&place.path);
+            self.over.remove(&place.path);
+            let is_gone = node.identity().is_some() && !stands(now, &place.path);
+            if is_gone {
+                self.turned.leaves(&place.path);
             }
         });
-        self.names = met.names();
-        self.empty = empty;
-        self.over = over;
-        self.standing = Rc::new(stands);
-        self.standing.clone()
+        moved.each_in(now, &mut |place, node| {
+            self.meets(node, &place.path);
+            let has_come = node.identity().is_some() && !stands(was, &place.path);
+            if has_come {
+                self.turned.comes(&place.path);
+            }
+        });
+    }
+
+    /// Lets go of what was known of a node that stands at `path` no more.
+    pub(super) fn forgets(&mut self, path: &AuthoredPath) {
+        self.places.borrow_mut().remove(path);
+        self.heights.borrow_mut().remove(path);
+    }
+
+    /// [`Self::forgets`] each node at or below `path` that stands in `tree` no more.
+    pub(super) fn forgets_within(&mut self, path: &AuthoredPath, tree: &wire::Held) {
+        let stays = |at: &AuthoredPath| !at.starts_with(path) || stands(tree, at);
+        self.places.borrow_mut().retain(|at, _| stays(at));
+        self.heights.borrow_mut().retain(|at, _| stays(at));
     }
 
     /// Takes what is known of each node to the path a name took it to in the new frame. What stood
     /// at one before is another node's and gives way.
     fn follow(
         &mut self,
-        was: &Names,
+        was: &Were<'_>,
         moved: &HashMap<AuthoredPath, AuthoredPath>,
-        rows: &Rows,
+        tree: &wire::Held,
         owners: &[Holds],
     ) {
         if moved.is_empty() {
             return;
         }
         self.sets_off |= moved.values().any(|to| self.over.contains(to));
-        let now = &self.names;
+        let now = was.now;
         let mut places = self.places.borrow_mut();
         let undrawn = std::mem::take(&mut self.waiting);
         let mut bring = |(path, id): &MotionOf, seen: Option<&Seen>, from: Option<Start>| {
@@ -689,7 +819,7 @@ impl Moving {
         for (from, to) in went.filter(|_| self.drawn) {
             let leaving = |ghost: &&Ghost| ghost.to.as_ref() == Some(to);
             let leaving = self.ghosts.iter().find(leaving).map(Ghost::drawn);
-            let past = || rows.side(to, from).map(Start::Past);
+            let past = || side(tree, to, from).map(Start::Past);
             if let Some(start) = leaving.map(Start::Stood).or_else(past) {
                 let came = self.waiting.entry((to.clone(), None)).or_default();
                 came.from.get_or_insert(start);
@@ -710,7 +840,8 @@ impl Moving {
         for (path, ..) in &led {
             heights.remove(path);
         }
-        heights.extend(led.into_iter().map(|(_, to, height)| (to, height)));
+        let led = led.into_iter().map(|(_, to, height)| (to, height));
+        heights.extend(led.filter(|(to, _)| stands(tree, to)));
     }
 
     pub(super) fn begin(&mut self) {
@@ -719,7 +850,7 @@ impl Moving {
         self.formers.retain(|_, former| !former.has_closed());
         self.presses.begin();
         self.drawn_before = std::mem::replace(&mut self.drawn, true);
-        self.stood_before = std::mem::replace(&mut self.stand_now, self.standing.clone());
+        self.turned_before = std::mem::take(&mut self.turned);
     }
 
     pub(super) fn go_over_it(&self) -> bool {
@@ -732,15 +863,26 @@ impl Moving {
     }
 
     pub(super) fn stands_at(&self, name: &str) -> Option<&AuthoredPath> {
-        self.names.paths.get(name)
+        self.names.path(name)
     }
 
-    fn enters(&self, motion: &wire::Motion, path: &AuthoredPath, identified: bool) -> bool {
+    /// Whether a node plays its enter: the drawing before is told from the tree now by what came
+    /// and left since.
+    fn enters(
+        &self,
+        tree: &wire::Held,
+        motion: &wire::Motion,
+        path: &AuthoredPath,
+        identified: bool,
+    ) -> bool {
         let holder = match identified {
             true => &path[..path.len().saturating_sub(1)],
             false => path.as_slice(),
         };
-        let stood = |path: &[wire::ElementIdWire]| self.stood_before.contains(path);
+        let stood = |path: &[wire::ElementIdWire]| {
+            let stood = self.turned.stood(path, stands(tree, path));
+            self.turned_before.stood(path, stood)
+        };
         let holder_stood = holder.is_empty() || stood(holder);
         let itself_stood = identified && stood(path);
         let joining = motion.enter.as_ref().is_some_and(|enter| enter.joining);
@@ -774,20 +916,25 @@ impl Moving {
     /// Answers the paths a name took a node to, whose owners were told only of what changed there.
     pub(super) fn arrived(
         &mut self,
-        was: &wire::Node,
-        root: &wire::Node,
+        Frame {
+            was,
+            was_styled,
+            now: tree,
+            moved: frame,
+        }: Frame<'_>,
         carried: Vec<AuthoredPath>,
-        owners: &[Holds],
-        styles: &super::DrawnStyles,
+        owners: impl FnOnce() -> Vec<Holds>,
         scale: Option<f32>,
     ) -> Vec<AuthoredPath> {
-        let names = std::mem::take(&mut self.names);
-        let kept = self.stands(root);
-        let now = &self.names;
-        let moved = names.moved(now);
-        let rows = match moved.is_empty() {
-            true => Rows::default(),
-            false => Rows::of(root),
+        let mut names = std::mem::take(&mut self.names);
+        let said = names.turn(was, tree, frame);
+        self.turns(was, tree, frame);
+        let now = &names;
+        let were = Were { now, said };
+        let moved = were.moved();
+        let owners = match moved.is_empty() {
+            true => Vec::new(),
+            false => owners(),
         };
         let ghosts = &mut self.ghosts;
         for ghost in ghosts.iter_mut() {
@@ -799,20 +946,20 @@ impl Moving {
         let made = &mut self.ghosts_made;
         let (empty, formers) = (&self.empty, &mut self.formers);
         formers.retain(|path, _| empty.contains(path));
-        super::walk_authored_paths(was, None, &mut Vec::new(), &mut |node, path| {
+        let mut leave = |path: &AuthoredPath, node: &wire::Node| {
             let goes_with = |whole: &AuthoredPath| path.starts_with(whole);
             if carried.iter().any(goes_with) {
                 return;
             }
             let goes_with_another = gone.iter().any(goes_with);
             let goes_on = |name: &String| {
-                let at = names.paths.get(name).filter(|at| *at != path);
-                at.is_some_and(|at| moved.contains_key(at) && names.goes_itself(at, now))
+                let at = were.path(name).filter(|at| *at != path);
+                at.is_some_and(|at| moved.contains_key(at) && were.goes_itself(at, now))
             };
             let holds = !node.children().is_empty() && height_of(node).is_some();
             let empties = empty.contains(path) && holds && !goes_with_another;
             if empties {
-                let former = super::folding::Former::new(node, styles.clone(), &goes_on);
+                let former = super::folding::Former::new(node, path, was_styled.clone(), &goes_on);
                 formers.insert(path.clone(), former);
                 gone.push(path.clone());
                 return;
@@ -824,11 +971,11 @@ impl Moving {
                 return;
             };
             let to = moved.get(path);
-            let to = to.filter(|to| rows.hold(to) && names.goes_itself(path, now));
-            let past = to.and_then(|to| rows.side(path, to));
+            let to = to.filter(|to| stands_in_a_row(tree, to) && were.goes_itself(path, now));
+            let past = to.and_then(|to| side(tree, path, to));
             let past = past.zip(goes(motion));
             let holder = path.split_last().map(|(_, holder)| holder);
-            let holder_stays = holder.is_none_or(|path| path.is_empty() || kept.contains(path));
+            let holder_stays = holder.is_none_or(|path| path.is_empty() || stands(tree, path));
             let exit = motion.exit.as_ref();
             let dust = exit.filter(|exit| exit.dust && holder_stays && to.is_none());
             let dust = dust.map(|exit| exit.timing.clone());
@@ -838,13 +985,13 @@ impl Moving {
                 return;
             }
             let stands_elsewhere = || {
-                let across = names.across(path, now);
-                across.is_some_and(|(to, _)| kept.contains(&to))
+                let across = were.across(path, now);
+                across.is_some_and(|(to, _)| stands(tree, &to))
             };
             let leaves = match to {
                 Some(_) => (owners.iter()).any(|owned| owned.borrow().played.drew(path)),
                 None => {
-                    let stays = kept.contains(path) || stands_elsewhere();
+                    let stays = stands(tree, path) || stands_elsewhere();
                     node.identity().is_some() && !stays && !goes_with_another
                 }
             };
@@ -868,7 +1015,7 @@ impl Moving {
                     pose: exit
                         .pose
                         .style
-                        .map(|id| super::interactivity::drawn(styles, id, scale))
+                        .map(|id| super::interactivity::drawn(was_styled, id, scale))
                         .unwrap_or_default(),
                     by: exit.pose.translate.unwrap_or_default(),
                     turn: turn_of(&exit.pose),
@@ -883,8 +1030,8 @@ impl Moving {
                 gone.push(path.clone());
             }
             ghosts.push(Ghost {
-                node,
-                styles: styles.clone(),
+                copied: super::copies::Copied::of(node, path),
+                styles: was_styled.clone(),
                 path: path.clone(),
                 placed,
                 to: to.cloned(),
@@ -894,12 +1041,18 @@ impl Moving {
                 id: *made,
                 done: Rc::default(),
             });
-        });
+        };
+        for (path, is_whole) in in_document_order(was, frame) {
+            let leave = &mut |place: &wire::Place, node: &wire::Node| leave(&place.path, node);
+            match is_whole {
+                true => was.each_below(path, leave),
+                false => was.each_own(path, leave),
+            }
+        }
         drop(places);
-        self.follow(&names, &moved, &rows, owners);
-        let mut places = self.places.borrow_mut();
-        places.retain(|path, _| kept.contains(path));
-        (self.heights.borrow_mut()).retain(|path, _| kept.contains(path));
+        self.follow(&were, &moved, tree, &owners);
+        drop(were);
+        self.names = names;
         moved.into_values().collect()
     }
 
@@ -1115,7 +1268,7 @@ impl ViewTree {
         if (gone_on.zip(name)).is_some_and(|(gone_on, name)| gone_on.contains(name)) {
             element.style().opacity = Some(0.);
         }
-        let enters = self.motions.enters(motion, &path, identified);
+        let enters = (self.motions).enters(&self.tree, motion, &path, identified);
         let plays_on = voiced(motion).is_some() || repeats(motion).is_some();
         let place = identified.then(|| Place {
             path: path.clone(),
@@ -1251,14 +1404,18 @@ impl ViewTree {
         for ghost in &mut ghosts {
             ghost.sets_off(window);
             let mut path = ghost.path.clone();
-            if wire::identity::segment(ghost.node.identity().cloned(), None).is_some() {
+            if wire::identity::segment(ghost.copied.root().identity().cloned(), None).is_some() {
                 path.pop();
             }
             let path = std::mem::replace(&mut self.authored_path, path);
             let index = std::mem::take(&mut self.render_index);
             std::mem::swap(&mut self.styles, &mut ghost.styles);
             self.motions.inks = ghost.dust.is_some().then(Default::default);
-            let node = self.lowering(Lowering::Whole, |this| this.node(&ghost.node, window, cx));
+            let node = self.lowering(Lowering::Whole, |this| {
+                this.drawing_a_copy(&ghost.copied, |this| {
+                    this.node(ghost.copied.root(), window, cx)
+                })
+            });
             let inks = self.motions.inks.take();
             std::mem::swap(&mut self.styles, &mut ghost.styles);
             self.render_index = index;
@@ -1889,6 +2046,18 @@ fn height_of(node: &wire::Node) -> Option<&wire::Timing> {
     motion.height.as_ref()
 }
 
+fn is_shut(node: &wire::Node) -> bool {
+    let closes = height_of(node).is_some_and(|height| height.duration_ms > 0);
+    let is_named = node.identity().is_some();
+    is_named & closes & node.children().is_empty()
+}
+
+fn goes_above(node: &wire::Node) -> bool {
+    let motion = node.interactivity().and_then(|held| held.motion.as_deref());
+    let moves = motion.and_then(|motion| motion.moves.as_ref());
+    node.identity().is_some() && moves.is_some_and(|moves| moves.above)
+}
+
 pub(super) fn solid(fill: &Option<Fill>) -> Option<Hsla> {
     match fill {
         Some(Fill::Color(background)) => background.as_solid(),
@@ -2294,11 +2463,11 @@ mod name_tests {
     }
 
     fn names(held: &[(&str, &str)]) -> Names {
-        let held = || held.iter().map(|(name, path)| (name.to_string(), at(path)));
-        Names {
-            paths: held().collect(),
-            at: held().map(|(name, path)| (path, name)).collect(),
+        let mut names = Names::default();
+        for (name, path) in held {
+            names.saw(name, &at(path));
         }
+        names
     }
 
     #[test]

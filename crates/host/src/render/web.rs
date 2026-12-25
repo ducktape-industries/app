@@ -118,21 +118,28 @@ impl Piece {
 
 impl Pages {
     /// Holds what `node`'s frame commands of its page until the page takes it.
-    pub(super) fn hold(&mut self, node: &wire::Node, path: &AuthoredPath) {
+    pub(super) fn hold(&mut self, node: &wire::Node, path: &AuthoredPath, given: &Given) {
         #[cfg(feature = "web")]
         if let wire::Node::Web {
             revision, commands, ..
         } = node
         {
+            let commands = given.to_web(path, commands);
             self.commands.heard(path, *revision, commands);
         }
-        let _ = (node, path);
+        let _ = (node, path, given);
     }
 
     /// `node`, as its frame arrives and as it is drawn: a page already made does at once what the
     /// frame commands, drawn or not.
-    pub(super) fn heard(&mut self, node: &wire::Node, path: &AuthoredPath, cx: &mut gpui_kit::App) {
-        self.hold(node, path);
+    pub(super) fn heard(
+        &mut self,
+        node: &wire::Node,
+        path: &AuthoredPath,
+        given: &Given,
+        cx: &mut gpui_kit::App,
+    ) {
+        self.hold(node, path, given);
         #[cfg(feature = "web")]
         if let Some(piece) =
             placed::opens(node).and_then(|opens| self.pages.get_mut(&(path.clone(), opens)))
@@ -179,7 +186,8 @@ impl ViewTree {
         {
             let piece = self.page(node, url, *on_state, false, window, cx);
             let page = piece.page.clone();
-            self.webs.heard(node, &self.authored_path, cx);
+            self.webs
+                .heard(node, &self.authored_path, &Given::default(), cx);
             if !page.read(cx).unavailable() {
                 return div()
                     .refine_style(&self.style(*style))

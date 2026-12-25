@@ -85,8 +85,18 @@ impl ViewTree {
         self.touch_all(&moved, cx);
     }
 
+    /// Each node that frames a program, by its path.
+    pub(crate) fn embeds(&self) -> Vec<(AuthoredPath, &wire::Node)> {
+        let framed = self.index.all(&self.tree, index::Kind::Embed).into_iter();
+        let framed = framed.filter_map(|at| {
+            let node = self.tree.node_at(&at.at)?;
+            Some((at.path, node))
+        });
+        framed.collect()
+    }
+
     pub(crate) fn covers_frame(&self, frame: &AuthoredPath) -> bool {
-        self.places.covers_frame(frame)
+        self.index.covers_frame(&self.tree, frame)
     }
 
     pub(super) fn frames_drawing(&mut self, cx: &mut Context<Self>) {

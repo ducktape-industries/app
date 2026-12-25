@@ -160,7 +160,8 @@ impl ViewTree {
             return;
         }
         list.moved.set(false);
-        let is_here = list.rows.contains_key(&index);
+        let sent = self.tree.find(path);
+        let is_here = sent.is_some_and(|list| variable_list::row(list, index).is_some());
         match index < list.state.item_count() {
             true => list.state.scroll_to(gpui_kit::ListOffset {
                 item_ix: index,

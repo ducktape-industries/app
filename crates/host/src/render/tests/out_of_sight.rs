@@ -11,7 +11,6 @@ use super::redraw::{
     row, seated, shown,
 };
 use super::*;
-use crate::runtime::Touched;
 use gpui_kit::{ScrollHandle, VisualTestContext};
 use std::collections::BTreeSet;
 
@@ -290,7 +289,7 @@ fn a_change_out_of_sight_is_drawn_and_its_neighbours_are_not(cx: &mut gpui_kit::
     wheel(&mut native, over_the_rows(), -9.);
     let next = pane(rows_with(120, row(&key(120), GREEN, 1)), Vec::new());
     let drawn = rows_drawn_by(&tree, &mut native, |native| {
-        arrives_with_no_input(&tree, &next, Touched::At(vec![vec![1, 120]]), native)
+        arrives_with_no_input(&tree, &next, native)
     });
     assert_eq!(drawn, BTreeSet::from([key(120)]));
 }
@@ -367,7 +366,7 @@ fn what_shows_after_a_scroll_is_what_drawing_it_anew_would_show(cx: &mut gpui_ki
         for (tree, native) in [(&kept, &mut keeps), (&anew, &mut draws)] {
             if let Some((row_at, row)) = &changed {
                 let next = rows(Some((*row_at, row.clone())));
-                arrives_with_no_input(tree, &next, Touched::Whole, native);
+                arrives_with_no_input(tree, &next, native);
             }
             wheel(native, over_the_rows(), by);
         }
@@ -478,7 +477,7 @@ fn a_row_out_of_sight_that_claims_is_scrolled_to(cx: &mut gpui_kit::TestAppConte
         let mut row = row(&key(claims), GREEN, 1);
         interactive(&mut row).aria.active_descendant = true;
         let next = pane(rows_with(claims, row), Vec::new());
-        arrives_with_no_input(&tree, &next, Touched::Whole, &mut native);
+        arrives_with_no_input(&tree, &next, &mut native);
         let row = handle.bounds_for_item(claims).expect("a row") + handle.offset();
         let view = handle.bounds();
         assert!(
@@ -643,7 +642,7 @@ fn what_leaves_a_row_sets_off_from_where_a_scroll_had_it(cx: &mut gpui_kit::Test
         assert!(!drawn.contains(&key(7)), "it stays in sight: {drawn:?}");
         let before = tops(BLUE, &mut native);
         assert_eq!(before.len(), 1);
-        arrives_with_no_input(&tree, &next, Touched::Whole, &mut native);
+        arrives_with_no_input(&tree, &next, &mut native);
         assert_eq!(tops(BLUE, &mut native), before);
     }
 }

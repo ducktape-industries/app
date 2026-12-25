@@ -12,9 +12,6 @@ pub(super) struct UniformListHostState {
     pub(super) route: u32,
     pub(super) revision: Option<u64>,
     pub(super) count: usize,
-    pub(super) rows: HashMap<usize, std::rc::Rc<wire::Node>>,
-    #[cfg(test)]
-    pub(super) replaced: usize,
     pub(super) scroll: gpui_kit::UniformListScrollHandle,
     pub(super) requested: Option<Range<usize>>,
     observed: Option<(usize, bool, Option<bool>)>,
@@ -26,9 +23,6 @@ impl UniformListHostState {
             route,
             revision: None,
             count,
-            rows: HashMap::new(),
-            #[cfg(test)]
-            replaced: 0,
             scroll: gpui_kit::UniformListScrollHandle::new(),
             requested: None,
             observed: None,
@@ -232,12 +226,15 @@ fn wheel_for(
 }
 
 impl ViewTree {
-    pub(super) fn sync_uniform_list(&mut self, node: &wire::Node) {
+    pub(super) fn sync_uniform_list(
+        &mut self,
+        node: &wire::Node,
+        asked: Option<&wire::list::UniformListScrollRequest>,
+    ) {
         let wire::Node::UniformList {
             path,
             route,
             count,
-            scroll_request,
             revision,
             ..
         } = node
@@ -251,13 +248,12 @@ impl ViewTree {
         if state.route != *route {
             state.route = *route;
             state.revision = None;
-            state.rows.clear();
             state.requested = None;
             state.observed = None;
         }
         state.count = *count;
         let applied = state.revision.replace(*revision) == Some(*revision);
-        let Some(request) = scroll_request.filter(|_| !applied) else {
+        let Some(request) = asked.filter(|_| !applied) else {
             return;
         };
         let scroll = state.scroll.clone();
@@ -281,7 +277,6 @@ impl ViewTree {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        self.sync_uniform_list(node);
         let wire::Node::UniformList {
             id,
             path,
@@ -293,40 +288,22 @@ impl ViewTree {
             sizing,
             horizontal_sizing,
             y_flipped,
-            indices,
-            children,
+            scroll_request,
             ..
         } = node
         else {
             unreachable!()
         };
+        self.sync_uniform_list(node, scroll_request.as_ref());
         let count = *count;
-        let orders = self.row_orders(indices.iter().map(|index| *index as usize).zip(children));
+        let (level, listed) = (self.rows_level(), self.listed());
         let Some(state) = self.uniform_lists.get_mut(path) else {
             return div().into_any_element();
         };
         let measure_index = (*measure_index).min(count.saturating_sub(1));
-        let sent = indices.iter().zip(children);
-        for (&index, child) in sent.clone() {
-            let index = index as usize;
-            let changed = state.rows.get(&index).map(|row| &**row) != Some(child);
-            let replaces = index < count && changed;
-            if replaces {
-                state.rows.insert(index, std::rc::Rc::new(child.clone()));
-                #[cfg(test)]
-                {
-                    state.replaced += 1;
-                }
-            }
-        }
-        state
-            .rows
-            .retain(|index, _| sent.clone().any(|(&sent, _)| sent as usize == *index));
-
         let native_id = native_id(id);
         let scroll = state.scroll.clone();
 
-        let list_path = path.clone();
         let standing = self.standing();
         let weak = cx.entity().downgrade();
         let mut list =
@@ -335,41 +312,28 @@ impl ViewTree {
                 let end = range.end.min(count);
                 let range = start..end;
                 weak.update(app, |tree, cx| {
-                    let rows = tree
-                        .uniform_lists
-                        .get(&list_path)
-                        .map(|state| {
-                            range
-                                .clone()
-                                .map(|index| state.rows.get(&index).cloned())
-                                .collect::<Vec<_>>()
+                    let held = listed.tree(tree);
+                    let list = listed.in_it(&held);
+                    tree.drawn_in(&listed, |tree| {
+                        tree.standing_at(&standing, |tree| {
+                            let rows = range.clone().map(|index| {
+                                let row = list.and_then(|list| variable_list::row(list, index));
+                                let Some(row) = row else {
+                                    return div().h(px(PLACEHOLDER_HEIGHT)).into_any_element();
+                                };
+                                tree.next_row = Some((index + 1, count));
+                                let row =
+                                    tree.in_row(&level, index, |tree| tree.node(row, window, cx));
+                                div()
+                                    .w_full()
+                                    .flex()
+                                    .flex_col()
+                                    .child(row)
+                                    .into_any_element()
+                            });
+                            rows.collect()
                         })
-                        .unwrap_or_default();
-                    let parent = std::mem::replace(&mut tree.authored_path, list_path.clone());
-                    let elements = tree.standing_at(&standing, |tree| {
-                        range
-                            .clone()
-                            .zip(rows)
-                            .map(|(index, row)| {
-                                row.map(|row| {
-                                    tree.next_row = Some((index + 1, count));
-                                    let row = tree
-                                        .in_row(&orders, index, |tree| tree.node(&row, window, cx));
-                                    div()
-                                        .w_full()
-                                        .flex()
-                                        .flex_col()
-                                        .child(row)
-                                        .into_any_element()
-                                })
-                                .unwrap_or_else(|| {
-                                    div().h(px(PLACEHOLDER_HEIGHT)).into_any_element()
-                                })
-                            })
-                            .collect()
-                    });
-                    tree.authored_path = parent;
-                    elements
+                    })
                 })
                 .unwrap_or_else(|_| {
                     range
