@@ -5,7 +5,7 @@
 //! (the session empties the roster then); the badges come from each view's
 //! `Intent::Badge` (`Seats`), and go when the network is left.
 use super::{Session, SessionEvent};
-use crate::runtime::{Link, Network, ProgramList, RailRow, Roster};
+use crate::runtime::{Door, Link, Network, ProgramList, RailRow, Roster, Ships};
 use ducktape_locale::{Phrase, Tongue, Words, phrase};
 use futures::StreamExt as _;
 use futures::channel::mpsc::UnboundedReceiver;
@@ -54,6 +54,66 @@ impl ProgramList {
             ),
         })
     }
+}
+
+/// What a network's own row in Settings opens. The validators' view with no door of its own is the
+/// network's settings, its logo among them; a network from before that view has only its logo's page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NetworkPage {
+    Settings(&'static str),
+    Logo(&'static str),
+}
+
+impl NetworkPage {
+    pub fn program(self) -> &'static str {
+        match self {
+            Self::Settings(program) | Self::Logo(program) => program,
+        }
+    }
+
+    pub fn title(self, t: Tongue) -> Words {
+        match self {
+            Self::Settings(_) => t.says("Network settings", "네트워크 설정"),
+            Self::Logo(_) => t.says("Logo", "로고"),
+        }
+    }
+
+    pub fn holds(self, t: Tongue) -> Option<Words> {
+        match self {
+            Self::Settings(_) => None,
+            Self::Logo(_) => Some(t.says(
+                "The picture everyone on this network sees.",
+                "이 네트워크의 모두에게 보이는 그림입니다.",
+            )),
+        }
+    }
+
+    pub fn opens(self, t: Tongue) -> Words {
+        match self {
+            Self::Settings(_) => t.says("Open network settings", "네트워크 설정 열기"),
+            Self::Logo(_) => t.says("Open network logo", "네트워크 로고 열기"),
+        }
+    }
+}
+
+fn view_at<'a>(rows: &'a [RailRow], roles: &abi::Roles, role: &str) -> Option<&'a RailRow> {
+    let program = roles.bound(role).ok()?;
+    rows.iter()
+        .find(|row| row.program == program && row.ships == Ships::View)
+}
+
+fn network_page(rows: &[RailRow], roles: &abi::Roles) -> Option<NetworkPage> {
+    let validators = view_at(rows, roles, abi::role::VALIDATORS);
+    let settings = validators.filter(|row| row.door == Door::LinksOnly);
+    let logo = || view_at(rows, roles, "profile").map(|row| NetworkPage::Logo(row.program));
+    let settings = settings.map(|row| NetworkPage::Settings(row.program));
+    settings.or_else(logo)
+}
+
+fn computers_page(rows: &[RailRow], roles: &abi::Roles) -> Option<&'static str> {
+    let halo = view_at(rows, roles, abi::role::HALO);
+    let page = halo.or_else(|| view_at(rows, roles, abi::role::VALIDATORS));
+    page.map(|row| row.program)
 }
 
 pub struct Rail {
@@ -194,12 +254,12 @@ impl Rail {
         self.roster.runs(program)
     }
 
-    pub fn mark_provider(&self) -> Option<&'static str> {
-        let provider = self.roster.mark_provider()?;
-        self.rows
-            .iter()
-            .find(|row| row.program == provider && row.ships == crate::runtime::Ships::View)
-            .map(|row| row.program)
+    pub fn network_page(&self) -> Option<NetworkPage> {
+        network_page(&self.rows, &self.roster.roles()?)
+    }
+
+    pub fn computers_page(&self) -> Option<&'static str> {
+        computers_page(&self.rows, &self.roster.roles()?)
     }
 
     pub(super) fn slotted(&self) -> Option<&'static str> {
@@ -489,6 +549,62 @@ mod tests {
         }
     }
     use gpui_kit::{AppContext as _, TestAppContext};
+
+    fn view(program: &'static str, door: Door) -> RailRow {
+        RailRow {
+            program,
+            label: program.to_owned(),
+            icon: String::new(),
+            tint: Default::default(),
+            group: None,
+            description: String::new(),
+            note: None,
+            ships: Ships::View,
+            prep: crate::runtime::Prep::Settled,
+            door,
+        }
+    }
+
+    #[test]
+    fn a_networks_own_row_opens_its_settings_and_this_computer_opens_halos_view() {
+        let roles = abi::Roles::from_iter([
+            (abi::role::VALIDATORS, "valset"),
+            (abi::role::HALO, "halo"),
+            ("profile", "logos"),
+        ]);
+        let rows = [
+            view("valset", Door::LinksOnly),
+            view("halo", Door::Rail),
+            view("logos", Door::LinksOnly),
+        ];
+        let settings = Some(NetworkPage::Settings("valset"));
+        assert_eq!(network_page(&rows, &roles), settings);
+        assert_eq!(computers_page(&rows, &roles), Some("halo"));
+    }
+
+    #[test]
+    fn an_older_networks_own_row_opens_its_logo_and_this_computer_the_validators_view() {
+        let roles = abi::Roles::from_iter([
+            (abi::role::VALIDATORS, "valset"),
+            (abi::role::HALO, "halo"),
+            ("profile", "logos"),
+        ]);
+        let halo = RailRow {
+            ships: Ships::Nothing,
+            ..view("halo", Door::Rail)
+        };
+        let rows = [
+            view("valset", Door::Rail),
+            halo,
+            view("logos", Door::LinksOnly),
+        ];
+        assert_eq!(
+            network_page(&rows, &roles),
+            Some(NetworkPage::Logo("logos"))
+        );
+        assert_eq!(computers_page(&rows, &roles), Some("valset"));
+        assert_eq!(network_page(&rows[..2], &roles), None);
+    }
 
     fn named() -> Named<'static> {
         Named {

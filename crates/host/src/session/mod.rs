@@ -62,7 +62,7 @@ pub use notifications::{Cleared, Notifications, permission};
 pub use prefs::{
     DYNAMIC_TYPE_BODY, Prefs, TextSize, VIEW_MEMORY_REFUSED, text_scale, view_bytes_typed, view_mib,
 };
-pub use rail::{Opening, Rail};
+pub use rail::{NetworkPage, Opening, Rail};
 pub use screen::{AccountStep, Screen};
 pub use seats::{Place, Seats, SeatsEvent};
 pub use slice::{Derived, Observed, Reads, Slice, on_runtime, read_once, spawn_on_runtime};

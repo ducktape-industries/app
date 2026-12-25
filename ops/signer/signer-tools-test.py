@@ -676,6 +676,49 @@ class DucktapeMirror(unittest.TestCase):
         for value in SECRETS.values():
             self.assertNotIn(value, said(ran))
 
+    def built(self, platform, executes=7, **inputs):
+        named = {"DUCKTAPE_PUBLISHED": "https://downloads.test/ducktape/stable", **inputs}
+        (self.rig.inputs / platform / "source.json").write_text(json.dumps({"executes": executes, "inputs": named}))
+        return named
+
+    def test_the_release_names_the_one_source_its_platforms_were_built_from(self):
+        self.rig.ducktape_release()
+        for platform in DUCKTAPE_PLATFORMS:
+            named = self.built(platform, **({"DUCKTAPE_APPLE_TOOLS": "sdk 27.2"} if platform.startswith("macos") else {}))
+        repository = "duck://net/forge/core"
+        ran = self.rig.run("ducktape-mirror.sh", SIGNER_ENV_SOURCE=repository, STUB_BUCKET_RELEASE=json.dumps({"time": 1792499999, "source": "older"}))
+        self.assertEqual(ran.returncode, 0, said(ran))
+        release = json.loads(Path(self.uploads()[-1]["argv"][2]).read_text())
+        self.assertEqual(release["source"], {"repository": repository, "inputs": named, "executes": 7})
+
+    def test_a_core_that_says_no_source_keeps_none_of_the_core_before(self):
+        self.rig.ducktape_release()
+        ran = self.rig.run("ducktape-mirror.sh", STUB_BUCKET_RELEASE=json.dumps({"time": 1792499999, "source": "older"}))
+        self.assertEqual(ran.returncode, 0, said(ran))
+        self.assertNotIn("source", json.loads(Path(self.uploads()[-1]["argv"][2]).read_text()))
+
+    def test_a_source_that_is_not_one_and_whole_is_refused(self):
+        self.rig.ducktape_release()
+        repository = "duck://net/forge/core"
+        first, *rest = DUCKTAPE_PLATFORMS
+
+        def refused(words, source=repository):
+            ran = self.rig.run("ducktape-mirror.sh", SIGNER_ENV_SOURCE=source)
+            self.assertNotEqual(ran.returncode, 0)
+            self.assertIn(words, ran.stderr)
+            self.assertEqual(self.rig.entries("aws"), [])
+
+        refused("come together")
+        self.built(first)
+        refused("come together")
+        for platform in rest:
+            self.built(platform)
+        refused("come together", source="")
+        self.built(rest[-1], DUCKTAPE_PUBLISHED="https://elsewhere")
+        refused("other DUCKTAPE_PUBLISHED")
+        self.built(rest[-1], executes=8)
+        refused("other rules")
+
     def test_a_release_the_key_does_not_sign_leaves_the_bucket_as_it_was(self):
         self.rig.ducktape_release()
         ran = self.rig.run("ducktape-mirror.sh", STUB_SIGNS_NO_NODE_RELEASE="1")

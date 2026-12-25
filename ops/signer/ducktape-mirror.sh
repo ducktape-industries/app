@@ -16,10 +16,10 @@ mirror=$DOWNLOADS/$folder
 platforms=(linux-x86_64 linux-aarch64 macos-aarch64)
 staged="$(dirname "$out")/mirrored"
 mkdir -p "$staged" "$out"
-python3 - "$inputs" "$staged" "$mirror" "${platforms[@]}" <<'PY'
+python3 - "$inputs" "$staged" "$mirror" "${SIGNER_ENV_SOURCE:-}" "${platforms[@]}" <<'PY'
 import hashlib, json, shutil, sys
 from pathlib import Path
-inputs, staged, mirror, platforms = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3], sys.argv[4:]
+inputs, staged, mirror, repository, platforms = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3], sys.argv[4], sys.argv[5:]
 def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 def kept_as(binary):
@@ -58,6 +58,17 @@ for platform in platforms:
             shutil.copy(inputs / platform / file, staged / file)
             handed["binaries"].append(file)
 handed["listed"] = {"binaries": binaries, "halo": halos, "found": founds}
+built = {platform: inputs / platform / "source.json" for platform in platforms}
+built = {platform: json.loads(path.read_text()) for platform, path in built.items() if path.is_file()}
+if built or repository:
+    if not repository or len(built) < len(platforms):
+        sys.exit("ducktape-mirror: the core's repository (SOURCE) and every platform's source.json come together or not at all")
+    source = {"repository": repository, "inputs": {}, "executes": built[platforms[0]]["executes"]}
+    for platform, made in built.items():
+        apart = [name for name, value in made["inputs"].items() if source["inputs"].setdefault(name, value) != value]
+        if apart or made["executes"] != source["executes"]:
+            sys.exit(f"ducktape-mirror: {platform} was built of other {', '.join(apart) or 'rules'} than the platforms before it")
+    handed["listed"]["source"] = source
 (staged / "handed.json").write_text(json.dumps(handed))
 PY
 repo=$(cd "$here/../.." && pwd -P)
@@ -119,6 +130,7 @@ if min(pack) >= 0 and max(pack) > 0:
     merged.update({key: record[key] for key in ("pack", *made_from, *made_from.values())})
     order += handed["pack"]
 if min(node) >= 0 and max(node) > 0:
+    merged.pop("source", None)
     merged.update({key: record[key] for key in ("commit", "time", "app", "app_time")})
     merged.update(handed["listed"])
     order += handed["binaries"]

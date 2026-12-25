@@ -684,6 +684,16 @@ phone or in a browser. That halo serves at the same port at every start, the one
 the app names no port of its own. `host.methods` advertises the method. A node's own key, which
 `chain.status` carries, is not its halo's.
 
+## What an offered core is built from
+
+The optional `chain.core_source` method answers what the core `chain.core` offers was built from:
+the repository, the commit, the build inputs and the newest protocol version it executes, as the bytes a
+vote for that core carries (`abi::protocol::Source`). The host asks the connected node's
+`/v1/core/source`, which reads the release the node follows. The answer is `None` where that release
+names no source, and `unknown_request` from a node older than the route. The two methods are separate
+reads, so a release may land between them: a vote takes the source only where its commit is the offer's. `host.methods` advertises
+the method.
+
 ## Traffic observations
 
 The optional `chain.traffic` method in the existing Chain capability posts a

@@ -253,7 +253,7 @@ impl ChromeSources {
                     connected_rpc: session.connected_rpc.clone(),
                     networks: networks_of(reads.read(&self.known).get(), session),
                     chain: reads.read(&self.chain).clone(),
-                    view: self.role_view(abi::role::VALIDATORS, reads),
+                    view: reads.read(&self.rail).computers_page(),
                 }))
             }
             Overlay::Menu(Popover::Account) => {

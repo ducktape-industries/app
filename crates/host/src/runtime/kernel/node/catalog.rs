@@ -82,6 +82,17 @@ pub(in crate::runtime::kernel) fn core(node: Node, _: Vec<u8>) -> Answered {
     })
 }
 
+pub(in crate::runtime::kernel) fn core_source(node: Node, _: Vec<u8>) -> Answered {
+    Box::pin(async move {
+        let source = node.client.core_source().await;
+        let source = source
+            .map_err(|error| unknown_to("This node does not say where its core is from.", error))?
+            .source;
+        let source = source.map(|source| source.bytes().to_vec());
+        Ok(methods::ChainCoreSource::encode_reply(&source))
+    })
+}
+
 /// The blobs of an `op.put` of what the node offers, `None` for a put of the view's own.
 pub(super) fn offered_in(
     put: &methods::PutBlobs,

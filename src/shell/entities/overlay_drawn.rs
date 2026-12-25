@@ -11,7 +11,8 @@ use crate::runtime::{RailRow, Ships};
 use ducktape_host::locale::{Phrase, Words};
 use ducktape_host::runtime::devices::{Allowed, allowed_on};
 use ducktape_host::session::{
-    AccountState, Derived, KnownNetwork, KnownState, Reads, Standing, TeardownState, networks_of,
+    AccountState, Derived, KnownNetwork, KnownState, NetworkPage, Reads, Standing, TeardownState,
+    networks_of,
 };
 use gpui_kit::{App, AppContext as _, Entity, WeakEntity};
 
@@ -52,7 +53,7 @@ pub(crate) enum DialogShown {
 pub(crate) struct NetworksShown {
     pub(crate) networks: Vec<KnownNetwork>,
     pub(crate) name: String,
-    pub(crate) logo: Option<&'static str>,
+    pub(crate) page: Option<NetworkPage>,
     pub(crate) teardown: TeardownState,
     pub(crate) halo: ducktape_host::session::HaloState,
     pub(crate) halo_on: bool,
@@ -180,7 +181,7 @@ impl OverlaySources {
                 DialogShown::Networks(Box::new(NetworksShown {
                     networks: networks_of(known, session),
                     name: session.network.clone(),
-                    logo: reads.read(&self.rail).mark_provider(),
+                    page: reads.read(&self.rail).network_page(),
                     teardown: reads.read(&self.teardown).get().clone(),
                     halo: reads.read(&self.halo).get().clone(),
                     halo_on: known.halo_on(&session.chain),

@@ -135,7 +135,12 @@ impl Net {
     }
 
     pub(crate) async fn get(&self, url: &str) -> Result<Answer> {
-        self.sent(url, |client, url| client.get(url)).await
+        self.get_with(url, &[]).await
+    }
+
+    pub(crate) async fn get_with(&self, url: &str, headers: &[(String, String)]) -> Result<Answer> {
+        self.sent(url, |client, url| carrying(client.get(url), headers))
+            .await
     }
 
     pub(crate) async fn post(&self, url: &str, body: Vec<u8>) -> Result<Answer> {
@@ -149,11 +154,7 @@ impl Net {
         body: Vec<u8>,
     ) -> Result<Answer> {
         self.sent(url, |client, url| {
-            let mut request = client.post(url);
-            for (name, value) in headers {
-                request = request.header(name.as_str(), value.as_str());
-            }
-            request.body(body)
+            carrying(client.post(url), headers).body(body)
         })
         .await
     }
@@ -597,6 +598,15 @@ impl Way {
         let answer = self.client.request(request).await.map_err(way_failed)?;
         Ok(reqwest::Response::from(answer.map(reqwest::Body::wrap)))
     }
+}
+
+fn carrying(
+    request: reqwest::RequestBuilder,
+    headers: &[(String, String)],
+) -> reqwest::RequestBuilder {
+    headers.iter().fold(request, |request, (name, value)| {
+        request.header(name.as_str(), value.as_str())
+    })
 }
 
 fn way_failed(error: hyper_util::client::legacy::Error) -> Error {

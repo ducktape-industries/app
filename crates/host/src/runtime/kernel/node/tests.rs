@@ -935,6 +935,9 @@ async fn serve_put(mut stream: tokio::net::TcpStream, mut put: Put) {
                 }],
             })
         }
+        noded::route::CORE_SOURCE => abi::encode(&noded::CoreSource {
+            source: Some(built_from().into()),
+        }),
         // block 8 carried the uploaded frame, and only that one
         noded::route::TX => {
             let ask: noded::TxAsk = abi::decode(&body).unwrap();
@@ -1094,6 +1097,24 @@ async fn a_put_answers_each_framed_blobs_sha256_once_the_bundle_is_held() {
         framed.concat(),
         "each blob framed, in order"
     );
+}
+
+fn built_from() -> abi::protocol::Source {
+    abi::protocol::Source {
+        repository: "duck://net/forge/core".into(),
+        commit: abi::BlobId::Sha1([7; 20]),
+        inputs: Vec::new(),
+        executes: 7,
+    }
+}
+
+#[tokio::test]
+async fn a_view_gets_the_source_of_the_offered_core_as_the_bytes_its_vote_carries() {
+    use view_wire::methods::Method as _;
+    let fake = put_node(bundle_five());
+    let answer = catalog::core_source(fake.node.clone(), Vec::new()).await;
+    let source = methods::ChainCoreSource::decode_reply(&answer.unwrap()).unwrap();
+    assert_eq!(source, Some(abi::encode(&built_from())));
 }
 
 fn offered(kind: &str, blob: &str, len: u64) -> methods::NewBlob {

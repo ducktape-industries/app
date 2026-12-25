@@ -797,6 +797,13 @@ impl Client {
         }
     }
 
+    pub async fn core_source(&self) -> Result<wire::CoreSource> {
+        self.read(route::CORE_SOURCE, |url, pass| async move {
+            answered(self.http.get_with(&url, &carrying(pass))).await
+        })
+        .await
+    }
+
     pub async fn pack(&self, asked: &wire::CatalogAsk) -> Result<wire::PackPage> {
         self.read_post(route::PACK, asked).await
     }

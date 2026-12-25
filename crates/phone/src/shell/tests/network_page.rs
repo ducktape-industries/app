@@ -1,9 +1,9 @@
 //! Settings' Networks and a network's page, each reached by its press: where a row leads, where a switch stands and
 //! why it did not land, a node's menu, and what forgetting leaves.
 use super::*;
-use ducktape_host::backend::{NodeStatus, RecentEndpoint};
-use ducktape_host::session::tests::{source, status};
-use ducktape_host::session::{Chain, Direct, SessionState, StatusSource};
+use ducktape_host::backend::RecentEndpoint;
+use ducktape_host::session::tests::source;
+use ducktape_host::session::{Direct, SessionState, StatusSource};
 use futures::FutureExt as _;
 use join::tests::until;
 use noded_client::wire::{HaloDoor, OnRouter};
@@ -17,6 +17,8 @@ const OTHER_NORTH_ROW: &str = "network/node/http://127.0.0.1:2";
 const SOUTHS: &str = "account/network/0";
 const NORTHS: &str = "account/network/1";
 const NODES: &str = "phone-network-page-nodes";
+const VOTES: &str = "phone-network-page-votes";
+const LOGO: &str = "phone-network-page-logo";
 
 fn on_north(cx: &mut TestAppContext) -> (Entity<Root>, Shared, &mut VisualTestContext) {
     let (root, _, cx) = phone(cx);
@@ -278,26 +280,47 @@ fn a_node_not_in_use_is_switched_to_or_forgotten_from_its_menu(cx: &mut TestAppC
     assert_eq!(sheet_up(&root, cx).0, None, "a menu on the node in use");
 }
 
-#[gpui_kit::test]
-fn the_node_in_use_opens_the_view_of_the_validators_role(cx: &mut TestAppContext) {
-    let (root, shared, cx) = on_north(cx);
-    let roles = abi::Roles::declared([(abi::role::VALIDATORS, NODES)]).unwrap();
-    let node = NodeStatus { roles, ..status(1) };
-    shared.chain.update(cx, |chain, cx| {
-        let answered = Chain {
-            node: Some(node),
-            ..Chain::default()
-        };
-        chain.set(answered, cx)
-    });
-    ducktape_host::runtime::seat_listed_for_test(&shared.net.network, NODES, "Nodes", false);
-    shared
-        .rail
-        .update(cx, |rail, cx| rail.read_off(Roster::listing(&[NODES]), cx));
+fn runs(roles: &[(&str, &'static str)], shared: &Shared, cx: &mut VisualTestContext) {
+    let programs: Vec<&'static str> = roles.iter().map(|(_, program)| *program).collect();
+    for program in &programs {
+        ducktape_host::runtime::seat_listed_for_test(&shared.net.network, program, program, false);
+    }
+    let bound = abi::Roles::declared(roles.iter().copied()).unwrap();
+    shared.net.network.roster().bind(Some(bound));
+    let listed = Roster::listing(&programs);
+    shared.rail.update(cx, |rail, cx| rail.read_off(listed, cx));
     run_out(cx);
+}
+
+#[gpui_kit::test]
+fn the_node_in_use_opens_the_view_about_its_computers(cx: &mut TestAppContext) {
+    let (root, shared, cx) = on_north(cx);
+    let halo = [(abi::role::VALIDATORS, VOTES), (abi::role::HALO, NODES)];
+    runs(&halo, &shared, cx);
     click(NORTHS, cx);
     click(NORTH_ROW, cx);
     assert!(matches!(page(&root, cx), Page::Program(NODES, _)));
+}
+
+#[gpui_kit::test]
+fn the_node_in_use_opens_the_validators_view_where_no_other_is_about_its_computers(
+    cx: &mut TestAppContext,
+) {
+    let (root, shared, cx) = on_north(cx);
+    runs(&[(abi::role::VALIDATORS, VOTES)], &shared, cx);
+    click(NORTHS, cx);
+    click(NORTH_ROW, cx);
+    assert!(matches!(page(&root, cx), Page::Program(VOTES, _)));
+}
+
+#[gpui_kit::test]
+fn a_networks_page_opens_what_the_whole_network_agrees_on(cx: &mut TestAppContext) {
+    let (root, shared, cx) = on_north(cx);
+    click(NORTHS, cx);
+    assert!(!drawn("network/settings", cx), "nothing it runs shows any");
+    runs(&[("profile", LOGO)], &shared, cx);
+    click("network/settings", cx);
+    assert!(matches!(page(&root, cx), Page::Program(LOGO, _)));
 }
 
 #[gpui_kit::test]

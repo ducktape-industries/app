@@ -62,7 +62,11 @@ impl Net {
     }
 
     pub(crate) async fn get(&self, url: &str) -> Result<Answer> {
-        self.send(url, "GET", None, &[], false).await
+        self.get_with(url, &[]).await
+    }
+
+    pub(crate) async fn get_with(&self, url: &str, headers: &[(String, String)]) -> Result<Answer> {
+        self.send(url, "GET", None, headers, false).await
     }
 
     pub(crate) async fn post(&self, url: &str, body: Vec<u8>) -> Result<Answer> {

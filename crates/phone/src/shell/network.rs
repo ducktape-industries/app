@@ -1,4 +1,4 @@
-//! One network's page over the Settings tab: going to it, its logo and nodes, what this phone checks on it, and
+//! One network's page over the Settings tab: going to it, its settings and nodes, what this phone checks on it, and
 //! forgetting it, with the sheets a node's menu and forgetting open. A page and a sheet name their network by `key`.
 
 use super::drawn::AccountDrawn;
@@ -11,7 +11,7 @@ use ducktape_host::haptics;
 use ducktape_host::locale::{Phrase, Tongue, Words};
 use ducktape_host::runtime::intern;
 use ducktape_host::session::{
-    Direct, KnownNetwork, Link, NetworkAction, SessionState, networks_of,
+    Direct, KnownNetwork, Link, NetworkAction, NetworkPage, SessionState, networks_of,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -165,10 +165,10 @@ impl Root {
         let t = Tongue::of(cx);
         let drawn = self.drawn.account(cx);
         let going = Going::on(&network, &drawn.networks, self.unreached.as_ref());
-        let provider = self.shared.rail.read(cx).mark_provider();
-        let logo = provider
+        let settings = self.shared.rail.read(cx).network_page();
+        let settings = settings
             .filter(|_| network.current())
-            .map(|program| logo(program, palette, cx));
+            .map(|page| settings_row(page, palette, cx));
         let body = div()
             .id("network")
             .flex_1()
@@ -178,7 +178,7 @@ impl Root {
             .children(switch(&network, &going, palette, cx))
             .child(div().h(px(1.)).bg(palette.border()))
             .children(notifications::whole(&network, palette, cx))
-            .children(logo)
+            .children(settings)
             .children(network.verifying.map(|on| verify(on, palette, cx)))
             .child(about::section(t.says("Nodes", "노드"), None, palette))
             .children(self.nodes(&network, drawn, &going, palette, cx))
@@ -202,7 +202,7 @@ impl Root {
         palette: Palette,
         cx: &Context<Self>,
     ) -> Vec<Stateful<Div>> {
-        let view = drawn.view_of(abi::role::VALIDATORS, self.drawn.rows(cx));
+        let view = self.shared.rail.read(cx).computers_page();
         let rows = |node: &ducktape_host::backend::RecentEndpoint| {
             let url = intern(&node.url);
             let in_use = network.in_hand.as_deref() == Some(url);
@@ -370,23 +370,17 @@ fn unreached(why: &Phrase, palette: Palette, t: Tongue) -> Div {
     look::text(look::CAPTION, FontWeight::NORMAL, palette.danger()).child(alert)
 }
 
-fn logo(program: &'static str, palette: Palette, cx: &Context<Root>) -> Stateful<Div> {
+fn settings_row(page: NetworkPage, palette: Palette, cx: &Context<Root>) -> Stateful<Div> {
     let t = Tongue::of(cx);
-    let title = t.says("Logo", "로고");
-    let said = t.says(
-        "The picture everyone on this network sees.",
-        "이 네트워크의 모두에게 보이는 그림입니다.",
-    );
-    let said = Some(account::caption(said, palette));
-    let row = account::row(
-        "network/logo",
-        "icons/image.svg",
-        title.clone(),
-        said,
-        palette,
-    );
+    let title = page.title(t);
+    let holds = page.holds(t).map(|holds| account::caption(holds, palette));
+    let icon = match page {
+        NetworkPage::Settings(_) => "icons/sliders-horizontal.svg",
+        NetworkPage::Logo(_) => "icons/image.svg",
+    };
+    let row = account::row("network/settings", icon, title.clone(), holds, palette);
     account::opens(row, title, palette).on_click(cx.listener(move |root, _, _, cx| {
-        root.open(program, cx);
+        root.open(page.program(), cx);
     }))
 }
 

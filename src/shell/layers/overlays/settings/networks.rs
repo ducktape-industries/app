@@ -161,21 +161,18 @@ impl OverlayLayer {
             .child(mark(network, ink))
             .child(titled(network.label(), network.current(), 20., 600, ink, t).flex_1())
             .children(buttons);
-        let logo = network
+        let settings = network
             .current()
-            .then_some(states.logo)
+            .then_some(states.page)
             .flatten()
-            .map(|program| {
+            .map(|page| {
                 let net = self.net.clone();
                 let windows = acts.windows.clone();
                 let hover = ink.surface;
                 div().child(crate::a11y::keyboard(
                     div()
-                        .id("settings/network/logo")
-                        .control(
-                            Role::Button,
-                            t.says("Open network logo", "네트워크 로고 열기"),
-                        )
+                        .id("settings/network/page")
+                        .control(Role::Button, page.opens(t))
                         .cursor_pointer()
                         .flex()
                         .items_center()
@@ -184,13 +181,22 @@ impl OverlayLayer {
                         .border_color(ink.line)
                         .hover(move |style| style.bg(hover))
                         .child(
-                            sans(500, design::type_scale::BODY as f32)
+                            div()
                                 .flex_1()
-                                .child(t.says("Logo", "로고")),
+                                .child(
+                                    sans(500, design::type_scale::BODY as f32).child(page.title(t)),
+                                )
+                                .children(page.holds(t).map(|holds| {
+                                    sans(400, design::type_scale::SECONDARY as f32)
+                                        .text_color(ink.muted)
+                                        .child(holds)
+                                })),
                         )
                         .child(sans(400, 18.).text_color(ink.muted).child("›"))
                         .on_click(move |_, _, cx| {
-                            windows.update(cx, |windows, cx| windows.select_view(program, &net, cx))
+                            windows.update(cx, |windows, cx| {
+                                windows.select_view(page.program(), &net, cx)
+                            })
                         }),
                     ink.ink,
                 ))
@@ -227,7 +233,7 @@ impl OverlayLayer {
         let leave = self.leave(network, states, ink, t);
         [div().child(back), head]
             .into_iter()
-            .chain(logo)
+            .chain(settings)
             .chain([nodes])
             .chain(here)
             .chain(checking)

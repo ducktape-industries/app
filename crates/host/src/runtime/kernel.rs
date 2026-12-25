@@ -399,6 +399,13 @@ pub(super) fn answer(
         (Capability::Chain, "core") => {
             spawn_asked(view, id, payload, node::core, "host_call.chain.core")
         }
+        (Capability::Chain, "core_source") => spawn_asked(
+            view,
+            id,
+            payload,
+            node::core_source,
+            "host_call.chain.core_source",
+        ),
         (Capability::Chain, "packed") => {
             spawn_asked(view, id, payload, node::pack, "host_call.chain.packed")
         }
