@@ -1,5 +1,5 @@
 use gpui_scheduler::Instant;
-use std::{num::NonZeroUsize, rc::Rc, time::Duration};
+use std::{cell::Cell, num::NonZeroUsize, rc::Rc, time::Duration};
 
 use crate::{
     AnyElement, App, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement,
@@ -121,7 +121,7 @@ pub trait AnimationExt {
             element: Some(self),
             animator: Box::new(move |this, _, value| animator(this, value)),
             animations: smallvec::smallvec![animation],
-            restart_key: None,
+            clock: None,
         }
     }
 
@@ -140,7 +140,7 @@ pub trait AnimationExt {
             element: Some(self),
             animator: Box::new(animator),
             animations: animations.into(),
-            restart_key: None,
+            clock: None,
         }
     }
 
@@ -191,7 +191,20 @@ pub struct AnimationElement<E> {
     element: Option<E>,
     animations: SmallVec<[Animation; 1]>,
     animator: Box<dyn Fn(E, usize, f32) -> E + 'static>,
-    restart_key: Option<u64>,
+    clock: Option<AnimationClock>,
+}
+
+/// How far a chain of animations has come: when the one that plays began, and which it is. It
+/// begins as it is first drawn. Whoever plays a chain keeps its clock
+/// (see [`AnimationElement::on_clock`]), so the chain plays once however often the window forgets
+/// what it knew of the element.
+#[derive(Clone, Default)]
+pub struct AnimationClock(Rc<Cell<Option<(Instant, usize)>>>);
+
+impl AnimationClock {
+    fn is(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
 }
 
 /// A GPUI element driven by a stateful spring.
@@ -236,9 +249,11 @@ impl<E: ParentElement> ParentElement for AnimationElement<E> {
 }
 
 impl<E> AnimationElement<E> {
-    /// Plays the animation again from its start whenever `key` differs from the one it last played under, keeping the element's id and its state.
-    pub fn restarting_on(mut self, key: u64) -> AnimationElement<E> {
-        self.restart_key = Some(key);
+    /// Plays the chain on a clock its owner keeps, in place of one the window keeps for as long as
+    /// the element is drawn at one path. On another clock it plays from its start, keeping the
+    /// element's id and the state of what is in it.
+    pub fn on_clock(mut self, clock: &AnimationClock) -> AnimationElement<E> {
+        self.clock = Some(clock.clone());
         self
     }
 
@@ -251,9 +266,7 @@ impl<E> AnimationElement<E> {
 }
 
 struct AnimationState {
-    start: Instant,
-    animation_ix: usize,
-    restart_key: Option<u64>,
+    clock: AnimationClock,
     /// The re-render scheduled for the next step (see [`Animation::with_steps`])
     /// or capped frame (see [`Animation::with_max_fps`]), and when it is due.
     wake: Option<(Instant, Task<()>)>,
@@ -456,26 +469,20 @@ impl<E: IntoElement + 'static> Element for AnimationElement<E> {
         window.with_element_state(global_id.unwrap(), |state, window| {
             let now = cx.background_executor().now();
             let mut state = state.unwrap_or_else(|| AnimationState {
-                start: now,
-                animation_ix: 0,
-                restart_key: self.restart_key,
+                clock: AnimationClock::default(),
                 wake: None,
             });
-            let restarts = state.restart_key != self.restart_key;
-            if restarts {
-                state.start = now;
-                state.animation_ix = 0;
-                state.restart_key = self.restart_key;
-                state.wake = None;
+            if let Some(clock) = self.clock.take().filter(|clock| !clock.is(&state.clock)) {
+                state = AnimationState { clock, wake: None };
             }
+            let (mut start, mut come_to) = state.clock.0.get().unwrap_or((now, 0));
             let plays = match cx.reduce_motion() {
-                true => (state.animation_ix..self.animations.len())
+                true => (come_to..self.animations.len())
                     .find(|animation_ix| self.animations[*animation_ix].essential),
-                false => Some(state.animation_ix),
+                false => Some(come_to),
             };
-            if let Some(skipped_to) = plays.filter(|plays| *plays != state.animation_ix) {
-                state.start = now;
-                state.animation_ix = skipped_to;
+            if let Some(skipped_to) = plays.filter(|plays| *plays != come_to) {
+                (start, come_to) = (now, skipped_to);
                 state.wake = None;
             }
             let (animation_ix, delta, done, next_step) = if plays.is_none() {
@@ -488,8 +495,8 @@ impl<E: IntoElement + 'static> Element for AnimationElement<E> {
                 (animation_ix, delta, true, None)
             } else {
                 // The chain can be shorter than on the render that handed off to this index.
-                state.animation_ix = state.animation_ix.min(self.animations.len() - 1);
-                let animation_ix = state.animation_ix;
+                come_to = come_to.min(self.animations.len() - 1);
+                let animation_ix = come_to;
                 let duration = self.animations[animation_ix].duration;
                 let takes_no_time = duration.is_zero();
 
@@ -498,7 +505,7 @@ impl<E: IntoElement + 'static> Element for AnimationElement<E> {
                     // Reduce modulo the duration before f32 conversion, which loses sub-second precision at scale.
                     Duration::from_nanos((elapsed.as_nanos() % duration.as_nanos()) as u64)
                 } else {
-                    now - state.start
+                    now - start
                 };
                 let mut delta = if takes_no_time {
                     1.0
@@ -528,8 +535,7 @@ impl<E: IntoElement + 'static> Element for AnimationElement<E> {
                         if animation_ix >= self.animations.len() - 1 {
                             done = true;
                         } else {
-                            state.start = now;
-                            state.animation_ix += 1;
+                            (start, come_to) = (now, come_to + 1);
                             state.wake = None;
                         }
                         delta = 1.0;
@@ -539,6 +545,7 @@ impl<E: IntoElement + 'static> Element for AnimationElement<E> {
                 }
                 (animation_ix, delta, done, next_step)
             };
+            state.clock.0.set(Some((start, come_to)));
             let delta = (self.animations[animation_ix].easing)(delta);
 
             debug_assert!(delta.is_finite(), "animated value should be finite");
@@ -552,7 +559,7 @@ impl<E: IntoElement + 'static> Element for AnimationElement<E> {
                 // A hand-off requests the next frame, so the next animation's cap counts from its
                 // first render, as it does after mounting. A stepped animation has no cap.
                 let animation = &self.animations[animation_ix];
-                let handed_off = state.animation_ix != animation_ix;
+                let handed_off = come_to != animation_ix;
                 match animation.max_fps.filter(|_| animation.steps.is_none()) {
                     Some(max_fps) if max_fps.is_finite() && max_fps > 0.0 && !handed_off => {
                         state.render_at(now + Duration::from_secs_f32(1.0 / max_fps), window, cx)

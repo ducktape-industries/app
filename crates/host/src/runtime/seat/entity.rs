@@ -247,6 +247,7 @@ pub struct Seat {
     min_width: f32,
     fills: bool,
     standin: Option<Standin>,
+    waits: gpui_kit::AnimationClock,
     notice: Notice,
     ticket: Option<super::report::Ticket>,
     _replies: Option<gpui_kit::Task<()>>,
@@ -365,6 +366,7 @@ impl Seat {
             min_width: 0.,
             fills: false,
             standin: None,
+            waits: Default::default(),
             notice,
             ticket: None,
             _replies: None,
@@ -426,6 +428,11 @@ impl Seat {
 
     pub fn standin(&self) -> Option<&Standin> {
         self.standin.as_ref()
+    }
+
+    /// The clock of the wait that stands in for the view, from its first stage to its last.
+    pub(super) fn waits(&self) -> &gpui_kit::AnimationClock {
+        &self.waits
     }
 
     pub fn notice(&self) -> &Notice {
@@ -1935,6 +1942,10 @@ impl Seat {
                 tree.release_media(cx);
                 tree.back_answered(cx);
             });
+        }
+        let loads = |standin: Option<&Standin>| standin.is_some_and(|standin| standin.loading);
+        if loads(Some(&standin)) & !loads(self.standin.as_ref()) {
+            self.waits = Default::default();
         }
         if self.standin.as_ref() != Some(&standin) {
             self.ticket = standin.report.as_ref().map(|diagnostics| {

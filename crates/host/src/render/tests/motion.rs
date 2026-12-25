@@ -1384,7 +1384,10 @@ fn cards(native: &mut gpui_kit::VisualTestContext) -> Vec<[f32; 4]> {
 }
 
 /// Each box of `colour` as it is seen, in the order it is painted: where, and how wide and high.
-fn seen(native: &mut gpui_kit::VisualTestContext, colour: gpui_kit::Hsla) -> Vec<[f32; 4]> {
+pub(super) fn seen(
+    native: &mut gpui_kit::VisualTestContext,
+    colour: gpui_kit::Hsla,
+) -> Vec<[f32; 4]> {
     native.update(crate::render::refresh_and_draw);
     shown(native, colour)
 }
@@ -1499,32 +1502,11 @@ fn a_node_that_only_goes_by_its_name_moves_with_what_holds_it(cx: &mut gpui_kit:
 fn a_node_that_goes_over_all_is_cut_by_what_holds_it_only_once_it_has_come(
     cx: &mut gpui_kit::TestAppContext,
 ) {
-    let card = || {
-        let motion = wire::Motion {
-            moves: Some(wire::Moves {
-                above: true,
-                ..goes(Some("face"))
-            }),
-            ..Default::default()
-        };
-        let look = div().w(px(40.)).h(px(40.)).bg(red());
-        moving("card", look, motion, Vec::new())
-    };
-    let tiles = |held: [Option<wire::Node>; 2]| {
-        let tile = |(at, card): (usize, Option<wire::Node>)| {
-            let mut look = div().w(px(40.)).h(px(30.)).flex_none().overflow_hidden();
-            container_with_style(&format!("tile-{at}"), look.style().clone(), card)
-        };
-        container("root", held.into_iter().enumerate().map(tile))
-    };
     cx.update(gpui_kit::init);
-    let window = cx.open_window(size(px(300.), px(400.)), |_, _| {
-        ViewTree::new(tiles([Some(card()), None]))
-    });
+    let window = cx.open_window(size(px(300.), px(400.)), |_, _| ViewTree::new(tiles(0)));
     let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
     assert_eq!(cards(&mut native), [[0., 0., 40., 30.]]);
-    let there = tiles([None, Some(card())]);
-    cx.update(|cx| window.update(cx, |held, _, cx| held.replace(there, &[], cx)))
+    cx.update(|cx| window.update(cx, |held, _, cx| held.replace(tiles(1), &[], cx)))
         .unwrap();
     assert_eq!(cards(&mut native), [[0., 0., 40., 40.]]);
     frames(&mut native, 12);
@@ -2002,4 +1984,152 @@ fn under_reduce_motion_a_named_node_is_out_of_sight_and_back_at_once(
     assert!(cards(&mut rows.native).is_empty());
     rows.takes(face_in(0, 0), cx);
     assert_eq!(rows.card(), began);
+}
+
+/// A red card that goes to another place over everything its tree draws.
+pub(super) fn flying_card() -> wire::Node {
+    let motion = wire::Motion {
+        moves: Some(wire::Moves {
+            above: true,
+            ..goes(Some("face"))
+        }),
+        ..Default::default()
+    };
+    let look = div().w(px(40.)).h(px(40.)).bg(red());
+    moving("card", look, motion, Vec::new())
+}
+
+/// Two tiles that cut what they hold, the card in the one `held`.
+fn tiles(held: usize) -> wire::Node {
+    let tile = |at: usize| {
+        let mut look = div().w(px(40.)).h(px(30.)).flex_none().overflow_hidden();
+        let card = (at == held).then(flying_card);
+        container_with_style(&format!("tile-{at}"), look.style().clone(), card)
+    };
+    container("root", (0..2).map(tile))
+}
+
+/// The tree of tiles in a pane that goes by the name of its place, and is covered where it has none.
+struct Shelf {
+    tree: gpui_kit::Entity<ViewTree>,
+    place: Option<&'static str>,
+}
+
+impl gpui_kit::Render for Shelf {
+    fn render(
+        &mut self,
+        _: &mut gpui_kit::Window,
+        _: &mut gpui_kit::Context<Self>,
+    ) -> impl gpui_kit::IntoElement {
+        let pane = |place| div().id(place).size_full().child(self.tree.clone());
+        div().size_full().children(self.place.map(pane))
+    }
+}
+
+struct Flown {
+    shelf: gpui_kit::Entity<Shelf>,
+    native: gpui_kit::VisualTestContext,
+}
+
+impl Flown {
+    /// The card a moment after it set off for its other tile, `frames` drawn since.
+    fn after(count: usize, cx: &mut gpui_kit::TestAppContext) -> Self {
+        cx.update(gpui_kit::init);
+        let window = cx.open_window(size(px(300.), px(400.)), |_, cx| Shelf {
+            tree: cx.new(|_| ViewTree::new(tiles(0))),
+            place: Some("first"),
+        });
+        let shelf = window.root(cx).unwrap();
+        let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        assert_eq!(cards(&mut native), [[0., 0., 40., 30.]]);
+        let tree = shelf.read_with(&native, |shelf, _| shelf.tree.clone());
+        tree.update(&mut native, |tree, cx| tree.replace(tiles(1), &[], cx));
+        assert_eq!(cards(&mut native), [[0., 0., 40., 40.]]);
+        frames(&mut native, count);
+        Self { shelf, native }
+    }
+
+    fn stands(&mut self, place: Option<&'static str>) -> Vec<[f32; 4]> {
+        self.shelf.update(&mut self.native, |shelf, cx| {
+            shelf.place = place;
+            cx.notify();
+        });
+        cards(&mut self.native)
+    }
+}
+
+#[gpui_kit::test]
+fn what_played_stays_played_wherever_its_pane_is_drawn_next(cx: &mut gpui_kit::TestAppContext) {
+    let mut flown = Flown::after(32, cx);
+    let there = vec![[0., 30., 40., 30.]];
+    assert_eq!(cards(&mut flown.native), there);
+    for place in ["second", "first"] {
+        assert_eq!(flown.stands(Some(place)), there, "as it stands {place}");
+        frames(&mut flown.native, 6);
+        assert_eq!(cards(&mut flown.native), there, "once it stands {place}");
+        assert!(flown.stands(None).is_empty());
+        assert_eq!(flown.stands(Some(place)), there, "uncovered as the {place}");
+        frames(&mut flown.native, 6);
+        assert_eq!(cards(&mut flown.native), there, "back as the {place}");
+    }
+}
+
+/// Nobody sees a card go in a covered pane: it lies in its place once the pane is back.
+#[gpui_kit::test]
+fn a_move_under_way_goes_on_as_its_pane_moves_and_is_over_once_it_was_covered(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let mut flown = Flown::after(8, cx);
+    let height = |cards: Vec<[f32; 4]>| match cards[..] {
+        [[_, at, _, tall]] => {
+            assert_eq!(tall, 40., "over everything on its way");
+            at
+        }
+        _ => panic!("one card is drawn: {cards:?}"),
+    };
+    let left = height(cards(&mut flown.native));
+    assert!(0. < left && left < 30., "{left}");
+    assert_eq!(height(flown.stands(Some("second"))), left);
+    frames(&mut flown.native, 4);
+    let further = height(cards(&mut flown.native));
+    assert!(left < further && further < 30., "{left}, then {further}");
+    assert!(flown.stands(None).is_empty());
+    assert_eq!(flown.stands(Some("second")), [[0., 30., 40., 30.]]);
+}
+
+/// The card in one of two boxes, the first of which stands half out of the page on the side `out`.
+pub(super) fn flying_in(out: gpui_kit::Div, held: usize) -> wire::Node {
+    let within = div().left(px(50.)).top(px(50.));
+    let place = |(at, place): (usize, gpui_kit::Div)| {
+        let mut look = place.absolute().w(px(40.)).h(px(40.));
+        let card = (at == held).then(flying_card);
+        container_with_style(&format!("place-{at}"), look.style().clone(), card)
+    };
+    let page = div().relative().size_full().style().clone();
+    container_with_style(
+        "root",
+        page,
+        [out, within].into_iter().enumerate().map(place),
+    )
+}
+
+#[gpui_kit::test]
+fn what_goes_over_all_its_tree_draws_stays_in_its_pane(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(gpui_kit::init);
+    let out = || div().left(px(-20.)).top_0();
+    let window = cx.open_window(size(px(300.), px(200.)), |_, cx| Held {
+        tree: cx.new(|_| ViewTree::new(flying_in(out(), 0))),
+        left: 100.,
+        right: 100.,
+    });
+    let held = window.root(cx).unwrap();
+    let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+    assert_eq!(cards(&mut native), [[100., 0., 20., 40.]]);
+    let tree = held.read_with(&native, |held, _| held.tree.clone());
+    tree.update(&mut native, |tree, cx| {
+        tree.replace(flying_in(out(), 1), &[], cx)
+    });
+    assert_eq!(cards(&mut native), [[100., 0., 20., 40.]], "as it sets off");
+    frames(&mut native, 32);
+    assert_eq!(cards(&mut native), [[150., 50., 40., 40.]]);
 }

@@ -204,6 +204,7 @@ pub(in crate::shell) fn inspected(
     crate::a11y::Native {
         role,
         label,
+        known_as: None,
         value: (!hidden).then(|| state.read(cx).value().to_string()),
         focus: Some(gpui_kit::Focusable::focus_handle(state.read(cx), cx)),
         private: false,

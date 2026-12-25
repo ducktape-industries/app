@@ -4,7 +4,7 @@ use super::entities::tests::{active, notifies, status};
 use super::entities::{Entities, Overlay, Popover, SettingsPage, Spot};
 use super::layers::tests::{
     frame, line, open_help, open_now, pane, polled, pop_out, popped, reconnecting, run_spot,
-    select_view, set_motion, show, toast, tree_renders,
+    select_view, set_motion, show, toast, tree_renders, waits_on,
 };
 use super::screens_tests::told::{told, word};
 use super::*;
@@ -348,6 +348,11 @@ fn tab_on_a_filled_desk_never_reaches_the_window_it_covers(cx: &mut TestAppConte
     settle(&mut native);
     let covered = native.update(|_, cx| 1 - view.read(cx).layout(cx).focused());
     let mine = |id: &str| id.contains(&format!("pane/{covered}/"));
+    let behind = native.update(|window, cx| {
+        draw(window, cx);
+        let pane = super::layers::tests::native(None, &format!("pane/{covered}"), window, cx);
+        pane.borrow().at.clone()
+    });
     pane(&view, PaneMessage::Fill, &mut native);
     settle(&mut native);
     let nodes = native.update(draw);
@@ -356,23 +361,19 @@ fn tab_on_a_filled_desk_never_reaches_the_window_it_covers(cx: &mut TestAppConte
         native.update(|window, cx| {
             draw(window, cx);
             super::layers::tests::holding(window, cx)
-                .map(|held| {
-                    (held.borrow().at.split('.'))
-                        .map(str::to_owned)
-                        .collect::<Vec<_>>()
-                })
+                .map(|held| (held.borrow().id.clone(), held.borrow().at.clone()))
                 .unwrap_or_default()
         })
     };
     let mut seen = Vec::new();
     for _ in 0..24 {
         key(&mut native, "tab");
-        let path = focused(&mut native);
-        assert!(!path.iter().any(|id| mine(id)), "Tab reached {path:?}");
-        seen.push(path);
+        let (held, at) = focused(&mut native);
+        assert!(!at.starts_with(&behind), "Tab reached {held} at {at}");
+        seen.push(held);
     }
     assert!(
-        seen.iter().flatten().any(|id| id.ends_with("/restore")),
+        seen.iter().any(|id| id.ends_with("/restore")),
         "Tab went round the window in front"
     );
     pane(&view, PaneMessage::Fill, &mut native);
@@ -1544,6 +1545,7 @@ fn bell_open_on_read_rows(
     let (app, _, view, mut native) = console(cx);
     native.update(|_, cx| cx.set_reduce_motion(false));
     set_motion(&app, true, &mut native);
+    waits_on(&mut native);
     post_bell_rows(&app, rows, &mut native);
     app.notifications.update(&mut native, |notifications, cx| {
         notifications.mark_all_read(cx)
@@ -2856,6 +2858,119 @@ fn a_switch_between_panes_or_windows_renders_no_view_tree(cx: &mut TestAppContex
     }
 }
 
+const PICTURE: u32 = 0xff0000;
+
+/// A room whose picture stands small in its message, or large over the page once it is `open`: the
+/// one goes to the other over everything the room draws.
+fn pictured(open: bool) -> view_wire::Node {
+    use gpui_kit::{Styled as _, div};
+    let boxed = |id: &str, mut look: gpui_kit::Div, motion, children| {
+        view_wire::Node::Container(view_wire::ContainerNode {
+            id: Some(view_wire::ElementIdWire::Name(id.to_owned().into())),
+            style: crate::render::test_style(look.style().clone()),
+            interactivity: Some(Box::new(view_wire::Interactivity {
+                motion,
+                ..Default::default()
+            })),
+            children,
+        })
+    };
+    let picture = |side: f32| {
+        let motion = view_wire::Motion {
+            moves: Some(view_wire::Moves {
+                timing: view_wire::Timing {
+                    duration_ms: 200,
+                    ..Default::default()
+                },
+                name: Some("picture".to_owned()),
+                above: true,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let look = div().size(px(side)).bg(gpui_kit::rgb(PICTURE));
+        boxed("picture", look, Some(Box::new(motion)), Vec::new())
+    };
+    let (small, large) = match open {
+        true => (Vec::new(), vec![picture(160.)]),
+        false => (vec![picture(40.)], Vec::new()),
+    };
+    let places = vec![
+        boxed("message", div().h(px(60.)), None, small),
+        boxed("whole", div().h(px(200.)), None, large),
+    ];
+    boxed("room", div().size_full(), None, places)
+}
+
+/// Where the picture of [`pictured`] is seen, in the window's own pixels.
+fn picture_seen(native: &mut VisualTestContext) -> Vec<[i32; 4]> {
+    let quads = native.update(|window, _| window.painted_quads());
+    let red = Some(gpui_kit::rgb(PICTURE).into());
+    let pictures = (quads.iter()).filter(|quad| quad.background.as_solid() == red);
+    pictures
+        .map(|quad| {
+            let painted = quad.transformation.transform_bounds(quad.bounds);
+            let seen = painted.intersect(&quad.content_mask.bounds);
+            let (at, size) = (seen.origin, seen.size);
+            [at.x, at.y, size.width, size.height].map(|side| side.0.round() as i32)
+        })
+        .collect()
+}
+
+/// A picture opened and put back lies in its place, and its room is not drawn anew, as a window
+/// opens in front of the room and closes again.
+#[gpui_kit::test]
+fn a_picture_put_back_lies_still_as_a_window_opens_and_closes_beside_its_own(
+    cx: &mut TestAppContext,
+) {
+    const FRONT: &str = "pane-picture-front-view";
+    const ROOM: &str = "pane-picture-room-view";
+    const NOW: &str = "pane-picture-now-view";
+    let _on = crate::perf::on_for_test();
+    let (app, _, view, mut native) = console(cx);
+    for name in [FRONT, NOW] {
+        crate::runtime::seat_drawing_for_test(&app.net.network, name, 400, line(name));
+    }
+    crate::runtime::seat_drawn_once_for_test(&app.net.network, ROOM, 400, pictured(false));
+    pane(&view, PaneMessage::Select(FRONT), &mut native);
+    pane(&view, PaneMessage::Split(ROOM), &mut native);
+    pane(&view, PaneMessage::Focus(0), &mut native);
+    let passes = |count: usize, native: &mut VisualTestContext| {
+        for _ in 0..count {
+            let time = std::time::Duration::from_millis(16);
+            native.executor().advance_clock(time);
+            frame(native);
+        }
+    };
+    passes(8, &mut native);
+    let tree = native.update(|_, cx| {
+        let instance = view.read(cx).layout(cx).panes[1].instance;
+        let seat = app.seats.read(cx).seat(instance).expect("the room's seat");
+        seat.read(cx).tree().expect("the room is drawn")
+    });
+    let small = picture_seen(&mut native);
+    assert_eq!(small.len(), 1, "{small:?}");
+    for open in [true, false] {
+        tree.update(&mut native, |tree, cx| {
+            tree.replace(pictured(open), &[], cx)
+        });
+        passes(24, &mut native);
+    }
+    assert_eq!(picture_seen(&mut native), small, "back in its place");
+    let drawn = tree_renders(ROOM);
+    for (panes, message) in [(3, PaneMessage::Split(NOW)), (2, PaneMessage::Close(1))] {
+        pane(&view, message, &mut native);
+        for passed in 0..16 {
+            passes(1, &mut native);
+            let seen = picture_seen(&mut native);
+            assert_eq!(seen, small, "{panes} windows, frame {passed}");
+        }
+        let there = native.update(|_, cx| view.read(cx).layout(cx).panes.len());
+        assert_eq!(there, panes);
+    }
+    assert_eq!(tree_renders(ROOM), drawn, "the room was drawn anew");
+}
+
 /// The desk's size reaches the model from the frame's callback, after the
 /// frame that measured it, never from the draw itself; and a frame at a
 /// size the model already has commits nothing.
@@ -2960,7 +3075,7 @@ fn the_memory_window_comes_with_debug_mode_and_asks_for_no_frame(cx: &mut TestAp
     let run = |native: &mut VisualTestContext, ms: u64| {
         ducktape_host::frames::deliver(native, std::time::Duration::from_millis(ms));
     };
-    run(&mut native, 200);
+    run(&mut native, 1000);
     let drawn = window_count(key, "renders");
     run(&mut native, 2000);
     assert_eq!(
@@ -3126,6 +3241,35 @@ fn copy_link_copies_the_route_the_panes_view_shows(cx: &mut TestAppContext) {
         copied(&mut native).as_deref(),
         Some("duck://testkit-0a1b2c3d/pane-ax-test/agents/17/metrics/7d")
     );
+}
+
+/// What a window's strip keeps goes with the window: its link stays marked as copied while another
+/// opens before it and closes again.
+#[gpui_kit::test]
+fn a_copied_link_stays_marked_as_a_window_opens_and_closes_before_its_own(cx: &mut TestAppContext) {
+    const LINKED: &str = "pane-ax-test";
+    let mut seed = super::layers::tests::Seed::boot();
+    seed.roster = Default::default();
+    seed.center = Default::default();
+    seed.screen = super::entities::Screen::Desk;
+    seed.active = Some(LINKED);
+    seed.session.chain = "testkit#0a1b2c3d".into();
+    let (_, _, view, mut native) = super::layers::tests::open_console(seed, cx);
+    let marked = |native: &mut VisualTestContext| {
+        frame(native);
+        native.update(|window, _| window.drawn_as("done-for-a-moment").count())
+    };
+    pane(&view, PaneMessage::Split(LINKED), &mut native);
+    assert_eq!(marked(&mut native), 0);
+    native.update(|window, cx| press("pane/1/copy-link", window, cx));
+    pane(&view, PaneMessage::Focus(0), &mut native);
+    assert_eq!(marked(&mut native), 1);
+    for (panes, message) in [(3, PaneMessage::Split(LINKED)), (2, PaneMessage::Close(1))] {
+        pane(&view, message, &mut native);
+        assert_eq!(marked(&mut native), 1, "{panes} windows");
+        let there = native.update(|_, cx| view.read(cx).layout(cx).panes.len());
+        assert_eq!(there, panes);
+    }
 }
 
 #[gpui_kit::test]

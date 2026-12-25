@@ -25,7 +25,7 @@ impl Global for Natives {}
 
 /// One native element as its last draw left it.
 pub struct Drawn {
-    /// Its own element id.
+    /// The id it is known by: `Native::known_as`, else its own element id.
     pub id: String,
     /// Its whole gpui path, ids joined by `.`: what tells apart two
     /// elements that share an id.
@@ -115,7 +115,10 @@ fn record_as(
     let shown = Shown::new(bounds, window);
     window.with_global_id(name.into(), |global, window| {
         let path = &global[..global.len().saturating_sub(1)];
-        let id = path.last().map(ToString::to_string).unwrap_or_default();
+        let id = match (&native.known_as, path.last()) {
+            (Some(known_as), _) => known_as.to_string(),
+            (None, own) => own.map(ToString::to_string).unwrap_or_default(),
+        };
         let at = path
             .iter()
             .map(ToString::to_string)

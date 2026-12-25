@@ -4,7 +4,7 @@ use super::accessibility::{Measured, PressedAt};
 use super::moving::{easing, legs, solid};
 use super::*;
 use gpui_kit::{
-    AnimationExt as _, AnyElement, App, Bounds, ContentMask, GlobalElementId, Hsla,
+    AnimationClock, AnimationExt as _, AnyElement, App, Bounds, ContentMask, GlobalElementId, Hsla,
     InspectorElementId, IntoElement, LayoutId, Pixels, TextLayout, Window, canvas, point, px, size,
 };
 use std::cell::{Cell, RefCell};
@@ -210,6 +210,7 @@ pub(super) fn leaves(
     timing: &wire::Timing,
     number: u64,
     gone: Rc<Cell<bool>>,
+    clock: &AnimationClock,
 ) -> AnyElement {
     let whole = wire::Timing {
         duration_ms: (timing.duration_ms as f32 * LASTS) as u32,
@@ -233,6 +234,7 @@ pub(super) fn leaves(
         gone.set(dust.t >= 1.);
         dust
     })
+    .on_clock(clock)
     .into_any_element()
 }
 

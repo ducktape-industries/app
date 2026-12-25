@@ -1,9 +1,28 @@
 //! What a seat draws where its view is not: the load's stage over a
-//! skeleton, or why there is none, with Try again where nothing else brings it.
+//! skeleton, once it takes long enough to be a wait (`LOADING_DELAY`), or why there
+//! is none, with Try again where nothing else brings it.
 use super::*;
 use ducktape_locale::{Both, Phrase, Tongue, Words, phrase};
+use gpui_kit::{
+    Animation, AnimationClock, AnimationExt as _, AnyElement, Div, IntoElement as _, LOADING_DELAY,
+    Styled as _, ease_in_out,
+};
 
 pub(super) const TRY_AGAIN: Both<&str> = Both::new("Try again", "다시 시도");
+
+/// `standin` unseen on `clock` for as long as gpui leaves any load unsaid, so a view that comes
+/// sooner takes its empty pane and no skeleton flashes ahead of it; then faded in.
+fn once_it_is_a_wait(standin: Div, clock: &AnimationClock) -> AnyElement {
+    let unseen = Animation::new(LOADING_DELAY).with_steps(1).essential();
+    let comes = Animation::new(crate::motion::FADE.duration).with_easing(ease_in_out);
+    let shown = |leg: usize, at: f32| if leg == 0 { 0. } else { at };
+    standin
+        .with_animations("wait", vec![unseen, comes], move |standin, leg, at| {
+            standin.opacity(shown(leg, at))
+        })
+        .on_clock(clock)
+        .into_any_element()
+}
 
 /// What a pane draws where its view is not: the load's stage over a skeleton
 /// of a view, or why there is none — named, with Try again where nothing else brings it.
@@ -92,8 +111,9 @@ impl Standin {
     /// it draws before any wasm exists: a loading view says its stage over
     /// a skeleton laid out as a view lays itself out — a heading, then
     /// rows, from the top of the full pane the view will take, so nothing
-    /// moves when it seats — and a failed one says what failed and why in the
-    /// pane's middle, as the design crate's empty state does. Try again asks
+    /// moves when it seats, and unseen until it is a wait — and a failed one
+    /// says what failed and why in the pane's middle, as the design crate's
+    /// empty state does. Try again asks
     /// the seat's view for again (`retry`) and so turns the seat; a failure
     /// that asks again by itself offers none.
     pub fn element(
@@ -305,10 +325,15 @@ impl Standin {
         }
         let faint = gpui_kit::hsla(0., 0., 0.5, 0.14);
         let bar = |width: f32, height: f32| div().w(relative(width)).h(px(height)).bg(faint);
-        pane.gap_3()
+        let skeleton = div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .gap_3()
             .child(bar(0.3, 22.))
             .child(div().text_size(px(12.)).opacity(0.7).child(reason))
-            .children([0.9, 0.7, 0.8, 0.55, 0.85, 0.65].map(|width| bar(width, 14.)))
+            .children([0.9, 0.7, 0.8, 0.55, 0.85, 0.65].map(|width| bar(width, 14.)));
+        pane.child(once_it_is_a_wait(skeleton, seat.waits()))
             .into_any_element()
     }
 }

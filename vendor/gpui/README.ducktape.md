@@ -550,13 +550,21 @@ Published sources and the Apache-2.0 license retained.
   the one, and a picture's part keeps the other from draw to draw.
   Files: `src/window.rs`, `src/style.rs`.
   Tests: `crates/host/src/render/text/light/tests.rs`.
-- **An animation plays again when its key changes.** The published `AnimationElement` starts over only
-  under another id, which drops the state of everything inside it. `AnimationElement::restarting_on`
-  takes a key, and an animation whose key differs from the one it last played under starts from its
-  beginning in the same state. The host plays a box's changed look with it.
+- **An animation plays on a clock of whoever plays it.** The published `AnimationElement` keeps when it
+  began in the window's state of its element, which the window forgets with any frame that does not draw
+  the element at that path: a pane covered for a moment, or one opened beside it. What had played
+  plays again, for nobody's act. `AnimationElement::on_clock` takes an `AnimationClock` that its owner keeps
+  beside what it plays: a chain goes on, or stays ended, wherever and whenever it is drawn next, and one
+  given another clock starts from its beginning, in the same state of what is inside it. Whatever plays
+  once for something that happened is given one: the host's motions, ghosts, ripples and arriving
+  pictures, and the log's new lines.
   Files: `src/elements/animation.rs`.
   Tests: `crates/host/src/render/tests/motion.rs`:
-  `a_look_turned_back_on_its_way_starts_from_where_it_is_drawn`.
+  `what_played_stays_played_wherever_its_pane_is_drawn_next`,
+  `a_move_under_way_goes_on_as_its_pane_moves_and_is_over_once_it_was_covered`,
+  `a_look_turned_back_on_its_way_starts_from_where_it_is_drawn`;
+  `crates/host/src/render/tests/picture_presentation.rs`:
+  `a_picture_whose_pane_is_covered_as_it_fades_goes_on_when_the_pane_is_back`.
 - **An animation that takes no time is at its end from its first frame.** The published one divides by
   its length, so one of none is no number on the frame it starts in, and the shortest it can play asks
   for a frame more, in which its view is drawn again. A chain keeps its element, and so the state of

@@ -275,6 +275,14 @@ impl ViewTree {
         Screen::beyond(self.stands.past, self.stands.marked.clone())
     }
 
+    /// How far past its own box this view may draw, on each side.
+    pub(super) fn goes_past(&self) -> Edges<Pixels> {
+        Edges {
+            bottom: self.stands.past.bottom.max(self.stands.home_bar),
+            ..self.stands.past
+        }
+    }
+
     pub(super) fn taken_to_the_edges(&mut self, modal: &wire::Node) -> Option<deferred::Portal> {
         let mark = modal.interactivity()?.full_bleed?;
         let screen = self.screen.as_ref()?;

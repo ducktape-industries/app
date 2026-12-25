@@ -1003,6 +1003,43 @@ fn a_frame_kept_out_of_sight_takes_no_sideways_drag(cx: &mut gpui_kit::TestAppCo
     crate::contract::testing::touch_first_for_test(false);
 }
 
+fn sharing_its_layer(mut page: wire::Node) -> wire::Node {
+    if let wire::Node::Container(view_wire::ContainerNode { children, .. }) = &mut page {
+        for child in children {
+            if let wire::Node::Embed { shares_layer, .. } = child {
+                *shares_layer = true;
+            }
+        }
+    }
+    page
+}
+
+#[gpui_kit::test]
+fn what_flies_in_a_frame_goes_over_its_page_only_where_the_page_shares_its_layer(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let flying = |held| super::motion::flying_in(div().left_0().top(px(-20.)), held);
+    let red = gpui_kit::Hsla::from(gpui_kit::rgb(0xff0000));
+    let page = || page_with_frame(100., 0.);
+    for (name, page, sets_off) in [
+        ("frames-flies-apart", page(), [0., 100., 40., 20.]),
+        (
+            "frames-flies-over",
+            sharing_its_layer(page()),
+            [0., 80., 40., 40.],
+        ),
+    ] {
+        let network = crate::runtime::Network::new();
+        let (_, inner, mut native) = framed_in(&network, cx, name, flying(0), page);
+        assert_eq!(
+            super::motion::seen(&mut native, red),
+            [[0., 100., 40., 20.]]
+        );
+        inner.update(&mut native, |tree, cx| tree.replace(flying(1), &[], cx));
+        assert_eq!(super::motion::seen(&mut native, red), [sets_off], "{name}");
+    }
+}
+
 #[gpui_kit::test]
 fn a_photo_opened_in_a_frame_that_shares_its_screens_layer_is_the_whole_screen(
     cx: &mut gpui_kit::TestAppContext,
@@ -1011,15 +1048,7 @@ fn a_photo_opened_in_a_frame_that_shares_its_screens_layer_is_the_whole_screen(
     let drawing = super::overlay::photo(true);
     let (tree, _inner, mut native) = framed(&network, cx, "frames-whole-screen", drawing, 100., 0.);
     tree.update(&mut native, |tree, cx| {
-        let mut around = page_with_frame(100., 0.);
-        if let wire::Node::Container(view_wire::ContainerNode { children, .. }) = &mut around {
-            for child in children {
-                if let wire::Node::Embed { shares_layer, .. } = child {
-                    *shares_layer = true;
-                }
-            }
-        }
-        tree.replace(around, &[], cx);
+        tree.replace(sharing_its_layer(page_with_frame(100., 0.)), &[], cx);
         let past = gpui_kit::Edges {
             top: px(50.),
             bottom: px(30.),

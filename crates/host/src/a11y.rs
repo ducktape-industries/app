@@ -19,6 +19,18 @@ pub fn read_as<E: StatefulInteractiveElement + ParentElement>(
     element.control(Role::Label, said).aria_value(value)
 }
 
+/// [`read_as`] for an element known by where it stands ([`Control::control_known_as`]).
+pub fn read_as_known<E: StatefulInteractiveElement + ParentElement>(
+    element: E,
+    known_as: SharedString,
+    said: crate::locale::Words,
+) -> E {
+    let value = SharedString::from(said.clone());
+    element
+        .control_known_as(known_as, Role::Label, said)
+        .aria_value(value)
+}
+
 /// `element` with `said` drawn in it, the heading of a page (`level` 1, one a page) or of a part of
 /// it (2).
 pub fn heading<E: StatefulInteractiveElement + ParentElement>(
@@ -63,6 +75,27 @@ pub trait Control: StatefulInteractiveElement + ParentElement {
         };
         inspected(self, native)
             .role_named_by_id(role)
+            .aria_label(name)
+    }
+
+    /// [`Control::control`] for an element known by where it stands: `known_as` changes as it is
+    /// moved, and its element id, under which the window keeps the state of all it holds, does not.
+    fn control_known_as(
+        self,
+        known_as: SharedString,
+        role: Role,
+        name: crate::locale::Words,
+    ) -> Self {
+        let name = SharedString::from(name);
+        let native = || Native {
+            role: Some(role),
+            label: Some(name.clone()),
+            known_as: Some(known_as.clone()),
+            ..Default::default()
+        };
+        inspected(self, native)
+            .role(role)
+            .accessibility_id(known_as.clone())
             .aria_label(name)
     }
 }
@@ -231,6 +264,8 @@ pub type SetValue = std::rc::Rc<dyn Fn(String, &mut Window, &mut App)>;
 pub struct Native {
     pub role: Option<Role>,
     pub label: Option<SharedString>,
+    /// Its id where that is not its element id (`Control::control_known_as`).
+    pub known_as: Option<SharedString>,
     pub value: Option<String>,
     pub set_value: Option<SetValue>,
     pub focus: Option<FocusHandle>,

@@ -302,8 +302,8 @@ fn item(drawn_by: &Entity<Reader>, at: usize, ink: &Ink, t: Tongue, cx: &App) ->
     let opened = reader.opened() == Some(shown.place);
     let line = row(shown, opened, reader.asked(), drawn_by, ink);
     let line = match reader.arrives(at) {
-        true => drawn::appearing(line, shown.place),
-        false => line.into_any_element(),
+        Some(clock) => drawn::appearing(line, shown.place, clock),
+        None => line.into_any_element(),
     };
     div()
         .children(reader.begins_with(at).then(|| drawn::beginning(ink, t)))

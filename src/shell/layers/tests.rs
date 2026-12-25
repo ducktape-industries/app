@@ -470,6 +470,11 @@ pub(in crate::shell) fn frame(native: &mut VisualTestContext) {
     native.run_until_parked();
 }
 
+/// Draws until the view of `console`'s pane, which never comes, stands there as a wait.
+pub(in crate::shell) fn waits_on(native: &mut VisualTestContext) {
+    ducktape_host::frames::deliver(native, std::time::Duration::from_secs(1));
+}
+
 pub(in crate::shell) fn line(text: &str) -> wire::Node {
     wire::Node::RichText {
         id: Some(wire::ElementIdWire::Name("line".into())),

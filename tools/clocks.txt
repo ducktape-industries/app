@@ -16,7 +16,6 @@
 1 crates/host/src/backend/live/media.rs Connection: a call's picture goes back up a rung once the line has stayed clean for a while, which nothing tells.
 1 crates/host/src/motion.rs Screen: whether a motion has ended.
 2 crates/host/src/perf.rs Memory is sampled, and what was counted is written out, while the performance counters are switched on.
-1 crates/host/src/render/moving.rs Screen: how far a picture's fade-in has come, which gpui's animation tells.
 1 crates/host/src/render/opening.rs Screen: whether the mark the app opens with is where it went.
 1 crates/host/src/runtime/kernel.rs A view's own clock, asked for through `clock.ticks`: whether its next tick is due.
 1 crates/host/src/runtime/kernel/voice_room.rs Connection: sound of a lent room leaves in packets of 20 ms at the pace it is spoken.

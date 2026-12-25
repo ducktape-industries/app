@@ -2,13 +2,14 @@
 //! eased from the ones it had, its place from the one it had on the same ground (its tree, page or
 //! sheet, which carries it when the host moves that whole), and what leaves as an inert ghost.
 use super::boundary::{Holds, Lowering};
+use super::deferred::Mask;
 use super::*;
 use gpui_kit::{
-    AbsoluteLength, Animation, AnimationElement, AnimationExt as _, AnyElement, App, Bounds,
-    Canvas, ContentMask, DefiniteLength, DrawnBounds, ElementId, EntityId, Fill, GlobalElementId,
-    Hsla, InspectorElementId, IntoElement, LayoutId, Length, Moves, Pixels, Point, Refineable as _,
-    Rgba, Size, StyleRefinement, Styled, TransformationMatrix, Visibility, WeakEntity, Window,
-    canvas, div, ease_in_out, point, px, size,
+    AbsoluteLength, Animation, AnimationClock, AnimationElement, AnimationExt as _, AnyElement,
+    App, Bounds, Canvas, ContentMask, DefiniteLength, DrawnBounds, Edges, ElementId, EntityId,
+    Fill, GlobalElementId, Hsla, InspectorElementId, IntoElement, LayoutId, Length, Moves, Pixels,
+    Point, Refineable as _, Rgba, Size, StyleRefinement, Styled, TransformationMatrix, Visibility,
+    WeakEntity, Window, canvas, div, ease_in_out, point, px, size,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -95,8 +96,6 @@ const UNTURNED: [f32; 2] = [1., 0.];
 const SETTLED_DECAY: f32 = 7.;
 const BISECTIONS: u32 = 24;
 
-pub(super) type Shown = Rc<Cell<f32>>;
-
 pub(super) type Voice = Rc<dyn Fn() -> f32>;
 
 struct Arrival {
@@ -104,16 +103,22 @@ struct Arrival {
     shown: Shown,
 }
 
+/// How far a picture has faded in, and the clock it does so on.
+#[derive(Clone, Default)]
+pub(super) struct Shown {
+    reached: Rc<Cell<f32>>,
+    clock: AnimationClock,
+}
+
 pub(super) fn fades_in<E: Styled + IntoElement + 'static>(picture: E, shown: Shown) -> AnyElement {
     let fade = Animation::new(crate::motion::FADE.duration).with_easing(ease_in_out);
+    let Shown { reached, clock } = shown;
     picture
         .with_animation(host_id("arrival"), fade, move |picture, now| {
-            shown.set(match now < shown.get() {
-                true => 1.,
-                false => now,
-            });
-            picture.opacity(shown.get())
+            reached.set(now);
+            picture.opacity(now)
         })
+        .on_clock(&clock)
         .into_any_element()
 }
 
@@ -136,6 +141,7 @@ pub(super) struct Moving {
     ghosts: Vec<Ghost>,
     pane: Pane,
     ground: Ground,
+    mask: Mask,
     drawn: bool,
     drawn_before: bool,
     ghosts_made: u64,
@@ -186,10 +192,11 @@ struct Seen {
     pressed: bool,
 }
 
+/// What a node plays, from the frame that began it to the one that begins another, and its clock.
 #[derive(Clone)]
 struct Track<P> {
     play: Option<P>,
-    generation: u64,
+    clock: AnimationClock,
 }
 
 #[derive(Clone)]
@@ -244,6 +251,7 @@ struct Ghost {
     to: Option<AuthoredPath>,
     leaves: Leaves,
     reached: Rc<Cell<f32>>,
+    clock: AnimationClock,
     dust: Option<(wire::Timing, super::dust::Clouded)>,
     id: u64,
     done: Rc<Cell<bool>>,
@@ -279,12 +287,18 @@ struct Shifted<E> {
     at: Point<Pixels>,
     place: Option<Place>,
     line: bool,
-    over: Option<Rc<Cell<bool>>>,
+    over: Option<Over>,
     ends: Option<Rc<Cell<bool>>>,
     fold: Option<super::folding::Fold>,
     scrolled: ([f32; 2], [f32; 2]),
     within: Option<Bounds<Pixels>>,
     gives_way_to: Option<(AuthoredPath, Places)>,
+}
+
+/// What a node that moves over everything its tree draws tells that it did, and where it is cut.
+struct Over {
+    flew: Rc<Cell<bool>>,
+    mask: Mask,
 }
 
 /// A laid out element drawn off its place, in what holds it or over the whole window.
@@ -699,7 +713,7 @@ impl Played {
         let walk = self.walk;
         self.seen.retain(|_, seen| seen.last == walk);
         self.arrivals
-            .retain(|_, arrival| arrival.last == walk && arrival.shown.get() < 1.);
+            .retain(|_, arrival| arrival.last == walk && arrival.shown.reached.get() < 1.);
         self.ripples.begin();
         self.walk += 1;
     }
@@ -731,7 +745,9 @@ impl Played {
     #[cfg(test)]
     pub(super) fn arriving(&self) -> Vec<f32> {
         let arrivals = self.arrivals.values();
-        arrivals.map(|arrival| arrival.shown.get()).collect()
+        arrivals
+            .map(|arrival| arrival.shown.reached.get())
+            .collect()
     }
 }
 
@@ -936,6 +952,17 @@ impl Moving {
         .into_any_element()
     }
 
+    /// Tells where the tree may draw: its own box, `past` it too, as far as what holds it shows.
+    pub(super) fn mask_mark(&self, past: Edges<Pixels>) -> AnyElement {
+        let mask = self.mask.clone();
+        mark(move |bounds, window, _| {
+            let shown = window.clipped_by();
+            let bounds = bounds.extend(past).intersect(&shown);
+            mask.set(Some(ContentMask { bounds }));
+        })
+        .into_any_element()
+    }
+
     pub(super) fn ground_marks(&self) -> [AnyElement; 2] {
         let (ground, around) = (self.ground.clone(), Ground::default());
         let (left, kept) = (ground.clone(), around.clone());
@@ -1070,6 +1097,7 @@ impl Moving {
                 to: to.cloned(),
                 leaves,
                 reached: Rc::default(),
+                clock: AnimationClock::default(),
                 dust: dust.map(|timing| (timing, Default::default())),
                 id: *made,
                 done: Rc::default(),
@@ -1096,16 +1124,16 @@ impl Moving {
 }
 
 impl<P> Track<P> {
-    fn begins(play: Option<P>, walk: u64) -> Self {
+    fn begins(play: Option<P>) -> Self {
         Self {
             play,
-            generation: walk,
+            clock: AnimationClock::default(),
         }
     }
 
-    fn next(self, play: Option<P>, walk: u64) -> Self {
+    fn next(self, play: Option<P>) -> Self {
         match play {
-            Some(_) => Self::begins(play, walk),
+            Some(_) => Self::begins(play),
             None => self,
         }
     }
@@ -1160,8 +1188,8 @@ impl Seen {
         let play = timing.map(|timing| Play::new(self.drawn(), timing));
         Seen {
             look: look.clone(),
-            looks: Track::begins(play, walk),
-            places: Track::begins(None, walk),
+            looks: Track::begins(play),
+            places: Track::begins(None),
             last: walk,
             pressed: false,
         }
@@ -1192,8 +1220,8 @@ impl Seen {
             (timing.filter(|_| changed)).map(|timing| Play::new(self.drawn(), timing.clone()));
         Seen {
             look: look.clone(),
-            looks: self.looks.next(play, walk),
-            places: self.places.next(slide, walk),
+            looks: self.looks.next(play),
+            places: self.places.next(slide),
             last: walk,
             pressed,
         }
@@ -1201,6 +1229,12 @@ impl Seen {
 }
 
 impl ViewTree {
+    /// Where what this tree draws over all it holds is cut: its embedder's, for a frame lent a layer.
+    pub(super) fn mask(&self) -> Mask {
+        let lent = self.lent.as_ref();
+        lent.map_or_else(|| self.motions.mask.clone(), |lent| lent.mask.clone())
+    }
+
     pub(super) fn was_drawn(&self, path: &AuthoredPath) -> bool {
         let of = (path.clone(), None);
         self.motions.brought.contains_key(&of) || self.owned().played.seen.contains_key(&of)
@@ -1336,7 +1370,10 @@ impl ViewTree {
             at: Point::default(),
             place,
             line: moves.is_some_and(|moves| moves.line),
-            over: (moves.filter(|moves| moves.above)).map(|_| self.motions.flew.clone()),
+            over: (moves.filter(|moves| moves.above)).map(|_| Over {
+                flew: self.motions.flew.clone(),
+                mask: self.mask(),
+            }),
             ends: None,
             fold,
             scrolled,
@@ -1368,8 +1405,8 @@ impl ViewTree {
         let stood = played.seen.remove(&of);
         let appears = |entering: Option<Play>| Seen {
             look: look.clone(),
-            looks: Track::begins(entering, walk),
-            places: Track::begins(None, walk),
+            looks: Track::begins(entering),
+            places: Track::begins(None),
             last: walk,
             pressed,
         };
@@ -1381,7 +1418,7 @@ impl ViewTree {
             (None, Some(seen)) => seen.next(look, motion, moved, walk, pressed),
             (None, None) => appears(entering),
         };
-        let restart = seen.looks.generation;
+        let clock = &seen.looks.clock;
         let element = match &seen.looks.play {
             Some(play) => Swing {
                 from: play.from.clone(),
@@ -1391,14 +1428,7 @@ impl ViewTree {
                 turn_from: play.turn,
                 turn_to: UNTURNED,
             }
-            .play(
-                shifted,
-                id,
-                &play.timing,
-                play.reached.clone(),
-                None,
-                restart,
-            ),
+            .play(shifted, id, &play.timing, play.reached.clone(), None, clock),
             None => Swing {
                 from: look.clone(),
                 to: look.clone(),
@@ -1407,7 +1437,7 @@ impl ViewTree {
                 turn_from: UNTURNED,
                 turn_to: UNTURNED,
             }
-            .play(shifted, id, &STILL, Rc::default(), None, restart),
+            .play(shifted, id, &STILL, Rc::default(), None, clock),
         };
         let element = match goes(motion) {
             Some(_) => slides(element, motion_of, &seen.places),
@@ -1415,7 +1445,7 @@ impl ViewTree {
         };
         played.seen.insert(of, seen);
         match over_the_pages {
-            true => gpui_kit::deferred(element).into_any_element(),
+            true => super::deferred::over_all(element, self.mask()).into_any_element(),
             false => element,
         }
     }
@@ -1460,8 +1490,9 @@ impl ViewTree {
                 .child(node);
             if let Some(((timing, cloud), inks)) = ghost.dust.clone().zip(inks) {
                 let (frame, gone) = (frame.into_any_element(), ghost.done.clone());
+                let (number, clock) = (ghost.id, &ghost.clock);
                 drawn.push(super::dust::leaves(
-                    frame, inks, cloud, &timing, ghost.id, gone,
+                    frame, inks, cloud, &timing, number, gone, clock,
                 ));
                 continue;
             }
@@ -1495,7 +1526,8 @@ impl ViewTree {
             };
             let ends = Some(ghost.done.clone());
             let id = ElementId::Integer(ghost.id);
-            let leaving = swing.play(shifted, id, &leaves.timing, ghost.reached.clone(), ends, 0);
+            let reached = ghost.reached.clone();
+            let leaving = swing.play(shifted, id, &leaves.timing, reached, ends, &ghost.clock);
             drawn.push(leaving.into_any_element());
         }
         self.motions.draws_ghosts = false;
@@ -1667,7 +1699,7 @@ impl Swing {
         timing: &wire::Timing,
         reached: Rc<Cell<f32>>,
         ends: Option<Rc<Cell<bool>>>,
-        restart: u64,
+        clock: &AnimationClock,
     ) -> AnimationElement<Shifted<E>> {
         let legs = legs(timing, ends.is_some());
         let last = legs.len() - 1;
@@ -1697,7 +1729,7 @@ impl Swing {
                 }
                 shifted
             })
-            .restarting_on(restart)
+            .on_clock(clock)
     }
 }
 
@@ -1727,7 +1759,7 @@ fn slides<E: IntoElement + Styled + 'static>(
                 })
             },
         )
-        .restarting_on(places.generation)
+        .on_clock(&places.clock)
         .into_any_element()
 }
 
@@ -2008,11 +2040,11 @@ impl<E: IntoElement + Styled + 'static> Element for Shifted<E> {
             cut: self.within.or(resized),
             folded: folded.map(|bounds| bounds + at),
         };
-        if let Some(flew) = self.over.as_ref().filter(|_| is_brought) {
-            flew.set(true);
+        if let Some(over) = self.over.as_ref().filter(|_| is_brought) {
+            over.flew.set(true);
             let mut posed = posed.into_any_element();
             posed.request_layout(window, cx);
-            window.defer_draw(posed, window.element_offset(), 0, None);
+            window.defer_draw(posed, window.element_offset(), 0, over.mask.get());
             return;
         }
         posed.prepaint(None, None, bounds, &mut (), window, cx);

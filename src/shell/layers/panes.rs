@@ -13,6 +13,13 @@
 //! desk stands the network's mark in their place, over why; the desk keeps them,
 //! so they are back once a read lists them.
 //!
+//! gpui keeps an element's state (a selection, where a box is scrolled to, a
+//! view drawn already) under the ids that lead to it, so a pane's own ids are
+//! the same wherever it stands. Its place among the others, `pane/N`, is what
+//! it and what its strip holds are known by to a reader and the door
+//! (`Control::control_known_as`): a window opened or closed beside it takes
+//! nothing of it.
+//!
 //! Where panes sit, stack and which has the keys is the window's `Desk`
 //! (`ui::layout`); this file draws it and sends `PaneMessage`s through
 //! the window (`WindowRoot::pane_message`).
@@ -27,7 +34,6 @@ use super::super::{
 };
 use super::{ArtifactPane, EmptyPane, HaloLogPane, HelpPane, MemoryPane, OverlayLayer};
 use crate::a11y::Control as _;
-use crate::a11y::Named as _;
 use crate::runtime::Seat;
 use ducktape_host::locale::{Tongue, Words};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -607,23 +613,15 @@ impl PaneView {
             ..
         } = *drawn;
         let held = on_desk && drawn.held;
-        let window = SharedString::from(window_name(&drawn.label, drawn.program, Tongue::of(cx)));
-        let body = crate::a11y::inspected(
-            div()
-                .id(SharedString::from(format!("pane/{index}")))
-                .debug_selector(move || format!("pane/{index}"))
-                .flex()
-                .flex_col()
-                .bg(ink.bg)
-                .overflow_hidden()
-                .role_named_by_id(Role::Group)
-                .aria_label(window.clone()),
-            || crate::a11y::Native {
-                role: Some(Role::Group),
-                label: Some(window.clone()),
-                ..Default::default()
-            },
-        );
+        let window = window_name(&drawn.label, drawn.program, Tongue::of(cx));
+        let body = div()
+            .id("pane")
+            .debug_selector(move || format!("pane/{index}"))
+            .flex()
+            .flex_col()
+            .bg(ink.bg)
+            .overflow_hidden()
+            .control_known_as(format!("pane/{index}").into(), Role::Group, window);
         match frame.filter(|_| on_desk) {
             None => body.size_full().children(contents).into_any_element(),
             Some(_) if filled => body
@@ -695,8 +693,9 @@ impl Render for PaneView {
         let view = crate::a11y::Patch::default()
             .keys_fallback()
             .on(div()
-                .id(SharedString::from(format!("pane/{index}/view")))
-                .control(
+                .id("view")
+                .control_known_as(
+                    format!("pane/{index}/view").into(),
                     Role::Group,
                     match &drawn.title {
                         Some(title) => Words::as_is(format!("{}, {title}", drawn.label)),
@@ -892,7 +891,7 @@ impl Strip {
             (true, Some(title)) => Words::joined([name, Words::as_is(title.clone())], ", "),
             _ => name,
         };
-        let id = SharedString::from(format!("pane/{index}/{id}"));
+        let (id, known_as) = (SharedString::from(id), format!("pane/{index}/{id}"));
         let glyph = gpui_kit::component::Icon::new(glyph).size(px(18.));
         let copies = matches!(action, PaneAction::CopyLink).then(|| Copies::of(&id, window, cx));
         let glyph = match &copies {
@@ -906,7 +905,7 @@ impl Strip {
             div()
                 .id(id)
                 .tooltip(tip)
-                .control(Role::Button, name)
+                .control_known_as(known_as.into(), Role::Button, name)
                 .size(px(28.))
                 .text_color(ink.muted)
                 .flex()
@@ -995,7 +994,7 @@ impl Strip {
             false => (TITLE, lights.unwrap_or(12.), 2.),
         };
         div()
-            .id(SharedString::from(format!("pane/{index}/strip")))
+            .id("strip")
             .h(px(height))
             .flex_shrink_0()
             .flex()
@@ -1028,12 +1027,11 @@ impl Strip {
                 let said = std::iter::once(&*shown.label)
                     .chain(shown.within.iter().map(String::as_str))
                     .chain(Some(title_said).filter(|said| !said.is_empty()));
-                let said = said.collect::<Vec<_>>().join(", ");
-                let named = div()
-                    .id(SharedString::from(format!("pane/{index}/title")))
-                    .min_w_0();
+                let said = Words::as_is(said.collect::<Vec<_>>().join(", "));
+                let known_as = format!("pane/{index}/title");
+                let named = div().id("title").min_w_0();
                 title.child(
-                    crate::a11y::read_as(named, Words::as_is(said)).child(strip_name(
+                    crate::a11y::read_as_known(named, known_as.into(), said).child(strip_name(
                         &shown.label,
                         &shown.within,
                         shown.title.as_deref(),

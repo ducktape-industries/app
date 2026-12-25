@@ -526,20 +526,24 @@ fn a_picture_fades_in_once_where_its_placeholder_was_drawn(cx: &mut gpui_kit::Te
 }
 
 #[gpui_kit::test]
-fn a_picture_whose_pane_is_covered_as_it_fades_is_whole_when_the_pane_is_back(
+fn a_picture_whose_pane_is_covered_as_it_fades_goes_on_when_the_pane_is_back(
     cx: &mut gpui_kit::TestAppContext,
 ) {
     let mut fading = Fading::begun(cx);
-    fading.passes(100);
-    assert!(fading.arriving().iter().all(|shown| *shown < 1.));
+    let one = |fading: &mut Fading| match fading.arriving()[..] {
+        [shown] => shown,
+        ref arriving => panic!("one picture arriving: {arriving:?}"),
+    };
+    fading.passes(60);
+    let before = one(&mut fading);
+    assert!(0. < before && before < 1., "on its way at {before}");
     fading.covers(true);
-    assert_eq!(fading.arriving().len(), 1, "covered as it fades");
+    fading.passes(30);
+    assert_eq!(one(&mut fading), before, "covered as it fades");
     fading.covers(false);
-    let shown = fading.arriving();
-    assert!(
-        shown.iter().all(|shown| *shown == 1.),
-        "it does not start again: {shown:?}"
-    );
+    let shown = one(&mut fading);
+    assert!(before < shown && shown < 1., "{before}, then {shown}");
+    fading.passes(300);
     fading.draws();
     assert!(fading.arriving().is_empty());
 }

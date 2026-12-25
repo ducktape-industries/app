@@ -4,9 +4,9 @@ use super::boundary::Lowering;
 use super::moving::{bezier, easing, motion_key, solid};
 use super::*;
 use gpui_kit::{
-    AbsoluteLength, Animation, AnimationExt as _, AnyElement, Bounds, Corners, CornersRefinement,
-    Hsla, InteractiveElement, MouseButton, MouseDownEvent, ParentElement, PathBuilder, Pixels,
-    Point, StyleRefinement, canvas, div, point, px,
+    AbsoluteLength, Animation, AnimationClock, AnimationExt as _, AnyElement, Bounds, Corners,
+    CornersRefinement, Hsla, InteractiveElement, MouseButton, MouseDownEvent, ParentElement,
+    PathBuilder, Pixels, Point, StyleRefinement, canvas, div, point, px,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -26,6 +26,7 @@ struct Ripple {
     pressed: Point<Pixels>,
     from: Rc<Cell<Option<Point<Pixels>>>>,
     gone: Rc<Cell<bool>>,
+    clock: AnimationClock,
     drawn: bool,
 }
 
@@ -68,6 +69,7 @@ impl Presses {
             pressed: press.at,
             from: Rc::default(),
             gone: Rc::default(),
+            clock: AnimationClock::default(),
             drawn: false,
         })
     }
@@ -126,6 +128,7 @@ impl Ripple {
                     over.child(disc.moving_along().size_full())
                 },
             )
+            .on_clock(&self.clock)
             .into_any_element()
     }
 }

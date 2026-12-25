@@ -203,6 +203,7 @@ impl ViewTree {
         let lent = match (*shares_layer, self.portal.clone()) {
             (true, Some(portal)) => Some(super::deferred::Lent {
                 portal,
+                mask: self.mask(),
                 body: self.lent.as_ref().map_or(self.body, |lent| lent.body),
                 screen: self.screen.clone(),
                 under_the_bar: self.under_the_bar(),

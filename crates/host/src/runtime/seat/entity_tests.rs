@@ -674,6 +674,35 @@ fn a_load_that_lands_wakes_the_seat() {
     futures::executor::block_on(woke.changed()).expect("the install signalled the seat's wake");
 }
 
+/// A load is seen once it is a wait, and its next stage goes on with it: a view that comes sooner
+/// has nothing flash ahead of it.
+#[gpui_kit::test]
+fn a_load_is_seen_once_it_is_a_wait_and_no_stage_starts_it_again(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
+    let (seat, _, mut native) = open(&network, cx, "load-seen-test", false);
+    let passes = |millis: u64, native: &mut VisualTestContext| {
+        let time = std::time::Duration::from_millis(millis);
+        native.executor().advance_clock(time);
+        native.update(crate::render::refresh_and_draw);
+        native.update(|window, _| {
+            let quads = window.painted_quads().into_iter();
+            let fills = quads.filter_map(|quad| quad.background.as_solid());
+            fills.filter(|fill| fill.a > 0.).count()
+        })
+    };
+    assert_eq!(passes(0, &mut native), 0);
+    assert_eq!(passes(150, &mut native), 0, "not a wait yet");
+    let stage = Slot::Fetching {
+        received: 12_000,
+        total: None,
+    };
+    let mounted = mounted_of(&seat, &native);
+    mounted.lock().unwrap().show(0, stage);
+    native.run_until_parked();
+    passes(60, &mut native);
+    assert_eq!(passes(100, &mut native), 7, "the heading and six rows");
+}
+
 /// A stage the loader shows and a Retry each turn the seat once: the
 /// stage words move the standin, the retry re-asks and turns.
 #[gpui_kit::test]

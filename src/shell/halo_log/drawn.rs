@@ -68,11 +68,13 @@ pub(in crate::shell) fn state(run: &HaloRun, ink: &Ink, t: Tongue) -> Div {
 pub(in crate::shell) fn appearing(
     row: impl IntoElement + Styled + 'static,
     place: u64,
+    clock: &AnimationClock,
 ) -> AnyElement {
     let fade = Animation::new(FADE.duration).with_easing(ease_in_out);
     row.with_animation(("halo-log/arrives", place), fade, |row, now| {
         row.opacity(now)
     })
+    .on_clock(clock)
     .into_any_element()
 }
 

@@ -92,8 +92,8 @@ fn item(reader: &Reader, at: usize, ink: &Ink, t: Tongue) -> AnyElement {
     let before = at.checked_sub(1).and_then(|before| reader.row(before));
     let line = row(shown, ink);
     let line = match reader.arrives(at) {
-        true => drawn::appearing(line, shown.place),
-        false => line.into_any_element(),
+        Some(clock) => drawn::appearing(line, shown.place, clock),
+        None => line.into_any_element(),
     };
     div()
         .children(reader.begins_with(at).then(|| drawn::beginning(ink, t)))

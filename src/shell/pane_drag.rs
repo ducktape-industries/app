@@ -112,17 +112,13 @@ impl PaneView {
                     bottom,
                 } = sides;
                 let corner = (left || right) && (top || bottom);
-                let grip = div()
-                    .id(SharedString::from(format!("pane/{index}/grip/{name}")))
-                    .absolute()
-                    .cursor(cursor)
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                            cx.stop_propagation();
-                            this.hold(index, sides, event.position, cx);
-                        }),
-                    );
+                let grip = div().id(name).absolute().cursor(cursor).on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.hold(index, sides, event.position, cx);
+                    }),
+                );
                 let grip = match corner {
                     true => grip.size(px(CORNER)),
                     false if left || right => grip.w(px(EDGE)).top(px(CORNER)).bottom(px(CORNER)),

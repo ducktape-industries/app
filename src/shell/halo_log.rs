@@ -3,8 +3,8 @@
 //! those a search asks for; the newest followed until the reader scrolls up.
 use ducktape_host::contract::{HaloLine, HaloLog, HaloLogLine};
 use gpui_kit::{
-    App, AppContext as _, Context, EventEmitter, FollowMode, ListAlignment, ListOffset, ListState,
-    Pixels, Subscription, Task, WeakEntity, Window, px,
+    AnimationClock, App, AppContext as _, Context, EventEmitter, FollowMode, ListAlignment,
+    ListOffset, ListState, Pixels, Subscription, Task, WeakEntity, Window, px,
 };
 use std::collections::VecDeque;
 use std::future::poll_fn;
@@ -35,6 +35,7 @@ pub(in crate::shell) struct Reader {
     amid: bool,
     newer: Newer,
     arrived: u64,
+    arrives: AnimationClock,
     opened: Option<u64>,
     unread: Option<String>,
     back: Option<Task<()>>,
@@ -119,6 +120,7 @@ impl Reader {
             amid: false,
             newer: Newer::default(),
             arrived: ends,
+            arrives: AnimationClock::default(),
             opened: None,
             unread: None,
             back: None,
@@ -141,9 +143,10 @@ impl Reader {
         self.rows.get(at)
     }
 
-    /// Whether the line at `at` came while the newest was followed, and so appears in motion.
-    pub(in crate::shell) fn arrives(&self, at: usize) -> bool {
-        self.follows && (self.rows.get(at)).is_some_and(|row| row.place >= self.arrived)
+    /// The clock the line at `at` appears on: that of the lines that came last, while the newest is followed.
+    pub(in crate::shell) fn arrives(&self, at: usize) -> Option<&AnimationClock> {
+        let row = self.rows.get(at)?;
+        (self.follows && row.place >= self.arrived).then_some(&self.arrives)
     }
 
     pub(in crate::shell) fn begins_with(&self, at: usize) -> bool {
@@ -512,6 +515,7 @@ impl Reader {
                 } else {
                     self.arrived = self.arrived.max(self.read.end);
                 }
+                self.arrives = AnimationClock::default();
                 self.append(newest.lines, newest.to);
                 self.settle(cx);
             }

@@ -8,7 +8,10 @@ use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
 type Scopes = Rc<RefCell<Option<super::pointer::Scopes>>>;
-type Mask = Rc<Cell<Option<gpui_kit::ContentMask<Pixels>>>>;
+
+/// Where a tree may draw, as its last drawing found it: its pane, and the screen past it where a
+/// view may go over that. None for what is drawn over the window.
+pub(super) type Mask = Rc<Cell<Option<gpui_kit::ContentMask<Pixels>>>>;
 
 /// Where deferred draws wait for the element that draws them (`Portaled`), and the gpui view that
 /// element stands in. What places one is drawn in the same frame as that view.
@@ -54,6 +57,7 @@ struct Draining(Vec<Portal>);
 #[derive(Clone)]
 pub(super) struct Lent {
     pub(super) portal: Portal,
+    pub(super) mask: Mask,
     pub(super) body: Option<gpui_kit::Size<Pixels>>,
     pub(super) screen: Option<super::screen::Screen>,
     pub(super) under_the_bar: Pixels,
@@ -424,19 +428,27 @@ impl Element for Lending {
 /// out in (the desk's), so a window dragged past the desk's edge never
 /// paints or takes a press over the chrome beside it.
 pub fn clipped(child: AnyElement, priority: usize) -> Clipped {
-    let mask = Mask::default();
     Clipped {
-        child: Some(Masked(child, mask.clone()).into_any_element()),
+        child: Some(child),
         priority,
-        mask,
+        mask: None,
     }
 }
 
-/// See [`clipped`].
+/// `child` laid out where it stands and drawn over what its tree draws, inside `mask` alone.
+pub(super) fn over_all(child: AnyElement, mask: Mask) -> Clipped {
+    Clipped {
+        child: Some(child),
+        priority: 0,
+        mask: Some(mask),
+    }
+}
+
+/// See [`clipped`] and [`over_all`].
 pub struct Clipped {
     child: Option<AnyElement>,
     priority: usize,
-    mask: Mask,
+    mask: Option<Mask>,
 }
 
 impl Element for Clipped {
@@ -476,8 +488,11 @@ impl Element for Clipped {
         _cx: &mut App,
     ) {
         let child = self.child.take().expect("deferred child is drawn once");
-        self.mask.set(Some(window.content_mask()));
-        window.defer_draw(child, window.element_offset(), self.priority, None);
+        let mask = match &self.mask {
+            Some(mask) => mask.get(),
+            None => Some(window.content_mask()),
+        };
+        window.defer_draw(child, window.element_offset(), self.priority, mask);
     }
 
     fn paint(
@@ -490,57 +505,6 @@ impl Element for Clipped {
         _window: &mut Window,
         _cx: &mut App,
     ) {
-    }
-}
-
-struct Masked(AnyElement, Mask);
-
-impl Element for Masked {
-    type RequestLayoutState = ();
-    type PrepaintState = Option<gpui_kit::ContentMask<Pixels>>;
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
-        None
-    }
-
-    fn request_layout(
-        &mut self,
-        _id: Option<&GlobalElementId>,
-        _inspector_id: Option<&InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (LayoutId, ()) {
-        (self.0.request_layout(window, cx), ())
-    }
-
-    fn prepaint(
-        &mut self,
-        _id: Option<&GlobalElementId>,
-        _inspector_id: Option<&InspectorElementId>,
-        _bounds: Bounds<Pixels>,
-        _request_layout: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Option<gpui_kit::ContentMask<Pixels>> {
-        let mask = self.1.get();
-        window.with_content_mask(mask, |window| self.0.prepaint(window, cx));
-        mask
-    }
-
-    fn paint(
-        &mut self,
-        _id: Option<&GlobalElementId>,
-        _inspector_id: Option<&InspectorElementId>,
-        _bounds: Bounds<Pixels>,
-        _request_layout: &mut (),
-        mask: &mut Option<gpui_kit::ContentMask<Pixels>>,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        window.with_content_mask(*mask, |window| self.0.paint(window, cx));
     }
 }
 
@@ -1001,6 +965,7 @@ mod tests {
         let layer = Portal::default();
         let lent = lends.then(|| Lent {
             portal: layer.clone(),
+            mask: Mask::default(),
             body: None,
             screen: None,
             under_the_bar: px(0.),

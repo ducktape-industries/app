@@ -1124,6 +1124,14 @@ impl Render for ViewTree {
             false => (layer, None),
             true => (None, layer.map(deferred::over_window)),
         };
+        let mask = match (&self.lent, self.over_window) {
+            (None, false) => Some(self.motions.mask_mark(self.goes_past())),
+            _ => None,
+        };
+        let (mask, screens_mask) = match own_screen {
+            Some(_) => (None, mask),
+            None => (mask, None),
+        };
         let text_scale = self.text_scale;
         let whole = || {
             div()
@@ -1139,6 +1147,7 @@ impl Render for ViewTree {
             .capture_any_mouse_up(cx.listener(|tree, _, _, _| tree.acted = true))
             .capture_key_down(cx.listener(|tree, _, _, _| tree.acted = true))
             .child(self.motions.pane_mark(cx.entity().downgrade()))
+            .children(mask)
             .child(pointer::pane(
                 cx.entity_id(),
                 deferred::Layer(node, self.perf_key).into_any_element(),
@@ -1151,6 +1160,7 @@ impl Render for ViewTree {
         let pane = screen::cut_below(pane, self.own_home_bar());
         match own_screen {
             Some(screen) => whole()
+                .children(screens_mask)
                 .child(pane)
                 .child(screen.element())
                 .into_any_element(),
