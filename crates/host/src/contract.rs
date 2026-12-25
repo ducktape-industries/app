@@ -919,8 +919,7 @@ pub trait Secrets: Send + Sync {
 }
 
 /// OS banners. Both calls block on the OS: a view's run through
-/// `notify::in_order` on the blocking pool, the host's own on a thread of
-/// their own.
+/// `notify::in_order`, the host's own on a thread of their own.
 pub trait Banners: Send + Sync {
     /// Raises `notice`; a click on it comes back as `click` through
     /// [`Signal::BannerClick`]. Whether it went up. A banner stands under

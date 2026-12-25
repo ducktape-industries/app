@@ -1,6 +1,6 @@
-//! Where a task runs where targets differ: the I/O loop (`spawn`), a thread that may hold a CPU (`worker`), an OS call (`blocking`, `blocking_on`).
-//! Natively the `views-kernel` thread's tokio runtime, a named thread blocking on it, and tokio's blocking pool;
-//! in a browser each is a task on the page's one thread.
+//! Where a task runs where targets differ: the I/O loop (`spawn`), a thread that may hold a CPU (`worker`), an OS call (`blocking`), a job of OS calls that also waits (`blocking_on`).
+//! Natively the `views-kernel` thread's tokio runtime, a named thread blocking on it, tokio's blocking pool, and a thread of the job's own, since jobs that held every thread of the pool while they waited on it would never end.
+//! In a browser each is a task on the page's one thread.
 
 use crate::MaybeSend;
 use std::future::Future;
@@ -92,10 +92,18 @@ pub fn worker(
     name: &str,
     task: impl Future<Output = ()> + MaybeSend + 'static,
 ) -> std::io::Result<()> {
+    on_its_own_thread(name, move || task)
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn on_its_own_thread<F: Future<Output = ()> + 'static>(
+    name: &str,
+    task: impl FnOnce() -> F + MaybeSend + 'static,
+) -> std::io::Result<()> {
     let runtime = handle();
     std::thread::Builder::new()
         .name(name.into())
-        .spawn(move || runtime.block_on(task))
+        .spawn(move || runtime.block_on(async move { task().await }))
         .map(drop)
 }
 
@@ -107,12 +115,18 @@ pub fn blocking<T: MaybeSend + 'static>(
     async move { ran.await.map_err(|_| Lost) }
 }
 
-/// An OS call's answer awaited where the call was made: natively all of `job` on the blocking pool.
 #[cfg(not(target_family = "wasm"))]
 pub fn blocking_on<T: MaybeSend + 'static, F: Future<Output = T> + 'static>(
     job: impl FnOnce() -> F + MaybeSend + 'static,
 ) -> impl Future<Output = Result<T, Lost>> {
-    blocking(move || futures::executor::block_on(job()))
+    let (tell, told) = futures::channel::oneshot::channel();
+    let started = on_its_own_thread("waiting-job", move || async move {
+        let _ = tell.send(job().await);
+    });
+    async move {
+        started.map_err(|_| Lost)?;
+        told.await.map_err(|_| Lost)
+    }
 }
 
 #[cfg(not(target_family = "wasm"))]

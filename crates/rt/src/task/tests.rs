@@ -87,6 +87,16 @@ mod native {
     }
 
     #[test]
+    fn a_job_that_waits_on_the_blocking_pool_holds_none_of_its_threads() {
+        let thread = || std::thread::current().name().map(str::to_owned);
+        let (of_the_pool, of_the_job) = block_on(super::blocking_on(move || async move {
+            (super::blocking(thread).await, thread())
+        }))
+        .expect("the job answers");
+        assert_ne!(of_the_pool, Ok(of_the_job));
+    }
+
+    #[test]
     fn a_worker_runs_its_task_on_a_thread_of_its_name() {
         let named = block_on(super::a_worker_runs_its_task());
         assert_eq!(named.as_deref(), Some("rt-test-worker"));
