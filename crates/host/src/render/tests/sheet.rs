@@ -2,6 +2,9 @@
 //! a wider one; the view decides whether it is open.
 use super::*;
 
+use crate::contract::testing::haptics_played_for_test;
+use view_wire::methods::Haptic;
+
 const DISMISS: u32 = 7;
 
 fn page(open: bool) -> wire::Node {
@@ -85,18 +88,21 @@ fn drag(native: &mut gpui_kit::VisualTestContext, x: f32, from: f32, to: f32) {
 fn a_sheet_closed_by_its_scrim_opens_again(cx: &mut gpui_kit::TestAppContext) {
     let (tree, mut native, events, _subscription) = open(cx, 390., 844.);
     assert_eq!(rest(&tree, &native), Some(0), "opened at the first detent");
+    haptics_played_for_test();
     press(&mut native, 195., 600.);
     assert_eq!(
         dismissals(&events),
         0,
         "a press on the panel is the panel's"
     );
+    assert!(haptics_played_for_test().is_empty());
     press(&mut native, 195., 100.);
     assert_eq!(
         dismissals(&events),
         1,
         "the scrim asks the view to close it"
     );
+    assert_eq!(haptics_played_for_test(), [Haptic::Touch]);
     show(&tree, &mut native, false);
     assert_eq!(rest(&tree, &native), None, "the view closed it");
     show(&tree, &mut native, true);
@@ -112,6 +118,7 @@ fn a_sheet_closed_by_its_scrim_opens_again(cx: &mut gpui_kit::TestAppContext) {
 #[gpui_kit::test]
 fn the_handle_drags_between_detents_and_down_to_dismiss(cx: &mut gpui_kit::TestAppContext) {
     let (tree, mut native, events, _subscription) = open(cx, 390., 844.);
+    haptics_played_for_test();
     drag(&mut native, 195., 432., 40.);
     assert_eq!(
         rest(&tree, &native),
@@ -126,12 +133,14 @@ fn the_handle_drags_between_detents_and_down_to_dismiss(cx: &mut gpui_kit::TestA
         "short of the bottom: back at the first"
     );
     assert_eq!(dismissals(&events), 0);
+    assert!(haptics_played_for_test().is_empty());
     drag(&mut native, 195., 432., 800.);
     assert_eq!(
         dismissals(&events),
         1,
         "let go near the bottom: the view is asked to close it"
     );
+    assert_eq!(haptics_played_for_test(), [Haptic::Touch]);
     assert_eq!(rest(&tree, &native), Some(0));
 }
 

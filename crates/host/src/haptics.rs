@@ -62,22 +62,25 @@ pub fn play(haptic: Haptic) {
 }
 
 #[cfg(feature = "ui")]
-pub fn turns(
-    turn: impl Fn(&gpui_kit::ClickEvent, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
-) -> impl Fn(&gpui_kit::ClickEvent, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static {
-    picks(false, turn)
+pub trait Pressed: gpui_kit::StatefulInteractiveElement + Sized {
+    fn on_press(
+        self,
+        press: impl Fn(&gpui_kit::ClickEvent, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
+    ) -> Self {
+        self.on_click(answered(press))
+    }
 }
 
 #[cfg(feature = "ui")]
-pub fn picks(
-    is_picked: bool,
-    pick: impl Fn(&gpui_kit::ClickEvent, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
+impl<E: gpui_kit::StatefulInteractiveElement> Pressed for E {}
+
+#[cfg(feature = "ui")]
+pub(crate) fn answered(
+    press: impl Fn(&gpui_kit::ClickEvent, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
 ) -> impl Fn(&gpui_kit::ClickEvent, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static {
-    move |press, window, cx| {
-        pick(press, window, cx);
-        if !is_picked {
-            play(Haptic::Touch);
-        }
+    move |click, window, cx| {
+        press(click, window, cx);
+        play(Haptic::Touch);
     }
 }
 

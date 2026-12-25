@@ -78,7 +78,7 @@ pub(in crate::render) fn link_card(
     let (title, source) = link_label(link);
     let opened = link.to_owned();
     let card = launcher(id, title, source, "icons/link.svg", author, cx);
-    let card = card.on_click(
+    let card = card.on_press(
         cx.listener(move |_, _: &gpui_kit::ClickEvent, _, cx| cx.emit(Opened(opened.clone()))),
     );
     crate::a11y::keyboard(card, crate::a11y::ink(cx)).into_any_element()
@@ -93,7 +93,7 @@ pub(super) fn artifact_card(
     let (title, source) = label(link, Tongue::of(cx));
     let opened = link.to_owned();
     let card = launcher(id, title, source, "icons/file.svg", author, cx);
-    let card = card.on_click(cx.listener(move |_, _: &gpui_kit::ClickEvent, _, cx| {
+    let card = card.on_press(cx.listener(move |_, _: &gpui_kit::ClickEvent, _, cx| {
         let shown = shown_in_its_sheet(
             &opened,
             crate::contract::os().artifacts(),

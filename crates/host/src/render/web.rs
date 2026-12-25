@@ -11,6 +11,7 @@
 
 use super::*;
 use crate::a11y::Control as _;
+use crate::haptics::Pressed as _;
 #[cfg(feature = "web")]
 use crate::runtime::revised::Revised;
 
@@ -480,7 +481,7 @@ fn link_line(
             .cursor_pointer()
             .text_color(crate::theme::hsla(crate::theme::palette(cx).link))
             .on_mouse_down(MouseButton::Left, super::ripple::takes_presses(cx))
-            .on_click(cx.listener(move |_, _: &gpui_kit::ClickEvent, _, cx| {
+            .on_press(cx.listener(move |_, _: &gpui_kit::ClickEvent, _, cx| {
                 cx.emit(Opened(opened.clone()))
             }))
             .child(link.to_owned()),

@@ -4,6 +4,7 @@
 use super::look::{self, Palette};
 use super::{Root, home};
 use ducktape_host::a11y::Control as _;
+use ducktape_host::haptics::Pressed as _;
 use ducktape_host::locale::{Tongue, Words};
 use ducktape_host::runtime::RailRow;
 use gpui_kit::{
@@ -57,7 +58,7 @@ pub fn tile(
                 .truncate()
                 .child(group),
         )
-        .on_click(cx.listener(move |root, _, window, cx| {
+        .on_press(cx.listener(move |root, _, window, cx| {
             window.blur(cx);
             root.show_group(group, cx);
         }))

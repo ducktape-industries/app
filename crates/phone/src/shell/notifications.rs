@@ -5,6 +5,7 @@ use super::look::{self, Palette};
 use super::stack::{Stack, Tab};
 use super::{Phone, Root, account};
 use ducktape_host::a11y::Control as _;
+use ducktape_host::haptics::Pressed as _;
 use ducktape_host::locale::{Tongue, Words};
 use ducktape_host::session::KnownNetwork;
 use gpui_kit::{
@@ -64,7 +65,7 @@ fn refusal(at: usize, refused: Refused, palette: Palette) -> Stateful<Div> {
             .bg(palette.background())
             .active(|style| style.opacity(look::PRESSED))
             .child(words)
-            .on_click(move |_, _, _| allow())
+            .on_press(move |_, _, _| allow())
     });
     let title = look::text(look::BODY, FontWeight::SEMIBOLD, palette.foreground());
     let body = look::text(look::SECONDARY, FontWeight::NORMAL, palette.foreground());

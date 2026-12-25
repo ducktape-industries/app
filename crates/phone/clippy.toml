@@ -1,2 +1,9 @@
+# A press of the shell's own goes through Pressed, which answers it to the hand (programs
+# crates/sdk/view/README.md, "What is felt"). `allow-invalid`: the build script has no gpui to find it in,
+# and each place excepted expects the refusal, so a name that finds nothing fails there. A page's lint is
+# held to ops/web/clippy.toml in place of this file, so they expect it of the native build alone.
 allow-unwrap-in-tests = true
 allow-expect-in-tests = true
+disallowed-methods = [
+    { path = "gpui::StatefulInteractiveElement::on_click", allow-invalid = true, reason = "a finger would not feel it; use Pressed::on_press (ducktape_host::haptics)" },
+]

@@ -172,10 +172,10 @@ impl Standin {
                     .accessibility_id(crate::render::in_view(program, RETRY.to_owned()))
                     .label(says_retry.clone())
                     .outline()
-                    .on_click(move |_, _, cx| {
+                    .on_click(crate::haptics::answered(move |_, _, cx| {
                         cx.stop_propagation();
                         retry(&network, program, instance);
-                    });
+                    }));
                 crate::a11y::inspected(div().id(RETRY).child(button), move || pressed(says_retry.clone()))
             }))
             .children(ticket.map(|(progress, header, diagnostics)| {
@@ -213,10 +213,10 @@ impl Standin {
                         .accessibility_id(crate::render::in_view(program, "view-report-cancel".into()))
                         .label(says.clone())
                         .outline()
-                        .on_click(move |_, _, cx| {
+                        .on_click(crate::haptics::answered(move |_, _, cx| {
                             cx.stop_propagation();
                             entity.update(cx, |seat, cx| seat.cancel_ticket(cx));
-                        });
+                        }));
                     crate::a11y::inspected(div().id("view-report-cancel").child(button), move || {
                         pressed(says.clone())
                     })
@@ -240,10 +240,10 @@ impl Standin {
                             .accessibility_id(crate::render::in_view(program, "view-report".into()))
                             .label(said.clone())
                             .disabled(!progress.can_press())
-                            .on_click(move |_, _, cx| {
+                            .on_click(crate::haptics::answered(move |_, _, cx| {
                                 cx.stop_propagation();
                                 entity.update(cx, |seat, cx| seat.submit_ticket(cx));
-                            });
+                            }));
                         let submit =
                             crate::a11y::inspected(div().id("view-report").child(button), move || {
                                 pressed(said.clone())
@@ -256,11 +256,11 @@ impl Standin {
                             ))
                             .label(says.clone())
                             .outline()
-                            .on_click(move |_, _, cx| {
+                            .on_click(crate::haptics::answered(move |_, _, cx| {
                                 cx.stop_propagation();
                                 let item = gpui_kit::ClipboardItem::new_string(copied.clone());
                                 cx.write_to_clipboard(item);
-                            });
+                            }));
                         let copy =
                             crate::a11y::inspected(div().id("view-report-copy").child(copy), move || {
                                 pressed(says.clone())

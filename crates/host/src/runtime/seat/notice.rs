@@ -67,10 +67,10 @@ impl Notice {
                 .accessibility_id(crate::render::in_view(program, RETRY.to_owned()))
                 .label(verb.clone())
                 .outline()
-                .on_click(move |_, _, cx| {
+                .on_click(crate::haptics::answered(move |_, _, cx| {
                     cx.stop_propagation();
                     retry(&network, program, instance);
-                });
+                }));
             crate::a11y::live(
                 bar("view-update"),
                 Role::Alert,

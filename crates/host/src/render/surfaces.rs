@@ -5,6 +5,7 @@
 //! share of its height that a part of it asks for is of the height it was given.
 use super::*;
 use crate::render::native_id;
+use view_wire::methods::Haptic;
 
 impl ViewTree {
     pub(super) fn overlay(
@@ -84,6 +85,7 @@ impl ViewTree {
                     MouseButton::Left,
                     cx.listener(move |this, _, _, cx| {
                         this.activate();
+                        crate::haptics::play(Haptic::Touch);
                         cx.emit(wire::Event::Message(message))
                     }),
                 );

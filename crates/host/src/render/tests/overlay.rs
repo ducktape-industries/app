@@ -1,6 +1,8 @@
 //! The Overlay node's layer: a press outside what it shows is its own, and a modal marked the whole
 //! screen goes on past its pane.
 use super::*;
+use crate::contract::testing::haptics_played_for_test;
+use view_wire::methods::Haptic;
 
 const DISMISS: u32 = 7;
 const ROW: u32 = 42;
@@ -81,10 +83,13 @@ fn a_press_outside_a_menu_dismisses_it_and_reaches_nothing_under_it(
 
     tree.update(&mut native, |tree, cx| tree.replace(page(true), &[], cx));
     native.update(crate::render::draw_frame);
+    haptics_played_for_test();
     press(&mut native, 20., 12.);
     assert_eq!(heard(&events), ["dismiss"], "open, it only closes the menu");
+    assert_eq!(haptics_played_for_test(), [Haptic::Touch]);
     press(&mut native, 210., 160.);
     assert_eq!(heard(&events), [format!("click {ITEM}")], "the item's own");
+    assert!(haptics_played_for_test().is_empty(), "the view says it");
 }
 
 fn dialog(open: bool) -> wire::Node {

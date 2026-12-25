@@ -6,12 +6,13 @@ use super::look::{self, Palette};
 use super::{Root, join};
 use ducktape_av::{Kind, Scanned, Scanner, Status};
 use ducktape_host::a11y::{self, Control as _};
+use ducktape_host::haptics::Pressed as _;
 use ducktape_host::locale::{Tongue, Words};
 use gpui_kit::accesskit::Live;
 use gpui_kit::{
     AppContext as _, Context, Div, Edges, Entity, EventEmitter, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, Role,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px, svg,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, Role, Styled as _,
+    Subscription, Window, div, px, svg,
 };
 use view_wire::methods::Haptic;
 
@@ -225,7 +226,7 @@ fn refused(status: &Status, (said, why): (Words, Words), t: Tongue) -> Div {
             PALETTE,
         )
         .mt(px(look::gap::LG))
-        .on_click(move |_, _, cx| crate::os::open_settings(page, cx))
+        .on_press(move |_, _, cx| crate::os::open_settings(page, cx))
     });
     let paste = t.says(
         "Or go back and paste the invite.",

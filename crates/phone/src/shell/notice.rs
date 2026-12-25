@@ -5,6 +5,7 @@
 use super::Root;
 use super::look::{self, Palette};
 use ducktape_host::a11y::{self, Control as _};
+use ducktape_host::haptics::Pressed as _;
 use ducktape_host::locale::{Tongue, Words};
 use ducktape_host::motion;
 use gpui_kit::{
@@ -54,7 +55,7 @@ fn cross(palette: Palette, t: Tongue, cx: &mut Context<Root>) -> Stateful<Div> {
                 .size(px(look::ICON_SHEET))
                 .text_color(palette.background()),
         )
-        .on_click(cx.listener(|root, _, _, cx| {
+        .on_press(cx.listener(|root, _, _, cx| {
             root.shared.toast.update(cx, |toast, cx| toast.dismiss(cx));
         }))
 }

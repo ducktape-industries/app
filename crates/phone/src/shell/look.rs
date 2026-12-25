@@ -7,6 +7,7 @@
 
 use ducktape_host::a11y::Control as _;
 use ducktape_host::fonts::FAMILY_UI;
+use ducktape_host::haptics::Pressed as _;
 use ducktape_host::locale::{Tongue, Words};
 use gpui_kit::{
     App, ClickEvent, Div, FontWeight, Hsla, InteractiveElement as _, ParentElement as _, Rgba,
@@ -201,7 +202,7 @@ pub fn hit(
                 .size(px(ICON_HIT))
                 .text_color(palette.foreground()),
         )
-        .on_click(press)
+        .on_press(press)
 }
 
 /// The palette of the kit theme's mode: the appearance the Account tab chose,

@@ -10,6 +10,7 @@ use super::look::{self, Palette};
 use super::stack::Tab;
 use ducktape_host::a11y::Control as _;
 use ducktape_host::emptied::{self, Emptied, Moment};
+use ducktape_host::haptics::Pressed as _;
 use ducktape_host::locale::{Both, Tongue, Words};
 use ducktape_host::render::Worn;
 use ducktape_host::runtime::notify::{EntriesRev, Entry, wall};
@@ -507,7 +508,7 @@ pub(super) fn tile(
                 .truncate()
                 .child(name),
         )
-        .on_click(cx.listener(move |root, _, window, cx| {
+        .on_press(cx.listener(move |root, _, window, cx| {
             window.blur(cx);
             root.open(program, cx);
         }));
@@ -531,7 +532,7 @@ fn try_again(palette: Palette, cx: &mut Context<Root>) -> Stateful<Div> {
         false,
         palette,
     )
-    .on_click(cx.listener(|root, _, _, cx| {
+    .on_press(cx.listener(|root, _, _, cx| {
         (root.shared.session).update(cx, |session, cx| session.poll_now(cx));
         (root.shared.rail).update(cx, |rail, cx| rail.ask_again(cx));
     }))
@@ -709,7 +710,7 @@ pub fn home(
                 .size(px(look::ICON_HIT))
                 .text_color(palette.foreground()),
         )
-        .on_click(cx.listener(move |root, _, window, cx| root.filter(!filtering, window, cx)));
+        .on_press(cx.listener(move |root, _, window, cx| root.filter(!filtering, window, cx)));
     let header =
         super::networks::header(&shown, caption, awaits_the_mark, None, palette, window, cx);
     div()
@@ -816,7 +817,7 @@ pub(super) fn notifications(
                     look::text(look::BODY, FontWeight::MEDIUM, palette.foreground())
                         .child(mark_all),
                 )
-                .on_click(cx.listener(|root, _, _, cx| root.mark_all_read(cx))),
+                .on_press(cx.listener(|root, _, _, cx| root.mark_all_read(cx))),
         );
     }
     let screen = div().flex_1().min_h_0().flex().flex_col().child(header);
@@ -896,7 +897,7 @@ fn clear_read(palette: Palette, cx: &mut Context<Root>) -> Stateful<Div> {
         .control(Role::Button, named)
         .debug_selector(|| "notifications/clear-read".to_owned())
         .active(|style| style.opacity(look::PRESSED))
-        .on_click(cx.listener(|root, _, _, cx| root.clear_read(cx)))
+        .on_press(cx.listener(|root, _, _, cx| root.clear_read(cx)))
 }
 
 fn clear_read_words(t: Tongue) -> Words {
@@ -1122,7 +1123,7 @@ fn notice(
         .control(Role::Button, said)
         .debug_selector(move || selector.clone())
         .active(|style| style.opacity(look::PRESSED))
-        .on_click(cx.listener(move |root, _, window, cx| {
+        .on_press(cx.listener(move |root, _, window, cx| {
             window.blur(cx);
             root.open_notice(id, cx);
         }));
@@ -1346,7 +1347,7 @@ pub fn tab_bar(
             .gap(px(3.))
             .child(glyph)
             .child(look::text(look::TINY, weight, tone).child(label))
-            .on_click(cx.listener(move |root, _, window, cx| {
+            .on_press(cx.listener(move |root, _, window, cx| {
                 window.blur(cx);
                 match &route {
                     Some(route) => root.pick_place(route, cx),

@@ -4,6 +4,7 @@
 use super::{Card, Fact};
 use crate::a11y::Control as _;
 use crate::fonts::{FAMILY_MONO, FAMILY_UI};
+use crate::haptics::Pressed as _;
 use crate::locale::{Tongue, Words};
 use crate::theme::hsla as color;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -229,7 +230,7 @@ fn button(
         .when_some(ground, |button, ground| button.bg(color(ground)))
         .text_color(color(ink))
         .cursor_pointer()
-        .on_click(move |click, _, cx| {
+        .on_press(move |click, _, cx| {
             cx.stop_propagation();
             run(click, cx)
         })

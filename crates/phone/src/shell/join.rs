@@ -7,7 +7,7 @@ use super::{about, account};
 use ducktape_host::a11y::Control as _;
 use ducktape_host::backend::{READS_ACCESS, has_address};
 use ducktape_host::contract::{Keyboard, SoftKeyboard};
-use ducktape_host::haptics;
+use ducktape_host::haptics::Pressed as _;
 use ducktape_host::locale::{Both, Phrase, Tongue, Words};
 use ducktape_host::motion::loading_circle;
 use ducktape_host::render::detent;
@@ -436,7 +436,7 @@ impl Join {
                     false,
                     palette,
                 )
-                .on_click(cx.listener(|_, _, _, cx| cx.emit(Scans)))
+                .on_press(cx.listener(|_, _, _, cx| cx.emit(Scans)))
             }))
             .child(
                 field(
@@ -459,7 +459,7 @@ impl Join {
         let busy = reaching.is_some();
         let mut connect = button("join/connect", label, Kind::Primary, None, busy, palette);
         if !busy {
-            connect = connect.on_click(cx.listener(|this, _, _, cx| this.go(cx)));
+            connect = connect.on_press(cx.listener(|this, _, _, cx| this.go(cx)));
         }
         let verified = session.join_verify;
         let typed = self.node.read(cx).value();
@@ -501,11 +501,11 @@ impl Join {
         )
         .when(!settable, |row| row.opacity(look::PREPARING))
         .when(settable, |row| {
-            row.on_click(haptics::turns(cx.listener(move |this, _, _, cx| {
+            row.on_press(cx.listener(move |this, _, _, cx| {
                 this.shared.session.update(cx, |session, cx| {
                     session.set_join_verification(!verified, cx)
                 });
-            })))
+            }))
         });
         top = top.child(detent(verification)).child(connect.w_full());
         if busy && !switching {
@@ -519,7 +519,7 @@ impl Join {
                         false,
                         palette,
                     )
-                    .on_click(cx.listener(|this, _, _, cx| this.leave(cx))),
+                    .on_press(cx.listener(|this, _, _, cx| this.leave(cx))),
                 ),
             );
         }
@@ -604,7 +604,7 @@ impl Join {
                         .size(px(look::ICON_HIT))
                         .text_color(palette.muted()),
                 )
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_press(cx.listener(move |this, _, _, cx| {
                     this.shared
                         .session
                         .update(cx, |session, cx| session.forget(&forgotten, cx));
@@ -650,7 +650,7 @@ impl Join {
                             .child(caption)
                     })),
             )
-            .on_click(cx.listener(move |this, _, _, cx| {
+            .on_press(cx.listener(move |this, _, _, cx| {
                 let url = url.clone();
                 this.shared
                     .session
@@ -704,7 +704,7 @@ impl Join {
             palette,
         );
         if !busy {
-            create = create.on_click(cx.listener(|this, _, _, cx| this.create(cx)));
+            create = create.on_press(cx.listener(|this, _, _, cx| this.create(cx)));
         }
         let mut passkey_create = button(
             "join/passkey-create",
@@ -716,7 +716,7 @@ impl Join {
         );
         if !busy {
             passkey_create =
-                passkey_create.on_click(cx.listener(|this, _, _, cx| this.passkey_create(cx)));
+                passkey_create.on_press(cx.listener(|this, _, _, cx| this.passkey_create(cx)));
         }
         let create = create.w_full();
         let passkey_create = passkeys.then(|| passkey_create.w_full());
@@ -745,7 +745,7 @@ impl Join {
                         false,
                         palette,
                     )
-                    .on_click(cx.listener(|this, _, _, cx| this.passkey_cancel(cx))),
+                    .on_press(cx.listener(|this, _, _, cx| this.passkey_cancel(cx))),
                 )
         });
         let form = div()
@@ -806,7 +806,7 @@ impl Join {
                     .flex_none()
                     .text_color(palette.faint()),
             )
-            .on_click(cx.listener(|this, _, _, cx| this.passkey_sign_in(cx)))
+            .on_press(cx.listener(|this, _, _, cx| this.passkey_sign_in(cx)))
         });
         let from_another = t.says(
             "Add this phone from another device",
@@ -828,7 +828,7 @@ impl Join {
                 .flex_none()
                 .text_color(palette.faint()),
         )
-        .on_click(cx.listener(|this, _, _, cx| this.add_phone(cx)));
+        .on_press(cx.listener(|this, _, _, cx| this.add_phone(cx)));
         let body = div()
             .id("join/account")
             .flex_1()
@@ -894,7 +894,7 @@ impl Join {
                 false,
                 palette,
             )
-            .on_click(move |_, _, cx| {
+            .on_press(move |_, _, cx| {
                 cx.write_to_clipboard(ClipboardItem::new_string(code.clone()))
             })
         });
@@ -975,7 +975,7 @@ impl Join {
                     palette,
                 )
                 .w_full()
-                .on_click(again),
+                .on_press(again),
             ),
             false => body
                 .child(
@@ -1000,7 +1000,7 @@ impl Join {
                             false,
                             palette,
                         )
-                        .on_click(again),
+                        .on_press(again),
                     ),
                 ),
         };
@@ -1079,6 +1079,13 @@ pub(super) fn field(
 }
 
 #[allow(clippy::too_many_arguments, reason = "one box, every field")]
+#[cfg_attr(
+    not(target_arch = "wasm32"),
+    expect(
+        clippy::disallowed_methods,
+        reason = "a field is typed in: a press puts its caret, as in a view's field"
+    )
+)]
 pub(super) fn field_box(
     input: &Entity<InputState>,
     keys: Keyboard,

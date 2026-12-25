@@ -9,6 +9,7 @@
 use super::look::{self, Palette};
 use super::{Root, home};
 use ducktape_host::a11y::Control as _;
+use ducktape_host::haptics::Pressed as _;
 use ducktape_host::locale::{Tongue, Words};
 use ducktape_host::runtime::{Listing, RailRow};
 use gpui_kit::{
@@ -45,7 +46,7 @@ pub fn page(
                         .size(px(look::ICON_HIT))
                         .text_color(palette.foreground()),
                 )
-                .on_click(cx.listener(move |root, _, _, cx| root.copy_link(program, cx))),
+                .on_press(cx.listener(move |root, _, _, cx| root.copy_link(program, cx))),
         );
     let description = listing
         .as_ref()
@@ -87,7 +88,7 @@ pub fn page(
             look::text(look::BODY, FontWeight::MEDIUM, palette.primary_foreground())
                 .child(t.says("Open", "열기")),
         )
-        .on_click(cx.listener(move |root, _, _, cx| {
+        .on_press(cx.listener(move |root, _, _, cx| {
             root.pop_page(cx);
             root.open(program, cx);
         }));

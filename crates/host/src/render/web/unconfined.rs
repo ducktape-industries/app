@@ -42,7 +42,7 @@ fn bar(
         .cursor_pointer()
         .bg(color(palette.primary))
         .text_color(color(palette.primary_foreground))
-        .on_click(read)
+        .on_press(read)
         .child(ok);
     let ok = crate::a11y::keyboard(ok, crate::a11y::ink(cx));
     div()

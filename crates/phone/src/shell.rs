@@ -60,6 +60,7 @@ pub mod swipe;
 use ducktape_host::a11y::Control as _;
 use ducktape_host::backend::Appearance;
 use ducktape_host::contract::{Boot, KeyStorage, OsServices, Signal, SoftKeyboard};
+use ducktape_host::haptics::{self, Pressed as _};
 use ducktape_host::history::Arrival;
 use ducktape_host::kept::Keeper;
 use ducktape_host::locale::{Both, Phrase, Tongue, Words, phrase};
@@ -89,7 +90,7 @@ use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::Arc;
-use view_wire::methods::{Navigation, SlotItem};
+use view_wire::methods::{Haptic, Navigation, SlotItem};
 
 /// The door's name for the phone's one window: its ids read
 /// `phone:home/<program>`.
@@ -1456,9 +1457,11 @@ impl Root {
         let Some((x, speed)) = self.swipe else {
             return;
         };
-        match swipe::crosses(x, speed, self.width) {
-            true => self.back(cx),
-            false => self.drag_cancelled(cx),
+        if !swipe::crosses(x, speed, self.width) {
+            return self.drag_cancelled(cx);
+        }
+        if self.goes_back(cx) {
+            haptics::play(Haptic::Touch);
         }
     }
 
@@ -1480,6 +1483,7 @@ impl Root {
         let (beside, from, velocity) = match beside {
             Some(next) if goes && swipe::crosses(along * width * way, speed * way, width) => {
                 self.pick(next, cx);
+                haptics::play(Haptic::Touch);
                 (Some(tab), at - way, speed / width)
             }
             Some(_) => (beside, at, speed / width),
@@ -1853,9 +1857,13 @@ impl Root {
     /// finger that the view does not hear it for slides back, and the
     /// tabs' swipe, held or settling, is over.
     fn back(&mut self, cx: &mut Context<Self>) {
+        self.goes_back(cx);
+    }
+
+    fn goes_back(&mut self, cx: &mut Context<Self>) -> bool {
         self.paging = None;
         let swiped = self.swiped.take().and_then(|tree| tree.upgrade());
-        self.walk_back(cx);
+        let went = self.walk_back(cx);
         if let Some(tree) = swiped {
             tree.update(cx, |tree, cx| tree.drag_page_cancelled(cx));
         }
@@ -1863,6 +1871,7 @@ impl Root {
         if self.dragged.take().is_some() {
             cx.notify();
         }
+        went
     }
 
     fn finger_lifts(&mut self, cx: &mut Context<Self>) -> f32 {
@@ -1873,43 +1882,45 @@ impl Root {
         speed
     }
 
-    fn walk_back(&mut self, cx: &mut Context<Self>) {
+    fn walk_back(&mut self, cx: &mut Context<Self>) -> bool {
         if self.scan.is_some() {
-            return self.shut_scan(cx);
+            self.shut_scan(cx);
+            return true;
         }
         match join::step(*self.shared.screen.read(cx).get()) {
-            Some(join::Step::Node) => return crate::os::back_at_root(),
+            Some(join::Step::Node) => {
+                crate::os::back_at_root();
+                return false;
+            }
             // iOS's Back is only the swipe, which the account step refuses
             // as Expo's code does (`gestureEnabled: false`): its way out is
             // its own Back button
-            Some(_) if cfg!(target_os = "ios") => return,
-            Some(_) => return self.join.update(cx, |join, cx| join.back(cx)),
+            Some(_) if cfg!(target_os = "ios") => return false,
+            Some(_) => {
+                self.join.update(cx, |join, cx| join.back(cx));
+                return true;
+            }
             None => {}
         }
         if self.consent.is_some() {
-            return self.refuse_consent(cx);
+            self.refuse_consent(cx);
+        } else if self.alert.take().is_some() {
+            cx.notify();
+        } else if self.sheet.is_some() {
+            self.close_sheet(cx);
+        } else if self.drawer.is_some() {
+            self.shut_networks(cx);
+        } else if !self.pages.is_empty() {
+            self.pop_page(cx);
+        } else {
+            let heard = (self.back_goes_to(cx))
+                .is_some_and(|seat| seat.update(cx, |seat, cx| seat.back(cx)) == Back::Heard);
+            return heard || self.history_back(cx);
         }
-        if self.alert.take().is_some() {
-            return cx.notify();
-        }
-        if self.sheet.is_some() {
-            return self.close_sheet(cx);
-        }
-        if self.drawer.is_some() {
-            return self.shut_networks(cx);
-        }
-        if !self.pages.is_empty() {
-            return self.pop_page(cx);
-        }
-        if let Some(seat) = self.back_goes_to(cx)
-            && seat.update(cx, |seat, cx| seat.back(cx)) == Back::Heard
-        {
-            return;
-        }
-        self.history_back(cx);
+        true
     }
 
-    fn history_back(&mut self, cx: &mut Context<Self>) {
+    fn history_back(&mut self, cx: &mut Context<Self>) -> bool {
         let now = Self::now(cx);
         let from = self.page(cx);
         let popped = self.stack.update(cx, |stack, cx| {
@@ -1917,6 +1928,7 @@ impl Root {
             cx.notify();
             popped
         });
+        let went = !matches!(popped, Popped::Nothing);
         match popped {
             Popped::Nothing => crate::os::back_at_root(),
             Popped::Screen => {}
@@ -1930,6 +1942,7 @@ impl Root {
             }
         }
         self.moved(from, true, cx);
+        went
     }
 
     fn navigated(&mut self, instance: u64, step: &Navigation, cx: &mut Context<Self>) {
@@ -2594,7 +2607,7 @@ impl Root {
             .items_center()
             .active(|style| style.opacity(look::PRESSED))
             .child(look::text(look::BODY, FontWeight::MEDIUM, palette.foreground()).child(agreed))
-            .on_click(cx.listener(|root, _, _, cx| {
+            .on_press(cx.listener(|root, _, _, cx| {
                 root.alert = None;
                 cx.notify();
             }));
@@ -2702,7 +2715,7 @@ impl Root {
             Some(t.says("capabilities", "권한")),
             palette,
         )
-        .on_click(cx.listener(move |root, _, _, cx| root.show_about(program, cx)));
+        .on_press(cx.listener(move |root, _, _, cx| root.show_about(program, cx)));
         let mut menu = div().flex().flex_col().child(head).child(about).child(
             sheet::row(
                 "sheet/notifications",
@@ -2711,7 +2724,7 @@ impl Root {
                 word,
                 palette,
             )
-            .on_click(
+            .on_press(
                 cx.listener(move |root, _, _, cx| root.show(Sheet::Notifications(program), cx)),
             ),
         );
@@ -2724,7 +2737,7 @@ impl Root {
                     None,
                     palette,
                 )
-                .on_click(cx.listener(move |root, _, _, cx| root.copy_link(program, cx))),
+                .on_press(cx.listener(move |root, _, _, cx| root.copy_link(program, cx))),
             );
         }
         let home = sheet::row(
@@ -2734,7 +2747,7 @@ impl Root {
             None,
             palette,
         )
-        .on_click(cx.listener(|root, _, _, cx| root.go_to(Tab::Home, cx)));
+        .on_press(cx.listener(|root, _, _, cx| root.go_to(Tab::Home, cx)));
         Some(menu.child(home).into_any_element())
     }
 
@@ -2771,8 +2784,7 @@ impl Root {
                 );
                 root.close_sheet(cx);
             });
-            sheet::row(id, icon, permission.said(t), None, palette)
-                .on_click(ducktape_host::haptics::picks(is_picked, pick))
+            sheet::row(id, icon, permission.said(t), None, palette).on_press(pick)
         });
         div()
             .flex()
@@ -3744,15 +3756,16 @@ mod tests {
         click("account/debug", cx);
         click("account/debug", cx);
         assert_eq!(haptics_played_for_test(), [Touch; 2]);
-        click("appearance/system", cx);
-        assert!(haptics_played_for_test().is_empty(), "it was picked");
         click("appearance/dark", cx);
-        assert_eq!(haptics_played_for_test(), [Touch]);
-        root.update(cx, |root, cx| root.show(Sheet::Notifications(PROGRAM), cx));
-        run_out(cx);
-        click("sheet/notifications/block", cx);
-        assert_eq!(haptics_played_for_test(), [Touch]);
-        run_out(cx);
+        click("appearance/dark", cx);
+        assert_eq!(haptics_played_for_test(), [Touch; 2]);
+        for _ in ["picked", "pressed again"] {
+            root.update(cx, |root, cx| root.show(Sheet::Notifications(PROGRAM), cx));
+            run_out(cx);
+            click("sheet/notifications/block", cx);
+            assert_eq!(haptics_played_for_test(), [Touch], "it closes either way");
+            run_out(cx);
+        }
         root.read_with(cx, |root, _| root.shared.toast.clone())
             .update(cx, |toast, cx| toast.failed(Phrase::as_is("No"), cx));
         run_out(cx);
@@ -3764,6 +3777,51 @@ mod tests {
         assert!(cx.debug_bounds("account/haptics/murmur").is_none());
         click("account/haptics", cx);
         assert_eq!(haptics_played_for_test(), [Touch]);
+    }
+
+    #[gpui_kit::test]
+    fn a_press_and_a_swipe_that_goes_are_felt_once_and_one_that_springs_back_is_not(
+        cx: &mut TestAppContext,
+    ) {
+        use ducktape_host::contract::testing::haptics_played_for_test as felt;
+        let (root, stack, cx) = phone(cx);
+        let prefs = root.read_with(cx, |root, _| root.shared.prefs.clone());
+        let first = ducktape_host::haptics::Haptics::default();
+        prefs.update(cx, |prefs, cx| prefs.set_haptics(first, cx));
+        run_out(cx);
+        felt();
+        click("tab/account", cx);
+        assert_eq!(felt(), [Haptic::Touch]);
+        click("tab/account", cx);
+        assert_eq!(felt(), [Haptic::Touch], "shown already, and pressed");
+        root.update(cx, |root, cx| _ = root.open(PROGRAM, cx));
+        run_out(cx);
+        assert!(felt().is_empty(), "nobody pressed");
+        let swiped = |share: f32, cx: &mut VisualTestContext| {
+            let width = root.read_with(cx, |root, _| root.width);
+            root.update(cx, |root, cx| root.drag(width * share, 0., cx));
+            cx.run_until_parked();
+            let_go(&root, cx);
+            run_out(cx);
+        };
+        swiped(0.25, cx);
+        assert_eq!(top(&stack, cx), Some(PROGRAM));
+        assert!(felt().is_empty(), "it sprang back");
+        swiped(0.75, cx);
+        assert_eq!(top(&stack, cx), None);
+        assert_eq!(felt(), [Haptic::Touch]);
+        let up = Sheet::Notifications(PROGRAM);
+        root.update(cx, |root, cx| root.show(up, cx));
+        run_out(cx);
+        let slow = std::time::Duration::from_millis(200);
+        pan(&[20.], slow, cx);
+        assert!(felt().is_empty(), "the sheet sprang back");
+        let height = root.read_with(cx, |root, _| root.sheet_height.get());
+        let height = f32::from(height.expect("the sheet laid out"));
+        pan(&[height * 0.75], slow, cx);
+        run_out(cx);
+        assert_eq!(sheet_up(&root, cx).0, None);
+        assert_eq!(felt(), [Haptic::Touch]);
     }
 
     #[gpui_kit::test]

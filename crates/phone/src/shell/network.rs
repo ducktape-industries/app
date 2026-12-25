@@ -7,7 +7,7 @@ use super::sheet::{self, Sheet};
 use super::{Page, Root, about, account, direct, join, networks, notifications};
 use ducktape_host::a11y::Control as _;
 use ducktape_host::backend::has_address;
-use ducktape_host::haptics;
+use ducktape_host::haptics::Pressed as _;
 use ducktape_host::locale::{Phrase, Tongue, Words};
 use ducktape_host::runtime::intern;
 use ducktape_host::session::{
@@ -261,7 +261,7 @@ impl Root {
             palette,
         )
         .w_full()
-        .on_click(cx.listener(move |root, _, window, cx| root.forget_network(named, window, cx)));
+        .on_press(cx.listener(move |root, _, window, cx| root.forget_network(named, window, cx)));
         let cancel = t.says("Cancel", "취소");
         let cancel = join::button(
             "forget/cancel",
@@ -272,7 +272,7 @@ impl Root {
             palette,
         )
         .w_full()
-        .on_click(cx.listener(|root, _, _, cx| root.close_sheet(cx)));
+        .on_press(cx.listener(|root, _, _, cx| root.close_sheet(cx)));
         let said = look::text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
             .mb(px(look::gap::BLOCK))
             .child(said);
@@ -349,7 +349,7 @@ fn switch(
         palette,
     )
     .w_full()
-    .when(!busy, |button| button.on_click(press));
+    .when(!busy, |button| button.on_press(press));
     let missed = going.missed.as_ref();
     let block = div()
         .flex()
@@ -381,7 +381,7 @@ fn settings_row(page: NetworkPage, palette: Palette, cx: &Context<Root>) -> Stat
         NetworkPage::Logo(_) => "icons/image.svg",
     };
     let row = account::row("network/settings", icon, title.clone(), holds, palette);
-    account::opens(row, title, palette).on_click(cx.listener(move |root, _, _, cx| {
+    account::opens(row, title, palette).on_press(cx.listener(move |root, _, _, cx| {
         root.open(page.program(), cx);
     }))
 }
@@ -400,9 +400,11 @@ fn verify(on: bool, palette: Palette, cx: &Context<Root>) -> Stateful<Div> {
         .aria_toggled(on.into())
         .active(|style| style.opacity(look::PRESSED))
         .child(account::toggle(on, palette))
-        .on_click(haptics::turns(cx.listener(move |root, _, window, cx| {
-            root.act(NetworkAction::Verify(!on), window, cx)
-        })))
+        .on_press(
+            cx.listener(move |root, _, window, cx| {
+                root.act(NetworkAction::Verify(!on), window, cx)
+            }),
+        )
 }
 
 fn node_id(url: &str) -> &'static str {
@@ -429,7 +431,7 @@ fn node_in_use(
     .child(account::badge(t.says("In use", "사용 중"), palette));
     let Some(view) = view else { return row };
     account::opens(row, name, palette)
-        .on_click(cx.listener(move |root, _, _, cx| root.open_at(view, "here", cx)))
+        .on_press(cx.listener(move |root, _, _, cx| root.open_at(view, "here", cx)))
 }
 
 fn reached_by(url: &str, drawn: &AccountDrawn, palette: Palette, t: Tongue) -> Vec<Stateful<Div>> {
@@ -476,7 +478,7 @@ fn other_node(
     row.child(menu)
         .control(Role::Button, name)
         .active(|style| style.opacity(look::PRESSED))
-        .on_click(cx.listener(move |root, _, _, cx| root.show(Sheet::Node(url), cx)))
+        .on_press(cx.listener(move |root, _, _, cx| root.show(Sheet::Node(url), cx)))
 }
 
 fn forget(named: &'static str, palette: Palette, cx: &Context<Root>) -> Stateful<Div> {
@@ -498,7 +500,7 @@ fn forget(named: &'static str, palette: Palette, cx: &Context<Root>) -> Stateful
     .border_t_1()
     .control(Role::Button, title)
     .active(|style| style.opacity(look::PRESSED))
-    .on_click(cx.listener(move |root, _, _, cx| root.show(Sheet::ForgetNetwork(named), cx)))
+    .on_press(cx.listener(move |root, _, _, cx| root.show(Sheet::ForgetNetwork(named), cx)))
 }
 
 pub(super) fn node_sheet(
@@ -510,14 +512,14 @@ pub(super) fn node_sheet(
     let name = node_name(url, t);
     let switch = t.says("Switch to this node", "이 노드로 전환");
     let icon = Some("icons/arrow-left-right.svg");
-    let switch = sheet::row("node/switch", icon, switch, None, palette).on_click(cx.listener(
+    let switch = sheet::row("node/switch", icon, switch, None, palette).on_press(cx.listener(
         move |root, _, _, cx| {
             root.close_sheet(cx);
             root.switch_on_page(url.to_owned(), cx);
         },
     ));
     let forget = t.says("Forget this node", "이 노드 잊기");
-    let forget = sheet::danger_row("node/forget", "icons/trash.svg", forget, palette).on_click(
+    let forget = sheet::danger_row("node/forget", "icons/trash.svg", forget, palette).on_press(
         cx.listener(move |root, _, window, cx| {
             root.close_sheet(cx);
             root.act(NetworkAction::Forget(url.to_owned()), window, cx);

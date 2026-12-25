@@ -8,6 +8,7 @@ use super::stack::Tab;
 use super::{PAGER, Page, Paging, Root, swipe};
 use ducktape_host::a11y::{self, Control as _};
 use ducktape_host::backend::has_address;
+use ducktape_host::haptics::{self, Pressed as _};
 use ducktape_host::locale::{Tongue, Words};
 use ducktape_host::motion::{self, Tween};
 use ducktape_host::render::{Bar, Risen, breathing, detent};
@@ -19,6 +20,7 @@ use gpui_kit::{
     Stateful, StatefulInteractiveElement as _, Styled as _, Svg, Transformation, Window, div, px,
     radians, svg,
 };
+use view_wire::methods::Haptic;
 
 const SHARE_OF_WIDTH: f32 = 0.82;
 const TURNING: f32 = 12.;
@@ -178,7 +180,7 @@ pub(super) fn header(
             .w((room.to - from).max(px(0.)))
             .h(px(look::HEADER))
             .active(|style| style.opacity(look::PRESSED))
-            .on_click(cx.listener(|root, _, _, cx| root.open_networks(cx)))
+            .on_press(cx.listener(|root, _, _, cx| root.open_networks(cx)))
             .child(line)
     });
     let words = div()
@@ -227,7 +229,7 @@ pub(super) fn header(
         .child(its_mark)
         .children((gone < 1.).then_some(words))
         .active(|style| style.opacity(look::PRESSED))
-        .on_click(cx.listener(|root, _, _, cx| root.open_networks(cx)));
+        .on_press(cx.listener(|root, _, _, cx| root.open_networks(cx)));
     div()
         .flex_none()
         .flex()
@@ -366,10 +368,14 @@ impl Root {
             return;
         };
         let width = self.networks_width();
+        let was_open = from > 0.5;
         let stays_open = match goes {
             true => swipe::crosses(open * width, speed, width),
-            false => from > 0.5,
+            false => was_open,
         };
+        if stays_open != was_open {
+            haptics::play(Haptic::Touch);
+        }
         self.settle_networks(open, stays_open, speed / width, cx);
     }
 
@@ -516,7 +522,7 @@ impl Root {
                     .size(px(look::ICON_HIT))
                     .text_color(palette.foreground()),
             )
-            .on_click(cx.listener(|root, _, _, cx| root.shut_networks(cx)));
+            .on_press(cx.listener(|root, _, _, cx| root.shut_networks(cx)));
         let head = div()
             .flex_none()
             .min_h(px(look::HEADER))
@@ -592,7 +598,7 @@ impl Root {
             .inset_0()
             .bg(palette.scrim().opacity(open))
             .occlude()
-            .on_click(cx.listener(|root, _, _, cx| root.shut_networks(cx)));
+            .on_press(cx.listener(|root, _, _, cx| root.shut_networks(cx)));
         let panel = match self.drawer {
             Some(Drawer::Settling { open: false, .. }) => a11y::leaving(panel),
             _ => a11y::modal(panel),
@@ -717,7 +723,7 @@ fn network_row(
                     ),
             )
         })
-        .on_click(cx.listener(move |root, _, window, cx| {
+        .on_press(cx.listener(move |root, _, window, cx| {
             root.pick_from_drawer(picked.clone(), window, cx)
         }));
     a11y::keyboard(detent(button), palette.foreground()).into_any_element()
@@ -777,7 +783,7 @@ fn tail_row(
                 .truncate()
                 .child(label),
         )
-        .on_click(cx.listener(move |root, _, window, cx| {
+        .on_press(cx.listener(move |root, _, window, cx| {
             root.pick_from_drawer(action.clone(), window, cx)
         }));
     a11y::keyboard(detent(button), palette.foreground()).into_any_element()

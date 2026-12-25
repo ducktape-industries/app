@@ -3,9 +3,11 @@
 //! wider one. The view owns whether it is open: a drag down, the scrim and Escape only ask it.
 use super::sensors::Hand;
 use super::*;
+use crate::haptics::Pressed as _;
 use crate::motion::{self, Tween};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{PanWay, TouchDragEvent, TouchPhase, TouchThrow};
+use view_wire::methods::Haptic;
 
 #[derive(Default)]
 pub(super) struct SheetState {
@@ -450,6 +452,7 @@ impl ViewTree {
         let asked = sheet.dismiss.filter(|_| let_go == LetGo::Closes);
         if let Some(message) = asked {
             self.activate();
+            crate::haptics::play(Haptic::Touch);
             cx.emit(wire::Event::Message(message));
         }
         self.touch(&sheet.path, cx);
@@ -673,7 +676,7 @@ impl ViewTree {
             .role(gpui_kit::Role::Button)
             .aria_label(crate::locale::says(cx, "Close", "닫기"))
             .when_some(dismiss, |scrim, message| {
-                scrim.on_click(cx.listener(move |this, _, _, cx| {
+                scrim.on_press(cx.listener(move |this, _, _, cx| {
                     this.activate();
                     cx.emit(wire::Event::Message(message))
                 }))

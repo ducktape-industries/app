@@ -156,7 +156,7 @@ impl Join {
                 .flex_none()
                 .text_color(palette.faint()),
         )
-        .on_click(cx.listener(|this, _, _, cx| {
+        .on_press(cx.listener(|this, _, _, cx| {
             this.shared
                 .account
                 .update(cx, |account, cx| account.recover_show(cx))
@@ -199,7 +199,7 @@ impl Join {
             palette,
         );
         if !busy {
-            add = add.on_click(cx.listener(|this, _, _, cx| this.recover(cx)));
+            add = add.on_press(cx.listener(|this, _, _, cx| this.recover(cx)));
         }
         let form = div()
             .p(px(look::GUTTER))
@@ -294,7 +294,7 @@ impl Join {
         let act = match checking {
             true => {
                 let again = t.says("See the words again", "단어 다시 보기");
-                button("join/phrase-show", again, Kind::Quiet, None, false, palette).on_click(
+                button("join/phrase-show", again, Kind::Quiet, None, false, palette).on_press(
                     cx.listener(|this, _, _, cx| {
                         this.shared
                             .account
@@ -312,7 +312,7 @@ impl Join {
                     false,
                     palette,
                 )
-                .on_click(cx.listener(|this, _, _, cx| {
+                .on_press(cx.listener(|this, _, _, cx| {
                     this.shared
                         .account
                         .update(cx, |account, cx| account.phrase_written_down(cx))
@@ -327,7 +327,7 @@ impl Join {
             false,
             palette,
         )
-        .on_click(cx.listener(|this, _, _, cx| {
+        .on_press(cx.listener(|this, _, _, cx| {
             this.shared
                 .account
                 .update(cx, |account, cx| account.phrase_cancel(cx))
@@ -469,7 +469,7 @@ impl Join {
                 false,
                 palette,
             )
-            .on_click(cx.listener(|this, _, _, cx| this.confirm(cx)))
+            .on_press(cx.listener(|this, _, _, cx| this.confirm(cx)))
         });
         Some(
             div()

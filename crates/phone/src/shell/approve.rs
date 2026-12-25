@@ -6,6 +6,7 @@ use super::join::{self, Kind};
 use super::look::{self, Palette};
 use super::{Root, sheet};
 use ducktape_host::a11y::Control as _;
+use ducktape_host::haptics::Pressed as _;
 use ducktape_host::locale::{Tongue, Words};
 use ducktape_host::motion::loading_circle;
 use ducktape_host::session::{AccountState, Approving, Shared};
@@ -14,8 +15,8 @@ use gpui_kit::base::input::InputMode;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{
     App, AppContext as _, Autocapitalize, Context, Div, Entity, FontWeight,
-    InteractiveElement as _, ParentElement as _, Role, StatefulInteractiveElement as _,
-    Styled as _, Subscription, TextInputConfiguration, Window, div, px,
+    InteractiveElement as _, ParentElement as _, Role, Styled as _, Subscription,
+    TextInputConfiguration, Window, div, px,
 };
 
 /// The code field and what its keys do: a keystroke takes the host's
@@ -94,7 +95,7 @@ pub fn content(
             );
             if !busy {
                 let (shared, code) = (shared.clone(), code.clone());
-                next = next.on_click(move |_, _, cx| find(&shared, &code, cx));
+                next = next.on_press(move |_, _, cx| find(&shared, &code, cx));
             }
             let under = problem.clone().map(|problem| {
                 look::text(look::CAPTION, FontWeight::NORMAL, palette.danger())
@@ -136,7 +137,7 @@ pub fn content(
             );
             if !busy {
                 let account = shared.account.clone();
-                approve = approve.on_click(move |_, _, cx| {
+                approve = approve.on_press(move |_, _, cx| {
                     account.update(cx, |account, cx| account.approve_confirm(cx));
                 });
             }
@@ -159,7 +160,7 @@ pub fn content(
                 false,
                 palette,
             )
-            .on_click(move |_, _, cx| {
+            .on_press(move |_, _, cx| {
                 account.update(cx, |account, cx| account.approve_again(cx));
             });
             let waiting = t.says("Waiting for the new device", "새 기기를 기다리는 중");
@@ -198,7 +199,7 @@ pub fn content(
         false,
         palette,
     )
-    .on_click(cx.listener(|root, _, _, cx| root.close_sheet(cx)));
+    .on_press(cx.listener(|root, _, _, cx| root.close_sheet(cx)));
     div()
         .flex()
         .flex_col()

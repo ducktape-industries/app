@@ -2124,6 +2124,20 @@ fn a_haptic_is_played_for_a_view_the_reader_sees_and_for_no_other() {
 }
 
 #[test]
+fn a_press_that_opens_a_link_is_felt_on_the_view_it_leaves() {
+    let mut view = view();
+    view.set_visible(true);
+    view.activation = Some(crate::runtime::view::Press::now());
+    view.answer(link_request(1, "https://example.com/a"), &None);
+    asks_haptic::<methods::HostHaptic>(&mut view, 2, methods::Haptic::Touch);
+    let intents = view.intents.as_slice();
+    assert!(
+        matches!(intents, [_, Intent::Haptic(methods::Haptic::Touch)]),
+        "{intents:?}"
+    );
+}
+
+#[test]
 fn whether_a_haptic_is_felt_is_told_at_subscribe_and_as_its_own_answer_turns() {
     use crate::haptics::{Haptics, Heard};
     let first = Haptics::default();

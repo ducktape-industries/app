@@ -19,6 +19,7 @@
 use super::look::{self, Palette};
 use super::{Root, going};
 use ducktape_host::a11y::Control as _;
+use ducktape_host::haptics::{self, Pressed as _};
 use ducktape_host::locale::Words;
 use ducktape_host::motion::{self, Tween};
 use gpui_kit::{
@@ -28,6 +29,7 @@ use gpui_kit::{
 };
 use std::cell::Cell;
 use std::rc::Rc;
+use view_wire::methods::Haptic;
 
 /// A sheet the shell has open over the screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -105,6 +107,13 @@ pub fn frame(
     )
     .absolute()
     .inset_0();
+    #[cfg_attr(
+        not(target_arch = "wasm32"),
+        expect(
+            clippy::disallowed_methods,
+            reason = "it keeps a press on the panel from the scrim, and is none itself"
+        )
+    )]
     let mut panel = div()
         .id(id)
         .control(Role::Dialog, name)
@@ -150,7 +159,7 @@ pub fn frame(
     }
     scrim = scrim
         .occlude()
-        .on_click(cx.listener(move |root, _, _, cx| close(root, cx)));
+        .on_press(cx.listener(move |root, _, _, cx| close(root, cx)));
     scrim
         .child(ducktape_host::a11y::modal(panel))
         .into_any_element()
@@ -297,6 +306,7 @@ impl Root {
         let closes = goes && down + travel > height / 2.;
         let from = 1. - (down / height).min(1.);
         if closes {
+            haptics::play(Haptic::Touch);
             self.close_sheet(cx);
         }
         cx.notify();

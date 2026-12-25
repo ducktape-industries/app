@@ -8,7 +8,7 @@ use super::{Root, about, home, join, network, networks, notifications};
 use ducktape_host::a11y::Control as _;
 use ducktape_host::backend::{Appearance, RecoveryWords, Retype, has_address};
 use ducktape_host::contract::{self, KeyLevel, KeyStorage};
-use ducktape_host::haptics::{self, Haptics};
+use ducktape_host::haptics::{Haptics, Pressed as _};
 use ducktape_host::locale::{Both, Phrase, Tongue, Words};
 use ducktape_host::ruler::{Marks, Ruler};
 use ducktape_host::runtime::devices::{self, Allowed};
@@ -148,7 +148,7 @@ fn allowed_view((view, held): &Allowed, palette: Palette, cx: &Context<Root>) ->
                 )
                 .child(caption(devices::titled(held).said(t), palette)),
         )
-        .child(remove.on_click(cx.listener(move |root, _, _, _| {
+        .child(remove.on_press(cx.listener(move |root, _, _, _| {
             root.device_removed = true;
             devices::grants().remove(&view);
         })))
@@ -301,7 +301,7 @@ pub fn tab(
                 palette,
             );
             let open = cx.listener(move |root, _, _, cx| root.open_at(view, route, cx));
-            program.push(opens(section, title, palette).on_click(open));
+            program.push(opens(section, title, palette).on_press(open));
         }
     }
     let grouped: Vec<_> = (rows.iter())
@@ -318,7 +318,7 @@ pub fn tab(
         let open = cx.listener(move |root, _, _, cx| {
             root.open(view, cx);
         });
-        program.push(opens(section, title, palette).on_click(open));
+        program.push(opens(section, title, palette).on_press(open));
     }
     let on_an_account = me.is_some();
     let recovery = shared.account.read(cx).get().recovery;
@@ -337,7 +337,7 @@ pub fn tab(
             palette,
         );
         opens(add, title, palette)
-            .on_click(cx.listener(|root, _, window, cx| root.show_approve(window, cx)))
+            .on_press(cx.listener(|root, _, window, cx| root.show_approve(window, cx)))
     });
     let key = noded_client::hex::hex_decode(&drawn.signer_key)
         .ok()
@@ -408,7 +408,7 @@ pub fn tab(
     )
     .control(Role::Button, share)
     .active(|style| style.opacity(look::PRESSED))
-    .on_click(cx.listener(|root, _, _, cx| root.share_log(cx)));
+    .on_press(cx.listener(|root, _, _, cx| root.share_log(cx)));
     let another = t.says("Add a network…", "네트워크 추가…");
     let add_network = row_with_lead(
         "account/add-network",
@@ -419,7 +419,7 @@ pub fn tab(
     )
     .control(Role::Button, another)
     .active(|style| style.opacity(look::PRESSED))
-    .on_click(cx.listener(|root, _, window, cx| root.act(NetworkAction::Add, window, cx)));
+    .on_press(cx.listener(|root, _, window, cx| root.act(NetworkAction::Add, window, cx)));
     let on = shared.prefs.read(cx).get().debug;
     let debug_mode = t.says("Debug mode", "디버그 모드");
     let debug = row(
@@ -439,11 +439,11 @@ pub fn tab(
     .aria_toggled(on.into())
     .active(|style| style.opacity(look::PRESSED))
     .child(toggle(on, palette))
-    .on_click(haptics::turns(cx.listener(move |root, _, _, cx| {
+    .on_press(cx.listener(move |root, _, _, cx| {
         root.shared
             .prefs
             .update(cx, |prefs, cx| prefs.set_debug(!on, cx));
-    })));
+    }));
     let policy = t.says("Privacy policy", "개인정보 처리방침");
     let privacy = row(
         "account/privacy",
@@ -453,7 +453,7 @@ pub fn tab(
         palette,
     );
     let privacy = opens(privacy, policy, palette)
-        .on_click(|_, _, cx| contract::open_web_page(contract::PRIVACY_POLICY, cx));
+        .on_press(|_, _, cx| contract::open_web_page(contract::PRIVACY_POLICY, cx));
     let version = look::text(look::CAPTION, FontWeight::NORMAL, palette.faint())
         .id("account/version")
         .debug_selector(|| "account/version".to_owned())
@@ -595,11 +595,11 @@ fn haptics_row(
     .aria_toggled(on.into())
     .active(|style| style.opacity(look::PRESSED))
     .child(toggle(on, palette))
-    .on_click(haptics::turns(cx.listener(move |root, _, _, cx| {
+    .on_press(cx.listener(move |root, _, _, cx| {
         root.shared
             .prefs
             .update(cx, |prefs, cx| prefs.set_haptics(turned, cx));
-    })))
+    }))
 }
 
 fn appearance(shared: &Shared, palette: Palette, cx: &mut Context<Root>) -> Div {
@@ -730,7 +730,7 @@ fn picker<T: Copy + PartialEq + 'static, const N: usize>(
                     choice.child(look::text(look::SECONDARY, weight, ink).child(title.said(t)))
                 });
             let pick = cx.listener(move |root, _, _, cx| set(root, value, cx));
-            choice = choice.on_click(haptics::picks(chosen, pick));
+            choice = choice.on_press(pick);
             if at > 0 {
                 choice = choice.border_l_1().border_color(palette.border_strong());
             }
@@ -827,7 +827,7 @@ fn look_rows(shared: &Shared, palette: Palette, cx: &mut Context<Root>) -> Div {
         .debug_selector(|| "look/reset".to_owned())
         .when(!is_original, |reset| {
             reset
-                .on_click(cx.listener(move |root, _, _, cx| set(root, design::Look::default(), cx)))
+                .on_press(cx.listener(move |root, _, _, cx| set(root, design::Look::default(), cx)))
         })
         .child(look::text(look::SECONDARY, FontWeight::MEDIUM, reset_ink).child(original));
     div()
@@ -926,7 +926,7 @@ fn make_a_recovery_key(
         .control(Role::Button, title)
         .active(|style| style.opacity(look::PRESSED))
         .child(chevron(palette))
-        .on_click(cx.listener(|root, _, _, cx| {
+        .on_press(cx.listener(|root, _, _, cx| {
             root.shared
                 .account
                 .update(cx, |account, cx| account.recovery_key_make(cx))
@@ -980,7 +980,7 @@ fn type_the_recovery_key(
         .control(Role::Button, named)
         .active(|style| style.opacity(look::PRESSED))
         .child(chevron(palette))
-        .on_click(cx.listener(|root, _, _, cx| {
+        .on_press(cx.listener(|root, _, _, cx| {
             root.shared
                 .account
                 .update(cx, |account, cx| account.recover_show(cx))
@@ -1109,7 +1109,7 @@ fn network_rows(drawn: &AccountDrawn, palette: Palette, cx: &Context<Root>) -> V
             row.child(badge(t.says("Current", "현재"), palette))
         });
         let open = cx.listener(move |root, _, _, cx| root.show_network(key, cx));
-        rows.push(opens(row, label, palette).on_click(open));
+        rows.push(opens(row, label, palette).on_press(open));
     }
     rows
 }

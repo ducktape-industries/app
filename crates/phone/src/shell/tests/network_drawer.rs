@@ -291,3 +291,28 @@ fn the_title_opens_by_key_and_escape_restores_it_without_choosing(cx: &mut TestA
         SOUTH
     );
 }
+
+#[gpui_kit::test]
+fn the_networks_pulled_open_and_pushed_shut_are_each_felt_once(cx: &mut TestAppContext) {
+    use ducktape_host::contract::testing::haptics_played_for_test as felt;
+    let (root, _, cx) = phone(cx);
+    let shared = seeded(&root, cx);
+    let first = ducktape_host::haptics::Haptics::default();
+    (shared.prefs).update(cx, |prefs, cx| prefs.set_haptics(first, cx));
+    run_out(cx);
+    felt();
+    let mut pulled = |share: f32| {
+        let width = root.read_with(cx, |root, _| root.width);
+        root.update(cx, |root, cx| root.drag(width * share, 0., cx));
+        cx.run_until_parked();
+        let_go(&root, cx);
+        run_out(cx);
+        root.read_with(cx, |root, _| root.drawer.is_some())
+    };
+    assert!(!pulled(0.1));
+    assert!(felt().is_empty(), "it sprang back");
+    assert!(pulled(0.75));
+    assert_eq!(felt(), [Haptic::Touch]);
+    assert!(!pulled(-0.75));
+    assert_eq!(felt(), [Haptic::Touch]);
+}
