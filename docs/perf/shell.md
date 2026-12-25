@@ -104,8 +104,9 @@ its last derive read, so what it reads and what it follows are one list
 whenever one of them moves, and notifies only when its value differs. The slices are in `src/shell/entities`
 (`chrome_drawn.rs`, `pane_drawn.rs`, `overlay_drawn.rs`, `root_drawn.rs`,
 `toast_drawn.rs`, `programs_drawn.rs`, `help_drawn.rs`, `dot.rs`). A view
-touches an entity only in a handler, to write it: an entity read in a
-render redraws the whole window on its every notify. What a closed menu
+touches an entity only in a handler, to write it: a notify of an entity it
+read in its render does not draw that view, and one read where no view keeps
+its drawing draws the whole window on its every notify. What a closed menu
 or dialog would show is no slice at all, so its states moving draws
 nothing.
 

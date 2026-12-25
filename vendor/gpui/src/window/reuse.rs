@@ -227,6 +227,8 @@ pub(crate) struct ViewReuse {
     /// Whether each view in sight is drawn where it stands in this draw.
     in_place: bool,
     in_place_while: Vec<Rc<dyn Fn(&App) -> bool>>,
+    /// What the last whole draw read in no view that keeps its drawing.
+    pub(super) read_unkept: FxHashSet<EntityId>,
     /// The views the next draw is for.
     pub(super) marked: Vec<EntityId>,
     /// The view now drawn with nothing around it drawn.

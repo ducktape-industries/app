@@ -1624,11 +1624,13 @@ impl App {
         })
     }
 
+    /// What `callback` accesses, which runs in a view that keeps its drawing or not.
     pub(crate) fn detect_accessed_entities<R>(
         &mut self,
+        is_kept: bool,
         callback: impl FnOnce(&mut App) -> R,
     ) -> (R, FxHashSet<EntityId>) {
-        self.entities.push_access_scope();
+        self.entities.push_access_scope(is_kept);
         let result = callback(self);
         (result, self.entities.pop_access_scope())
     }

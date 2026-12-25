@@ -287,7 +287,19 @@ impl DispatchTree {
 
     /// Whether `view` is drawn.
     pub fn draws(&self, view: EntityId) -> bool {
-        self.view_node_ids.contains_key(&view)
+        self.view_node_ids.contains_key(&view) || self.draws_twice(view)
+    }
+
+    /// Whether `view` was drawn at two places, whose node is known at the last of them alone. It
+    /// counts as such when either of them goes, until the window is drawn whole.
+    pub fn draws_twice(&self, view: EntityId) -> bool {
+        self.drawn_twice.contains(&view)
+    }
+
+    /// Whether a view that keeps its drawing is around `node`, or at it.
+    pub fn is_in_a_kept_view(&self, node: DispatchNodeId) -> bool {
+        let mut path = successors(Some(node), |node| self.nodes[node.0].parent);
+        path.any(|node| self.nodes[node.0].kept_as.is_some())
     }
 
     /// The nearest view around `view` that keeps its drawing.

@@ -640,7 +640,7 @@ fn request_kept_layout(
     window.drawing_now(entity_id);
     let states = window.begin_layout_states();
     let began = window.begin_view_layout();
-    let ((element, root), accessed) = cx.detect_accessed_entities(|cx| {
+    let ((element, root), accessed) = cx.detect_accessed_entities(true, |cx| {
         let mut element = render(window, cx);
         let root = element.request_layout(window, cx);
         (element, root)
@@ -672,7 +672,7 @@ fn request_layout_again(
     window.drawing_now(entity_id);
     let states = window.begin_layout_states();
     let began = window.begin_layout_again(kept);
-    let ((element, root), accessed) = cx.detect_accessed_entities(|cx| {
+    let ((element, root), accessed) = cx.detect_accessed_entities(true, |cx| {
         let mut element = render(window, cx);
         let root = element.request_layout(window, cx);
         (element, root)
@@ -781,7 +781,7 @@ fn prepaint_view(
                 Some((fresh, mut element)) => {
                     window.hold_element_states(fresh.element_states);
                     let (_, accessed) =
-                        cx.detect_accessed_entities(|cx| element.prepaint(window, cx));
+                        cx.detect_accessed_entities(true, |cx| element.prepaint(window, cx));
                     state.layout = Some(fresh.layout);
                     state.accessed = fresh.accessed;
                     state.accessed.extend(accessed);
@@ -791,7 +791,7 @@ fn prepaint_view(
                     window.drawing_now(entity_id);
                     let kept = state.layout.as_ref().map(|layout| layout.kept.clone());
                     let stands = state.stands.as_deref();
-                    let ((element, kept), accessed) = cx.detect_accessed_entities(|cx| {
+                    let ((element, kept), accessed) = cx.detect_accessed_entities(true, |cx| {
                         let element = render(window, cx);
                         prepaint_rendered(entity_id, element, kept, stands, bounds, window, cx)
                     });
@@ -911,7 +911,7 @@ pub(crate) fn paint_view(
                     PrepaintedView::Drawn(element) => {
                         let began = window.begin_painting(cx);
                         let ((), accessed) =
-                            cx.detect_accessed_entities(|cx| element.paint(window, cx));
+                            cx.detect_accessed_entities(true, |cx| element.paint(window, cx));
                         state.accessed.extend(accessed);
                         Some(window.end_painting(began, cx))
                     }

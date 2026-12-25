@@ -241,10 +241,12 @@ Published sources and the Apache-2.0 license retained.
     anew. Not so one whose elements came out otherwise than the layout it kept: that layout has come
     apart from what is around it (`KeptLayout::has_come_apart`) and no longer says what the view around
     it was laid out by, so that one is drawn, and the view is laid out anew in it.
-  - A mark is never lost. A view that only reads an entity is still redrawn by a notify on itself or on
-    a view in it, never by that entity's. A mark made during a draw counts for every view the draw has
-    not reached; one made for a view already drawn, by itself or by one it holds, waits for the next
-    frame and asks for none.
+  - A mark is never lost. A view that only reads an entity is redrawn by a notify on itself or on
+    a view in it, never by that entity's. So a notify of an entity draws the window only when something
+    in no view that keeps its drawing read it (`read_unkept`), and one of a view that is drawn no more
+    draws nothing. The published crate draws the window for both. A mark made during a draw counts
+    for every view the draw has not reached; one made for a view already drawn, by itself or by one
+    it holds, waits for the next frame and asks for none.
   - A replayed view's accessibility nodes, their bounds, listeners and focus come with it, when the
     last frame built its tree whole; the published one drops them. The focus comes only where the node
     that has it stands in that view: one around it is told by its own drawing
@@ -275,7 +277,8 @@ Published sources and the Apache-2.0 license retained.
     find the pointer elsewhere (`Window::on_any_mouse_event`).
   - `Window::refresh` still draws everything.
 
-  Files: `src/view.rs`, `src/window.rs`, `src/window/reuse.rs`, `src/window/a11y.rs`,
+  Files: `src/view.rs`, `src/window.rs`, `src/window/reuse.rs`, `src/window/alone.rs`,
+  `src/app.rs`, `src/app/entity_map.rs`, `src/window/a11y.rs`,
   `src/window/a11y/debug.rs`, `src/scene.rs`, `src/element.rs`, `src/taffy.rs`, `src/taffy/kept.rs`,
   `src/elements/div.rs`, `src/elements/text.rs`, `src/elements/canvas.rs`, `src/elements/svg.rs`,
   `src/elements/img.rs`, `src/elements/image_cache.rs`, `src/elements/animation.rs`,
@@ -298,7 +301,9 @@ Published sources and the Apache-2.0 license retained.
   `a_view_retained_at_two_places_draws_at_both`,
   `a_text_style_or_an_opacity_set_around_a_view_reaches_it_in_the_same_frame`,
   `a_change_reaches_the_screen_after_another_view_had_read_it_first`,
-  `what_a_view_reads_only_as_it_paints_still_draws_it`,
+  `a_change_draws_the_window_only_for_what_read_it_outside_every_kept_view`,
+  `a_view_that_is_drawn_no_more_draws_nothing_as_it_changes`,
+  `a_view_at_two_places_changes_at_both_and_at_the_one_that_is_left`,
   `a_view_told_of_a_change_as_the_one_around_it_draws_shows_it_then`,
   `a_view_the_pointer_left_as_something_came_over_it_is_not_shown_hovered`,
   `a_view_in_the_one_something_came_over_is_not_shown_hovered`,
@@ -400,8 +405,10 @@ Published sources and the Apache-2.0 license retained.
     (`Window::drawn_in`), which is drawn along with that one.
   - The window is drawn whole when it changed itself (`DrawnBy`: its size, scale, text size, fonts, where
     the keys are, whether it is in front or read aloud), when a font comes as a part is drawn, on `refresh`,
-    and when a marked view lies in none that keeps its drawing. That draw knows nothing of parts and is
-    always right, so whatever a part cannot tell is left to it.
+    and when a view that was marked, or what read an entity that was, lies in none that keeps its
+    drawing. A view that stands at two places is known at one of them alone (`DispatchTree`), so its
+    mark draws every view. That draw knows nothing of parts and is always right, so whatever a part
+    cannot tell is left to it.
   - A notify therefore renders no view around the one it is on. A view that shows what another one
     drew or found out has to be told by it, and what stands outside every view hears of each draw,
     also of a part, by `Context::observe_window_draws`.

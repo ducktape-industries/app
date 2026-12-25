@@ -3141,8 +3141,13 @@ impl ContentMask<Pixels> {
 impl Window {
     fn mark_view_dirty(&mut self, view_id: EntityId) {
         // Mark the view and its ancestors as dirty. If already in the `dirty_views` set, then all
-        // its ancestors should already be dirty. A view the last frame did not hold has none.
+        // its ancestors should already be dirty. A view the last frame did not hold has none. Of one
+        // it held at two places only one place is known, so every view is drawn.
         if !self.dirty_views.insert(view_id) {
+            return;
+        }
+        if self.rendered_frame.dispatch_tree.draws_twice(view_id) {
+            self.refreshing = true;
             return;
         }
         for view_id in self
@@ -4620,6 +4625,7 @@ impl Window {
         let whole = self.draw_parts(marked, cx).err();
         if whole.is_some() {
             self.draw_whole(cx);
+            self.reuse.read_unkept = cx.entities.take_accessed_unkept();
         }
         #[cfg(any(test, feature = "test-support"))]
         self.rendered_frame.scene.settle();
@@ -5121,7 +5127,8 @@ impl Window {
                     let content_mask =
                         self.next_frame.deferred_draws[deferred_draw_ix].content_mask;
                     self.begin_deferred(id);
-                    let ((), accessed_entities) = cx.detect_accessed_entities(|cx| {
+                    let is_kept = self.next_frame.dispatch_tree.is_in_a_kept_view(parent_node);
+                    let ((), accessed_entities) = cx.detect_accessed_entities(is_kept, |cx| {
                         self.with_rendered_view(current_view, |window| {
                             window.with_rem_size(Some(rem_size), |window| {
                                 window.with_absolute_element_offset(absolute_offset, |window| {
@@ -5182,7 +5189,9 @@ impl Window {
             let content_mask = deferred_draw.content_mask;
             if let Some(element) = deferred_draw.element.as_mut() {
                 self.begin_deferred_paint();
-                let ((), accessed_entities) = cx.detect_accessed_entities(|cx| {
+                let tree = &self.next_frame.dispatch_tree;
+                let is_kept = tree.is_in_a_kept_view(deferred_draw.parent_node);
+                let ((), accessed_entities) = cx.detect_accessed_entities(is_kept, |cx| {
                     self.with_rendered_view(deferred_draw.current_view, |window| {
                         window.with_content_mask(content_mask, |window| {
                             window.with_rem_size(Some(deferred_draw.rem_size), |window| {

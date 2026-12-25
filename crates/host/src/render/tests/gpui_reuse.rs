@@ -725,29 +725,109 @@ fn a_change_reaches_the_screen_after_another_view_had_read_it_first(cx: &mut Tes
     assert_eq!(tops_and_opacities_painted_in(red(), &mut native), []);
 }
 
-#[gpui_kit::test]
-fn what_a_view_reads_only_as_it_paints_still_draws_it(cx: &mut TestAppContext) {
-    let model = piece(cx, |_, _| div());
+/// What reads `model` where it stands: as it renders, as it paints, or in what it defers.
+fn reads(model: &Entity<Piece>, at: usize, cx: &mut App) -> AnyElement {
     let held = model.clone();
-    let view = piece(cx, move |_, _| {
-        let held = held.clone();
-        let reads = canvas(
-            |_, _, _| (),
-            move |_, _, _, cx| {
-                let _ = held.read(cx);
-            },
-        );
-        reads.size(px(10.))
+    let paints = canvas(
+        |_, _, _| (),
+        move |_, _, _, cx| {
+            held.read(cx);
+        },
+    );
+    let paints = paints.size(px(10.));
+    match at {
+        0 => {
+            model.read(cx);
+            div().into_any_element()
+        }
+        1 => paints.into_any_element(),
+        _ => deferred(paints).into_any_element(),
+    }
+}
+
+#[gpui_kit::test]
+fn a_change_draws_the_window_only_for_what_read_it_outside_every_kept_view(
+    cx: &mut TestAppContext,
+) {
+    for at in 0..3 {
+        let [kept, unkept] = [(); 2].map(|_| piece(cx, |_, _| div()));
+        let read = kept.clone();
+        let view = piece(cx, move |_, cx| div().child(reads(&read, at, cx)));
+        let (held, read) = (view.clone(), unkept.clone());
+        let root = piece(cx, move |_, cx| {
+            div()
+                .child(AnyView::from(held.clone()).cached(sized(10., 10.)))
+                .child(reads(&read, at, cx))
+        });
+        let mut native = open(&root, cx);
+        assert_eq!(renders([&root, &view], &native), [1, 1]);
+        change(&kept, &mut native);
+        assert_eq!(renders([&root, &view], &native), [1, 1], "{at}");
+        change(&unkept, &mut native);
+        assert_eq!(renders([&root, &view], &native), [2, 1], "{at}");
+        change(&view, &mut native);
+        let [root_drawn, view_drawn] = renders([&root, &view], &native);
+        change(&kept, &mut native);
+        assert_eq!(renders([&root], &native), [root_drawn], "{at}");
+        change(&unkept, &mut native);
+        let drawn = [root_drawn + 1, view_drawn];
+        assert_eq!(renders([&root, &view], &native), drawn, "{at}");
+    }
+}
+
+#[gpui_kit::test]
+fn a_view_that_is_drawn_no_more_draws_nothing_as_it_changes(cx: &mut TestAppContext) {
+    let gone = piece(cx, |_, _| boxed(10., 10.));
+    let holds = Rc::new(Cell::new(true));
+    let (held, is_held) = (gone.clone(), holds.clone());
+    let list = piece(cx, move |_, _| {
+        let row = is_held.get().then(|| held.clone().retained());
+        column().size(px(50.)).children(row)
     });
-    let held = view.clone();
+    let held = list.clone();
     let root = piece(cx, move |_, _| {
-        div().child(AnyView::from(held.clone()).cached(sized(10., 10.)))
+        div().child(AnyView::from(held.clone()).cached(sized(50., 50.)))
     });
     let mut native = open(&root, cx);
-    change(&root, &mut native);
-    assert_eq!(renders([&root, &view], &native), [2, 1]);
-    change(&model, &mut native);
-    assert_eq!(renders([&root], &native), [3]);
+    holds.set(false);
+    change(&list, &mut native);
+    assert_eq!(renders([&root, &list, &gone], &native), [1, 2, 1]);
+    change(&gone, &mut native);
+    assert_eq!(renders([&root, &list, &gone], &native), [1, 2, 1]);
+}
+
+#[gpui_kit::test]
+fn a_view_at_two_places_changes_at_both_and_at_the_one_that_is_left(cx: &mut TestAppContext) {
+    let [is_red, holds] = [false, true].map(|is| Rc::new(Cell::new(is)));
+    let is_shown_red = is_red.clone();
+    let row = piece(cx, move |_, _| {
+        boxed(10., 10.).when(is_shown_red.get(), |row| row.bg(red()))
+    });
+    let mut place = |always: bool| {
+        let (row, is_held) = (row.clone(), holds.clone());
+        piece(cx, move |_, _| {
+            let row = (always || is_held.get()).then(|| row.clone().retained());
+            column().size(px(50.)).children(row)
+        })
+    };
+    let (one, other) = (place(true), place(false));
+    let held = [one, other.clone()];
+    let root = piece(cx, move |_, _| {
+        let held = held.clone().map(AnyView::from);
+        column().children(held.map(|held| held.cached(sized(50., 50.))))
+    });
+    let mut native = open(&root, cx);
+    is_red.set(true);
+    change(&row, &mut native);
+    let at_both = tops_and_opacities_painted_in(red(), &mut native);
+    assert_eq!(at_both, [(0., 1.), (50., 1.)]);
+    holds.set(false);
+    change(&other, &mut native);
+    let at_one = tops_and_opacities_painted_in(red(), &mut native);
+    assert_eq!(at_one, [(0., 1.)]);
+    is_red.set(false);
+    change(&row, &mut native);
+    assert_eq!(tops_and_opacities_painted_in(red(), &mut native), []);
 }
 
 #[gpui_kit::test]

@@ -214,10 +214,14 @@ impl Window {
         }
         let mut parts: Vec<EntityId> = Vec::new();
         for view in marked {
-            let Some(part) = self.rendered_frame.dispatch_tree.kept_around(view) else {
-                return Err(Whole::Unkept);
-            };
-            self.add_part(&mut parts, part);
+            let tree = &self.rendered_frame.dispatch_tree;
+            match tree.kept_around(view) {
+                Some(part) => self.add_part(&mut parts, part),
+                None if tree.draws(view) || self.reuse.read_unkept.contains(&view) => {
+                    return Err(Whole::Unkept);
+                }
+                None => {}
+            }
         }
         let mut drawn = FxHashSet::default();
         while let Some(part) = parts.pop() {

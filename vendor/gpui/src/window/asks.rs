@@ -73,7 +73,7 @@ pub enum Whole {
     Overlaid,
     /// The window was asked to draw, and no view in it was marked.
     Unmarked,
-    /// A view that was marked lies in none that keeps its drawing.
+    /// A view that was marked, or what read an entity that was, lies in none that keeps its drawing.
     Unkept,
     /// What a part moved or reached lies in no part around it.
     Outgrew,
