@@ -109,14 +109,13 @@ impl Root {
             .overflow_hidden()
             .opacity(opacity)
             .bg(palette.foreground())
-            .child(whole)
-            .into_any_element();
-        let settled = match shown.leaving {
-            true => px(0.),
-            false => tall,
+            .child(whole);
+        let (drawn, settled) = match shown.leaving {
+            true => (a11y::leaving(drawn), px(0.)),
+            false => (drawn, tall),
         };
         Some(Strip {
-            drawn,
+            drawn: drawn.into_any_element(),
             height,
             settled,
         })
@@ -149,6 +148,7 @@ impl Root {
         .bg(palette.foreground())
         .child(look::text(look::SMALL, FontWeight::NORMAL, palette.background()).child(said));
         let over = div()
+            .id("notice/over")
             .absolute()
             .left_0()
             .right_0()
@@ -159,6 +159,10 @@ impl Root {
             .justify_center()
             .opacity(shown.progress)
             .child(words);
+        let over = match shown.leaving {
+            true => a11y::leaving(over),
+            false => over,
+        };
         Some(over.into_any_element())
     }
 }

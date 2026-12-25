@@ -96,6 +96,28 @@ into UIKit's frames.
   Files: `src/ios/text_input.rs`, `src/ios/window.rs`, `tests/text_input.rs`.
   Tests: `crates/host/src/render/tests/inputs.rs`:
   `return_from_a_software_keyboard_submits_a_one_line_field_once`.
+- **VoiceOver meets what the window draws.** The published crate leaves gpui's `a11y_init` and
+  `a11y_tree_update` undone, so an assistive technology finds one blank view. The Metal view now hands UIKit
+  the elements of gpui's accessibility tree through `accesskit_ios` (`vendor/accesskit-ios`): it is no
+  element itself, and answers `accessibilityElements` and the hit test from the tree. gpui draws no tree
+  until UIKit first asks for one, and what it answers then is a root alone, so the adapter keeps waiting and
+  tells the screen as the first drawn tree comes. The focused field is the text view's element once it is
+  edited, whose value is the field's own text, masked for a secret. The two-finger scrub is the Escape key,
+  and where nothing in the window takes it, what the app told `ios::on_escape`.
+  Files: `src/ios/accessibility.rs`, `src/ios.rs`, `src/ios/window.rs`, `src/ios/text_input.rs`,
+  `tests/text_input.rs`, `Cargo.toml`.
+  Tests: `vendor/accesskit-ios/README.ducktape.md` names those of the elements; the view's own part needs a
+  window on a device's screen.
+- **A hardware keyboard's keys reach the window.** The published crate hears no key outside a text field, so
+  nobody moves through the app with Tab, presses with Space or leaves with Escape. The Metal view is the
+  first responder while no field is, and hands gpui each key as it goes down and up, by the names the Mac
+  gives them; UIKit does nothing more with one the window took. A field that has the keyboard keeps every
+  key but Tab and Escape, which the window hears first unless letters are being composed. A web page or
+  another view of the app's own over the window keeps its keys, and gives them back as it goes.
+  Files: `src/ios/keys.rs`, `src/ios.rs`, `src/ios/events.rs`, `src/ios/window.rs`, `src/ios/text_input.rs`,
+  `tests/keys.rs`, `Cargo.toml`.
+  Tests: `a_key_is_called_as_on_a_mac`, `a_letter_keeps_its_shift_and_a_sign_is_what_shift_makes_of_it`,
+  `a_field_keeps_every_key_but_the_two_that_lead_out`; the rest needs a keyboard on a device.
 - **A copied picture pastes in another app.** `write_to_clipboard` writes a lone image entry as the picture
   itself, under the type its format has on Apple's pasteboards; the published crate writes text only.
   Files: `src/ios/platform.rs`.

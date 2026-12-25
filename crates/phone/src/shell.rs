@@ -2625,8 +2625,7 @@ impl Root {
             .flex_col()
             .justify_center();
         if leaving {
-            let cover = div().absolute().inset_0().occlude();
-            return scrim.child(card.child(cover)).into_any_element();
+            return scrim.child(going(card)).into_any_element();
         }
         scrim
             .occlude()
@@ -2853,8 +2852,7 @@ impl Root {
                     };
                     let beside = beside.map(|beside| {
                         let other = self.tab_screen(beside, window, palette, cx);
-                        // taking no press, as the page a stack's move left
-                        slot(other, at - at.signum()).child(div().absolute().inset_0().occlude())
+                        going(slot(other, at - at.signum()).id(Page::Root(beside).layer()))
                     });
                     screen = div()
                         .flex_1()
@@ -3060,8 +3058,7 @@ impl Render for Root {
         root = match moving {
             None => root.child(layer),
             Some((left, left_over, placed)) => {
-                let other = self.layer(left, edges, window, palette, cx);
-                let other = other.child(div().absolute().inset_0().occlude());
+                let other = going(self.layer(left, edges, window, palette, cx));
                 let (over, under) = match left_over {
                     true => (other, layer),
                     false => (layer, other),
@@ -3145,6 +3142,10 @@ impl Render for Root {
     }
 }
 
+fn going(layer: gpui_kit::Stateful<gpui_kit::Div>) -> gpui_kit::Stateful<gpui_kit::Div> {
+    ducktape_host::a11y::leaving(layer).child(div().absolute().inset_0().occlude())
+}
+
 #[cfg(test)]
 mod tests {
     mod back_swipe;
@@ -3153,6 +3154,7 @@ mod tests {
     mod https;
     mod invites;
     mod korean;
+    mod leaving;
     mod moved;
     mod network_drawer;
     mod network_page;

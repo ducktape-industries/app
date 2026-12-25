@@ -587,11 +587,15 @@ impl Root {
             .bg(palette.scrim().opacity(open))
             .occlude()
             .on_click(cx.listener(|root, _, _, cx| root.shut_networks(cx)));
+        let panel = match self.drawer {
+            Some(Drawer::Settling { open: false, .. }) => a11y::leaving(panel),
+            _ => a11y::modal(panel),
+        };
         div()
             .absolute()
             .inset_0()
             .child(scrim)
-            .child(ducktape_host::a11y::modal(panel))
+            .child(panel)
             .into_any_element()
     }
 }

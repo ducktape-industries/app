@@ -293,6 +293,7 @@ commonware-storage = { git = "duck://duckpond-725bcad1/forge/core", rev = "6deb1
 commonware-p2p = { git = "duck://duckpond-725bcad1/forge/core", rev = "6deb106a21a23c32671ff9fdf30088d2bb5d158f" }
 commonware-resolver = { git = "duck://duckpond-725bcad1/forge/core", rev = "6deb106a21a23c32671ff9fdf30088d2bb5d158f" }
 # each with what it changes in its README.ducktape.md
+accesskit_ios = { path = "vendor/accesskit-ios" }
 sysinfo = { path = "vendor/sysinfo" }
 zed-xim = { path = "vendor/xim" }
 gpui = { path = "vendor/gpui" }

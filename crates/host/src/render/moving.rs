@@ -1192,7 +1192,7 @@ impl ViewTree {
             self.render_index = index;
             self.authored_path = path;
             let at = ghost.at() - pane;
-            let frame = div()
+            let frame = crate::a11y::leaving(div().id(host_id(format!("leaving/{}", ghost.id))))
                 .absolute()
                 .left(at.left())
                 .top(at.top())

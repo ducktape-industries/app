@@ -66,6 +66,14 @@ pub mod ios {
         gpui_platform_ios::ios::on_edit(edited);
     }
 
+    /// The two-finger scrub a VoiceOver user goes back with, where nothing took it as Escape.
+    pub(crate) fn hand_escapes() {
+        fn escaped() {
+            super::send(ducktape_host::contract::Signal::Back);
+        }
+        gpui_platform_ios::ios::on_escape(escaped);
+    }
+
     /// Which of Apple's servers this build's APNs tokens belong to: the
     /// `aps-environment` of the provisioning profile the app was signed
     /// with (`embedded.mobileprovision` beside the executable, its plist in

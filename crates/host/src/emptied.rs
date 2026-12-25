@@ -2,14 +2,16 @@
 //! the network's duck comes up in their place with two lines after it, and nods once. The times,
 //! curves and distances are the approved drawing's (task 1947).
 
+use crate::a11y;
 use crate::locale::{Tongue, Words};
 use crate::motion::{self, Curve, Motion, Part, Tween};
 use crate::runtime::notify::Entry;
 use crate::session::Cleared;
 use design::duck::{self, Look, Nod};
 use gpui_kit::{
-    App, Corners, Div, Hsla, IntoElement, ListState, PaintPose, ParentElement as _, Pixels,
-    RenderImage, Styled, Window, canvas, div, list, point, px,
+    App, Corners, Div, Hsla, InteractiveElement as _, IntoElement, ListState, PaintPose,
+    ParentElement as _, Pixels, RenderImage, Stateful, Styled, Window, canvas, div, list, point,
+    px,
 };
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -136,7 +138,7 @@ impl Emptied {
         &self,
         moment: Moment,
         row: impl Fn(&[Arc<Entry>], usize, &mut App) -> Div + 'static,
-    ) -> Option<Div> {
+    ) -> Option<Stateful<Div>> {
         if moment.0 >= ROWS_GONE {
             return None;
         }
@@ -146,7 +148,8 @@ impl Emptied {
             let step = moment.row(ix.saturating_sub(first));
             step.on(row(&rows, ix, cx)).into_any_element()
         });
-        Some(div().absolute().inset_0().child(leaving.size_full()))
+        let over = div().id("emptied/leaving").absolute().inset_0();
+        Some(a11y::leaving(over).child(leaving.size_full()))
     }
 }
 

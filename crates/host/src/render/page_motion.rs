@@ -398,7 +398,11 @@ impl ViewTree {
         };
         // a press on the other page is no one's: over a pop it would
         // otherwise reach the page under it, unseen
-        let other = div().size_full().occlude().child(other).into_any_element();
+        let other = crate::a11y::leaving(div().id(host_id("page-beside")))
+            .size_full()
+            .occlude()
+            .child(other)
+            .into_any_element();
         let (top, under) = match over {
             true => (other, page),
             false => (page, other),

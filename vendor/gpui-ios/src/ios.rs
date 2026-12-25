@@ -1,8 +1,10 @@
 //! UIKit-backed implementation details for the iOS GPUI platform.
 
+mod accessibility;
 mod application;
 mod display;
 mod events;
+mod keys;
 mod platform;
 mod text_input;
 mod window;
@@ -47,6 +49,7 @@ impl<T> CallbackSlot<T> {
     }
 }
 
+pub use accessibility::on_escape;
 pub(crate) use display::*;
 pub use platform::*;
 pub use text_input::on_edit;

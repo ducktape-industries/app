@@ -150,6 +150,7 @@ define_class!(
             let became: bool = unsafe { msg_send![super(self), becomeFirstResponder] };
             if became {
                 self.ivars().keyboard_desired.set(true);
+                self.ivars().window.with_window(|window| window.accessibility.edits(Some(self)));
             }
             became
         }
@@ -169,7 +170,30 @@ define_class!(
                 // without changing GPUI focus. A repaint must not reclaim it.
                 self.ivars().keyboard_desired.set(false);
             }
+            if resigned && was_first_responder {
+                self.ivars().window.with_window(|window| window.accessibility.edits(None));
+            }
             resigned
+        }
+
+        #[unsafe(method_id(accessibilityValue))]
+        fn accessibility_value(&self) -> Option<Retained<NSString>> {
+            let secure = self.ivars().keyboard.get().secure;
+            self.with_handler(|handler| {
+                let document = document_range(handler)?;
+                match secure {
+                    true => Some(NSString::from_str(&"•".repeat(document.len()))),
+                    false => read_text(handler, document),
+                }
+            }).flatten()
+        }
+
+        #[unsafe(method(accessibilityElementDidBecomeFocused))]
+        fn accessibility_element_did_become_focused(&self) {
+            let focused: bool = unsafe { msg_send![self, accessibilityElementIsFocused] };
+            if focused {
+                self.ivars().window.with_window(|window| window.accessibility.focus_the_edited_field());
+            }
         }
 
         #[unsafe(method(reconcileTextInput))]
@@ -189,6 +213,8 @@ define_class!(
                 let previous = self.ivars().reconciling_responder.replace(true);
                 self.resignFirstResponder();
                 self.ivars().reconciling_responder.set(previous);
+                // A hardware keyboard's keys go on to the window.
+                if let Some(window) = self.superview() { window.becomeFirstResponder(); }
             }
             if self.ivars().configuration_changed.replace(false) && self.isFirstResponder() {
                 self.reloadInputViews();

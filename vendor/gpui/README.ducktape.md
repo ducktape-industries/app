@@ -281,6 +281,10 @@ Published sources and the Apache-2.0 license retained.
   `a_line_rolling_in_on_a_page_goes_with_the_finger_between_the_frames_it_asked_for`; and
   `src/shell/panes_tests.rs`:
   `a_switch_between_panes_or_windows_renders_no_view_tree`.
+- **The debug tree says what is hidden.** `Window::debug_a11y_tree_json` leaves `hidden` out in the
+  published crate, so a test of what a screen reader meets could not tell a node it skips.
+  Files: `src/window/a11y/debug.rs`.
+  Tests: `crates/host/src/render/tests/leaving.rs`: `the_page_that_came_is_the_screen_at_once`.
 - **Truncated nowrap text is one line.** `WhiteSpace::Nowrap` alone says "no soft wrap": the text
   keeps its hard line breaks, which is how a code block draws its lines in a box that scrolls sideways.
   `Nowrap` with a `text_overflow` (`truncate()`) says "one line, cut at the end". The published

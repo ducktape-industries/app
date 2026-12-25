@@ -16,8 +16,8 @@
 //! fade. A sheet with a field sits on the keyboard: the bottom inset it is
 //! padded by is the keyboard's while one is up.
 
-use super::Root;
 use super::look::{self, Palette};
+use super::{Root, going};
 use ducktape_host::a11y::Control as _;
 use ducktape_host::locale::Words;
 use ducktape_host::motion::{self, Tween};
@@ -137,8 +137,7 @@ pub fn frame(
         .flex_col()
         .justify_end();
     if at.leaving {
-        panel = panel.child(div().absolute().inset_0().occlude());
-        return scrim.child(panel).into_any_element();
+        return scrim.child(going(panel)).into_any_element();
     }
     if at.drags {
         let pan = || {

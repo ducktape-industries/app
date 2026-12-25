@@ -677,7 +677,7 @@ impl ViewTree {
             false => layer.justify_center().items_center().p(px(16.)),
         };
         let layer = match leaving {
-            Some(_) => layer.into_any_element(),
+            Some(_) => crate::a11y::leaving(layer).into_any_element(),
             None => {
                 let layer = layer.occlude();
                 self.dialog(path, named, nested, layer, dismiss, node, window, cx)

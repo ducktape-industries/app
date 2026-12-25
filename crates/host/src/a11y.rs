@@ -328,6 +328,7 @@ pub fn aria<E: InteractiveElement>(mut element: E, set: impl FnOnce(Aria<'_>) ->
 /// fields a view sets directly.
 #[derive(Clone, Default, PartialEq)]
 pub struct Patch {
+    pub hidden: bool,
     pub modal: bool,
     pub live: Option<Live>,
     pub busy: bool,
@@ -344,6 +345,14 @@ pub struct Patch {
 }
 
 impl Patch {
+    /// Drawn, and met by no reader, nor anything in it.
+    pub fn hidden(self) -> Self {
+        Self {
+            hidden: true,
+            ..self
+        }
+    }
+
     /// A modal dialog boundary.
     pub fn modal(self) -> Self {
         Self {
@@ -424,6 +433,9 @@ impl Patch {
         aria(element, |node| {
             node.a11y_synthetic_children(move |tree| {
                 let node = tree.parent_node();
+                if self.hidden {
+                    node.set_hidden();
+                }
                 if self.modal {
                     node.set_modal();
                 }
@@ -473,6 +485,13 @@ impl Patch {
             })
         })
     }
+}
+
+/// What is still drawn while it goes: the page a step away, a sheet let down, a node on its way
+/// out. No reader meets it, so what came in its place is the screen at once, title and all.
+/// `element` has an id.
+pub fn leaving<E: StatefulInteractiveElement>(element: E) -> E {
+    Patch::default().hidden().on(element.role(Role::Group))
 }
 
 /// Marks the element's accessible node as a modal dialog boundary.

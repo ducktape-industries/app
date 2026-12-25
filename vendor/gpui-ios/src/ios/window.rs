@@ -9,15 +9,17 @@
 //! The window is backed by a UIWindow containing a UIViewController
 //! whose view hosts a CAMetalLayer.
 
+use super::accessibility::{Accessibility, escaped};
 use super::events::*;
+use super::keys::leaves_a_field;
 use super::text_input::TextInputView;
 use super::{CallbackSlot, IosDisplay, platform::IosPlatformState};
 use gpui::{
-    AnyWindowHandle, BackGestureEvent, BackGesturePhase, Bounds, Capslock, Corners, DevicePixels,
-    DispatchEventResult, DisplayId, Edges, GpuSpecs, KeptKey, KeyDownEvent, KeyUpEvent, Keystroke,
-    Modifiers, Pixels, PlatformAtlas, PlatformDisplay, PlatformInput, PlatformInputHandler,
-    PlatformWindow, Point, PromptButton, PromptLevel, RequestFrameOptions, Scene, Size,
-    TextInputConfiguration, TextInputStateChange, TouchEvent, TouchId, TouchPhase,
+    A11yCallbacks, AnyWindowHandle, BackGestureEvent, BackGesturePhase, Bounds, Capslock, Corners,
+    DevicePixels, DispatchEventResult, DisplayId, Edges, GpuSpecs, KeptKey, KeyDownEvent,
+    KeyUpEvent, Keystroke, Modifiers, Pixels, PlatformAtlas, PlatformDisplay, PlatformInput,
+    PlatformInputHandler, PlatformWindow, Point, PromptButton, PromptLevel, RequestFrameOptions,
+    Scene, Size, TextInputConfiguration, TextInputStateChange, TouchEvent, TouchId, TouchPhase,
     WindowAppearance, WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowInsets,
     WindowParams, WindowVisibility, px, size,
 };
@@ -41,17 +43,18 @@ use objc2_ui_kit::{
 };
 use objc2_ui_kit::{
     UICornerConfiguration, UICornerRadius, UIEvent, UIGestureRecognizer,
-    UIGestureRecognizerDelegate, UIPanGestureRecognizer, UIRectCorner, UIRectEdge, UIScreen,
-    UIScreenEdgePanGestureRecognizer, UIScrollTypeMask, UITouch, UITraitCollection,
-    UITraitEnvironment, UIUserInterfaceLayoutDirection, UIUserInterfaceStyle, UIView,
-    UIViewAutoresizing, UIViewController, UIWindow, UIWindowScene,
+    UIGestureRecognizerDelegate, UIKey, UIKeyboardHIDUsage, UIPanGestureRecognizer, UIPress,
+    UIPressesEvent, UIRectCorner, UIRectEdge, UIScreen, UIScreenEdgePanGestureRecognizer,
+    UIScrollTypeMask, UITextInput, UITouch, UITraitCollection, UITraitEnvironment,
+    UIUserInterfaceLayoutDirection, UIUserInterfaceStyle, UIView, UIViewAutoresizing,
+    UIViewController, UIWindow, UIWindowScene,
 };
 use parking_lot::Mutex;
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle, UiKitDisplayHandle, UiKitWindowHandle};
 use std::{
     cell::{Cell, RefCell},
     ffi::c_void,
-    ptr::NonNull,
+    ptr::{self, NonNull},
     rc::{Rc, Weak},
     sync::Arc,
 };
@@ -227,6 +230,70 @@ define_class!(
             self.ivars()
                 .with_window(|window| window.handle_back_gesture(recognizer));
         }
+
+        #[unsafe(method(canBecomeFirstResponder))]
+        fn can_become_first_responder(&self) -> bool {
+            true
+        }
+
+        // A web page or another view of the app's own that goes while it has the keyboard.
+        #[unsafe(method(willRemoveSubview:))]
+        fn will_remove_subview(&self, subview: &UIView) {
+            let _: () = unsafe { msg_send![super(self), willRemoveSubview: subview] };
+            if has_the_keyboard(subview) {
+                self.becomeFirstResponder();
+            }
+        }
+
+        #[unsafe(method(pressesBegan:withEvent:))]
+        fn presses_began(&self, presses: &NSSet<UIPress>, event: Option<&UIPressesEvent>) {
+            if !self.takes_keys(presses, IosWindowState::key_began) {
+                let _: () =
+                    unsafe { msg_send![super(self), pressesBegan: presses, withEvent: event] };
+            }
+        }
+
+        #[unsafe(method(pressesEnded:withEvent:))]
+        fn presses_ended(&self, presses: &NSSet<UIPress>, event: Option<&UIPressesEvent>) {
+            if !self.takes_keys(presses, IosWindowState::key_ended) {
+                let _: () =
+                    unsafe { msg_send![super(self), pressesEnded: presses, withEvent: event] };
+            }
+        }
+
+        #[unsafe(method(pressesCancelled:withEvent:))]
+        fn presses_cancelled(&self, presses: &NSSet<UIPress>, event: Option<&UIPressesEvent>) {
+            if !self.takes_keys(presses, IosWindowState::key_ended) {
+                let _: () =
+                    unsafe { msg_send![super(self), pressesCancelled: presses, withEvent: event] };
+            }
+        }
+
+        #[unsafe(method(isAccessibilityElement))]
+        fn is_accessibility_element(&self) -> bool {
+            false
+        }
+
+        #[unsafe(method(accessibilityElements))]
+        fn accessibility_elements(&self) -> *mut AnyObject {
+            self.ivars()
+                .with_window(|window| window.accessibility.elements())
+                .unwrap_or(ptr::null_mut())
+        }
+
+        #[unsafe(method(accessibilityHitTest:withEvent:))]
+        fn accessibility_hit_test(&self, point: CGPoint, event: Option<&UIEvent>) -> *mut AnyObject {
+            self.ivars()
+                .with_window(|window| window.accessibility.hit_test(point, event))
+                .unwrap_or(ptr::null_mut())
+        }
+
+        #[unsafe(method(accessibilityPerformEscape))]
+        fn accessibility_perform_escape(&self) -> bool {
+            self.ivars()
+                .with_window(|window| window.press("escape") || escaped())
+                .unwrap_or(false)
+        }
     }
 );
 
@@ -242,6 +309,23 @@ impl MetalView {
                 .with_window(|window| window.handle_touch(&touch, event));
         }
     }
+
+    fn takes_keys(
+        &self,
+        presses: &NSSet<UIPress>,
+        takes: fn(&IosWindowState, &UIKey) -> bool,
+    ) -> bool {
+        let mut taken = false;
+        for key in presses.iter().filter_map(|press| press.key(self.mtm())) {
+            let takes = self.ivars().with_window(|window| takes(window, &key));
+            taken |= takes.unwrap_or(false);
+        }
+        taken
+    }
+}
+
+fn has_the_keyboard(view: &UIView) -> bool {
+    view.isFirstResponder() || view.subviews().iter().any(|view| has_the_keyboard(&view))
 }
 
 define_class!(
@@ -294,6 +378,7 @@ pub(crate) struct IosWindowState {
     view: Retained<MetalView>,
     /// UIKit's side of the focused text field: its keyboard, and touch editing inside it
     text_input_view: Retained<TextInputView>,
+    pub(super) accessibility: Accessibility,
     /// Says whether the back gesture begins; its recognizer keeps no hold on it
     back_gesture_delegate: Retained<BackGestureDelegate>,
     /// Current bounds in pixels
@@ -339,6 +424,8 @@ pub(crate) struct IosWindowState {
     mouse_position: Cell<Point<Pixels>>,
     /// Current modifiers
     modifiers: Cell<Modifiers>,
+    /// The hardware keys the window heard go down, and whether it took each
+    keys_down: RefCell<Vec<(UIKeyboardHIDUsage, bool)>>,
     renderer: Mutex<MetalRenderer>,
 }
 
@@ -465,6 +552,7 @@ impl IosWindow {
         text_input_view.setOpaque(false);
         text_input_view.setUserInteractionEnabled(true);
         view.addSubview(&text_input_view);
+        view.becomeFirstResponder();
 
         let state = IosWindowState {
             platform: Rc::downgrade(platform),
@@ -475,6 +563,7 @@ impl IosWindow {
             view_controller,
             view,
             text_input_view,
+            accessibility: Accessibility::default(),
             back_gesture_delegate,
             bounds: Cell::new(screen_bounds),
             scale_factor: Cell::new(scale_factor),
@@ -500,6 +589,7 @@ impl IosWindow {
             keyboard_height: Cell::new(0.),
             mouse_position: Cell::new(Point::default()),
             modifiers: Cell::new(Modifiers::default()),
+            keys_down: RefCell::default(),
             renderer: Mutex::new(renderer),
         };
 
@@ -819,18 +909,56 @@ impl IosWindowState {
             key: key.into(),
             key_char: None,
         };
+        let handled = self.key_down(keystroke.clone());
+        self.key_up(keystroke);
+        handled
+    }
+
+    fn key_down(&self, keystroke: Keystroke) -> bool {
         let down = PlatformInput::KeyDown(KeyDownEvent {
-            keystroke: keystroke.clone(),
+            keystroke,
             is_held: false,
             prefer_character_input: false,
         });
-        let handled = self
-            .input_callback
+        self.input_callback
             .with(|callback| callback(down))
-            .is_some_and(|result| !result.propagate);
+            .is_some_and(|result| !result.propagate)
+    }
+
+    fn key_up(&self, keystroke: Keystroke) {
         let up = PlatformInput::KeyUp(KeyUpEvent { keystroke });
         self.input_callback.with(|callback| callback(up));
-        handled
+    }
+
+    /// Whether the window took the key, so that UIKit does nothing with it. A key pressed in a view of
+    /// the app's own over the window, as a web page, comes by here too and is that view's.
+    fn key_began(&self, key: &UIKey) -> bool {
+        let Some(keystroke) = keystroke(key) else {
+            return false;
+        };
+        let field = &self.text_input_view;
+        let led_out = field.isFirstResponder()
+            && leaves_a_field(&keystroke.key)
+            && field.markedTextRange().is_none();
+        if !led_out && !self.view.isFirstResponder() {
+            return false;
+        }
+        let taken = self.key_down(keystroke);
+        self.keys_down.borrow_mut().push((key.keyCode(), taken));
+        taken
+    }
+
+    fn key_ended(&self, key: &UIKey) -> bool {
+        let mut down = self.keys_down.borrow_mut();
+        let Some(at) = down.iter().position(|(held, _)| *held == key.keyCode()) else {
+            return false;
+        };
+        let (_, taken) = down.remove(at);
+        drop(down);
+        if let Some(keystroke) = keystroke(key) {
+            self.key_up(keystroke);
+        }
+        taken
     }
 
     /// Notify the window when its UIKit scene becomes active or inactive.
@@ -1177,6 +1305,14 @@ impl PlatformWindow for IosWindow {
 
     fn set_text_input_configuration(&mut self, configuration: TextInputConfiguration) {
         self.text_input_view.set_configuration(&configuration);
+    }
+
+    fn a11y_init(&self, callbacks: A11yCallbacks) {
+        self.accessibility.init(&self.view, callbacks);
+    }
+
+    fn a11y_tree_update(&self, tree: gpui::accesskit::TreeUpdate) {
+        self.accessibility.update(tree);
     }
 }
 

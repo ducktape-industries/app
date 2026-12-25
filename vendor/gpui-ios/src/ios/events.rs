@@ -1,12 +1,13 @@
 //! Conversion from UIKit events to GPUI input events.
 
+use super::keys;
 use gpui::{
-    BackGestureEvent, BackGesturePhase, Modifiers, Pixels, Point, ScrollDelta, ScrollEvent,
-    ScrollSource, TouchId, TouchPhase, px,
+    BackGestureEvent, BackGesturePhase, Keystroke, Modifiers, Pixels, Point, ScrollDelta,
+    ScrollEvent, ScrollSource, TouchId, TouchPhase, px,
 };
 use objc2_core_foundation::CGPoint;
 use objc2_ui_kit::{
-    UIGestureRecognizerState, UIKeyModifierFlags, UIPanGestureRecognizer, UIRectEdge,
+    UIGestureRecognizerState, UIKey, UIKeyModifierFlags, UIPanGestureRecognizer, UIRectEdge,
     UIScreenEdgePanGestureRecognizer, UITouch, UITouchPhase, UIView,
 };
 
@@ -117,6 +118,34 @@ fn modifiers(flags: UIKeyModifierFlags) -> Modifiers {
         platform: flags.contains(UIKeyModifierFlags::Command),
         function: false,
     }
+}
+
+/// Converts a hardware keyboard's key, or `None` for one that types nothing and has no name, as Shift.
+pub fn keystroke(key: &UIKey) -> Option<Keystroke> {
+    let mut modifiers = modifiers(key.modifierFlags());
+    let typed = key.characters().to_string();
+    if let Some(name) = keys::named(key.keyCode().0) {
+        let key_char = match name {
+            "space" => Some(" "),
+            "tab" => Some("\t"),
+            "enter" => Some("\n"),
+            _ => None,
+        };
+        return Some(Keystroke {
+            modifiers,
+            key: name.into(),
+            key_char: key_char.map(Into::into),
+        });
+    }
+    let plain = key.charactersIgnoringModifiers().to_string();
+    let (name, shift) = keys::typing(&plain, &typed, modifiers.shift)?;
+    modifiers.shift = shift;
+    let types = !modifiers.control && !modifiers.platform;
+    Some(Keystroke {
+        modifiers,
+        key: name.into(),
+        key_char: types.then(|| typed.into()),
+    })
 }
 
 pub fn touch_force(touch: &UITouch) -> Option<f32> {

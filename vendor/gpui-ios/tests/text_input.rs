@@ -28,7 +28,16 @@ mod window {
         READS.with(RefCell::take)
     }
 
-    pub(crate) struct IosWindowState;
+    pub(crate) struct Accessibility;
+
+    impl Accessibility {
+        pub(crate) fn edits(&self, _view: Option<&objc2_ui_kit::UIView>) {}
+        pub(crate) fn focus_the_edited_field(&self) {}
+    }
+
+    pub(crate) struct IosWindowState {
+        pub(crate) accessibility: Accessibility,
+    }
 
     impl IosWindowState {
         pub(crate) fn with_input_handler<R>(

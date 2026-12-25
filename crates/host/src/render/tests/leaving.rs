@@ -1,0 +1,168 @@
+//! What a screen reader meets while something goes: the page that came and not the one still sliding
+//! off, no sheet on its way down, no node its view took away.
+use super::*;
+use gpui_kit::{Role, VisualTestContext};
+
+fn titled(key: &str, depth: Option<u32>) -> wire::Node {
+    let title = labelled(&format!("{key}-title"), key, wire::Interactivity::default());
+    let page = wire::Interactivity {
+        page: depth,
+        ..Default::default()
+    };
+    let page = wire::Node::Container(view_wire::ContainerNode {
+        id: Some(named_id(key)),
+        style: crate::render::test_style(sized_style(Some(fill()), Some(fill()))),
+        interactivity: Some(Box::new(page)),
+        children: vec![title],
+    });
+    sized("view", page, Some(fill()), Some(fill()))
+}
+
+fn labelled(id: &str, words: &str, own: wire::Interactivity) -> wire::Node {
+    let mut own = own;
+    own.role = Some(Role::Heading);
+    own.aria.label = Some(words.into());
+    wire::Node::Container(view_wire::ContainerNode {
+        id: Some(named_id(id)),
+        style: crate::render::test_style(div().w(px(200.)).h(px(40.)).style().clone()),
+        interactivity: Some(Box::new(own)),
+        children: Vec::new(),
+    })
+}
+
+fn sheet(open: bool) -> wire::Node {
+    let sheet = wire::Node::Sheet {
+        id: named_id("actions"),
+        label: Some("Message actions".into()),
+        style: crate::render::plain_style(),
+        detents: vec![0.5],
+        on_dismiss: None,
+        docks_below: None,
+        child: Box::new(labelled("copy", "Copy text", Default::default())),
+    };
+    let under = labelled("room", "room", Default::default());
+    let children = std::iter::once(under).chain(open.then_some(sheet));
+    let page = container("page", children);
+    sized("view", page, Some(fill()), Some(fill()))
+}
+
+fn goes(id: &str) -> wire::Node {
+    let exit = wire::Exit {
+        timing: wire::Timing {
+            duration_ms: 200,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let own = wire::Interactivity {
+        motion: Some(Box::new(wire::Motion {
+            exit: Some(exit),
+            ..Default::default()
+        })),
+        ..Default::default()
+    };
+    wire::Node::Container(view_wire::ContainerNode {
+        id: Some(named_id(id)),
+        style: crate::render::test_style(div().w(px(200.)).h(px(40.)).style().clone()),
+        interactivity: Some(Box::new(own)),
+        children: vec![text("words", id)],
+    })
+}
+
+struct Reader {
+    tree: Entity<ViewTree>,
+    native: VisualTestContext,
+}
+
+impl Reader {
+    fn of(root: wire::Node, cx: &mut gpui_kit::TestAppContext) -> Self {
+        cx.update(gpui_kit::init);
+        let window = cx.open_window(size(px(390.), px(844.)), |_, _| ViewTree::new(root));
+        let tree = window.root(cx).unwrap();
+        let mut native = VisualTestContext::from_window(window.into(), cx);
+        native.update(|window, _| window.simulate_a11y());
+        native.run_until_parked();
+        native.update(crate::render::refresh_and_draw);
+        Self { tree, native }
+    }
+
+    fn turns(&mut self, root: wire::Node) {
+        self.tree
+            .update(&mut self.native, |tree, cx| tree.replace(root, &[], cx));
+        self.native.update(crate::render::draw_frame);
+    }
+
+    fn rests(&mut self) {
+        let slide = crate::motion::idiom().push.duration * 2;
+        self.native.executor().advance_clock(slide);
+        for _ in 0..2 {
+            self.native.update(crate::render::refresh_and_draw);
+        }
+    }
+
+    /// The titles and words in the tree, and those of them that nothing around hides.
+    fn said(&mut self) -> [Vec<String>; 2] {
+        let json = self
+            .native
+            .update(|window, _| window.debug_a11y_tree_json())
+            .expect("a tree");
+        let tree: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let nodes = tree["nodes"].as_object().unwrap();
+        let [mut drawn, mut met] = [Vec::new(), Vec::new()];
+        let mut left = vec![(tree["root"].as_str().expect("a root"), false)];
+        while let Some((key, hidden)) = left.pop() {
+            let node = &nodes[key];
+            let aria = &node["aria"];
+            let hidden = hidden || aria["hidden"] == true;
+            if aria["role"] == "Heading" || aria["role"] == "Label" {
+                let words = aria["label"].as_str().or(aria["value"].as_str());
+                let words = words.unwrap_or_default().to_owned();
+                met.extend((!hidden).then(|| words.clone()));
+                drawn.push(words);
+            }
+            let children = node["children"].as_array().into_iter().flatten();
+            left.extend(children.filter_map(|child| Some((child.as_str()?, hidden))));
+        }
+        drawn.sort();
+        [drawn, met]
+    }
+}
+
+#[gpui_kit::test]
+fn the_page_that_came_is_the_screen_at_once(cx: &mut gpui_kit::TestAppContext) {
+    crate::contract::testing::touch_first_for_test(true);
+    let mut reader = Reader::of(titled("rooms", Some(0)), cx);
+    assert_eq!(reader.said(), [["rooms"], ["rooms"]]);
+    for (key, depth) in [("room", 1), ("rooms", 0)] {
+        reader.turns(titled(key, Some(depth)));
+        let [drawn, met] = reader.said();
+        assert_eq!(drawn, ["room", "rooms"], "the other page is still drawn");
+        assert_eq!(met, [key]);
+        reader.rests();
+        assert_eq!(reader.said(), [[key], [key]]);
+    }
+    crate::contract::testing::touch_first_for_test(false);
+}
+
+#[gpui_kit::test]
+fn a_sheet_going_down_is_met_no_more(cx: &mut gpui_kit::TestAppContext) {
+    crate::contract::testing::touch_first_for_test(true);
+    let mut reader = Reader::of(sheet(true), cx);
+    assert!(reader.said()[1].contains(&"Copy text".to_owned()));
+    reader.turns(sheet(false));
+    let [drawn, met] = reader.said();
+    assert_eq!(drawn, ["Copy text", "room"], "the sheet is still drawn");
+    assert_eq!(met, ["room"]);
+    crate::contract::testing::touch_first_for_test(false);
+}
+
+#[gpui_kit::test]
+fn a_node_its_view_took_away_is_met_no_more(cx: &mut gpui_kit::TestAppContext) {
+    let still = || labelled("kept", "kept", Default::default());
+    let mut reader = Reader::of(container("view", [still(), goes("gone")]), cx);
+    assert_eq!(reader.said()[1].len(), 2);
+    reader.turns(container("view", [still()]));
+    let [drawn, met] = reader.said();
+    assert_eq!(drawn, ["gone", "kept"], "it is still drawn");
+    assert_eq!(met, ["kept"]);
+}
