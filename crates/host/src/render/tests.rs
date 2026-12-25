@@ -330,7 +330,6 @@ mod faces;
 mod field_height;
 mod field_reveal;
 mod file_drop;
-mod floating;
 mod follow;
 mod gpui_activation;
 mod gpui_clip;
@@ -383,6 +382,7 @@ mod stays;
 mod stood;
 mod title_row;
 mod touch_editing;
+mod typed;
 mod uniform_list;
 mod variable_list;
 

@@ -146,13 +146,13 @@ pub(super) struct Field {
     fills: bool,
     cap: Option<usize>,
     look: Option<FieldLook>,
-    rows: usize,
     wraps: bool,
     language: Option<std::sync::Arc<str>>,
     colours: Vec<(wire::TextRange, std::sync::Arc<str>)>,
     coloured: Option<(u64, u64, Vec<CodeIn>)>,
     colouring: Option<gpui_kit::Task<()>>,
     drawn: Vec<(String, std::rc::Rc<wire::Node>)>,
+    owned: std::rc::Weak<std::cell::RefCell<super::boundary::Owned>>,
     _observation: Subscription,
     _events: Subscription,
     _keyboard: Option<[Subscription; 2]>,
@@ -288,13 +288,13 @@ impl ViewTree {
                 fills: true,
                 cap: None,
                 look: None,
-                rows: 0,
                 wraps,
                 language: None,
                 colours: Vec::new(),
                 coloured: None,
                 colouring: None,
                 drawn: Vec::new(),
+                owned: Default::default(),
                 _observation: observation,
                 _events: events,
                 _keyboard: keyboard,
@@ -435,9 +435,6 @@ impl ViewTree {
             caret_only: options.caret_only,
             secure: *secure,
         });
-        if let Engine::Area(state) = &engine {
-            field.rows = state.read(cx).rows_laid();
-        }
         let accessible = Accessible {
             value: (!secure).then(|| field.text.clone()),
             ..accessible(node)
@@ -445,24 +442,18 @@ impl ViewTree {
         for event in events {
             cx.emit(event);
         }
-        let focus = engine!(&engine, |state| state.read(cx).focus_handle(cx));
-        let focused = focus.is_focused(window) && !options.disabled;
         self.colour_field(&path, cx);
-        let measured = self.lowering == super::boundary::Lowering::Measured;
-        let floats = self.fields_may_float && focused && !self.faded && !measured;
-        self.owned().draws_by_fields_that_float |= focused;
-        let pixels = self
-            .field_pixels(&path, false, window, cx)
-            .expect("field inserted");
-        let slot = floating::slot(cx.entity(), path, self.layer_from, pixels, floats);
-        if let Some(floating) = slot.floating() {
-            self.floating = std::rc::Rc::downgrade(&floating);
-            self.owned().floating = Some(floating);
-        }
+        let pixels = match self.lowering {
+            super::boundary::Lowering::Measured => {
+                let pixels = self.field_pixels(&path, window, cx);
+                div().size_full().children(pixels).into_any_element()
+            }
+            _ => self.field_part(path, cx).into_any_element(),
+        };
         let (placed, _) = placed(&style);
         let field = (div().id(native_id(id)).w_full())
             .refine_style(&placed)
-            .child(div().size_full().child(slot));
+            .child(pixels);
         let field = engine!(&engine, |state| crate::a11y::field_node(
             field, state, window, cx
         ));
@@ -474,10 +465,32 @@ impl ViewTree {
         field.into_any_element()
     }
 
-    pub(super) fn field_pixels(
+    /// A field's pixels, which its keys and its caret draw alone.
+    fn field_part(&mut self, path: AuthoredPath, cx: &mut Context<Self>) -> gpui_kit::Part {
+        let field = self.fields.get_mut(&path).expect("field inserted");
+        let mut owned = std::mem::take(&mut field.owned);
+        let (at, layer) = (path.clone(), self.layer_from);
+        let part = self.part(
+            &mut owned,
+            move |tree, window, cx| {
+                let pixels = tree.field_pixels(&at, window, cx)?;
+                let typed = typed::Typed {
+                    tree: cx.entity().downgrade(),
+                    path: at.clone(),
+                    layer,
+                    pixels,
+                };
+                Some(typed.into_any_element())
+            },
+            cx,
+        );
+        self.fields.get_mut(&path).expect("field inserted").owned = owned;
+        part
+    }
+
+    fn field_pixels(
         &self,
         path: &AuthoredPath,
-        over_its_place: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -488,7 +501,7 @@ impl ViewTree {
         let fills = field.fills;
         let (_, style) = placed(&look.style);
         let touch_handles = engine_edits_touched_text()
-            .then(|| touch_handles::layer(&engine))
+            .then(|| touch_handles::layer(&engine, cx))
             .flatten();
         let focus = engine!(&engine, |state| state.read(cx).focus_handle(cx));
         let ringed = focus.is_focused(window) && !look.disabled && !look.caret_only;
@@ -558,7 +571,6 @@ impl ViewTree {
                             .w_full()
                             .child(
                                 Textarea::new(state)
-                                    .over_its_place(over_its_place)
                                     .when_some(token, |area, token| area.token(token)),
                             )
                             .child(contract.element())
@@ -600,17 +612,6 @@ impl ViewTree {
         let element = self.standing_at(standing, |tree| tree.node(&node, window, cx));
         self.authored_path = parent;
         Some(element)
-    }
-
-    pub(super) fn field_regrown(&self, path: &AuthoredPath, cx: &App) -> bool {
-        match self.fields.get(path) {
-            Some(Field {
-                engine: Engine::Area(state),
-                rows,
-                ..
-            }) => state.read(cx).rows_laid() != *rows,
-            _ => false,
-        }
     }
 
     fn colour_field(&mut self, path: &AuthoredPath, cx: &mut Context<Self>) {

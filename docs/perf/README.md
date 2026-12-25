@@ -15,7 +15,7 @@ in the agent manual:
 |---|---|
 | [view-load.md](view-load.md) | loading a view: fetch, compile, instantiate, swap, install, first tree |
 | [view-tick.md](view-tick.md) | a seated view's ticks: fuel, frames, requests, host calls, sockets, memory, faults |
-| [view-draw.md](view-draw.md) | drawing a view's tree: renders, cache hits, layout and paint passes, floating fields, a11y |
+| [view-draw.md](view-draw.md) | drawing a view's tree: renders, cache hits, layout and paint passes, fields, a11y |
 | [shell.md](shell.md) | the shell: startup, windows and their layers, idle frames, switches, entity methods, rail, I/O, RSS |
 | [draws.md](draws.md) | each draw of a window: what it was for, whether all of it was drawn, and its time |
 | [gpui-frames.md](gpui-frames.md) | gpui's own frame profiler: histograms, first present, per-frame times |

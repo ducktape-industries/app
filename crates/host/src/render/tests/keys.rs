@@ -50,7 +50,7 @@ struct Shown {
 
 impl Shown {
     fn new(root: wire::Node, cx: &mut gpui_kit::TestAppContext) -> Self {
-        let (tree, mut native) = super::floating::seated(root, cx);
+        let (tree, mut native) = super::typed::seated(root, cx);
         native.update(|window, _| {
             window.activate_window();
             window.simulate_a11y();

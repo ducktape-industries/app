@@ -1,7 +1,7 @@
 //! A node's declared motion (`wire::Motion`) on gpui's own animation: its look, scale and turn
 //! eased from the ones it had, its place from the one it had on the same ground (its tree, page or
 //! sheet, which carries it when the host moves that whole), and what leaves as an inert ghost.
-use super::boundary::{Holds, Lowering};
+use super::boundary::{Holds, Lowering, Owned};
 use super::deferred::Mask;
 use super::*;
 use gpui_kit::{
@@ -161,9 +161,6 @@ pub(super) struct Moving {
     pub(super) presses: super::ripple::Presses,
     folds: super::folding::Folds,
     empty: HashSet<AuthoredPath>,
-    over: HashSet<AuthoredPath>,
-    sets_off: bool,
-    flew: Rc<Cell<bool>>,
     pub(super) formers: HashMap<AuthoredPath, super::folding::Former>,
     pub(super) inks: Option<super::dust::Inks>,
 }
@@ -263,7 +260,7 @@ struct Ghost {
     dust: Option<(wire::Timing, super::dust::Clouded)>,
     id: u64,
     done: Rc<Cell<bool>>,
-    owned: Option<Holds>,
+    owned: Weak<RefCell<Owned>>,
 }
 
 struct Leaves {
@@ -296,18 +293,12 @@ struct Shifted<E> {
     at: Point<Pixels>,
     place: Option<Place>,
     line: bool,
-    over: Option<Over>,
+    over: Option<Mask>,
     ends: Option<Rc<Cell<bool>>>,
     fold: Option<super::folding::Fold>,
     scrolled: ([f32; 2], [f32; 2]),
     within: Option<Bounds<Pixels>>,
     gives_way_to: Option<(AuthoredPath, Places)>,
-}
-
-/// What a node that moves over everything its tree draws tells that it did, and where it is cut.
-struct Over {
-    flew: Rc<Cell<bool>>,
-    mask: Mask,
 }
 
 /// A laid out element drawn off its place, in what holds it or over the whole window.
@@ -779,9 +770,6 @@ impl Moving {
         if is_shut(node) {
             self.empty.insert(path.clone());
         }
-        if goes_above(node) {
-            self.over.insert(path.clone());
-        }
     }
 
     /// Lets go of `node`, which a frame took from the tree before the one `now`.
@@ -793,7 +781,6 @@ impl Moving {
         said: &mut Said,
     ) {
         self.empty.remove(&place.path);
-        self.over.remove(&place.path);
         if let Some(name) = name_of(node) {
             said.notes(name, &place.path, &self.names);
             self.names.lost(name, &place.path);
@@ -848,7 +835,6 @@ impl Moving {
         if moved.is_empty() {
             return;
         }
-        self.sets_off |= moved.values().any(|to| self.over.contains(to));
         let now = was.now;
         let mut places = self.places.borrow_mut();
         let undrawn = std::mem::take(&mut self.waiting);
@@ -912,12 +898,7 @@ impl Moving {
     }
 
     pub(super) fn go_over_it(&self) -> bool {
-        self.sets_off || !self.ghosts.is_empty() || !self.waiting.is_empty()
-    }
-
-    pub(super) fn flies_over(&mut self) -> bool {
-        let sets_off = std::mem::take(&mut self.sets_off);
-        self.flew.take() | sets_off
+        !self.ghosts.is_empty() || !self.waiting.is_empty()
     }
 
     pub(super) fn stands_at(&self, name: &str) -> Option<&AuthoredPath> {
@@ -1110,7 +1091,7 @@ impl Moving {
                 dust: dust.map(|timing| (timing, Default::default())),
                 id: *made,
                 done: Rc::default(),
-                owned: None,
+                owned: Weak::new(),
             });
         };
         for (path, is_whole) in in_document_order(was, frame) {
@@ -1383,10 +1364,7 @@ impl ViewTree {
             at: Point::default(),
             place,
             line: moves.is_some_and(|moves| moves.line),
-            over: (moves.filter(|moves| moves.above)).map(|_| Over {
-                flew: self.motions.flew.clone(),
-                mask: self.mask(),
-            }),
+            over: (moves.filter(|moves| moves.above)).map(|_| self.mask()),
             ends: None,
             fold,
             scrolled,
@@ -1472,15 +1450,15 @@ impl ViewTree {
         let Some(pane) = self.motions.pane.get() else {
             return Vec::new();
         };
-        let ghosts = &mut self.motions.ghosts;
+        let mut ghosts = std::mem::take(&mut self.motions.ghosts);
         ghosts.retain_mut(|ghost| ghost.sets_off(window));
-        let tree = cx.entity();
-        let ghosts = ghosts.iter().map(|ghost| {
-            let (tree, number) = (tree.clone(), ghost.id);
-            let leaving = gpui_kit::part(move |window, cx| {
-                let ghost = tree.update(cx, |tree, cx| tree.ghost(number, window, cx));
-                div().size_full().children(ghost)
-            });
+        let leaving = ghosts.iter_mut().map(|ghost| {
+            let number = ghost.id;
+            let leaving = self.part(
+                &mut ghost.owned,
+                move |tree, window, cx| tree.ghost(number, window, cx),
+                cx,
+            );
             let at = ghost.at() - pane;
             div()
                 .absolute()
@@ -1491,7 +1469,9 @@ impl ViewTree {
                 .child(leaving)
                 .into_any_element()
         });
-        ghosts.collect()
+        let leaving = leaving.collect();
+        self.motions.ghosts = ghosts;
+        leaving
     }
 
     fn ghost(
@@ -1527,12 +1507,9 @@ impl ViewTree {
         let index = std::mem::take(&mut self.render_index);
         std::mem::swap(&mut self.styles, &mut ghost.styles);
         self.motions.inks = ghost.dust.is_some().then(Default::default);
-        let owned = (ghost.owned).get_or_insert_with(|| self.another_owner(None));
-        let node = self.drawing_for(owned, |this| {
-            this.lowering(Lowering::Whole, |this| {
-                this.drawing_a_copy(&ghost.copied, |this| {
-                    this.node(ghost.copied.root(), window, cx)
-                })
+        let node = self.lowering(Lowering::Whole, |this| {
+            this.drawing_a_copy(&ghost.copied, |this| {
+                this.node(ghost.copied.root(), window, cx)
             })
         });
         let inks = self.motions.inks.take();
@@ -2115,10 +2092,9 @@ impl<E: IntoElement + Styled + 'static> Element for Shifted<E> {
             folded: folded.map(|bounds| bounds + at),
         };
         if let Some(over) = self.over.as_ref().filter(|_| is_brought) {
-            over.flew.set(true);
             let mut posed = posed.into_any_element();
             posed.request_layout(window, cx);
-            window.defer_draw(posed, window.element_offset(), 0, over.mask.get());
+            window.defer_draw(posed, window.element_offset(), 0, over.get());
             return;
         }
         posed.prepaint(None, None, bounds, &mut (), window, cx);
@@ -2187,12 +2163,6 @@ fn is_shut(node: &wire::Node) -> bool {
     let closes = height_of(node).is_some_and(|height| height.duration_ms > 0);
     let is_named = node.identity().is_some();
     is_named & closes & node.children().is_empty()
-}
-
-fn goes_above(node: &wire::Node) -> bool {
-    let motion = node.interactivity().and_then(|held| held.motion.as_deref());
-    let moves = motion.and_then(|motion| motion.moves.as_ref());
-    node.identity().is_some() && moves.is_some_and(|moves| moves.above)
 }
 
 pub(super) fn solid(fill: &Option<Fill>) -> Option<Hsla> {

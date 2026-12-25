@@ -263,10 +263,9 @@ Published sources and the Apache-2.0 license retained.
     animations and parts answer `true`, its lists and what floats do not, and a canvas answers what its
     maker says (`Canvas::moving_along`).
   - What goes by the place of a view from outside it has to follow each scroll, so the view draws on
-    each, seen or not: when it deferred an element, which is painted over what clips the view; when it
-    registered an input handler, which the platform asks where the words are; and when an element in it
-    called `Window::draw_on_each_scroll`, as the slot of the host's floating field does. One that asked
-    for a tooltip draws while it is in sight.
+    each, seen or not: when it deferred an element, which is painted over what clips the view, and when
+    it registered an input handler, which the platform asks where the words are. One that asked for a
+    tooltip draws while it is in sight.
   - What goes by the places of many views at once has all of them drawn where they stand for as long as
     it lasts: an active drag and a captured pointer, which gpui knows of itself, and what
     `Window::draw_in_place_while` was told of, as gpui-base's text selection does. It is asked once a
@@ -400,7 +399,6 @@ Published sources and the Apache-2.0 license retained.
   `what_a_view_out_of_sight_deferred_goes_where_a_scroll_takes_it`,
   `a_reader_is_told_where_a_scroll_has_what_was_not_drawn`,
   `a_view_with_no_area_that_goes_by_what_is_in_sight_draws_once_it_is`,
-  `a_view_that_something_outside_it_goes_by_draws_on_each_scroll`,
   `a_place_kept_from_a_drawing_tells_where_a_scroll_has_it_now`,
   `a_place_kept_from_a_view_drawn_alone_after_a_scroll_is_where_it_stands`,
   `a_drag_whose_press_was_scrolled_away_begins_from_where_the_view_is_now`,

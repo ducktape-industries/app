@@ -70,7 +70,7 @@ impl Told {
 }
 
 fn opened(root: wire::Node, cx: &mut gpui_kit::TestAppContext) -> VisualTestContext {
-    let (_, mut native) = super::floating::seated(root, cx);
+    let (_, mut native) = super::typed::seated(root, cx);
     native.update(|window, _| window.simulate_a11y());
     native
 }
@@ -92,10 +92,10 @@ fn a_reader_hears_what_is_typed_in_the_field_that_has_the_keys(cx: &mut gpui_kit
         unreachable!()
     };
     options.required = true;
-    let (tree, mut native) = super::floating::seated(container("form", [field]), cx);
+    let (tree, mut native) = super::typed::seated(container("form", [field]), cx);
     native.update(|window, _| window.simulate_a11y());
     assert!(told_to_a_reader(&mut native).focused().is_none());
-    let state = super::floating::focused(&tree, &mut native);
+    let state = super::typed::focused(&tree, &mut native);
     for (keys, value, caret) in [
         ("end", "hunter2", 7),
         ("x", "hunter2x", 8),
@@ -105,7 +105,6 @@ fn a_reader_hears_what_is_typed_in_the_field_that_has_the_keys(cx: &mut gpui_kit
     ] {
         native.simulate_keystrokes(keys);
         let told = told_to_a_reader(&mut native);
-        assert!(super::floating::floats(&tree, &mut native));
         let field = told.focused().expect("the field has the reader's focus");
         assert_eq!(field["role"], "TextInput", "{keys}");
         assert_eq!(field["label"], "Name");
@@ -114,15 +113,15 @@ fn a_reader_hears_what_is_typed_in_the_field_that_has_the_keys(cx: &mut gpui_kit
         assert_eq!(field["text_selection"][1], caret, "{keys}");
         assert_eq!(told.runs_of(told.focus.as_ref().unwrap()), value);
     }
-    assert_eq!(super::floating::value(&state, &mut native), "hunterx");
+    assert_eq!(super::typed::value(&state, &mut native), "hunterx");
 }
 
 #[gpui_kit::test]
 fn a_secret_field_has_the_readers_focus_and_says_no_text(cx: &mut gpui_kit::TestAppContext) {
     let root = container("form", [input("Password", true, false)]);
-    let (tree, mut native) = super::floating::seated(root, cx);
+    let (tree, mut native) = super::typed::seated(root, cx);
     native.update(|window, _| window.simulate_a11y());
-    super::floating::focused(&tree, &mut native);
+    super::typed::focused(&tree, &mut native);
     let told = told_to_a_reader(&mut native);
     let field = told.focused().expect("the field has the reader's focus");
     assert_eq!(field["role"], "PasswordInput");

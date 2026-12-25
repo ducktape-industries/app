@@ -517,7 +517,7 @@ pub(in crate::shell) fn seat_element(entity: &Entity<Seat>, cx: &App) -> AnyElem
                         .size_full()
                         .min_w(px(seat.min_width()))
                         .occlude()
-                        .child(crate::render::seated(tree)),
+                        .child(AnyView::from(tree).cached(StyleRefinement::default().size_full())),
                 );
             div()
                 .size_full()

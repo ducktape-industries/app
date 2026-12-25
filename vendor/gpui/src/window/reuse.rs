@@ -149,8 +149,6 @@ pub struct DrawnBounds {
 pub(super) struct Reach {
     /// The box around its own place and that of every element and hitbox in it, where it was drawn.
     bounds: Bounds<Pixels>,
-    /// Something outside it goes by where it is drawn.
-    on_each_scroll: bool,
     /// Something in it does not move along with it ([`Element::moves_along`]).
     stays: bool,
     /// Something in it goes by how much of it is in sight ([`Window::content_mask`]).
@@ -351,7 +349,6 @@ impl Reach {
 
     pub(super) fn takes_in(&mut self, inner: Self) {
         self.bounds = self.bounds.union(&inner.bounds);
-        self.on_each_scroll |= inner.on_each_scroll;
         self.stays |= inner.stays;
         self.asks_sight |= inner.asks_sight;
     }
@@ -451,13 +448,11 @@ impl PaintIndex {
 impl LastDrawing {
     /// Whether a scroll alone took the view from where it was drawn to where `now` has it, and
     /// nothing outside it goes by its place: what it deferred, which is drawn over all that clips
-    /// the view, the platform, which asks the input handler it registered where its words are, or
-    /// what `Window::draw_on_each_scroll` was called for.
+    /// the view, or the platform, which asks the input handler it registered where its words are.
     fn scrolls_to(&self, now: &PrepaintInputs) -> bool {
         let deferred = |index: &PrepaintStateIndex| index.deferred_draws_index;
         let typed_into = |index: &PaintIndex| index.input_handlers_index;
-        !self.reach.on_each_scroll
-            && deferred(&self.prepaint.start) == deferred(&self.prepaint.end)
+        deferred(&self.prepaint.start) == deferred(&self.prepaint.end)
             && typed_into(&self.paint.start) == typed_into(&self.paint.end)
             && now.around.pose.transformation == TransformationMatrix::unit()
             && self.inputs.around == now.around
@@ -829,14 +824,6 @@ impl Window {
     pub fn was_scrolled(&self, view: EntityId) -> Point<Pixels> {
         let scrolled = self.rendered_frame.dispatch_tree.scrolled(view);
         scrolled.unwrap_or_default()
-    }
-
-    /// Something outside the view that is being prepainted goes by where it is drawn, so it is drawn
-    /// wherever a scroll takes it, also where nothing of it can be seen.
-    pub fn draw_on_each_scroll(&mut self) {
-        if let Some(drawing) = self.reuse.prepainting.last_mut() {
-            drawing.reach.on_each_scroll = true;
-        }
     }
 
     /// An element of the view that is being prepainted does not move along with it.

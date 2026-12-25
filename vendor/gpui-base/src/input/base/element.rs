@@ -4568,7 +4568,6 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
         // which `style` holds, would keep it too tall when they become fewer.
         style.size.height = gpui::Length::Auto;
         style.min_size.height = relative(1.).into();
-        let over_its_place = state.over_its_place;
         let field = self.state.clone();
         let scale_factor = window.scale_factor();
         let text_style = window.text_style();
@@ -4588,11 +4587,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
                         // clearance comes off the width, as in prepaint.
                         let (_, _, reserved) = Self::text_columns(state, px(0.), width, cx);
                         let text_width = width - reserved;
-                        let wrap_width = if over_its_place {
-                            Self::laid_wrap_width(state, text_width, scale_factor)
-                        } else {
-                            Self::wrap_width(state, text_width)
-                        };
+                        let wrap_width = Self::wrap_width(state, text_width);
                         state.display_map.on_layout_changed(wrap_width, cx);
                         state.mode.update_auto_grow(&state.display_map);
                         // The box this leaves is snapped to device pixels, at most one

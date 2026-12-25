@@ -42,7 +42,10 @@ pub fn body(
                 .w_full()
                 .flex_1()
                 .min_h_0()
-                .child(ducktape_host::render::seated(tree));
+                .child(
+                    gpui_kit::AnyView::from(tree)
+                        .cached(gpui_kit::StyleRefinement::default().size_full()),
+                );
             div()
                 .size_full()
                 .flex()

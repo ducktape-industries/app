@@ -105,15 +105,14 @@ Published sources and the Apache-2.0 license retained.
   `request_layout` takes all of it in first, tokens included, and the height is the measured rows and the
   parent's height, whichever is more. Layout wraps at exactly the width it is offered; the box it leaves is
   then snapped to device pixels, a part of a pixel wider or narrower, and painting it keeps the rows it was
-  laid out for (`laid_wrap_width`). So does the copy of a focused field the host paints over its place, which
-  is laid out again at the snapped width (`Textarea::over_its_place`).
+  laid out for (`laid_wrap_width`).
   Rows that do not wrap stand above the bar a line past the edge brings, which takes its height under them
   (`bar_height`), from the rows shown where the field is capped; the published field draws that bar over its
   last row, which can then be neither read nor pressed. What is left above the bar is the field's own height
   to all that scrolls it, so an end or a caret scrolled to stands clear of the bar. The width that brings the
   bar is the longest line's as measured (`longest_line_width`); where drawing finds a wider one, the next
   frame lays the field out for it.
-  Files: `src/input/base/element.rs`, `src/input/base/state.rs`, `src/input/textarea/mod.rs`.
+  Files: `src/input/base/element.rs`, `src/input/base/state.rs`.
   Tests: `crates/host/src/render/tests/field_height.rs`:
   `a_wrapped_paragraph_fits_its_box_at_any_scale_and_text_size`,
   `a_paragraph_in_a_list_fits_its_box_in_every_frame`,
@@ -202,14 +201,13 @@ Published sources and the Apache-2.0 license retained.
 - **A field's keys and its pixels may stand apart.** `InputBaseState::keys` puts the field's key handlers,
   focus and accessibility on an element its owner chooses, and the field draws only its text while they are
   held there (`hold_keys`). That element is the field's one accessibility node, since gpui tells who has the
-  keys by the element that tracks their handle. The host leaves a focused field's keys at its place in the view and draws its
-  pixels over that place outside the view's cached tree (`crates/host/src/render/floating.rs`), so a key
-  redraws the field alone. `rows_laid` says how many rows a growing field shows, which is when the view
-  around it must be laid out again.
+  keys by the element that tracks their handle. The host puts a field's keys on the element its view made for
+  it and draws its pixels in there as a `part` (`crates/host/src/render/typed.rs`), so a key draws the field
+  and leaves the view around it.
   Files: `src/input/base/state.rs`.
-  Tests: `crates/host/src/render/tests/floating.rs`:
-  `typing_in_a_seated_field_redraws_the_field_and_not_its_tree`,
-  `a_press_on_a_floating_field_leaves_it_the_keys`.
+  Tests: `crates/host/src/render/tests/typed.rs`:
+  `typing_redraws_the_field_and_not_its_tree`,
+  `a_press_on_a_field_leaves_it_the_keys`.
 - **A tap goes to what lies under a scroll bar.** The published press on a shown bar moves the list there and
   goes no further, which is right for a pointer. Under a finger the bar lies over the rows and shows for a
   moment after each scroll, so a tap near the edge jumped the list in place of pressing the row. A press that

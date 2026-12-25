@@ -137,7 +137,7 @@ fn an_answer_that_grows_is_drawn_alone_and_its_list_only_as_it_takes_another_lin
 fn a_letter_typed_shows_its_field_and_no_more(cx: &mut gpui_kit::TestAppContext) {
     cx.update(gpui_kit::init);
     let window = cx.open_window(size(px(300.), px(200.)), |_, cx| {
-        super::floating::Pane(cx.new(|_| ViewTree::new(page("one"))))
+        super::typed::Pane(cx.new(|_| ViewTree::new(page("one"))))
     });
     let pane = window.root(cx).unwrap();
     let tree = pane.read_with(cx, |pane, _| pane.0.clone());
@@ -168,6 +168,68 @@ fn a_letter_typed_shows_its_field_and_no_more(cx: &mut gpui_kit::TestAppContext)
     let holds = field.read_with(&native, |field, _| field.value().to_string());
     assert!(holds.ends_with("ab"), "{holds}");
     stands_as_drawn_whole(&mut native, "a letter");
+}
+
+#[gpui_kit::test]
+fn a_field_that_has_the_keys_grows_and_is_moved_with_no_drawing_of_the_window(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use gpui_kit::EntityInputHandler as _;
+
+    let room = |title: &str| {
+        let mut room = page("one");
+        let wire::Node::Container(view_wire::ContainerNode { children, .. }) = &mut room else {
+            unreachable!("a page is a container")
+        };
+        let look = div().w_full().flex_none().style().clone();
+        children[0] = text("title", title);
+        children[2] = area("composer", None, "", look);
+        room
+    };
+    let (tree, mut native) = seated(room("room"), cx);
+    let composer = native.update(|_, cx| super::field_height::areas(&tree, cx).swap_remove(0));
+    native.update(|window, cx| composer.update(cx, |composer, cx| composer.focus(window, cx)));
+    display_frames(4, &native);
+    let stands = |native: &VisualTestContext| {
+        composer.read_with(native, |composer, _| composer.input_bounds())
+    };
+    let before = (renders(&tree, &native), stands(&native));
+    let wholes = || {
+        let told = drawn();
+        assert!(!told.is_empty(), "nothing was drawn");
+        told.iter()
+            .filter_map(|told| told.whole)
+            .collect::<Vec<_>>()
+    };
+    native.update(|_, cx| listen(cx));
+    drawn();
+
+    native.update(|window, cx| {
+        composer.update(cx, |composer, cx| {
+            composer.replace_text_in_range(None, "one\ntwo", window, cx);
+        })
+    });
+    native.run_until_parked();
+    display_frames(4, &native);
+    let grown = stands(&native);
+    assert_eq!(grown.top(), before.1.top());
+    assert!(grown.size.height > before.1.size.height, "{grown:?}");
+    assert_eq!(
+        renders(&tree, &native),
+        before.0 + 1,
+        "a line more is laid out by the nearest around that keeps its size, once"
+    );
+    assert_eq!(wholes(), [], "a line more drew the window");
+    stands_as_drawn_whole(&mut native, "a line more");
+
+    drawn();
+    let taller = room("room\nof two lines");
+    native.update(|_, cx| tree.update(cx, |tree, cx| tree.replace(taller, &[], cx)));
+    native.run_until_parked();
+    display_frames(4, &native);
+    assert!(stands(&native).top() > grown.top(), "what is over it grew");
+    assert_eq!(wholes(), [], "what is over it grew and drew the window");
+    stands_as_drawn_whole(&mut native, "what is over it grew");
 }
 
 #[gpui_kit::test]

@@ -514,8 +514,6 @@ pub struct InputBaseState<M: InputModeKind> {
     pub(super) cursor_surrounding_lines: Option<usize>,
     pub(super) blink_cursor: Entity<BlinkCursor>,
     keys_held: bool,
-    /// Drawn over the place it was laid out in, see [`crate::input::Textarea::over_its_place`].
-    pub(crate) over_its_place: bool,
     pub(super) loading: bool,
     /// The cursors and selections.
     ///
@@ -1129,7 +1127,6 @@ impl<M: InputModeKind> InputBaseState<M> {
             cursor_surrounding_lines: None,
             blink_cursor,
             keys_held: false,
-            over_its_place: false,
             undo_manager,
             inline_tokens: None,
             pending_token: None,
@@ -6679,10 +6676,6 @@ impl<M: InputModeKind> InputBaseState<M> {
     /// laid out with the text in the same frame, so it never trails it.
     pub fn leave_touch_editing_to_os(&mut self, os_edits: bool) {
         self.touch_by_os = os_edits;
-    }
-
-    pub fn rows_laid(&self) -> usize {
-        self.mode.max_rows().min(self.mode.rows())
     }
 
     fn keys_on(

@@ -30,7 +30,6 @@ pub(super) struct Places {
 pub(super) struct Inherited {
     row: Option<(usize, usize)>,
     unselected: bool,
-    faded: bool,
     sizing: Option<(wire::HoldAxis, f32)>,
     recoloured: Recoloured,
     within: super::hush::Within,
@@ -68,8 +67,6 @@ pub(super) struct Owned {
     pub(super) sideways: Vec<super::sideways::TakesDrags>,
     pub(super) pinched: Vec<gpui_kit::DrawnBounds>,
     pub(super) frames: Vec<Rc<super::embedded::Drawn>>,
-    pub(super) floating: Option<Rc<super::floating::Floating>>,
-    pub(super) draws_by_fields_that_float: bool,
     pub(super) placed_in_an_outer_layer: bool,
     pub(super) slides: bool,
     pub(super) follows: Vec<Follows>,
@@ -164,7 +161,6 @@ pub(super) enum Lowering {
 pub(super) struct Standing {
     owned: Holds,
     level: Rc<Level>,
-    faded: bool,
     recoloured: Recoloured,
 }
 
@@ -182,11 +178,14 @@ impl Standing {
         self.owned.borrow_mut().pinched.push(at);
     }
 
+    fn of(self, owned: Holds) -> Self {
+        Self { owned, ..self }
+    }
+
     pub(super) fn while_drawn(self) -> impl Fn() -> Option<Self> + use<> {
         let Self {
             owned,
             level,
-            faded,
             recoloured,
         } = self;
         let owned = Rc::downgrade(&owned);
@@ -194,7 +193,6 @@ impl Standing {
             Some(Self {
                 owned: owned.upgrade()?,
                 level: level.clone(),
-                faded,
                 recoloured: recoloured.clone(),
             })
         }
@@ -593,10 +591,6 @@ impl ViewTree {
         }
         self.heir_takes_the_keys(window, cx);
         self.a_dialog_keeps_the_keys(window, cx);
-        let flies = self.motions.flies_over();
-        let moving = flies || self.page_motion.is_some() || self.finger.is_some();
-        let over = self.index.is_layered() || self.tip_shows() || self.sheet_leaves(cx);
-        self.let_fields_float(moving || over, cx);
     }
 
     fn passed(&mut self, cx: &mut Context<Self>) {
@@ -673,7 +667,6 @@ impl ViewTree {
         node: &wire::Node,
         named: bool,
         unselected: bool,
-        faded: bool,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -696,7 +689,6 @@ impl ViewTree {
         let inherited = Inherited {
             row: self.row.filter(|_| told),
             unselected,
-            faded,
             sizing: sizing.map(|(_, axis, size)| (axis, size)),
             recoloured: self.recoloured.clone(),
             within: self.within.clone(),
@@ -732,8 +724,31 @@ impl ViewTree {
         )
     }
 
-    /// What an owner drawn by `view`, or by the tree where there is none, begins to hold.
-    pub(super) fn another_owner(&mut self, view: Option<EntityId>) -> Holds {
+    /// A part of what is drawn here, drawn again alone when something in it changes. It is an owner,
+    /// so it holds what its drawing takes, by the `last` one while that is there.
+    pub(super) fn part(
+        &mut self,
+        last: &mut Weak<RefCell<Owned>>,
+        lower: impl Fn(&mut Self, &mut Window, &mut Context<Self>) -> Option<AnyElement> + 'static,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::Part {
+        let owned = last.upgrade().unwrap_or_else(|| self.another_owner(None));
+        *last = Rc::downgrade(&owned);
+        let (tree, standing) = (cx.entity().downgrade(), self.standing().of(owned));
+        gpui_kit::part(move |window, cx| {
+            let mut owned = standing.owned.borrow_mut();
+            owned.view = Some(window.current_view());
+            owned.begin();
+            drop(owned);
+            let drawn = tree.update(cx, |tree, cx| {
+                tree.standing_at(&standing, |tree| lower(tree, window, cx))
+            });
+            div().size_full().children(drawn.ok().flatten())
+        })
+    }
+
+    /// What an owner drawn by `view` begins to hold.
+    fn another_owner(&mut self, view: Option<EntityId>) -> Holds {
         let owned = Owned {
             view,
             ..Default::default()
@@ -831,7 +846,6 @@ impl ViewTree {
                 let standing = Standing {
                     owned,
                     level,
-                    faded: inherited.faded,
                     recoloured: inherited.recoloured.clone(),
                 };
                 let element = self.standing_at(&standing, |this| {
@@ -868,23 +882,8 @@ impl ViewTree {
         Standing {
             owned: self.owner.clone(),
             level: self.level.clone(),
-            faded: self.faded,
             recoloured: self.recoloured.clone(),
         }
-    }
-
-    /// Lowers all that `owned` holds, in place of what it held of its drawing before.
-    pub(super) fn drawing_for<R>(
-        &mut self,
-        owned: &Holds,
-        lower: impl FnOnce(&mut Self) -> R,
-    ) -> R {
-        owned.borrow_mut().begin();
-        let standing = Standing {
-            owned: owned.clone(),
-            ..self.standing()
-        };
-        self.standing_at(&standing, lower)
     }
 
     pub(super) fn standing_at<R>(
@@ -895,17 +894,14 @@ impl ViewTree {
         let Standing {
             owned,
             level,
-            faded,
             recoloured,
         } = standing.clone();
         let recoloured = std::mem::replace(&mut self.recoloured, recoloured);
         let owner = std::mem::replace(&mut self.owner, owned);
         let level = std::mem::replace(&mut self.level, level);
-        let faded = std::mem::replace(&mut self.faded, faded);
         let lowered = lower(self);
         self.owner = owner;
         self.level = level;
-        self.faded = faded;
         self.recoloured = recoloured;
         lowered
     }

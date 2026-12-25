@@ -50,7 +50,7 @@ fn columns_over_marks(width: f32) -> wire::Node {
     container_with_style("columns", style.style().clone(), cells)
 }
 
-fn areas(tree: &Entity<ViewTree>, cx: &App) -> Vec<Entity<TextareaState>> {
+pub(super) fn areas(tree: &Entity<ViewTree>, cx: &App) -> Vec<Entity<TextareaState>> {
     (tree.read(cx).fields.values())
         .filter_map(|field| match &field.engine {
             Engine::Area(state) => Some(state.clone()),
@@ -246,7 +246,7 @@ fn a_focused_paragraph_is_as_tall_as_its_place(cx: &mut gpui_kit::TestAppContext
         crate::theme::configure_native_theme(cx);
     });
     let window = cx.open_window(size(px(900.), px(2000.)), |_, cx| {
-        super::floating::Pane(cx.new(|_| ViewTree::new(columns_over_marks(600.))))
+        super::typed::Pane(cx.new(|_| ViewTree::new(columns_over_marks(600.))))
     });
     let tree = (window.root(cx).unwrap()).read_with(cx, |pane, _| pane.0.clone());
     let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
@@ -261,7 +261,6 @@ fn a_focused_paragraph_is_as_tall_as_its_place(cx: &mut gpui_kit::TestAppContext
             state
         });
         once_settled(&tree, &mut native);
-        assert!(tree.read_with(&native, |tree, _| tree.floating.strong_count() > 0));
         let below = crate::render::view_id(format!("below-{cell}"));
         let mismatch = |window: &mut Window, cx: &App| {
             let state = state.read(cx);

@@ -1,6 +1,8 @@
 //! A held selection where the input engine owns touch editing (a touch browser): the kit draws a
 //! one-line field's handles and none for a growing one, so a growing field's are drawn here. No edit
 //! menu shows over either, and the kit's own is shut as it opens.
+//! The handles' layer lies over the window only while a touch selection stands: a field with a layer
+//! there is drawn with the whole window.
 
 use super::*;
 use gpui_base::{SelectionEdge, TouchHandle};
@@ -21,10 +23,11 @@ pub(super) fn shut_the_kits_menu(engine: &Engine, cx: &mut App) {
     }
 }
 
-pub(super) fn layer(engine: &Engine) -> Option<AnyElement> {
+pub(super) fn layer(engine: &Engine, cx: &App) -> Option<AnyElement> {
     let Engine::Area(state) = engine else {
         return None;
     };
+    state.read(cx).touch_selection()?;
     let (laid, painted) = (state.clone(), state.clone());
     let handles = canvas(
         move |_, window, cx| lay_out_handles(&laid, window, cx),

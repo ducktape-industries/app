@@ -725,14 +725,14 @@ fn typing_in_a_framed_field_redraws_the_field_and_neither_tree(cx: &mut gpui_kit
         unchanged: true,
         ..Default::default()
     };
-    crate::runtime::seat_ticking_for_test(&network, "frames-floating", 0, &[drawn, unchanged]);
+    crate::runtime::seat_ticking_for_test(&network, "frames-typed", 0, &[drawn, unchanged]);
     let window = cx.open_window(size(px(300.), px(400.)), |_, cx| {
         let around = framing(div().w_full().h(px(120.)));
-        super::floating::Pane(cx.new(|_| ViewTree::new(around)))
+        super::typed::Pane(cx.new(|_| ViewTree::new(around)))
     });
     let pane = window.root(cx).unwrap();
     let tree = pane.read_with(cx, |pane, _| pane.0.clone());
-    let seat = cx.new(|cx| Seat::on(network.clone(), "frames-floating", 1 << 47, cx));
+    let seat = cx.new(|cx| Seat::on(network.clone(), "frames-typed", 1 << 47, cx));
     cx.update_window(window.into(), |_, window, cx| {
         let handle = window.window_handle();
         seat.update(cx, |seat, cx| {
@@ -751,10 +751,6 @@ fn typing_in_a_framed_field_redraws_the_field_and_neither_tree(cx: &mut gpui_kit
         .expect("the framed tree");
     composer(&inner, vec![named_id("doc")], &mut native);
     key(&mut native, "right");
-    assert!(
-        inner.read_with(&native, |inner, _| inner.floating.strong_count() > 0),
-        "the focused field inside the frame floats"
-    );
     let renders = |native: &mut VisualTestContext| {
         (
             tree.read_with(native, |tree, _| tree.renders),

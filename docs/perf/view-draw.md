@@ -65,12 +65,14 @@ line costs its row, and one that takes another line costs the list around it
   to a row that is not drawn: the node is then drawn leaving past that edge of
   the list, for as long as it is not drawn where it stands (`Ghost::to`), and
   one from such a row comes in over the edge (`Start::Past`).
-- What leaves the tree is drawn over it by the root, in a part of its own
-  (`ViewTree::ghosts`), so each step of its way draws it and nothing else. A line
-  that rolls through a list on every act of a network is on its way much of the
-  time, and whatever is drawn in the same frame waits for it. What its drawing
-  holds is its own (`Owned`), as an owner's is, and goes with it: nothing of it is
-  left to the root, which is not drawn again.
+- What is drawn again with no node of the tree moved is a part (`ViewTree::part`)
+  and an owner too: what its drawing holds is its own (`Owned`) and goes with it,
+  and nothing of it is left to the owner around it, which is not drawn again. The
+  pixels of a field are one ([Fields](#fields)). What leaves the tree is another:
+  it is drawn over the tree by the root (`ViewTree::ghosts`), and each step of its
+  way draws it and nothing else. A line that rolls through a list on every act of a
+  network is on its way much of the time, and whatever is drawn in the same frame
+  waits for it.
 - What is drawn over the window (`gpui::deferred`) is drawn with all of the
   window, and no view around it is drawn alone for as long as it is there. A tree
   whose layer lies over the window (`set_over_window`, the sidebar's) puts it
@@ -129,9 +131,7 @@ line costs its row, and one that takes another line costs the list around it
   memory first, a tree asks of their places once a frame that drew any of it is
   over (`pin_pictures`): a scroll that brings a picture in sight draws no row to
   find that out, only the one whose picture is then decoded finer. A framed tree
-  asks for itself, as each scroll that moves it in sight draws its root. What
-  has to follow each frame, as the floating field does, calls
-  `Window::draw_on_each_scroll` as its slot is drawn.
+  asks for itself, as each scroll that moves it in sight draws its root.
 - A scroll starts no slide. A node whose place eases slides when it is laid
   elsewhere, and where it is laid is what gpui says (`Window::laid_at`): its
   place less the whole pixels the scrolls around it moved it by. Taking off the
@@ -200,7 +200,6 @@ from frame to frame to what the whole tree says.
 | `tree.arrivals`, `tree.changes` | counter | `crates/host/src/render/rerenders.rs` | trees that reached the renderer, and those that differed from the one before it (its root or an existing style definition; a style table only extended is not a change) |
 | `activations` | counter | `crates/host/src/render/commands.rs` | presses, keys and typing that activated a node |
 | `layout.request`, `layout.solve`, `prepaint`, `paint` | samples | `render::deferred::Layer` (`crates/host/src/render/deferred.rs`) | gpui's passes over the tree |
-| `floats`, `float.prepaint`, `float.paint` | counter, samples | `crates/host/src/render/floating.rs` | a focused field drawn over its slot |
 
 ## Hits and misses
 
@@ -247,27 +246,29 @@ A view's deferred content and a tooltip are prepainted and painted later in
 the frame, in neither sample. Nor is an owner drawn alone, whose passes the
 `Layer` is not in.
 
-## Floating fields
+## Fields
 
-Every shell draws a seat's tree through `render::seated`, which holds it as
-the cached view: the desktop's pane (`seat_element`) and the phone's program
-page (`running::body` in `crates/phone/src/shell/running.rs`), the browser's
-touch shell with it. A tree cached any other way lets no field float, and
-every letter typed in it renders the whole tree, the frames inside it
-included. A focused field with no menu, modal, sheet, tip or fade over it,
-and no node flying over the pane (`Moves::above`), leaves its pixels out of
-the tree and draws them over its slot, as a part of its own (`gpui_kit::part`),
-so a letter typed and the caret draw and show the field alone, and neither the
-tree nor the shell around it is drawn
-(`a_letter_typed_shows_its_field_and_no_more`,
-`crates/host/src/render/tests/alone.rs`). Its keys, focus and a11y stay
-at its slot in the tree. A change in the field's row count draws the owner it
-stands in and what its height moves, and so does the field sinking back. Whether anything is over the fields is known before the
-tree is drawn, and an owner that holds a field draws again when that changes.
+A field's pixels are a part of their own (`gpui_kit::part`), in their place in
+the tree (`ViewTree::field_part`, `crates/host/src/render/inputs.rs`). A letter
+typed and the caret draw and show the field alone, and neither its tree nor the
+shell around it is drawn (`a_letter_typed_shows_its_field_and_no_more`,
+`crates/host/src/render/tests/alone.rs`). Its keys, focus and a11y stay on the
+node around it. One that takes a row more is drawn by the nearest owner around
+it that keeps its size, with what its height moves in there
+(`a_field_that_has_the_keys_grows_and_is_moved_with_no_drawing_of_the_window`).
+
+So a field is laid out where it stands like any other node, whether it has the
+keys or not. One drawn anywhere else, over its place, is outside the view that
+moves when something around it grows, and the window is drawn for it.
+
+What a field asks to have in sight as it is typed in is brought there by the
+scroller around it in the tree, and the asking stays in the part
+(`crates/host/src/render/typed.rs`): gpui draws the window for a part that asks
+what is around it to scroll.
 `a_letter_typed_in_a_programs_field_redraws_the_field_and_not_its_tree`
 (`crates/phone/src/shell/tests/typing.rs`) and
-`typing_in_a_seated_field_redraws_the_field_and_not_its_tree`
-(`crates/host/src/render/tests/floating.rs`) hold it on the two sides.
+`typing_redraws_the_field_and_not_its_tree`
+(`crates/host/src/render/tests/typed.rs`) hold it on the two sides.
 
 ## Under a11y
 

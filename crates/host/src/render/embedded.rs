@@ -184,15 +184,10 @@ impl ViewTree {
             }
         };
         self.frame_drawn(&path);
-        self.owned().draws_by_fields_that_float = true;
         let (tree, fills) = (self.frames.seated.get(&path))
             .map_or((None, false), |drawn| drawn.read(cx).get().clone());
         if fills {
             style.size.height = cap;
-        }
-        if let Some(tree) = &tree {
-            let floats_inside = self.fields_may_float && !self.faded;
-            tree.update(cx, |tree, cx| tree.seat(floats_inside, cx));
         }
         let focus = (self.frames.focus.entry(path.clone()))
             .or_insert_with(|| cx.focus_handle())

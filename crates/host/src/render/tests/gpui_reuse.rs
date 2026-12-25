@@ -2073,28 +2073,6 @@ fn a_view_with_no_area_that_goes_by_what_is_in_sight_draws_once_it_is(cx: &mut T
     }
 }
 
-#[gpui_kit::test]
-fn a_view_that_something_outside_it_goes_by_draws_on_each_scroll(cx: &mut TestAppContext) {
-    let row = piece(cx, |_, _| {
-        let followed = canvas(|_, window, _| window.draw_on_each_scroll(), |_, _, _, _| {});
-        boxed(100., 20.).child(followed)
-    });
-    let [held, beside] = [row.clone(), piece(cx, |_, _| boxed(100., 20.))];
-    let next = beside.clone();
-    let list = piece(cx, move |_, _| {
-        column()
-            .child(held.clone().retained())
-            .child(next.clone().retained())
-    });
-    let scrolls = Scrolls::over(&list, cx);
-    let mut native = open(&scrolls.root, cx);
-    for (to, drawn) in [(10., 2), (30., 3), (30., 3), (20., 4)] {
-        scrolls.to(to, &mut native);
-        let drawn = [drawn, drawn, 1];
-        assert_eq!(renders([&list, &row, &beside], &native), drawn, "at {to}");
-    }
-}
-
 type Kept = Rc<Cell<Option<DrawnBounds>>>;
 
 fn keeps_its_place(at: &Kept) -> gpui_kit::Div {

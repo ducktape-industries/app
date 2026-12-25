@@ -36,39 +36,6 @@ fn share(scroll: &wire::Scroll, rolled: Option<Rolled>) -> f32 {
     }
 }
 
-pub(super) fn prepaint_field(
-    tree: &Entity<ViewTree>,
-    path: &AuthoredPath,
-    layer: usize,
-    field: Bounds<Pixels>,
-    window: &mut Window,
-    cx: &mut App,
-    prepaint: impl FnOnce(&mut Window, &mut App),
-) {
-    let previous = window.take_autoscroll();
-    prepaint(window, cx);
-    let request = window.take_autoscroll();
-    if let Some(previous) = previous {
-        window.request_autoscroll(previous);
-    }
-    let Some(row) = request else {
-        return;
-    };
-    let request = Reveal::Field {
-        top: f32::from(field.top()),
-        bottom: f32::from(field.bottom()),
-        line_top: f32::from(row.top()),
-        line_bottom: f32::from(row.bottom()),
-    };
-    let tree = tree.downgrade();
-    let path = path.clone();
-    cx.defer(move |cx| {
-        let _ = tree.update(cx, |tree, cx| {
-            tree.reveal_around(&path, layer, request, cx);
-        });
-    });
-}
-
 impl ViewTree {
     pub(super) fn container(
         &mut self,

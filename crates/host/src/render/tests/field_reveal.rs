@@ -148,14 +148,14 @@ fn the_page_reveals_the_focused_composer_in_a_flowing_frame_as_the_keyboard_rise
 }
 
 #[gpui_kit::test]
-fn the_same_reveal_reaches_a_local_scroller_from_a_floating_line(cx: &mut TestAppContext) {
-    reveal_floating_line(cx, page(input("Name", false, false)));
+fn the_same_reveal_reaches_a_local_scroller_from_a_line_being_typed(cx: &mut TestAppContext) {
+    reveals_the_line_typed(cx, page(input("Name", false, false)));
 }
 
-fn reveal_floating_line(cx: &mut TestAppContext, root: wire::Node) {
+fn reveals_the_line_typed(cx: &mut TestAppContext, root: wire::Node) {
     cx.update(gpui_kit::init);
     let window = cx.open_window(size(px(400.), px(250.)), |_, cx| {
-        floating::Pane(cx.new(|_| ViewTree::new(root)))
+        typed::Pane(cx.new(|_| ViewTree::new(root)))
     });
     let tree = window.read_with(cx, |pane, _| pane.0.clone()).unwrap();
     let mut native = VisualTestContext::from_window(window.into(), cx);
@@ -167,7 +167,6 @@ fn reveal_floating_line(cx: &mut TestAppContext, root: wire::Node) {
     });
     draw(&mut native);
     draw(&mut native);
-    assert!(tree.read_with(&native, |tree, _| tree.floating.strong_count() > 0));
     let input = state.read_with(&native, |state, _| state.input_bounds());
     assert!(input.size.height > px(0.));
     assert!(input.top() >= px(0.));
@@ -186,7 +185,7 @@ fn field_row() -> wire::Node {
 }
 
 #[gpui_kit::test]
-fn a_floating_field_in_a_variable_list_moves_its_row_into_view(cx: &mut TestAppContext) {
+fn a_focused_field_in_a_variable_list_moves_its_row_into_view(cx: &mut TestAppContext) {
     let list = wire::Node::List {
         id: named_id("list"),
         path: vec![named_id("list")],
@@ -204,11 +203,11 @@ fn a_floating_field_in_a_variable_list_moves_its_row_into_view(cx: &mut TestAppC
         interactivity: None,
         children: vec![field_row()],
     };
-    reveal_floating_line(cx, list);
+    reveals_the_line_typed(cx, list);
 }
 
 #[gpui_kit::test]
-fn a_floating_field_in_a_uniform_list_moves_its_row_into_view(cx: &mut TestAppContext) {
+fn a_focused_field_in_a_uniform_list_moves_its_row_into_view(cx: &mut TestAppContext) {
     let list = wire::Node::UniformList {
         id: named_id("list"),
         path: vec![named_id("list")],
@@ -225,5 +224,5 @@ fn a_floating_field_in_a_uniform_list_moves_its_row_into_view(cx: &mut TestAppCo
         indices: vec![0],
         children: vec![field_row()],
     };
-    reveal_floating_line(cx, list);
+    reveals_the_line_typed(cx, list);
 }

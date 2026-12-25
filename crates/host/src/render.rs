@@ -50,8 +50,6 @@ mod copies;
 pub mod deferred;
 mod detent;
 pub use detent::detent;
-mod floating;
-pub use floating::{Seated, seated};
 mod drawn;
 mod dust;
 mod embedded;
@@ -105,6 +103,7 @@ mod svg_limits;
 mod text;
 mod tips;
 mod title_row;
+mod typed;
 pub use title_row::{RowEnd, RowEnds};
 mod tooltip_containment;
 mod uniform;
@@ -536,10 +535,6 @@ pub struct ViewTree {
     entering: bool,
     lowering: boundary::Lowering,
     unpinned_on_release: Option<gpui_kit::Subscription>,
-    seated: bool,
-    fields_may_float: bool,
-    floating: std::rc::Weak<floating::Floating>,
-    faded: bool,
     recoloured: moving::Recoloured,
     passing: bool,
     catches_up: bool,
@@ -611,10 +606,6 @@ impl ViewTree {
             focus_targets: HashMap::new(),
             view_focus_targets: HashMap::new(),
             fields: HashMap::new(),
-            seated: false,
-            fields_may_float: false,
-            floating: Default::default(),
-            faded: false,
             recoloured: Default::default(),
             passing: false,
             catches_up: false,
@@ -867,24 +858,15 @@ impl ViewTree {
         // paragraph's place in the selection) survives both.
         let outer_index = entered_scope.then(|| std::mem::take(&mut self.render_index));
         let outer_unselected = self.unselected;
-        let outer_faded = self.faded;
-        let fades = node
-            .style()
-            .and_then(|style| self.styles[style].opacity)
-            .is_some_and(|opacity| opacity < 1.);
-        self.faded |= fades;
         let may_own = entered_scope || moving::goes_on(node);
-        let embedded = (may_own.then(|| {
-            let (unselected, faded) = (outer_unselected, outer_faded);
-            self.embed(node, entered_scope, unselected, faded, window, cx)
-        }))
+        let embedded = (may_own
+            .then(|| self.embed(node, entered_scope, outer_unselected, window, cx)))
         .flatten();
         if let Some(element) = embedded {
             if entered_scope {
                 self.authored_path.pop();
             }
             self.render_index = outer_index.unwrap_or(place + boundary::numbers(node));
-            self.faded = outer_faded;
             return element;
         }
         let outer_unseen = self.unseen;
@@ -968,7 +950,6 @@ impl ViewTree {
             self.render_index = outer;
         }
         self.unselected = outer_unselected;
-        self.faded = outer_faded;
         self.unseen = outer_unseen;
         // a row with no id of its own is drawn under the index it is filed
         // under, so gpui files its ids (and their accessibility nodes and
@@ -1064,7 +1045,6 @@ impl Render for ViewTree {
         if std::mem::replace(&mut self.text_scale, text_scale) != text_scale {
             self.touch_every_owner(cx);
         }
-        self.faded = false;
         if let Some(layer) = &self.layer {
             layer.clear();
         }
