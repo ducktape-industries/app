@@ -25,11 +25,12 @@ A draw runs from what was asked until a frame stands ready to be shown. Where a
 view turns out to be drawn wrong, as one the pointer is no longer over, it is
 drawn once more before anything is shown, and both passes are one draw here.
 
-What `page.moves` has over `page.came` is the page's first drawing and the
-wait for the next frame of the display: the page starts to move only once it
-was drawn. The press is when the app heard the finger lift, so a wait before
-that is in neither. A page gone back to is not counted: Back is no press in
-the view.
+What `page.moves` has over `page.came` is the wait for the next frame of the
+display and the page's first drawing: the page moves from when its frame
+reached the app, so its first drawing shows it on its way. Only one drawn at
+that same moment is still where it starts, and moves in the drawing after. The
+press is when the app heard the finger lift, so a wait before that is in
+neither. A page gone back to is not counted: Back is no press in the view.
 
 ## What a draw is for
 

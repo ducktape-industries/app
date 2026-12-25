@@ -75,8 +75,8 @@ struct Moving {
 }
 
 impl Moving {
-    fn coming(from: Option<Up>, cx: &App) -> Self {
-        let tween = Tween::start(motion::idiom().sheet, cx);
+    fn coming(from: Option<Up>, window: &Window, cx: &App) -> Self {
+        let tween = Tween::start(motion::idiom().sheet, cx).as_asked(window, cx);
         let opacity = match tween.motion.slides {
             true => 1.,
             false => 0.,
@@ -234,9 +234,9 @@ impl SheetState {
         let is_new = self.drawn.is_none() && self.moving.is_none();
         let has_ended = |moving: &Moving| moving.tween.done(motion::now(cx));
         self.moving = match self.moving.filter(|_| self.moves) {
-            None => (self.moves && is_new).then(|| Moving::coming(comes_from, cx)),
+            None => (self.moves && is_new).then(|| Moving::coming(comes_from, window, cx)),
             Some(moving) if !has_ended(&moving) => Some(moving),
-            Some(moving) => moving.goes().then(|| Moving::coming(None, cx)),
+            Some(moving) => moving.goes().then(|| Moving::coming(None, window, cx)),
         };
         let moving = (self.moving).map(|moving| (moving, moving.tween.frame(window, cx)));
         let (rest, lowest) = (self.resting()?, *self.rests.first()?);
@@ -589,7 +589,7 @@ impl ViewTree {
         let leaving = self.leaving_at;
         let left = self.leaving.take_if(|_| leaving.is_none());
         let comes_from = (left.filter(|left| left.path == path))
-            .map(|left| left.drawn(left.moving.tween.at(motion::now(cx))).up);
+            .map(|left| left.drawn(left.moving.tween.at(window.asked_at(cx))).up);
         let fitted = detents.is_empty();
         let (drawn, goes, grows) = match leaving {
             Some(drawn) => (Some(drawn), true, false),

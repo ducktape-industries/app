@@ -253,6 +253,32 @@ fn what_two_pages_hold_by_one_name_goes_from_the_one_to_the_other_and_back(
 }
 
 #[gpui_kit::test]
+fn a_page_and_the_name_it_takes_along_are_on_their_way_in_its_first_drawing(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    crate::contract::testing::touch_first_for_test(true);
+    let mut drawn_after_a_wait = |was: wire::Node, now: wire::Node, key: &str| {
+        let (tree, mut native) = open(cx, was);
+        native.run_until_parked();
+        native.update(|window, cx| {
+            tree.update(cx, |tree, cx| tree.replace(now, &[], cx));
+            (cx.background_executor()).advance_clock(Duration::from_millis(40));
+            crate::render::draw_frame(window, cx);
+        });
+        bounds(&mut native, key)
+    };
+    let slid = drawn_after_a_wait(page("rooms", 0), page("room", 1), "room");
+    let left = f32::from(slid.left());
+    assert!(0. < left && left < WIDTH, "a page off the edge: {left}");
+    let people = held_at("people", 0, "row", 300., 40.);
+    let person = held_at("person", 1, "head", 60., 80.);
+    let flown = drawn_after_a_wait(people, person, "head");
+    let middle = f32::from(flown.center().y);
+    assert!(100. < middle && middle < 320., "a name: {middle}");
+    crate::contract::testing::touch_first_for_test(false);
+}
+
+#[gpui_kit::test]
 fn a_line_of_words_starts_where_its_box_starts_and_is_as_tall(cx: &mut gpui_kit::TestAppContext) {
     let named = |page: &str, depth: u32, id: &str, [left, top, wide, tall]: [f32; 4]| {
         let motion = wire::Motion {

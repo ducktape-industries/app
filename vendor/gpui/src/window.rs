@@ -9,16 +9,16 @@ use crate::taffy::{LaidWithin, TaffyLayoutEngine};
 use crate::{
     Action, AnyDrag, AnyElement, AnyImageCache, AnyTooltip, AnyView, App, AppContext, Arena, Asset,
     AsyncWindowContext, AtlasKey, AtlasTextureId, AtlasTile, AvailableSpace, Background,
-    BorderStyle, Bounds, BoxShadow, Capslock, Context, Corners, CursorHideMode, CursorStyle,
-    Decorations, DevicePixels, DispatchActionListener, DispatchNodeId, DispatchTree, DisplayId,
-    Edges, Effect, Entity, EntityId, EventEmitter, FileDropEvent, FontId, Global, GlobalElementId,
-    GlyphId, GpuSpecs, GroupHitboxes, Hsla, ImageId, InputHandler, InputPreference, IsZero,
-    KeyBinding, KeyContext, KeyDownEvent, KeyEvent, Keystroke, KeystrokeEvent, LayoutId,
-    LineLayoutIndex, Modifiers, ModifiersChangedEvent, MonochromeSprite, MouseButton, MouseEvent,
-    MouseMoveEvent, MouseUpEvent, PaintedPath, Path, PathHash, Pixels, PlatformAtlas,
-    PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow, Point, PolychromeSprite,
-    Priority, PromptButton, PromptLevel, Quad, Render, RenderGlyphParams, RenderImage,
-    RenderImageParams, RenderSvgParams, Replay, ResizeEdge, SMOOTH_SVG_SCALE_FACTOR,
+    BackgroundExecutor, BorderStyle, Bounds, BoxShadow, Capslock, Context, Corners, CursorHideMode,
+    CursorStyle, Decorations, DevicePixels, DispatchActionListener, DispatchNodeId, DispatchTree,
+    DisplayId, Edges, Effect, Entity, EntityId, EventEmitter, FileDropEvent, FontId, Global,
+    GlobalElementId, GlyphId, GpuSpecs, GroupHitboxes, Hsla, ImageId, InputHandler,
+    InputPreference, IsZero, KeyBinding, KeyContext, KeyDownEvent, KeyEvent, Keystroke,
+    KeystrokeEvent, LayoutId, LineLayoutIndex, Modifiers, ModifiersChangedEvent, MonochromeSprite,
+    MouseButton, MouseEvent, MouseMoveEvent, MouseUpEvent, PaintedPath, Path, PathHash, Pixels,
+    PlatformAtlas, PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow, Point,
+    PolychromeSprite, Priority, PromptButton, PromptLevel, Quad, Render, RenderGlyphParams,
+    RenderImage, RenderImageParams, RenderSvgParams, Replay, ResizeEdge, SMOOTH_SVG_SCALE_FACTOR,
     SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y, ScaledPixels, Scene, Shadow, SharedString, Size,
     StrikethroughStyle, Style, SubpixelSprite, Subscription, SystemWindowTab,
     SystemWindowTabController, TabStopMap, Task, TextInputConfiguration, TextInputStateChange,
@@ -154,10 +154,20 @@ struct WindowInvalidatorInner {
     pub draw_phase: DrawPhase,
     pub dirty_views: FxHashSet<EntityId>,
     pub asked_by: AskedBy,
+    /// When the frame that is due was asked for, on `clock`. None while none is.
+    pub asked_at: Option<Instant>,
+    clock: BackgroundExecutor,
     pub update_count: usize,
     #[cfg(feature = "profiler")]
     pub frame_dirty: FrameDirtyAccumulator,
     pub platform_waker: Option<Rc<dyn Fn()>>,
+}
+
+impl WindowInvalidatorInner {
+    fn ask(&mut self) {
+        self.asked_by.ask();
+        self.asked_at.get_or_insert_with(|| self.clock.now());
+    }
 }
 
 /// Per-frame invalidation bookkeeping, drained at draw time and emitted to the
@@ -178,7 +188,7 @@ pub(crate) struct WindowInvalidator {
 }
 
 impl WindowInvalidator {
-    pub fn new(#[allow(unused_variables)] window_id: WindowId) -> Self {
+    pub fn new(#[allow(unused_variables)] window_id: WindowId, clock: BackgroundExecutor) -> Self {
         WindowInvalidator {
             inner: Rc::new(RefCell::new(WindowInvalidatorInner {
                 #[cfg(feature = "profiler")]
@@ -187,6 +197,8 @@ impl WindowInvalidator {
                 draw_phase: DrawPhase::None,
                 dirty_views: FxHashSet::default(),
                 asked_by: AskedBy::default(),
+                asked_at: None,
+                clock,
                 update_count: 0,
                 #[cfg(feature = "profiler")]
                 frame_dirty: FrameDirtyAccumulator::default(),
@@ -210,7 +222,7 @@ impl WindowInvalidator {
         inner.update_count += 1;
         inner.dirty_views.insert(view);
         if inner.draw_phase == DrawPhase::None {
-            inner.asked_by.ask();
+            inner.ask();
             #[cfg(feature = "profiler")]
             let dirty_at = Self::record_frame_dirty(&mut inner);
             let became_dirty = !inner.dirty;
@@ -240,9 +252,12 @@ impl WindowInvalidator {
         let mut inner = self.inner.borrow_mut();
         let became_dirty = dirty && !inner.dirty;
         inner.dirty = dirty;
-        if dirty {
-            inner.update_count += 1;
-            inner.asked_by.ask();
+        match dirty {
+            true => {
+                inner.update_count += 1;
+                inner.ask();
+            }
+            false => inner.asked_at = None,
         }
         #[cfg(feature = "profiler")]
         let dirty_at = dirty.then(|| Self::record_frame_dirty(&mut inner));
@@ -305,6 +320,10 @@ impl WindowInvalidator {
 
     fn take_asked_by(&self) -> AskedBy {
         mem::take(&mut self.inner.borrow_mut().asked_by)
+    }
+
+    fn asked_at(&self) -> Option<Instant> {
+        self.inner.borrow().asked_at
     }
 
     pub fn replace_views(&self, views: FxHashSet<EntityId>) {
@@ -1821,6 +1840,7 @@ pub struct Window {
     changed: Changed,
     drawn_by: Option<DrawnBy>,
     pub(crate) views_drawn: usize,
+    asked_at: Option<Instant>,
     show_teller: Option<DrawTeller>,
     /// Tracks recent input event timestamps to determine if input is arriving at a high rate.
     /// Used to selectively enable VRR optimization only when input rate exceeds 60fps.
@@ -2268,7 +2288,8 @@ impl Window {
         let scale_factor = platform_window.scale_factor();
         let appearance = platform_window.appearance();
         let text_system = Rc::new(WindowTextSystem::new(cx.text_system().clone()));
-        let invalidator = WindowInvalidator::new(handle.window_id());
+        let invalidator =
+            WindowInvalidator::new(handle.window_id(), cx.background_executor().clone());
         let active = Rc::new(Cell::new(platform_window.is_active()));
         let visibility = platform_window.visibility();
         #[cfg(feature = "profiler")]
@@ -3074,6 +3095,7 @@ impl Window {
             changed: Changed::Whole,
             drawn_by: None,
             views_drawn: 0,
+            asked_at: None,
             show_teller: None,
             input_rate_tracker,
             #[cfg(feature = "profiler")]
@@ -4585,6 +4607,8 @@ impl Window {
             let _asking = asking("window");
             self.refresh();
         }
+        let asked_at = self.invalidator.asked_at();
+        self.asked_at = Some(asked_at.unwrap_or_else(|| cx.background_executor().now()));
         let drawn = loop {
             asked_by.join(self.invalidator.take_asked_by());
             let (drawn, was_whole) = self.draw_pass(cx);
@@ -4594,9 +4618,16 @@ impl Window {
             }
             drawn.clear(cx);
         };
+        self.asked_at = None;
         self.show_teller = timed.map(|timed| timed.drew(asked_by, whole, self.views_drawn));
         (self.draw_observers.clone()).retain(|callback| callback(self, cx));
         drawn
+    }
+
+    /// When the frame drawn now was asked for, on the executor's clock: what first moves in it began
+    /// to move then, so it is shown on its way.
+    pub fn asked_at(&self, cx: &App) -> Instant {
+        (self.asked_at).unwrap_or_else(|| cx.background_executor().now())
     }
 
     /// One pass of a draw, and why it was of the whole window if it was.

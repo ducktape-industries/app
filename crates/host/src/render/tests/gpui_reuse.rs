@@ -965,6 +965,40 @@ fn a_view_found_wrong_is_drawn_once_more_alone_in_the_same_draw(cx: &mut TestApp
 }
 
 #[gpui_kit::test]
+fn a_frame_is_asked_for_anew_once_the_one_before_it_is_drawn(cx: &mut TestAppContext) {
+    let ([_, covers], covered) = one_that_is_covered(cx);
+    let [first, second] = handles(cx);
+    let asked_at = Rc::new(Cell::new(None));
+    let (held, told) = (covers.clone(), asked_at.clone());
+    let (one, other) = (first.clone(), second.clone());
+    let root = piece(cx, move |window, cx| {
+        told.set(Some(window.asked_at(cx)));
+        div()
+            .child(held.clone())
+            .child(boxed(5., 5.).track_focus(&one))
+            .child(boxed(5., 5.).track_focus(&other))
+    });
+    let mut native = open(&root, cx);
+    native.update(|window, _| window.activate_window());
+    native.simulate_mouse_move(point(px(20.), px(20.)), None, Default::default());
+    native.run_until_parked();
+    let (from, to) = (first.clone(), second.clone());
+    let _moves_the_keys_on = root.update_in(&mut native, |_, window, cx| {
+        cx.on_focus(&from, window, move |_, window, cx| window.focus(&to, cx))
+    });
+    covered.set(true);
+    native.update(|window, cx| {
+        window.focus(&first, cx);
+        covers.update(cx, |_, cx| cx.notify());
+    });
+    native.run_until_parked();
+    assert!(native.update(|window, _| second.is_focused(window)));
+    native.executor().advance_clock(Duration::from_secs(1));
+    change(&root, &mut native);
+    assert_eq!(asked_at.get(), Some(native.executor().now()));
+}
+
+#[gpui_kit::test]
 fn a_view_the_pointer_left_as_something_came_over_it_is_not_shown_hovered(cx: &mut TestAppContext) {
     let ([_, root], covered) = one_that_is_covered(cx);
     let mut native = open(&root, cx);

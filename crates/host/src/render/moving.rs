@@ -11,6 +11,7 @@ use gpui_kit::{
     Point, Refineable as _, Rgba, Size, StyleRefinement, Styled, TransformationMatrix, Visibility,
     WeakEntity, Window, canvas, div, ease_in_out, point, px, size,
 };
+use rt::time::Instant;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::num::NonZeroU32;
@@ -80,6 +81,13 @@ struct Away {
     by: Point<Pixels>,
     size: Option<Size<Pixels>>,
     brought: bool,
+}
+
+/// What a drawing found moving off: from where, and since when.
+#[derive(Clone, Copy)]
+struct SetOff {
+    from: Away,
+    since: Instant,
 }
 
 const STILL: wire::Timing = wire::Timing {
@@ -229,7 +237,7 @@ struct Placed {
     laid: Point<Pixels>,
     ground: Bounds<Pixels>,
     within: Bounds<Pixels>,
-    moved: Option<Away>,
+    moved: Option<SetOff>,
     painted: Painted,
 }
 
@@ -269,8 +277,8 @@ struct Leaves {
 struct Place {
     path: AuthoredPath,
     from: Option<Start>,
-    goes: bool,
-    slides: bool,
+    goes: Option<wire::Timing>,
+    slides: Option<wire::Timing>,
     ground: Ground,
     places: Places,
     folds: super::folding::Folds,
@@ -1117,7 +1125,7 @@ impl Moving {
         moved.into_values().collect()
     }
 
-    fn take_moved(&self, path: &AuthoredPath) -> Option<Away> {
+    fn take_moved(&self, path: &AuthoredPath) -> Option<SetOff> {
         let mut places = self.places.borrow_mut();
         places.get_mut(path).and_then(|placed| placed.moved.take())
     }
@@ -1199,18 +1207,21 @@ impl Seen {
         self,
         look: &Arc<StyleRefinement>,
         motion: &wire::Motion,
-        moved: Option<Away>,
+        moved: Option<SetOff>,
         walk: u64,
         pressed: bool,
     ) -> Seen {
         let changed = *self.look != **look;
-        let slide = moved.and_then(|from| {
+        let slide = moved.and_then(|SetOff { from, since }| {
             let timing = match from.brought {
                 true => goes(motion),
                 false => slides_there(motion),
             };
             let timing = timing?.clone();
-            Some(Slide { from, timing })
+            Some(Track {
+                play: Some(Slide { from, timing }),
+                clock: AnimationClock::begun(since),
+            })
         });
         let timing = match self.pressed != pressed {
             true => presses(motion).or(motion.change.as_ref()),
@@ -1221,7 +1232,7 @@ impl Seen {
         Seen {
             look: look.clone(),
             looks: self.looks.next(play),
-            places: self.places.next(slide),
+            places: slide.unwrap_or(self.places),
             last: walk,
             pressed,
         }
@@ -1340,13 +1351,13 @@ impl ViewTree {
         let place = identified.then(|| Place {
             path: path.clone(),
             from: came.as_ref().and_then(|came| came.from),
-            goes: goes(motion).is_some() && !plays_on,
-            slides: slides_there(motion).is_some() && !plays_on,
+            goes: goes(motion).filter(|_| !plays_on).cloned(),
+            slides: slides_there(motion).filter(|_| !plays_on).cloned(),
             ground: self.motions.ground.clone(),
             places: self.motions.places.clone(),
             folds: self.motions.folds.clone(),
         });
-        self.owned().slides |= place.as_ref().is_some_and(|place| place.slides);
+        self.owned().slides |= place.as_ref().is_some_and(|place| place.slides.is_some());
         let fold = motion.height.clone().filter(|_| identified).map(|timing| {
             let motions = &self.motions;
             let folds = motions.folds.clone();
@@ -1785,6 +1796,27 @@ pub(super) fn legs(timing: &wire::Timing, leaves: bool) -> Vec<Animation> {
     }
 }
 
+/// How far along the way of `timing` is what set off so long ago, before its curve eases it.
+pub(super) fn along_after(timing: &wire::Timing, gone: Duration) -> f32 {
+    let gone = gone.as_secs_f32() * 1000. - timing.delay_ms as f32;
+    (gone / timing.duration_ms.max(1) as f32).clamp(0., 1.)
+}
+
+impl Place {
+    /// How much of its way is left in the drawing that found it moving off. One that waits first
+    /// stands, as the chain that plays it does until it hands on.
+    fn left(&self, off: &SetOff, now: Instant) -> f32 {
+        let timing = match off.from.brought {
+            true => &self.goes,
+            false => &self.slides,
+        };
+        let gone = now.saturating_duration_since(off.since);
+        let left = |timing: &wire::Timing| 1. - easing(&timing.curve)(along_after(timing, gone));
+        let timing = timing.as_ref().filter(|timing| timing.delay_ms == 0);
+        timing.map_or(1., left)
+    }
+}
+
 impl<E: IntoElement + Styled + 'static> Shifted<E> {
     fn drawn_in(
         &self,
@@ -1813,14 +1845,14 @@ impl<E: IntoElement + Styled + 'static> Shifted<E> {
         let on_this_ground = |stood: &Placed| plays && stood.ground == ground;
         let moved = match place.from {
             Some(Start::Stood(from)) => {
-                let comes = place.goes && on_this_ground(&from);
+                let comes = place.goes.is_some() && on_this_ground(&from);
                 comes.then(|| Away {
                     brought: true,
                     ..Away::from(from.stood(window).drawn, bounds)
                 })
             }
             Some(Start::Past(side)) => {
-                let comes = place.goes && plays;
+                let comes = place.goes.is_some() && plays;
                 comes.then(|| Away {
                     by: side.past(within, bounds),
                     size: None,
@@ -1828,7 +1860,7 @@ impl<E: IntoElement + Styled + 'static> Shifted<E> {
                 })
             }
             None => {
-                let was = was.filter(|_| place.slides && !place.folds.step_in(window));
+                let was = was.filter(|_| place.slides.is_some() && !place.folds.step_in(window));
                 let was = was.filter(|was| on_this_ground(was) && was.laid != laid);
                 was.map(|was| {
                     let on_its_way = Away::from(on_its_way, bounds);
@@ -1842,9 +1874,15 @@ impl<E: IntoElement + Styled + 'static> Shifted<E> {
         if moved.is_some() {
             window.request_animation_frame();
         }
+        let now = crate::motion::now(cx);
+        let since = match slides {
+            Some(_) => now,
+            None => window.asked_at(cx),
+        };
+        let moved = moved.map(|from| SetOff { from, since });
         let moved = moved.or(was.and_then(|was| was.moved));
-        let drawn = match moved {
-            Some(moved) => moved.drawn(1., bounds),
+        let drawn = match &moved {
+            Some(off) => off.from.drawn(place.left(off, now), bounds),
             None => on_its_way,
         };
         places.insert(
@@ -1860,7 +1898,7 @@ impl<E: IntoElement + Styled + 'static> Shifted<E> {
                 painted: Painted::Nowhere,
             },
         );
-        let is_brought = moved.map_or(is_brought, |moved| moved.brought);
+        let is_brought = moved.map_or(is_brought, |off| off.from.brought);
         (drawn, is_brought)
     }
 

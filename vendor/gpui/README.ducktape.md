@@ -586,6 +586,19 @@ Published sources and the Apache-2.0 license retained.
   `a_look_turned_back_on_its_way_starts_from_where_it_is_drawn`;
   `crates/host/src/render/tests/picture_presentation.rs`:
   `a_picture_whose_pane_is_covered_as_it_fades_goes_on_when_the_pane_is_back`.
+- **What moves begins to when its frame was asked for.** The published `AnimationElement` counts from its
+  first drawing, which so shows it standing still, and whoever pressed waits for one more frame of the
+  display before anything moves. `Window::asked_at` tells when the frame drawn now was asked for: a chain
+  begins then, and so do a page, a sheet and an overlay the host begins to move as it draws, so the first
+  frame shows it on its way. What is found moved only once it is laid out, such as a name that flies
+  between two pages, is drawn on its way there and then, and the chain that plays it on is told when it
+  began (`AnimationClock::begun`).
+  Files: `src/window.rs`, `src/elements/animation.rs`.
+  Tests: `crates/host/src/render/tests/page_motion.rs`:
+  `a_page_and_the_name_it_takes_along_are_on_their_way_in_its_first_drawing`;
+  `crates/host/src/render/tests/sheet.rs`: `a_sheet_is_on_its_way_in_its_first_drawing`;
+  `crates/host/src/render/tests/gpui_reuse.rs`:
+  `a_frame_is_asked_for_anew_once_the_one_before_it_is_drawn`.
 - **An animation that takes no time is at its end from its first frame.** The published one divides by
   its length, so one of none is no number on the frame it starts in, and the shortest it can play asks
   for a frame more, in which its view is drawn again. A chain keeps its element, and so the state of

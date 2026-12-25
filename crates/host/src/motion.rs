@@ -539,6 +539,16 @@ impl Tween {
         }
     }
 
+    #[cfg(feature = "ui")]
+    /// The same, made as a window draws: begun when that frame was asked for, so it is shown on its
+    /// way there, and not still.
+    pub fn as_asked(self, window: &Window, cx: &App) -> Self {
+        Self {
+            started: window.asked_at(cx),
+            ..self
+        }
+    }
+
     /// Its share of its time gone by `now`, 0 to 1.
     pub fn time(&self, now: Instant) -> f32 {
         let total = self.motion.duration.as_secs_f32();
@@ -632,24 +642,26 @@ pub fn follow<T: Clone>(
     window: &Window,
     cx: &App,
 ) -> Option<Showing<T>> {
-    let at = now(cx);
+    let (at, asked) = (now(cx), window.asked_at(cx));
     match (wanted, drawn.as_mut()) {
         (Some(what), None) => {
             *drawn = Some(Shown {
                 what,
-                tween: Tween::start(come, cx),
+                tween: Tween::start(come, cx).as_asked(window, cx),
                 leaving: false,
             })
         }
         (Some(what), Some(shown)) => {
             if shown.leaving {
-                shown.tween = Tween::between(shown.tween.at(at), 1., come, cx);
+                let back = Tween::between(shown.tween.at(asked), 1., come, cx);
+                shown.tween = back.as_asked(window, cx);
                 shown.leaving = false;
             }
             shown.what = what;
         }
         (None, Some(shown)) if !shown.leaving => {
-            shown.tween = Tween::between(shown.tween.at(at), 0., go, cx);
+            let out = Tween::between(shown.tween.at(asked), 0., go, cx);
+            shown.tween = out.as_asked(window, cx);
             shown.leaving = true;
         }
         (None, _) => {}

@@ -2,7 +2,7 @@
 //! frame of the height reached so far, which cuts what is past it, and one that empties shows
 //! what it held until it has closed, or nothing at once where its height takes no time.
 use super::boundary::Lowering;
-use super::moving::easing;
+use super::moving::{along_after, easing};
 use super::*;
 use gpui_kit::{
     AnyElement, App, Bounds, Display, LayoutId, Length, Pixels, Refineable as _, Style,
@@ -105,9 +105,7 @@ impl Height {
     }
 
     fn at(&self, now: Instant, timing: &wire::Timing) -> Pixels {
-        let gone = now.saturating_duration_since(self.since).as_secs_f32() * 1000.;
-        let gone = gone - timing.delay_ms as f32;
-        let t = (gone / timing.duration_ms.max(1) as f32).clamp(0., 1.);
+        let t = along_after(timing, now.saturating_duration_since(self.since));
         let reached = self.from + (self.rests - self.from) * easing(&timing.curve)(t);
         match t >= 1. {
             true => self.rests,

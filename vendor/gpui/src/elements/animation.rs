@@ -195,13 +195,18 @@ pub struct AnimationElement<E> {
 }
 
 /// How far a chain of animations has come: when the one that plays began, and which it is. It
-/// begins as it is first drawn. Whoever plays a chain keeps its clock
-/// (see [`AnimationElement::on_clock`]), so the chain plays once however often the window forgets
-/// what it knew of the element.
+/// begins when the frame that first draws it is asked for (see [`Window::asked_at`]). Whoever plays a
+/// chain keeps its clock (see [`AnimationElement::on_clock`]), so the chain plays once however often
+/// the window forgets what it knew of the element.
 #[derive(Clone, Default)]
 pub struct AnimationClock(Rc<Cell<Option<(Instant, usize)>>>);
 
 impl AnimationClock {
+    /// A clock that began at `since`, for a chain whose owner drew it before the chain was made.
+    pub fn begun(since: Instant) -> Self {
+        Self(Rc::new(Cell::new(Some((since, 0)))))
+    }
+
     fn is(&self, other: &Self) -> bool {
         Rc::ptr_eq(&self.0, &other.0)
     }
@@ -475,7 +480,8 @@ impl<E: IntoElement + 'static> Element for AnimationElement<E> {
             if let Some(clock) = self.clock.take().filter(|clock| !clock.is(&state.clock)) {
                 state = AnimationState { clock, wake: None };
             }
-            let (mut start, mut come_to) = state.clock.0.get().unwrap_or((now, 0));
+            let begun = state.clock.0.get();
+            let (mut start, mut come_to) = begun.unwrap_or_else(|| (window.asked_at(cx), 0));
             let plays = match cx.reduce_motion() {
                 true => (come_to..self.animations.len())
                     .find(|animation_ix| self.animations[*animation_ix].essential),

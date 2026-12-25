@@ -25,8 +25,7 @@ pub(super) struct PageMotion {
     /// How fast it starts, its whole way per second: the finger's speed as
     /// it let go, else 0.
     velocity: f32,
-    /// From the first frame that draws it, not the frame's arrival: a new
-    /// page slow to lay out still moves its whole way.
+    /// Made by the first drawing, and begun when that was asked for.
     tween: Option<Tween>,
     slide: Slide,
     carries: Names,
@@ -395,13 +394,13 @@ impl ViewTree {
         // where the screens are, the other page, and whether it is the one
         // on top
         let (placed, other, over) = if let Some(moving) = self.page_motion.as_mut() {
-            let starts = moving.tween.is_none();
             let tween = *moving.tween.get_or_insert_with(|| {
                 Tween::thrown(moving.from, 1., moving.velocity, moving.motion, cx)
+                    .as_asked(window, cx)
             });
             let now = motion::now(cx);
             let progress = tween.at(now);
-            let has_moved = !starts && progress != moving.from;
+            let has_moved = progress != moving.from;
             if has_moved && let Some(at) = moving.pressed_at.take() {
                 draws::since(at, "page.moves");
             }
