@@ -145,8 +145,7 @@ pub(super) struct Moving {
     turned_before: Turned,
     pub(super) gone_on: Weak<HashSet<String>>,
     pub(super) presses: super::ripple::Presses,
-    heights: super::folding::Heights,
-    folds_under_way: Rc<Cell<u64>>,
+    folds: super::folding::Folds,
     empty: HashSet<AuthoredPath>,
     over: HashSet<AuthoredPath>,
     sets_off: bool,
@@ -266,6 +265,7 @@ struct Place {
     slides: bool,
     ground: Ground,
     places: Places,
+    folds: super::folding::Folds,
 }
 
 struct Shifted<E> {
@@ -801,14 +801,14 @@ impl Moving {
     /// Lets go of what was known of a node that stands at `path` no more.
     pub(super) fn forgets(&mut self, path: &AuthoredPath) {
         self.places.borrow_mut().remove(path);
-        self.heights.borrow_mut().remove(path);
+        self.folds.heights.borrow_mut().remove(path);
     }
 
     /// [`Self::forgets`] each node at or below `path` that stands in `tree` no more.
     pub(super) fn forgets_within(&mut self, path: &AuthoredPath, tree: &wire::Held) {
         let stays = |at: &AuthoredPath| !at.starts_with(path) || stands(tree, at);
         self.places.borrow_mut().retain(|at, _| stays(at));
-        self.heights.borrow_mut().retain(|at, _| stays(at));
+        self.folds.heights.borrow_mut().retain(|at, _| stays(at));
     }
 
     /// Takes what is known of each node to the path a name took it to in the new frame. What stood
@@ -866,7 +866,7 @@ impl Moving {
         for path in &taken {
             places.remove(path);
         }
-        let mut heights = self.heights.borrow_mut();
+        let mut heights = self.folds.heights.borrow_mut();
         let led: Vec<_> = (heights.iter())
             .filter_map(|(path, height)| Some((path.clone(), was.across(path, now)?.0, *height)))
             .collect();
@@ -1255,7 +1255,7 @@ impl ViewTree {
         let of = (path.clone(), (!identified).then(|| native_id.clone()));
         let opens_anew = identified && motion.height.is_some() && !self.was_drawn(&path);
         if opens_anew {
-            self.motions.heights.borrow_mut().remove(&path);
+            self.motions.folds.heights.borrow_mut().remove(&path);
         }
         let came = self.motions.brought.remove(&of);
         let pressed =
@@ -1310,16 +1310,13 @@ impl ViewTree {
             slides: slides_there(motion).is_some() && !plays_on,
             ground: self.motions.ground.clone(),
             places: self.motions.places.clone(),
+            folds: self.motions.folds.clone(),
         });
         self.owned().slides |= place.as_ref().is_some_and(|place| place.slides);
         let fold = motion.height.clone().filter(|_| identified).map(|timing| {
             let motions = &self.motions;
-            let mut fold = super::folding::Fold::new(
-                path.clone(),
-                motions.heights.clone(),
-                timing,
-                motions.folds_under_way.clone(),
-            );
+            let folds = motions.folds.clone();
+            let mut fold = super::folding::Fold::new(path.clone(), folds, timing);
             fold.opens = motion.enter.is_some() && enters;
             fold.empty = motions.empty.contains(&path);
             fold.closes = (motions.formers.get(&path)).map(|former| former.closing());
@@ -1799,7 +1796,7 @@ impl<E: IntoElement + Styled + 'static> Shifted<E> {
                 })
             }
             None => {
-                let was = was.filter(|_| place.slides);
+                let was = was.filter(|_| place.slides && !place.folds.step_in(window));
                 let was = was.filter(|was| on_this_ground(was) && was.laid != laid);
                 was.map(|was| {
                     let on_its_way = Away::from(on_its_way, bounds);
@@ -1967,7 +1964,7 @@ impl<E: IntoElement + Styled + 'static> Element for Shifted<E> {
         let Some(fold) = self.fold.as_mut().filter(|_| folds) else {
             return (layout, ());
         };
-        let frame = fold.holds(layout, cx);
+        let frame = fold.holds(layout, window, cx);
         (window.request_layout(frame, [layout], cx), ())
     }
 

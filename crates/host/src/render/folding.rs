@@ -11,10 +11,20 @@ use gpui_kit::{
 use rt::time::Instant;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::time::Duration;
 
-pub(super) type Heights = Rc<RefCell<HashMap<AuthoredPath, Height>>>;
+type Heights = Rc<RefCell<HashMap<AuthoredPath, Height>>>;
 
 const ALIKE: Pixels = px(0.5);
+
+/// The heights of one tree, each by its node, and how many were found on their way.
+#[derive(Clone, Default)]
+pub(super) struct Folds {
+    pub(super) heights: Heights,
+    under_way: Rc<Cell<u64>>,
+    /// The last draw, by its clock, that had one at another height than the draw before.
+    stepped: Rc<Cell<Option<Duration>>>,
+}
 
 #[derive(Clone, Copy)]
 pub(super) struct Height {
@@ -22,6 +32,7 @@ pub(super) struct Height {
     from: Pixels,
     rests: Pixels,
     since: Instant,
+    drawn: Pixels,
     carried: bool,
 }
 
@@ -33,7 +44,7 @@ pub(super) struct Former {
 
 pub(super) struct Fold {
     at: AuthoredPath,
-    heights: Heights,
+    folds: Folds,
     timing: wire::Timing,
     pub(super) opens: bool,
     pub(super) empty: bool,
@@ -41,13 +52,19 @@ pub(super) struct Fold {
     asked: Option<Pixels>,
     frame: Style,
     held: Option<LayoutId>,
-    under_way: Rc<Cell<u64>>,
     before: u64,
     carried: bool,
 }
 
 fn apart(a: Pixels, b: Pixels) -> bool {
     (a - b).abs() > ALIKE
+}
+
+impl Folds {
+    /// Whether a height took a step in this draw, which moves what stands round it along with it.
+    pub(super) fn step_in(&self, window: &Window) -> bool {
+        self.stepped.get() == Some(window.draw_clock())
+    }
 }
 
 impl Former {
@@ -82,6 +99,7 @@ impl Height {
             from: rests,
             rests,
             since: now,
+            drawn: rests,
             carried: false,
         }
     }
@@ -99,15 +117,10 @@ impl Height {
 }
 
 impl Fold {
-    pub(super) fn new(
-        at: AuthoredPath,
-        heights: Heights,
-        timing: wire::Timing,
-        under_way: Rc<Cell<u64>>,
-    ) -> Self {
+    pub(super) fn new(at: AuthoredPath, folds: Folds, timing: wire::Timing) -> Self {
         Self {
             at,
-            heights,
+            folds,
             timing,
             opens: false,
             empty: false,
@@ -115,14 +128,13 @@ impl Fold {
             asked: None,
             frame: Style::default(),
             held: None,
-            under_way,
             before: 0,
             carried: false,
         }
     }
 
     pub(super) fn takes(&mut self, held: &mut StyleRefinement) {
-        self.before = self.under_way.get();
+        self.before = self.folds.under_way.get();
         let mut frame = StyleRefinement {
             display: held.display.filter(|display| *display == Display::None),
             position: held.position.take(),
@@ -140,11 +152,11 @@ impl Fold {
         self.frame.refine(&frame);
     }
 
-    pub(super) fn holds(&mut self, held: LayoutId, cx: &App) -> Style {
+    pub(super) fn holds(&mut self, held: LayoutId, window: &Window, cx: &App) -> Style {
         self.held = Some(held);
-        self.carried = self.under_way.get() != self.before;
+        self.carried = self.folds.under_way.get() != self.before;
         let now = crate::motion::now(cx);
-        let height = self.heights.borrow().get(&self.at).copied();
+        let height = self.folds.heights.borrow().get(&self.at).copied();
         let was_carried = height.is_some_and(|height| height.carried);
         let goes_along = self.carried || was_carried || self.timing.duration_ms == 0;
         let is_what_it_draws = goes_along && !self.empty;
@@ -154,9 +166,15 @@ impl Fold {
             None => (self.opens || self.empty).then_some(px(0.)),
         };
         let rests = height.map(|height| height.rests);
-        let moves = |asked: Pixels| rests.is_none_or(|rests| apart(asked, rests));
+        let moves = |asked: Pixels| rests != Some(asked);
         if self.asked.is_some_and(moves) {
-            self.under_way.set(self.under_way.get() + 1);
+            let under_way = &self.folds.under_way;
+            under_way.set(under_way.get() + 1);
+        }
+        let drawn = height.map(|height| height.drawn);
+        let is_another = |asked: Pixels| drawn.is_some_and(|drawn| drawn != asked);
+        if self.asked.is_some_and(is_another) {
+            self.folds.stepped.set(Some(window.draw_clock()));
         }
         let mut frame = std::mem::take(&mut self.frame);
         frame.size.height = self.asked.map_or(Length::Auto, Into::into);
@@ -180,7 +198,8 @@ impl Fold {
             carried: self.carried,
             ..Height::rested(width, rests, now)
         };
-        let is_laid_anew = |was: &Height| was.width != width && !self.empty;
+        let was_shut = |was: &Height| was.rests == px(0.);
+        let is_laid_anew = |was: &Height| was.width != width && !self.empty && !was_shut(was);
         let next = |was: Option<Height>| match was {
             None if self.opens => Height {
                 from: px(0.),
@@ -195,10 +214,14 @@ impl Fold {
                 ..rested
             },
         };
-        let mut heights = self.heights.borrow_mut();
-        let height = next(heights.get(&self.at).copied());
+        let mut heights = self.folds.heights.borrow_mut();
+        let drawn = self.asked.unwrap_or(own);
+        let height = Height {
+            drawn,
+            ..next(heights.get(&self.at).copied())
+        };
         heights.insert(self.at.clone(), height);
-        let arrived = !apart(self.asked.unwrap_or(own), height.rests);
+        let arrived = drawn == height.rests;
         let drops = |closed: &Rc<Cell<bool>>| !closed.replace(true);
         let draws_again = !arrived || self.closes.as_ref().is_some_and(drops);
         if draws_again {

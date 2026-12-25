@@ -106,6 +106,109 @@ fn a_height_eases_to_what_the_node_holds_now(cx: &mut gpui_kit::TestAppContext) 
     assert_eq!(pane.card_at(), 120.);
 }
 
+fn over_what_slides(held: Option<f32>) -> wire::Node {
+    over_what_slides_in(held, timing())
+}
+
+fn over_what_slides_in(held: Option<f32>, height: wire::Timing) -> wire::Node {
+    let motion = wire::Motion {
+        moves: Some(wire::Moves {
+            timing: timing(),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let wire::Node::Container(mut root) = over_a_card_in(held, false, height) else {
+        unreachable!("a container")
+    };
+    let look = div().w(px(40.)).h(px(40.)).bg(red());
+    root.children[1] = moving("card", look, motion, Vec::new());
+    wire::Node::Container(root)
+}
+
+#[gpui_kit::test]
+fn what_slides_goes_with_the_height_over_it_and_never_after_it(cx: &mut gpui_kit::TestAppContext) {
+    let mut stood = |tree: fn(Option<f32>) -> wire::Node| {
+        let mut pane = Pane::of(tree(Some(40.)), cx);
+        let mut at = Vec::new();
+        for (held, plays) in [
+            (Some(300.), 7),
+            (Some(300.), 24),
+            (None, 7),
+            (Some(200.), 24),
+        ] {
+            pane.turns(tree(held), cx);
+            for _ in 0..plays {
+                at.push(pane.card_at().round());
+                frames(&mut pane.native, 1);
+            }
+        }
+        at
+    };
+    let still = stood(|held| over_a_card(held, false));
+    assert_eq!(stood(over_what_slides), still);
+}
+
+#[gpui_kit::test]
+fn what_a_frame_moves_slides_again_once_a_height_drew_for_as_long_as_it_asked(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let comes_to_rest_slowly = wire::Timing {
+        curve: wire::Curve {
+            bezier: Some([0.2, 0., 0., 1.]),
+            ..Default::default()
+        },
+        ..timing()
+    };
+    let tree = |held: f32| over_what_slides_in(Some(held), comes_to_rest_slowly.clone());
+    let mut pane = Pane::of(tree(40.), cx);
+    pane.turns(tree(300.), cx);
+    pane.native.run_until_parked();
+    let one_frame = std::time::Duration::ZERO;
+    let asks_for_another = |_: &_| crate::frames::deliver(&mut pane.native, one_frame) > 0;
+    let drawn = (0..100).take_while(asks_for_another).count();
+    assert!((5..100).contains(&drawn), "{drawn}");
+    later(&mut pane.native);
+    let wire::Node::Container(mut root) = tree(300.) else {
+        unreachable!("a container")
+    };
+    root.children.reverse();
+    pane.turns(wire::Node::Container(root), cx);
+    frames(&mut pane.native, 6);
+    let on_its_way = pane.card_at();
+    assert!((50.0..280.).contains(&on_its_way), "{on_its_way}");
+    later(&mut pane.native);
+    assert_eq!(pane.card_at(), 0.);
+}
+
+#[gpui_kit::test]
+fn a_node_that_was_shut_opens_from_nothing_however_wide_it_is_now(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let folds = |held: Option<f32>, wide: f32| {
+        let wire::Node::Container(mut root) = over_a_card(held, false) else {
+            unreachable!("a container")
+        };
+        let motion = wire::Motion {
+            height: Some(timing()),
+            ..Default::default()
+        };
+        let held = root.children[0].children().to_vec();
+        root.children[0] = moving("folds", div().w(px(wide)), motion, held);
+        wire::Node::Container(root)
+    };
+    let mut pane = Pane::of(folds(Some(120.), 80.), cx);
+    pane.turns(folds(None, 80.), cx);
+    later(&mut pane.native);
+    assert_eq!(pane.card_at(), 0.);
+    pane.turns(folds(Some(120.), 160.), cx);
+    frames(&mut pane.native, 6);
+    let on_its_way = pane.card_at();
+    assert!((20.0..100.).contains(&on_its_way), "{on_its_way}");
+    later(&mut pane.native);
+    assert_eq!(pane.card_at(), 120.);
+}
+
 #[gpui_kit::test]
 fn a_height_eased_over_no_time_is_there_at_once_and_is_where_the_next_begins(
     cx: &mut gpui_kit::TestAppContext,
