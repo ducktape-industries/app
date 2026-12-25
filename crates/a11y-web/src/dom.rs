@@ -50,7 +50,7 @@ struct Held {
     on_a_frame: RefCell<Option<Closure<dyn FnMut()>>>,
     awaited_frame: Cell<Option<i32>>,
     ask: Box<dyn Fn(ActionRequest)>,
-    open_keyboard: Box<dyn Fn()>,
+    open_keyboard: Option<Box<dyn Fn()>>,
     write_the_typed_words: Box<dyn Fn()>,
 }
 
@@ -96,7 +96,7 @@ impl Adapter {
         canvas: &Element,
         typing_field: Rc<dyn TypingField>,
         ask: impl Fn(ActionRequest) + 'static,
-        open_keyboard: impl Fn() + 'static,
+        open_keyboard: Option<Box<dyn Fn()>>,
         write_the_typed_words: impl Fn() + 'static,
     ) -> Result<Self, JsValue> {
         let window = web_sys::window().ok_or("no window")?;
@@ -126,7 +126,7 @@ impl Adapter {
             on_a_frame: RefCell::default(),
             awaited_frame: Cell::default(),
             ask: Box::new(ask),
-            open_keyboard: Box::new(open_keyboard),
+            open_keyboard,
             write_the_typed_words: Box::new(write_the_typed_words),
         });
         let of = Rc::downgrade(&held);
@@ -347,10 +347,11 @@ impl Held {
         });
         let is_there = has.is_some_and(|has| on.is_same_node(Some(&has)));
         let moves = is_ours && (!is_there || is_for_another);
+        let comes_to_another = moves && is_for_another;
+        let finds_its_words = comes_to_another && !page.waits_for_gpuis_focus();
         let on = on.clone();
         drop((elements, page));
         if takes_text {
-            let comes_to_another = moves && is_for_another;
             if comes_to_another {
                 self.take_the_typing_fields_name()?;
                 self.typing_field.become_another_element();
@@ -361,7 +362,7 @@ impl Held {
             if moves {
                 self.typing_field.focus();
             }
-            if comes_to_another {
+            if finds_its_words {
                 (self.write_the_typed_words)();
             }
             return Ok(());
@@ -456,11 +457,13 @@ impl Held {
         };
         let pressed = asked.target_node;
         self.page.borrow_mut().keep_what_was_pressed(key);
-        let changes = (self.page.borrow_mut()).expect_the_keys_in_a_pressed_field(pressed);
-        if let Some(changes) = changes {
-            log_a_refusal(self.write(changes.now));
-            log_a_refusal(self.focus());
-            (self.open_keyboard)();
+        if let Some(open_keyboard) = &self.open_keyboard {
+            let changes = (self.page.borrow_mut()).expect_the_keys_in_a_pressed_field(pressed);
+            if let Some(changes) = changes {
+                log_a_refusal(self.write(changes.now));
+                log_a_refusal(self.focus());
+                open_keyboard();
+            }
         }
         (self.ask)(asked);
     }

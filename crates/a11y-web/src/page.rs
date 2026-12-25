@@ -425,7 +425,14 @@ impl Page {
         self.typed_field
     }
 
+    pub fn waits_for_gpuis_focus(&self) -> bool {
+        self.pressed_field.is_some() && self.pressed_field != self.focus
+    }
+
     fn has_other_typed_words(&mut self) -> bool {
+        if self.waits_for_gpuis_focus() {
+            return false;
+        }
         let typed = self.typed_field.and_then(|id| Some((id, self.node(id)?)));
         let now = typed.map(|(id, node)| (id, node.value().unwrap_or_default()));
         let before = self.typed_words.as_ref();

@@ -67,6 +67,10 @@ impl Drop for On {
 
 impl Desk {
     fn new() -> Self {
+        Self::of(true)
+    }
+
+    fn of(is_a_touch_screen: bool) -> Self {
         let document = web_sys::window().unwrap().document().unwrap();
         let body = document.body().unwrap();
         let canvas = document.create_element("canvas").unwrap();
@@ -88,7 +92,8 @@ impl Desk {
             &canvas,
             field.clone(),
             move |request| asks.borrow_mut().push(request),
-            move || typed.set(typed.get() + 1),
+            is_a_touch_screen
+                .then(|| -> Box<dyn Fn()> { Box::new(move || typed.set(typed.get() + 1)) }),
             move || written_in.typed_in().set_value(&words.borrow()),
         );
         Self {
@@ -327,7 +332,6 @@ fn the_focus_goes_to_another_element_for_each_field_typed_in() {
 
     assert_eq!(desk.asked(), [], "gpui moved it");
 
-    desk.typed_words.replace("Kim Lee");
     desk.element("ax-2-face").click();
     let pressed: HtmlTextAreaElement = desk.element(FIELD).dyn_into().unwrap();
     assert_ne!(pressed, city);
@@ -339,6 +343,46 @@ fn the_focus_goes_to_another_element_for_each_field_typed_in() {
     let (said, name) = tell("Kim Lee", "", 2);
     assert_eq!(said, says("Name", "Kim Lee"));
     assert_eq!(name, pressed, "gpui came after it");
+}
+
+#[wasm_bindgen_test]
+fn a_field_come_to_never_holds_the_words_of_the_one_before() {
+    for is_a_touch_screen in [false, true] {
+        let desk = Desk::of(is_a_touch_screen);
+        let gpui_types_in = |field: u64| {
+            desk.typed_words
+                .replace(if field == 2 { "Kim" } else { "Seoul" });
+            field
+        };
+        let tell = |sent, focus| {
+            let mut name = named(Role::TextInput, "Name");
+            name.set_value("Kim");
+            let mut city = named(Role::TextInput, "City");
+            city.set_value("Seoul");
+            desk.tell(vec![(2, name), (3, city), (4, text(sent))], focus);
+        };
+        let told = || {
+            let has: HtmlTextAreaElement = desk.element(FIELD).dyn_into().unwrap();
+            assert_eq!(desk.focused(), FIELD);
+            (has.get_attribute("aria-label").unwrap(), has.value())
+        };
+        let says = |label: &str, words: &str| (label.to_owned(), words.to_owned());
+        tell("", gpui_types_in(2));
+        assert_eq!(told(), says("Name", "Kim"));
+        tell("", gpui_types_in(3));
+        assert_eq!(told(), says("City", "Seoul"), "Tab went to it");
+
+        let until_gpui_comes = match is_a_touch_screen {
+            true => says("Name", ""),
+            false => says("City", "Seoul"),
+        };
+        desk.element("ax-2-face").click();
+        assert_eq!(told(), until_gpui_comes);
+        tell("Sent", 3);
+        assert_eq!(told(), until_gpui_comes, "something else is drawn first");
+        tell("Sent", gpui_types_in(2));
+        assert_eq!(told(), says("Name", "Kim"));
+    }
 }
 
 #[wasm_bindgen_test]

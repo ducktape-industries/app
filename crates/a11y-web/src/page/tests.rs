@@ -993,9 +993,11 @@ fn a_field_pressed_has_the_keys_until_they_are_elsewhere() {
     let name = Some(("aria-label", "Name".to_owned()));
     let called = |held: &Held| held.page.typed_fields_attributes()?.into_iter().next();
     assert_eq!(called(&held), name);
-    held.told(form(), 10);
+    let changes = held.told(form(), 10);
     assert!(held.page.takes_text(), "they are where they were");
     assert_eq!(called(&held), name);
+    assert!(!changes.typed_words_are_others, "gpui has none of it yet");
+    assert!(held.told(form(), 20).typed_words_are_others);
     held.told(form(), 30);
     assert!(!held.page.takes_text());
 

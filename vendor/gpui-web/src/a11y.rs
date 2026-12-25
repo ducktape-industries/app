@@ -110,14 +110,14 @@ impl WebWindowInner {
                 }
             }
         };
-        let type_in = {
+        let open_keyboard = self.touch_input.then(|| -> Box<dyn Fn()> {
             let this = Rc::downgrade(self);
-            move || {
+            Box::new(move || {
                 if let Some(this) = this.upgrade() {
                     this.show_virtual_keyboard();
                 }
-            }
-        };
+            })
+        });
         let write_the_typed_words = {
             let this = Rc::downgrade(self);
             move || {
@@ -131,7 +131,7 @@ impl WebWindowInner {
             &self.canvas,
             self.ime_mirror.clone(),
             act,
-            type_in,
+            open_keyboard,
             write_the_typed_words,
         );
         match adapter {
