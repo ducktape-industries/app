@@ -35,6 +35,11 @@ binary runs either way:
   counted stays for the next time it is switched on.
 - A view holding `perf.record` (below).
 
+In a test build each test has a switch of its own, on its own thread
+(`perf::on_for_test`): the tests of one program share one process and one
+registry, so what a test beside it draws would be counted too. What a test
+wants counted it draws on that thread.
+
 A phone reads `DUCKTAPE_PERF` once per process: the iOS simulator passes it
 as `SIMCTL_CHILD_DUCKTAPE_PERF=1 xcrun simctl launch …`, Android as an
 extra, `am start -e DUCKTAPE_PERF 1 …`, which `MainActivity` sets in the

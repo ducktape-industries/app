@@ -15,9 +15,44 @@ use std::time::Duration;
 
 use crate::runtime::WindowKey;
 
-static ON: AtomicBool = AtomicBool::new(false);
-static SWITCHED: AtomicBool = AtomicBool::new(false);
-static WATCHERS: Mutex<usize> = Mutex::new(0);
+struct Switch {
+    on: AtomicBool,
+    switched: AtomicBool,
+    watchers: Mutex<usize>,
+}
+
+impl Switch {
+    const fn off() -> Self {
+        Self {
+            on: AtomicBool::new(false),
+            switched: AtomicBool::new(false),
+            watchers: Mutex::new(0),
+        }
+    }
+
+    fn set(&self, change: impl FnOnce(&AtomicBool, &mut usize)) {
+        let mut watchers = self
+            .watchers
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        change(&self.switched, &mut watchers);
+        let on = self.switched.load(Ordering::Relaxed) || *watchers > 0;
+        self.on.store(on, Ordering::Relaxed);
+    }
+}
+
+#[cfg(not(any(test, feature = "test-support")))]
+fn with_switch<R>(read: impl FnOnce(&Switch) -> R) -> R {
+    static SWITCH: Switch = Switch::off();
+    read(&SWITCH)
+}
+
+#[cfg(any(test, feature = "test-support"))]
+fn with_switch<R>(read: impl FnOnce(&Switch) -> R) -> R {
+    thread_local!(static SWITCH: Switch = const { Switch::off() });
+    SWITCH.with(read)
+}
+
 static T0: OnceLock<Instant> = OnceLock::new();
 
 const PERCENTILE_SAMPLE_WINDOW: usize = 256;
@@ -29,7 +64,7 @@ pub fn startup_elapsed() -> Option<Duration> {
 }
 
 pub fn on() -> bool {
-    ON.load(Ordering::Relaxed)
+    with_switch(|switch| switch.on.load(Ordering::Relaxed))
 }
 
 /// Called first thing in `main`: `t0` for the startup marks, and with
@@ -60,9 +95,7 @@ pub fn start() {
 /// `DUCKTAPE_PERF=1`'s alone: a shell that switches the counters on reads
 /// RSS itself, when it shows it ([`sample_rss`]).
 pub fn switch(on: bool) {
-    let watchers = watchers();
-    SWITCHED.store(on, Ordering::Relaxed);
-    ON.store(on || *watchers > 0, Ordering::Relaxed);
+    with_switch(|switch| switch.set(|switched, _| switched.store(on, Ordering::Relaxed)));
 }
 
 /// A view holding the counters on (`perf.record`): they count while any is held, and go back to
@@ -70,25 +103,14 @@ pub fn switch(on: bool) {
 pub struct Watching(());
 
 pub fn watch() -> Watching {
-    let mut watchers = watchers();
-    *watchers += 1;
-    ON.store(true, Ordering::Relaxed);
+    with_switch(|switch| switch.set(|_, watchers| *watchers += 1));
     Watching(())
 }
 
 impl Drop for Watching {
     fn drop(&mut self) {
-        let mut watchers = watchers();
-        *watchers = watchers.saturating_sub(1);
-        let switched = SWITCHED.load(Ordering::Relaxed);
-        ON.store(switched || *watchers > 0, Ordering::Relaxed);
+        with_switch(|switch| switch.set(|_, watchers| *watchers = watchers.saturating_sub(1)));
     }
-}
-
-fn watchers() -> MutexGuard<'static, usize> {
-    WATCHERS
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// What the registry holds for one stage of a seat.
@@ -557,6 +579,22 @@ mod tests {
     }
 
     #[test]
+    fn what_a_test_beside_it_does_reaches_no_test_that_reads_the_counters() {
+        let _on = on_for_test();
+        let beside = std::thread::spawn(|| {
+            count(Key::Shell, "perf-test.beside", 1);
+            drop(watch());
+            switch(false);
+        });
+        beside.join().unwrap();
+        assert!(on(), "a switch beside it turned its counters off");
+        count(Key::Shell, "perf-test.own", 1);
+        let shell = snapshot(false)["shell"].take();
+        assert_eq!(shell["perf-test.own"], 1);
+        assert!(shell["perf-test.beside"].is_null(), "{shell}");
+    }
+
+    #[test]
     fn a_watch_holds_the_counters_on_until_the_last_one_drops() {
         let _off = off_for_test();
         let first = watch();
@@ -718,7 +756,7 @@ mod test_support {
 
     impl Drop for Switched {
         fn drop(&mut self) {
-            ON.store(false, Ordering::Relaxed);
+            switch(false);
             reset();
             registry().marks.clear();
         }
@@ -728,13 +766,13 @@ mod test_support {
         let guard = Switched(serial());
         reset();
         registry().marks.clear();
-        ON.store(true, Ordering::Relaxed);
+        switch(true);
         guard
     }
 
     pub fn off_for_test() -> Switched {
         let guard = Switched(serial());
-        ON.store(false, Ordering::Relaxed);
+        switch(false);
         reset();
         registry().marks.clear();
         guard
