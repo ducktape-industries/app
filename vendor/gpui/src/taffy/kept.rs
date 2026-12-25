@@ -2,7 +2,8 @@
 //! so the nodes of a kept layout are its own: they are not asked for again, and go when it does.
 
 use super::{
-    AvailableSpace, CachedNode, EXPECT_MESSAGE, LayoutId, LayoutStyle, TaffyLayoutEngine, node_key,
+    AvailableSpace, CachedNode, EXPECT_MESSAGE, LayoutId, LayoutScopes, LayoutStyle,
+    TaffyLayoutEngine, node_key,
 };
 use crate::{App, Bounds, Pixels, Point, Size, Style, Window};
 use gpui_util::collections::{FxHashMap, FxHashSet};
@@ -67,6 +68,25 @@ impl Drop for KeptLayout {
     }
 }
 
+/// The nodes of what a view that keeps its drawing laid out at its prepaint, each in a box of its
+/// own: its contents where the view is told its size, or the rows of a list. They stay as long as the
+/// drawing does, so a view in them that is drawn alone finds what it lies in.
+pub(crate) struct LaidWithin {
+    scopes: LayoutScopes,
+    /// The frame the engine was in then.
+    frame: u64,
+    left: Rc<RefCell<Vec<NodeId>>>,
+}
+
+impl Drop for LaidWithin {
+    fn drop(&mut self) {
+        let scopes = mem::take(&mut self.scopes).into_values();
+        self.left
+            .borrow_mut()
+            .extend(scopes.flat_map(|scope| scope.nodes));
+    }
+}
+
 /// A measured node of a kept layout.
 struct KeptLeaf {
     laid_by: LayoutOwner,
@@ -107,16 +127,17 @@ pub(super) struct KeptLayouts {
     nodes: Vec<NodeId>,
     /// The kept layouts placed in the view being laid out, after those of what it lies in.
     within: Vec<Rc<KeptLayout>>,
-    /// The nodes of kept layouts nothing holds any more, each before the nodes under it. A tree
-    /// that starts over has another one, so what was kept in the old tree is not looked for here.
+    /// The nodes kept by views that nothing holds any more. A tree that starts over has another
+    /// one, so what was kept in the old tree is not looked for here.
     left: Rc<RefCell<Vec<NodeId>>>,
     leaves: SecondaryMap<DefaultKey, KeptLeaf>,
     owner: LayoutOwner,
     last_owner: LayoutOwner,
     adoption: Option<Adoption>,
-    /// The last layout kept before the frame began.
+    /// The last layout kept before the frame, or the part of it now drawn alone, began.
     kept_before: LayoutOwner,
-    /// The layouts kept before the frame whose measured nodes were asked for a size in it.
+    /// The layouts kept before the frame whose measured nodes were asked for a size in it, by a part
+    /// that was given up too: what is drawn in its stead holds them.
     asked: FxHashSet<LayoutOwner>,
     /// Whether a view laid out again in its place may have come to another size there.
     unsettled: bool,
@@ -160,6 +181,15 @@ impl KeptLayouts {
         self.was.clear();
     }
 
+    /// Has the layouts kept by now stand in the frame.
+    pub(super) fn stand(&mut self) {
+        self.kept_before = self.last_owner;
+    }
+
+    pub(super) fn forget_asked(&mut self) {
+        self.asked.clear();
+    }
+
     pub(super) fn answered(&mut self, node: DefaultKey, asked: Asked, final_layout: bool) {
         if let Some(settling) = &mut self.settling {
             settling.insert(node, final_layout);
@@ -185,14 +215,53 @@ impl KeptLayouts {
 
 impl TaffyLayoutEngine {
     pub(super) fn end_kept_frame(&mut self) {
-        self.kept.asked.clear();
-        self.kept.kept_before = self.kept.last_owner;
+        self.kept.forget_asked();
+        self.kept.stand();
+        self.end_kept_part();
+    }
+
+    pub(super) fn end_kept_part(&mut self) {
         self.kept.within.clear();
         self.remove_left();
     }
 
+    /// Has the boxes laid out from now on be those of a view that is prepainted, which had `last`.
+    /// Answers those of what it lies in. A view prepainted and taken back in this frame had other
+    /// elements then, so it begins with none.
+    pub(crate) fn begin_within(&mut self, last: Option<Box<LaidWithin>>) -> LayoutScopes {
+        let last = last.filter(|last| {
+            last.frame != self.cache.frame && Rc::ptr_eq(&last.left, &self.kept.left)
+        });
+        let scopes = last.map(|mut last| mem::take(&mut last.scopes));
+        mem::replace(&mut self.cache.scopes, scopes.unwrap_or_default())
+    }
+
+    /// Lets go of what the view did not ask for again, and goes on in what it lies in.
+    pub(crate) fn end_within(&mut self, around: LayoutScopes) -> Option<Box<LaidWithin>> {
+        let mut scopes = mem::replace(&mut self.cache.scopes, around);
+        let left = self.kept.left.clone();
+        scopes.retain(|_, scope| {
+            let requested = mem::take(&mut scope.requested);
+            left.borrow_mut().extend(scope.nodes.drain(requested..));
+            requested > 0
+        });
+        let frame = self.cache.frame;
+        (!scopes.is_empty()).then(|| {
+            Box::new(LaidWithin {
+                scopes,
+                frame,
+                left,
+            })
+        })
+    }
+
     fn remove_left(&mut self) {
         let left = mem::take(&mut *self.kept.left.borrow_mut());
+        for node in &left {
+            if self.taffy.child_count(*node) > 0 {
+                self.taffy.set_children(*node, &[]).expect(EXPECT_MESSAGE);
+            }
+        }
         for node in left {
             // The parent is laid out anew without it, which removing the node alone does not say.
             if let Some(parent) = self.taffy.parent(node) {

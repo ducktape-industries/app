@@ -1,12 +1,12 @@
 //! A part of the window drawn with nothing around it drawn. A view that keeps its drawing is such a
 //! part: when something in it changed it renders, is laid out and is painted into a frame of its own,
 //! which takes the place of what it drew last in the frame that stands, and only its box is shown
-//! again. What does not fit where the part stood is for the view around it, and in the end the
-//! window, which is always drawn right.
+//! again. What does not fit where the part stood is for the view around it that holds all it moved, and
+//! in the end the window, which is always drawn right. That one takes the part as it was laid out.
 
 use super::{
     DrawPhase, Frame, HitTest, HitboxId, PaintIndex, PrepaintStateIndex, Whole, Window,
-    reuse::{Answer, Around, ClippedView, Painted, Prepainted, Reach},
+    reuse::{Answer, Around, ClippedView, LaidAside, LayoutStates, Painted, Prepainted, Reach},
 };
 use crate::{
     AnyView, App, Bounds, EntityId, GlobalElementId, GroupHitboxes, Pixels, Point, ScaledPixels,
@@ -228,6 +228,7 @@ impl Window {
             match self.draw_part(part, cx) {
                 DrawnAlone::Drawn => {
                     drawn.insert(part);
+                    self.reuse.laid_aside = None;
                     if !self.add_marked_since(&mut parts, &drawn) {
                         return Err(Whole::Unkept);
                     }
@@ -236,6 +237,7 @@ impl Window {
                 DrawnAlone::Outgrew => {
                     let around = self.holds_what_moved(part);
                     if !self.has_the_fonts_drawn_by() {
+                        self.reuse.laid_aside = None;
                         return Err(Whole::Fonts);
                     }
                     self.add_part(&mut parts, around.ok_or(Whole::Outgrew)?);
@@ -243,6 +245,7 @@ impl Window {
             }
         }
         self.reuse.again.clear();
+        self.layout_engine.as_mut().unwrap().end_parts();
         Ok(())
     }
 
@@ -331,6 +334,7 @@ impl Window {
         self.invalidator.set_phase(DrawPhase::Prepaint);
         let node = self.next_frame.dispatch_tree.push_node();
         self.step_into(&place);
+        let states = self.begin_layout_states();
         let mut prepainted =
             prepaint_again(place.view.clone(), &place.id, place.bounds(), self, cx);
         self.next_frame.dispatch_tree.pop_node();
@@ -338,8 +342,11 @@ impl Window {
         let around = around.expect("a part is prepainted in what it lies in");
 
         self.reuse.along = self.drawn_outside(&place, &self.next_frame);
+        if self.reuse.moved.is_some() {
+            self.lay_aside(&place.id, prepainted, states);
+            return self.take_back(place, true);
+        }
         let outgrew = self.reuse.along.is_some()
-            || self.reuse.moved.is_some()
             || !self.next_frame.deferred_draws.is_empty()
             || !self.next_frame.tooltip_requests.is_empty()
             || self.requested_autoscroll.is_some()
@@ -532,6 +539,24 @@ impl Window {
         self.scrollers.clear();
     }
 
+    /// Holds what was laid out of the part, which does not fit, for what is drawn in its stead. Nothing
+    /// in it was prepainted, so its last drawing and those of the views in it can still be taken.
+    fn lay_aside(&mut self, id: &GlobalElementId, part: PrepaintedView, states: LayoutStates) {
+        self.reuse.prepainted.clear();
+        let element_states = self.end_layout_states(states);
+        let PrepaintedView::Drawn(element) = part else {
+            return;
+        };
+        let state = self.kept_view(id);
+        let laid_out = state.and_then(|state| state.laid_out(element, element_states));
+        self.reuse.laid_aside = laid_out.map(|laid_out| LaidAside {
+            id: id.clone(),
+            laid_out,
+            answers: mem::take(&mut self.next_frame.answers),
+            moves: mem::take(&mut self.next_frame.moves),
+        });
+    }
+
     /// Leaves the last frame as it was. The views in the part moved their records out of it, or
     /// wrote down places in the frame that is given up, so none of them has a last drawing.
     fn take_back(&mut self, place: Place, outgrew: bool) -> DrawnAlone {
@@ -552,7 +577,7 @@ impl Window {
         next.clear();
         self.text_system.take_back_layouts();
         self.a11y.take_back_part();
-        self.layout_engine.as_mut().unwrap().end_part(false);
+        self.layout_engine.as_mut().unwrap().give_up_part();
         if let Some(state) = self.kept_view(&place.id) {
             state.prepainted = Some(place.prepainted);
             state.painted = Some(place.painted);
@@ -620,7 +645,7 @@ impl Window {
         if let Some(update) = self.a11y.graft(&self.rendered_frame.hitboxes) {
             self.platform_window.a11y_tree_update(update);
         }
-        self.layout_engine.as_mut().unwrap().end_part(true);
+        self.layout_engine.as_mut().unwrap().end_part();
         GroupHitboxes::forget_reads(cx);
         self.next_frame.clear();
     }

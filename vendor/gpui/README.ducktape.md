@@ -252,7 +252,10 @@ Published sources and the Apache-2.0 license retained.
   - `Entity::retained` and `AnyView::retained` are `cached` for a view whose size is its content's
     own. It keeps its layout nodes too, so the layout around it asks it for a size without a render.
     The published layout keeps a node from one frame to the next only while an element asks for it
-    again, so these nodes are the kept layout's own and go when it does (`taffy/kept.rs`). A clean view
+    again, so these nodes are the kept layout's own and go when it does (`taffy/kept.rs`). What a view
+    that keeps its drawing lays out only as it is prepainted (what it holds in a size it was given, the
+    rows of a list, and so what an element it defers holds) stays as long as that drawing does
+    (`LaidWithin`), however often the window or another part is drawn meanwhile. A clean view
     that has to draw anyway, as when it only moved, renders into the nodes it kept, and a measured leaf
     whose key does not say it measures the same is asked again at the size it settled on. A view
     that comes out otherwise than it was kept, as an animation does when it moves between the frames
@@ -343,6 +346,7 @@ Published sources and the Apache-2.0 license retained.
   `a_view_that_moves_as_it_grows_moves_what_is_under_it`,
   `a_view_that_moves_as_it_grows_is_laid_out_anew_in_the_one_that_has_room`,
   `a_view_that_moves_as_it_grows_in_the_one_drawn_alone_moves_what_is_under_it`,
+  `the_state_a_view_made_as_it_was_laid_out_outlives_its_outgrowing_its_place`,
   `the_accessibility_tree_holds_a_view_that_was_reused`,
   `a_reader_presses_what_was_drawn_alone`,
   `a_view_draws_once_for_wherever_a_scroll_takes_it_and_an_edge_cuts_it`,
@@ -426,7 +430,9 @@ Published sources and the Apache-2.0 license retained.
   for any change and any such view, and whoever puts one there adds nothing for it.
   - A part goes outward only as far as it reaches. The layout tree is kept from frame to frame, so the part
     is laid out in its place there; where that moves or resizes anything around it, the nearest kept view
-    that holds all of what moved is drawn in its stead, and in the end the window. So is a part that defers
+    that holds all of what moved is drawn in its stead, and in the end the window. That needs the tree
+    whole around every part, up to what was laid out in a size it was given: a node let go of there
+    has every view around the part tried in turn. So is a part that defers
     an element, asks for a tooltip, scrolls to something or draws for the first time the control a key
     brought the keys to, one that comes to hold a Tab stop or holds none any more, as a scroller around it
     that keys move is a stop only while none lies in it, and one of which another view draws some
@@ -440,8 +446,12 @@ Published sources and the Apache-2.0 license retained.
   - A notify therefore renders no view around the one it is on. A view that shows what another one
     drew or found out has to be told by it, and what stands outside every view hears of each draw,
     also of a part, by `Context::observe_window_draws`.
-  - A part that outgrew its place renders twice in that draw, once alone and once in what is drawn in
-    its stead, where the published crate renders every view around it each time.
+  - A part that outgrew its place as it was laid out renders once in that draw: what was laid out of it is
+    laid aside (`LaidAside`) and taken by what is drawn in its stead, unless it was told of a change
+    since. Nothing in it was prepainted by then, so what did not change in it is still taken from the last
+    frame. One found not to fit only later renders again there, with all that was prepainted in it. The
+    measured nodes asked for a size as it was laid out stay marked until the draw ends (`asked_again`), as
+    their elements hold that answer and no longer what the last frame shows of them.
   - A part is drawn with nothing around it on the stack either. A value one element sets for those in
     it goes through `Window::provide` and is read by `Window::provided`, which a part drawn alone still
     finds; a thread-local or a global set while children draw is gone by then.
@@ -493,6 +503,8 @@ Published sources and the Apache-2.0 license retained.
   `crates/host/src/render/tests/gpui_reuse.rs`: `a_reader_presses_what_was_drawn_alone`,
   `a_scroller_is_a_stop_only_while_none_came_to_a_view_in_it`,
   `a_control_that_had_the_keys_before_it_was_drawn_is_brought_into_sight`,
+  `what_grows_is_drawn_once_with_the_views_it_moved`,
+  `a_view_told_of_a_change_after_it_outgrew_its_place_shows_it_then`,
   `a_font_that_comes_as_a_view_is_drawn_alone_has_the_window_drawn`;
   `crates/host/src/render/tests/motion.rs`:
   `a_repeating_motion_shows_thirty_frames_a_second_and_wakes_no_pane`,

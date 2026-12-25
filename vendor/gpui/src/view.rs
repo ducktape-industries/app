@@ -5,7 +5,7 @@ use crate::{
 };
 use crate::{
     Empty, Window,
-    taffy::KeptLayout,
+    taffy::{KeptLayout, LaidWithin},
     window::reuse::{LastPaint, LayoutInputs, Painted, PrepaintInputs, Prepainted, Stands},
 };
 use anyhow::Result;
@@ -14,7 +14,6 @@ use refineable::Refineable;
 use std::{
     any::{Any, TypeId, type_name},
     fmt,
-    ops::Range,
     rc::Rc,
 };
 
@@ -379,6 +378,7 @@ pub(crate) struct ViewElementState {
     pub(crate) painted: Option<Painted>,
     pub(crate) accessed: FxHashSet<EntityId>,
     pub(crate) stands: Option<Box<Stands>>,
+    laid_within: Option<Box<LaidWithin>>,
     kept: KeptWith,
 }
 
@@ -394,6 +394,27 @@ impl ViewElementState {
 
     pub(crate) fn has_come_apart(&self) -> bool {
         (self.layout.as_ref()).is_some_and(|layout| layout.kept.has_come_apart())
+    }
+
+    /// The view between the layout it has, made for `element`, and its prepaint.
+    pub(crate) fn laid_out(
+        &self,
+        element: AnyElement,
+        element_states: Vec<(GlobalElementId, TypeId)>,
+    ) -> Option<LaidOutView> {
+        let layout = self.layout.as_ref()?;
+        let fresh = FreshLayout {
+            layout: ViewLayout {
+                kept: layout.kept.clone(),
+                inputs: layout.inputs.clone(),
+            },
+            accessed: self.accessed.clone(),
+            element_states,
+        };
+        Some(LaidOutView {
+            element: Some(element),
+            fresh: Some(fresh),
+        })
     }
 }
 
@@ -411,10 +432,16 @@ pub struct LaidOutView {
     fresh: Option<FreshLayout>,
 }
 
+impl LaidOutView {
+    pub(crate) fn is_laid_out_by(&self, inputs: &LayoutInputs) -> bool {
+        (self.fresh.as_ref()).is_some_and(|fresh| *fresh.layout.inputs == *inputs)
+    }
+}
+
 struct FreshLayout {
     layout: ViewLayout,
     accessed: FxHashSet<EntityId>,
-    element_states: Vec<Range<usize>>,
+    element_states: Vec<(GlobalElementId, TypeId)>,
 }
 
 /// A view between its prepaint and its paint.
@@ -614,6 +641,12 @@ fn request_kept_layout(
     render: &mut dyn FnMut(&mut Window, &mut App) -> AnyElement,
 ) -> (LayoutId, LaidOutView) {
     let inputs = window.layout_inputs();
+    if let Some(laid_out) = window.laid_aside(entity_id, global_id, &inputs)
+        && let Some(fresh) = &laid_out.fresh
+    {
+        cx.entities.extend_accessed(fresh.accessed.iter().copied());
+        return (window.place_layout(&fresh.layout.kept), laid_out);
+    }
     let unchanged = !window.must_draw(entity_id);
     if !unchanged && window.draws_alone() {
         let state = window.element_state_mut::<Box<ViewElementState>>(global_id);
@@ -777,6 +810,7 @@ fn prepaint_view(
                 Ok(last) => return (PrepaintedView::Replayed(Some(last)), state),
                 Err(inputs) => inputs,
             };
+            let around = window.begin_within(state.laid_within.take());
             let element = match laid_out.fresh.zip(laid_out.element) {
                 Some((fresh, mut element)) => {
                     window.hold_element_states(fresh.element_states);
@@ -802,6 +836,7 @@ fn prepaint_view(
                     element
                 }
             };
+            state.laid_within = window.end_within(around);
             state.prepainted = Some(window.end_drawing(entity_id, inputs));
             (PrepaintedView::Drawn(element), state)
         })

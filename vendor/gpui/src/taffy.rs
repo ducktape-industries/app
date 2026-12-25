@@ -25,7 +25,7 @@ type StackSafe<T> = T;
 
 mod kept;
 
-pub(crate) use kept::{KeptLayout, LaidAt, LayingOut};
+pub(crate) use kept::{KeptLayout, LaidAt, LaidWithin, LayingOut};
 
 type NodeContext = StackSafe<Box<dyn Measure>>;
 
@@ -159,8 +159,8 @@ pub struct TaffyLayoutEngine {
 /// with one. Which node a request reuses only affects how much of Taffy's cache survives:
 /// a reused node's style, children and measure function are always brought up to date.
 #[derive(Default)]
-struct LayoutScope {
-    /// How many of `nodes` were requested this frame.
+pub(crate) struct LayoutScope {
+    /// How many of `nodes` were requested since what they lie in began to be drawn.
     requested: usize,
     nodes: SmallVec<[NodeId; 4]>,
 }
@@ -174,19 +174,18 @@ struct CachedNode {
     stretched: bool,
 }
 
+pub(crate) type LayoutScopes = FxHashMap<PathHash, LayoutScope>;
+
 #[derive(Default)]
 struct LayoutCache {
-    scopes: FxHashMap<PathHash, LayoutScope>,
+    /// Of the view being prepainted, or of what lies in no view that keeps its drawing.
+    scopes: LayoutScopes,
     nodes: SecondaryMap<DefaultKey, CachedNode>,
     /// Nodes no element requested last frame, detached from the tree. A request that
     /// misses reuses one before allocating, and those still unused at the end of this
     /// frame are removed.
     free_nodes: Vec<NodeId>,
     frame: u64,
-    /// The scopes a node was requested in since a frame, or a part of one drawn alone, ended.
-    begun: Vec<PathHash>,
-    /// The scopes the last part drawn alone requested nodes in.
-    part: Vec<PathHash>,
     /// Scale factor Taffy's cached device-pixel styles and measurements were computed at.
     scale_factor: Option<f32>,
 }
@@ -252,9 +251,7 @@ impl TaffyLayoutEngine {
         self.end_kept_frame();
         self.cache
             .evict_unrequested(&mut self.taffy, &mut self.contexts);
-        self.absolute_layout_bounds.clear();
-        self.absolute_outer_origins.clear();
-        self.computed_layouts.clear();
+        self.end_places();
     }
 
     pub fn request_layout(
@@ -327,14 +324,27 @@ impl TaffyLayoutEngine {
         id.into()
     }
 
-    /// Ends a part drawn alone, which `stands` in the frame or was given up. What the rest of the
-    /// frame asked for stays, but for what the last part drawn alone asked for and this one did not.
-    pub(crate) fn end_part(&mut self, stands: bool) {
-        if stands {
-            self.kept.settled();
-        }
-        self.end_kept_frame();
-        self.cache.evict_part(&mut self.taffy, &mut self.contexts);
+    /// Ends a part drawn alone, which stands in the frame.
+    pub(crate) fn end_part(&mut self) {
+        self.kept.settled();
+        self.kept.stand();
+        self.end_kept_part();
+        self.end_places();
+    }
+
+    /// Ends a part drawn alone that is given up.
+    pub(crate) fn give_up_part(&mut self) {
+        self.end_kept_part();
+        self.end_places();
+    }
+
+    /// Ends a draw of parts alone, each of which stands.
+    pub(crate) fn end_parts(&mut self) {
+        self.kept.forget_asked();
+    }
+
+    fn end_places(&mut self) {
+        self.cache.frame += 1;
         self.absolute_layout_bounds.clear();
         self.absolute_outer_origins.clear();
         self.computed_layouts.clear();
@@ -361,12 +371,8 @@ impl TaffyLayoutEngine {
         let cache = &mut self.cache;
 
         let frame = cache.frame;
-        let path = scope;
-        let scope = cache.scopes.entry(path).or_default();
+        let scope = cache.scopes.entry(scope).or_default();
         let ordinal = scope.requested;
-        if ordinal == 0 {
-            cache.begun.push(path);
-        }
         scope.requested += 1;
         let id = if let Some(&id) = scope.nodes.get(ordinal) {
             let node = &mut cache.nodes[node_key(id)];
@@ -732,9 +738,10 @@ impl LayoutCache {
         taffy: &mut TaffyTree,
         contexts: &mut SecondaryMap<DefaultKey, NodeContext>,
     ) {
-        self.remove_free(taffy);
-        self.begun.clear();
-        self.part.clear();
+        for id in self.free_nodes.drain(..) {
+            self.nodes.remove(node_key(id));
+            taffy.remove(id).expect(EXPECT_MESSAGE);
+        }
 
         let free_nodes = &mut self.free_nodes;
         self.scopes.retain(|_, scope| {
@@ -755,50 +762,6 @@ impl LayoutCache {
             }
         }
         debug_assert!(self.free_nodes.iter().all(|&id| taffy.parent(id).is_none()));
-        self.frame += 1;
-    }
-
-    fn evict_part(
-        &mut self,
-        taffy: &mut TaffyTree,
-        contexts: &mut SecondaryMap<DefaultKey, NodeContext>,
-    ) {
-        self.remove_free(taffy);
-        let begun = mem::take(&mut self.begun);
-        for path in mem::take(&mut self.part) {
-            if self
-                .scopes
-                .get(&path)
-                .is_some_and(|scope| scope.requested == 0)
-                && let Some(scope) = self.scopes.remove(&path)
-            {
-                self.free_nodes.extend(scope.nodes);
-            }
-        }
-        for path in &begun {
-            if let Some(scope) = self.scopes.get_mut(path) {
-                let requested = mem::take(&mut scope.requested);
-                self.free_nodes.extend(scope.nodes.drain(requested..));
-            }
-        }
-        self.part = begun;
-        for &id in &self.free_nodes {
-            contexts.remove(node_key(id));
-            if let Some(parent) = taffy.parent(id) {
-                taffy.remove_child(parent, id).expect(EXPECT_MESSAGE);
-            }
-            if taffy.child_count(id) > 0 {
-                taffy.set_children(id, &[]).expect(EXPECT_MESSAGE);
-            }
-        }
-        self.frame += 1;
-    }
-
-    fn remove_free(&mut self, taffy: &mut TaffyTree) {
-        for id in self.free_nodes.drain(..) {
-            self.nodes.remove(node_key(id));
-            taffy.remove(id).expect(EXPECT_MESSAGE);
-        }
     }
 }
 

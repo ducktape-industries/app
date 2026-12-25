@@ -15,7 +15,8 @@ use crate::{
     TransformationMatrix,
     key_dispatch::Clip,
     px,
-    taffy::{KeptLayout, LaidAt, LayingOut},
+    taffy::{KeptLayout, LaidAt, LaidWithin, LayingOut, LayoutScopes},
+    view::LaidOutView,
 };
 use gpui_util::collections::{FxHashMap, FxHashSet};
 use std::{
@@ -243,6 +244,14 @@ pub(crate) struct LayoutStates {
     inner: usize,
 }
 
+/// What was laid out of a part that does not fit where it stood, for what is drawn in its stead.
+pub(super) struct LaidAside {
+    pub(super) id: GlobalElementId,
+    pub(super) laid_out: LaidOutView,
+    pub(super) answers: Answers,
+    pub(super) moves: NextMoves,
+}
+
 pub(crate) struct RollBack {
     prepainted: usize,
     replayed: usize,
@@ -293,6 +302,7 @@ pub(crate) struct ViewReuse {
     pub(super) moved: Option<Vec<LayoutId>>,
     /// The view that draws some of the last part drawn.
     pub(super) along: Option<EntityId>,
+    pub(super) laid_aside: Option<LaidAside>,
     /// The focus that had asked to be seen before the part now drawn.
     pub(super) seen_focus: u64,
     marks_seen: usize,
@@ -1446,6 +1456,37 @@ impl Window {
         state.inner.downcast_mut::<Option<S>>()?.as_mut()
     }
 
+    pub(crate) fn begin_within(&mut self, last: Option<Box<LaidWithin>>) -> LayoutScopes {
+        self.layout_engine.as_mut().unwrap().begin_within(last)
+    }
+
+    pub(crate) fn end_within(&mut self, around: LayoutScopes) -> Option<Box<LaidWithin>> {
+        self.layout_engine.as_mut().unwrap().end_within(around)
+    }
+
+    /// What was laid out of `view` as a part that did not fit, while it would be laid out the same.
+    pub(crate) fn laid_aside(
+        &mut self,
+        view: EntityId,
+        id: &GlobalElementId,
+        inputs: &LayoutInputs,
+    ) -> Option<LaidOutView> {
+        let aside = (self.reuse.laid_aside).take_if(|aside| aside.id == *id)?;
+        let tree = &self.rendered_frame.dispatch_tree;
+        let mut marked = self.invalidator.marked_views().into_iter();
+        let changed =
+            self.refreshing || marked.any(|marked| marked == view || tree.is_within(marked, view));
+        if changed || !aside.laid_out.is_laid_out_by(inputs) {
+            return None;
+        }
+        let answers = self.next_frame.answers.get_mut();
+        for (view, given) in aside.answers.into_inner() {
+            answers.entry(view).or_default().extend(given);
+        }
+        self.next_frame.moves.extend(aside.moves);
+        Some(aside.laid_out)
+    }
+
     pub(crate) fn begin_layout_states(&self) -> LayoutStates {
         LayoutStates {
             from: self.next_frame.accessed_element_states.len(),
@@ -1455,28 +1496,26 @@ impl Window {
 
     /// The element states a view used at its layout, but for those of the cached views in it, which
     /// answer for their own.
-    pub(crate) fn end_layout_states(&mut self, began: LayoutStates) -> Vec<Range<usize>> {
-        let end = self.next_frame.accessed_element_states.len();
+    pub(crate) fn end_layout_states(
+        &mut self,
+        began: LayoutStates,
+    ) -> Vec<(GlobalElementId, TypeId)> {
+        let used = &self.next_frame.accessed_element_states;
         let mut own = Vec::new();
         let mut from = began.from;
         for inner in self.reuse.laid_out.drain(began.inner..) {
-            own.push(from..inner.start);
+            own.extend_from_slice(&used[from..inner.start]);
             from = inner.end;
         }
-        own.push(from..end);
-        own.retain(|states| !states.is_empty());
-        self.reuse.laid_out.push(began.from..end);
+        own.extend_from_slice(&used[from..]);
+        self.reuse.laid_out.push(began.from..used.len());
         own
     }
 
     /// Counts the element states a view used at its layout among its records, which hold only what
     /// comes at its prepaint.
-    pub(crate) fn hold_element_states(&mut self, states: Vec<Range<usize>>) {
-        for states in states {
-            self.next_frame
-                .accessed_element_states
-                .extend_from_within(states);
-        }
+    pub(crate) fn hold_element_states(&mut self, states: Vec<(GlobalElementId, TypeId)>) {
+        self.next_frame.accessed_element_states.extend(states);
     }
 }
 

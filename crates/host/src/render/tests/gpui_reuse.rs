@@ -274,12 +274,12 @@ fn a_retained_view_has_the_size_of_its_contents_and_draws_when_it_or_its_place_c
     change(&rows[2], &mut native);
     assert_eq!(
         counts(&native),
-        [3, 1, 1, 3],
-        "what outgrew its place is drawn again with what is around it"
+        [3, 1, 1, 2],
+        "what outgrew its place is drawn once, with what is around it"
     );
     lines[0].set(1);
     change(&rows[0], &mut native);
-    assert_eq!(counts(&native), [4, 3, 2, 4]);
+    assert_eq!(counts(&native), [4, 2, 2, 3]);
     assert_eq!(
         tops_and_opacities_painted_in(red(), &mut native),
         [(0., 1.), (30., 1.), (50., 1.)]
@@ -442,6 +442,72 @@ fn a_view_that_moves_as_it_grows_in_the_one_drawn_alone_moves_what_is_under_it(
     change(&page, &mut native);
     assert_eq!(renders([&root], &native), [1]);
     is_where_a_whole_drawing_has_it(&mut native);
+}
+
+#[gpui_kit::test]
+fn what_grows_is_drawn_once_with_the_views_it_moved(cx: &mut TestAppContext) {
+    let rows: [Entity<Piece>; 4] =
+        std::array::from_fn(|_| piece(cx, |_, _| boxed(10., 10.).bg(red())));
+    let shown = Rc::new(Cell::new(1));
+    let (held, count) = (rows.clone(), shown.clone());
+    let section = piece(cx, move |_, _| {
+        let rows = held[..count.get()].iter();
+        column().children(rows.map(|row| row.clone().retained()))
+    });
+    let above = piece(cx, |_, _| boxed(10., 10.));
+    let held = [above.clone(), section.clone()];
+    let page = piece(cx, move |_, _| {
+        column().children(held.iter().map(|part| part.clone().retained()))
+    });
+    let held = page.clone();
+    let pane = piece(cx, move |_, _| column().child(held.clone().retained()));
+    let held = pane.clone();
+    let root = piece(cx, move |_, _| {
+        div().child(AnyView::from(held.clone()).cached(sized(200., 200.)))
+    });
+    let views = [&root, &pane, &page, &section, &above];
+    let mut native = open(&root, cx);
+    for (count, drawn_before) in [(2, None), (3, Some(&above)), (4, Some(&root))] {
+        if let Some(view) = drawn_before {
+            change(view, &mut native);
+        }
+        let before = renders(views, &native);
+        shown.set(count);
+        change(&section, &mut native);
+        let after = renders(views, &native);
+        let drawn: [usize; 5] = std::array::from_fn(|view| after[view] - before[view]);
+        assert_eq!(drawn, [0, 1, 1, 1, 0], "as it came to hold {count} rows");
+        let tops = (1..=count).map(|row| (row as f32 * 10., 1.));
+        assert_eq!(
+            tops_and_opacities_painted_in(red(), &mut native),
+            tops.collect::<Vec<_>>()
+        );
+    }
+    assert_eq!(renders(rows.each_ref(), &native), [1; 4]);
+}
+
+#[gpui_kit::test]
+fn a_view_told_of_a_change_after_it_outgrew_its_place_shows_it_then(cx: &mut TestAppContext) {
+    let (tall, tells) = (Rc::new(Cell::new(10.)), Rc::new(Cell::new(false)));
+    let height = tall.clone();
+    let row = piece(cx, move |_, _| boxed(10., height.get()));
+    let (held, height, tell) = (row.clone(), tall.clone(), tells.clone());
+    let page = piece(cx, move |_, cx| {
+        if tell.take() {
+            height.set(30.);
+            held.update(cx, |_, cx| cx.notify());
+        }
+        column().child(held.clone().retained())
+    });
+    let held = page.clone();
+    let root = piece(cx, move |_, _| {
+        div().child(AnyView::from(held.clone()).cached(sized(50., 50.)))
+    });
+    let mut native = open(&root, cx);
+    tall.set(20.);
+    tells.set(true);
+    change(&row, &mut native);
+    assert_eq!(renders([&root, &page, &row], &native), [1, 2, 3]);
 }
 
 #[gpui_kit::test]
@@ -1011,6 +1077,32 @@ fn the_state_a_view_made_as_it_was_laid_out_outlives_the_frames_that_reuse_it(
     let held = held.borrow();
     assert_eq!(held.len(), 2);
     assert_eq!(held[0], held[1]);
+}
+
+#[gpui_kit::test]
+fn the_state_a_view_made_as_it_was_laid_out_outlives_its_outgrowing_its_place(
+    cx: &mut TestAppContext,
+) {
+    let held = Rc::new(RefCell::new(Vec::new()));
+    let tall = Rc::new(Cell::new(10.));
+    let (seen, height) = (held.clone(), tall.clone());
+    let view = piece(cx, move |window, cx| {
+        let state = window.use_keyed_state("kept", cx, |_, _| 0);
+        seen.borrow_mut().push(state.entity_id());
+        boxed(10., height.get())
+    });
+    let kept = view.clone();
+    let page = piece(cx, move |_, _| column().child(kept.clone().retained()));
+    let root = piece(cx, move |_, _| {
+        div().child(AnyView::from(page.clone()).cached(sized(50., 50.)))
+    });
+    let mut native = open(&root, cx);
+    for taller in [20., 30., 30.] {
+        tall.set(taller);
+        change(&view, &mut native);
+    }
+    let held = held.borrow();
+    assert_eq!(held[..], [held[0]; 4]);
 }
 
 #[gpui_kit::test]

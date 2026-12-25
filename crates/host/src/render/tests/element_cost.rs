@@ -456,10 +456,13 @@ fn only_a_claim_asks_for_a_second_render(cx: &mut gpui_kit::TestAppContext) {
             });
             native.run_until_parked();
         }
-        tree.read_with(&native, |tree, _| {
+        let drawn = tree.read_with(&native, |tree, _| {
             let offset = tree.scrolls[&vec![named_id("list")]].handle.offset().y;
             (tree.renders - before, f32::from(offset))
-        })
+        });
+        let unlike = native.update(|window, cx| window.unlike_drawn_whole(cx));
+        assert!(unlike.is_empty(), "{unlike:#?}");
+        drawn
     };
     assert_eq!(
         renders(None),
@@ -473,8 +476,8 @@ fn only_a_claim_asks_for_a_second_render(cx: &mut gpui_kit::TestAppContext) {
     );
     assert_eq!(
         renders(Some(rows(Some(7), 60.))),
-        (2, -240.),
-        "row 7 (300..340) claims below the fold: its frame, and the one scrolled to it"
+        (1, -240.),
+        "row 7 (300..340) claims below the fold: it draws alone, and the tree as it is scrolled to it"
     );
     assert_eq!(
         renders(Some(rows(Some(7), 40.))),

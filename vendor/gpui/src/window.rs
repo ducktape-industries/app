@@ -5,7 +5,7 @@ use crate::Inspector;
 #[cfg(feature = "profiler")]
 use crate::profiler;
 use crate::subscription::SingleSubscriberSet;
-use crate::taffy::TaffyLayoutEngine;
+use crate::taffy::{LaidWithin, TaffyLayoutEngine};
 use crate::{
     Action, AnyDrag, AnyElement, AnyImageCache, AnyTooltip, AnyView, App, AppContext, Arena, Asset,
     AsyncWindowContext, AtlasKey, AtlasTextureId, AtlasTile, AvailableSpace, Background,
@@ -1164,6 +1164,7 @@ pub(crate) struct DeferredDraw {
     /// The entities the deferred element accessed while it was last drawn, in
     /// any phase, restored when its prepaint is reused.
     accessed_entities: FxHashSet<EntityId>,
+    laid_within: Option<Box<LaidWithin>>,
 }
 
 pub(crate) struct Frame {
@@ -4664,6 +4665,7 @@ impl Window {
             self.draw_whole(cx);
             self.reuse.read_unkept = cx.entities.take_accessed_unkept();
         }
+        self.reuse.laid_aside = None;
         #[cfg(any(test, feature = "test-support"))]
         self.rendered_frame.scene.settle();
         self.dirty_views.clear();
@@ -5164,6 +5166,8 @@ impl Window {
                     let content_mask =
                         self.next_frame.deferred_draws[deferred_draw_ix].content_mask;
                     self.begin_deferred(id);
+                    let last = self.last_laid_in_deferred();
+                    let around = self.begin_within(last);
                     let is_kept = self.next_frame.dispatch_tree.is_in_a_kept_view(parent_node);
                     let ((), accessed_entities) = cx.detect_accessed_entities(is_kept, |cx| {
                         self.with_rendered_view(current_view, |window| {
@@ -5176,7 +5180,9 @@ impl Window {
                             });
                         })
                     });
+                    let laid_within = self.end_within(around);
                     self.end_deferred();
+                    self.next_frame.deferred_draws[deferred_draw_ix].laid_within = laid_within;
                     self.next_frame.deferred_draws[deferred_draw_ix].accessed_entities =
                         accessed_entities;
                     self.next_frame.deferred_draws[deferred_draw_ix].element = Some(element);
@@ -5201,6 +5207,14 @@ impl Window {
             self.text_style_stack.clear();
             round_start = round_end;
         }
+    }
+
+    /// What was laid out at the prepaint of the last deferred element where this one is.
+    fn last_laid_in_deferred(&mut self) -> Option<Box<LaidWithin>> {
+        let at = self.element_id_stack.hash();
+        let last = self.rendered_frame.deferred_draws.iter_mut();
+        last.filter(|last| last.element_id_stack.hash() == at)
+            .find_map(|last| last.laid_within.take())
     }
 
     fn paint_deferred_draws(&mut self, cx: &mut App) {
@@ -5319,7 +5333,7 @@ impl Window {
         self.next_frame.deferred_draws.extend(
             self.rendered_frame.deferred_draws
                 [range.start.deferred_draws_index..range.end.deferred_draws_index]
-                .iter()
+                .iter_mut()
                 .map(|deferred_draw| DeferredDraw {
                     id: deferred_draw.id,
                     current_view: deferred_draw.current_view,
@@ -5334,6 +5348,7 @@ impl Window {
                     prepaint_range: deferred_draw.prepaint_range.clone(),
                     paint_range: deferred_draw.paint_range.clone(),
                     accessed_entities: deferred_draw.accessed_entities.clone(),
+                    laid_within: deferred_draw.laid_within.take(),
                 }),
         );
     }
@@ -5904,6 +5919,7 @@ impl Window {
             prepaint_range: PrepaintStateIndex::default()..PrepaintStateIndex::default(),
             paint_range: PaintIndex::default()..PaintIndex::default(),
             accessed_entities: FxHashSet::default(),
+            laid_within: None,
         });
     }
 
