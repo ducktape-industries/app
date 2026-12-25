@@ -57,6 +57,13 @@ fn narrow(window: &Window) -> bool {
     f32::from(window.viewport_size().width) < FIGURE_W + COLUMN_MIN
 }
 
+fn sides(window: &Window) -> f32 {
+    match crate::shell::layouts::letters_are_large(window) {
+        true => (f32::from(window.viewport_size().width) / 12.).clamp(16., 40.),
+        false => 40.,
+    }
+}
+
 type Back = (&'static str, Words, Box<dyn Fn(&mut App)>);
 
 fn rail(walked: &walk::Walk, now: Option<Words>, ink: &Ink, t: Tongue) -> Stateful<Div> {
@@ -237,7 +244,7 @@ struct Footer {
 }
 
 impl Footer {
-    fn draw(self, ink: &Ink, wrap: bool, narrow: bool) -> Option<Div> {
+    fn draw(self, ink: &Ink, window: &Window) -> Option<Div> {
         let Footer {
             back,
             links,
@@ -257,20 +264,21 @@ impl Footer {
                 .text_color(ink.muted)
                 .child(words("nudge", nudge))
         });
-        let (above, beside) = match narrow {
+        let (above, beside) = match narrow(window) {
             true => (nudge, None),
             false => (None, nudge),
         };
         let row = div()
             .flex()
-            .when(wrap, |row| row.flex_wrap())
+            .flex_wrap()
             .items_center()
             .gap(px(16.))
             .children(back)
             .child(
                 div()
                     .flex()
-                    .when(wrap, |row| row.flex_wrap().min_w_0())
+                    .flex_wrap()
+                    .min_w_0()
                     .items_center()
                     .gap(px(20.))
                     .children(links),
@@ -286,7 +294,9 @@ impl Footer {
             .child(
                 div()
                     .flex()
-                    .when(wrap, |row| row.flex_wrap().min_w_0().justify_end())
+                    .flex_wrap()
+                    .min_w_0()
+                    .justify_end()
                     .items_center()
                     .gap(px(12.))
                     .children(actions),
@@ -297,7 +307,7 @@ impl Footer {
                 .flex()
                 .flex_col()
                 .gap(px(12.))
-                .px(px(40.))
+                .px(px(sides(window)))
                 .py(px(16.))
                 .border_t_1()
                 .border_color(ink.line)
@@ -799,7 +809,6 @@ impl LauncherLayer {
             Screen::Founding => (Some(walk::shown(founding)), walk::made(founding, t)),
             _ => (None, Vec::new()),
         };
-        let wrap = walked.is_some();
         let walked = walked.map(|walked| rail(&walked, now, &ink, t));
         let titlebar = theme::traffic_lights(window).map(|lights| {
             div()
@@ -854,7 +863,7 @@ impl LauncherLayer {
             .flex_grow_1()
             .flex_shrink_0()
             .pt(px(28.))
-            .px(px(40.))
+            .px(px(sides(window)))
             .pb(px(24.))
             .flex()
             .flex_col()
@@ -894,7 +903,7 @@ impl LauncherLayer {
                 )
                 .child(column),
             ))
-            .children(footer.draw(&ink, wrap, narrow(window)));
+            .children(footer.draw(&ink, window));
         div()
             .id("launcher")
             .size_full()

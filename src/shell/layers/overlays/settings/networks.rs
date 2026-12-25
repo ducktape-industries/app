@@ -282,7 +282,7 @@ impl OverlayLayer {
             offer.label,
             offer.name,
             ink::Kind::Small,
-            move |_, cx| {
+            move |_, _, cx| {
                 let chain = chain.clone();
                 teardown.update(cx, |teardown, cx| teardown.open(chain, cx))
             },

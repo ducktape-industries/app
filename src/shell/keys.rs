@@ -284,7 +284,7 @@ impl WindowRoot {
         let Some(pane) = layout.front_pane().filter(|pane| pane.is_view()) else {
             return;
         };
-        let every_window = self.app.prefs.read(cx).get().text_size;
+        let every_window = self.app.prefs.read(cx).get().drawn_text_size();
         let (instance, now) = (pane.instance, pane.text_size.unwrap_or(every_window));
         let size = step(now);
         self.desk
@@ -311,7 +311,7 @@ impl WindowRoot {
             .front_pane()
             .filter(|pane| pane.program != layout::EMPTY)
             .map(|pane| pane.program);
-        let bounds = window.bounds();
+        let (bounds, zoom) = (window.bounds(), window.zoom());
         let display = window.display(cx).map(|display| display.bounds());
         let (windows, key) = (self.app.windows.clone(), self.key);
         cx.defer(move |cx| {
@@ -320,6 +320,7 @@ impl WindowRoot {
                     return;
                 };
                 let extent = super::windows::popout_extent(&net.network, program);
+                let extent = extent.map(|side| side * zoom);
                 let at = super::windows::cascade(bounds, display, extent);
                 match program {
                     Some(program) => windows.open_another(program, &net, Some(at), cx),

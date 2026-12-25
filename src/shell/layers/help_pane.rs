@@ -24,13 +24,14 @@ impl HelpPane {
 }
 
 impl Render for HelpPane {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::perf::count(crate::perf::Key::Window(self.key), "renders.help", 1);
         let on_top = super::super::windows::can_keep_above(cx);
         help::help_view(
             self.drawn.read(cx).get().clone(),
             ducktape_host::theme::chosen(cx),
             on_top,
+            super::super::layouts::least_page(window),
             ducktape_host::locale::Tongue::of(cx),
         )
     }

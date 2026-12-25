@@ -292,6 +292,7 @@ impl Windows {
         let appearance = common.prefs.read(cx).get().appearance;
         let layout = common.prefs.read(cx).get().layout_or_default();
         cx.set_quit_mode(gpui_kit::QuitMode::Explicit);
+        ducktape_host::session::windows_are_zoomed(cx);
         let subscriptions = vec![
             cx.observe_global::<ducktape_host::locale::Languages>(|this, cx| this.sync_menu(cx)),
             cx.observe(&common.prefs, |this, prefs, cx| {
@@ -1133,6 +1134,19 @@ impl Windows {
             == WindowKind::View {
                 program: layout::SETTINGS,
             };
+        let room = cx.new(|_| Slice::new(crate::shell::layouts::Room::UNMEASURED));
+        let layout = {
+            let (prefs, room) = (self.common.prefs.clone(), room.clone());
+            cx.new(|cx| {
+                super::Derived::new(
+                    move |reads| {
+                        let chosen = reads.read(&prefs).get().layout_or_default();
+                        crate::shell::layouts::standing(chosen, *reads.read(&room).get())
+                    },
+                    cx,
+                )
+            })
+        };
         let chrome = super::ChromeSources {
             kind,
             session: net.session.clone(),
@@ -1141,6 +1155,7 @@ impl Windows {
             rail: net.rail.clone(),
             notifications: net.notifications.clone(),
             prefs: self.common.prefs.clone(),
+            layout: layout.clone(),
             overlays: match is_settings {
                 true => self.settings.clone(),
                 false => overlays.clone(),
@@ -1152,7 +1167,7 @@ impl Windows {
             held_nets: self.nets.read(cx).slice(),
             known: self.common.known.clone(),
         };
-        let overlay = self.overlay_drawn((key, kind), net, &desk, &overlays, cx);
+        let overlay = self.overlay_drawn((key, kind), net, &desk, &overlays, &layout, cx);
         let panes = {
             let sources = super::PaneSources {
                 kind,
@@ -1170,6 +1185,7 @@ impl Windows {
             rail: net.rail.clone(),
             overlays: overlays.clone(),
             prefs: self.common.prefs.clone(),
+            layout: layout.clone(),
             account: net.account.clone(),
             session: net.session.clone(),
             known: self.common.known.clone(),
@@ -1213,6 +1229,7 @@ impl Windows {
             help: super::HelpSources {
                 account: net.account.clone(),
                 prefs: self.common.prefs.clone(),
+                layout: layout.clone(),
                 asked_nets: self.nets.read(cx).asked(),
             }
             .derive(cx),
@@ -1224,6 +1241,8 @@ impl Windows {
                 })
             },
             sidebar,
+            room,
+            layout,
             networks: chrome.networks(cx),
             head: chrome.head(cx),
             frame: chrome.frame(cx),
@@ -1342,19 +1361,21 @@ impl Windows {
         };
         // the launcher is a small window of a fixed size; the desk grows
         let launcher = kind == WindowKind::Console && Form::of(&net, cx) == Form::Launcher;
+        let screen = (cx.primary_display())
+            .or_else(|| cx.displays().into_iter().next())
+            .map(|display| display.visible_bounds());
+        let whole = |(wide, tall)| windows::drawn_whole(size(px(wide), px(tall)), screen, cx);
         let extent = match kind {
-            WindowKind::Console if launcher => {
-                size(px(layers::LAUNCHER_SIZE.0), px(layers::LAUNCHER_SIZE.1))
-            }
-            WindowKind::Console => size(px(windows::WINDOW_SIZE.0), px(windows::WINDOW_SIZE.1)),
+            WindowKind::Console if launcher => whole(layers::LAUNCHER_SIZE),
+            WindowKind::Console => whole(windows::WINDOW_SIZE),
             WindowKind::View { program } => match self.last_size(&net, program, cx) {
                 Some(last) => last.max(&windows::min_size(&net.network, kind)),
-                None => windows::popout_extent(&net.network, Some(program)),
+                None => {
+                    let laid_out = windows::popout_extent(&net.network, Some(program));
+                    windows::drawn_whole(laid_out, screen, cx)
+                }
             },
-            WindowKind::Dialog(overlay) => {
-                let (wide, tall) = layers::dialog_size(overlay);
-                size(px(wide), px(tall))
-            }
+            WindowKind::Dialog(overlay) => whole(layers::dialog_size(overlay)),
         };
         let spotlight = kind == WindowKind::Dialog(Overlay::Spotlight);
         let dialog = matches!(kind, WindowKind::Dialog(_));
@@ -1375,7 +1396,7 @@ impl Windows {
             titlebar: (!spotlight).then(|| TitlebarOptions {
                 title: Some(title.into()),
                 appears_transparent: cfg!(target_os = "macos") && !dialog,
-                traffic_light_position: Some(windows::traffic_lights(kind)),
+                traffic_light_position: Some(windows::traffic_lights(kind, cx)),
             }),
             is_resizable: !dialog,
             // a pop-out goes down to its view's minimum, as it stands when
@@ -1436,7 +1457,7 @@ impl Windows {
                 window.on_next_frame(|_, _| crate::shell::boot::came_up());
                 if launcher
                     && let Err(error) =
-                        windows::set_resizable(window, false, Some(windows::traffic_lights(kind)))
+                        windows::set_resizable(window, false, Some(windows::traffic_lights(kind, cx)))
                 {
                     tracing::warn!(target: "ducktape::app", reason = "set_resizable_failed", %error, "the launcher's size was not fixed");
                 }
@@ -1879,7 +1900,9 @@ impl Windows {
         cx: &mut Context<Self>,
     ) -> Option<WindowEntities> {
         let own = self.own(key)?.clone();
-        let overlay = self.overlay_drawn((key, own.kind), &own.net, &own.desk, &self.settings, cx);
+        let window = (key, own.kind);
+        let (net, desk, layout) = (&own.net, &own.desk, &own.layout);
+        let overlay = self.overlay_drawn(window, net, desk, &self.settings, layout, cx);
         Some(WindowEntities {
             overlays: self.settings.clone(),
             overlay,
@@ -1893,6 +1916,7 @@ impl Windows {
         net: &Net,
         desk: &Entity<Desk>,
         overlays: &Entity<Overlays>,
+        layout: &Entity<super::Derived<crate::backend::Layout>>,
         cx: &mut Context<Self>,
     ) -> Entity<super::Derived<super::OverlayDrawn>> {
         super::OverlaySources {
@@ -1905,6 +1929,7 @@ impl Windows {
             session: net.session.clone(),
             account: net.account.clone(),
             prefs: self.common.prefs.clone(),
+            layout: layout.clone(),
             screen: net.screen.clone(),
             teardown: net.teardown.clone(),
             halo: net.halo.clone(),
@@ -2630,10 +2655,15 @@ impl Windows {
         };
         // the body is the float's: its window adds the strip above it, and
         // the two fit the display (a view asks any size)
-        let room = size(display.size.width, display.size.height - px(layers::TITLE));
+        let zoom = ducktape_host::session::window_zoom(cx);
+        let room = display.size.map(|side| side / zoom);
+        let room = size(room.width, room.height - px(layers::TITLE));
         let body = size(body.width.min(room.width), body.height.min(room.height));
         let min = size(min.width.min(body.width), min.height.min(body.height));
-        let window = |body: Size<Pixels>| size(body.width, body.height + px(layers::TITLE));
+        let window = |body: Size<Pixels>| {
+            let whole = size(body.width, body.height + px(layers::TITLE));
+            whole.map(|side| side * zoom)
+        };
         let at = self.left.get(program).copied();
         let at = at.or_else(|| Some(windows::corner(window(body), display)));
         let Some(key) = self.pop_out(from, index, at, Some(window(min)), cx) else {
@@ -2711,6 +2741,8 @@ impl Windows {
         if let Some(handle) = self.handles.get(&key).copied() {
             cx.defer(move |cx| {
                 let _ = handle.update(cx, |_, window, cx| {
+                    let display = window.display(cx).map(|display| display.visible_bounds());
+                    let extent = windows::drawn_whole(extent, display, cx);
                     let to = Bounds::new(window.bounds().origin, extent);
                     if let Err(error) = windows::set_bounds(window, to, cx) {
                         tracing::warn!(target: "ducktape::app", reason = "set_bounds_failed", %error, "a float stayed at its size as it became a pop-out");
@@ -4345,19 +4377,20 @@ impl Windows {
                     None => Bounds::new(window.bounds().origin, extent),
                 };
                 let to = match (launcher, desk) {
-                    (true, _) => centred(size(
-                        px(layers::LAUNCHER_SIZE.0),
-                        px(layers::LAUNCHER_SIZE.1),
-                    )),
+                    (true, _) => {
+                        let (wide, tall) = layers::LAUNCHER_SIZE;
+                        centred(windows::drawn_whole(size(px(wide), px(tall)), display, cx))
+                    }
                     (false, Some(desk)) => desk.get_bounds(),
                     (false, None) => display.unwrap_or_else(|| {
-                        centred(size(px(windows::WINDOW_SIZE.0), px(windows::WINDOW_SIZE.1)))
+                        let (wide, tall) = windows::WINDOW_SIZE;
+                        centred(windows::drawn_whole(size(px(wide), px(tall)), None, cx))
                     }),
                 };
                 // the launcher is fixed at its size, the desk resizes; set
                 // first: a fixed window still takes the new size, and the
                 // desk's zoom or full screen needs a resizable one
-                let lights = Some(windows::traffic_lights(WindowKind::Console));
+                let lights = Some(windows::traffic_lights(WindowKind::Console, cx));
                 if let Err(error) = windows::set_resizable(window, !launcher, lights) {
                     tracing::warn!(target: "ducktape::app", reason = "set_resizable_failed", %error, launcher, "the console's resizing was not switched");
                 }

@@ -272,15 +272,20 @@ impl EmptyPane {
             .flex_col()
             .items_center()
             .justify_center()
+            .p(px(12.))
             .gap(px(20.))
             .child(Spin::shown(spin))
             .child(match message {
                 Some(message) => ink::mono(400, 12.)
+                    .text_center()
                     .text_color(ink.muted)
                     .child(ink::words("empty-desk/message", message))
                     .into_any_element(),
                 None => div()
+                    .max_w_full()
                     .flex()
+                    .flex_wrap()
+                    .justify_center()
                     .gap(px(12.))
                     .child(desk_button(
                         "empty-desk/new",

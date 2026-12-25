@@ -105,27 +105,65 @@ pub(in crate::shell) fn centered(extent: Size<Pixels>, display: Bounds<Pixels>) 
     Bounds::new(origin, extent)
 }
 
+pub(in crate::shell) fn drawn_whole(
+    extent: Size<Pixels>,
+    display: Option<Bounds<Pixels>>,
+    cx: &gpui_kit::App,
+) -> Size<Pixels> {
+    let zoom = ducktape_host::session::window_zoom(cx);
+    let drawn = extent.map(|side| side * zoom);
+    display.map_or(drawn, |display| drawn.min(&display.size))
+}
+
+pub(in crate::shell) fn zoom(
+    window: &mut gpui_kit::Window,
+    zoom: f32,
+    kind: super::WindowKind,
+    laid_out: Option<(f32, f32)>,
+    cx: &mut gpui_kit::App,
+) {
+    window.set_zoom(zoom, cx);
+    #[cfg(target_os = "macos")]
+    if !matches!(kind, super::WindowKind::Dialog(_)) {
+        window.set_traffic_light_position(traffic_lights(kind, cx));
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = kind;
+    let Some((wide, tall)) = laid_out else {
+        return;
+    };
+    let display = window.display(cx).map(|display| display.visible_bounds());
+    let extent = drawn_whole(size(px(wide), px(tall)), display, cx);
+    let at = match display {
+        Some(display) => centered(extent, display),
+        None => Bounds::new(window.bounds().origin, extent),
+    };
+    if let Err(error) = set_bounds(window, at, cx) {
+        tracing::warn!(target: "ducktape::app", reason = "set_bounds_failed", %error, "a window was not sized to its text");
+    }
+}
+
 /// Where a window leaving the desk opens: on the screen right where it sat,
 /// past the console's chrome (`inset`: under the bar, right of the
 /// sidebar) rather than over it, at least `min_w` wide ([`popout_min`]),
-/// and inside `display`. With no place on the desk to keep, it cascades.
+/// and inside `display`. The desk is drawn at `zoom`, and so is the window that
+/// opens. With no place on the desk to keep, it cascades.
 pub(in crate::shell) fn unseated(
     source: Bounds<Pixels>,
+    zoom: f32,
     inset: super::layers::Inset,
     frame: Option<layout::Frame>,
     display: Option<Bounds<Pixels>>,
     min_w: f32,
     opening: Size<Pixels>,
 ) -> Bounds<Pixels> {
+    let on_screen = |extent: Size<Pixels>| extent.map(|side| side * zoom);
     let Some(frame) = frame else {
-        return cascade(source, display, opening);
+        return cascade(source, display, on_screen(opening));
     };
     let extent = size(px(frame.w.max(min_w)), px(frame.h.max(POPOUT_MIN)));
-    let origin = point(
-        source.origin.x + px(inset.left + frame.x),
-        source.origin.y + px(inset.top + frame.y),
-    );
-    inside(origin, extent, display)
+    let sat = point(px(inset.left + frame.x), px(inset.top + frame.y));
+    inside(source.origin + sat * zoom, on_screen(extent), display)
 }
 
 /// `extent` at `origin`, pulled back inside `display` where it would hang
@@ -245,12 +283,17 @@ pub(in crate::shell) fn activate(
     Ok(())
 }
 
-pub(in crate::shell) fn traffic_lights(kind: super::WindowKind) -> Point<Pixels> {
-    let bar = match kind {
-        super::WindowKind::Console => super::layers::BAR,
-        super::WindowKind::View { .. } | super::WindowKind::Dialog(_) => super::layers::TITLE - 1.,
+pub(in crate::shell) fn traffic_lights(
+    kind: super::WindowKind,
+    cx: &gpui_kit::App,
+) -> Point<Pixels> {
+    let zoom = ducktape_host::session::window_zoom(cx);
+    let tall = match kind {
+        super::WindowKind::Console => super::layers::BAR * zoom,
+        super::WindowKind::View { .. } => (super::layers::TITLE - 1.) * zoom,
+        super::WindowKind::Dialog(_) => super::layers::TITLE - 1.,
     };
-    point(px(11.), px((bar - 14.) / 2.))
+    point(px(11.), px((tall - 14.) / 2.))
 }
 
 #[cfg_attr(
@@ -630,7 +673,8 @@ fn x11_set_resizable(window: &gpui_kit::Window, id: u32, resizable: bool) -> Res
     let range = match (resizable, was) {
         (true, Some(was)) => was,
         _ => {
-            let size = window.bounds().size.to_device_pixels(window.scale_factor());
+            let size =
+                (window.bounds().size).to_device_pixels(window.scale_factor() / window.zoom());
             let size = Some((size.width.0, size.height.0));
             (size, size)
         }
@@ -656,7 +700,7 @@ fn x11_set_bounds(
 ) -> Result<(), String> {
     use x11rb::protocol::xproto::{ConfigureWindowAux, ConnectionExt as _};
     let (xcb, _) = x11_connection(window)?;
-    let at = bounds.to_device_pixels(window.scale_factor());
+    let at = bounds.to_device_pixels(window.scale_factor() / window.zoom());
     let size = (at.size.width.0, at.size.height.0);
     let key = window.window_handle().window_id();
     if UNFIXED.with_borrow(|unfixed| unfixed.contains_key(&key)) {
@@ -910,6 +954,27 @@ mod tests {
         Bounds::new(point(px(x), px(y)), size(px(width), px(height)))
     }
 
+    #[gpui_kit::test]
+    fn the_systems_buttons_follow_a_bar_the_shell_draws_and_not_the_systems_own(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::shell::WindowKind;
+        use ducktape_host::session::{TextSize, windows_are_zoomed};
+        let kinds = [
+            WindowKind::Console,
+            WindowKind::View { program: "notes" },
+            WindowKind::Dialog(crate::shell::entities::Overlay::Approve),
+        ];
+        cx.update(|cx| {
+            let usual = kinds.map(|kind| traffic_lights(kind, cx).y);
+            windows_are_zoomed(cx);
+            cx.set_global(TextSize::of_points(Some(33)));
+            let larger = kinds.map(|kind| traffic_lights(kind, cx).y);
+            assert!(larger[0] > usual[0] && larger[1] > usual[1]);
+            assert_eq!(larger[2], usual[2]);
+        });
+    }
+
     #[test]
     fn a_window_leaving_the_desk_opens_where_it_sat_under_the_bar() {
         use crate::backend::Layout;
@@ -924,6 +989,7 @@ mod tests {
         let display = frame(0., 0., 2560., 1440.);
         let at = unseated(
             frame(200., 100., 1280., 800.),
+            1.,
             bar,
             Some(seat),
             Some(display),
@@ -942,6 +1008,7 @@ mod tests {
         let side = chrome_inset(Layout::Sidebar, SIDEBAR);
         let at = unseated(
             frame(200., 100., 1280., 800.),
+            1.,
             side,
             Some(seat),
             Some(display),
@@ -953,6 +1020,7 @@ mod tests {
         let narrow = layout::Frame { w: 500., ..seat };
         let at = unseated(
             frame(200., 100., 1280., 800.),
+            1.,
             bar,
             Some(narrow),
             Some(display),
@@ -960,6 +1028,23 @@ mod tests {
             popout_extent(&crate::runtime::Network::new(), None),
         );
         assert_eq!(at.size.width, px(680.));
+        // a window drawn at twice the size: where the pane was seen, as large as it was seen
+        let seat = layout::Frame {
+            w: 500.,
+            h: 400.,
+            ..seat
+        };
+        let at = unseated(
+            frame(200., 100., 1280., 800.),
+            2.,
+            side,
+            Some(seat),
+            Some(display),
+            POPOUT_MIN,
+            popout_extent(&crate::runtime::Network::new(), None),
+        );
+        let left = 200. + 2. * (side.left + 100.);
+        assert_eq!(at, frame(left, 100. + 2. * (side.top + 50.), 1000., 960.));
     }
 
     #[test]

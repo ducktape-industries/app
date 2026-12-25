@@ -291,6 +291,7 @@ pub(super) fn button_on(
     press: impl Into<Press>,
     ink: &Ink,
 ) -> AnyElement {
+    let run = move |click: &ClickEvent, _: &mut Window, cx: &mut App| run(click, cx);
     drawn(id.into(), text.clone(), text, kind, run, press.into(), ink).into_any_element()
 }
 
@@ -302,7 +303,18 @@ pub(super) fn button_named(
     run: impl Fn(&mut App) + 'static,
     ink: &Ink,
 ) -> AnyElement {
-    let run = move |_: &ClickEvent, cx: &mut App| run(cx);
+    button_in_window(id, text, name, kind, move |_, cx| run(cx), ink)
+}
+
+pub(super) fn button_in_window(
+    id: impl Into<ElementId>,
+    text: impl IntoElement,
+    name: Words,
+    kind: Kind,
+    run: impl Fn(&mut Window, &mut App) + 'static,
+    ink: &Ink,
+) -> AnyElement {
+    let run = move |_: &ClickEvent, window: &mut Window, cx: &mut App| run(window, cx);
     drawn(id.into(), text, name, kind, run, Press::Ready, ink).into_any_element()
 }
 
@@ -454,7 +466,7 @@ pub(super) fn drawn(
     text: impl IntoElement,
     name: Words,
     kind: Kind,
-    run: impl Fn(&ClickEvent, &mut App) + 'static,
+    run: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     press: Press,
     ink: &Ink,
 ) -> Stateful<Div> {
@@ -483,9 +495,9 @@ pub(super) fn drawn(
         .text_color(fg)
         .when(press == Press::Off, |button| button.opacity(0.3))
         .when(!disabled, |button| {
-            button.cursor_pointer().on_click(move |click, _, cx| {
+            button.cursor_pointer().on_click(move |click, window, cx| {
                 cx.stop_propagation();
-                run(click, cx)
+                run(click, window, cx)
             })
         })
         .child(text)

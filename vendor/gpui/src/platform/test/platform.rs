@@ -59,6 +59,8 @@ pub(crate) struct TestPlatform {
     menus: RefCell<Vec<OwnedMenu>>,
     pub(crate) app_lifecycle_callback: RefCell<Option<Box<dyn FnMut(AppLifecyclePhase)>>>,
     pub(crate) memory_warning_callback: RefCell<Option<Box<dyn FnMut()>>>,
+    text_scale_factor: Cell<f32>,
+    text_scale_factor_callback: RefCell<Option<Box<dyn FnMut()>>>,
     accessibility_preferences: Cell<AccessibilityPreferences>,
     accessibility_preferences_callback: RefCell<Option<Box<dyn FnMut()>>>,
 }
@@ -272,9 +274,26 @@ impl TestPlatform {
             menus: Default::default(),
             app_lifecycle_callback: Default::default(),
             memory_warning_callback: Default::default(),
+            text_scale_factor: Cell::new(1.),
+            text_scale_factor_callback: Default::default(),
             accessibility_preferences: Default::default(),
             accessibility_preferences_callback: Default::default(),
         })
+    }
+
+    /// Answers `factor` from now on, and says so where it changed, as a platform does.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn simulate_text_scale_factor(&self, factor: f32) {
+        if self.text_scale_factor.replace(factor) == factor {
+            return;
+        }
+        let callback = self.text_scale_factor_callback.borrow_mut().take();
+        if let Some(mut callback) = callback {
+            callback();
+            self.text_scale_factor_callback
+                .borrow_mut()
+                .get_or_insert(callback);
+        }
     }
 
     /// Answers `asked` from now on, and says so where it changed, as a platform does.
@@ -646,6 +665,14 @@ impl Platform for TestPlatform {
 
     fn window_appearance(&self) -> WindowAppearance {
         WindowAppearance::Light
+    }
+
+    fn text_scale_factor(&self) -> f32 {
+        self.text_scale_factor.get()
+    }
+
+    fn on_text_scale_factor_change(&self, callback: Box<dyn FnMut()>) {
+        *self.text_scale_factor_callback.borrow_mut() = Some(callback);
     }
 
     fn accessibility_preferences(&self) -> AccessibilityPreferences {

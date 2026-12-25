@@ -25,10 +25,8 @@ pub(super) mod tests;
 mod toast;
 
 pub(super) use artifact_pane::ArtifactPane;
-#[cfg(test)]
-pub(super) use chrome::SIDEBAR;
 pub(super) use chrome::{
-    BAR, Chrome, Inset, NETWORK_RAIL, chrome_inset, sidebar_width, sidebar_width_of, tab_label,
+    BAR, Chrome, Inset, NETWORK_RAIL, SIDEBAR, chrome_inset, sidebar_width_of, tab_label,
     view_inset,
 };
 pub(super) use dot::StatusDot;

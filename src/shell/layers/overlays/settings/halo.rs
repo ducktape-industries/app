@@ -415,10 +415,9 @@ fn program_row(halo: &Entity<Halo>, hosted: &Hosted, network: &str, ink: &Ink, t
     let flip = sent(halo, move |halo, cx| {
         halo.switch(Switch::Program(program.clone(), !placed), cx)
     });
-    div()
-        .flex()
-        .items_center()
-        .gap(px(12.))
+    (div().flex().flex_wrap().items_center())
+        .gap_x(px(12.))
+        .gap_y(px(4.))
         .pl(px(16.))
         .py(px(10.))
         .border_b_1()
@@ -429,13 +428,12 @@ fn program_row(halo: &Entity<Halo>, hosted: &Hosted, network: &str, ink: &Ink, t
                 .flex_shrink_0()
                 .child(words(named("/name"), Words::as_is(hosted.program.clone()))),
         )
-        .child(
-            sans(400, 12.)
-                .flex_1()
-                .min_w_0()
+        .child(super::Labelled {
+            words: sans(400, 12.)
                 .text_color(ink.muted)
                 .children(by.clone().map(|by| words(named("/by"), by))),
-        )
+            least: 80.,
+        })
         .child(
             ink::switch(
                 named(""),

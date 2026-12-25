@@ -102,7 +102,7 @@ fn regions() -> Option<Vec<Region>> {
 }
 
 impl Render for MemoryPane {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::perf::count(crate::perf::Key::Window(self.key), "renders.memory", 1);
         let ink = Ink::of(ducktape_host::theme::chosen(cx), *self.dark.read(cx).get());
         let mut reading = memory::read(false);
@@ -125,6 +125,7 @@ impl Render for MemoryPane {
             &reading.owners,
             self.regions.as_deref(),
             again,
+            super::super::layouts::least_page(window),
             &ink,
             t,
         )
@@ -140,6 +141,7 @@ fn page(
     owners: &[Owned],
     regions: Option<&[Region]>,
     again: impl Fn(&mut App) + 'static,
+    least: f32,
     ink: &Ink,
     t: Tongue,
 ) -> AnyElement {
@@ -307,7 +309,7 @@ fn page(
             div()
                 .mx_auto()
                 .w_full()
-                .min_w(px(360.))
+                .min_w(px(least))
                 .max_w(px(640.))
                 .px(px(32.))
                 .py(px(32.))

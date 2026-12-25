@@ -1,16 +1,16 @@
 //! A ruler slid under a fixed line to pick one of a few numbers in order: it moves with the
 //! pointer or the finger, the number under the line is picked and felt as it comes there, and let
-//! go the ruler settles on it.
+//! go, or gone from the screen while it is pulled, the ruler settles on it.
 use crate::a11y::Control as _;
 use crate::locale::Words;
 use crate::motion::{Curve, Motion, Tween, now, reduced};
 use crate::theme::{hsla, palette};
 use gpui_kit::{
-    AccessibleAction, AnyElement, App, Bounds, CursorStyle, DispatchPhase, Div, FontWeight,
-    HitboxBehavior, Hsla, InteractiveElement as _, IntoElement as _, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Role, Stateful,
-    StatefulInteractiveElement as _, Styled as _, TouchDragEvent, TouchPhase, Window, canvas, div,
-    fill, point, px, relative, size,
+    AccessibleAction, AnyElement, App, Bounds, Context, CursorStyle, DispatchPhase, Div,
+    FocusHandle, FontWeight, HitboxBehavior, Hsla, InteractiveElement as _, IntoElement as _,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Role,
+    Stateful, StatefulInteractiveElement as _, Styled as _, TouchDragEvent, TouchPhase, Window,
+    canvas, div, fill, point, px, relative, size,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -47,6 +47,7 @@ struct Stand {
     place: f32,
     settles: Option<Tween>,
     pull: Option<Pull>,
+    keys: Option<FocusHandle>,
 }
 
 struct Pull {
@@ -104,9 +105,39 @@ impl Stand {
     fn let_go(&mut self) {
         self.pull = None;
     }
+
+    fn keys(&mut self, cx: &App) -> FocusHandle {
+        let made = || cx.focus_handle().tab_stop(true);
+        self.keys.get_or_insert_with(made).clone()
+    }
+}
+
+struct OnScreen;
+
+impl OnScreen {
+    fn of(stand: Rc<RefCell<Stand>>, window: &Window, cx: &mut Context<Self>) -> Self {
+        let leaves = cx.on_release_in(window, move |_, window, _| {
+            let pull = stand.borrow_mut().pull.take();
+            if pull.is_some() {
+                window.refresh();
+            }
+        });
+        leaves.detach();
+        Self
+    }
 }
 
 impl Ruler {
+    /// Gives it the keys: for a control beside it that leaves the screen as it is pressed.
+    pub fn focus(&self, window: &mut Window, cx: &mut App) {
+        let keys = self.0.borrow_mut().keys(cx);
+        keys.focus(window, cx);
+    }
+
+    pub fn is_pulled(&self) -> bool {
+        self.0.borrow().pull.is_some()
+    }
+
     pub fn drawn(
         &self,
         id: &'static str,
@@ -117,10 +148,10 @@ impl Ruler {
         cx: &App,
     ) -> Stateful<Div> {
         let Marks { values, at } = marks;
-        let (place, settles) = {
+        let (place, settles, focus) = {
             let mut stand = self.0.borrow_mut();
             stand.shows(at);
-            (stand.stands(cx), stand.settles.is_some())
+            (stand.stands(cx), stand.settles.is_some(), stand.keys(cx))
         };
         if settles {
             window.request_animation_frame();
@@ -130,7 +161,8 @@ impl Ruler {
         let last = values.len().saturating_sub(1);
         let number = |at: usize| values.get(at).copied().unwrap_or_default() as f64;
         let (keys, more, fewer) = (picks.clone(), picks.clone(), picks.clone());
-        let control = crate::a11y::keyboard(div().id(id).control(Role::Slider, name), ink)
+        let control = div().id(id).control(Role::Slider, name).track_focus(&focus);
+        let control = crate::a11y::keyboard(control, ink)
             .aria_numeric_value(number(at))
             .aria_min_numeric_value(number(0))
             .aria_max_numeric_value(number(last))
@@ -187,9 +219,14 @@ impl Ruler {
     }
 
     fn hears(&self, count: usize, picks: Picks) -> AnyElement {
-        let stand = self.0.clone();
+        let (stand, stood) = (self.0.clone(), self.0.clone());
         canvas(
-            |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+            move |bounds, window, cx| {
+                window.use_keyed_state("on-screen", cx, |window, cx| {
+                    OnScreen::of(stood, window, cx)
+                });
+                window.insert_hitbox(bounds, HitboxBehavior::Normal)
+            },
             move |_, hitbox, window, _| {
                 let held = |stand: &Rc<RefCell<Stand>>| stand.borrow().pull.is_some();
                 let slides = {
@@ -375,7 +412,19 @@ mod tests {
         assert!(stand.settles.is_none());
     }
 
-    struct Sizes(Ruler);
+    struct Sizes {
+        ruler: Ruler,
+        is_open: bool,
+    }
+
+    impl Sizes {
+        fn of(ruler: &Ruler) -> Self {
+            Self {
+                ruler: ruler.clone(),
+                is_open: true,
+            }
+        }
+    }
 
     impl gpui_kit::Render for Sizes {
         fn render(
@@ -389,15 +438,41 @@ mod tests {
                 at: 0,
             };
             let name = Words::as_is("Text size");
-            (self.0).drawn("text-size", name, marks, Rc::new(|_, _| {}), window, cx)
+            let ruler = &self.ruler;
+            let drawn = || ruler.drawn("text-size", name, marks, Rc::new(|_, _| {}), window, cx);
+            div().size_full().children(self.is_open.then(drawn))
         }
+    }
+
+    #[gpui_kit::test]
+    fn a_pull_ends_where_the_ruler_leaves_the_screen(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(gpui_kit::init);
+        let ruler = Ruler::default();
+        let shown = Sizes::of(&ruler);
+        let window = cx.open_window(size(px(390.), px(TALL)), |_, _| shown);
+        let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        native.update(crate::render::draw_frame);
+        let at = point(px(200.), px(40.));
+        native.simulate_mouse_down(at, MouseButton::Left, Default::default());
+        native.update(crate::render::draw_frame);
+        assert!(ruler.is_pulled(), "drawn again, it is still held");
+        let closes = |sizes: &mut Sizes, _: &mut Window, cx: &mut Context<Sizes>| {
+            sizes.is_open = false;
+            cx.notify();
+        };
+        window.update(&mut native, closes).unwrap();
+        native.update(crate::render::draw_frame);
+        assert!(!ruler.is_pulled());
     }
 
     #[gpui_kit::test]
     fn a_number_that_comes_under_the_line_is_felt(cx: &mut gpui_kit::TestAppContext) {
         use crate::contract::testing::haptics_played_for_test;
         cx.update(gpui_kit::init);
-        let window = cx.open_window(size(px(390.), px(TALL)), |_, _| Sizes(Ruler::default()));
+        let window = cx.open_window(
+            size(px(390.), px(TALL)),
+            |_, _| Sizes::of(&Ruler::default()),
+        );
         let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
         let (at, still) = (|x: f32| point(px(x), px(40.)), Default::default());
         native.update(crate::render::draw_frame);

@@ -621,6 +621,15 @@ Published sources and the Apache-2.0 license retained.
   drawn alone (`TabStopMap::graft`) put stops back from the history and paint nothing.
   Files: `src/tab_stop.rs`, `src/window.rs`.
   Tests: `crates/host/src/render/tests/keys.rs`.
+- **A window draws its content larger, as a browser zooms a page.** The published window's scale is the
+  display's alone, so an app whose text is asked for at twice the size would have to scale every length it
+  writes, and would miss some. `Window::set_zoom` draws what is laid out that many times its size: the scale
+  factor is times it, the room there is to lay out in is over it, and what the platform hands in (a press, a
+  scroll, where the pointer is, the insets) is divided by it as it comes, so an element meets only its own
+  pixels. What goes out to the platform (where the caret is for an input method, the window's menu, its client
+  inset, corners and input region) is times it again. `Window::bounds` stays the platform's.
+  Files: `src/window.rs`, `src/interactive.rs`.
+  Tests: `crates/host/src/a11y/tests.rs`: `a_window_drawn_larger_is_pressed_where_it_is_drawn`.
 - **A test reads the words a frame painted.** The published window keeps no record of its text, so
   nothing tells a word drawn from a word a screen reader is given. `Window::painted_words` lists each
   string an element drew, with where, in builds with `test-support` alone. They are kept among the
@@ -639,6 +648,7 @@ Published sources and the Apache-2.0 license retained.
   itself. `App::accessibility_preferences` answers two more, less motion and more contrast, and
   `on_accessibility_preferences_change` says when either changed. A setting an OS does not have reads as not
   asked. The text size keeps its own pair, `text_scale_factor`: every OS says its change apart from these.
+  The test platform answers all three as a test has its person set them.
   Files: `src/platform.rs`, `src/app.rs`, `src/platform/test/platform.rs`, `src/app/test_context.rs`.
   Tests: `accessibility_preferences_are_read_and_followed`; `crates/host/src/motion.rs`:
   `less_motion_is_what_the_system_asks_as_it_changes`.

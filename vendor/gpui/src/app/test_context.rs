@@ -457,6 +457,11 @@ impl TestAppContext {
         self.test_platform.opened_url.borrow().clone()
     }
 
+    /// Has the person set the system's text this many times its usual size, from now on.
+    pub fn simulate_text_scale_factor(&self, factor: f32) {
+        self.test_platform.simulate_text_scale_factor(factor);
+    }
+
     /// Has the person ask this of every app in the system's accessibility settings, from now on.
     pub fn simulate_accessibility_preferences(&self, asked: AccessibilityPreferences) {
         self.test_platform.simulate_accessibility_preferences(asked);

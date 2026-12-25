@@ -1781,6 +1781,7 @@ pub struct Window {
     modifiers: Modifiers,
     capslock: Capslock,
     scale_factor: f32,
+    zoom: f32,
     pub(crate) bounds_observers: SingleSubscriberSet<AnyObserver>,
     appearance: WindowAppearance,
     pub(crate) appearance_observers: SingleSubscriberSet<AnyObserver>,
@@ -2843,7 +2844,10 @@ impl Window {
                 }
                 let _asking = asking(event.kind_name());
                 handle
-                    .update(&mut cx, |_, window, cx| window.dispatch_event(event, cx))
+                    .update(&mut cx, |_, window, cx| {
+                        let event = event.under_zoom(window.zoom);
+                        window.dispatch_event(event, cx)
+                    })
                     .with_context(|| {
                         format!("dispatching input for window {:?}", handle.window_id())
                     })
@@ -2880,7 +2884,7 @@ impl Window {
                 // updated, in which case the event stays with GPUI.
                 handle
                     .update(&mut cx, |_, window, _| {
-                        window.hit_test_native_view(position)
+                        window.hit_test_native_view(position / window.zoom)
                     })
                     .ok()
                     .flatten()
@@ -3035,6 +3039,7 @@ impl Window {
             modifiers,
             capslock,
             scale_factor,
+            zoom: 1.,
             bounds_observers: SingleSubscriberSet::new(),
             appearance,
             appearance_observers: SingleSubscriberSet::new(),
@@ -3460,7 +3465,11 @@ impl Window {
     /// - `Some(&[])` is an empty region, so the window receives no pointer or touch input.
     /// - `None` resets the region to the default, so the whole window receives input again.
     pub fn set_input_region(&self, region: Option<&[Bounds<Pixels>]>) {
-        self.platform_window.set_input_region(region);
+        let region = region.map(|rects| {
+            let zoomed = rects.iter().map(|rect| self.zoomed(*rect));
+            zoomed.collect::<Vec<_>>()
+        });
+        self.platform_window.set_input_region(region.as_deref());
     }
 
     /// Return the `WindowBounds` to indicate that how a window should be opened
@@ -3742,15 +3751,15 @@ impl Window {
     /// large as it was is not drawn whole.
     fn read_bounds(&mut self, cx: &mut App) {
         let was = (self.scale_factor, self.viewport_size);
-        self.scale_factor = self.platform_window.scale_factor();
+        self.scale_factor = self.platform_window.scale_factor() * self.zoom;
         if was.0 != self.scale_factor
             && let Some(layout_engine) = self.layout_engine.as_mut()
         {
             layout_engine.clear_layout_cache();
         }
-        self.viewport_size = self.platform_window.content_size();
+        self.viewport_size = (self.platform_window.content_size()).map(|side| side / self.zoom);
         cx.sync_window_update_display(self);
-        self.mouse_position = self.platform_window.mouse_position();
+        self.mouse_position = self.platform_window.mouse_position() / self.zoom;
 
         if was != (self.scale_factor, self.viewport_size) {
             self.refresh();
@@ -3759,6 +3768,29 @@ impl Window {
         self.bounds_observers
             .clone()
             .retain(|callback| callback(self, cx));
+    }
+
+    /// How many times its own size the window's content is drawn at.
+    pub fn zoom(&self) -> f32 {
+        self.zoom
+    }
+
+    /// Where the platform has `bounds` of the content.
+    pub(crate) fn zoomed(&self, bounds: Bounds<Pixels>) -> Bounds<Pixels> {
+        bounds.map(|side| side * self.zoom)
+    }
+
+    /// Draws the window's content `zoom` times its size, as a browser zooms a page: what is laid out,
+    /// hit and measured keeps its own pixels, and the window has room for that many fewer of them.
+    /// [`Self::bounds`] and what sizes or moves the window itself stay the platform's.
+    pub fn set_zoom(&mut self, zoom: f32, cx: &mut App) {
+        if self.zoom != zoom {
+            self.zoom = zoom;
+            self.bounds_changed(cx);
+            if let Some(inset) = self.client_inset {
+                self.platform_window.set_client_inset(inset * zoom);
+            }
+        }
     }
 
     fn display_changed(handle: AnyWindowHandle, cx: &mut App) {
@@ -3834,7 +3866,12 @@ impl Window {
 
     /// Returns the regions of this window obscured by system UI and the keyboard.
     pub fn insets(&self) -> WindowInsets {
-        self.platform_window.insets()
+        let insets = self.platform_window.insets();
+        WindowInsets {
+            safe_area: insets.safe_area.map(|side| *side / self.zoom),
+            ime: insets.ime.map(|side| *side / self.zoom),
+            corner_radii: insets.corner_radii.map(|radius| *radius / self.zoom),
+        }
     }
 
     /// Renders the current frame's scene to a texture and returns the pixel data as an RGBA image.
@@ -3921,7 +3958,7 @@ impl Window {
     /// During drawing this is a consistent frame snapshot. Outside drawing it
     /// reflects the latest platform sample, not a synchronous geometry query.
     pub fn visual_viewport_bounds(&self) -> Bounds<Pixels> {
-        self.platform_window.visual_viewport_bounds()
+        self.platform_window.visual_viewport_bounds() / self.zoom
     }
 
     /// Returns a conservative rectangle avoiding platform-known obscured content.
@@ -3929,7 +3966,7 @@ impl Window {
     /// Intersects the visual viewport with the full layout area inset by system
     /// safe areas and keyboard occlusion. Unknown overlays cannot be excluded.
     pub fn fully_visible_bounds(&self) -> Bounds<Pixels> {
-        let insets = self.platform_window.insets().effective();
+        let insets = self.insets().effective();
         let viewport = self.viewport_size();
         let left = insets.left.max(Pixels::ZERO).min(viewport.width);
         let top = insets.top.max(Pixels::ZERO).min(viewport.height);
@@ -3986,7 +4023,7 @@ impl Window {
 
     /// Opens the native title bar context menu, useful when implementing client side decorations (Wayland and X11)
     pub fn show_window_menu(&self, position: Point<Pixels>) {
-        self.platform_window.show_window_menu(position)
+        self.platform_window.show_window_menu(position * self.zoom)
     }
 
     /// Handle window movement for Linux and macOS.
@@ -4000,11 +4037,12 @@ impl Window {
     /// When using client side decorations, set this to the width of the invisible decorations (Wayland and X11)
     pub fn set_client_inset(&mut self, inset: Pixels) {
         self.client_inset = Some(inset);
-        self.platform_window.set_client_inset(inset);
+        self.platform_window.set_client_inset(inset * self.zoom);
     }
 
     /// Sets the client-drawn corner radii so platform effects can match the window's shape.
     pub fn set_client_corner_radii(&mut self, radii: Corners<Pixels>) {
+        let radii = radii.map(|radius| *radius * self.zoom);
         self.platform_window.set_client_corner_radii(radii);
     }
 

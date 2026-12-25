@@ -317,6 +317,7 @@ impl Chrome {
         &self,
         narrow: bool,
         ink: &Ink,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = Tongue::of(cx);
@@ -457,6 +458,7 @@ impl Chrome {
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .px(px(16.))
                     .py(px(12.))
                     .gap(px(8.))
@@ -473,6 +475,7 @@ impl Chrome {
                 ink,
             );
         }
+        let body = self.menu_rows("network-menu", [body], window, cx);
         self.hanging(
             "network-menu",
             Role::Menu,
@@ -481,6 +484,7 @@ impl Chrome {
             if narrow { 300. } else { 400. },
             body,
             ink,
+            window,
             cx,
         )
     }

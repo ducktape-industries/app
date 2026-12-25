@@ -151,6 +151,8 @@ pub(crate) struct WindowEntities {
     pub(crate) overlays: Entity<Overlays>,
     pub(crate) dot: Entity<DotSlot>,
     pub(crate) sidebar: Entity<SidebarSlot>,
+    pub(crate) room: Entity<Slice<crate::shell::layouts::Room>>,
+    pub(crate) layout: Entity<Derived<crate::backend::Layout>>,
     pub(crate) chrome: Entity<Derived<ChromeDrawn>>,
     pub(crate) networks: Entity<Derived<NetworksDrawn>>,
     pub(crate) head: Entity<Derived<HeadDrawn>>,

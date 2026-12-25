@@ -3,11 +3,13 @@
 use super::super::super::entities::Account;
 use super::super::super::ink::{self, *};
 use super::super::fields::TextField;
-use super::{OverlayLayer, scrim};
+use super::{OverlayLayer, dialog_fit, scrim};
 use crate::a11y::Control as _;
 use crate::shell::entities::{DialogShown, Overlay};
 use ducktape_host::session::Approving;
 use gpui_kit::*;
+
+const TALL: f32 = 300.;
 
 impl OverlayLayer {
     pub(super) fn approve(&self, window: &mut Window, cx: &App) -> AnyElement {
@@ -151,6 +153,7 @@ impl OverlayLayer {
             ),
         };
         let inset = self.inset(window, cx);
+        let (top, tall) = dialog_fit(self.room(window).1, inset, TALL, 84.);
         scrim(
             "approve",
             Role::Dialog,
@@ -163,25 +166,46 @@ impl OverlayLayer {
             |card| {
                 let card = match inset.alone {
                     true => card.size_full(),
-                    false => card.mt(px(84.)).w(px(440.)).max_w_full().self_start(),
+                    false => (card.mt(px(top)).max_h(px(tall)))
+                        .w(px(440.))
+                        .max_w_full()
+                        .self_start(),
                 };
-                card.gap(px(18.))
+                let body = crate::a11y::scrolls(
+                    div()
+                        .id("approve/body")
+                        .min_h_0()
+                        .flex()
+                        .flex_col()
+                        .overflow_y_scroll(),
+                    Role::Group,
+                    t.says("Add a device", "기기 추가"),
+                    ink.ink,
+                );
+                let body = body
+                    .gap(px(18.))
                     .p(px(24.))
-                    .child(sans(600, 16.).child(ink::words(
+                    .child(sans(600, 16.).flex_shrink_0().child(ink::words(
                         "approve-title",
                         t.says("Add a device", "기기 추가"),
                     )))
-                    .child(ink::note("approve-instruction", said, ink.muted))
-                    .child(fields)
+                    .child(div().flex_shrink_0().child(ink::note(
+                        "approve-instruction",
+                        said,
+                        ink.muted,
+                    )))
+                    .child(fields.flex_shrink_0())
                     .child(
                         div()
+                            .flex_shrink_0()
                             .flex()
+                            .flex_wrap()
                             .justify_end()
                             .gap(px(8.))
                             .child(cancel)
                             .child(act),
-                    )
-                    .into_any_element()
+                    );
+                card.child(body).into_any_element()
             },
         )
     }

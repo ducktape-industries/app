@@ -37,6 +37,7 @@ pub(super) fn help_view(
     }: super::entities::HelpDrawn,
     look: design::Look,
     on_top: bool,
+    least: f32,
     t: Tongue,
 ) -> gpui_kit::AnyElement {
     use super::ink::*;
@@ -336,7 +337,7 @@ pub(super) fn help_view(
                 .control(Role::Group, heading.clone())
                 .mx_auto()
                 .w_full()
-                .min_w(px(360.))
+                .min_w(px(least))
                 .max_w(px(560.))
                 .px(px(32.))
                 .py(px(32.))

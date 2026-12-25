@@ -243,6 +243,12 @@ fn a_window_is_never_narrower_than_its_view() {
     };
     assert_eq!(narrow.clamped(DESK, 682.).w, 682.);
     assert_eq!(narrow.clamped((600., 400.), 682.).w, 600., "the desk");
+    let least = narrow.clamped((230., 150.), 682.);
+    assert_eq!(
+        (least.x, least.y, least.w, least.h),
+        (0., 0., 230., 150.),
+        "a desk smaller than a pane's least, as large letters leave it"
+    );
     crate::runtime::seat_for_test(&network, "layout-wide-view", 680);
     let mut layout = Layout::default();
     layout.split("layout-wide-view");

@@ -36,7 +36,8 @@ pub struct Prefs {
     /// launch when it is.
     pub debug: bool,
     pub haptics: Haptics,
-    pub text_size: TextSize,
+    pub text_size: Option<TextSize>,
+    pub system_text_size: TextSize,
     pub look: design::Look,
     pub choices: Choices,
     pub view_bytes: Option<u64>,
@@ -95,6 +96,18 @@ impl TextSize {
         points.and_then(Self::step_at).unwrap_or_default()
     }
 
+    pub fn of_scale(scale: f32) -> Self {
+        let asked = scale * DYNAMIC_TYPE_BODY[DYNAMIC_TYPE_DEFAULT] as f32;
+        let away = |step: usize| (DYNAMIC_TYPE_BODY[step] as f32 - asked).abs();
+        let nearest = (1..DYNAMIC_TYPE_BODY.len()).fold(0, |nearest, step| {
+            match away(step) <= away(nearest) {
+                true => step,
+                false => nearest,
+            }
+        });
+        Self(nearest)
+    }
+
     pub fn step_at(points: u64) -> Option<Self> {
         DYNAMIC_TYPE_BODY
             .iter()
@@ -123,11 +136,30 @@ impl TextSize {
     }
 }
 
-pub fn text_scale(window: Option<TextSize>, cx: &gpui_kit::App) -> Option<f32> {
-    window
-        .or_else(|| cx.try_global::<TextSize>().copied())
-        .filter(|size| !size.is_default())
-        .map(TextSize::scale)
+#[derive(Default)]
+struct WindowsZoomed;
+
+impl gpui_kit::Global for WindowsZoomed {}
+
+pub fn windows_are_zoomed(cx: &mut gpui_kit::App) {
+    cx.default_global::<WindowsZoomed>();
+}
+
+fn every_window(cx: &gpui_kit::App) -> TextSize {
+    cx.try_global().copied().unwrap_or_default()
+}
+
+pub fn window_zoom(cx: &gpui_kit::App) -> f32 {
+    match cx.has_global::<WindowsZoomed>() {
+        true => every_window(cx).scale(),
+        false => 1.,
+    }
+}
+
+pub fn text_scale(own: Option<TextSize>, cx: &gpui_kit::App) -> Option<f32> {
+    let size = own.unwrap_or_else(|| every_window(cx));
+    let scale = size.scale() / window_zoom(cx);
+    (scale != 1.).then_some(scale)
 }
 
 /// Whether words drawn `letters` times the default are so large that what stands side by side
@@ -153,7 +185,8 @@ impl Prefs {
             notify: notify::Settings::load(),
             debug: backend::load_debug(),
             haptics: backend::load_haptics(),
-            text_size: TextSize::of_points(backend::load_text_size()),
+            text_size: backend::load_text_size().and_then(TextSize::step_at),
+            system_text_size: TextSize::default(),
             look: backend::look_of(&choices),
             view_bytes: backend::load_view_bytes(),
             spotlight_recent: backend::load_spotlight_recent(),
@@ -170,6 +203,10 @@ impl Prefs {
             Appearance::Dark => true,
             Appearance::System => self.system_dark,
         }
+    }
+
+    pub fn drawn_text_size(&self) -> TextSize {
+        self.text_size.unwrap_or(self.system_text_size)
     }
 
     pub fn drawn_look(&self) -> design::Look {
@@ -190,6 +227,16 @@ impl Prefs {
 
 pub(super) fn follow_system(prefs: &Entity<Slice<Prefs>>, cx: &App) {
     let prefs = prefs.downgrade();
+    cx.on_text_scale_factor_change({
+        let prefs = prefs.clone();
+        move |cx| {
+            let size = TextSize::of_scale(cx.text_scale_factor());
+            prefs
+                .update(cx, |prefs, cx| prefs.set_system_text_size(size, cx))
+                .ok();
+        }
+    })
+    .detach();
     cx.on_accessibility_preferences_change(move |cx| {
         let contrast = cx.accessibility_preferences().increase_contrast;
         prefs
@@ -328,12 +375,21 @@ impl Slice<Prefs> {
         self.edit(|prefs| prefs.haptics = haptics, cx);
     }
 
-    pub fn set_text_size(&mut self, size: TextSize, cx: &mut Context<Self>) {
+    pub fn set_text_size(&mut self, size: Option<TextSize>, cx: &mut Context<Self>) {
         let _timed = timed();
-        backend::save_text_size((!size.is_default()).then(|| size.points()));
-        cx.set_global(size);
-        cx.refresh_windows();
+        backend::save_text_size(size.map(TextSize::points));
         self.edit(|prefs| prefs.text_size = size, cx);
+        self.draw_text_size(cx);
+    }
+
+    fn set_system_text_size(&mut self, asked: TextSize, cx: &mut Context<Self>) {
+        self.edit(|prefs| prefs.system_text_size = asked, cx);
+        self.draw_text_size(cx);
+    }
+
+    fn draw_text_size(&self, cx: &mut Context<Self>) {
+        cx.set_global(self.get().drawn_text_size());
+        cx.refresh_windows();
     }
 
     pub fn set_view_bytes(&mut self, bytes: Option<u64>, cx: &mut Context<Self>) {
@@ -409,8 +465,7 @@ impl Slice<Prefs> {
         self.choose(Chosen::Language(loaded.language), cx);
         crate::runtime::set_debug(loaded.debug);
         crate::haptics::choose(loaded.haptics);
-        cx.set_global(loaded.text_size);
-        cx.refresh_windows();
+        self.draw_text_size(cx);
     }
 }
 
@@ -439,6 +494,20 @@ mod tests {
         assert_eq!(TextSize::of_points(None), default);
         assert_eq!(TextSize::step_at(18), None);
         assert_eq!(TextSize::step_at(21).map(TextSize::points), Some(21));
+    }
+
+    #[test]
+    fn a_systems_scale_is_the_step_nearest_it_and_the_larger_of_two_as_near() {
+        let points = |scale| TextSize::of_scale(scale).points();
+        for body in DYNAMIC_TYPE_BODY {
+            assert_eq!(points(body as f32 / 17.), body, "iOS's own steps");
+        }
+        let gnome_and_android = [0.85, 1., 1.15, 1.25, 1.3, 1.5, 1.8, 2.];
+        assert_eq!(
+            gnome_and_android.map(points),
+            [14, 17, 19, 21, 23, 28, 33, 33]
+        );
+        assert_eq!((points(0.1), points(9.)), (14, 53));
     }
 
     #[test]
@@ -498,6 +567,36 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn the_text_size_the_system_asks_for_is_drawn_until_one_is_chosen(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use gpui_kit::{AppContext as _, TestAppContext};
+        let prefs = cx.new(|_| Slice::new(Prefs::load()));
+        cx.update(|cx| follow_system(&prefs, cx));
+        let choose = |points: Option<u64>, cx: &mut TestAppContext| {
+            let size = points.and_then(TextSize::step_at);
+            prefs.update(cx, |prefs, cx| prefs.set_text_size(size, cx));
+        };
+        let drawn = |cx: &mut TestAppContext| cx.update(|cx| text_scale(None, cx));
+
+        cx.simulate_text_scale_factor(1.25);
+        assert_eq!(drawn(cx), Some(21. / 17.));
+        assert_eq!(backend::load_text_size(), None, "it is no choice of theirs");
+        cx.simulate_text_scale_factor(1.);
+        assert_eq!(drawn(cx), None, "taken back while it runs");
+
+        cx.simulate_text_scale_factor(1.25);
+        choose(Some(17), cx);
+        assert_eq!(drawn(cx), None, "the usual size is a choice too");
+        assert_eq!(backend::load_text_size(), Some(17));
+        choose(Some(15), cx);
+        cx.simulate_text_scale_factor(2.);
+        assert_eq!(drawn(cx), Some(15. / 17.), "chosen here");
+        choose(None, cx);
+        assert_eq!(drawn(cx), Some(33. / 17.), "the choice taken back");
+    }
+
+    #[gpui_kit::test]
     fn the_contrast_the_system_asks_for_is_drawn_until_one_is_chosen(
         cx: &mut gpui_kit::TestAppContext,
     ) {
@@ -544,6 +643,22 @@ mod tests {
             assert_eq!(text_scale(None, cx), Some(21. / 17.));
             assert_eq!(text_scale(own(15), cx), Some(15. / 17.));
             assert_eq!(text_scale(own(17), cx), None);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_view_in_a_window_zoomed_to_every_windows_size_is_drawn_at_what_its_own_is_over_it(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let own = |points| Some(TextSize::of_points(Some(points)));
+        cx.update(|cx| {
+            windows_are_zoomed(cx);
+            cx.set_global(TextSize::of_points(Some(33)));
+            assert_eq!(window_zoom(cx), 33. / 17.);
+            assert_eq!(text_scale(None, cx), None);
+            assert_eq!(text_scale(own(33), cx), None);
+            let smaller = text_scale(own(17), cx).unwrap();
+            assert!((smaller * window_zoom(cx) - 1.).abs() < 0.001);
         });
     }
 }

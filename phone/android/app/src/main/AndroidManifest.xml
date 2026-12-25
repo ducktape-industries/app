@@ -30,10 +30,10 @@
 
         <!-- configChanges: the Activity is never recreated for these, so gm
              keeps one host id and its window (uiMode reaches gm through
-             Native.configuration) -->
+             Native.configuration, fontScale through Native.textScale) -->
         <activity
             android:name=".MainActivity"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|navigation|uiMode|density"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|navigation|uiMode|density|fontScale"
             android:exported="true"
             android:launchMode="singleTask"
             android:windowSoftInputMode="adjustNothing">

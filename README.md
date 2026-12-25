@@ -20,6 +20,10 @@ The existing larger, smaller and reset actions retain the saved zoom preference.
 The view host applies that scale to typography, line-height, absolute spacing
 and control dimensions together. Relative dimensions and auto layout keep their
 meaning. Changing zoom also remeasures retained variable-height list rows.
+The desktop draws each window whole at the text size chosen for every window
+(`Window::set_zoom`), its own screens and the view alike, so there the view
+host applies only what a view's own size differs from it by. `docs/ax.md` §3.1
+says what gives way where little is left to lay out in.
 
 ## Lists
 

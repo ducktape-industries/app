@@ -444,6 +444,39 @@ fn a_wide_column_gives_way_when_the_window_narrows(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn large_letters_with_no_room_beside_the_column_are_drawn_without_it(cx: &mut TestAppContext) {
+    let seed = sidebar(&["side-left"], &[("side-left", None)]);
+    let (view, mut native) = open(seed, cx);
+    let column = crate::shell::layers::SIDEBAR;
+    for (letters, wide, column) in [
+        (1., 500., column),
+        (2., 1280., column),
+        (2., 1000., 0.),
+        (2., 1280., column),
+    ] {
+        native.simulate_text_scale_factor(letters);
+        native.simulate_resize(gpui_kit::size(gpui_kit::px(wide), gpui_kit::px(800.)));
+        for _ in 0..3 {
+            native.run_until_parked();
+            let _ = native.update(drawn);
+        }
+        let desk = view.read_with(&native, |view, cx| view.layout(cx).desk);
+        let desk = desk.expect("the desk is measured").0;
+        let laid_out = native.update(|window, _| wide / window.zoom());
+        assert!(
+            (desk - (laid_out - RAIL - column)).abs() < 1.,
+            "{desk} of {laid_out}, the letters {letters} times the usual"
+        );
+    }
+    let kept = view.read_with(&native, |view, cx| view.app.prefs.read(cx).get().layout);
+    assert_eq!(
+        kept,
+        Some(crate::backend::Layout::Sidebar),
+        "the one chosen"
+    );
+}
+
+#[gpui_kit::test]
 fn the_sidebars_menus_hang_beside_it(cx: &mut TestAppContext) {
     {
         let tile = Overlay::Menu(Popover::NetworkTile(1));

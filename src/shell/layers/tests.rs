@@ -183,6 +183,16 @@ fn seeded(seed: Seed, cx: &mut gpui_kit::App) -> (Entities, Option<Layout>) {
         it.set(screen, cx);
     });
     app.prefs.update(cx, |it, cx| {
+        let Prefs {
+            system_text_size,
+            system_contrast,
+            ..
+        } = *it.get();
+        let prefs = Prefs {
+            system_text_size,
+            system_contrast,
+            ..prefs
+        };
         it.set(prefs, cx);
     });
     if !toast.is_empty() {

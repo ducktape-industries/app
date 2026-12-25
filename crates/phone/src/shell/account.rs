@@ -651,17 +651,44 @@ fn text_size(
 ) -> Div {
     let t = Tongue::of(cx);
     let sizes = &DYNAMIC_TYPE_BODY;
-    let now = shared.prefs.read(cx).get().text_size.points();
+    let prefs = shared.prefs.read(cx).get();
+    let now = prefs.drawn_text_size().points();
+    let chosen = prefs.text_size.is_some();
+    let system_size = !chosen && !prefs.drawn_text_size().is_default();
     let marks = Marks {
         values: sizes,
         at: sizes.iter().position(|at| *at == now).unwrap_or_default(),
     };
     let prefs = shared.prefs.clone();
     let picks = std::rc::Rc::new(move |at: usize, cx: &mut gpui_kit::App| {
-        let size = TextSize::of_points(Some(sizes[at]));
+        let size = TextSize::step_at(sizes[at]);
         prefs.update(cx, |prefs, cx| prefs.set_text_size(size, cx));
     });
     let name = t.says("Text size", "글자 크기");
+    let [_, line] = palette.letters().of(look::SECONDARY);
+    let reset = div()
+        .id("account/text-size/reset")
+        .control(
+            Role::Button,
+            t.says("Reset text size", "글자 크기 원래대로"),
+        )
+        .debug_selector(|| "account/text-size/reset".to_owned())
+        .min_h(px(look::HIT))
+        .my((line - px(look::HIT)).min(px(0.)) / 2.)
+        .flex()
+        .items_center()
+        .child(
+            palette
+                .text(look::SECONDARY, FontWeight::MEDIUM, palette.primary())
+                .child(t.says("Reset", "원래대로")),
+        );
+    let reset =
+        a11y::keyboard(reset, palette.foreground()).on_press(cx.listener(|root, _, window, cx| {
+            root.text_ruler.focus(window, cx);
+            root.shared
+                .prefs
+                .update(cx, |prefs, cx| prefs.set_text_size(None, cx));
+        }));
     div()
         .pt(px(look::gap::MD))
         .pb(px(look::gap::LG))
@@ -694,6 +721,20 @@ fn text_size(
                     ),
                 ),
         )
+        .when(system_size, |column| {
+            column.child(
+                palette
+                    .text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
+                    .says(
+                        "account/text-size/system",
+                        t.says(
+                            "Your device asks for this size.",
+                            "기기 설정에서 고른 글자 크기입니다.",
+                        ),
+                    ),
+            )
+        })
+        .when(chosen, |column| column.child(reset))
 }
 
 type Set<T> = fn(&Root, T, &mut Context<Root>);

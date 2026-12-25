@@ -824,6 +824,48 @@ pub enum PlatformInput {
 }
 
 impl PlatformInput {
+    /// The event where the window's content has it, drawn `zoom` times its size.
+    pub(crate) fn under_zoom(mut self, zoom: f32) -> Self {
+        let at = |position: &mut Point<Pixels>| *position = *position / zoom;
+        match &mut self {
+            PlatformInput::KeyDown(_)
+            | PlatformInput::KeyUp(_)
+            | PlatformInput::ModifiersChanged(_)
+            | PlatformInput::FileDrop(FileDropEvent::Exited | FileDropEvent::Ended) => {}
+            PlatformInput::MouseDown(event) => at(&mut event.position),
+            PlatformInput::MouseUp(event) => at(&mut event.position),
+            PlatformInput::MousePressure(event) => at(&mut event.position),
+            PlatformInput::MouseMove(event) => at(&mut event.position),
+            PlatformInput::MouseExited(event) => at(&mut event.position),
+            PlatformInput::Scroll(event) => {
+                at(&mut event.position);
+                if let ScrollDelta::Pixels(delta) = &mut event.delta {
+                    at(delta);
+                }
+            }
+            PlatformInput::Pinch(event) => at(&mut event.position),
+            PlatformInput::LongPress(event) => {
+                at(&mut event.start_position);
+                at(&mut event.position);
+            }
+            PlatformInput::TouchDrag(event) => {
+                at(&mut event.start_position);
+                at(&mut event.position);
+            }
+            PlatformInput::BackGesture(event) => at(&mut event.start_position),
+            PlatformInput::FileDrop(
+                FileDropEvent::Entered { position, .. }
+                | FileDropEvent::Pending { position }
+                | FileDropEvent::Submit { position },
+            ) => at(position),
+            PlatformInput::Touch(event) => {
+                at(&mut event.position);
+                event.predicted_position.iter_mut().for_each(at);
+            }
+        }
+        self
+    }
+
     pub(crate) fn mouse_event(&self) -> Option<&dyn Any> {
         match self {
             PlatformInput::KeyDown { .. } => None,

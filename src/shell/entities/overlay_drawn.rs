@@ -93,6 +93,7 @@ pub(crate) struct OverlaySources {
     pub(crate) session: Entity<Session>,
     pub(crate) account: Entity<Account>,
     pub(crate) prefs: Entity<Slice<Prefs>>,
+    pub(crate) layout: Entity<Derived<crate::backend::Layout>>,
     pub(crate) screen: Entity<Slice<Screen>>,
     pub(crate) teardown: Entity<Teardown>,
     pub(crate) halo: Entity<ducktape_host::session::Halo>,
@@ -119,7 +120,7 @@ impl OverlaySources {
         let prefs = reads.read(&self.prefs).get();
         let framing = Some(Framing {
             on_desk: *reads.read(&self.screen).get() == Screen::Desk,
-            layout: prefs.layout_or_default(),
+            layout: *reads.read(&self.layout).get(),
             sidebar_width: prefs.sidebar_width,
             dark: prefs.dark(),
         });

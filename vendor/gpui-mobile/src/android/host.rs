@@ -44,6 +44,7 @@
 //!    `onConfigurationChanged` with `newConfig.uiMode`, or its window keeps the old
 //!    night mode until resumed. Whenever the person changes what they ask of every app
 //!    (less motion, more contrast), and once at the start: [`accessibility_preferences`].
+//!    The same for the font scale: [`text_scale_factor`].
 //! 4. From `onTouchEvent`, `dispatchKeyEvent` and the `InputConnection`:
 //!    [`motion_event`], [`key`], [`ime_event`].
 //!
@@ -137,6 +138,7 @@ enum Command {
         ui_mode: i32,
     },
     AccessibilityPreferences(AccessibilityPreferences),
+    TextScaleFactor(f32),
     /// Input arrives on the Java UI thread but GPUI may only be touched from the
     /// render thread, so both go through the queue like everything else.
     Touch(TouchPoint),
@@ -437,6 +439,7 @@ fn render_thread(launch: Launch) {
                 Command::AccessibilityPreferences(asked) => {
                     platform.set_accessibility_preferences(asked);
                 }
+                Command::TextScaleFactor(factor) => platform.set_text_scale_factor(factor),
                 Command::Paused { host } => {
                     platform.did_enter_background();
                     if let Some(win) = app.windows.get(&host) {
@@ -803,6 +806,11 @@ pub fn configuration_changed(ui_mode: i32) {
 /// each time it changes.
 pub fn accessibility_preferences(asked: AccessibilityPreferences) {
     post(Command::AccessibilityPreferences(asked));
+}
+
+/// Call with `Configuration.fontScale`: as the Activity is made, and each time it changes.
+pub fn text_scale_factor(factor: f32) {
+    post(Command::TextScaleFactor(factor));
 }
 
 pub fn resumed(host: HostId) {

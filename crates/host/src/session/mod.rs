@@ -61,7 +61,7 @@ pub use node::{
 pub use notifications::{Cleared, Notifications, permission};
 pub use prefs::{
     DYNAMIC_TYPE_BODY, Prefs, TextSize, VIEW_MEMORY_REFUSED, stacked, text_scale, view_bytes_typed,
-    view_mib,
+    view_mib, window_zoom, windows_are_zoomed,
 };
 pub use rail::{NetworkPage, Opening, Rail};
 pub use screen::{AccountStep, Screen};
@@ -121,12 +121,13 @@ impl Common {
     pub fn new(center: CenterHandle, changes: mpsc::UnboundedReceiver<()>, cx: &mut App) -> Self {
         let prefs = cx.new(|cx| {
             Slice::new(Prefs {
+                system_text_size: TextSize::of_scale(cx.text_scale_factor()),
                 system_contrast: cx.accessibility_preferences().increase_contrast,
                 ..Prefs::load()
             })
         });
         prefs::follow_system(&prefs, cx);
-        let text_size = prefs.read(cx).get().text_size;
+        let text_size = prefs.read(cx).get().drawn_text_size();
         cx.set_global(text_size);
         let look = prefs.read(cx).get().drawn_look();
         crate::theme::choose(look, cx);

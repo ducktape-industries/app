@@ -416,7 +416,7 @@ impl OverlayLayer {
 fn fit_window(asked: std::rc::Rc<std::cell::Cell<Option<Pixels>>>, edge: f32) -> impl IntoElement {
     canvas(
         move |bounds, window, _| {
-            let tall = bounds.size.height + px(2. * edge);
+            let tall = (bounds.size.height + px(2. * edge)) * window.zoom();
             if asked.get() == Some(tall) {
                 return;
             }

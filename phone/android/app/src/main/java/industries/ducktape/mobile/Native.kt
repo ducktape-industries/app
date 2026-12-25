@@ -30,6 +30,9 @@ object Native {
     /** What the person asks of every app: to keep still, to set text and lines further apart from the ground. */
     @JvmStatic external fun wishes(still: Boolean, contrast: Boolean)
 
+    /** `Configuration.fontScale`. */
+    @JvmStatic external fun textScale(factor: Float)
+
     /** A whole `MotionEvent`: `[id, x, y]` per pointer in index order; false when it is not gpui's. */
     @JvmStatic external fun touch(action: Int, index: Int, pointers: FloatArray): Boolean
 

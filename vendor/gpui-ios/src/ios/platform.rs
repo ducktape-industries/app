@@ -36,8 +36,9 @@ use objc2_ui_kit::{
     UIAccessibilityDarkerSystemColorsEnabled,
     UIAccessibilityDarkerSystemColorsStatusDidChangeNotification,
     UIAccessibilityIsReduceMotionEnabled, UIAccessibilityReduceMotionStatusDidChangeNotification,
-    UIApplication, UIPasteboard, UIScreenModeDidChangeNotification, UITraitEnvironment,
-    UIUserInterfaceStyle, UIViewController,
+    UIApplication, UIContentSizeCategoryDidChangeNotification, UIFont, UIFontTextStyleBody,
+    UIPasteboard, UIScreenModeDidChangeNotification, UITraitEnvironment, UIUserInterfaceStyle,
+    UIViewController,
 };
 #[allow(deprecated)]
 // Match UIScreen enumeration, including displays without a connected scene.
@@ -76,7 +77,11 @@ pub(crate) struct IosPlatformState {
     observer_tasks: RefCell<Vec<Task<()>>>,
     displays_changed_callback: CallbackSlot<Box<dyn FnMut()>>,
     accessibility_preferences_callback: CallbackSlot<Box<dyn FnMut()>>,
+    text_scale_factor_callback: CallbackSlot<Box<dyn FnMut()>>,
 }
+
+/// The points of body text at the size iOS ships with, which Dynamic Type is measured from.
+const BODY_POINTS: f64 = 17.;
 
 impl Default for IosPlatform {
     fn default() -> Self {
@@ -102,6 +107,7 @@ impl IosPlatform {
             observer_tasks: RefCell::new(Vec::new()),
             displays_changed_callback: CallbackSlot::default(),
             accessibility_preferences_callback: CallbackSlot::default(),
+            text_scale_factor_callback: CallbackSlot::default(),
         });
         #[allow(deprecated)] // Screen enumeration is independent of our single connected scene.
         let displays = unsafe {
@@ -124,6 +130,10 @@ impl IosPlatform {
             state
                 .accessibility_preferences_callback
                 .with(|callback| callback());
+        });
+        let text_size = unsafe { [UIContentSizeCategoryDidChangeNotification] };
+        Self::observe(&state, text_size, |state| {
+            state.text_scale_factor_callback.with(|callback| callback());
         });
         Self(state)
     }
@@ -325,6 +335,15 @@ impl Platform for IosPlatform {
         let window = Box::new(IosWindow::new(handle, options, &self.0)?);
         window.register();
         Ok(window)
+    }
+
+    fn text_scale_factor(&self) -> f32 {
+        let body = unsafe { UIFont::preferredFontForTextStyle(UIFontTextStyleBody).pointSize() };
+        (body / BODY_POINTS) as f32
+    }
+
+    fn on_text_scale_factor_change(&self, callback: Box<dyn FnMut()>) {
+        self.0.text_scale_factor_callback.set(callback);
     }
 
     fn accessibility_preferences(&self) -> AccessibilityPreferences {

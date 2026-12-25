@@ -28,9 +28,12 @@ pub(super) struct Page {
     scroll: gpui_kit::ScrollHandle,
     rows: Vec<gpui_kit::FocusHandle>,
     held: Rc<Cell<Option<usize>>>,
+    strip: gpui_kit::ScrollHandle,
+    strip_at: Rc<Cell<Option<usize>>>,
 }
 
 const WIDE: f32 = 760.;
+const NAV: f32 = 180.;
 const TALL: f32 = 680.;
 const HANG: f32 = 74.;
 const STRIP: f32 = 34.;
@@ -103,6 +106,15 @@ impl OverlayLayer {
             .position(|(_, _, page)| *page == shown)
             .unwrap_or_default();
         let stop = self.stop("settings-nav", cx);
+        let inset = self.inset(window, cx);
+        let room = self.room(window);
+        let wide = match inset.alone {
+            true => room.0,
+            false => WIDE.min(room.0 - inset.left - 2. * DIALOG_EDGE),
+        };
+        let narrow = crate::shell::layouts::Room::of(window)
+            .within(wide)
+            .gives_way_under(NAV + crate::ui::layout::MIN_WIDTH);
         let mut nav: Vec<AnyElement> = Vec::new();
         for (id, label, page) in pages.iter().cloned() {
             let overlays = self.overlays.clone();
@@ -113,6 +125,7 @@ impl OverlayLayer {
                         .id(id)
                         .control(Role::Tab, label.clone())
                         .aria_selected(on)
+                        .flex_shrink_0()
                         .px(px(14.))
                         .py(px(8.))
                         .cursor_pointer()
@@ -150,6 +163,8 @@ impl OverlayLayer {
         let held = {
             let (handles, held) = (page.rows[..rows.len()].to_vec(), page.held.clone());
             let scroll = page.scroll.clone();
+            let (strip, strip_at) = (page.strip.clone(), page.strip_at.clone());
+            let in_strip = narrow.then_some(at);
             let this = cx.entity();
             canvas(
                 move |_, window, cx| {
@@ -160,6 +175,11 @@ impl OverlayLayer {
                         && let Some(row) = now
                     {
                         scroll.scroll_to_item(row);
+                    }
+                    if in_strip != strip_at.replace(in_strip)
+                        && let Some(tab) = in_strip
+                    {
+                        strip.scroll_to_item(tab);
                     }
                 },
                 move |_, _, window, _| {
@@ -191,41 +211,51 @@ impl OverlayLayer {
         });
         let picked = self.overlays.clone();
         let page_name = pages[at].1.clone();
+        let tabs = crate::a11y::roving(
+            div()
+                .id("settings-nav")
+                .debug_selector(|| "settings-nav".into())
+                .control(Role::TabList, t.says("Settings pages", "설정 페이지")),
+            &stop,
+            match narrow {
+                true => accesskit::Orientation::Horizontal,
+                false => accesskit::Orientation::Vertical,
+            },
+            [at, pages.len()],
+            move |to, _, cx| Overlays::open_page(&picked, pages[to].2, cx),
+        )
+        .flex_shrink_0()
+        .px(px(8.))
+        .flex()
+        .gap(px(2.))
+        .border_color(ink.line)
+        .children(nav);
+        let tabs = match narrow {
+            true => (tabs.w_full().py(px(4.)).border_b_1())
+                .overflow_x_scroll()
+                .track_scroll(&page.strip),
+            false => (tabs.w(px(NAV)).h_full().py(px(12.)).border_r_1()).flex_col(),
+        };
+        let (sides, ends) = match narrow {
+            true => (16., 12.),
+            false => (32., 24.),
+        };
         let body = div()
             .id("settings-body")
             .flex_1()
             .min_h_0()
             .flex()
+            .when(narrow, |body| body.flex_col())
             .text_size(px(ink::fit(14.)))
             .child(held)
-            .child(
-                crate::a11y::roving(
-                    div()
-                        .id("settings-nav")
-                        .control(Role::TabList, t.says("Settings pages", "설정 페이지")),
-                    &stop,
-                    accesskit::Orientation::Vertical,
-                    [at, pages.len()],
-                    move |to, _, cx| Overlays::open_page(&picked, pages[to].2, cx),
-                )
-                .w(px(180.))
-                .h_full()
-                .flex_shrink_0()
-                .px(px(8.))
-                .py(px(12.))
-                .flex()
-                .flex_col()
-                .gap(px(2.))
-                .border_r_1()
-                .border_color(ink.line)
-                .children(nav),
-            )
+            .child(tabs)
             .child(
                 crate::a11y::scrolls(
                     div()
                         .id("settings-page")
                         .flex_1()
                         .min_w_0()
+                        .min_h_0()
                         .h_full()
                         .flex()
                         .flex_col()
@@ -235,8 +265,8 @@ impl OverlayLayer {
                     page_name,
                     ink.ink,
                 )
-                .px(px(32.))
-                .py(px(24.))
+                .px(px(sides))
+                .py(px(ends))
                 .children(rows),
             );
         if self.alone {
@@ -255,8 +285,7 @@ impl OverlayLayer {
         }
         let shut = self.overlays.clone();
         let surface = ink.surface;
-        let inset = self.inset(window, cx);
-        let (top, tall, by) = placed(self.room(window), inset, self.settings_moved.by);
+        let (top, tall, by) = placed(room, inset, self.settings_moved.by);
         let title = div()
             .h(px(STRIP))
             .flex_shrink_0()
@@ -475,7 +504,7 @@ impl OverlayLayer {
             to_original.clone(),
             to_original,
             ink::Kind::Small,
-            move |_, cx| reset(cx),
+            move |_, _, cx| reset(cx),
             is_original.into(),
             ink,
         );
@@ -604,6 +633,7 @@ impl OverlayLayer {
         let focused = self.view_memory.focused(window, cx);
         div()
             .w(px(220.))
+            .max_w_full()
             .flex()
             .flex_col()
             .gap(px(6.))
@@ -641,6 +671,7 @@ impl OverlayLayer {
         let focused = self.launcher_shortcut.focused(window, cx);
         div()
             .w(px(220.))
+            .max_w_full()
             .flex()
             .flex_col()
             .gap(px(6.))
@@ -661,7 +692,7 @@ impl OverlayLayer {
         let Some(states) = self.states(cx) else {
             return Vec::new();
         };
-        let (appearance, layout, motion, haptics, look, drawn_look, every_window) = {
+        let (appearance, layout, motion, haptics, look, drawn_look, text_size, every_window) = {
             let prefs = &states.prefs;
             (
                 prefs.appearance,
@@ -671,6 +702,7 @@ impl OverlayLayer {
                 prefs.look,
                 prefs.drawn_look(),
                 prefs.text_size,
+                prefs.drawn_text_size(),
             )
         };
         let tune = self.look_rows(look, drawn_look, ink, cx);
@@ -746,10 +778,23 @@ impl OverlayLayer {
             };
             let prefs = self.prefs.clone();
             let picks = Rc::new(move |at: usize, cx: &mut App| {
-                let size = ducktape_host::session::TextSize::of_points(Some(sizes[at]));
+                let size = ducktape_host::session::TextSize::step_at(sizes[at]);
                 prefs.update(cx, |prefs, cx| prefs.set_text_size(size, cx));
             });
             let name = says("Text size", "글자 크기");
+            let system_size = text_size.is_none() && !every_window.is_default();
+            let (prefs, ruler) = (self.prefs.clone(), self.text_ruler.clone());
+            let reset = ink::button_in_window(
+                "text-size/reset",
+                says("Reset", "원래대로"),
+                says("Reset text size", "글자 크기 원래대로"),
+                ink::Kind::Small,
+                move |window, cx| {
+                    ruler.focus(window, cx);
+                    prefs.update(cx, |prefs, cx| prefs.set_text_size(None, cx));
+                },
+                ink,
+            );
             div()
                 .flex()
                 .flex_col()
@@ -759,13 +804,37 @@ impl OverlayLayer {
                         .drawn("text-size", name, marks, picks, window, cx)
                         .aria_description(size_hint.clone()),
                 )
-                .child(sans(400, every_window.points() as f32).child(words(
-                    "text-size/shown",
-                    says(
-                        "Rooms and pages read at this size.",
-                        "대화와 페이지의 글이 이 크기로 보입니다.",
-                    ),
-                )))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(12.))
+                        .child(
+                            sans(400, every_window.points() as f32 / window.zoom())
+                                .flex_1()
+                                .min_w_0()
+                                .child(words(
+                                    "text-size/shown",
+                                    says(
+                                        "Rooms and pages read at this size.",
+                                        "대화와 페이지의 글이 이 크기로 보입니다.",
+                                    ),
+                                )),
+                        )
+                        .children(text_size.map(|_| reset)),
+                )
+                .children(system_size.then(|| {
+                    sans(400, 13.)
+                        .line_height(px(13. * 1.5))
+                        .text_color(ink.muted)
+                        .child(words(
+                            "text-size/system",
+                            says(
+                                "Your computer asks for this size.",
+                                "컴퓨터 설정에서 고른 글자 크기입니다.",
+                            ),
+                        ))
+                }))
         };
         let motion = self.switch(
             "motion",
@@ -985,17 +1054,12 @@ impl OverlayLayer {
                     &ink,
                     cx,
                 );
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(24.))
+                parted()
                     .py(px(10.))
                     .border_b_1()
                     .border_color(ink.line)
-                    .child(
+                    .child(labelled(
                         div()
-                            .flex_1()
-                            .min_w_0()
                             .flex()
                             .items_baseline()
                             .gap(px(12.))
@@ -1007,8 +1071,8 @@ impl OverlayLayer {
                                 SharedString::from(format!("notify/view/{at}/week")),
                                 hint,
                             ))),
-                    )
-                    .child(div().flex_shrink_0().child(control))
+                    ))
+                    .child(kept(control))
             })
             .collect();
         let mut while_closed = Vec::new();
@@ -1144,7 +1208,9 @@ impl OverlayLayer {
         )
         .flex()
         .when(chips, |group| group.w_full().flex_wrap().gap(px(6.)))
-        .when(!chips, |group| group.border_1().border_color(line))
+        .when(!chips, |group| {
+            group.flex_wrap().border_1().border_color(line)
+        })
         .children(choices.into_iter().zip(swatches).enumerate().map(
             |(nth, ((label, on), swatch))| {
                 let picks = picks.clone();
@@ -1197,17 +1263,12 @@ impl OverlayLayer {
             ),
         ];
         let status = |said: Words, bar: Option<(f32, Words)>, waits: bool| {
-            div()
-                .flex()
-                .items_center()
-                .gap(px(24.))
+            parted()
                 .py(px(16.))
                 .border_b_1()
                 .border_color(ink.line)
-                .child(
+                .child(labelled(
                     div()
-                        .flex_1()
-                        .min_w_0()
                         .flex()
                         .flex_col()
                         .gap(px(4.))
@@ -1251,7 +1312,7 @@ impl OverlayLayer {
                                         .child(words("Status/progress", said)),
                                 )
                         }),
-                )
+                ))
         };
         let Some(DialogShown::Updates(updates)) = self.states(cx).map(|states| states.shown) else {
             return rows;
@@ -1368,15 +1429,9 @@ impl OverlayLayer {
         let downloading = bar.is_some();
         rows.push(
             status(said, bar, shown.switching)
-                .when(!downloading, |row| {
-                    row.child(div().flex_shrink_0().child(check))
-                })
-                .when(shown.restart, |row| {
-                    row.child(div().flex_shrink_0().child(restart))
-                })
-                .when(shown.update_now, |row| {
-                    row.child(div().flex_shrink_0().child(update_now))
-                }),
+                .when(!downloading, |row| row.child(kept(check)))
+                .when(shown.restart, |row| row.child(kept(restart)))
+                .when(shown.update_now, |row| row.child(kept(update_now))),
         );
         rows.push(setting(
             t.says("Channel", "채널"),
@@ -1564,6 +1619,44 @@ fn setting_below(
     below(label, hint, control, ink)
 }
 
+const LABEL: f32 = 120.;
+
+#[derive(gpui_kit::IntoElement)]
+struct Labelled {
+    words: gpui_kit::Div,
+    least: f32,
+}
+
+impl gpui_kit::RenderOnce for Labelled {
+    fn render(self, window: &mut Window, _: &mut gpui_kit::App) -> impl gpui_kit::IntoElement {
+        use gpui_kit::*;
+        let least = match crate::shell::layouts::letters_are_large(window) {
+            true => self.least,
+            false => 0.,
+        };
+        self.words.flex_1().min_w(px(least))
+    }
+}
+
+fn labelled(words: gpui_kit::Div) -> Labelled {
+    Labelled {
+        words,
+        least: LABEL,
+    }
+}
+
+fn parted() -> gpui_kit::Div {
+    use gpui_kit::*;
+    (div().flex().flex_wrap().items_center())
+        .gap_x(px(24.))
+        .gap_y(px(12.))
+}
+
+fn kept(control: impl gpui_kit::IntoElement) -> gpui_kit::Div {
+    use gpui_kit::*;
+    div().flex_shrink_0().max_w_full().child(control)
+}
+
 fn beside(
     label: Words,
     hint: Words,
@@ -1571,17 +1664,12 @@ fn beside(
     ink: &Ink,
 ) -> gpui_kit::Div {
     use gpui_kit::*;
-    div()
-        .flex()
-        .items_center()
-        .gap(px(24.))
+    parted()
         .py(px(16.))
         .border_b_1()
         .border_color(ink.line)
-        .child(
+        .child(labelled(
             div()
-                .flex_1()
-                .min_w_0()
                 .flex()
                 .flex_col()
                 .gap(px(4.))
@@ -1594,8 +1682,8 @@ fn beside(
                         .text_color(ink.muted)
                         .child(words(SharedString::from(format!("{label}/hint")), hint)),
                 ),
-        )
-        .child(div().flex_shrink_0().child(control))
+        ))
+        .child(kept(control))
 }
 
 fn below(
@@ -1632,9 +1720,7 @@ fn below(
 
 fn line(key: Words, value: Words, ink: &Ink) -> gpui_kit::Div {
     use gpui_kit::*;
-    div()
-        .flex()
-        .gap(px(16.))
+    (div().flex().flex_wrap().gap_x(px(16.)).gap_y(px(4.)))
         .py(px(8.))
         .child(
             sans(400, 14.)
@@ -1642,13 +1728,10 @@ fn line(key: Words, value: Words, ink: &Ink) -> gpui_kit::Div {
                 .text_color(ink.muted)
                 .child(words(SharedString::from(key.clone()), key.clone())),
         )
-        .child(
-            mono(400, 13.)
-                .text_color(ink.muted)
-                .flex_1()
-                .min_w_0()
-                .child(words(SharedString::from(format!("{key}/value")), value)),
-        )
+        .child(labelled(mono(400, 13.).text_color(ink.muted).child(words(
+            SharedString::from(format!("{key}/value")),
+            value,
+        ))))
 }
 
 impl OverlayLayer {
@@ -1759,9 +1842,7 @@ impl OverlayLayer {
         let id = |part: &str| SharedString::from(format!("{name}{part}"));
         let (named, said_under) = (id(""), id("/said"));
         let offered = {
-            div()
-                .flex()
-                .gap(px(16.))
+            (div().flex().flex_wrap().gap_x(px(16.)).gap_y(px(4.)))
                 .py(px(6.))
                 .child(
                     sans(500, 14.)
@@ -1769,13 +1850,11 @@ impl OverlayLayer {
                         .flex_shrink_0()
                         .child(words(named, name)),
                 )
-                .child(
+                .child(labelled(
                     sans(400, 13.)
-                        .flex_1()
-                        .min_w_0()
                         .text_color(muted)
                         .child(words(said_under, said)),
-                )
+                ))
         };
         let allowed = match rows.is_empty() {
             true => vec![ink::note(

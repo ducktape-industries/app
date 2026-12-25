@@ -991,6 +991,32 @@ fn a_narrow_help_window_scrolls_rather_than_squeezes(cx: &mut TestAppContext) {
     });
 }
 
+#[gpui_kit::test]
+fn large_letters_in_a_narrow_help_window_are_read_without_scrolling_sideways(
+    cx: &mut TestAppContext,
+) {
+    let (app, _, view, mut native) = console(cx);
+    native.simulate_text_scale_factor(2.);
+    settle(&mut native);
+    open_help(&app, &mut native);
+    settle(&mut native);
+    let narrow = layout::Frame {
+        x: 20.,
+        y: 20.,
+        w: 320.,
+        h: 300.,
+    };
+    let (_, help) = panes(&mut native, &view);
+    pane(&view, PaneMessage::Frame(help, narrow), &mut native);
+    settle(&mut native);
+    let page = native.update(|window, cx| {
+        let page = super::layers::tests::native(None, "help/page", window, cx);
+        let page = page.borrow().shown.bounds(window);
+        page.size.width
+    });
+    assert!(page <= px(narrow.w), "{page:?}");
+}
+
 /// A window placed before its view came widens once the view draws: the
 /// tab seats it, says so (`Intent::Seated`), and the desk fits the window
 /// to the view's minimum and its border.
@@ -3129,38 +3155,140 @@ fn a_view_whose_update_failed_draws_the_notice_over_its_tree(cx: &mut TestAppCon
     );
 }
 
+fn drawn_points(cx: &gpui_kit::App) -> u64 {
+    cx.global::<ducktape_host::session::TextSize>().points()
+}
+
+fn ruler_at(native: &mut VisualTestContext) -> gpui_kit::Point<gpui_kit::Pixels> {
+    native.update(|window, cx| {
+        draw(window, cx);
+        let ruler = super::layers::tests::native(None, "text-size", window, cx);
+        let bounds = ruler.borrow().shown.bounds(window);
+        bounds.center() * window.zoom()
+    })
+}
+
 /// Settings › Appearance › Text size sets every window's size, which a window with none of its
-/// own draws at.
+/// own draws at, until Reset has it follow the system's again.
 #[gpui_kit::test]
 fn settings_text_size_sets_every_windows_size(cx: &mut TestAppContext) {
-    let (app, _, view, mut native) = console(cx);
+    cx.simulate_text_scale_factor(1.15);
+    let (_, _, view, mut native) = console(cx);
     show(
         &view,
         Some(Overlay::Settings(SettingsPage::Appearance)),
         &mut native,
     );
     settle(&mut native);
-    let at = native.update(|window, cx| {
-        draw(window, cx);
-        let ruler = super::layers::tests::native(None, "text-size", window, cx);
-        let bounds = ruler.borrow().shown.bounds(window);
-        bounds.center()
-    });
-    let over = gpui_kit::px(2. * ducktape_host::ruler::APART);
+    let at = ruler_at(&mut native);
+    let zoom = native.update(|window, _| window.zoom());
+    assert_eq!(zoom, 19. / 17., "the window is drawn at the system's");
+    let over = gpui_kit::px(2. * ducktape_host::ruler::APART) * (19. / 17.);
+    let slid = gpui_kit::point(at.x - over, at.y);
     native.simulate_mouse_down(at, gpui_kit::MouseButton::Left, Default::default());
-    native.simulate_mouse_move(
-        gpui_kit::point(at.x - over, at.y),
-        gpui_kit::MouseButton::Left,
-        Default::default(),
-    );
+    native.simulate_mouse_move(slid, gpui_kit::MouseButton::Left, Default::default());
     settle(&mut native);
-    native.update(|_, cx| {
-        assert_eq!(app.prefs.read(cx).get().text_size.points(), 21);
-        assert_eq!(ducktape_host::backend::load_text_size(), Some(21));
-        let global = cx.try_global::<ducktape_host::session::TextSize>().copied();
+    native.update(|window, cx| {
+        assert_eq!(ducktape_host::backend::load_text_size(), Some(23));
+        assert_eq!(drawn_points(cx), 23);
+        let zoom = window.zoom();
         assert_eq!(
-            global.map(ducktape_host::session::TextSize::points),
-            Some(21)
+            zoom,
+            19. / 17.,
+            "nothing moves under the pointer while it pulls"
         );
     });
+    native.simulate_mouse_up(slid, gpui_kit::MouseButton::Left, Default::default());
+    settle(&mut native);
+    native.update(|window, _| assert_eq!(window.zoom(), 23. / 17.));
+    native.update(|window, cx| press("text-size/reset", window, cx));
+    settle(&mut native);
+    native.update(|window, cx| {
+        assert_eq!(ducktape_host::backend::load_text_size(), None);
+        assert_eq!(drawn_points(cx), 19, "the system's");
+        assert_eq!(window.zoom(), 19. / 17.);
+        let nodes = draw(window, cx);
+        assert!(!ids(&nodes).iter().any(|id| id.ends_with("text-size/reset")));
+        let mut nodes = nodes.as_array().unwrap().iter();
+        assert!(
+            nodes.any(|node| node["role"] == "Slider" && node["keys"] == true),
+            "Reset gave the ruler the keys and left"
+        );
+    });
+    let at = ruler_at(&mut native);
+    native.simulate_mouse_down(at, gpui_kit::MouseButton::Left, Default::default());
+    native.simulate_text_scale_factor(1.25);
+    settle(&mut native);
+    native.update(|window, _| assert_eq!(window.zoom(), 19. / 17., "held"));
+    native.simulate_mouse_up(at, gpui_kit::MouseButton::Left, Default::default());
+    settle(&mut native);
+    native.update(|window, _| {
+        assert_eq!(
+            ducktape_host::backend::load_text_size(),
+            None,
+            "the system's change is no choice of the hand on the ruler"
+        );
+        assert_eq!(window.zoom(), 21. / 17.);
+    });
+}
+
+/// Another page, or Escape, takes the ruler from under the hand that pulls it, and nothing hears
+/// that hand let go. The window goes to the size it picked all the same.
+#[gpui_kit::test]
+fn a_ruler_gone_while_it_is_pulled_holds_no_window_back(cx: &mut TestAppContext) {
+    use gpui_kit::MouseButton::Left;
+    let settings = |page| Some(Overlay::Settings(page));
+    let (_, _, view, mut native) = console(cx);
+    for (leaves, held, picked) in [
+        (settings(SettingsPage::Notifications), 1., 19. / 17.),
+        (None, 19. / 17., 21. / 17.),
+    ] {
+        show(&view, settings(SettingsPage::Appearance), &mut native);
+        settle(&mut native);
+        let at = ruler_at(&mut native);
+        let one = px(ducktape_host::ruler::APART) * held;
+        let slid = gpui_kit::point(at.x - one, at.y);
+        native.simulate_mouse_down(at, Left, Default::default());
+        native.simulate_mouse_move(slid, Left, Default::default());
+        settle(&mut native);
+        native.update(|window, _| assert_eq!(window.zoom(), held));
+        match leaves {
+            None => key(&mut native, "escape"),
+            page => show(&view, page, &mut native),
+        }
+        settle(&mut native);
+        assert_eq!(open_now(&view, &mut native), leaves);
+        native.update(|window, _| assert_eq!(window.zoom(), picked));
+        native.simulate_mouse_up(slid, Left, Default::default());
+        settle(&mut native);
+    }
+}
+
+#[gpui_kit::test]
+fn settings_pages_lie_over_the_page_where_large_letters_leave_no_room_beside_them(
+    cx: &mut TestAppContext,
+) {
+    let (_, _, view, mut native) = console(cx);
+    show(
+        &view,
+        Some(Overlay::Settings(SettingsPage::Appearance)),
+        &mut native,
+    );
+    for (letters, wide, over) in [
+        (1., 440., false),
+        (2., 1280., false),
+        (2., 900., true),
+        (2., 1280., false),
+    ] {
+        native.simulate_text_scale_factor(letters);
+        native.simulate_resize(gpui_kit::size(gpui_kit::px(wide), gpui_kit::px(1600.)));
+        settle(&mut native);
+        native.update(draw);
+        let [left, top, right, bottom] = super::layers::tests::edges(&mut native, "settings-nav");
+        assert_eq!(
+            right - left > bottom - top,
+            over,
+            "{wide} wide, the letters {letters} times the usual"
+        );
+    }
 }

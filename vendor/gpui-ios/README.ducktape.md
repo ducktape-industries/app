@@ -136,3 +136,7 @@ into UIKit's frames.
   notices that either changed are handed on, by the same observers as a display's.
   Files: `src/ios/platform.rs`, `Cargo.toml`.
   Tests: none, it needs a device's settings.
+- **Dynamic Type is heard.** `text_scale_factor` is the size iOS gives body text now, over the 17 points it
+  ships with, and its notice that the person chose another is handed on.
+  Files: `src/ios/platform.rs`, `Cargo.toml`.
+  Tests: none, it needs a device's settings.

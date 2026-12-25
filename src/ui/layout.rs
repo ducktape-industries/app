@@ -31,8 +31,8 @@ pub(crate) struct Frame {
 
 impl Frame {
     pub(crate) fn clamped(self, desk: (f32, f32), min_w: f32) -> Self {
-        let w = self.w.max(min_w).min(desk.0.max(MIN_WIDTH));
-        let h = self.h.max(MIN_HEIGHT).min(desk.1.max(MIN_HEIGHT));
+        let w = self.w.max(min_w).min(desk.0);
+        let h = self.h.max(MIN_HEIGHT).min(desk.1);
         Self {
             x: self.x.min(desk.0 - w).max(0.),
             y: self.y.min(desk.1 - h).max(0.),
@@ -575,12 +575,12 @@ impl Layout {
                 .width(network)
                 .unwrap_or((desk.0 * NEW_WINDOW_DESK_SHARE.0).round())
                 .max(pane.min_width(network))
-                .min(desk.0.max(MIN_WIDTH));
+                .min(desk.0);
             let h = pane
                 .height(network)
                 .unwrap_or((desk.1 * NEW_WINDOW_DESK_SHARE.1).round())
                 .max(MIN_HEIGHT)
-                .min(desk.1.max(MIN_HEIGHT));
+                .min(desk.1);
             let frame = match beneath {
                 None => Frame {
                     x: ((desk.0 - w) / 2.).round(),
@@ -607,16 +607,14 @@ impl Layout {
             let sized_by_its_view = !pane.by_hand;
             let width = pane.width(network).filter(|_| sized_by_its_view);
             if let Some(width) = width {
-                let w = width
-                    .max(pane.min_width(network))
-                    .min(desk.0.max(MIN_WIDTH));
+                let w = width.max(pane.min_width(network)).min(desk.0);
                 let x = frame.x + ((frame.w - w) / 2.).round();
                 frame.x = x.min(desk.0 - w).max(0.);
                 frame.w = w;
             }
             let height = pane.height(network).filter(|_| sized_by_its_view);
             if let Some(height) = height {
-                let h = height.max(MIN_HEIGHT).min(desk.1.max(MIN_HEIGHT));
+                let h = height.max(MIN_HEIGHT).min(desk.1);
                 let y = frame.y + ((frame.h - h) / 2.).round();
                 frame.y = y.min(desk.1 - h).max(0.);
                 frame.h = h;

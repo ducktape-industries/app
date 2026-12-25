@@ -448,7 +448,7 @@ fn the_text_size_keys_size_the_window_in_front_alone(cx: &mut TestAppContext) {
                 .filter_map(|pane| app.seats.read(cx).seat(pane.instance))
                 .map(|seat| seat.read(cx).placed().text_size.map(TextSize::points))
                 .collect();
-            let every_window = app.prefs.read(cx).get().text_size.points();
+            let every_window = app.prefs.read(cx).get().drawn_text_size().points();
             let kept = ducktape_host::backend::load_text_size();
             (own, seated, every_window, kept)
         })

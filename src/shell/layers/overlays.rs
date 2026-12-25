@@ -94,6 +94,10 @@ const ASK_PLACEHOLDER: Both<&str> = Both::new("Ask an agent", "에이전트에�
 impl EventEmitter<Shown> for OverlayLayer {}
 
 impl OverlayLayer {
+    pub(super) fn picks_a_text_size(&self) -> bool {
+        self.text_ruler.is_pulled()
+    }
+
     pub(in crate::shell) fn new(
         app: Entities,
         key: WindowKey,

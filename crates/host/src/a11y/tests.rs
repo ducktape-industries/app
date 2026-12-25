@@ -317,3 +317,51 @@ fn a_kept_view_carries_no_focus_but_its_own(cx: &mut TestAppContext) {
     assert_eq!(told(true), Role::Button);
     assert_eq!(told(false), Role::Group);
 }
+
+struct Pressed {
+    times: usize,
+}
+
+impl gpui_kit::Render for Pressed {
+    fn render(
+        &mut self,
+        window: &mut gpui_kit::Window,
+        cx: &mut gpui_kit::Context<Self>,
+    ) -> impl IntoElement {
+        let room = window.viewport_size();
+        div().w(room.width).h(room.height).child(
+            div()
+                .id("far")
+                .debug_selector(|| "far".to_owned())
+                .absolute()
+                .right_0()
+                .bottom_0()
+                .size(px(20.))
+                .on_click(cx.listener(|this, _, _, _| this.times += 1)),
+        )
+    }
+}
+
+#[gpui_kit::test]
+fn a_window_drawn_larger_is_pressed_where_it_is_drawn(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let (view, cx) = cx.add_window_view(|_, _| Pressed { times: 0 });
+    let (room, scale) = cx.update(|window, _| (window.viewport_size(), window.scale_factor()));
+    cx.update(|window, cx| window.set_zoom(2., cx));
+    drawn(cx);
+    cx.update(|window, _| {
+        assert_eq!(window.viewport_size(), room.map(|side| side / 2.));
+        assert_eq!(window.scale_factor(), scale * 2.);
+    });
+    let far = cx.debug_bounds("far").expect("the control is drawn");
+    assert_eq!(far.bottom_right(), point(room.width / 2., room.height / 2.));
+    let corner = point(room.width, room.height);
+    cx.simulate_click(corner - point(px(30.), px(30.)), Modifiers::none());
+    assert_eq!(view.read_with(cx, |view, _| view.times), 1);
+    cx.simulate_click(corner - point(px(50.), px(50.)), Modifiers::none());
+    assert_eq!(view.read_with(cx, |view, _| view.times), 1, "beside it");
+
+    cx.update(|window, cx| window.set_zoom(1., cx));
+    drawn(cx);
+    cx.update(|window, _| assert_eq!(window.viewport_size(), room));
+}

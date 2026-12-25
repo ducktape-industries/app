@@ -55,6 +55,7 @@ pub(in crate::shell) use network_rail::NETWORK_RAIL;
 
 pub(in crate::shell) const BAR: f32 = 36.;
 const HANGING_EDGE: f32 = 1.;
+const MENU_MARGIN: f32 = 8.;
 
 pub(in crate::shell) const MENU_SIZE: (f32, f32) = (400., 560.);
 pub(in crate::shell) const SIDEBAR: f32 = 220.;
@@ -487,8 +488,10 @@ impl Chrome {
         width: f32,
         body: impl IntoElement,
         ink: &Ink,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let room = f32::from(window.viewport_size().width) - 2. * MENU_MARGIN;
         let card = div()
             .id(id)
             .debug_selector(move || id.to_owned())
@@ -501,7 +504,7 @@ impl Chrome {
             .border(px(HANGING_EDGE))
             .border_color(ink.line)
             .shadow_lg()
-            .w(px(width))
+            .w(px(width.min(room.max(0.))))
             .child(body);
         let corner = div()
             .absolute()
@@ -553,7 +556,7 @@ impl Chrome {
             corner.child(
                 anchored()
                     .anchor(anchor)
-                    .snap_to_window_with_margin(px(8.))
+                    .snap_to_window_with_margin(px(MENU_MARGIN))
                     .child(card),
             ),
         )
@@ -614,8 +617,24 @@ impl Chrome {
             width,
             body,
             ink,
+            window,
             cx,
         )
+    }
+
+    fn menu_rows(
+        &self,
+        id: &'static str,
+        rows: impl IntoIterator<Item = impl IntoElement>,
+        window: &Window,
+        cx: &App,
+    ) -> Stateful<Div> {
+        div()
+            .id(SharedString::from(format!("{id}-rows")))
+            .max_h(px(self.menu_room(window, cx).max(0.)))
+            .overflow_y_scroll()
+            .shows_what_keys_reach()
+            .children(rows)
     }
 }
 
@@ -713,6 +732,7 @@ impl Chrome {
         bar: &Bar,
         narrow: bool,
         ink: &Ink,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> (Stateful<Div>, Option<AnyElement>) {
         let open = bar.open == Some(Overlay::Network);
@@ -731,10 +751,13 @@ impl Chrome {
         .aria_expanded(open)
         .child(sans(500, 13.).child(bar.network.clone()))
         .child(div().text_color(ink.muted).child("⌄"));
-        (button, open.then(|| self.network_menu(narrow, ink, cx)))
+        (
+            button,
+            open.then(|| self.network_menu(narrow, ink, window, cx)),
+        )
     }
 
-    fn search(&self, narrow: bool, ink: &Ink, t: Tongue) -> Stateful<Div> {
+    fn search(&self, shows: Shows, ink: &Ink, t: Tongue) -> Stateful<Div> {
         let chord = chord_label("K");
         let (windows, key) = (self.windows.clone(), self.key);
         item(
@@ -748,18 +771,24 @@ impl Chrome {
             ink,
         )
         .aria_keyshortcuts(chord.clone())
-        .when(!narrow, |item| {
+        .when(shows == Shows::Words, |item| {
             item.child(div().text_color(ink.muted).child(t.says("Search", "검색")))
         })
-        .child(
-            crate::a11y::said_otherwise(mono(400, 12.))
+        .child(match shows {
+            Shows::Icon => gpui_kit::component::Icon::empty()
+                .path("icons/search.svg")
+                .size(px(16.))
+                .text_color(ink.muted)
+                .into_any_element(),
+            Shows::Words | Shows::Chord => crate::a11y::said_otherwise(mono(400, 12.))
                 .text_color(ink.muted)
                 .px(px(5.))
                 .py(px(1.))
                 .border_1()
                 .border_color(ink.line)
-                .child(chord),
-        )
+                .child(chord)
+                .into_any_element(),
+        })
     }
 
     fn bell(
@@ -1078,7 +1107,7 @@ impl Chrome {
                     Some(rows) => self.bell_menu(rows, &ink, window, cx),
                     None => div().into_any_element(),
                 },
-                Some(Overlay::Network) => self.network_menu(false, &ink, cx),
+                Some(Overlay::Network) => self.network_menu(false, &ink, window, cx),
                 _ => div().into_any_element(),
             };
         }
@@ -1111,7 +1140,7 @@ impl Chrome {
             .flex_shrink_0()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .children(self.menu_backdrop(&bar, window, cx))
-            .child(Self::hung(self.network(&bar, true, ink, cx)))
+            .child(Self::hung(self.network(&bar, true, ink, window, cx)))
             .child(Self::hung(self.bell(&bar, ink, window, cx)))
             .child(Self::hung(self.node(&bar, away, ink, window, cx)))
             .children(self.who(&bar, true, ink, window, cx).map(Self::hung))
@@ -1188,7 +1217,8 @@ impl Chrome {
                 let row = match tab {
                     Tab::Group(group, members) => {
                         let roving = (n == active).then_some(&stop);
-                        return self.group_tab(group, members, roving, &bar, narrow, ink, cx);
+                        return self
+                            .group_tab(group, members, roving, &bar, narrow, ink, window, cx);
                     }
                     Tab::Program(row) => *row,
                 };
@@ -1257,7 +1287,7 @@ impl Chrome {
         let moved = cx.entity().downgrade();
         let network: Vec<AnyElement> = match bar.layout {
             crate::backend::Layout::Headless => vec![
-                Self::hung(self.network(&bar, narrow, ink, cx)),
+                Self::hung(self.network(&bar, narrow, ink, window, cx)),
                 div()
                     .w(px(1.))
                     .h(px(16.))
@@ -1270,6 +1300,55 @@ impl Chrome {
         let away = away_in_words(bar.away == Some(Away::ReachedFor), ink, t);
         let refused =
             (bar.away == Some(Away::Refused)).then(|| self.refused_in_words(&bar, ink, t));
+        let search = match (narrow, width < crate::ui::layout::MIN_WIDTH) {
+            (false, _) => Shows::Words,
+            (true, false) => Shows::Chord,
+            (true, true) => Shows::Icon,
+        };
+        let programs = match bar.tabs.rows.is_empty() && !bar.tabs.unread {
+            true => {
+                let none = sans(400, 13.)
+                    .px(px(10.))
+                    .text_color(ink.muted)
+                    .map(|none| match narrow {
+                        true => none.min_w_0().truncate(),
+                        false => none.flex_shrink_0(),
+                    })
+                    .child(words(
+                        "no-programs",
+                        t.says("No programs listed yet", "아직 나열된 프로그램이 없습니다"),
+                    ));
+                div()
+                    .id("rail-none")
+                    .min_w_0()
+                    .flex()
+                    .overflow_x_scroll()
+                    .track_scroll(&self.rail_scroll)
+                    .child(none)
+                    .into_any_element()
+            }
+            false => crate::a11y::roving(
+                div()
+                    .id("rail-rows")
+                    .control(Role::TabList, t.says("Programs", "프로그램")),
+                &stop,
+                accesskit::Orientation::Horizontal,
+                [active, listed.len()],
+                move |to, _, cx| {
+                    let row = listed[to];
+                    let _ = moved.update(cx, |this, cx| {
+                        this.rail_cursor = Some(row);
+                        this.tools_moved(cx);
+                    });
+                },
+            )
+            .min_w_0()
+            .flex()
+            .overflow_x_scroll()
+            .track_scroll(&self.rail_scroll)
+            .children(tabs)
+            .into_any_element(),
+        };
         div()
             .id("menubar")
             .control(
@@ -1288,41 +1367,9 @@ impl Chrome {
             .bg(ink.bg)
             .children(self.menu_backdrop(&bar, window, cx))
             .children(network)
-            .child(
-                crate::a11y::roving(
-                    div()
-                        .id("rail-rows")
-                        .control(Role::TabList, t.says("Programs", "프로그램")),
-                    &stop,
-                    accesskit::Orientation::Horizontal,
-                    [active, listed.len()],
-                    move |to, _, cx| {
-                        let row = listed[to];
-                        let _ = moved.update(cx, |this, cx| {
-                            this.rail_cursor = Some(row);
-                            this.tools_moved(cx);
-                        });
-                    },
-                )
-                .min_w_0()
-                .flex()
-                .overflow_x_scroll()
-                .track_scroll(&self.rail_scroll)
-                .children(tabs),
-            )
-            .when(bar.tabs.rows.is_empty() && !bar.tabs.unread, |bar| {
-                bar.child(
-                    sans(400, 13.)
-                        .px(px(10.))
-                        .text_color(ink.muted)
-                        .child(words(
-                            "no-programs",
-                            t.says("No programs listed yet", "아직 나열된 프로그램이 없습니다"),
-                        )),
-                )
-            })
+            .child(programs)
             .child(drag_handle("menubar-handle", titlebar).min_w(px(8.)))
-            .child(self.search(narrow, ink, t))
+            .child(self.search(search, ink, t))
             .child(Self::hung(self.bell(&bar, ink, window, cx)))
             .child(Self::hung(self.node(&bar, away, ink, window, cx)))
             .children(refused)
@@ -1330,6 +1377,13 @@ impl Chrome {
             .child(self.gear(ink, t))
             .into_any_element()
     }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Shows {
+    Words,
+    Chord,
+    Icon,
 }
 
 fn window_open(t: Tongue) -> Words {
@@ -1368,6 +1422,7 @@ impl Chrome {
         bar: &Bar,
         narrow: bool,
         ink: &Ink,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let menu = Overlay::Menu(Popover::Group(group));
@@ -1429,7 +1484,7 @@ impl Chrome {
             .when(badge > 0, |tab| {
                 tab.child(mono(400, 12.).text_color(muted).child(badge.to_string()))
             });
-        let menu = open.then(|| self.group_menu(group, members, ink, cx));
+        let menu = open.then(|| self.group_menu(group, members, ink, window, cx));
         Self::footed(tab, menu).into_any_element()
     }
 
@@ -1438,6 +1493,7 @@ impl Chrome {
         group: &'static str,
         members: &[&crate::runtime::RailRow],
         ink: &Ink,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let surface = ink.surface;
@@ -1476,14 +1532,16 @@ impl Chrome {
                 )
             })
             .collect();
+        let rows = self.menu_rows("group-menu", rows, window, cx).py(px(4.));
         self.hanging(
             "group-menu",
             Role::Menu,
             Words::as_is(group),
             Hang::From(Anchor::TopLeft),
             240.,
-            div().py(px(4.)).children(rows),
+            rows,
             ink,
+            window,
             cx,
         )
     }

@@ -197,7 +197,7 @@ impl Drag {
             sides,
             from,
             start: pane.frame?,
-            min_w: pane.min_width(network).min(desk.0.max(layout::MIN_WIDTH)),
+            min_w: pane.min_width(network).min(desk.0),
             desk,
         })
     }

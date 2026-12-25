@@ -43,6 +43,10 @@ Published sources and the Apache-2.0 license retained.
   `prefers-reduced-motion: reduce` and `prefers-contrast: more`, read when they are asked for and listened to.
   Files: `src/platform.rs`.
   Tests: none, it needs a browser.
+- **The browser's own text size is heard.** A browser says it in no query, so a hidden element one `em` wide
+  is measured, and watched for the person setting another. The page's zoom is apart from it, in the pixel ratio.
+  Files: `src/text_scale.rs`, `src/gpui_platform_web.rs`, `src/platform.rs`.
+  Tests: none, it needs a browser.
 - **The window is on the page for a screen reader.** A browser's reader reads the page and nothing a canvas shows, and
   the published crate leaves out the accessibility tree gpui builds for the systems' readers. Here `a11y_init` and
   `a11y_tree_update` hand it to `ducktape-a11y-web` (`crates/a11y-web/README.md`), which keeps it as elements over the

@@ -57,13 +57,14 @@ impl WindowRoot {
                 let at = at.or_else(|| {
                     let layout = self.layout(cx);
                     let pane = layout.panes.get(index);
-                    let prefs = self.app.prefs.read(cx).get();
+                    let drawn = self.drawn.read(cx).get();
                     let inset = super::layers::chrome_inset(
-                        prefs.layout_or_default(),
-                        super::layers::sidebar_width(prefs, window),
+                        drawn.layout,
+                        super::layers::sidebar_width_of(drawn.sidebar_width, window),
                     );
                     Some(super::windows::unseated(
                         window.bounds(),
+                        window.zoom(),
                         inset,
                         pane.and_then(|pane| pane.frame),
                         window.display(cx).map(|display| display.bounds()),

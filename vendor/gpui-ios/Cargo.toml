@@ -178,6 +178,9 @@ features = [
     "UIViewController",
     "UIWindow",
     "UIWindowScene",
+    "UIContentSizeCategory",
+    "UIFont",
+    "UIFontDescriptor",
 ]
 default-features = false
 

@@ -255,6 +255,7 @@ impl Chrome {
                     said,
                 )
                 .relative()
+                .flex_shrink_0()
                 .flex()
                 .flex_col()
                 .justify_center()
@@ -277,22 +278,25 @@ impl Chrome {
             }
         };
         let moved = cx.weak_entity();
-        let list = crate::a11y::roving(
-            div()
-                .id("notif-rows")
-                .control(Role::Menu, t.says("Notifications", "알림")),
-            &rows.stop,
-            accesskit::Orientation::Vertical,
-            [active, count],
-            move |to, _, cx| {
-                let _ = moved.update(cx, |this, cx| {
-                    if let Some(rows) = &mut this.bell_rows {
-                        rows.go_to(to);
-                    }
-                    this.tools_moved(cx);
-                });
-            },
-        );
+        let list = div().id("notif-rows");
+        let name = t.says("Notifications", "알림");
+        let list = match count {
+            0 => crate::a11y::scrolls(list.overflow_y_scroll(), Role::Menu, name, ink.ink),
+            _ => crate::a11y::roving(
+                list.control(Role::Menu, name),
+                &rows.stop,
+                accesskit::Orientation::Vertical,
+                [active, count],
+                move |to, _, cx| {
+                    let _ = moved.update(cx, |this, cx| {
+                        if let Some(rows) = &mut this.bell_rows {
+                            rows.go_to(to);
+                        }
+                        this.tools_moved(cx);
+                    });
+                },
+            ),
+        };
         let list = list
             .flex()
             .flex_col()

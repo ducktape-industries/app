@@ -49,7 +49,7 @@ Its sources are the repository's own (`UPSTREAM.toml` names the commit), since n
   Files: `src/android/window.rs`.
   Tests: none, it needs a screen.
 - **What the person asks of every app is the host's to say.** Android says none of it natively, so the Activity
-  hands it over (`host::accessibility_preferences`) as the app starts and each time it changes, and the platform
-  answers with the last.
+  hands it over (`host::accessibility_preferences`, and `host::text_scale_factor` for the font scale) as the app
+  starts and each time it changes, and the platform answers with the last.
   Files: `src/android/host.rs`, `src/android/platform.rs`.
   Tests: none, it needs an Android device.

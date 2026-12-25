@@ -70,7 +70,7 @@ pub(in crate::shell) struct WindowRoot {
     switching: Option<crate::perf::Timer>,
     pub(in crate::shell) focus: FocusHandle,
     held: crate::a11y::HeldKeys,
-    _subscriptions: [Subscription; 4],
+    _subscriptions: [Subscription; 5],
 }
 
 impl WindowRoot {
@@ -86,12 +86,21 @@ impl WindowRoot {
     ) -> Self {
         let focus = cx.focus_handle();
         focus.focus(window, cx);
+        window.set_zoom(ducktape_host::session::window_zoom(cx), cx);
         let own = app
             .windows
             .read(cx)
             .own(key)
             .expect("a window's entities are made as it is asked for")
             .clone();
+        let room = own.room.clone();
+        let measures = move |window: &Window, cx: &mut gpui_kit::App| {
+            let now = crate::shell::layouts::Room::of(window);
+            room.update(cx, |room, cx| {
+                room.set(now, cx);
+            });
+        };
+        measures(window, cx);
         let (desk, overlays) = (own.desk.clone(), own.overlays.clone());
         let drawn = Observed::new(&own.root, cx);
         let console = kind == WindowKind::Console;
@@ -139,6 +148,7 @@ impl WindowRoot {
                 }
             }),
             cx.on_focus_lost(window, |this, window, cx| this.focus_lost(window, cx)),
+            cx.observe_window_bounds(window, move |_, window, cx| measures(window, cx)),
             cx.observe_in(&app.windows, window, |this, _, window, cx| {
                 this.follow_its_window(window, cx)
             }),
@@ -189,6 +199,24 @@ impl WindowRoot {
         self.overlay_layer = Some(
             cx.new(|cx| OverlayLayer::new(self.app.clone(), self.key, &own, menu, window, cx)),
         );
+    }
+
+    fn follow_text_size(&self, launcher: bool, window: &mut Window, cx: &mut gpui_kit::App) {
+        let zoom = ducktape_host::session::window_zoom(cx);
+        let dialogs = self.overlay_layer.as_ref();
+        let waits = dialogs.is_some_and(|dialogs| dialogs.read(cx).picks_a_text_size());
+        if waits || zoom == window.zoom() {
+            return;
+        }
+        let kind = self.kind;
+        let laid_out = match kind {
+            WindowKind::Dialog(overlay) => Some(super::dialog_size(overlay)),
+            WindowKind::Console if launcher => Some(super::LAUNCHER_SIZE),
+            _ => None,
+        };
+        window.defer(cx, move |window, cx| {
+            super::super::windows::zoom(window, zoom, kind, laid_out, cx)
+        });
     }
 
     fn follow_its_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -336,6 +364,7 @@ impl Render for WindowRoot {
         }
         let layer = || StyleRefinement::default().absolute().inset_0();
         let launcher = self.kind == WindowKind::Console && !self.on_desk(cx);
+        self.follow_text_size(launcher, window, cx);
         // what opens over the window (Settings, ⌘K, a dialog): on the
         // launcher's screens too, where the menu's Settings… and an update
         // notice's click open Settings before any network is joined

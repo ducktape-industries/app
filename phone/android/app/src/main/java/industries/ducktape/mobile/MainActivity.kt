@@ -71,6 +71,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         Native.create(this, host, filesDir.path, cacheDir.path)
         Devices.listen(applicationContext)
         Wishes.listen(applicationContext)
+        Native.textScale(resources.configuration.fontScale)
         edgeToEdge()
         surface = SurfaceView(this)
         surface.holder.addCallback(this)
@@ -82,7 +83,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
                 Native.back()
             }
         }
-        // the launching link once: not again when the Activity is made again (a font or locale change) or the app is
+        // the launching link once: not again when the Activity is made again (a locale change) or the app is
         // relaunched from Recents, which hands the old intent back
         if (state == null && (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) handOn(intent)
         if (state == null) {
@@ -467,6 +468,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     override fun onConfigurationChanged(config: Configuration) {
         super.onConfigurationChanged(config)
         Native.configuration(config.uiMode)
+        Native.textScale(config.fontScale)
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {

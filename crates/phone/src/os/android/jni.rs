@@ -17,6 +17,8 @@
 //! - `resumed(host)`, `paused(host)`, `destroyed(host)`, `configuration(uiMode)`.
 //! - `wishes(still, contrast)`: what the person asks of every app in Android's
 //!   settings (`Wishes.kt`), as the app starts and each time it changes.
+//! - `textScale(factor)`: how large the person set text in Android's settings,
+//!   as the Activity is made and each time it changes.
 //! - `touch(action, index, pointers)`: `pointers` is `[id, x, y]` per pointer,
 //!   in index order, physical pixels; copied out for the call.
 //! - `key(code, action, meta)`, `insets(top, right, bottom, left, ime)` (pixels),
@@ -213,6 +215,15 @@ pub extern "system" fn Java_industries_ducktape_mobile_Native_wishes(
         reduce_motion: still,
         increase_contrast: contrast,
     });
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_industries_ducktape_mobile_Native_textScale(
+    _: EnvUnowned<'_>,
+    _: JClass<'_>,
+    factor: jfloat,
+) {
+    host::text_scale_factor(factor);
 }
 
 /// `Native.touch`: a whole `MotionEvent`; `false` when it lands on a

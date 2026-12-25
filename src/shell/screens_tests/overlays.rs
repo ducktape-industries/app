@@ -270,6 +270,33 @@ fn a_menu_keeps_the_keys_that_move_inside_it(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn an_empty_bell_is_read_to_its_end_where_a_window_has_no_room_for_it(cx: &mut TestAppContext) {
+    let (view, mut native) = open(two_networks(), cx);
+    native.simulate_resize(size(px(353.), px(244.)));
+    native.update(draw);
+    show(
+        &view,
+        &mut native,
+        Some(Overlay::Menu(Popover::Notifications)),
+    );
+    let past_the_footer = |window: &mut Window, cx: &mut gpui_kit::App| {
+        let shown = |id| {
+            let native = super::super::layers::tests::native(None, id, window, cx);
+            let bounds = native.borrow().shown.bounds(window);
+            (bounds.top(), bounds.bottom())
+        };
+        shown("notif-empty").1 - shown("notif-settings").0
+    };
+    let opened = native.update(past_the_footer);
+    assert!(opened > px(0.), "its last words are out of sight");
+    native.simulate_keystrokes("end");
+    native.update(draw);
+    native.update(draw);
+    let read = native.update(past_the_footer);
+    assert!(read <= px(0.), "{read:?} still under the footer");
+}
+
+#[gpui_kit::test]
 fn tab_scrolls_a_settings_row_below_the_fold_into_view(cx: &mut TestAppContext) {
     let notifications = || {
         (

@@ -152,6 +152,7 @@ pub(crate) struct ChromeSources {
     pub(crate) rail: Entity<Rail>,
     pub(crate) notifications: Entity<Notifications>,
     pub(crate) prefs: Entity<Slice<Prefs>>,
+    pub(crate) layout: Entity<Derived<crate::backend::Layout>>,
     pub(crate) overlays: Entity<Overlays>,
     pub(crate) front: Entity<Slice<Front>>,
     pub(crate) popped: Entity<Slice<Popped>>,
@@ -167,7 +168,7 @@ impl ChromeSources {
             reads.read(&self.session).get(),
             reads.read(&self.prefs).get(),
         );
-        let layout = prefs.layout_or_default();
+        let layout = *reads.read(&self.layout).get();
         let open = *reads.read(&self.overlays).get();
         let tabbed = match (self.kind, layout) {
             (_, crate::backend::Layout::Sidebar) => false,
@@ -213,7 +214,7 @@ impl ChromeSources {
     }
 
     fn refused(&self, reads: &Reads) -> Option<Refused> {
-        let layout = reads.read(&self.prefs).get().layout_or_default();
+        let layout = *reads.read(&self.layout).get();
         let sidebar = self.kind == WindowKind::Console && layout == crate::backend::Layout::Sidebar;
         let refused = sidebar && self.away(reads) == Some(Away::Refused);
         refused.then(|| {
@@ -295,7 +296,7 @@ impl ChromeSources {
 
     fn networks_drawn(&self, reads: &Reads) -> NetworksDrawn {
         let prefs = reads.read(&self.prefs).get();
-        let railed = match (self.kind, prefs.layout_or_default()) {
+        let railed = match (self.kind, *reads.read(&self.layout).get()) {
             (_, crate::backend::Layout::Headless) => false,
             (kind, _) => kind == WindowKind::Console,
         };
@@ -360,7 +361,7 @@ impl ChromeSources {
         let prefs = reads.read(&self.prefs).get();
         let unread = reads.read(&self.rail).unread();
         ChromeFrame {
-            layout: prefs.layout_or_default(),
+            layout: *reads.read(&self.layout).get(),
             dark: prefs.dark(),
             hosted: reads.read(&self.sidebar).hosted().map(|hosted| {
                 let seat = reads.read(&self.seats).seat(hosted.instance);

@@ -198,15 +198,20 @@ impl Chrome {
             .h_full()
             .flex()
             .flex_col()
-            .py(px(GAP))
+            .pb(px(GAP))
             .gap(px(GAP))
             .bg(ink.bg)
             .border_r_1()
             .border_color(ink.line)
             .child(
                 div()
+                    .id("network-rail/tiles")
+                    .debug_selector(|| "network-rail/tiles".into())
                     .flex_1()
                     .min_h_0()
+                    .overflow_y_scroll()
+                    .shows_what_keys_reach()
+                    .pt(px(GAP))
                     .flex()
                     .flex_col()
                     .gap(px(GAP))
@@ -473,7 +478,7 @@ impl Chrome {
                 ),
         )
         .with_priority(crate::render::deferred::HOST_BAND + 1);
-        let tile_menu = open.then(|| self.tile_menu(at, tile, ink, cx));
+        let tile_menu = open.then(|| self.tile_menu(at, tile, ink, window, cx));
         div()
             .group(group)
             .relative()
@@ -558,6 +563,7 @@ impl Chrome {
         at: usize,
         tile: &NetworkTile,
         ink: &Ink,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = Tongue::of(cx);
@@ -603,6 +609,7 @@ impl Chrome {
             MENU,
             div().py(px(3.)).children(rows),
             ink,
+            window,
             cx,
         )
     }

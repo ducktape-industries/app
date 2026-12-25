@@ -180,6 +180,7 @@ struct AndroidPlatformState {
     /// Called when the keyboard layout changes.
     keyboard_layout_callback: Option<Box<dyn FnMut() + Send>>,
     accessibility_preferences_callback: Option<Box<dyn FnMut() + Send>>,
+    text_scale_factor_callback: Option<Box<dyn FnMut() + Send>>,
 
     /// Called once when `MainEvent::InitWindow` has successfully created the
     /// native window.  This is where the user should set up their GPUI views.
@@ -227,6 +228,8 @@ pub struct AndroidPlatform {
     appearance: Mutex<super::window::WindowAppearance>,
     /// What the person asked of every app, as the host last said it. Not in `state`, as `appearance`.
     accessibility_preferences: Mutex<AccessibilityPreferences>,
+    /// Android's font scale, kept the same way.
+    text_scale_factor: Mutex<f32>,
 }
 
 /// Check whether a TrueType/OpenType font file contains CBDT (Color Bitmap
@@ -490,6 +493,7 @@ impl AndroidPlatform {
                 open_urls_callback: None,
                 keyboard_layout_callback: None,
                 accessibility_preferences_callback: None,
+                text_scale_factor_callback: None,
                 on_init_window_callback: None,
                 is_active: false,
                 headless,
@@ -498,6 +502,7 @@ impl AndroidPlatform {
             should_quit: AtomicBool::new(false),
             appearance: Mutex::default(),
             accessibility_preferences: Mutex::default(),
+            text_scale_factor: Mutex::new(1.),
         }
     }
 
@@ -653,6 +658,21 @@ impl AndroidPlatform {
             self.state
                 .lock()
                 .accessibility_preferences_callback
+                .get_or_insert(callback);
+        }
+    }
+
+    /// Keep how large the person set text in Android's settings, and tell GPUI where it changed.
+    pub fn set_text_scale_factor(&self, factor: f32) {
+        if std::mem::replace(&mut *self.text_scale_factor.lock(), factor) == factor {
+            return;
+        }
+        let callback = self.state.lock().text_scale_factor_callback.take();
+        if let Some(mut callback) = callback {
+            callback();
+            self.state
+                .lock()
+                .text_scale_factor_callback
                 .get_or_insert(callback);
         }
     }
@@ -1240,6 +1260,17 @@ impl Platform for AndroidPlatform {
         (*self.appearance.lock()).into()
     }
 
+    fn text_scale_factor(&self) -> f32 {
+        *self.text_scale_factor.lock()
+    }
+
+    fn on_text_scale_factor_change(&self, callback: Box<dyn FnMut()>) {
+        self.state.lock().text_scale_factor_callback = Some(unsafe {
+            // SAFETY: on Android we are single-threaded on the main thread.
+            std::mem::transmute::<Box<dyn FnMut()>, Box<dyn FnMut() + Send>>(callback)
+        });
+    }
+
     fn accessibility_preferences(&self) -> AccessibilityPreferences {
         *self.accessibility_preferences.lock()
     }
@@ -1557,6 +1588,12 @@ impl Platform for SharedPlatform {
     }
     fn window_appearance(&self) -> WindowAppearance {
         <AndroidPlatform as Platform>::window_appearance(&self.0)
+    }
+    fn text_scale_factor(&self) -> f32 {
+        <AndroidPlatform as Platform>::text_scale_factor(&self.0)
+    }
+    fn on_text_scale_factor_change(&self, callback: Box<dyn FnMut()>) {
+        <AndroidPlatform as Platform>::on_text_scale_factor_change(&self.0, callback)
     }
     fn accessibility_preferences(&self) -> AccessibilityPreferences {
         <AndroidPlatform as Platform>::accessibility_preferences(&self.0)

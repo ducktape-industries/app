@@ -1,6 +1,6 @@
 //! The one ask whether the OS opens Ducktape at login, over the console's desk once a node runs
 //! here and nothing else is open there; either answer is kept, so it is not asked again.
-use super::OverlayLayer;
+use super::{DIALOG_EDGE, OverlayLayer};
 use crate::a11y::Control as _;
 use crate::shell::ink::{self, Ink, sans};
 use ducktape_host::locale::{Both, Tongue};
@@ -54,6 +54,7 @@ impl OverlayLayer {
             .p(px(24.))
             .w(px(492.))
             .max_w_full()
+            .max_h_full()
             .bg(ink.bg)
             .text_color(ink.ink)
             .border_1()
@@ -64,14 +65,24 @@ impl OverlayLayer {
                 TITLE.said(t),
             ))
             .child(
-                sans(400, 13.)
-                    .line_height(px(13. * 1.5))
-                    .text_color(ink.muted)
-                    .child(ink::words("open-at-login/said", SAID.said(t))),
+                crate::a11y::scrolls(
+                    div().id("open-at-login/body").min_h_0().overflow_y_scroll(),
+                    Role::Group,
+                    TITLE.said(t),
+                    ink.ink,
+                )
+                .child(
+                    sans(400, 13.)
+                        .line_height(px(13. * 1.5))
+                        .text_color(ink.muted)
+                        .child(ink::words("open-at-login/said", SAID.said(t))),
+                ),
             )
             .child(
                 div()
+                    .flex_shrink_0()
                     .flex()
+                    .flex_wrap()
                     .justify_end()
                     .gap(px(8.))
                     .child(not_now)
@@ -85,6 +96,7 @@ impl OverlayLayer {
             .flex()
             .items_center()
             .justify_center()
+            .p(px(DIALOG_EDGE))
             .child(crate::a11y::modal(card))
             .into_any_element()
     }

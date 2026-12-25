@@ -21,6 +21,7 @@ pub(crate) struct HelpDrawn {
 pub(crate) struct HelpSources {
     pub(crate) account: Entity<Account>,
     pub(crate) prefs: Entity<Slice<Prefs>>,
+    pub(crate) layout: Entity<Derived<crate::backend::Layout>>,
     pub(crate) asked_nets: Entity<AskedNets>,
 }
 
@@ -32,7 +33,7 @@ impl HelpSources {
             welcome: account.welcome,
             words_open_messages: account.recovery.open_messages,
             dark: prefs.dark(),
-            layout: prefs.layout_or_default(),
+            layout: *reads.read(&self.layout).get(),
             asks: !reads.read(&self.asked_nets).get().is_empty(),
         }
     }

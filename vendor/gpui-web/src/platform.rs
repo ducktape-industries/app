@@ -4,6 +4,7 @@ use crate::display::WebDisplay;
 use crate::events::EventListenerHandle;
 use crate::http_client::FetchHttpClient;
 use crate::keyboard::WebKeyboardLayout;
+use crate::text_scale::TextScale;
 use crate::text_system::WebTextSystem;
 use crate::window::WebWindow;
 use anyhow::Result;
@@ -49,6 +50,7 @@ pub struct WebPlatform {
     reader: crate::a11y::ScreenReader,
     _cursor_restore_listeners: Vec<EventListenerHandle>,
     accessibility_preferences_listeners: RefCell<Vec<EventListenerHandle>>,
+    text_scale: Option<TextScale>,
 }
 
 const REDUCED_MOTION: &str = "(prefers-reduced-motion: reduce)";
@@ -202,6 +204,7 @@ impl WebPlatform {
         ));
 
         Self {
+            text_scale: TextScale::new(&browser_window),
             browser_window,
             platform_info,
             background_executor,
@@ -467,6 +470,16 @@ impl Platform for WebPlatform {
                 self.window_lifecycle.set(WebWindowLifecycle::Unavailable);
                 Err(error)
             }
+        }
+    }
+
+    fn text_scale_factor(&self) -> f32 {
+        self.text_scale.as_ref().map_or(1., TextScale::factor)
+    }
+
+    fn on_text_scale_factor_change(&self, callback: Box<dyn FnMut()>) {
+        if let Some(text_scale) = &self.text_scale {
+            text_scale.on_change(callback);
         }
     }
 

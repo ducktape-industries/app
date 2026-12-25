@@ -143,6 +143,53 @@ fn an_old_password_key_reaches_unlock_with_its_button(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_small_window_keeps_the_bars_buttons_and_the_desks(cx: &mut TestAppContext) {
+    const LISTED: [&str; 3] = ["gate-a", "gate-b", "gate-c"];
+    let bar = ["shell:rail-search", "shell:settings"];
+    let desk = ["shell:empty-desk/new", "shell:empty-desk/help"];
+    for (lists, wide, kept) in [
+        (false, 353., [bar[0], bar[1]]),
+        (false, 240., [bar[0], bar[1]]),
+        (true, 240., [bar[0], bar[1]]),
+        (true, 353., [desk[0], desk[1]]),
+    ] {
+        let mut seed = seeds::desk();
+        if lists {
+            seed.roster = crate::runtime::Roster::listing(&LISTED);
+        }
+        let (_view, mut native) = open(seed, cx);
+        native.simulate_resize(size(px(wide), px(400.)));
+        native.run_until_parked();
+        let mut nodes = native.update(draw);
+        for _ in 0..4 {
+            nodes = native.update(draw);
+        }
+        for id in kept {
+            let [left, _, right, _] = bounds(&nodes, id);
+            assert!(
+                left >= 0. && right <= wide,
+                "{id} at {wide}: {left}..{right}"
+            );
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn the_buttons_under_a_launcher_screen_stay_in_a_narrow_window(cx: &mut TestAppContext) {
+    const WIDE: f32 = 353.;
+    let mut seed = Seed::boot();
+    seed.screen = Screen::Unlock { awaiting: false };
+    seed.account.key = ducktape_host::backend::KeySeat::Password;
+    let (_view, mut native) = open(seed, cx);
+    native.simulate_resize(size(px(WIDE), px(400.)));
+    native.run_until_parked();
+    let nodes = native.update(draw);
+    let unlock = find(&nodes, "Button", "Unlock");
+    let right = unlock["bounds"][2].as_f64().unwrap() as f32;
+    assert!(right <= WIDE, "{unlock}");
+}
+
+#[gpui_kit::test]
 fn sign_in_screens_keep_secret_fields_out_of_the_ax_value(cx: &mut TestAppContext) {
     let mut seed = Seed::boot();
     seed.screen = Screen::Unlock { awaiting: false };
