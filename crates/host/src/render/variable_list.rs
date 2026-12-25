@@ -11,6 +11,9 @@
 //! frame. gpui's own scroll handler fires on a wheel or a drag alone, and
 //! with the range from before the move, so it says only that the person
 //! moved the list (`stood`).
+//!
+//! gpui holds the list's state while it draws the rows, so a row whose look follows the list's
+//! scroll reads where the list stood as it was drawn (`rolled`), never the state.
 use super::*;
 
 pub(super) struct VariableList {
@@ -29,6 +32,7 @@ pub(super) struct VariableList {
     inferred: Option<Inferred>,
     reveal: Option<Reveal>,
     pub(super) moved: std::rc::Rc<std::cell::Cell<bool>>,
+    pub(super) rolled: super::layout::Rolled,
     #[cfg(test)]
     pub(super) remeasured: usize,
     #[cfg(test)]
@@ -107,6 +111,7 @@ impl ViewTree {
             list.zoom = zoom;
             list.inferred = None;
         }
+        list.rolled = super::layout::Rolled::of(&list.state);
         let (row_offsets, rows_span) = (list.row_offsets.clone(), list.rows_span);
         let state = list.state.clone();
         let orders = self.rows_walked(row_offsets, rows_span);
@@ -427,6 +432,7 @@ impl ViewTree {
                 inferred: None,
                 reveal: None,
                 moved,
+                rolled: Default::default(),
                 #[cfg(test)]
                 remeasured: 0,
                 #[cfg(test)]

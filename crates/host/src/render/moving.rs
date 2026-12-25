@@ -992,7 +992,7 @@ impl ViewTree {
         let scroll = scroll.filter(|_| identified && voiced.is_none());
         let (look, scrolled) = match scroll {
             Some((follows, scroll)) => {
-                let t = self.scrolled(scroll, &path);
+                let t = self.scrolled_as_drawn(scroll, &path);
                 self.owned().follows.push(super::boundary::Follows {
                     at: path.clone(),
                     scroll: scroll.clone(),

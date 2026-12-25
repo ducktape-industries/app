@@ -391,23 +391,27 @@ fn a_head_over_a_list(over: Option<f32>) -> wire::Node {
     a_head_that_follows(over, false)
 }
 
-fn a_head_that_follows(distance: Option<f32>, from_pose: bool) -> wire::Node {
+fn following(scroller: &str, distance: Option<f32>, from_pose: bool) -> wire::Motion {
     let pose = wire::Pose {
         style: Some(crate::render::test_style(div().h(px(20.)).style().clone())),
         ..Default::default()
     };
-    let follows = wire::Motion {
+    wire::Motion {
         follows: Some(wire::Follows {
             pose,
             scroll: Some(wire::Scroll {
-                of: Some(named_id("rooms")),
+                of: Some(named_id(scroller)),
                 distance,
                 from_pose,
             }),
             voice: None,
         }),
         ..Default::default()
-    };
+    }
+}
+
+fn a_head_that_follows(distance: Option<f32>, from_pose: bool) -> wire::Node {
+    let follows = following("rooms", distance, from_pose);
     let head = moving("head", div().w(px(80.)).h(px(60.)), follows, Vec::new());
     let rooms = still("all", div().w(px(80.)).h(px(400.)));
     let mut list = div().h(px(200.)).w(px(80.));
@@ -479,6 +483,32 @@ fn a_look_follows_a_scroller_that_another_owner_draws(cx: &mut gpui_kit::TestApp
     pane.native.update(crate::render::draw_frame);
     let (_, [_, y]) = super::motion::shown_card(&mut pane.native);
     assert_eq!(y, 40., "in the frame the list moved in");
+}
+
+#[gpui_kit::test]
+fn a_row_follows_the_list_that_draws_it(cx: &mut gpui_kit::TestAppContext) {
+    let follows = following("talk", Some(50.), false);
+    let picture = moving("picture", div().w(px(80.)).h(px(60.)), follows, Vec::new());
+    let first = container("first", [picture, card()]);
+    let rest = (1..30).map(|at| still(&format!("row-{at}"), div().h(px(60.))));
+    let rows: Vec<wire::Node> = std::iter::once(first).chain(rest).collect();
+    let look = div().w_full().h(px(200.));
+    let talk = talk_of(rows, wire::ListSizingBehavior::Auto, look);
+    let mut pane = Pane::of(container("root", [talk]), cx);
+    assert_eq!(pane.card_at(), 60.);
+    let over_the_list = gpui_kit::point(px(20.), px(150.));
+    (pane.native).simulate_mouse_move(over_the_list, None, Default::default());
+    pane.native.simulate_event(gpui_kit::ScrollEvent {
+        position: over_the_list,
+        delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-25.))),
+        ..Default::default()
+    });
+    frames(&mut pane.native, 2);
+    assert_eq!(
+        pane.card_at(),
+        15.,
+        "40 tall at half the way, and 25 gone by"
+    );
 }
 
 #[gpui_kit::test]

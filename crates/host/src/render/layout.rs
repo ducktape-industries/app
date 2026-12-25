@@ -7,6 +7,35 @@ use crate::render::native_id;
 use crate::runtime::Reveal;
 use gpui_kit::Overflow;
 
+#[derive(Clone, Copy, Default)]
+pub(super) struct Rolled {
+    gone: Pixels,
+    way: Pixels,
+}
+
+impl Rolled {
+    pub(super) fn of(scroller: &dyn gpui_base::ScrollbarHandle) -> Self {
+        Self {
+            gone: -scroller.offset().y,
+            way: scroller.content_size().height - scroller.viewport_bounds().size.height,
+        }
+    }
+}
+
+fn share(scroll: &wire::Scroll, rolled: Option<Rolled>) -> f32 {
+    let gone = rolled.map_or(0., |rolled| {
+        let over = scroll.distance.map_or(rolled.way, px);
+        match over > px(0.) {
+            true => (rolled.gone / over).clamp(0., 1.),
+            false => 0.,
+        }
+    });
+    match scroll.from_pose {
+        true => 1. - gone,
+        false => gone,
+    }
+}
+
 pub(super) fn prepaint_field(
     tree: &Entity<ViewTree>,
     path: &AuthoredPath,
@@ -343,21 +372,34 @@ impl ViewTree {
     }
 
     pub(super) fn scrolled(&self, scroll: &wire::Scroll, path: &[wire::ElementIdWire]) -> f32 {
-        let handle = match &scroll.of {
-            Some(id) => self.scroller_named(id, path),
-            None => self.nearest_above(path).map(|(_, handle)| handle),
-        };
-        let gone = handle.map_or(0., |handle| {
-            let way = || handle.content_size().height - handle.viewport_bounds().size.height;
-            let over = scroll.distance.map(px).unwrap_or_else(way);
-            match over > px(0.) {
-                true => (-handle.offset().y / over).clamp(0., 1.),
-                false => 0.,
-            }
+        let followed = self.followed(scroll, path);
+        share(scroll, followed.map(|(_, handle)| Rolled::of(handle)))
+    }
+
+    pub(super) fn scrolled_as_drawn(
+        &self,
+        scroll: &wire::Scroll,
+        path: &[wire::ElementIdWire],
+    ) -> f32 {
+        let rolled = self.followed(scroll, path).map(|(key, handle)| {
+            let draws_it = path.starts_with(key);
+            let list = self.variable_lists.get(key).filter(|_| draws_it);
+            list.map_or_else(|| Rolled::of(handle), |list| list.rolled)
         });
-        match scroll.from_pose {
-            true => 1. - gone,
-            false => gone,
+        share(scroll, rolled)
+    }
+
+    fn followed<'a>(
+        &'a self,
+        scroll: &wire::Scroll,
+        path: &'a [wire::ElementIdWire],
+    ) -> Option<(
+        &'a [wire::ElementIdWire],
+        &'a dyn gpui_base::ScrollbarHandle,
+    )> {
+        match &scroll.of {
+            Some(id) => self.scroller_named(id, path),
+            None => self.nearest_above(path),
         }
     }
 
@@ -365,7 +407,7 @@ impl ViewTree {
         &self,
         id: &wire::ElementIdWire,
         near: &[wire::ElementIdWire],
-    ) -> Option<&dyn gpui_base::ScrollbarHandle> {
+    ) -> Option<(&[wire::ElementIdWire], &dyn gpui_base::ScrollbarHandle)> {
         let shares = |key: &AuthoredPath| key.iter().zip(near).take_while(|(a, b)| a == b).count();
         let scrollers = (self.variable_lists.keys())
             .chain(self.uniform_lists.keys())
@@ -373,7 +415,7 @@ impl ViewTree {
         let nearest = scrollers
             .filter(|key| key.last() == Some(id))
             .max_by_key(|key| shares(key))?;
-        self.vertical_scroll(nearest)
+        Some((nearest, self.vertical_scroll(nearest)?))
     }
 
     pub(crate) fn reveal_around(
