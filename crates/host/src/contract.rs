@@ -788,6 +788,10 @@ pub trait ArtifactFrame {
 /// A shell's passkey touch ([`OsServices::passkeys`]): one WebAuthn ceremony on the auth page's RP ID a call
 /// (`backend::passkey` chains them into its flows).
 pub trait Passkeys: Send + Sync {
+    /// Whether a passkey can be made and used where the shell runs now, or why not as a sentence for the person.
+    fn here(&self) -> rt::Fut<'static, Result<(), Phrase>> {
+        Box::pin(std::future::ready(Ok(())))
+    }
     /// Runs `touch`, answering what the passkey gave, or why it gave nothing as a sentence for the person.
     fn touch(
         &self,
@@ -1598,6 +1602,34 @@ pub mod testing {
         KEEPS_KEYS.set(keeps);
     }
 
+    thread_local! {
+        static PASSKEYS_HERE: std::cell::RefCell<Option<Result<(), Phrase>>> =
+            const { std::cell::RefCell::new(None) };
+    }
+
+    /// What `Passkeys::here` answers on this test thread from now on; `None`: the shell runs none.
+    pub fn passkeys_for_test(here: Option<Result<(), Phrase>>) {
+        PASSKEYS_HERE.set(here);
+    }
+
+    /// The test host's passkeys, whose every touch is refused.
+    struct TestPasskeys;
+
+    impl Passkeys for TestPasskeys {
+        fn here(&self) -> rt::Fut<'static, Result<(), Phrase>> {
+            let here = PASSKEYS_HERE.with_borrow(Clone::clone);
+            Box::pin(std::future::ready(here.unwrap_or(Ok(()))))
+        }
+
+        fn touch(
+            &self,
+            _: crate::backend::passkey::Touch,
+        ) -> rt::Fut<'static, Result<crate::backend::passkey::Answer, Phrase>> {
+            let refused = crate::backend::passkey::refusal("NotAllowedError");
+            Box::pin(std::future::ready(Err(refused)))
+        }
+    }
+
     /// `OsFacts::motion` on this test thread from now on.
     pub fn motion_for_test(idiom: crate::motion::Idiom) {
         MOTION.set(idiom);
@@ -2027,6 +2059,11 @@ pub mod testing {
                 Some(keeps) => Box::pin(std::future::ready(keeps)),
                 None => Box::pin(std::future::pending()),
             }
+        }
+
+        fn passkeys(&self) -> Option<&dyn Passkeys> {
+            let runs_them = PASSKEYS_HERE.with_borrow(Option::is_some);
+            runs_them.then_some(&TestPasskeys as &dyn Passkeys)
         }
 
         fn key_storage(&self, _: &str, _: KeyKind) -> Result<KeyStorage, KeyRefusal> {

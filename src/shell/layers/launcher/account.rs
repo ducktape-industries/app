@@ -8,7 +8,8 @@ use super::super::fields::TextField;
 use super::{Footer, LauncherLayer, LauncherScreen, closing, row, step_rows};
 use crate::a11y::Control as _;
 use ducktape_host::locale::{Both, Tongue, Words};
-use ducktape_host::session::{KEY_MAY_GO, Linking};
+use ducktape_host::session::Linking;
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 const LINK_WAITING: Both<&str> = Both::new(
@@ -41,17 +42,18 @@ impl LauncherLayer {
             cx,
         );
         let focused = self.fields.name.focused(window, cx);
+        let passkeys = self.account.read(cx).offers_passkeys();
         let passkey_first = self.account.read(cx).passkey_first();
+        let told = self.account.read(cx).told_before_a_new_account(t);
         let below = match account.error.is_empty() {
             true => ink::note(
                 "account-name-note",
-                match passkey_first {
-                    true => KEY_MAY_GO.said(t),
-                    false => t.says(
+                told.unwrap_or_else(|| {
+                    t.says(
                         "The account number is given when it's created.",
                         "계정 번호는 만들 때 정해집니다.",
-                    ),
-                },
+                    )
+                }),
                 ink.muted,
             )
             .into_any_element(),
@@ -151,14 +153,20 @@ impl LauncherLayer {
                             t.says("Or use", "다른 방법:"),
                             ink.muted,
                         ))
-                        .child(link_running(
-                            "passkey-sign-in",
-                            t.says("a passkey", "패스키"),
-                            self.on_account(Account::passkey_sign_in),
-                            true,
-                            &ink,
-                        ))
-                        .child(ink::note("join-or", t.says("or", "또는"), ink.muted))
+                        .when(passkeys, |ways| {
+                            ways.child(link_running(
+                                "passkey-sign-in",
+                                t.says("a passkey", "패스키"),
+                                self.on_account(Account::passkey_sign_in),
+                                true,
+                                &ink,
+                            ))
+                            .child(ink::note(
+                                "join-or",
+                                t.says("or", "또는"),
+                                ink.muted,
+                            ))
+                        })
                         .child(link_running(
                             "recover",
                             t.says("a recovery key", "복구 키"),
@@ -185,9 +193,10 @@ impl LauncherLayer {
                 now,
                 footer: Footer {
                     links: vec![later],
-                    actions: match passkey_first {
-                        true => vec![create, passkey],
-                        false => vec![passkey, create],
+                    actions: match (passkeys, passkey_first) {
+                        (false, _) => vec![create],
+                        (true, true) => vec![create, passkey],
+                        (true, false) => vec![passkey, create],
                     },
                     ..Footer::default()
                 },

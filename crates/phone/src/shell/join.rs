@@ -1,5 +1,5 @@
 //! Joining a network over the host's own steps: the node's address, then with no account on this phone's key a new
-//! account by name or by passkey (where the shell runs passkeys), or this phone added by a code or a passkey. On a
+//! account by name or by passkey (where passkeys work), or this phone added by a code or a passkey. On a
 //! network the address screen is Add a network, a sheet over the Settings tab.
 
 use super::about;
@@ -13,9 +13,7 @@ use ducktape_host::haptics::Pressed as _;
 use ducktape_host::locale::{Both, Phrase, Tongue, Words, phrase};
 use ducktape_host::motion::loading_circle;
 use ducktape_host::render::detent;
-use ducktape_host::session::{
-    AccountStep, KEY_MAY_GO, Linking, Screen, SessionState, Shared, Typed,
-};
+use ducktape_host::session::{AccountStep, Linking, Screen, SessionState, Shared, Typed};
 use ducktape_host::text_input::TextInput;
 use gpui_kit::accesskit::Live;
 use gpui_kit::base::input::InputMode;
@@ -699,7 +697,8 @@ impl Join {
         let busy = account.busy;
         let passkey_waiting = account.passkey_waiting;
         let creating = busy && !passkey_waiting;
-        let passkeys = ducktape_host::contract::os().passkeys().is_some();
+        let passkeys = self.shared.account.read(cx).offers_passkeys();
+        let told = self.shared.account.read(cx).told_before_a_new_account(t);
         let problem = (!account.error.is_empty()).then(|| account.error.of(t).clone());
         let focused = self.name.read(cx).focus_handle(cx).is_focused(window);
         let header = header(session, palette, cx);
@@ -810,11 +809,12 @@ impl Join {
                 .child(TextInput::element(&self.name_keys)),
             )
             .children(problem.map(|problem| notice("join/problem", problem, palette)))
-            .children(passkey_first.then(|| {
+            .children(told.map(|told| {
                 palette.text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
-                    .id("join/key-may-go")
-                    .control(Role::Note, KEY_MAY_GO.said(t))
-                    .child(KEY_MAY_GO.said(t))
+                    .id("join/told")
+                    .debug_selector(|| "join/told".into())
+                    .control(Role::Note, told.clone())
+                    .child(told)
             }))
             .children(ways)
             .children(waiting);
@@ -1556,6 +1556,37 @@ pub(super) mod tests {
             "× reached the node it forgot"
         );
         assert_eq!(screen(cx), Screen::Connect);
+    }
+
+    #[gpui_kit::test]
+    fn a_passkey_is_offered_where_it_works_and_said_not_to_work_elsewhere(cx: &mut TestAppContext) {
+        use ducktape_host::contract::testing::{keeps_keys_for_test, passkeys_for_test};
+        let elsewhere = phrase("Not at this address.", "이 주소에서는 안 됩니다.");
+        keeps_keys_for_test(Some(false));
+        passkeys_for_test(Some(Err(elsewhere)));
+        let (join, shared, cx) = on_the_account_step(cx);
+        let drawn = |cx: &mut VisualTestContext| {
+            ["join/passkey-create", "join/passkey", "join/told"]
+                .map(|id| cx.debug_bounds(id).is_some())
+        };
+        let told = |cx: &mut VisualTestContext| {
+            (shared.account).read_with(cx, |account, _| {
+                account.told_before_a_new_account(Tongue::English)
+            })
+        };
+        until(cx, |cx| drawn(cx) == [false, false, true]);
+        let said = told(cx).expect("told why there is no passkey");
+        assert!(said.starts_with("Not at this address. "), "{said:?}");
+
+        passkeys_for_test(Some(Ok(())));
+        shared
+            .account
+            .update(cx, |account, cx| account.create_account(cx));
+        until(cx, |cx| drawn(cx) == [true, true, true]);
+        assert_ne!(told(cx), Some(said));
+        drop(join);
+        passkeys_for_test(None);
+        keeps_keys_for_test(Some(true));
     }
 
     #[gpui_kit::test]

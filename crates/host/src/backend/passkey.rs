@@ -236,11 +236,15 @@ fn der_integer(der: &[u8]) -> Option<(Vec<u8>, &[u8])> {
 }
 
 #[cfg(feature = "passkey")]
-async fn touched(touch: Touch) -> Result<Answer, Phrase> {
-    let passkeys = crate::contract::os()
+fn passkeys() -> Result<&'static dyn crate::contract::Passkeys, Phrase> {
+    crate::contract::os()
         .passkeys()
-        .ok_or_else(|| Phrase::from(NO_PASSKEYS))?;
-    passkeys.touch(touch).await
+        .ok_or_else(|| NO_PASSKEYS.into())
+}
+
+#[cfg(feature = "passkey")]
+async fn touched(touch: Touch) -> Result<Answer, Phrase> {
+    passkeys()?.touch(touch).await
 }
 
 #[cfg(feature = "passkey")]
@@ -283,6 +287,7 @@ pub async fn create_account(
     seat: &NetworkSeat,
     name: &str,
 ) -> Result<(), Phrase> {
+    passkeys()?.here().await?;
     let network = seat.network();
     let genesis = genesis_of(client, seat).await?;
     let device = seat.seated_key().await.map_err(|refusal| refusal.0)?;
@@ -354,6 +359,7 @@ pub async fn create_account(
 
 #[cfg(feature = "passkey")]
 pub async fn sign_in(client: &RpcClient, seat: &NetworkSeat) -> Result<(), Phrase> {
+    passkeys()?.here().await?;
     let network = seat.network();
     let genesis = genesis_of(client, seat).await?;
     let hint = asserted(rand::random(), "1/2").await?;
@@ -664,6 +670,20 @@ mod tests {
             step: "1/2",
         };
         assert!(!first.is_last());
+    }
+
+    #[test]
+    fn where_passkeys_do_not_work_a_flow_ends_before_it_asks_or_makes_anything() {
+        use crate::contract::testing::passkeys_for_test;
+        let not_here = phrase("Not at this address.", "이 주소에서는 안 됩니다.");
+        passkeys_for_test(Some(Err(not_here.clone())));
+        let client = RpcClient::new("http://127.0.0.1:9");
+        let seat = crate::backend::test_seat("testkit");
+        let made = futures::executor::block_on(create_account(&client, &seat, "ada"));
+        assert_eq!(made, Err(not_here.clone()));
+        let signed_in = futures::executor::block_on(sign_in(&client, &seat));
+        assert_eq!(signed_in, Err(not_here));
+        passkeys_for_test(None);
     }
 
     #[test]

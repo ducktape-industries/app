@@ -1083,6 +1083,26 @@ fn an_account_made_where_its_key_may_go_is_led_to_a_passkey_or_a_recovery_key(
 }
 
 #[gpui_kit::test]
+fn an_account_made_where_no_passkey_works_is_led_to_a_recovery_key(cx: &mut TestAppContext) {
+    layout_picked();
+    let (account, screen) = unlock(cx);
+    account.update(cx, |account, cx| {
+        account.seed_network(UNREACHABLE_NODE, "testkit", "testkit");
+        opened(account, 0xab, cx);
+    });
+    resolved(&account, None, cx);
+    account.update(cx, |account, cx| {
+        let mut state = account.get().clone();
+        state.passkeys_refused = Some(Phrase::as_is("Not at this address."));
+        account.seed(state, None, None, cx);
+        account.account_created(Ok((9, "ada".into())), cx)
+    });
+    assert_eq!(shown(&screen, cx), "Phrase");
+    account.update(cx, Account::phrase_cancel);
+    assert_eq!(shown(&screen, cx), "Desk", "held to it");
+}
+
+#[gpui_kit::test]
 fn a_key_this_device_moves_keeps_the_recovery_words_and_only_another_key_signs_in(
     cx: &mut TestAppContext,
 ) {

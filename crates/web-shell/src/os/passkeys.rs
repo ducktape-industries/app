@@ -1,5 +1,5 @@
-//! The browser's passkey touch: WebAuthn in this page on the auth page's RP ID where the browser takes a related
-//! origin, else the auth page in a window of its own, which answers this page's origin by `postMessage`.
+//! The browser's passkeys, at an address the auth page lists: WebAuthn in this page on the auth page's RP ID where the
+//! browser takes a related origin, else the auth page in a window of its own, which answers by `postMessage`.
 
 use ducktape_host::backend::passkey::{Answer, Touch, refusal};
 use ducktape_host::contract::Passkeys;
@@ -10,6 +10,9 @@ use std::cell::RefCell;
 use wasm_bindgen::{JsCast as _, JsValue, closure::Closure};
 use wasm_bindgen_futures::JsFuture;
 
+const WINDOW_CLOSED: &str = "ducktape:passkey-window-closed";
+const RETURNS_TO_THIS_PAGE: [&str; 2] = ["focus", "visibilitychange"];
+
 thread_local! {
     static AUTH_WINDOW: RefCell<Option<web_sys::Window>> = const { RefCell::new(None) };
 }
@@ -18,21 +21,70 @@ thread_local! {
 pub struct WebPasskeys;
 
 impl Passkeys for WebPasskeys {
+    fn here(&self) -> rt::Fut<'static, Result<(), Phrase>> {
+        Box::pin(async {
+            let auth = address_of(&ducktape_host::backend::auth_page())?;
+            let list = format!("{}/.well-known/webauthn", auth.origin());
+            listed_on(&list, &auth.host(), &this_origin()?).await
+        })
+    }
+
     fn touch(&self, touch: Touch) -> rt::Fut<'static, Result<Answer, Phrase>> {
         Box::pin(async move {
             let auth_page = ducktape_host::backend::auth_page();
-            let auth = web_sys::Url::new(&auth_page).map_err(|_| {
-                phrase(
-                    format!("{auth_page} isn't an address passkeys can use."),
-                    format!("{auth_page}은(는) 패스키를 쓸 수 있는 주소가 아닙니다."),
-                )
-            })?;
+            let auth = address_of(&auth_page)?;
             match takes_related_origins().await {
                 true => in_this_page(&touch, &auth.hostname()).await,
                 false => in_the_auth_window(&touch, &auth_page, &auth.origin()).await,
             }
         })
     }
+}
+
+fn address_of(auth_page: &str) -> Result<web_sys::Url, Phrase> {
+    web_sys::Url::new(auth_page).map_err(|_| {
+        phrase(
+            format!("{auth_page} isn't an address passkeys can use."),
+            format!("{auth_page}은(는) 패스키를 쓸 수 있는 주소가 아닙니다."),
+        )
+    })
+}
+
+fn this_origin() -> Result<String, Phrase> {
+    crate::node::page().location().origin().map_err(|_| {
+        phrase(
+            "This page has no origin for the passkey to answer.",
+            "이 페이지에는 패스키가 응답할 origin이 없습니다.",
+        )
+    })
+}
+
+async fn listed_on(list: &str, auth_host: &str, origin: &str) -> Result<(), Phrase> {
+    let listed = origins_on(list).await.map_err(|error| {
+        web_sys::console::error_2(&format!("{list} was not read").into(), &error);
+        phrase(
+            format!("Passkeys can't be used now: {auth_host} didn't answer."),
+            format!("지금은 패스키를 쓸 수 없습니다. {auth_host}에서 응답이 없습니다."),
+        )
+    })?;
+    match listed.iter().any(|listed| listed == origin) {
+        true => Ok(()),
+        false => Err(phrase(
+            "Passkeys don't work at this address. They do in the desktop app.",
+            "이 주소에서는 패스키를 쓸 수 없습니다. 데스크톱 앱에서는 쓸 수 있습니다.",
+        )),
+    }
+}
+
+async fn origins_on(list: &str) -> Result<Vec<String>, JsValue> {
+    let fetched = crate::node::page().fetch_with_str(list);
+    let answer: web_sys::Response = JsFuture::from(fetched).await?.dyn_into()?;
+    let file = JsFuture::from(answer.json()?).await?;
+    let origins: Array = Reflect::get(&file, &"origins".into())?.dyn_into()?;
+    Ok(origins
+        .iter()
+        .filter_map(|origin| origin.as_string())
+        .collect())
 }
 
 async fn takes_related_origins() -> bool {
@@ -131,12 +183,7 @@ async fn in_the_auth_window(
     auth_page: &str,
     auth_origin: &str,
 ) -> Result<Answer, Phrase> {
-    let origin = crate::node::page().location().origin().map_err(|_| {
-        phrase(
-            "This page has no origin for the passkey to answer.",
-            "이 페이지에는 패스키가 응답할 origin이 없습니다.",
-        )
-    })?;
+    let origin = this_origin()?;
     let url = format!(
         "{auth_page}#{}&cb={}",
         touch.fragment(),
@@ -184,62 +231,104 @@ fn auth_window(url: &str) -> Result<web_sys::Window, Phrase> {
     Ok(opened)
 }
 
-/// A wait for the auth page's answer: the first string message from its origin.
+fn auth_window_is_closed() -> bool {
+    AUTH_WINDOW.with(|held| {
+        let held = held.borrow();
+        held.as_ref()
+            .is_some_and(|window| window.closed().unwrap_or(true))
+    })
+}
+
+/// A wait for the auth page: the first string message from its origin, or its window closed before one.
 struct Hearing {
-    answered: oneshot::Receiver<String>,
+    heard: oneshot::Receiver<Heard>,
     on_message: Closure<dyn FnMut(web_sys::MessageEvent)>,
+    on_return: Closure<dyn Fn()>,
+}
+
+/// How a wait for the auth page ends.
+enum Heard {
+    /// The page's own words.
+    Answer(String),
+    /// Its window is closed and said nothing.
+    Closed,
 }
 
 impl Hearing {
     fn from(auth_origin: &str) -> Result<Hearing, Phrase> {
-        let (answer, answered) = oneshot::channel();
-        let mut answer = Some(answer);
+        let (tell, heard) = oneshot::channel();
+        let mut tell = Some(tell);
         let auth_origin = auth_origin.to_owned();
+        let this_origin = this_origin()?;
+        let told_to = this_origin.clone();
         let on_message = Closure::<dyn FnMut(web_sys::MessageEvent)>::new(
             move |event: web_sys::MessageEvent| {
-                let from_the_auth_page = event.origin() == auth_origin;
-                let heard = event.data().as_string().filter(|_| from_the_auth_page);
-                let Some(json) = heard else {
+                let Some(said) = event.data().as_string() else {
                     return;
                 };
-                if let Some(answer) = answer.take() {
-                    let _ = answer.send(json);
+                let closed = event.origin() == this_origin && said == WINDOW_CLOSED;
+                let heard = match (closed, event.origin() == auth_origin) {
+                    (true, _) => Heard::Closed,
+                    (false, true) => Heard::Answer(said),
+                    (false, false) => return,
+                };
+                if let Some(tell) = tell.take() {
+                    let _ = tell.send(heard);
                 }
             },
         );
-        crate::node::page()
-            .add_event_listener_with_callback("message", on_message.as_ref().unchecked_ref())
-            .map_err(|_| {
-                phrase(
-                    "This page can't hear the passkey window.",
-                    "이 페이지가 패스키 창의 응답을 들을 수 없습니다.",
-                )
-            })?;
-        Ok(Hearing {
-            answered,
+        let on_return = Closure::<dyn Fn()>::new(move || {
+            if auth_window_is_closed() {
+                let after_what_it_said = &WINDOW_CLOSED.into();
+                let _ = crate::node::page().post_message(after_what_it_said, &told_to);
+            }
+        });
+        let hearing = Hearing {
+            heard,
             on_message,
-        })
+            on_return,
+        };
+        for (event, hears) in hearing.listeners() {
+            crate::node::page()
+                .add_event_listener_with_callback(event, hears)
+                .map_err(|_| {
+                    phrase(
+                        "This page can't hear the passkey window.",
+                        "이 페이지가 패스키 창의 응답을 들을 수 없습니다.",
+                    )
+                })?;
+        }
+        Ok(hearing)
+    }
+
+    fn listeners(&self) -> impl Iterator<Item = (&'static str, &Function)> {
+        let on_return: &Function = self.on_return.as_ref().unchecked_ref();
+        let on_message: &Function = self.on_message.as_ref().unchecked_ref();
+        let returns = RETURNS_TO_THIS_PAGE.map(|event| (event, on_return));
+        returns.into_iter().chain([("message", on_message)])
     }
 
     async fn answer(mut self) -> Result<Answer, Phrase> {
-        let heard = (&mut self.answered).await;
+        let heard = (&mut self.heard).await;
         drop(self);
-        let json = heard.map_err(|_| {
+        let heard = heard.map_err(|_| {
             phrase(
                 "The passkey window stopped answering. Try again.",
                 "패스키 창이 응답을 멈췄습니다. 다시 시도하세요.",
             )
         })?;
-        Answer::of_page(&json)
+        match heard {
+            Heard::Answer(json) => Answer::of_page(&json),
+            Heard::Closed => Err(refusal("AbortError")),
+        }
     }
 }
 
 impl Drop for Hearing {
     fn drop(&mut self) {
-        let _ = crate::node::page().remove_event_listener_with_callback(
-            "message",
-            self.on_message.as_ref().unchecked_ref(),
-        );
+        for (event, hears) in self.listeners() {
+            let _ = crate::node::page().remove_event_listener_with_callback(event, hears);
+        }
     }
 }
 
@@ -269,4 +358,53 @@ fn refused(error: JsValue) -> Phrase {
         .and_then(|name| name.as_string())
         .unwrap_or_else(|| "Error".into());
     refusal(&name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wasm_bindgen_test::wasm_bindgen_test;
+
+    const NOBODY: &str = "https://auth.example";
+
+    fn comes_back_to_the_page() {
+        let focus = web_sys::Event::new("focus").expect("an event");
+        crate::node::page().dispatch_event(&focus).expect("heard");
+    }
+
+    #[wasm_bindgen_test]
+    async fn passkeys_work_only_at_an_address_the_auth_page_lists() {
+        let list = r#"data:application/json,{"origins":["https://listed.example"]}"#;
+        let at = |list, origin| listed_on(list, "auth.example", origin);
+        assert_eq!(at(list, "https://listed.example").await, Ok(()));
+        let elsewhere = at(list, "https://node.example").await.expect_err("listed");
+        let unread = at("data:text/html,none", "https://listed.example")
+            .await
+            .expect_err("a list read out of no list");
+        assert_ne!(elsewhere, unread);
+    }
+
+    #[wasm_bindgen_test]
+    async fn an_auth_window_closed_before_it_says_anything_ends_the_wait() {
+        let hearing = Hearing::from(NOBODY).expect("heard");
+        let window = auth_window("about:blank").expect("a window");
+        comes_back_to_the_page();
+        window.close().expect("closed");
+        comes_back_to_the_page();
+        assert_eq!(hearing.answer().await, Err(refusal("AbortError")));
+    }
+
+    #[wasm_bindgen_test]
+    async fn what_the_auth_window_said_before_it_closed_is_what_is_heard() {
+        let here = this_origin().expect("an origin");
+        let hearing = Hearing::from(&here).expect("heard");
+        let window = auth_window("about:blank").expect("a window");
+        let said = r#"{"op":"get","error":"InvalidStateError"}"#;
+        crate::node::page()
+            .post_message(&said.into(), &here)
+            .expect("said");
+        window.close().expect("closed");
+        comes_back_to_the_page();
+        assert_eq!(hearing.answer().await, Err(refusal("InvalidStateError")));
+    }
 }

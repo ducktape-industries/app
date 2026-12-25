@@ -630,7 +630,8 @@ or their builds take this publisher's updates and trust this publisher's key.
 
 `publisher.env` holds what a build reads: `DOWNLOADS`, where the app looks for updates and for the
 node it installs; `RELEASE_KEY`, the public half of the key its releases are signed by;
-`AUTH_PAGE`, the page a passkey belongs to; `SITE`, whose links phones open; and `APPLE_TEAM`.
+`AUTH_PAGE`, the page a passkey belongs to, whose `/.well-known/webauthn` lists the addresses a web
+page offers passkeys at and lets any page read it; `SITE`, whose links phones open; and `APPLE_TEAM`.
 `tools/dep-gate.sh` refuses a second copy of any of them. A new release key starts a chain of its
 own, so `crates/updater/release-keys.json` goes back to `[]` with it.
 

@@ -236,6 +236,7 @@ fn the_key_step_asks_nothing_about_accounts_and_the_account_step_does(cx: &mut T
     assert_eq!(passkeys, 0, "the key screen offered a passkey: {nodes}");
 
     let entities = entities(&view, &mut native);
+    ducktape_host::contract::testing::passkeys_for_test(Some(Ok(())));
     native.update(|_, cx| {
         entities.account.update(cx, |account, cx| {
             let mut state = account.get().clone();
@@ -258,6 +259,29 @@ fn the_key_step_asks_nothing_about_accounts_and_the_account_step_does(cx: &mut T
     find(&nodes, "Button", "a passkey");
     find(&nodes, "Button", "a recovery key");
     find(&nodes, "Button", "Create with a passkey");
+
+    native.update(|_, cx| {
+        entities.account.update(cx, |account, cx| {
+            let mut state = account.get().clone();
+            state.passkeys_refused = Some(Phrase::as_is("Not at this address."));
+            account.seed(state, None, None, cx);
+        });
+    });
+    let nodes = native.update(draw);
+    find(&nodes, "Button", "Create account");
+    find(&nodes, "Button", "Add this device from another device");
+    find(&nodes, "Button", "a recovery key");
+    let offered = nodes.as_array().unwrap().iter().any(|node| {
+        let button = node["role"] == "Button";
+        let name = node["name"].as_str().unwrap_or_default();
+        button && name.contains("passkey")
+    });
+    assert!(!offered, "a passkey was offered where none works: {nodes}");
+    assert!(
+        nodes.to_string().contains("Not at this address."),
+        "nothing said why there is no passkey: {nodes}"
+    );
+    ducktape_host::contract::testing::passkeys_for_test(None);
 }
 
 #[gpui_kit::test]

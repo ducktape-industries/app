@@ -23,7 +23,7 @@
 use super::{AccountStep, Known, Prefs, Screen, Slice, spawn_on_runtime};
 use crate::backend::{self, identity::Holds, join::Next};
 use crate::contract;
-use ducktape_locale::{Both, Phrase, Tongue, phrase};
+use ducktape_locale::{Both, Phrase, Tongue, Words, phrase};
 use gpui_kit::{Context, Entity, EventEmitter, Task};
 use noded_client::identity::Missed;
 use noded_client::join::{Joining, Request, Unjoined};
@@ -47,6 +47,7 @@ pub struct AccountState {
     pub link: Linking,
     /// A passkey ceremony is in the browser.
     pub passkey_waiting: bool,
+    pub passkeys_refused: Option<Phrase>,
     /// Help greets a new account rather than titling itself.
     pub welcome: bool,
     pub presumed_signed_in: bool,
@@ -57,8 +58,12 @@ pub struct AccountState {
     pub keys_kept: KeysKept,
 }
 
-/// What a new account is told where this device may clear its key.
-pub const KEY_MAY_GO: Both<&str> = Both::new(
+const MADE_WITHOUT_A_PASSKEY: Both<&str> = Both::new(
+    "Create your account without one and write down a recovery key next: with it you can sign in again on any device.",
+    "패스키 없이 계정을 만들고 이어서 복구 키를 적어 두세요. 복구 키가 있으면 어느 기기에서든 다시 로그인할 수 있습니다.",
+);
+
+const KEY_MAY_GO: Both<&str> = Both::new(
     "This browser may clear this account's key along with its other data. With a passkey you can always sign in again; without one, write down a recovery key next.",
     "이 브라우저가 저장한 데이터를 지우면 이 계정의 키도 함께 사라질 수 있습니다. 패스키로 만들면 언제든 다시 로그인할 수 있고, 패스키 없이 만들면 다음 화면에서 복구 키를 적어 두세요.",
 );
@@ -613,6 +618,7 @@ impl Account {
             return;
         }
         self.ask_keys_kept(cx);
+        self.ask_passkeys(cx);
         let Some(work) = self.seat.open_key(self.client(), &self.keyring, unlock) else {
             return;
         };
@@ -641,6 +647,16 @@ impl Account {
         };
         self.edit(|state| state.keys_kept = kept, cx);
         self.tell_an_only_key(cx);
+    }
+
+    fn ask_passkeys(&mut self, cx: &mut Context<Self>) {
+        let Some(passkeys) = contract::os().passkeys() else {
+            return;
+        };
+        spawn_on_runtime(cx, passkeys.here(), |this, here, cx| {
+            this.edit(|state| state.passkeys_refused = here.err(), cx);
+        })
+        .detach();
     }
 
     fn key_elsewhere(&self) -> Option<bool> {
@@ -1645,6 +1661,7 @@ impl Account {
     /// "Create account" from the desk: the account step, for a seated key.
     pub fn create_account(&mut self, cx: &mut Context<Self>) {
         let _timed = timed();
+        self.ask_passkeys(cx);
         if !self.state.signer_key().is_empty() {
             self.show(
                 Screen::Account {
@@ -1666,10 +1683,24 @@ impl Account {
         self.clear_error(cx);
     }
 
+    pub fn offers_passkeys(&self) -> bool {
+        contract::os().passkeys().is_some() && self.state.passkeys_refused.is_none()
+    }
+
     /// Whether a new account is first offered a passkey: one that only this
     /// device's key opens may be lost with it.
     pub fn passkey_first(&self) -> bool {
-        self.state.keys_kept != KeysKept::Kept && contract::os().passkeys().is_some()
+        self.state.keys_kept != KeysKept::Kept && self.offers_passkeys()
+    }
+
+    pub fn told_before_a_new_account(&self, tongue: Tongue) -> Option<Words> {
+        match &self.state.passkeys_refused {
+            Some(why) => {
+                let made_without = MADE_WITHOUT_A_PASSKEY.said(tongue);
+                Some(Words::joined([why.of(tongue).clone(), made_without], " "))
+            }
+            None => self.passkey_first().then(|| KEY_MAY_GO.said(tongue)),
+        }
     }
 
     /// Enter on a new account's name.
@@ -1736,7 +1767,9 @@ impl Account {
 
     #[cfg(feature = "recovery")]
     fn make_another_way_in(&mut self, cx: &mut Context<Self>) {
-        if self.state.keys_kept != KeysKept::Kept {
+        let key_may_go = self.state.keys_kept != KeysKept::Kept;
+        let needs_another_way_in = key_may_go || self.state.passkeys_refused.is_some();
+        if needs_another_way_in {
             self.recovery_key_make(cx);
         }
     }
