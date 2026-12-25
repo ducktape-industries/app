@@ -1525,6 +1525,45 @@ fn a_list_sized_by_its_rows_stops_at_its_cap(cx: &mut gpui_kit::TestAppContext) 
 }
 
 #[gpui_kit::test]
+fn a_list_sized_by_its_rows_follows_a_cap_that_grows_and_shrinks(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let (tree, mut native) = opened(inferred(short_rows(20), 0.), 200., cx);
+    assert_eq!(stands(&tree, &mut native, "messages").1, px(0.));
+    for (cap, tall) in [(100., 100.), (300., 300.), (60., 60.), (2000., 400.)] {
+        sent(&tree, &mut native, inferred(short_rows(20), cap));
+        laid_out(&mut native);
+        let stands = stands(&tree, &mut native, "messages").1;
+        assert_eq!(stands, px(tall), "under a cap of {cap}");
+    }
+}
+
+#[gpui_kit::test]
+fn a_list_sized_by_its_rows_shrinks_when_its_view_takes_a_row_out(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let (tree, mut native) = opened(inferred(short_rows(3), 400.), 200., cx);
+    assert_eq!(stands(&tree, &mut native, "messages").1, px(60.));
+    let mut room = inferred(short_rows(2), 400.);
+    let list = &mut room.children_mut()[0].children_mut()[0];
+    let wire::Node::List {
+        revision, commands, ..
+    } = list
+    else {
+        panic!("the thread's list");
+    };
+    *revision = 1;
+    commands.push(wire::ListCommand::Splice {
+        start: 2,
+        end: 3,
+        count: 0,
+    });
+    sent(&tree, &mut native, room);
+    laid_out(&mut native);
+    assert_eq!(stands(&tree, &mut native, "messages").1, px(40.));
+}
+
+#[gpui_kit::test]
 fn a_list_sized_by_wrapped_text_stands_as_tall_as_it_wraps(cx: &mut gpui_kit::TestAppContext) {
     let (tree, mut native) = opened(inferred(wrapped_reply(), 2000.), 200., cx);
     let (row, list) = stands(&tree, &mut native, "messages");

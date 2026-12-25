@@ -307,10 +307,12 @@ enum Reveal {
     Item(usize),
 }
 
+/// How tall the first `rows` rows of a list stand together at `width`.
 #[derive(Clone, Copy)]
 struct Inferred {
     width: gpui_kit::Pixels,
     height: gpui_kit::Pixels,
+    rows: usize,
     epoch: u64,
 }
 
@@ -327,15 +329,12 @@ impl ViewTree {
             return px(0.);
         };
         let width = list.state.viewport_bounds().size.width;
-        let held = list.inferred;
-        if let Some(held) = held
-            && held.width == width
-            && held.epoch == self.inferred_epoch
-        {
-            return held.height;
-        }
         let count = list.item_count;
-        let mut height = px(0.);
+        let held = list.inferred;
+        let epoch = self.inferred_epoch;
+        let stands = held.filter(|held| held.width == width && held.epoch == epoch);
+        let (mut height, held_rows) = stands.map_or((px(0.), 0), |held| (held.height, held.rows));
+        let mut rows = held_rows;
         if width > px(0.) {
             let (level, listed) = (self.rows_level(), self.listed());
             let measured = super::boundary::Lowering::Measured;
@@ -343,10 +342,11 @@ impl ViewTree {
                 gpui_kit::AvailableSpace::Definite(width),
                 gpui_kit::AvailableSpace::MinContent,
             );
-            for index in 0..count {
+            for index in held_rows..count {
                 if cap.is_some_and(|cap| height >= cap) {
                     break;
                 }
+                rows = index + 1;
                 height += match row(node, index) {
                     Some(row) => {
                         let mut element = self.drawn_in(&listed, |this| {
@@ -369,6 +369,7 @@ impl ViewTree {
             list.inferred = Some(Inferred {
                 width,
                 height,
+                rows,
                 epoch,
             });
         }
@@ -796,6 +797,15 @@ fn apply_commands(
     for command in commands {
         let count_before = list.state.item_count();
         let before = offset(&list.state);
+        let is_of_its_rows = matches!(
+            command,
+            wire::ListCommand::Reset { .. }
+                | wire::ListCommand::Splice { .. }
+                | wire::ListCommand::Remeasure { .. }
+        );
+        if is_of_its_rows {
+            list.inferred = None;
+        }
         match *command {
             wire::ListCommand::Reset { count } => {
                 list.state.reset(count);
