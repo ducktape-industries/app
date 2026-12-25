@@ -1,13 +1,6 @@
-//! The web pieces (`wire::Node::Web`, `Node::Artifact`) on this host, and every
-//! call the rest of the app makes into the web feature. With feature `web` a
-//! piece is a `ducktape_web::Page` (crates/web: CEF, or a phone's own web view), one
-//! per node (an artifact's per node and link), kept from the frame that first has it
-//! to the frame that no longer does; without it a piece is its address as a
-//! link. Callers need no `cfg`:
-//! - `main`: [`subprocess`] first, [`shutdown`] after the app returns;
-//! - the tree: [`ViewTree::web`] and [`ViewTree::artifact`] draw a piece, [`Pages::retain`] keeps a
-//!   frame's pages (a frame with a web piece from a view that does not declare `web` is
-//!   refused where every piece's capability is checked, `runtime/view/requests.rs`).
+//! The web pieces (`wire::Node::Web`, `Node::Artifact`) on this host. With feature `web` a piece is a
+//! `ducktape_web::Page`, kept from the frame that first has it to the one that no longer does; without it
+//! its address is a link, or a line says that the page shows only in the app.
 
 use super::*;
 use crate::a11y::Control as _;
@@ -174,6 +167,7 @@ impl ViewTree {
             url,
             style,
             on_state,
+            serves,
             ..
         } = node
         else {
@@ -204,8 +198,41 @@ impl ViewTree {
                     .into_any_element();
             }
         }
-        let _ = (window, style, on_state);
-        link_line(id, url, self.author_of(&native_id(id)), cx)
+        let _ = (window, on_state);
+        match opens_outside_the_app(url, serves) {
+            true => link_line(id, url, self.author_of(&native_id(id)), cx),
+            false => self.shown_only_in_the_app(id, *style, cx),
+        }
+    }
+
+    fn shown_only_in_the_app(
+        &self,
+        id: &wire::ElementIdWire,
+        style: wire::StyleId,
+        cx: &App,
+    ) -> AnyElement {
+        let t = Tongue::of(cx);
+        let said = match cfg!(feature = "web") {
+            true => t.says(
+                "This can't be shown on this device.",
+                "이 기기에서는 이 화면을 볼 수 없습니다.",
+            ),
+            false => t.says(
+                "This can't be shown in a browser. Open it in the ducktape app.",
+                "이 화면은 브라우저에서 볼 수 없습니다. ducktape 앱에서 열어 주세요.",
+            ),
+        };
+        div()
+            .refine_style(&self.style(style))
+            .id(native_id(id))
+            .flex()
+            .items_center()
+            .justify_center()
+            .p(px(design::spacing::BLOCK as f32))
+            .text_center()
+            .text_color(crate::theme::hsla(crate::theme::palette(cx).muted))
+            .child(said)
+            .into_any_element()
     }
 
     pub(super) fn artifact(
@@ -468,6 +495,10 @@ pub use artifact_page::ArtifactPage;
 use card::artifact_card;
 pub(super) use card::link_card;
 
+fn opens_outside_the_app(url: &str, serves: &[String]) -> bool {
+    serves.is_empty() & !url.starts_with("data:")
+}
+
 fn link_line(
     id: &wire::ElementIdWire,
     link: &str,
@@ -570,15 +601,15 @@ mod tests {
     use super::*;
 
     #[cfg(not(feature = "web"))]
-    fn web() -> wire::Node {
+    fn web(url: &str, serves: Vec<String>) -> wire::Node {
         wire::Node::Web {
             id: wire::ElementIdWire::Name("page".into()),
-            url: "https://example.com".into(),
+            url: url.into(),
             style: crate::render::plain_style(),
             revision: 0,
             commands: Vec::new(),
             on_state: None,
-            serves: Vec::new(),
+            serves,
             on_socket: None,
             retired_on_open: None,
         }
@@ -688,12 +719,19 @@ mod tests {
 
     #[cfg(not(feature = "web"))]
     #[gpui_kit::test]
-    fn without_the_web_view_the_card_and_web_link_are_keyboard_launchers(
+    fn without_the_web_view_a_key_opens_a_card_and_a_link_and_no_page_of_the_app(
         cx: &mut gpui_kit::TestAppContext,
     ) {
         use gpui_kit::px;
         cx.update(gpui_kit::init);
-        for (node, link) in [(artifact(), PLAN), (web(), "https://example.com")] {
+        let site = "https://example.com";
+        let its_view_serves = vec!["wss://canvas.example/".to_owned()];
+        for (node, opens) in [
+            (artifact(), Some(PLAN)),
+            (web(site, Vec::new()), Some(site)),
+            (web(site, its_view_serves), None),
+            (web("data:text/html;base64,PGh0bWw+", Vec::new()), None),
+        ] {
             let window = cx.open_window(gpui_kit::size(px(400.), px(300.)), |_, _| {
                 ViewTree::new(holder(vec![node]))
             });
@@ -712,7 +750,7 @@ mod tests {
                 crate::render::draw_frame(window, cx);
                 window.focused(cx).is_some()
             });
-            assert!(focused, "Tab reaches the launcher of {link}");
+            assert!(focused | opens.is_none(), "Tab reaches {opens:?}");
             let keystroke = gpui_kit::Keystroke::parse("enter").unwrap();
             native.simulate_event(gpui_kit::KeyDownEvent {
                 keystroke: keystroke.clone(),
@@ -720,7 +758,7 @@ mod tests {
                 prefer_character_input: false,
             });
             native.simulate_event(gpui_kit::KeyUpEvent { keystroke });
-            assert_eq!(*heard.borrow(), [link]);
+            assert_eq!(heard.borrow().as_slice(), opens.as_slice());
         }
     }
 

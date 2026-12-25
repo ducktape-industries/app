@@ -144,7 +144,9 @@ embedded page still reaches GPUI through an off-screen pixel buffer.
 Artifacts start as one keyboard-accessible card with a document icon,
 filename and the source program. Opening a desktop card reveals its fenced
 page in place; iOS opens the existing full-screen sheet. Ordinary web nodes
-remain inline. An artifact is a page from `duck://`: a file, a blob, or a file inside a
+remain inline. A build without the web view, such as the one a browser runs, draws a web node as
+a link to its address; a page its view wrote itself or serves opens nowhere else, so there a line
+says that the app shows it (`crates/host/src/render/web.rs`). An artifact is a page from `duck://`: a file, a blob, or a file inside a
 zip a file holds, read where it lies (`duck://<chain>/files/<path>/site.zip/index.html`,
 and a link ending in a folder, `site.zip/`, reads that folder's `index.html`), so a
 site exported as a zip runs as posted. No program name is built in: a file is read
