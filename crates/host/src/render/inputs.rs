@@ -15,8 +15,8 @@ use super::*;
 use crate::render::native_id;
 use crate::text_input::TextInput;
 use gpui_kit::base::input::{
-    BufferPoint, InlineToken, InlineTokenContext, InputContent, TextDecoration, TextFill, Textarea,
-    TextareaState,
+    BufferPoint, InlineToken, InlineTokenContext, InputContent, LineBox, TextDecoration, TextFill,
+    Textarea, TextareaState,
 };
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -76,6 +76,7 @@ enum Deferred {
 #[derive(Clone, Copy, PartialEq)]
 struct MarkColors {
     code: Hsla,
+    code_box: [Hsla; 2],
     link: Hsla,
     warning: Hsla,
     markup: Hsla,
@@ -83,9 +84,10 @@ struct MarkColors {
 
 impl MarkColors {
     fn of(cx: &App) -> Self {
-        let theme = cx.theme();
+        let (theme, palette) = (cx.theme(), crate::theme::palette(cx));
         Self {
-            code: crate::theme::hsla(crate::theme::palette(cx).code),
+            code: crate::theme::hsla(palette.code),
+            code_box: [palette.surface, palette.border].map(crate::theme::hsla),
             link: theme.link,
             warning: theme.warning,
             markup: theme.muted_foreground,
@@ -104,6 +106,7 @@ struct FieldLook {
 enum Made {
     Observed,
     Asked(Vec<wire::Edit>),
+    Pointed,
     Adopted,
 }
 
@@ -125,6 +128,7 @@ pub(super) struct Field {
     cursor: wire::TextRange,
     preedit: Option<wire::TextRange>,
     revision: u64,
+    replays: u64,
     log: Vec<(u64, wire::Edit)>,
     deferred: Vec<Deferred>,
     tab_released: bool,
@@ -139,13 +143,15 @@ pub(super) struct Field {
     wraps: bool,
     language: Option<std::sync::Arc<str>>,
     colours: Vec<(wire::TextRange, std::sync::Arc<str>)>,
-    coloured: Option<(u64, u64, std::sync::Arc<str>)>,
+    coloured: Option<(u64, u64, Vec<CodeIn>)>,
     colouring: Option<gpui_kit::Task<()>>,
     drawn: Vec<(String, std::rc::Rc<wire::Node>)>,
     _observation: Subscription,
     _events: Subscription,
     _keyboard: Option<[Subscription; 2]>,
 }
+
+type CodeIn = (Range<usize>, std::sync::Arc<str>);
 
 enum Pressed {
     Claimed(Box<wire::Event>),
@@ -265,6 +271,7 @@ impl ViewTree {
                 cursor: Default::default(),
                 preedit: None,
                 revision: *revision,
+                replays: 0,
                 log: Vec::new(),
                 deferred: Vec::new(),
                 tab_released: false,
@@ -602,7 +609,8 @@ impl ViewTree {
         let Some(field) = self.fields.get_mut(path) else {
             return;
         };
-        let (Some(reader), Some(language)) = (reader, field.language.clone()) else {
+        let code = field.code_in();
+        let Some(reader) = reader.filter(|_| !code.is_empty()) else {
             if field.coloured.take().is_some() {
                 field.colours.clear();
                 field.colouring = None;
@@ -611,19 +619,26 @@ impl ViewTree {
             return;
         };
         let (generation, revision) = (field.generation, field.revision);
-        let asked = (field.coloured.as_ref()).is_some_and(|(at, then, named)| {
-            (*at == generation) & (*then == revision) & (*named == language)
+        let asked = (field.coloured.as_ref()).is_some_and(|(at, then, read)| {
+            (*at == generation) & (*then == revision) & (*read == code)
         });
         if asked {
             return;
         }
-        field.coloured = Some((generation, revision, language.clone()));
-        let read = reader.spans(language, field.text.as_str().into());
+        let reads: Vec<_> = (code.iter())
+            .map(|(range, language)| {
+                let text = std::sync::Arc::from(&field.text[range.clone()]);
+                let read = reader.spans(language.clone(), text);
+                let start = range.start;
+                async move { (start, read.await) }
+            })
+            .collect();
+        field.coloured = Some((generation, revision, code));
         let path = path.clone();
         field.colouring = Some(cx.spawn(async move |tree, cx| {
-            let spans = read.await;
+            let read = futures::future::join_all(reads).await;
             let _ = tree.update(cx, |tree, cx| {
-                tree.field_coloured(&path, (generation, revision), spans, cx)
+                tree.field_coloured(&path, (generation, revision), &read, cx)
             });
         }));
     }
@@ -632,7 +647,7 @@ impl ViewTree {
         &mut self,
         path: &AuthoredPath,
         asked: (u64, u64),
-        read: crate::code::Read,
+        read: &[(usize, crate::code::Read)],
         cx: &mut Context<Self>,
     ) {
         let Some(field) = self.fields.get_mut(path) else {
@@ -641,19 +656,20 @@ impl ViewTree {
         if (field.generation, field.revision) != asked {
             return;
         }
-        let ranged = |span: &crate::code::Span| {
-            let start = u32::try_from(span.range.start).ok()?;
-            let end = u32::try_from(span.range.end).ok()?;
-            Some((wire::TextRange { start, end }, span.capture.clone()))
-        };
-        field.colours = match read {
-            crate::code::Read::Spans(spans) => spans.iter().filter_map(ranged).collect(),
-            crate::code::Read::Plain => Vec::new(),
-            crate::code::Read::Unread => {
-                field.coloured = None;
-                return;
-            }
-        };
+        if (read.iter()).any(|(_, read)| matches!(read, crate::code::Read::Unread)) {
+            field.coloured = None;
+            return;
+        }
+        field.colours = (read.iter())
+            .filter_map(|(from, read)| match read {
+                crate::code::Read::Spans(spans) => Some(spans.iter().map(move |span| {
+                    let range = from + span.range.start..from + span.range.end;
+                    (range.into(), span.capture.clone())
+                })),
+                _ => None,
+            })
+            .flatten()
+            .collect();
         field.paint_marks(cx);
     }
 
@@ -968,6 +984,13 @@ impl Field {
         cx: &mut App,
     ) -> Option<(Option<wire::Event>, bool)> {
         let (text, cursor, preedit, tokens) = self.read(window, cx);
+        let replays = engine!(&self.engine, |state| state.read(cx).history_replays());
+        let is_replayed = std::mem::replace(&mut self.replays, replays) != replays;
+        let by = match made {
+            Made::Observed if is_replayed => wire::ChangedBy::History,
+            Made::Observed => wire::ChangedBy::Hand,
+            Made::Asked(_) | Made::Pointed | Made::Adopted => wire::ChangedBy::View,
+        };
         let changed = text != self.text;
         if !changed && cursor == self.cursor && preedit == self.preedit {
             return None;
@@ -977,7 +1000,7 @@ impl Field {
             self.revision += 1;
             let edits = match made {
                 Made::Asked(edits) => edits,
-                Made::Observed => wire::changed_span(&self.text, &text)
+                Made::Observed | Made::Pointed => wire::changed_span(&self.text, &text)
                     .map(|(range, text)| wire::Edit {
                         range,
                         len: text.len() as u32,
@@ -1015,6 +1038,7 @@ impl Field {
                 preedit,
                 tokens,
                 marks: Some(reported(&self.marks)),
+                by: Some(by),
             },
         });
         Some((event, changed))
@@ -1050,6 +1074,23 @@ impl Field {
             .collect();
         engine!(&self.engine, |state| state
             .update(cx, |state, cx| { state.set_concealed(concealed, cx) }));
+    }
+
+    /// What of the field is read as code: all of it where it has a language, else each block of code that
+    /// names one.
+    fn code_in(&self) -> Vec<CodeIn> {
+        if let Some(language) = &self.language {
+            return vec![(0..self.text.len(), language.clone())];
+        }
+        (self.marks.iter())
+            .filter_map(|mark| match &mark.mark {
+                wire::Mark::CodeBlock { language } if !language.is_empty() => {
+                    Some((mark.range.range(), language.as_str().into()))
+                }
+                _ => None,
+            })
+            .filter(|(range, _)| self.text.get(range.clone()).is_some())
+            .collect()
     }
 
     fn paint_marks(&mut self, cx: &mut App) {
@@ -1255,7 +1296,7 @@ impl Field {
         };
         engine!(&self.engine, |state| state
             .update(cx, |state, cx| { state.set_selected_range(range, cx) }));
-        self.settle(Made::Observed, window, cx)
+        self.settle(Made::Pointed, window, cx)
             .and_then(|(event, _)| event)
     }
 
@@ -1337,18 +1378,33 @@ fn carry_colours(
 
 fn mark_decoration(mark: &wire::TextMark, text: &str, colors: MarkColors) -> TextDecoration {
     let decoration = TextDecoration::new(mark.range.range(), mark_style(&mark.mark, colors));
+    let has_lines = || (text.get(mark.range.range())).is_some_and(|code| code.contains('\n'));
+    let mono = || crate::fonts::app_family(&design::fonts::FAMILY_MONO.into());
     match mark.mark {
         wire::Mark::Code => {
-            let block_body = (text.get(mark.range.range())).is_some_and(|code| code.contains('\n'));
-            let room = if block_body { 0. } else { design::spacing::XS };
-            decoration
-                .with_font_family(crate::fonts::app_family(&design::fonts::FAMILY_MONO.into()))
-                .with_fill(TextFill {
-                    color: colors.code,
-                    corners: px(design::spacing::XXS as f32),
-                    outset: px(design::spacing::HAIR as f32),
-                    pad: px(room as f32),
-                })
+            let room = if has_lines() { 0. } else { design::spacing::XS };
+            decoration.with_font_family(mono()).with_fill(TextFill {
+                color: colors.code,
+                corners: px(design::spacing::XXS as f32),
+                outset: px(design::spacing::HAIR as f32),
+                pad: px(room as f32),
+            })
+        }
+        // the lines of ticks give a box of several its room above and below
+        wire::Mark::CodeBlock { .. } => {
+            let [ground, border] = colors.code_box;
+            let outset = if has_lines() {
+                0.
+            } else {
+                design::spacing::HAIR
+            };
+            decoration.with_font_family(mono()).with_line_box(LineBox {
+                ground,
+                border,
+                corners: px(design::radius::CARD as f32),
+                inset: px(design::spacing::SM as f32),
+                outset: px(outset as f32),
+            })
         }
         _ => decoration,
     }
@@ -1377,7 +1433,7 @@ fn mark_style(mark: &wire::Mark, colors: MarkColors) -> gpui_kit::HighlightStyle
             font_style: Some(gpui_kit::FontStyle::Italic),
             ..Default::default()
         },
-        wire::Mark::Code => gpui_kit::HighlightStyle::default(),
+        wire::Mark::Code | wire::Mark::CodeBlock { .. } => gpui_kit::HighlightStyle::default(),
         wire::Mark::Strikethrough => gpui_kit::HighlightStyle {
             strikethrough: Some(gpui_kit::StrikethroughStyle {
                 thickness: px(1.),
@@ -1730,6 +1786,7 @@ mod tests {
         let colour = gpui_kit::hsla(0.12, 0.9, 0.5, 1.);
         let colors = MarkColors {
             code: colour,
+            code_box: [colour; 2],
             link: colour,
             warning: colour,
             markup: colour,

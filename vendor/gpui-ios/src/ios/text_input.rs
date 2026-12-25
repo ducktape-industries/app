@@ -365,15 +365,15 @@ define_class!(
         }
         #[unsafe(method(smartQuotesType))]
         fn smart_quotes_type(&self) -> UITextSmartQuotesType {
-            if self.ivars().keyboard.get().secure { UITextSmartQuotesType::No } else { UITextSmartQuotesType::Yes }
+            if self.takes_text_as_typed() { UITextSmartQuotesType::No } else { UITextSmartQuotesType::Yes }
         }
         #[unsafe(method(smartDashesType))]
         fn smart_dashes_type(&self) -> UITextSmartDashesType {
-            if self.ivars().keyboard.get().secure { UITextSmartDashesType::No } else { UITextSmartDashesType::Yes }
+            if self.takes_text_as_typed() { UITextSmartDashesType::No } else { UITextSmartDashesType::Yes }
         }
         #[unsafe(method(smartInsertDeleteType))]
         fn smart_insert_delete_type(&self) -> UITextSmartInsertDeleteType {
-            if self.ivars().keyboard.get().secure { UITextSmartInsertDeleteType::No } else { UITextSmartInsertDeleteType::Yes }
+            if self.takes_text_as_typed() { UITextSmartInsertDeleteType::No } else { UITextSmartInsertDeleteType::Yes }
         }
         #[unsafe(method(returnKeyType))]
         fn return_key_type(&self) -> UIReturnKeyType {
@@ -834,6 +834,11 @@ impl TextInputView {
         }
     }
 
+    /// A secret, and text its field takes no correction in, such as code.
+    fn takes_text_as_typed(&self) -> bool {
+        self.ivars().keyboard.get().secure || !self.ivars().configuration.borrow().autocorrect
+    }
+
     pub(super) fn set_configuration(&self, configuration: &TextInputConfiguration) {
         if *self.ivars().configuration.borrow() == *configuration {
             return;
@@ -1195,6 +1200,18 @@ pub(super) mod tests {
             view.smartInsertDeleteType(),
             UITextSmartInsertDeleteType::Yes
         );
+        let corrects = view.ivars().configuration.borrow().clone();
+        view.set_configuration(&TextInputConfiguration {
+            autocorrect: false,
+            ..corrects.clone()
+        });
+        assert_eq!(view.smartQuotesType(), UITextSmartQuotesType::No);
+        assert_eq!(view.smartDashesType(), UITextSmartDashesType::No);
+        assert_eq!(
+            view.smartInsertDeleteType(),
+            UITextSmartInsertDeleteType::No
+        );
+        view.set_configuration(&corrects);
         view.set_keyboard(Keyboard {
             kind: KeyboardKind::Email,
             secure: true,

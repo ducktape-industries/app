@@ -13,7 +13,7 @@ use super::fold_map::FoldMap;
 use super::folding::FoldRange;
 use super::spacer_map::{DisplayRow, SpacerMap};
 pub use super::text_wrapper::WrappingIndent;
-use super::text_wrapper::{FontSpan, InlineMetric, LineItem, WrapDisplayPoint};
+use super::text_wrapper::{FontSpan, InlineMetric, LineInset, LineItem, WrapDisplayPoint};
 use super::wrap_map::WrapMap;
 use super::{BufferPoint, DisplayPoint};
 use crate::input::Point as TreeSitterPoint;
@@ -545,6 +545,22 @@ impl DisplayMap {
     /// The pieces soft wrap lays the rows out around, in text order.
     pub(crate) fn inline_metrics(&self) -> &std::rc::Rc<[InlineMetric]> {
         self.wrap_map.wrapper().inline_metrics()
+    }
+
+    /// Lays whole lines out in from the field's edges, sorted and disjoint.
+    pub(crate) fn set_line_insets(&mut self, insets: std::rc::Rc<[LineInset]>, cx: &mut App) {
+        if self.wrap_map.set_line_insets(insets, cx) {
+            self.rebuild_fold_projection();
+        }
+    }
+
+    /// The inset of the line that starts at `offset`.
+    pub(crate) fn line_inset(&self, offset: usize) -> Option<&LineInset> {
+        self.wrap_map.wrapper().line_inset(offset)
+    }
+
+    pub(crate) fn has_line_insets(&self) -> bool {
+        self.wrap_map.wrapper().has_line_insets()
     }
 
     pub(crate) fn font_spans(&self) -> &std::rc::Rc<[FontSpan]> {

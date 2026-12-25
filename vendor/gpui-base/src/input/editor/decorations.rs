@@ -207,6 +207,24 @@ pub struct TextDecoration {
     pub font_family: Option<SharedString>,
     /// A rounded fill laid under the range, or `None`.
     pub fill: Option<TextFill>,
+    /// A box laid round every line the range touches, or `None`.
+    pub line_box: Option<LineBox>,
+}
+
+/// One box round every line a decorated range touches, its ends included, as wide as the text's
+/// column. Its lines are laid out in from its edges.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LineBox {
+    /// What the lines stand on.
+    pub ground: Hsla,
+    /// The color of the hairline round them.
+    pub border: Hsla,
+    /// The radius its corners are rounded by.
+    pub corners: Pixels,
+    /// The room between its edges and its lines, at their starts and their ends.
+    pub inset: Pixels,
+    /// How far it reaches above its first line and below its last.
+    pub outset: Pixels,
 }
 
 /// A fill laid under a decorated range, row by row, with rounded corners.
@@ -230,12 +248,19 @@ impl TextDecoration {
             style,
             font_family: None,
             fill: None,
+            line_box: None,
         }
     }
 
     /// Lay `fill` under the range.
     pub fn with_fill(mut self, fill: TextFill) -> Self {
         self.fill = Some(fill);
+        self
+    }
+
+    /// Lay `line_box` round the lines the range touches.
+    pub fn with_line_box(mut self, line_box: LineBox) -> Self {
+        self.line_box = Some(line_box);
         self
     }
 

@@ -2502,7 +2502,9 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
                     .display_map
                     .font_runs(start + run.start..start + run.end);
                 let layout = text_system.layout_line(&line[run.clone()], font_size, &runs, None);
-                expanded_width(&layout, &line[run], tab_stop)
+                let inset = state.display_map.line_inset(start);
+                let taken = inset.map_or(px(0.), |inset| inset.taken);
+                expanded_width(&layout, &line[run], tab_stop) + taken
             }));
             start += line.len() + 1;
         }
@@ -4096,6 +4098,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
             && !state.soft_wrap
             && !state.masked
             && !state.inline_visible()
+            && !state.display_map.has_line_insets()
             && state.text_align == TextAlign::Left
             && state.text.len() > 0;
         (eligible && state.long_lines.borrow_mut().advance(window).is_some())
@@ -4301,6 +4304,7 @@ pub(super) struct PrepaintState {
     document_color_paths: Vec<(Path, Hsla)>,
     range_decoration_fills: Vec<(Path, Hsla)>,
     range_decoration_frames: Vec<(Path, Hsla)>,
+    line_boxes: Vec<PaintQuad>,
     text_fills: Vec<PaintQuad>,
     gutter_decorations: Vec<PaintQuad>,
     hover_definition_hitbox: Option<Hitbox>,
@@ -4517,6 +4521,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
                     .set_wrapping_indent(state.wrapping_indent, cx);
                 state.sync_font_spans(cx);
                 state.display_map.ensure_text_prepared(&state.text, cx);
+                state.sync_line_insets(cx);
             });
             if self.state.read(cx).tokens_visible() {
                 // A token too wide for the field stands alone in its row however wide it is,
@@ -4637,6 +4642,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
             state.display_map.set_tab_size(tab_size, cx);
             state.sync_font_spans(cx);
             state.display_map.ensure_text_prepared(&state.text, cx);
+            state.sync_line_insets(cx);
             M::sync_inlay_hint_widths(state, window, cx);
             state.release_interrupted_scroll();
             if cx.reduce_motion() {
@@ -4958,6 +4964,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
                 line.start_align()
             };
         }
+        state.inset_lines(&last_layout, &mut lines);
 
         let mut longest_line_width = wrap_width.unwrap_or(px(0.));
         // 1. Single line
@@ -4974,7 +4981,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
             } else {
                 lines
                     .iter()
-                    .map(|line| line.longest_width)
+                    .map(|line| line.longest_width + line.inset * 2.)
                     .max()
                     .unwrap_or(px(0.))
             };
@@ -5149,6 +5156,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
                         line.start_align()
                     };
                 }
+                state.inset_lines(&last_layout, &mut lines);
                 last_layout.lines = Rc::new(lines);
             }
         }
@@ -5207,6 +5215,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
         let hover_highlight_path = self.layout_hover_highlight(&last_layout, &mut bounds, cx);
         let document_color_paths =
             self.layout_document_colors(&document_colors, &last_layout, &bounds, cx);
+        let line_boxes = (self.state.read(cx)).layout_line_boxes(&last_layout, &bounds);
         let text_fills = self.layout_text_fills(&last_layout, &bounds, cx);
         let (range_decoration_fills, range_decoration_frames) = self.layout_range_decorations(
             &last_layout,
@@ -5436,6 +5445,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
             document_color_paths,
             range_decoration_fills,
             range_decoration_frames,
+            line_boxes,
             text_fills,
             gutter_decorations,
             indent_guides_path,
@@ -5595,6 +5605,11 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
         });
 
         let cursor_row_y = window.with_content_mask(text_mask, |window| {
+            // A box is what its lines stand on, so everything else of theirs is drawn over it.
+            for quad in &prepaint.line_boxes {
+                window.paint_quad(quad.clone());
+            }
+
             // Paint glyph backgrounds
             //
             // gpui's `paint` only draws glyphs, underlines, and strikethroughs, so decoration

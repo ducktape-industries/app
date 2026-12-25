@@ -2131,6 +2131,85 @@ fn a_code_block_body_in_a_field_lays_out_no_room(cx: &mut gpui_kit::TestAppConte
     assert!(aligned & no_trailing_room, "{carets:?}");
 }
 
+fn block_mark(range: std::ops::Range<usize>) -> wire::TextMark {
+    wire::TextMark {
+        range: range.into(),
+        mark: wire::Mark::CodeBlock {
+            language: String::new(),
+        },
+    }
+}
+
+#[gpui_kit::test]
+fn a_block_of_code_in_a_field_is_laid_out_in_from_its_box(cx: &mut gpui_kit::TestAppContext) {
+    let text = format!("```\n{}\n```\nwords", "a".repeat(40));
+    let (opened, closed) = (3, 4 + 40 + 1);
+    let marks = vec![block_mark(opened..closed)];
+    let (carets, width) = laid_out_carets(&text, marks, px(120.), cx);
+    let inset = px(design::spacing::SM as f32);
+    let words = carets[closed + 4];
+    for start in [0, opened + 1, closed] {
+        let room = carets[start].x - words.x;
+        assert!(within_half_a_pixel(room, inset), "{room:?} at {start}");
+    }
+    let code = &carets[opened + 1..closed];
+    let right = (code.iter()).fold(px(0.), |right, caret| right.max(caret.x));
+    assert!(
+        right <= width - inset,
+        "a row to {right:?} in {width:?}: {code:?}"
+    );
+    assert!(code[39].y > code[0].y, "the line breaks inside its box");
+}
+
+#[gpui_kit::test]
+fn each_block_of_code_in_a_field_has_one_box_and_an_empty_one_too(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let mut field = area(
+        "document",
+        None,
+        "```\na\nb\n```\nwords\n```\n\n```",
+        div().w(px(240.)).h(px(200.)).style().clone(),
+    );
+    if let wire::Node::Field { marks, .. } = &mut field {
+        *marks = vec![block_mark(3..8), block_mark(21..23)].into();
+    }
+    let (_tree, mut native) = mounted(field, cx);
+    let boxes = native.update(|window, cx| {
+        crate::render::draw_frame(window, cx);
+        let ground = crate::theme::hsla(crate::theme::palette(cx).surface);
+        let quads = window.painted_quads().into_iter();
+        quads
+            .filter(|quad| quad.background == ground.into())
+            .count()
+    });
+    assert_eq!(boxes, 2);
+}
+
+#[gpui_kit::test]
+fn a_field_says_who_made_each_change(cx: &mut gpui_kit::TestAppContext) {
+    use wire::ChangedBy::{Hand, History, View};
+    let (tree, mut native) = document("", cx);
+    let (events, _subscription) = emitted(&tree, &mut native);
+    native.simulate_input("mine");
+    native.run_until_parked();
+    assert_eq!(last_change(&events).by, Some(Hand));
+    let read = last_change(&events).revision;
+    put_in(&tree, &mut native, read, vec![others(0..0, "x")]);
+    assert_eq!(last_change(&events).by, Some(View));
+    for (key, text, by) in [
+        (UNDO, "x", History),
+        (REDO, "xmine", History),
+        ("backspace", "xmin", Hand),
+        (UNDO, "xmine", History),
+        ("left", "xmine", Hand),
+    ] {
+        pressed(&mut native, &[key]);
+        let change = last_change(&events);
+        assert_eq!((change.text.as_str(), change.by), (text, Some(by)), "{key}");
+    }
+}
+
 #[gpui_kit::test]
 fn a_secret_field_answers_each_caret_after_its_own_mask(cx: &mut gpui_kit::TestAppContext) {
     use gpui_kit::EntityInputHandler as _;

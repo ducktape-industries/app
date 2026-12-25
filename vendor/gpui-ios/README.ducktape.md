@@ -28,8 +28,8 @@ into UIKit's frames.
   the default keyboard, not secure. A change while the keyboard is up reloads it, and telling the same one
   again reloads nothing. What gpui's own `TextInputConfiguration` says (autocorrect, autocapitalize,
   suggestions, the Return key) stays read from there. The keyboard curls quotes and joins dashes except in a
-  secret, which takes what was typed, and its predictions wait in the suggestion bar until tapped, never
-  typed ahead into a field.
+  secret and in a field that takes no correction, such as one written code in, which take what was typed, and
+  its predictions wait in the suggestion bar until tapped, never typed ahead into a field.
   Files: `src/gpui_platform_ios.rs`, `src/ios.rs`, `src/ios/window.rs`, `src/ios/text_input.rs`,
   `tests/text_input.rs`.
   Tests: `native_protocol_smoke_test`.

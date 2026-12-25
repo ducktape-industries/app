@@ -124,6 +124,41 @@ impl InlineMetric {
     }
 }
 
+/// Whole lines laid out in from the edges of the field, as a box round them asks.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct LineInset {
+    /// From the start of the first line to the end of the last.
+    pub(crate) lines: Range<usize>,
+    /// How far in each row starts.
+    pub(crate) inset: Pixels,
+    /// How much less room than the field's each row has.
+    pub(crate) taken: Pixels,
+}
+
+impl LineInset {
+    fn after_edit(&self, edited: &Range<usize>, inserted: usize) -> Option<Self> {
+        let Range { start, end } = self.lines;
+        let moved = |offset: usize| offset - edited.end + edited.start + inserted;
+        let start = match start {
+            start if start <= edited.start => start,
+            start => moved(start.max(edited.end)),
+        };
+        let end = match end {
+            end if end >= edited.end => moved(end),
+            end => end.min(edited.start),
+        };
+        (start <= end).then(|| Self {
+            lines: start..end,
+            ..self.clone()
+        })
+    }
+}
+
+fn inset_at(insets: &[LineInset], offset: usize) -> Option<&LineInset> {
+    let ix = insets.partition_point(|inset| inset.lines.end < offset);
+    insets.get(ix).filter(|inset| inset.lines.start <= offset)
+}
+
 /// Controls how soft-wrapped continuation lines are indented.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum WrappingIndent {
@@ -670,6 +705,8 @@ pub(crate) struct TextWrapper {
     pub(crate) lines: SumTree<LineItem>,
 
     inline_metrics: Rc<[InlineMetric]>,
+    /// Sorted, disjoint.
+    line_insets: Rc<[LineInset]>,
     /// Sorted, disjoint ranges drawn in another weight or style than `font`.
     font_spans: Rc<[FontSpan]>,
     /// Exact native widths avoid reshaping the same prefix when a drag crosses wrap thresholds.
@@ -701,6 +738,7 @@ impl TextWrapper {
             tab_size: TabSize::default().tab_size,
             lines: SumTree::new(&()),
             inline_metrics: Rc::from([]),
+            line_insets: Rc::from([]),
             font_spans: Rc::from([]),
             width_measurements: Rc::default(),
             version: 0,
@@ -1152,6 +1190,7 @@ impl TextWrapper {
         f: impl FnOnce(&mut Self, &mut dyn FnMut(&str, Pixels, usize) -> MeasuredWrap) -> R,
     ) -> R {
         let metrics = self.inline_metrics.clone();
+        let insets = self.line_insets.clone();
         let spans = self.font_spans.clone();
         let measurements = self.width_measurements.clone();
         if reuse == Reuse::Nothing {
@@ -1211,7 +1250,7 @@ impl TextWrapper {
         let mut char_widths = std::mem::take(&mut self.char_widths);
         #[cfg(test)]
         let fast_non_ascii = self.fast_non_ascii;
-        let mut wrap_line = |line_str: &str, wrap_width: Pixels, line_start: usize| {
+        let mut wrap_within = |line_str: &str, wrap_width: Pixels, line_start: usize| {
             let line_end = line_start + line_str.len();
             // A piece whose range is empty, such as an inlay, may sit at either end of the line.
             let first = metrics.partition_point(|metric| metric.range.end < line_start);
@@ -1295,8 +1334,17 @@ impl TextWrapper {
             }
             measured_wrap(line_str, wrap_width, wrapping_indent, &mut scratch, cached)
         };
+        let mut wrap_line = |line_str: &str, wrap_width: Pixels, line_start: usize| {
+            let taken = inset_at(&insets, line_start).map_or(px(0.), |inset| inset.taken);
+            let mut measured = wrap_within(line_str, wrap_width - taken, line_start);
+            if taken > px(0.) {
+                measured.valid_widths = measured.valid_widths.with_room_taken(taken);
+            }
+            measured
+        };
         let result = f(self, &mut wrap_line);
         drop(wrap_line);
+        drop(wrap_within);
         scratch.release_excess();
         self.scratch = scratch;
         char_widths.release_excess();
@@ -1393,11 +1441,15 @@ impl TextWrapper {
             }
         }
         self.inline_metrics = metrics;
-        let text = self.text.clone();
-        let mut rows: Vec<usize> = affected
+        let rows = affected
             .iter()
-            .map(|r| text.offset_to_point(r.start.min(text.len())).row)
+            .map(|r| self.text.offset_to_point(r.start.min(self.text.len())).row)
             .collect();
+        self.wrap_rows_again(rows, cx);
+    }
+
+    fn wrap_rows_again(&mut self, mut rows: Vec<usize>, cx: &mut App) {
+        let text = self.text.clone();
         rows.sort_unstable();
         rows.dedup();
         let edits: Vec<(Range<usize>, Rope)> = rows
@@ -1410,6 +1462,41 @@ impl TextWrapper {
             .collect();
         // The font is unchanged, so the cached plain widths stay valid.
         self.update_wrapped_ranges(&text, &edits, Reuse::Measurements, cx);
+    }
+
+    pub(crate) fn adjust_line_insets(&mut self, range: &Range<usize>, new_len: usize) {
+        if self.line_insets.is_empty() {
+            return;
+        }
+        self.line_insets = (self.line_insets.iter())
+            .filter_map(|inset| inset.after_edit(range, new_len))
+            .collect();
+    }
+
+    /// Lays whole lines out in from the edges, and wraps the lines of each inset that changed again.
+    /// Returns whether any did.
+    pub(crate) fn set_line_insets(&mut self, insets: Rc<[LineInset]>, cx: &mut App) -> bool {
+        if self.line_insets == insets {
+            return false;
+        }
+        let old = std::mem::replace(&mut self.line_insets, insets.clone());
+        let row = |at: usize| self.text.offset_to_point(at.min(self.text.len())).row;
+        let gone = old.iter().filter(|inset| !insets.contains(inset));
+        let new = insets.iter().filter(|inset| !old.contains(inset));
+        let rows = (gone.chain(new))
+            .flat_map(|inset| row(inset.lines.start)..=row(inset.lines.end))
+            .collect();
+        self.wrap_rows_again(rows, cx);
+        true
+    }
+
+    /// The inset of the line that starts at `offset`.
+    pub(crate) fn line_inset(&self, offset: usize) -> Option<&LineInset> {
+        inset_at(&self.line_insets, offset)
+    }
+
+    pub(crate) fn has_line_insets(&self) -> bool {
+        !self.line_insets.is_empty()
     }
 
     pub(crate) fn inline_metrics(&self) -> &Rc<[InlineMetric]> {
@@ -1957,6 +2044,8 @@ pub(crate) struct LineLayout {
     /// Extra left offset applied to continuation wrapped lines, used to reserve the first line's
     /// indentation when [`WrappingIndent::Same`] is used.
     pub(crate) wrap_indent: Pixels,
+    /// How far in every visual line starts from the edge it is aligned to; see [`LineInset`].
+    pub(crate) inset: Pixels,
     pub(crate) longest_width: Pixels,
     /// The edge this line's rows are aligned to.
     pub(crate) align: TextAlign,
@@ -1976,6 +2065,7 @@ impl LineLayout {
             align: TextAlign::Left,
             wrapped_lines: SmallVec::new(),
             wrap_indent: px(0.),
+            inset: px(0.),
             whitespace_chars: Vec::new(),
             whitespace_indicators: None,
             has_background: false,
@@ -2033,9 +2123,9 @@ impl LineLayout {
             .map_or(px(0.), |line| line.width);
         indent
             + match self.align {
-                TextAlign::Left => px(0.),
-                TextAlign::Center => (content_width - width).half().max(px(0.)),
-                TextAlign::Right => (content_width - width).max(px(0.)),
+                TextAlign::Left => self.inset,
+                TextAlign::Center => (content_width - width).half().max(self.inset),
+                TextAlign::Right => (content_width - width - self.inset).max(self.inset),
             }
     }
 
@@ -2264,7 +2354,10 @@ impl LineLayout {
             .map(|(ix, line)| line.width + self.line_indent(ix))
             .max()
             .unwrap_or(self.longest_width);
-        size(width, self.wrapped_lines.len() * line_height)
+        size(
+            width + self.inset * 2.,
+            self.wrapped_lines.len() * line_height,
+        )
     }
 
     /// Paint only the glyph background quads of this line.

@@ -56,6 +56,14 @@ impl WidthRange {
         self.maximum = self.maximum.min(other.maximum);
     }
 
+    /// The widths of a field that leave a row a width in these, `taken` less than its own.
+    pub(super) fn with_room_taken(self, taken: Pixels) -> Self {
+        Self {
+            minimum: px(f32::from(self.minimum + taken).next_up()),
+            maximum: px(f32::from(self.maximum + taken).next_down()),
+        }
+    }
+
     /// NaN and threshold boundaries fail closed, allowing the original measurer to decide.
     pub(super) fn contains(self, width: Pixels) -> bool {
         width >= self.minimum && width < self.maximum

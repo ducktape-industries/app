@@ -74,6 +74,33 @@ fn span(range: std::ops::Range<usize>, capture: &str) -> Span {
 }
 
 #[gpui_kit::test]
+fn each_block_of_code_in_a_field_is_read_in_the_language_it_names(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    let text = "```rust\nfn a\n```\n```sh\nls\n```\n```\nls\n```";
+    let block = |range: std::ops::Range<usize>, language: &str| wire::TextMark {
+        range: range.into(),
+        mark: wire::Mark::CodeBlock {
+            language: language.into(),
+        },
+    };
+    let mut field = area("draft", None, text, div().w(px(200.)).style().clone());
+    if let wire::Node::Field { marks, .. } = &mut field {
+        *marks = vec![block(7..13, "rust"), block(22..26, "sh"), block(33..37, "")].into();
+    }
+    let (reader, _, asked) = reading(vec![span(1..3, "keyword")]);
+    let (_tree, _native) = drawn(ViewTree::new(field).with_code(reader), cx);
+    assert_eq!(
+        *asked.lock().unwrap(),
+        [
+            ("rust".into(), "\nfn a\n".into()),
+            ("sh".into(), "\nls\n".into())
+        ]
+    );
+}
+
+#[gpui_kit::test]
 fn a_fence_is_read_once_in_its_language_and_drawn_in_its_colours(
     cx: &mut gpui_kit::TestAppContext,
 ) {

@@ -479,6 +479,7 @@ pub struct InputBaseState<M: InputModeKind> {
     /// What an edit in progress put in, where it is somebody else's. See [`Self::take_in`].
     pub(super) taken_in: Option<Vec<TakenIn>>,
     pub(super) replaying_history: bool,
+    history_replays: u64,
     pub(super) validated_token_edit: bool,
     pub(super) document_revision: u64,
     /// The document and decorations revisions, and whether masked, that soft wrap's font
@@ -1134,6 +1135,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             pending_token: None,
             taken_in: None,
             replaying_history: false,
+            history_replays: 0,
             validated_token_edit: false,
             document_revision: 0,
             font_spans_key: None,
@@ -4199,6 +4201,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             cx.propagate();
             return;
         };
+        self.history_replays += 1;
         let token_aware = self.inline_tokens.is_some()
             || replay
                 .changes
@@ -4598,6 +4601,11 @@ impl<M: InputModeKind> InputBaseState<M> {
     /// Laid-out line height; `None` before first layout.
     pub fn line_height(&self) -> Option<gpui::Pixels> {
         self.last_layout.as_ref().map(|l| l.line_height)
+    }
+
+    /// How many undos and redos have replayed the history, which tells a change they made from one typed.
+    pub fn history_replays(&self) -> u64 {
+        self.history_replays
     }
 
     /// Returns the active selection as a byte range into the text.

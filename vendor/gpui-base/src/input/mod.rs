@@ -58,6 +58,8 @@ mod language;
 pub mod language_config;
 #[path = "base/layout.rs"]
 mod layout;
+#[path = "base/line_box.rs"]
+mod line_box;
 #[path = "editor/line_decorations.rs"]
 mod line_decorations;
 #[path = "base/long_lines.rs"]
@@ -107,7 +109,7 @@ pub use base::{InputBase, InputContextMenuCapabilities, InputStyles};
 pub use blink_cursor::CursorBlink;
 pub use cursor::Selection;
 pub use decorations::{
-    GutterDecoration, GutterDecorationCollection, OverviewRulerDecoration,
+    GutterDecoration, GutterDecorationCollection, LineBox, OverviewRulerDecoration,
     OverviewRulerDecorationCollection, OverviewRulerLane, RangeDecoration,
     RangeDecorationCollection, RangeDecorationStyle, TextDecoration, TextDecorationCollection,
     TextFill,

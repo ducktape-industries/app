@@ -205,6 +205,7 @@ fn assert_cold(cached: &TextWrapper, cx: &mut App) {
     cold.wrapping_indent = cached.wrapping_indent;
     cold.tab_size = cached.tab_size;
     cold.inline_metrics = cached.inline_metrics.clone();
+    cold.line_insets = cached.line_insets.clone();
     cold.update(&cached.text, &(0..0), &cached.text, cx);
     assert_eq!(rows(cached), rows(&cold));
 }
@@ -1131,5 +1132,46 @@ fn a_row_holds_its_pieces_within_its_width(cx: &mut TestAppContext) {
             }
             assert_eq!(laid, pieces.len(), "each piece lies on one row of {rows:?}");
         }
+    });
+}
+
+/// Lines laid out in from the edges break as in a field that much narrower, at every width, through an
+/// edit among them and once nothing holds them in.
+#[gpui::test]
+fn lines_laid_out_in_from_the_edges_break_as_in_a_narrower_field(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        let text = Rope::from(
+            "words of a plain line\nwords of a held line\n\nlet held = 한글 + office;\nmore plain words",
+        );
+        let held = text.line_start_offset(1)..text.line_end_offset(3);
+        let inset = super::super::LineInset {
+            lines: held.clone(),
+            inset: px(8.),
+            taken: px(12.),
+        };
+        let mut wrapper = TextWrapper::new(font("Arial"), px(14.), Some(px(300.)));
+        wrapper.update(&text, &(0..0), &text, cx);
+        assert!(wrapper.set_line_insets(std::rc::Rc::from([inset]), cx));
+        let mut narrow = TextWrapper::new(font("Arial"), px(14.), None);
+        narrow.update(&text, &(0..0), &text, cx);
+        for width in (60..200).map(|width| px(width as f32)) {
+            wrapper.set_wrap_width(Some(width), cx);
+            narrow.set_wrap_width(Some(width - px(12.)), cx);
+            assert_cold(&wrapper, cx);
+            assert_eq!(rows(&wrapper)[1..=3], rows(&narrow)[1..=3], "{width:?}");
+        }
+
+        let mut edited = text.clone();
+        let typed = "typed among them\nand on";
+        edited.replace(held.end..held.end, typed);
+        wrapper.adjust_line_insets(&(held.end..held.end), typed.len());
+        let typed = Rope::from(typed);
+        wrapper.update(&edited, &(held.end..held.end), &typed, cx);
+        assert_cold(&wrapper, cx);
+        assert!(wrapper.line_inset(edited.line_start_offset(4)).is_some());
+        assert!(wrapper.line_inset(edited.line_start_offset(5)).is_none());
+
+        wrapper.set_line_insets(std::rc::Rc::from([]), cx);
+        assert_cold(&wrapper, cx);
     });
 }

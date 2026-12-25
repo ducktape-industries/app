@@ -175,6 +175,22 @@ Published sources and the Apache-2.0 license retained.
   `crates/host/src/render/tests/inputs.rs`: `undo_takes_back_what_the_writer_wrote_and_leaves_what_others_did`,
   `a_selection_keeps_its_words_as_others_write_around_and_inside_it`,
   `a_mention_others_wrote_is_one_span_and_no_step_of_the_writers`.
+- **An undo tells itself from typing.** The published field says that its text changed and not why, and an
+  undone deletion reads as typing does. `InputBaseState::history_replays` counts the undos and redos, so its
+  owner tells one from what was typed.
+  Files: `src/input/base/state.rs`.
+  Tests: `crates/host/src/render/tests/inputs.rs`: `a_field_says_who_made_each_change`.
+- **A decoration may box whole lines.** The published `TextDecoration` colours a range and fills the rows it
+  covers. `with_line_box` lays one box round every line the range touches, its ends included, as wide as the
+  text's column: the lines are laid out in from its edges and break inside it (`LineInset`), and it is drawn
+  under everything else of theirs. Of two boxes that share a line the first stands.
+  Files: `src/input/mod.rs`, `src/input/editor/decorations.rs`, `src/input/base/line_box.rs`,
+  `src/input/base/element.rs`, `src/input/editor/display_map/text_wrapper.rs`,
+  `src/input/editor/display_map/text_wrapper/wrap_width.rs`, `src/input/editor/display_map/wrap_map.rs`,
+  `src/input/editor/display_map/display_map.rs`.
+  Tests: `lines_laid_out_in_from_the_edges_break_as_in_a_narrower_field`,
+  `crates/host/src/render/tests/inputs.rs`: `a_block_of_code_in_a_field_is_laid_out_in_from_its_box`,
+  `each_block_of_code_in_a_field_has_one_box_and_an_empty_one_too`.
 - **A caret blinks as a part of the window.** The published `CursorBlink::blinking` tells its input twice a
   second from a timer, so a window with a caret in it re-rendered and laid out the view around the field for as
   long as it stood there. With `played_by_window` each caret is a `part` (`vendor/gpui` README, A part of the

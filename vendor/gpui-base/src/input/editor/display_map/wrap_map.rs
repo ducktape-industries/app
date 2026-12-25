@@ -11,7 +11,7 @@ use ropey::Rope;
 
 use super::fold_map::FoldMap;
 use super::text_wrapper::{
-    FontSpan, InlineMetric, LineItem, TextWrapper, WrapDisplayPoint, WrappingIndent,
+    FontSpan, InlineMetric, LineInset, LineItem, TextWrapper, WrapDisplayPoint, WrappingIndent,
 };
 use super::{BufferPoint, WrapPoint};
 use crate::input::RopeExt;
@@ -110,6 +110,7 @@ impl WrapMap {
         cx: &mut App,
     ) {
         self.wrapper.adjust_inline_metrics(range, new_text.len());
+        self.wrapper.adjust_line_insets(range, new_text.len());
         self.wrapper.adjust_font_spans(range, new_text.len());
         // Before the first layout the font is still the window default; layout shapes it all.
         if !self.wrapper.is_prepared() {
@@ -128,6 +129,9 @@ impl WrapMap {
         cx: &mut App,
     ) {
         self.wrapper.adjust_inline_metrics_batch(edits);
+        for (range, new_len) in edits.iter().rev() {
+            self.wrapper.adjust_line_insets(range, *new_len);
+        }
         self.wrapper.adjust_font_spans_batch(edits);
         // Before the first layout the font is still the window default; layout shapes it all.
         if !self.wrapper.is_prepared() {
@@ -144,6 +148,14 @@ impl WrapMap {
         cx: &mut App,
     ) {
         self.wrapper.set_inline_metrics(metrics, cx);
+    }
+
+    pub(super) fn set_line_insets(
+        &mut self,
+        insets: std::rc::Rc<[LineInset]>,
+        cx: &mut App,
+    ) -> bool {
+        self.wrapper.set_line_insets(insets, cx)
     }
 
     pub(super) fn set_font_spans(&mut self, spans: std::rc::Rc<[FontSpan]>, cx: &mut App) {
