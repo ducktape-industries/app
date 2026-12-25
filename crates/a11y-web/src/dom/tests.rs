@@ -18,6 +18,7 @@ struct Desk {
     on: On,
     asked: Asked,
     types: Rc<Cell<usize>>,
+    written: Rc<Cell<usize>>,
 }
 
 /// What the page holds without a reader.
@@ -46,6 +47,8 @@ impl Desk {
         let field: HtmlTextAreaElement = field.dyn_into().unwrap();
         let (asked, types) = (Asked::default(), Rc::new(Cell::new(0)));
         let (asks, typed) = (asked.clone(), types.clone());
+        let written = Rc::new(Cell::new(0));
+        let writes = written.clone();
         let overlay = overlay(&canvas).unwrap();
         let adapter = Adapter::new(
             &overlay,
@@ -53,6 +56,7 @@ impl Desk {
             &field,
             move |request| asks.borrow_mut().push(request),
             move || typed.set(typed.get() + 1),
+            move || writes.set(writes.get() + 1),
         );
         Self {
             adapter: adapter.unwrap(),
@@ -63,6 +67,7 @@ impl Desk {
             },
             asked,
             types,
+            written,
         }
     }
 
@@ -250,6 +255,47 @@ fn the_focus_of_the_page_is_gpuis() {
 }
 
 #[wasm_bindgen_test]
+fn the_keys_come_anew_to_each_field_typed_in() {
+    let desk = Desk::new();
+    let came = Rc::new(Cell::new(0));
+    let comes = came.clone();
+    let hear = Closure::<dyn FnMut()>::new(move || comes.set(comes.get() + 1));
+    let heard = hear.as_ref().unchecked_ref();
+    (desk.on.field)
+        .add_event_listener_with_callback("focus", heard)
+        .unwrap();
+    let field = |label, words| {
+        let mut field = named(Role::TextInput, label);
+        field.set_value(words);
+        field
+    };
+    let form = |name, city| vec![(2, field("Name", name)), (3, field("City", city))];
+    let tell = |name, city, focus| {
+        desk.tell(form(name, city), focus);
+        assert_eq!(desk.focused(), FIELD);
+        (came.get(), desk.written.get())
+    };
+    assert_eq!(tell("Kim", "", 2), (1, 1));
+    assert_eq!(tell("Kim", "Seoul", 2), (1, 1), "of another field");
+    assert_eq!(tell("Kim", "", 3), (2, 2), "a reader is told of each");
+    assert_eq!(desk.asked(), [], "gpui moved it");
+    assert_eq!(tell("Kim", "Seoul", 3), (2, 3));
+    assert_eq!(tell("Kim", "", 3), (2, 4), "sent, and the field is empty");
+}
+
+#[wasm_bindgen_test]
+fn the_hidden_field_says_what_it_is_as_the_keys_come() {
+    let desk = Desk::new();
+    desk.tell(vec![(3, named(Role::TextInput, "Name"))], 1);
+    let says = |attribute| desk.on.field.get_attribute(attribute);
+    assert_eq!(says("aria-hidden").as_deref(), Some("true"));
+    desk.element("ax-3-face").click();
+    desk.on.field.focus().unwrap();
+    assert_eq!(says("aria-hidden"), None, "or Chromium hides it no more");
+    assert_eq!(says("aria-label").as_deref(), Some("Name"));
+}
+
+#[wasm_bindgen_test]
 fn the_focus_gpui_moved_asks_nothing() {
     let desk = Desk::new();
     let mut send = button("Send");
@@ -302,6 +348,27 @@ async fn the_keys_come_to_what_is_put_there_a_frame_later() {
     assert_eq!(desk.focused(), "ax-2", "the other is not there yet");
     next_frame().await;
     assert_eq!(desk.focused(), "ax-4");
+}
+
+#[wasm_bindgen_test]
+fn a_dialog_that_closes_leaves_a_reader_where_it_was_opened() {
+    let desk = Desk::new();
+    let mut message = named(Role::Group, "Kim: Hello");
+    message.push_custom_action(CustomAction {
+        id: 7,
+        description: "Message actions".into(),
+    });
+    let mut dialog = named(Role::Dialog, "Message actions");
+    dialog.set_modal();
+    let room = || vec![(4, message.clone())];
+    desk.tell(room(), 1);
+    press(&desk.element("ax-4-do7"), "touch", 0.5);
+    desk.tell(vec![(4, message.clone()), (9, dialog)], 9);
+    assert_eq!(desk.focused(), "ax-9");
+    desk.asked();
+    desk.tell(room(), 1);
+    assert_eq!(desk.focused(), "ax-4-do7", "gpui's focus is nowhere");
+    assert_eq!(desk.asked(), [], "and stays there");
 }
 
 #[wasm_bindgen_test]

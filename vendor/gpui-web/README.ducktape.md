@@ -53,9 +53,10 @@ Published sources and the Apache-2.0 license retained.
   canvas. The canvas's listeners hear those elements as well, since a pointer that comes down on one is the canvas's,
   and a `touchend` on either is prevented, since a reader's press on an iPhone sends a click after it.
   `WebPlatform::screen_reader` turns it on, for a browser never says that a reader is there, and names the hidden
-  field while it is off. The crate is no longer one to publish, since it names one of ours by its path. The wiring
-  here has no test, as the drop above has none.
+  field while it is off. That field gets its words again whenever the adapter says that others are typed in, and not
+  after a key or a pointer alone. The crate is no longer one to publish, since it names one of ours by its path. The
+  wiring here has no test, as the drop above has none.
   Files: `Cargo.toml`, `src/a11y.rs`, `src/events.rs`, `src/gpui_platform_web.rs`, `src/ime_mirror.rs`,
   `src/platform.rs`, `src/window.rs`.
   Tests: `crates/a11y-web/src/dom/tests.rs`, `a_press_is_the_readers_or_the_canvass_and_never_both`,
-  `the_focus_of_the_page_is_gpuis`.
+  `the_focus_of_the_page_is_gpuis`, `the_keys_come_anew_to_each_field_typed_in`.

@@ -133,6 +133,22 @@ pub(crate) fn told(node: &Node) -> Told {
     }
 }
 
+pub(crate) fn is_called_by_what_it_holds(role: &str) -> bool {
+    matches!(
+        role,
+        "link"
+            | "menuitem"
+            | "treeitem"
+            | "row"
+            | "cell"
+            | "gridcell"
+            | "rowheader"
+            | "columnheader"
+            | "heading"
+            | "tooltip"
+    )
+}
+
 pub(crate) fn states(node: &Node, role: &str, of: Option<usize>) -> Attributes {
     let mut said = Attributes::new();
     let mut say = |attribute, value: Option<String>| {

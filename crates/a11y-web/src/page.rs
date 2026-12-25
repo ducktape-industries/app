@@ -8,7 +8,7 @@ use accesskit::{
     TreeUpdate,
 };
 
-use crate::aria::{Attributes, Told, states, told};
+use crate::aria::{Attributes, Told, is_called_by_what_it_holds, states, told};
 
 /// The element of a node, or one of those that stand for a part of it.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -95,6 +95,7 @@ pub struct Changes {
     pub now: Vec<Edit>,
     pub next_frame: Vec<Edit>,
     pub announce: Option<String>,
+    pub typed_words_are_others: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -129,6 +130,7 @@ pub struct Page {
     focus: Option<NodeId>,
     takes_text: bool,
     typed_field: Option<NodeId>,
+    typed_words: Option<(NodeId, String)>,
     pressed_field: Option<NodeId>,
     lists_whose_rows_open: HashSet<NodeId>,
     rows_that_open: HashSet<NodeId>,
@@ -140,6 +142,8 @@ pub struct Page {
     modals: HashSet<NodeId>,
     modal: Option<NodeId>,
     around_the_modal: Vec<NodeId>,
+    pressed: Option<Key>,
+    is_back_on_what_was_pressed: bool,
     scale: f64,
     shown: HashMap<Key, Shown>,
     holders: HashMap<Key, Key>,
@@ -177,10 +181,15 @@ impl Page {
         stale.extend(self.focus);
         stale.extend(self.find_the_typed_field());
         stale.extend(self.find_the_modal());
+        let gpui_has_a_focus = self.focus.is_some() && self.focus != self.root;
+        if gpui_has_a_focus {
+            self.is_back_on_what_was_pressed = false;
+        }
         let came = self.find_what_came();
         stale.extend(self.find_the_quiet(&came));
         let mut changes = self.write_elements(stale, first);
         changes.announce = self.what_the_page_speaks(came).filter(|_| !first);
+        changes.typed_words_are_others = self.has_other_typed_words();
         changes
     }
 
@@ -356,6 +365,7 @@ impl Page {
             return Vec::new();
         }
         self.modal = modal;
+        self.is_back_on_what_was_pressed = modal.is_none();
         let was_around = std::mem::replace(&mut self.around_the_modal, around);
         let around = was_around.iter().chain(&self.around_the_modal);
         around.flat_map(|around| self.children(*around)).collect()
@@ -411,6 +421,21 @@ impl Page {
         self.takes_text || self.typed_field.is_some()
     }
 
+    pub fn typed_field(&self) -> Option<NodeId> {
+        self.typed_field
+    }
+
+    fn has_other_typed_words(&mut self) -> bool {
+        let typed = self.typed_field.and_then(|id| Some((id, self.node(id)?)));
+        let now = typed.map(|(id, node)| (id, node.value().unwrap_or_default()));
+        let before = self.typed_words.as_ref();
+        if now == before.map(|(id, words)| (*id, words.as_str())) {
+            return false;
+        }
+        self.typed_words = now.map(|(id, words)| (id, words.to_owned()));
+        true
+    }
+
     fn find_the_typed_field(&mut self) -> impl Iterator<Item = NodeId> + use<> {
         let is_field = |id: &NodeId| matches!(self.told(*id), Told::Field(_));
         let had = self.typed_field;
@@ -446,7 +471,10 @@ impl Page {
     }
 
     pub fn element_with_the_focus(&self) -> Option<Key> {
-        let focus = self.focus.filter(|focus| Some(*focus) != self.root)?;
+        let focus = self.focus.filter(|focus| Some(*focus) != self.root);
+        let Some(focus) = focus else {
+            return self.pressed.filter(|_| self.is_back_on_what_was_pressed);
+        };
         std::iter::once(focus)
             .chain(self.around(focus))
             .take_while(|id| Some(*id) != self.root)
@@ -457,6 +485,13 @@ impl Page {
                     .into_iter()
                     .find(|key| self.shown.contains_key(key))
             })
+    }
+
+    pub fn keep_what_was_pressed(&mut self, key: Key) {
+        let is_typed_in = matches!(self.told(key.node), Told::Field(_));
+        if self.modal.is_none() {
+            self.pressed = (!is_typed_in).then_some(key);
+        }
     }
 
     pub fn asked_by_a_press(&self, key: Key) -> Option<ActionRequest> {
@@ -599,6 +634,10 @@ impl Page {
         let Some(shown) = self.shown.remove(&key) else {
             return;
         };
+        if self.pressed == Some(key) {
+            self.pressed = None;
+            self.is_back_on_what_was_pressed = false;
+        }
         for (child, _) in shown.holds {
             if self.holders.get(&child) == Some(&key) {
                 self.drop_element(child, edits);
@@ -799,6 +838,9 @@ impl Page {
         let children = self.children(id);
         let has_the_keys = self.focus == Some(id);
         let is_only_words = children.is_empty() && reads_its_words;
+        if self.a_button_would_name_it(id, role) {
+            attributes.insert("aria-label", self.name_without_its_buttons(id));
+        }
         if is_only_words {
             return Shown {
                 attributes,
@@ -851,6 +893,21 @@ impl Page {
         let said = |id: NodeId| self.node(id)?.size_of_set();
         let holds_it = |id: &NodeId| holds_a_set(self.told(*id));
         said(id).or_else(|| said(self.around(id).find(holds_it)?))
+    }
+
+    fn a_button_would_name_it(&self, id: NodeId, role: &str) -> bool {
+        let is_a_control = |id: &NodeId| matches!(self.told(*id), Told::Whole(_) | Told::Field(_));
+        let offers = |node: &Node| !node.custom_actions().is_empty();
+        let holds_one = || self.pressable_inside(id).iter().any(is_a_control);
+        is_called_by_what_it_holds(role) && (self.node(id).is_some_and(offers) || holds_one())
+    }
+
+    fn name_without_its_buttons(&self, id: NodeId) -> String {
+        let said = self.words_of(id);
+        match said.is_empty() {
+            true => self.texts_inside(id).join(" "),
+            false => said,
+        }
     }
 
     fn only_repeats_its_words(&self, id: NodeId, said: &str) -> bool {

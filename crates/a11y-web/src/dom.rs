@@ -8,7 +8,7 @@ use std::{
     rc::{Rc, Weak},
 };
 
-use accesskit::{ActionRequest, TreeUpdate};
+use accesskit::{ActionRequest, NodeId, TreeUpdate};
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 use web_sys::{
     Element, Event, EventTarget, FocusOptions, HtmlElement, MouseEvent, Node, PointerEvent,
@@ -31,6 +31,7 @@ struct Held {
     canvas: Element,
     typing_field: HtmlElement,
     typing_field_says: RefCell<Vec<&'static str>>,
+    typed_field: Cell<Option<NodeId>>,
     root: HtmlElement,
     announcer: HtmlElement,
     page: RefCell<Page>,
@@ -43,6 +44,7 @@ struct Held {
     awaited_frame: Cell<Option<i32>>,
     ask: Box<dyn Fn(ActionRequest)>,
     open_keyboard: Box<dyn Fn()>,
+    write_the_typed_words: Box<dyn Fn()>,
 }
 
 pub fn overlay(canvas: &Element) -> Result<HtmlElement, JsValue> {
@@ -88,6 +90,7 @@ impl Adapter {
         field: &HtmlElement,
         ask: impl Fn(ActionRequest) + 'static,
         open_keyboard: impl Fn() + 'static,
+        write_the_typed_words: impl Fn() + 'static,
     ) -> Result<Self, JsValue> {
         let window = web_sys::window().ok_or("no window")?;
         let document = window.document().ok_or("no document")?;
@@ -104,6 +107,7 @@ impl Adapter {
             canvas: canvas.clone(),
             typing_field: field.clone(),
             typing_field_says: RefCell::default(),
+            typed_field: Cell::default(),
             root,
             announcer,
             page: RefCell::default(),
@@ -116,6 +120,7 @@ impl Adapter {
             awaited_frame: Cell::default(),
             ask: Box::new(ask),
             open_keyboard: Box::new(open_keyboard),
+            write_the_typed_words: Box::new(write_the_typed_words),
         });
         let of = Rc::downgrade(&held);
         let frame = move || {
@@ -134,12 +139,18 @@ impl Adapter {
             ("focusin", Held::focused),
             ("scroll", Held::scrolled),
         ];
+        let on_the_field = Listener::new(
+            &held.typing_field,
+            "focus",
+            Rc::downgrade(&held),
+            Held::typed_in,
+        );
         let heard = heard.map(|(event, hear)| {
             let of = Rc::downgrade(&held);
             Listener::new(&held.root, event, of, hear)
         });
         Ok(Self {
-            _heard: heard.into_iter().collect::<Result<_, _>>()?,
+            _heard: (heard.into_iter().chain([on_the_field])).collect::<Result<_, _>>()?,
             held,
         })
     }
@@ -171,6 +182,9 @@ impl Adapter {
         if !changes.next_frame.is_empty() {
             held.next_frames_edits.replace(changes.next_frame);
             held.wait_for_a_frame()?;
+        }
+        if changes.typed_words_are_others {
+            (held.write_the_typed_words)();
         }
         self.focus()
     }
@@ -307,7 +321,9 @@ impl Held {
     fn focus(&self) -> Result<(), JsValue> {
         let page = self.page.borrow();
         let field = page.typed_fields_attributes();
+        let typed = page.typed_field();
         let takes_text = page.takes_text();
+        let is_for_another = typed.is_some() && typed != self.typed_field.get();
         if takes_text {
             self.call_the_typing_field(field.unwrap_or_default())?;
         }
@@ -330,7 +346,8 @@ impl Held {
                     .body()
                     .is_some_and(|body| body.is_same_node(Some(has)))
         });
-        let moves = is_ours && !has.is_some_and(|has| on.is_same_node(Some(&has)));
+        let is_there = has.is_some_and(|has| on.is_same_node(Some(&has)));
+        let moves = is_ours && (!is_there || is_for_another);
         if moves {
             let takes_no_focus_yet = !takes_text && !on.has_attribute("tabindex");
             if takes_no_focus_yet {
@@ -341,7 +358,11 @@ impl Held {
             let on = on.clone();
             drop((elements, page));
             self.moves_the_focus_itself.set(true);
-            let moved = on.focus_with_options(&options);
+            let left = match is_there {
+                true => on.blur(),
+                false => Ok(()),
+            };
+            let moved = left.and_then(|()| on.focus_with_options(&options));
             self.moves_the_focus_itself.set(false);
             moved?;
         }
@@ -420,6 +441,7 @@ impl Held {
             return;
         };
         let pressed = asked.target_node;
+        self.page.borrow_mut().keep_what_was_pressed(key);
         let changes = (self.page.borrow_mut()).expect_the_keys_in_a_pressed_field(pressed);
         if let Some(changes) = changes {
             log_a_refusal(self.write(changes.now));
@@ -440,6 +462,13 @@ impl Held {
             Some(asked) => (self.ask)(asked),
             None => log_a_refusal(self.focus()),
         }
+    }
+
+    fn typed_in(&self, _: Event) {
+        let page = self.page.borrow();
+        self.typed_field.set(page.typed_field());
+        let says = page.typed_fields_attributes().unwrap_or_default();
+        log_a_refusal(self.call_the_typing_field(says));
     }
 
     fn scrolled(&self, event: Event) {

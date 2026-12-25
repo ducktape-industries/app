@@ -8,6 +8,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 use wasm_bindgen::JsValue;
 
+use crate::ime_mirror::ImeMirror;
 use crate::window::WebWindowInner;
 
 const LABEL: &str = "aria-label";
@@ -117,8 +118,23 @@ impl WebWindowInner {
                 }
             }
         };
-        let field = self.ime_mirror.element();
-        match Adapter::new(&self.a11y.overlay, &self.canvas, field, act, type_in) {
+        let write_the_typed_words = {
+            let this = Rc::downgrade(self);
+            move || {
+                if let Some(this) = this.upgrade() {
+                    ImeMirror::schedule_sync(&this);
+                }
+            }
+        };
+        let adapter = Adapter::new(
+            &self.a11y.overlay,
+            &self.canvas,
+            self.ime_mirror.element(),
+            act,
+            type_in,
+            write_the_typed_words,
+        );
+        match adapter {
             Ok(adapter) => self.a11y.adapter.replace(Some(adapter)),
             Err(error) => {
                 log::error!("the page for screen readers: {error:?}");

@@ -42,6 +42,11 @@ impl Told {
         self.set(|node| node.set_label(label))
     }
 
+    fn offers(self, id: i32, action: &str) -> Self {
+        let description = action.into();
+        self.set(|node| node.push_custom_action(CustomAction { id, description }))
+    }
+
     fn at(self, [x0, y0, x1, y1]: [f64; 4]) -> Self {
         self.set(|node| node.set_bounds(Rect { x0, y0, x1, y1 }))
     }
@@ -390,6 +395,22 @@ fn field(id: u64, label: &str, value: &str) -> Told {
 }
 
 #[test]
+fn the_words_typed_in_are_others_with_the_field_or_with_its_text() {
+    let form = |name, city| window([field(10, "Name", name), field(20, "City", city)]);
+    let mut held = Held::of(form("", ""));
+    let mut are_others =
+        |name, city, focus| held.told(form(name, city), focus).typed_words_are_others;
+    assert!(are_others("", "", 10), "the keys came to a field");
+    assert!(!are_others("", "", 10));
+    assert!(!are_others("", "Seoul", 10), "of a field not typed in");
+    assert!(are_others("Kim", "Seoul", 10));
+    assert!(are_others("Kim", "Seoul", 20), "the keys came to another");
+    assert!(are_others("Kim", "", 20), "sent, and the field is empty");
+    assert!(are_others("Kim", "", ROOT), "the keys left it");
+    assert!(!are_others("Lee", "Busan", ROOT));
+}
+
+#[test]
 fn what_has_the_keys_stands_in_for_the_field_typed_in() {
     let form = || window([field(10, "Name", "Kim"), field(20, "City", "Seoul")]);
     let mut held = Held::of(form());
@@ -556,6 +577,54 @@ fn live(held: &Held, id: u64) -> [Option<&str>; 2] {
 fn behind_a_dialog(holds: impl IntoIterator<Item = Told>, is_covered: bool) -> Told {
     let dialog = node(20, Role::Dialog).set(Node::set_modal);
     window(holds.into_iter().chain(is_covered.then_some(dialog)))
+}
+
+#[test]
+fn the_focus_is_back_on_what_was_pressed_for_a_dialog() {
+    let message = || {
+        node(10, Role::Group)
+            .named("Kim: Hello")
+            .offers(7, "Message actions")
+    };
+    let room = |is_covered| behind_a_dialog([message(), button(11, "Send")], is_covered);
+    let elsewhere = || window([button(11, "Send")]);
+    let more = Key::of(NodeId(10), Part::Action(7));
+    let [dialog, send] = [20, 11].map(|id| Key::whole(NodeId(id)));
+    let mut held = Held::of(room(false));
+    let focus = |held: &Held| held.page.element_with_the_focus();
+    held.page.keep_what_was_pressed(more);
+    assert_eq!(focus(&held), None, "nothing opened");
+    held.told(room(true), 20);
+    assert_eq!(focus(&held), Some(dialog));
+    held.page.keep_what_was_pressed(dialog);
+    held.told(room(false), ROOT);
+    assert_eq!(focus(&held), Some(more));
+    held.told(room(true), 20);
+    held.told(room(false), ROOT);
+    assert_eq!(focus(&held), Some(more), "no press opened the second");
+    held.told(room(true), ROOT);
+    assert_eq!(
+        focus(&held),
+        None,
+        "it is behind a dialog without the focus"
+    );
+    held.told(room(false), 11);
+    assert_eq!(focus(&held), Some(send), "gpui moved it");
+    held.told(room(false), ROOT);
+    assert_eq!(focus(&held), None, "and took it away");
+
+    held.told(room(true), 20);
+    held.told(room(false), ROOT);
+    held.page.keep_what_was_pressed(send);
+    assert_eq!(focus(&held), Some(send), "it was pressed since");
+    held.page.keep_what_was_pressed(more);
+    held.told(elsewhere(), ROOT);
+    assert_eq!(focus(&held), None, "it is gone");
+    held.told(room(false), ROOT);
+    assert_eq!(focus(&held), None, "and comes again on a later screen");
+    held.told(room(true), 20);
+    held.told(room(false), ROOT);
+    assert_eq!(focus(&held), None, "where nothing was pressed yet");
 }
 
 #[test]
@@ -822,14 +891,7 @@ dialog \"Delete?\" owns=ax-spoken
 
 #[test]
 fn what_only_a_reader_is_offered_is_a_button_after_it() {
-    let offers = |told: Told| {
-        told.set(|node| {
-            node.push_custom_action(CustomAction {
-                id: 7,
-                description: "Message actions".into(),
-            })
-        })
-    };
+    let offers = |told: Told| told.offers(7, "Message actions");
     let row = |id| offers(node(id, Role::Group).named("Kim: Hello"));
     let drawn = row(10).with([text(11, "Kim"), text(12, "Hello")]);
     let told = "\
@@ -850,15 +912,46 @@ button \"Message actions\"
     let data = Some(ActionData::CustomAction(7));
     assert_eq!(asked, request(NodeId(20), Action::CustomAction, data));
 
-    let more = CustomAction {
-        id: 8,
-        description: "Reply".into(),
-    };
-    let both = row(20).set(|node| node.push_custom_action(more));
-    held.told(window([both]), ROOT);
+    held.told(window([row(20).offers(8, "Reply")]), ROOT);
     let place = |action| held.elements[&Key::of(NodeId(20), Part::Action(action))].place;
     let lefts = [7, 8].map(|action| place(action).map(|place| place.left));
     assert_eq!(lefts, [Some(0.), Some(1.)], "a finger tells them apart");
+}
+
+#[test]
+fn nothing_is_called_by_a_button_in_it() {
+    let row = node(11, Role::TreeItem).named("#founders");
+    let rooms = node(10, Role::Tree).with([row.offers(7, "Move up").offers(8, "Move down")]);
+    let title = node(20, Role::Heading)
+        .named("Plans")
+        .with([text(21, "Plans")])
+        .offers(7, "Copy link");
+    let run = node(32, Role::TextRun).set(|run| run.set_value("Untitled"));
+    let written = node(30, Role::Heading).with([
+        field(31, "Title", "Untitled").with([run]),
+        button(33, "Comment on Title"),
+    ]);
+    let link = node(41, Role::Link)
+        .named("Kim")
+        .set(|link| link.add_action(Action::Click));
+    let linked = node(40, Role::Heading).with([text(42, "From"), link]);
+    let told = "\
+tree
+  treeitem \"#founders\"
+    #founders
+    button \"Move up\"
+    button \"Move down\"
+heading \"Plans\"
+  Plans
+  button \"Copy link\"
+heading \"Untitled\"
+  textbox \"Title\" Untitled
+  button \"Comment on Title\"
+heading
+  From
+  link Kim
+";
+    assert_eq!(read(window([rooms, title, written, linked])), told);
 }
 
 #[test]

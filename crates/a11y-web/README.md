@@ -15,7 +15,7 @@ A browser never tells a page that a reader is there, and keeping the page costs 
 A node is an element, and what stands in it stands in that element. These are the exceptions, each because of how ARIA or a browser tells of a role:
 
 - **A control is one thing.** ARIA reads a button, a tab, a row of a list, a switch and their like by name and tells of nothing in them. So such a node is an element with its name and no children. Where something in it can be pressed or takes the keys itself, a bare element holds both: the control's face, and beside it what can be pressed.
-- **A name is heard once.** gpui names a node that its view gave no name by the words in it. Where those words stand in it as elements, the name is left out, or a reader would hear them twice. The row that arrows walk to in a tree or a menu keeps its name, since a browser would make one up from every button in it.
+- **A name is heard once.** gpui names a node that its view gave no name by the words in it. Where those words stand in it as elements, the name is left out, or a reader would hear them twice. The row that arrows walk to in a tree or a menu keeps its name, since a browser would make one up from every button in it. So does whatever ARIA calls by what it holds, a row, a cell or a heading, once it holds a button or a field: a room was called "#founders Move up Move down" by two that a reader alone is offered.
 - **A link in a text stands where its words do.** A text with links is one name with the links under it. It is cut where they stand.
 - **A list whose rows open is a tree.** ARIA has nothing but a tree's rows say whether they are open.
 - **What a screen offers to a reader alone is a button.** ARIA has nothing for a node's custom actions, as "Message actions" on a message. Each is a button after the node, one pixel large and beside the last, since an iPhone presses what lies at a point.
@@ -26,6 +26,14 @@ A node is an element, and what stands in it stands in that element. These are th
 ## What has the keys
 
 The browser's focus follows gpui's. It goes to the element of the node that has it, save where text is typed. What is typed, an input method's composition included, must go to gpui's one hidden field, and moving that field or its focus would break a composition off. So the field stays as it is and says what the typed field would: its name, value and state, and which row of a list its keys choose (`aria-activedescendant`). The typed field's own element holds it (`aria-owns`), so a reader finds it in its place.
+
+A browser tells its reader of a focus that comes, and not that the element which has it is now called something else. So where gpui's focus goes from one field to another, the browser's leaves the hidden field and comes back to it at once, and a reader says the field it came to. A composition ends with that, and it was the other field's.
+
+A phone opens its keyboard for a focus that comes within the press, so there the hidden field gets it before gpui has answered (`open_keyboard`). It says what it is as the focus comes. Chromium never again hides from a reader what had the focus while it was hidden, and the field stayed on the page without a name after the one typed in was gone.
+
+What the hidden field holds is for `vendor/gpui-web/src/ime_mirror.rs` to write, and it writes after a key or a pointer. A screen that opens with the keys in a field is neither, nor is a reader's press on Send, which empties the field it was typed in. So whenever the typed field is another or holds other words, the adapter asks for them to be written.
+
+Where gpui's focus is nowhere, the browser's is on the page as a whole, and a reader goes to its top. That is right for a screen that has come. When a dialog closes, the screen is the one a reader left, and most of a phone's have no focus to give back. So the browser's goes back to the last thing the reader pressed outside a dialog, a message's "Message actions" say, and stays there until gpui's focus is somewhere or that thing is gone. It is kept through any number of dialogs, one that came by itself as well, and forgotten with its element, so a later screen that draws it again starts at the top.
 
 A focus that gpui moved asks gpui nothing back. It may move in the middle of a frame. What has it may come on the next frame, with the words beside it (What is spoken unasked), and the browser's focus goes to it then.
 
