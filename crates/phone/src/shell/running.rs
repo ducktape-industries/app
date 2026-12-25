@@ -63,6 +63,13 @@ pub fn risen(seat: &Entity<Seat>, cx: &App) -> Option<Risen> {
     tree.read(cx).risen(cx)
 }
 
+/// `shell` draws by [`risen`] and [`holds_the_controls`], and is drawn again as they change.
+pub fn goes_by(seat: Option<&Entity<Seat>>, shell: gpui_kit::EntityId, cx: &App) {
+    if let Some(tree) = seat.and_then(|seat| seat.read(cx).tree()) {
+        tree.read(cx).tell_of_title_row(shell, cx);
+    }
+}
+
 fn opening(row: Option<&RailRow>, palette: Palette, cx: &App) -> AnyElement {
     match row {
         Some(row) => home::opening(row, palette, Tongue::of(cx)).into_any_element(),

@@ -421,6 +421,20 @@ impl<'a, T: 'static> Context<'a, T> {
             }))
     }
 
+    /// Calls `callback` after each draw of the window, also of a part of it, for what goes by what
+    /// was drawn and is not drawn itself.
+    pub fn observe_window_draws(
+        &self,
+        window: &mut Window,
+        mut callback: impl FnMut(&mut T, &mut Window, &mut Context<T>) + 'static,
+    ) -> Subscription {
+        let view = self.weak_entity();
+        window.draw_observers.insert(Box::new(move |window, cx| {
+            view.update(cx, |view, cx| callback(view, window, cx))
+                .is_ok()
+        }))
+    }
+
     /// Registers a callback to be invoked when the window's visibility changes
     /// (see [`WindowVisibility`]).
     pub fn observe_window_visibility(

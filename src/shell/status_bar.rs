@@ -42,26 +42,20 @@ pub(super) fn pulse(
     match breath.filter(|_| breathes) {
         None => well.child(dot.size(px(8.)).bg(color)).into_any_element(),
         Some((soft, period, big)) => {
-            let breath = move |at: Bounds<Pixels>, window: &Window| {
-                let within = at.scale(window.scale_factor());
-                PaintMotion {
-                    round: MotionRound::Smooth(std::time::Duration::from_millis(period)),
-                    delay: std::time::Duration::ZERO,
-                    essential: false,
-                    within,
-                    pose: std::rc::Rc::new(move |round| {
-                        let delta = bounce(ease_in_out)(round);
-                        let side = 5. + (big - 5.) * delta;
-                        let shown = color.blend(soft.opacity(delta));
-                        PaintPose {
-                            colors: [(color, shown)].into_iter().collect(),
-                            ..PaintPose::about(within.center(), [0.; 2], side / big, 0.)
-                        }
-                    }),
-                }
-            };
-            well.child(dot.size(px(big)).bg(color).played(breath))
-                .into_any_element()
+            let lasts = std::time::Duration::from_millis(period);
+            let breath = part(move |window, _| {
+                let (round, moves) = window.round(lasts, std::time::Duration::ZERO, None);
+                let delta = bounce(ease_in_out)(round);
+                let side = 5. + (big - 5.) * delta;
+                let dot = div().size(px(big)).flex_shrink_0().rounded_full();
+                let shown = dot.bg(color.blend(soft.opacity(delta)));
+                shown.posed(move |at, window, _| {
+                    window.moves(at, moves);
+                    let centre = at.center().scale(window.scale_factor());
+                    PaintPose::about(centre, [0.; 2], side / big, 0.)
+                })
+            });
+            well.child(breath).into_any_element()
         }
     }
 }

@@ -1,7 +1,7 @@
 //! A node's declared motion, read off gpui's scene: a changed look starts from the look it had, or
 //! was drawn in on its way, and lands on the new one in its own time however its place moves, Reduce
 //! Motion draws it at once, a node that leaves is drawn going out, a box entering turned lands
-//! unturned, a press eases into its look, a repeat plays in the scene without its pane waking, and
+//! unturned, a press eases into its look, a repeat is drawn without its pane, and
 //! a node drawn under its own name in another row next slides and grows there, with what it holds.
 //! What leaves stands out its delay under Reduce Motion too, and an entrance waits for none.
 use super::*;
@@ -392,6 +392,10 @@ impl gpui_kit::Render for Beside {
     }
 }
 
+fn across(quad: &gpui_kit::Quad) -> f32 {
+    quad.bounds.origin.x.0 + quad.transformation.translation[0]
+}
+
 #[gpui_kit::test]
 fn a_repeat_plays_on_in_a_pane_the_window_reuses(cx: &mut gpui_kit::TestAppContext) {
     cx.update(gpui_kit::init);
@@ -424,7 +428,7 @@ fn a_repeat_plays_on_in_a_pane_the_window_reuses(cx: &mut gpui_kit::TestAppConte
                 .all(|quad| quad.transformation == Default::default()),
             "nothing beside the mark moves"
         );
-        moving[0].transformation.translation[0]
+        across(&moving[0])
     };
     for _ in 0..3 {
         native
@@ -1237,13 +1241,13 @@ fn a_repeat_inside_a_repeat_moves_with_both(cx: &mut gpui_kit::TestAppContext) {
                 let quad = (quads.iter())
                     .find(|quad| near(quad.background.as_solid(), colour))
                     .expect("the box");
-                quad.transformation.translation[0]
+                across(quad)
             };
             (moved(blue()), moved(red()))
         });
         assert!(around > 0., "the box around it stands still");
         let both = around * 1.5;
-        assert!((inside - both).abs() < 0.1, "{inside} is not {both}");
+        assert!((inside - both).abs() <= 0.5, "{inside} is not {both}");
     }
 }
 

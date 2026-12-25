@@ -18,7 +18,7 @@ fn timing() -> wire::Timing {
     }
 }
 
-fn moving(
+pub(super) fn moving(
     id: &str,
     look: gpui_kit::Div,
     motion: wire::Motion,
@@ -283,7 +283,7 @@ fn a_node_that_was_there_unseen_does_not_come_later(cx: &mut gpui_kit::TestAppCo
     assert_eq!(x, 0., "the scroller only brought it into sight");
 }
 
-fn talk_of(
+pub(super) fn talk_of(
     rows: Vec<wire::Node>,
     sizing: wire::ListSizingBehavior,
     look: gpui_kit::Div,
@@ -391,7 +391,7 @@ fn a_head_over_a_list(over: Option<f32>) -> wire::Node {
     a_head_that_follows(over, false)
 }
 
-fn following(scroller: &str, distance: Option<f32>, from_pose: bool) -> wire::Motion {
+pub(super) fn following(scroller: &str, distance: Option<f32>, from_pose: bool) -> wire::Motion {
     let pose = wire::Pose {
         style: Some(crate::render::test_style(div().h(px(20.)).style().clone())),
         ..Default::default()

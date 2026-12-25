@@ -34,6 +34,11 @@ Published sources and the Apache-2.0 license retained.
   (`keystroke_inserts_text`, asked by `keep_key`).
   Files: `src/events.rs`, `src/window.rs`.
   Tests: none, as for the drop above.
+- **A frame of a part shows that part.** `PlatformWindow::draw_changed` goes to `WgpuRenderer::draw_changed`
+  (`vendor/gpui-wgpu` README, Only what changed of a window is rendered).
+  A canvas that is about to take another size is drawn whole.
+  Files: `src/window.rs`.
+  Tests: none, it needs a screen.
 - **The browser's wish for less motion or more contrast is heard.** Both are media queries,
   `prefers-reduced-motion: reduce` and `prefers-contrast: more`, read when they are asked for and listened to.
   Files: `src/platform.rs`.

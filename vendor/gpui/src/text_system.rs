@@ -957,6 +957,14 @@ impl WindowTextSystem {
         self.line_layout_cache.finish_frame()
     }
 
+    pub(crate) fn graft_layouts(&self, grafts: [Graft<LineLayoutIndex>; 2]) {
+        self.line_layout_cache.graft_layouts(grafts)
+    }
+
+    pub(crate) fn take_back_layouts(&self) {
+        self.line_layout_cache.take_back_layouts()
+    }
+
     /// Layout the given line of text, at the given font_size.
     /// Subsets of the line can be styled independently with the `runs` parameter.
     /// Generally, you should prefer to use [`Self::shape_line`] instead, which

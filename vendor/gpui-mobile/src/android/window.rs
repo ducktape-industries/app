@@ -828,7 +828,19 @@ impl AndroidWindow {
             log::trace!("AndroidWindow::draw — skipping empty scene");
             return;
         }
+        self.render(|renderer| renderer.draw(scene));
+    }
 
+    fn draw_changed(
+        &self,
+        scene: &gpui::Scene,
+        changed: &[gpui::Bounds<gpui::ScaledPixels>],
+    ) -> bool {
+        self.render(|renderer| renderer.draw_changed(scene, changed))
+    }
+
+    /// False where there is no renderer.
+    fn render(&self, draw: impl FnOnce(&mut gpui_wgpu::WgpuRenderer) -> bool) -> bool {
         // Take the renderer out of state so we can draw WITHOUT holding
         // the state lock.  renderer.draw() calls get_current_texture()
         // which can block on the GPU / Vulkan driver.  Holding the lock
@@ -839,15 +851,16 @@ impl AndroidWindow {
             let mut state = self.state.lock();
             match state.renderer.take() {
                 Some(r) => r,
-                None => return,
+                None => return false,
             }
         };
 
-        renderer.draw(scene);
+        let is_shown = draw(&mut renderer);
 
         // Put the renderer back.
         let mut state = self.state.lock();
         state.renderer = Some(renderer);
+        is_shown
     }
 
     /// Invoke the `request_frame_callback` if one is registered.
@@ -1966,6 +1979,14 @@ impl PlatformWindow for AndroidPlatformWindow {
         );
 
         self.window.draw(scene);
+    }
+
+    fn draw_changed(
+        &self,
+        scene: &gpui::Scene,
+        changed: &[gpui::Bounds<gpui::ScaledPixels>],
+    ) -> bool {
+        self.window.draw_changed(scene, changed)
     }
 
     fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas> {

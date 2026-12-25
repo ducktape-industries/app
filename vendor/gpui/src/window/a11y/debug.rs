@@ -104,6 +104,11 @@ impl A11yDebug {
         (self.last_tree_update.as_ref()).map_or(&[], |update| &update.nodes[range])
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn every_node(&self) -> &[(NodeId, accesskit::Node)] {
+        (self.last_tree_update.as_ref()).map_or(&[], |update| &update.nodes)
+    }
+
     /// Takes the nodes at `range` out of the last tree, which the frame being built replaces.
     pub(crate) fn take_nodes(&mut self, range: Range<usize>) -> Vec<(NodeId, accesskit::Node)> {
         let nodes = (self.last_tree_update.as_mut()).map(|update| &mut update.nodes[range]);
@@ -113,6 +118,55 @@ impl A11yDebug {
                 (*id, std::mem::replace(node, empty))
             })
             .collect()
+    }
+
+    pub(crate) fn has_node(&self, id: NodeId) -> bool {
+        let mut nodes = self
+            .last_tree_update
+            .iter()
+            .flat_map(|update| &update.nodes);
+        nodes.any(|(known, _)| *known == id)
+    }
+
+    /// Puts `nodes` in the place of those at `range`, and answers which ones those were.
+    pub(crate) fn graft(
+        &mut self,
+        range: Range<usize>,
+        nodes: Vec<(NodeId, accesskit::Node)>,
+    ) -> Vec<NodeId> {
+        let Some(update) = &mut self.last_tree_update else {
+            return Vec::new();
+        };
+        let was = update.nodes.splice(range, nodes).map(|(id, _)| id);
+        was.collect()
+    }
+
+    /// Gives the nodes at `range` back what [`Self::take_nodes`] took of them.
+    pub(crate) fn put_back(&mut self, range: Range<usize>, nodes: Vec<(NodeId, accesskit::Node)>) {
+        let mut taken = nodes.into_iter().collect::<FxHashMap<_, _>>();
+        let nodes = (self.last_tree_update.as_mut()).map(|update| &mut update.nodes[range]);
+        for (id, node) in nodes.into_iter().flatten() {
+            if let Some(taken) = taken.remove(id) {
+                *node = taken;
+            }
+        }
+    }
+
+    pub(crate) fn set_focus(&mut self, focus: Option<NodeId>, active_descendant: Option<NodeId>) {
+        self.last_gpui_focus = focus;
+        self.last_active_descendant = active_descendant;
+    }
+
+    #[cfg(debug_assertions)]
+    pub(crate) fn graft_node_info(
+        &mut self,
+        was: &[NodeId],
+        node_info: &FxHashMap<NodeId, NodeDebugInfo>,
+    ) {
+        for id in was {
+            self.last_node_info.remove(id);
+        }
+        (self.last_node_info).extend(node_info.iter().map(|(id, info)| (*id, info.clone())));
     }
 
     #[cfg(debug_assertions)]

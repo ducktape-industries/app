@@ -6,10 +6,9 @@ use super::*;
 use gpui_kit::{
     AbsoluteLength, Animation, AnimationElement, AnimationExt as _, AnyElement, App, Bounds,
     ContentMask, DefiniteLength, ElementId, Fill, GlobalElementId, Hsla, InspectorElementId,
-    IntoElement, LayoutId, Length, MotionRound, PaintMotion, PaintPose, Pixels, PlayedExt as _,
-    Point, Refineable as _, Rgba, ScaledPixels, Size, StyleRefinement, Styled,
-    TransformationMatrix, Visibility, WeakEntity, Window, canvas, div, ease_in_out, point, px,
-    size,
+    IntoElement, LayoutId, Length, Moves, Pixels, Point, Refineable as _, Rgba, Size,
+    StyleRefinement, Styled, TransformationMatrix, Visibility, WeakEntity, Window, canvas, div,
+    ease_in_out, point, px, size,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -21,6 +20,9 @@ use std::time::Duration;
 type Places = Rc<RefCell<HashMap<AuthoredPath, Placed>>>;
 type Pane = Rc<Cell<Option<Point<Pixels>>>>;
 type Ground = Rc<Cell<Bounds<Pixels>>>;
+
+/// Colours that a node moves from, each with what it is now, for what stands in that node.
+pub(super) type Recoloured = Rc<[(Hsla, Hsla)]>;
 
 /// The node a motion is of: its path, or for one without an id the path of the one that holds it
 /// and its place there.
@@ -240,6 +242,7 @@ struct Shifted<E> {
     posed: Option<Posed>,
     by: [f32; 2],
     turn: [f32; 2],
+    round: Option<Round>,
     slides: Option<(Away, f32)>,
     at: Point<Pixels>,
     place: Option<Place>,
@@ -271,26 +274,21 @@ struct Swing {
     turn_to: [f32; 2],
 }
 
-/// A repeat or a voice, which stands for as long as what it tells of: gpui's scene plays it, so
-/// the pane it stands in never renders for it. What it plays and what rests is `view-wire`'s
-/// contract (its README, Movement): opacity, a solid colour the node itself sets, wherever
-/// the node and what it holds paint that colour, translate, scale, turn, and an inset in fractions
-/// of a side in fractions. The node is painted at the higher of its two opacities, which the pose scales.
-struct Painted {
-    opacity: [f32; 2],
+/// Where in the round of a repeat, or how far with a voice, a node stands in this drawing of it. It
+/// goes on for as long as what it tells of, so the node is an owner, which is drawn again alone.
+/// What moves and what rests is `view-wire`'s contract (its README, Movement): opacity, a solid
+/// colour the node itself sets, wherever the node and what it holds paint that colour, translate,
+/// scale, turn, and an inset in fractions of a side in fractions.
+pub(super) struct Round {
+    from: Arc<StyleRefinement>,
+    to: StyleRefinement,
     colors: Vec<(Hsla, Hsla)>,
     by: [f32; 2],
     by_own: [f32; 2],
     turn: [f32; 2],
-    plays: Plays,
-}
-
-enum Plays {
-    Repeat {
-        timing: wire::Timing,
-        alternate: bool,
-    },
-    Voice(Voice),
+    t: f32,
+    reach: [f32; 2],
+    moves: Moves,
 }
 
 impl Met {
@@ -497,6 +495,26 @@ fn slides_there(motion: &wire::Motion) -> Option<&wire::Timing> {
     goes(motion).filter(|_| slides)
 }
 
+fn voiced(motion: &wire::Motion) -> Option<(&wire::Follows, &wire::methods::LiveTrack)> {
+    let follows = motion.follows.as_ref()?;
+    Some((follows, follows.voice.as_ref()?))
+}
+
+fn repeats(motion: &wire::Motion) -> Option<&wire::Repeat> {
+    let repeat = motion.repeat.as_ref()?;
+    repeat.light.is_none().then_some(repeat)
+}
+
+pub(super) fn goes_on(node: &wire::Node) -> bool {
+    let wire::Node::Container(view_wire::ContainerNode { interactivity, .. }) = node else {
+        return false;
+    };
+    let motion = interactivity
+        .as_deref()
+        .and_then(|held| held.motion.as_deref());
+    motion.is_some_and(|motion| voiced(motion).is_some() || repeats(motion).is_some())
+}
+
 pub(super) fn presses(motion: &wire::Motion) -> Option<&wire::Timing> {
     let press = motion.press.as_ref()?;
     let names_none = press.timing == wire::Timing::default();
@@ -676,6 +694,10 @@ impl Moving {
         self.presses.begin();
         self.drawn_before = std::mem::replace(&mut self.drawn, true);
         self.stood_before = std::mem::replace(&mut self.stand_now, self.standing.clone());
+    }
+
+    pub(super) fn go_over_it(&self) -> bool {
+        self.sets_off || !self.ghosts.is_empty() || !self.waiting.is_empty()
     }
 
     pub(super) fn flies_over(&mut self) -> bool {
@@ -971,6 +993,32 @@ impl ViewTree {
         self.motions.brought.contains_key(&of) || self.owned().played.seen.contains_key(&of)
     }
 
+    pub(super) fn round(
+        &self,
+        interactivity: &wire::Interactivity,
+        look: &Arc<StyleRefinement>,
+        window: &Window,
+        cx: &App,
+    ) -> Option<Round> {
+        let motion = interactivity.motion.as_deref()?;
+        let is_still =
+            self.lowering == Lowering::Measured || self.motions.draws_ghosts || cx.reduce_motion();
+        if is_still {
+            return None;
+        }
+        if let Some((follows, track)) = voiced(motion) {
+            let voice = self.voice(track, cx);
+            self.owned().voices.push((track.clone(), voice.is_some()));
+            let to = self.posed(look, &follows.pose);
+            let now = (voice?(), Moves::Smoothly);
+            return Round::of(look, to, &follows.pose, now, [0., 1.]);
+        }
+        let repeat = repeats(motion)?;
+        let to = self.posed(look, &repeat.pose);
+        let now = along(&repeat.timing, repeat.alternate, window);
+        Round::of(look, to, &repeat.pose, now, reach(&repeat.timing.curve))
+    }
+
     pub(super) fn moving<E: IntoElement + Styled + 'static>(
         &mut self,
         element: E,
@@ -978,7 +1026,7 @@ impl ViewTree {
         identified: bool,
         interactivity: &wire::Interactivity,
         look: &Arc<StyleRefinement>,
-        cx: &App,
+        round: Option<Round>,
     ) -> AnyElement {
         let measured = self.lowering == Lowering::Measured;
         let motion = interactivity.motion.as_deref();
@@ -1010,9 +1058,8 @@ impl ViewTree {
             None => look.clone(),
         };
         let follows = motion.follows.as_ref();
-        let voiced = follows.and_then(|follows| Some((follows, follows.voice.as_ref()?)));
         let scroll = follows.and_then(|follows| Some((follows, follows.scroll.as_ref()?)));
-        let scroll = scroll.filter(|_| identified && voiced.is_none());
+        let scroll = scroll.filter(|_| identified && voiced(motion).is_none());
         let (look, scrolled) = match scroll {
             Some((follows, scroll)) => {
                 let t = self.scrolled_as_drawn(scroll, &path);
@@ -1042,9 +1089,7 @@ impl ViewTree {
             element.style().opacity = Some(0.);
         }
         let enters = self.motions.enters(motion, &path, identified);
-        let repeat = motion.repeat.as_ref();
-        let repeat = repeat.filter(|repeat| repeat.light.is_none());
-        let plays_on = voiced.is_some() || repeat.is_some();
+        let plays_on = voiced(motion).is_some() || repeats(motion).is_some();
         let place = identified.then(|| Place {
             path: path.clone(),
             from: came.as_ref().and_then(|came| came.from),
@@ -1067,28 +1112,8 @@ impl ViewTree {
             fold.closes = (motions.formers.get(&path)).map(|former| former.closing());
             fold
         });
-        let painted = match (voiced, repeat) {
-            (Some((follows, track)), _) => {
-                let voice = self.voice(track, cx);
-                self.owned().voices.push((track.clone(), voice.is_some()));
-                let voice = voice.filter(|_| !cx.reduce_motion());
-                Some(voice.and_then(|voice| {
-                    let to = self.posed(look, &follows.pose);
-                    Painted::of(look, &to, &follows.pose, Plays::Voice(voice))
-                }))
-            }
-            (None, Some(repeat)) => {
-                let to = self.posed(look, &repeat.pose);
-                let plays = Plays::Repeat {
-                    timing: repeat.timing.clone(),
-                    alternate: repeat.alternate,
-                };
-                Some(Painted::of(look, &to, &repeat.pose, plays))
-            }
-            (None, None) => None,
-        };
-        if let Some(Some(painted)) = &painted {
-            element.style().opacity = Some(painted.peak());
+        if let Some(round) = &round {
+            ease_into(element.style(), &round.from, &round.to, round.t);
         }
         let shifted = Shifted {
             child: Some(element),
@@ -1096,6 +1121,7 @@ impl ViewTree {
             posed: None,
             by: [0.; 2],
             turn: UNTURNED,
+            round,
             slides: None,
             at: Point::default(),
             place,
@@ -1107,16 +1133,11 @@ impl ViewTree {
             within: None,
             gives_way_to: None,
         };
+        if plays_on {
+            return shifted.into_any_element();
+        }
         let motion_of = motion_key(&path, native_id);
         let id = ElementId::Integer(motion_of);
-        if let Some(painted) = painted {
-            return match painted {
-                Some(painted) => shifted
-                    .played(move |bounds, window| painted.motion(bounds, window.scale_factor()))
-                    .into_any_element(),
-                None => shifted.into_any_element(),
-            };
-        }
         let entering = motion.enter.as_ref().map(|leg| {
             let from = Pose {
                 look: Arc::new(self.posed(look, &leg.pose)),
@@ -1237,6 +1258,7 @@ impl ViewTree {
                 posed: None,
                 by: [0.; 2],
                 turn: UNTURNED,
+                round: None,
                 slides: None,
                 at: Point::default(),
                 place: None,
@@ -1321,25 +1343,26 @@ impl ViewTree {
     }
 }
 
-impl Painted {
+impl Round {
     fn of(
-        from: &StyleRefinement,
-        to: &StyleRefinement,
+        from: &Arc<StyleRefinement>,
+        mut to: StyleRefinement,
         pose: &wire::Pose,
-        plays: Plays,
+        (t, moves): (f32, Moves),
+        reach: [f32; 2],
     ) -> Option<Self> {
+        let by_own = [
+            of_own(&from.inset.left, &to.inset.left, &from.size.width)?,
+            of_own(&from.inset.top, &to.inset.top, &from.size.height)?,
+        ];
+        to.inset.left = from.inset.left;
+        to.inset.top = from.inset.top;
         let mut laid = to.clone();
         laid.opacity = from.opacity;
         laid.background = from.background.clone();
         laid.border_color = from.border_color;
         laid.text.color = from.text.color;
-        let by_own = [
-            of_own(&from.inset.left, &to.inset.left, &from.size.width)?,
-            of_own(&from.inset.top, &to.inset.top, &from.size.height)?,
-        ];
-        laid.inset.left = from.inset.left;
-        laid.inset.top = from.inset.top;
-        if laid != *from {
+        if laid != **from {
             return None;
         }
         let own = [
@@ -1364,102 +1387,60 @@ impl Painted {
                 .filter_map(|(from, to)| from.zip(*to))
                 .all(|(from, to)| !alike(from, *starts) || (from, to) == (*starts, *ends))
         };
-        if !colors.iter().all(one_end) {
-            return None;
-        }
-        let opacity = [from.opacity.unwrap_or(1.), to.opacity.unwrap_or(1.)];
-        opacity.iter().any(|opacity| *opacity > 0.).then(|| Self {
-            opacity,
+        colors.iter().all(one_end).then(|| Self {
+            from: from.clone(),
+            to,
             colors,
             by: pose.translate.unwrap_or_default(),
             by_own,
             turn: turn_of(pose),
-            plays,
+            t,
+            reach,
+            moves,
         })
     }
 
-    fn peak(&self) -> f32 {
-        self.opacity[0].max(self.opacity[1])
+    pub(super) fn recolours(&self, around: &Recoloured) -> Recoloured {
+        let now = |(from, to): &(Hsla, Hsla)| {
+            colour(&Some(*from), &Some(*to), self.t).map(|now| (*from, now))
+        };
+        let own = self.colors.iter().filter_map(now);
+        own.chain(around.iter().copied()).collect()
     }
 
-    fn motion(self, bounds: Bounds<Pixels>, scale_factor: f32) -> PaintMotion {
-        let by = [
-            self.by[0] + self.by_own[0] * f32::from(bounds.size.width),
-            self.by[1] + self.by_own[1] * f32::from(bounds.size.height),
+    fn off(&self, size: Size<Pixels>) -> [f32; 2] {
+        self.off_at(self.t, size)
+    }
+
+    fn off_at(&self, t: f32, size: Size<Pixels>) -> [f32; 2] {
+        [
+            (self.by[0] + self.by_own[0] * f32::from(size.width)) * t,
+            (self.by[1] + self.by_own[1] * f32::from(size.height)) * t,
         ]
-        .map(|by| by * scale_factor);
-        let within = self.within(bounds.scale(scale_factor), by);
-        let centre = bounds.center().scale(scale_factor);
-        let (round, delay, along) = self.plays.round();
-        PaintMotion {
-            round,
-            delay,
-            essential: false,
-            within,
-            pose: Rc::new(move |t| {
-                let t = along(t);
-                let by = by.map(|by| by * t);
-                let turn = [
-                    mix(UNTURNED[0], self.turn[0], t),
-                    mix(UNTURNED[1], self.turn[1], t),
-                ];
-                let colors = self.colors.iter().filter_map(|(from, to)| {
-                    colour(&Some(*from), &Some(*to), t).map(|shown| (*from, shown))
-                });
-                PaintPose {
-                    opacity: mix(self.opacity[0], self.opacity[1], t) / self.peak(),
-                    colors: colors.collect(),
-                    ..PaintPose::about(centre, by, turn[0], turn[1])
-                }
-            }),
-        }
     }
 
-    fn within(&self, at: Bounds<ScaledPixels>, by: [f32; 2]) -> Bounds<ScaledPixels> {
-        let reach = self.plays.reach();
-        let grown = reach
+    fn turned(&self) -> [f32; 2] {
+        [0, 1].map(|at| mix(UNTURNED[at], self.turn[at], self.t))
+    }
+
+    fn within(&self, at: Bounds<Pixels>) -> Bounds<Pixels> {
+        let grown = self
+            .reach
             .map(|t| mix(UNTURNED[0], self.turn[0], t).abs())
             .into_iter()
             .fold(1., f32::max);
         let size = match self.turn[1] == UNTURNED[1] {
-            true => at.size.map(|side| ScaledPixels(side.0 * grown)),
+            true => at.size.map(|side| side * grown),
             false => {
-                let across = at.size.width.0.hypot(at.size.height.0) * grown;
-                gpui_kit::size(ScaledPixels(across), ScaledPixels(across))
+                let across = f32::from(at.size.width).hypot(f32::from(at.size.height));
+                size(px(across * grown), px(across * grown))
             }
         };
-        let [first, last] = reach.map(|t| {
-            let by = by.map(|by| ScaledPixels(by * t));
-            Bounds::centered_at(at.center() + point(by[0], by[1]), size)
+        let [first, last] = self.reach.map(|t| {
+            let [across, down] = self.off_at(t, at.size);
+            Bounds::centered_at(at.center() + point(px(across), px(down)), size)
         });
         first.union(&last)
-    }
-}
-
-impl Plays {
-    fn round(&self) -> (MotionRound, Duration, Rc<dyn Fn(f32) -> f32>) {
-        let (timing, alternate) = match self {
-            Self::Repeat { timing, alternate } => (timing, *alternate),
-            Self::Voice(voice) => {
-                let voice = voice.clone();
-                let round = MotionRound::Smooth(Duration::ZERO);
-                return (round, Duration::ZERO, Rc::new(move |_| voice()));
-            }
-        };
-        let (round, ease) = rounds(timing, alternate);
-        let along: Rc<dyn Fn(f32) -> f32> = match alternate {
-            true => Rc::new(move |t| ease(1. - (2. * t - 1.).abs())),
-            false => ease,
-        };
-        let delay = Duration::from_millis(u64::from(timing.delay_ms));
-        (round, delay, along)
-    }
-
-    fn reach(&self) -> [f32; 2] {
-        match self {
-            Self::Repeat { timing, .. } => reach(&timing.curve),
-            Self::Voice(_) => [0., 1.],
-        }
     }
 }
 
@@ -1653,15 +1634,16 @@ impl<E: IntoElement + Styled + 'static> Shifted<E> {
 
     fn turned(&self, bounds: Bounds<Pixels>, grown: f32, window: &Window) -> TransformationMatrix {
         let (_, scrolled) = self.scrolled;
+        let round = self.round.as_ref().map_or(UNTURNED, Round::turned);
         let turn = [
-            self.turn[0] * grown * scrolled[0],
-            self.turn[1] + scrolled[1],
+            self.turn[0] * grown * scrolled[0] * round[0],
+            self.turn[1] + scrolled[1] + round[1],
         ];
         if turn == UNTURNED {
             return TransformationMatrix::unit();
         }
         let centre = (bounds.center() + self.at).scale(window.scale_factor());
-        PaintPose::about(centre, [0.; 2], turn[0], turn[1]).transformation
+        TransformationMatrix::about(centre, [0.; 2], turn[0], turn[1])
     }
 }
 
@@ -1777,7 +1759,11 @@ impl<E: IntoElement + Styled + 'static> Element for Shifted<E> {
             return;
         }
         let (scrolled, _) = self.scrolled;
-        let posed = point(px(self.by[0] + scrolled[0]), px(self.by[1] + scrolled[1]));
+        let round = (self.round.as_ref()).map_or([0.; 2], |round| round.off(bounds.size));
+        let posed = point(
+            px(self.by[0] + scrolled[0] + round[0]),
+            px(self.by[1] + scrolled[1] + round[1]),
+        );
         let folded = (self.fold.as_mut()).and_then(|fold| fold.cut(bounds, window, cx));
         let (drawn_in, is_brought) = self.drawn_in(bounds, window, cx);
         let (grown, middle) = match self.line {
@@ -1819,6 +1805,9 @@ impl<E: IntoElement + Styled + 'static> Element for Shifted<E> {
         cx: &mut App,
     ) {
         self.is_painted(bounds, window);
+        if let Some(round) = &self.round {
+            window.moves(round.within(bounds), round.moves);
+        }
         if let Some(posed) = &mut self.posed {
             posed.paint(None, None, bounds, &mut (), &mut (), window, cx);
         }
@@ -1878,16 +1867,35 @@ pub(super) fn motion_key(path: &AuthoredPath, id: &ElementId) -> u64 {
     key.finish()
 }
 
-pub(super) fn rounds(
-    timing: &wire::Timing,
-    alternate: bool,
-) -> (MotionRound, Rc<dyn Fn(f32) -> f32>) {
+pub(super) fn along(timing: &wire::Timing, alternate: bool, window: &Window) -> (f32, Moves) {
     let lasts = Duration::from_millis(u64::from(timing.duration_ms.max(1)));
+    let delay = Duration::from_millis(u64::from(timing.delay_ms));
     let steps = timing.curve.steps.and_then(NonZeroU32::new);
-    match steps.filter(|_| !alternate) {
-        Some(steps) => (MotionRound::Even(lasts, steps), Rc::new(|t| t)),
-        None => (MotionRound::Smooth(lasts), easing(&timing.curve)),
+    let (t, moves) = window.round(lasts, delay, steps.filter(|_| !alternate));
+    let ease = easing(&timing.curve);
+    match (alternate, steps) {
+        (true, _) => (ease(1. - (2. * t - 1.).abs()), moves),
+        (false, Some(_)) => (t, moves),
+        (false, None) => (ease(t), moves),
     }
+}
+
+pub(super) fn recolour(mut style: Arc<StyleRefinement>, by: &Recoloured) -> Arc<StyleRefinement> {
+    let now = |colour: Option<Hsla>| {
+        let same = |(from, _): &&(Hsla, Hsla)| Some(*from) == colour;
+        by.iter().find(same).map(|(_, now)| *now)
+    };
+    if let Some(now) = now(solid(&style.background)) {
+        let now = gpui_kit::solid_background(now);
+        Arc::make_mut(&mut style).background = Some(Fill::Color(now));
+    }
+    if let Some(now) = now(style.border_color) {
+        Arc::make_mut(&mut style).border_color = Some(now);
+    }
+    if let Some(now) = now(style.text.color) {
+        Arc::make_mut(&mut style).text.color = Some(now);
+    }
+    style
 }
 
 pub(super) fn easing(curve: &wire::Curve) -> Rc<dyn Fn(f32) -> f32> {

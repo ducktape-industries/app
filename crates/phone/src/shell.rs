@@ -829,6 +829,7 @@ pub struct Root {
     /// The appearance last put on the theme (`sync_appearance`).
     appearance: Appearance,
     dark_bars: Option<bool>,
+    frame: Option<Frame>,
     /// Debug mode's numbers, read while Settings is on screen.
     readout: debug::Readout,
     home_drawn: home::Drawn,
@@ -922,6 +923,7 @@ impl Root {
                 slot_feed::publish_unread(notifications.read(cx))
             }),
             cx.observe(&stack, |root, _, cx| root.publish_window(cx)),
+            cx.observe_window_draws(window, Self::drew),
             cx.observe(&shared.screen, |root, _, cx| root.screen_moved(cx)),
             cx.observe(&shared.account, |root, _, cx| root.read_storage(cx)),
             cx.observe_in(&shared.prefs, window, |root, prefs, window, cx| {
@@ -1027,6 +1029,7 @@ impl Root {
             switching: None,
             appearance,
             dark_bars: None,
+            frame: None,
             readout: debug::Readout::default(),
             home_drawn: home::Drawn::default(),
             notices,
@@ -1592,8 +1595,9 @@ impl Root {
             }
     }
 
-    fn swipe_shown(&self, page: Option<Page>, cx: &App) -> swipe::Shown {
-        if page.is_none() || self.scan.is_some() {
+    fn swipe_shown(&self, cx: &App) -> swipe::Shown {
+        let is_covered = self.drawn.joining(cx) || self.scan.is_some();
+        if is_covered {
             return swipe::Shown::default();
         }
         let seat = (self.seat_on_screen(cx)).filter(|_| self.pages.is_empty());
@@ -2446,14 +2450,20 @@ impl Root {
         self.width = frame.width;
         let (past, home_bar) = (frame.past, frame.home_bar);
         self.place(frame.handle, frame.active, frame.body, past, home_bar, cx);
-        self.tell_the_bars(cx);
         let on_settings = frame.page == Some(Page::Root(Tab::Account));
         let slides = self.moving.is_some() || self.paging.is_some();
         self.device_removed &= on_settings || slides;
         let debug = self.shared.prefs.read(cx).get().debug;
         self.readout
             .refresh(on_settings && debug && frame.active, cx);
-        swipe::publish(self.swipe_shown(frame.page, cx));
+    }
+
+    fn drew(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(frame) = self.frame.take() {
+            self.framed(frame, window, cx);
+        }
+        self.tell_the_bars(cx);
+        swipe::publish(self.swipe_shown(cx));
     }
 
     fn tell_the_bars(&mut self, cx: &App) {
@@ -2822,6 +2832,7 @@ impl Root {
             }
             Page::Program(program, instance) => {
                 let seat = self.shared.seats.read(cx).seat(instance);
+                running::goes_by(seat.as_ref(), cx.entity_id(), cx);
                 let row = home::row_of(self.drawn.rows(cx), program);
                 let body = running::body(seat.as_ref(), row.as_ref(), palette, cx);
                 let drawn = seat.filter(|seat| seat.read(cx).standin().is_none());
@@ -2906,6 +2917,7 @@ impl Root {
                     None => Words::as_is(""),
                 };
                 let risen = seat.as_ref().and_then(|seat| running::risen(seat, cx));
+                running::goes_by(seat.as_ref(), cx.entity_id(), cx);
                 let header = networks::header(&shown, me, false, risen, palette, window, cx);
                 let body = running::body(seat.as_ref(), None, palette, cx);
                 let body = div().flex_1().min_h_0().child(body);
@@ -2999,7 +3011,8 @@ impl Render for Root {
         let now = motion::now(cx);
         let joining = self.drawn.joining(cx);
         let page = self.page(cx);
-        let frame = Frame {
+        let width = f32::from(viewport.width);
+        self.frame = Some(Frame {
             handle: window.window_handle(),
             active: window.is_window_active(),
             body,
@@ -3008,13 +3021,8 @@ impl Render for Root {
                 ..safe
             },
             home_bar,
-            width: f32::from(viewport.width),
+            width,
             page: (!joining).then_some(page),
-        };
-        let this = cx.weak_entity();
-        window.defer(cx, move |window, cx| {
-            this.update(cx, |root, cx| root.framed(frame, window, cx))
-                .unwrap_or_default();
         });
         let mut root = self.held.on(div()
             .size_full()
@@ -3044,8 +3052,8 @@ impl Render for Root {
                 .children(passing);
         }
         let layer = self.layer(page, edges, window, palette, cx);
-        let networks_open = self.networks_drawn(page, frame.width, window, cx);
-        let layer = self.networks_shifted(layer, networks_open, frame.width);
+        let networks_open = self.networks_drawn(page, width, window, cx);
+        let layer = self.networks_shifted(layer, networks_open, width);
         // the stack moving: the page it left drawn too, and taking no press;
         // `left_over` when that page is the one on top (a pop sliding it
         // off), not under a push or under the finger
@@ -3053,7 +3061,7 @@ impl Render for Root {
         let moving_now = self.moving.filter(|moving| !moving.tween.done(now));
         let moving = match (under_finger, moving_now) {
             (Some((x, under)), _) => {
-                let progress = (x / frame.width.max(1.)).clamp(0., 1.);
+                let progress = (x / width.max(1.)).clamp(0., 1.);
                 let (_, slide) = motion::stack(true, cx);
                 Some((under, false, slide.at(progress, progress, true)))
             }
@@ -3074,7 +3082,6 @@ impl Render for Root {
                     true => (other, layer),
                     false => (layer, other),
                 };
-                let width = frame.width;
                 let shift = |layer: gpui_kit::Stateful<gpui_kit::Div>, by: f32| {
                     layer.left(px(by * width)).right(px(-by * width))
                 };
@@ -3088,7 +3095,7 @@ impl Render for Root {
             }
         };
         if let Some(open) = networks_open {
-            root = root.child(self.networks(open, frame.width, edges, palette, window, cx));
+            root = root.child(self.networks(open, width, edges, palette, window, cx));
         }
         let rail = self.shared.rail.read(cx);
         let mark = match page {

@@ -1545,7 +1545,7 @@ impl App {
         self.reduce_motion
     }
 
-    /// The clock every [`Window::with_motion`] plays on; a round that starts now has it as its delay.
+    /// The clock all that moves is posed on; a round that starts now has it as its delay.
     pub fn motion_clock(&self) -> std::time::Duration {
         self.background_executor
             .now()
@@ -1646,6 +1646,20 @@ impl App {
                     windows.remove(&window_handle.id);
                 });
         }
+        tracked_entities.clear();
+        self.tracked_entities
+            .insert(window_handle.id, tracked_entities);
+        self.add_entities_accessed(window_handle, invalidator, entities);
+    }
+
+    /// Has the window hear of `entities` beside those it was drawn from before.
+    pub(crate) fn add_entities_accessed(
+        &mut self,
+        window_handle: AnyWindowHandle,
+        invalidator: WindowInvalidator,
+        entities: &FxHashSet<EntityId>,
+    ) {
+        let tracked_entities = self.tracked_entities.entry(window_handle.id).or_default();
         for entity in entities.iter() {
             self.window_invalidators_by_entity
                 .entry(*entity)
@@ -1653,11 +1667,8 @@ impl App {
                 .insert(window_handle.id, invalidator.clone());
             self.current_window_by_entity
                 .insert(*entity, window_handle.id);
+            tracked_entities.insert(*entity);
         }
-        tracked_entities.clear();
-        tracked_entities.extend(entities.iter().copied());
-        self.tracked_entities
-            .insert(window_handle.id, tracked_entities);
     }
 
     pub(crate) fn new_observer(&mut self, key: EntityId, value: Handler) -> Subscription {

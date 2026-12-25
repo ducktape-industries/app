@@ -261,6 +261,7 @@ impl ViewTree {
             &self.styles,
             self.text_scale,
         );
+        let over_the_rest = self.places.over_the_rest();
         let mut touched = self.arrived(&mut root, &styles, touched);
         touched.extend(self.owners_below(&brought));
         touched.extend(let_go.map(super::sensors::Holding::into_path));
@@ -270,7 +271,15 @@ impl ViewTree {
         self.styles = drawn;
         touched.extend(self.find_title_row());
         touched.extend(self.run_placed(cx));
+        self.took_a_frame = true;
         self.touch_all(&touched, cx);
+        let lies_over_it =
+            self.leaving.is_some() || self.tip.is_some() || self.motions.go_over_it();
+        let is_whole =
+            touched.is_empty() || lies_over_it || over_the_rest != self.places.over_the_rest();
+        if is_whole {
+            cx.notify();
+        }
     }
 }
 

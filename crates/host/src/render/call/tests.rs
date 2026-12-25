@@ -246,7 +246,7 @@ fn says(speaking: bool, tree: &Entity<ViewTree>, native: &mut gpui_kit::VisualTe
 }
 
 #[gpui_kit::test]
-fn a_ring_follows_a_voice_while_it_speaks_and_no_level_draws_it_again(
+fn a_ring_follows_a_voice_while_it_speaks_and_no_level_draws_its_pane_again(
     cx: &mut gpui_kit::TestAppContext,
 ) {
     let (tree, mut native, loudness) = ring_beside_a_voice(cx);
@@ -256,26 +256,37 @@ fn a_ring_follows_a_voice_while_it_speaks_and_no_level_draws_it_again(
 
     says(true, &tree, &mut native);
     assert!(ring_is(BLUE, &mut native), "as loud as can be");
-    let before = ring_draws(&tree, &native);
-    assert!(!moved(&mut native), "a level that stands moves nothing");
+    let before = tree.read_with(&native, |tree, _| tree.renders);
     for _ in 0..7 {
         loudness.hear(0.);
     }
-    assert!(moved(&mut native) && ring_is(RED, &mut native));
+    let mut heard = |colour: u32| {
+        native
+            .executor()
+            .advance_clock(std::time::Duration::from_millis(34));
+        moved(&mut native) && ring_is(colour, &mut native)
+    };
+    assert!(heard(RED), "the voice falls silent between two words");
     loudness.hear(1.);
-    assert!(moved(&mut native) && ring_is(BLUE, &mut native));
+    assert!(heard(BLUE), "and is loud again");
     native.run_until_parked();
-    assert_eq!(ring_draws(&tree, &native), before, "a level drew the ring");
+    let after = tree.read_with(&native, |tree, _| tree.renders);
+    assert_eq!(after, before, "a level drew the pane");
 
     says(false, &tree, &mut native);
     assert!(ring_is(RED, &mut native) && !moved(&mut native), "silent");
 
     native.update(|_, cx| cx.set_reduce_motion(true));
-    says(true, &tree, &mut native);
+    let still = ring_draws(&tree, &native);
+    tree.update(&mut native, |tree, cx| {
+        tree.call_told(ALONE, News::Speaking(true), cx)
+    });
+    native.run_until_parked();
     assert!(
         ring_is(RED, &mut native) && !moved(&mut native),
         "held still"
     );
+    assert_eq!(ring_draws(&tree, &native), still, "drawn to stand still");
 }
 
 #[gpui_kit::test]

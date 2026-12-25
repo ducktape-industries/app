@@ -153,6 +153,8 @@ pub(crate) struct A11y {
     pub(crate) nodes: A11yNodeBuilder,
     pub(crate) focus_ids: FxHashMap<NodeId, FocusId>,
     pub(crate) node_bounds: FxHashMap<NodeId, Placed>,
+    /// The innermost node around each hitbox.
+    stands_in: FxHashMap<HitboxId, NodeId>,
     pub(crate) action_listeners: FxHashMap<NodeId, Vec<(Action, A11yActionListener)>>,
     /// The window's title, used to label the root node so assistive
     /// technology can tell windows apart.
@@ -166,6 +168,7 @@ pub(crate) struct A11y {
     /// Whether the last frame built a tree, start to end.
     built: bool,
     last: LastTree,
+    part: Option<PartOfTree>,
     /// Maps a view's [`EntityId`] to its `Render` type name
     #[cfg(debug_assertions)]
     pub(crate) view_type_names: FxHashMap<EntityId, &'static str>,
@@ -216,7 +219,32 @@ struct LastTree {
     whole: bool,
     focus_ids: FxHashMap<NodeId, FocusId>,
     node_bounds: FxHashMap<NodeId, Placed>,
+    stands_in: FxHashMap<HitboxId, NodeId>,
     action_listeners: FxHashMap<NodeId, Vec<(Action, A11yActionListener)>>,
+}
+
+/// The part of the last frame's tree that a part of the window drawn alone takes the place of.
+struct PartOfTree {
+    nodes: Range<usize>,
+    /// Those of the nodes that no other of them has as a child.
+    outermost: Vec<NodeId>,
+    /// The innermost node around it.
+    around: Option<NodeId>,
+    /// What takes the presses made on that one, if it is in the part.
+    hitbox: Option<HitboxId>,
+    /// Whether it was told something only the tree around it can take.
+    outgrew: bool,
+}
+
+/// Which of `nodes`, in the order they were completed, none of them has as a child.
+fn outermost(nodes: &[(NodeId, accesskit::Node)]) -> Vec<NodeId> {
+    let under = (nodes.iter())
+        .flat_map(|(_, node)| node.children().iter().copied())
+        .collect::<FxHashSet<_>>();
+    (nodes.iter())
+        .map(|(id, _)| *id)
+        .filter(|id| !under.contains(id))
+        .collect()
 }
 
 impl A11y {
@@ -232,12 +260,14 @@ impl A11y {
             nodes: A11yNodeBuilder::new(),
             focus_ids: FxHashMap::default(),
             node_bounds: FxHashMap::default(),
+            stands_in: FxHashMap::default(),
             action_listeners: FxHashMap::default(),
             window_title,
             last_focus_without_node: None,
             debug: debug::A11yDebug::default(),
             built: false,
             last: LastTree::default(),
+            part: None,
             #[cfg(debug_assertions)]
             view_type_names: FxHashMap::default(),
         }
@@ -309,10 +339,29 @@ impl A11y {
         self.nodes.push(id, node)
     }
 
+    /// The node that what is drawn now stands in.
+    pub(crate) fn innermost(&self) -> Option<NodeId> {
+        match &self.part {
+            Some(part) if self.nodes.is_at_root() => part.around,
+            _ => self.nodes.innermost(),
+        }
+    }
+
     /// Holds `hitbox` with the innermost node, if it is over the node's whole box: its element's.
     pub(crate) fn take_hitbox(&mut self, hitbox: &Hitbox) {
-        let innermost = self.nodes.innermost();
-        let placed = innermost.and_then(|node| self.node_bounds.get_mut(&node));
+        let Some(innermost) = self.innermost().filter(|_| self.is_active()) else {
+            return;
+        };
+        self.stands_in.insert(hitbox.id, innermost);
+        let part = (self.part.as_mut()).filter(|_| self.nodes.is_at_root());
+        if let Some(part) = part {
+            let placed = self.last.node_bounds.get(&innermost);
+            if placed.is_some_and(|placed| placed.bounds == hitbox.bounds) {
+                part.hitbox.get_or_insert(hitbox.id);
+            }
+            return;
+        }
+        let placed = self.node_bounds.get_mut(&innermost);
         if let Some(placed) = placed.filter(|placed| placed.bounds == hitbox.bounds) {
             placed.hitbox.get_or_insert(hitbox.id);
         }
@@ -365,6 +414,10 @@ impl A11y {
         }
         if self.nodes.has_node(node_id) && self.nodes.focus_is_ancestor_of_current() {
             self.nodes.set_active_descendant(node_id);
+        } else if let Some(part) = &mut self.part
+            && self.nodes.focus.is_none()
+        {
+            part.outgrew = true;
         }
     }
 
@@ -374,6 +427,7 @@ impl A11y {
             whole: mem::take(&mut self.built),
             focus_ids: mem::take(&mut self.focus_ids),
             node_bounds: mem::take(&mut self.node_bounds),
+            stands_in: mem::take(&mut self.stands_in),
             action_listeners: mem::take(&mut self.action_listeners),
         };
         self.nodes.begin_frame(self.window_title.as_ref());
@@ -392,10 +446,12 @@ impl A11y {
     }
 
     /// Takes the nodes at `range` of the last frame's tree, which hold every node under them, as
-    /// children of the current one, each told where a scroll has it now.
+    /// children of the current one, each told where a scroll has it now. Those of `hitboxes`, which
+    /// come with them, that stand in none of them stand in the current one now.
     pub(crate) fn replay(
         &mut self,
         range: Range<usize>,
+        hitboxes: &[Hitbox],
         scrolled: Point<Pixels>,
         scale_factor: f32,
     ) {
@@ -406,6 +462,7 @@ impl A11y {
         let under = (nodes.iter())
             .flat_map(|(_, node)| node.children().iter().copied())
             .collect::<FxHashSet<_>>();
+        let taken = nodes.iter().map(|(id, _)| *id).collect::<FxHashSet<_>>();
         let [x, y] = [scrolled.x, scrolled.y].map(|by| f64::from(by.0 * scale_factor));
         let last = &mut self.last;
         for (id, mut node) in nodes {
@@ -433,6 +490,15 @@ impl A11y {
             }
             self.nodes.take_in(id, node, !under.contains(&id));
         }
+        for hitbox in hitboxes {
+            let stood_in = self.last.stands_in.get(&hitbox.id).copied();
+            match stood_in.filter(|node| taken.contains(node)) {
+                Some(node) => {
+                    self.stands_in.insert(hitbox.id, node);
+                }
+                None => self.take_hitbox(hitbox),
+            }
+        }
         let (focus, active_descendant) = self.debug.focus();
         self.nodes.carry_focus(focus, active_descendant);
     }
@@ -451,6 +517,126 @@ impl A11y {
         self.debug.capture_node_info(&self.nodes.node_info);
         self.built = true;
         update
+    }
+
+    /// Begins to build a part of the last frame's tree again, in the place of its nodes at `range`.
+    /// False where the tree around them goes by one of them.
+    pub(crate) fn begin_part(&mut self, range: Range<usize>, around: Option<NodeId>) -> bool {
+        if !self.is_active() {
+            return true;
+        }
+        let nodes = self.debug.nodes(range.clone());
+        let (_, active_descendant) = self.debug.focus();
+        if (nodes.iter()).any(|(id, _)| Some(*id) == active_descendant) {
+            return false;
+        }
+        let outermost = outermost(nodes);
+        self.begin_frame();
+        self.part = Some(PartOfTree {
+            nodes: range,
+            outermost,
+            around,
+            hitbox: None,
+            outgrew: false,
+        });
+        true
+    }
+
+    /// Whether the part can stand where it stood, with what is around it as it is.
+    pub(crate) fn part_fits(&self) -> bool {
+        let Some(part) = &self.part else {
+            return true;
+        };
+        let was = self.debug.nodes(part.nodes.clone());
+        let was = was.iter().map(|(id, _)| *id).collect::<FxHashSet<_>>();
+        let came = (self.nodes.all_nodes.iter()).filter(|(id, _)| !was.contains(id));
+        !part.outgrew
+            && self.nodes.under_root() == part.outermost
+            && came.map(|(id, _)| *id).all(|id| !self.debug.has_node(id))
+    }
+
+    /// Puts the part in the last frame's tree, and answers what is told of it, if anything is.
+    pub(crate) fn graft(&mut self, hitboxes: &[Hitbox]) -> Option<TreeUpdate> {
+        let part = self.part.take()?;
+        let nodes = self.nodes.end_part();
+        let was = self.debug.graft(part.nodes, nodes.clone());
+        #[cfg(debug_assertions)]
+        self.debug.graft_node_info(&was, &self.nodes.node_info);
+
+        self.built = mem::take(&mut self.last.whole);
+        let mut last = mem::take(&mut self.last);
+        for id in &was {
+            last.focus_ids.remove(id);
+            last.node_bounds.remove(id);
+            last.action_listeners.remove(id);
+        }
+        self.join(last);
+        let hitboxes = hitboxes.iter().map(|hitbox| hitbox.id);
+        let hitboxes = hitboxes.collect::<FxHashSet<_>>();
+        self.stands_in.retain(|id, _| hitboxes.contains(id));
+        let stands = |id: HitboxId| hitboxes.contains(&id);
+        let around = (part.around).and_then(|node| self.node_bounds.get_mut(&node));
+        if let Some(placed) = around.filter(|placed| !placed.hitbox.is_some_and(stands)) {
+            placed.hitbox = part.hitbox;
+        }
+
+        let stands = |id: &NodeId| !was.contains(id);
+        let (was_focused, was_active) = self.debug.focus();
+        let focus = self.nodes.focus.or(was_focused.filter(stands));
+        let active = (self.nodes.active_descendant).or(was_active.filter(stands));
+        self.debug.set_focus(focus, active);
+        let is_told = !nodes.is_empty() || !was.is_empty();
+        is_told.then(|| TreeUpdate {
+            nodes,
+            tree: None,
+            tree_id: accesskit::TreeId::ROOT,
+            focus: active.or(focus).unwrap_or(ROOT_NODE_ID),
+        })
+    }
+
+    /// Leaves the last frame's tree as it was before the part.
+    pub(crate) fn take_back_part(&mut self) {
+        let Some(part) = self.part.take() else {
+            return;
+        };
+        let nodes = self.nodes.end_part();
+        self.debug.put_back(part.nodes, nodes);
+        self.built = mem::take(&mut self.last.whole);
+        let last = mem::take(&mut self.last);
+        self.join(last);
+    }
+
+    /// Takes the rest of the last frame's tree to the nodes built since.
+    fn join(&mut self, mut last: LastTree) {
+        last.focus_ids.extend(self.focus_ids.drain());
+        last.node_bounds.extend(self.node_bounds.drain());
+        last.stands_in.extend(self.stands_in.drain());
+        last.action_listeners.extend(self.action_listeners.drain());
+        self.focus_ids = last.focus_ids;
+        self.node_bounds = last.node_bounds;
+        self.stands_in = last.stands_in;
+        self.action_listeners = last.action_listeners;
+    }
+
+    /// Every node a reader is told of, with where it stands and which of `hitboxes` takes its press.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn told(&self, hitboxes: &[Hitbox]) -> Vec<String> {
+        let mut told = (self.debug.every_node().iter())
+            .map(|(id, node)| {
+                let placed = self.node_bounds.get(id);
+                let pressed = placed.and_then(|placed| placed.hitbox);
+                let pressed = pressed.map(|pressed| {
+                    let mut ids = hitboxes.iter().map(|hitbox| hitbox.id);
+                    ids.position(|id| id == pressed)
+                });
+                let stands = placed.map(|at| (at.bounds, at.scroller, at.within));
+                let listens = self.action_listeners.get(id).map_or(0, Vec::len);
+                format!("{id:?} {node:?} at {stands:?}, pressed by {pressed:?}, hears {listens}")
+            })
+            .collect::<Vec<_>>();
+        told.sort();
+        told.push(format!("{:?} has the focus", self.debug.focus()));
+        told
     }
 
     pub(crate) fn debug_tree_json(&self) -> Option<String> {
@@ -598,6 +784,17 @@ impl A11yNodeBuilder {
         self.active_descendant = (self.active_descendant).or(active_descendant.filter(taken));
     }
 
+    fn under_root(&self) -> &[NodeId] {
+        (self.nodes_stack.first()).map_or(&[], |root| root.children())
+    }
+
+    /// The nodes of a part, without the root it was built under.
+    fn end_part(&mut self) -> Vec<(NodeId, accesskit::Node)> {
+        self.ids_stack.clear();
+        self.nodes_stack.clear();
+        mem::take(&mut self.all_nodes)
+    }
+
     fn new() -> Self {
         Self {
             ids_stack: SmallVec::new(),
@@ -649,9 +846,12 @@ impl A11yNodeBuilder {
         true
     }
 
-    /// The node that the next one is pushed into.
-    pub(crate) fn innermost(&self) -> Option<NodeId> {
+    fn innermost(&self) -> Option<NodeId> {
         self.ids_stack.last().copied()
+    }
+
+    fn is_at_root(&self) -> bool {
+        self.ids_stack.len() <= 1
     }
 
     /// Puts the node popped last back on the stack, if it is `id`.

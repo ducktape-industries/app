@@ -2,7 +2,9 @@
 //! marked `wire::Interactivity::full_bleed` is drawn over all of it (view-wire's README, wire level
 //! 97), and a page that ends in a scroller goes on under the home bar, its last row clear of it.
 use super::*;
-use gpui_kit::{DefiniteLength, Display, Edges, FlexDirection, Length, Position, StyleRefinement};
+use gpui_kit::{
+    DefiniteLength, Display, Edges, EntityId, FlexDirection, Length, Position, StyleRefinement,
+};
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -178,14 +180,16 @@ impl ViewTree {
         }
     }
 
-    pub(super) fn find_the_foot(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn find_the_foot(&mut self, now: Option<EntityId>, cx: &mut Context<Self>) {
         let foot = (self.stands.home_bar > px(0.)).then(|| self.foot());
         let was = std::mem::replace(&mut self.stands.foot, foot.flatten());
         if was == self.stands.foot {
             return;
         }
+        let tree = cx.entity_id();
         for foot in [&was, &self.stands.foot].into_iter().flatten() {
-            if let Some(owner) = self.owner_of_path(&foot.at) {
+            let owner = self.owner_of_path(&foot.at).unwrap_or(tree);
+            if owner != now.unwrap_or(tree) {
                 App::notify(cx, owner);
             }
         }

@@ -804,3 +804,50 @@ fn portrait_in_a_square(object_fit: wire::ImageObjectFit) -> [[u8; 4]; 3] {
     });
     painted_at(div(), face, [(2, 20), (20, 20), (20, 47)])
 }
+
+#[test]
+fn a_window_of_which_parts_are_drawn_is_as_one_drawn_whole() {
+    use gpui_kit::{Bounds, ContentMask, Corners, DevicePixels, Point, Quad, ScaledPixels, Scene};
+    let window = Bounds::new(Point::default(), size(ScaledPixels(64.), ScaledPixels(48.)));
+    let marks = |step: usize| {
+        let along = 5. * step as f32;
+        [
+            (3. + along, 2., 9.),
+            (50. - along, 18., 5.),
+            (8. + along, 34., 7.),
+        ]
+        .map(|(x, y, side)| {
+            let at = point(ScaledPixels(x), ScaledPixels(y));
+            Bounds::new(at, size(ScaledPixels(side), ScaledPixels(side)))
+        })
+    };
+    let scene = |step: usize| {
+        let mut scene = Scene::default();
+        let marks = marks(step).map(|mark| (mark, 0xff000099));
+        for (bounds, colour) in [(window, 0x2244ccff)].into_iter().chain(marks) {
+            scene.insert_primitive(Quad {
+                bounds,
+                content_mask: ContentMask { bounds: window },
+                background: gpui_kit::rgba(colour).into(),
+                corner_radii: Corners::all(ScaledPixels(if bounds == window { 0. } else { 3. })),
+                ..Default::default()
+            });
+        }
+        scene.finish();
+        scene
+    };
+    let extent = size(DevicePixels(64), DevicePixels(48));
+    let mut shown = gpui_wgpu::WgpuHeadlessRenderer::new().unwrap();
+    let mut whole = gpui_wgpu::WgpuHeadlessRenderer::new().unwrap();
+    for step in 0..9_usize {
+        let (before, now) = (marks(step.saturating_sub(1)), marks(step));
+        let changed: [_; 3] =
+            std::array::from_fn(|mark| before[mark].union(&now[mark]).dilate(ScaledPixels(1.)));
+        let shown = shown.render_changed_to_image(&scene(step), extent, &changed);
+        let whole = whole.render_scene_to_image(&scene(step), extent);
+        assert!(shown.unwrap() == whole.unwrap(), "step {step}");
+    }
+    let last = shown.render_changed_to_image(&scene(0), extent, &marks(0));
+    let whole = whole.render_scene_to_image(&scene(0), extent);
+    assert!(last.unwrap() != whole.unwrap(), "what no box holds stands");
+}

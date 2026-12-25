@@ -54,3 +54,15 @@ Published sources and the Apache-2.0 license retained.
   texture may be).
   Files: `src/wgpu_atlas.rs`.
   Tests: none, the atlas is made on a graphics device.
+- **Only what changed of a window is rendered.** `WgpuRenderer::draw_changed` takes the boxes in which a frame
+  is other than the one shown (`vendor/gpui` README, A part of the window is drawn and shown with nothing around
+  it). A surface does not say what the texture it hands out still holds, so the renderer keeps a texture of what
+  the window shows, renders the boxes into another, laid one under another (`Scene::parts`), copies each to its
+  place there, and draws the kept texture onto the surface (`wgpu::util::TextureBlitter`), as a surface takes no
+  copy in any browser. That is one pass and one of each texture, however many boxes there are; those that
+  together are higher than a texture may be have all of the kept one rendered. A window drawn whole goes
+  straight to the surface as before, and the kept texture is rendered again as the next part is shown. The two
+  last depth textures are held, as a window and a part of it take turns.
+  Files: `src/wgpu_renderer.rs`.
+  Tests: `crates/host/src/render/tests/picture_pixels.rs`:
+  `a_window_of_which_parts_are_drawn_is_as_one_drawn_whole`, through the headless renderer.

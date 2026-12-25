@@ -1,9 +1,9 @@
-use crate::metal_atlas::MetalAtlas;
+use crate::metal_atlas::{MAX_ATLAS_SIZE, MetalAtlas};
 use anyhow::{Context as _, Result};
 use block2::RcBlock;
 use gpui::{
-    AtlasTextureId, Bounds, ContentMask, DevicePixels, PaintSurface, PaintedPath, PrimitiveBatch,
-    ScaledPixels, Scene, Size, quad_depth, quad_depth_scale, size,
+    AtlasTextureId, Bounds, ContentMask, DevicePixels, PaintSurface, PaintedPath, Point,
+    PrimitiveBatch, ScaledPixels, Scene, Size, add_apart, quad_depth, quad_depth_scale, size,
 };
 #[cfg(any(test, feature = "bench-support", feature = "test-support"))]
 use image::RgbaImage;
@@ -21,17 +21,17 @@ use objc2_foundation::{NSRange, NSString};
 use objc2_metal::MTLCommandBufferStatus;
 #[cfg(target_os = "macos")]
 use objc2_metal::MTLCopyAllDevices;
-use objc2_metal::{
-    MTLBlendFactor, MTLBlendOperation, MTLBuffer, MTLClearColor, MTLCommandBuffer,
-    MTLCommandEncoder, MTLCommandQueue, MTLCompareFunction, MTLCreateSystemDefaultDevice,
-    MTLDepthStencilDescriptor, MTLDepthStencilState, MTLDevice, MTLDrawable, MTLGPUFamily,
-    MTLLibrary, MTLLoadAction, MTLPixelFormat, MTLPrimitiveType, MTLRenderCommandEncoder,
-    MTLRenderPassDescriptor, MTLRenderPipelineDescriptor, MTLRenderPipelineState,
-    MTLResourceOptions, MTLStorageMode, MTLStoreAction, MTLTexture, MTLTextureDescriptor,
-    MTLTextureUsage, MTLViewport,
-};
 #[cfg(any(test, feature = "bench-support", feature = "test-support"))]
-use objc2_metal::{MTLBlitCommandEncoder, MTLOrigin, MTLRegion, MTLSize};
+use objc2_metal::MTLRegion;
+use objc2_metal::{
+    MTLBlendFactor, MTLBlendOperation, MTLBlitCommandEncoder, MTLBuffer, MTLClearColor,
+    MTLCommandBuffer, MTLCommandEncoder, MTLCommandQueue, MTLCompareFunction,
+    MTLCreateSystemDefaultDevice, MTLDepthStencilDescriptor, MTLDepthStencilState, MTLDevice,
+    MTLDrawable, MTLGPUFamily, MTLLibrary, MTLLoadAction, MTLOrigin, MTLPixelFormat,
+    MTLPrimitiveType, MTLRenderCommandEncoder, MTLRenderPassDescriptor,
+    MTLRenderPipelineDescriptor, MTLRenderPipelineState, MTLResourceOptions, MTLSize,
+    MTLStorageMode, MTLStoreAction, MTLTexture, MTLTextureDescriptor, MTLTextureUsage, MTLViewport,
+};
 use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer};
 use parking_lot::Mutex;
 
@@ -118,6 +118,98 @@ impl InstanceBufferPool {
     }
 }
 
+type Texture = Retained<ProtocolObject<dyn MTLTexture>>;
+
+/// How many drawables the layer hands out in turn.
+const DRAWABLES: usize = 3;
+
+/// What the layer's drawables hold, for a frame that renders only what changed.
+struct Presented {
+    /// Holds all that was drawn.
+    last: Texture,
+    /// Those presented before it, the oldest first, each with what changed since. The layer may put
+    /// a new one in the place of any, so there are no more here than it has beside the last.
+    behind: Vec<(Texture, Vec<Bounds<ScaledPixels>>)>,
+}
+
+impl Presented {
+    fn whole(last: Texture) -> Self {
+        Self {
+            last,
+            behind: Vec::new(),
+        }
+    }
+
+    /// Makes `next` the last, which now holds what this one does and what `changed` on it. Answers
+    /// what `next` lacks of what this one holds.
+    fn follow(
+        self,
+        next: &Texture,
+        changed: &[Bounds<ScaledPixels>],
+    ) -> (Self, Vec<Bounds<ScaledPixels>>) {
+        let Self { last, mut behind } = self;
+        if Retained::as_ptr(&last) == Retained::as_ptr(next) {
+            behind
+                .iter_mut()
+                .for_each(|(_, missed)| add_all(missed, changed));
+            return (Self { last, behind }, Vec::new());
+        }
+        let is_next =
+            |(texture, _): &(Texture, _)| Retained::as_ptr(texture) == Retained::as_ptr(next);
+        let missed = match behind.iter().position(is_next) {
+            Some(at) => behind.remove(at).1,
+            None => vec![Bounds::new(
+                Default::default(),
+                size_of(next).map(|side| ScaledPixels(i32::from(side) as f32)),
+            )],
+        };
+        behind.push((last, Vec::new()));
+        behind.drain(..behind.len().saturating_sub(DRAWABLES - 1));
+        behind
+            .iter_mut()
+            .for_each(|(_, missed)| add_all(missed, changed));
+        let last = next.clone();
+        (Self { last, behind }, missed)
+    }
+}
+
+fn add_all(boxes: &mut Vec<Bounds<ScaledPixels>>, regions: &[Bounds<ScaledPixels>]) {
+    regions.iter().for_each(|region| add_apart(boxes, *region));
+}
+
+fn size_of(texture: &ProtocolObject<dyn MTLTexture>) -> Size<DevicePixels> {
+    size(
+        (texture.width() as i32).into(),
+        (texture.height() as i32).into(),
+    )
+}
+
+/// Copies `size` pixels from one texture to another, which must hold them.
+fn copy(
+    blit: &ProtocolObject<dyn MTLBlitCommandEncoder>,
+    (from, from_at): (&ProtocolObject<dyn MTLTexture>, Point<ScaledPixels>),
+    (to, to_at): (&ProtocolObject<dyn MTLTexture>, Point<ScaledPixels>),
+    size: Size<ScaledPixels>,
+) {
+    let origin = |at: Point<ScaledPixels>| MTLOrigin {
+        x: at.x.0 as usize,
+        y: at.y.0 as usize,
+        z: 0,
+    };
+    let size = MTLSize {
+        width: size.width.0 as usize,
+        height: size.height.0 as usize,
+        depth: 1,
+    };
+    // SAFETY: Both are two-dimensional textures of one pixel format, with one slice and one level,
+    // and the caller names pixels that they hold.
+    unsafe {
+        blit.copyFromTexture_sourceSlice_sourceLevel_sourceOrigin_sourceSize_toTexture_destinationSlice_destinationLevel_destinationOrigin(
+            from, 0, 0, origin(from_at), size, to, 0, 0, origin(to_at),
+        );
+    }
+}
+
 pub struct MetalRenderer {
     device: Retained<ProtocolObject<dyn MTLDevice>>,
     layer: Option<Retained<CAMetalLayer>>,
@@ -141,7 +233,11 @@ pub struct MetalRenderer {
     native_views_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
     depth_write_state: Retained<ProtocolObject<dyn MTLDepthStencilState>>,
     depth_test_state: Retained<ProtocolObject<dyn MTLDepthStencilState>>,
-    depth_texture: Option<Retained<ProtocolObject<dyn MTLTexture>>>,
+    /// Of the size last drawn at and of the one before, as a window and a part of it take turns.
+    depth_textures: Vec<Texture>,
+    presented: Option<Presented>,
+    /// What parts of the window are rendered into, one under another, on the way to a drawable.
+    parts_texture: Option<Texture>,
     instance_buffer_pool: Arc<Mutex<InstanceBufferPool>>,
     sprite_atlas: Arc<MetalAtlas>,
     core_video_texture_cache: CFRetained<CVMetalTextureCache>,
@@ -198,11 +294,9 @@ impl MetalRenderer {
         // Support direct-to-display rendering if the window is not transparent
         // https://developer.apple.com/documentation/metal/managing-your-game-window-for-metal-in-macos
         layer.setOpaque(!transparent);
-        layer.setMaximumDrawableCount(3);
-        // Allow texture reading for visual tests and UI automation screenshots
-        // (captures without ScreenCaptureKit). Only debug builds pay the
-        // presentation cost, even when `test-support` is compiled in.
-        #[cfg(all(feature = "test-support", debug_assertions))]
+        layer.setMaximumDrawableCount(DRAWABLES);
+        // What changed since the last frame is copied into a drawable, and a drawable is read by
+        // the frame after it.
         layer.setFramebufferOnly(false);
         layer.setNeedsDisplayOnBoundsChange(true);
         // UIKit sizes a view's backing layer itself; only AppKit-hosted
@@ -418,7 +512,9 @@ impl MetalRenderer {
             native_views_pipeline_state,
             depth_write_state,
             depth_test_state,
-            depth_texture: None,
+            depth_textures: Vec::new(),
+            presented: None,
+            parts_texture: None,
             instance_buffer_pool,
             sprite_atlas,
             core_video_texture_cache,
@@ -453,13 +549,20 @@ impl MetalRenderer {
         }
     }
 
+    /// The layer may have let go of what its drawables hold, as it does while nothing shows them.
+    pub fn forget_presented(&mut self) {
+        self.presented = None;
+    }
+
     pub fn update_drawable_size(&mut self, size: Size<DevicePixels>) {
+        self.forget_presented();
         if let Some(layer) = &self.layer {
             layer.setDrawableSize(CGSize::new(size.width.0 as f64, size.height.0 as f64));
         }
     }
 
     pub fn update_transparency(&mut self, transparent: bool) {
+        self.forget_presented();
         self.opaque = !transparent;
         if let Some(layer) = &self.layer {
             layer.setOpaque(self.opaque && !self.shows_native_views);
@@ -470,7 +573,122 @@ impl MetalRenderer {
         // nothing to do
     }
 
+    /// Presents `scene`, which is other than what the layer shows only in `changed`: only that is
+    /// rendered, into a texture of its own size, as an Apple GPU loads and stores all of a target
+    /// that it draws anything onto. False, with nothing presented, where what the layer shows is
+    /// not known.
+    pub fn draw_changed(&mut self, scene: &Scene, changed: &[Bounds<ScaledPixels>]) -> bool {
+        let Some((layer, presented)) = self.layer.clone().zip(self.presented.take()) else {
+            return false;
+        };
+        match self.present_changed(&layer, presented, scene, changed) {
+            Ok(presented) => {
+                self.presented = presented;
+                self.presented.is_some()
+            }
+            Err(error) => {
+                log::error!("failed to present what changed: {error:#}");
+                false
+            }
+        }
+    }
+
+    fn present_changed(
+        &mut self,
+        layer: &CAMetalLayer,
+        presented: Presented,
+        scene: &Scene,
+        changed: &[Bounds<ScaledPixels>],
+    ) -> Result<Option<Presented>> {
+        let parts = scene.parts(changed);
+        if parts.size.height > MAX_ATLAS_SIZE.height {
+            return Ok(None);
+        }
+        let drawable = layer
+            .nextDrawable()
+            .context("retrieving the next drawable")?;
+        let texture = drawable.texture();
+        if size_of(&texture) != size_of(&presented.last) {
+            return Ok(None);
+        }
+        let last = presented.last.clone();
+        let (presented, missed) = presented.follow(&texture, changed);
+        let (command_buffer, rendered) = match changed {
+            [] => {
+                let command_buffer = self.command_queue.commandBuffer();
+                (command_buffer.context("creating command buffer")?, None)
+            }
+            _ => {
+                let rendered = self.parts_texture_of(parts.size)?;
+                let command_buffer = self.render_frame(&parts.scene, &rendered, parts.size)?;
+                (command_buffer, Some(rendered))
+            }
+        };
+        let blit = command_buffer
+            .blitCommandEncoder()
+            .context("creating blit command encoder")?;
+        for region in &missed {
+            let at = region.origin;
+            copy(&blit, (&last, at), (&texture, at), region.size);
+        }
+        if let Some(rendered) = &rendered {
+            for (region, laid) in &parts.laid {
+                copy(
+                    &blit,
+                    (rendered, *laid),
+                    (&texture, region.origin),
+                    region.size,
+                );
+            }
+        }
+        blit.endEncoding();
+        self.present(&drawable, &command_buffer);
+        Ok(Some(presented))
+    }
+
+    /// A texture that holds `size` pixels, which the last one does unless they are more.
+    fn parts_texture_of(&mut self, size: Size<DevicePixels>) -> Result<Texture> {
+        let held = self
+            .parts_texture
+            .as_deref()
+            .map_or(Size::default(), size_of);
+        let size = held.max(&size);
+        if let Some(texture) = self.parts_texture.as_ref().filter(|_| size == held) {
+            return Ok(texture.clone());
+        }
+        let descriptor = MTLTextureDescriptor::new();
+        // SAFETY: The size is within that of a drawable, which the device supports.
+        unsafe {
+            descriptor.setWidth(size.width.0 as usize);
+            descriptor.setHeight(size.height.0 as usize);
+        }
+        descriptor.setPixelFormat(MTLPixelFormat::BGRA8Unorm);
+        descriptor.setUsage(MTLTextureUsage::RenderTarget);
+        descriptor.setStorageMode(MTLStorageMode::Private);
+        let texture = (self.device)
+            .newTextureWithDescriptor(&descriptor)
+            .context("allocating the texture of the parts")?;
+        self.parts_texture = Some(texture.clone());
+        Ok(texture)
+    }
+
+    fn present(
+        &self,
+        drawable: &ProtocolObject<dyn CAMetalDrawable>,
+        command_buffer: &ProtocolObject<dyn MTLCommandBuffer>,
+    ) {
+        if self.presents_with_transaction {
+            command_buffer.commit();
+            command_buffer.waitUntilScheduled();
+            drawable.present();
+        } else {
+            command_buffer.presentDrawable(ProtocolObject::from_ref(drawable));
+            command_buffer.commit();
+        }
+    }
+
     pub fn draw(&mut self, scene: &Scene) {
+        self.forget_presented();
         let layer = match &self.layer {
             Some(l) => l.clone(),
             None => {
@@ -497,12 +715,7 @@ impl MetalRenderer {
         // The drawable was sized when the layer handed it out, which can be
         // before a resize the layer has since taken.
         let texture = drawable.texture();
-        let viewport_size: Size<DevicePixels> = size(
-            (texture.width() as i32).into(),
-            (texture.height() as i32).into(),
-        );
-
-        let command_buffer = match self.render_frame(scene, &drawable.texture(), viewport_size) {
+        let command_buffer = match self.render_frame(scene, &texture, size_of(&texture)) {
             Ok(command_buffer) => command_buffer,
             Err(error) => {
                 log::error!("failed to render: {error:#}");
@@ -510,14 +723,8 @@ impl MetalRenderer {
             }
         };
 
-        if self.presents_with_transaction {
-            command_buffer.commit();
-            command_buffer.waitUntilScheduled();
-            drawable.present();
-        } else {
-            command_buffer.presentDrawable(ProtocolObject::from_ref(&*drawable));
-            command_buffer.commit();
-        }
+        self.present(&drawable, &command_buffer);
+        self.presented = Some(Presented::whole(texture));
     }
 
     fn render_frame(
@@ -742,6 +949,7 @@ impl MetalRenderer {
             texture,
             &depth_texture,
             viewport_size,
+            self.is_apple_gpu,
             MTLClearColor {
                 red: 0.,
                 green: 0.,
@@ -853,11 +1061,10 @@ impl MetalRenderer {
         &mut self,
         target: &ProtocolObject<dyn MTLTexture>,
     ) -> Result<Retained<ProtocolObject<dyn MTLTexture>>> {
-        if let Some(depth_texture) = &self.depth_texture
-            && depth_texture.width() == target.width()
-            && depth_texture.height() == target.height()
-        {
-            return Ok(depth_texture.clone());
+        let is_as_large = |held: &Texture| size_of(held) == size_of(target);
+        if let Some(at) = self.depth_textures.iter().position(is_as_large) {
+            self.depth_textures.swap(0, at);
+            return Ok(self.depth_textures[0].clone());
         }
         let descriptor = MTLTextureDescriptor::new();
         // SAFETY: The size is the size of an existing render target, which the device supports.
@@ -878,7 +1085,8 @@ impl MetalRenderer {
             .device
             .newTextureWithDescriptor(&descriptor)
             .context("allocating depth texture")?;
-        self.depth_texture = Some(depth_texture.clone());
+        self.depth_textures.insert(0, depth_texture.clone());
+        self.depth_textures.truncate(2);
         Ok(depth_texture)
     }
 
@@ -1334,9 +1542,15 @@ fn new_command_encoder_for_texture(
     texture: &ProtocolObject<dyn MTLTexture>,
     depth_texture: &ProtocolObject<dyn MTLTexture>,
     viewport_size: Size<DevicePixels>,
+    is_apple_gpu: bool,
     clear_color: MTLClearColor,
 ) -> Result<Retained<ProtocolObject<dyn MTLRenderCommandEncoder>>> {
     let render_pass_descriptor = MTLRenderPassDescriptor::new();
+    // A texture larger than what is drawn is cleared and stored only that far.
+    if is_apple_gpu && viewport_size != size_of(texture) {
+        render_pass_descriptor.setRenderTargetWidth(viewport_size.width.0 as usize);
+        render_pass_descriptor.setRenderTargetHeight(viewport_size.height.0 as usize);
+    }
     // SAFETY: Index zero is within the render pass's color attachment array.
     let color_attachment = unsafe {
         render_pass_descriptor
@@ -1832,6 +2046,93 @@ mod tests {
             renderer.update_drawable_size(size(DevicePixels(width), DevicePixels(height)));
             assert!(renderer.render_to_image(&Scene::default()).is_err());
         }
+        Ok(())
+    }
+
+    fn shown(renderer: &MetalRenderer) -> Result<RgbaImage> {
+        let presented = renderer.presented.as_ref();
+        let last = &presented.context("the window was shown")?.last;
+        let descriptor = MTLTextureDescriptor::new();
+        // SAFETY: The size is that of a drawable, which the device supports.
+        unsafe {
+            descriptor.setWidth(last.width());
+            descriptor.setHeight(last.height());
+        }
+        descriptor.setPixelFormat(MTLPixelFormat::BGRA8Unorm);
+        descriptor.setStorageMode(MTLStorageMode::Shared);
+        let read = (renderer.device).newTextureWithDescriptor(&descriptor);
+        let read = read.context("allocating a texture to read")?;
+        let copies = renderer.command_queue.commandBuffer();
+        let copies = copies.context("creating command buffer")?;
+        let blit = copies.blitCommandEncoder().context("creating encoder")?;
+        let whole = size_of(last).map(|side| ScaledPixels(i32::from(side) as f32));
+        copy(
+            &blit,
+            (last, Point::default()),
+            (&read, Point::default()),
+            whole,
+        );
+        blit.endEncoding();
+        copies.commit();
+        copies.waitUntilCompleted();
+        read_texture_to_image(&read)
+    }
+
+    #[test]
+    fn a_window_of_which_parts_are_drawn_is_as_one_drawn_whole() -> Result<()> {
+        let window = Bounds::new(Point::default(), size(ScaledPixels(64.), ScaledPixels(48.)));
+        let marks = |step: usize| {
+            let along = 5. * step as f32;
+            [
+                (3. + along, 2., 9.),
+                (50. - along, 18., 5.),
+                (8. + along, 34., 7.),
+            ]
+            .map(|(x, y, side)| {
+                let at = gpui::point(ScaledPixels(x), ScaledPixels(y));
+                Bounds::new(at, size(ScaledPixels(side), ScaledPixels(side)))
+            })
+        };
+        let scene = |step: usize| {
+            let mut scene = Scene::default();
+            let marks = marks(step).map(|mark| (mark, gpui::red()));
+            for (bounds, colour) in [(window, gpui::blue())].into_iter().chain(marks) {
+                scene.insert_primitive(gpui::Quad {
+                    bounds,
+                    content_mask: ContentMask { bounds: window },
+                    background: colour.opacity(0.6).into(),
+                    corner_radii: gpui::Corners::all(ScaledPixels(3.)),
+                    ..Default::default()
+                });
+            }
+            scene.finish();
+            scene
+        };
+        let mut renderer = MetalRenderer::new(Default::default(), false, false)?;
+        renderer.update_drawable_size(size(DevicePixels(64), DevicePixels(48)));
+        renderer.draw(&scene(0));
+        assert_eq!(shown(&renderer)?, renderer.render_to_image(&scene(0))?);
+        let mut drawables: Vec<Texture> = Vec::new();
+        for step in 1..9 {
+            let (before, now) = (marks(step - 1), marks(step));
+            let changed: [_; 3] = std::array::from_fn(|mark| {
+                (before[mark].union(&now[mark])).dilate(ScaledPixels(1.))
+            });
+            assert!(renderer.draw_changed(&scene(step), &changed));
+            let whole = renderer.render_to_image(&scene(step))?;
+            assert_eq!(shown(&renderer)?, whole, "step {step}");
+            let presented = renderer.presented.as_ref();
+            let last = &presented.context("the window was shown")?.last;
+            let is_last = |known: &Texture| Retained::as_ptr(known) == Retained::as_ptr(last);
+            if !drawables.iter().any(is_last) {
+                drawables.push(last.clone());
+            }
+        }
+        assert!(drawables.len() <= DRAWABLES, "a drawable is known again");
+        assert!(renderer.draw_changed(&scene(8), &[]));
+        assert_eq!(shown(&renderer)?, renderer.render_to_image(&scene(8))?);
+        renderer.forget_presented();
+        assert!(!renderer.draw_changed(&scene(8), &marks(8)));
         Ok(())
     }
 

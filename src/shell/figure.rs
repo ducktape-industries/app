@@ -13,7 +13,6 @@ pub(super) const ROWS: usize = 45;
 pub(super) const SIZE: f32 = 11. / 1.5;
 pub(super) const ADVANCE: f32 = 7.1 / 1.5;
 pub(super) const GLYPH: f32 = ADVANCE / 0.6;
-pub(super) const FPS: u64 = 30;
 const UPPER_LEFT_FRONT_LIGHT: [f32; 3] = [-0.55, -0.6, -0.58];
 const SURFACE_SAMPLE_SPACING: f32 = 0.016;
 const GRID_HALF_WIDTH: f32 = 1.25;

@@ -4161,6 +4161,8 @@ pub(super) struct PrepaintState {
     /// The lines of entire lines.
     last_layout: LastLayout,
     token_elements: Vec<AnyElement>,
+    /// The carets that blink on their own, over the text.
+    carets: Vec<AnyElement>,
     /// The lines only contains the visible lines in the viewport, based on `visible_range`.
     ///
     /// Each is the shaped number and the count of soft wrapped rows it spans.
@@ -5199,6 +5201,27 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
 
         let token_elements = self.prepaint_tokens(&last_layout, bounds, token_elements, window, cx);
 
+        let caret = {
+            let state = self.state.read(cx);
+            let shows = state.focus_handle.is_focused(window) && state.show_cursor(window, cx);
+            let color = state.editor_style.caret;
+            let blink = state.blink_cursor.read(cx);
+            move || shows.then(|| blink.caret(color)).flatten()
+        };
+        let scale_factor = window.scale_factor();
+        let carets = (cursor_infos.iter())
+            .filter_map(|cursor| {
+                let at = snap_caret_to_device_pixels(cursor.bounds, scale_factor);
+                Some((at, caret()?.into_any_element()))
+            })
+            .collect::<Vec<_>>();
+        let carets = (carets.into_iter())
+            .map(|(at, mut caret)| {
+                caret.prepaint_as_root(at.origin, at.size.into(), window, cx);
+                caret
+            })
+            .collect();
+
         // The layout is published here, at the end of prepaint, not in paint.
         // Under GPUI Fast a view drawn again from the last frame around a view
         // built again was checked before the nested view paints, so a write
@@ -5277,6 +5300,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
 
         PrepaintState {
             token_elements,
+            carets,
             frame_hitbox,
             hitbox,
             bounds,
@@ -5604,17 +5628,15 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
 
             // Paint blinking cursors (shared blink state for all carets)
             if focused && show_cursor {
-                let blink = self.state.read(cx).blink_cursor.clone();
-                let scale_factor = window.scale_factor();
-                for cursor_info in prepaint.cursor_infos_with_scroll() {
-                    let caret = snap_caret_to_device_pixels(cursor_info.bounds, scale_factor);
-                    let quad = fill(caret, editor_style.caret);
-                    match blink.read(cx).motion(caret.scale(scale_factor)) {
-                        Some(motion) => {
-                            window.with_motion(motion, cx, |window, _| window.paint_quad(quad))
-                        }
-                        None => window.paint_quad(quad),
+                if prepaint.carets.is_empty() {
+                    let scale_factor = window.scale_factor();
+                    for cursor_info in prepaint.cursor_infos_with_scroll() {
+                        let caret = snap_caret_to_device_pixels(cursor_info.bounds, scale_factor);
+                        window.paint_quad(fill(caret, editor_style.caret));
                     }
+                }
+                for caret in &mut prepaint.carets {
+                    caret.paint(window, cx);
                 }
             }
 

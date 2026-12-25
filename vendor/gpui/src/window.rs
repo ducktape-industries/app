@@ -14,19 +14,18 @@ use crate::{
     Edges, Effect, Entity, EntityId, EventEmitter, FileDropEvent, FontId, Global, GlobalElementId,
     GlyphId, GpuSpecs, GroupHitboxes, Hsla, ImageId, InputHandler, InputPreference, IsZero,
     KeyBinding, KeyContext, KeyDownEvent, KeyEvent, Keystroke, KeystrokeEvent, LayoutId,
-    LineLayoutIndex, Modifiers, ModifiersChangedEvent, MonochromeSprite, MotionRound, MouseButton,
-    MouseEvent, MouseMoveEvent, MouseUpEvent, PaintMotion, PaintPose, PaintedPath, Path, PathHash,
-    Pixels, PlatformAtlas, PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow,
-    Point, PolychromeSprite, Priority, PromptButton, PromptLevel, Quad, Render, RenderGlyphParams,
-    RenderImage, RenderImageParams, RenderSvgParams, Replay, ResizeEdge, SMOOTH_SVG_SCALE_FACTOR,
-    SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y, ScaledPixels, Scene, SceneMotion, Shadow,
-    SharedString, Size, SpriteAnimation, SpriteAnimationId, StrikethroughStyle, Style,
-    SubpixelSprite, Subscription, SystemWindowTab, SystemWindowTabController, TabStopMap, Task,
-    TextInputConfiguration, TextInputStateChange, TextRenderingMode, TextStyle,
-    TextStyleRefinement, ThermalState, TransformationMatrix, Underline, UnderlineStyle,
-    WindowAppearance, WindowBackgroundAppearance, WindowBounds, WindowControls, WindowDecorations,
-    WindowInsets, WindowOptions, WindowParams, WindowTextSystem, WindowVisibility, point,
-    prelude::*, px, rems, size, transparent_black,
+    LineLayoutIndex, Modifiers, ModifiersChangedEvent, MonochromeSprite, MouseButton, MouseEvent,
+    MouseMoveEvent, MouseUpEvent, PaintedPath, Path, PathHash, Pixels, PlatformAtlas,
+    PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow, Point, PolychromeSprite,
+    Priority, PromptButton, PromptLevel, Quad, Render, RenderGlyphParams, RenderImage,
+    RenderImageParams, RenderSvgParams, Replay, ResizeEdge, SMOOTH_SVG_SCALE_FACTOR,
+    SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y, ScaledPixels, Scene, Shadow, SharedString, Size,
+    StrikethroughStyle, Style, SubpixelSprite, Subscription, SystemWindowTab,
+    SystemWindowTabController, TabStopMap, Task, TextInputConfiguration, TextInputStateChange,
+    TextRenderingMode, TextStyle, TextStyleRefinement, ThermalState, TransformationMatrix,
+    Underline, UnderlineStyle, WindowAppearance, WindowBackgroundAppearance, WindowBounds,
+    WindowControls, WindowDecorations, WindowInsets, WindowOptions, WindowParams, WindowTextSystem,
+    WindowVisibility, point, prelude::*, px, rems, size, transparent_black,
 };
 
 use crate::assets::frame_size;
@@ -75,20 +74,27 @@ use uuid::Uuid;
 
 pub(crate) mod a11y;
 mod a11y_scroll;
+mod alone;
 pub(crate) mod keyboard_hold;
+mod moves;
 mod native_view;
 mod prompts;
 pub(crate) mod reuse;
+#[cfg(any(test, feature = "test-support"))]
+mod unlike;
 
 pub use a11y::A11ySubtreeBuilder;
 pub use keyboard_hold::{InputDispatch, KeptKey, KeyboardHold};
+pub use moves::Moves;
 use native_view::NativeViewState;
 pub use native_view::{NativeView, NativeViewId};
 pub use reuse::DrawnBounds;
 
 use self::{
     a11y::{A11y, ROOT_NODE_ID},
+    alone::{Changed, DrawnBy},
     keyboard_hold::Keyboard,
+    moves::NextMoves,
     reuse::{Answer, Answers, DeferredId, ViewReuse},
 };
 use crate::util::{
@@ -185,9 +191,19 @@ impl WindowInvalidator {
     }
 
     pub fn invalidate_view(&self, entity: EntityId, cx: &mut App) -> bool {
+        let draws = self.mark_view(entity);
+        if draws {
+            cx.push_effect(Effect::Notify { emitter: entity });
+        }
+        draws
+    }
+
+    /// Has `view` drawn, with nothing said to what observes it, and answers whether a frame comes
+    /// for it.
+    pub fn mark_view(&self, view: EntityId) -> bool {
         let mut inner = self.inner.borrow_mut();
         inner.update_count += 1;
-        inner.dirty_views.insert(entity);
+        inner.dirty_views.insert(view);
         if inner.draw_phase == DrawPhase::None {
             #[cfg(feature = "profiler")]
             let dirty_at = Self::record_frame_dirty(&mut inner);
@@ -201,7 +217,6 @@ impl WindowInvalidator {
             if became_dirty {
                 profiler::journal::record_frame_pending(window_id, dirty_at);
             }
-            cx.push_effect(Effect::Notify { emitter: entity });
             if let Some(waker) = waker {
                 waker();
             }
@@ -790,6 +805,34 @@ pub(crate) struct HitTest {
 }
 
 impl HitTest {
+    /// What of `hitboxes`, in the order they were painted, is at `position`.
+    fn of<'a>(
+        hitboxes: impl DoubleEndedIterator<Item = &'a Hitbox>,
+        position: Point<Pixels>,
+    ) -> Self {
+        let mut set_hover_hitbox_count = false;
+        let mut hit_test = Self::default();
+        for hitbox in hitboxes.rev() {
+            let bounds = hitbox.bounds.intersect(&hitbox.content_mask.bounds);
+            if bounds.contains(&position) {
+                hit_test.ids.push(hitbox.id);
+                if !set_hover_hitbox_count
+                    && hitbox.behavior == HitboxBehavior::BlockMouseExceptScroll
+                {
+                    hit_test.hover_hitbox_count = hit_test.ids.len();
+                    set_hover_hitbox_count = true;
+                }
+                if hitbox.behavior == HitboxBehavior::BlockMouse {
+                    break;
+                }
+            }
+        }
+        if !set_hover_hitbox_count {
+            hit_test.hover_hitbox_count = hit_test.ids.len();
+        }
+        hit_test
+    }
+
     fn hovered(&self) -> &[HitboxId] {
         &self.ids[..self.hover_hitbox_count]
     }
@@ -1107,9 +1150,12 @@ pub(crate) struct Frame {
     pub(crate) inspector_hitboxes: FxHashMap<HitboxId, crate::InspectorElementId>,
     pub(crate) tab_stops: TabStopMap,
     answers: Answers,
+    moves: NextMoves,
+    /// How many parts each place in the element tree made.
+    parts: FxHashMap<PathHash, u64>,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq)]
 pub(crate) struct PrepaintStateIndex {
     hitboxes_index: usize,
     tooltips_index: usize,
@@ -1120,7 +1166,7 @@ pub(crate) struct PrepaintStateIndex {
     a11y_nodes_index: usize,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq)]
 pub(crate) struct PaintIndex {
     scene_index: usize,
     #[cfg(any(test, feature = "test-support"))]
@@ -1160,6 +1206,13 @@ impl Frame {
         self.debug_bounds_records.push((selector, bounds));
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    fn graft_debug_bounds(&mut self, range: Range<usize>, part: &mut Self) {
+        self.debug_bounds_records
+            .splice(range, part.debug_bounds_records.drain(..));
+        self.debug_bounds = self.debug_bounds_records.iter().cloned().collect();
+    }
+
     pub(crate) fn new(dispatch_tree: DispatchTree) -> Self {
         Frame {
             focus: None,
@@ -1189,6 +1242,8 @@ impl Frame {
             inspector_hitboxes: FxHashMap::default(),
             tab_stops: TabStopMap::default(),
             answers: Answers::default(),
+            moves: NextMoves::default(),
+            parts: FxHashMap::default(),
         }
     }
 
@@ -1207,6 +1262,8 @@ impl Frame {
         self.deferred_draws.clear();
         self.tab_stops.clear();
         self.answers.get_mut().clear();
+        self.moves.clear();
+        self.parts.clear();
         self.focus = None;
 
         #[cfg(any(test, feature = "test-support"))]
@@ -1238,27 +1295,7 @@ impl Frame {
     }
 
     pub(crate) fn hit_test(&self, position: Point<Pixels>) -> HitTest {
-        let mut set_hover_hitbox_count = false;
-        let mut hit_test = HitTest::default();
-        for hitbox in self.hitboxes.iter().rev() {
-            let bounds = hitbox.bounds.intersect(&hitbox.content_mask.bounds);
-            if bounds.contains(&position) {
-                hit_test.ids.push(hitbox.id);
-                if !set_hover_hitbox_count
-                    && hitbox.behavior == HitboxBehavior::BlockMouseExceptScroll
-                {
-                    hit_test.hover_hitbox_count = hit_test.ids.len();
-                    set_hover_hitbox_count = true;
-                }
-                if hitbox.behavior == HitboxBehavior::BlockMouse {
-                    break;
-                }
-            }
-        }
-        if !set_hover_hitbox_count {
-            hit_test.hover_hitbox_count = hit_test.ids.len();
-        }
-        hit_test
+        HitTest::of(self.hitboxes.iter(), position)
     }
 
     /// Where a press within `bounds` reaches `hitbox`: the middle of what shows of it there, or of the
@@ -1269,7 +1306,10 @@ impl Frame {
         bounds: Bounds<Pixels>,
     ) -> Option<Point<Pixels>> {
         let shown = |hitbox: &Hitbox| hitbox.bounds.intersect(&hitbox.content_mask.bounds);
-        let at = self.hitboxes.iter().position(|placed| placed.id == hitbox)?;
+        let at = self
+            .hitboxes
+            .iter()
+            .position(|placed| placed.id == hitbox)?;
         let mut free = vec![shown(&self.hitboxes[at]).intersect(&bounds)];
         for over in &self.hitboxes[at + 1..] {
             if over.behavior != HitboxBehavior::Normal {
@@ -1324,8 +1364,6 @@ const MAX_INACTIVE_IMAGE_ATLAS_BYTES: usize = 64 * 1024 * 1024;
 struct ResidentImageTile {
     texture_id: AtlasTextureId,
     bytes: usize,
-    /// At the last [`WindowImageAtlasCache::finish_frame`] or later while the scene shows it. Only
-    /// this says so of a frame a motion shows, which no list of painted images names.
     last_used_frame: u64,
     evict_when_inactive: bool,
 }
@@ -1343,9 +1381,6 @@ struct WindowImageAtlasCache {
     max_inactive_bytes: usize,
     resident_tiles: FxHashMap<RenderImageParams, ResidentImageTile>,
     live_images: FxHashMap<ImageId, std::sync::Weak<RenderImage>>,
-    /// Whether a tile came since the last [`Self::finish_frame`], as a moving picture's does
-    /// between two draws.
-    has_new_tiles: bool,
 }
 
 impl WindowImageAtlasCache {
@@ -1355,7 +1390,6 @@ impl WindowImageAtlasCache {
             max_inactive_bytes,
             resident_tiles: FxHashMap::default(),
             live_images: FxHashMap::default(),
-            has_new_tiles: false,
         }
     }
 
@@ -1408,16 +1442,15 @@ impl WindowImageAtlasCache {
         self.live_images
             .entry(data.id)
             .or_insert_with(|| Arc::downgrade(data));
-        let known = self.resident_tiles.insert(
+        self.resident_tiles.insert(
             params,
             ResidentImageTile {
                 texture_id,
                 bytes,
-                last_used_frame: self.frame_counter.wrapping_add(1),
+                last_used_frame: self.frame_counter,
                 evict_when_inactive: data.moves(),
             },
         );
-        self.has_new_tiles |= known.is_none();
     }
 
     fn request_drop(
@@ -1432,13 +1465,7 @@ impl WindowImageAtlasCache {
             .copied()
             .collect();
         for params in held {
-            if rendered_painted.contains(&params)
-                || next_painted.contains(&params)
-                || self
-                    .resident_tiles
-                    .get(&params)
-                    .is_some_and(|tile| tile.last_used_frame >= self.frame_counter)
-            {
+            if rendered_painted.contains(&params) || next_painted.contains(&params) {
                 if let Some(tile) = self.resident_tiles.get_mut(&params) {
                     tile.evict_when_inactive = true;
                 }
@@ -1456,7 +1483,6 @@ impl WindowImageAtlasCache {
         rendered_painted: &[RenderImageParams],
     ) {
         self.frame_counter = self.frame_counter.wrapping_add(1);
-        self.has_new_tiles = false;
         if self.resident_tiles.is_empty() {
             return;
         }
@@ -1552,15 +1578,11 @@ impl WindowImageAtlasCache {
             return;
         }
         let live_images = &self.live_images;
-        let shown_since = self.frame_counter;
-        self.resident_tiles.retain(|params, tile| {
+        self.resident_tiles.retain(|params, _| {
             let image_dropped = live_images
                 .get(&params.image_id)
                 .is_some_and(|weak| weak.strong_count() == 0);
-            if !image_dropped
-                || rendered_painted.contains(params)
-                || next_painted.contains(params)
-                || tile.last_used_frame >= shown_since
+            if !image_dropped || rendered_painted.contains(params) || next_painted.contains(params)
             {
                 return true;
             }
@@ -1665,7 +1687,7 @@ pub struct Window {
     is_resizable: bool,
     is_minimizable: bool,
     sprite_atlas: Arc<dyn PlatformAtlas>,
-    image_atlas_cache: Rc<RefCell<WindowImageAtlasCache>>,
+    image_atlas_cache: WindowImageAtlasCache,
     last_atlas_scale_factor: f32,
     text_system: Rc<WindowTextSystem>,
     glyph_cache: WindowGlyphCache,
@@ -1723,11 +1745,15 @@ pub struct Window {
         SingleSubscriberSet<Box<dyn FnMut(WindowVisibility, &mut Window, &mut App) -> bool>>,
     hovered: Rc<Cell<bool>>,
     pub(crate) needs_present: Rc<Cell<bool>>,
-    /// The rendered scene's [`Scene::animation_frame_interval`]. While it is
-    /// `Some`, the scene must keep being presented even when nothing is redrawn.
-    scene_animation_interval: Rc<Cell<Option<Duration>>>,
-    /// Asks for a frame when the scene's next stepped motion takes its step.
-    motion_step: Option<Task<()>>,
+    /// What this draw poses all that moves at, on [`App::motion_clock`].
+    draw_clock: Duration,
+    /// Whether a view of the last frame looks different by now, or was said to.
+    move_is_due: Rc<Cell<bool>>,
+    /// When the next one does, and the wait for it.
+    next_move: Option<(Duration, Task<()>)>,
+    /// What there is to show since the window was last shown.
+    changed: Changed,
+    drawn_by: Option<DrawnBy>,
     /// Tracks recent input event timestamps to determine if input is arriving at a high rate.
     /// Used to selectively enable VRR optimization only when input rate exceeds 60fps.
     pub(crate) input_rate_tracker: Rc<RefCell<InputRateTracker>>,
@@ -1743,6 +1769,7 @@ pub struct Window {
     long_press_capture: Option<EntityId>,
     pub(crate) refreshing: bool,
     pub(crate) activation_observers: SingleSubscriberSet<AnyObserver>,
+    pub(crate) draw_observers: SingleSubscriberSet<AnyObserver>,
     pub(crate) focus: Option<FocusId>,
     focus_enabled: bool,
     /// Incremented every time focus moves. Used to invalidate a
@@ -2180,7 +2207,7 @@ impl Window {
         profiler::journal::record_window_visibility(handle.window_id(), visibility);
         let hovered = Rc::new(Cell::new(platform_window.is_hovered()));
         let needs_present = Rc::new(Cell::new(false));
-        let scene_animation_interval = Rc::new(Cell::new(None::<Duration>));
+        let move_is_due = Rc::new(Cell::new(false));
         let next_frame_callbacks: Rc<RefCell<Vec<FrameCallback>>> = Default::default();
         let input_rate_tracker = Rc::new(RefCell::new(InputRateTracker::default()));
 
@@ -2345,7 +2372,7 @@ impl Window {
             let invalidator = invalidator.clone();
             let active = active.clone();
             let needs_present = needs_present.clone();
-            let scene_animation_interval = scene_animation_interval.clone();
+            let move_is_due = move_is_due.clone();
             let next_frame_callbacks = next_frame_callbacks.clone();
             let input_rate_tracker = input_rate_tracker.clone();
             let mut deferred_force_render = false;
@@ -2405,14 +2432,13 @@ impl Window {
                 // underclocking, but subject to the same power limits as redraws.
                 let high_rate_input = input_rate_tracker.borrow_mut().is_high_rate();
                 let has_next_frame_callbacks = !next_frame_callbacks.borrow().is_empty();
-                let has_demand_besides_animation = invalidator.is_dirty()
+                let has_frame_demand = invalidator.is_dirty()
                     || force_render
                     || has_next_frame_callbacks
                     || request_frame_options.require_presentation
                     || needs_present.get()
-                    || high_rate_input;
-                let has_frame_demand =
-                    has_demand_besides_animation || scene_animation_interval.get().is_some();
+                    || high_rate_input
+                    || move_is_due.get();
 
                 let should_throttle = !request_frame_options.require_presentation;
                 let inactive_without_high_rate_input =
@@ -2428,10 +2454,6 @@ impl Window {
                     thermal_state,
                     power_mode,
                 );
-                let animation_frame_interval = scene_animation_interval
-                    .get()
-                    .filter(|interval| !has_demand_besides_animation && !interval.is_zero());
-                let min_frame_interval = min_frame_interval.max(animation_frame_interval);
 
                 let now = Instant::now();
                 // Idle display-link ticks must neither consume a frame slot nor
@@ -2448,14 +2470,8 @@ impl Window {
                     // Deferred by throttling: ask demand-driven platforms to retry.
                     handle
                         .update(&mut cx, |_, window, _| {
-                            // Animation limits only apply without other demand,
-                            // so no input or invalidation waits on them.
                             #[cfg(feature = "profiler")]
-                            if animation_frame_interval.is_none()
-                                || animation_frame_interval != min_frame_interval
-                            {
-                                window.window_profiler.record_frame_throttled();
-                            }
+                            window.window_profiler.record_frame_throttled();
                             window.platform_window.schedule_frame();
                         })
                         .with_context(|| {
@@ -2472,11 +2488,7 @@ impl Window {
                     profiler::journal::record_frame_skipped(
                         window_id,
                         Instant::now(),
-                        if animation_frame_interval.is_some()
-                            && animation_frame_interval == min_frame_interval
-                        {
-                            profiler::journal::FrameSkipReason::AnimationFrameRateLimit
-                        } else if inactive_without_high_rate_input
+                        if inactive_without_high_rate_input
                             && inactive_frame_interval == min_frame_interval
                         {
                             profiler::journal::FrameSkipReason::InactiveFrameRateLimit
@@ -2511,6 +2523,15 @@ impl Window {
                         .log_err();
                 }
 
+                if !throttled && move_is_due.take() {
+                    handle
+                        .update(&mut cx, |_, window, cx| window.mark_moved(cx))
+                        .with_context(|| {
+                            format!("marking what moved in window {:?}", handle.window_id())
+                        })
+                        .log_err();
+                }
+
                 let should_draw = invalidator.is_dirty() || force_render;
                 let needs_present = request_frame_options.require_presentation
                     || needs_present.get()
@@ -2529,7 +2550,9 @@ impl Window {
                                     window.refresh();
                                 }
                                 let arena_clear_needed = window.draw(cx);
-                                window.advance_scene_animations(cx);
+                                if request_frame_options.require_presentation {
+                                    window.changed = Changed::Whole;
+                                }
                                 window.present();
                                 arena_clear_needed.clear(cx);
                             })
@@ -2541,13 +2564,13 @@ impl Window {
                             })
                             .log_err();
                     })
-                } else if needs_present || scene_animation_interval.get().is_some() {
+                } else if needs_present {
                     handle
-                        .update(&mut cx, |_, window, cx| {
-                            let moved = window.advance_scene_animations(cx);
-                            if needs_present || moved {
-                                window.present();
+                        .update(&mut cx, |_, window, _| {
+                            if request_frame_options.require_presentation {
+                                window.changed = Changed::Whole;
                             }
+                            window.present();
                         })
                         .with_context(|| {
                             format!("presenting frame for window {:?}", handle.window_id())
@@ -2559,7 +2582,7 @@ impl Window {
                     .update(&mut cx, |_, window, _| {
                         if window.invalidator.is_dirty()
                             || !window.next_frame_callbacks.borrow().is_empty()
-                            || window.scene_animation_interval.get().is_some()
+                            || window.move_is_due.get()
                         {
                             window.platform_window.schedule_frame();
                         }
@@ -2579,7 +2602,7 @@ impl Window {
                 // source explicitly.
                 if invalidator.is_dirty()
                     || !next_frame_callbacks.borrow().is_empty()
-                    || scene_animation_interval.get().is_some()
+                    || move_is_due.get()
                 {
                     invalidator.wake_platform();
                 }
@@ -2912,9 +2935,7 @@ impl Window {
             is_resizable,
             is_minimizable,
             sprite_atlas,
-            image_atlas_cache: Rc::new(RefCell::new(WindowImageAtlasCache::new(
-                MAX_INACTIVE_IMAGE_ATLAS_BYTES,
-            ))),
+            image_atlas_cache: WindowImageAtlasCache::new(MAX_INACTIVE_IMAGE_ATLAS_BYTES),
             last_atlas_scale_factor: scale_factor,
             text_system,
             glyph_cache: WindowGlyphCache::new(),
@@ -2963,8 +2984,11 @@ impl Window {
             visibility_observers: SingleSubscriberSet::new(),
             hovered,
             needs_present,
-            scene_animation_interval,
-            motion_step: None,
+            draw_clock: cx.motion_clock(),
+            move_is_due,
+            next_move: None,
+            changed: Changed::Whole,
+            drawn_by: None,
             input_rate_tracker,
             #[cfg(feature = "profiler")]
             window_profiler: profiler::WindowProfiler::new(handle.window_id())?,
@@ -2981,6 +3005,7 @@ impl Window {
             long_press_capture: None,
             refreshing: false,
             activation_observers: SingleSubscriberSet::new(),
+            draw_observers: SingleSubscriberSet::new(),
             focus: None,
             focus_enabled: true,
             focus_generation: 0,
@@ -3588,25 +3613,6 @@ impl Window {
     pub fn request_animation_frame(&self) {
         let entity = self.current_view();
         self.on_next_frame(move |_, cx| cx.notify(entity));
-    }
-
-    /// Moves what animates in the last frame's scene to where it stands now;
-    /// false when nothing moved.
-    pub(crate) fn advance_scene_animations(&mut self, cx: &App) -> bool {
-        let moved = self
-            .rendered_frame
-            .scene
-            .advance_animations(cx.motion_clock());
-        let mut image_atlas_cache = self.image_atlas_cache.borrow_mut();
-        if image_atlas_cache.has_new_tiles {
-            image_atlas_cache.finish_frame(
-                self.sprite_atlas.as_ref(),
-                &self.rendered_frame.painted_images,
-            );
-        }
-        drop(image_atlas_cache);
-        self.settle_motion(cx);
-        moved
     }
 
     /// Runs all callbacks scheduled via [`Self::on_next_frame`], returning how many ran.
@@ -4466,6 +4472,9 @@ impl Window {
                 self.rendered_frame.input_handlers.push(Some(input_handler));
             }
         }
+        let previous_focus_path = self.rendered_frame.focus_path();
+        let previous_window_active = self.rendered_frame.window_active;
+        self.draw_clock = cx.motion_clock();
         if !cx.mode.skip_drawing() {
             self.layout_engine
                 .as_mut()
@@ -4484,21 +4493,15 @@ impl Window {
             } else if self.sprite_atlas.take_glyphs_invalidated() {
                 self.glyph_cache.clear();
             }
-            self.next_frame.scene.set_clock(cx.motion_clock());
-            self.draw_roots(cx);
-            #[cfg(feature = "profiler")]
-            {
-                let viewport_size = self.viewport_size;
-                let scale_factor = self.scale_factor();
-                self.debug_frame_overlay.paint(
-                    &mut self.next_frame.scene,
-                    viewport_size,
-                    scale_factor,
-                );
-            }
         }
+        let marked = mem::take(&mut self.reuse.marked);
+        let is_in_parts = self.draw_parts(marked, cx);
+        if !is_in_parts {
+            self.draw_whole(cx);
+        }
+        #[cfg(any(test, feature = "test-support"))]
+        self.rendered_frame.scene.settle();
         self.dirty_views.clear();
-        self.next_frame.window_active = self.active.get();
 
         // Register requested input handler with the platform window.
         // Use .take() instead of .pop() to preserve Vec length, so that cached
@@ -4506,7 +4509,7 @@ impl Window {
         // Search backwards to find the last Some entry, since reuse_paint may
         // have copied None slots from the previous frame. (Fixes #50456)
         let focused_text_input = if let Some(mut input_handler) = self
-            .next_frame
+            .rendered_frame
             .input_handlers
             .iter_mut()
             .rev()
@@ -4529,20 +4532,7 @@ impl Window {
                 });
         }
 
-        self.layout_engine.as_mut().unwrap().clear();
-        self.text_system().finish_frame();
-        GroupHitboxes::forget_reads(cx);
-        self.next_frame.finish(&mut self.rendered_frame);
-
         self.invalidator.set_phase(DrawPhase::Focus);
-        let previous_focus_path = self.rendered_frame.focus_path();
-        let previous_window_active = self.rendered_frame.window_active;
-        mem::swap(&mut self.rendered_frame, &mut self.next_frame);
-        self.next_frame.clear();
-        self.image_atlas_cache.borrow_mut().finish_frame(
-            self.sprite_atlas.as_ref(),
-            &self.rendered_frame.painted_images,
-        );
         let current_focus_path = self.rendered_frame.focus_path();
         let current_window_active = self.rendered_frame.window_active;
         let mut focus_before_listeners = self.focus;
@@ -4581,7 +4571,7 @@ impl Window {
         }
 
         debug_assert!(self.rendered_entity_stack.is_empty());
-        self.record_entities_accessed(cx);
+        self.record_entities_accessed(is_in_parts, cx);
         self.reset_cursor_style(cx);
         self.refreshing = false;
         self.invalidator.set_phase(DrawPhase::None);
@@ -4593,7 +4583,7 @@ impl Window {
             self.ask_again();
         }
         self.needs_present.set(true);
-        self.settle_motion(cx);
+        self.await_move(cx);
 
         #[cfg(feature = "profiler")]
         {
@@ -4612,18 +4602,55 @@ impl Window {
             drawn.clear(cx);
             return self.draw(cx);
         }
+        (self.draw_observers.clone()).retain(|callback| callback(self, cx));
         drawn
     }
 
-    fn record_entities_accessed(&mut self, cx: &mut App) {
+    /// Draws the window from its root into the frame that stands from now on.
+    fn draw_whole(&mut self, cx: &mut App) {
+        let draws = !cx.mode.skip_drawing();
+        if draws {
+            self.a11y.sync_active_flag();
+        }
+        let drawn_by = self.draws_by();
+        if draws {
+            self.draw_roots(cx);
+            #[cfg(feature = "profiler")]
+            {
+                let viewport_size = self.viewport_size;
+                let scale_factor = self.scale_factor();
+                self.debug_frame_overlay.paint(
+                    &mut self.next_frame.scene,
+                    viewport_size,
+                    scale_factor,
+                );
+            }
+        }
+        self.next_frame.window_active = self.active.get();
+        self.layout_engine.as_mut().unwrap().clear();
+        self.text_system().finish_frame();
+        GroupHitboxes::forget_reads(cx);
+        self.next_frame.finish(&mut self.rendered_frame);
+        mem::swap(&mut self.rendered_frame, &mut self.next_frame);
+        self.next_frame.clear();
+        self.image_atlas_cache.finish_frame(
+            self.sprite_atlas.as_ref(),
+            &self.rendered_frame.painted_images,
+        );
+        self.drawn_by = Some(drawn_by).filter(|_| draws);
+        self.changed = Changed::Whole;
+    }
+
+    fn record_entities_accessed(&mut self, is_in_parts: bool, cx: &mut App) {
         let entities = cx.entities.take_accessed();
         let handle = self.handle;
-        cx.record_entities_accessed(
-            handle,
-            // Try moving window invalidator into the Window
-            self.invalidator.clone(),
-            &entities,
-        );
+        // Try moving window invalidator into the Window
+        let invalidator = self.invalidator.clone();
+        if is_in_parts {
+            cx.add_entities_accessed(handle, invalidator, &entities);
+        } else {
+            cx.record_entities_accessed(handle, invalidator, &entities);
+        }
         cx.entities.restore_accessed(entities);
     }
 
@@ -4631,45 +4658,9 @@ impl Window {
         let mut views = self.invalidator.take_views();
         for entity in views.drain() {
             self.mark_view_dirty(entity);
+            self.reuse.marked.push(entity);
         }
         self.invalidator.replace_views(views);
-    }
-
-    /// The one time on [`App::motion_clock`] that this draw poses its motions at. A round that
-    /// starts as it is laid out or painted starts here: the app's clock has gone on since, and a
-    /// round starting later than the draw would be posed at its end.
-    pub(crate) fn draw_clock(&self) -> Duration {
-        self.next_frame.scene.clock()
-    }
-
-    /// Moves what [`Self::with_motion`] painted in the last frame to where it stands now, with
-    /// nothing rendered, laid out or painted again; false when nothing moved.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn simulate_motion(&mut self, cx: &App) -> bool {
-        self.advance_scene_animations(cx)
-    }
-
-    /// Asks for the display's frames only as often as an animated sprite wants them, and otherwise
-    /// for none until something the scene plays is due to be shown moving.
-    fn settle_motion(&mut self, cx: &App) {
-        let scene = &self.rendered_frame.scene;
-        let interval = scene.animation_frame_interval();
-        let next_step = scene
-            .next_step()
-            .filter(|_| interval != Some(Duration::ZERO));
-        self.scene_animation_interval.set(interval);
-        self.motion_step = next_step.map(|rest| {
-            self.spawn(cx, async move |cx| {
-                cx.background_executor().timer(rest).await;
-                cx.update(|window, _| window.step_motion()).ok();
-            })
-        });
-    }
-
-    pub(crate) fn step_motion(&mut self) {
-        self.scene_animation_interval.set(Some(Duration::ZERO));
-        self.platform_window.schedule_frame();
-        self.invalidator.wake_platform();
     }
 
     #[profiling::function]
@@ -4678,15 +4669,23 @@ impl Window {
         let _foreground_turn = profiler::journal::foreground_turn();
         #[cfg(feature = "profiler")]
         let present_start = Instant::now();
-        self.platform_window.draw(&self.rendered_frame.scene);
+        let viewport_size = self.viewport_size.scale(self.scale_factor);
+        let changed = mem::take(&mut self.changed).boxes(viewport_size);
+        let scene = &mut self.rendered_frame.scene;
+        #[cfg(any(test, feature = "test-support"))]
+        scene.settle();
+        let is_shown =
+            changed.is_some_and(|changed| self.platform_window.draw_changed(scene, &changed));
+        if !is_shown {
+            scene.settle();
+            self.platform_window.draw(scene);
+        }
         #[cfg(feature = "profiler")]
         self.window_profiler.record_present(
             present_start,
             Instant::now(),
             self.active.get(),
-            !self.next_frame_callbacks.borrow().is_empty()
-                || self.scene_animation_interval.get().is_some(),
-            self.scene_animation_interval.get().is_some(),
+            !self.next_frame_callbacks.borrow().is_empty(),
         );
         self.needs_present.set(false);
         profiling::finish_frame!();
@@ -4744,7 +4743,6 @@ impl Window {
         self.invalidator.set_phase(DrawPhase::Prepaint);
         self.tooltip_bounds.take();
 
-        self.a11y.sync_active_flag();
         if self.a11y.is_active() {
             self.a11y.begin_frame();
         } else {
@@ -5109,6 +5107,7 @@ impl Window {
         range: Range<PrepaintStateIndex>,
         scrolled: Point<Pixels>,
     ) {
+        let first_hitbox = self.next_frame.hitboxes.len();
         self.next_frame.hitboxes.extend(
             self.rendered_frame.hitboxes[range.start.hitboxes_index..range.end.hitboxes_index]
                 .iter()
@@ -5143,6 +5142,7 @@ impl Window {
         }
         self.a11y.replay(
             range.start.a11y_nodes_index..range.end.a11y_nodes_index,
+            &self.next_frame.hitboxes[first_hitbox..],
             scrolled,
             self.scale_factor,
         );
@@ -5376,48 +5376,6 @@ impl Window {
         result
     }
 
-    /// Paints what `f` paints under `motion`, which the window plays from then on: at each of
-    /// the display's frames the primitives already in the scene are moved and presented, and no
-    /// view renders. Every motion shares one clock. Layout and hit testing stay where the
-    /// element rests, and Reduce Motion holds it at the start of its round unless it is
-    /// essential. A round in steps has the window sleep between them. This method should
-    /// only be called during the paint phase of element drawing.
-    pub fn with_motion<R>(
-        &mut self,
-        motion: PaintMotion,
-        cx: &mut App,
-        f: impl FnOnce(&mut Self, &mut App) -> R,
-    ) -> R {
-        self.invalidator.debug_assert_paint();
-        if cx.reduce_motion() && !motion.essential {
-            let rest = (motion.pose)(0.);
-            return self.with_element_opacity(Some(rest.opacity), |window| {
-                window.with_element_transform(rest.transformation, |window| f(window, cx))
-            });
-        }
-        self.under_motion(motion, |window| f(window, cx))
-    }
-
-    fn under_motion<R>(&mut self, motion: PaintMotion, f: impl FnOnce(&mut Self) -> R) -> R {
-        let through = self.element_transformation();
-        let motion = SceneMotion {
-            motion: PaintMotion {
-                within: through.transform_bounds(motion.within),
-                ..motion
-            },
-            through,
-            clip: self.snapped_content_mask(),
-        };
-        let unclipped = Bounds::centered_at(Point::default(), size(px(1e6), px(1e6)));
-        self.next_frame.scene.push_motion(motion);
-        self.content_mask_stack
-            .push(ContentMask { bounds: unclipped });
-        let result = f(self);
-        self.content_mask_stack.pop();
-        self.next_frame.scene.pop_motion();
-        result
-    }
-
     /// The transformation what is painted now is drawn through.
     pub fn element_transformation(&self) -> TransformationMatrix {
         self.element_transform_stack
@@ -5426,7 +5384,9 @@ impl Window {
             .unwrap_or_else(TransformationMatrix::unit)
     }
 
-    pub(crate) fn with_element_opacity<R>(
+    /// Paints what `f` paints with this much of it showing, of what shows of all around it. This
+    /// method should only be called during the prepaint and paint phases of element drawing.
+    pub fn with_element_opacity<R>(
         &mut self,
         opacity: Option<f32>,
         f: impl FnOnce(&mut Self) -> R,
@@ -5934,8 +5894,7 @@ impl Window {
         }
 
         // Strips split a quad along the axes, so one that is turned, or may be, stays whole.
-        let is_turned = quad.transformation != TransformationMatrix::unit()
-            || self.next_frame.scene.paints_under_motion();
+        let is_turned = quad.transformation != TransformationMatrix::unit();
         let is_rectangle =
             quad.border_widths == Edges::default() && quad.corner_radii == Corners::default();
         if is_turned || (has_background && is_rectangle) {
@@ -6156,7 +6115,7 @@ impl Window {
             } else {
                 self.next_frame.scene.insert_primitive(MonochromeSprite {
                     order: 0,
-                    animation: SpriteAnimationId::NONE,
+                    pad: 0,
                     bounds,
                     content_mask,
                     color: color.opacity(element_opacity),
@@ -6258,21 +6217,6 @@ impl Window {
         color: Hsla,
         cx: &App,
     ) -> Result<()> {
-        self.paint_animated_svg(bounds, path, data, transformation, None, color, cx)
-    }
-
-    /// Like [`Self::paint_svg`], with an `animation` the window applies before every
-    /// present, so the view isn't re-rendered to advance it.
-    pub(crate) fn paint_animated_svg(
-        &mut self,
-        bounds: Bounds<Pixels>,
-        path: SharedString,
-        data: Option<&[u8]>,
-        transformation: TransformationMatrix,
-        animation: Option<SpriteAnimation>,
-        color: Hsla,
-        cx: &App,
-    ) -> Result<()> {
         self.invalidator.debug_assert_paint();
 
         let element_opacity = self.element_opacity();
@@ -6313,22 +6257,15 @@ impl Window {
             .map_origin(|value| ScaledPixels(round_half_toward_zero(value.0)))
             .map_size(|size| size.ceil());
 
-        let sprite = MonochromeSprite {
+        self.next_frame.scene.insert_primitive(MonochromeSprite {
             order: 0,
-            animation: SpriteAnimationId::NONE,
+            pad: 0,
             bounds: final_bounds,
             content_mask,
             color: color.opacity(element_opacity),
             tile,
             transformation: self.element_transformation().compose(transformation),
-        };
-        match animation {
-            Some(animation) => self
-                .next_frame
-                .scene
-                .insert_animated_sprite(sprite, animation),
-            None => self.next_frame.scene.insert_primitive(sprite),
-        }
+        });
 
         Ok(())
     }
@@ -6358,33 +6295,10 @@ impl Window {
         if bounds.intersect(&image_bounds).is_empty() {
             return Ok(());
         }
-        if data.moves() {
-            let stands = MotionRound::Kept(Rc::new(|_| None));
-            return self.paint_shown_frame(
-                bounds,
-                image_bounds,
-                corner_radii,
-                data,
-                grayscale,
-                stands,
-            );
-        }
-        self.paint_frame(bounds, image_bounds, corner_radii, &data, grayscale)
-    }
-
-    fn paint_frame(
-        &mut self,
-        bounds: Bounds<Pixels>,
-        image_bounds: Bounds<Pixels>,
-        corner_radii: Corners<Pixels>,
-        data: &Arc<RenderImage>,
-        grayscale: bool,
-    ) -> Result<()> {
-        let mut cache = self.image_atlas_cache.borrow_mut();
-        let Some((params, tile)) = cache.tile(data, self.sprite_atlas.as_ref())? else {
+        let tile = (self.image_atlas_cache).tile(&data, self.sprite_atlas.as_ref())?;
+        let Some((params, tile)) = tile else {
             return Ok(());
         };
-        drop(cache);
         self.next_frame.painted_images.push(params);
 
         let visible_bounds = bounds.intersect(&image_bounds);
@@ -6411,11 +6325,10 @@ impl Window {
         Ok(())
     }
 
-    /// Paints an image that moves as [`Self::paint_image`] does, and has the window play it from
-    /// then on as a stepped [`Self::with_motion`]: no view renders, and the window sleeps while a
-    /// frame stands. An image is at one frame wherever it is painted, and goes on from there when
-    /// it is played again. One out of sight is not played, and it stands still once whoever holds
-    /// it lets it go. This method should only be called during the paint phase.
+    /// Paints an image that moves as [`Self::paint_image`] does, and has it go on: the view it is in
+    /// is drawn again once the frame it shows has stood its time. An image is at one frame wherever
+    /// it is played, and goes on from there when it is played again. One out of sight is not
+    /// played. This method should only be called during the paint phase.
     pub fn paint_moving_image(
         &mut self,
         bounds: Bounds<Pixels>,
@@ -6425,51 +6338,14 @@ impl Window {
         grayscale: bool,
         cx: &mut App,
     ) -> Result<()> {
-        let clock = self.draw_clock();
-        let Some(playing) = data.reel().map(|reel| reel.lock().play(clock)) else {
-            return self.paint_image(bounds, image_bounds, corner_radii, data, grayscale);
-        };
-        let (window, cx, held) = (self.handle, cx.to_async(), Arc::downgrade(&data));
-        let plays = MotionRound::Kept(Rc::new(move |clock| {
-            let _playing = &playing;
-            reel::go_to(&held.upgrade()?, clock, window, &cx)
-        }));
-        self.paint_shown_frame(bounds, image_bounds, corner_radii, data, grayscale, plays)
-    }
-
-    fn paint_shown_frame(
-        &mut self,
-        bounds: Bounds<Pixels>,
-        image_bounds: Bounds<Pixels>,
-        corner_radii: Corners<Pixels>,
-        data: Arc<RenderImage>,
-        grayscale: bool,
-        round: MotionRound,
-    ) -> Result<()> {
         let seen = bounds.intersect(&image_bounds);
-        if seen.intersect(&self.content_mask().bounds).is_empty() {
-            return Ok(());
+        if !seen.intersect(&self.content_mask().bounds).is_empty() {
+            let shown_by = (self.handle, self.current_view());
+            if let Some(stands) = reel::go_to(&data, self.draw_clock, shown_by, cx) {
+                self.moves(seen, Moves::After(stands));
+            }
         }
-        let (cache, atlas) = (self.image_atlas_cache.clone(), self.sprite_atlas.clone());
-        let held = Arc::downgrade(&data);
-        let shown = move || {
-            let image = held.upgrade()?;
-            let (_, tile) = cache.borrow_mut().tile(&image, &*atlas).log_err()??;
-            Some(tile.seen_in(seen, image_bounds))
-        };
-        let motion = PaintMotion {
-            round,
-            delay: Duration::ZERO,
-            essential: false,
-            within: seen.scale(self.scale_factor()),
-            pose: Rc::new(move |_| PaintPose {
-                tile: shown(),
-                ..PaintPose::about(Point::default(), [0.; 2], 1., 0.)
-            }),
-        };
-        self.under_motion(motion, |window| {
-            window.paint_frame(bounds, image_bounds, corner_radii, &data, grayscale)
-        })
+        self.paint_image(bounds, image_bounds, corner_radii, data, grayscale)
     }
 
     /// Paint a surface into the scene for the next frame at the current z-index.
@@ -6497,7 +6373,7 @@ impl Window {
 
     /// Removes an image from the sprite atlas.
     pub fn drop_image(&mut self, data: Arc<RenderImage>) -> Result<()> {
-        self.image_atlas_cache.borrow_mut().request_drop(
+        self.image_atlas_cache.request_drop(
             &data,
             self.sprite_atlas.as_ref(),
             &self.rendered_frame.painted_images,
@@ -6507,7 +6383,7 @@ impl Window {
     }
 
     pub(crate) fn reap_dropped_images(&mut self) {
-        self.image_atlas_cache.borrow_mut().reap_dropped_images(
+        self.image_atlas_cache.reap_dropped_images(
             self.sprite_atlas.as_ref(),
             &self.rendered_frame.painted_images,
             &self.next_frame.painted_images,
@@ -6516,7 +6392,7 @@ impl Window {
 
     #[cfg(test)]
     pub(crate) fn set_max_inactive_image_atlas_bytes(&mut self, max_bytes: usize) {
-        self.image_atlas_cache.borrow_mut().max_inactive_bytes = max_bytes;
+        self.image_atlas_cache.max_inactive_bytes = max_bytes;
     }
 
     #[cfg(test)]
@@ -6937,7 +6813,7 @@ impl Window {
         a11y::Placed {
             bounds,
             scroller: self.scrollers.last().copied(),
-            within: self.a11y.nodes.innermost(),
+            within: self.a11y.innermost(),
             hitbox: None,
         }
     }
@@ -9532,13 +9408,12 @@ mod tests {
         Empty, Entity, ExternalDragPayload, ExternalPaths, FileDragPaths, FileDropEvent,
         FocusHandle, FontId, GlyphId, InputEvent as _, InteractiveElement as _, IntoElement,
         KeyDownEvent, Keystroke, LongPressEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-        MouseUpEvent, PaintMotion, PaintPose, ParentElement, Pixels, PlatformAtlas as _,
-        PlatformInput, PlayedExt as _, Point, Render, RenderGlyphParams, RenderImage,
-        RenderSvgParams, RequestFrameOptions, ScaledPixels, SharedString,
-        StatefulInteractiveElement as _, Styled, TestAppContext, ThermalState, TouchDragEvent,
-        TouchEvent, TouchId, TouchPhase, Underline, UnderlineStyle, Window, WindowAppearance,
-        WindowBounds, WindowOptions, canvas, div, hsla, point, prelude::FluentBuilder as _, px,
-        size,
+        MouseUpEvent, ParentElement, Pixels, PlatformAtlas as _, PlatformInput, Point, Render,
+        RenderGlyphParams, RenderImage, RenderSvgParams, RequestFrameOptions, ScaledPixels,
+        SharedString, StatefulInteractiveElement as _, Styled, TestAppContext, ThermalState,
+        TouchDragEvent, TouchEvent, TouchId, TouchPhase, Underline, UnderlineStyle, Window,
+        WindowAppearance, WindowBounds, WindowOptions, canvas, div, hsla, point,
+        prelude::FluentBuilder as _, px, size,
     };
 
     #[gpui::test]

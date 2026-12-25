@@ -1,17 +1,12 @@
 //! A figure (`figure.rs`: a small 3D shape in characters), held: it tumbles
-//! on its own at `figure::FPS`; a drag turns it by hand and a release lets
-//! it fly on, slowing, until it eases back into its own tumble. Each tick
-//! draws a frame live, painted as one layer of glyphs. With motion off (the
-//! Settings switch), or the system asking for less motion
-//! (`App::reduce_motion`, which the kit reads from the OS), it only turns
-//! by hand; under a dialog it stands where it was.
-//! A `FigureStage` is where a screen has it: the screen lays out an empty well,
-//! and whoever draws the screen draws the figure over it as its sibling,
-//! so a frame of the figure draws no screen.
+//! on its own; a drag turns it by hand and a release lets it fly on, slowing,
+//! until it eases back into its own tumble. Each frame of it is drawn live,
+//! painted as one layer of glyphs, and draws nothing of the screen it stands
+//! in (`Window::moves`). With motion off (the Settings switch), or the system
+//! asking for less motion (`App::reduce_motion`, which the kit reads from the
+//! OS), it only turns by hand; under a dialog it stands where it was.
 
 use rt::time::Instant;
-use std::cell::Cell;
-use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::*;
@@ -28,8 +23,6 @@ const COAST: f32 = 0.9;
 const RESUME: (f32, f32) = (0.8, 2.2);
 /// The fastest a fling spins, radians a second.
 const FLING_MAX: f32 = 8.;
-/// One frame of `figure::FPS`: the first tick after a rest moves this far.
-const FRAME: Duration = Duration::from_nanos(1_000_000_000 / figure::FPS);
 /// The most one tick moves it: a wake later than this (a window hidden,
 /// never drawn) picks up where it was instead of jumping on.
 const LONGEST_TICK: Duration = Duration::from_millis(100);
@@ -38,8 +31,6 @@ pub(super) struct Spin {
     figure: Figure,
     /// The app's motion switch.
     switch: bool,
-    /// It tumbles on its own: the switch is on and the system does not ask
-    /// for less motion. Read at `new`, on every tick and on every `run`.
     moving: bool,
     covered: bool,
     window: Option<WindowKey>,
@@ -60,8 +51,6 @@ pub(super) struct Spin {
     last_tick: Option<Instant>,
     /// The ramp, shaped on the first render.
     glyphs: Option<Glyphs>,
-    /// Waiting for the next frame.
-    ticking: bool,
     /// When it last drew, for `figure.interval`; kept only with perf on.
     last_drawn: Option<Instant>,
     /// The figure its last render drew: a test tells a write the frame
@@ -99,7 +88,6 @@ impl Spin {
             clock: Duration::ZERO,
             last_tick: None,
             glyphs: None,
-            ticking: false,
             last_drawn: None,
             #[cfg(test)]
             drawn: None,
@@ -171,8 +159,7 @@ impl Spin {
 
     /// `step` on: its own tumble (faded in after a release) and what is
     /// left of a fling.
-    fn tick(&mut self, step: Duration, cx: &App) {
-        self.moving = moving(self.switch, cx);
+    fn tick(&mut self, step: Duration) {
         let dt = step.as_secs_f32();
         self.ticks += 1;
         self.clock += step;
@@ -192,14 +179,10 @@ impl Spin {
         self.fling = self.fling.map(|v| v * keep);
     }
 
-    /// The frame it waited for came at `now`: on by the time since its
-    /// last tick, at most `LONGEST_TICK`, or by one frame after a rest.
-    fn wake(&mut self, now: Instant, cx: &App) {
-        let step = self
-            .last_tick
-            .map_or(FRAME, |last| (now - last).min(LONGEST_TICK));
-        self.last_tick = Some(now);
-        self.tick(step, cx);
+    fn wake(&mut self, now: Instant) {
+        if let Some(last) = self.last_tick.replace(now) {
+            self.tick((now - last).min(LONGEST_TICK));
+        }
     }
 
     /// The pointer took hold of it at `at`.
@@ -235,31 +218,22 @@ impl Spin {
         }
     }
 
-    fn run(&mut self, window: &Window, cx: &mut Context<Self>) {
-        // the system's ask may have moved since the last tick: a window
-        // drawn again after it stops asking moves again
+    fn goes_on(&mut self, window: &Window, cx: &App) -> bool {
         self.moving = moving(self.switch, cx);
-        if !window.is_window_active() || !self.alive() {
-            self.last_tick = None;
-            return;
+        let goes_on = window.is_window_active() && self.alive();
+        match goes_on {
+            true => self.wake(cx.background_executor().now()),
+            false => self.last_tick = None,
         }
-        if self.ticking {
-            return;
-        }
-        self.ticking = true;
-        let spin = cx.entity().downgrade();
-        ducktape_host::frames::then(figure::FPS as u32, window, cx, move |window, cx| {
-            let active = window.is_window_active();
-            let _ = spin.update(cx, |spin, cx| {
-                spin.ticking = false;
-                if !active || !spin.alive() {
-                    spin.last_tick = None;
-                    return;
-                }
-                spin.wake(cx.background_executor().now(), cx);
-                cx.notify();
-            });
-        });
+        goes_on
+    }
+
+    pub(super) fn shown(spin: &Entity<Self>) -> impl IntoElement + use<> {
+        let room = StyleRefinement::default()
+            .size_full()
+            .max_w(px(DRAWN_WIDTH))
+            .max_h(px(DRAWN_HEIGHT));
+        AnyView::from(spin.clone()).cached(room)
     }
 }
 
@@ -353,7 +327,7 @@ impl Render for Spin {
         if let Some(window) = self.window {
             crate::perf::count(crate::perf::Key::Window(window), "renders.figure", 1);
         }
-        self.run(window, cx);
+        let goes_on = self.goes_on(window, cx);
         let glyphs = *self.glyphs.get_or_insert_with(|| Glyphs::shape(window));
         let timed = crate::perf::time(crate::perf::Key::Shell, "figure.frame");
         if let Some(timed) = &timed {
@@ -381,6 +355,9 @@ impl Render for Spin {
                     // one layer, as a line of text paints: a thousand glyphs
                     // take one draw order, not one bounds-tree insert each
                     move |bounds, _, window, _| {
+                        if goes_on {
+                            window.moves(bounds, Moves::Smoothly);
+                        }
                         let fitted = fitted_into(bounds.size);
                         let size = px(f32::from(glyphs.size) * fitted.scale);
                         let baseline = px(f32::from(glyphs.baseline) * fitted.scale);
@@ -444,12 +421,11 @@ fn listen(spin: Entity<Spin>, bounds: Bounds<Pixels>, window: &mut Window) {
             });
         }
     });
-    window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+    window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
         if phase == DispatchPhase::Bubble && event.button == MouseButton::Left {
             spin.update(cx, |spin, cx| {
                 if spin.drag.is_some() {
                     spin.release(Instant::now());
-                    spin.run(window, cx);
                     cx.notify();
                 }
             });
@@ -457,66 +433,15 @@ fn listen(spin: Entity<Spin>, bounds: Bounds<Pixels>, window: &mut Window) {
     });
 }
 
-#[derive(Clone)]
-pub(super) struct FigureStage {
-    pub(super) spin: Entity<Spin>,
-    at: Rc<Cell<Option<Bounds<Pixels>>>>,
-}
-
-impl FigureStage {
-    pub(super) fn new(spin: Entity<Spin>) -> Self {
-        Self {
-            spin,
-            at: Rc::default(),
-        }
-    }
-
-    pub(super) fn cleared(&self) {
-        self.at.set(None);
-    }
-
-    pub(super) fn well(&self) -> AnyElement {
-        let at = self.at.clone();
-        canvas(move |bounds, _, _| at.set(Some(bounds)), |_, _, _, _| {})
-            .size_full()
-            .max_w(px(DRAWN_WIDTH))
-            .max_h(px(DRAWN_HEIGHT))
-            .into_any_element()
-    }
-
-    pub(super) fn figure(&self) -> AnyElement {
-        let Self { spin, at } = self.clone();
-        canvas(
-            move |_, window, cx| {
-                let at = at.get()?;
-                let room = StyleRefinement::default()
-                    .w(at.size.width)
-                    .h(at.size.height);
-                let mut figure = AnyView::from(spin).cached(room).into_any_element();
-                let space = at.size.map(AvailableSpace::Definite);
-                figure.prepaint_as_root(at.origin, space, window, cx);
-                Some(figure)
-            },
-            |_, figure: Option<AnyElement>, window, cx| {
-                if let Some(mut figure) = figure {
-                    figure.paint(window, cx);
-                }
-            },
-        )
-        .absolute()
-        .size_0()
-        .into_any_element()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::{
-        DRAWN_HEIGHT, DRAWN_WIDTH, FRAME, Figure, Fitted, LONGEST_TICK, Spin, figure, fitted_into,
-        stamps,
+        DRAWN_HEIGHT, DRAWN_WIDTH, Figure, Fitted, LONGEST_TICK, Spin, figure, fitted_into, stamps,
     };
     use gpui_kit::{Hsla, point, px, size};
     use std::time::Duration;
+
+    const FRAME: Duration = Duration::from_nanos(33_333_334);
 
     /// A figure with the motion switch `moving` in a window, the system
     /// asking for less motion when `reduce` (as the kit sets it from the
@@ -532,8 +457,11 @@ mod tests {
         native.update(|window, _| window.activate_window());
         native.run_until_parked();
         native.update(ducktape_host::render::draw_frame);
+        let ticks =
+            |native: &mut gpui_kit::VisualTestContext| native.update(|_, cx| spin.read(cx).ticks);
+        let drawn = ticks(&mut native);
         frame(&mut native, frames);
-        native.update(|_, cx| spin.read(cx).ticks)
+        ticks(&mut native) - drawn
     }
 
     fn frame(native: &mut gpui_kit::VisualTestContext, frames: u64) {
@@ -545,14 +473,7 @@ mod tests {
     fn after(native: &mut gpui_kit::VisualTestContext, step: Duration) {
         native.executor().advance_clock(step);
         native.run_until_parked();
-        native.update(|window, cx| {
-            let stride =
-                ducktape_host::frames::stride(window.refresh_interval(cx), figure::FPS as u32);
-            for _ in 0..stride {
-                window.simulate_next_frame(cx);
-            }
-            ducktape_host::render::draw_frame(window, cx)
-        });
+        native.update(|window, cx| window.simulate_motion(cx));
     }
 
     /// A moving figure in a window, woken `step` apart (a box that wakes
@@ -569,7 +490,7 @@ mod tests {
         native.update(|window, _| window.activate_window());
         native.run_until_parked();
         native.update(ducktape_host::render::draw_frame);
-        let per_second = (Duration::from_secs(1).as_nanos() / step.as_nanos()) as u32;
+        let per_second = Duration::from_secs(1).div_duration_f32(step).round() as u32;
         (0..seconds)
             .map(|_| {
                 for _ in 0..per_second {
@@ -603,10 +524,10 @@ mod tests {
                 spin.fling
             );
             assert!(spin.alive());
-            spin.tick(FRAME, cx);
+            spin.tick(FRAME);
             assert_ne!(spin.turn, held, "it flies on after the release");
-            for _ in 0..10 * figure::FPS {
-                spin.tick(FRAME, cx);
+            for _ in 0..300 {
+                spin.tick(FRAME);
             }
             assert!(!spin.alive(), "with motion off, a fling comes to rest");
         });
@@ -709,15 +630,14 @@ mod tests {
     fn its_motion_keeps_time_however_late_it_wakes(cx: &mut gpui_kit::TestAppContext) {
         let on_time = timed(FRAME, 2, cx);
         for (second, t) in on_time.into_iter().enumerate() {
-            let frames = (second as u64 + 1) * figure::FPS;
-            let drawn = frames as f32 / figure::FPS as f32;
-            assert!((t - drawn).abs() < 1e-4, "on time, {frames} frames: {t}");
+            let drawn = second as f32 + 1.;
+            assert!((t - drawn).abs() < 1e-4, "on time, at {drawn} s: {t}");
         }
         cx.update(|cx| {
             let mut spin = Spin::new(Figure::Roll, true, Hsla::default(), cx);
             let now = rt::time::Instant::now();
-            for wake in 1..=40 {
-                spin.wake(now + Duration::from_millis(50 * wake), cx);
+            for wake in 0..=40 {
+                spin.wake(now + Duration::from_millis(50 * wake));
             }
             let t = spin.t();
             assert!(
@@ -736,10 +656,10 @@ mod tests {
             let mut spin = Spin::new(Figure::Roll, true, Hsla::default(), cx);
             let now = rt::time::Instant::now();
             for wake in 1..=30 {
-                spin.wake(now + FRAME * wake, cx);
+                spin.wake(now + FRAME * wake);
             }
             let was = spin.t();
-            spin.wake(now + FRAME * 30 + Duration::from_secs(5), cx);
+            spin.wake(now + FRAME * 30 + Duration::from_secs(5));
             let t = spin.t();
             assert!(
                 (t - was - LONGEST_TICK.as_secs_f32()).abs() < 1e-4,

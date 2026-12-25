@@ -84,7 +84,7 @@ impl ViewTree {
         else {
             unreachable!()
         };
-        let mut style = self.style(*style);
+        let mut style = self.own_style(*style);
         let title_row = interactivity.as_ref().and_then(|i| i.title_row);
         if title_row.is_some() {
             let left = style.padding.left;
@@ -109,7 +109,8 @@ impl ViewTree {
             screen::room_over_the_home_bar(scroller, under, window.rem_size())
         });
         let mut element = div();
-        *element.style() = (*style).clone();
+        let shown = super::moving::recolour(style.clone(), &self.recoloured);
+        *element.style() = Arc::unwrap_or_clone(shown);
         crate::fonts::refine_fallbacks(element.style());
         // gpui's own split between `Div` and `Stateful<Div>`, by the node:
         // an id is what gpui keeps element state under, read in each of its
@@ -209,6 +210,11 @@ impl ViewTree {
         let mut passing = (scroller.as_ref())
             .filter(|scroller| scroller.scrolls_down())
             .map(|scroller| stays::Passing::of(scroller.handle.clone()));
+        let round = self.round(interactivity, &style, window, cx);
+        let around = self.recoloured.clone();
+        if let Some(round) = &round {
+            self.recoloured = round.recolours(&around);
+        }
         for (index, child) in children.iter().enumerate() {
             self.sizing = self.held_beside(children, index);
             let words = matches!(child, wire::Node::Text(_));
@@ -228,6 +234,7 @@ impl ViewTree {
                 None => element.child(child),
             };
         }
+        self.recoloured = around;
         element = element.children(more);
         self.sizing = None;
         if let Some(Scroller { handle, axis, .. }) = scroller {
@@ -263,7 +270,14 @@ impl ViewTree {
             use gpui_kit::test::TestSupportExt as _;
             element.test_support()
         };
-        let element = self.moving(element, &native_id, id.is_some(), interactivity, &style, cx);
+        let element = self.moving(
+            element,
+            &native_id,
+            id.is_some(),
+            interactivity,
+            &style,
+            round,
+        );
         let element = match self.heading_rise().filter(|_| id.is_some()) {
             Some(rise) => stays::RisingPart {
                 drawn: element,
@@ -313,8 +327,11 @@ impl ViewTree {
         canvas(
             move |bounds, _, cx| {
                 let _ = weak.update(cx, |this, cx| {
-                    if this.revealed.insert(route.clone()) && this.reveal(&route, bounds) {
-                        this.touch_next(route, cx);
+                    if !this.revealed.insert(route.clone()) {
+                        return;
+                    }
+                    if let Some(scroller) = this.reveal(&route, bounds) {
+                        this.touch_next(scroller, cx);
                     }
                 });
             },
@@ -326,21 +343,11 @@ impl ViewTree {
 }
 
 impl ViewTree {
-    /// Scrolls the scroller nearest above `path` that scrolls down by the
-    /// least that shows `row`, the claimed node's bounds this frame (its top,
-    /// when it is taller than the scroller); the next frame draws it there.
-    /// True when it moved. A row in a virtual list is left to the list, which
-    /// the view scrolls to the row it claims; only a plain scroller is the
-    /// host's to move, and only vertically: a sideways-only scroller between
-    /// the row and it is passed over.
-    fn reveal(&self, path: &[wire::ElementIdWire], row: Bounds<Pixels>) -> bool {
-        let Some((key, _)) = self.nearest_above(path) else {
-            return false;
-        };
-        let Some(scroller) = self.scrolls.get(key) else {
-            return false;
-        };
+    fn reveal(&self, path: &[wire::ElementIdWire], row: Bounds<Pixels>) -> Option<AuthoredPath> {
+        let (key, _) = self.nearest_above(path)?;
+        let scroller = self.scrolls.get(key)?;
         self.show_row(key, &scroller.handle, row.top(), row.bottom())
+            .then(|| key.to_vec())
     }
 
     fn show_row(

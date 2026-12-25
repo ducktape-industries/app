@@ -260,7 +260,6 @@ type TipChange = Option<(Option<OpenTip>, Option<OpenTip>)>;
 pub struct Router {
     regions: Vec<Weak<RefCell<Region>>>,
     participants: Vec<Weak<RefCell<Participant>>>,
-    stack: Vec<ScopeKey>,
     next_id: u64,
     gesture: Gesture,
     selection: Option<Selection>,
@@ -982,7 +981,7 @@ pub(super) fn register(
     cx: &mut App,
 ) -> Option<u64> {
     let router = router(window, cx).filter(|router| router.borrow().selects)?;
-    let scope = router.borrow().stack.last().cloned();
+    let scope = Scopes::around(window).0.pop();
     let view = window.current_view();
     let made = || Participant {
         id: 0,
@@ -1011,30 +1010,27 @@ pub(super) fn register(
     Some(held.id)
 }
 
-pub(super) fn stack(window: &Window, cx: &App) -> Option<Vec<ScopeKey>> {
-    router(window, cx).map(|router| router.borrow().stack.clone())
-}
+/// The scopes around what is drawn now, outermost first.
+#[derive(Clone, Default)]
+pub(super) struct Scopes(Vec<ScopeKey>);
 
-pub(super) fn stack_around(tree: EntityId, window: &Window, cx: &App) -> Option<Vec<ScopeKey>> {
-    let mut stack = stack(window, cx)?;
-    let own = (stack.iter()).position(|scope| *scope == ScopeKey::Pane(tree));
-    stack.truncate(own.unwrap_or(stack.len()));
-    Some(stack)
-}
+impl Scopes {
+    pub(super) fn around(window: &Window) -> Self {
+        let scopes = window.provided::<Self>();
+        scopes.map_or_else(Self::default, |scopes| (*scopes).clone())
+    }
 
-pub(super) fn within<R>(
-    stack: Option<Vec<ScopeKey>>,
-    window: &mut Window,
-    cx: &mut App,
-    f: impl FnOnce(&mut Window, &mut App) -> R,
-) -> R {
-    let (Some(stack), Some(router)) = (stack, router(window, cx)) else {
-        return f(window, cx);
-    };
-    let outer = std::mem::replace(&mut router.borrow_mut().stack, stack);
-    let out = f(window, cx);
-    router.borrow_mut().stack = outer;
-    out
+    pub(super) fn around_tree(tree: EntityId, window: &Window) -> Self {
+        let mut scopes = Self::around(window);
+        let own = (scopes.0.iter()).position(|scope| *scope == ScopeKey::Pane(tree));
+        scopes.0.truncate(own.unwrap_or(scopes.0.len()));
+        scopes
+    }
+
+    fn and(mut self, scope: ScopeKey) -> Self {
+        self.0.push(scope);
+        self
+    }
 }
 
 pub(super) fn painted(participant: u64, window: &Window, cx: &App) -> Option<Range<usize>> {
@@ -1190,9 +1186,10 @@ impl Element for Marked {
             self.child.prepaint(window, cx);
         }
         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
-        let depth = router.borrow().stack.len();
+        let scopes = Scopes::around(window);
+        let depth = scopes.0.len();
         let (mark, key) = (self.mark, self.key.clone());
-        let trees: Vec<EntityId> = (router.borrow().stack.iter())
+        let trees: Vec<EntityId> = (scopes.0.iter())
             .map(ScopeKey::tree)
             .chain([key.tree()])
             .collect();
@@ -1217,9 +1214,7 @@ impl Element for Marked {
         match mark {
             Mark::Surface => {}
             Mark::Scope => {
-                router.borrow_mut().stack.push(key);
-                self.child.prepaint(window, cx);
-                router.borrow_mut().stack.pop();
+                window.provide(scopes.and(key), |window| self.child.prepaint(window, cx));
             }
             Mark::Claim => {
                 self.child.prepaint(window, cx);

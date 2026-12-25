@@ -40,3 +40,17 @@ Published sources and the Apache-2.0 license retained.
   large a texture may be).
   Files: `src/metal_atlas.rs`.
   Tests: none, the atlas is made on a Metal device.
+- **Only what changed of a window is rendered.** `MetalRenderer::draw_changed` takes the boxes in which a frame
+  is other than the one shown (`vendor/gpui` README, A part of the window is drawn and shown with nothing around
+  it). The layer hands out a few drawables in turn, each of which still holds the frame it showed, so
+  `Presented` keeps the one shown last and, for every other, the boxes it has missed since. A frame copies those
+  from the last one, renders the changed boxes alone into a texture of their own, laid one under another
+  (`Scene::parts`), and copies each to its place: one pass, however many of them there are. A small target apart
+  from the drawable is what an Apple chip wants: it loads and stores a whole one however little is drawn on it.
+  Boxes that together are higher than a texture may be have the window drawn whole. All of it is forgotten, and
+  `draw` renders the window whole, once the layer changes its size or transparency, a frame fails, or the window
+  tells `forget_presented` that it was hidden, as a layer may drop its drawables then. No more of them are held
+  than the layer hands out, so one it dropped goes too. The layer is made with `framebufferOnly` off, which a
+  copy to a drawable needs; the published crate does so in debug builds alone.
+  Files: `src/metal_renderer.rs`, `src/metal_atlas.rs`.
+  Tests: `a_window_of_which_parts_are_drawn_is_as_one_drawn_whole`, on a Mac with a Metal device.

@@ -37,15 +37,22 @@ impl ViewTree {
         }
     }
 
+    pub(super) fn tip_shows(&self) -> bool {
+        let Some(tip) = &self.tip else {
+            return false;
+        };
+        (self.tooltips.get(&tip.request)).is_some_and(|held| {
+            tip.character_index.is_none() || held.character_index == tip.character_index
+        })
+    }
+
     pub(super) fn tip_element(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.tip_shows() {
+            return None;
+        }
         let home_bar = self.home_bar();
         let tip = self.tip.as_mut()?;
         let held = self.tooltips.get(&tip.request)?;
-        let another_character =
-            tip.character_index.is_some() && held.character_index != tip.character_index;
-        if another_character {
-            return None;
-        }
         let view = match &tip.drawn {
             Some((content, view)) if Arc::ptr_eq(content, &held.content) => view.clone(),
             _ => {

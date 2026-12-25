@@ -41,8 +41,8 @@ use crate::{
     DEFAULT_WINDOW_SIZE, DevicePixels, DispatchEventResult, Edges, ExternalDragPayload, Font,
     FontId, FontMetrics, FontRun, ForegroundExecutor, Global, GlyphId, GpuSpecs, Hsla, ImageSource,
     KeptKey, Keymap, LineLayout, MissingGlyphSink, Pixels, PlatformGestures, PlatformInput, Point,
-    Priority, RenderGlyphParams, RenderImage, RenderImageParams, RenderSvgParams, Scene,
-    ShapedGlyph, ShapedRun, SharedString, Size, SvgRenderer, SystemWindowTab, Task, Window,
+    Priority, RenderGlyphParams, RenderImage, RenderImageParams, RenderSvgParams, ScaledPixels,
+    Scene, ShapedGlyph, ShapedRun, SharedString, Size, SvgRenderer, SystemWindowTab, Task, Window,
     WindowControlArea, hash, point, px, size, window::keyboard_hold::Written,
 };
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
@@ -1447,6 +1447,12 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn on_appearance_changed(&self, callback: Box<dyn FnMut()>);
     fn on_button_layout_changed(&self, _callback: Box<dyn FnMut()>) {}
     fn draw(&self, scene: &Scene);
+    /// Shows `scene`, which is other than what the window shows only in `changed`: boxes of whole
+    /// pixels, none over another. Only [`Scene::parts`] reads a scene here. False, with nothing
+    /// shown, where this window cannot tell what it shows or draws whole: [`Self::draw`] follows.
+    fn draw_changed(&self, _scene: &Scene, _changed: &[Bounds<ScaledPixels>]) -> bool {
+        false
+    }
     fn schedule_frame(&self) {}
     fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas>;
     fn is_subpixel_rendering_supported(&self) -> bool;
@@ -2248,7 +2254,11 @@ pub struct AtlasTile {
 
 impl AtlasTile {
     /// The part of it seen when the picture filling `image_bounds` shows only in `visible_bounds`.
-    pub(crate) fn seen_in(self, visible_bounds: Bounds<Pixels>, image_bounds: Bounds<Pixels>) -> Self {
+    pub(crate) fn seen_in(
+        self,
+        visible_bounds: Bounds<Pixels>,
+        image_bounds: Bounds<Pixels>,
+    ) -> Self {
         if visible_bounds == image_bounds {
             return self;
         }

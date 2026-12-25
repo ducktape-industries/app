@@ -971,6 +971,7 @@ impl IosWindowState {
 
     pub(crate) fn notify_visibility_change(&self, visibility: WindowVisibility) {
         if self.visibility.replace(visibility) != visibility {
+            self.renderer.lock().forget_presented();
             self.visibility_callback
                 .with(|callback| callback(visibility));
         }
@@ -1265,6 +1266,10 @@ impl PlatformWindow for IosWindow {
 
     fn draw(&self, scene: &Scene) {
         self.renderer.lock().draw(scene);
+    }
+
+    fn draw_changed(&self, scene: &Scene, changed: &[Bounds<gpui::ScaledPixels>]) -> bool {
+        self.renderer.lock().draw_changed(scene, changed)
     }
 
     fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas> {

@@ -1,9 +1,9 @@
 use crate::{
-    AnyElement, AnyImageCache, App, Asset, AssetLogger, Bounds, DefiniteLength, Element, ElementId,
-    Entity, GlobalElementId, Hitbox, Image, ImageCache, InspectorElementId, InteractiveElement,
-    Interactivity, LayoutId, Length, ObjectFit, Pixels, RenderImage, Resource, SharedString,
-    SharedUri, StyleRefinement, Styled, Task, Window, decode_gif_image, decode_static_image,
-    decode_webp_image, px,
+    AnyElement, AnyImageCache, App, Asset, AssetLogger, Bounds, Corners, DefiniteLength, Element,
+    ElementId, Entity, GlobalElementId, Hitbox, Image, ImageCache, InspectorElementId,
+    InteractiveElement, Interactivity, IntoElement, LayoutId, Length, ObjectFit, Pixels,
+    RenderImage, Resource, SharedString, SharedUri, StyleRefinement, Styled, Task, Window, canvas,
+    decode_gif_image, decode_static_image, decode_webp_image, part, px,
 };
 use anyhow::{Result, anyhow};
 
@@ -265,9 +265,36 @@ struct ImgState {
     started_loading: Option<(Instant, Task<()>)>,
 }
 
+impl ImageStyle {
+    /// An image that moves, as a part of its own: a frame of it draws nothing around it. It stands
+    /// still in a window that is not the active one, and under Reduce Motion.
+    fn playing(&self, data: Arc<RenderImage>, corner_radii: Corners<Pixels>) -> impl IntoElement {
+        let (object_fit, grayscale) = (self.object_fit, self.grayscale);
+        part(move |_, _| {
+            let data = data.clone();
+            canvas(
+                |_, _, _| {},
+                move |bounds, (), window, cx| {
+                    let at = object_fit.get_bounds(bounds, data.size());
+                    let plays = window.is_window_active() && !cx.reduce_motion();
+                    let painted = match plays {
+                        true => {
+                            window.paint_moving_image(bounds, at, corner_radii, data, grayscale, cx)
+                        }
+                        false => window.paint_image(bounds, at, corner_radii, data, grayscale),
+                    };
+                    painted.log_err();
+                },
+            )
+            .size_full()
+        })
+    }
+}
+
 /// The image layout state between frames
 pub struct ImgLayoutState {
     replacement: Option<AnyElement>,
+    playing: Option<AnyElement>,
 }
 
 impl Element for Img {
@@ -289,7 +316,10 @@ impl Element for Img {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
-        let mut layout_state = ImgLayoutState { replacement: None };
+        let mut layout_state = ImgLayoutState {
+            replacement: None,
+            playing: None,
+        };
 
         window.with_optional_element_state(global_id, |state, window| {
             let mut state = state.map(|state| {
@@ -351,7 +381,6 @@ impl Element for Img {
                                     _ => Length::Definite(image_size.height.into()),
                                 };
                             }
-
                         }
                         Some(_err) => {
                             if let Some(fallback) = self.style.fallback.as_ref() {
@@ -366,7 +395,10 @@ impl Element for Img {
                         None => {
                             if let Some(state) = &mut state {
                                 if let Some((started_loading, _)) = state.started_loading {
-                                    if cx.background_executor().now().duration_since(started_loading)
+                                    if cx
+                                        .background_executor()
+                                        .now()
+                                        .duration_since(started_loading)
                                         > LOADING_DELAY
                                         && let Some(loading) = self.style.loading.as_ref()
                                     {
@@ -407,6 +439,7 @@ impl Element for Img {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
+        let source = self.source.clone();
         self.interactivity.prepaint(
             global_id,
             inspector_id,
@@ -414,9 +447,22 @@ impl Element for Img {
             bounds.size,
             window,
             cx,
-            |_, _, hitbox, window, cx| {
+            |style, _, hitbox, window, cx| {
                 if let Some(replacement) = &mut request_layout.replacement {
                     replacement.prepaint(window, cx);
+                    return hitbox;
+                }
+                let image_cache =
+                    (self.image_cache.clone()).or_else(|| window.image_cache_stack.last().cloned());
+                let data = source.use_data(image_cache, window, cx);
+                let moving = data
+                    .and_then(Result::ok)
+                    .filter(|data| global_id.is_some() && data.reel().is_some());
+                if let Some(data) = moving {
+                    let corner_radii = style.corner_radii.to_pixels(window.rem_size());
+                    let mut playing = self.style.playing(data, corner_radii).into_any_element();
+                    playing.prepaint_as_root(bounds.origin, bounds.size.into(), window, cx);
+                    request_layout.playing = Some(playing);
                 }
 
                 hitbox
@@ -443,7 +489,9 @@ impl Element for Img {
             window,
             cx,
             |style, window, cx| {
-                if let Some(Ok(data)) = source.use_data(
+                if let Some(playing) = &mut layout_state.playing {
+                    playing.paint(window, cx);
+                } else if let Some(Ok(data)) = source.use_data(
                     self.image_cache
                         .clone()
                         .or_else(|| window.image_cache_stack.last().cloned()),
@@ -453,22 +501,9 @@ impl Element for Img {
                     let new_bounds = (self.style.object_fit).get_bounds(bounds, data.size());
                     let corner_radii = style.corner_radii.to_pixels(window.rem_size());
                     let grayscale = self.style.grayscale;
-                    let plays =
-                        global_id.is_some() && window.is_window_active() && !cx.reduce_motion();
-                    let painted = match plays {
-                        true => window.paint_moving_image(
-                            bounds,
-                            new_bounds,
-                            corner_radii,
-                            data,
-                            grayscale,
-                            cx,
-                        ),
-                        false => {
-                            window.paint_image(bounds, new_bounds, corner_radii, data, grayscale)
-                        }
-                    };
-                    painted.log_err();
+                    window
+                        .paint_image(bounds, new_bounds, corner_radii, data, grayscale)
+                        .log_err();
                 } else if let Some(replacement) = &mut layout_state.replacement {
                     replacement.paint(window, cx);
                 }

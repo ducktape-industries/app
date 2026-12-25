@@ -1,8 +1,8 @@
 use gpui::{
-    App, Bounds, Context, MotionRound, PaintMotion, PaintPose, Pixels, Point, ScaledPixels,
-    Subscription, Task, px,
+    App, Bounds, Context, Hsla, IntoElement, Pixels, Styled as _, Subscription, Task, Window,
+    canvas, fill, part, px,
 };
-use std::{num::NonZeroU32, rc::Rc, time::Duration};
+use std::{num::NonZeroU32, time::Duration};
 use web_time::Instant;
 
 static INTERVAL: Duration = Duration::from_millis(500);
@@ -46,8 +46,8 @@ impl CursorBlink {
         self
     }
 
-    /// Have the window's scene play the phases: no timer runs, and nothing is
-    /// told or rendered as the caret blinks. An idle timeout does not apply.
+    /// Have the caret be a part of the window that goes by its clock: no timer runs, and nothing
+    /// but the caret is drawn as it blinks. An idle timeout does not apply.
     pub const fn played_by_window(mut self) -> Self {
         self.played_by_window = true;
         self
@@ -168,21 +168,27 @@ impl BlinkCursor {
         self.visible
     }
 
-    /// The motion a caret drawn `within` blinks by, for a policy the window
-    /// plays.
-    pub(super) fn motion(&self, within: Bounds<ScaledPixels>) -> Option<PaintMotion> {
+    /// How long each phase is, and where a visible one begins on the window's clock, for a policy
+    /// the window plays.
+    fn blinks(&self) -> Option<(Duration, Duration)> {
         self.last_activity?;
         let interval = self.policy.interval()?;
-        self.policy.played_by_window.then(|| PaintMotion {
-            round: MotionRound::Even(interval * 2, NonZeroU32::MIN.saturating_add(1)),
-            delay: self.round_start,
-            essential: true,
-            within,
-            pose: Rc::new(|round| PaintPose {
-                opacity: if round < 0.5 { 1. } else { 0. },
-                ..PaintPose::about(Point::default(), [0.; 2], 1., 0.)
-            }),
-        })
+        (self.policy.played_by_window).then_some((interval, self.round_start))
+    }
+
+    /// The caret as an element that blinks, for a policy the window plays.
+    pub(super) fn caret(&self, color: Hsla) -> Option<impl IntoElement + use<>> {
+        let (interval, begins) = self.blinks()?;
+        Some(part(move |_, _| {
+            let paint = move |at: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
+                let (round, moves) = window.round(interval * 2, begins, NonZeroU32::new(2));
+                window.moves(at, moves);
+                if round < 0.5 {
+                    window.paint_quad(fill(at, color));
+                }
+            };
+            canvas(|_, _, _| (), paint).size_full()
+        }))
     }
 
     fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
@@ -670,8 +676,11 @@ mod tests {
         let cursor = cx.new(BlinkCursor::new);
         let shown = |cx: &mut TestAppContext| {
             cursor.read_with(cx, |cursor, cx| {
-                let motion = cursor.motion(Bounds::default());
-                motion.is_some_and(|motion| motion.at(cx.motion_clock()).opacity > 0.)
+                let clock = cx.motion_clock().as_nanos();
+                cursor.blinks().is_some_and(|(interval, begins)| {
+                    let [phase, begins] = [interval, begins].map(|time| time.as_nanos());
+                    (clock + 2 * phase - begins % (2 * phase)) % (2 * phase) < phase
+                })
             })
         };
         assert!(!shown(cx), "an unfocused input has no caret");

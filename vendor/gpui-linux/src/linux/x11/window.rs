@@ -1806,6 +1806,11 @@ impl PlatformWindow for X11Window {
         self.0.callbacks.borrow_mut().button_layout_changed = Some(callback);
     }
 
+    fn draw_changed(&self, scene: &Scene, changed: &[Bounds<ScaledPixels>]) -> bool {
+        let mut inner = self.0.state.borrow_mut();
+        (inner.renderer.as_mut()).is_some_and(|renderer| renderer.draw_changed(scene, changed))
+    }
+
     fn draw(&self, scene: &Scene) {
         let mut inner = self.0.state.borrow_mut();
         let inner = &mut *inner;

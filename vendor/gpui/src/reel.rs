@@ -1,14 +1,10 @@
 //! A picture that moves, as it plays. It holds the frame it shows and the one after it, which is
 //! decoded off the UI thread while the one before it shows, so how long it runs costs no memory.
 
-use crate::{AnyWindowHandle, AppContext as _, AsyncApp, RenderImage};
+use crate::{AnyWindowHandle, App, AppContext as _, EntityId, RenderImage};
 use image::Frame;
 use smallvec::SmallVec;
-use std::{
-    mem,
-    sync::{Arc, Weak},
-    time::Duration,
-};
+use std::{mem, sync::Arc, time::Duration};
 
 /// The frames a picture has yet to show, each decoded as it is asked for.
 pub(crate) type Upcoming = Box<dyn Iterator<Item = Frame> + Send>;
@@ -25,14 +21,17 @@ enum Next {
     Never,
 }
 
-/// The frame a picture shows, when it is over, and who plays it.
+/// A view a picture is painted by.
+pub(crate) type ShownBy = (AnyWindowHandle, EntityId);
+
+/// The frame a picture shows, when it is over, and which views wait for the one after it.
 pub(crate) struct Reel {
     shown: Frame,
     shown_before: usize,
-    stands_until: Duration,
+    /// Told once it is played.
+    stands_until: Option<Duration>,
     next: Next,
-    awaiting: SmallVec<[AnyWindowHandle; 1]>,
-    playing: Weak<()>,
+    awaiting: SmallVec<[ShownBy; 1]>,
 }
 
 impl Reel {
@@ -40,10 +39,9 @@ impl Reel {
         Self {
             shown,
             shown_before: 0,
-            stands_until: Duration::ZERO,
+            stands_until: None,
             next: Next::Decoded(next, rest),
             awaiting: SmallVec::new(),
-            playing: Weak::new(),
         }
     }
 
@@ -55,23 +53,18 @@ impl Reel {
         self.shown
     }
 
-    pub(crate) fn play(&mut self, clock: Duration) -> Arc<()> {
-        if let Some(playing) = self.playing.upgrade() {
-            return playing;
-        }
-        let playing = Arc::new(());
-        self.playing = Arc::downgrade(&playing);
-        self.stands_until = clock + Duration::from(self.shown.delay());
-        playing
-    }
-
-    fn go_to(&mut self, clock: Duration, window: AnyWindowHandle) -> Option<Duration> {
-        let is_due = clock >= self.stands_until;
+    /// Shows the frame after this one if this one has stood its time, and answers how long the one
+    /// it shows now stands. None where nothing comes after it, or it is not there yet: `shown_by`
+    /// then waits for it.
+    fn go_to(&mut self, clock: Duration, shown_by: ShownBy) -> Option<Duration> {
+        let mut stands_until =
+            (self.stands_until).unwrap_or_else(|| clock + Duration::from(self.shown.delay()));
+        let is_due = clock >= stands_until;
         self.next = match mem::replace(&mut self.next, Next::Never) {
             Next::Decoded(frame, rest) if is_due => {
                 let lasts = Duration::from(frame.delay());
-                let on_pace = self.stands_until + lasts;
-                self.stands_until = match on_pace > clock {
+                let on_pace = stands_until + lasts;
+                stands_until = match on_pace > clock {
                     true => on_pace,
                     false => clock + lasts,
                 };
@@ -81,15 +74,16 @@ impl Reel {
             }
             next => next,
         };
+        self.stands_until = Some(stands_until);
         if matches!(self.next, Next::Never) {
             return None;
         }
-        let rests = self.stands_until.saturating_sub(clock);
+        let rests = stands_until.saturating_sub(clock);
         if !rests.is_zero() {
             return Some(rests);
         }
-        if !self.awaiting.contains(&window) {
-            self.awaiting.push(window);
+        if !self.awaiting.contains(&shown_by) {
+            self.awaiting.push(shown_by);
         }
         None
     }
@@ -104,7 +98,7 @@ impl Reel {
         }
     }
 
-    fn decoded(&mut self, next: Option<Frame>, rest: Upcoming) -> SmallVec<[AnyWindowHandle; 1]> {
+    fn decoded(&mut self, next: Option<Frame>, rest: Upcoming) -> SmallVec<[ShownBy; 1]> {
         self.next = match next {
             Some(frame) => Next::Decoded(frame, rest),
             None => Next::Never,
@@ -116,11 +110,11 @@ impl Reel {
 pub(crate) fn go_to(
     image: &Arc<RenderImage>,
     clock: Duration,
-    window: AnyWindowHandle,
-    cx: &AsyncApp,
+    shown_by: ShownBy,
+    cx: &App,
 ) -> Option<Duration> {
     let mut reel = image.reel()?.lock();
-    let rests = reel.go_to(clock, window);
+    let rests = reel.go_to(clock, shown_by);
     if let Some(mut rest) = reel.starts_decoding() {
         let decoding = cx
             .background_executor()
@@ -131,8 +125,8 @@ pub(crate) fn go_to(
             let awaiting = image
                 .upgrade()
                 .and_then(|image| Some(image.reel()?.lock().decoded(next, rest)));
-            for window in awaiting.into_iter().flatten() {
-                cx.update_window(window, |_, window, _| window.step_motion())
+            for (window, view) in awaiting.into_iter().flatten() {
+                cx.update_window(window, |_, window, _| window.moved(view))
                     .ok();
             }
         })

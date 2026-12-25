@@ -29,10 +29,15 @@ fn a_breathing_dot_renders_nothing(cx: &mut TestAppContext) {
     native.run_until_parked();
     assert!(window_count(key, "renders.dot") > 0, "the dot drew");
     let drawn = render_counts(key);
-    for _ in 0..30 {
-        ducktape_host::frames::deliver(&mut native, std::time::Duration::from_secs(1) / 30);
-        let breathed = native.update(|window, cx| window.simulate_motion(cx));
-        assert!(breathed, "the dot held still");
+    let painted = |native: &mut gpui_kit::VisualTestContext| {
+        native.update(|window, _| format!("{:?}", window.painted_quads()))
+    };
+    let mut stood = painted(&mut native);
+    for _ in 0..15 {
+        ducktape_host::frames::deliver(&mut native, std::time::Duration::from_secs(1) / 15);
+        let stands = painted(&mut native);
+        assert_ne!(stands, stood, "the dot held still");
+        stood = stands;
     }
     assert_eq!(render_counts(key), drawn, "a breath rendered");
 }
@@ -684,7 +689,7 @@ fn the_figure_follows_the_screen_without_a_render_write(cx: &mut TestAppContext)
     seed.prefs.motion = false;
     let (_, key, view, mut native) = open_console(seed, cx);
     frame(&mut native);
-    let spin = native.update(|_, cx| view.read(cx).launcher().read(cx).stage.spin.clone());
+    let spin = native.update(|_, cx| view.read(cx).launcher().read(cx).spin.clone());
     let drawn = |native: &mut VisualTestContext| native.update(|_, cx| spin.read(cx).drawn());
     assert_eq!(
         drawn(&mut native),
@@ -751,7 +756,7 @@ fn a_figure_back_from_the_desk_comes_with_its_screen(cx: &mut TestAppContext) {
     seed.roster = Default::default();
     seed.prefs.motion = false;
     let (_, _, view, mut native) = open_console(seed, cx);
-    let spin = native.update(|_, cx| view.read(cx).launcher().read(cx).stage.spin.clone());
+    let spin = native.update(|_, cx| view.read(cx).launcher().read(cx).spin.clone());
     let drawn = |native: &mut VisualTestContext| native.update(|_, cx| spin.read(cx).drawn());
     for screen in [Screen::Unlock { awaiting: false }, Screen::Desk] {
         set_screen(&view, screen, &mut native);

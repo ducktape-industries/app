@@ -19,14 +19,12 @@ use gpui_kit::component::RoleOverride;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::{
     AnyElement, App, Context, Div, Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement,
-    ListAlignment, ListOffset, ListSizingBehavior, ListState, MotionRound, PaintMotion, PaintPose,
-    ParentElement as _, Pixels, PlayedExt as _, Rgba, Role, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, accesskit, div, list, px,
-    relative, svg,
+    ListAlignment, ListOffset, ListSizingBehavior, ListState, PaintPose, ParentElement as _,
+    Pixels, PosedExt as _, Rgba, Role, SharedString, Stateful, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Window, accesskit, div, list, part, px, relative, svg,
 };
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
-use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 use view_wire::manifest::Place;
@@ -388,30 +386,25 @@ fn ring(id: String, palette: Palette) -> AnyElement {
             2 => [0., side - RING, side, RING],
             _ => [0., 0., RING, side],
         };
-        let part = div()
-            .debug_selector(move || run)
-            .size_full()
-            .bg(palette.foreground())
-            .played(move |at, window| {
+        let runs = part(move |_, _| {
+            let run = run.clone();
+            let run = div()
+                .debug_selector(move || run)
+                .size_full()
+                .bg(palette.foreground());
+            run.posed(move |bounds, window, cx| {
+                let lap = ducktape_host::motion::goes_round(bounds, RING_LAP, window, cx);
                 let scale = window.scale_factor();
-                let within = at.scale(scale);
-                PaintMotion {
-                    round: MotionRound::Smooth(RING_LAP),
-                    delay: Duration::ZERO,
-                    essential: false,
-                    within,
-                    pose: Rc::new(move |lap| {
-                        let by = along(edge, lap, side) * scale;
-                        let by = match edge {
-                            0 => [by, 0.],
-                            1 => [0., by],
-                            2 => [-by, 0.],
-                            _ => [0., -by],
-                        };
-                        PaintPose::about(within.center(), by, 1., 0.)
-                    }),
-                }
-            });
+                let by = along(edge, lap, side) * scale;
+                let by = match edge {
+                    0 => [by, 0.],
+                    1 => [0., by],
+                    2 => [-by, 0.],
+                    _ => [0., -by],
+                };
+                PaintPose::about(bounds.center().scale(scale), by, 1., 0.)
+            })
+        });
         div()
             .absolute()
             .left(px(left))
@@ -419,7 +412,7 @@ fn ring(id: String, palette: Palette) -> AnyElement {
             .w(px(width))
             .h(px(height))
             .overflow_hidden()
-            .child(part)
+            .child(runs)
     };
     div()
         .debug_selector(move || id)

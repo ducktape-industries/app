@@ -666,6 +666,27 @@ fn keep_held_layouts<V>(
     cache.extend(unused.drain());
 }
 
+/// Notes at `range` of what a frame `used` what a part drawn alone used in its place, and drops
+/// the layouts that were used there alone.
+fn graft_used<V>(
+    cache: &mut FxHashMap<Arc<CacheKey>, Arc<V>>,
+    used: &mut Vec<Arc<CacheKey>>,
+    range: Range<usize>,
+    grafted: &[Arc<CacheKey>],
+) {
+    for key in used.splice(range, grafted.iter().cloned()) {
+        if (cache.get(&key)).is_some_and(|layout| Arc::strong_count(layout) == 1) {
+            cache.remove(&key);
+        }
+    }
+}
+
+/// What a part of a frame was at, and what the part drawn alone in its place is at in its own.
+pub(crate) struct Graft<T> {
+    pub was: Range<T>,
+    pub is: Range<T>,
+}
+
 pub(crate) struct LineLayoutCache {
     state: RefCell<LineLayoutCacheState>,
     wrap_scratch: RefCell<WrapScratch>,
@@ -696,7 +717,7 @@ struct FrameCache {
     used_wrapped_lines: Vec<Arc<CacheKey>>,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq)]
 pub(crate) struct LineLayoutIndex {
     font_generation: usize,
     lines_index: usize,
@@ -804,6 +825,50 @@ impl LineLayoutCache {
             &mut current_frame.wrapped_lines,
         );
         keep_held_layouts(&mut previous_frame.lines, &mut current_frame.lines);
+        current_frame.used_lines.clear();
+        current_frame.used_wrapped_lines.clear();
+    }
+
+    /// Puts the layouts used since the last frame in it, each of `grafts` in the place of what the
+    /// frame used at its range, the later one first. What nothing uses or holds any more goes.
+    pub fn graft_layouts(&self, grafts: [Graft<LineLayoutIndex>; 2]) {
+        let _font_generation = self.clear_if_font_generation_changed();
+        let LineLayoutCacheState {
+            previous_frame,
+            current_frame,
+        } = &mut *self.state.borrow_mut();
+        for Graft { was, is } in grafts {
+            graft_used(
+                &mut previous_frame.wrapped_lines,
+                &mut previous_frame.used_wrapped_lines,
+                was.start.wrapped_lines_index..was.end.wrapped_lines_index,
+                &current_frame.used_wrapped_lines
+                    [is.start.wrapped_lines_index..is.end.wrapped_lines_index],
+            );
+            graft_used(
+                &mut previous_frame.lines,
+                &mut previous_frame.used_lines,
+                was.start.lines_index..was.end.lines_index,
+                &current_frame.used_lines[is.start.lines_index..is.end.lines_index],
+            );
+        }
+        self.keep_unused(previous_frame, current_frame);
+    }
+
+    /// Gives the last frame back what was taken of it since.
+    pub fn take_back_layouts(&self) {
+        let LineLayoutCacheState {
+            previous_frame,
+            current_frame,
+        } = &mut *self.state.borrow_mut();
+        self.keep_unused(previous_frame, current_frame);
+    }
+
+    fn keep_unused(&self, previous_frame: &mut FrameCache, current_frame: &mut FrameCache) {
+        previous_frame.lines.extend(current_frame.lines.drain());
+        previous_frame
+            .wrapped_lines
+            .extend(current_frame.wrapped_lines.drain());
         current_frame.used_lines.clear();
         current_frame.used_wrapped_lines.clear();
     }

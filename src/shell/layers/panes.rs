@@ -119,7 +119,6 @@ pub(in crate::shell) struct PaneLayer {
     stands: Stands,
     pub(in crate::shell) window: WeakEntity<WindowRoot>,
     empty_desk: Entity<EmptyPane>,
-    stage: Option<super::super::spin::FigureStage>,
     views: HashMap<u64, Entity<PaneView>>,
     pub(in crate::shell) pane_keys: HashMap<u64, (FocusHandle, Option<FocusHandle>)>,
     pub(in crate::shell) panes_moved: bool,
@@ -154,7 +153,6 @@ impl PaneLayer {
         } = own;
         let seats = app.seats.clone();
         let empty_desk = cx.new(|cx| EmptyPane::desk(&app, key, kind, root, window, cx));
-        let stage = empty_desk.read(cx).stage();
         let subscriptions = [
             cx.observe_in(&desk, window, |this, _, window, cx| {
                 this.reconcile(window, cx)
@@ -185,7 +183,6 @@ impl PaneLayer {
             stands,
             window: desk_window,
             empty_desk,
-            stage,
             views: HashMap::new(),
             pane_keys: HashMap::new(),
             panes_moved: false,
@@ -433,7 +430,6 @@ impl Render for PaneLayer {
                             .cached(StyleRefinement::default().size_full()),
                     ),
                 )
-                .children(self.stage.as_ref().map(|stage| stage.figure()))
                 .into_any_element();
         }
         let some_left_out = on_the_desk.len() < layout.panes.len();

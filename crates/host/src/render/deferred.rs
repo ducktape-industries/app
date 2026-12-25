@@ -7,9 +7,49 @@ use std::cell::{Cell, RefCell};
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
-type Scopes = Rc<RefCell<Option<Vec<super::pointer::ScopeKey>>>>;
+type Scopes = Rc<RefCell<Option<super::pointer::Scopes>>>;
 type Mask = Rc<Cell<Option<gpui_kit::ContentMask<Pixels>>>>;
-pub(super) type Portal = Rc<RefCell<Vec<Placed>>>;
+
+/// Where deferred draws wait for the element that draws them (`Portaled`), and the gpui view that
+/// element stands in. What places one is drawn in the same frame as that view.
+#[derive(Clone, Default)]
+pub(super) struct Portal(Rc<RefCell<Waiting>>);
+
+#[derive(Default)]
+struct Waiting {
+    placed: Vec<Placed>,
+    drawn_in: Option<gpui_kit::EntityId>,
+}
+
+impl PartialEq for Portal {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Portal {
+    pub(super) fn clear(&self) {
+        self.0.borrow_mut().placed.clear();
+    }
+
+    fn place(&self, placed: Placed, window: &Window) {
+        let mut waiting = self.0.borrow_mut();
+        if let Some(view) = waiting.drawn_in {
+            window.drawn_in(view);
+        }
+        waiting.placed.push(placed);
+    }
+
+    fn take(&self, window: &Window) -> Vec<Placed> {
+        let mut waiting = self.0.borrow_mut();
+        waiting.drawn_in = Some(window.current_view());
+        std::mem::take(&mut waiting.placed)
+    }
+}
+
+/// The portals whose draws are drawn now: one placed in them is drawn where it is.
+#[derive(Clone, Default)]
+struct Draining(Vec<Portal>);
 
 #[derive(Clone)]
 pub(super) struct Lent {
@@ -20,8 +60,9 @@ pub(super) struct Lent {
     pub(super) home_bar: Pixels,
 }
 
-pub(super) fn lent() -> Option<Lent> {
-    LENT.with_borrow(Clone::clone)
+pub(super) fn lent(window: &Window) -> Option<Lent> {
+    let lent = window.provided::<Option<Lent>>()?;
+    (*lent).clone()
 }
 
 /// The host's band, over every window's rank and every priority a view
@@ -37,11 +78,6 @@ pub(super) const CHROME_LAYER: usize = HOST_BAND - 1;
 
 pub(super) fn over_window(layer: Portaled) -> gpui_kit::Deferred {
     gpui_kit::deferred(layer.into_any_element()).with_priority(CHROME_LAYER)
-}
-
-thread_local! {
-    static DRAINING: RefCell<Vec<Portal>> = const { RefCell::new(Vec::new()) };
-    static LENT: RefCell<Option<Lent>> = const { RefCell::new(None) };
 }
 
 pub(super) struct Placed {
@@ -70,7 +106,7 @@ impl ViewTree {
         self.owned().placed_in_an_outer_layer = true;
         let content = self.node(content, window, cx);
         let lent = self.lent.as_ref().map(|lent| lent.portal.clone());
-        let content = match lent.is_some_and(|lent| Rc::ptr_eq(&lent, &portal)) {
+        let content = match lent.is_some_and(|lent| lent == portal) {
             true => super::pointer::lifted(cx.entity_id(), content),
             false => content,
         };
@@ -167,7 +203,7 @@ impl Element for SlotDeferred {
         cx: &mut App,
     ) -> (LayoutId, bool) {
         let child = self.child.as_mut().expect("deferred child before prepaint");
-        if drains(self.destination.portal()) {
+        if drains(self.destination.portal(), window) {
             return (child.request_layout(window, cx), true);
         }
         (window.request_layout(filling(), None, cx), false)
@@ -199,21 +235,22 @@ impl Element for SlotDeferred {
             }
             Destination::Layer(portal) | Destination::Tree(portal, _) => (portal.clone(), None),
         };
-        *self.scopes.borrow_mut() = match &self.destination {
-            Destination::Tree(_, tree) => super::pointer::stack_around(*tree, window, cx),
-            _ => super::pointer::stack(window, cx),
-        };
+        *self.scopes.borrow_mut() = Some(match &self.destination {
+            Destination::Tree(_, tree) => super::pointer::Scopes::around_tree(*tree, window),
+            _ => super::pointer::Scopes::around(window),
+        });
         let key = window.with_global_id(ElementId::Name("deferred".into()), |id, _| {
             let mut hasher = std::hash::DefaultHasher::new();
             id.hash(&mut hasher);
             hasher.finish()
         });
-        portal.borrow_mut().push(Placed {
+        let placed = Placed {
             key,
             priority: self.priority,
             bounds,
             element,
-        });
+        };
+        portal.place(placed, window);
     }
 
     fn paint(
@@ -271,10 +308,10 @@ impl Element for Portaled {
         cx: &mut App,
     ) -> Vec<AnyElement> {
         let tip = self.1.take();
-        let mut placed = std::mem::take(&mut *self.0.borrow_mut());
+        let mut placed = self.0.take(window);
         placed.sort_by_key(|placed| placed.priority);
         let mut seen = std::collections::HashMap::<u64, u64>::new();
-        draining(&self.0, || {
+        draining(&self.0, window, |window| {
             let mut drawn: Vec<_> = placed
                 .into_iter()
                 .map(|placed| {
@@ -329,15 +366,6 @@ impl Element for Portaled {
 
 pub(super) struct Lending(pub(super) AnyElement, pub(super) Option<Lent>);
 
-struct Restore(Option<Lent>);
-
-impl Drop for Restore {
-    fn drop(&mut self) {
-        let lent = self.0.take();
-        LENT.with_borrow_mut(|held| *held = lent);
-    }
-}
-
 impl Element for Lending {
     type RequestLayoutState = ();
     type PrepaintState = ();
@@ -356,9 +384,9 @@ impl Element for Lending {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, ()) {
-        let lent = self.1.clone();
-        let _restore = Restore(LENT.with_borrow_mut(|held| std::mem::replace(held, lent)));
-        (self.0.request_layout(window, cx), ())
+        window.provide(self.1.clone(), |window| {
+            (self.0.request_layout(window, cx), ())
+        })
     }
 
     fn prepaint(
@@ -370,7 +398,7 @@ impl Element for Lending {
         window: &mut Window,
         cx: &mut App,
     ) {
-        self.0.prepaint(window, cx);
+        window.provide(self.1.clone(), |window| self.0.prepaint(window, cx));
     }
 
     fn paint(
@@ -573,20 +601,15 @@ impl Element for Layer {
     }
 }
 
-fn draining<R>(portal: &Portal, f: impl FnOnce() -> R) -> R {
-    struct Drained;
-    impl Drop for Drained {
-        fn drop(&mut self) {
-            DRAINING.with_borrow_mut(|draining| draining.pop());
-        }
-    }
-    DRAINING.with_borrow_mut(|draining| draining.push(portal.clone()));
-    let _drained = Drained;
-    f()
+fn draining<R>(portal: &Portal, window: &mut Window, f: impl FnOnce(&mut Window) -> R) -> R {
+    let around = window.provided::<Draining>();
+    let mut draining = around.map_or_else(Draining::default, |around| (*around).clone());
+    draining.0.push(portal.clone());
+    window.provide(draining, f)
 }
 
-fn drains(portal: &Portal) -> bool {
-    DRAINING.with_borrow(|draining| draining.iter().any(|at| Rc::ptr_eq(at, portal)))
+fn drains(portal: &Portal, window: &Window) -> bool {
+    (window.provided::<Draining>()).is_some_and(|draining| draining.0.contains(portal))
 }
 
 struct Inside(AnyElement, Scopes);
@@ -621,8 +644,10 @@ impl Element for Inside {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let scopes = self.1.borrow_mut().take();
-        super::pointer::within(scopes, window, cx, |window, cx| self.0.prepaint(window, cx));
+        match self.1.take() {
+            Some(scopes) => window.provide(scopes, |window| self.0.prepaint(window, cx)),
+            None => self.0.prepaint(window, cx),
+        };
     }
 
     fn paint(
@@ -937,7 +962,7 @@ mod tests {
     }
     impl Render for Embedder {
         fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-            self.layer.borrow_mut().clear();
+            self.layer.clear();
             let frame = gpui_kit::AnyView::from(self.frame.clone()).into_any_element();
             div()
                 .relative()
@@ -1283,16 +1308,5 @@ mod tests {
                 .any(|quad| quad.background.as_solid() == Some(rgb(BELOW).into()));
             assert!(!drawn, "an overlay whose place its clip hides is drawn");
         });
-    }
-
-    #[test]
-    fn a_caught_panic_leaves_no_deferral_inside() {
-        let caught =
-            std::panic::catch_unwind(|| draining(&Portal::default(), || panic!("prepaint")));
-        assert!(caught.is_err());
-        assert!(
-            DRAINING.with_borrow(Vec::is_empty),
-            "a caught panic left the thread draining"
-        );
     }
 }

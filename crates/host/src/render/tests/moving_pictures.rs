@@ -1,5 +1,5 @@
-//! A moving picture plays in its window's scene: its frames show one after another with nothing
-//! rendered, and the window sleeps while one stands, and all through while none is seen to move.
+//! A moving picture is a part of its window: its frames show one after another with nothing around
+//! it drawn, and the window sleeps while one stands, and all through while none is seen to move.
 use super::*;
 
 fn two_frames() -> Vec<u8> {
@@ -124,6 +124,7 @@ fn a_moving_picture_plays_and_its_view_renders_nothing(cx: &mut gpui_kit::TestAp
     let _perf = crate::perf::on_for_test();
     let mut native = opened(container("root", [picture()]), "moving-picture", cx);
     let drawn = renders("moving-picture");
+    native.take_shown();
     let (shown, taken) = played(&mut native);
     let changes = shown.windows(2).filter(|pair| pair[0] != pair[1]).count();
     assert!(
@@ -135,6 +136,16 @@ fn a_moving_picture_plays_and_its_view_renders_nothing(cx: &mut gpui_kit::TestAp
         renders("moving-picture"),
         drawn,
         "a frame of the picture rendered the view around it"
+    );
+    let regions = native.take_shown();
+    let picture = gpui_kit::Bounds::new(point(px(0.), px(0.)), size(px(30.), px(6.)));
+    let picture = picture.dilate(px(2.)).scale(2.);
+    assert!(
+        !regions.is_empty()
+            && regions
+                .iter()
+                .all(|region| region.union(&picture) == picture),
+        "a frame of the picture showed {regions:?}"
     );
 }
 
@@ -150,7 +161,7 @@ fn a_gif_far_past_the_picture_memory_plays_at_its_pace(cx: &mut gpui_kit::TestAp
         panic!("one picture is held");
     };
     let entries = native.update(|window, _| window.image_atlas_entries(picture));
-    assert_eq!(entries, 2, "frames of it in the atlas");
+    assert_eq!(entries, 1, "frames of it in the atlas");
 }
 
 #[gpui_kit::test]
@@ -159,7 +170,11 @@ fn a_moving_picture_stands_still_behind_another_window_and_goes_on_from_there(
 ) {
     let _perf = crate::perf::on_for_test();
     let mut native = opened(container("root", [picture()]), "moving-behind", cx);
+    let at = |native: &mut gpui_kit::VisualTestContext| {
+        shown_of(&native.update(|_, cx| ViewTree::rasters_for_test(cx))[0])
+    };
     let front = native.update(|window, _| window.painted_images()[0].tile);
+    let stood = at(&mut native);
     native.deactivate_window();
     frames(&native);
     let (shown, taken) = played(&mut native);
@@ -170,11 +185,14 @@ fn a_moving_picture_stands_still_behind_another_window_and_goes_on_from_there(
     );
     native.update(|window, _| window.activate_window());
     frames(&native);
-    let back = native.update(|window, _| window.painted_images()[0].tile);
-    assert_eq!(back, front, "it came back at another frame");
+    let back = at(&mut native);
+    assert!(
+        (stood..=stood + 1).contains(&back),
+        "it stood at {stood} and came back at {back}"
+    );
     let (shown, _) = played(&mut native);
     assert!(
-        shown.iter().any(|tile| *tile != front),
+        shown.windows(2).any(|pair| pair[0] != pair[1]),
         "in front again, it stood still"
     );
     native.update(|_, cx| cx.set_reduce_motion(true));
@@ -219,7 +237,7 @@ fn shown_of(picture: &gpui_kit::RenderImage) -> usize {
     shown
 }
 
-/// A picture painted three times, the second time by an element that does not play it.
+/// A picture painted three times, the second time by an element with no id, which stands still.
 struct Painted {
     picture: std::sync::Arc<gpui_kit::RenderImage>,
 }
@@ -254,19 +272,23 @@ fn painted(
 }
 
 #[gpui_kit::test]
-fn a_picture_is_at_one_frame_wherever_it_is_painted(cx: &mut gpui_kit::TestAppContext) {
+fn a_picture_is_at_one_frame_wherever_it_plays(cx: &mut gpui_kit::TestAppContext) {
     let picture = endless(TENTH);
     let mut native = painted(&picture, cx);
     let first = shown_of(&picture);
+    let at = |top: f32, native: &mut gpui_kit::VisualTestContext| {
+        let images = native.update(|window, _| window.painted_images());
+        let image = (images.iter()).find(|image| image.bounds.origin.y.0 == top);
+        image.expect("the picture").tile
+    };
+    let still = at(40., &mut native);
     for next in (first + 1..).take(5) {
         native.executor().advance_clock(TENTH);
         frames(&native);
-        let images = native.update(|window, _| window.painted_images());
-        assert_eq!(images.len(), 3);
-        assert!(
-            images.iter().all(|image| image.tile == images[0].tile),
-            "it is at two frames at once"
-        );
+        let plays = at(0., &mut native);
+        assert_eq!(plays, at(80., &mut native), "it is at two frames at once");
+        assert_ne!(plays, still);
+        assert_eq!(at(40., &mut native), still, "it plays with no id");
         assert_eq!(shown_of(&picture), next, "each paint moved it on");
         let entries = native.update(|window, _| window.image_atlas_entries(&picture));
         assert_eq!(entries, 2);

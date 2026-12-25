@@ -66,6 +66,10 @@ impl Spreads {
         self.under_way.borrow().is_some()
     }
 
+    pub(crate) fn needs_whole(&self) -> bool {
+        self.keeping.get() > 0 || self.under_way()
+    }
+
     pub(crate) fn over(&self, scene: &Scene, size: Size<Pixels>, scale: f32) -> Option<Scene> {
         let mut under_way = self.under_way.borrow_mut();
         let both = under_way

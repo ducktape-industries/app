@@ -151,11 +151,11 @@ Published sources and the Apache-2.0 license retained.
   `crates/host/src/render/tests/inputs.rs`: `undo_takes_back_what_the_writer_wrote_and_leaves_what_others_did`,
   `a_selection_keeps_its_words_as_others_write_around_and_inside_it`,
   `a_mention_others_wrote_is_one_span_and_no_step_of_the_writers`.
-- **The window plays the caret's blink.** The published `CursorBlink::blinking` tells its input twice a second
-  from a timer, so a window with a caret in it re-rendered and laid out the view around the field for as long
-  as it stood there. `played_by_window` paints each caret under a stepped `Window::with_motion` (`vendor/gpui`
-  README, A repeating motion plays in the scene) that shows and hides it by the same times, and no view is
-  told. The host's theme asks for it.
+- **A caret blinks as a part of the window.** The published `CursorBlink::blinking` tells its input twice a
+  second from a timer, so a window with a caret in it re-rendered and laid out the view around the field for as
+  long as it stood there. With `played_by_window` each caret is a `part` (`vendor/gpui` README, A part of the
+  window is drawn and shown with nothing around it) that says when it shows and hides next by the same times,
+  and no view is told. The host's theme asks for it.
   Files: `src/input/base/blink_cursor.rs`, `src/input/base/element.rs`.
   Tests: `a_blink_the_window_plays_tells_nobody_and_shows_after_a_key`,
   `crates/host/src/render/tests/inputs.rs`: `a_caret_blinks_and_its_view_renders_nothing`.

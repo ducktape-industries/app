@@ -50,17 +50,19 @@ beside it, under the same window:
 A gpui view skips its render when it is cached itself, clean, and what it
 takes from around it (bounds, clip, text style, opacity) stands; whether the
 view around it renders again does not matter (the first rule of
-`vendor/gpui/README.ducktape.md` on views). A view that changed marks
-every view around it, so those render again too and hold the rest as it was.
+`vendor/gpui/README.ducktape.md` on views). One that changed is drawn and
+shown alone, and nothing around it renders; where it changed its size, the
+nearest cached view that holds all it moved is drawn with it (the same README,
+A part of the window is drawn and shown with nothing around it). A view that is
+not cached has the window drawn from its root.
 The window's root is thin and uncached, and the caches are its layers'.
 `Chrome` is as thin:
 each of its parts (`src/shell/layers/chrome/part.rs`) is a cached view over
 a slice of its own, and the sidebar's program sits beside them, so its
 wakes draw none of them. An open menu is drawn by the tools, under the
 button it hangs from. A change of the dot
-draws the dot, the root and the uncached pane layer and pane views, and no
-cached layer; its breath draws nothing. A pane's strip and its body are cached views of their own,
-so a seat's tree draws again only when its seat moves, and a strip only
+draws the dot alone, and its breath only the mark in it. A pane's strip and its
+body are cached views of their own, so a seat's tree draws again only when its seat moves, and a strip only
 when what it shows does. A view's own cache is in
 [view-draw.md](view-draw.md).
 
@@ -138,12 +140,13 @@ A mark that repeats for as long as it stands (the loading circle,
 `motion::loading_circle`; the status dot's breath while the node is reached for,
 `status_bar::pulse`; a network's mark in its place while the network is asked
 for, `render::breathing`; the phone's ring round a program being prepared)
-is painted under a motion the window's scene plays (`PlayedExt::played`,
-`Window::with_motion`, `vendor/gpui/README.ducktape.md`): thirty times a
-second, whatever the display's rate and however many marks stand, the window
-moves their primitives and presents, and no layer renders. The rate is held
-there because a present draws the whole window again. A
-new mark that repeats is played the same way, never by a notify a frame:
+is drawn in a part of its own (`part`, `Window::moves`,
+`vendor/gpui/README.ducktape.md`): when it looks different next, that part
+renders and nothing else does, and only its place on the screen is rendered
+and shown. What moves smoothly looks different thirty times a second, whatever
+the display's rate and however many marks stand; gpui sets that number in one
+place, since a mark stands for as long as what it tells of. A
+new mark that repeats is drawn the same way, never by a notify a frame:
 `clippy.toml` refuses gpui's own repeating animation and the kit's marks
 built on it.
 A hot machine or a window behind another spaces those frames, and only
@@ -151,20 +154,16 @@ those: a view whose content changed beside the mark is drawn on the next
 frame of the display
 (`a_frame_limit_holds_what_animates_and_no_change_beside_it`,
 `crates/host/src/render/tests/motion.rs`).
-The text caret is played too, in two steps (`MotionRound::Even`), and a
-moving picture, its frames the steps (`MotionRound::Kept`): between them
-the scene has nothing to move, so the window sleeps until the next one is
-due and takes no frame. A GIF is decoded as it plays, off the UI thread and
+The text caret is such a part in two steps, and a moving picture one whose
+steps are its frames: between two steps the window sleeps and takes no frame.
+A GIF is decoded as it plays, off the UI thread and
 only while it is seen in the window in front
 (`crates/host/src/render/gif_frames.rs`): however long it runs it holds its
 file, its canvas and two frames, and where its box is smaller than itself the
 canvas made that small, redrawn only where a frame changed it.
-Only the Spin figure on a bare desk and the launcher draws its frames
-(`Spin::run`, `src/shell/spin.rs`, at `figure::FPS`), on the host's frame
-clock (`ducktape_host::frames`), kept only while an animation asks for it.
-It is a cached view beside the screen it stands on (`FigureStage`), so a
-frame of it draws the figure and no screen, and it stands still under a
-dialog. With
+The figure on a bare desk and the launcher (`Spin`, `src/shell/spin.rs`) is a
+view of its own that moves so while its window is in front, and it stands
+still under a dialog. With
 motion reduced by the system neither the marks nor the figure move; the
 Animations switch holds the dot, the mark the app opens with and the figure. `motion::Tween::frame` (`crates/host/src/motion.rs`) asks
 for the next frame from the render that draws a motion while it runs and
@@ -227,9 +226,8 @@ the desk. `a_switch_between_panes_or_windows_renders_no_view_tree`
 
 `figure.frame` times `Figure::frame` in `Spin::render`, and
 `figure.interval` the time between two renders (`src/shell/spin.rs`).
-`Spin::run` asks the host's frame clock for its frames, never
-`request_animation_frame`, so gpui's present-interval histogram does not
-see them.
+The figure says when it looks different with `Window::moves`, as all that
+moves does, and is drawn alone.
 
 ## Entity methods
 

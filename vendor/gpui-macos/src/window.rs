@@ -2311,6 +2311,14 @@ impl PlatformWindow for MacWindow {
         native_views::apply_layout(&self.0, native_view_layout);
     }
 
+    fn draw_changed(&self, scene: &gpui::Scene, changed: &[Bounds<gpui::ScaledPixels>]) -> bool {
+        let is_shown = self.0.lock().renderer.draw_changed(scene, changed);
+        if let Some(view_link) = self.2.as_ref().filter(|_| is_shown) {
+            view_link.did_present();
+        }
+        is_shown
+    }
+
     unsafe fn attach_native_view(
         &self,
         id: gpui::NativeViewId,
@@ -3589,6 +3597,7 @@ fn report_visibility(window_state: &Rc<Mutex<MacWindowState>>) {
 extern "C" fn window_did_change_occlusion_state(this: &AnyObject, _: Sel, _: *mut AnyObject) {
     let window_state = unsafe { get_window_state(this) };
     let mut lock = window_state.lock();
+    lock.renderer.forget_presented();
     if lock
         .native_window()
         .occlusionState()

@@ -50,14 +50,16 @@
 //!  KeyBinding::new("cmd-k left", pane::SplitLeft, Some("Pane"))
 
 use crate::{
-    Action, ActionRegistry, App, DispatchPhase, EntityId, FocusId, KeyBinding, KeyContext, Keymap,
-    Keystroke, ModifiersChangedEvent, Pixels, Point, Window,
+    Action, ActionRegistry, App, DispatchPhase, EntityId, FocusId, GlobalElementId, KeyBinding,
+    KeyContext, Keymap, Keystroke, ModifiersChangedEvent, Pixels, Point, Window,
 };
-use gpui_util::collections::FxHashMap;
+use gpui_util::collections::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
 use std::{
     any::{Any, TypeId},
     cell::RefCell,
+    hash::Hash,
+    iter::successors,
     mem,
     ops::Range,
     rc::Rc,
@@ -75,6 +77,8 @@ pub(crate) struct DispatchTree {
     nodes: Vec<DispatchNode>,
     focusable_node_ids: FxHashMap<FocusId, DispatchNodeId>,
     view_node_ids: FxHashMap<EntityId, DispatchNodeId>,
+    /// The views drawn in more than one place.
+    drawn_twice: FxHashSet<EntityId>,
     keymap: Rc<RefCell<Keymap>>,
     action_registry: Rc<ActionRegistry>,
 }
@@ -87,6 +91,8 @@ pub(crate) struct DispatchNode {
     pub context: Option<KeyContext>,
     pub focus_id: Option<FocusId>,
     view_id: Option<EntityId>,
+    /// Set for a view that keeps its drawing, by which its state is found.
+    kept_as: Option<GlobalElementId>,
     /// How far scrolls have taken the view since it was drawn.
     scrolled: Point<Pixels>,
     parent: Option<DispatchNodeId>,
@@ -114,6 +120,27 @@ impl ReusedSubtree {
     }
 }
 
+/// Where the nodes of a part drawn alone came to lie in the tree they were put in.
+pub(crate) struct GraftedNodes {
+    under: usize,
+    was: Range<usize>,
+    count: usize,
+}
+
+impl GraftedNodes {
+    fn within(&self, node: DispatchNodeId) -> DispatchNodeId {
+        DispatchNodeId(node.0 + self.under)
+    }
+
+    /// Where a node outside the part is now.
+    pub fn moved(&self, node: DispatchNodeId) -> DispatchNodeId {
+        match node.0 < self.was.end {
+            true => node,
+            false => DispatchNodeId(node.0 - self.was.len() + self.count),
+        }
+    }
+}
+
 #[derive(Default, Debug)]
 pub(crate) struct Replay {
     pub(crate) keystroke: Keystroke,
@@ -138,6 +165,12 @@ pub(crate) struct DispatchActionListener {
     pub(crate) listener: Rc<dyn Fn(&dyn Any, DispatchPhase, &mut Window, &mut App)>,
 }
 
+fn forget_at<K: Eq + Hash>(nodes: &mut FxHashMap<K, DispatchNodeId>, key: &K, at: DispatchNodeId) {
+    if nodes.get(key) == Some(&at) {
+        nodes.remove(key);
+    }
+}
+
 impl DispatchTree {
     pub fn new(keymap: Rc<RefCell<Keymap>>, action_registry: Rc<ActionRegistry>) -> Self {
         Self {
@@ -147,6 +180,7 @@ impl DispatchTree {
             nodes: Vec::new(),
             focusable_node_ids: FxHashMap::default(),
             view_node_ids: FxHashMap::default(),
+            drawn_twice: FxHashSet::default(),
             keymap,
             action_registry,
         }
@@ -159,6 +193,7 @@ impl DispatchTree {
         self.nodes.clear();
         self.focusable_node_ids.clear();
         self.view_node_ids.clear();
+        self.drawn_twice.clear();
     }
 
     pub fn len(&self) -> usize {
@@ -229,9 +264,113 @@ impl DispatchTree {
         if self.view_stack.last().copied() != Some(view_id) {
             let node_id = *self.node_stack.last().unwrap();
             self.nodes[node_id.0].view_id = Some(view_id);
-            self.view_node_ids.insert(view_id, node_id);
+            if self.view_node_ids.insert(view_id, node_id).is_some() {
+                self.drawn_twice.insert(view_id);
+            }
             self.view_stack.push(view_id);
         }
+    }
+
+    /// Says of the view at the active node that it keeps its drawing in the element state at `id`.
+    pub fn set_kept(&mut self, id: GlobalElementId) {
+        self.active_node().kept_as = Some(id);
+    }
+
+    /// The view nearest `view`, itself first, that keeps its drawing. None where there is none, or
+    /// where what `view` draws stands in more than one place.
+    pub fn kept_around(&self, view: EntityId) -> Option<EntityId> {
+        let kept = |node: &DispatchNodeId| self.nodes[node.0].kept_as.is_some();
+        let node = self.path_up(view)?.find(kept)?;
+        let view = self.nodes[node.0].view_id?;
+        (!self.drawn_twice.contains(&view)).then_some(view)
+    }
+
+    /// Whether `view` is drawn.
+    pub fn draws(&self, view: EntityId) -> bool {
+        self.view_node_ids.contains_key(&view)
+    }
+
+    /// The nearest view around `view` that keeps its drawing.
+    pub fn kept_outside(&self, view: EntityId) -> Option<EntityId> {
+        let around = self.nodes[self.view_node_ids.get(&view)?.0].parent?;
+        let mut path = successors(Some(around), |node| self.nodes[node.0].parent);
+        let node = path.find(|node| self.nodes[node.0].kept_as.is_some())?;
+        self.nodes[node.0].view_id
+    }
+
+    /// Whether `inner` is drawn in `outer`.
+    pub fn is_within(&self, inner: EntityId, outer: EntityId) -> bool {
+        inner != outer
+            && (self.path_up(inner).into_iter().flatten())
+                .any(|node| self.nodes[node.0].view_id == Some(outer))
+    }
+
+    /// What a view that keeps its drawing keeps it as.
+    pub fn kept_as(&self, view: EntityId) -> Option<GlobalElementId> {
+        self.nodes[self.view_node_ids.get(&view)?.0].kept_as.clone()
+    }
+
+    /// Whether the element that `focus` is of is among `nodes`.
+    pub fn holds_focus(&self, focus: FocusId, nodes: Range<usize>) -> bool {
+        (self.focusable_node_ids.get(&focus)).is_some_and(|node| nodes.contains(&node.0))
+    }
+
+    /// Every view that keeps its drawing.
+    pub fn kept(&self) -> impl Iterator<Item = &GlobalElementId> {
+        self.nodes.iter().filter_map(|node| node.kept_as.as_ref())
+    }
+
+    fn path_up(&self, view: EntityId) -> Option<impl Iterator<Item = DispatchNodeId>> {
+        if self.drawn_twice.contains(&view) {
+            return None;
+        }
+        let node = *self.view_node_ids.get(&view)?;
+        Some(successors(Some(node), |node| self.nodes[node.0].parent))
+    }
+
+    /// Puts the nodes of `part` in the place of those at `range`. The first one of `part` stands for
+    /// the node they lie under, which is the one before `range`.
+    pub fn graft(&mut self, range: Range<usize>, part: &mut Self) -> GraftedNodes {
+        for node in range.clone().map(DispatchNodeId) {
+            let DispatchNode {
+                focus_id, view_id, ..
+            } = &self.nodes[node.0];
+            if let Some(focus_id) = focus_id {
+                forget_at(&mut self.focusable_node_ids, focus_id, node);
+            }
+            if let Some(view_id) = view_id {
+                forget_at(&mut self.view_node_ids, view_id, node);
+            }
+        }
+        let grafted = GraftedNodes {
+            under: range.start - 1,
+            was: range.clone(),
+            count: part.nodes.len() - 1,
+        };
+        if grafted.count != range.len() {
+            let after =
+                (self.nodes[range.end..].iter_mut()).filter_map(|node| node.parent.as_mut());
+            let found =
+                (self.focusable_node_ids.values_mut()).chain(self.view_node_ids.values_mut());
+            for node in after.chain(found) {
+                *node = grafted.moved(*node);
+            }
+        }
+        let nodes = part.nodes.drain(1..).map(|node| DispatchNode {
+            parent: node.parent.map(|parent| grafted.within(parent)),
+            ..node
+        });
+        self.nodes.splice(range, nodes);
+        (self.focusable_node_ids)
+            .extend((part.focusable_node_ids.drain()).map(|(id, node)| (id, grafted.within(node))));
+        for (view, node) in part.view_node_ids.drain() {
+            let node = grafted.within(node);
+            if (self.view_node_ids.insert(view, node)).is_some_and(|other| other != node) {
+                self.drawn_twice.insert(view);
+            }
+        }
+        self.drawn_twice.extend(part.drawn_twice.drain());
+        grafted
     }
 
     pub fn pop_node(&mut self) {
@@ -265,6 +404,9 @@ impl DispatchTree {
         }
         if let Some(view_id) = source.view_id {
             self.set_view_id(view_id);
+        }
+        if let Some(kept_as) = source.kept_as.take() {
+            self.set_kept(kept_as);
         }
 
         let target = self.active_node();

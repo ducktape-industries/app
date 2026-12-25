@@ -2,9 +2,9 @@ use gpui_scheduler::Instant;
 use std::{num::NonZeroUsize, rc::Rc, time::Duration};
 
 use crate::{
-    AnyElement, App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement,
-    PaintMotion, ParentElement, Pixels, SpringAnimation, SpringConfig, SpringPlayback, SpringState,
-    SpringTarget, Task, Window,
+    AnyElement, App, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement,
+    ParentElement, SpringAnimation, SpringConfig, SpringPlayback, SpringState, SpringTarget, Task,
+    Window,
 };
 
 pub use easing::*;
@@ -246,87 +246,6 @@ impl<E> AnimationElement<E> {
     pub fn map_element(mut self, f: impl FnOnce(E) -> E) -> AnimationElement<E> {
         self.element = self.element.map(f);
         self
-    }
-}
-
-/// Plays a motion on an element without a render: see [`Window::with_motion`].
-pub trait PlayedExt {
-    /// Paints this element under the motion `motion` gives for the box it was laid out in.
-    fn played(
-        self,
-        motion: impl FnOnce(Bounds<Pixels>, &Window) -> PaintMotion + 'static,
-    ) -> Played
-    where
-        Self: Sized;
-}
-
-impl<E: IntoElement + 'static> PlayedExt for E {
-    fn played(
-        self,
-        motion: impl FnOnce(Bounds<Pixels>, &Window) -> PaintMotion + 'static,
-    ) -> Played {
-        Played {
-            child: self.into_any_element(),
-            motion: Some(Box::new(motion)),
-        }
-    }
-}
-
-/// An element painted under a motion ([`PlayedExt::played`]).
-pub struct Played {
-    child: AnyElement,
-    motion: Option<Box<dyn FnOnce(Bounds<Pixels>, &Window) -> PaintMotion>>,
-}
-
-impl Element for Played {
-    type RequestLayoutState = ();
-    type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
-        None
-    }
-
-    fn request_layout(
-        &mut self,
-        _id: Option<&GlobalElementId>,
-        _inspector_id: Option<&InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (crate::LayoutId, ()) {
-        (self.child.request_layout(window, cx), ())
-    }
-
-    fn prepaint(
-        &mut self,
-        _id: Option<&GlobalElementId>,
-        _inspector_id: Option<&InspectorElementId>,
-        _bounds: Bounds<Pixels>,
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        self.child.prepaint(window, cx);
-    }
-
-    fn paint(
-        &mut self,
-        _id: Option<&GlobalElementId>,
-        _inspector_id: Option<&InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        _: &mut (),
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        let Some(motion) = self.motion.take() else {
-            return;
-        };
-        let motion = motion(bounds, window);
-        window.with_motion(motion, cx, |window, cx| self.child.paint(window, cx));
     }
 }
 

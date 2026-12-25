@@ -13,7 +13,8 @@
 //! moved the list (`stood`).
 //!
 //! gpui holds the list's state while it draws the rows, so a row whose look follows the list's
-//! scroll reads where the list stood as it was drawn (`rolled`), never the state.
+//! scroll reads `rolled`, never the state: where the list stood as the draw began, or as the list
+//! itself was rendered in it.
 use super::*;
 
 pub(super) struct VariableList {
@@ -42,6 +43,10 @@ pub(super) struct VariableList {
 impl VariableList {
     pub(super) fn is_as_it_began(&self) -> bool {
         self.state.is_following_tail() || rests(&self.state, self.alignment)
+    }
+
+    pub(super) fn stands(&mut self) {
+        self.rolled = super::layout::Rolled::of(&self.state);
     }
 
     pub(super) fn is_moved(&self) -> bool {
@@ -111,7 +116,7 @@ impl ViewTree {
             list.zoom = zoom;
             list.inferred = None;
         }
-        list.rolled = super::layout::Rolled::of(&list.state);
+        list.stands();
         let (row_offsets, rows_span) = (list.row_offsets.clone(), list.rows_span);
         let state = list.state.clone();
         let orders = self.rows_walked(row_offsets, rows_span);

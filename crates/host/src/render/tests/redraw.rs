@@ -145,8 +145,8 @@ fn a_change_in_one_row_draws_that_row_and_none_beside_it(cx: &mut gpui_kit::Test
     arrives_with_no_input(&tree, &pane(next, Vec::new()), at, &mut native);
     assert_eq!(
         owners_drawn_since(&before, &tree, &native),
-        ["rows", "grace", "grace-bar"],
-        "the bar that changed and what it stands in"
+        ["grace-bar"],
+        "the bar that changed"
     );
     assert_eq!(painted(BLUE, &mut native), 1);
     assert_eq!(painted(RED, &mut native), 3, "the rows beside it stay");
@@ -187,10 +187,7 @@ fn a_change_in_one_row_of_a_list_draws_that_row_and_none_beside_it(
     next[2] = row("mary", BLUE, 1);
     let at = Touched::At(vec![vec![1, 2, 0]]);
     arrives_with_no_input(&tree, &listed(next), at, &mut native);
-    assert_eq!(
-        owners_drawn_since(&before, &tree, &native),
-        ["messages", "mary", "mary-bar"]
-    );
+    assert_eq!(owners_drawn_since(&before, &tree, &native), ["mary-bar"]);
     assert_eq!(painted(BLUE, &mut native), 1);
     assert_eq!(painted(RED, &mut native), 3);
 }
@@ -234,7 +231,7 @@ fn a_motion_in_one_row_draws_that_row_and_none_beside_it(cx: &mut gpui_kit::Test
         native.run_until_parked();
         let drawn = owners_drawn_since(&before, &tree, &native);
         if !drawn.is_empty() {
-            assert_eq!(drawn, ["rows", "grace", "grace-bar"], "frame {played}");
+            assert_eq!(drawn, ["grace-bar"], "frame {played}");
             played += 1;
         }
     }

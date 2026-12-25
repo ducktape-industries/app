@@ -2,7 +2,7 @@ use crate::{
     AnyWindowHandle, Bounds, Decorations, DevicePixels, DispatchEventResult, DisplayId, GpuSpecs,
     HeadlessAtlas, KeptKey, KeyDownEvent, NativeViewId, Pixels, Platform, PlatformAtlas,
     PlatformDisplay, PlatformHeadlessRenderer, PlatformInput, PlatformInputHandler, PlatformWindow,
-    Point, PromptButton, RequestFrameOptions, Scene, Size, TestDisplay, TestPlatform,
+    Point, PromptButton, RequestFrameOptions, ScaledPixels, Scene, Size, TestDisplay, TestPlatform,
     TextInputConfiguration, TextInputStateChange, WindowAppearance, WindowBackgroundAppearance,
     WindowBounds, WindowControlArea, WindowInsets, WindowParams, WindowVisibility,
 };
@@ -60,6 +60,7 @@ pub(crate) struct TestWindowState {
     frame_scheduled: bool,
     frame_callback_pending: bool,
     frames_presented: usize,
+    shown: Vec<Bounds<ScaledPixels>>,
     input_handler: Option<PlatformInputHandler>,
     pub(crate) input_method: Option<InputMethod>,
     text_input_configurations: Vec<TextInputConfiguration>,
@@ -166,6 +167,7 @@ impl TestWindow {
             frame_scheduled: false,
             frame_callback_pending: false,
             frames_presented: 0,
+            shown: Vec::new(),
             input_handler: None,
             input_method: None,
             text_input_configurations: Vec::new(),
@@ -388,6 +390,11 @@ impl TestWindow {
     /// Returns how many frames this window has presented.
     pub fn frames_presented(&self) -> usize {
         self.0.lock().frames_presented
+    }
+
+    /// The boxes this window showed anew since this was last asked, frame by frame.
+    pub fn take_shown(&self) -> Vec<Bounds<ScaledPixels>> {
+        std::mem::take(&mut self.0.lock().shown)
     }
 
     /// Delivers a frame request to the window, as the platform's frame source
@@ -758,11 +765,26 @@ impl PlatformWindow for TestWindow {
         let mut state = self.0.lock();
         state.frame_callback_pending = true;
         state.frames_presented += 1;
+        let window = Bounds::new(Point::default(), state.bounds.size.scale(scale_factor));
+        state.shown.push(window);
         state.frame_scheduled = true;
         let device_size: Size<DevicePixels> = state.bounds.size.to_device_pixels(scale_factor);
         if let Some(renderer) = &mut state.renderer {
             renderer.render_scene(scene, device_size).warn_on_err();
         }
+    }
+
+    fn draw_changed(&self, scene: &Scene, changed: &[Bounds<ScaledPixels>]) -> bool {
+        if !changed.is_empty() {
+            let mut state = self.0.lock();
+            let before = state.shown.len();
+            drop(state);
+            self.draw(scene);
+            state = self.0.lock();
+            state.shown.truncate(before);
+            state.shown.extend_from_slice(changed);
+        }
+        true
     }
 
     fn sprite_atlas(&self) -> sync::Arc<dyn crate::PlatformAtlas> {

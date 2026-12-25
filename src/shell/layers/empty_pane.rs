@@ -13,7 +13,7 @@ use super::super::entities::{
 };
 use super::super::figure::Figure;
 use super::super::ink::{self, Ink};
-use super::super::spin::{FigureStage, Spin};
+use super::super::spin::Spin;
 use super::super::{WindowKey, WindowKind, WindowRoot, chord_label};
 use crate::a11y::Control as _;
 use crate::runtime::{ProgramList, RailRow, Ships};
@@ -52,7 +52,7 @@ fn empty_panes_message(rail: &[RailRow], list: ProgramList, t: Tongue) -> Option
 
 enum Place {
     Desk {
-        stage: FigureStage,
+        spin: Entity<Spin>,
         root: FocusHandle,
         console: bool,
         bare: bool,
@@ -108,7 +108,7 @@ impl EmptyPane {
         });
         let console = kind == WindowKind::Console;
         let place = Place::Desk {
-            stage: FigureStage::new(spin),
+            spin,
             root,
             console,
             bare,
@@ -189,13 +189,6 @@ impl EmptyPane {
         }
     }
 
-    pub(in crate::shell) fn stage(&self) -> Option<FigureStage> {
-        match &self.place {
-            Place::Desk { stage, .. } => Some(stage.clone()),
-            Place::Window { .. } => None,
-        }
-    }
-
     fn moved(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (dark, motion, now_bare, open) = {
             let prefs = self.prefs.read(cx).get();
@@ -207,13 +200,13 @@ impl EmptyPane {
             )
         };
         if let Place::Desk {
-            stage,
+            spin,
             root,
             console,
             bare,
         } = &mut self.place
         {
-            stage.spin.update(cx, |spin, cx| {
+            spin.update(cx, |spin, cx| {
                 spin.set(
                     Figure::Roll,
                     motion,
@@ -266,7 +259,7 @@ impl EmptyPane {
     }
 
     fn desk_body(
-        stage: &FigureStage,
+        spin: &Entity<Spin>,
         programs: &ProgramsDrawn,
         ink: &Ink,
         t: Tongue,
@@ -279,7 +272,7 @@ impl EmptyPane {
             .items_center()
             .justify_center()
             .gap(px(20.))
-            .child(stage.well())
+            .child(Spin::shown(spin))
             .child(match message {
                 Some(message) => ink::mono(400, 12.)
                     .text_color(ink.muted)
@@ -588,12 +581,11 @@ impl Render for EmptyPane {
         crate::perf::count(crate::perf::Key::Window(self.key), "renders.empty", 1);
         let programs = self.programs.read(cx).get().clone();
         let ink = Ink::of(ducktape_host::theme::chosen(cx), programs.dark);
-        if let Place::Desk { stage, .. } = &self.place {
+        if let Place::Desk { spin, .. } = &self.place {
             if programs.unlisted() {
-                stage.cleared();
                 return self.mark_body(&programs, &ink, cx);
             }
-            return Self::desk_body(stage, &programs, &ink, Tongue::of(cx));
+            return Self::desk_body(spin, &programs, &ink, Tongue::of(cx));
         }
         let at = (self.pane.as_ref())
             .map(|pane| pane.read(cx).get())

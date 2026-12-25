@@ -162,8 +162,9 @@ on one screen writes one as its battery moves, and the time the app was ended in
   reads them on Android yet: its heat is always `nominal` and the last three `null`.
 - `processor_ms`, `main_thread_ms`: the processor's time the app's process took, and its main thread's share, where
   screens are drawn. Views run in WebKit's own process on iOS and are in neither.
-- `frames_drawn`, `frames_shown`: how often the whole window was laid out and painted anew, and how often it was handed
-  to the display. A mark that loops shows frames and draws none.
+- `frames_drawn`, `frames_shown`: how often the window, or a part of it alone, was laid out and painted anew, and how
+  often what changed was handed to the display. Neither says how much of the window it was: a mark that loops counts in
+  both, and draws and shows its own place alone.
 - `views`, by program: `ticks`, `ticking_ms` (from a tick's call to its landing, its wait to run included), `fuel`, and
   `renders`, how often the host built that program's drawing again.
 

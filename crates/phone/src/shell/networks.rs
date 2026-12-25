@@ -126,12 +126,18 @@ pub(super) fn header(
     let heading = &shown.heading;
     let name = &heading.network;
     let reached_for = heading.reached_for() && !awaits_the_mark;
-    let its_mark = match awaits_the_mark {
-        true => ducktape_host::render::mark_place(px(look::SMALL_BUTTON), palette.border()),
-        false => mark(name, &heading.mark, look::SMALL_BUTTON, palette)
-            .child(shown.landing.in_its_place()),
+    let place = shown.landing.clone();
+    let (its_name, wears) = (name.clone(), heading.mark.clone());
+    let its_mark = move || {
+        let its_mark = match awaits_the_mark {
+            true => ducktape_host::render::mark_place(px(look::SMALL_BUTTON), palette.border()),
+            false => {
+                mark(&its_name, &wears, look::SMALL_BUTTON, palette).child(place.in_its_place())
+            }
+        };
+        its_mark.into_any_element()
     };
-    let its_mark = breathing(its_mark.into_any_element(), reached_for, window, cx);
+    let its_mark = breathing(its_mark, reached_for, window, cx);
     let title = div()
         .flex()
         .items_center()

@@ -290,9 +290,7 @@ fn posts(
 }
 
 #[gpui_kit::test]
-fn a_sent_post_that_lands_in_a_following_list_draws_its_list_again(
-    cx: &mut gpui_kit::TestAppContext,
-) {
+fn a_sent_post_that_lands_in_a_following_list_is_shown_landed(cx: &mut gpui_kit::TestAppContext) {
     cx.update(gpui_kit::init);
     let window = cx.open_window(size(px(400.), px(300.)), |_, cx| {
         DeskWindow(cx.new(|_| ViewTree::new(posts(2, false, 0, Vec::new()))))
@@ -314,14 +312,6 @@ fn a_sent_post_that_lands_in_a_following_list_draws_its_list_again(
     for _ in 0..3 {
         draw(&mut native);
     }
-    let messages = named_id("messages");
-    let owner = |native: &mut gpui_kit::VisualTestContext| {
-        tree.read_with(native, |tree, cx| {
-            (tree.boundary_renders(cx).into_iter())
-                .find(|(path, _)| path.last() == Some(&messages))
-                .map(|(_, renders)| renders)
-        })
-    };
     for sent in 2..5u64 {
         let arrived = vec![
             wire::ListCommand::Splice {
@@ -339,7 +329,6 @@ fn a_sent_post_that_lands_in_a_following_list_draws_its_list_again(
         });
         draw(&mut native);
         draw(&mut native);
-        let drawn_pending = owner(&mut native).expect("the list owns its rows");
         let at = sent as u32;
         let landed = Touched::At(vec![vec![0, 0, at, 0, 0]]);
         let landing = posts(sent as usize + 1, false, sent, arrived);
@@ -350,10 +339,8 @@ fn a_sent_post_that_lands_in_a_following_list_draws_its_list_again(
         });
         draw(&mut native);
         draw(&mut native);
-        assert!(
-            owner(&mut native) > Some(drawn_pending),
-            "post {sent}: the list drew again once its card landed"
-        );
+        let unlike = native.update(|window, cx| window.unlike_drawn_whole(cx));
+        assert!(unlike.is_empty(), "post {sent}: {unlike:#?}");
     }
 }
 

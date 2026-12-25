@@ -63,7 +63,7 @@ pub mod emptied;
 pub mod files;
 #[cfg(feature = "ui")]
 pub mod fonts;
-#[cfg(feature = "ui")]
+#[cfg(all(feature = "ui", any(test, feature = "test-support")))]
 pub mod frames;
 pub mod haptics;
 pub mod history;

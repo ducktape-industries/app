@@ -1,4 +1,4 @@
-use std::fmt::Debug;
+use std::{fmt::Debug, mem, ops::Range};
 
 use gpui_util::collections::FxHashMap;
 
@@ -158,6 +158,17 @@ impl TabStopMap {
                 TabStopOperation::GroupEnd => self.end_group(),
             }
         }
+    }
+
+    /// Puts the operations of `part` in the place of those at `range`.
+    pub fn graft(&mut self, range: Range<usize>, part: &mut Self) {
+        if range.is_empty() && part.insertion_history.is_empty() {
+            return;
+        }
+        let mut history = mem::take(&mut self.insertion_history);
+        history.splice(range, part.insertion_history.drain(..));
+        self.clear();
+        self.replay(&history);
     }
 
     pub fn paint_index(&self) -> usize {

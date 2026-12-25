@@ -17,7 +17,7 @@ const DEFAULT_ATLAS_SIZE: Size<DevicePixels> = Size {
     height: DevicePixels(1024),
 };
 
-const MAX_ATLAS_SIZE: Size<DevicePixels> = Size {
+pub(crate) const MAX_ATLAS_SIZE: Size<DevicePixels> = Size {
     width: DevicePixels(16384),
     height: DevicePixels(16384),
 };

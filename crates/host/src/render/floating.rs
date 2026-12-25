@@ -1,5 +1,6 @@
 //! A focused field's pixels, in its seat's tree or in a frame drawn inside it, drawn over its slot
-//! by the seat, outside the pane's cached tree: its keys and its caret redraw the field alone.
+//! by the seat as a part of its own, outside the pane's cached tree: its keys and its caret draw the
+//! field alone.
 use super::*;
 use gpui_kit::AvailableSpace;
 use std::cell::RefCell;
@@ -10,7 +11,7 @@ pub(super) struct Place {
     bounds: Bounds<Pixels>,
     mask: gpui_kit::ContentMask<Pixels>,
     text: gpui_kit::TextStyleRefinement,
-    scopes: Option<Vec<super::pointer::ScopeKey>>,
+    scopes: super::pointer::Scopes,
 }
 
 /// The field that floats and where its slot was laid, held by the owner whose drawing the slot is in.
@@ -25,6 +26,7 @@ pub(super) struct Slot {
     path: AuthoredPath,
     pixels: AnyElement,
     floating: Option<Rc<Floating>>,
+    floats_here: bool,
 }
 
 pub(super) fn slot(
@@ -44,6 +46,7 @@ pub(super) fn slot(
         path,
         pixels,
         floating,
+        floats_here: false,
     }
 }
 
@@ -138,17 +141,25 @@ impl Element for Slot {
         match &self.floating {
             Some(floating) => {
                 window.draw_on_each_scroll();
+                if let Some(seat) = window.provided::<FloatsIn>() {
+                    window.drawn_in(seat.0);
+                }
                 *floating.place.borrow_mut() = Some(Place {
                     bounds,
                     mask: window.content_mask(),
                     text: text_refinement(window.text_style()),
-                    scopes: super::pointer::stack(window, cx),
+                    scopes: super::pointer::Scopes::around(window),
                 });
             }
             None => {
                 layout::prepaint_field(&self.tree, &self.path, bounds, window, cx, |window, cx| {
                     self.pixels.prepaint(window, cx);
                 });
+                let regrown = self.floats_here && self.tree.read(cx).field_regrown(&self.path, cx);
+                if regrown {
+                    let path = self.path.clone();
+                    self.tree.update(cx, |tree, cx| tree.touch_next(path, cx));
+                }
             }
         }
     }
@@ -168,6 +179,9 @@ impl Element for Slot {
         }
     }
 }
+
+/// The gpui view that draws the floating field of the trees in it.
+struct FloatsIn(gpui_kit::EntityId);
 
 /// A seat's tree as a shell draws it: the cached tree, then the field floating over it.
 pub struct Seated {
@@ -211,7 +225,15 @@ fn float(
         crate::perf::count(key, "floats", 1);
         crate::perf::time(key, "float.prepaint")
     });
-    let pixels = tree.update(cx, |tree, cx| tree.field_pixels(&path, true, window, cx))?;
+    let (drawn, at) = (tree.clone(), path.clone());
+    let pixels = gpui_kit::part(move |window, cx| {
+        let pixels = drawn.update(cx, |tree, cx| tree.field_pixels(&at, true, window, cx));
+        let floated = pixels.map(|pixels| Slot {
+            floats_here: true,
+            ..slot(drawn.clone(), at.clone(), pixels, false)
+        });
+        div().size_full().children(floated)
+    });
     let mut element = div()
         .id(host_id("floating"))
         .w(place.bounds.size.width)
@@ -220,21 +242,16 @@ fn float(
         .into_any_element();
     window.with_text_style(Some(place.text.clone()), |window| {
         window.with_content_mask(Some(place.mask), |window| {
-            super::pointer::within(place.scopes.clone(), window, cx, |window, cx| {
-                layout::prepaint_field(tree, &path, place.bounds, window, cx, |window, cx| {
-                    element.prepaint_as_root(
-                        place.bounds.origin,
-                        place.bounds.size.map(AvailableSpace::Definite),
-                        window,
-                        cx,
-                    );
-                });
+            window.provide(place.scopes.clone(), |window| {
+                element.prepaint_as_root(
+                    place.bounds.origin,
+                    place.bounds.size.map(AvailableSpace::Definite),
+                    window,
+                    cx,
+                );
             })
         })
     });
-    if tree.read(cx).field_regrown(&path, cx) {
-        tree.update(cx, |tree, cx| tree.touch_next(path, cx));
-    }
     Some((element, place))
 }
 
@@ -269,7 +286,8 @@ impl Element for Seated {
         window: &mut Window,
         cx: &mut App,
     ) {
-        self.view.prepaint(window, cx);
+        let seat = FloatsIn(window.current_view());
+        window.provide(seat, |window| self.view.prepaint(window, cx));
         self.floated = float(&self.tree, window, cx);
     }
 

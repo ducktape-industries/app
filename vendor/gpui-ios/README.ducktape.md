@@ -127,6 +127,11 @@ into UIKit's frames.
   are gone.
   Files: `src/ios/display.rs`.
   Tests: none, the compiler refuses a use from another thread.
+- **A frame of a part shows that part.** `PlatformWindow::draw_changed` goes to `MetalRenderer::draw_changed`
+  (`vendor/gpui-apple` README, Only what changed of a window is rendered), and the renderer forgets what it
+  showed as the window is hidden or seen again.
+  Files: `src/ios/window.rs`.
+  Tests: none, it needs a screen.
 - **Reduce Motion and Increase Contrast are heard.** Both are read from UIKit when they are asked for, and its
   notices that either changed are handed on, by the same observers as a display's.
   Files: `src/ios/platform.rs`, `Cargo.toml`.

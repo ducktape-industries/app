@@ -265,7 +265,7 @@ fn held_by(root: &Entity<Root>, cx: &mut VisualTestContext) -> String {
 }
 
 fn now(root: &Entity<Root>, cx: &mut VisualTestContext) -> swipe::Shown {
-    root.read_with(cx, |root, cx| root.swipe_shown(Some(root.page(cx)), cx))
+    root.read_with(cx, |root, cx| root.swipe_shown(cx))
 }
 
 fn all_over(root: &Entity<Root>, cx: &mut VisualTestContext) {

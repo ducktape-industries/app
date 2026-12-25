@@ -1,7 +1,8 @@
 //! The owners of a view's tree: each container the view names, each overlay and each list below the
-//! root, outside an open layer, is a gpui view of its own. What changes notifies the owner it stands
-//! in, and gpui keeps the drawing of every other.
+//! root, outside an open layer, is a gpui view of its own, and so is each node that goes on moving,
+//! wherever it stands. What changes notifies the owner it stands in, and gpui draws that one alone.
 
+use super::moving::Recoloured;
 use super::*;
 use crate::runtime::Touched;
 use gpui_kit::{EntityId, WeakEntity};
@@ -15,12 +16,15 @@ pub(super) struct Place {
     pre: Rc<Cell<u64>>,
     size: u64,
     view: Option<Entity<Boundary>>,
+    owned: Weak<RefCell<Owned>>,
 }
 
 /// The owners of a tree by path, and what of it lies over the rest wherever it stands.
 #[derive(Default)]
 pub(super) struct Places {
     pub(super) owners: HashMap<AuthoredPath, Place>,
+    unnamed: HashMap<AuthoredPath, Vec<Place>>,
+    nth: HashMap<u64, usize>,
     pub(super) layered: bool,
     pub(super) sheet: bool,
     covers: usize,
@@ -34,6 +38,7 @@ pub(super) struct Inherited {
     unselected: bool,
     faded: bool,
     sizing: Option<(wire::HoldAxis, f32)>,
+    recoloured: Recoloured,
 }
 
 /// A node drawn by a scroller's place (`wire::Scroll`), and the share of its pose it had.
@@ -112,6 +117,7 @@ pub(super) struct Standing {
     owned: Holds,
     pre: Rc<Cell<u64>>,
     faded: bool,
+    recoloured: Recoloured,
 }
 
 impl Standing {
@@ -124,10 +130,20 @@ impl Standing {
     }
 
     pub(super) fn while_drawn(self) -> impl Fn() -> Option<Self> + use<> {
-        let (owned, pre, faded) = (Rc::downgrade(&self.owned), self.pre, self.faded);
+        let Self {
+            owned,
+            pre,
+            faded,
+            recoloured,
+        } = self;
+        let owned = Rc::downgrade(&owned);
         move || {
-            let (owned, pre) = (owned.upgrade()?, pre.clone());
-            Some(Self { owned, pre, faded })
+            Some(Self {
+                owned: owned.upgrade()?,
+                pre: pre.clone(),
+                faded,
+                recoloured: recoloured.clone(),
+            })
         }
     }
 }
@@ -136,8 +152,8 @@ impl Standing {
 pub(super) struct Boundary {
     tree: WeakEntity<ViewTree>,
     key: AuthoredPath,
+    nth: Option<usize>,
     inherited: Inherited,
-    owned: Weak<RefCell<Owned>>,
     #[cfg(test)]
     pub(super) renders: u64,
 }
@@ -193,7 +209,61 @@ fn covers(node: &wire::Node) -> bool {
     }
 }
 
+impl Place {
+    fn is_drawn(&self) -> bool {
+        self.owned.strong_count() > 0
+    }
+
+    fn drawn(&self) -> Option<EntityId> {
+        self.view
+            .as_ref()
+            .filter(|_| self.is_drawn())
+            .map(Entity::entity_id)
+    }
+}
+
+pub(super) fn numbers(node: &wire::Node) -> u64 {
+    let takes_one = matches!(
+        node,
+        wire::Node::Container(_)
+            | wire::Node::Text(_)
+            | wire::Node::RichText { .. }
+            | wire::Node::Image { .. }
+            | wire::Node::Svg { .. }
+    );
+    let below = (node.children().iter().enumerate())
+        .filter(|(at, child)| {
+            let row = wire::identity::row(node, *at);
+            wire::identity::segment(child.identity().cloned(), row).is_none()
+        })
+        .map(|(_, child)| numbers(child));
+    u64::from(takes_one) + below.sum::<u64>()
+}
+
 impl Places {
+    fn at(&self, path: &AuthoredPath, nth: Option<usize>) -> Option<&Place> {
+        match nth {
+            Some(nth) => self.unnamed.get(path)?.get(nth),
+            None => self.owners.get(path),
+        }
+    }
+
+    fn at_mut(&mut self, path: &AuthoredPath, nth: Option<usize>) -> Option<&mut Place> {
+        match nth {
+            Some(nth) => self.unnamed.get_mut(path)?.get_mut(nth),
+            None => self.owners.get_mut(path),
+        }
+    }
+
+    fn drawn(&self) -> impl Iterator<Item = EntityId> {
+        let unnamed = self.unnamed.values().flatten();
+        (self.owners.values().chain(unnamed)).filter_map(Place::drawn)
+    }
+
+    pub(super) fn over_the_rest(&self) -> (bool, bool, usize) {
+        (self.layered, self.sheet, self.covers)
+    }
+
     pub(super) fn covered(&self) -> bool {
         self.covers > 0
     }
@@ -241,18 +311,31 @@ impl Places {
                 at.index.pop();
             }
             let below = !under && !at.index.is_empty();
-            let owner = below && owns(node);
-            if owner {
-                let was = at.was.owners.get(&at.path);
+            let goes_on = super::moving::goes_on(node);
+            let unnamed = goes_on && !entered;
+            let is_owner = goes_on || below && owns(node);
+            if is_owner {
+                let nth = unnamed.then(|| at.found.unnamed.get(&at.path).map_or(0, Vec::len));
+                let was = at.was.at(&at.path, nth);
                 let place = Place {
                     index: at.index.clone(),
                     pre: was.map(|was| was.pre.clone()).unwrap_or_default(),
                     size: at.pre - pre,
                     view: was.and_then(|was| was.view.clone()),
+                    owned: was.map(|was| was.owned.clone()).unwrap_or_default(),
                 };
                 place.pre.set(pre);
-                if at.found.owners.insert(at.path.clone(), place).is_some() {
-                    at.shared.insert(at.path.clone());
+                let path = at.path.clone();
+                match nth {
+                    Some(nth) => {
+                        at.found.unnamed.entry(path).or_default().push(place);
+                        at.found.nth.insert(pre, nth);
+                    }
+                    None => {
+                        if at.found.owners.insert(path, place).is_some() {
+                            at.shared.insert(at.path.clone());
+                        }
+                    }
                 }
             }
             if entered {
@@ -418,8 +501,7 @@ impl ViewTree {
     pub(super) fn owner_of_path(&self, path: &[wire::ElementIdWire]) -> Option<EntityId> {
         (1..=path.len())
             .rev()
-            .find_map(|len| self.places.owners.get(&path[..len])?.view.as_ref())
-            .map(Entity::entity_id)
+            .find_map(|len| self.places.owners.get(&path[..len])?.drawn())
     }
 
     pub(super) fn touch(&mut self, path: &[wire::ElementIdWire], cx: &mut Context<Self>) {
@@ -438,9 +520,7 @@ impl ViewTree {
 
     pub(super) fn touch_all(&mut self, paths: &[AuthoredPath], cx: &mut Context<Self>) {
         for path in paths {
-            if let Some(owner) = self.owner_of_path(path) {
-                App::notify(cx, owner);
-            }
+            self.touch(path, cx);
         }
         if let Some(view) = self.perf_key.filter(|_| self.send_trace) {
             tracing::debug!(
@@ -452,7 +532,6 @@ impl ViewTree {
                 touched = ?paths,
             );
         }
-        cx.notify();
     }
 
     pub(super) fn owners_below(&self, paths: &[AuthoredPath]) -> Vec<AuthoredPath> {
@@ -461,8 +540,8 @@ impl ViewTree {
     }
 
     pub(super) fn touch_every_owner(&mut self, cx: &mut Context<Self>) {
-        for boundary in (self.places.owners.values()).filter_map(|place| place.view.as_ref()) {
-            App::notify(cx, boundary.entity_id());
+        for owner in self.places.drawn() {
+            App::notify(cx, owner);
         }
     }
 
@@ -519,9 +598,9 @@ impl ViewTree {
     }
 
     pub(super) fn touch_down_to(&self, path: &[wire::ElementIdWire], cx: &mut Context<Self>) {
-        let owner = |len: usize| self.places.owners.get(&path[..len])?.view.as_ref();
+        let owner = |len: usize| self.places.owners.get(&path[..len])?.drawn();
         for owner in (1..=path.len()).filter_map(owner) {
-            App::notify(cx, owner.entity_id());
+            App::notify(cx, owner);
         }
     }
 
@@ -549,7 +628,39 @@ impl ViewTree {
             .collect()
     }
 
-    pub(super) fn settle(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn passes(
+        &mut self,
+        now: Option<EntityId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.took_a_frame = false;
+        if std::mem::replace(&mut self.passing, true) {
+            return;
+        }
+        let tree = cx.entity().downgrade();
+        cx.defer(move |cx| {
+            let _ = tree.update(cx, |tree, _| tree.passing = false);
+        });
+        self.motions.begin();
+        cx.emit(super::Drawn);
+        for list in self.variable_lists.values_mut() {
+            list.stands();
+        }
+        self.settle(now, cx);
+        self.find_the_foot(now, cx);
+        self.tell_title_row(cx);
+        self.frames_drawing(cx);
+        if let Some((entry, opener)) = self.opener.take() {
+            super::commands::dialog_exit(&entry, opener, window, cx);
+        }
+        let flies = self.motions.flies_over();
+        let moving = flies || self.page_motion.is_some() || self.finger.is_some();
+        let over = self.places.layered || self.tip_shows() || self.sheet_leaves(cx);
+        self.let_fields_float(moving || over, cx);
+    }
+
+    fn settle(&mut self, now: Option<EntityId>, cx: &mut Context<Self>) {
         self.owners.retain(|owned| owned.strong_count() > 0);
         let mut links = HashSet::new();
         let mut claims = HashSet::new();
@@ -561,13 +672,13 @@ impl ViewTree {
             claims.extend(owned.claims.iter().cloned());
             pinned.extend(owned.pictures.iter().copied());
             coloured.extend(owned.code.iter().copied());
-            if let Some(view) = owned.view.filter(|_| owned.placed_in_an_outer_layer) {
-                App::notify(cx, view);
-            }
             let is_elsewhere =
-                |drawn: &&Follows| self.scrolled(&drawn.scroll, &drawn.at) != drawn.share;
-            for drawn in owned.follows.iter().filter(is_elsewhere) {
-                self.touch_down_to(&drawn.at, cx);
+                |drawn: &Follows| self.scrolled(&drawn.scroll, &drawn.at) != drawn.share;
+            let is_another = owned.view.is_none() || owned.view != now;
+            let was_scrolled = is_another && owned.follows.iter().any(is_elsewhere);
+            if was_scrolled {
+                let view = owned.view.unwrap_or(cx.entity_id());
+                App::notify(cx, view);
             }
         }
         self.links.retain(|key, _| links.contains(key));
@@ -579,6 +690,13 @@ impl ViewTree {
             let unpin = cx.on_release(move |_, cx| cx.default_global::<Rasters>().unpin(tree));
             self.unpinned_on_release = Some(unpin);
         }
+    }
+
+    pub(super) fn starts_over(&mut self, cx: &mut Context<Self>) {
+        self.touch_owners(cx, |owned| {
+            owned.view.is_some() && owned.placed_in_an_outer_layer
+        });
+        self.recoloured = Default::default();
         self.walked = 0;
         self.entering = false;
         self.pre = Rc::default();
@@ -589,6 +707,7 @@ impl ViewTree {
     pub(super) fn embed(
         &mut self,
         node: &wire::Node,
+        named: bool,
         unselected: bool,
         faded: bool,
         window: &Window,
@@ -599,8 +718,12 @@ impl ViewTree {
         if lowered_here {
             return None;
         }
-        let place = self.places.owners.get(&self.authored_path)?;
-        let (size, held) = (place.size, place.view.clone());
+        let nth = match named {
+            true => None,
+            false => Some(*self.places.nth.get(&(self.pre.get() + self.walked - 1))?),
+        };
+        let place = self.places.at(&self.authored_path, nth)?;
+        let (size, held, owned) = (place.size, place.view.clone(), place.owned.upgrade());
         let sizing = self.sizing.filter(|(walk, ..)| *walk == self.walked);
         self.walked += size - 1;
         let told = window.is_a11y_active()
@@ -610,25 +733,28 @@ impl ViewTree {
             unselected,
             faded,
             sizing: sizing.map(|(_, axis, size)| (axis, size)),
+            recoloured: self.recoloured.clone(),
         };
-        let boundary = held.unwrap_or_else(|| self.make_boundary(inherited.clone(), cx));
+        let boundary = held.unwrap_or_else(|| self.make_boundary(nth, inherited.clone(), cx));
         let view = boundary.entity_id();
-        let (moved, owned) = boundary.update(cx, |boundary, _| {
+        let moved = boundary.update(cx, |boundary, _| {
             let moved = boundary.inherited != inherited;
             boundary.inherited = inherited;
-            let owned = boundary.owned.upgrade().unwrap_or_else(|| {
-                let owned = Owned {
-                    view: Some(view),
-                    ..Default::default()
-                };
-                let owned = Rc::new(RefCell::new(owned));
-                boundary.owned = Rc::downgrade(&owned);
-                self.owners.push(Rc::downgrade(&owned));
-                owned
-            });
-            (moved, owned)
+            moved
         });
-        if moved {
+        let owned = owned.unwrap_or_else(|| {
+            let owned = Rc::new(RefCell::new(Owned {
+                view: Some(view),
+                ..Default::default()
+            }));
+            self.owners.push(Rc::downgrade(&owned));
+            if let Some(place) = self.places.at_mut(&self.authored_path, nth) {
+                place.owned = Rc::downgrade(&owned);
+            }
+            owned
+        });
+        let may_be_another = moved || nth.is_some();
+        if may_be_another {
             App::notify(cx, view);
         }
         Some(
@@ -639,17 +765,22 @@ impl ViewTree {
         )
     }
 
-    fn make_boundary(&mut self, inherited: Inherited, cx: &mut Context<Self>) -> Entity<Boundary> {
+    fn make_boundary(
+        &mut self,
+        nth: Option<usize>,
+        inherited: Inherited,
+        cx: &mut Context<Self>,
+    ) -> Entity<Boundary> {
         let (tree, key) = (cx.entity().downgrade(), self.authored_path.clone());
         let made = cx.new(|_| Boundary {
             tree,
             key,
+            nth,
             inherited,
-            owned: Weak::new(),
             #[cfg(test)]
             renders: 0,
         });
-        if let Some(place) = self.places.owners.get_mut(&self.authored_path) {
+        if let Some(place) = self.places.at_mut(&self.authored_path, nth) {
             place.view = Some(made.clone());
         }
         made
@@ -662,7 +793,8 @@ impl ViewTree {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let (key, inherited) = (&boundary.key, &boundary.inherited);
-        let standing = self.places.owners.get(key).zip(boundary.owned.upgrade());
+        let place = self.places.at(key, boundary.nth);
+        let standing = place.and_then(|place| Some((place, place.owned.upgrade()?)));
         let Some((place, owned)) = standing else {
             return div().into_any_element();
         };
@@ -680,17 +812,24 @@ impl ViewTree {
             crate::perf::count(perf_key, "owners", 1);
         }
         let (index, pre) = (place.index.clone(), place.pre.clone());
+        let goes_on = at(&self.root, &index).is_some_and(super::moving::goes_on);
+        let is_for_time_alone = goes_on && !self.took_a_frame;
+        if !is_for_time_alone {
+            let now = owned.borrow().view;
+            self.passes(now, window, cx);
+        }
         owned.borrow_mut().begin();
         let root = std::mem::replace(&mut self.root, wire::Node::empty());
         let element = match at(&root, &index) {
             Some(node) => {
                 let mut within = std::mem::take(&mut boundary.key);
-                let own = within.pop();
+                let own = (boundary.nth.is_none()).then(|| within.pop()).flatten();
                 let around = std::mem::replace(&mut self.authored_path, within);
                 let standing = Standing {
                     owned,
                     pre,
                     faded: inherited.faded,
+                    recoloured: inherited.recoloured.clone(),
                 };
                 let element = self.standing_at(&standing, |this| {
                     let render_index = std::mem::take(&mut this.render_index);
@@ -723,6 +862,7 @@ impl ViewTree {
             owned: self.owner.clone(),
             pre: self.pre.clone(),
             faded: self.faded,
+            recoloured: self.recoloured.clone(),
         }
     }
 
@@ -731,7 +871,13 @@ impl ViewTree {
         standing: &Standing,
         lower: impl FnOnce(&mut Self) -> R,
     ) -> R {
-        let Standing { owned, pre, faded } = standing.clone();
+        let Standing {
+            owned,
+            pre,
+            faded,
+            recoloured,
+        } = standing.clone();
+        let recoloured = std::mem::replace(&mut self.recoloured, recoloured);
         let owner = std::mem::replace(&mut self.owner, owned);
         let pre = std::mem::replace(&mut self.pre, pre);
         let faded = std::mem::replace(&mut self.faded, faded);
@@ -739,6 +885,7 @@ impl ViewTree {
         self.owner = owner;
         self.pre = pre;
         self.faded = faded;
+        self.recoloured = recoloured;
         lowered
     }
 

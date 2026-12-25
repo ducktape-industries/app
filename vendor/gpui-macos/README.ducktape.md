@@ -64,6 +64,11 @@ Published sources and the Apache-2.0 license retained.
   Tests: `crates/host/src/runtime/seat/entity_tests/keyboard.rs`:
   `a_key_pressed_again_by_its_platform_is_read_where_the_answer_puts_the_focus`, for what the window does; what
   AppKit does needs a logged-in Mac.
+- **A frame of a part shows that part.** `PlatformWindow::draw_changed` goes to `MetalRenderer::draw_changed`
+  (`vendor/gpui-apple` README, Only what changed of a window is rendered) in the frame the view link gave, as
+  `draw` does, and a window that comes to be hidden or seen again has the renderer forget what it showed.
+  Files: `src/window.rs`.
+  Tests: none, it needs a logged-in Mac.
 - **Reduce motion and Increase contrast are heard.** Both are read from `NSWorkspace` when they are asked for,
   and its notice that a display option under Accessibility changed is handed on.
   Files: `src/platform.rs`, `Cargo.toml`.

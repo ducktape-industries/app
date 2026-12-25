@@ -29,7 +29,7 @@ use gpui::{
     PathPromptOptions, Pixels, Platform, PlatformAtlas, PlatformDisplay, PlatformGestures,
     PlatformInfo, PlatformInput, PlatformInputHandler, PlatformKeyboardLayout,
     PlatformKeyboardMapper, PlatformTextSystem, PlatformWindow, Point, PowerMode, PromptButton,
-    PromptLevel, RequestFrameOptions, ResizeEdge, Scene, ScreenCaptureSource, Size,
+    PromptLevel, RequestFrameOptions, ResizeEdge, ScaledPixels, Scene, ScreenCaptureSource, Size,
     SystemNotification, SystemNotificationResponse, SystemWindowTab, Task, TextInputConfiguration,
     TextInputStateChange, ThermalState, WindowAppearance, WindowBackgroundAppearance, WindowBounds,
     WindowButtonLayout, WindowControlArea, WindowControls, WindowDecorations, WindowId,
@@ -855,6 +855,13 @@ impl PlatformWindow for A11yWindow {
             None => self.inner.draw(scene),
         }
         self.a11y.presented();
+    }
+    fn draw_changed(&self, scene: &Scene, changed: &[Bounds<ScaledPixels>]) -> bool {
+        let is_shown = !self.a11y.spreads.needs_whole() && self.inner.draw_changed(scene, changed);
+        if is_shown {
+            self.a11y.presented();
+        }
+        is_shown
     }
     fn schedule_frame(&self) {
         self.inner.schedule_frame()

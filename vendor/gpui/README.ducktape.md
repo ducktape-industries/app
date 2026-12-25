@@ -150,8 +150,8 @@ Published sources and the Apache-2.0 license retained.
 - **A view that draws again keeps the cached views in it that did not change.** The published crate
   reuses a cached view only while nothing around it draws: a view that draws again sets the window
   refreshing for as long as it does, so one changed row lays out and paints its whole pane. Here one
-  rule holds for every cached view (`window/reuse.rs`): it draws again when it, or a view in it, was
-  marked, or when what it took from around it moved (its bounds, content mask, text style, rem size,
+  rule holds for every cached view (`window/reuse.rs`): it draws again when it was marked, or a view in
+  it that is not drawn alone (A part of the window is drawn and shown with nothing around it), or when what it took from around it moved (its bounds, content mask, text style, rem size,
   opacity, transform, or the hitbox of a group it asked for, also where there was none) otherwise than
   by a scroll that keeps it out of sight, and is taken whole from the last frame if not, whatever its
   parent did.
@@ -206,9 +206,11 @@ Published sources and the Apache-2.0 license retained.
     not reached; one made for a view already drawn, by itself or by one it holds, waits for the next
     frame and asks for none.
   - A replayed view's accessibility nodes, their bounds, listeners and focus come with it, when the
-    last frame built its tree whole; the published one drops them. A drawing that `Window::transact`
-    takes back takes its nodes with it. `Window::simulate_a11y` turns the tree on in a test and
-    `Window::simulate_a11y_action` acts as a reader does, and
+    last frame built its tree whole; the published one drops them. A hitbox of it that stood in none of
+    its nodes stands in the node now around the view, which may be a new one, and takes a reader's
+    press on it as before. A drawing that `Window::transact` takes back takes its nodes with it.
+    `Window::simulate_a11y` turns the tree on in a test and `Window::simulate_a11y_action` acts as a
+    reader does, and
     `Window::hitbox_index` is a hitbox's place in the frame shown, by which two listeners over one point
     tell which lies in front whatever frame each was drawn in.
   - What a view asks the window as it draws is an input to its drawing, as its bounds are: who has the
@@ -260,6 +262,7 @@ Published sources and the Apache-2.0 license retained.
   `a_view_that_moves_as_one_of_its_texts_changes_its_size_measures_the_others_too`,
   `a_view_that_moves_as_it_gains_or_loses_a_text_measures_the_ones_it_has`,
   `the_accessibility_tree_holds_a_view_that_was_reused`,
+  `a_reader_presses_what_was_drawn_alone`,
   `a_view_out_of_sight_draws_as_it_leaves_and_once_any_of_it_is_seen`,
   `a_view_out_of_sight_draws_when_more_than_a_scroll_moved_it`,
   `a_view_out_of_sight_draws_while_a_hitbox_of_it_is_in_sight`,
@@ -321,44 +324,82 @@ Published sources and the Apache-2.0 license retained.
   `a_turn_undone_by_its_inverse_lands_where_it_began`,
   `the_painted_box_of_a_turned_box_holds_its_corners`, `a_transformed_quad_is_twelve_instance_texels`,
   `a_path_is_split_anew_where_a_turn_puts_it`.
-- **A repeating motion plays in the scene.** The published crate moves an element for as long as it
-  stands in one way: `AnimationElement`, which notifies its view, so a loading circle re-renders and
-  lays out the whole pane it stands in at the display's refresh rate. `Window::with_motion` (paint
-  phase; `PlayedExt::played` for an element) records what its closure paints as a `PaintMotion` of the
-  frame's `Scene`: a round, a delay, a pose at each point of the round (`PaintPose`: a transformation,
-  an opacity, one solid colour shown for another wherever it is painted inside, another tile for a
-  picture) and the box it stays within. With nothing else to draw, `Scene::advance_animations` moves
-  those primitives where they lie, on the one clock the published scene's animated svgs keep, and the
-  window presents: no render, no layout, no paint, and no present when nothing moved. What moves
-  smoothly is shown thirty times a second (`SHOWN_A_SECOND`) and never at the display's rate, because a
-  present is the whole window drawn again: at a phone's 120 Hz one small mark beside an agent at work
-  had the phone draw its whole screen 120 times a second for as long as the agent worked. Each primitive
-  remembers the innermost motion it was painted under and each motion the one around it, so motions nest
-  and the scene's own sort may put a primitive anywhere. A cached view's replayed paint keeps its
-  motions, every motion shares the app's animation clock (so one that appears joins the round under
-  way), what lies outside its clip plays nothing, an inactive window or a hot machine limits its frames,
-  and Reduce Motion draws the start of the round of every motion not marked `essential`. Layout and hit
-  testing stay at rest, and a surface does not move. A motion that only moves from step to step says so
-  (`MotionRound::Even`, or `Kept` where something else keeps the steps, as a moving picture does). For
-  what it plays the window asks for no frame and keeps one timer for the next moment something of it
-  moves (`Window::settle_motion`), so a blinking caret costs a present a step and no display link in
-  between, and marks that move smoothly keep to the same moments of the clock, however many stand.
-  `App::motion_clock` is the clock they share, `Window::draw_clock` the one time a whole draw is posed
-  at, `Window::simulate_motion` a display frame in a test and
-  `VisualTestContext::simulate_scheduled_frame` one the window asked for.
-  Files: `src/scene.rs`, `src/window.rs`, `src/app.rs`, `src/elements/animation.rs`,
-  `src/app/test_context.rs`.
-  Tests: `crates/host/src/render/tests/motion.rs`:
+- **A part of the window is drawn and shown with nothing around it.** In the published crate one changed
+  view has the window drawn whole: every view around it renders, and showing the frame renders each
+  pixel of the window again. A mark that turned beside an agent at work kept a phone doing that 120
+  times a second. Here every view that keeps its drawing (`cached`, `retained`, or a `part` around any
+  element) is a render tree of its own (`window/alone.rs`). When all that was marked lies in such views,
+  each renders, is laid out and is painted into an empty frame, its records take the place of what it
+  drew last in the frame that stands, and only the boxes that changed are rendered and shown. It holds
+  for any change and any such view, and whoever puts one there adds nothing for it.
+  - A part goes outward only as far as it reaches. The layout tree is kept from frame to frame, so the
+    part is laid out in its place there; where that moves or resizes anything around it, the nearest
+    kept view that holds all of what moved is drawn in its stead, and in the end the window. So is a
+    part that defers an element, asks for a tooltip or scrolls to something, and one of which another
+    view draws some (`Window::drawn_in`), which is drawn along with that one.
+  - The window is drawn whole when it changed itself (`DrawnBy`: its size, scale, focus, text size,
+    fonts, whether it is in front or read aloud), when a font comes as a part is drawn, on `refresh`, and
+    when a marked view lies in none that keeps its drawing. That draw knows nothing of parts and is always right, so whatever a part cannot
+    tell is left to it.
+  - A notify therefore renders no view around the one it is on. A view that shows what another one
+    drew or found out has to be told by it, and what stands outside every view hears of each draw,
+    also of a part, by `Context::observe_window_draws`.
+  - A part that outgrew its place renders twice in that draw, once alone and once in what is drawn in
+    its stead, where the published crate renders every view around it each time.
+  - A part is drawn with nothing around it on the stack either. A value one element sets for those in
+    it goes through `Window::provide` and is read by `Window::provided`, which a part drawn alone still
+    finds; a thread-local or a global set while children draw is gone by then.
+  - What moves for as long as it stands is such a part (`window/moves.rs`). As it is painted an element
+    says with `Window::moves` when it looks other
+    next and the box it reaches by then: `Moves::Smoothly` for the next of the thirty moments a second
+    at which all that moves smoothly is shown (`SHOWN_A_SECOND`, the one place that rate is set), or
+    `Moves::After` for one that stands until then. `Window::round` tells where in a round that repeats
+    this draw is, and what to say. The view the element is in is marked as the moment comes, so it alone
+    renders. What lies outside its clip is not asked about, and an inactive window, low power and a hot
+    machine space these frames as they do every animation. The window keeps one timer, for the earliest
+    moment, and no display link between two. Reduce Motion is for the element to answer.
+  - A motion that ends goes by the published `with_animation` and `Window::request_animation_frame`,
+    which mark the view they are in for the next frame, and that view is drawn alone as after any notify.
+  - Nothing moves inside a scene that is already drawn. The published crate also turned and faded an svg
+    there, with frames asked for by the scene (`Svg::with_timed_transformation`, `TimedTransformation`
+    and its `Easing`, `examples/svg_animation.rs`), beside this clock and blind to what a part puts in the
+    scene. That way is taken out whole, with the cap it had in the frame loop and the profiler.
+  - `part(|window, cx| ..)` makes such a view of an element, and `PosedExt::posed` paints it through a
+    transformation and an opacity (`PaintPose`).
+  - The platform is handed the boxes (`PlatformWindow::draw_changed`, in whole pixels, none over
+    another) and answers whether it showed them; `draw` follows where it did not. A part that holds a
+    native view has the whole window shown, as the platform places the view then.
+  - A reader is told only the nodes of the part, and a node keeps what it stands in and what takes its
+    press. Whoever hands these on keeps the whole tree for a reader that comes on later, as
+    `crates/a11y-platform` does.
+  - `VisualTestContext::take_shown` tells a test which boxes were shown, and
+    `Window::unlike_drawn_whole` what the window has other than when all of it is drawn at that moment.
+
+  Files: `src/window/alone.rs`, `src/window/moves.rs`, `src/window/unlike.rs`, `src/window/reuse.rs`,
+  `src/window/a11y.rs`, `src/window/a11y/debug.rs`, `src/window.rs`, `src/view.rs`,
+  `src/elements/part.rs`, `src/elements/mod.rs`, `src/scene.rs`, `src/key_dispatch.rs`,
+  `src/tab_stop.rs`, `src/taffy.rs`, `src/taffy/kept.rs`, `src/text_system.rs`,
+  `src/text_system/line_layout.rs`, `src/style.rs`, `src/app.rs`, `src/app/context.rs`,
+  `src/platform.rs`, `src/platform/test/window.rs`, `src/app/test_context.rs`, `src/elements/svg.rs`,
+  `src/profiler.rs`, `src/profiler/journal.rs`, `Cargo.toml`, `examples/svg_animation.rs`.
+  Tests: `crates/host/src/render/tests/alone.rs`:
+  `a_mark_that_moves_shows_its_own_place_and_no_more`,
+  `a_row_that_comes_or_changes_shows_its_own_place_on_its_way`,
+  `a_letter_typed_shows_its_field_and_no_more`,
+  `an_answer_that_grows_is_drawn_alone_and_its_list_only_as_it_takes_another_line`;
+  `crates/host/src/render/tests/gpui_reuse.rs`: `a_reader_presses_what_was_drawn_alone`,
+  `a_font_that_comes_as_a_view_is_drawn_alone_has_the_window_drawn`;
+  `crates/host/src/render/tests/motion.rs`:
   `a_repeating_motion_shows_thirty_frames_a_second_and_wakes_no_pane`,
   `marks_of_different_rounds_are_shown_in_the_same_frames`,
   `a_repeat_outside_what_its_pane_shows_plays_nothing`, `a_repeat_plays_on_in_a_pane_the_window_reuses`,
-  `a_repeat_rests_under_reduce_motion`, `a_repeat_inside_a_repeat_moves_with_both`,
+  `a_repeat_rests_under_reduce_motion`, `a_repeat_inside_a_repeat_moves_with_both`;
   `crates/host/src/render/tests/inputs.rs`: `a_caret_blinks_and_its_view_renders_nothing`.
-- **A moving picture plays in the scene.** The published animated `img` asks for a frame on every
-  frame it draws, so a GIF on screen re-renders its whole view at the display's refresh rate whatever its
-  frames' delays, and `RenderImage` holds every frame decoded, so what a picture costs in memory grows
-  with how long it runs. Here the scene plays it as above (`Window::paint_moving_image`,
-  `MotionRound::Kept`, `PaintPose::tile`): no view renders, and the window sleeps while a frame stands.
+- **A moving picture shows its frames as a part.** The published animated `img` asks for a frame on
+  every frame it draws, so a GIF on screen re-renders its whole view at the display's refresh rate
+  whatever its frames' delays, and `RenderImage` holds every frame decoded, so what a picture costs in
+  memory grows with how long it runs. Here a picture that moves is a `part` that says when its frame
+  ends (`Moves::After`), so no view around it renders and the window sleeps while a frame stands.
   `RenderImage::moving` takes the frames as an iterator and holds the one it shows and the next
   (`src/reel.rs`), which the background executor decodes while the one before it stands;
   `RenderImage::new` plays frames that are held anyway the same way. A frame that is late leaves the one
@@ -368,22 +409,26 @@ Published sources and the Apache-2.0 license retained.
   `RenderImage::bytes` is what it holds, however long it runs. The picture itself is at one frame, so
   everything that paints it shows that one and one decoder serves them all, and no method takes a frame's
   index. A frame enters the sprite atlas as it shows, through the window's own image cache, which lets it
-  go as soon as another shows, since no round shows it under the same index again, and keeps the one the
-  last draw painted; the scene holds the picture weakly, so it never puts a dropped one back. In an
-  inactive window, under Reduce Motion or out of sight it stands where it is, decodes nothing, and goes
-  on from there. A picture's loading delay reads the executor's clock, which a test moves itself.
-  Files: `src/elements/img.rs`, `src/assets.rs`, `src/reel.rs`, `src/scene.rs`, `src/window.rs`,
-  `src/platform.rs`, and in `src/svg_renderer.rs` its tests, for the index no method takes.
+  go as soon as another shows, since no round shows it under the same index again. In an inactive window,
+  under Reduce Motion or out of sight it stands where it is, decodes nothing, and goes on from there. A
+  picture's loading delay reads the executor's clock, which a test moves itself.
+  Files: `src/elements/img.rs`, `src/assets.rs`, `src/reel.rs`, `src/window.rs`, `src/platform.rs`, and
+  in `src/svg_renderer.rs` its tests, for the index no method takes.
   Tests: `crates/host/src/render/tests/moving_pictures.rs`:
   `a_moving_picture_plays_and_its_view_renders_nothing`,
   `a_gif_far_past_the_picture_memory_plays_at_its_pace`,
   `a_moving_picture_stands_still_behind_another_window_and_goes_on_from_there`,
   `a_moving_picture_out_of_sight_takes_no_frame`,
-  `a_picture_is_at_one_frame_wherever_it_is_painted`,
+  `a_picture_is_at_one_frame_wherever_it_plays`,
   `a_frame_not_decoded_in_time_shows_as_it_lands`,
   `a_frame_shown_long_after_its_time_stands_its_whole_delay`,
   `a_moving_picture_opens_on_its_first_frame_however_long_the_draw_takes`,
   `a_picture_the_atlas_was_told_to_let_go_is_put_back_as_it_plays_on`.
+- **What a closure paints can fade.** `Window::with_element_opacity` is `pub`, where the published crate
+  keeps it to itself, and `ObjectFit` is `Copy`. The host paints the slices of a light over words with
+  the one, and a picture's part keeps the other from draw to draw.
+  Files: `src/window.rs`, `src/style.rs`.
+  Tests: `crates/host/src/render/text/light/tests.rs`.
 - **An animation plays again when its key changes.** The published `AnimationElement` starts over only
   under another id, which drops the state of everything inside it. `AnimationElement::restarting_on`
   takes a key, and an animation whose key differs from the one it last played under starts from its

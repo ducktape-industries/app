@@ -26,6 +26,7 @@ pub struct DebugBelow;
 impl crate::Global for DebugBelow {}
 
 /// How to fit the image into the bounds of the element.
+#[derive(Clone, Copy)]
 pub enum ObjectFit {
     /// The image will be stretched to fill the bounds of the element.
     Fill,
@@ -501,6 +502,29 @@ impl Default for TextStyle {
             text_overflow: None,
             text_align: TextAlign::default(),
             line_clamp: None,
+        }
+    }
+}
+
+impl From<TextStyle> for TextStyleRefinement {
+    /// Refines the default style to all of `style`.
+    fn from(style: TextStyle) -> Self {
+        Self {
+            color: Some(style.color),
+            font_family: Some(style.font_family),
+            font_features: Some(style.font_features),
+            font_fallbacks: style.font_fallbacks,
+            font_size: Some(style.font_size),
+            line_height: Some(style.line_height),
+            font_weight: Some(style.font_weight),
+            font_style: Some(style.font_style),
+            background_color: style.background_color,
+            underline: style.underline,
+            strikethrough: style.strikethrough,
+            white_space: Some(style.white_space),
+            text_overflow: style.text_overflow,
+            text_align: Some(style.text_align),
+            line_clamp: style.line_clamp,
         }
     }
 }

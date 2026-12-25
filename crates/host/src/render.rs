@@ -504,6 +504,9 @@ pub struct ViewTree {
     fields_may_float: bool,
     floating: std::rc::Weak<floating::Floating>,
     faded: bool,
+    recoloured: moving::Recoloured,
+    passing: bool,
+    took_a_frame: bool,
     motions: moving::Moving,
     #[cfg(test)]
     renders: u64,
@@ -565,6 +568,9 @@ impl ViewTree {
             fields_may_float: false,
             floating: Default::default(),
             faded: false,
+            recoloured: Default::default(),
+            passing: false,
+            took_a_frame: false,
             hears_keys: false,
             links: HashMap::new(),
             authored_path: Vec::new(),
@@ -771,6 +777,10 @@ impl ViewTree {
     /// The style `id` names in the table of the tree being drawn, shared:
     /// the walk borrows the tree for everything else.
     fn style(&self, id: wire::StyleId) -> Arc<gpui_kit::StyleRefinement> {
+        moving::recolour(self.own_style(id), &self.recoloured)
+    }
+
+    fn own_style(&self, id: wire::StyleId) -> Arc<gpui_kit::StyleRefinement> {
         let style = self.styles.share(id);
         let style = match self.sizing {
             Some((walk, axis, size)) if walk == self.walked => sensors::sized(style, axis, size),
@@ -811,13 +821,17 @@ impl ViewTree {
             .and_then(|style| self.styles[style].opacity)
             .is_some_and(|opacity| opacity < 1.);
         self.faded |= fades;
-        let embedded = outer_index.and_then(|index| {
-            let element = self.embed(node, outer_unselected, outer_faded, window, cx)?;
-            Some((index, element))
-        });
-        if let Some((index, element)) = embedded {
-            self.authored_path.pop();
-            self.render_index = index;
+        let may_own = entered_scope || moving::goes_on(node);
+        let embedded = (may_own.then(|| {
+            let (unselected, faded) = (outer_unselected, outer_faded);
+            self.embed(node, entered_scope, unselected, faded, window, cx)
+        }))
+        .flatten();
+        if let Some(element) = embedded {
+            if entered_scope {
+                self.authored_path.pop();
+            }
+            self.render_index = outer_index.unwrap_or(place + boundary::numbers(node));
             self.faded = outer_faded;
             return element;
         }
@@ -980,17 +994,16 @@ impl Render for ViewTree {
         });
         self.authored_path.clear();
         self.render_index = 0;
-        self.motions.begin();
         let text_scale = crate::session::text_scale(self.text_size, cx);
         if std::mem::replace(&mut self.text_scale, text_scale) != text_scale {
             self.touch_every_owner(cx);
         }
         self.faded = false;
         if let Some(layer) = &self.layer {
-            layer.borrow_mut().clear();
+            layer.clear();
         }
-        self.sheet_portal.borrow_mut().clear();
-        self.lent = self.layer.as_ref().and_then(|_| deferred::lent());
+        self.sheet_portal.clear();
+        self.lent = (self.layer.as_ref()).and_then(|_| deferred::lent(window));
         self.portal = match &self.lent {
             Some(lent) => Some(lent.portal.clone()),
             None => self.layer.clone(),
@@ -1001,19 +1014,10 @@ impl Render for ViewTree {
         };
         let lent_screen = self.lent.as_ref().and_then(|lent| lent.screen.clone());
         self.screen = own_screen.clone().or(lent_screen);
-        cx.emit(Drawn);
         self.order_base = (cx.entity_id().as_u64() & u64::from(u32::MAX)) << 32;
-        self.settle(cx);
-        self.find_the_foot(cx);
-        self.frames_drawing(cx);
-        if let Some((entry, opener)) = self.opener.take() {
-            commands::dialog_exit(&entry, opener, window, cx);
-        }
+        self.passes(None, window, cx);
+        self.starts_over(cx);
         let tip = self.tip_element(cx);
-        let flies = self.motions.flies_over();
-        let moving = flies || self.page_motion.is_some() || self.finger.is_some();
-        let covered = self.places.layered || moving || tip.is_some() || self.sheet_leaves(cx);
-        self.let_fields_float(covered, cx);
         // drawn in place: nothing in the walk reads `self.root`
         let root = std::mem::replace(&mut self.root, wire::Node::empty());
         let node = self.node(&root, window, cx);

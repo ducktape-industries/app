@@ -62,6 +62,11 @@ Published sources and the Apache-2.0 license retained.
   methods, so here the expectation is never met. The lint table allows that.
   Files: `Cargo.toml`.
   Tests: none, the app's lint reads them or refuses them.
+- **A frame of a part shows that part.** `PlatformWindow::draw_changed` goes to `WgpuRenderer::draw_changed`
+  (`vendor/gpui-wgpu` README, Only what changed of a window is rendered).
+  On Wayland it asks for the next frame callback as `draw` does.
+  Files: `src/linux/wayland/window.rs`, `src/linux/x11/window.rs`.
+  Tests: none, it needs a screen.
 - **The desktop's wish for less motion or more contrast is heard.** Both come from the settings portal, as it
   stands and each time it changes: `reduced-motion` and `contrast` of `org.freedesktop.appearance`. A portal
   from before `reduced-motion` still hands on GNOME's Animation Effects switch, which stands in for it.

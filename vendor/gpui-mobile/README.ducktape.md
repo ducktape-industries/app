@@ -44,6 +44,10 @@ Its sources are the repository's own (`UPSTREAM.toml` names the commit), since n
 - **Two lints are allowed.** The app's gates refuse every clippy warning, and the published sources hold two.
   Files: `Cargo.toml`.
   Tests: none, the app's lint job refuses the build without it.
+- **A frame of a part shows that part.** `PlatformWindow::draw_changed` goes to `WgpuRenderer::draw_changed`
+  (`vendor/gpui-wgpu` README, Only what changed of a window is rendered).
+  Files: `src/android/window.rs`.
+  Tests: none, it needs a screen.
 - **What the person asks of every app is the host's to say.** Android says none of it natively, so the Activity
   hands it over (`host::accessibility_preferences`) as the app starts and each time it changes, and the platform
   answers with the last.

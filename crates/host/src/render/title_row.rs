@@ -2,7 +2,7 @@
 //! host that floated its controls there is the row's own again, and in the first marked row of the
 //! screen a shell that has controls puts them, inside the row (view-wire's README, wire level 94).
 use super::*;
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
 /// An end of a title row, and what a shell puts there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -16,12 +16,16 @@ pub enum RowEnd {
 /// A shell's controls for the row's ends.
 pub type RowEnds = Rc<dyn Fn(RowEnd, &App) -> AnyElement>;
 
+/// How far the row has risen, and whether there is one: what a shell draws around it by.
+type RowStands = (Option<stays::Risen>, bool);
+
 #[derive(Default)]
 pub(super) struct TitleRow {
     pub(super) ends: Option<RowEnds>,
     at: Option<AuthoredPath>,
     pub(super) bar: Option<stays::Bar>,
     pub(super) rising: Option<stays::Rising>,
+    told: Cell<Option<(gpui_kit::EntityId, RowStands)>>,
     pub(super) last_drawn: stays::LastDrawn,
 }
 
@@ -46,10 +50,25 @@ impl ViewTree {
         let mut rows = self.find_title_row();
         rows.extend(self.title_row.at.clone());
         self.touch_all(&rows, cx);
+        cx.notify();
     }
 
     pub fn holds_row_ends(&self) -> bool {
         self.title_row.at.is_some()
+    }
+
+    pub fn tell_of_title_row(&self, view: gpui_kit::EntityId, cx: &App) {
+        let stands = (self.risen(cx), self.holds_row_ends());
+        self.title_row.told.set(Some((view, stands)));
+    }
+
+    pub(super) fn tell_title_row(&self, cx: &mut Context<Self>) {
+        let stands = (self.risen(cx), self.holds_row_ends());
+        let told = self.title_row.told.get();
+        if let Some((view, _)) = told.filter(|(_, told)| *told != stands) {
+            self.title_row.told.set(None);
+            App::notify(cx, view);
+        }
     }
 
     pub(super) fn find_title_row(&mut self) -> Vec<AuthoredPath> {

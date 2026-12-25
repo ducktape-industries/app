@@ -134,13 +134,13 @@ fn a_cached_view_that_draws_keeps_the_unchanged_ones_in_it(cx: &mut TestAppConte
     for _ in 0..3 {
         change(&outer, &mut native);
     }
-    assert_eq!(renders([&root, &outer, &inner], &native), [4, 4, 1]);
+    assert_eq!(renders([&root, &outer, &inner], &native), [1, 4, 1]);
     assert_eq!(
         tops_and_opacities_painted_in(red(), &mut native),
         [(0., 1.)]
     );
     change(&inner, &mut native);
-    assert_eq!(renders([&root, &outer, &inner], &native), [5, 5, 2]);
+    assert_eq!(renders([&root, &outer, &inner], &native), [1, 4, 2]);
 }
 
 #[gpui_kit::test]
@@ -169,7 +169,7 @@ fn a_view_taken_with_the_one_around_it_is_found_where_it_went(cx: &mut TestAppCo
         assert_eq!(renders([&root, &holder, &row], &native), counted);
     }
     change(&dot, &mut native);
-    assert_eq!(renders([&root, &holder, &row], &native), [4, 2, 1]);
+    assert_eq!(renders([&root, &holder, &row], &native), [3, 2, 1]);
     assert_eq!(
         tops_and_opacities_painted_in(red(), &mut native),
         [(0., 1.)]
@@ -212,14 +212,14 @@ fn a_view_in_a_deferred_element_is_kept_as_the_one_beside_it_draws(cx: &mut Test
         assert_eq!(near_and_far, [[(0., 1.)], [(10., 1.)]]);
         renders([&root, &desk, &near, &far], native)
     };
-    assert_eq!(drawn(&near, &mut native), [2, 2, 2, 1]);
+    assert_eq!(drawn(&near, &mut native), [1, 1, 2, 1]);
     menus.set(2);
-    assert_eq!(drawn(&desk, &mut native), [3, 3, 2, 1]);
+    assert_eq!(drawn(&desk, &mut native), [2, 2, 2, 1]);
     before.set(4);
-    assert_eq!(drawn(&root, &mut native), [4, 3, 2, 1]);
-    assert_eq!(drawn(&far, &mut native), [5, 4, 2, 2]);
+    assert_eq!(drawn(&root, &mut native), [3, 2, 2, 1]);
+    assert_eq!(drawn(&far, &mut native), [3, 2, 2, 2]);
     menus.set(0);
-    assert_eq!(drawn(&desk, &mut native), [6, 5, 2, 2]);
+    assert_eq!(drawn(&desk, &mut native), [4, 3, 2, 2]);
 }
 
 #[gpui_kit::test]
@@ -270,10 +270,14 @@ fn a_retained_view_has_the_size_of_its_contents_and_draws_when_it_or_its_place_c
     assert_eq!(counts(&native), [2, 1, 1, 1]);
     lines[2].set(2);
     change(&rows[2], &mut native);
-    assert_eq!(counts(&native), [3, 1, 1, 2]);
+    assert_eq!(
+        counts(&native),
+        [3, 1, 1, 3],
+        "what outgrew its place is drawn again with what is around it"
+    );
     lines[0].set(1);
     change(&rows[0], &mut native);
-    assert_eq!(counts(&native), [4, 2, 2, 3]);
+    assert_eq!(counts(&native), [4, 3, 2, 4]);
     assert_eq!(
         tops_and_opacities_painted_in(red(), &mut native),
         [(0., 1.), (30., 1.), (50., 1.)]
@@ -813,7 +817,7 @@ fn what_a_view_holds_lasts_as_long_as_its_drawing(cx: &mut TestAppContext) {
     change(&root, &mut native);
     change(&around, &mut native);
     change(&view, &mut native);
-    assert_eq!(renders([&root, &around, &view], &native), [4, 3, 2]);
+    assert_eq!(renders([&root, &around, &view], &native), [2, 2, 2]);
     assert_eq!(made.get(), 1, "through the frames that reuse it");
     shown.set(false);
     change(&around, &mut native);
@@ -980,6 +984,54 @@ fn the_accessibility_tree_holds_a_view_that_was_reused(cx: &mut TestAppContext) 
     let [list_before, held @ ..] = before;
     let [list_now, held_now @ ..] = renders([&list, &card, &over], &native);
     assert_eq!((list_now, held_now), (list_before + 1, held));
+}
+
+/// The button is one view, and what takes a press on it another view inside it.
+#[gpui_kit::test]
+fn a_reader_presses_what_was_drawn_alone(cx: &mut TestAppContext) {
+    use gpui_kit::accesskit::{Action, ActionRequest, NodeId, TreeId};
+    let presses = Rc::new(Cell::new(0));
+    let counts = presses.clone();
+    let pressed = piece(cx, move |_, _| {
+        let counts = counts.clone();
+        let pressed = boxed(40., 20.).id("pressed");
+        pressed.on_click(move |_, _, _| counts.set(counts.get() + 1))
+    });
+    let held = pressed.clone();
+    let button = piece(cx, move |_, _| {
+        let button = boxed(40., 20.).id("button").role(Role::Button);
+        button.child(held.clone().retained())
+    });
+    let held = button.clone();
+    let root = piece(cx, move |_, _| {
+        let page = column().id("page").role(Role::Group);
+        page.child(boxed(10., 50.)).child(held.clone().retained())
+    });
+    let mut native = open(&root, cx);
+    native.update(|window, _| window.simulate_a11y());
+    native.run_until_parked();
+    for (nth, drawn) in [&pressed, &button, &pressed].into_iter().enumerate() {
+        let before = renders([&root], &native);
+        change(drawn, &mut native);
+        assert_eq!(renders([&root], &native), before);
+        native.update(|window, cx| {
+            let json = window.debug_a11y_tree_json().expect("a tree");
+            let tree: serde_json::Value = serde_json::from_str(&json).unwrap();
+            let mut nodes = tree["nodes"].as_object().unwrap().values();
+            let told = nodes.find(|node| node["aria"]["role"] == "Button");
+            let id = told.expect("the button is told")["accesskit_id"].as_str();
+            let press = ActionRequest {
+                action: Action::Click,
+                target_tree: TreeId::ROOT,
+                target_node: NodeId(id.unwrap().parse().unwrap()),
+                data: None,
+            };
+            window.simulate_a11y_action(press, cx);
+        });
+        assert_eq!(presses.get(), nth + 1);
+        let unlike = native.update(|window, cx| window.unlike_drawn_whole(cx));
+        assert_eq!(unlike, [""; 0]);
+    }
 }
 
 /// A window of 400 by 400 that scrolls `row`, laid 500 down.
@@ -1356,4 +1408,30 @@ fn a_drag_whose_press_was_scrolled_away_begins_from_where_the_view_is_now(cx: &m
     let moved = point(px(10.), px(250.));
     native.simulate_mouse_move(moved, MouseButton::Left, Default::default());
     assert_eq!(held.get(), Some(point(px(10.), px(850.))));
+}
+
+#[gpui_kit::test]
+fn a_font_that_comes_as_a_view_is_drawn_alone_has_the_window_drawn(cx: &mut TestAppContext) {
+    let comes = Rc::new(Cell::new(false));
+    let come = comes.clone();
+    let words = piece(cx, move |_, cx| {
+        if come.take() {
+            cx.text_system().add_fonts(Vec::new()).expect("it is taken");
+        }
+        div().child("words")
+    });
+    let held = words.clone();
+    let root = piece(cx, move |_, _| {
+        column().child("above").child(held.clone().retained())
+    });
+    let mut native = open(&root, cx);
+    let before = renders([&root], &native);
+    change(&words, &mut native);
+    assert_eq!(renders([&root], &native), before, "no font came");
+
+    comes.set(true);
+    change(&words, &mut native);
+    assert!(renders([&root], &native) > before, "a font came");
+    let unlike = native.update(|window, cx| window.unlike_drawn_whole(cx));
+    assert_eq!(unlike, [""; 0]);
 }

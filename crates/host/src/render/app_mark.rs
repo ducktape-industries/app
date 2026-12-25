@@ -4,13 +4,13 @@
 use super::opening::Landing;
 use super::{Worn, network_mark::worn_mark};
 use crate::a11y;
+use crate::motion::goes_round;
 use gpui_kit::accesskit::Live;
 use gpui_kit::{
-    AnyElement, App, Bounds, Div, Hsla, InteractiveElement as _, IntoElement as _, MotionRound,
-    PaintMotion, PaintPose, ParentElement as _, PathBuilder, Pixels, PlayedExt as _, Role,
-    Stateful, Styled as _, Window, div, fill, point, px, rgb,
+    AnyElement, App, Bounds, Div, Hsla, InteractiveElement as _, IntoElement as _, PaintPose,
+    ParentElement as _, PathBuilder, Pixels, PosedExt as _, Role, Stateful, Styled as _, Window,
+    div, fill, part, point, px, rgb,
 };
-use std::rc::Rc;
 use std::time::Duration;
 
 const YELLOW: u32 = 0xf5b301;
@@ -71,12 +71,16 @@ pub fn mark_in_the_middle(
         .children(under)
 }
 
-/// A network's `mark`, breathing while the network is asked for.
-pub fn breathing(mark: AnyElement, asked_for: bool, window: &Window, cx: &App) -> AnyElement {
+pub fn breathing(
+    mark: impl Fn() -> AnyElement + 'static,
+    asked_for: bool,
+    window: &Window,
+    cx: &App,
+) -> AnyElement {
     let breathes = asked_for && !cx.reduce_motion() && window.is_window_active();
     match breathes {
-        true => mark.played(breath).into_any_element(),
-        false => mark,
+        true => part(move |_, _| mark().posed(breath)).into_any_element(),
+        false => mark(),
     }
 }
 
@@ -123,16 +127,10 @@ fn breathed(round: f32) -> f32 {
     1. + BREATH_DEEP * (round * std::f32::consts::TAU).sin()
 }
 
-fn breath(at: Bounds<Pixels>, window: &Window) -> PaintMotion {
-    let at = at.scale(window.scale_factor());
-    let middle = at.center();
-    PaintMotion {
-        round: MotionRound::Smooth(BREATH),
-        delay: Duration::ZERO,
-        essential: false,
-        within: at.dilate(at.size.width * BREATH_DEEP),
-        pose: Rc::new(move |round| PaintPose::about(middle, [0.; 2], breathed(round), 0.)),
-    }
+fn breath(at: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> PaintPose {
+    let round = goes_round(at, BREATH, window, cx);
+    let middle = at.center().scale(window.scale_factor());
+    PaintPose::about(middle, [0.; 2], breathed(round), 0.)
 }
 
 #[cfg(test)]
@@ -158,7 +156,7 @@ mod tests {
                     mark_in_the_middle(said, words, worn, &Landing::default()).into_any_element()
                 }
                 Shows::InItsPlace => {
-                    let mark = worn_mark(Worn::Nothing, px(36.)).into_any_element();
+                    let mark = || worn_mark(Worn::Nothing, px(36.)).into_any_element();
                     breathing(mark, true, window, cx)
                 }
             };

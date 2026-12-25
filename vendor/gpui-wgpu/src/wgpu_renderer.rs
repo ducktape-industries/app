@@ -2,8 +2,9 @@ use crate::{CompositorGpuHint, DeviceErrorState, WgpuAtlas, WgpuContext};
 use anyhow::{Context as _, Result};
 use bytemuck::{Pod, Zeroable};
 use gpui::{
-    AtlasTextureId, Bounds, DevicePixels, GpuSpecs, PaintedPath, PrimitiveBatch, ScaledPixels,
-    Scene, Size, get_gamma_correction_ratios, quad_depth, quad_depth_scale,
+    AtlasTextureId, Bounds, DevicePixels, GpuSpecs, PaintedPath, Point, PrimitiveBatch,
+    ScaledPixels, Scene, SceneParts, Size, get_gamma_correction_ratios, quad_depth,
+    quad_depth_scale, size,
 };
 use gpui_util::collections::FxHashMap;
 use log::warn;
@@ -224,7 +225,14 @@ struct WgpuRendererCore {
     dual_source_blending: bool,
     transient_attachments: bool,
     adapter_info: wgpu::AdapterInfo,
-    depth_texture: Option<DepthTexture>,
+    /// The one of the size last drawn at, and the one before, as a window and a part of it take
+    /// turns.
+    depth_textures: Vec<DepthTexture>,
+    window: Option<HeldWindow>,
+    /// What parts of the window are rendered into on the way to their places.
+    parts: Option<wgpu::Texture>,
+    /// Draws what is held of the window onto its surface.
+    shows: Option<wgpu::util::TextureBlitter>,
     /// Read by the headless renderer to create its render target.
     #[cfg(all(
         not(target_family = "wasm"),
@@ -248,6 +256,13 @@ enum RendererState {
     Unconfigured { core: WgpuRendererCore },
     /// Released by `destroy`, or dropped for a device recovery that has not succeeded yet.
     Released,
+}
+
+/// What the window shows, for a frame that renders only what changed in it.
+struct HeldWindow {
+    texture: wgpu::Texture,
+    /// Whether the window was not drawn whole since, straight to its surface.
+    is_as_shown: bool,
 }
 
 pub struct WgpuRenderer {
@@ -1089,6 +1104,38 @@ impl WgpuRenderer {
         self.max_texture_size
     }
 
+    /// Presents `scene`, which is other than what the window shows only in `changed`: only that is
+    /// rendered, into a texture of its own size, and put in its place in one that holds what the
+    /// window shows. All of that is drawn onto the surface, as it does not say what the texture it
+    /// hands out held. False, with nothing presented, where [`Self::draw`] is to.
+    pub fn draw_changed(&mut self, scene: &Scene, changed: &[Bounds<ScaledPixels>]) -> bool {
+        if self.device_lost() || self.last_surface_error.is_some() {
+            return false;
+        }
+        self.last_surface_error = self
+            .device_errors
+            .observe_error(&mut self.observed_error_generation);
+        if self.last_surface_error.is_some() {
+            return false;
+        }
+        let RendererState::Ready { surface, core } = &mut self.state else {
+            return false;
+        };
+        let wgpu::CurrentSurfaceTexture::Success(frame) = surface.get_current_texture() else {
+            return false;
+        };
+        if let Err(error) = core.render_changed(scene, changed, &frame.texture) {
+            log::error!("{error:#}");
+            return false;
+        }
+        core.resources.queue.present(frame);
+        #[cfg(not(target_family = "wasm"))]
+        if core.atlas.take_dropped_textures() {
+            core.atlas.schedule_reclaim_poll();
+        }
+        true
+    }
+
     pub fn draw(&mut self, scene: &Scene) -> bool {
         #[cfg(target_family = "wasm")]
         if self.device_lost() {
@@ -1108,6 +1155,10 @@ impl WgpuRenderer {
         let RendererState::Ready { surface, core } = &mut self.state else {
             return false;
         };
+
+        if let Some(window) = &mut core.window {
+            window.is_as_shown = false;
+        }
 
         if let Some(error) = self.last_surface_error.take().or_else(|| {
             self.device_errors
@@ -1302,7 +1353,10 @@ impl WgpuRendererCore {
             dual_source_blending,
             transient_attachments: context.supports_transient_attachments(),
             adapter_info: context.adapter.get_info(),
-            depth_texture: None,
+            depth_textures: Vec::new(),
+            window: None,
+            parts: None,
+            shows: None,
             #[cfg(all(
                 not(target_family = "wasm"),
                 any(test, feature = "bench-support", feature = "test-support")
@@ -1333,6 +1387,102 @@ impl WgpuRendererCore {
 
     fn resources_mut(&mut self) -> &mut WgpuResources {
         &mut self.resources
+    }
+
+    fn render_changed(
+        &mut self,
+        scene: &Scene,
+        changed: &[Bounds<ScaledPixels>],
+        frame: &wgpu::Texture,
+    ) -> Result<()> {
+        let held = self.window.take();
+        let held = held.filter(|window| window.texture.size() == frame.size());
+        let is_as_shown = held.as_ref().is_some_and(|window| window.is_as_shown);
+        let parts = is_as_shown.then(|| scene.parts(changed));
+        let parts = parts.filter(|parts| parts.size.height.0 as u32 <= self.max_texture_size);
+        let texture = match held {
+            Some(window) => window.texture,
+            None => self.target_like(frame, frame.size()),
+        };
+        match parts {
+            Some(parts) if parts.laid.is_empty() => {}
+            Some(parts) => self.render_parts(&parts, &texture)?,
+            None => {
+                let extent = [frame.width(), frame.height()].map(|side| ScaledPixels(side as f32));
+                let whole = Bounds::new(Point::default(), size(extent[0], extent[1]));
+                self.render_onto(&scene.parts(&[whole]), &texture)?;
+            }
+        }
+        self.show(&texture, frame);
+        self.window = Some(HeldWindow {
+            texture,
+            is_as_shown: true,
+        });
+        Ok(())
+    }
+
+    /// Renders all of `parts` at once, and copies each to where it stands in `window`.
+    fn render_parts(&mut self, parts: &SceneParts, window: &wgpu::Texture) -> Result<()> {
+        let extent = extent_of(parts.size.map(|side| ScaledPixels(side.0 as f32)));
+        let held = self.parts.take().filter(|held| held.size() == extent);
+        let held = held.unwrap_or_else(|| self.target_like(window, extent));
+        self.render_onto(parts, &held)?;
+
+        let mut encoder =
+            (self.resources.device).create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("copy_encoder"),
+            });
+        for (region, laid) in &parts.laid {
+            let [from, to] = [(&held, *laid), (window, region.origin)].map(|(texture, at)| {
+                let mut copy = texture.as_image_copy();
+                (copy.origin.x, copy.origin.y) = (at.x.0 as u32, at.y.0 as u32);
+                copy
+            });
+            encoder.copy_texture_to_texture(from, to, extent_of(region.size));
+        }
+        self.resources.queue.submit([encoder.finish()]);
+        self.parts = Some(held);
+        Ok(())
+    }
+
+    /// Renders `parts` over all of `target`, which is as large.
+    fn render_onto(&mut self, parts: &SceneParts, target: &wgpu::Texture) -> Result<()> {
+        let view = target.create_view(&wgpu::TextureViewDescriptor::default());
+        let clear = wgpu::Color::TRANSPARENT;
+        self.render_frame(&parts.scene, &view, parts.size, clear, None)
+    }
+
+    /// Draws all of `window` over `frame`, which is as large: a browser's surface takes no copy.
+    fn show(&mut self, window: &wgpu::Texture, frame: &wgpu::Texture) {
+        let WgpuResources { device, queue, .. } = &self.resources;
+        let shows = self
+            .shows
+            .get_or_insert_with(|| wgpu::util::TextureBlitter::new(device, frame.format()));
+        let [from, onto] = [window, frame]
+            .map(|texture| texture.create_view(&wgpu::TextureViewDescriptor::default()));
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("show_encoder"),
+        });
+        shows.copy(device, &mut encoder, &from, &onto);
+        queue.submit([encoder.finish()]);
+    }
+
+    /// A texture to render into, to read, and to copy to and from one of the format `other` has.
+    fn target_like(&self, other: &wgpu::Texture, size: wgpu::Extent3d) -> wgpu::Texture {
+        (self.resources.device).create_texture(&wgpu::TextureDescriptor {
+            label: Some("window_or_part_texture"),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: other.format(),
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC
+                | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        })
     }
 
     fn render_frame(
@@ -1417,8 +1567,8 @@ impl WgpuRendererCore {
         self.prepare_texture_bind_groups(scene);
         self.ensure_depth_texture(size);
         let depth_view = &self
-            .depth_texture
-            .as_ref()
+            .depth_textures
+            .first()
             .context("depth texture missing")?
             .view;
         // Quads are written first, so their instance indices are their
@@ -1580,10 +1730,10 @@ impl WgpuRendererCore {
     fn ensure_depth_texture(&mut self, size: Size<DevicePixels>) {
         let width = size.width.0 as u32;
         let height = size.height.0 as u32;
-        if let Some(depth_texture) = &self.depth_texture
-            && depth_texture.texture.width() == width
-            && depth_texture.texture.height() == height
-        {
+        let is_as_large =
+            |held: &DepthTexture| (held.texture.width(), held.texture.height()) == (width, height);
+        if let Some(at) = self.depth_textures.iter().position(is_as_large) {
+            self.depth_textures.swap(0, at);
             return;
         }
         let usage = if self.transient_attachments {
@@ -1610,7 +1760,9 @@ impl WgpuRendererCore {
                 texture_binding_view_dimension: None,
             });
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        self.depth_texture = Some(DepthTexture { texture, view });
+        self.depth_textures
+            .insert(0, DepthTexture { texture, view });
+        self.depth_textures.truncate(2);
     }
 
     fn write_instances(
@@ -2648,6 +2800,22 @@ impl WgpuHeadlessRenderer {
         Ok(())
     }
 
+    /// Shows `changed` of `scene` over what this showed last, as a window does, and reads all of it.
+    pub fn render_changed_to_image(
+        &mut self,
+        scene: &Scene,
+        size: Size<DevicePixels>,
+        changed: &[Bounds<ScaledPixels>],
+    ) -> anyhow::Result<image::RgbaImage> {
+        self.check_gpu_errors()?;
+        self.ensure_render_target(size)?;
+        let target = self.render_target.as_ref();
+        let target = target.map(|target| target.texture.clone());
+        let target = target.context("Headless render target was not created")?;
+        self.core.render_changed(scene, changed, &target)?;
+        self.read_image()
+    }
+
     /// Copies the current render target back to the CPU. Dimensions come from the
     /// target texture itself, so the copy can never disagree with what was rendered.
     fn read_image(&mut self) -> anyhow::Result<image::RgbaImage> {
@@ -2804,6 +2972,14 @@ trait FrameQueries {
 
     /// Called right before each of the frame's render passes ends.
     fn pass_ending(&mut self, pass: &mut wgpu::RenderPass<'_>);
+}
+
+fn extent_of(size: Size<ScaledPixels>) -> wgpu::Extent3d {
+    wgpu::Extent3d {
+        width: size.width.0 as u32,
+        height: size.height.0 as u32,
+        depth_or_array_layers: 1,
+    }
 }
 
 fn instance_range(range: Range<usize>) -> Range<u32> {

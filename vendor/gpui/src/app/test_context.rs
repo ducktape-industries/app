@@ -948,6 +948,11 @@ impl VisualTestContext {
         self.cx.test_window(self.window).frames_presented()
     }
 
+    /// The boxes this window showed anew since this was last asked, frame by frame.
+    pub fn take_shown(&self) -> Vec<Bounds<crate::ScaledPixels>> {
+        self.cx.test_window(self.window).take_shown()
+    }
+
     /// Wait until there are no more pending tasks.
     pub fn run_until_parked(&self) {
         self.cx.background_executor.run_until_parked();

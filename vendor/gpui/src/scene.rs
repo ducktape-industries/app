@@ -5,15 +5,12 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AtlasTextureId, AtlasTile, Background, Bounds, ContentMask, Corners, Edges, HitboxId, Hsla,
-    NativeViewId, Path, PathTiles, Pixels, Point, Radians, ScaledPixels, Size, TimedTransformation,
+    AtlasTextureId, AtlasTile, Background, Bounds, ContentMask, Corners, DevicePixels, Edges,
+    HitboxId, Hsla, NativeViewId, Path, PathTiles, Pixels, Point, Radians, ScaledPixels, Size,
     bounds_tree::BoundsTree, point, radians, size,
 };
 use smallvec::SmallVec;
-use std::{
-    collections::VecDeque, fmt::Debug, iter::Peekable, num::NonZeroU32, ops::Range, rc::Rc, slice,
-    time::Duration,
-};
+use std::{collections::VecDeque, fmt::Debug, iter::Peekable, mem, ops::Range, rc::Rc, slice};
 
 #[expect(missing_docs)]
 pub type DrawOrder = u32;
@@ -65,178 +62,33 @@ pub struct Scene {
     pub polychrome_sprites: Vec<PolychromeSprite>,
     pub surfaces: Vec<PaintSurface>,
     pub native_views: Vec<PaintNativeView>,
-    animations: Vec<SpriteAnimation>,
-    clock: Duration,
-    motions: Vec<Playing>,
-    /// The motion that what is painted now goes under.
-    under: Option<usize>,
-    moving: Vec<Moving>,
+    /// Whether a part was put in since the primitives were sorted: what was painted is ahead of them.
+    is_grafted: bool,
     /// The box around all that was painted since a view last set it, what was clipped away too.
     pub(crate) reach: Bounds<ScaledPixels>,
 }
 
-/// Where a [`PaintMotion`] has what is painted under it, at one moment.
-#[derive(Clone, Debug, PartialEq)]
-pub struct PaintPose {
-    /// Applied over where it was painted, in scaled pixels about the window's origin.
-    pub transformation: TransformationMatrix,
-    /// Multiplies what it was painted with.
-    pub opacity: f32,
-    /// What it paints in the first of each pair is shown in the second.
-    pub colors: SmallVec<[(Hsla, Hsla); 1]>,
-    /// What a picture it paints shows in place of the frame it was painted with.
-    pub tile: Option<AtlasTile>,
+/// What a scene shows in some boxes, laid one under another as a scene of its own: rendered in one
+/// pass, each is then copied to where it stands.
+#[derive(Default)]
+pub struct SceneParts {
+    /// The boxes as they are laid.
+    pub scene: Scene,
+    /// Each box, and the corner it is laid at.
+    pub laid: Vec<(Bounds<ScaledPixels>, Point<ScaledPixels>)>,
+    /// The size of all that is laid.
+    pub size: Size<DevicePixels>,
 }
 
-impl PaintPose {
-    /// Moved by `by`, and scaled and turned (in full turns) about `centre`.
-    pub fn about(centre: Point<ScaledPixels>, [x, y]: [f32; 2], scale: f32, turns: f32) -> Self {
-        let back = point(ScaledPixels(-centre.x.0), ScaledPixels(-centre.y.0));
-        Self {
-            transformation: TransformationMatrix::unit()
-                .translate(centre + point(ScaledPixels(x), ScaledPixels(y)))
-                .rotate(radians(turns * std::f32::consts::TAU))
-                .scale(size(scale, scale))
-                .translate(back),
-            opacity: 1.,
-            colors: SmallVec::new(),
-            tile: None,
-        }
+/// Adds `region` to `boxes`, of which none lies over another: those it lies over become one with it.
+pub fn add_apart(boxes: &mut Vec<Bounds<ScaledPixels>>, mut region: Bounds<ScaledPixels>) {
+    if region.is_empty() {
+        return;
     }
-
-    fn shown(&self, painted: Hsla) -> Hsla {
-        let same = |(from, _): &&(Hsla, Hsla)| {
-            (from.h, from.s, from.l) == (painted.h, painted.s, painted.l) && from.a > 0.
-        };
-        let shown = match self.colors.iter().find(same) {
-            Some((from, to)) => Hsla {
-                a: to.a * painted.a / from.a,
-                ..*to
-            },
-            None => painted,
-        };
-        shown.opacity(self.opacity)
+    while let Some(over) = boxes.iter().position(|other| other.intersects(&region)) {
+        region = region.union(&boxes.swap_remove(over));
     }
-
-    fn shown_background(&self, painted: Background) -> Background {
-        match painted.as_solid() {
-            Some(solid) => self.shown(solid).into(),
-            None => painted.opacity(self.opacity),
-        }
-    }
-}
-
-/// How often a scene shows what it plays, however fast the display. A mark it plays stands for as
-/// long as what it tells of, and showing it is the whole window drawn again.
-const SHOWN_A_SECOND: u128 = 30;
-
-/// How long until a scene next shows what moves smoothly: the moments are the clock's own, so many
-/// marks are shown moving in the same frame.
-fn until_shown(clock: Duration) -> Duration {
-    let (now, second) = (clock.as_nanos(), Duration::from_secs(1).as_nanos());
-    let next = now * SHOWN_A_SECOND / second + 1;
-    let until = (second * next).div_ceil(SHOWN_A_SECOND) - now;
-    Duration::from_nanos(until as u64)
-}
-
-/// How a [`PaintMotion`] goes through its round. A round in steps moves only from one step to the
-/// next: the pose is asked at the step's place among them (the third of four at 0.5), and the
-/// window sleeps while it stands.
-#[derive(Clone)]
-pub enum MotionRound {
-    /// Moving each time the scene shows what it plays, this long.
-    Smooth(Duration),
-    /// This long, in so many equal steps.
-    Even(Duration, NonZeroU32),
-    /// In steps something else keeps: brought to a clock, it says how long it stands if time ends it.
-    Kept(Rc<dyn Fn(Duration) -> Option<Duration>>),
-}
-
-impl MotionRound {
-    fn at(&self, clock: Duration, delay: Duration) -> (f64, Option<Duration>) {
-        let (lasts, steps) = match self {
-            Self::Smooth(lasts) => (lasts, None),
-            Self::Even(lasts, steps) => (lasts, Some(u128::from(steps.get()))),
-            Self::Kept(go_to) => return (0., go_to(clock)),
-        };
-        let lasts = lasts.as_nanos().max(1);
-        let into = (clock.as_nanos() + lasts - delay.as_nanos() % lasts) % lasts;
-        let Some(steps) = steps else {
-            return (into as f64 / lasts as f64, Some(until_shown(clock)));
-        };
-        let step = into * steps / lasts;
-        let until = (lasts * (step + 1)).div_ceil(steps);
-        let rests = Duration::from_nanos((until - into) as u64);
-        (step as f64 / steps as f64, Some(rests))
-    }
-}
-
-/// A looping movement of what is painted under it ([`crate::Window::with_motion`]): the scene
-/// plays it on its own, so no view renders and nothing is laid out as it goes.
-#[derive(Clone)]
-pub struct PaintMotion {
-    /// One round of it.
-    pub round: MotionRound,
-    /// How far into the round the shared clock's start is held back.
-    pub delay: Duration,
-    /// Played under Reduce Motion too, as a caret is: it says something, and moves nothing.
-    pub essential: bool,
-    /// Where it stands, from 0 to 1 through the round.
-    pub pose: Rc<dyn Fn(f32) -> PaintPose>,
-    /// A box holding everything it paints, wherever it stands.
-    pub within: Bounds<ScaledPixels>,
-}
-
-impl PaintMotion {
-    /// Where it stands at a time of [`crate::App::motion_clock`].
-    pub fn at(&self, clock: Duration) -> PaintPose {
-        let (round, _) = self.round.at(clock, self.delay);
-        (self.pose)(round as f32)
-    }
-
-    /// How long it stays where it stands at `clock`, and nothing when time alone does not move it on.
-    fn rests_for(&self, clock: Duration) -> Option<Duration> {
-        let (_, rests) = self.round.at(clock, self.delay);
-        rests
-    }
-}
-
-/// A [`PaintMotion`] as a scene plays it.
-#[derive(Clone)]
-pub(crate) struct SceneMotion {
-    pub(crate) motion: PaintMotion,
-    /// The transformation it was painted through.
-    pub(crate) through: TransformationMatrix,
-    /// The clip it moves behind.
-    pub(crate) clip: ContentMask<ScaledPixels>,
-}
-
-impl SceneMotion {
-    fn at(&self, clock: Duration) -> PaintPose {
-        let mut pose = self.motion.at(clock);
-        pose.transformation = self
-            .through
-            .compose(pose.transformation)
-            .compose(self.through.inverse());
-        pose
-    }
-}
-
-struct Playing {
-    motion: SceneMotion,
-    pose: PaintPose,
-    /// The motion it is painted under.
-    parent: Option<usize>,
-    /// Whether anything it paints was kept.
-    holds: bool,
-}
-
-struct Moving {
-    painted: Primitive,
-    under: usize,
-    at: usize,
-    /// Whether an animation of its own changed it since it was last posed.
-    turned: bool,
+    boxes.push(region);
 }
 
 #[expect(missing_docs)]
@@ -255,170 +107,8 @@ impl Scene {
         self.polychrome_sprites.clear();
         self.surfaces.clear();
         self.native_views.clear();
-        self.animations.clear();
-        self.motions.clear();
-        self.under = None;
-        self.moving.clear();
+        self.is_grafted = false;
         self.reach = Bounds::default();
-    }
-
-    pub(crate) fn set_clock(&mut self, clock: Duration) {
-        self.clock = clock;
-    }
-
-    pub(crate) fn clock(&self) -> Duration {
-        self.clock
-    }
-
-    pub(crate) fn push_motion(&mut self, motion: SceneMotion) {
-        self.motions.push(Playing {
-            pose: motion.at(self.clock),
-            motion: motion.clone(),
-            parent: self.under,
-            holds: false,
-        });
-        self.under = Some(self.motions.len() - 1);
-        self.paint_operations
-            .push(PaintOperation::StartMotion(motion));
-    }
-
-    pub(crate) fn pop_motion(&mut self) {
-        self.under = self.under.and_then(|under| self.motions[under].parent);
-        self.paint_operations.push(PaintOperation::EndMotion);
-    }
-
-    pub(crate) fn paints_under_motion(&self) -> bool {
-        self.under.is_some()
-    }
-
-    /// Inserts a sprite that [`Self::advance_animations`] keeps moving. The
-    /// sprite's color is taken as its color before the animation's alpha.
-    pub(crate) fn insert_animated_sprite(
-        &mut self,
-        mut sprite: MonochromeSprite,
-        mut animation: SpriteAnimation,
-    ) {
-        sprite.animation = SpriteAnimationId(self.animations.len() as u32);
-        animation.base_color = sprite.color;
-        self.animations.push(animation);
-        if !self.try_insert_primitive(sprite.into()) {
-            self.animations.pop();
-        }
-    }
-
-    /// How long the window may wait between presents of this scene while only
-    /// its animations need a frame: `None` when nothing in it animates, and
-    /// zero when an animation wants every frame.
-    pub(crate) fn animation_frame_interval(&self) -> Option<Duration> {
-        self.animations
-            .iter()
-            .map(|animation| {
-                animation
-                    .transformation
-                    .min_frame_interval()
-                    .unwrap_or_default()
-            })
-            .min()
-    }
-
-    /// How long until something it plays is next shown moving, and `None` when time alone moves
-    /// nothing it plays.
-    pub(crate) fn next_step(&self) -> Option<Duration> {
-        self.playing()
-            .filter_map(|motion| motion.rests_for(self.clock))
-            .min()
-    }
-
-    fn playing(&self) -> impl Iterator<Item = &PaintMotion> {
-        self.motions
-            .iter()
-            .filter(|playing| playing.holds)
-            .map(|playing| &playing.motion.motion)
-    }
-
-    /// Moves every animated sprite, and what every motion holds, to its pose at `clock` on the
-    /// app's synced animation clock, without the scene being rebuilt; false when nothing moved.
-    pub(crate) fn advance_animations(&mut self, clock: Duration) -> bool {
-        self.clock = clock;
-        let mut shows = false;
-        for animation in &self.animations {
-            let painted = match animation.moving {
-                Some(moving) => match self.moving.get_mut(moving) {
-                    Some(Moving {
-                        painted: Primitive::MonochromeSprite(sprite),
-                        turned,
-                        ..
-                    }) => Some((sprite, Some(turned))),
-                    _ => None,
-                },
-                None => self
-                    .monochrome_sprites
-                    .get_mut(animation.sprite_index)
-                    .map(|sprite| (sprite, None)),
-            };
-            let Some((sprite, turned)) = painted else {
-                continue;
-            };
-            let (transformation, color) = animation.at(clock);
-            if (sprite.transformation, sprite.color) == (transformation, color) {
-                continue;
-            }
-            (sprite.transformation, sprite.color) = (transformation, color);
-            match turned {
-                Some(turned) => *turned = true,
-                None => shows = true,
-            }
-        }
-
-        let mut moved = SmallVec::<[bool; 8]>::new();
-        for playing in &mut self.motions {
-            let pose = playing.motion.at(clock);
-            let carried = playing.parent.is_some_and(|parent| moved[parent]);
-            moved.push(carried || pose != playing.pose);
-            playing.pose = pose;
-        }
-        for moving in &mut self.moving {
-            if !moved[moving.under] && !moving.turned {
-                continue;
-            }
-            shows = true;
-            moving.turned = false;
-            let at = moving.at;
-            match posed(&moving.painted, moving.under, &self.motions) {
-                Primitive::Shadow(shadow) => self.shadows[at] = shadow,
-                Primitive::Quad(quad) => self.quads[at] = quad,
-                Primitive::Path(path) => self.paths[at] = path,
-                Primitive::Underline(underline) => self.underlines[at] = underline,
-                Primitive::MonochromeSprite(sprite) => self.monochrome_sprites[at] = sprite,
-                Primitive::SubpixelSprite(sprite) => self.subpixel_sprites[at] = sprite,
-                Primitive::PolychromeSprite(sprite) => self.polychrome_sprites[at] = sprite,
-                Primitive::Surface(_) | Primitive::NativeView(_) => {}
-            }
-        }
-        shows
-    }
-
-    /// The box `primitive` stays in: where it is painted, or wherever the motions it is
-    /// `under` may take it.
-    fn painted_within(&self, primitive: &Primitive, under: Option<usize>) -> Bounds<ScaledPixels> {
-        let (within, clip) = self.reached_and_clip(primitive, under);
-        within.intersect(&clip)
-    }
-
-    /// The box a primitive is painted in at every moment of the motions it is under, and the one
-    /// that is shown of it.
-    fn reached_and_clip(
-        &self,
-        primitive: &Primitive,
-        under: Option<usize>,
-    ) -> (Bounds<ScaledPixels>, Bounds<ScaledPixels>) {
-        carriers(under, &self.motions).fold(
-            (primitive.painted_bounds(), primitive.content_mask().bounds),
-            |(within, _), carrier| {
-                let SceneMotion { motion, clip, .. } = &carrier.motion;
-                (within.union(&motion.within), clip.bounds)
-            },
-        )
     }
 
     pub fn len(&self) -> usize {
@@ -459,9 +149,9 @@ impl Scene {
             self.primitive_bounds
                 .insert(layer.bounds, layer.max_kind, layer.max_shared_kind);
         for index in layer.primitives.into_iter().flatten() {
-            if let PaintOperation::Primitive(primitive, under) = &self.paint_operations[index] {
-                let (primitive, under) = (primitive.clone(), *under);
-                self.push_primitive(primitive, under, order);
+            if let PaintOperation::Primitive(primitive, _) = &self.paint_operations[index] {
+                let primitive = primitive.clone();
+                self.push_primitive(primitive, order);
             }
         }
     }
@@ -475,52 +165,47 @@ impl Scene {
     fn insert_layer_around_native_views(&mut self, layer: Layer) {
         let mut part = Vec::new();
         for index in layer.primitives.into_iter().flatten() {
-            let PaintOperation::Primitive(primitive, under) = &self.paint_operations[index] else {
+            let PaintOperation::Primitive(primitive, _) = &self.paint_operations[index] else {
                 continue;
             };
-            let painted = (primitive.clone(), *under);
+            let primitive = primitive.clone();
             if primitive.kind() == PrimitiveKind::NativeView {
                 self.insert_layer_part(std::mem::take(&mut part));
-                self.insert_layer_part(vec![painted]);
+                self.insert_layer_part(vec![primitive]);
             } else {
-                part.push(painted);
+                part.push(primitive);
             }
         }
         self.insert_layer_part(part);
     }
 
-    fn insert_layer_part(&mut self, primitives: Vec<(Primitive, Option<usize>)>) {
-        let Some((first, under)) = primitives.first() else {
+    fn insert_layer_part(&mut self, primitives: Vec<Primitive>) {
+        let Some(first) = primitives.first() else {
             return;
         };
-        let mut bounds = self.painted_within(first, *under);
+        let mut bounds = first.clipped_bounds();
         let mut max_kind = PrimitiveKind::Shadow;
         let mut max_shared_kind = PrimitiveKind::NativeView;
-        for (primitive, under) in &primitives {
+        for primitive in &primitives {
             let kind = primitive.kind();
-            bounds = bounds.join(&self.painted_within(primitive, *under));
+            bounds = bounds.join(&primitive.clipped_bounds());
             max_kind = max_kind.max(kind);
             max_shared_kind = max_shared_kind.min(kind.max_shared_kind());
         }
         let order = self
             .primitive_bounds
             .insert(bounds, max_kind, max_shared_kind);
-        for (primitive, under) in primitives {
-            self.push_primitive(primitive, under, order);
+        for primitive in primitives {
+            self.push_primitive(primitive, order);
         }
     }
 
     pub fn insert_primitive(&mut self, primitive: impl Into<Primitive>) {
-        self.try_insert_primitive(primitive.into());
-    }
-
-    /// Returns whether the primitive was kept, rather than clipped away.
-    fn try_insert_primitive(&mut self, primitive: Primitive) -> bool {
-        let (reached, clip) = self.reached_and_clip(&primitive, self.under);
-        self.reach = self.reach.join(&reached);
-        let clipped_bounds = reached.intersect(&clip);
+        let primitive = primitive.into();
+        self.reach = self.reach.join(&primitive.painted_bounds());
+        let clipped_bounds = primitive.clipped_bounds();
         if clipped_bounds.is_empty() {
-            return false;
+            return;
         }
 
         let kind = primitive.kind();
@@ -540,130 +225,142 @@ impl Scene {
             let order = self
                 .primitive_bounds
                 .insert(clipped_bounds, kind, kind.max_shared_kind());
-            self.push_primitive(primitive.clone(), self.under, order);
+            self.push_primitive(primitive.clone(), order);
         }
         self.paint_operations
-            .push(PaintOperation::Primitive(primitive, self.under));
-        true
+            .push(PaintOperation::Primitive(primitive, clipped_bounds));
     }
 
-    fn push_primitive(&mut self, mut primitive: Primitive, under: Option<usize>, order: DrawOrder) {
-        *primitive.order_mut() = order;
-        let shown = match under {
-            Some(under) => posed(&primitive, under, &self.motions),
-            None => primitive.clone(),
-        };
-        let at = match shown {
-            Primitive::Shadow(shadow) => pushed(&mut self.shadows, shadow),
-            Primitive::Quad(quad) => pushed(&mut self.quads, quad),
-            Primitive::Path(path) => pushed(&mut self.paths, path),
-            Primitive::Underline(underline) => pushed(&mut self.underlines, underline),
-            Primitive::MonochromeSprite(sprite) => pushed(&mut self.monochrome_sprites, sprite),
-            Primitive::SubpixelSprite(sprite) => pushed(&mut self.subpixel_sprites, sprite),
-            Primitive::PolychromeSprite(sprite) => pushed(&mut self.polychrome_sprites, sprite),
-            Primitive::Surface(surface) => return self.surfaces.push(surface),
-            Primitive::NativeView(native_view) => return self.native_views.push(native_view),
-        };
-        let Some(under) = under else {
-            return;
-        };
-        if let Primitive::MonochromeSprite(sprite) = &primitive
-            && let Some(animation) = self.animations.get_mut(sprite.animation.0 as usize)
-        {
-            animation.moving = Some(self.moving.len());
-        }
-        self.moving.push(Moving {
-            painted: primitive,
-            under,
-            at,
-            turned: false,
-        });
-        let mut holder = Some(under);
-        while let Some(playing) = holder.map(|holder| &mut self.motions[holder])
-            && !playing.holds
-        {
-            playing.holds = true;
-            holder = playing.parent;
+    fn push_primitive(&mut self, primitive: Primitive, order: DrawOrder) {
+        match primitive {
+            Primitive::Shadow(shadow) => self.shadows.push(Shadow { order, ..shadow }),
+            Primitive::Quad(quad) => self.quads.push(Quad { order, ..quad }),
+            Primitive::Path(mut path) => {
+                path.order = order;
+                self.paths.push(path);
+            }
+            Primitive::Underline(underline) => {
+                self.underlines.push(Underline { order, ..underline })
+            }
+            Primitive::MonochromeSprite(sprite) => self
+                .monochrome_sprites
+                .push(MonochromeSprite { order, ..sprite }),
+            Primitive::SubpixelSprite(sprite) => self
+                .subpixel_sprites
+                .push(SubpixelSprite { order, ..sprite }),
+            Primitive::PolychromeSprite(sprite) => self
+                .polychrome_sprites
+                .push(PolychromeSprite { order, ..sprite }),
+            Primitive::Surface(mut surface) => {
+                surface.order = order;
+                self.surfaces.push(surface);
+            }
+            Primitive::NativeView(native_view) => self.native_views.push(PaintNativeView {
+                order,
+                ..native_view
+            }),
         }
     }
 
     pub fn replay(&mut self, range: Range<usize>, prev_scene: &Scene) {
         for operation in &prev_scene.paint_operations[range] {
             match operation {
-                PaintOperation::Primitive(primitive, _) => {
-                    // Animation ids index the scene they were inserted into.
-                    if let Primitive::MonochromeSprite(sprite) = primitive
-                        && let Some(animation) =
-                            prev_scene.animations.get(sprite.animation.0 as usize)
-                    {
-                        self.insert_animated_sprite(*sprite, *animation);
-                    } else {
-                        self.insert_primitive(primitive.clone());
-                    }
-                }
+                PaintOperation::Primitive(primitive, _) => self.insert_primitive(primitive.clone()),
                 PaintOperation::StartLayer => self.push_layer(),
                 PaintOperation::EndLayer => self.pop_layer(),
-                PaintOperation::StartMotion(motion) => self.push_motion(motion.clone()),
-                PaintOperation::EndMotion => self.pop_motion(),
             }
+        }
+    }
+
+    /// Puts what `part` painted in the place of the operations at `range`, and answers the box
+    /// that shows other than it did: all that either of them shows. None where a native view is
+    /// among them, which the platform places as the whole window is shown.
+    pub(crate) fn graft(
+        &mut self,
+        range: Range<usize>,
+        part: &mut Scene,
+    ) -> Option<Bounds<ScaledPixels>> {
+        let grafted = mem::take(&mut part.paint_operations);
+        let changed = self.paint_operations[range.clone()]
+            .iter()
+            .chain(&grafted)
+            .try_fold(Bounds::default(), |changed, operation| match operation {
+                PaintOperation::Primitive(Primitive::NativeView(_), _) => None,
+                PaintOperation::Primitive(_, shown) => Some(changed.join(shown)),
+                PaintOperation::StartLayer | PaintOperation::EndLayer => Some(changed),
+            });
+
+        self.paint_operations.splice(range, grafted);
+        self.is_grafted = true;
+        changed
+    }
+
+    /// Sorts what was painted again where a part was put in since it last was, for whoever
+    /// draws the scene whole.
+    pub(crate) fn settle(&mut self) {
+        if self.is_grafted {
+            let painted = mem::take(self);
+            self.replay(0..painted.len(), &painted);
+            self.finish();
+        }
+    }
+
+    /// What the scene shows in each of `regions`, which are of whole pixels.
+    pub fn parts(&self, regions: &[Bounds<ScaledPixels>]) -> SceneParts {
+        let mut laid = Vec::with_capacity(regions.len());
+        let mut taken: Size<ScaledPixels> = Size::default();
+        for region in regions {
+            laid.push((*region, point(ScaledPixels(0.), taken.height)));
+            taken.width = taken.width.max(region.size.width);
+            taken.height += region.size.height;
+        }
+        let mut scene = Scene::default();
+        let mut unopened = 0;
+        for operation in &self.paint_operations {
+            match operation {
+                PaintOperation::StartLayer => unopened += 1,
+                PaintOperation::EndLayer if unopened > 0 => unopened -= 1,
+                PaintOperation::EndLayer => scene.pop_layer(),
+                PaintOperation::Primitive(primitive, shown) => {
+                    for (region, at) in &laid {
+                        if shown.intersects(region) {
+                            for _ in 0..mem::take(&mut unopened) {
+                                scene.push_layer();
+                            }
+                            scene.insert_primitive(primitive.laid(region, *at));
+                        }
+                    }
+                }
+            }
+        }
+        scene.finish();
+        SceneParts {
+            scene,
+            laid,
+            size: taken.map(|side| DevicePixels(side.0 as i32)),
         }
     }
 
     pub fn finish(&mut self) {
         debug_assert!(self.layer_stack.is_empty(), "unbalanced scene layers");
-        let mut moving: [Vec<&mut usize>; PRIMITIVE_KINDS] = Default::default();
-        for held in &mut self.moving {
-            moving[held.painted.kind() as usize].push(&mut held.at);
-        }
-        let [
-            shadows,
-            quads,
-            paths,
-            underlines,
-            monochrome_sprites,
-            subpixel_sprites,
-            polychrome_sprites,
-            ..,
-        ] = moving;
         let keys = &mut Vec::new();
-        sort_followed(&mut self.shadows, shadows, keys, |shadow| (shadow.order, 0));
-        sort_followed(&mut self.quads, quads, keys, |quad| (quad.order, 0));
-        follow(&self.paths, paths, |path| path.order);
+        sort_in_place(&mut self.shadows, keys, |shadow| (shadow.order, 0));
+        sort_in_place(&mut self.quads, keys, |quad| (quad.order, 0));
         self.paths.sort_by_key(|path| path.order);
-        sort_followed(&mut self.underlines, underlines, keys, |underline| {
-            (underline.order, 0)
+        sort_in_place(&mut self.underlines, keys, |underline| (underline.order, 0));
+        sort_in_place(&mut self.monochrome_sprites, keys, |sprite| {
+            (sprite.order, sprite.tile.texture_id.index)
         });
-        sort_followed(
-            &mut self.monochrome_sprites,
-            monochrome_sprites,
-            keys,
-            |sprite| (sprite.order, sprite.tile.texture_id.index),
-        );
-        sort_followed(
-            &mut self.subpixel_sprites,
-            subpixel_sprites,
-            keys,
-            |sprite| (sprite.order, sprite.tile.texture_id.index),
-        );
-        sort_followed(
-            &mut self.polychrome_sprites,
-            polychrome_sprites,
-            keys,
-            |sprite| (sprite.order, sprite.tile.texture_id.index),
-        );
+        sort_in_place(&mut self.subpixel_sprites, keys, |sprite| {
+            (sprite.order, sprite.tile.texture_id.index)
+        });
+        sort_in_place(&mut self.polychrome_sprites, keys, |sprite| {
+            (sprite.order, sprite.tile.texture_id.index)
+        });
         self.surfaces.sort_by_key(|surface| surface.order);
         self.native_views
             .sort_by_key(|native_view| native_view.order);
         self.keep_first_painted_native_views();
-
-        // Sorting moved the sprites, so animations learn where theirs ended up.
-        if !self.animations.is_empty() {
-            for (index, sprite) in self.monochrome_sprites.iter().enumerate() {
-                if let Some(animation) = self.animations.get_mut(sprite.animation.0 as usize) {
-                    animation.sprite_index = index;
-                }
-            }
-        }
     }
 
     /// Drops every occurrence of a native view but the one painted first,
@@ -723,49 +420,6 @@ impl Scene {
             native_views_iter: self.native_views.iter().peekable(),
         }
     }
-}
-
-fn pushed<T>(held: &mut Vec<T>, primitive: T) -> usize {
-    held.push(primitive);
-    held.len() - 1
-}
-
-/// The motions it is `under`, the innermost first.
-fn carriers(under: Option<usize>, playing: &[Playing]) -> impl Iterator<Item = &Playing> {
-    std::iter::successors(under.map(|under| &playing[under]), |carrier| {
-        carrier.parent.map(|parent| &playing[parent])
-    })
-}
-
-fn posed(painted: &Primitive, under: usize, playing: &[Playing]) -> Primitive {
-    carriers(Some(under), playing).fold(painted.clone(), Primitive::posed)
-}
-
-/// Moves each index of `followed` to where sorting `primitives` by `key` will put the primitive
-/// it names.
-fn follow<T, K: Ord>(primitives: &[T], followed: Vec<&mut usize>, key: impl Fn(&T) -> K) {
-    if followed.is_empty() {
-        return;
-    }
-    let mut order: Vec<usize> = (0..primitives.len()).collect();
-    order.sort_by_key(|at| key(&primitives[*at]));
-    let mut landed = vec![0; primitives.len()];
-    for (to, from) in order.into_iter().enumerate() {
-        landed[from] = to;
-    }
-    for at in followed {
-        *at = landed[*at];
-    }
-}
-
-fn sort_followed<T: Copy>(
-    primitives: &mut [T],
-    followed: Vec<&mut usize>,
-    keys: &mut Vec<(u64, u32)>,
-    key: impl Fn(&T) -> (u32, u32),
-) {
-    follow(primitives, followed, &key);
-    sort_in_place(primitives, keys, key);
 }
 
 /// Sorts small `(key, index)` pairs instead of the primitives themselves, then moves each
@@ -840,8 +494,6 @@ pub(crate) enum PrimitiveKind {
     NativeView,
 }
 
-const PRIMITIVE_KINDS: usize = PrimitiveKind::NativeView as usize + 1;
-
 impl PrimitiveKind {
     /// We guarantee that overlapping primitives are drawn in paint order.
     /// But, to improve GPU draw batching, the renderer sorts primitives that
@@ -860,15 +512,13 @@ impl PrimitiveKind {
 }
 
 pub(crate) enum PaintOperation {
-    /// What was painted, and which of the scene's motions it was painted under.
-    Primitive(Primitive, Option<usize>),
+    /// What was painted, and the box it shows.
+    Primitive(Primitive, Bounds<ScaledPixels>),
     StartLayer,
     EndLayer,
-    StartMotion(SceneMotion),
-    EndMotion,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 #[expect(missing_docs)]
 pub enum Primitive {
     Shadow(Shadow),
@@ -928,78 +578,72 @@ impl Primitive {
         transformation.transform_bounds(*self.bounds())
     }
 
-    fn order_mut(&mut self) -> &mut DrawOrder {
-        match self {
-            Primitive::Shadow(shadow) => &mut shadow.order,
-            Primitive::Quad(quad) => &mut quad.order,
-            Primitive::Path(path) => &mut path.order,
-            Primitive::Underline(underline) => &mut underline.order,
-            Primitive::MonochromeSprite(sprite) => &mut sprite.order,
-            Primitive::SubpixelSprite(sprite) => &mut sprite.order,
-            Primitive::PolychromeSprite(sprite) => &mut sprite.order,
-            Primitive::Surface(surface) => &mut surface.order,
-            Primitive::NativeView(native_view) => &mut native_view.order,
-        }
+    fn clipped_bounds(&self) -> Bounds<ScaledPixels> {
+        self.painted_bounds().intersect(&self.content_mask().bounds)
     }
 
-    /// The primitive as a motion has it, behind the clip the motion moves behind; a surface or a
-    /// native view stays where it is.
-    fn posed(self, Playing { motion, pose, .. }: &Playing) -> Self {
-        let over = pose.transformation;
-        let painted = self.content_mask().bounds;
-        let clipped = |bounds: Bounds<ScaledPixels>| ContentMask {
-            bounds: bounds.intersect(&motion.clip.bounds),
+    /// What `region` shows of the primitive, with the region's corner at `at`.
+    fn laid(&self, region: &Bounds<ScaledPixels>, at: Point<ScaledPixels>) -> Self {
+        let by = at - region.origin;
+        let place = Bounds::new(at, region.size);
+        let mut laid = self.clone();
+        let content_mask = match &mut laid {
+            Primitive::Shadow(Shadow {
+                transformation,
+                content_mask,
+                ..
+            })
+            | Primitive::Quad(Quad {
+                transformation,
+                content_mask,
+                ..
+            })
+            | Primitive::Underline(Underline {
+                transformation,
+                content_mask,
+                ..
+            })
+            | Primitive::MonochromeSprite(MonochromeSprite {
+                transformation,
+                content_mask,
+                ..
+            })
+            | Primitive::SubpixelSprite(SubpixelSprite {
+                transformation,
+                content_mask,
+                ..
+            })
+            | Primitive::PolychromeSprite(PolychromeSprite {
+                transformation,
+                content_mask,
+                ..
+            }) => {
+                *transformation = TransformationMatrix::unit()
+                    .translate(by)
+                    .compose(*transformation);
+                content_mask
+            }
+            Primitive::Path(path) => {
+                path.move_by(by);
+                &mut path.paint.content_mask
+            }
+            Primitive::Surface(PaintSurface {
+                bounds,
+                content_mask,
+                ..
+            })
+            | Primitive::NativeView(PaintNativeView {
+                bounds,
+                content_mask,
+                ..
+            }) => {
+                bounds.origin += by;
+                content_mask
+            }
         };
-        let content_mask = clipped(over.transform_bounds(painted));
-        match self {
-            Primitive::Shadow(shadow) => Primitive::Shadow(Shadow {
-                transformation: over.compose(shadow.transformation),
-                color: pose.shown(shadow.color),
-                content_mask,
-                ..shadow
-            }),
-            Primitive::Quad(quad) => Primitive::Quad(Quad {
-                transformation: over.compose(quad.transformation),
-                background: pose.shown_background(quad.background),
-                border_color: pose.shown(quad.border_color),
-                content_mask,
-                ..quad
-            }),
-            Primitive::Path(path) => Primitive::Path(path.posed(pose, content_mask)),
-            Primitive::Underline(underline) => Primitive::Underline(Underline {
-                transformation: over.compose(underline.transformation),
-                color: pose.shown(underline.color),
-                content_mask,
-                ..underline
-            }),
-            Primitive::MonochromeSprite(sprite) => Primitive::MonochromeSprite(MonochromeSprite {
-                transformation: over.compose(sprite.transformation),
-                color: pose.shown(sprite.color),
-                content_mask,
-                ..sprite
-            }),
-            Primitive::SubpixelSprite(sprite) => Primitive::SubpixelSprite(SubpixelSprite {
-                transformation: over.compose(sprite.transformation),
-                color: pose.shown(sprite.color),
-                content_mask,
-                ..sprite
-            }),
-            Primitive::PolychromeSprite(sprite) => Primitive::PolychromeSprite(PolychromeSprite {
-                transformation: over.compose(sprite.transformation),
-                opacity: sprite.opacity * pose.opacity,
-                tile: pose.tile.unwrap_or(sprite.tile),
-                content_mask,
-                ..sprite
-            }),
-            Primitive::Surface(surface) => Primitive::Surface(PaintSurface {
-                content_mask: clipped(painted),
-                ..surface
-            }),
-            Primitive::NativeView(native_view) => Primitive::NativeView(PaintNativeView {
-                content_mask: clipped(painted),
-                ..native_view
-            }),
-        }
+        content_mask.bounds.origin += by;
+        content_mask.bounds = content_mask.bounds.intersect(&place);
+        laid
     }
 
     pub fn content_mask(&self) -> &ContentMask<ScaledPixels> {
@@ -1406,6 +1050,15 @@ pub struct TransformationMatrix {
 impl Eq for TransformationMatrix {}
 
 impl TransformationMatrix {
+    /// Moved by `by`, and scaled and turned (in full turns) about `centre`.
+    pub fn about(centre: Point<ScaledPixels>, [x, y]: [f32; 2], scale: f32, turns: f32) -> Self {
+        Self::unit()
+            .translate(centre + point(ScaledPixels(x), ScaledPixels(y)))
+            .rotate(radians(turns * std::f32::consts::TAU))
+            .scale(size(scale, scale))
+            .translate(point(ScaledPixels(-centre.x.0), ScaledPixels(-centre.y.0)))
+    }
+
     /// The unit matrix, has no effect.
     pub fn unit() -> Self {
         Self {
@@ -1547,74 +1200,12 @@ impl Default for TransformationMatrix {
 #[expect(missing_docs)]
 pub struct MonochromeSprite {
     pub order: DrawOrder,
-    pub animation: SpriteAnimationId,
+    pub pad: u32, // align to 8 bytes
     pub tile: AtlasTile,
     pub bounds: Bounds<ScaledPixels>,
     pub content_mask: ContentMask<ScaledPixels>,
     pub color: Hsla,
     pub transformation: TransformationMatrix,
-}
-
-/// Refers to an animation of the scene a sprite is inserted into.
-///
-/// A single `u32` so it fits the sprite's existing padding and leaves the
-/// instance layout unchanged on every backend; renderers ignore it.
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
-#[repr(transparent)]
-pub struct SpriteAnimationId(u32);
-
-impl SpriteAnimationId {
-    /// No animation.
-    pub const NONE: Self = Self(u32::MAX);
-}
-
-impl Default for SpriteAnimationId {
-    fn default() -> Self {
-        Self::NONE
-    }
-}
-
-/// A [`TimedTransformation`] the window applies to a sprite right before
-/// every present, so the scene can be presented again without being redrawn.
-#[derive(Copy, Clone, Debug)]
-pub(crate) struct SpriteAnimation {
-    transformation: TimedTransformation,
-    center: Point<Pixels>,
-    scale_factor: f32,
-    /// The transformation it is painted through.
-    through: TransformationMatrix,
-    base_color: Hsla,
-    sprite_index: usize,
-    /// Where the scene keeps the sprite as it was painted, when a motion moves it too.
-    moving: Option<usize>,
-}
-
-impl SpriteAnimation {
-    pub(crate) fn new(
-        transformation: TimedTransformation,
-        center: Point<Pixels>,
-        scale_factor: f32,
-        through: TransformationMatrix,
-    ) -> Self {
-        Self {
-            transformation,
-            center,
-            scale_factor,
-            through,
-            base_color: Hsla::default(),
-            sprite_index: usize::MAX,
-            moving: None,
-        }
-    }
-
-    fn at(&self, clock: Duration) -> (TransformationMatrix, Hsla) {
-        let pose = self.transformation.at(clock);
-        let matrix = pose.into_matrix(self.center, self.scale_factor);
-        (
-            self.through.compose(matrix),
-            self.base_color.opacity(pose.alpha_factor()),
-        )
-    }
 }
 
 impl From<MonochromeSprite> for Primitive {
@@ -1752,10 +1343,9 @@ pub struct PaintedPath {
     order: DrawOrder,
     bounds: Bounds<ScaledPixels>,
     tiles: Rc<PathTiles>,
+    /// How far from where it was binned it is drawn, in device pixels.
+    moved: Point<f32>,
     paint: PathPaint,
-    path: Path,
-    scale_factor: f32,
-    transformation: TransformationMatrix,
 }
 
 #[expect(missing_docs)]
@@ -1797,26 +1387,15 @@ impl PaintedPath {
             order: 0,
             bounds: tiles.painted_bounds(),
             tiles: Rc::new(tiles),
+            moved: Point::default(),
             paint,
-            path,
-            scale_factor,
-            transformation,
         }
     }
 
-    fn posed(self, pose: &PaintPose, content_mask: ContentMask<ScaledPixels>) -> Self {
-        let color = pose.shown_background(self.paint.color);
-        let transformation = pose.transformation.compose(self.transformation);
-        Self {
-            order: self.order,
-            ..Self::through(
-                self.path,
-                self.scale_factor,
-                transformation,
-                content_mask,
-                color,
-            )
-        }
+    fn move_by(&mut self, by: Point<ScaledPixels>) {
+        self.moved += point(by.x.0, by.y.0);
+        self.bounds.origin += by;
+        self.paint.bounds.origin += by;
     }
 
     pub fn tile_count(&self) -> usize {
@@ -1832,10 +1411,19 @@ impl PaintedPath {
         let paint_index = paints.len() as u32;
         let curve_start = curves.len() as u32;
         paints.push(self.paint);
-        curves.extend_from_slice(self.tiles.curves());
+        curves.extend(self.tiles.curves().iter().map(|curve| PathCurve {
+            p0: curve.p0 + self.moved,
+            p1: curve.p1 + self.moved,
+            ..*curve
+        }));
         tiles.extend(self.tiles.tiles().iter().map(|tile| PathTile {
             paint: paint_index,
             curve_start: curve_start + tile.curve_start,
+            top_left: tile.top_left + self.moved,
+            bottom_right: tile.bottom_right + self.moved,
+            reference: tile.reference + self.moved,
+            curves_top_left: tile.curves_top_left + self.moved,
+            curves_bottom_right: tile.curves_bottom_right + self.moved,
             ..*tile
         }));
     }

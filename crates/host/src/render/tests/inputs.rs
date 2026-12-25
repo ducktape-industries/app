@@ -2306,13 +2306,14 @@ fn a_caret_blinks_and_its_view_renders_nothing(cx: &mut gpui_kit::TestAppContext
             .count()
     };
     let shown = |native: &mut gpui_kit::VisualTestContext| {
-        native.update(|window, _| caret_opacity(laid, window).expect("a caret")) > 0.
+        native.update(|window, _| caret_opacity(laid, window).is_some_and(|opacity| opacity > 0.))
     };
     let renders = || crate::perf::snapshot(true)["views"]["caret-blinks/1"]["renders"].as_u64();
     assert!(frames(&native) < 10, "a caret keeps the frames coming");
     assert!(shown(&mut native), "a caret starts hidden");
     let drawn = renders();
     assert!(drawn.is_some());
+    native.take_shown();
     for solid in [false, true, false, true] {
         native.executor().advance_clock(Duration::from_millis(499));
         assert_eq!(frames(&native), 0, "a frame came between two blinks");
@@ -2324,6 +2325,12 @@ fn a_caret_blinks_and_its_view_renders_nothing(cx: &mut gpui_kit::TestAppContext
         renders(),
         drawn,
         "a blink rendered the view around its field"
+    );
+    let shown = native.take_shown();
+    let caret = laid.dilate(px(2.)).scale(2.);
+    assert!(
+        !shown.is_empty() && shown.iter().all(|region| region.union(&caret) == caret),
+        "a blink showed {shown:?}, and the caret is at {laid:?}"
     );
 }
 

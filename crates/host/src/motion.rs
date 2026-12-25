@@ -40,14 +40,11 @@
 //! ([`Tween::frame`]): a still window draws nothing (docs/perf/shell.md).
 //! [`follow`] runs what comes and goes over the screen (a sheet, an alert,
 //! a toast) from the state that says whether it is up.
-//!
-//! What moves for as long as something lasts plays in the scene and draws no
-//! view again: [`loading_circle`] is the shell's and the phone's one.
 
 #[cfg(feature = "ui")]
 use gpui_kit::{
-    App, Bounds, Hsla, IntoElement, MotionRound, PaintMotion, PaintPose, Pixels, PlayedExt as _,
-    ScaledPixels, Styled as _, Window, size, svg,
+    App, Bounds, Hsla, IntoElement, PaintPose, Pixels, PosedExt as _, Styled as _, Window, part,
+    svg,
 };
 use rt::time::Instant;
 use std::time::Duration;
@@ -644,25 +641,28 @@ const TURN: Duration = Duration::from_millis(800);
 
 #[cfg(feature = "ui")]
 pub fn loading_circle(side: Pixels, lit: Hsla) -> impl IntoElement {
-    svg()
-        .path(LOADING_CIRCLE)
-        .flex_none()
-        .size(side)
-        .text_color(lit)
-        .played(|bounds, window| turning(bounds.scale(window.scale_factor())))
+    part(move |_, _| {
+        let circle = svg()
+            .path(LOADING_CIRCLE)
+            .flex_none()
+            .size(side)
+            .text_color(lit);
+        circle.posed(|bounds, window, cx| {
+            let turned = goes_round(bounds, TURN, window, cx);
+            let centre = bounds.center().scale(window.scale_factor());
+            PaintPose::about(centre, [0.; 2], 1., turned)
+        })
+    })
 }
 
 #[cfg(feature = "ui")]
-fn turning(at: Bounds<ScaledPixels>) -> PaintMotion {
-    let centre = at.center();
-    let across = ScaledPixels(at.size.width.0.hypot(at.size.height.0));
-    PaintMotion {
-        round: MotionRound::Smooth(TURN),
-        delay: Duration::ZERO,
-        essential: false,
-        within: Bounds::centered_at(centre, size(across, across)),
-        pose: std::rc::Rc::new(move |round| PaintPose::about(centre, [0.; 2], 1., round)),
+pub fn goes_round(bounds: Bounds<Pixels>, lasts: Duration, window: &mut Window, cx: &App) -> f32 {
+    if cx.reduce_motion() {
+        return 0.;
     }
+    let (round, moves) = window.round(lasts, Duration::ZERO, None);
+    window.moves(bounds, moves);
+    round
 }
 
 #[cfg(test)]

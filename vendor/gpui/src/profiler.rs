@@ -1436,23 +1436,19 @@ impl WindowProfiler {
     /// Records that a frame was presented.
     ///
     /// `next_frame_scheduled` marks the animation state for the interval
-    /// ending at the next animation frame's presentation. `scene_animating`
-    /// marks a present that advances GPU scene animations, which is an
-    /// animation frame even when nothing was newly drawn.
+    /// ending at the next animation frame's presentation.
     pub fn record_present(
         &mut self,
         present_start: Instant,
         present_end: Instant,
         window_active: bool,
         next_frame_scheduled: bool,
-        scene_animating: bool,
     ) {
         self.record_present_at(
             present_start,
             present_end,
             window_active,
             next_frame_scheduled,
-            scene_animating,
         );
     }
 
@@ -1499,7 +1495,6 @@ impl WindowProfiler {
         present_end: Instant,
         window_active: bool,
         next_frame_scheduled: bool,
-        scene_animating: bool,
     ) {
         let throttled = std::mem::take(&mut self.throttled_since_present);
         let mut responded_to_input = false;
@@ -1528,7 +1523,7 @@ impl WindowProfiler {
                     .filter(|at| !throttled && journal::frame_sample_is_valid(self.window_id, *at));
                 frame
             });
-        let is_animation_frame = frame.is_some() || scene_animating;
+        let is_animation_frame = frame.is_some();
         let animation_interval =
             if is_animation_frame && self.animating_at_last_present && window_active {
                 self.last_present_at
@@ -1701,7 +1696,7 @@ mod tests {
             let mut profiler = WindowProfiler::new(id).expect("valid histograms");
             let old = Instant::now() - Duration::from_secs(1);
             record_test_draw(&mut profiler, old);
-            profiler.record_present_at(old, old, true, true, false);
+            profiler.record_present_at(old, old, true, true);
             profiler.first_input_at = Some(old);
             profiler.pending_input_count = 1;
             profiler.begin_draw();
@@ -1714,7 +1709,7 @@ mod tests {
             }
             profiler.end_draw(Some(old), 1);
             let now = Instant::now();
-            profiler.record_present_at(now, now, true, true, false);
+            profiler.record_present_at(now, now, true, true);
             assert_eq!(
                 profiler.draw_duration_histogram.len(),
                 if sleep { 1 } else { 2 }
@@ -1725,7 +1720,7 @@ mod tests {
             profiler.begin_draw();
             profiler.end_draw(Some(Instant::now()), 1);
             let now = Instant::now();
-            profiler.record_present_at(now, now, true, true, false);
+            profiler.record_present_at(now, now, true, true);
             assert_eq!(profiler.dirty_to_present_histogram.len(), 2);
         }
     }
@@ -1852,7 +1847,6 @@ mod tests {
                 at(frame.present_start_ms + 1),
                 true,
                 false,
-                false,
             );
         }
 
@@ -1966,15 +1960,14 @@ mod tests {
         let mut collector = FrameTimingCollector::new();
 
         record_test_draw(&mut window_profiler, start);
-        window_profiler.record_present_at(start, start, true, true, false);
+        window_profiler.record_present_at(start, start, true, true);
         record_test_draw(&mut window_profiler, start + FRAME);
-        window_profiler.record_present_at(start + FRAME, start + FRAME, true, true, false);
+        window_profiler.record_present_at(start + FRAME, start + FRAME, true, true);
         window_profiler.record_present_at(
             start + FRAME + FRAME / 2,
             start + FRAME + FRAME / 2,
             true,
             true,
-            false,
         );
 
         let present_timings = collector
@@ -2102,36 +2095,13 @@ mod tests {
         let start = Instant::now();
 
         draw_and_present(&mut window_profiler, start, true, true);
-        window_profiler.record_present_at(start + FRAME / 2, start + FRAME / 2, true, true, false);
+        window_profiler.record_present_at(start + FRAME / 2, start + FRAME / 2, true, true);
         draw_and_present(&mut window_profiler, start + FRAME, true, true);
 
         assert_eq!(window_profiler.present_interval_histogram.len(), 1);
         assert!(
             window_profiler.present_interval_histogram.max() >= (FRAME * 3 / 4).as_nanos() as u64
         );
-    }
-
-    #[test]
-    fn records_intervals_between_presents_of_gpu_scene_animations() {
-        let mut window_profiler =
-            WindowProfiler::new(WindowId::from(10)).expect("window profiler should initialize");
-        let start = Instant::now();
-
-        draw_and_present(&mut window_profiler, start, true, true);
-        // Frames that only advance GPU animations present without drawing.
-        for frame in 1..=3 {
-            let presented_at = start + FRAME * frame;
-            window_profiler.record_present_at(presented_at, presented_at, true, true, true);
-        }
-        assert_eq!(window_profiler.present_interval_histogram.len(), 3);
-        assert!(window_profiler.present_interval_histogram.max() < (FRAME * 2).as_nanos() as u64);
-
-        // The last animation frame ends the animation.
-        let presented_at = start + FRAME * 4;
-        window_profiler.record_present_at(presented_at, presented_at, true, false, true);
-        let presented_at = start + FRAME * 50;
-        window_profiler.record_present_at(presented_at, presented_at, true, true, true);
-        assert_eq!(window_profiler.present_interval_histogram.len(), 4);
     }
 
     #[cfg(feature = "profiler")]
@@ -2160,7 +2130,7 @@ mod tests {
         let present_end = draw_end + Duration::from_millis(6);
 
         record_test_draw(&mut window_profiler, draw_end);
-        window_profiler.record_present_at(present_end, present_end, true, false, false);
+        window_profiler.record_present_at(present_end, present_end, true, false);
 
         let snapshot = window_profiler.frame_duration_snapshot();
         let histogram = snapshot.dirty_to_present_histogram;
@@ -2197,7 +2167,7 @@ mod tests {
         );
         window_profiler.end_input(true);
         record_test_draw(&mut window_profiler, presented_at);
-        window_profiler.record_present_at(presented_at, presented_at, true, false, false);
+        window_profiler.record_present_at(presented_at, presented_at, true, false);
 
         let snapshot = window_profiler.input_latency_snapshot();
         assert_eq!(snapshot.latency_histogram.len(), 1);
@@ -2296,7 +2266,6 @@ mod tests {
             presented_at,
             window_active,
             next_frame_scheduled,
-            false,
         );
     }
 

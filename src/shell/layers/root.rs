@@ -56,7 +56,6 @@ pub(in crate::shell) struct WindowRoot {
     /// The launcher screens (the console only).
     launcher: Option<Entity<LauncherLayer>>,
     opening: Option<OpeningMark>,
-    stage: Option<super::super::spin::FigureStage>,
     notices: Notices,
     stands: Stands,
     /// The node's breath over the bar's well (the console only).
@@ -121,7 +120,6 @@ impl WindowRoot {
                 .update(cx, |windows, _| windows.is_the_first(key));
         let opening = first.then(|| OpeningMark::new(own.landing.clone()));
         let launcher = console.then(|| cx.new(|cx| LauncherLayer::new(&app, key, window, cx)));
-        let stage = (launcher.as_ref()).map(|launcher| launcher.read(cx).stage.clone());
         let dot = (console || view).then(|| cx.new(|cx| StatusDot::new(key, &own, cx)));
         let notices = Notices::new(&app, key, &own, cx);
         let stands = own.stands.clone();
@@ -160,7 +158,6 @@ impl WindowRoot {
             overlay_layer,
             launcher,
             opening,
-            stage,
             notices,
             stands,
             dot,
@@ -371,7 +368,6 @@ impl Render for WindowRoot {
                 .child(under(
                     below()
                         .child(AnyView::from(launcher.clone()).cached(layer()))
-                        .children(self.stage.as_ref().map(|stage| stage.figure()))
                         .into_any_element(),
                 ))
                 .children(overlays)

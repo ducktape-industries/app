@@ -27,7 +27,7 @@ use super::super::entities::{
 };
 use super::super::figure::Figure;
 use super::super::ink::{self, *};
-use super::super::spin::{FigureStage, Spin};
+use super::super::spin::Spin;
 use super::super::{WindowKey, theme};
 use super::fields::NativeInput;
 use ducktape_host::locale::{Tongue, Words};
@@ -328,7 +328,7 @@ pub(in crate::shell) struct LauncherLayer {
     prefs: Observed<Slice<Prefs>>,
     known: Observed<Known>,
     overlays: Entity<Overlays>,
-    pub(in crate::shell) stage: FigureStage,
+    pub(in crate::shell) spin: Entity<Spin>,
     pub(in crate::shell) fields: Fields,
     endpoint: String,
     shown: Screen,
@@ -561,7 +561,7 @@ impl LauncherLayer {
             known: Observed::new(&entities.known, cx),
             key,
             overlays,
-            stage: FigureStage::new(spin),
+            spin,
             fields,
             endpoint,
             shown,
@@ -632,8 +632,7 @@ impl LauncherLayer {
         );
         let figure = figure(*self.screen.read(cx).get());
         let covered = (self.overlays.read(cx).get()).is_some_and(Overlay::covers);
-        self.stage
-            .spin
+        self.spin
             .update(cx, |spin, cx| spin.set(figure, motion, covered, ink, cx));
     }
 
@@ -814,7 +813,7 @@ impl LauncherLayer {
                     .items_center()
                     .justify_center()
                     .bg(ink.surface)
-                    .child(self.stage.well())
+                    .child(Spin::shown(&self.spin))
                     .children(made::taped(&made, &ink)),
             )
             .children(walked)
@@ -886,7 +885,6 @@ impl LauncherLayer {
 impl Render for LauncherLayer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::perf::count(crate::perf::Key::Window(self.key), "renders.launcher", 1);
-        self.stage.cleared();
         let shown = *self.screen.read(cx).get();
         let screen = match shown {
             Screen::Connect => self.connect(window, cx),
@@ -898,7 +896,7 @@ impl Render for LauncherLayer {
             Screen::Layout => self.layout_step(window, cx),
             Screen::Desk => return div(),
         };
-        if self.stage.spin.read(cx).figure() != figure(shown) {
+        if self.spin.read(cx).figure() != figure(shown) {
             let this = cx.weak_entity();
             window.on_next_frame(move |_, cx| {
                 let _ = this.update(cx, |this, cx| this.draw_figure(cx));

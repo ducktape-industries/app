@@ -293,6 +293,7 @@ pub(super) fn routed(pane: impl IntoElement) -> Div {
         .child(pane)
 }
 
+mod alone;
 mod axis_lock;
 mod boundary;
 mod code;

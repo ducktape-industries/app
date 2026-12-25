@@ -5,6 +5,8 @@
 use super::*;
 use gpui_kit::HeadlessAppContext;
 use std::cell::Cell;
+use std::rc::Rc;
+use std::time::Duration;
 
 fn light() -> wire::Repeat {
     wire::Repeat {

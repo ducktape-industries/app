@@ -40,7 +40,20 @@ struct Root {
     /// `(ticks, frame_rev)` of the seated view at each draw that shows its
     /// tree: which of the view's frames the window drew, read off the log.
     drawn: Vec<(u64, u64)>,
-    _watch: Subscription,
+    _watch: [Subscription; 2],
+}
+
+impl Root {
+    fn drew(&mut self, cx: &gpui_kit::App) {
+        let seat = self.seat.read(cx);
+        if !seat.placed().hidden && seat.standin().is_none() && seat.tree().is_some() {
+            let mounted =
+                seat.network().seats.lock().unwrap()[&(seat.program(), seat.instance())].clone();
+            if let Slot::Ready(view) = &mounted.lock().unwrap().slot {
+                self.drawn.push((view.ticks, view.frame_rev));
+            }
+        }
+    }
 }
 
 impl Render for Root {
@@ -51,13 +64,6 @@ impl Render for Root {
     ) -> impl IntoElement {
         use gpui_kit::prelude::FluentBuilder as _;
         let seat = self.seat.read(cx);
-        if !seat.placed().hidden && seat.standin().is_none() && seat.tree().is_some() {
-            let mounted =
-                seat.network().seats.lock().unwrap()[&(seat.program(), seat.instance())].clone();
-            if let Slot::Ready(view) = &mounted.lock().unwrap().slot {
-                self.drawn.push((view.ticks, view.frame_rev));
-            }
-        }
         let shown = match seat.placed().hidden {
             true => (None, None),
             false => (seat.standin(), seat.tree()),
@@ -107,7 +113,10 @@ fn another(
             seat: seat.clone(),
             selection_layer,
             drawn: Vec::new(),
-            _watch: cx.observe(&seat, |_, _, cx| cx.notify()),
+            _watch: [
+                cx.observe(&seat, |_, _, cx| cx.notify()),
+                cx.observe_window_draws(window, |root: &mut Root, _, cx| root.drew(cx)),
+            ],
         }
     });
     let root = window.root(cx).unwrap();
@@ -784,13 +793,16 @@ fn widget_commands_run_after_the_tree_mounted(cx: &mut TestAppContext) {
     // the Focus `Ok` and loses the focus silently, so the assertion is on
     // the focus itself, not the reply.
     cx.update(gpui_kit::init);
-    let window = cx.open_window(size(px(400.), px(300.)), |_, cx| {
+    let window = cx.open_window(size(px(400.), px(300.)), |window, cx| {
         let seat = cx.new(|cx| Seat::on(network.clone(), PROGRAM, instance(), cx));
         Root {
             seat: seat.clone(),
             selection_layer: false,
             drawn: Vec::new(),
-            _watch: cx.observe(&seat, |_, _, cx| cx.notify()),
+            _watch: [
+                cx.observe(&seat, |_, _, cx| cx.notify()),
+                cx.observe_window_draws(window, |root: &mut Root, _, cx| root.drew(cx)),
+            ],
         }
     });
     let root = window.root(cx).unwrap();
@@ -1201,7 +1213,10 @@ fn a_view_that_mounts_in_a_covered_window_sends_at_once(cx: &mut TestAppContext)
             seat: seat.clone(),
             selection_layer: false,
             drawn: Vec::new(),
-            _watch: cx.observe(&seat, |_, _, cx| cx.notify()),
+            _watch: [
+                cx.observe(&seat, |_, _, cx| cx.notify()),
+                cx.observe_window_draws(window, |root: &mut Root, _, cx| root.drew(cx)),
+            ],
         }
     });
     let root = window.root(cx).unwrap();
@@ -2340,7 +2355,10 @@ fn placed_by_seats(
             seat: seat.clone(),
             selection_layer: false,
             drawn: Vec::new(),
-            _watch: cx.observe(&seat, |_, _, cx| cx.notify()),
+            _watch: [
+                cx.observe(&seat, |_, _, cx| cx.notify()),
+                cx.observe_window_draws(window, |root: &mut Root, _, cx| root.drew(cx)),
+            ],
         }
     });
     let seat = window

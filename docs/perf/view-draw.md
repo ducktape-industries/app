@@ -11,10 +11,13 @@ under the seat's key once a widget owns the tree. Times are µs.
 What a change draws is an owner, not the tree. Each container a view gives an
 id, each overlay, and each `List` and `UniformList`, is a gpui view of its own
 (`Boundary` in `crates/host/src/render/boundary.rs`), as large as what it
-holds. A change notifies the owner it stands in, gpui marks the owners around
-that one, and those draw; every other keeps its last drawing. So a row that
-changed costs that row and the containers it stands in, each drawn without
-what else it holds, and a motion or a hover inside a row costs the same.
+holds. A change notifies the owner it stands in, and gpui draws and shows that
+one alone, with nothing around it (`vendor/gpui/README.ducktape.md`, A part of
+the window is drawn and shown with nothing around it). Where the change gave it
+another size, the nearest owner that holds all it moved is drawn with it, and
+the others in that one keep their drawing. So an answer that grows on its last
+line costs its row, and one that takes another line costs the list around it
+(`crates/host/src/render/tests/alone.rs`).
 
 - Whether a node is an owner is decided by the node alone (`owns`), never by
   what it holds now. gpui files the state of everything inside a view under
@@ -26,7 +29,12 @@ what else it holds, and a motion or a hover inside a row costs the same.
 - The root, two nodes at one path, and what an open layer holds (a sheet, a
   deferred menu, an anchored card, an overlay's second child) are no owners:
   their layer is drawn whole with the owner that places it, in each drawing of
-  the tree.
+  the tree. What places something in a layer that another gpui view draws is
+  drawn in the same frame as that view (`Window::drawn_in`).
+- A node that goes on moving (`moving::goes_on`: one that repeats, or follows a
+  voice) is an owner wherever it stands, in an open layer too, with an id or
+  without one: it draws thirty times a second, and nothing else with it. What it
+  recolours in the nodes it holds is `Recoloured`, handed down with `Inherited`.
 - What an owner takes from around it is `Inherited`: that nothing in it may be
   selected, that something around it is faded, its place among its rows where a
   reader is told of one, and the size a held resize gives it. When one of them
@@ -36,10 +44,12 @@ what else it holds, and a motion or a hover inside a row costs the same.
   (`find_title_row`), the pane's box changing under a node whose place eases
   (`touch_what_slides`), a name taking another node's motion to a path
   (`owners_below`). A scroller moves by more hands than one (a wheel, a finger,
-  its bar, a row it is asked to show), and each of them draws the tree, so the
-  tree tells the owners of what follows a scroller (`Follows::scroll`) as it
-  starts that drawing: those whose share of the pose has changed, and the
-  owners around them, which the walk has to pass (`settle`, `touch_down_to`).
+  its bar, a row it is asked to show), and each of them draws some of the tree.
+  What the tree does once in a frame that draws any of it is `ViewTree::passes`,
+  run by the first of it to be drawn, so there the tree tells the owners of what
+  follows a scroller whose share of the pose has changed (`Follows::scroll`,
+  `settle`), and the shell that floats its controls over the title row
+  (`tell_of_title_row`).
 - State the tree keeps for a node (its links, claims, pictures, motions) is
   held by the drawing of the owner it stands in (`Owned`), so a row that
   scrolled away leaves none behind, and one that was kept keeps its own. What
@@ -116,14 +126,14 @@ that is told to draw everything anew.
 
 A draw the cache answers runs no render and no pass, so a reader derives
 `misses` as `renders` and `hits` as `draws − renders`. A miss draws the tree's
-root and the owners that moved, which `owners` counts. When gpui reuses a
+root and the owners that moved, which `owners` counts. A change that an owner
+holds is neither a draw nor a render: `owners` alone counts it. When gpui reuses a
 cached view's drawing is the rule in `vendor/gpui/README.ducktape.md`; a
 `window.refresh()` renders every cached view in its window again. The keys
 moving, the window coming to the front and a press do not refresh.
 
-A seated view at rest is drawn by its window every frame, but its tree
-renders again only for a tick that changed it: at rest `renders ≤ ticks +
-2`. `an_idle_view_renders_no_more_than_it_ticks`
+A seated view's tree renders again only for a tick that changed it, however
+often its window draws: at rest `renders ≤ ticks + 2`. `an_idle_view_renders_no_more_than_it_ticks`
 (`crates/host/src/runtime/seat/entity_tests.rs`),
 `a_desk_redraw_with_nothing_changed_renders_no_view_tree`
 (`src/shell/panes_tests.rs`) and `an_unchanged_view_tree_is_not_drawn_again`
@@ -154,7 +164,8 @@ whole tree:
   and a canvas's commands, and a copy of what was kept.
 
 A view's deferred content and a tooltip are prepainted and painted later in
-the frame, in neither sample.
+the frame, in neither sample. Nor is an owner drawn alone, whose passes the
+`Layer` is not in.
 
 ## Floating fields
 
@@ -165,10 +176,13 @@ touch shell with it. A tree cached any other way lets no field float, and
 every letter typed in it renders the whole tree, the frames inside it
 included. A focused field with no menu, modal, sheet, tip or fade over it,
 and no node flying over the pane (`Moves::above`), leaves its pixels out of
-the tree and draws them over its slot each frame, so typing and the caret
-draw the field alone while the cached tree hits. Its keys, focus and a11y stay
+the tree and draws them over its slot, as a part of its own (`gpui_kit::part`),
+so a letter typed and the caret draw and show the field alone, and neither the
+tree nor the shell around it is drawn
+(`a_letter_typed_shows_its_field_and_no_more`,
+`crates/host/src/render/tests/alone.rs`). Its keys, focus and a11y stay
 at its slot in the tree. A change in the field's row count draws the owner it
-stands in and those around it, and so does the field sinking back. Whether anything is over the fields is known before the
+stands in and what its height moves, and so does the field sinking back. Whether anything is over the fields is known before the
 tree is drawn, and an owner that holds a field draws again when that changes.
 `a_letter_typed_in_a_programs_field_redraws_the_field_and_not_its_tree`
 (`crates/phone/src/shell/tests/typing.rs`) and
@@ -184,7 +198,7 @@ again, and its nodes keep their ids and places
 `crates/host/src/render/tests/redraw.rs`). The nodes of a row out of sight are
 told where the scroll has them now, though the row is not drawn
 (`a_reader_is_told_where_each_row_is_after_a_scroll`).
-A window with a11y on still builds its accessibility tree on every draw,
-which `/perf` reports as `a11y_on`. The app has no call that turns a11y
-back off, so a measurement that must not carry the door's draws uses the
+A window with a11y on (`a11y_on` in `/perf`) still builds its accessibility
+tree on every draw of the whole window; a part drawn alone tells its own nodes
+and no other. The app has no call that turns a11y back off, so a measurement that must not carry the door's draws uses the
 press that reads nothing ([README.md](README.md#the-door)).

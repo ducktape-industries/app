@@ -226,7 +226,8 @@ impl Chrome {
                 .child(letter_of(&network.name));
             return network_mark(&network.mark, px(TILE), initial);
         }
-        let mark = worn(network, ink).into_any_element();
+        let (its_network, its_ink) = (network.clone(), *ink);
+        let mark = move || worn(&its_network, &its_ink).into_any_element();
         let mark = breathing(mark, tile.reached_for && drawn.motion, window, cx);
         (div().relative().top(px(-hop)))
             .child(mark)

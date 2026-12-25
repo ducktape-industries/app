@@ -14,10 +14,10 @@ use gpui::{
     A11yCallbacks, AnyWindowHandle, Bounds, Capslock, Decorations, DevicePixels,
     DispatchEventResult, FrameRequestSource, GpuSpecs, KeptKey, KeyDownEvent, Modifiers,
     MouseButton, Pixels, PlatformAtlas, PlatformDisplay, PlatformInput, PlatformInputHandler,
-    PlatformWindow, Point, PromptButton, PromptLevel, RequestFrameOptions, ResizeEdge, Scene, Size,
-    TextInputConfiguration, TextInputStateChange, WindowAppearance, WindowBackgroundAppearance,
-    WindowBounds, WindowControlArea, WindowControls, WindowDecorations, WindowInsets, WindowParams,
-    WindowVisibility, px,
+    PlatformWindow, Point, PromptButton, PromptLevel, RequestFrameOptions, ResizeEdge,
+    ScaledPixels, Scene, Size, TextInputConfiguration, TextInputStateChange, WindowAppearance,
+    WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowControls, WindowDecorations,
+    WindowInsets, WindowParams, WindowVisibility, px,
 };
 use gpui_renderer_wgpu::{WgpuContext, WgpuRenderer, WgpuSurfaceConfig, wgpu};
 use wasm_bindgen::prelude::*;
@@ -1036,6 +1036,12 @@ impl PlatformWindow for WebWindow {
 
     fn on_appearance_changed(&self, callback: Box<dyn FnMut()>) {
         self.inner.callbacks.borrow_mut().appearance_changed = Some(callback);
+    }
+
+    fn draw_changed(&self, scene: &Scene, changed: &[Bounds<ScaledPixels>]) -> bool {
+        let is_resized = self.inner.pending_physical_size.get().is_some();
+        let mut state = self.inner.state.borrow_mut();
+        !is_resized && state.renderer.draw_changed(scene, changed)
     }
 
     fn draw(&self, scene: &Scene) {

@@ -1,11 +1,9 @@
 //! The light a node's motion has go over the words it holds (`wire::Light`, view-wire's README,
-//! Movement): the words are painted once, in upright slices, and the scene plays each slice from
-//! the words' rest to whole and back as the light passes it, with nothing rendered or laid out.
+//! Movement): a part over the words paints them in upright slices, each the nearer to whole the
+//! nearer the light is, and is drawn again as the light goes, with nothing laid out.
 use super::*;
-use crate::render::moving::rounds;
-use gpui_kit::{ContentMask, PaintMotion, PaintPose, TransformationMatrix};
-use std::rc::Rc;
-use std::time::Duration;
+use crate::render::moving::along;
+use gpui_kit::{ContentMask, canvas, part};
 
 #[cfg(test)]
 mod tests;
@@ -26,6 +24,30 @@ impl Lighting {
             light: repeat.light.clone()?,
             timing: repeat.timing.clone(),
         })
+    }
+}
+
+impl Lighting {
+    fn paints(&self, words: &TextLayout, over: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+        let (t, moves) = along(&self.timing, false, window);
+        window.moves(over, moves);
+        let long = f32::from(over.size.width);
+        let middle_at = (long + 2. * self.light.reach) * t - self.light.reach;
+        let spill = f32::from(words.line_height());
+        let shown = window.content_mask().bounds;
+        let slices = slices(over, shown, spill, window.scale_factor());
+        window.paint_layer(|window| {
+            for (slice, middle) in slices {
+                let shows = brightness(&self.light, middle - middle_at);
+                window.with_element_opacity(Some(shows), |window| {
+                    let mask = ContentMask { bounds: slice };
+                    window.with_content_mask(Some(mask), |window| {
+                        (words.paint_foreground(window, cx))
+                            .expect("words are laid out before they are painted")
+                    })
+                });
+            }
+        });
     }
 }
 
@@ -101,31 +123,11 @@ impl Lit {
         let lines = geometry.bounds(0..usize::MAX);
         lines.reduce(|over, line| over.union(&line))
     }
-
-    fn plays(&self, slice: Bounds<Pixels>, middle: f32, long: f32, scale: f32) -> PaintMotion {
-        let Lighting { light, timing } = self.lighting.clone();
-        let (round, ease) = rounds(&timing, false);
-        PaintMotion {
-            round,
-            delay: Duration::from_millis(u64::from(timing.delay_ms)),
-            essential: false,
-            within: slice.scale(scale),
-            pose: Rc::new(move |t| {
-                let at = (long + 2. * light.reach) * ease(t) - light.reach;
-                PaintPose {
-                    transformation: TransformationMatrix::unit(),
-                    opacity: brightness(&light, middle - at),
-                    colors: Default::default(),
-                    tile: None,
-                }
-            }),
-        }
-    }
 }
 
 impl Element for Lit {
     type RequestLayoutState = ();
-    type PrepaintState = ();
+    type PrepaintState = Option<AnyElement>;
 
     fn id(&self) -> Option<ElementId> {
         None
@@ -153,8 +155,20 @@ impl Element for Lit {
         _: &mut (),
         window: &mut Window,
         cx: &mut App,
-    ) {
+    ) -> Option<AnyElement> {
         self.words.prepaint(window, cx);
+        let over = self.over(window).filter(|_| !cx.reduce_motion())?;
+        let (words, lighting) = (self.layout.clone(), self.lighting.clone());
+        let mut lit = part(move |_, _| {
+            let (words, lighting) = (words.clone(), lighting.clone());
+            let paint = move |over: Bounds<Pixels>, (), window: &mut Window, cx: &mut App| {
+                lighting.paints(&words, over, window, cx)
+            };
+            canvas(|_, _, _| (), paint).size_full()
+        })
+        .into_any_element();
+        lit.prepaint_as_root(over.origin, over.size.into(), window, cx);
+        Some(lit)
     }
 
     fn paint(
@@ -163,30 +177,13 @@ impl Element for Lit {
         _: Option<&InspectorElementId>,
         _: Bounds<Pixels>,
         _: &mut (),
-        _: &mut (),
+        lit: &mut Option<AnyElement>,
         window: &mut Window,
         cx: &mut App,
     ) {
-        let still = cx.reduce_motion();
-        let Some(over) = self.over(window).filter(|_| !still) else {
-            self.words.paint(window, cx);
-            return;
-        };
-        let scale = window.scale_factor();
-        let long = f32::from(over.size.width);
-        let spill = f32::from(self.layout.line_height());
-        let slices = slices(over, window.content_mask().bounds, spill, scale);
-        window.paint_layer(|window| {
-            for (slice, middle) in slices {
-                let plays = self.plays(slice, middle, long, scale);
-                window.with_motion(plays, cx, |window, cx| {
-                    let mask = ContentMask { bounds: slice };
-                    window.with_content_mask(Some(mask), |window| {
-                        (self.layout.paint_foreground(window, cx))
-                            .expect("words are laid out before they are painted")
-                    })
-                });
-            }
-        });
+        match lit {
+            Some(lit) => lit.paint(window, cx),
+            None => self.words.paint(window, cx),
+        }
     }
 }

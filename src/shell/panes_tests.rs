@@ -2070,15 +2070,7 @@ fn bare_desk(app: &Entities, view: &Entity<WindowRoot>, native: &mut VisualTestC
     assert_eq!(panes(native, view).0, 0, "the desk is bare");
 }
 
-/// A frame as the platform delivers one, a figure's tick after the last:
-/// the timers that came due run, whatever they dirtied draws, then the
-/// next-frame callbacks.
-fn tick_frame(native: &mut VisualTestContext) {
-    ducktape_host::frames::deliver(
-        native,
-        std::time::Duration::from_secs(1) / super::figure::FPS as u32,
-    );
-}
+const WHILE: std::time::Duration = std::time::Duration::from_millis(400);
 
 #[gpui_kit::test]
 fn an_empty_pane_stops_its_figure_when_motion_goes_off_without_a_frame_loop(
@@ -2091,9 +2083,7 @@ fn an_empty_pane_stops_its_figure_when_motion_goes_off_without_a_frame_loop(
     set_motion(&app, true, &mut native);
     bare_desk(&app, &view, &mut native);
     let drawn = window_count(key, "renders.figure");
-    for _ in 0..10 {
-        tick_frame(&mut native);
-    }
+    ducktape_host::frames::deliver(&mut native, WHILE);
     assert!(
         window_count(key, "renders.figure") >= drawn + 10,
         "with motion on the figure tumbles"
@@ -2102,9 +2092,7 @@ fn an_empty_pane_stops_its_figure_when_motion_goes_off_without_a_frame_loop(
     // the frame that shows it still is the one the switch draws
     set_motion(&app, false, &mut native);
     let drawn = window_count(key, "renders.figure");
-    for _ in 0..super::figure::FPS {
-        tick_frame(&mut native);
-    }
+    ducktape_host::frames::deliver(&mut native, WHILE);
     assert_eq!(
         window_count(key, "renders.figure"),
         drawn,
@@ -2112,18 +2100,13 @@ fn an_empty_pane_stops_its_figure_when_motion_goes_off_without_a_frame_loop(
     );
 
     set_motion(&app, true, &mut native);
-    for _ in 0..10 {
-        tick_frame(&mut native);
-    }
+    ducktape_host::frames::deliver(&mut native, WHILE);
     assert!(
         window_count(key, "renders.figure") >= drawn + 10,
         "switched on again, the figure stayed still"
     );
 }
 
-/// The bar's breath plays in the scene and the bare desk's figure draws 30
-/// frames a second: over a second the window draws at the figure's 30
-/// instants and never for the breath.
 #[gpui_kit::test]
 fn the_window_draws_for_the_figure_and_not_the_breath(cx: &mut TestAppContext) {
     let _on = crate::perf::on_for_test();
@@ -2144,17 +2127,12 @@ fn the_window_draws_for_the_figure_and_not_the_breath(cx: &mut TestAppContext) {
     let interval = native
         .update(|window, cx| window.refresh_interval(cx))
         .unwrap();
-    let (mut drawn, mut instants) = (window_count(key, "renders"), 0);
+    let drawn = window_count(key, "renders");
     for _ in 0..std::time::Duration::from_secs(1).as_nanos() / interval.as_nanos() {
         ducktape_host::frames::deliver(&mut native, interval);
-        let now = window_count(key, "renders");
-        instants += u64::from(now > drawn);
-        drawn = now;
     }
-    assert!(
-        window_count(key, "renders.figure") >= figure + 29,
-        "the figure moved"
-    );
+    let instants = window_count(key, "renders.figure") - figure;
+    assert_eq!(window_count(key, "renders"), drawn, "the window drew");
     assert_eq!(
         cached.map(at_rest),
         still,
@@ -2162,7 +2140,7 @@ fn the_window_draws_for_the_figure_and_not_the_breath(cx: &mut TestAppContext) {
     );
     assert!(
         (29..=31).contains(&instants),
-        "the figure draws at 30 instants a second and the breath at none: {instants}"
+        "the figure draws at 30 instants a second: {instants}"
     );
 }
 

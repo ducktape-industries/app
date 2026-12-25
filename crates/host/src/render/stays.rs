@@ -414,6 +414,7 @@ impl ViewTree {
                 .flat_map(Rising::paths),
         );
         self.touch_all(&rows, cx);
+        cx.notify();
     }
 
     /// Where the title row that rises stands, between two pages where one moves over the other, or
