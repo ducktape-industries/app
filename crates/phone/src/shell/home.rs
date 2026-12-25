@@ -1184,6 +1184,7 @@ fn notice_face(
         .children((!body.is_empty()).then(|| {
             look::text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
                 .line_clamp(2)
+                .text_ellipsis()
                 .child(body)
         }));
     div()
