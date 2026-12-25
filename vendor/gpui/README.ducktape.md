@@ -153,39 +153,59 @@ Published sources and the Apache-2.0 license retained.
   rule holds for every cached view (`window/reuse.rs`): it draws again when it was marked, or a view in
   it that is not drawn alone (A part of the window is drawn and shown with nothing around it), or when what it took from around it moved (its bounds, content mask, text style, rem size,
   opacity, transform, or the hitbox of a group it asked for, also where there was none) otherwise than
-  by a scroll that keeps it out of sight, and is taken whole from the last frame if not, whatever its
-  parent did.
+  by a scroll that nothing in it has to be drawn for, and is taken whole from the last frame if not,
+  whatever its parent did.
   - Its records are kept as ranges from the start of the cached view around it (`Around::Window`,
     `View`, `Deferred`), so a view replayed whole carries those in it with nothing to move. One found
     under another view than last frame draws. A deferred element has no identity of its own from frame
     to frame, so each drawing of one has a number (`DeferredId`), which it keeps while it is taken
     whole. What lies in it names the drawing it was in, and is found by where the last frame put that
     one.
-  - A view that a scroll moved draws while any of it can be seen, and once more as it leaves sight.
-    That last drawing then stands however far a scroll takes it (`LastDrawing::scrolls_unseen_to`):
-    it was made out of sight, so every place its records tell is one that nobody sees or points at,
-    on the side it left by, and what it holds (element state, focus, tab stops, listeners) stays. It
-    is not a replay at another place: nothing recorded moves, and the view draws again before any of
-    it is seen. It needs that only a scroll moved it (`Window::laid_at` answers the same), that all
-    else it takes from around it stood (a group's hitbox aside, as nobody sees what that changes),
-    that nothing transforms it, that nothing outside it goes by its place, and that neither where it
-    was drawn nor where it is now, nor the box around both, touches the content mask. The box is what
+  - A view that a scroll alone moved (`LastDrawing::scrolls_to`) is taken whole where it is now, as
+    long as nobody could tell it from one drawn there. That it was a scroll alone needs that
+    `Window::laid_at` answers the same, that all else it takes from around it stood, and that nothing
+    transforms it. Then there are two cases, and a view that is in neither draws. Both go by the box
     the view reaches: its own bounds and those of every element and hitbox in it, also of one with no
     area, which may ask as it draws whether it is in sight, and all it painted, what was clipped away
     too, and each letter a line did not paint as it stood outside the content mask
     (`Window::reaches_unpainted`).
+    - Nothing of it is in sight (`is_unseen`): not where it was drawn, not where it is now, nor
+      between them. It was made out of sight, so every place its records tell is one that nobody sees
+      or points at, on the side it left by. A group's hitbox may be another, as nobody sees what that
+      changes. So a view draws once more as it leaves sight, and before any of it comes back.
+    - All of it is in sight (`is_whole_in_sight`), where the last frame had it and where it is now,
+      along each way it was scrolled. What clips it from outside took nothing from what it painted,
+      so what it painted, with the clips in it, and its hitboxes are moved by the distance
+      (`Primitive::moved`, `Hitbox::moved`). A clip in the view goes with it, and the one around it
+      stands, so what goes by a clip after the frame asks for it (`Window::hitbox_clip`). Its listeners are not: they hold the places they were
+      drawn at. So it is not taken while the pointer is on the place it was drawn at or on the one it
+      has now, and before a pointer event is told to anyone, each moved view that the pointer comes to
+      so is drawn where it stands (`Window::draw_moved_at_pointer`). What it holds (element state,
+      focus, tab stops) stays in both cases.
+  - Each element says whether it may be moved so (`Element::moves_along`). `false` is the default,
+    since a wrong `true` shows a thing where it is not and a wrong `false` costs a drawing: an element
+    that hands a place it was given to something that uses it after that frame stays, and the view
+    around it draws on each scroll that has it in sight. gpui's boxes, words, pictures, drawings,
+    animations and parts answer `true`, its lists and what floats do not, and a canvas answers what its
+    maker says (`Canvas::moving_along`).
   - What goes by the place of a view from outside it has to follow each scroll, so the view draws on
-    each: when it deferred an element, which is painted over what clips the view; when it registered an
-    input handler, which the platform asks where the words are; and when an element in it called
-    `Window::draw_on_each_scroll`, as the slot of the host's floating field does.
+    each, seen or not: when it deferred an element, which is painted over what clips the view; when it
+    registered an input handler, which the platform asks where the words are; and when an element in it
+    called `Window::draw_on_each_scroll`, as the slot of the host's floating field does. One that asked
+    for a tooltip draws while it is in sight.
+  - What goes by the places of many views at once has all of them drawn where they stand for as long as
+    it lasts: an active drag and a captured pointer, which gpui knows of itself, and what
+    `Window::draw_in_place_while` was told of, as gpui-base's text selection does. It is asked once a
+    draw, before any view is drawn, so no view comes to read what it asks.
   - What keeps where an element was drawn and reads it after that frame asks where it stands now:
-    `Window::drawn_bounds` as it draws, `DrawnBounds::now` when it is read. Each view's node in the
+    `Window::drawn_bounds` as it draws, `DrawnBounds::now` when it is read, and `Window::was_scrolled`
+    for where the last frame had a view as the next one draws. Each view's node in the
     dispatch tree says how far scrolls have taken the view since its drawing, and is told on when the
     view is taken with one around it. The accessibility nodes are moved by the same distance. In gpui
     itself a click by a key, and the start of a drag, whose press may have been scrolled away since,
-    ask so. A listener called for a pointer over its element need not, as the element is in sight, nor
-    `on_drag_move`: each move of a drag refreshes the window, so it tells a place left behind at most
-    in the one move after a scroll. gpui-base's reveal on Tab (`reveal_tab_focus.rs`) goes by the
+    ask so. A listener called for a pointer over its element need not, as the pointer meets a view only
+    where it was drawn, nor `on_drag_move`, as a drag moves none. gpui-base's reveal on Tab
+    (`reveal_tab_focus.rs`) goes by the
     place of the control and of each scroller around it as they were drawn. No list of the host's
     hears it, and the test of a Tab below fails if one comes to and goes to the wrong place.
   - `Entity::retained` and `AnyView::retained` are `cached` for a view whose size is its content's
@@ -240,9 +260,13 @@ Published sources and the Apache-2.0 license retained.
 
   Files: `src/view.rs`, `src/window.rs`, `src/window/reuse.rs`, `src/window/a11y.rs`,
   `src/window/a11y/debug.rs`, `src/scene.rs`, `src/element.rs`, `src/taffy.rs`, `src/taffy/kept.rs`,
-  `src/elements/div.rs`, `src/elements/text.rs`, `src/key_dispatch.rs`, `src/text_system/line.rs`,
+  `src/elements/div.rs`, `src/elements/text.rs`, `src/elements/canvas.rs`, `src/elements/svg.rs`,
+  `src/elements/img.rs`, `src/elements/image_cache.rs`, `src/elements/animation.rs`,
+  `src/elements/part.rs`, `src/key_dispatch.rs`, `src/text_system/line.rs`,
   `src/text_system/line_layout.rs`.
-  Tests: `crates/host/src/render/tests/out_of_sight.rs`:
+  Tests: `what_is_painted_turned_is_turned_the_same_where_a_scroll_takes_it`;
+  `crates/host/src/render/tests/out_of_sight.rs`:
+  `a_scroll_draws_the_rows_it_takes_over_an_edge_and_the_one_under_the_pointer`,
   `a_tab_to_a_row_out_of_sight_moves_the_list_to_it_or_not_at_all`,
   `the_row_that_is_typed_into_goes_with_each_scroll`,
   `a_press_that_no_pointer_made_tells_where_the_button_is_now`;
@@ -275,6 +299,13 @@ Published sources and the Apache-2.0 license retained.
   `the_accessibility_tree_holds_a_view_that_was_reused`,
   `a_reader_presses_what_was_drawn_alone`,
   `a_view_out_of_sight_draws_as_it_leaves_and_once_any_of_it_is_seen`,
+  `a_view_in_sight_draws_only_as_an_edge_cuts_it_or_the_pointer_is_on_it`,
+  `what_a_scroll_moved_in_sight_is_as_it_is_drawn_there`,
+  `a_view_goes_along_with_a_scroll_after_what_it_holds_was_drawn_alone`,
+  `a_moved_view_is_drawn_where_it_stands_before_the_pointer_meets_it`,
+  `a_drag_is_told_where_a_scroll_has_each_view`,
+  `a_view_in_sight_draws_on_each_scroll_while_a_place_in_it_is_gone_by`,
+  `a_moved_view_that_changes_is_drawn_alone_where_it_stands`,
   `a_view_out_of_sight_draws_when_more_than_a_scroll_moved_it`,
   `a_view_out_of_sight_draws_while_a_hitbox_of_it_is_in_sight`,
   `a_view_out_of_sight_draws_while_letters_that_hang_out_of_it_are_in_sight`,

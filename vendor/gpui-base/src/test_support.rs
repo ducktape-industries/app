@@ -3,14 +3,14 @@
 //! Native accessibility properties are read automatically. Applications register
 //! identified GPUI elements with `.test_support()`, without supplying test-only state.
 use gpui::{
-    App, Bounds, Element, ElementId, FocusHandle, GlobalElementId, Hitbox, ImageSource,
-    InspectorElementId, InteractiveElement, LayoutId, Pixels, SharedString, SharedUri, Visibility,
-    Window, px,
+    App, Bounds, DrawnBounds, Element, ElementId, FocusHandle, GlobalElementId, Hitbox,
+    ImageSource, InspectorElementId, InteractiveElement, LayoutId, Pixels, SharedString, SharedUri,
+    Visibility, Window, px,
 };
 use image::{Frame, RgbaImage};
 use smallvec::SmallVec;
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::HashMap,
     fmt,
     rc::{Rc, Weak},
@@ -197,6 +197,7 @@ pub struct Registration {
     window: WindowKey,
     global_id: GlobalElementId,
     facts: RefCell<ElementSnapshot>,
+    drawn: Cell<DrawnBounds>,
     semantic_owner: RefCell<Option<GlobalElementId>>,
 }
 impl Drop for Registration {
@@ -215,14 +216,23 @@ impl Drop for Registration {
 }
 
 impl Registration {
+    /// What was painted last, where a scroll has it now.
+    fn facts(&self, window: &Window) -> ElementSnapshot {
+        ElementSnapshot {
+            bounds: self.drawn.get().now(window),
+            ..self.facts.borrow().clone()
+        }
+    }
+
     fn snapshot(
         &self,
         entries: &HashMap<GlobalElementId, Weak<Registration>>,
+        window: &Window,
     ) -> Result<ElementSnapshot, String> {
-        let facts = self.facts.borrow();
+        let facts = self.facts(window);
         let owner = self.semantic_owner.borrow();
         let Some(owner_id) = owner.as_ref() else {
-            return Ok(facts.clone());
+            return Ok(facts);
         };
         let owner = entries
             .get(owner_id)
@@ -232,7 +242,7 @@ impl Registration {
         // Identity and pointer targeting belong to the frame; semantic facts
         // belong only to the explicitly named native editor.
         Ok(ElementSnapshot {
-            path: facts.path.clone(),
+            path: facts.path,
             bounds: facts.bounds,
             visible: facts.visible,
             role: semantics.role,
@@ -360,7 +370,7 @@ pub fn try_find_all(
                     && entry.global_id.starts_with(scope)
                     && entry.global_id.last() == Some(id)
             })
-            .map(|entry| entry.snapshot(entries))
+            .map(|entry| entry.snapshot(entries, window))
             .collect::<Result<Vec<_>, _>>()
     })?;
     matches.sort_unstable_by_key(|entry| (entry.bounds.origin.y, entry.bounds.origin.x));
@@ -377,7 +387,7 @@ pub fn snapshots(window: &Window) -> Vec<ElementSnapshot> {
                 entries
                     .values()
                     .filter_map(Weak::upgrade)
-                    .map(|entry| entry.facts.borrow().clone())
+                    .map(|entry| entry.facts(window))
                     .collect()
             })
             .unwrap_or_default()
@@ -496,6 +506,9 @@ impl<E: Element<PrepaintState = Option<Hitbox>> + InteractiveElement> Element fo
     fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
         self.inner.source_location()
     }
+    fn moves_along(&self) -> bool {
+        self.inner.moves_along()
+    }
     fn request_layout(
         &mut self,
         id: Option<&GlobalElementId>,
@@ -514,6 +527,7 @@ impl<E: Element<PrepaintState = Option<Hitbox>> + InteractiveElement> Element fo
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
+        let drawn = window.drawn_bounds(bounds);
         let global_id = id.expect("observed elements have an ID");
         let role = self.inner.a11y_role();
         let mut node = gpui::accesskit::Node::new(role.unwrap_or(gpui::Role::Unknown));
@@ -551,10 +565,12 @@ impl<E: Element<PrepaintState = Option<Hitbox>> + InteractiveElement> Element fo
                         window: window_key(window),
                         global_id: global_id.clone(),
                         facts: RefCell::new(facts.clone()),
+                        drawn: Cell::new(drawn),
                         semantic_owner: RefCell::new(None),
                     })
                 });
                 *registration.facts.borrow_mut() = facts;
+                registration.drawn.set(drawn);
                 let owner_changed = registration
                     .semantic_owner
                     .borrow()
@@ -691,6 +707,9 @@ impl<E: Element> Element for ObservedText<E> {
     }
     fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
         self.inner.source_location()
+    }
+    fn moves_along(&self) -> bool {
+        self.inner.moves_along()
     }
     fn request_layout(
         &mut self,

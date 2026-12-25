@@ -379,6 +379,10 @@ impl Element for SvgGlyph {
         None
     }
 
+    fn moves_along(&self) -> bool {
+        true
+    }
+
     fn request_layout(
         &mut self,
         _: Option<&GlobalElementId>,
@@ -490,6 +494,10 @@ impl Element for SvgPaintGuard {
 
     fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
         None
+    }
+
+    fn moves_along(&self) -> bool {
+        true
     }
 
     fn request_layout(

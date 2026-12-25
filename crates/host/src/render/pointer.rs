@@ -4,9 +4,9 @@
 use super::boundary::Order;
 use super::*;
 use gpui_kit::{
-    DispatchPhase, EntityId, Global, Hitbox, HitboxBehavior, InputEvent as _, LongPressEvent,
-    MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, ScrollDelta,
-    ScrollEvent, TextLayout, TouchPhase, WeakEntity, WindowId,
+    DispatchPhase, DrawnBounds, EntityId, Global, Hitbox, HitboxBehavior, InputEvent as _,
+    LongPressEvent, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent,
+    ScrollDelta, ScrollEvent, TextLayout, TouchPhase, WeakEntity, WindowId,
 };
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -201,6 +201,7 @@ pub(super) struct Participant {
     scope: Option<ScopeKey>,
     order: Order,
     hitbox: Hitbox,
+    at: DrawnBounds,
     text: SharedString,
     layout: TextLayout,
     view: EntityId,
@@ -286,7 +287,7 @@ impl Router {
                 }
             }
             Input::Move(event) => {
-                let effects = self.moved(event);
+                let effects = self.moved(event, window);
                 Effects {
                     tip: self.hovered(window),
                     ..effects
@@ -294,7 +295,7 @@ impl Router {
             }
             Input::Release => self.release(),
             Input::Wheel => self.wheeled(),
-            Input::Frame => self.frame(),
+            Input::Frame => self.frame(window),
             Input::Exit => Effects {
                 tip: self.left_window(),
                 ..Effects::default()
@@ -385,7 +386,7 @@ impl Router {
             return self.views_painted_otherwise_than(&before);
         };
         let rows = self.rows(&scope);
-        let cursor = spot_at(clamp(event.position, bounds), &rows);
+        let cursor = spot_at(clamp(event.position, bounds), &rows, window);
         self.selection = match (event.click_count, cursor, on_text) {
             (1, Some(cursor), _) => {
                 let anchor = before
@@ -419,7 +420,7 @@ impl Router {
         }
     }
 
-    fn moved(&mut self, event: &MouseMoveEvent) -> Effects {
+    fn moved(&mut self, event: &MouseMoveEvent, window: &Window) -> Effects {
         if self.gesture == Gesture::Idle {
             return Effects::default();
         }
@@ -430,10 +431,10 @@ impl Router {
             at: event.position,
             moved: true,
         };
-        self.follow(event.position)
+        self.follow(event.position, window)
     }
 
-    fn follow(&mut self, at: Point<Pixels>) -> Effects {
+    fn follow(&mut self, at: Point<Pixels>, window: &Window) -> Effects {
         let before = self.selection.clone();
         let Some(selection) = before.clone() else {
             return Effects::default();
@@ -443,7 +444,7 @@ impl Router {
         };
         let rows = self.rows(&selection.scope);
         let inside = clamp(at, bounds);
-        if let Some(cursor) = spot_at(inside, &rows) {
+        if let Some(cursor) = spot_at(inside, &rows, window) {
             self.selection = Some(Selection {
                 cursor,
                 ..selection
@@ -474,10 +475,10 @@ impl Router {
         }
     }
 
-    fn frame(&mut self) -> Effects {
+    fn frame(&mut self, window: &Window) -> Effects {
         self.armed = false;
         match self.gesture {
-            Gesture::Selecting { at, .. } => self.follow(at),
+            Gesture::Selecting { at, .. } => self.follow(at, window),
             Gesture::Idle => Effects::default(),
         }
     }
@@ -715,7 +716,7 @@ fn clamp(at: Point<Pixels>, bounds: Bounds<Pixels>) -> Point<Pixels> {
     at.clamp(&bounds.origin, &bounds.bottom_right())
 }
 
-fn spot_at(at: Point<Pixels>, rows: &Rows) -> Option<Spot> {
+fn spot_at(at: Point<Pixels>, rows: &Rows, window: &Window) -> Option<Spot> {
     let spot = |row: &Participant, index| Spot {
         id: row.id,
         order: row.order.now(),
@@ -723,20 +724,19 @@ fn spot_at(at: Point<Pixels>, rows: &Rows) -> Option<Spot> {
     };
     if let Some(row) = rows
         .iter()
-        .find(|row| row.borrow().hitbox.bounds.contains(&at))
+        .find(|row| row.borrow().at.now(window).contains(&at))
     {
         let row = row.borrow();
+        let at = at - row.at.scrolled(window);
         return Some(spot(&row, caret(&row.text, &row.layout, at)));
     }
-    let above = rows
-        .iter()
-        .rev()
-        .find(|row| row.borrow().hitbox.bounds.top() <= at.y);
+    let top = |row: &Rc<RefCell<Participant>>| row.borrow().at.now(window).top();
+    let above = rows.iter().rev().find(|row| top(row) <= at.y);
     match above {
         None => rows.first().map(|row| spot(&row.borrow(), 0)),
         Some(row) => {
             let row = row.borrow();
-            let bounds = row.hitbox.bounds;
+            let bounds = row.at.now(window);
             let before = at.y < bounds.bottom() && at.x < bounds.left();
             Some(spot(&row, if before { 0 } else { row.text.len() }))
         }
@@ -983,11 +983,13 @@ pub(super) fn register(
     let router = router(window, cx).filter(|router| router.borrow().selects)?;
     let scope = Scopes::around(window).0.pop();
     let view = window.current_view();
+    let at = window.drawn_bounds(hitbox.bounds);
     let made = || Participant {
         id: 0,
         scope: scope.clone(),
         order: order.clone(),
         hitbox: hitbox.clone(),
+        at,
         text: text.clone(),
         layout: layout.clone(),
         view,
@@ -1005,6 +1007,7 @@ pub(super) fn register(
     held.order = order.clone();
     held.view = view;
     held.hitbox = hitbox.clone();
+    held.at = at;
     held.text = text.clone();
     held.layout = layout.clone();
     Some(held.id)
@@ -1158,6 +1161,10 @@ impl Element for Marked {
         None
     }
 
+    fn moves_along(&self) -> bool {
+        self.mark != Mark::Scope
+    }
+
     fn request_layout(
         &mut self,
         _: Option<&GlobalElementId>,
@@ -1254,6 +1261,10 @@ impl Element for Tipped {
         None
     }
 
+    fn moves_along(&self) -> bool {
+        true
+    }
+
     fn request_layout(
         &mut self,
         _: Option<&GlobalElementId>,
@@ -1278,7 +1289,8 @@ impl Element for Tipped {
             self.child.prepaint(window, cx);
             return;
         };
-        let begins = window.insert_hitbox(Bounds::default(), HitboxBehavior::Normal);
+        let begins = Bounds::new(bounds.origin, Default::default());
+        let begins = window.insert_hitbox(begins, HitboxBehavior::Normal);
         self.child.prepaint(window, cx);
         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
         let fresh = || TipSource {
@@ -1328,6 +1340,10 @@ impl Element for TipSurface {
     }
     fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
         None
+    }
+
+    fn moves_along(&self) -> bool {
+        true
     }
 
     fn request_layout(

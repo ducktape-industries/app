@@ -5,6 +5,7 @@ use super::redraw::{owners_drawn_since, renders};
 use super::*;
 use crate::render::{Bar, Risen, TitleRoom};
 use gpui_kit::TouchPhase::{Ended, Moved, Started};
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 const WIDTH: f32 = 300.;
@@ -241,12 +242,6 @@ impl Shown {
         seen.top().0 / scale
     }
 
-    fn first_row_is_cut_at(&mut self) -> f32 {
-        let row = self.painted(FIRST_ROW);
-        let scale = self.native.update(|window, _| window.scale_factor());
-        row.content_mask.bounds.top().0 / scale
-    }
-
     fn words_scaled_by(&mut self) -> f32 {
         let words = self.painted(HEADING);
         words.transformation.rotation_scale[0][0]
@@ -314,7 +309,7 @@ fn a_strip_that_stays_covers_what_goes_on_under_it(cx: &mut gpui_kit::TestAppCon
 }
 
 #[gpui_kit::test]
-fn a_scroll_under_what_stays_draws_the_rows_in_sight_and_no_other(
+fn a_scroll_under_what_stays_draws_the_rows_it_cuts_and_none_out_of_sight(
     cx: &mut gpui_kit::TestAppContext,
 ) {
     const ROWS: usize = 60;
@@ -325,18 +320,24 @@ fn a_scroll_under_what_stays_draws_the_rows_in_sight_and_no_other(
         let before = renders(&desk.tree, &desk.native);
         desk.scroll_to(at);
         let drawn = owners_drawn_since(&before, &desk.tree, &desk.native).into_iter();
-        let mut drawn: Vec<_> = drawn.filter(|name| name.starts_with("row-")).collect();
-        let passes = |row: &usize| {
-            let top = first + *row as f32 * ROW;
-            top - at < HEIGHT && top + ROW - was > TITLE + STRIP
-        };
-        let mut passed: Vec<_> = (0..ROWS)
-            .filter(passes)
-            .map(|row| format!("row-{row}"))
-            .collect();
-        drawn.sort();
-        passed.sort();
-        assert_eq!(drawn, passed, "from {was} to {at}");
+        let drawn: BTreeSet<_> = drawn.filter(|name| name.starts_with("row-")).collect();
+        let top = |row: &usize| first + *row as f32 * ROW;
+        let passes = |row: &usize| top(row) - at < HEIGHT && top(row) + ROW - was > TITLE + STRIP;
+        let is_whole =
+            |row: &usize, at: f32| top(row) - at >= TITLE + STRIP && top(row) + ROW - at <= HEIGHT;
+        let is_cut = |row: &usize| !(is_whole(row, was) && is_whole(row, at));
+        let passed: Vec<_> = (0..ROWS).filter(passes).collect();
+        let named = |row: usize| format!("row-{row}");
+        let cut: BTreeSet<_> = (passed.iter().copied().filter(is_cut)).map(named).collect();
+        let passed: BTreeSet<_> = passed.into_iter().map(named).collect();
+        assert!(
+            cut.is_subset(&drawn),
+            "from {was} to {at}: {drawn:?}, not {cut:?}"
+        );
+        assert!(
+            drawn.is_subset(&passed),
+            "from {was} to {at}: {drawn:?}, not {passed:?}"
+        );
         was = at;
     }
     desk.done();
@@ -345,9 +346,11 @@ fn a_scroll_under_what_stays_draws_the_rows_in_sight_and_no_other(
 #[gpui_kit::test]
 fn the_cut_over_the_rows_stands_still_while_the_page_scrolls(cx: &mut gpui_kit::TestAppContext) {
     let mut desk = shown(cx, Some(BAR), list(20, true, None));
-    for at in [0., 12., 28., 90., 130.] {
+    let first = f32::from(BAR.height) + TITLE + NOW + STRIP;
+    for at in [0., 12., 28., 90., 115., 130.] {
         desk.scroll_to(at);
-        assert_eq!(desk.first_row_is_cut_at(), TITLE + STRIP, "at {at}");
+        let seen_from = (first - at).max(TITLE + STRIP);
+        assert_eq!(desk.first_row_seen_from(), seen_from, "at {at}");
     }
     desk.done();
 }

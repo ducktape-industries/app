@@ -128,7 +128,7 @@ fn following(mut node: wire::Node, moves: Option<u32>, ups: Option<u32>) -> wire
     node
 }
 
-fn finger(
+pub(super) fn finger(
     native: &mut gpui_kit::VisualTestContext,
     phase: gpui_kit::TouchPhase,
     at: gpui_kit::Point<gpui_kit::Pixels>,
@@ -146,7 +146,7 @@ fn finger(
     native.run_until_parked();
 }
 
-fn held_past_long_press(
+pub(super) fn held_past_long_press(
     native: &mut gpui_kit::VisualTestContext,
     at: gpui_kit::Point<gpui_kit::Pixels>,
 ) {

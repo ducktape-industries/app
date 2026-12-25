@@ -1,15 +1,16 @@
 //! How a window reuses what a cached view drew in the last frame. A view's records lie at an offset
 //! from those of the view around it, so they stay found when the outer view is taken whole; what the
 //! reuse of a view turns out to have got wrong is drawn again before the frame is shown. The drawing
-//! of a view that can be seen nowhere stands however far a scroll takes it, until it comes in sight.
+//! of a view that a scroll took elsewhere stands there, moved, as long as nothing tells it from one
+//! drawn there: all of it is in sight or nothing is, and what goes by its place is drawn again.
 
 use super::{
     AnyImageCache, ContentMask, Frame, HitTest, HitboxId, PaintIndex, Pixels, PrepaintStateIndex,
     Window, a11y::A11yMark, moves::NextMoves,
 };
 use crate::{
-    App, Bounds, ElementId, EntityId, FocusId, GlobalElementId, GroupHitboxes, LayoutId, Point,
-    ScaledPixels, ScrollTargetId, SharedString, Size, TextStyle, TransformationMatrix, px,
+    App, Bounds, ElementId, EntityId, FocusId, GlobalElementId, GroupHitboxes, IsZero, LayoutId,
+    Point, ScaledPixels, ScrollTargetId, SharedString, Size, TextStyle, TransformationMatrix, px,
     taffy::{KeptLayout, LaidAt, LayingOut},
 };
 use gpui_util::collections::{FxHashMap, FxHashSet};
@@ -74,6 +75,9 @@ pub(super) enum Answer {
 /// What a frame's views were answered.
 pub(super) type Answers = RefCell<FxHashMap<EntityId, FxHashSet<Answer>>>;
 
+/// The views in sight that a scroll took from where they were drawn, with the box each reaches there.
+pub(super) type Moved = FxHashMap<EntityId, Bounds<Pixels>>;
+
 /// What a view's records lie in: their places count from where its own begin.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Around {
@@ -103,6 +107,8 @@ pub(super) struct Reach {
     bounds: Bounds<Pixels>,
     /// Something outside it goes by where it is drawn.
     on_each_scroll: bool,
+    /// Something in it does not move along with it ([`Element::moves_along`]).
+    stays: bool,
 }
 
 #[derive(Clone)]
@@ -130,6 +136,7 @@ pub(crate) struct Painted {
 /// drawn. The groups, image caches, scrollers and what is provided are those between it and the view
 /// around it that keeps its drawing, whose own are its own to keep.
 pub(crate) struct Stands {
+    /// The offset it was last given, where a scroll had it since it was drawn too.
     pub(super) offset: Point<Pixels>,
     pub(super) through: Option<PaintedThrough>,
     pub(super) laid_at: Option<LaidAt>,
@@ -159,6 +166,13 @@ pub(crate) struct LastDrawing {
     reach: Reach,
     /// How far from where it was drawn the last frame had it.
     scrolled: Point<Pixels>,
+}
+
+/// What a view that stands painted in the last frame, and how far from there this one has it.
+pub struct LastPaint {
+    range: Range<PaintIndex>,
+    painted: Painted,
+    moved: Point<Pixels>,
 }
 
 /// Where a view's records began in the last frame, and how far that frame had it from where it was
@@ -210,6 +224,9 @@ pub(crate) struct ViewReuse {
     /// The views whose last drawing cannot be taken, nor that of any view in them.
     pub(super) again: FxHashSet<EntityId>,
     pub(super) redraw: bool,
+    /// Whether each view in sight is drawn where it stands in this draw.
+    in_place: bool,
+    in_place_while: Vec<Rc<dyn Fn(&App) -> bool>>,
     /// The views the next draw is for.
     pub(super) marked: Vec<EntityId>,
     /// The view now drawn with nothing around it drawn.
@@ -239,9 +256,17 @@ impl Drawing {
 }
 
 impl Reach {
+    pub(super) fn of(bounds: Bounds<Pixels>) -> Self {
+        Self {
+            bounds,
+            ..Self::default()
+        }
+    }
+
     pub(super) fn takes_in(&mut self, inner: Self) {
         self.bounds = self.bounds.union(&inner.bounds);
         self.on_each_scroll |= inner.on_each_scroll;
+        self.stays |= inner.stays;
     }
 }
 
@@ -331,23 +356,52 @@ impl PaintIndex {
 }
 
 impl LastDrawing {
-    /// Whether a scroll alone took the view from where it was drawn to where `now` has it, with
-    /// nothing of it in sight there, here or in between. Every place its records tell then stays one
-    /// that nobody sees or points at, on the side of the view it left by. What goes by its place from
-    /// outside it has to follow: what it deferred, which is drawn over all that clips the view, the
-    /// platform, which asks the input handler it registered where its words are, and what
-    /// `Window::draw_on_each_scroll` was called for.
-    fn scrolls_unseen_to(&self, now: &PrepaintInputs) -> bool {
+    /// Whether a scroll alone took the view from where it was drawn to where `now` has it, and
+    /// nothing outside it goes by its place: what it deferred, which is drawn over all that clips
+    /// the view, the platform, which asks the input handler it registered where its words are, or
+    /// what `Window::draw_on_each_scroll` was called for.
+    fn scrolls_to(&self, now: &PrepaintInputs) -> bool {
         let deferred = |index: &PrepaintStateIndex| index.deferred_draws_index;
         let typed_into = |index: &PaintIndex| index.input_handlers_index;
-        let reach = self.reach.bounds;
-        let passed = reach.union(&(reach + (now.at - self.inputs.at)));
         !self.reach.on_each_scroll
             && deferred(&self.prepaint.start) == deferred(&self.prepaint.end)
             && typed_into(&self.paint.start) == typed_into(&self.paint.end)
             && now.around.pose.transformation == TransformationMatrix::unit()
-            && !passed.intersects(&now.around.content_mask.bounds)
             && self.inputs.around == now.around
+    }
+
+    /// The boxes it reaches where it was drawn, where the last frame had it and where `now` has it.
+    fn reaches(&self, now: &PrepaintInputs) -> [Bounds<Pixels>; 3] {
+        let reach = self.reach.bounds;
+        let scrolled = now.at - self.inputs.at;
+        [reach, reach + self.scrolled, reach + scrolled]
+    }
+
+    /// Whether nothing of it is in sight where it was drawn, where `now` has it or in between. Every
+    /// place its records tell then stays one that nobody sees or points at, on the side of the view
+    /// it left by.
+    fn is_unseen(&self, now: &PrepaintInputs) -> bool {
+        let [drawn, _, here] = self.reaches(now);
+        let passed = drawn.union(&here);
+        !passed.intersects(&now.around.content_mask.bounds)
+    }
+
+    /// Whether all of it is in sight, along each way it was scrolled, where the last frame had it and
+    /// where `now` has it. What clips it from outside then took nothing from what it painted, and
+    /// takes nothing here.
+    fn is_whole_in_sight(&self, now: &PrepaintInputs) -> bool {
+        let scrolled = now.at - self.inputs.at;
+        let mask = now.around.content_mask.bounds;
+        let [_, last, here] = self.reaches(now);
+        [last, here].iter().all(|reach| {
+            let across = mask.left() <= reach.left() && reach.right() <= mask.right();
+            let down = mask.top() <= reach.top() && reach.bottom() <= mask.bottom();
+            (across || scrolled.x.is_zero()) && (down || scrolled.y.is_zero())
+        })
+    }
+
+    fn asks_for_a_tooltip(&self) -> bool {
+        self.prepaint.start.tooltips_index != self.prepaint.end.tooltips_index
     }
 }
 
@@ -415,6 +469,7 @@ impl Window {
         self.reuse.laid_out.clear();
         self.reuse.provided.clear();
         self.reuse.first_hitbox = self.next_hitbox_id;
+        self.reuse.in_place = self.draws_in_place(cx);
         self.reuse.marks_seen = self.invalidator.update_count();
     }
 
@@ -531,13 +586,19 @@ impl Window {
     pub(super) fn keep_answers(&mut self, nodes: Range<usize>) {
         let (last, next) = (&mut self.rendered_frame, &mut self.next_frame);
         for view in last.dispatch_tree.views_in(nodes) {
-            keep_answers_of(view, (&mut last.answers, &mut last.moves), next);
+            let last = (&mut last.answers, &mut last.moves, &mut last.moved);
+            keep_answers_of(view, last, next);
         }
     }
 }
 
-fn keep_answers_of(view: EntityId, last: (&mut Answers, &mut NextMoves), next: &mut Frame) {
-    let (answers, moves) = last;
+fn keep_answers_of(
+    view: EntityId,
+    last: (&mut Answers, &mut NextMoves, &mut Moved),
+    next: &mut Frame,
+) {
+    let (answers, moves, moved) = last;
+    next.moved.extend(moved.remove_entry(&view));
     if let Some(answers) = answers.get_mut().remove(&view) {
         next.answers
             .get_mut()
@@ -553,10 +614,69 @@ fn keep_answers_of(view: EntityId, last: (&mut Answers, &mut NextMoves), next: &
 
 /// Where a view's elements stand, for what goes by that from outside the view or after its frame.
 impl Window {
+    /// Whether `last` may be taken where a scroll has it `now`, in sight, with nothing to tell it
+    /// from a view drawn there. What it hears a pointer by tells places as they were, so it is drawn
+    /// where the pointer comes to either of them, and none moves while something goes by the places
+    /// of any of them ([`Window::draw_in_place_while`]).
+    fn moves_along(&self, last: &LastDrawing, now: &PrepaintInputs) -> bool {
+        let [drawn, _, here] = last.reaches(now);
+        !self.reuse.in_place
+            && !last.reach.stays
+            && !last.asks_for_a_tooltip()
+            && last.is_whole_in_sight(now)
+            && !drawn.contains(&self.mouse_position)
+            && !here.contains(&self.mouse_position)
+    }
+
+    /// Has each view in sight drawn where it stands for as long as `lasts` says, where something goes
+    /// by the places of many views, as a drag does, which gpui knows of itself.
+    pub fn draw_in_place_while(&mut self, lasts: impl Fn(&App) -> bool + 'static) {
+        self.reuse.in_place_while.push(Rc::new(lasts));
+    }
+
+    fn draws_in_place(&self, cx: &App) -> bool {
+        let lasts = |lasts: &Rc<dyn Fn(&App) -> bool>| lasts(cx);
+        cx.has_active_drag()
+            || self.captured_hitbox.is_some()
+            || self.reuse.in_place_while.iter().any(lasts)
+    }
+
+    /// Draws where it stands what the pointer comes to of the views that a scroll took from where
+    /// they were drawn, and all of them once something goes by their places, before any hears of it.
+    pub(super) fn draw_moved_at_pointer(&mut self, cx: &mut App) {
+        if self.rendered_frame.moved.is_empty() || !self.invalidator.not_drawing() {
+            return;
+        }
+        let (at, all) = (self.mouse_position, self.draws_in_place(cx));
+        let tree = &self.rendered_frame.dispatch_tree;
+        let comes_to = |(view, drawn): &(&EntityId, &Bounds<Pixels>)| {
+            let here = **drawn + tree.scrolled(**view).unwrap_or_default();
+            all || drawn.contains(&at) || here.contains(&at)
+        };
+        let moved = (self.rendered_frame.moved.iter())
+            .filter(comes_to)
+            .map(|(view, _)| *view)
+            .collect::<Vec<_>>();
+        if moved.is_empty() {
+            return;
+        }
+        for view in moved {
+            self.invalidator.mark_view(view);
+        }
+        self.draw(cx).clear(cx);
+    }
+
     /// Keeps where an element of the view now drawn is.
     pub fn drawn_bounds(&self, bounds: Bounds<Pixels>) -> DrawnBounds {
         let view = self.current_view();
         DrawnBounds { view, bounds }
+    }
+
+    /// How far from where it was drawn the frame drawn last had `view`, for what goes by where that
+    /// frame had something as the next one is drawn.
+    pub fn was_scrolled(&self, view: EntityId) -> Point<Pixels> {
+        let scrolled = self.rendered_frame.dispatch_tree.scrolled(view);
+        scrolled.unwrap_or_default()
     }
 
     /// Something outside the view that is being prepainted goes by where it is drawn, so it is drawn
@@ -566,15 +686,27 @@ impl Window {
             drawing.reach.on_each_scroll = true;
         }
     }
+
+    /// An element of the view that is being prepainted does not move along with it.
+    pub(crate) fn stays(&mut self) {
+        if let Some(drawing) = self.reuse.prepainting.last_mut() {
+            drawing.reach.stays = true;
+        }
+    }
 }
 
 impl DrawnBounds {
     /// Where the element stands in the frame drawn last, or in the one now drawn, once its view has
     /// come up in it.
     pub fn now(&self, window: &Window) -> Bounds<Pixels> {
+        self.bounds + self.scrolled(window)
+    }
+
+    /// How far from where it was drawn it stands there.
+    pub fn scrolled(&self, window: &Window) -> Point<Pixels> {
         let scrolled = |frame: &Frame| frame.dispatch_tree.scrolled(self.view);
         let scrolled = scrolled(&window.next_frame).or_else(|| scrolled(&window.rendered_frame));
-        self.bounds + scrolled.unwrap_or_default()
+        scrolled.unwrap_or_default()
     }
 }
 
@@ -604,10 +736,7 @@ impl Window {
     /// Counts the box of an element or a hitbox in what the view it is in reaches, one with no area
     /// too: it can hear that it came in sight.
     pub(crate) fn reaches(&mut self, bounds: Bounds<Pixels>) {
-        self.takes_in(Reach {
-            bounds,
-            on_each_scroll: false,
-        });
+        self.takes_in(Reach::of(bounds));
     }
 
     fn takes_in(&mut self, inner: Reach) {
@@ -681,12 +810,16 @@ impl Window {
 
     pub(crate) fn can_replay(&self, last: &LastDrawing, inputs: &PrepaintInputs) -> bool {
         let nodes = last.prepaint.start.a11y_nodes_index..last.prepaint.end.a11y_nodes_index;
-        let stands = *last.inputs == *inputs
-            && (last.painted.groups.iter()).all(|(group, hitbox)| {
-                let mut groups = self.reuse.groups.iter().rev();
-                groups.find(|(name, _)| name == group).map(|(_, id)| *id) == *hitbox
-            });
-        (stands || last.scrolls_unseen_to(inputs)) && self.a11y.can_replay(nodes)
+        let is_in_its_groups = (last.painted.groups.iter()).all(|(group, hitbox)| {
+            let mut groups = self.reuse.groups.iter().rev();
+            groups.find(|(name, _)| name == group).map(|(_, id)| *id) == *hitbox
+        });
+        let stands = is_in_its_groups && *last.inputs == *inputs;
+        let scrolls = || {
+            let moves_along = is_in_its_groups && self.moves_along(last, inputs);
+            last.scrolls_to(inputs) && (moves_along || last.is_unseen(inputs))
+        };
+        (stands || scrolls()) && self.a11y.can_replay(nodes)
     }
 
     /// Takes a view's last drawing for this frame, which has it where `now` says.
@@ -695,21 +828,35 @@ impl Window {
         view: EntityId,
         last: LastDrawing,
         now: &PrepaintInputs,
-    ) -> (Prepainted, Range<PaintIndex>, Painted) {
+    ) -> (Prepainted, LastPaint) {
         let scrolled = now.at - last.inputs.at;
+        let moved = scrolled - last.scrolled;
         let start = self.prepaint_index();
         let (before, next) = (&mut self.rendered_frame, &mut self.next_frame);
-        keep_answers_of(view, (&mut before.answers, &mut before.moves), next);
-        self.reuse_prepaint(last.prepaint, scrolled - last.scrolled);
+        let kept = (&mut before.answers, &mut before.moves, &mut before.moved);
+        keep_answers_of(view, kept, next);
+        let here = last.reach.bounds + scrolled;
+        let clip = &now.around.content_mask.bounds;
+        let is_in_sight = here.intersects(clip);
+        self.reuse_prepaint(last.prepaint, moved, is_in_sight.then_some(clip));
         self.next_frame.dispatch_tree.set_scrolled(scrolled);
+        self.next_frame.moved.remove(&view);
+        if !scrolled.is_zero() && is_in_sight {
+            self.next_frame.moved.insert(view, last.reach.bounds);
+        }
         let end = self.prepaint_index();
         self.replayed(view, &start, &end);
         self.takes_in(Reach {
-            bounds: last.reach.bounds + scrolled,
+            bounds: here,
             ..last.reach
         });
         let prepainted = self.prepainted(view, start..end, last.inputs, last.reach, scrolled);
-        (prepainted, last.paint, last.painted)
+        let paint = LastPaint {
+            range: last.paint,
+            painted: last.painted,
+            moved,
+        };
+        (prepainted, paint)
     }
 
     pub(super) fn replayed(
@@ -732,10 +879,7 @@ impl Window {
             let (prepaint, paint) = (&last.prepaint.start, &last.paint.start);
             (prepaint.clone(), paint.clone(), last.scrolled)
         });
-        let reach = Reach {
-            bounds: Bounds::new(inputs.at, inputs.around.size),
-            on_each_scroll: false,
-        };
+        let reach = Reach::of(Bounds::new(inputs.at, inputs.around.size));
         self.begin(Around::View(view), last, reach);
     }
 
@@ -890,13 +1034,17 @@ impl Window {
     pub(crate) fn replay_paint(
         &mut self,
         view: EntityId,
-        range: Range<PaintIndex>,
-        painted: Painted,
+        last: LastPaint,
         cx: &mut App,
     ) -> Painted {
+        let LastPaint {
+            range,
+            painted,
+            moved,
+        } = last;
         let operations = range.end.scene_index - range.start.scene_index;
         let start = self.paint_index();
-        self.reuse_paint(range);
+        self.reuse_paint(range, moved);
         let end = self.paint_index();
         let (pose, content_mask) = (self.pose(), self.content_mask());
         if (pose, content_mask) != (painted.pose, painted.content_mask)

@@ -206,6 +206,10 @@ impl Element for Met {
         None
     }
 
+    fn moves_along(&self) -> bool {
+        true
+    }
+
     fn request_layout(
         &mut self,
         _: Option<&GlobalElementId>,

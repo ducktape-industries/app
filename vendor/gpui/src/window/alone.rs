@@ -156,6 +156,11 @@ impl Resized {
 }
 
 impl Place {
+    fn bounds(&self) -> Bounds<Pixels> {
+        let at = self.prepainted.inputs.at + self.prepainted.scrolled;
+        Bounds::new(at, self.prepainted.inputs.around.size)
+    }
+
     fn holds_only_its_own(&self) -> bool {
         let Range { start, end } = &self.prepaint;
         start.deferred_draws_index == end.deferred_draws_index
@@ -322,11 +327,8 @@ impl Window {
         self.invalidator.set_phase(DrawPhase::Prepaint);
         let node = self.next_frame.dispatch_tree.push_node();
         self.step_into(&place);
-        let bounds = Bounds::new(
-            place.prepainted.inputs.at,
-            place.prepainted.inputs.around.size,
-        );
-        let mut prepainted = prepaint_again(place.view.clone(), &place.id, bounds, self, cx);
+        let mut prepainted =
+            prepaint_again(place.view.clone(), &place.id, place.bounds(), self, cx);
         self.next_frame.dispatch_tree.pop_node();
         let around = self.reuse.prepainting.pop();
         let around = around.expect("a part is prepainted in what it lies in");
@@ -387,7 +389,7 @@ impl Window {
             })
     }
 
-    /// Where `view` stands in the last frame, if that is where it was drawn.
+    /// Where `view` stands in the last frame, if what is around it stands where it was drawn.
     fn place_of(&mut self, view: EntityId) -> Option<Place> {
         let id = self.rendered_frame.dispatch_tree.kept_as(view)?;
         let state = self.kept_view(&id)?;
@@ -395,7 +397,7 @@ impl Window {
         let prepainted = state.prepainted.clone()?;
         let painted = state.painted.clone()?;
 
-        let mut unscrolled = prepainted.scrolled == Point::default();
+        let mut unscrolled = true;
         let mut within = prepainted.within;
         let mut around = Vec::new();
         let mut began = Vec::new();
@@ -448,7 +450,8 @@ impl Window {
         }
         let (prepaint, paint) = place.began.clone();
         let last = Some((prepaint, paint, Point::default()));
-        self.begin(place.prepainted.within, last, Default::default());
+        let reach = Reach::of(place.bounds());
+        self.begin(place.prepainted.within, last, reach);
         self.step_where(&place.id);
 
         let inputs = &place.prepainted.inputs.around;
@@ -529,6 +532,7 @@ impl Window {
         last.element_states.extend(next.element_states.drain());
         (last.answers.get_mut()).extend(next.answers.get_mut().drain());
         last.moves.extend(next.moves.drain());
+        last.moved.extend(next.moved.drain());
         next.clear();
         self.text_system.take_back_layouts();
         self.a11y.take_back_part();
@@ -622,9 +626,11 @@ impl Window {
         for view in views.chain([place.view.entity_id()]) {
             last.answers.get_mut().remove(&view);
             last.moves.remove(&view);
+            last.moved.remove(&view);
         }
         (last.answers.get_mut()).extend(next.answers.get_mut().drain());
         last.moves.extend(next.moves.drain());
+        last.moved.extend(next.moved.drain());
         let nodes = last.dispatch_tree.graft(nodes, &mut next.dispatch_tree);
 
         let hitboxes = was.start.hitboxes_index..was.end.hitboxes_index;

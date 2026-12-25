@@ -831,6 +831,7 @@ pub(super) fn long_press(
             });
         },
     )
+    .moving_along()
     .absolute()
     .inset_0()
 }

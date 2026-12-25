@@ -89,6 +89,10 @@ impl<E: Element> Element for A11yDisabled<E> {
         self.inner.source_location()
     }
 
+    fn moves_along(&self) -> bool {
+        self.inner.moves_along()
+    }
+
     fn request_layout(
         &mut self,
         id: Option<&GlobalElementId>,

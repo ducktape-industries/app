@@ -123,7 +123,7 @@ impl Ripple {
                             }
                         },
                     );
-                    over.child(disc.size_full())
+                    over.child(disc.moving_along().size_full())
                 },
             )
             .into_any_element()

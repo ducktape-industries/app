@@ -377,6 +377,10 @@ impl Element for Lending {
         None
     }
 
+    fn moves_along(&self) -> bool {
+        true
+    }
+
     fn request_layout(
         &mut self,
         _id: Option<&GlobalElementId>,
@@ -559,6 +563,10 @@ impl Element for Layer {
         None
     }
 
+    fn moves_along(&self) -> bool {
+        true
+    }
+
     fn request_layout(
         &mut self,
         _id: Option<&GlobalElementId>,
@@ -623,6 +631,10 @@ impl Element for Inside {
     }
     fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
         None
+    }
+
+    fn moves_along(&self) -> bool {
+        true
     }
 
     fn request_layout(

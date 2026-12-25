@@ -178,6 +178,10 @@ impl Element for Text {
         None
     }
 
+    fn moves_along(&self) -> bool {
+        true
+    }
+
     fn a11y_role(&self) -> Option<accesskit::Role> {
         if self.id.is_some() {
             Some(accesskit::Role::Label)
@@ -255,6 +259,10 @@ impl Element for &'static str {
         None
     }
 
+    fn moves_along(&self) -> bool {
+        true
+    }
+
     fn request_layout(
         &mut self,
         _id: Option<&GlobalElementId>,
@@ -319,6 +327,10 @@ impl Element for SharedString {
 
     fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
         None
+    }
+
+    fn moves_along(&self) -> bool {
+        true
     }
 
     fn request_layout(
@@ -525,6 +537,10 @@ impl Element for StyledText {
 
     fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
         None
+    }
+
+    fn moves_along(&self) -> bool {
+        true
     }
 
     fn request_layout(
@@ -1179,6 +1195,10 @@ impl Element for InteractiveText {
 
     fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
         None
+    }
+
+    fn moves_along(&self) -> bool {
+        true
     }
 
     fn a11y_role(&self) -> Option<accesskit::Role> {

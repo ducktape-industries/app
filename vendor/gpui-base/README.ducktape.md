@@ -206,6 +206,18 @@ Published sources and the Apache-2.0 license retained.
   Files: `src/text/inline.rs`, `src/text/mod.rs`.
   Tests: `crates/host/src/render/tests/primitives.rs`:
   `the_ground_under_code_covers_each_row_it_is_drawn_on`.
+- **A selection goes by where a scroll has the text.** gpui takes a view that a scroll only moved from the
+  last frame without drawing it (`vendor/gpui`, "A view that draws again keeps the cached views in it that did
+  not change"), so the place a text registered as it was drawn is no longer the one it has. A registration keeps
+  how far it was taken since (`gpui::DrawnBounds`), and a press on no text finds the nearest one by that. While
+  a selection stands, or is being made, its ends, its handles and what it scrolls all go by the texts' places,
+  so for that long the window is asked to draw each view where it stands (`Window::draw_in_place_while`).
+  What a test observes (`.test_support()`) goes along as the element it wraps does, and tells where that
+  element stands now: a wrapper that stayed would have every row of a test drawn on each scroll, as no row of
+  the product is.
+  Files: `src/text_selection.rs`, `src/a11y_disabled.rs`, `src/test_support.rs`.
+  Tests: `crates/host/src/render/tests/out_of_sight.rs`:
+  `a_held_finger_selects_the_word_a_scroll_has_there_and_the_rows_draw_while_it_is_selected`.
 - **Its tests build without a second gpui or an AV1 encoder.** The published dev-dependencies name `gpui-fast`
   and its platform, and every format of `image`, which the tests only fill with a colour. Every lint and test
   of the workspace would compile them, and the encoder's fuzzing crate has a license `deny.toml` does not

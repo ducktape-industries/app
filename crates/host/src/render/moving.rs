@@ -5,10 +5,10 @@ use super::boundary::{Holds, Lowering};
 use super::*;
 use gpui_kit::{
     AbsoluteLength, Animation, AnimationElement, AnimationExt as _, AnyElement, App, Bounds,
-    ContentMask, DefiniteLength, ElementId, Fill, GlobalElementId, Hsla, InspectorElementId,
-    IntoElement, LayoutId, Length, Moves, Pixels, Point, Refineable as _, Rgba, Size,
-    StyleRefinement, Styled, TransformationMatrix, Visibility, WeakEntity, Window, canvas, div,
-    ease_in_out, point, px, size,
+    Canvas, ContentMask, DefiniteLength, ElementId, EntityId, Fill, GlobalElementId, Hsla,
+    InspectorElementId, IntoElement, LayoutId, Length, Moves, Pixels, Point, Refineable as _, Rgba,
+    Size, StyleRefinement, Styled, TransformationMatrix, Visibility, WeakEntity, Window, canvas,
+    div, ease_in_out, point, px, size,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -195,6 +195,8 @@ struct Pose {
 
 #[derive(Clone, Copy)]
 struct Placed {
+    /// The view it was drawn in there. None once it is told where the last frame had it.
+    view: Option<EntityId>,
     seen: Bounds<Pixels>,
     drawn: Bounds<Pixels>,
     laid: Point<Pixels>,
@@ -220,6 +222,7 @@ struct Ghost {
 }
 
 struct Leaves {
+    past: Option<Side>,
     pose: StyleRefinement,
     by: [f32; 2],
     turn: [f32; 2],
@@ -415,7 +418,30 @@ impl Rows {
     }
 }
 
+impl Placed {
+    /// Where the last frame had it, as a scroll may have taken it on since it was drawn.
+    fn stood(self, window: &Window) -> Self {
+        let scrolled = self.view.map(|view| window.was_scrolled(view));
+        let scrolled = scrolled.unwrap_or_default();
+        Self {
+            view: None,
+            seen: self.seen + scrolled,
+            drawn: self.drawn + scrolled,
+            ..self
+        }
+    }
+}
+
 impl Ghost {
+    /// Has it leave from where the last frame had it, as it is first drawn leaving.
+    fn sets_off(&mut self, window: &Window) {
+        self.placed = self.placed.stood(window);
+        if let Some(side) = self.leaves.past.take() {
+            let by = side.past(self.placed.within, self.placed.drawn);
+            self.leaves.by = [by.x, by.y].map(f32::from);
+        }
+    }
+
     fn at(&self) -> Bounds<Pixels> {
         Bounds::centered_at(self.placed.drawn.center(), self.placed.seen.size)
     }
@@ -732,6 +758,7 @@ impl Moving {
                 let _ = tree.update(cx, |tree, cx| tree.touch_what_slides(cx));
             }
         })
+        .into_any_element()
     }
 
     pub(super) fn ground_marks(&self) -> [AnyElement; 2] {
@@ -741,6 +768,7 @@ impl Moving {
             mark(move |bounds, window, _| around.set(ground.replace(laid_box(bounds, window)))),
             mark(move |_, _, _| left.set(kept.get())),
         ]
+        .map(|mark| mark.moving_along().into_any_element())
     }
 
     /// Answers the paths a name took a node to, whose owners were told only of what changed there.
@@ -827,17 +855,16 @@ impl Moving {
             let still = wire::Exit::default();
             let exit = exit.unwrap_or(&still);
             let leaves = match past {
-                Some((side, timing)) => {
-                    let by = side.past(placed.within, placed.drawn);
-                    Leaves {
-                        pose: StyleRefinement::default(),
-                        by: [by.x, by.y].map(f32::from),
-                        turn: UNTURNED,
-                        timing: timing.clone(),
-                        within: Some(placed.within),
-                    }
-                }
+                Some((side, timing)) => Leaves {
+                    past: Some(side),
+                    pose: StyleRefinement::default(),
+                    by: [0.; 2],
+                    turn: UNTURNED,
+                    timing: timing.clone(),
+                    within: Some(placed.within),
+                },
                 None => Leaves {
+                    past: None,
                     pose: exit
                         .pose
                         .style
@@ -1222,6 +1249,7 @@ impl ViewTree {
         self.motions.draws_ghosts = true;
         let mut drawn = Vec::new();
         for ghost in &mut ghosts {
+            ghost.sets_off(window);
             let mut path = ghost.path.clone();
             if wire::identity::segment(ghost.node.identity().cloned(), None).is_some() {
                 path.pop();
@@ -1569,7 +1597,7 @@ impl<E: IntoElement + Styled + 'static> Shifted<E> {
                 let comes = place.goes && on_this_ground(&from);
                 comes.then(|| Away {
                     brought: true,
-                    ..Away::from(from.drawn, bounds)
+                    ..Away::from(from.stood(window).drawn, bounds)
                 })
             }
             Some(Start::Past(side)) => {
@@ -1603,6 +1631,7 @@ impl<E: IntoElement + Styled + 'static> Shifted<E> {
         places.insert(
             place.path.clone(),
             Placed {
+                view: Some(window.current_view()),
                 seen: bounds,
                 drawn,
                 laid,
@@ -1671,6 +1700,10 @@ impl Element for Posed {
         None
     }
 
+    fn moves_along(&self) -> bool {
+        true
+    }
+
     fn request_layout(
         &mut self,
         _id: Option<&GlobalElementId>,
@@ -1719,6 +1752,10 @@ impl<E: IntoElement + Styled + 'static> Element for Shifted<E> {
     }
     fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
         None
+    }
+
+    fn moves_along(&self) -> bool {
+        true
     }
 
     fn request_layout(
@@ -1814,9 +1851,8 @@ impl<E: IntoElement + Styled + 'static> Element for Shifted<E> {
     }
 }
 
-fn mark(at: impl FnOnce(Bounds<Pixels>, &mut Window, &mut App) + 'static) -> AnyElement {
-    let mark = canvas(at, |_, _, _, _| {}).absolute().inset_0();
-    mark.into_any_element()
+fn mark(at: impl FnOnce(Bounds<Pixels>, &mut Window, &mut App) + 'static) -> Canvas<()> {
+    canvas(at, |_, _, _, _| {}).absolute().inset_0()
 }
 
 fn laid_box(bounds: Bounds<Pixels>, window: &Window) -> Bounds<Pixels> {

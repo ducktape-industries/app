@@ -121,6 +121,10 @@ impl gpui_kit::Element for Words {
         gpui_kit::Element::source_location(&self.text)
     }
 
+    fn moves_along(&self) -> bool {
+        gpui_kit::Element::moves_along(&self.text)
+    }
+
     fn a11y_role(&self) -> Option<Role> {
         gpui_kit::Element::a11y_role(&self.text)
     }

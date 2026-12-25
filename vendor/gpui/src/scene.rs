@@ -262,10 +262,13 @@ impl Scene {
         }
     }
 
-    pub fn replay(&mut self, range: Range<usize>, prev_scene: &Scene) {
+    /// Paints what `prev_scene` painted in `range`, `by` from where it was.
+    pub fn replay(&mut self, range: Range<usize>, prev_scene: &Scene, by: Point<ScaledPixels>) {
         for operation in &prev_scene.paint_operations[range] {
             match operation {
-                PaintOperation::Primitive(primitive, _) => self.insert_primitive(primitive.clone()),
+                PaintOperation::Primitive(primitive, _) => {
+                    self.insert_primitive(primitive.clone().moved(by))
+                }
                 PaintOperation::StartLayer => self.push_layer(),
                 PaintOperation::EndLayer => self.pop_layer(),
             }
@@ -300,7 +303,7 @@ impl Scene {
     pub(crate) fn settle(&mut self) {
         if self.is_grafted {
             let painted = mem::take(self);
-            self.replay(0..painted.len(), &painted);
+            self.replay(0..painted.len(), &painted, Point::default());
             self.finish();
         }
     }
@@ -582,6 +585,45 @@ impl Primitive {
         self.painted_bounds().intersect(&self.content_mask().bounds)
     }
 
+    /// The primitive as it is painted `by` from where it was, with its clip and what it is painted
+    /// through.
+    fn moved(mut self, by: Point<ScaledPixels>) -> Self {
+        if by == Point::default() {
+            return self;
+        }
+        self.content_mask_mut().bounds.origin += by;
+        let (bounds, transformation) = match &mut self {
+            Primitive::Shadow(shadow) => {
+                shadow.shape_bounds.origin += by;
+                (&mut shadow.bounds, Some(&mut shadow.transformation))
+            }
+            Primitive::Quad(quad) => (&mut quad.bounds, Some(&mut quad.transformation)),
+            Primitive::Underline(underline) => {
+                (&mut underline.bounds, Some(&mut underline.transformation))
+            }
+            Primitive::MonochromeSprite(sprite) => {
+                (&mut sprite.bounds, Some(&mut sprite.transformation))
+            }
+            Primitive::SubpixelSprite(sprite) => {
+                (&mut sprite.bounds, Some(&mut sprite.transformation))
+            }
+            Primitive::PolychromeSprite(sprite) => {
+                (&mut sprite.bounds, Some(&mut sprite.transformation))
+            }
+            Primitive::Surface(surface) => (&mut surface.bounds, None),
+            Primitive::NativeView(native_view) => (&mut native_view.bounds, None),
+            Primitive::Path(path) => {
+                path.move_by(by);
+                return self;
+            }
+        };
+        bounds.origin += by;
+        if let Some(transformation) = transformation {
+            *transformation = transformation.moved(by);
+        }
+        self
+    }
+
     /// What `region` shows of the primitive, with the region's corner at `at`.
     fn laid(&self, region: &Bounds<ScaledPixels>, at: Point<ScaledPixels>) -> Self {
         let by = at - region.origin;
@@ -657,6 +699,20 @@ impl Primitive {
             Primitive::PolychromeSprite(sprite) => &sprite.content_mask,
             Primitive::Surface(surface) => &surface.content_mask,
             Primitive::NativeView(native_view) => &native_view.content_mask,
+        }
+    }
+
+    pub(crate) fn content_mask_mut(&mut self) -> &mut ContentMask<ScaledPixels> {
+        match self {
+            Primitive::Shadow(shadow) => &mut shadow.content_mask,
+            Primitive::Quad(quad) => &mut quad.content_mask,
+            Primitive::Path(path) => &mut path.paint.content_mask,
+            Primitive::Underline(underline) => &mut underline.content_mask,
+            Primitive::MonochromeSprite(sprite) => &mut sprite.content_mask,
+            Primitive::SubpixelSprite(sprite) => &mut sprite.content_mask,
+            Primitive::PolychromeSprite(sprite) => &mut sprite.content_mask,
+            Primitive::Surface(surface) => &mut surface.content_mask,
+            Primitive::NativeView(native_view) => &mut native_view.content_mask,
         }
     }
 }
@@ -1057,6 +1113,18 @@ impl TransformationMatrix {
             .rotate(radians(turns * std::f32::consts::TAU))
             .scale(size(scale, scale))
             .translate(point(ScaledPixels(-centre.x.0), ScaledPixels(-centre.y.0)))
+    }
+
+    /// What this does about a place, done about the place `by` from it.
+    fn moved(self, by: Point<ScaledPixels>) -> Self {
+        let (was, [[a, b], [c, d]]) = (self.translation, self.rotation_scale);
+        Self {
+            translation: [
+                was[0] + by.x.0 - (a * by.x.0 + b * by.y.0),
+                was[1] + by.y.0 - (c * by.x.0 + d * by.y.0),
+            ],
+            ..self
+        }
     }
 
     /// The unit matrix, has no effect.
@@ -1465,6 +1533,18 @@ mod tests {
             thickness: ScaledPixels(1.),
             wavy: false.into(),
             transformation: TransformationMatrix::unit(),
+        }
+    }
+
+    #[test]
+    fn what_is_painted_turned_is_turned_the_same_where_a_scroll_takes_it() {
+        let place = |x: f32, y: f32| point(ScaledPixels(x), ScaledPixels(y));
+        let turned = |centre| TransformationMatrix::about(centre, [3., -2.], 0.5, 0.15);
+        let moved = turned(place(40., 60.)).moved(place(7., -25.));
+        let there = turned(place(47., 35.));
+        assert_eq!(moved.rotation_scale, there.rotation_scale);
+        for (moved, there) in moved.translation.into_iter().zip(there.translation) {
+            assert!((moved - there).abs() < 0.001, "{moved}, not {there}");
         }
     }
 

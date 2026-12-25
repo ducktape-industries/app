@@ -37,7 +37,8 @@ pub(super) fn worn_mark(worn: Worn, side: Pixels) -> Div {
         |_, _, _| (),
         move |at, (), window, _| worn.paint(at, 1., window),
     );
-    div().size(side).flex_none().child(painted.size_full())
+    let painted = painted.moving_along().size_full();
+    div().size(side).flex_none().child(painted)
 }
 
 #[cfg(test)]

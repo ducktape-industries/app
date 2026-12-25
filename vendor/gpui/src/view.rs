@@ -1,12 +1,12 @@
 use crate::{
     AnyElement, AnyEntity, AnyWeakEntity, App, AvailableSpace, Bounds, Context, Element, ElementId,
-    Entity, EntityId, GlobalElementId, InspectorElementId, IntoElement, LayoutId, PaintIndex,
-    Pixels, Render, RenderOnce, Size, Style, StyleRefinement, WeakEntity,
+    Entity, EntityId, GlobalElementId, InspectorElementId, IntoElement, LayoutId, Pixels, Render,
+    RenderOnce, Size, Style, StyleRefinement, WeakEntity,
 };
 use crate::{
     Empty, Window,
     taffy::KeptLayout,
-    window::reuse::{LayoutInputs, Painted, PrepaintInputs, Prepainted, Stands},
+    window::reuse::{LastPaint, LayoutInputs, Painted, PrepaintInputs, Prepainted, Stands},
 };
 use anyhow::Result;
 use gpui_util::collections::FxHashSet;
@@ -427,10 +427,6 @@ pub enum PrepaintedView {
     Replayed(Option<Box<LastPaint>>),
 }
 
-/// Where a view that stands painted in the last frame, and what it painted by.
-#[doc(hidden)]
-pub struct LastPaint(Range<PaintIndex>, Painted);
-
 #[cfg(not(gpui_hot_reload))]
 #[inline]
 fn render_view<V: View>(view: V, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -463,6 +459,10 @@ impl<V: View> Element for ViewElement<V> {
 
         #[cfg(not(debug_assertions))]
         return None;
+    }
+
+    fn moves_along(&self) -> bool {
+        true
     }
 
     fn request_layout(
@@ -827,9 +827,9 @@ fn replay_or_begin(
 
     if stands && let Some(last) = last.take() {
         cx.entities.extend_accessed(state.accessed.iter().copied());
-        let (prepainted, paint, painted) = window.replay_prepaint(entity_id, last, &inputs);
+        let (prepainted, paint) = window.replay_prepaint(entity_id, last, &inputs);
         state.prepainted = Some(prepainted);
-        return Ok(Box::new(LastPaint(paint, painted)));
+        return Ok(Box::new(paint));
     }
 
     window.begin_drawing(entity_id, &inputs, last.as_ref());
@@ -915,10 +915,9 @@ pub(crate) fn paint_view(
                         state.accessed.extend(accessed);
                         Some(window.end_painting(began, cx))
                     }
-                    PrepaintedView::Replayed(last) => last.take().map(|last| {
-                        let LastPaint(paint, painted) = *last;
-                        window.replay_paint(entity_id, paint, painted, cx)
-                    }),
+                    PrepaintedView::Replayed(last) => {
+                        (last.take()).map(|last| window.replay_paint(entity_id, *last, cx))
+                    }
                     PrepaintedView::Uncached(_) => None,
                 };
                 ((), state)

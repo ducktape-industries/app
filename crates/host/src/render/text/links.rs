@@ -273,6 +273,10 @@ impl Element for Linked {
         self.text.source_location()
     }
 
+    fn moves_along(&self) -> bool {
+        self.text.moves_along()
+    }
+
     fn a11y_role(&self) -> Option<Role> {
         None
     }

@@ -84,6 +84,11 @@ impl Element for RichParagraph {
     fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
         None
     }
+
+    fn moves_along(&self) -> bool {
+        true
+    }
+
     fn request_layout(
         &mut self,
         _: Option<&GlobalElementId>,
@@ -223,7 +228,7 @@ fn text_backdrop(
     selection: std::rc::Rc<std::cell::RefCell<Option<std::ops::Range<usize>>>>,
     picked: Option<std::ops::Range<usize>>,
 ) -> impl IntoElement {
-    canvas(
+    let paint = canvas(
         |_, _, _| (),
         move |_, (), window, cx| {
             let selection = selection.borrow();
@@ -270,9 +275,8 @@ fn text_backdrop(
                 }
             }
         },
-    )
-    .absolute()
-    .size_full()
+    );
+    paint.moving_along().absolute().size_full()
 }
 
 impl ViewTree {

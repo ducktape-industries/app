@@ -99,6 +99,10 @@ impl Element for ImageCacheElement {
         None
     }
 
+    fn moves_along(&self) -> bool {
+        true
+    }
+
     fn request_layout(
         &mut self,
         _id: Option<&GlobalElementId>,

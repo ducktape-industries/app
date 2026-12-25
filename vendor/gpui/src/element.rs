@@ -105,6 +105,16 @@ pub trait Element: 'static + Sized {
         cx: &mut App,
     );
 
+    /// Whether this element, as it was drawn, is still right where a scroll takes the view it is in,
+    /// so that the view need not be drawn again for that. An element that keeps where it was given
+    /// to be, or tells it to anyone, answers no, as it does unless it says otherwise. It may keep
+    /// that by [`Window::drawn_bounds`], and go by it as it hears a pointer event in its own box:
+    /// the view is drawn where it stands before the pointer reaches it. Asked after
+    /// [`Element::prepaint`], and what the element holds answers for itself.
+    fn moves_along(&self) -> bool {
+        false
+    }
+
     /// Returns the accessible role for this element, if any.
     /// Elements that return `None` are not included in the accessibility tree.
     ///
@@ -483,6 +493,9 @@ impl<E: Element> Drawable<E> {
                     cx,
                 );
                 window.next_frame.dispatch_tree.pop_node();
+                if !self.element.moves_along() {
+                    window.stays();
+                }
 
                 if pushed_a11y_node {
                     if let Some(global_id) = global_id.as_ref() {
@@ -753,6 +766,10 @@ impl Element for AnyElement {
         None
     }
 
+    fn moves_along(&self) -> bool {
+        true
+    }
+
     fn request_layout(
         &mut self,
         _: Option<&GlobalElementId>,
@@ -807,6 +824,10 @@ impl Element for Empty {
 
     fn source_location(&self) -> Option<&'static panic::Location<'static>> {
         None
+    }
+
+    fn moves_along(&self) -> bool {
+        true
     }
 
     fn request_layout(

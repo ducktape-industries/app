@@ -3,10 +3,11 @@
 use crate::perf::draws::told::{drawn, listen};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, AnyView, App, AvailableSpace, BoxShadow, Context, DrawnBounds, Entity, FocusHandle,
-    Hsla, MouseButton, Role, ScrollHandle, SharedString, StyledText, TestAppContext, TextLayout,
-    TextRun, VisualTestContext, Whole, Window, black, blue, canvas, deferred, div, green, point,
-    px, red, size,
+    AnyElement, AnyView, App, AvailableSpace, Bounds, BoxShadow, Context, DragMoveEvent,
+    DrawnBounds, Entity, FocusHandle, Hsla, MouseButton, MouseDownEvent, Pixels, Point, Role,
+    ScrollHandle, SharedString, StyledText, TestAppContext, TextLayout, TextRun,
+    TransformationMatrix, VisualTestContext, Whole, Window, black, blue, canvas, deferred, div,
+    fill, green, point, px, red, size,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
@@ -1245,6 +1246,245 @@ fn a_view_out_of_sight_draws_as_it_leaves_and_once_any_of_it_is_seen(cx: &mut Te
 }
 
 #[gpui_kit::test]
+fn a_view_in_sight_draws_only_as_an_edge_cuts_it_or_the_pointer_is_on_it(cx: &mut TestAppContext) {
+    let row = piece(cx, |_, _| boxed(100., 20.).bg(red()));
+    let scrolls = Scrolls::over(&row, cx);
+    let mut native = open(&scrolls.root, cx);
+    native.simulate_mouse_move(point(px(50.), px(200.)), None, Default::default());
+    for (to, drawn, why) in [
+        (200., 2, "it comes in sight"),
+        (250., 2, "it stays in sight"),
+        (110., 3, "the edge cuts it"),
+        (130., 4, "the edge had cut it"),
+        (180., 4, "it stays in sight"),
+        (310., 5, "it comes under the pointer"),
+        (240., 6, "it was drawn under the pointer"),
+        (200., 6, "it stays in sight"),
+    ] {
+        scrolls.to(to, &mut native);
+        assert_eq!(renders([&row], &native), [drawn], "{to}: {why}");
+        let tops = tops_and_opacities_painted_in(red(), &mut native);
+        assert_eq!(tops, [(500. - to, 1.)]);
+    }
+}
+
+/// A row with something of each kind that is painted, that a pointer meets and that a reader is told.
+fn of_each_kind(cx: &mut TestAppContext) -> Entity<Piece> {
+    let within = piece(cx, |_, _| boxed(10., 10.).bg(green()));
+    piece(cx, move |_, _| {
+        let shadow = BoxShadow {
+            color: black(),
+            offset: point(px(1.), px(2.)),
+            blur_radius: px(4.),
+            spread_radius: px(2.),
+            inset: false,
+        };
+        let shrunk = canvas(
+            |_, _, _| {},
+            |bounds, _, window, _| {
+                let centre = bounds.center().scale(window.scale_factor());
+                let shrunk = TransformationMatrix::about(centre, [2., 3.], 0.5, 0.);
+                window.with_element_transform(shrunk, |window| {
+                    window.paint_quad(fill(bounds, red()))
+                });
+            },
+        );
+        let row = boxed(100., 30.).id("row").role(Role::ListItem).relative();
+        row.bg(blue())
+            .border_1()
+            .shadow(vec![shadow])
+            .hover(|style| style.bg(red()))
+            .child(div().overflow_hidden().underline().child("words"))
+            .child(within.clone().retained())
+            .child(shrunk.moving_along().absolute().right_0().size(px(8.)))
+    })
+}
+
+#[gpui_kit::test]
+fn what_a_scroll_moved_in_sight_is_as_it_is_drawn_there(cx: &mut TestAppContext) {
+    let row = of_each_kind(cx);
+    let scrolls = Scrolls::over(&row, cx);
+    let mut native = open(&scrolls.root, cx);
+    native.update(|window, _| window.simulate_a11y());
+    native.run_until_parked();
+    scrolls.to(200., &mut native);
+    for to in [230., 199.6, 350.3, 170.] {
+        let before = renders([&row], &native);
+        scrolls.to(to, &mut native);
+        assert_eq!(renders([&row], &native), before, "{to}: it stays in sight");
+        let unlike = native.update(|window, cx| window.unlike_drawn_whole(cx));
+        assert_eq!(unlike, [""; 0], "{to}");
+    }
+}
+
+#[gpui_kit::test]
+fn a_view_goes_along_with_a_scroll_after_what_it_holds_was_drawn_alone(cx: &mut TestAppContext) {
+    let within = piece(cx, |_, _| boxed(10., 10.).bg(green()));
+    let held = within.clone();
+    let row = piece(cx, move |_, _| {
+        boxed(100., 30.).bg(blue()).child(held.clone().retained())
+    });
+    let scrolls = Scrolls::over(&row, cx);
+    let mut native = open(&scrolls.root, cx);
+    scrolls.to(200., &mut native);
+    for to in [250., 220.] {
+        change(&within, &mut native);
+        let before = renders([&row, &within], &native);
+        scrolls.to(to, &mut native);
+        assert_eq!(renders([&row, &within], &native), before, "{to}");
+        let unlike = native.update(|window, cx| window.unlike_drawn_whole(cx));
+        assert_eq!(unlike, [""; 0], "{to}");
+    }
+}
+
+#[gpui_kit::test]
+fn a_moved_view_is_drawn_where_it_stands_before_the_pointer_meets_it(cx: &mut TestAppContext) {
+    let pressed: Rc<Cell<Option<Point<Pixels>>>> = Default::default();
+    let told = pressed.clone();
+    let row = piece(cx, move |_, _| {
+        let told = told.clone();
+        let hears = canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _| {
+                window.on_mouse_event(move |event: &MouseDownEvent, phase, _, _| {
+                    if phase.bubble() && bounds.contains(&event.position) {
+                        told.set(Some(event.position - bounds.origin));
+                    }
+                })
+            },
+        );
+        let row = boxed(100., 20.).id("row").bg(red());
+        row.hover(|style| style.bg(green()))
+            .child(hears.moving_along().size_full())
+    });
+    let scrolls = Scrolls::over(&row, cx);
+    let mut native = open(&scrolls.root, cx);
+    let at = point(px(10.), px(255.));
+    let away = point(px(300.), px(10.));
+    for (from, to, is_there) in [(200., 250., true), (250., 200., false)] {
+        native.simulate_mouse_move(away, None, Default::default());
+        scrolls.to(from, &mut native);
+        let before = renders([&row], &native);
+        scrolls.to(to, &mut native);
+        assert_eq!(renders([&row], &native), before, "{to}: it stays in sight");
+        native.simulate_mouse_move(at, None, Default::default());
+        native.simulate_mouse_down(at, MouseButton::Left, Default::default());
+        native.simulate_mouse_up(at, MouseButton::Left, Default::default());
+        let within = is_there.then(|| point(px(10.), px(5.)));
+        assert_eq!(pressed.take(), within, "scrolled to {to}");
+        let hovered = tops_and_opacities_painted_in(green(), &mut native);
+        assert_eq!(hovered.len(), usize::from(is_there), "scrolled to {to}");
+    }
+}
+
+#[gpui_kit::test]
+fn a_drag_is_told_where_a_scroll_has_each_view(cx: &mut TestAppContext) {
+    let told: Rc<Cell<Option<Bounds<Pixels>>>> = Default::default();
+    let hears = told.clone();
+    let row = piece(cx, move |_, _| {
+        let hears = hears.clone();
+        let row = boxed(100., 20.).id("row");
+        row.on_drag_move(move |event: &DragMoveEvent<()>, _, _| hears.set(Some(event.bounds)))
+    });
+    let scrolls = Scrolls::over(&row, cx);
+    let held = scrolls.root.clone();
+    let root = piece(cx, move |_, _| {
+        let dragged = boxed(20., 20.).id("dragged").absolute().top_0().right_0();
+        let dragged = dragged.on_drag((), |_, _, _, cx| {
+            cx.new(|_| Piece {
+                renders: 0,
+                draw: Rc::new(|_, _| div().into_any_element()),
+            })
+        });
+        let window = div().relative().size_full();
+        window.child(held.clone()).child(dragged)
+    });
+    let mut native = open(&root, cx);
+    scrolls.to(200., &mut native);
+    let before = renders([&row], &native);
+    scrolls.to(250., &mut native);
+    assert_eq!(renders([&row], &native), before, "it stays in sight");
+    let [from, on, further] = [(390., 10.), (380., 40.), (370., 60.)];
+    let at = |(x, y): (f32, f32)| point(px(x), px(y));
+    native.simulate_mouse_move(at(from), None, Default::default());
+    native.simulate_mouse_down(at(from), MouseButton::Left, Default::default());
+    native.simulate_mouse_move(at(on), MouseButton::Left, Default::default());
+    native.simulate_mouse_move(at(further), MouseButton::Left, Default::default());
+    assert_eq!(told.get().map(|bounds| bounds.top()), Some(px(250.)));
+}
+
+#[gpui_kit::test]
+fn a_view_in_sight_draws_on_each_scroll_while_a_place_in_it_is_gone_by(cx: &mut TestAppContext) {
+    for moves_along in [false, true] {
+        let row = piece(cx, move |_, _| {
+            let held = canvas(|_, _, _| {}, |_, _, _, _| {});
+            let held = match moves_along {
+                true => held.moving_along(),
+                false => held,
+            };
+            boxed(100., 20.).child(held.size_full())
+        });
+        let scrolls = Scrolls::over(&row, cx);
+        let mut native = open(&scrolls.root, cx);
+        let selects = Rc::new(Cell::new(false));
+        let lasts = selects.clone();
+        native.update(|window, _| window.draw_in_place_while(move |_| lasts.get()));
+        scrolls.to(200., &mut native);
+        for (goes_by_all, tos) in [
+            (false, [210., 230.]),
+            (true, [250., 240.]),
+            (false, [220., 200.]),
+        ] {
+            selects.set(goes_by_all);
+            let [before] = renders([&row], &native);
+            for to in tos {
+                scrolls.to(to, &mut native);
+            }
+            let [after] = renders([&row], &native);
+            let each = goes_by_all || !moves_along;
+            let drawn = if each { 2 } else { 0 };
+            assert_eq!(after - before, drawn, "{moves_along}, {goes_by_all}");
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn a_moved_view_that_changes_is_drawn_alone_where_it_stands(cx: &mut TestAppContext) {
+    let colours = [Rc::new(Cell::new(red())), Rc::new(Cell::new(blue()))];
+    let [around, within] = colours.clone();
+    let square = piece(cx, move |_, _| boxed(10., 10.).bg(within.get()));
+    let held = square.clone();
+    let row = piece(cx, move |_, _| {
+        boxed(100., 20.)
+            .bg(around.get())
+            .child(held.clone().retained())
+    });
+    let scrolls = Scrolls::over(&row, cx);
+    let mut native = open(&scrolls.root, cx);
+    for (changes, colour) in [(&row, &colours[0]), (&square, &colours[1])] {
+        scrolls.to(200., &mut native);
+        scrolls.to(250., &mut native);
+        let before = renders([&scrolls.root], &native);
+        colour.set(green());
+        change(changes, &mut native);
+        assert_eq!(renders([&scrolls.root], &native), before);
+        let tops = tops_and_opacities_painted_in(green(), &mut native);
+        assert_eq!(tops, [(250., 1.)], "drawn alone");
+        let drawn = renders([&row, &square], &native);
+        for (to, top) in [(250., 250.), (230., 270.)] {
+            scrolls.to(to, &mut native);
+            let tops = tops_and_opacities_painted_in(green(), &mut native);
+            assert_eq!(tops, [(top, 1.)], "scrolled to {to}");
+            assert_eq!(renders([&row, &square], &native), drawn, "{to}");
+        }
+        let unlike = native.update(|window, cx| window.unlike_drawn_whole(cx));
+        assert_eq!(unlike, [""; 0]);
+        colour.set(black());
+        change(changes, &mut native);
+    }
+}
+
+#[gpui_kit::test]
 fn a_view_out_of_sight_draws_when_more_than_a_scroll_moved_it(cx: &mut TestAppContext) {
     let row = piece(cx, |_, _| boxed(100., 20.).bg(red()));
     let scrolls = Scrolls::over(&row, cx);
@@ -1267,7 +1507,7 @@ fn a_view_out_of_sight_draws_while_a_hitbox_of_it_is_in_sight(cx: &mut TestAppCo
         let handle = canvas(
             |bounds, window, _| {
                 let over = point(px(0.), px(30.));
-                let reached = gpui_kit::Bounds::new(bounds.origin - over, bounds.size);
+                let reached = Bounds::new(bounds.origin - over, bounds.size);
                 window.insert_hitbox(reached, gpui_kit::HitboxBehavior::Normal)
             },
             |_, _, _, _| {},
@@ -1520,7 +1760,7 @@ fn a_place_kept_from_a_drawing_tells_where_a_scroll_has_it_now(cx: &mut TestAppC
 
 #[gpui_kit::test]
 fn a_drag_whose_press_was_scrolled_away_begins_from_where_the_view_is_now(cx: &mut TestAppContext) {
-    let held: Rc<Cell<Option<gpui_kit::Point<gpui_kit::Pixels>>>> = Default::default();
+    let held: Rc<Cell<Option<Point<Pixels>>>> = Default::default();
     let told = held.clone();
     let row = piece(cx, move |_, _| {
         let told = told.clone();

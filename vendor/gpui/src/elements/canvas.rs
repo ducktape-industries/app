@@ -15,6 +15,7 @@ pub fn canvas<T>(
         prepaint: Some(Box::new(prepaint)),
         paint: Some(Box::new(paint)),
         style: StyleRefinement::default(),
+        moves_along: false,
     }
 }
 
@@ -24,6 +25,16 @@ pub struct Canvas<T> {
     prepaint: Option<Box<dyn FnOnce(Bounds<Pixels>, &mut Window, &mut App) -> T>>,
     paint: Option<Box<dyn FnOnce(Bounds<Pixels>, T, &mut Window, &mut App)>>,
     style: StyleRefinement,
+    moves_along: bool,
+}
+
+impl<T> Canvas<T> {
+    /// Says that this canvas does as [`Element::moves_along`] asks: neither callback keeps where it
+    /// was given to be, or tells it to anyone.
+    pub fn moving_along(mut self) -> Self {
+        self.moves_along = true;
+        self
+    }
 }
 
 impl<T: 'static> Element for Canvas<T> {
@@ -36,6 +47,10 @@ impl<T: 'static> Element for Canvas<T> {
 
     fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
         None
+    }
+
+    fn moves_along(&self) -> bool {
+        self.moves_along
     }
 
     fn request_layout(

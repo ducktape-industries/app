@@ -81,6 +81,10 @@ impl Element for Svg {
         self.interactivity.source_location()
     }
 
+    fn moves_along(&self) -> bool {
+        true
+    }
+
     fn request_layout(
         &mut self,
         global_id: Option<&GlobalElementId>,

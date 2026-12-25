@@ -137,6 +137,10 @@ impl Element for Lit {
         None
     }
 
+    fn moves_along(&self) -> bool {
+        true
+    }
+
     fn request_layout(
         &mut self,
         _: Option<&GlobalElementId>,
@@ -164,7 +168,7 @@ impl Element for Lit {
             let paint = move |over: Bounds<Pixels>, (), window: &mut Window, cx: &mut App| {
                 lighting.paints(&words, over, window, cx)
             };
-            canvas(|_, _, _| (), paint).size_full()
+            canvas(|_, _, _| (), paint).moving_along().size_full()
         })
         .into_any_element();
         lit.prepaint_as_root(over.origin, over.size.into(), window, cx);

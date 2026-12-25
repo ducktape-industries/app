@@ -112,6 +112,7 @@ pub(super) fn owners_drawn_since(
         .collect()
 }
 
+/// Each box painted, and how much of it is seen.
 pub(super) type Shown = Vec<(Bounds<ScaledPixels>, Bounds<ScaledPixels>, Option<Hsla>)>;
 
 pub(super) fn shown(native: &mut VisualTestContext) -> Shown {
@@ -120,7 +121,7 @@ pub(super) fn shown(native: &mut VisualTestContext) -> Shown {
             .map(|quad| {
                 (
                     quad.bounds,
-                    quad.content_mask.bounds,
+                    quad.bounds.intersect(&quad.content_mask.bounds),
                     quad.background.as_solid(),
                 )
             })

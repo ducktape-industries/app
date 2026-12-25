@@ -19,7 +19,6 @@ pub struct Shown {
     pub window: AnyWindowHandle,
     pub hitbox: Hitbox,
     drawn: DrawnBounds,
-    pub mask: Bounds<Pixels>,
 }
 
 impl Shown {
@@ -28,7 +27,6 @@ impl Shown {
             window: window.window_handle(),
             hitbox: window.insert_hitbox(bounds, HitboxBehavior::Normal),
             drawn: window.drawn_bounds(bounds),
-            mask: window.content_mask().bounds,
         }
     }
 
@@ -37,7 +35,12 @@ impl Shown {
     }
 
     pub fn visible(&self, window: &Window) -> Bounds<Pixels> {
-        self.bounds(window).intersect(&self.mask)
+        self.bounds(window).intersect(&self.clip(window))
+    }
+
+    pub fn clip(&self, window: &Window) -> Bounds<Pixels> {
+        let clip = window.hitbox_clip(self.hitbox.id);
+        clip.unwrap_or(self.hitbox.content_mask.bounds)
     }
 
     pub fn area(&self, window: &Window) -> f32 {
@@ -69,7 +72,7 @@ impl Shown {
             true => view - start,
             false => (view + room - start - length).min(Pixels::ZERO),
         };
-        let (bounds, mask) = (self.bounds(window), self.mask);
+        let (bounds, mask) = (self.bounds(window), self.clip(window));
         point(
             axis(
                 bounds.origin.x,
@@ -180,6 +183,10 @@ impl Element for Recorded {
 
     fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
         None
+    }
+
+    fn moves_along(&self) -> bool {
+        true
     }
 
     fn request_layout(

@@ -94,7 +94,11 @@ impl KeptPicture {
                 picture.paint(at, &ObjectFit::Cover, round, window)
             },
         );
-        painted.size(side).flex_none().into_any_element()
+        painted
+            .moving_along()
+            .size(side)
+            .flex_none()
+            .into_any_element()
     }
 
     pub(super) fn paint(

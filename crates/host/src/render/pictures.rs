@@ -161,6 +161,7 @@ impl ViewTree {
                             paint_canvas_commands(&commands, bounds.origin, window);
                         },
                     )
+                    .moving_along()
                     .size_full(),
                 )
                 .into_any_element();

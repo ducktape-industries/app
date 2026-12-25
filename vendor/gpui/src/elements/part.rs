@@ -66,6 +66,10 @@ impl Element for Part {
         Some(self.made_at)
     }
 
+    fn moves_along(&self) -> bool {
+        true
+    }
+
     fn request_layout(
         &mut self,
         _id: Option<&GlobalElementId>,
@@ -195,6 +199,10 @@ impl Element for Posed {
 
     fn source_location(&self) -> Option<&'static Location<'static>> {
         None
+    }
+
+    fn moves_along(&self) -> bool {
+        true
     }
 
     fn request_layout(

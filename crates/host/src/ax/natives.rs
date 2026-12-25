@@ -77,6 +77,7 @@ pub fn mark(native: Native) -> impl IntoElement {
         move |bounds, window, cx| record(native, bounds, window, cx),
         |_, _, _, _| {},
     )
+    .moving_along()
     .absolute()
     .inset_0()
 }
@@ -92,6 +93,7 @@ pub fn mask() -> impl IntoElement {
         },
         |_, _, _, _| {},
     )
+    .moving_along()
     .absolute()
     .inset_0()
 }
@@ -252,7 +254,7 @@ mod tests {
     use crate::a11y::Control as _;
     use crate::ax::shown::wheel;
     use gpui_kit::{
-        Context, InteractiveElement as _, ParentElement as _, Render, Role,
+        AppContext as _, Context, InteractiveElement as _, ParentElement as _, Render, Role,
         StatefulInteractiveElement as _, TestAppContext, VisualTestContext, div, px, size,
     };
     use gpui_kit::{ElementId, point};
@@ -463,7 +465,7 @@ mod tests {
         assert!(native.update(|window, _| clipped.area(window)) <= 0.);
         let by = native.update(|window, _| clipped.toward(window));
         assert_eq!(by, point(px(0.), px(-90.)));
-        native.update(|window, cx| wheel(clipped.mask.center(), by, window, cx));
+        native.update(|window, cx| wheel(clipped.clip(window).center(), by, window, cx));
         let shows = shown(&mut native, 5);
         let left = native.update(|window, _| shows.toward(window));
         assert_eq!(left, point(px(0.), px(0.)));
@@ -472,6 +474,76 @@ mod tests {
             .update(|window, cx| press(&five, "click", window, cx))
             .unwrap();
         assert_eq!(*pressed.borrow(), [5]);
+    }
+
+    struct Clips(Rc<RefCell<Vec<usize>>>);
+
+    impl Render for Clips {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let pressed = self.0.clone();
+            let held = div()
+                .id("row-7")
+                .control(Role::Button, ducktape_locale::Words::as_is("Row 7"))
+                .size(px(20.))
+                .on_click(move |_, _, _| pressed.borrow_mut().push(7));
+            let clip = div().w(px(80.)).h(px(20.)).overflow_hidden().child(held);
+            div().w(px(80.)).h(px(20.)).flex_shrink_0().child(clip)
+        }
+    }
+
+    struct Scrolls(gpui_kit::Entity<Clips>);
+
+    impl Render for Scrolls {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let beside = |height: f32| div().w(px(80.)).h(px(height)).flex_shrink_0();
+            div()
+                .id("list")
+                .flex()
+                .flex_col()
+                .size_full()
+                .overflow_y_scroll()
+                .child(beside(100.))
+                .child(self.0.clone().retained())
+                .child(beside(400.))
+        }
+    }
+
+    #[gpui_kit::test]
+    fn what_a_row_clips_is_met_where_a_scroll_has_the_row(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            serve(cx);
+        });
+        let pressed = Rc::new(RefCell::new(Vec::new()));
+        let clips = Clips(pressed.clone());
+        let window = cx.open_window(size(px(300.), px(200.)), move |_, cx| {
+            Scrolls(cx.new(|_| clips))
+        });
+        let mut native = VisualTestContext::from_window(window.into(), cx);
+        native.update(crate::render::draw_frame);
+        for top in [100., 60., 20.] {
+            let held = shown(&mut native, 7);
+            let (visible, toward) =
+                native.update(|window, _| (held.visible(window), held.toward(window)));
+            assert_eq!(visible.origin, point(px(0.), px(top)));
+            assert_eq!(visible.size, size(px(20.), px(20.)));
+            assert_eq!(toward, point(px(0.), px(0.)));
+            let by = point(px(0.), px(-40.));
+            native.update(|window, cx| wheel(point(px(200.), px(190.)), by, window, cx));
+        }
+        native.update(|window, cx| {
+            wheel(
+                point(px(200.), px(190.)),
+                point(px(0.), px(40.)),
+                window,
+                cx,
+            )
+        });
+        let held = row(&mut native, 7);
+        native
+            .update(|window, cx| press(&held, "click", window, cx))
+            .unwrap();
+        assert_eq!(*pressed.borrow(), [7]);
     }
 
     #[gpui_kit::test]

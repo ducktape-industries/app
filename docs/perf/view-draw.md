@@ -69,27 +69,44 @@ line costs its row, and one that takes another line costs the list around it
   drawing. What it puts in a layer of the tree around it (a frame that shares
   the pane's layer) is placed again in each drawing of that tree, which empties
   the layer.
-- An owner that moved draws again while any of it can be seen, since listeners
-  and text hold the place they were painted at. A row that grows draws those
+- An owner that is laid elsewhere draws again while any of it can be seen, since
+  listeners hold the place they were painted at. A row that grows draws those
   under it, from the layouts they kept.
-- A scroll draws the rows in sight and those that just left it, and no other,
-  in a plain box as in a list. The last drawing of a row out of sight stands
-  however far a scroll takes it, with all it holds: its motion, scroll, focus
-  and words, and a press that began there. It draws again before any of it is
-  seen, and when it changes or claims the scroll. The row of the field that is
-  typed into draws on each scroll, since the platform, and the field drawn over
-  its slot, go by its place. This is gpui's rule for every cached view
-  (`vendor/gpui/README.ducktape.md`), so nothing in the host or in a view says
-  which rows are in sight. What still costs by how many rows there
-  are: a `window.refresh()`, as a drag or a theme asks for, and a change that
-  lays the rows elsewhere. `crates/host/src/render/tests/out_of_sight.rs` holds
-  it by count.
+- A scroll draws the rows it takes over an edge of what shows them and the one
+  under the pointer, and no other, in a plain box as in a list. The last drawing
+  of every other row stands and goes with the scroll, in sight and out of it,
+  with all it holds: its motion, scroll, focus and words, and a press that began
+  there. A row draws again before the pointer meets it, before more or less of
+  it is seen, and when it changes or claims the scroll. Three things draw a row
+  in sight on each scroll: the field that is typed into, since the platform, and
+  the field drawn over its slot, go by its place; an element that tells its place
+  to something outside the row; and anything that goes by the places of many
+  rows for as long as it lasts, as a drag and a selection do. This is gpui's rule
+  for every cached view (`vendor/gpui/README.ducktape.md`), so nothing in the
+  host or in a view says which rows are in sight. What still costs by how many
+  rows there are: a `window.refresh()`, as a drag or a theme asks for, and a
+  change that lays the rows elsewhere.
+  `crates/host/src/render/tests/out_of_sight.rs` holds it by count.
+- An element of the host's own says whether it goes along with a scroll
+  (`Element::moves_along`, `Canvas::moving_along`). It does where all it keeps of
+  its place is in what it painted, in its hitboxes and in `DrawnBounds`. It does
+  not where a place it was given in `prepaint` or `paint` goes to anything that
+  uses it after that frame, and then it says nothing: `false` is what gpui takes
+  an element to answer. One that says nothing without need costs every row that
+  holds it a drawing on each scroll, so what rows are made of is held to going
+  along (`whatever_a_row_holds_goes_with_a_scroll`).
+- A view reaches as far as the boxes of its elements and hitboxes, those with no
+  area too. A hitbox that only marks an order therefore stands in the element it
+  is for: one at the window's corner has the row that holds it reach there, cut
+  by the scroller's edge wherever the row is, and drawn on each scroll, out of
+  sight too. The mark before what a node with a tooltip holds was such a one.
 - What cuts the rows of a scroller has to stand still while it scrolls. Out of
   sight means out of the same cut, so a cut that moves with the scroll draws
   every row under it on every frame, seen or not. The rows under what a scroller
   holds at its top are cut where that ends once held, also while it is on its
   way there (`crates/host/src/render/stays.rs`,
-  `a_scroll_under_what_stays_draws_the_rows_in_sight_and_no_other`). A box that
+  `a_scroll_under_what_stays_draws_the_rows_it_cuts_and_none_out_of_sight`). A
+  box that
   clips (`overflow_hidden()`) around the rows, inside the scroller, is a cut that
   moves while an end of it is in view.
 - What keeps the place of something drawn, to use it after that frame, asks gpui
@@ -162,8 +179,8 @@ whole tree:
   whose size stood is not solved again.
 - `prepaint`: bounds from the solved layout, element state again,
   hitboxes, and the rows of a list, which gpui builds and lays out as the
-  list prepaints. An owner kept where it was, or scrolled out of sight, is
-  copied, and one that moved in sight renders here.
+  list prepaints. An owner kept where it was, or one a scroll only moved, is
+  copied, and one that an edge cuts or the pointer is on renders here.
 - `paint`: element state a third time, quads, text, the frame's listeners
   and a canvas's commands, and a copy of what was kept.
 

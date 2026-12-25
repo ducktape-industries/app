@@ -503,10 +503,11 @@ async fn into_view(door: &Door<'_>, id: &str, cx: &mut AsyncApp) -> Result<(), R
         let Some(drawn) = drawn else {
             return Ok(());
         };
-        let (by, area) = cx
+        let (by, area, at) = cx
             .update(|cx| {
                 (drawn.window).update(cx, |_, window, _| {
-                    (drawn.toward(window), drawn.area(window))
+                    let at = drawn.clip(window).center();
+                    (drawn.toward(window), drawn.area(window), at)
                 })
             })
             .map_err(|_| missing(id))?;
@@ -521,7 +522,6 @@ async fn into_view(door: &Door<'_>, id: &str, cx: &mut AsyncApp) -> Result<(), R
             };
         }
         shown_before = Some(area);
-        let at = drawn.mask.center();
         cx.update(|cx| {
             drawn
                 .window

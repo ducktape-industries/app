@@ -98,7 +98,7 @@ use self::{
     asks::{AskedBy, Timed},
     keyboard_hold::Keyboard,
     moves::NextMoves,
-    reuse::{Answer, Answers, DeferredId, ViewReuse},
+    reuse::{Answer, Answers, DeferredId, Moved, ViewReuse},
 };
 use crate::util::{
     atomic_incr_if_not_zero, ceil_to_device_pixel, floor_to_device_pixel, round_half_toward_zero,
@@ -944,6 +944,18 @@ pub struct Hitbox {
 }
 
 impl Hitbox {
+    /// The hitbox `by` from where it was. What clips it went along if it is in a view that is in
+    /// sight, all it holds lying `within` what clips the view, and stands still if nothing of it is.
+    fn moved(&self, by: Point<Pixels>, within: Option<&Bounds<Pixels>>) -> Self {
+        let mut moved = self.clone();
+        moved.bounds.origin += by;
+        if let Some(within) = within {
+            let clip = moved.content_mask.bounds + by;
+            moved.content_mask.bounds = clip.intersect(within);
+        }
+        moved
+    }
+
     /// Checks if the hitbox is currently hovered. Returns `false` during keyboard input modality
     /// so that keyboard navigation suppresses hover highlights. Except when handling
     /// `ScrollEvent`, this is typically what you want when determining whether to handle mouse
@@ -1162,6 +1174,7 @@ pub(crate) struct Frame {
     pub(crate) tab_stops: TabStopMap,
     answers: Answers,
     moves: NextMoves,
+    moved: Moved,
     /// How many parts each place in the element tree made.
     parts: FxHashMap<PathHash, u64>,
 }
@@ -1270,6 +1283,7 @@ impl Frame {
             tab_stops: TabStopMap::default(),
             answers: Answers::default(),
             moves: NextMoves::default(),
+            moved: Moved::default(),
             parts: FxHashMap::default(),
         }
     }
@@ -1290,6 +1304,7 @@ impl Frame {
         self.tab_stops.clear();
         self.answers.get_mut().clear();
         self.moves.clear();
+        self.moved.clear();
         self.parts.clear();
         self.focus = None;
 
@@ -5090,7 +5105,7 @@ impl Window {
                             .iter()
                             .copied(),
                     );
-                    self.reuse_prepaint(prepaint_range, Point::default());
+                    self.reuse_prepaint(prepaint_range, Point::default(), None);
                 }
                 let prepaint_end = self.prepaint_index();
                 if reused {
@@ -5141,7 +5156,7 @@ impl Window {
                 self.end_deferred_paint();
                 deferred_draw.accessed_entities.extend(accessed_entities);
             } else {
-                self.reuse_paint(deferred_draw.paint_range.clone());
+                self.reuse_paint(deferred_draw.paint_range.clone(), Point::default());
             }
             let paint_end = self.paint_index();
             deferred_draw.paint_range = paint_start..paint_end;
@@ -5173,12 +5188,13 @@ impl Window {
         &mut self,
         range: Range<PrepaintStateIndex>,
         scrolled: Point<Pixels>,
+        within: Option<&Bounds<Pixels>>,
     ) {
         let first_hitbox = self.next_frame.hitboxes.len();
         self.next_frame.hitboxes.extend(
             self.rendered_frame.hitboxes[range.start.hitboxes_index..range.end.hitboxes_index]
                 .iter()
-                .cloned(),
+                .map(|hitbox| hitbox.moved(scrolled, within)),
         );
         self.next_frame.tooltip_requests.extend(
             self.rendered_frame.tooltip_requests
@@ -5251,14 +5267,14 @@ impl Window {
         }
     }
 
-    pub(crate) fn reuse_paint(&mut self, range: Range<PaintIndex>) {
+    pub(crate) fn reuse_paint(&mut self, range: Range<PaintIndex>, scrolled: Point<Pixels>) {
         // Cached elements still exist in the frame even when their paint methods don't run.
         #[cfg(any(test, feature = "test-support"))]
         for (debugged, bounds) in &self.rendered_frame.debug_bounds_records
             [range.start.debug_bounds_index..range.end.debug_bounds_index]
         {
             self.next_frame
-                .record_debug_bounds(debugged.clone(), *bounds);
+                .record_debug_bounds(debugged.clone(), *bounds + scrolled);
         }
         self.next_frame.cursor_styles.extend(
             self.rendered_frame.cursor_styles
@@ -5294,6 +5310,7 @@ impl Window {
         self.next_frame.scene.replay(
             range.start.scene_index..range.end.scene_index,
             &self.rendered_frame.scene,
+            scrolled.map(|by| ScaledPixels(round_to_device_pixel(by.0, self.scale_factor))),
         );
         self.next_frame.painted_images.extend_from_slice(
             &self.rendered_frame.painted_images
@@ -6713,6 +6730,12 @@ impl Window {
         hitboxes.position(|placed| placed.id == hitbox)
     }
 
+    /// What clips a hitbox in the frame on screen, where a scroll has it now.
+    pub fn hitbox_clip(&self, hitbox: HitboxId) -> Option<Bounds<Pixels>> {
+        let placed = &self.rendered_frame.hitboxes[self.hitbox_index(hitbox)?];
+        Some(placed.content_mask.bounds)
+    }
+
     /// Set a hitbox which will act as a control area of the platform window.
     ///
     /// This method should only be called as part of the paint phase of element drawing.
@@ -7467,6 +7490,7 @@ impl Window {
     }
 
     fn dispatch_mouse_event(&mut self, event: &dyn Any, cx: &mut App) {
+        self.draw_moved_at_pointer(cx);
         self.mouse_hit_test = match self.scroll_gesture.is_meant() {
             true => self.rendered_frame.scrolled_at(self.mouse_position()),
             false => self.rendered_frame.hit_test(self.mouse_position()),

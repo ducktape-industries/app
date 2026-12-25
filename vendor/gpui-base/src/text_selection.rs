@@ -10,12 +10,13 @@ use std::{
 };
 
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, Context, Element, ElementId, Entity, EntityId,
-    EventEmitter, Global, GlobalElementId, Half, Hitbox, HitboxBehavior, Hsla, InputEvent as _,
-    InspectorElementId, IntoElement, LayoutId, LineLayout, LongPressEvent, MouseButton,
-    MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta,
-    ScrollEvent, ShapedGlyph, ShapedRun, SharedString, Style, Subscription, TextLayout,
-    TouchDragEvent, TouchPhase, WeakEntity, Window, WrapBoundary, WrappedLineLayout, point, px,
+    AnyElement, App, AppContext as _, Bounds, Context, DrawnBounds, Element, ElementId, Entity,
+    EntityId, EventEmitter, Global, GlobalElementId, Half, Hitbox, HitboxBehavior, Hsla,
+    InputEvent as _, InspectorElementId, IntoElement, LayoutId, LineLayout, LongPressEvent,
+    MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
+    ScrollDelta, ScrollEvent, ShapedGlyph, ShapedRun, SharedString, Style, Subscription,
+    TextLayout, TouchDragEvent, TouchPhase, WeakEntity, Window, WrapBoundary, WrappedLineLayout,
+    point, px,
 };
 use unicode_segmentation::UnicodeSegmentation as _;
 
@@ -233,6 +234,8 @@ pub struct TextSelectionRegistration {
     self_scroll: bool,
     selection_edges: Option<(Bounds<Pixels>, Bounds<Pixels>)>,
     rendered: Option<WeakEntity<RenderedMarker>>,
+    /// Tells how far a scroll has taken it since, with the view it is in.
+    drawn: Option<DrawnBounds>,
 }
 
 impl TextSelectionRegistration {
@@ -250,6 +253,7 @@ impl TextSelectionRegistration {
             self_scroll: false,
             selection_edges: None,
             rendered: None,
+            drawn: None,
         }
     }
 
@@ -277,7 +281,13 @@ impl TextSelectionRegistration {
                 )
                 .downgrade(),
         );
+        self.drawn = Some(window.drawn_bounds(self.bounds));
         self
+    }
+
+    fn scrolled(&self, window: Option<&Window>) -> Point<Pixels> {
+        let scrolled = window.and_then(|window| Some(self.drawn?.scrolled(window)));
+        scrolled.unwrap_or_default()
     }
 
     /// Whether the element that reported this registration is still part of
@@ -2197,6 +2207,11 @@ impl WindowSelectionState {
             || self.touch.active
     }
 
+    /// Whether a selection, or the gesture that makes one, goes by where its participants are.
+    fn goes_by_places(&self) -> bool {
+        self.is_selecting || self.touch.active || self.snapshot().is_some()
+    }
+
     /// Records one participant in constant time, even during a selection.
     /// Full publication belongs to input handling or the end of the frame,
     /// never to each participant's draw callback.
@@ -3065,6 +3080,10 @@ impl WindowSelectionState {
         let mut hit: Option<(ParticipantRegistration, f32)> = None;
         let mut predecessor: Option<ParticipantRegistration> = None;
         let mut first: Option<ParticipantRegistration> = None;
+        let top_of = |registration: &ParticipantRegistration| {
+            let registration = &registration.registration;
+            registration.bounds.top() + registration.scrolled(window).y
+        };
 
         for registration in self.participants.borrow().values() {
             if registration.registration.scope != self.active_scope
@@ -3088,19 +3107,19 @@ impl WindowSelectionState {
                     hit = Some((registration.clone(), area));
                 }
             }
-            if participant_geometry.bounds.top() <= position.y
+            let top = top_of(registration);
+            if top <= position.y
                 && predecessor.as_ref().is_none_or(|best| {
-                    participant_geometry.bounds.top() > best.registration.bounds.top()
-                        || (participant_geometry.bounds.top() == best.registration.bounds.top()
+                    top > top_of(best)
+                        || (top == top_of(best)
                             && registration.document_order < best.document_order)
                 })
             {
                 predecessor = Some(registration.clone());
             }
             if first.as_ref().is_none_or(|best| {
-                participant_geometry.bounds.top() < best.registration.bounds.top()
-                    || (participant_geometry.bounds.top() == best.registration.bounds.top()
-                        && registration.document_order < best.document_order)
+                top < top_of(best)
+                    || (top == top_of(best) && registration.document_order < best.document_order)
             }) {
                 first = Some(registration.clone());
             }
@@ -3115,6 +3134,7 @@ impl WindowSelectionState {
             Some((participant, inside)) => {
                 let registration = participant.registration;
                 let participant = participant.participant;
+                let position = position - registration.scrolled(window);
                 let point = position - registration.bounds.origin - registration.scroll_offset;
                 let content_key_resolver = participant.upgrade().and_then(|participant| {
                     participant
@@ -4112,6 +4132,11 @@ fn retain_text_selection_state(
     if !state.read(cx).mouse_lifecycle.is_empty() {
         return state;
     }
+    let selects = state.downgrade();
+    window.draw_in_place_while(move |cx| {
+        let state = selects.upgrade();
+        state.is_some_and(|state| state.read(cx).goes_by_places())
+    });
     state.update(cx, |state, cx| {
         if state.mouse_lifecycle.is_empty() {
             state.mouse_lifecycle = vec![

@@ -29,6 +29,7 @@ fn mark(key: ElementId) -> impl IntoElement {
         },
         |_, _, _, _| {},
     )
+    .moving_along()
     .absolute()
     .inset_0()
 }

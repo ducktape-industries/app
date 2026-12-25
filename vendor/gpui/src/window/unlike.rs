@@ -105,13 +105,11 @@ fn shown(scene: &Scene) -> Vec<(String, Bounds<ScaledPixels>)> {
         }
     });
     primitives
-        .map(|primitive| {
+        .map(|mut primitive| {
             let painted = primitive.painted_bounds();
-            let clip = primitive.content_mask().bounds;
-            (
-                without_order(format!("{primitive:?}")),
-                painted.intersect(&clip),
-            )
+            let shown = painted.intersect(&primitive.content_mask().bounds);
+            primitive.content_mask_mut().bounds = shown;
+            (without_order(format!("{primitive:?}")), shown)
         })
         .collect()
 }
@@ -130,8 +128,9 @@ impl Window {
         self.rendered_frame.scene.settle();
         let frame = &self.rendered_frame;
         let met = frame.hitboxes.iter().map(|hitbox| {
-            let (bounds, mask) = (hitbox.bounds, &hitbox.content_mask);
-            format!("{bounds:?} in {mask:?}, {:?}", hitbox.behavior)
+            let bounds = hitbox.bounds;
+            let met = bounds.intersect(&hitbox.content_mask.bounds);
+            format!("{bounds:?}, met in {met:?}, {:?}", hitbox.behavior)
         });
         AsDrawn {
             shown: shown(&frame.scene),

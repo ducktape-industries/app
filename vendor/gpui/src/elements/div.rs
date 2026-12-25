@@ -2082,6 +2082,12 @@ impl Element for Div {
         self.interactivity.source_location()
     }
 
+    fn moves_along(&self) -> bool {
+        let scrolls = &self.interactivity.tracked_scroll_handle;
+        let anchors = &self.interactivity.scroll_anchor;
+        self.prepaint_listener.is_none() && scrolls.is_none() && anchors.is_none()
+    }
+
     fn a11y_role(&self) -> Option<accesskit::Role> {
         // Nodes with `GenericContainer` should never be reported to accesskit.
         // Equivalent to an HTML div with no role.
@@ -4627,6 +4633,10 @@ where
 
     fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
         self.element.source_location()
+    }
+
+    fn moves_along(&self) -> bool {
+        self.element.moves_along()
     }
 
     fn a11y_role(&self) -> Option<accesskit::Role> {
