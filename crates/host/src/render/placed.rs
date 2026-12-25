@@ -66,7 +66,8 @@ impl Placed {
         let _ = given;
     }
 
-    fn found(&mut self, node: &wire::Node, path: &AuthoredPath) {
+    /// Takes in `node`, which stands at `path`.
+    pub(super) fn found(&mut self, node: &wire::Node, path: &AuthoredPath) {
         let Some(opens) = opens(node) else {
             return;
         };
@@ -76,21 +77,16 @@ impl Placed {
         self.opens.insert(path.clone(), opens);
     }
 
-    /// Takes the tree from the one before to the one now.
-    pub(super) fn turns(
-        &mut self,
-        was: &wire::Held,
-        now: &wire::Held,
-        moved: &wire::Moved,
-        given: &Given,
-    ) {
-        moved.each_in(was, &mut |place, node| {
-            if opens(node).is_some() {
-                self.opens.remove(&place.path);
-                (self.heard_or_sent).retain(|(path, _)| *path != place.path);
-            }
-        });
-        moved.each_in(now, &mut |place, node| self.found(node, &place.path));
+    /// Lets go of `node`, which stood at `path`.
+    pub(super) fn left(&mut self, node: &wire::Node, path: &AuthoredPath) {
+        if opens(node).is_some() {
+            self.opens.remove(path);
+            self.heard_or_sent.retain(|(heard, _)| heard != path);
+        }
+    }
+
+    /// Puts what a frame moved in the order of `now`, once it is all let go and found.
+    pub(super) fn turns(&mut self, now: &wire::Held, given: &Given) {
         (self.heard_or_sent).sort_by_cached_key(|(path, _)| now.at(path));
         self.takes(given);
     }

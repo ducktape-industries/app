@@ -63,9 +63,20 @@ pub(super) struct Index {
     covers: usize,
 }
 
+/// What a frame moved, as its nodes leave the index and come to it.
+#[derive(Default)]
+pub(super) struct Turning {
+    routes: Vec<u32>,
+    stood: HashMap<u64, AuthoredPath>,
+    /// Each list a field walks, with whether it stood.
+    walked: HashMap<wire::ElementIdWire, bool>,
+    /// The lists that lost the last field that walked them. Each keeps its entry until the frame is
+    /// through, since the list itself may move after its field.
+    unwalked: Vec<wire::ElementIdWire>,
+}
+
 /// The routes and the view's handles a frame took the last of out of the tree, where each handle
 /// stood that it moved, and the lists a field walks that it brought or took.
-#[derive(Default)]
 pub(super) struct Turn {
     pub(super) routes: Vec<u32>,
     pub(super) focus_ids: Vec<u64>,
@@ -137,11 +148,19 @@ pub(super) fn is_over_the_rest(tree: &wire::Held, at: &[u32]) -> bool {
 impl Index {
     pub(super) fn of(tree: &wire::Held) -> Self {
         let mut index = Self::default();
-        tree.each(&mut |place, node| index.comes(tree, place, node));
+        let mut turning = Turning::default();
+        tree.each(&mut |place, node| index.comes(tree, place, node, &mut turning));
         index
     }
 
-    fn comes(&mut self, tree: &wire::Held, place: &wire::Place, node: &wire::Node) {
+    /// Takes in `node`, which a frame brought to `tree`.
+    pub(super) fn comes(
+        &mut self,
+        tree: &wire::Held,
+        place: &wire::Place,
+        node: &wire::Node,
+        turning: &mut Turning,
+    ) {
         for kind in KINDS.into_iter().filter(|kind| kind.is(node)) {
             let holder = tree.at(&place.path).unwrap_or_default();
             let steps = place.at[holder.len()..].to_vec();
@@ -156,6 +175,7 @@ impl Index {
             paths.insert(place.path.clone());
         }
         if let Some(id) = container_id(node) {
+            self.notes(id, turning);
             one_more(&mut self.containers, id.clone());
         }
         if let Some(list) = keys::walks(node) {
@@ -165,7 +185,8 @@ impl Index {
         self.covers += covers_made(node);
     }
 
-    fn leaves(&mut self, place: &wire::Place, node: &wire::Node) {
+    /// Lets go of `node`, which a frame took from the tree before.
+    pub(super) fn leaves(&mut self, place: &wire::Place, node: &wire::Node, turning: &mut Turning) {
         for kind in KINDS.into_iter().filter(|kind| kind.is(node)) {
             let scopes = self.kinds.entry(kind).or_default();
             scopes.remove(&place.path);
@@ -175,6 +196,7 @@ impl Index {
         }
         if let Some(route) = tooltip_route(node) {
             one_fewer(&mut self.routes, &route);
+            turning.routes.push(route);
         }
         if let Some(id) = focus_id(node) {
             let paths = self.focus_ids.entry(id).or_default();
@@ -182,49 +204,53 @@ impl Index {
             if paths.is_empty() {
                 self.focus_ids.remove(&id);
             }
+            turning.stood.insert(id, place.path.clone());
         }
         if let Some(id) = container_id(node) {
+            self.notes(id, turning);
             one_fewer(&mut self.containers, id);
         }
         if let Some(list) = keys::walks(node) {
             let fields = self.walkers.entry(list.clone()).or_default();
             fields.remove(&place.path);
             if fields.is_empty() {
-                self.walkers.remove(list);
+                turning.unwalked.push(list.clone());
             }
         }
         self.covers -= covers_made(node);
     }
 
-    /// Takes the tree from the one before to the one now.
-    pub(super) fn turns(
-        &mut self,
-        was: &wire::Held,
-        now: &wire::Held,
-        moved: &wire::Moved,
-    ) -> Turn {
-        let mut turn = Turn::default();
-        let mut walked = HashMap::new();
-        for tree in [was, now] {
-            moved.each_in(tree, &mut |_, node| {
-                let list = container_id(node).filter(|id| self.walkers.contains_key(*id));
-                let stood = list.map(|id| (id.clone(), self.has_container(id)));
-                walked.extend(stood);
-            });
+    /// Notes whether the list `id` stood, before the frame moves it.
+    fn notes(&self, id: &wire::ElementIdWire, turning: &mut Turning) {
+        if self.walkers.contains_key(id) {
+            let stood = self.has_container(id);
+            turning.walked.entry(id.clone()).or_insert(stood);
         }
-        moved.each_in(was, &mut |place, node| {
-            self.leaves(place, node);
-            turn.routes.extend(tooltip_route(node));
-            let stood = focus_id(node).map(|id| (id, place.path.clone()));
-            turn.stood.extend(stood);
-        });
-        moved.each_in(now, &mut |place, node| self.comes(now, place, node));
-        turn.routes.retain(|route| !self.routes.contains_key(route));
+    }
+
+    /// Answers what a frame changed, once all it took has left and all it brought has come.
+    pub(super) fn turns(&mut self, turning: Turning) -> Turn {
+        let Turning {
+            mut routes,
+            stood,
+            mut walked,
+            unwalked,
+        } = turning;
+        routes.retain(|route| !self.routes.contains_key(route));
         let is_gone = |id: &&u64| !self.has_focus_id(**id);
-        turn.focus_ids = turn.stood.keys().filter(is_gone).copied().collect();
+        let focus_ids = stood.keys().filter(is_gone).copied().collect();
         walked.retain(|id, stood| self.has_container(id) != *stood);
-        turn.walked = walked.into_keys().collect();
-        turn
+        for list in &unwalked {
+            if self.walkers(list).is_some_and(HashSet::is_empty) {
+                self.walkers.remove(list);
+            }
+        }
+        Turn {
+            routes,
+            focus_ids,
+            stood,
+            walked: walked.into_keys().collect(),
+        }
     }
 
     fn has(&self, kind: Kind) -> bool {

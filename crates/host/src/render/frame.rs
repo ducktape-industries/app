@@ -4,6 +4,16 @@
 use super::*;
 use std::collections::HashSet;
 
+/// What a frame moved, as each part of the tree that keeps something by its nodes tells it.
+struct Told {
+    turn: index::Turn,
+    said: moving::Said,
+    /// Where what it took stood.
+    stood: HashSet<AuthoredPath>,
+    /// Where the lists it brought stand.
+    lists: Vec<wire::Place>,
+}
+
 impl ViewTree {
     /// The seat's picture bytes, handed with each root it draws: what a
     /// node that names a picture by hash alone draws.
@@ -92,17 +102,12 @@ impl ViewTree {
         let was_styled = std::mem::replace(&mut self.styles, drawn);
         let was = std::mem::replace(&mut self.tree, now.clone());
 
-        let turn = self.index.turns(&was, &now, moved);
-        self.placed.turns(&was, &now, moved, &given);
-        moved.each_in(&now, &mut |place, node| {
-            self.webs.heard(node, &place.path, &given, cx)
-        });
-        let mut stood: HashSet<AuthoredPath> = HashSet::new();
-        moved.each_in(&was, &mut |place, _| {
-            if !stood.contains(&place.path) {
-                stood.insert(place.path.clone());
-            }
-        });
+        let Told {
+            turn,
+            said,
+            mut stood,
+            lists,
+        } = self.takes_what_moved(&was, moved, &given, cx);
 
         let page = super::page_motion::shown(&now, &self.index);
         let turned = self.turn_page(page, &was, &was_styled, cx);
@@ -139,7 +144,14 @@ impl ViewTree {
         self.videos.retain(&self.placed);
         self.sounds.retain(&self.placed);
         self.calls.retain(&self.placed);
-        self.lists_arrive(&was, moved, &given, turned.as_ref(), is_another_table);
+        self.lists_arrive(
+            &was,
+            moved,
+            &lists,
+            &given,
+            turned.as_ref(),
+            is_another_table,
+        );
 
         let leaving = self.leaving.as_ref().map(|leaving| leaving.path.clone());
         let slid_off = turned.map(|turned| turned.slid_off);
@@ -148,6 +160,7 @@ impl ViewTree {
             was_styled: &was_styled,
             now: &now,
             moved,
+            said,
         };
         let brought = self.motions.arrived(
             frame,
@@ -183,6 +196,46 @@ impl ViewTree {
         let is_whole = touched.is_empty() || lies_over_it || is_drawn_otherwise;
         if is_whole {
             cx.notify();
+        }
+    }
+
+    /// Goes once through what the frame took from the tree before and once through what it brought.
+    /// Whatever the tree keeps by its nodes hears of each of them here, so that one more thing kept
+    /// is no more walks.
+    fn takes_what_moved(
+        &mut self,
+        was: &wire::Held,
+        moved: &wire::Moved,
+        given: &Given,
+        cx: &mut Context<Self>,
+    ) -> Told {
+        let now = self.tree.clone();
+        let mut turning = index::Turning::default();
+        let mut said = moving::Said::default();
+        let mut stood: HashSet<AuthoredPath> = HashSet::new();
+        moved.each_in(was, &mut |place, node| {
+            self.index.leaves(place, node, &mut turning);
+            self.placed.left(node, &place.path);
+            self.motions.leaves(&now, place, node, &mut said);
+            if !stood.contains(&place.path) {
+                stood.insert(place.path.clone());
+            }
+        });
+        let mut lists = Vec::new();
+        moved.each_in(&now, &mut |place, node| {
+            self.index.comes(&now, place, node, &mut turning);
+            self.placed.found(node, &place.path);
+            self.webs.heard(node, &place.path, given, cx);
+            self.motions.comes(was, place, node, &mut said);
+            let is_a_list = variable_list::is_a_list(node);
+            lists.extend(is_a_list.then(|| place.clone()));
+        });
+        self.placed.turns(&now, given);
+        Told {
+            turn: self.index.turns(turning),
+            said,
+            stood,
+            lists,
         }
     }
 

@@ -395,13 +395,20 @@ impl ViewTree {
         moved: &wire::Moved,
     ) -> Vec<AuthoredPath> {
         let mut out: Vec<_> = moved.own().cloned().collect();
+        let mut holders: HashSet<&[wire::ElementIdWire]> = HashSet::new();
         for path in moved.anew() {
             let Some(node) = self.tree.find(path) else {
                 continue;
             };
+            let has_come = was.at(path).is_none();
+            if has_come {
+                holders.extend(path.split_last().map(|(_, holder)| holder));
+                continue;
+            }
             out.push(path.clone());
             owners_changed_below(node, &mut path.clone(), was, &mut out);
         }
+        out.extend(holders.into_iter().map(<[_]>::to_vec));
         let (old, new) = (was_styled.wire(), self.styles.wire());
         if !new.extends(old) {
             let mut root = self.tree.root().clone();

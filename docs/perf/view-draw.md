@@ -153,6 +153,12 @@ drawing: a letter in a page of thousands of lines costs its line there too.
   is a new kind. A kind is answered whole, so it is for what a page holds a few
   of. What each row may be is kept by what asks for it: the fields whose arrows
   walk a list are kept by that list, and are asked for when it comes or leaves.
+- Whatever is kept by node hears of what a frame moved in one go
+  (`ViewTree::takes_what_moved`): once through what the frame took and once
+  through what it brought. One more thing kept joins it there and goes through
+  nothing itself, since a page that opens brings thousands of names in one frame.
+- What came stands where no owner did, so whoever holds it is told, once however
+  much came to it (`ViewTree::arrived`).
 - What is drawn after the view took it back (a node that fades, a sheet going
   down) is a copy, which no frame says anything of: what drawing it keeps is let
   go of with the first frame after it was drawn last (`render/copies.rs`).
@@ -161,8 +167,9 @@ drawing: a letter in a page of thousands of lines costs its line there too.
   have one).
 
 `crates/host/src/render/tests/long_page.rs` holds it by the blocks of memory a
-letter asks for beside hundreds of lines and beside thousands, and holds what is
-kept from frame to frame to what the whole tree says.
+letter asks for beside hundreds of lines and beside thousands, holds a page that
+opens to a few times what going through it once asks for, and holds what is kept
+from frame to frame to what the whole tree says.
 
 ## The stages
 

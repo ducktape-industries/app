@@ -43,9 +43,9 @@ struct Were<'a> {
     said: Said,
 }
 
-/// What the names said of each name and each path that a frame touched.
+/// What the names said of each name and each path that a frame touched, before it did.
 #[derive(Default)]
-struct Said {
+pub(super) struct Said {
     paths: HashMap<String, Option<AuthoredPath>>,
     at: HashMap<AuthoredPath, Option<String>>,
 }
@@ -117,12 +117,14 @@ pub(super) fn fades_in<E: Styled + IntoElement + 'static>(picture: E, shown: Sho
         .into_any_element()
 }
 
-/// A frame as it arrives: the tree before, in its styles, the one now and what the frame moved.
+/// A frame as it arrives: the tree before, in its styles, the one now, what the frame moved and
+/// what the names had said of that.
 pub(super) struct Frame<'a> {
     pub(super) was: &'a wire::Held,
     pub(super) was_styled: &'a super::DrawnStyles,
     pub(super) now: &'a wire::Held,
     pub(super) moved: &'a wire::Moved,
+    pub(super) said: Said,
 }
 
 #[derive(Default)]
@@ -359,32 +361,19 @@ impl Names {
             self.met.remove(name);
         }
     }
+}
 
-    /// Takes the names from the tree before to the one now, and answers what they said of what the
-    /// frame moved.
-    fn turn(&mut self, was: &wire::Held, now: &wire::Held, moved: &wire::Moved) -> Said {
-        let mut said = Said::default();
-        for tree in [was, now] {
-            moved.each_in(tree, &mut |place, node| {
-                if let Some(name) = name_of(node) {
-                    let path = self.path(name).cloned();
-                    said.paths.entry(name.clone()).or_insert(path);
-                    let name = self.at.get(&place.path).cloned();
-                    said.at.entry(place.path.clone()).or_insert(name);
-                }
-            });
+impl Said {
+    /// Notes what `names` say of `name` and of `path`, before the frame first moves either.
+    fn notes(&mut self, name: &str, path: &AuthoredPath, names: &Names) {
+        if !self.paths.contains_key(name) {
+            let stood = names.path(name).cloned();
+            self.paths.insert(name.to_owned(), stood);
         }
-        moved.each_in(was, &mut |place, node| {
-            if let Some(name) = name_of(node) {
-                self.lost(name, &place.path);
-            }
-        });
-        moved.each_in(now, &mut |place, node| {
-            if let Some(name) = name_of(node) {
-                self.saw(name, &place.path);
-            }
-        });
-        said
+        if !self.at.contains_key(path) {
+            let there = names.at.get(path).cloned();
+            self.at.insert(path.clone(), there);
+        }
     }
 }
 
@@ -746,23 +735,43 @@ impl Moving {
         }
     }
 
-    /// Takes what is told of each node from the tree before to the one now.
-    fn turns(&mut self, was: &wire::Held, now: &wire::Held, moved: &wire::Moved) {
-        moved.each_in(was, &mut |place, node| {
-            self.empty.remove(&place.path);
-            self.over.remove(&place.path);
-            let is_gone = node.identity().is_some() && !stands(now, &place.path);
-            if is_gone {
-                self.turned.leaves(&place.path);
-            }
-        });
-        moved.each_in(now, &mut |place, node| {
-            self.meets(node, &place.path);
-            let has_come = node.identity().is_some() && !stands(was, &place.path);
-            if has_come {
-                self.turned.comes(&place.path);
-            }
-        });
+    /// Lets go of `node`, which a frame took from the tree before the one `now`.
+    pub(super) fn leaves(
+        &mut self,
+        now: &wire::Held,
+        place: &wire::Place,
+        node: &wire::Node,
+        said: &mut Said,
+    ) {
+        self.empty.remove(&place.path);
+        self.over.remove(&place.path);
+        if let Some(name) = name_of(node) {
+            said.notes(name, &place.path, &self.names);
+            self.names.lost(name, &place.path);
+        }
+        let is_gone = node.identity().is_some() && !stands(now, &place.path);
+        if is_gone {
+            self.turned.leaves(&place.path);
+        }
+    }
+
+    /// Takes in `node`, which a frame brought to the tree after the one `was`.
+    pub(super) fn comes(
+        &mut self,
+        was: &wire::Held,
+        place: &wire::Place,
+        node: &wire::Node,
+        said: &mut Said,
+    ) {
+        self.meets(node, &place.path);
+        if let Some(name) = name_of(node) {
+            said.notes(name, &place.path, &self.names);
+            self.names.saw(name, &place.path);
+        }
+        let has_come = node.identity().is_some() && !stands(was, &place.path);
+        if has_come {
+            self.turned.comes(&place.path);
+        }
     }
 
     /// Lets go of what was known of a node that stands at `path` no more.
@@ -921,14 +930,13 @@ impl Moving {
             was_styled,
             now: tree,
             moved: frame,
+            said,
         }: Frame<'_>,
         carried: Vec<AuthoredPath>,
         owners: impl FnOnce() -> Vec<Holds>,
         scale: Option<f32>,
     ) -> Vec<AuthoredPath> {
-        let mut names = std::mem::take(&mut self.names);
-        let said = names.turn(was, tree, frame);
-        self.turns(was, tree, frame);
+        let names = std::mem::take(&mut self.names);
         let now = &names;
         let were = Were { now, said };
         let moved = were.moved();

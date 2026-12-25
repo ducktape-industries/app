@@ -1,5 +1,6 @@
 //! What a letter costs as it comes to a long page: the row it is typed in, however many stand beside
-//! it. And what is kept of a page from frame to frame is what the page holds.
+//! it. What a page costs as it opens: going through it once. And what is kept of a page from frame
+//! to frame is what the page holds.
 use super::redraw::seated;
 use super::*;
 use crate::allocations::watching;
@@ -26,6 +27,29 @@ fn list(path: &[&str], rows: Vec<wire::Node>) -> wire::Node {
         interactivity: Default::default(),
         children: rows,
     }
+}
+
+/// The blocks of memory `tree` asks for as it takes `now`, which `moved` tells from what it shows.
+fn blocks_asked(
+    tree: &Entity<ViewTree>,
+    now: Arc<wire::Held>,
+    moved: &wire::Moved,
+    native: &mut gpui_kit::VisualTestContext,
+) -> usize {
+    let next = Tree {
+        held: now,
+        styles: test_styles(),
+        given: Default::default(),
+        is_boxed: false,
+    };
+    let asked = native.update(|_, cx| {
+        tree.update(cx, |tree, cx| {
+            let ((), asked) = watching(|| tree.replace_moved(next, &[], moved, cx));
+            asked.blocks
+        })
+    });
+    native.run_until_parked();
+    asked
 }
 
 fn page(children: Vec<wire::Node>) -> wire::Node {
@@ -80,19 +104,7 @@ fn blocks_asked_by_a_letter(
         let held = wire::Held::clone(&now);
         let (held, moved, _) = held.apply(vec![typed], &test_styles()).unwrap();
         before.push(std::mem::replace(&mut now, Arc::new(held)));
-        let next = Tree {
-            held: now.clone(),
-            styles: test_styles(),
-            given: Default::default(),
-            is_boxed: false,
-        };
-        asked = native.update(|_, cx| {
-            tree.update(cx, |tree, cx| {
-                let ((), asked) = watching(|| tree.replace_moved(next, &[], &moved, cx));
-                asked.blocks
-            })
-        });
-        native.run_until_parked();
+        asked = blocks_asked(&tree, now.clone(), &moved, &mut native);
     }
     asked
 }
@@ -108,6 +120,42 @@ fn a_letter_costs_its_line_however_many_stand_beside_it(cx: &mut gpui_kit::TestA
             "{few} blocks beside hundreds of lines and {many} beside thousands, table: {is_in_a_table}"
         );
     }
+}
+
+/// A page of `lines` that stand deep in it: whatever goes through them copies the names above each,
+/// a block of memory a name.
+fn deep(lines: usize) -> wire::Node {
+    let named = |name: String, children| {
+        wire::Node::Container(view_wire::ContainerNode {
+            id: Some(wire::ElementIdWire::Path(name.into_bytes())),
+            style: crate::render::plain_style(),
+            interactivity: None,
+            children,
+        })
+    };
+    let lines = (0..lines).map(|at| named(format!("line-{at}"), Vec::new()));
+    let body = named("lines".into(), lines.collect());
+    let above = (0..16).fold(body, |held, at| named(format!("above-{at}"), vec![held]));
+    page(vec![above])
+}
+
+/// What a page that opens may ask for, by what going through it once does: that once, and as much
+/// again for what is kept of each line, with room to spare.
+const TIMES: usize = 4;
+
+#[gpui_kit::test]
+fn a_page_is_gone_through_once_as_it_opens(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(gpui_kit::init);
+    let (was, now) = (deep(0), Arc::new(wire::Held::new(deep(HUNDREDS))));
+    let moved = wire::Moved::between(&wire::Held::new(was.clone()), &now);
+    let ((), once) = watching(|| moved.each_in(&now, &mut |_, _| {}));
+    let (tree, mut native) = seated(was, cx);
+    let asked = blocks_asked(&tree, now, &moved, &mut native);
+    assert!(
+        asked < TIMES * once.blocks,
+        "{asked} blocks for a page gone through once with {}",
+        once.blocks
+    );
 }
 
 /// A row with all that is kept by what each frame moved: a handle, a tooltip, a name that takes it

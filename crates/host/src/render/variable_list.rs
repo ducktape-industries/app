@@ -391,12 +391,13 @@ impl ViewTree {
         });
     }
 
-    /// Lays out again the rows a frame changed of the lists it moved, and every row where styles
-    /// are named in another table.
+    /// Lays out again the rows a frame changed: of `lists`, which it moved themselves, and of those
+    /// it moved a row in alone. Where styles are named in another table it is every row.
     pub(super) fn lists_arrive(
         &mut self,
         was: &wire::Held,
         moved: &wire::Moved,
+        lists: &[wire::Place],
         given: &Given,
         turned: Option<&page_motion::Turned>,
         is_another_table: bool,
@@ -411,10 +412,10 @@ impl ViewTree {
         }
         let mut rows = rows_moved(&tree, moved);
         rows.retain(|path, _| !of_the_page(path));
-        moved.each_in(&tree, &mut |place, node| {
-            if of_the_page(&place.path) {
-                return;
-            }
+        for place in lists.iter().filter(|place| !of_the_page(&place.path)) {
+            let Some(node) = tree.node_at(&place.at) else {
+                continue;
+            };
             let these = rows.remove(&place.path).unwrap_or_default();
             let changed = match moved.is_anew(&place.path) {
                 true => Changed::WhatDiffers,
@@ -422,7 +423,7 @@ impl ViewTree {
             };
             let was = was.find(&place.path);
             self.list_arrives(&place.path, was, node, given, changed);
-        });
+        }
         for (path, rows) in rows {
             if let Some(list) = tree.find(&path) {
                 self.lays_out_again(list, rows.into_iter().collect());
@@ -648,6 +649,13 @@ fn unsent_row() -> gpui_kit::Pixels {
     px(44.)
 }
 
+pub(super) fn is_a_list(node: &wire::Node) -> bool {
+    matches!(
+        node,
+        wire::Node::List { .. } | wire::Node::UniformList { .. }
+    )
+}
+
 fn rows_of(list: &wire::Node) -> Vec<usize> {
     rows(list).map(|(index, _)| index).collect()
 }
@@ -655,10 +663,13 @@ fn rows_of(list: &wire::Node) -> Vec<usize> {
 /// The rows `moved` changed something in, by the list each is a row of.
 fn rows_moved(tree: &wire::Held, moved: &wire::Moved) -> HashMap<AuthoredPath, HashSet<usize>> {
     let mut rows: HashMap<AuthoredPath, HashSet<usize>> = HashMap::new();
+    let mut asked = HashSet::new();
     for path in moved.own().chain(moved.anew()) {
-        for (len, above) in (1..=path.len()).zip(0..) {
-            if let Some(row) = tree.row(&path[..len]) {
-                rows.entry(path[..above].to_vec()).or_default().insert(row);
+        let holders = (1..=path.len()).rev().map(|len| &path[..len]);
+        for at in holders.take_while(|at| asked.insert(*at)) {
+            let (row, list) = (tree.row(at), at.split_last());
+            if let Some((row, (_, list))) = row.zip(list) {
+                rows.entry(list.to_vec()).or_default().insert(row);
             }
         }
     }
