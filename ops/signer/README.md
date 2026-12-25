@@ -18,7 +18,7 @@ that job kept, and builds nothing. One `stable` dispatch starts that workflow an
 its own, so neither release waits for the other's to end, an earlier dispatch's included, and a failed one holds back
 itself alone; what they share is the Mac release slot and this signer. The signer takes one job at a time and
 holds this one until Apple has processed the build; the desktop's first signature is due after the Mac build that
-starts behind the archive, so it waits for Apple only when Apple takes longer than that build. `announce.sh` serves `release-stable.toml`'s `announce` job (after `mirror` and the pods job `notes`,
+starts behind the archive, so it waits for Apple only when Apple takes longer than that build. `announce.sh` serves `release-stable.toml`'s `announce` job (after `mirror` and the job `notes`,
 `ops/release-notes.py`, which gathers the notes since the stable release the mirror offered before this one, so
 `mirror` waits on it): it asks the signer to post those notes under the release `publish` signed, in the room the job's env `ROOM`
 names, which the signer's config bounds (`publish.app.announce.rooms`).

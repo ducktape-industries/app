@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # A release's Linux build, `ops/release-linux.sh <out>`: plan.json for the commit at HEAD (its sequence, version, display and publish time), then the dist build with the web view, its CEF from ops/cef-linux.sh in the build cache, packed as the update archive.
-# The build's paths are neutral (ops/neutral-paths.sh) and the app binary is checked to hold none of the machine's; the release workflows run it in a pods check whose last step, `target-used sweep`, keeps the build cache to what its `target-used cargo` build used, and the signer's release-manifest reads plan.json.
+# The build's paths are neutral (ops/neutral-paths.sh) and the app binary is checked to hold none of the machine's; the release workflows run it as a compute run whose last step, `target-used sweep`, keeps the build cache to what its `target-used cargo` build used, and the signer's release-manifest reads plan.json.
 set -euo pipefail
 out=${1:?the folder the check keeps}
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)

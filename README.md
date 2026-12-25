@@ -579,11 +579,10 @@ job, and compute hands a run to the machine holding the fewest, however fast tha
 machine is. A network that hosts this repository rules `check` on the terms of the
 compute slots that take its checks (halo `terms`) and `merge` on the slots of its
 fastest machines alone, or they wait in compute's queue; a slot kept `reserved`
-because its machine may build nothing that ships takes both. A job whose output ships asks for `pods`, which names no label, so such a slot
-never takes it. The one Linux job a landing starts, `release-development.toml`'s, asks for
-`after-landing`: nobody waits for it, while every change in line waits for the
+because its machine may build nothing that ships takes both. The Linux jobs of `release-development.toml`, which each landing starts, and of
+`release-stable.toml` ask for `after-landing`: every change in line waits for the
 `merge` machines, so a network rules that label on the slots of other machines, which may
-build what ships, and a landing's own build never holds up the next landing. Every Linux job
+build what ships, and no release holds up the next landing. Every Linux job
 that builds, here and in the release workflows, runs cargo as the rust toolchain's
 `target-used cargo` and ends with `target-used sweep`, so its cache line keeps
 only the units its build used. The `wasm` job of `gates.toml` also runs every
@@ -600,7 +599,7 @@ the reply, not the elapsed time or a count of frames.
 The stable channel (see [Install](#install)) is built on forge by
 `.forge/workflows/release-stable.toml`, a `stable` dispatch at a `main` commit (a cut release is
 stable: nothing promotes it, and the same dispatch builds the phone's and uploads it to TestFlight in a run of its own,
-`.forge/workflows/release-phone.toml`, `phone/README.md`): Linux in a pods check (`ops/release-linux.sh`, whose CEF
+`.forge/workflows/release-phone.toml`, `phone/README.md`): Linux as a compute run wanting `after-landing` (`ops/release-linux.sh`, whose CEF
 `ops/cef-linux.sh` fetches into the build cache once per version, resuming a
 cut download, so cef-dll-sys's build script fetches nothing), macOS as a
 compute run on the Mac release slot (`mac-release`, a reserved slot forge alone
