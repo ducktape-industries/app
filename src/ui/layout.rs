@@ -219,6 +219,7 @@ pub(crate) enum PaneMessage {
     },
     PopIn,
     Back,
+    Forward,
     Cycle {
         forward: bool,
     },

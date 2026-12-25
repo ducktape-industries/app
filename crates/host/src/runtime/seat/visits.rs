@@ -1,6 +1,6 @@
 //! A seat's part in its window's history (`crate::history`): where its view's scrollers stood at the
-//! person's last act on the page, or as a route came, is told ahead of the place the view names next,
-//! and is put back as the view stands at the place Back returned it to.
+//! person's last act on the page, or as a route or a return came, is told ahead of the place the view
+//! names next, and is put back as the view stands where Back or Forward returned it, which ends there.
 use crate::history::Stood;
 use crate::render::ViewTree;
 use crate::runtime::{Destination, Intent};
@@ -33,6 +33,7 @@ impl Visits {
         if tree.update(cx, |tree, _| tree.acted()) {
             self.left = Some(tree.read(cx).stood());
         }
+        let mut told = Vec::with_capacity(intents.len());
         match handed {
             Some(Destination::Route(_)) => {
                 let awaited = std::mem::replace(&mut self.awaits, true);
@@ -41,6 +42,7 @@ impl Visits {
                 self.returns = None;
             }
             Some(Destination::Return(place, stood)) => {
+                told.push(Intent::Left(tree.read(cx).stood()));
                 *self = Self {
                     returns: Some((place, stood)),
                     ..Self::default()
@@ -48,13 +50,11 @@ impl Visits {
             }
             None => {}
         }
-        let mut told = Vec::with_capacity(intents.len());
         for intent in intents {
             match &intent {
                 Intent::Navigate(Navigation::Visit(_)) => {
                     self.awaits = false;
-                    let left = self.left.take();
-                    told.push(Intent::Left(left.unwrap_or_else(|| tree.read(cx).stood())));
+                    told.push(self.tells_what_is_left(tree, cx));
                     tree.update(cx, |tree, _| tree.leaves());
                 }
                 Intent::Navigate(Navigation::Replace(place)) => {
@@ -62,13 +62,20 @@ impl Visits {
                     let returned = self.returns.take().filter(|(to, _)| to == place);
                     if let Some((_, stood)) = returned {
                         tree.update(cx, |tree, cx| tree.stands_again(stood, cx));
+                        continue;
                     }
+                    told.push(self.tells_what_is_left(tree, cx));
                 }
                 _ => {}
             }
             told.push(intent);
         }
         told
+    }
+
+    fn tells_what_is_left(&mut self, tree: &Entity<ViewTree>, cx: &App) -> Intent {
+        let left = self.left.take();
+        Intent::Left(left.unwrap_or_else(|| tree.read(cx).stood()))
     }
 }
 

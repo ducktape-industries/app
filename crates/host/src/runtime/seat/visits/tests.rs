@@ -1,5 +1,5 @@
-//! A seat beside its window's history, as a shell holds them: a page left by a link and one left by the
-//! reader's own press each stand where they were left as Back returns to them.
+//! A seat beside its window's history, as a shell holds them: a page left by a link, one left by the
+//! reader's own press and one left by Back each stand where they were left as the reader returns to them.
 use super::super::first_frame_tests::{Opened, frames_in_order, open, ticks_of};
 use super::super::*;
 use super::*;
@@ -141,16 +141,28 @@ impl Desk {
     }
 
     fn goes_back(&mut self) -> Vec<u8> {
-        let instance = self.instance();
         let back = self.window.borrow_mut().back();
-        let Return::Restore(seat, place) = back else {
-            panic!("no place of this seat to return to: {back:?}")
+        let place = self.is_led_to(back);
+        self.draws();
+        place
+    }
+
+    fn goes_forward(&mut self) -> Vec<u8> {
+        let forward = self.window.borrow_mut().forward();
+        let place = self.is_led_to(forward);
+        self.draws();
+        place
+    }
+
+    fn is_led_to(&mut self, led: Return) -> Vec<u8> {
+        let instance = self.instance();
+        let Return::Restore(seat, place) = led else {
+            panic!("no place of this seat to return to: {led:?}")
         };
         assert_eq!(seat, instance);
         let stood = self.window.borrow().stood();
         let to = place.clone();
         crate::runtime::return_to(&self.network, self.program, instance, to, stood);
-        self.draws();
         place
     }
 
@@ -276,4 +288,80 @@ fn a_page_opened_over_another_and_closed_by_its_view_uncovers_it_where_it_was_le
     desk.hears_an_answer("closed");
     assert_eq!(ticks_of(&desk.mounted), 3);
     assert_eq!(desk.stands(), Some(-700.));
+}
+
+#[gpui_kit::test]
+fn forward_stands_the_page_back_left_where_it_was_left(cx: &mut TestAppContext) {
+    let frames = [
+        page(2000., None),
+        page(2000., visit(b"two")),
+        page(2000., replace(b"one")),
+        page(2000., replace(b"two")),
+        page(2000., replace(b"one")),
+    ];
+    let mut desk = Desk::open(cx, "visits-forward", &frames);
+    desk.reader_scrolls_by(-700.);
+    desk.follows_a_link("two");
+    desk.reader_scrolls_by(400.);
+    assert_eq!(
+        desk.stands(),
+        Some(-300.),
+        "read on from where the link left it"
+    );
+    assert_eq!(desk.goes_back(), b"one");
+    assert_eq!(desk.stands(), Some(-700.));
+    assert_eq!(desk.goes_forward(), b"two");
+    assert_eq!(desk.stands(), Some(-300.));
+    assert_eq!(desk.goes_back(), b"one");
+    assert_eq!(desk.stands(), Some(-700.));
+}
+
+#[gpui_kit::test]
+fn a_page_its_view_closed_is_gone_forward_to_where_it_was_left(cx: &mut TestAppContext) {
+    let frames = [
+        page(2000., None),
+        page(2000., visit(b"two")),
+        page(2000., replace(b"one")),
+        page(2000., replace(b"two")),
+    ];
+    let mut desk = Desk::open(cx, "visits-closed-forward", &frames);
+    desk.hears_an_answer("opened");
+    desk.reader_scrolls_by(-500.);
+    desk.hears_an_answer("closed");
+    assert!(!desk.window.borrow().leads_back());
+    desk.reader_scrolls_by(300.);
+    assert_eq!(desk.goes_forward(), b"two");
+    assert_eq!(desk.stands(), Some(-500.));
+}
+
+#[gpui_kit::test]
+fn the_place_a_view_shows_as_it_is_returned_there_takes_no_step(cx: &mut TestAppContext) {
+    let frames = [
+        page(2000., None),
+        page(2000., visit(b"two")),
+        page(2000., visit(b"three")),
+        page(2000., replace(b"one")),
+        page(2000., replace(b"two")),
+    ];
+    let mut desk = Desk::open(cx, "visits-quick", &frames);
+    desk.follows_a_link("two");
+    desk.follows_a_link("three");
+    let first = desk.window.borrow_mut().back();
+    assert_eq!(first, Return::Restore(desk.instance(), b"two".to_vec()));
+    assert_eq!(desk.goes_back(), b"one");
+    let instance = desk.instance();
+    let second = desk.window.borrow_mut().forward();
+    desk.is_led_to(second);
+    let third = desk.window.borrow_mut().forward();
+    assert_eq!(third, Return::Restore(instance, b"three".to_vec()));
+    desk.draws();
+    assert_eq!(ticks_of(&desk.mounted), 5, "the view shows two, late");
+    assert_eq!(
+        desk.window.borrow().place_of(instance),
+        Some(b"three".to_vec())
+    );
+    assert_eq!(
+        desk.window.borrow_mut().back(),
+        Return::Restore(instance, b"two".to_vec())
+    );
 }

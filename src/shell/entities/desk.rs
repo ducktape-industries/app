@@ -178,6 +178,11 @@ impl Desk {
         self.returned(step, cx);
     }
 
+    pub(crate) fn forward(&mut self, cx: &mut Context<Self>) {
+        let step = self.history.forward();
+        self.returned(step, cx);
+    }
+
     fn returned(&mut self, step: Return, cx: &mut Context<Self>) {
         let (seat, place) = match step {
             Return::Root => return,
@@ -421,6 +426,7 @@ impl Desk {
             PaneMessage::Select(program) => self.select(program, cx),
             PaneMessage::Open(program) => self.open(program, Seat::Any, cx),
             PaneMessage::Back => self.back(cx),
+            PaneMessage::Forward => self.forward(cx),
             PaneMessage::Split(program) => self.split(program, cx),
             PaneMessage::Focus(index) => self.focus(index, cx),
             PaneMessage::Cycle { forward } => self.cycle(forward, cx),

@@ -1,15 +1,19 @@
 //! One window's visits, in the order the person made them, across every seat in the window.
 //! A place is bytes only its seat's view reads; the empty place is that view's root.
+//! What is stepped back from lies ahead, and Forward leads there until the person goes somewhere new.
 //! A stacked window shows one seat's one page at a time, so its last visit leaves to its root.
 use crate::runtime::AuthoredPath;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
+/// A visit still drawn is one the window stepped away from while its seat's view shows it yet: where
+/// it stood is told as the view leaves it.
 #[derive(Clone, Debug, PartialEq)]
 struct Visit {
     seat: u64,
     shown: Shown,
     stood: Stood,
+    is_still_drawn: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -28,7 +32,12 @@ impl Visit {
             seat,
             shown,
             stood: Stood::default(),
+            is_still_drawn: false,
         }
+    }
+
+    fn is_where(&self, other: &Self) -> bool {
+        (self.seat, &self.shown) == (other.seat, &other.shown)
     }
 }
 
@@ -43,12 +52,21 @@ enum Shown {
     Named(Arc<[u8]>),
 }
 
+/// The visit Back returns to is the last but one of `visits`, the one Forward leads to the last of
+/// `forward`.
 #[derive(Debug, Default)]
 pub struct History {
     visits: Vec<Visit>,
+    forward: Vec<Visit>,
     places: BTreeMap<u64, Arc<[u8]>>,
     handed_behind: BTreeSet<u64>,
     stacked: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Way {
+    Back,
+    Forward,
 }
 
 /// How a seat came in front.
@@ -82,10 +100,10 @@ pub enum Ahead {
     SeatRoot(u64),
 }
 
-/// Where Back leads.
+/// Where Back or Forward leads.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Return {
-    /// Nothing is before this visit.
+    /// Nowhere: nothing is before this visit, or ahead of it.
     Root,
     /// The seat comes in front, already showing the place of its visit.
     Focus(u64),
@@ -146,10 +164,22 @@ impl History {
             (false, Some(place)) => Shown::Named(place.clone()),
             (false, None) => Shown::Standing,
         };
-        self.visits.push(Visit::new(seat, shown));
+        self.goes_somewhere_new(Visit::new(seat, shown));
+    }
+
+    fn goes_somewhere_new(&mut self, visit: Visit) {
+        self.forward.clear();
+        self.visits.push(visit);
     }
 
     pub fn left_at(&mut self, seat: u64, stood: Stood) {
+        let still_drawn = (self.visits.iter_mut().chain(&mut self.forward))
+            .find(|visit| visit.seat == seat && visit.is_still_drawn);
+        if let Some(visit) = still_drawn {
+            visit.is_still_drawn = false;
+            visit.stood = stood;
+            return;
+        }
         let shows = |visit: &&mut Visit| visit.seat == seat && visit.shown != Shown::Awaited;
         if let Some(visit) = self.visits.iter_mut().rev().find(shows) {
             visit.stood = stood;
@@ -177,7 +207,7 @@ impl History {
         let moved = from != place;
         current.shown = Shown::Named(from);
         if moved {
-            self.visits.push(Visit::new(seat, Shown::Named(place)));
+            self.goes_somewhere_new(Visit::new(seat, Shown::Named(place)));
         }
     }
 
@@ -204,8 +234,18 @@ impl History {
             self.visits[top].shown = named;
             return None;
         };
-        self.visits.truncate(top - back);
+        for left in self.visits.split_off(top - back).into_iter().rev() {
+            self.lies_ahead(left);
+        }
         Some(self.stood())
+    }
+
+    fn lies_ahead(&mut self, mut left: Visit) {
+        let stands_at = self.places.get(&left.seat);
+        if let (Shown::Standing, Some(place)) = (&left.shown, stands_at) {
+            left.shown = Shown::Named(place.clone());
+        }
+        self.forward.push(left);
     }
 
     fn stands(&mut self, seat: u64, place: &Arc<[u8]>) -> Option<Arc<[u8]>> {
@@ -218,12 +258,12 @@ impl History {
     }
 
     fn latest_visit_awaited(&mut self, seat: u64, place: &Arc<[u8]>) -> bool {
-        let latest = self
-            .visits
-            .iter_mut()
-            .rev()
-            .find(|visit| visit.seat == seat);
-        let Some(visit) = latest.filter(|visit| visit.shown == Shown::Awaited) else {
+        let is_behind = self.current() != Some(seat);
+        let is_its_own = |visit: &&mut Visit| visit.seat == seat;
+        let latest = self.visits.iter_mut().rev().find(is_its_own);
+        let ahead = (self.forward.iter_mut().find(is_its_own)).filter(|_| is_behind);
+        let awaited = (latest.into_iter().chain(ahead)).find(|it| it.shown == Shown::Awaited);
+        let Some(visit) = awaited else {
             return false;
         };
         visit.shown = Shown::Named(place.clone());
@@ -241,6 +281,14 @@ impl History {
             (1, true) => self.leave_the_last(),
             _ => self.return_to_the_visit_before(),
         }
+    }
+
+    pub fn forward(&mut self) -> Return {
+        let Some(next) = self.forward.pop() else {
+            return Return::Root;
+        };
+        self.visits.push(next);
+        self.stand_at_the_last(Way::Forward)
     }
 
     pub fn back_asked(&mut self) -> Return {
@@ -266,18 +314,41 @@ impl History {
     }
 
     fn return_to_the_visit_before(&mut self) -> Return {
-        self.visits.pop();
+        if let Some(left) = self.visits.pop() {
+            self.lies_ahead(left);
+        }
+        self.stand_at_the_last(Way::Back)
+    }
+
+    fn stand_at_the_last(&mut self, way: Way) -> Return {
         let Some(target) = self.visits.last() else {
             return Return::Root;
         };
-        let Shown::Named(place) = &target.shown else {
-            return Return::Focus(target.seat);
+        let seat = target.seat;
+        let Shown::Named(place) = target.shown.clone() else {
+            return Return::Focus(seat);
         };
-        if self.places.get(&target.seat) == Some(place) {
-            return Return::Focus(target.seat);
+        if self.places.get(&seat) == Some(&place) {
+            return Return::Focus(seat);
         }
-        self.places.insert(target.seat, place.clone());
-        Return::Restore(target.seat, place.to_vec())
+        self.stands(seat, &place);
+        self.leaves_drawn(seat, way);
+        Return::Restore(seat, place.to_vec())
+    }
+
+    fn leaves_drawn(&mut self, seat: u64, way: Way) {
+        let is_its_own = |visit: &Visit| visit.seat == seat;
+        let mut every = self.visits.iter().chain(&self.forward);
+        if every.any(|visit| is_its_own(visit) && visit.is_still_drawn) {
+            return;
+        }
+        let nearest = match way {
+            Way::Back => self.forward.iter_mut().rev().find(|it| is_its_own(it)),
+            Way::Forward => (self.visits.iter_mut().rev().skip(1)).find(|it| is_its_own(it)),
+        };
+        if let Some(visit) = nearest {
+            visit.is_still_drawn = true;
+        }
     }
 
     fn leave_the_last(&mut self) -> Return {
@@ -287,10 +358,10 @@ impl History {
         if self.stands_on_its_root(&left) {
             return Return::Root;
         }
-        let seat = left.seat;
-        self.places.insert(seat, root());
-        self.visits.push(Visit::new(seat, Shown::Named(root())));
-        Return::Restore(seat, Vec::new())
+        self.visits
+            .push(Visit::new(left.seat, Shown::Named(root())));
+        self.lies_ahead(left);
+        self.stand_at_the_last(Way::Back)
     }
 
     pub fn remove(&mut self, seat: u64) {
@@ -300,12 +371,17 @@ impl History {
     pub fn retain(&mut self, keep: impl Fn(u64) -> bool) {
         self.places.retain(|seat, _| keep(*seat));
         self.handed_behind.retain(|seat| keep(*seat));
-        self.visits.retain(|visit| keep(visit.seat));
-        self.visits
-            .dedup_by(|next, visit| (next.seat, &next.shown) == (visit.seat, &visit.shown));
+        for visits in [&mut self.visits, &mut self.forward] {
+            visits.retain(|visit| keep(visit.seat));
+            visits.dedup_by(|next, visit| next.is_where(visit));
+        }
+        let current = self.visits.last();
+        let is_here = |next: &mut Visit| current.is_some_and(|visit| visit.is_where(next));
+        self.forward.pop_if(is_here);
     }
 
     pub fn leave(&mut self) -> Vec<u64> {
+        self.forward.clear();
         std::mem::take(&mut self.visits)
             .into_iter()
             .map(|visit| visit.seat)

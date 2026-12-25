@@ -241,6 +241,32 @@ fn back_walks_the_panes_and_places_in_the_order_they_were_visited(cx: &mut TestA
 }
 
 #[gpui_kit::test]
+fn forward_leads_through_the_panes_and_places_back_came_from(cx: &mut TestAppContext) {
+    let desk = desk(cx);
+    let chat = front(&desk, cx);
+    let general = Navigation::Replace(b"general".to_vec());
+    desk.update(cx, |desk, cx| desk.navigate(chat, general, cx));
+    let thread = Navigation::Visit(b"general/3".to_vec());
+    desk.update(cx, |desk, cx| desk.navigate(chat, thread, cx));
+    desk.update(cx, |desk, cx| desk.split("files", cx));
+    let files = front(&desk, cx);
+    for is_before in [true, false] {
+        desk.update(cx, |desk, cx| desk.back(cx));
+        let stands = (front(&desk, cx), leads_back(&desk, cx));
+        assert_eq!(stands, (chat, is_before));
+    }
+    for in_front in [chat, files, files] {
+        desk.update(cx, |desk, cx| desk.forward(cx));
+        assert_eq!(front(&desk, cx), in_front);
+        assert!(leads_back(&desk, cx));
+    }
+    let (chat_at, _) = pane_of(&desk, "chat", cx);
+    let left = desk.update(cx, |desk, cx| desk.take_out(chat_at, cx));
+    let stands_at = left.and_then(|crossing| crossing.stands_at);
+    assert_eq!(stands_at.as_deref(), Some(b"general/3".as_slice()));
+}
+
+#[gpui_kit::test]
 fn a_pane_a_link_opened_is_one_visit_and_its_view_hears_one_is_before_it(cx: &mut TestAppContext) {
     let desk = desk(cx);
     let asking = front(&desk, cx);

@@ -1,5 +1,5 @@
-//! The app's own keys: gpui actions, bound in one table under key contexts
-//! the windows set, and the same actions in the macOS menu bar. `secondary`
+//! The app's own keys, a mouse's side buttons among them: gpui actions, bound in one table under key
+//! contexts the windows set, and the same actions in the macOS menu bar. `secondary`
 //! is ⌘ on a Mac and Ctrl elsewhere; in a page on a Mac, whose ⌘ the web
 //! platform hands on as Control, the keys the browser keeps go on ⌃.
 //!
@@ -107,6 +107,8 @@ gpui_kit::actions!(
         CloseWindow,
         CycleForward,
         CycleBack,
+        GoBack,
+        GoForward,
         FillPane,
         HoldPane,
         KeepOnTop,
@@ -167,6 +169,21 @@ pub(super) fn snap_keys() -> [(&'static str, Side); 4] {
     }
 }
 
+/// The keys that go back and forward, as every browser of the platform has them.
+pub(super) fn step_keys() -> [&'static str; 2] {
+    match mac_labels() {
+        true => [secondary("["), secondary("]")],
+        false => ["alt-left", "alt-right"],
+    }
+}
+
+pub(super) fn step_labels() -> [&'static str; 2] {
+    match mac_labels() {
+        true => ["⌘[", "⌘]"],
+        false => ["Alt ←", "Alt →"],
+    }
+}
+
 pub(super) const CONTEXT: &str = "Ducktape";
 
 pub(super) const MENU: &str = "menu";
@@ -175,6 +192,8 @@ pub(super) const ASKS: &str = "asks";
 
 pub(crate) fn bind(cx: &mut gpui_kit::App) {
     const DESK: Option<&str> = Some("Ducktape && desk");
+    const STEPS: Option<&str> = Some("Ducktape && on_desk && !overlay && !hold");
+    let [back, forward] = step_keys();
     let mut bindings = vec![
         KeyBinding::new(kept("n"), NewWindow, DESK),
         KeyBinding::new(secondary("/"), OpenHelp, DESK),
@@ -187,6 +206,10 @@ pub(crate) fn bind(cx: &mut gpui_kit::App) {
         KeyBinding::new(kept("shift-~"), CycleBack, DESK),
         KeyBinding::new("ctrl-tab", CycleForward, DESK),
         KeyBinding::new("ctrl-shift-tab", CycleBack, DESK),
+        KeyBinding::new(back, GoBack, STEPS),
+        KeyBinding::new("mouseback", GoBack, STEPS),
+        KeyBinding::new(forward, GoForward, STEPS),
+        KeyBinding::new("mouseforward", GoForward, STEPS),
         KeyBinding::new(secondary("k"), ToggleSpotlight, Some("Ducktape && on_desk")),
         KeyBinding::new(secondary("e"), AskSpotlight, Some("Ducktape && on_desk")),
         KeyBinding::new(secondary(","), OpenSettings, Some(CONTEXT)),
@@ -385,6 +408,12 @@ impl WindowRoot {
                 cx.listener(|this, _: &CycleForward, window, cx| this.cycle(true, window, cx)),
             )
             .on_action(cx.listener(|this, _: &CycleBack, window, cx| this.cycle(false, window, cx)))
+            .on_action(cx.listener(|this, _: &GoBack, window, cx| {
+                this.pane_message(PaneMessage::Back, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &GoForward, window, cx| {
+                this.pane_message(PaneMessage::Forward, window, cx)
+            }))
             .on_action(
                 cx.listener(|this, FocusPane(index): &FocusPane, window, cx| {
                     this.pane_message(PaneMessage::Focus(*index), window, cx)
@@ -549,6 +578,42 @@ mod tests {
             None,
             "the desk's own keys stay the console's"
         );
+    }
+
+    #[gpui_kit::test]
+    fn back_and_forward_answer_in_every_window_with_nothing_over_it(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        cx.update(bind);
+        let [back, forward] = step_keys();
+        for (stroke, action) in [
+            (back, "desk::GoBack"),
+            ("mouseback", "desk::GoBack"),
+            (forward, "desk::GoForward"),
+            ("mouseforward", "desk::GoForward"),
+        ] {
+            for kind in [WindowKind::Console, WindowKind::View { program: "chat" }] {
+                let window = context_of(kind, true, false);
+                let mut covered = window.clone();
+                covered.add("overlay");
+                let held = KeyContext::parse("hold").unwrap();
+                assert_eq!(
+                    resolve_in(stroke, vec![window.clone()], cx).as_deref(),
+                    Some(action),
+                    "{stroke} in {kind:?}"
+                );
+                for (stack, why) in [
+                    (vec![context_of(kind, false, false)], "the launcher"),
+                    (vec![covered], "what is over the window keeps its keys"),
+                    (
+                        vec![window, held],
+                        "a held window sizes itself by the arrows",
+                    ),
+                ] {
+                    assert_eq!(resolve_in(stroke, stack, cx), None, "{stroke}: {why}");
+                }
+            }
+        }
     }
 
     #[gpui_kit::test]

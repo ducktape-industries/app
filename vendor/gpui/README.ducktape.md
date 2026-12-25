@@ -754,6 +754,19 @@ Published sources and the Apache-2.0 license retained.
   inset, corners and input region) is times it again. `Window::bounds` stays the platform's.
   Files: `src/window.rs`, `src/interactive.rs`.
   Tests: `crates/host/src/a11y/tests.rs`: `a_window_drawn_larger_is_pressed_where_it_is_drawn`.
+- **A mouse's side button is a stroke of the key table.** The published window gives every mouse button to
+  the mouse listeners under the pointer alone, so an app that goes back on one needs a listener on each part
+  of the window that keeps the pointer to itself, and whatever listens for any button there hears the press
+  as well. Here a press of a `MouseButton::Navigate` is first a keystroke, `mouseback` or `mouseforward`
+  (`MouseButton::stroke`) with the modifiers held, resolved as a key is from what has the focus. A press an
+  action takes goes no further: no mouse listener hears it, its release, or that the button is down while
+  the mouse moves, and neither do the keystroke interceptors and key listeners, since no key was pressed.
+  One that no binding has, or that its action lets propagate, goes to the mouse listeners as before.
+  Files: `src/window/bound_buttons.rs`, `src/window.rs`.
+  Tests: `crates/host/src/render/tests/side_buttons.rs`:
+  `a_side_press_a_binding_takes_reaches_no_listener_and_another_reaches_every_one`; `src/shell/panes_tests.rs`:
+  `a_mouses_side_buttons_and_the_keys_walk_the_desk_back_and_forward`,
+  `a_mouses_side_buttons_walk_the_places_of_a_window_of_its_own`.
 - **A test reads the words a frame painted.** The published window keeps no record of its text, so
   nothing tells a word drawn from a word a screen reader is given. `Window::painted_words` lists each
   string an element drew, with where, in builds with `test-support` alone. They are kept among the

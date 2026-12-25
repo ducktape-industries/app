@@ -239,6 +239,14 @@ pub(super) fn help_view(
         Some((Words::as_is(w), t.says("Close the window", "창 닫기"))),
         Some((chord("`"), t.says("The next window", "다음 창"))),
         Some((
+            Words::as_is(super::keys::step_labels().join(" ")),
+            t.says(
+                "Back to what this window showed before, and forward again: a mouse's \
+                 side buttons too",
+                "이 창에서 전에 보던 곳으로, 그리고 다시 앞으로. 마우스 옆 버튼도 같습니다",
+            ),
+        )),
+        Some((
             chord("1–9"),
             t.says("A window by its place", "자리 순서로 창 고르기"),
         )),

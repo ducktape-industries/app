@@ -892,6 +892,8 @@ impl Strip {
             _ => name,
         };
         let (id, known_as) = (SharedString::from(id), format!("pane/{index}/{id}"));
+        let [back, _] = super::super::keys::step_labels();
+        let chord = matches!(action, PaneAction::Back).then_some(back);
         let glyph = gpui_kit::component::Icon::new(glyph).size(px(18.));
         let copies = matches!(action, PaneAction::CopyLink).then(|| Copies::of(&id, window, cx));
         let glyph = match &copies {
@@ -906,6 +908,7 @@ impl Strip {
                 .id(id)
                 .tooltip(tip)
                 .control_known_as(known_as.into(), Role::Button, name)
+                .when_some(chord, |button, chord| button.aria_keyshortcuts(chord))
                 .size(px(28.))
                 .text_color(ink.muted)
                 .flex()

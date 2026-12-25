@@ -466,6 +466,80 @@ fn desk_keys_act_on_windows_only_with_no_overlay_open(cx: &mut TestAppContext) {
     );
 }
 
+fn presses_side_button(toward: gpui_kit::NavigationDirection, native: &mut VisualTestContext) {
+    let button = gpui_kit::MouseButton::Navigate(toward);
+    let over_a_pane = gpui_kit::point(px(600.), px(400.));
+    native.simulate_mouse_down(over_a_pane, button, Default::default());
+    native.simulate_mouse_up(over_a_pane, button, Default::default());
+    settle(native);
+}
+
+#[gpui_kit::test]
+fn a_mouses_side_buttons_and_the_keys_walk_the_desk_back_and_forward(cx: &mut TestAppContext) {
+    use gpui_kit::NavigationDirection::{Back, Forward};
+    let (_, _, view, mut native) = console(cx);
+    settle(&mut native);
+    pane(&view, PaneMessage::Split("pane-ax-other"), &mut native);
+    settle(&mut native);
+    assert_eq!(panes(&mut native, &view), (2, 1));
+
+    for (pressed, toward, front) in [
+        ("back", Back, 0),
+        ("back, with nothing before", Back, 0),
+        ("forward", Forward, 1),
+        ("forward, with nothing ahead", Forward, 1),
+    ] {
+        presses_side_button(toward, &mut native);
+        assert_eq!(panes(&mut native, &view), (2, front), "{pressed}");
+    }
+    let [back, forward] = crate::shell::keys::step_keys();
+    key(&mut native, back);
+    assert_eq!(panes(&mut native, &view), (2, 0), "{back}");
+    key(&mut native, forward);
+    assert_eq!(panes(&mut native, &view), (2, 1), "{forward}");
+
+    show(&view, Some(Overlay::Spotlight), &mut native);
+    settle(&mut native);
+    presses_side_button(Back, &mut native);
+    assert_eq!(panes(&mut native, &view), (2, 1), "under Spotlight");
+    show(&view, None, &mut native);
+    settle(&mut native);
+
+    presses_side_button(Back, &mut native);
+    pane(&view, PaneMessage::Split("pane-ax-third"), &mut native);
+    settle(&mut native);
+    presses_side_button(Forward, &mut native);
+    let in_front = native.update(|_, cx| {
+        let layout = view.read(cx).layout(cx);
+        layout.panes[layout.focused()].program
+    });
+    assert_eq!(in_front, "pane-ax-third", "nothing lies past a new window");
+}
+
+#[gpui_kit::test]
+fn a_mouses_side_buttons_walk_the_places_of_a_window_of_its_own(cx: &mut TestAppContext) {
+    use gpui_kit::NavigationDirection::{Back, Forward};
+    use view_wire::methods::Navigation;
+    let (app, key, view, mut native) = console(cx);
+    let (_, handle, apart) = pop_out(&app, key, &view, &mut native);
+    let mut own = VisualTestContext::from_window(handle, &native);
+    let desk = own.update(|_, cx| apart.read(cx).desk.clone());
+    let list = Navigation::Replace(b"list".to_vec());
+    let page = Navigation::Visit(b"page/7".to_vec());
+    desk.update(&mut own, |desk, cx| {
+        let seat = desk.get().panes[0].instance;
+        for step in [list, page] {
+            desk.navigate(seat, step, cx);
+        }
+    });
+    settle(&mut own);
+    for (toward, is_on_the_page) in [(Back, false), (Forward, true), (Back, false)] {
+        presses_side_button(toward, &mut own);
+        let leads_back = desk.read_with(&own, |desk, _| desk.leads_back());
+        assert_eq!(leads_back, is_on_the_page, "{toward:?}");
+    }
+}
+
 const ALL_OVERLAYS: [Overlay; 7] = [
     Overlay::Spotlight,
     Overlay::Approve,

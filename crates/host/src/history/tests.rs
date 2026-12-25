@@ -262,3 +262,116 @@ fn each_visit_keeps_where_it_was_left_standing_and_a_link_on_its_way_takes_none_
     assert_eq!(window.back(), Return::Restore(1, b"room/17".to_vec()));
     assert_eq!(window.stood(), at(-30.));
 }
+
+#[test]
+fn forward_leads_where_back_came_from_in_the_order_it_was_left() {
+    let mut window = History::default();
+    standing(&mut window, 1, b"list");
+    window.visit(1, b"room/17".to_vec());
+    linked(&mut window, 2, b"task");
+    linked(&mut window, 1, b"room/19");
+    assert_eq!(window.forward(), Return::Root, "nothing was left yet");
+    for _ in 0..3 {
+        window.back();
+    }
+    assert_eq!(window.ahead(), Ahead::Root);
+    assert_eq!(window.forward(), Return::Restore(1, b"room/17".to_vec()));
+    assert_eq!(window.forward(), Return::Focus(2));
+    assert_eq!(window.forward(), Return::Restore(1, b"room/19".to_vec()));
+    assert_eq!(window.forward(), Return::Root);
+    assert_eq!(window.back(), Return::Focus(2));
+}
+
+#[test]
+fn somewhere_new_leaves_nothing_ahead_and_a_new_name_for_the_same_visit_leaves_all() {
+    let left = || {
+        let mut window = History::default();
+        standing(&mut window, 1, b"room/17");
+        window.visit(1, b"room/19".to_vec());
+        window.back();
+        window
+    };
+    let mut renamed = left();
+    renamed.replace(1, b"room/17?tab=files".to_vec());
+    renamed.arrive(1, Arrival::Front);
+    assert_eq!(renamed.forward(), Return::Restore(1, b"room/19".to_vec()));
+
+    let mut visited = left();
+    visited.visit(1, b"room/21".to_vec());
+    assert_eq!(visited.forward(), Return::Root);
+
+    let mut arrived = left();
+    arrived.arrive(2, Arrival::Front);
+    assert_eq!(arrived.forward(), Return::Root);
+}
+
+#[test]
+fn a_step_up_leaves_what_it_left_ahead() {
+    let mut window = History::default();
+    standing(&mut window, 1, b"tasks");
+    window.visit(1, b"tasks/4".to_vec());
+    window.visit(1, b"tasks/4/files".to_vec());
+    window.replace(1, b"tasks".to_vec());
+    assert!(!window.leads_back());
+    assert_eq!(window.forward(), Return::Restore(1, b"tasks/4".to_vec()));
+    let files = Return::Restore(1, b"tasks/4/files".to_vec());
+    assert_eq!(window.forward(), files);
+}
+
+#[test]
+fn a_views_own_back_from_the_only_visit_leaves_it_ahead() {
+    let mut window = History::default();
+    linked(&mut window, 1, b"group/4");
+    window.back_asked();
+    assert_eq!(window.forward(), Return::Restore(1, b"group/4".to_vec()));
+}
+
+#[test]
+fn a_seat_that_closed_is_not_ahead_and_what_is_left_of_it_is_one_visit() {
+    let mut window = History::default();
+    standing(&mut window, 1, b"one");
+    linked(&mut window, 2, b"other");
+    window.arrive(1, Arrival::Front);
+    window.visit(1, b"two".to_vec());
+    for _ in 0..3 {
+        window.back();
+    }
+    window.remove(2);
+    assert_eq!(window.forward(), Return::Restore(1, b"two".to_vec()));
+}
+
+#[test]
+fn a_link_s_seat_left_before_it_named_its_place_is_gone_forward_to_there() {
+    let mut window = History::default();
+    standing(&mut window, 1, b"page");
+    window.arrive(2, Arrival::Link);
+    assert_eq!(window.back(), Return::Focus(1));
+    window.visit(2, b"room/17".to_vec());
+    assert_eq!(window.forward(), Return::Focus(2));
+    window.visit(2, b"room/19".to_vec());
+    assert_eq!(window.back(), Return::Restore(2, b"room/17".to_vec()));
+}
+
+#[test]
+fn where_a_page_stood_is_kept_with_the_visit_its_view_still_drew() {
+    let at = |y: f32| Stood(HashMap::from([(Vec::new(), At::Offset { x: 0., y })]));
+    let mut window = History::default();
+    standing(&mut window, 1, b"one");
+    for (place, stood) in [(b"two", -10.), (b"six", -20.)] {
+        window.left_at(1, at(stood));
+        window.visit(1, place.to_vec());
+    }
+    window.back();
+    window.back();
+    window.left_at(1, at(-30.));
+    assert_eq!(window.stood(), at(-10.), "one, where it was left");
+    window.forward();
+    assert_eq!(window.stood(), at(-20.), "two, never drawn on the way");
+    window.left_at(1, at(-15.));
+    window.forward();
+    assert_eq!(window.stood(), at(-30.), "six, drawn as Back was pressed");
+    window.left_at(1, at(-25.));
+    window.back();
+    window.back();
+    assert_eq!(window.stood(), at(-15.), "one, as it was left again");
+}
