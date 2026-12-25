@@ -20,6 +20,7 @@ use std::{
 
 pub(crate) struct TestWindowState {
     a11y_callbacks: Option<crate::A11yCallbacks>,
+    a11y_tree: Option<accesskit::TreeUpdate>,
     pub(crate) bounds: Bounds<Pixels>,
     pub(crate) handle: AnyWindowHandle,
     display: Rc<dyn PlatformDisplay>,
@@ -76,6 +77,33 @@ pub(crate) struct TestWindowState {
 /// Reads a key a test's platform presses again, once nothing took it.
 pub(crate) type InputMethod = Rc<dyn Fn(&mut PlatformInputHandler, &KeyDownEvent)>;
 
+/// What a window holds once `update`, whole or the nodes that changed, came to what it `held`.
+fn merged_a11y_tree(
+    held: Option<accesskit::TreeUpdate>,
+    update: accesskit::TreeUpdate,
+) -> accesskit::TreeUpdate {
+    let Some(held) = held else {
+        return update;
+    };
+    let mut nodes: std::collections::HashMap<_, _> = held.nodes.into_iter().collect();
+    nodes.extend(update.nodes);
+    let tree = update.tree.or(held.tree);
+    let mut reached = Vec::new();
+    let mut left: Vec<_> = tree.iter().map(|tree| tree.root).collect();
+    while let Some(id) = left.pop() {
+        if let Some(node) = nodes.remove(&id) {
+            left.extend(node.children().iter().copied());
+            reached.push((id, node));
+        }
+    }
+    accesskit::TreeUpdate {
+        nodes: reached,
+        tree,
+        tree_id: update.tree_id,
+        focus: update.focus,
+    }
+}
+
 #[derive(Clone)]
 pub struct TestWindow(pub(crate) Rc<Mutex<TestWindowState>>);
 
@@ -128,6 +156,7 @@ impl TestWindow {
         };
         Self(Rc::new(Mutex::new(TestWindowState {
             a11y_callbacks: None,
+            a11y_tree: None,
             bounds: params.bounds,
             display,
             platform,
@@ -420,6 +449,10 @@ impl TestWindow {
         !result.propagate
     }
 
+    pub(crate) fn a11y_tree(&self) -> Option<accesskit::TreeUpdate> {
+        self.0.lock().a11y_tree.clone()
+    }
+
     pub fn external_drag_files(&self) -> Vec<(PathBuf, bool)> {
         self.0.lock().external_drag_files.clone()
     }
@@ -432,6 +465,12 @@ impl TestWindow {
 impl PlatformWindow for TestWindow {
     fn a11y_init(&self, callbacks: crate::A11yCallbacks) {
         self.0.lock().a11y_callbacks = Some(callbacks);
+    }
+
+    fn a11y_tree_update(&self, tree_update: accesskit::TreeUpdate) {
+        let mut state = self.0.lock();
+        let held = state.a11y_tree.take();
+        state.a11y_tree = Some(merged_a11y_tree(held, tree_update));
     }
 
     fn visual_viewport_bounds(&self) -> Bounds<Pixels> {

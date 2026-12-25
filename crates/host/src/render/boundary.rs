@@ -39,6 +39,9 @@ pub(super) struct Inherited {
     faded: bool,
     sizing: Option<(wire::HoldAxis, f32)>,
     recoloured: Recoloured,
+    within: super::hush::Within,
+    unseen: bool,
+    layer_from: usize,
 }
 
 /// A node drawn by a scroller's place (`wire::Scroll`), and the share of its pose it had.
@@ -662,6 +665,8 @@ impl ViewTree {
         if let Some((entry, opener)) = self.opener.take() {
             super::commands::dialog_exit(&entry, opener, window, cx);
         }
+        self.heir_takes_the_keys(window, cx);
+        self.a_dialog_keeps_the_keys(window, cx);
         let flies = self.motions.flies_over();
         let moving = flies || self.page_motion.is_some() || self.finger.is_some();
         let over = self.places.layered || self.tip_shows() || self.sheet_leaves(cx);
@@ -742,6 +747,9 @@ impl ViewTree {
             faded,
             sizing: sizing.map(|(_, axis, size)| (axis, size)),
             recoloured: self.recoloured.clone(),
+            within: self.within.clone(),
+            unseen: self.unseen,
+            layer_from: self.layer_from,
         };
         let boundary = held.unwrap_or_else(|| self.make_boundary(nth, inherited.clone(), cx));
         let view = boundary.entity_id();
@@ -846,6 +854,9 @@ impl ViewTree {
                     let sizing = inherited.sizing.map(|(axis, size)| (1, axis, size));
                     let sizing = std::mem::replace(&mut this.sizing, sizing);
                     let walked = std::mem::take(&mut this.walked);
+                    let within = std::mem::replace(&mut this.within, inherited.within.clone());
+                    let unseen = std::mem::replace(&mut this.unseen, inherited.unseen);
+                    let layer_from = std::mem::replace(&mut this.layer_from, inherited.layer_from);
                     this.entering = true;
                     let element = this.node(node, window, cx);
                     this.render_index = render_index;
@@ -853,6 +864,9 @@ impl ViewTree {
                     this.unselected = unselected;
                     this.sizing = sizing;
                     this.walked = walked;
+                    this.within = within;
+                    this.unseen = unseen;
+                    this.layer_from = layer_from;
                     element
                 });
                 boundary.key = std::mem::replace(&mut self.authored_path, around);

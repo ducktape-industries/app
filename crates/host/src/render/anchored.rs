@@ -55,10 +55,11 @@ impl ViewTree {
             ..margin
         };
         Fitted {
-            children: children
-                .iter()
-                .map(|child| self.node(child, window, cx))
-                .collect(),
+            children: self.over(|this| {
+                (children.iter())
+                    .map(|child| this.node(child, window, cx))
+                    .collect()
+            }),
             anchor,
             position: position.map(|[x, y]| point(px(x * zoom), px(y * zoom))),
             local: *position_mode == wire::AnchoredPositionMode::Local,

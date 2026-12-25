@@ -1154,7 +1154,7 @@ pub(crate) struct Frame {
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) debug_bounds: FxHashMap<String, Bounds<Pixels>>,
     #[cfg(any(test, feature = "test-support"))]
-    debug_bounds_records: Vec<(String, Bounds<Pixels>)>,
+    debug_bounds_records: Vec<(Debugged, Bounds<Pixels>)>,
     #[cfg(any(feature = "inspector", debug_assertions))]
     pub(crate) next_inspector_instance_ids: FxHashMap<Rc<crate::InspectorElementPath>, usize>,
     #[cfg(any(feature = "inspector", debug_assertions))]
@@ -1191,6 +1191,15 @@ pub(crate) struct PaintIndex {
     painted_images_index: usize,
 }
 
+/// What a test finds in a frame by where it was painted.
+#[cfg(any(test, feature = "test-support"))]
+#[derive(Clone)]
+pub(crate) enum Debugged {
+    Selector(String),
+    /// Words painted, in the part of their text the content mask shows.
+    Words(SharedString),
+}
+
 /// What of `part` lies above `over`, below it, and to the left and the right of it.
 fn beside(part: Bounds<Pixels>, over: Bounds<Pixels>) -> impl Iterator<Item = Bounds<Pixels>> {
     let (from, to) = (part.origin, part.bottom_right());
@@ -1212,16 +1221,23 @@ fn beside(part: Bounds<Pixels>, over: Bounds<Pixels>) -> impl Iterator<Item = Bo
 
 impl Frame {
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn record_debug_bounds(&mut self, selector: String, bounds: Bounds<Pixels>) {
-        self.debug_bounds.insert(selector.clone(), bounds);
-        self.debug_bounds_records.push((selector, bounds));
+    pub(crate) fn record_debug_bounds(&mut self, debugged: Debugged, bounds: Bounds<Pixels>) {
+        if let Debugged::Selector(selector) = &debugged {
+            self.debug_bounds.insert(selector.clone(), bounds);
+        }
+        self.debug_bounds_records.push((debugged, bounds));
     }
 
     #[cfg(any(test, feature = "test-support"))]
     fn graft_debug_bounds(&mut self, range: Range<usize>, part: &mut Self) {
         self.debug_bounds_records
             .splice(range, part.debug_bounds_records.drain(..));
-        self.debug_bounds = self.debug_bounds_records.iter().cloned().collect();
+        self.debug_bounds = (self.debug_bounds_records.iter())
+            .filter_map(|(debugged, bounds)| match debugged {
+                Debugged::Selector(selector) => Some((selector.clone(), *bounds)),
+                Debugged::Words(_) => None,
+            })
+            .collect();
     }
 
     pub(crate) fn new(dispatch_tree: DispatchTree) -> Self {
@@ -1720,6 +1736,10 @@ pub struct Window {
     pub(crate) element_opacity: f32,
     pub(crate) content_mask_stack: Vec<ContentMask<Pixels>>,
     pub(crate) requested_autoscroll: Option<Bounds<Pixels>>,
+    /// The control the keys just came to, until the scrollers around it have shown it.
+    pub(crate) to_be_seen: Option<Bounds<Pixels>>,
+    /// The focus last asked about, whatever brought it.
+    seen_focus: u64,
     /// The [`TextInputConfiguration`] most recently forwarded to the platform
     /// window, so that only actual changes are forwarded (reconfiguring a live
     /// input session can restart the IME connection).
@@ -2976,6 +2996,8 @@ impl Window {
             content_mask_stack: Vec::new(),
             element_opacity: 1.0,
             requested_autoscroll: None,
+            to_be_seen: None,
+            seen_focus: 0,
             last_text_input_configuration: None,
             focused_text_input: None,
             keyboard: Keyboard::default(),
@@ -4500,6 +4522,7 @@ impl Window {
         debug_assert!(self.rendered_entity_stack.is_empty());
         self.invalidator.set_dirty(false);
         self.requested_autoscroll = None;
+        self.to_be_seen = None;
 
         // Restore the previously-used input handler.
         // Place it back into a None slot (left by a previous .take()) so that
@@ -5231,11 +5254,11 @@ impl Window {
     pub(crate) fn reuse_paint(&mut self, range: Range<PaintIndex>) {
         // Cached elements still exist in the frame even when their paint methods don't run.
         #[cfg(any(test, feature = "test-support"))]
-        for (selector, bounds) in &self.rendered_frame.debug_bounds_records
+        for (debugged, bounds) in &self.rendered_frame.debug_bounds_records
             [range.start.debug_bounds_index..range.end.debug_bounds_index]
         {
             self.next_frame
-                .record_debug_bounds(selector.clone(), *bounds);
+                .record_debug_bounds(debugged.clone(), *bounds);
         }
         self.next_frame.cursor_styles.extend(
             self.rendered_frame.cursor_styles
@@ -5486,6 +5509,17 @@ impl Window {
     pub fn request_autoscroll(&mut self, bounds: Bounds<Pixels>) {
         self.invalidator.debug_assert_prepaint();
         self.requested_autoscroll = Some(bounds);
+    }
+
+    /// The control at `bounds` has the keys: the scrollers around it show it, once as a key brought
+    /// them, and not where a pointer did, which was over it already.
+    pub(crate) fn ask_to_be_seen(&mut self, bounds: Bounds<Pixels>) {
+        let asked_before = self.seen_focus == self.focus_generation;
+        self.seen_focus = self.focus_generation;
+        let asks = !asked_before && self.last_input_was_keyboard();
+        if asks {
+            self.to_be_seen = Some(bounds);
+        }
     }
 
     /// This method can be called from a containing element such as [`crate::List`] to support the autoscroll behavior
@@ -8557,6 +8591,43 @@ impl Window {
     pub fn simulate_a11y(&mut self) {
         self.a11y.activate();
         self.refresh();
+    }
+
+    /// The accessibility tree of the last frame, as a test's platform window was sent it.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn sent_a11y_tree(&mut self) -> Option<accesskit::TreeUpdate> {
+        self.platform_window.as_test()?.a11y_tree()
+    }
+
+    /// The words the last frame painted, in paint order, each with the part of its text somebody
+    /// sees: what no element says to assistive technology shows here and not in the tree.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn painted_words(&self) -> impl Iterator<Item = (&SharedString, Bounds<Pixels>)> {
+        let records = self.rendered_frame.debug_bounds_records.iter();
+        records.filter_map(|(debugged, bounds)| match debugged {
+            Debugged::Words(words) => Some((words, *bounds)),
+            Debugged::Selector(_) => None,
+        })
+    }
+
+    /// Where the last frame drew each element of the debug selector `selector`.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn drawn_as(&self, selector: &str) -> impl Iterator<Item = Bounds<Pixels>> {
+        let records = self.rendered_frame.debug_bounds_records.iter();
+        records.filter_map(move |(debugged, bounds)| match debugged {
+            Debugged::Selector(drawn) if drawn == selector => Some(*bounds),
+            _ => None,
+        })
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn record_painted_words(&mut self, words: &str, bounds: Bounds<Pixels>) {
+        let seen = bounds.intersect(&self.content_mask().bounds);
+        if seen.is_empty() || self.element_opacity == 0. {
+            return;
+        }
+        let words = Debugged::Words(SharedString::from(words.to_owned()));
+        self.next_frame.record_debug_bounds(words, seen);
     }
 
     /// Asks for an action as assistive technology does.

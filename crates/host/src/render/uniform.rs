@@ -413,6 +413,7 @@ impl ViewTree {
             .as_deref()
             .unwrap_or(wire::Interactivity::none());
         let list = self.view_aria(list, node, interactivity, window, cx);
+        let list = self.moves_by_keys(list, node, interactivity, None, window, cx);
         beside_its_bar(
             room,
             list,

@@ -3,12 +3,13 @@
 //! two keeps the link shut.
 
 use super::account;
-use super::look::{self, Palette};
+use super::look::Palette;
+use super::row::{Line, Row};
 use ducktape_host::backend::HeardDoor;
 use ducktape_host::contract::Door;
 use ducktape_host::locale::{Both, Tongue, Words};
 use ducktape_host::session::Direct;
-use gpui_kit::{Div, FontWeight, ParentElement as _, Stateful};
+use gpui_kit::{Div, Stateful};
 use noded_client::wire::OnRouter;
 
 const STILL_REACHED: Both<&str> =
@@ -29,20 +30,16 @@ pub(super) fn rows(
         Direct::Opening | Direct::Open => palette.muted(),
         Direct::Barred | Direct::Absent | Direct::Failed(_) => palette.danger(),
     };
-    let caption = |said: Words, ink| look::text(look::CAPTION, FontWeight::NORMAL, ink).child(said);
     let (title, said) = this_end(direct, door.as_ref(), t);
-    let said = said.map(|said| caption(said, ink));
-    let mut rows = vec![account::row(
-        "network/link",
-        "icons/smartphone.svg",
-        title,
-        said,
-        palette,
-    )];
+    let link = Row::new("network/link", "icons/smartphone.svg", title, palette)
+        .lines(said.map(|said| Line::new(said, ink)))
+        .status();
+    let mut rows = vec![link];
     let far = door.and_then(|door| far_end(&door, last, t));
     rows.extend(far.map(|(title, said)| {
-        let said = Some(caption(said, palette.muted()));
-        account::row("network/router", "icons/router.svg", title, said, palette)
+        Row::new("network/router", "icons/router.svg", title, palette)
+            .under(said)
+            .status()
     }));
     rows
 }

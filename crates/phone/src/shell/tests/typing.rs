@@ -43,7 +43,7 @@ fn tree_renders() -> u64 {
 fn a_letter_typed_in_a_programs_field_redraws_the_field_and_not_its_tree(cx: &mut TestAppContext) {
     let _on = ducktape_host::perf::on_for_test();
     ducktape_host::contract::testing::touch_first_for_test(true);
-    let (root, _, cx) = phone(cx);
+    let (root, _, cx) = phone_of(false, cx);
     let shared = root.read_with(cx, |root, _| root.shared.clone());
     ducktape_host::runtime::seat_ticking_for_test(
         &shared.net.network,

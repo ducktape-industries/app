@@ -154,6 +154,61 @@ fn a_wide_body_centres_the_sheet(cx: &mut gpui_kit::TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_sheet_is_closed_by_the_keys_from_its_last_stop(cx: &mut gpui_kit::TestAppContext) {
+    for wide in [390., 1000.] {
+        let (tree, mut native, events, _subscription) = open(cx, wide, 700.);
+        native.update(|window, _| window.simulate_a11y());
+        native.run_until_parked();
+        let first = native.update(|window, cx| keys_at(tree.read(cx), window));
+        assert_eq!(first.as_deref(), Some("root/page/actions/rows/copy"));
+        native.update(|window, cx| window.focus_next(cx));
+        native.update(crate::render::draw_frame);
+        let told = super::heard::told_to_a_reader(&mut native);
+        let last = told.focused().map(|it| (&it["role"], &it["label"]));
+        assert_eq!(last, Some((&"Button".into(), &"Close".into())), "{wide}");
+        native.update(|window, cx| {
+            let keystroke = gpui_kit::Keystroke::parse("enter").unwrap();
+            window.dispatch_keystroke(keystroke.clone(), cx);
+            let up = gpui_kit::KeyUpEvent { keystroke };
+            window.dispatch_event(gpui_kit::PlatformInput::KeyUp(up), cx);
+        });
+        native.run_until_parked();
+        assert_eq!(dismissals(&events), 1, "{wide}");
+    }
+}
+
+#[gpui_kit::test]
+fn a_reader_closes_a_sheet_by_its_close(cx: &mut gpui_kit::TestAppContext) {
+    use gpui_kit::accesskit::{Action, ActionRequest, NodeId, TreeId};
+    for (wide, fingers) in [(390., false), (390., true), (1000., false)] {
+        crate::contract::testing::touch_first_for_test(fingers);
+        let (_tree, mut native, events, _subscription) = open(cx, wide, 700.);
+        native
+            .executor()
+            .advance_clock(crate::motion::idiom().sheet.duration);
+        native.update(|window, _| window.simulate_a11y());
+        native.run_until_parked();
+        native.update(crate::render::draw_frame);
+        native.update(|window, cx| {
+            let json = window.debug_a11y_tree_json().expect("a tree");
+            let tree: serde_json::Value = serde_json::from_str(&json).unwrap();
+            let mut nodes = tree["nodes"].as_object().unwrap().values();
+            let close = nodes.find(|node| node["aria"]["label"] == "Close");
+            let id = close.expect("Close is told")["accesskit_id"].as_str();
+            let press = ActionRequest {
+                action: Action::Click,
+                target_tree: TreeId::ROOT,
+                target_node: NodeId(id.unwrap().parse().unwrap()),
+                data: None,
+            };
+            window.simulate_a11y_action(press, cx);
+        });
+        crate::contract::testing::touch_first_for_test(false);
+        assert_eq!(dismissals(&events), 1, "{wide}, fingers {fingers}");
+    }
+}
+
+#[gpui_kit::test]
 fn escape_asks_to_close_the_sheet(cx: &mut gpui_kit::TestAppContext) {
     let (_tree, mut native, events, _subscription) = open(cx, 390., 844.);
     native.run_until_parked();
@@ -221,7 +276,7 @@ fn fitted(rows: f32) -> wire::Node {
 }
 
 #[gpui_kit::test]
-fn a_tap_on_a_fitted_handle_never_dismisses(cx: &mut gpui_kit::TestAppContext) {
+fn a_press_on_a_fitted_handle_closes_it_once(cx: &mut gpui_kit::TestAppContext) {
     cx.update(gpui_kit::init);
     let window = cx.open_window(size(px(390.), px(844.)), |_, _| {
         ViewTree::new(fitted(300.)).with_keys_grant(true)
@@ -232,7 +287,7 @@ fn a_tap_on_a_fitted_handle_never_dismisses(cx: &mut gpui_kit::TestAppContext) {
     native.update(crate::render::draw_frame);
     let band = crate::render::sheet::HANDLE_BAND;
     press(&mut native, 195., 844. - 300. - band / 2.);
-    assert_eq!(dismissals(&events), 0);
+    assert_eq!(dismissals(&events), 1);
 }
 
 #[gpui_kit::test]

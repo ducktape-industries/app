@@ -8,7 +8,7 @@
 "Not read yet. Open Ducktape to have it read." = "Not read yet. Open Ducktape to have it read.";
 "Nothing right now" = "Nothing right now";
 /* how a row stands, as VoiceOver says it */
-"Not started" = "Not started";
+"Not under way" = "Not under way";
 "Working" = "Working";
 "Waiting" = "Waiting";
 "Yours to do" = "Yours to do";
@@ -17,3 +17,6 @@
 /* a card of the lock screen, once its thing is over */
 "%@ finished it" = "%@ finished it";
 "Over" = "Over";
+/* how far along the thing is, as VoiceOver says it */
+"Stage %lld of %lld" = "Stage %lld of %lld";
+"Then %@" = "Then %@";

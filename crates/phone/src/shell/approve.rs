@@ -2,21 +2,23 @@
 //! to compare, the approval, and the wait until that device is on the account. The host runs the flow
 //! (`Account::approve_find`, `approve_confirm`, `approve_again`); the sheet draws what it holds.
 
+use super::field::{Field, Under};
 use super::join::{self, Kind};
-use super::look::{self, Palette};
+use super::look::{self, Labelled as _, Palette, Spoken as _};
 use super::{Root, sheet};
-use ducktape_host::a11y::Control as _;
+use ducktape_host::a11y;
 use ducktape_host::haptics::Pressed as _;
 use ducktape_host::locale::{Tongue, Words};
 use ducktape_host::motion::loading_circle;
 use ducktape_host::session::{AccountState, Approving, Shared};
 use ducktape_host::text_input::TextInput;
+use gpui_kit::accesskit::Live;
 use gpui_kit::base::input::InputMode;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{
     App, AppContext as _, Autocapitalize, Context, Div, Entity, FontWeight,
-    InteractiveElement as _, ParentElement as _, Role, Styled as _, Subscription,
-    TextInputConfiguration, Window, div, px,
+    InteractiveElement as _, ParentElement as _, Role, Stateful, StatefulInteractiveElement as _,
+    Styled as _, Subscription, TextInputConfiguration, Window, div, px,
 };
 
 /// The code field and what its keys do: a keystroke takes the host's
@@ -73,7 +75,9 @@ pub fn content(
     let busy = account.busy;
     let problem = account.approve.why().map(|why| why.said().of(t).clone());
     let said = |words: Words| {
-        look::text(look::SECONDARY, FontWeight::NORMAL, palette.muted()).child(words)
+        palette
+            .text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
+            .says("approve/how", words)
     };
     let body = div()
         .flex()
@@ -97,33 +101,25 @@ pub fn content(
                 let (shared, code) = (shared.clone(), code.clone());
                 next = next.on_press(move |_, _, cx| find(&shared, &code, cx));
             }
-            let under = problem.clone().map(|problem| {
-                look::text(look::CAPTION, FontWeight::NORMAL, palette.danger())
-                    .mt(px(look::gap::XS))
-                    .id("approve/problem")
-                    .control(Role::Alert, problem.clone())
-                    .debug_selector(|| "approve/problem".to_owned())
-                    .child(problem)
-            });
+            let field = Field {
+                input: code,
+                keys: Default::default(),
+                id: "approve/code",
+                label: t.says("Code", "코드"),
+                placeholder: None,
+                mono: true,
+                focused,
+                required: true,
+                private: false,
+                under: problem.map_or(Under::Nothing, Under::Refused),
+            };
             body.child(said(t.says(
                 "On the new device, choose \"Add this device from another device\" (on a phone, \
                  \"Add this phone from another device\"). Type the code it shows.",
                 "새 기기에서 \"다른 기기에서 이 기기 추가\"(휴대폰에서는 \"다른 기기에서 이 휴대폰 추가\")를 \
                  고르고, 거기 나온 코드를 입력하세요.",
             )))
-            .child(
-                join::field(
-                    code,
-                    Default::default(),
-                    "approve/code",
-                    t.says("Code", "코드"),
-                    true,
-                    focused,
-                    problem.is_some(),
-                    palette,
-                )
-                .children(under),
-            )
+            .child(field.drawn(palette, cx))
             .child(next.w_full())
         }
         Approving::Found(fingerprint, _) => {
@@ -178,11 +174,16 @@ pub fn content(
                     .gap(px(look::gap::SM))
                     .child(loading_circle(px(16.), palette.muted()))
                     .child(
-                        look::text(look::BODY, FontWeight::MEDIUM, palette.foreground())
-                            .id("approve/waiting")
-                            .control(Role::Status, waiting.clone())
-                            .debug_selector(|| "approve/waiting".to_owned())
-                            .child(waiting),
+                        a11y::live(
+                            palette
+                                .text(look::BODY, FontWeight::MEDIUM, palette.foreground())
+                                .id("approve/waiting"),
+                            Role::Status,
+                            Live::Polite,
+                            waiting.clone(),
+                        )
+                        .debug_selector(|| "approve/waiting".to_owned())
+                        .child(waiting),
                     ),
             )
             .child(again.w_full())
@@ -207,8 +208,17 @@ pub fn content(
         .child(body.child(div().flex().justify_center().child(cancel)))
 }
 
-fn boxed(fingerprint: String, palette: Palette, t: Tongue) -> Div {
+fn boxed(fingerprint: String, palette: Palette, t: Tongue) -> Stateful<Div> {
+    let drawn = t.says("KEY FINGERPRINT", "키 지문");
+    let name = t.says("Key fingerprint", "키 지문");
     div()
+        .id("approve/fingerprint")
+        .label(Words::joined(
+            [name, Words::as_is(fingerprint.clone())],
+            ", ",
+        ))
+        .aria_description(look::spelled(&fingerprint))
+        .debug_selector(|| "approve/fingerprint".to_owned())
         .flex()
         .flex_col()
         .gap(px(look::gap::LG))
@@ -216,15 +226,14 @@ fn boxed(fingerprint: String, palette: Palette, t: Tongue) -> Div {
         .border_1()
         .border_color(palette.border_strong())
         .child(
-            look::text(look::EYEBROW, FontWeight::MEDIUM, palette.muted())
+            palette
+                .text(look::EYEBROW, FontWeight::MEDIUM, palette.muted())
                 .font_family(ducktape_host::fonts::FAMILY_MONO)
-                .child(t.says("KEY FINGERPRINT", "키 지문")),
+                .child(drawn),
         )
         .child(
-            look::text(look::DISPLAY, FontWeight::MEDIUM, palette.foreground())
-                .id("approve/fingerprint")
-                .control(Role::Label, Words::as_is(fingerprint.clone()))
-                .debug_selector(|| "approve/fingerprint".to_owned())
+            palette
+                .text(look::DISPLAY, FontWeight::MEDIUM, palette.foreground())
                 .font_family(ducktape_host::fonts::FAMILY_MONO)
                 .child(fingerprint),
         )

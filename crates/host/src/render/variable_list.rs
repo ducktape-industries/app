@@ -186,6 +186,7 @@ impl ViewTree {
             .variable_lists
             .get_mut(&key)
             .expect("the list just drawn");
+        let moved = list.moved.clone();
         if let Some(handler) = *scroll_handler
             && !list.settle_scheduled
         {
@@ -212,19 +213,18 @@ impl ViewTree {
         let interactivity = interactivity
             .as_deref()
             .unwrap_or(wire::Interactivity::none());
-        let drawn = if *interactivity == wire::Interactivity::default() {
-            Scope {
-                id: scope.clone(),
-                element: native.into_any_element(),
-            }
-            .into_any_element()
-        } else {
-            let mut host = div();
-            *host.style() = std::mem::take(native.style());
-            let host = host.id(scope.clone()).child(native.size_full());
-            self.view_aria(host, node, interactivity, window, cx)
-                .into_any_element()
+        let mut around = std::mem::take(native.style());
+        native.style().padding = std::mem::take(&mut around.padding);
+        let mut host = div();
+        *host.style() = around;
+        let host = host.id(scope.clone()).child(native.size_full());
+        let host = self.view_aria(host, node, interactivity, window, cx);
+        let rows = super::reached::Rows {
+            list: state.clone(),
+            moved,
         };
+        let rows = Some(std::rc::Rc::new(rows) as std::rc::Rc<dyn gpui_kit::KeyScrolled>);
+        let drawn = self.moves_by_keys(host, node, interactivity, rows, window, cx);
         let target = state.scroll_target();
         super::uniform::beside_its_bar(room, drawn, &scope, &state, target, scroll_inset, under)
             .into_any_element()
@@ -491,7 +491,7 @@ impl ViewTree {
         let follows_its_tail = list.state.is_following_tail();
         let item = match reveal {
             Reveal::End if follows_its_tail => {
-                return self.reveal_around(key, crate::runtime::Reveal::End, cx);
+                return self.reveal_around(key, 0, crate::runtime::Reveal::End, cx);
             }
             Reveal::End => list.item_count.checked_sub(1),
             Reveal::Item(index) => Some(index),
@@ -503,7 +503,7 @@ impl ViewTree {
             top: f32::from(row.top()),
             bottom: f32::from(row.bottom()),
         };
-        self.reveal_around(key, row, cx);
+        self.reveal_around(key, 0, row, cx);
     }
 
     fn settle_list(&mut self, key: &AuthoredPath, handler: u32, cx: &mut Context<Self>) {

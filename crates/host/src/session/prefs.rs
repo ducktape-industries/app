@@ -76,6 +76,8 @@ pub fn view_mib(bytes: u64) -> String {
 pub const DYNAMIC_TYPE_BODY: [u64; 12] = [14, 15, 16, 17, 19, 21, 23, 28, 33, 40, 47, 53];
 
 const DYNAMIC_TYPE_DEFAULT: usize = 3;
+/// 28: iOS's first accessibility size.
+const DYNAMIC_TYPE_STACKED: usize = 7;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TextSize(usize);
@@ -126,6 +128,12 @@ pub fn text_scale(window: Option<TextSize>, cx: &gpui_kit::App) -> Option<f32> {
         .or_else(|| cx.try_global::<TextSize>().copied())
         .filter(|size| !size.is_default())
         .map(TextSize::scale)
+}
+
+/// Whether words drawn `letters` times the default are so large that what stands side by side
+/// stands one under another.
+pub fn stacked(letters: f32) -> bool {
+    letters >= TextSize(DYNAMIC_TYPE_STACKED).scale()
 }
 
 impl Prefs {

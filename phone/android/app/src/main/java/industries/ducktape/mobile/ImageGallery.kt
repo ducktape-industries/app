@@ -46,17 +46,29 @@ internal class ImageGallery(
     }
     init {
         val close = Button(activity).apply { text = Spoken.says(activity, "Close", "닫기"); setOnClickListener { dismiss() } }
+        setTitle(Spoken.says(activity, "Images", "이미지"))
         previous.setOnClickListener { step(-1) }
         next.setOnClickListener { step(1) }
         title.maxLines = 1
         title.ellipsize = android.text.TextUtils.TruncateAt.END
-        val controls = LinearLayout(activity).apply {
+        title.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        status.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        progress.contentDescription = Spoken.says(activity, "Loading", "불러오는 중")
+        val pages = LinearLayout(activity).apply {
             gravity = Gravity.CENTER_VERTICAL
             addView(previous)
             addView(title, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
             addView(next)
-            addView(open)
-            addView(close)
+        }
+        val lettersGrown = activity.resources.configuration.fontScale > 1f
+        val controls = LinearLayout(activity).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            orientation = if (lettersGrown) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+            addView(pages, if (lettersGrown) LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT) else LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            addView(LinearLayout(activity).apply {
+                addView(open)
+                addView(close)
+            })
         }
         val canvas = FrameLayout(activity).apply {
             addView(image, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
@@ -105,10 +117,7 @@ internal class ImageGallery(
                 if (!current) return@runOnUiThread
                 progress.visibility = View.GONE
                 image.show(bitmap)
-                if (bitmap == null) {
-                    status.text = Spoken.says(activity, "Unable to display ${file.name}", "${file.name}을(를) 표시할 수 없습니다")
-                    status.visibility = View.VISIBLE
-                }
+                if (bitmap == null) say(Spoken.says(activity, "Unable to display ${file.name}", "${file.name}을(를) 표시할 수 없습니다"))
             }
         }
     }
@@ -119,9 +128,14 @@ internal class ImageGallery(
             .setDataAndType(Kept.uri(file), type)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         try { activity.startActivity(Intent.createChooser(view, Spoken.says(activity, "Open image", "이미지 열기"))) } catch (_: ActivityNotFoundException) {
-            status.text = Spoken.says(activity, "No app can open ${file.name}", "${file.name}을(를) 열 수 있는 앱이 없습니다")
-            status.visibility = View.VISIBLE
+            say(Spoken.says(activity, "No app can open ${file.name}", "${file.name}을(를) 열 수 있는 앱이 없습니다"))
         }
+    }
+    /** Shown first, then worded: TalkBack says the words of what is on screen already. */
+    private fun say(words: String) {
+        status.text = ""
+        status.visibility = View.VISIBLE
+        status.text = words
     }
     private fun decode(file: File): Bitmap? {
         if (Build.VERSION.SDK_INT >= 28) return ImageDecoder.decodeBitmap(ImageDecoder.createSource(file))

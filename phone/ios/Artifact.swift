@@ -81,6 +81,13 @@ private final class Taps: NSObject, WKScriptMessageHandler {
   }
 }
 
+/// A button pressed in 44, however low it is drawn.
+private final class Back: UIButton {
+  override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+    bounds.insetBy(dx: min(0, (bounds.width - 44) / 2), dy: min(0, (bounds.height - 44) / 2)).contains(point)
+  }
+}
+
 /// One artifact page full screen over the app, until Back or Escape.
 final class Artifact: UIViewController, WKNavigationDelegate, WKUIDelegate {
   private static var shown: Artifact?
@@ -105,7 +112,7 @@ final class Artifact: UIViewController, WKNavigationDelegate, WKUIDelegate {
   private let address: URL
   private let pages = Pages()
   private let taps = Taps()
-  private let back = UIButton(type: .system)
+  private let back = Back(type: .system)
   private let loading = UIActivityIndicatorView(style: .large)
   private let failure = UILabel()
   private var web: WKWebView?
@@ -155,6 +162,10 @@ final class Artifact: UIViewController, WKNavigationDelegate, WKUIDelegate {
     back.setTitle(Spoken.says("Back", "뒤로"), for: .normal)
     back.setImage(UIImage(systemName: "chevron.backward"), for: .normal)
     back.addAction(UIAction { [weak self] _ in self?.close {} }, for: .touchUpInside)
+    back.titleLabel?.font = .preferredFont(forTextStyle: .subheadline)
+    back.titleLabel?.adjustsFontForContentSizeCategory = true
+    failure.font = .preferredFont(forTextStyle: .body)
+    failure.adjustsFontForContentSizeCategory = true
     failure.numberOfLines = 0
     failure.textAlignment = .center
     failure.isHidden = true
@@ -196,6 +207,12 @@ final class Artifact: UIViewController, WKNavigationDelegate, WKUIDelegate {
   }
 
   @objc private func escape() { close {} }
+
+  /// VoiceOver's own Back, two fingers drawn in a Z.
+  override func accessibilityPerformEscape() -> Bool {
+    close {}
+    return true
+  }
 
   private func open(_ rules: WKContentRuleList) {
     let config = WKWebViewConfiguration()
@@ -246,6 +263,7 @@ final class Artifact: UIViewController, WKNavigationDelegate, WKUIDelegate {
     loading.stopAnimating()
     failure.text = said
     failure.isHidden = false
+    UIAccessibility.post(notification: .layoutChanged, argument: failure)
   }
 
   private func failedToLoad(_ error: Error) {

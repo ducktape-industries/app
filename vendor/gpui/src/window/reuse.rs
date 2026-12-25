@@ -218,6 +218,8 @@ pub(crate) struct ViewReuse {
     pub(super) moved: Vec<LayoutId>,
     /// The view that draws some of the last part drawn.
     pub(super) along: Option<EntityId>,
+    /// The focus that had asked to be seen before the part now drawn.
+    pub(super) seen_focus: u64,
     marks_seen: usize,
     /// The element states used at the layout of the views in the one now laid out.
     pub(super) laid_out: Vec<Range<usize>>,

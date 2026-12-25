@@ -20,6 +20,8 @@ pub use ducktape_a11y_platform::WindowA11y;
 
 mod actions;
 pub mod audit;
+#[cfg(any(test, feature = "test-support"))]
+pub mod held;
 mod http;
 pub mod inspect;
 #[cfg(feature = "frame-timing")]
@@ -29,10 +31,12 @@ pub mod shown;
 #[cfg(test)]
 pub(crate) mod tests;
 mod tree;
+#[cfg(any(test, feature = "test-support"))]
+mod words;
 
 use actions::{current, drag_by_id, perform, press_keys, read, shortcuts, type_text};
 pub use http::{Calls, Opened, cli, follow, open};
-pub use tree::{AxNode, modal_active, snapshot};
+pub use tree::{AxNode, modal_active, screen_names, snapshot};
 use tree::{compact, delta, nearest, offers};
 
 #[cfg(feature = "frame-timing")]
@@ -622,6 +626,7 @@ async fn answer(
                 .update(cx, |_, window, cx| {
                     let mut reading = observer.finish(window, cx);
                     reading.chords = (door.chords)();
+                    reading.names = screen_names(a11y.tree().as_ref());
                     reading.refused =
                         audit::refused_in(&name, handle, (door.stopped)(cx), |scope| {
                             filter.keeps(scope)

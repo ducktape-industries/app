@@ -881,14 +881,12 @@ fn stops() -> Both<consent::Card> {
     signing.words(None, &read, &names)
 }
 
-const STOPS: [&str; 9] = [
+const STOPS: [&str; 7] = [
     "scout stops for good",
     "Nothing brings it back.",
     "In the words of the program identity",
-    "Asked by",
-    "chat",
-    "Signs as",
-    "ada",
+    "Asked by: chat",
+    "Signs as: ada",
     "Cancel",
     "Approve",
 ];
@@ -922,7 +920,11 @@ fn a_card_says_the_same_on_every_device_and_in_the_apps_language(cx: &mut TestAp
         assert_eq!(read, STOPS, "touch {touch}");
         native.update(|_, cx| ducktape_host::locale::choose(Some("ko"), cx));
         native.run_until_parked();
-        for said in ["scout 계정이 영구히 멈춥니다", "요청한 프로그램", "승인"] {
+        for said in [
+            "scout 계정이 영구히 멈춥니다",
+            "요청한 프로그램: chat",
+            "승인",
+        ] {
             assert!(shows(&mut native, said), "touch {touch}: {said}");
         }
         drop(told);

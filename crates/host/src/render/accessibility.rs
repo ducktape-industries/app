@@ -43,10 +43,14 @@ pub(super) fn descendant_text(node: &wire::Node) -> Option<String> {
                     words.push(content);
                 }
             }
-            _ => node
-                .children()
-                .iter()
-                .for_each(|child| gather(child, words)),
+            _ => {
+                let interactivity = node.interactivity();
+                let label = interactivity.filter(|it| it.role == Some(gpui_kit::Role::Label));
+                match label.and_then(|label| label.aria.label.as_deref()) {
+                    Some(label) => words.push(label.trim()),
+                    None => (node.children().iter()).for_each(|child| gather(child, words)),
+                }
+            }
         }
     }
     let mut words = Vec::new();
@@ -61,7 +65,7 @@ pub(super) fn descendant_text(node: &wire::Node) -> Option<String> {
 /// Image and Svg carry the view's own `Interactivity.aria` through
 /// `view_aria` instead, which
 /// takes only a picture's default role and name from the Image/Svg arm
-/// below; RichText has none. The node's accessibility id is its wire key
+/// below; a RichText with links is a group of them (`text/links.rs`). The node's accessibility id is its wire key
 /// under the program's view, the element id each variant is already built
 /// with.
 pub fn accessible(node: &wire::Node) -> Accessible {
@@ -73,15 +77,19 @@ pub fn accessible(node: &wire::Node) -> Accessible {
         ..Default::default()
     };
     match node {
-        Node::Text(view_wire::TextNode { content, .. }) if content.trim().is_empty() => {
+        Node::Text(view_wire::TextNode { content, .. }) | Node::RichText { text: content, .. }
+            if content.trim().is_empty() =>
+        {
             Accessible::default()
         }
-        Node::Text(view_wire::TextNode { content, .. }) => Accessible {
-            role: Some(Role::Label),
-            name: named(content),
-            value: named(content),
-            ..Default::default()
-        },
+        Node::Text(view_wire::TextNode { content, .. }) | Node::RichText { text: content, .. } => {
+            Accessible {
+                role: Some(Role::Label),
+                name: named(content),
+                value: named(content),
+                ..Default::default()
+            }
+        }
         Node::Field {
             options,
             multiline,
@@ -249,16 +257,6 @@ impl ViewTree {
     }
 }
 
-pub(super) fn tabbed(handle: FocusHandle, interactivity: &wire::Interactivity) -> FocusHandle {
-    handle
-        .tab_stop(
-            interactivity
-                .tab_stop
-                .unwrap_or(interactivity.tab_index.is_some()),
-        )
-        .tab_index(interactivity.tab_index.map_or(0, |index| index as isize))
-}
-
 impl ViewTree {
     pub(super) fn view_aria<E: gpui_kit::StatefulInteractiveElement + gpui_kit::Styled>(
         &mut self,
@@ -268,9 +266,13 @@ impl ViewTree {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> E {
-        let aria = &interactivity.aria;
+        let is_heard = self.is_heard(node);
+        let aria = match is_heard {
+            true => &interactivity.aria,
+            false => &wire::Interactivity::none().aria,
+        };
         let own = accessible(node);
-        let role = interactivity.role.or(own.role);
+        let role = (interactivity.role.or(own.role)).filter(|_| is_heard);
         let row = self.row.take().filter(|_| role.is_some());
         if let Some(role) = role {
             element = element.role(role);
@@ -285,7 +287,8 @@ impl ViewTree {
         if let Some(segment) = segment {
             element = element.accessibility_id(self.in_its_view(segment));
         }
-        let drawn = || role.and_then(|_| descendant_text(node));
+        let named_so = |role: &_| super::hush::is_named_by_its_words(*role, interactivity);
+        let drawn = || role.filter(named_so).and_then(|_| descendant_text(node));
         if let Some(value) = &aria.label {
             element = element.aria_label(value.clone());
         } else if let Some(name) = own.name {
@@ -301,6 +304,8 @@ impl ViewTree {
         }
         if let Some(value) = &aria.value {
             element = element.aria_value(value.clone());
+        } else if let (Some(gpui_kit::Role::Label), Some(label)) = (role, &aria.label) {
+            element = element.aria_value(label.clone());
         } else if matches!(role, Some(gpui_kit::Role::Status | gpui_kit::Role::Alert))
             && let Some(text) = drawn()
         {
@@ -389,11 +394,10 @@ impl ViewTree {
             });
         }
         let focus_handle = interactivity.focus_handle.map(|id| {
-            let handle = self
-                .view_focus_targets
-                .entry(id)
-                .or_insert_with(|| cx.focus_handle());
-            tabbed(handle.clone(), interactivity)
+            let handle = (self.view_focus_targets.entry(id))
+                .or_insert_with(|| cx.focus_handle())
+                .clone();
+            self.tabbed(handle, interactivity)
         });
         if let Some(handle) = &focus_handle {
             let identified = node.identity().is_some();

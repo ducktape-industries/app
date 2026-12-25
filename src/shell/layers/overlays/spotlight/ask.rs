@@ -105,6 +105,7 @@ impl OverlayLayer {
         ask: &AskDrawn,
         state: &SpotlightState,
         ink: &Ink,
+        typed: &FocusHandle,
         t: Tongue,
     ) -> (AnyElement, Div) {
         let rows = ask.menu();
@@ -118,7 +119,7 @@ impl OverlayLayer {
         body = body.children(standing(ink, &state.asking, t));
         let (network, verbs) = match state.menu {
             Some(at) => {
-                body = body.child(menu(ink, ask, &rows, at, &self.spotlight, t));
+                body = body.child(menu(ink, ask, &rows, at, &self.spotlight, typed, t));
                 let network = rows.get(at).map(|row| {
                     let on = ask
                         .networks
@@ -290,6 +291,7 @@ fn menu(
     rows: &[AgentRow],
     at: usize,
     spotlight: &Entity<Spotlight>,
+    typed: &FocusHandle,
     t: Tongue,
 ) -> Stateful<Div> {
     let mut list = div()
@@ -338,7 +340,7 @@ fn menu(
                     ducktape_host::locale::Words::as_is(row.agent.name.clone()),
                 )
                 .aria_selected(picked)
-                .when(picked, |row| row.aria_active_descendant())
+                .when(picked, |row| row.aria_active_descendant_of(typed))
                 .flex()
                 .items_center()
                 .flex_shrink_0()

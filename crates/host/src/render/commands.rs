@@ -30,7 +30,8 @@ pub(super) enum ScrollRequest {
 /// element that tracks it, so the trap would contain no focused node and
 /// Tab would leave the dialog.
 ///
-/// On a touch device the keys stop at the trap itself: the first stop is
+/// On a touch device the keys stop at the dialog itself, whose name is
+/// heard then, as in one with no stop: the first stop is
 /// often a field, and a focused field brings the soft keyboard up over a
 /// sheet nobody has touched yet. The phone's sheets focus nothing as they
 /// open (the Expo app's `Field` takes `autoFocus` only where a screen asks);
@@ -74,8 +75,8 @@ pub fn tab(trap: Option<&FocusHandle>, forward: bool, window: &mut Window, cx: &
     }
 }
 
-/// Where focus goes when a dialog closes: back to `opener`, what held it as
-/// the dialog opened, if focus is in the dialog (`entry`, its trap) as the
+/// Where focus goes when a dialog closes: back to `opener`, what held it
+/// before the dialog took it, if focus is in the dialog (`entry`, its trap) as the
 /// frame that drops it renders. Focus the view moved elsewhere itself stays
 /// there.
 ///
@@ -145,8 +146,18 @@ impl ViewTree {
     }
 
     /// See `keys_grant`: the seat mirrors its `keys_free` here.
-    pub fn set_keys_grant(&mut self, keys_grant: bool) {
+    /// A dialog that opened while something of the shell's had them, or that the view was left with,
+    /// takes them as they come.
+    pub fn set_keys_grant(&mut self, keys_grant: bool, cx: &mut Context<Self>) {
+        let came = keys_grant && !self.keys_grant;
         self.keys_grant = keys_grant;
+        if came {
+            let shown: Vec<AuthoredPath> = self.dialogs.keys().cloned().collect();
+            for dialog in &shown {
+                self.touch(dialog, cx);
+            }
+            self.dialogs_without_keys = shown.into_iter().collect();
+        }
     }
 
     pub fn with_keys_grant(mut self, keys_grant: bool) -> Self {

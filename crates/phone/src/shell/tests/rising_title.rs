@@ -27,10 +27,12 @@ fn node(
 }
 
 fn view(goes_back: bool) -> wire::Node {
-    let heading = wire::Interactivity {
+    let mut heading = wire::Interactivity {
         role: Some(gpui_kit::Role::Heading),
         ..Default::default()
     };
+    heading.aria.label = Some("Rooms".into());
+    heading.aria.level = Some(1);
     let words = div().w(px(90.)).h(px(41.)).text_size(px(34.));
     let words = node("words", words, heading, Vec::new());
     let presses = |key: &str, side: f32, handler: u32| {

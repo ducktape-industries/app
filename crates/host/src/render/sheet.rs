@@ -1,12 +1,13 @@
 //! The Sheet node: a panel over a scrim that covers its view's whole body, docked to the bottom
 //! and dragged between its detents under a body narrower than `docks_below`, a centred modal at a
-//! wider one. The view owns whether it is open: a drag down, the scrim and Escape only ask it.
+//! wider one. The view owns whether it is open: a drag down, a press on the handle or the scrim, and
+//! Escape only ask it.
 use super::sensors::Hand;
 use super::*;
 use crate::haptics::Pressed as _;
 use crate::motion::{self, Tween};
 use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{PanWay, TouchDragEvent, TouchPhase, TouchThrow};
+use gpui_kit::{ClickEvent, GestureTuning, PanWay, TouchDragEvent, TouchPhase, TouchThrow};
 use view_wire::methods::Haptic;
 
 #[derive(Default)]
@@ -135,16 +136,33 @@ impl Moving {
     }
 }
 
+/// What a hand on the sheet has done so far.
+#[derive(Clone, Copy, PartialEq)]
+enum Done {
+    /// It came down on the handle and went nowhere.
+    Pressed,
+    Dragged,
+}
+
 struct Drag {
     hand: Hand,
+    done: Done,
     up: Pixels,
-    began: Pixels,
-    at: Pixels,
+    began: Point<Pixels>,
+    at: Point<Pixels>,
 }
 
 impl Drag {
     fn up(&self, highest: Pixels) -> Pixels {
-        (self.up - (self.at - self.began)).clamp(px(0.), highest)
+        (self.up - (self.at.y - self.began.y)).clamp(px(0.), highest)
+    }
+
+    fn moved(&mut self, to: Point<Pixels>) {
+        self.at = to;
+        let gone = (to - self.began).magnitude();
+        if gone > f64::from(GestureTuning::default().touch_slop) {
+            self.done = Done::Dragged;
+        }
     }
 }
 
@@ -232,31 +250,32 @@ impl SheetState {
         self.drawn
     }
 
-    fn hold(&mut self, hand: Hand, at: Pixels) {
+    fn hold(&mut self, hand: Hand, done: Done, at: Point<Pixels>) {
         let Some(drawn) = self.drawn.filter(|_| !self.goes()) else {
             return;
         };
         self.moving = None;
         self.drag = Some(Drag {
             hand,
+            done,
             up: drawn.up.by,
             began: at,
             at,
         });
     }
 
-    fn held_at(&self, by: Hand) -> Option<Pixels> {
+    fn held_at(&self, by: Hand) -> Option<Point<Pixels>> {
         let drag = self.drag.as_ref().filter(|drag| drag.hand == by)?;
         Some(drag.at)
     }
 
-    fn follow(&mut self, hand: Hand, to: Pixels) -> bool {
+    fn follow(&mut self, hand: Hand, to: Point<Pixels>) -> bool {
         let highest = self.highest();
         let Some(drag) = self.drag.as_mut().filter(|drag| drag.hand == hand) else {
             return false;
         };
         let was = drag.up(highest);
-        drag.at = to;
+        drag.moved(to);
         drag.up(highest) != was
     }
 
@@ -280,7 +299,10 @@ impl SheetState {
         let (speed, travel) = thrown.map_or((0., px(0.)), |thrown| {
             (-thrown.velocity.y, -thrown.travel.y)
         });
-        let rest = lands(up, travel, &self.rests, closes);
+        let rest = match closes && drag.done == Done::Pressed {
+            true => None,
+            false => lands(up, travel, &self.rests, closes),
+        };
         self.rest = rest.unwrap_or(0);
         let lowest = self.rests.first().copied().unwrap_or_default();
         let tall = Stance::standing(Up::whole(up), lowest).tall;
@@ -330,7 +352,26 @@ pub(super) const HANDLE_BAND: f32 = 20.;
 const HANDLE: (f32, f32) = (32., 4.);
 const SCRIM: (f32, f32) = (0.4, 0.55);
 
-fn handle(sheet: &Grab, palette: design::Palette, cx: &Context<ViewTree>) -> AnyElement {
+/// A sheet's Close: a centred one's lies over its scrim, a docked one's over its handle, which hears a
+/// hand's press itself. It is the last stop of the Tab key in the sheet, so the keys come first to what
+/// the sheet holds as it opens.
+fn close(cx: &Context<ViewTree>) -> Stateful<Div> {
+    let close = div()
+        .id(host_id("sheet-close"))
+        .absolute()
+        .inset_0()
+        .role(gpui_kit::Role::Button)
+        .aria_label(crate::locale::says(cx, "Close", "닫기"))
+        .tab_index(1);
+    crate::a11y::keyboard(close, crate::a11y::ink(cx))
+}
+
+fn handle(
+    sheet: &Grab,
+    close: Option<Stateful<Div>>,
+    palette: design::Palette,
+    cx: &Context<ViewTree>,
+) -> AnyElement {
     let (view, dragged) = (cx.entity().downgrade(), sheet.clone());
     let finger = canvas(
         |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
@@ -361,6 +402,7 @@ fn handle(sheet: &Grab, palette: design::Palette, cx: &Context<ViewTree>) -> Any
         .id(host_id("sheet-handle"))
         .relative()
         .child(finger)
+        .children(close)
         .flex_none()
         .h(px(HANDLE_BAND))
         .w_full()
@@ -379,7 +421,7 @@ fn handle(sheet: &Grab, palette: design::Palette, cx: &Context<ViewTree>) -> Any
             MouseButton::Left,
             cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                 cx.stop_propagation();
-                this.sheet_held(&pressed, Hand::Pointer, event.position.y);
+                this.sheet_held(&pressed, Hand::Pointer, Done::Pressed, event.position);
             }),
         )
         .into_any_element()
@@ -396,7 +438,7 @@ fn followed_by_the_pointer(sheet: &Grab, cx: &Context<ViewTree>) -> AnyElement {
                     return;
                 }
                 let _ = moving.update(cx, |this, cx| {
-                    this.sheet_followed(&moved, Hand::Pointer, event.position.y, cx)
+                    this.sheet_followed(&moved, Hand::Pointer, event.position, cx)
                 });
             });
             window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
@@ -417,13 +459,19 @@ fn followed_by_the_pointer(sheet: &Grab, cx: &Context<ViewTree>) -> AnyElement {
 }
 
 impl ViewTree {
-    fn sheet_held(&mut self, sheet: &Grab, hand: Hand, at: Pixels) {
+    fn sheet_held(&mut self, sheet: &Grab, hand: Hand, done: Done, at: Point<Pixels>) {
         if let Some(state) = self.sheets.get_mut(&sheet.path) {
-            state.hold(hand, at);
+            state.hold(hand, done, at);
         }
     }
 
-    fn sheet_followed(&mut self, sheet: &Grab, hand: Hand, to: Pixels, cx: &mut Context<Self>) {
+    fn sheet_followed(
+        &mut self,
+        sheet: &Grab,
+        hand: Hand,
+        to: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
         let state = self.sheets.get_mut(&sheet.path);
         if state.is_some_and(|state| state.follow(hand, to)) {
             self.touch(&sheet.path, cx);
@@ -465,9 +513,9 @@ impl ViewTree {
         thrown: Option<TouchThrow>,
         cx: &mut Context<Self>,
     ) {
-        let (hand, at) = (Hand::Finger, event.position.y);
+        let (hand, at) = (Hand::Finger, event.position);
         match event.phase {
-            TouchPhase::Started => self.sheet_held(sheet, hand, at),
+            TouchPhase::Started => self.sheet_held(sheet, hand, Done::Pressed, at),
             TouchPhase::Moved => self.sheet_followed(sheet, hand, at, cx),
             TouchPhase::Ended => {
                 self.sheet_followed(sheet, hand, at, cx);
@@ -486,13 +534,13 @@ impl ViewTree {
     ) {
         let hand = Hand::Finger;
         if event.touch_phase == TouchPhase::Started {
-            self.sheet_held(sheet, hand, event.position.y);
+            self.sheet_held(sheet, hand, Done::Dragged, event.position);
         }
         let state = self.sheets.get(&sheet.path);
         let Some(at) = state.and_then(|state| state.held_at(hand)) else {
             return;
         };
-        let to = at + event.delta.pixel_delta(px(1.)).y;
+        let to = at + point(px(0.), event.delta.pixel_delta(px(1.)).y);
         match event.touch_phase {
             TouchPhase::Started | TouchPhase::Moved => self.sheet_followed(sheet, hand, to, cx),
             TouchPhase::Ended => {
@@ -562,7 +610,8 @@ impl ViewTree {
         };
         let named = label.as_deref().is_some_and(|label| !label.is_empty());
         let owns = named || self.lent.is_some();
-        let (content, own) = self.in_own_portal(owns, |this| this.node(child, window, cx));
+        let (content, own) =
+            self.in_own_portal(owns, |this| this.held_by_a_sheet(node, child, window, cx));
         let dismiss = (!goes).then_some(*on_dismiss).flatten();
         let grab = Grab {
             path: path.clone(),
@@ -572,6 +621,21 @@ impl ViewTree {
         let way = match grows {
             true => PanWay::UpOrDown,
             false => PanWay::Down,
+        };
+        let close = dismiss.map(|message| {
+            let close = close(cx).on_click(cx.listener(move |this, press: &ClickEvent, _, cx| {
+                let the_handle_hears_it = compact && !press.is_keyboard();
+                if !the_handle_hears_it {
+                    this.activate();
+                    crate::haptics::play(Haptic::Touch);
+                    cx.emit(wire::Event::Message(message));
+                }
+            }));
+            self.named(close)
+        });
+        let (on_the_handle, on_the_scrim) = match compact {
+            true => (close, None),
+            false => (None, close),
         };
         let faded = drawn.map(|drawn| drawn.up.opacity).filter(|it| *it < 1.);
         let mut panel = div()
@@ -619,7 +683,7 @@ impl ViewTree {
                         }),
                     )
                 })
-                .child(handle(&grab, palette, cx))
+                .child(handle(&grab, on_the_handle, palette, cx))
                 .child(followed_by_the_pointer(&grab, cx))
                 .children(measure);
         } else {
@@ -634,7 +698,7 @@ impl ViewTree {
         let [on_it, off_it] = self.motions.ground_marks();
         let panel = panel
             .child(on_it)
-            .child(div().flex_1().min_h_0().child(content))
+            .child(content)
             .child(off_it)
             .when(goes, |panel| {
                 panel.child(div().absolute().inset_0().occlude())
@@ -673,15 +737,12 @@ impl ViewTree {
                     }),
                 )
             })
-            .role(gpui_kit::Role::Button)
-            .aria_label(crate::locale::says(cx, "Close", "닫기"))
-            .when_some(dismiss, |scrim, message| {
+            .when_some(dismiss.filter(|_| compact), |scrim, message| {
                 scrim.on_press(cx.listener(move |this, _, _, cx| {
                     this.activate();
                     cx.emit(wire::Event::Message(message))
                 }))
             });
-        let scrim = self.named(scrim);
         let mut layer = div()
             .id(native_id(id))
             .absolute()
@@ -689,6 +750,7 @@ impl ViewTree {
             .flex()
             .flex_col()
             .child(scrim)
+            .children(on_the_scrim)
             .child(panel)
             .children(under_the_home_bar)
             .children(own);

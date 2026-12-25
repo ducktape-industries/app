@@ -84,9 +84,12 @@ impl Standin {
         entity: gpui_kit::Entity<Seat>,
         cx: &gpui_kit::App,
     ) -> gpui_kit::AnyElement {
+        use crate::a11y::Patch;
+        use gpui_kit::accesskit::Live;
         use gpui_kit::component::ActiveTheme as _;
         use gpui_kit::component::Disableable as _;
         use gpui_kit::component::button::Button;
+        use gpui_kit::prelude::FluentBuilder as _;
         use gpui_kit::{
             FontWeight, InteractiveElement as _, IntoElement as _, ParentElement as _, Role,
             StatefulInteractiveElement as _, Styled as _, div, px, relative,
@@ -114,17 +117,14 @@ impl Standin {
                 ticket.diagnostics().to_owned(),
             )
         });
-        let (id, words_id) = match loading {
-            true => ("view-loading", "view-loading-stage"),
-            false => ("view-unavailable", "view-unavailable-reason"),
-        };
         let alert_label = match &title {
             Some(title) => Words::joined([title.clone(), words.clone()], ": "),
             None => words.clone(),
         };
         const RETRY: &str = "view-retry";
+        const UNAVAILABLE: &str = "view-unavailable";
         let reason = div()
-            .id(id)
+            .id("view-standin")
             .max_w_full()
             .max_h_full()
             .flex()
@@ -132,38 +132,39 @@ impl Standin {
             .gap_2();
         let reason = match loading {
             true => reason,
+            false => reason.items_center().gap_3(),
+        };
+        let said = match loading {
+            true => crate::a11y::words("view-loading-stage", words)
+                .in_view(program)
+                .into_any_element(),
             false => crate::a11y::live(
-                reason.items_center().gap_3(),
+                div().id(UNAVAILABLE),
                 Role::Alert,
-                gpui_kit::accesskit::Live::Assertive,
+                Live::Assertive,
                 alert_label,
             )
-            .accessibility_id(crate::render::in_view(program, id.to_owned())),
-        };
-        let said = crate::a11y::words(words_id, words).in_view(program);
-        let said = match loading {
-            true => said.into_any_element(),
-            false => div()
-                .max_w_full()
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap(px(4.))
-                .text_center()
-                .children(title.map(|title| {
-                    div()
-                        .text_size(px(13.5))
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(crate::a11y::words("view-unavailable-title", title).in_view(program))
-                }))
-                .child(
-                    div()
-                        .max_w(px(280.))
-                        .text_size(px(12.))
-                        .text_color(cx.theme().muted_foreground)
-                        .child(said),
-                )
-                .into_any_element(),
+            .accessibility_id(crate::render::in_view(program, UNAVAILABLE.to_owned()))
+            .max_w_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(4.))
+            .text_center()
+            .children(title.map(|title| {
+                div()
+                    .text_size(px(13.5))
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(title)
+            }))
+            .child(
+                div()
+                    .max_w(px(280.))
+                    .text_size(px(12.))
+                    .text_color(cx.theme().muted_foreground)
+                    .child(words),
+            )
+            .into_any_element(),
         };
         let reason = reason
             .child(said)
@@ -240,6 +241,7 @@ impl Standin {
                             .accessibility_id(crate::render::in_view(program, "view-report".into()))
                             .label(said.clone())
                             .disabled(!progress.can_press())
+                            .map(|button| Patch::default().live(Live::Polite).on(button))
                             .on_click(crate::haptics::answered(move |_, _, cx| {
                                 cx.stop_propagation();
                                 entity.update(cx, |seat, cx| seat.submit_ticket(cx));
@@ -268,7 +270,10 @@ impl Standin {
                         div().flex().gap_2().child(submit).children(cancel).child(copy)
                     })
                     .children(error.map(|error| {
-                        crate::a11y::words("view-report-error", error).in_view(program)
+                        let id = "view-report-error";
+                        crate::a11y::live(div().id(id), Role::Alert, Live::Assertive, error.clone())
+                            .accessibility_id(crate::render::in_view(program, id.to_owned()))
+                            .child(error)
                     }))
             }));
         #[cfg(test)]

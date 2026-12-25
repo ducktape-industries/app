@@ -432,22 +432,6 @@ impl ViewTree {
         }
         let focus = engine!(&engine, |state| state.read(cx).focus_handle(cx));
         let focused = focus.is_focused(window) && !options.disabled;
-        let set_value = {
-            let tree = cx.entity().downgrade();
-            let path = path.clone();
-            move |value: String, window: &mut Window, cx: &mut App| {
-                let _ = tree.update(cx, |this, cx| {
-                    let Some(field) = this.fields.get(&path) else {
-                        return;
-                    };
-                    engine!(&field.engine, |state| state.update(cx, |state, cx| {
-                        if state.is_editable() {
-                            state.replace_all(value, window, cx);
-                        }
-                    }));
-                });
-            }
-        };
         self.colour_field(&path, cx);
         let measured = self.lowering == super::boundary::Lowering::Measured;
         let floats = self.fields_may_float && focused && !self.faded && !measured;
@@ -455,19 +439,18 @@ impl ViewTree {
         let pixels = self
             .field_pixels(&path, false, window, cx)
             .expect("field inserted");
-        let slot = floating::slot(cx.entity(), path, pixels, floats);
+        let slot = floating::slot(cx.entity(), path, self.layer_from, pixels, floats);
         if let Some(floating) = slot.floating() {
             self.floating = std::rc::Rc::downgrade(&floating);
             self.owned().floating = Some(floating);
         }
-        let keys = div().id(host_id("keys")).size_full();
-        let keys = match &engine {
-            Engine::Line(state) => InputState::keys(state, keys, window, cx),
-            Engine::Area(state) => TextareaState::keys(state, keys, window, cx),
-        };
         let (placed, _) = placed(&style);
-        let field = crate::a11y::text_field(native_id(id), &focus, set_value, keys.child(slot))
-            .refine_style(&placed);
+        let field = (div().id(native_id(id)).w_full())
+            .refine_style(&placed)
+            .child(div().size_full().child(slot));
+        let field = engine!(&engine, |state| crate::a11y::field_node(
+            field, state, window, cx
+        ));
         self.named(announce(field, accessible)).into_any_element()
     }
 
@@ -681,8 +664,7 @@ impl ViewTree {
         };
         let landed = field.land(window, cx);
         self.colour_field(path, cx);
-        let spoken = typed && window.is_a11y_active();
-        if spoken {
+        if window.is_a11y_active() {
             self.touch(path, cx);
         }
         if typed {
@@ -811,11 +793,12 @@ impl Field {
         edit_menu::left(engine!(&self.engine, |state| state.entity_id()), cx);
     }
 
+    pub(super) fn focus_handle(&self, cx: &App) -> FocusHandle {
+        engine!(&self.engine, |state| state.read(cx).focus_handle(cx))
+    }
+
     pub(super) fn is_focused(&self, window: &Window, cx: &App) -> bool {
-        engine!(&self.engine, |state| state
-            .read(cx)
-            .focus_handle(cx)
-            .is_focused(window))
+        self.focus_handle(cx).is_focused(window)
     }
 
     pub(super) fn focus(&self, window: &mut Window, cx: &mut App) {

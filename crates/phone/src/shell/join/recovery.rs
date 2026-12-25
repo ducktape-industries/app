@@ -6,6 +6,10 @@ use super::*;
 use ducktape_host::backend::Retype;
 
 const HIDDEN: &str = "\u{2022}\u{2022}\u{2022}\u{2022}";
+const SPACED: Both<&'static str> = Both::new(
+    "Recovery words, separated by spaces",
+    "띄어쓰기로 구분한 복구 단어",
+);
 
 pub(super) struct Fields {
     phrase: Entity<InputState>,
@@ -17,10 +21,7 @@ pub(super) struct Fields {
 
 impl Fields {
     pub(super) fn new(window: &mut Window, cx: &mut Context<Join>) -> Self {
-        let hint = Tongue::of(cx).says(
-            "Recovery words, separated by spaces",
-            "띄어쓰기로 구분한 복구 단어",
-        );
+        let hint = SPACED.said(Tongue::of(cx));
         let phrase = cx.new(|cx| InputState::new(window, cx).placeholder(hint));
         let words = [
             cx.new(|cx| InputState::new(window, cx)),
@@ -140,27 +141,13 @@ impl Join {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let title = Tongue::of(cx).says("Use a recovery key", "복구 키 사용");
-        account::row(
-            "join/recover",
-            "icons/key-round.svg",
-            title.clone(),
-            None,
-            palette,
-        )
-        .control(Role::Button, title)
-        .active(|style| style.opacity(look::PRESSED))
-        .child(
-            svg()
-                .path("icons/chevron-right.svg")
-                .size(px(look::ICON_ROW))
-                .flex_none()
-                .text_color(palette.faint()),
-        )
-        .on_press(cx.listener(|this, _, _, cx| {
-            this.shared
-                .account
-                .update(cx, |account, cx| account.recover_show(cx))
-        }))
+        Row::new("join/recover", "icons/key-round.svg", title, palette)
+            .opens()
+            .on_press(cx.listener(|this, _, _, cx| {
+                this.shared
+                    .account
+                    .update(cx, |account, cx| account.recover_show(cx))
+            }))
     }
 
     pub(super) fn recover_step(&self, window: &Window, cx: &mut Context<Self>) -> Div {
@@ -201,17 +188,19 @@ impl Join {
         if !busy {
             add = add.on_press(cx.listener(|this, _, _, cx| this.recover(cx)));
         }
+        let named = t.says("Your recovery key", "내 복구 키");
         let form = div()
             .p(px(look::GUTTER))
             .flex()
             .flex_col()
             .gap(px(look::gap::LG))
             .child(
-                look::text(look::BIG_TITLE, FontWeight::MEDIUM, palette.foreground())
-                    .child(t.says("Your recovery key", "내 복구 키")),
+                palette.text(look::BIG_TITLE, FontWeight::MEDIUM, palette.foreground())
+                    .heads("join/title", 1, named.clone()),
             )
             .child(
-                look::text(look::SECONDARY, FontWeight::NORMAL, palette.muted()).child(
+                palette.text(look::SECONDARY, FontWeight::NORMAL, palette.muted()).says(
+                    "join/how",
                     match retype {
                         Some(Retype::OpenMessages) => t.says(
                             "Type this account's recovery words once more. The words stay the same. \
@@ -237,16 +226,19 @@ impl Join {
                 ),
             )
             .child(
-                field(
-                    &self.recovery.phrase,
-                    Keyboard::default(),
-                    "join/recover-phrase",
-                    t.says("Recovery key", "복구 키"),
-                    false,
+                Field {
+                    input: &self.recovery.phrase,
+                    keys: Keyboard::default(),
+                    id: "join/recover-phrase",
+                    label: t.says("Recovery key", "복구 키"),
+                    placeholder: Some(SPACED.said(t)),
+                    mono: false,
                     focused,
-                    problem.is_some(),
-                    palette,
-                )
+                    required: true,
+                    private: true,
+                    under: (problem.clone()).map_or(Under::Nothing, Under::RefusedOnThePage),
+                }
+                .drawn(palette, cx)
                 .child(TextInput::element(&self.recovery.phrase_keys)),
             )
             .children(problem.map(|problem| notice("join/problem", problem, palette)))
@@ -259,11 +251,8 @@ impl Join {
             .flex_col()
             .child(header)
             .child(
-                div()
-                    .id("join/recovering")
+                look::scrolls("join/recovering", named, palette)
                     .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
                     .child(form),
             )
     }
@@ -338,9 +327,15 @@ impl Join {
             .flex_col()
             .gap(px(look::gap::LG))
             .child(
-                look::text(look::BIG_TITLE, FontWeight::MEDIUM, palette.foreground()).child(title),
+                palette
+                    .text(look::BIG_TITLE, FontWeight::MEDIUM, palette.foreground())
+                    .heads("join/title", 1, title.clone()),
             )
-            .child(look::text(look::SECONDARY, FontWeight::NORMAL, palette.muted()).child(says))
+            .child(
+                palette
+                    .text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
+                    .says("join/how", says),
+            )
             .child(self.words_grid(window, palette, cx))
             .children(self.words_status(palette, cx))
             .child(act.w_full())
@@ -355,11 +350,8 @@ impl Join {
             .flex_col()
             .child(header)
             .child(
-                div()
-                    .id("join/phrase")
+                look::scrolls("join/phrase", title, palette)
                     .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
                     .child(body),
             )
     }
@@ -378,7 +370,7 @@ impl Join {
             .enumerate()
             .map(|(column, chunk)| {
                 let cells = chunk.iter().enumerate();
-                let cells: Vec<Div> = cells
+                let cells: Vec<AnyElement> = cells
                     .map(|(row, word)| {
                         self.word(column * half + row, word, quiz, window, palette, cx)
                     })
@@ -390,7 +382,10 @@ impl Join {
             .id("join/phrase-words")
             .control(Role::Group, t.says("Recovery words", "복구 단어"))
             .flex()
-            .gap(px(look::gap::LG))
+            .map(|grid| match palette.stacked() {
+                true => grid.flex_col(),
+                false => grid.gap(px(look::gap::LG)),
+            })
             .children(columns)
     }
 
@@ -402,10 +397,12 @@ impl Join {
         window: &Window,
         palette: Palette,
         cx: &App,
-    ) -> Div {
-        let number = look::text(look::CAPTION, FontWeight::NORMAL, palette.muted())
+    ) -> AnyElement {
+        let t = Tongue::of(cx);
+        let number = palette
+            .text(look::CAPTION, FontWeight::NORMAL, palette.muted())
             .font_family(ducktape_host::fonts::FAMILY_MONO)
-            .w(px(24.))
+            .min_w(px(24.))
             .flex_none()
             .child((nth + 1).to_string());
         let cell = div()
@@ -416,11 +413,26 @@ impl Join {
             .child(number);
         let blank = quiz.and_then(|asked| asked.iter().position(|asked| *asked == nth));
         let Some(blank) = blank else {
-            let (said, color) = match quiz {
-                Some(_) => (HIDDEN.to_owned(), palette.muted()),
-                None => (word.to_owned(), palette.foreground()),
+            let (drawn, color, said) = match quiz {
+                Some(_) => (HIDDEN.to_owned(), palette.muted(), t.says("hidden", "가림")),
+                None => {
+                    let word = Words::as_is(word.to_owned());
+                    (word.to_string(), palette.foreground(), word)
+                }
             };
-            return cell.child(look::text(look::BODY, FontWeight::NORMAL, color).child(said));
+            let number = Words::as_is((nth + 1).to_string());
+            let said = cell
+                .id(("join/phrase-said", nth))
+                .label(Words::joined([number, said], ". "))
+                .child(
+                    palette
+                        .text(look::BODY, FontWeight::NORMAL, color)
+                        .child(drawn),
+                );
+            return match quiz {
+                Some(_) => said.into_any_element(),
+                None => a11y::private(said).into_any_element(),
+            };
         };
         let ids = [
             "join/phrase-word-1",
@@ -429,18 +441,25 @@ impl Join {
         ];
         let input = &self.recovery.words[blank];
         let focused = input.read(cx).focus_handle(cx).is_focused(window);
-        let typed = field_box(
+        let field = Field {
             input,
-            Keyboard::default(),
-            ids[blank],
-            Tongue::of(cx).says(format!("Word {}", nth + 1), format!("{}번째 단어", nth + 1)),
-            false,
+            keys: Keyboard::default(),
+            id: ids[blank],
+            label: t.says(format!("Word {}", nth + 1), format!("{}번째 단어", nth + 1)),
+            placeholder: None,
+            mono: false,
             focused,
-            false,
-            palette,
-        );
+            required: true,
+            private: true,
+            under: Under::Nothing,
+        };
         let keys = TextInput::element(&self.recovery.word_keys[blank]);
-        cell.child(div().flex_1().min_w_0().child(typed).child(keys))
+        let typed = div()
+            .flex_1()
+            .min_w_0()
+            .child(field.boxed(palette))
+            .child(keys);
+        field.spoken(cell.child(typed), cx).into_any_element()
     }
 
     fn words_status(&self, palette: Palette, cx: &mut Context<Self>) -> Option<Div> {
@@ -452,9 +471,10 @@ impl Join {
                 "Adding the words to your account…",
                 "내 계정에 복구 단어를 더하는 중…",
             );
-            return Some(
-                look::text(look::SECONDARY, FontWeight::NORMAL, palette.muted()).child(adding),
-            );
+            let line = palette.text(look::SECONDARY, FontWeight::NORMAL, palette.muted());
+            let line = line.id("join/adding");
+            let live = a11y::live(line, Role::Status, Live::Polite, adding.clone());
+            return Some(div().child(live.child(adding)));
         }
         if state.error.is_empty() {
             return None;

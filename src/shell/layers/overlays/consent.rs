@@ -39,7 +39,12 @@ impl OverlayLayer {
         };
         let theme = ducktape_host::theme::chosen(cx);
         let touch = ducktape_host::contract::os().facts().touch_first;
-        let body = consent::card(words, touch, theme.palette(dark), t, approved, answer);
+        let letters = ducktape_host::session::text_scale(None, cx).unwrap_or(1.);
+        let hand = match touch {
+            true => consent::Hand::Finger { letters },
+            false => consent::Hand::Pointer,
+        };
+        let body = consent::card(words, hand, theme.palette(dark), t, approved, answer);
         if touch {
             return self.consent_sheet(ask, title, body, window, cx);
         }

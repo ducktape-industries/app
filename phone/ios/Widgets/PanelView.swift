@@ -13,24 +13,30 @@ struct PanelView: View {
     VStack(alignment: .leading, spacing: 0) {
       if let panel = entry.panel {
         head(panel)
-        if small, !panel.count.isEmpty { count(panel).font(.system(size: 30, weight: .bold)) }
+        if small, !panel.count.isEmpty { count(panel).grown(30, .bold) }
         Spacer(minLength: 6)
         if panel.rows.isEmpty {
-          Text("Nothing right now").font(.system(size: 13)).foregroundStyle(.secondary)
+          Text("Nothing right now").grown(13).foregroundStyle(.secondary)
           Spacer(minLength: 0)
         } else {
-          rows(panel)
+          ViewThatFits(in: .vertical) {
+            ForEach((1...panel.rows.count).reversed(), id: \.self) { many in rows(panel.rows.prefix(many)) }
+          }
         }
       } else {
-        Image("Mark").resizable().frame(width: 24, height: 24).clipShape(.rect(cornerRadius: 6))
+        mark
         Spacer(minLength: 6)
-        Text(empty)
-          .font(.system(size: 13)).foregroundStyle(.secondary)
+        Text(empty).grown(13).minimumScaleFactor(0.4).foregroundStyle(.secondary)
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    .dynamicTypeSize(...DynamicTypeSize.accessibility2)
     .containerBackground(Color(.systemBackground), for: .widget)
     .widgetURL(URL(string: entry.panel?.link ?? ""))
+  }
+
+  private var mark: some View {
+    Image("Mark").resizable().frame(width: 24, height: 24).clipShape(.rect(cornerRadius: 6)).accessibilityHidden(true)
   }
 
   private var empty: LocalizedStringKey {
@@ -44,47 +50,52 @@ struct PanelView: View {
 
   private func head(_ panel: Glance.Panel) -> some View {
     HStack(spacing: 8) {
-      if !small { Image("Mark").resizable().frame(width: 24, height: 24).clipShape(.rect(cornerRadius: 6)) }
+      if !small { mark }
       Text(panel.title).foregroundStyle(.secondary)
-      if entry.many { Text(panel.network).foregroundStyle(.tertiary) }
+        .accessibilityValue(Text(panel.count))
+        .accessibilityAddTraits(.isHeader)
+      if entry.many { Text(panel.network).foregroundStyle(.secondary) }
       Spacer(minLength: 0)
       if panel.earlier {
-        Image(systemName: "wifi.slash").foregroundStyle(.tertiary).accessibilityLabel(Text("Last read earlier"))
+        Image(systemName: "wifi.slash").foregroundStyle(.secondary).accessibilityLabel(Text("Last read earlier"))
       }
       if !small, !panel.count.isEmpty { count(panel).fontWeight(.bold) }
     }
-    .font(.system(size: 13))
+    .grown(13)
     .lineLimit(1)
   }
 
+  /// The panel's count, which its title says.
   private func count(_ panel: Glance.Panel) -> some View {
-    Text(panel.count).monospacedDigit().contentTransition(.numericText())
+    Text(panel.count).monospacedDigit().contentTransition(.numericText()).accessibilityHidden(true)
   }
 
-  private func rows(_ panel: Glance.Panel) -> some View {
+  private func rows(_ rows: ArraySlice<Glance.Row>) -> some View {
     Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: small ? 5 : 7) {
-      ForEach(Array(panel.rows.enumerated()), id: \.offset) { place, row in
+      ForEach(Array(rows.enumerated()), id: \.offset) { place, row in
         GridRow {
           PanelMark(row: row, place: place)
-          if !small, let who = row.who { Text(who.name).fontWeight(.semibold) }
+          if !small, let who = row.who { Text(who.name).fontWeight(.semibold).accessibilityHidden(true) }
           link(row)
-          if !small, row.who != nil, row.mark == "done" { DoneMark(side: 18) } else if !small { Color.clear.frame(width: 0, height: 0) }
+          if !small, row.who != nil, row.mark == "done" { DoneMark(side: 18).accessibilityHidden(true) } else if !small { Color.clear.frame(width: 0, height: 0) }
         }
-        .font(.system(size: small ? 12 : 14))
+        .grown(small ? 12 : 14)
         .lineLimit(1)
       }
     }
   }
 
+  /// The row's words, said with whom they are about and how it stands.
   private func link(_ row: Glance.Row) -> some View {
     let text = Text(row.text)
       .strikethrough(row.who == nil && row.mark == "done")
       .foregroundStyle(ink(row))
       .frame(maxWidth: .infinity, alignment: .leading)
-      .accessibilityValue(Text(PanelMark.said(row.mark)))
     return Group {
       if !small, let opens = URL(string: row.link) { Link(destination: opens) { text } } else { text }
     }
+    .accessibilityLabel(Text(verbatim: [row.who?.name, row.text].compactMap { $0 }.joined(separator: ", ")))
+    .accessibilityValue(Text(PanelMark.said(row.mark)))
   }
 
   private func ink(_ row: Glance.Row) -> AnyShapeStyle {
@@ -111,6 +122,23 @@ extension Color {
   }
 }
 
+/// Words of a widget at `size` where the phone's text is at its usual one, and as much larger as the person's is.
+private struct Grown: ViewModifier {
+  @ScaledMetric private var size: CGFloat
+  let weight: Font.Weight
+
+  init(_ size: CGFloat, _ weight: Font.Weight) {
+    _size = ScaledMetric(wrappedValue: size, relativeTo: .body)
+    self.weight = weight
+  }
+
+  func body(content: Content) -> some View { content.font(.system(size: size, weight: weight)) }
+}
+
+extension View {
+  func grown(_ size: CGFloat, _ weight: Font.Weight = .regular) -> some View { modifier(Grown(size, weight)) }
+}
+
 struct DoneMark: View {
   let side: CGFloat
 
@@ -132,7 +160,7 @@ struct PanelMark: View {
     case "waits": "Waiting"
     case "due": "Yours to do"
     case "done": "Done"
-    default: "Not started"
+    default: "Not under way"
     }
   }
 

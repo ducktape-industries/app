@@ -314,7 +314,11 @@ impl ViewTree {
             ));
         }
         let styled = light::lit(styled, self.light.take());
-        let element = self.named(announce(element.child(styled), accessible(node)));
+        let heard = match self.is_heard(node) {
+            true => accessible(node),
+            false => Accessible::default(),
+        };
+        let element = self.named(announce(element.child(styled), heard));
         #[cfg(any(test, feature = "test-support"))]
         let element = {
             use gpui_kit::test::TestSupportExt as _;
@@ -466,8 +470,12 @@ impl ViewTree {
                     .into_any_element()
             }
             None => {
-                let mut content = div()
-                    .id(native_id.clone())
+                let heard = match self.is_heard(node) {
+                    true => accessible(node),
+                    false => Accessible::default(),
+                };
+                let mut content = self
+                    .named(announce(div().id(native_id.clone()), heard))
                     .relative()
                     .children(ink)
                     .child(backdrop)

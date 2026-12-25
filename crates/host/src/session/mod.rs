@@ -60,7 +60,8 @@ pub use node::{
 };
 pub use notifications::{Cleared, Notifications, permission};
 pub use prefs::{
-    DYNAMIC_TYPE_BODY, Prefs, TextSize, VIEW_MEMORY_REFUSED, text_scale, view_bytes_typed, view_mib,
+    DYNAMIC_TYPE_BODY, Prefs, TextSize, VIEW_MEMORY_REFUSED, stacked, text_scale, view_bytes_typed,
+    view_mib,
 };
 pub use rail::{NetworkPage, Opening, Rail};
 pub use screen::{AccountStep, Screen};

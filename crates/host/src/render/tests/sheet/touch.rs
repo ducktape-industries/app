@@ -14,10 +14,19 @@ fn touch(native: &mut gpui_kit::VisualTestContext, phase: TouchPhase, y: f32) {
 }
 
 fn touch_by(native: &mut gpui_kit::VisualTestContext, finger: u64, phase: TouchPhase, y: f32) {
+    touch_at(native, finger, phase, (195., y));
+}
+
+fn touch_at(
+    native: &mut gpui_kit::VisualTestContext,
+    finger: u64,
+    phase: TouchPhase,
+    (x, y): (f32, f32),
+) {
     native.simulate_event(TouchEvent {
         id: TouchId(finger),
         phase,
-        position: point(px(195.), px(y)),
+        position: point(px(x), px(y)),
         predicted_position: None,
         force: None,
     });
@@ -71,17 +80,71 @@ fn a_cancelled_finger_drag_returns_without_dismissal(cx: &mut gpui_kit::TestAppC
 }
 
 #[gpui_kit::test]
-fn a_body_pan_or_handle_tap_does_not_dismiss(cx: &mut gpui_kit::TestAppContext) {
+fn a_body_pan_does_not_dismiss(cx: &mut gpui_kit::TestAppContext) {
     let (_tree, mut native, events, _subscription) = open(cx, 390., 844.);
     let before = top(&mut native);
     touch(&mut native, Started, 600.);
     touch(&mut native, Moved, 800.);
     touch(&mut native, Ended, 800.);
     assert_eq!(top(&mut native), before);
+    assert_eq!(dismissals(&events), 0);
+}
+
+#[gpui_kit::test]
+fn a_finger_that_went_nowhere_on_the_handle_closes_the_sheet_and_one_that_travelled_lands(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    type Path = &'static [(f32, f32)];
+    const AT: (f32, f32) = (195., 432.);
+    let paths: [(&str, Path, usize); 5] = [
+        ("one point", &[AT], 1),
+        (
+            "a finger that trembles",
+            &[AT, (197., 435.), (194., 431.)],
+            1,
+        ),
+        ("a short drag", &[AT, (195., 452.)], 0),
+        ("there and back", &[AT, (195., 452.), AT], 0),
+        ("along the handle", &[AT, (260., 432.)], 0),
+    ];
+    for (what, path, closed) in paths {
+        let (tree, mut native, events, _subscription) = open(cx, 390., 844.);
+        let before = top(&mut native);
+        touch_at(&mut native, 1, Started, path[0]);
+        for at in &path[1..] {
+            touch_at(&mut native, 1, Moved, *at);
+        }
+        touch_at(&mut native, 1, Ended, path[path.len() - 1]);
+        assert_eq!(dismissals(&events), closed, "{what}");
+        if closed == 0 {
+            assert_eq!(rest(&tree, &native), Some(0), "{what}");
+            assert_eq!(top(&mut native), before, "{what}");
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn a_press_on_the_handle_of_a_sheet_nothing_closes_leaves_it(cx: &mut gpui_kit::TestAppContext) {
+    let (tree, mut native, events, _subscription) = open(cx, 390., 844.);
+    let mut stays = page(true);
+    make_it_stay(&mut stays);
+    tree.update(&mut native, |tree, cx| tree.replace(stays, &[], cx));
+    native.update(crate::render::draw_frame);
+    let before = top(&mut native);
     touch(&mut native, Started, 432.);
     touch(&mut native, Ended, 432.);
     assert_eq!(top(&mut native), before);
     assert_eq!(dismissals(&events), 0);
+}
+
+fn make_it_stay(node: &mut wire::Node) {
+    if let wire::Node::Sheet { on_dismiss, .. } = node {
+        *on_dismiss = None;
+        return;
+    }
+    for child in node.children_mut() {
+        make_it_stay(child);
+    }
 }
 
 fn page_over(content: wire::Node) -> wire::Node {

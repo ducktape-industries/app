@@ -39,6 +39,7 @@ fn share(scroll: &wire::Scroll, rolled: Option<Rolled>) -> f32 {
 pub(super) fn prepaint_field(
     tree: &Entity<ViewTree>,
     path: &AuthoredPath,
+    layer: usize,
     field: Bounds<Pixels>,
     window: &mut Window,
     cx: &mut App,
@@ -63,7 +64,7 @@ pub(super) fn prepaint_field(
     let path = path.clone();
     cx.defer(move |cx| {
         let _ = tree.update(cx, |tree, cx| {
-            tree.reveal_around(&path, request, cx);
+            tree.reveal_around(&path, layer, request, cx);
         });
     });
 }
@@ -169,8 +170,14 @@ impl ViewTree {
                 handle.focus(window, cx);
             }
             if let Some((_, handle)) = self.focus_targets.get(&path) {
-                let handle = super::accessibility::tabbed(handle.clone(), interactivity);
+                let handle = self.tabbed(handle.clone(), interactivity);
                 element = element.track_focus(&handle);
+            }
+            if let Some(shows) = self.keys_come_to(node, interactivity, window, cx) {
+                element = match scrolls {
+                    true => element.child(over_padding(&style.padding, shows)),
+                    false => element.child(shows),
+                };
             }
             // the node claims: the scroller around it is brought to it
             let is_brought = interactivity.aria.active_descendant && self.claim_is_shown(window);
@@ -212,10 +219,15 @@ impl ViewTree {
             .filter(|scroller| scroller.scrolls_down())
             .map(|scroller| stays::Passing::of(scroller.handle.clone()));
         let round = self.round(interactivity, &style, window, cx);
-        let around = self.recoloured.clone();
+        let colours_around = self.recoloured.clone();
         if let Some(round) = &round {
-            self.recoloured = round.recolours(&around);
+            self.recoloured = round.recolours(&colours_around);
         }
+        let inside = match window.is_a11y_active() {
+            true => self.within.inside(node),
+            false => Default::default(),
+        };
+        let around = std::mem::replace(&mut self.within, inside);
         for (index, child) in children.iter().enumerate() {
             self.sizing = self.held_beside(children, index);
             let words = matches!(child, wire::Node::Text(_));
@@ -235,7 +247,8 @@ impl ViewTree {
                 None => element.child(child),
             };
         }
-        self.recoloured = around;
+        self.recoloured = colours_around;
+        self.within = around;
         element = element.children(more);
         self.sizing = None;
         if let Some(Scroller { handle, axis, .. }) = scroller {
@@ -252,6 +265,9 @@ impl ViewTree {
                 let keeps = self.keeps_end(&self.authored_path, cx);
                 element = element.child(over_padding(&style.padding, keeps));
             }
+        }
+        if scrolls {
+            element = self.moves_by_keys(element, node, interactivity, None, window, cx);
         }
         let wheel = interactivity.on_scroll_wheel.is_some();
         element = self.mark_sideways(element, &style, id.is_some(), wheel, interactivity.pans);
@@ -301,6 +317,10 @@ impl ViewTree {
     /// What the container being lowered scrolls by, when it is a scroller the view named.
     fn scroller(&mut self, named: bool, style: &gpui_kit::StyleRefinement) -> Option<Scroller> {
         let axis = bar_axis(style).filter(|_| named)?;
+        Some(self.scroller_here(axis))
+    }
+
+    pub(super) fn scroller_here(&mut self, axis: gpui_base::ScrollbarAxis) -> Scroller {
         let path = self.authored_path.clone();
         let scroller = (self.scrolls.entry(path.clone())).or_insert_with(|| Scroller {
             handle: ScrollHandle::default(),
@@ -310,7 +330,7 @@ impl ViewTree {
         scroller.axis = axis;
         let scroller = scroller.clone();
         self.stand_scroller_again(&path);
-        Some(scroller)
+        scroller
     }
 
     /// A zero-paint absolute canvas over the node at `path`, which claims
@@ -345,7 +365,7 @@ impl ViewTree {
 
 impl ViewTree {
     fn reveal(&self, path: &[wire::ElementIdWire], row: Bounds<Pixels>) -> Option<AuthoredPath> {
-        let (key, _) = self.nearest_above(path)?;
+        let (key, _) = self.nearest_above(path, self.layer_from)?;
         let scroller = self.scrolls.get(key)?;
         self.show_row(key, &scroller.handle, row.top(), row.bottom())
             .then(|| key.to_vec())
@@ -370,11 +390,12 @@ impl ViewTree {
         true
     }
 
-    fn nearest_above<'a>(
+    pub(super) fn nearest_above<'a>(
         &self,
         path: &'a [wire::ElementIdWire],
+        layer: usize,
     ) -> Option<(&'a [wire::ElementIdWire], &dyn gpui_base::ScrollbarHandle)> {
-        (0..path.len()).rev().find_map(|end| {
+        (layer..path.len()).rev().find_map(|end| {
             let key = &path[..end];
             Some((key, self.vertical_scroll(key)?))
         })
@@ -422,7 +443,7 @@ impl ViewTree {
     )> {
         match &scroll.of {
             Some(id) => self.scroller_named(id, path),
-            None => self.nearest_above(path),
+            None => self.nearest_above(path, 0),
         }
     }
 
@@ -444,6 +465,7 @@ impl ViewTree {
     pub(crate) fn reveal_around(
         &mut self,
         path: &[wire::ElementIdWire],
+        layer: usize,
         wanted: Reveal,
         cx: &mut Context<Self>,
     ) {
@@ -453,8 +475,10 @@ impl ViewTree {
             self.touch(path, cx);
             return;
         }
-        let Some((key, handle)) = self.nearest_above(path) else {
-            cx.emit(wanted);
+        let Some((key, handle)) = self.nearest_above(path, layer) else {
+            if layer == 0 {
+                cx.emit(wanted);
+            }
             return;
         };
         let moved = match wanted {

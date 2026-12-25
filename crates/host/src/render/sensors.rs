@@ -255,7 +255,7 @@ impl ViewTree {
         self.composite(node, interactivity, cx);
         let mut element = self.view_aria(element, node, interactivity, window, cx);
         if let Some((_, handle)) = self.focus_targets.get(&self.authored_path) {
-            let handle = super::accessibility::tabbed(handle.clone(), interactivity);
+            let handle = self.tabbed(handle.clone(), interactivity);
             element = element.track_focus(&handle);
         }
         #[cfg(any(test, feature = "test-support"))]

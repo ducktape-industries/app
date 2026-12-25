@@ -17,6 +17,22 @@ use gpui_kit::{
 #[derive(Clone, Copy)]
 struct Type(f64, f64);
 
+impl Type {
+    fn grown(self, by: f64) -> Self {
+        Self(self.0 * by, self.1 * by)
+    }
+}
+
+/// What a person answers the card with.
+#[derive(Clone, Copy)]
+pub enum Hand {
+    Pointer,
+    /// `letters`: the text size chosen, as a multiple of the default.
+    Finger {
+        letters: f32,
+    },
+}
+
 /// The card's measures: a pointer's, or a finger's.
 struct Sizes {
     inset: f64,
@@ -29,6 +45,8 @@ struct Sizes {
     button: f64,
     /// The two buttons fill the card's width.
     spread: bool,
+    /// What stands side by side stands one under another, for letters this large.
+    stacked: bool,
 }
 
 const POINTER: Sizes = Sizes {
@@ -40,6 +58,7 @@ const POINTER: Sizes = Sizes {
     row: design::spacing::SM,
     button: design::height::CONTROL,
     spread: false,
+    stacked: false,
 };
 
 const FINGER: Sizes = {
@@ -53,8 +72,26 @@ const FINGER: Sizes = {
         row: design::spacing::LG,
         button: design::height::touch::CONTROL,
         spread: true,
+        stacked: false,
     }
 };
+
+impl Sizes {
+    fn of(hand: Hand) -> Self {
+        let Hand::Finger { letters } = hand else {
+            return POINTER;
+        };
+        let by = f64::from(letters).max(1.);
+        Self {
+            head: FINGER.head.grown(by),
+            body: FINGER.body.grown(by),
+            small: FINGER.small.grown(by),
+            fact: FINGER.fact.grown(by),
+            stacked: crate::session::stacked(letters),
+            ..FINGER
+        }
+    }
+}
 
 pub fn counts(click: &ClickEvent) -> bool {
     click.click_count() == 1
@@ -63,50 +100,43 @@ pub fn counts(click: &ClickEvent) -> bool {
 /// The card for `said`: Cancel answers no (`answer(false)`), the verb `approved`.
 pub fn card(
     said: Card,
-    touch: bool,
+    hand: Hand,
     palette: design::Palette,
     t: Tongue,
     approved: impl Fn(&mut App) + 'static,
     answer: impl Fn(bool, &mut App) + 'static,
 ) -> Stateful<Div> {
-    let sizes = match touch {
-        true => FINGER,
-        false => POINTER,
-    };
+    let sizes = Sizes::of(hand);
     let inset = px(sizes.inset as f32);
-    let line = |id: &'static str, size: Type, weight: f64, tone: design::Color, text: Words| {
-        face(size, weight, false)
+    let line = |id: &'static str, size: Type, tone: design::Color, text: Words| {
+        face(size, design::weight::REGULAR, false)
             .text_color(color(tone))
             .child(crate::a11y::words(id, text))
     };
-    let regular = design::weight::REGULAR;
+    let said_in = crate::a11y::scrolls(
+        div().id("consent-said").overflow_y_scroll(),
+        Role::Group,
+        t.says("What is asked", "요청 내용"),
+        color(palette.foreground),
+    );
+    let head = face(sizes.head, design::weight::STRONG, false)
+        .id("consent-head")
+        .text_color(color(palette.foreground));
     let words = div()
         .flex()
         .flex_col()
         .gap(px(design::spacing::SM as f32))
-        .child(line(
-            "consent-head",
-            sizes.head,
-            design::weight::STRONG,
-            palette.foreground,
-            said.head,
-        ))
+        .child(crate::a11y::heading(head, 1, said.head))
         .child(line(
             "consent-body",
             sizes.body,
-            regular,
             palette.foreground,
             said.body,
         ))
-        .children(said.source.map(|source| {
-            line(
-                "consent-source",
-                sizes.small,
-                regular,
-                palette.muted,
-                source,
-            )
-        }));
+        .children(
+            said.source
+                .map(|source| line("consent-source", sizes.small, palette.muted, source)),
+        );
     let facts =
         (said.facts.into_iter().enumerate()).map(|(at, fact)| row(at, fact, &sizes, palette));
     let cancel = button(
@@ -138,11 +168,12 @@ pub fn card(
         .flex()
         .gap(px(design::spacing::SM as f32))
         .p(inset);
-    buttons = match sizes.spread {
-        true => buttons
+    buttons = match (sizes.stacked, sizes.spread) {
+        (true, _) => buttons.flex_col().child(verb).child(cancel),
+        (false, true) => buttons
             .child(cancel.w(relative(1. / 3.)).flex_none())
             .child(verb.flex_1()),
-        false => buttons.justify_end().child(cancel).child(verb),
+        (false, false) => buttons.justify_end().child(cancel).child(verb),
     };
     div()
         .id("consent-card")
@@ -150,16 +181,14 @@ pub fn card(
         .flex()
         .flex_col()
         .child(
-            div()
-                .id("consent-said")
+            said_in
                 .flex_grow(1.)
                 .min_h_0()
-                .overflow_y_scroll()
                 .flex()
                 .flex_col()
                 .gap(px(design::spacing::BLOCK as f32))
                 .px(inset)
-                .when(!touch, |said| said.pt(inset))
+                .when(!sizes.spread, |said| said.pt(inset))
                 .child(words)
                 .child(div().flex().flex_col().children(facts)),
         )
@@ -177,30 +206,37 @@ fn face(Type(size, line): Type, weight: f64, mono: bool) -> Div {
         .line_height(px(line as f32))
 }
 
-fn row(at: usize, fact: Fact, sizes: &Sizes, palette: design::Palette) -> Div {
-    let words = |id: String, text: Words| crate::a11y::words(id, text);
+/// A fact, read as one: its value next to its label.
+fn row(at: usize, fact: Fact, sizes: &Sizes, palette: design::Palette) -> Stateful<Div> {
     let regular = design::weight::REGULAR;
-    div()
+    let said = Words::joined([fact.label.clone(), fact.value.clone()], ": ");
+    let row = div()
+        .id(gpui_kit::SharedString::from(format!("consent-fact-{at}")))
         .flex()
-        .items_start()
-        .gap(px(design::spacing::LG as f32))
+        .map(|fact| match sizes.stacked {
+            true => fact.flex_col(),
+            false => fact.items_start().gap(px(design::spacing::LG as f32)),
+        })
         .py(px(sizes.row as f32))
         .border_t_1()
         .border_color(color(palette.border))
         .child(
             face(sizes.fact, regular, false)
-                .w(px(design::width::LABEL as f32))
+                .when(!sizes.stacked, |label| {
+                    label.w(px(design::width::LABEL as f32))
+                })
                 .flex_none()
                 .text_color(color(palette.muted))
-                .child(words(format!("consent-fact-{at}"), fact.label)),
+                .child(fact.label),
         )
         .child(
             face(sizes.fact, regular, fact.mono)
                 .flex_1()
                 .min_w_0()
                 .text_color(color(palette.foreground))
-                .child(words(format!("consent-fact-{at}-value"), fact.value)),
-        )
+                .child(fact.value),
+        );
+    crate::a11y::read_as(row, said)
 }
 
 /// A button filled with `ground`, or an outline.
@@ -219,7 +255,7 @@ fn button(
     let button = face(sizes.body, design::weight::MEDIUM, false)
         .id(id)
         .control(Role::Button, label.clone())
-        .h(px(sizes.button as f32))
+        .min_h(px(sizes.button as f32))
         .min_w(px(design::width::NUMBER as f32))
         .px(px(design::spacing::BLOCK as f32))
         .flex()
@@ -234,6 +270,11 @@ fn button(
             cx.stop_propagation();
             run(click, cx)
         })
-        .child(div().truncate().child(label));
+        .child(
+            div()
+                .min_w_0()
+                .when(!sizes.stacked, |label| label.truncate())
+                .child(label),
+        );
     crate::a11y::keyboard(button, color(ink))
 }

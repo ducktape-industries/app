@@ -117,6 +117,20 @@ fn the_list_holds_networks_alone_and_a_row_opens_its_page_moving_nothing(cx: &mu
 }
 
 #[gpui_kit::test]
+fn a_page_opened_by_keys_begins_at_its_first_control(cx: &mut TestAppContext) {
+    let (root, _, cx) = on_north(cx);
+    cx.simulate_keystrokes("tab");
+    frames(cx);
+    told::tab_to("Button south", cx);
+    told::press("enter", cx);
+    run_out(cx);
+    assert!(matches!(page(&root, cx), Page::Network(_)));
+    cx.simulate_keystrokes("tab");
+    frames(cx);
+    assert_eq!(told::with_the_keys(cx), "Button Back");
+}
+
+#[gpui_kit::test]
 fn a_switch_from_the_page_that_does_not_land_says_why_under_its_button(cx: &mut TestAppContext) {
     let (root, shared, cx) = on_north(cx);
     click(SOUTHS, cx);

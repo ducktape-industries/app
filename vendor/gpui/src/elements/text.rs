@@ -877,6 +877,8 @@ impl TextLayout {
         self.paint_lines(TextPaintPass::All, window, cx)
             .with_context(|| format!("failed to paint {text}"))
             .unwrap();
+        #[cfg(any(test, feature = "test-support"))]
+        window.record_painted_words(text, self.bounds());
     }
 
     /// Paints the backgrounds of the text runs without the glyphs, so that callers can paint

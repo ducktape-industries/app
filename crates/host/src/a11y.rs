@@ -2,11 +2,37 @@
 //! reach, states gpui has no setter for, and one AT node for a kit field.
 
 use gpui_kit::accesskit::{AriaCurrent, CustomAction, HasPopup, Invalid, Live, Orientation};
+use gpui_kit::base::input::{InputAccessibility, InputBaseState, InputModeKind};
 use gpui_kit::{
-    AccessibleAction, App, Div, ElementId, FocusHandle, Hsla, InteractiveElement, Interactivity,
-    IntoElement, KeyDownEvent, KeyUpEvent, MouseButton, ParentElement, Role, SharedString,
-    Stateful, StatefulInteractiveElement, Styled, WeakFocusHandle, Window, div,
+    AccessibleAction, App, Div, ElementId, Entity, FocusHandle, Hsla, InteractiveElement,
+    Interactivity, IntoElement, KeyDownEvent, KeyUpEvent, MouseButton, ParentElement, RenderOnce,
+    Role, SharedString, Stateful, StatefulInteractiveElement, Styled, WeakFocusHandle, Window, div,
 };
+
+/// `element`, whatever it draws, read as the one label `said`: a string drawn in an element says
+/// nothing by itself, and a label's name is its value.
+pub fn read_as<E: StatefulInteractiveElement + ParentElement>(
+    element: E,
+    said: crate::locale::Words,
+) -> E {
+    let value = SharedString::from(said.clone());
+    element.control(Role::Label, said).aria_value(value)
+}
+
+/// `element` with `said` drawn in it, the heading of a page (`level` 1, one a page) or of a part of
+/// it (2).
+pub fn heading<E: StatefulInteractiveElement + ParentElement>(
+    element: E,
+    level: usize,
+    said: crate::locale::Words,
+) -> E {
+    let value = SharedString::from(said.clone());
+    element
+        .control(Role::Heading, said.clone())
+        .aria_value(value)
+        .aria_level(level)
+        .child(said)
+}
 
 /// A clickable element as assistive technology meets it: in the tree as
 /// `role`, called `name`; the inspector reads it so too ([`inspected`]).
@@ -246,8 +272,31 @@ pub fn ink(cx: &App) -> Hsla {
 /// The mark a control reached by the keyboard wears: the [`ring`] in
 /// `color`, and the border in `color` too — gpui paints a border after an
 /// inset shadow, so a 1px border in another colour would leave 1px of ring.
+/// It is brought into sight as the keys come to it, where [`scrolls`] holds it.
 pub fn focus_shown<E: InteractiveElement>(element: E, color: Hsla) -> E {
+    let element = element.seen_by_keys();
     element.focus_visible(move |style| style.shadow(vec![ring(color)]).border_color(color))
+}
+
+/// A scroller the keyboard reads: the arrows, Page Up and Page Down, Home
+/// and End move it from any stop inside that takes none of them, and where
+/// it holds no stop it is one itself while there is something to scroll to,
+/// shown in `color` ([`focus_shown`]). It is `role`, called `name`, by this
+/// and never by [`Control`]: the inspector's mark is a child ([`inspected`]),
+/// and in a scroller a child moves with what scrolls and counts, its padding
+/// around it, as more to scroll to.
+pub fn scrolls<E: StatefulInteractiveElement>(
+    element: E,
+    role: Role,
+    name: crate::locale::Words,
+    color: Hsla,
+) -> E {
+    let element = element
+        .role_named_by_id(role)
+        .aria_label(SharedString::from(name))
+        .scroll_by_keys()
+        .shows_what_keys_reach();
+    focus_shown(element, color)
 }
 
 /// A composite the keyboard meets as one Tab stop, WAI-ARIA APG's roving
@@ -321,10 +370,8 @@ pub fn aria<E: InteractiveElement>(mut element: E, set: impl FnOnce(Aria<'_>) ->
 }
 
 /// The node properties gpui has no setter for, written onto the element's
-/// own node from its one `a11y_synthetic_children` closure. An element has
-/// room for one closure — a second replaces the first — so everything one
-/// element needs goes into one `Patch`. gpui runs it only for an element
-/// with an id and a role. The view's aria mapper (`view_aria`) fills the
+/// own node from an `a11y_synthetic_children` closure. gpui runs it only for
+/// an element with an id and a role. The view's aria mapper (`view_aria`) fills the
 /// fields a view sets directly.
 #[derive(Clone, Default, PartialEq)]
 pub struct Patch {
@@ -406,7 +453,7 @@ impl Patch {
         Self { busy: true, ..self }
     }
 
-    /// One of the door's classes, [`AX_PRIVATE`] or [`AX_WHOLE`].
+    /// One of the door's classes: [`AX_PRIVATE`], [`AX_WHOLE`] or [`AX_LEAVING`].
     pub fn class_name(self, class_name: &'static str) -> Self {
         Self {
             class_name: Some(class_name),
@@ -425,7 +472,7 @@ impl Patch {
         }
     }
 
-    /// Installs the one closure on `element`.
+    /// Installs the closure on `element`.
     pub fn on<E: InteractiveElement>(self, element: E) -> E {
         if self == Self::default() {
             return element;
@@ -491,7 +538,10 @@ impl Patch {
 /// out. No reader meets it, so what came in its place is the screen at once, title and all.
 /// `element` has an id.
 pub fn leaving<E: StatefulInteractiveElement>(element: E) -> E {
-    Patch::default().hidden().on(element.role(Role::Group))
+    Patch::default()
+        .hidden()
+        .class_name(AX_LEAVING)
+        .on(element.role(Role::Group))
 }
 
 /// Marks the element's accessible node as a modal dialog boundary.
@@ -526,20 +576,68 @@ impl InteractiveElement for Aria<'_> {
 
 impl StatefulInteractiveElement for Aria<'_> {}
 
-pub fn text_field(
+/// A text field as assistive technology meets it: one node that holds the
+/// keys and says its text, the caret and what is selected. `pixels` draws the
+/// words of `state` and nothing else. The caller gives the node its role, its
+/// name and what else is said of it. A list the field walks stands beside it,
+/// and its picked row claims the keys' place with `aria_active_descendant_of`.
+/// It is brought into sight as the keys come to it, where [`scrolls`] holds it.
+pub fn text_field<M: InputModeKind>(
     id: impl Into<ElementId>,
-    focus: &FocusHandle,
-    set_value: impl Fn(String, &mut Window, &mut App) + 'static,
-    field: impl IntoElement,
-) -> Stateful<Div> {
-    typed(focusing(div().id(id).w_full(), focus), set_value).child(field)
+    state: &Entity<InputBaseState<M>>,
+    pixels: impl IntoElement,
+) -> TextField<M> {
+    TextField {
+        state: state.clone(),
+        element: div().id(id).w_full().child(pixels).seen_by_keys(),
+    }
 }
 
-fn focusing(element: Stateful<Div>, focus: &FocusHandle) -> Stateful<Div> {
-    let focus = focus.clone();
-    element.on_a11y_action(AccessibleAction::Focus, move |_, window, cx| {
-        focus.focus(window, cx)
-    })
+#[derive(IntoElement)]
+pub struct TextField<M: InputModeKind> {
+    state: Entity<InputBaseState<M>>,
+    element: Stateful<Div>,
+}
+
+impl<M: InputModeKind> InteractiveElement for TextField<M> {
+    fn interactivity(&mut self) -> &mut Interactivity {
+        self.element.interactivity()
+    }
+}
+
+impl<M: InputModeKind> StatefulInteractiveElement for TextField<M> {}
+
+impl<M: InputModeKind> Styled for TextField<M> {
+    fn style(&mut self) -> &mut gpui_kit::StyleRefinement {
+        self.element.style()
+    }
+}
+
+impl<M: InputModeKind> ParentElement for TextField<M> {
+    fn extend(&mut self, elements: impl IntoIterator<Item = gpui_kit::AnyElement>) {
+        self.element.extend(elements)
+    }
+}
+
+impl<M: InputModeKind> RenderOnce for TextField<M> {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        field_node(self.element, &self.state, window, cx)
+    }
+}
+
+/// `element` as the node of `state`'s field: gpui says who has the keys of the
+/// element that tracks their handle, so that element is the one with the role.
+pub fn field_node<M: InputModeKind>(
+    element: Stateful<Div>,
+    state: &Entity<InputBaseState<M>>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Stateful<Div> {
+    state.update(cx, |state, _| {
+        state.hold_keys(true);
+        state.set_accessibility(InputAccessibility::new(None));
+    });
+    InputBaseState::keys(state, element, window, cx)
 }
 
 /// The box of a [`text_field`] while the field is focused (`focused`),
@@ -553,29 +651,6 @@ pub fn around_field<E: Styled>(element: E, focused: bool, color: Hsla) -> E {
     }
 }
 
-pub fn combo_box(
-    id: impl Into<ElementId>,
-    focus: &FocusHandle,
-    set_value: impl Fn(String, &mut Window, &mut App) + 'static,
-) -> Stateful<Div> {
-    typed(
-        focusing(div().id(id).role_named_by_id(Role::EditableComboBox), focus),
-        set_value,
-    )
-}
-
-/// `element` hands SetValue's text to `set_value`.
-fn typed(
-    element: Stateful<Div>,
-    set_value: impl Fn(String, &mut Window, &mut App) + 'static,
-) -> Stateful<Div> {
-    element.on_a11y_action(AccessibleAction::SetValue, move |data, window, cx| {
-        if let Some(gpui_kit::accesskit::ActionData::Value(value)) = data {
-            set_value(value.to_string(), window, cx);
-        }
-    })
-}
-
 /// The class of a node whose value is private, and its name too unless it
 /// is a text field (a field's name is its label): the app's test door masks
 /// them before they leave the process. Assistive technology still reads
@@ -585,6 +660,19 @@ pub const AX_PRIVATE: &str = "ax_private";
 /// Class name of a node whose name the AX tree gives whole, past its
 /// length cap: a code an agent must read back in full.
 pub const AX_WHOLE: &str = "ax_whole";
+
+/// Class name of a node still drawn while it goes ([`leaving`]): the words
+/// in it are nobody's to say (AX-125).
+pub(crate) const AX_LEAVING: &str = "ax_leaving";
+
+pub(crate) const SAID_OTHERWISE: &str = "said-otherwise";
+
+/// Words drawn short (`5m`, initials, `⌘K`) inside a control or a label that
+/// says them in full, or a mark's by the name it stands for: AX-125 asks
+/// nothing of them. Never of words no node there says.
+pub fn said_otherwise<E: InteractiveElement>(element: E) -> E {
+    element.debug_selector(|| SAID_OTHERWISE.to_owned())
+}
 
 /// Marks the element's accessible node [`AX_WHOLE`]: a code or fingerprint
 /// compared by eye.
@@ -629,3 +717,6 @@ impl HeldKeys {
             })
     }
 }
+
+#[cfg(test)]
+mod tests;

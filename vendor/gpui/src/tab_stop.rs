@@ -175,6 +175,17 @@ impl TabStopMap {
         self.insertion_history.len()
     }
 
+    pub fn holds_a_stop_since(&self, painted: usize) -> bool {
+        self.holds_a_stop_in(painted..self.paint_index())
+    }
+
+    pub fn holds_a_stop_in(&self, painted: Range<usize>) -> bool {
+        self.insertion_history[painted]
+            .iter()
+            .filter_map(TabStopOperation::focus_handle)
+            .any(|focus_handle| focus_handle.tab_stop)
+    }
+
     pub(crate) fn tab_stop_count(&self) -> usize {
         self.by_id
             .values()

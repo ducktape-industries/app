@@ -2,10 +2,11 @@
 //! forgetting it, with the sheets a node's menu and forgetting open. A page and a sheet name their network by `key`.
 
 use super::drawn::AccountDrawn;
-use super::look::{self, Palette};
+use super::look::{self, Labelled as _, Palette, Spoken as _};
+use super::row::{self, Line, Row};
 use super::sheet::{self, Sheet};
 use super::{Page, Root, about, account, direct, join, networks, notifications};
-use ducktape_host::a11y::Control as _;
+use ducktape_host::a11y;
 use ducktape_host::backend::has_address;
 use ducktape_host::haptics::Pressed as _;
 use ducktape_host::locale::{Phrase, Tongue, Words};
@@ -13,11 +14,11 @@ use ducktape_host::runtime::intern;
 use ducktape_host::session::{
     Direct, KnownNetwork, Link, NetworkAction, NetworkPage, SessionState, networks_of,
 };
+use gpui_kit::accesskit::Live;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Context, Div, FontWeight, InteractiveElement as _, IntoElement as _,
-    ParentElement as _, Role, Stateful, StatefulInteractiveElement as _, Styled as _, Window, div,
-    px, svg,
+    ParentElement as _, Role, Stateful, Styled as _, Window, div, px,
 };
 
 const HERO: f32 = 56.;
@@ -170,11 +171,8 @@ impl Root {
         let settings = settings
             .filter(|_| network.current())
             .map(|page| settings_row(page, palette, cx));
-        let body = div()
-            .id("network")
+        let body = look::scrolls("network", t.says("Network", "네트워크"), palette)
             .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
             .pb(ends_above)
             .child(hero(&network, &drawn.networks, palette, t))
             .children(switch(&network, &going, palette, cx))
@@ -182,7 +180,12 @@ impl Root {
             .children(notifications::whole(&network, palette, cx))
             .children(settings)
             .children(network.verifying.map(|on| verify(on, palette, cx)))
-            .child(about::section(t.says("Nodes", "노드"), None, palette))
+            .child(about::section(
+                "network/nodes",
+                t.says("Nodes", "노드"),
+                None,
+                palette,
+            ))
             .children(self.nodes(&network, drawn, &going, palette, cx))
             .child(forget(named, palette, cx));
         let back = cx.listener(|root, _, _, cx| root.pop_page(cx));
@@ -273,9 +276,10 @@ impl Root {
         )
         .w_full()
         .on_press(cx.listener(|root, _, _, cx| root.close_sheet(cx)));
-        let said = look::text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
+        let said = palette
+            .text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
             .mb(px(look::gap::BLOCK))
-            .child(said);
+            .says("forget/about", said);
         let body = div()
             .flex()
             .flex_col()
@@ -300,18 +304,21 @@ fn hero(network: &KnownNetwork, session: &SessionState, palette: Palette, t: Ton
         (said, palette.muted())
     });
     let trouble = trouble(network, session, t).map(|said| (said, palette.danger()));
-    let under = trouble
-        .or(founded)
-        .map(|(said, ink)| look::text(look::SECONDARY, FontWeight::NORMAL, ink).child(said));
+    let under = trouble.or(founded).map(|(said, ink)| {
+        let under = palette
+            .text(look::SECONDARY, FontWeight::NORMAL, ink)
+            .id("network/under");
+        a11y::live(under, Role::Status, Live::Polite, said.clone()).child(said)
+    });
     let mark = networks::mark(&name, &network.mark, HERO, palette);
-    let title = look::text(look::HEADING, FontWeight::MEDIUM, palette.foreground());
+    let title = palette.text(look::HEADING, FontWeight::MEDIUM, palette.foreground());
     let words = div()
         .flex_1()
         .min_w_0()
         .flex()
         .flex_col()
         .gap(px(look::gap::XXS))
-        .child(title.child(Words::as_is(name)))
+        .child(title.heads("network/title", 1, Words::as_is(name)))
         .children(under);
     div()
         .flex()
@@ -321,7 +328,9 @@ fn hero(network: &KnownNetwork, session: &SessionState, palette: Palette, t: Ton
         .child(mark)
         .child(words)
         .when(network.current(), |hero| {
-            hero.child(account::badge(t.says("Current", "현재"), palette))
+            let current = t.says("Current", "현재");
+            let badge = row::badge(current.clone(), palette).id("network/current");
+            hero.child(badge.label(current))
         })
 }
 
@@ -366,24 +375,25 @@ fn unreached(why: &Phrase, palette: Palette, t: Tongue) -> Div {
     let said = why.of(t).clone();
     let alert = div()
         .id("network/unreached")
-        .debug_selector(|| "network/unreached".to_owned())
-        .control(Role::Alert, said.clone())
-        .child(said);
-    look::text(look::CAPTION, FontWeight::NORMAL, palette.danger()).child(alert)
+        .debug_selector(|| "network/unreached".to_owned());
+    let alert = a11y::live(alert, Role::Alert, Live::Assertive, said.clone()).child(said);
+    palette
+        .text(look::CAPTION, FontWeight::NORMAL, palette.danger())
+        .child(alert)
 }
 
 fn settings_row(page: NetworkPage, palette: Palette, cx: &Context<Root>) -> Stateful<Div> {
     let t = Tongue::of(cx);
-    let title = page.title(t);
-    let holds = page.holds(t).map(|holds| account::caption(holds, palette));
     let icon = match page {
         NetworkPage::Settings(_) => "icons/sliders-horizontal.svg",
         NetworkPage::Logo(_) => "icons/image.svg",
     };
-    let row = account::row("network/settings", icon, title.clone(), holds, palette);
-    account::opens(row, title, palette).on_press(cx.listener(move |root, _, _, cx| {
-        root.open(page.program(), cx);
-    }))
+    Row::new("network/settings", icon, page.title(t), palette)
+        .under(page.holds(t))
+        .opens()
+        .on_press(cx.listener(move |root, _, _, cx| {
+            root.open(page.program(), cx);
+        }))
 }
 
 fn verify(on: bool, palette: Palette, cx: &Context<Root>) -> Stateful<Div> {
@@ -393,13 +403,10 @@ fn verify(on: bool, palette: Palette, cx: &Context<Root>) -> Stateful<Div> {
         "On: this phone checks everything itself, and downloads more. Off: it trusts this node.",
         "켜면 이 휴대폰이 모두 직접 확인하고, 더 많이 내려받습니다. 끄면 이 노드를 믿습니다.",
     );
-    let said = Some(account::caption(said, palette));
     let icon = "icons/shield-check.svg";
-    account::row("network/verification", icon, title.clone(), said, palette)
-        .control(Role::Switch, title)
-        .aria_toggled(on.into())
-        .active(|style| style.opacity(look::PRESSED))
-        .child(account::toggle(on, palette))
+    Row::new("network/verification", icon, title, palette)
+        .under(said)
+        .switch(on)
         .on_press(
             cx.listener(move |root, _, window, cx| {
                 root.act(NetworkAction::Verify(!on), window, cx)
@@ -420,17 +427,13 @@ fn node_in_use(
     let t = Tongue::of(cx);
     let name = node_name(url, t);
     let said = t.says("Its storage and traffic", "저장 공간과 통신량");
-    let said = view.map(|_| account::caption(said, palette));
-    let row = account::row(
-        node_id(url),
-        "icons/server.svg",
-        name.clone(),
-        said,
-        palette,
-    )
-    .child(account::badge(t.says("In use", "사용 중"), palette));
-    let Some(view) = view else { return row };
-    account::opens(row, name, palette)
+    let row = Row::new(node_id(url), "icons/server.svg", name, palette)
+        .under(view.map(|_| said))
+        .badge(t.says("In use", "사용 중"));
+    let Some(view) = view else {
+        return row.words();
+    };
+    row.opens()
         .on_press(cx.listener(move |root, _, _, cx| root.open_at(view, "here", cx)))
 }
 
@@ -452,32 +455,19 @@ fn other_node(
     let t = Tongue::of(cx);
     let name = node_name(url, t);
     let reaching = going.reaching(network, t).filter(|_| going.is_to(url));
-    let reaching = reaching.map(|said| account::caption(said, palette));
-    let missed = going.missed(url).map(|why| unreached(why, palette, t));
-    let told = network.current() && (reaching.is_some() || missed.is_some());
-    let said = told.then(|| {
-        let said = div().flex().flex_col();
-        said.children(reaching).children(missed)
+    let reaching = reaching.map(|said| Line::new(said, palette.muted()));
+    let missed = going.missed(url).map(|why| {
+        let why = Line::new(why.of(t).clone(), palette.danger());
+        why.at("network/unreached".to_owned()).alert()
     });
-    let row = account::row(
-        node_id(url),
-        "icons/server.svg",
-        name.clone(),
-        said,
-        palette,
-    );
+    let told = reaching.into_iter().chain(missed);
+    let row = Row::new(node_id(url), "icons/server.svg", name, palette)
+        .lines(told.filter(|_| network.current()));
     let goes_with_its_network = network.nodes.len() == 1;
     if goes_with_its_network {
-        return row;
+        return row.words();
     }
-    let menu = svg()
-        .path("icons/ellipsis.svg")
-        .size(px(look::ICON_ROW))
-        .flex_none()
-        .text_color(palette.muted());
-    row.child(menu)
-        .control(Role::Button, name)
-        .active(|style| style.opacity(look::PRESSED))
+    row.menu()
         .on_press(cx.listener(move |root, _, _, cx| root.show(Sheet::Node(url), cx)))
 }
 
@@ -489,18 +479,14 @@ fn forget(named: &'static str, palette: Palette, cx: &Context<Root>) -> Stateful
         "이 휴대폰에서만 지웁니다. 네트워크와 내 계정은 그대로입니다.",
     );
     let ink = palette.danger();
-    account::row_with_lead(
-        "network/forget",
-        account::lead("icons/trash.svg", account::LEAD, ink),
-        account::named(title.clone(), FontWeight::NORMAL, ink),
-        Some(account::caption(said, palette)),
-        palette,
-    )
-    .mt(px(look::gap::XL))
-    .border_t_1()
-    .control(Role::Button, title)
-    .active(|style| style.opacity(look::PRESSED))
-    .on_press(cx.listener(move |root, _, _, cx| root.show(Sheet::ForgetNetwork(named), cx)))
+    let trash = row::lead("icons/trash.svg", row::LEAD, ink);
+    Row::led("network/forget", trash, title, palette)
+        .title_in(FontWeight::NORMAL, ink)
+        .under(said)
+        .button()
+        .mt(px(look::gap::XL))
+        .border_t_1()
+        .on_press(cx.listener(move |root, _, _, cx| root.show(Sheet::ForgetNetwork(named), cx)))
 }
 
 pub(super) fn node_sheet(

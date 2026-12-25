@@ -1441,6 +1441,75 @@ fn a_drag_whose_press_was_scrolled_away_begins_from_where_the_view_is_now(cx: &m
 }
 
 #[gpui_kit::test]
+fn a_scroller_is_a_stop_only_while_none_came_to_a_view_in_it(cx: &mut TestAppContext) {
+    let [button] = handles(cx);
+    let has_a_stop = Rc::new(Cell::new(false));
+    let (has, handle) = (has_a_stop.clone(), button.clone());
+    let row = piece(cx, move |_, _| {
+        let row = boxed(40., 20.).id("row");
+        match has.get() {
+            true => row.track_focus(&handle.clone().tab_stop(true)),
+            false => row,
+        }
+    });
+    let held = row.clone();
+    let root = piece(cx, move |_, _| {
+        let scroller = div().id("scroller").h(px(100.)).overflow_y_scroll();
+        let scroller = scroller.child(held.clone().retained());
+        scroller.child(boxed(40., 300.)).scroll_by_keys()
+    });
+    let mut native = open(&root, cx);
+    let before = renders([&root], &native);
+    change(&row, &mut native);
+    assert_eq!(renders([&root], &native), before);
+    for has in [true, false] {
+        has_a_stop.set(has);
+        change(&row, &mut native);
+        let (button_has_them, anything_has) = native.update(|window, cx| {
+            window.focus_prev(cx);
+            (button.is_focused(window), window.focused(cx).is_some())
+        });
+        assert_eq!((button_has_them, anything_has), (has, true));
+        native.update(|window, cx| window.blur(cx));
+        native.run_until_parked();
+    }
+}
+
+#[gpui_kit::test]
+fn a_control_that_had_the_keys_before_it_was_drawn_is_brought_into_sight(cx: &mut TestAppContext) {
+    for is_a_stop in [true, false] {
+        let [control] = handles(cx);
+        let comes = Rc::new(Cell::new(false));
+        let (come, handle) = (comes.clone(), control.clone());
+        let row = piece(cx, move |_, _| {
+            let row = boxed(40., 20.).id("row");
+            match come.get() {
+                true => row
+                    .track_focus(&handle.clone().tab_stop(is_a_stop))
+                    .seen_by_keys(),
+                false => row,
+            }
+        });
+        let scrolled = ScrollHandle::new();
+        let (held, handle) = (row.clone(), scrolled.clone());
+        let root = piece(cx, move |_, _| {
+            let scroller = div().id("scroller").h(px(100.)).overflow_y_scroll();
+            let scroller = scroller.track_scroll(&handle).shows_what_keys_reach();
+            let above = boxed(40., 300.);
+            scroller.child(above).child(held.clone().retained())
+        });
+        let mut native = open(&root, cx);
+        native.update(|window, cx| window.focus(&control, cx));
+        native.simulate_keystrokes("shift");
+        assert_eq!(scrolled.offset().y, px(0.));
+
+        comes.set(true);
+        change(&row, &mut native);
+        assert_eq!(scrolled.offset().y, px(-220.), "a stop: {is_a_stop}");
+    }
+}
+
+#[gpui_kit::test]
 fn a_font_that_comes_as_a_view_is_drawn_alone_has_the_window_drawn(cx: &mut TestAppContext) {
     let comes = Rc::new(Cell::new(false));
     let come = comes.clone();

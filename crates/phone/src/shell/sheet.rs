@@ -1,7 +1,7 @@
 //! The phone's bottom sheets (Expo `Sheet`, `SheetHead`, `SheetRow`, mobile
 //! `src/kit/Sheet.tsx`): docked to the bottom over the scrim, square, a
 //! hairline over the top, the 20 handle band, padded by the bottom inset.
-//! A press on the scrim closes the sheet, as Back does; a sheet is the
+//! A press on the scrim or on the handle closes the sheet, as Back does; a sheet is the
 //! first thing Back closes (SPEC §7.6). It slides up by its own height as
 //! it comes and down as it goes, the scrim fading with it (gorhom's
 //! `BottomSheetModal` and `BottomSheetBackdrop`, `motion::Idiom::sheet`); a
@@ -16,12 +16,14 @@
 //! fade. A sheet with a field sits on the keyboard: the bottom inset it is
 //! padded by is the keyboard's while one is up.
 
-use super::look::{self, Palette};
+use super::covers::Hold;
+use super::look::{self, Palette, Spoken as _};
 use super::{Root, going};
-use ducktape_host::a11y::Control as _;
+use ducktape_host::a11y::{self, Control as _};
 use ducktape_host::haptics::{self, Pressed as _};
-use ducktape_host::locale::Words;
+use ducktape_host::locale::{Tongue, Words};
 use ducktape_host::motion::{self, Tween};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Context, Div, FontWeight, Hsla, InteractiveElement as _, IntoElement, PanWay,
     ParentElement as _, Pixels, Role, ScrollEvent, SharedString, Stateful,
@@ -69,32 +71,62 @@ pub struct At {
     pub drags: bool,
 }
 
-/// A sheet over the window, `id` its element's: the scrim over everything,
-/// `content` docked to its bottom under the handle, at most `at.room`
-/// tall, padded by the bottom inset, as far in as `at` says; a press on the
-/// scrim is `close`, and a finger drags it while `at.drags`.
-pub fn frame(
+/// The handle over a sheet that a finger drags, which a press closes too: drawn in the 20 of its
+/// band, pressed in 44, the rest of it over the scrim.
+fn handle(
     id: &'static str,
-    name: Words,
+    close: Option<fn(&mut Root, &mut Context<Root>)>,
+    palette: Palette,
+    cx: &Context<Root>,
+) -> Div {
+    let bar = div()
+        .w(px(32.))
+        .h(px(4.))
+        .rounded(px(2.))
+        .bg(palette.border_strong());
+    let band = div()
+        .flex_none()
+        .relative()
+        .h(px(BAND))
+        .flex()
+        .items_center()
+        .justify_center();
+    let Some(close) = close else {
+        return band.child(bar);
+    };
+    let press = div()
+        .id(SharedString::from(format!("{id}/close")))
+        .debug_selector(move || format!("{id}/close"))
+        .control(Role::Button, Tongue::of(cx).says("Close", "닫기"))
+        .absolute()
+        .bottom_0()
+        .w(px(2. * look::HIT))
+        .h(px(look::HIT))
+        .flex()
+        .flex_col()
+        .justify_end()
+        .items_center()
+        .pb(px((BAND - 4.) / 2.))
+        .child(bar)
+        .on_press(cx.listener(move |root, _, _, cx| close(root, cx)));
+    band.child(a11y::keyboard(press, palette.foreground()))
+}
+
+const BAND: f32 = 20.;
+
+/// A sheet over the window, `id` its element's and `name` its words: the scrim over everything,
+/// `content` docked to its bottom under the handle, at most `at.room`
+/// tall, padded by the bottom inset, as far in as `at` says, with the keys in `hold`; a press on
+/// the scrim is `close`, and a finger drags it while `at.drags`.
+pub fn frame(
+    (id, name): (&'static str, Words),
     content: impl IntoElement,
     at: At,
-    close: fn(&mut Root, &mut Context<Root>),
+    (hold, close): (&Hold, fn(&mut Root, &mut Context<Root>)),
     palette: Palette,
     cx: &mut Context<Root>,
 ) -> AnyElement {
-    let handle = div()
-        .flex_none()
-        .h(px(20.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(
-            div()
-                .w(px(32.))
-                .h(px(4.))
-                .rounded(px(2.))
-                .bg(palette.border_strong()),
-        );
+    let handle = handle(id, at.drags.then_some(close), palette, cx);
     let down = match (at.slides, at.height.get()) {
         (false, _) => px(0.),
         (true, Some(height)) => height * (1. - at.progress),
@@ -107,13 +139,6 @@ pub fn frame(
     )
     .absolute()
     .inset_0();
-    #[cfg_attr(
-        not(target_arch = "wasm32"),
-        expect(
-            clippy::disallowed_methods,
-            reason = "it keeps a press on the panel from the scrim, and is none itself"
-        )
-    )]
     let mut panel = div()
         .id(id)
         .control(Role::Dialog, name)
@@ -130,12 +155,12 @@ pub fn frame(
         .bg(palette.background())
         .border_t_1()
         .border_color(palette.border_strong())
-        .on_click(|_, _, cx| cx.stop_propagation())
         .child(measure)
         .child(handle)
         .child(content);
+    let scrim_id = SharedString::from(format!("{id}/scrim"));
     let mut scrim = div()
-        .id(SharedString::from(format!("{id}/scrim")))
+        .id(scrim_id.clone())
         .absolute()
         .top_0()
         .left_0()
@@ -160,9 +185,7 @@ pub fn frame(
     scrim = scrim
         .occlude()
         .on_press(cx.listener(move |root, _, _, cx| close(root, cx)));
-    scrim
-        .child(ducktape_host::a11y::modal(panel))
-        .into_any_element()
+    hold.over(scrim_id, scrim, panel)
 }
 
 /// A sheet's head (Expo `SheetHead`): what the sheet is about, a hairline
@@ -178,13 +201,16 @@ pub fn head(palette: Palette) -> Div {
 
 /// A sheet's head holding its title (17 medium, the boards' `shead`).
 pub fn title(name: Words, palette: Palette) -> Div {
-    head(palette)
-        .child(look::text(look::TITLE, FontWeight::MEDIUM, palette.foreground()).child(name))
+    head(palette).child(
+        palette
+            .text(look::TITLE, FontWeight::MEDIUM, palette.foreground())
+            .heads("sheet/title", 1, name),
+    )
 }
 
 /// A 52 sheet row (Expo `SheetRow`): its icon 20 muted (its place kept
 /// empty with none, so a list of choices lines up), its label, a hint at
-/// the right.
+/// the right, under the label once the letters are large.
 pub fn row(
     id: impl Into<SharedString>,
     icon: Option<&'static str>,
@@ -193,7 +219,26 @@ pub fn row(
     palette: Palette,
 ) -> Stateful<Div> {
     let inks = (palette.muted(), palette.foreground());
-    inked_row(id.into(), icon, label, hint, inks, palette)
+    let (id, name) = (id.into(), label.clone());
+    let said = hint.clone().map(SharedString::from);
+    let row = inked_row(id, icon, label, hint, inks, palette)
+        .control(Role::Button, name)
+        .when_some(said, |row, said| row.aria_description(said));
+    a11y::keyboard(row, palette.foreground())
+}
+
+/// One of a sheet's choices, `picked` the one in force: a [`a11y::roving`] group has its keys.
+pub fn choice(
+    id: String,
+    icon: Option<&'static str>,
+    label: Words,
+    picked: bool,
+    palette: Palette,
+) -> Stateful<Div> {
+    let inks = (palette.muted(), palette.foreground());
+    inked_row(id.into(), icon, label.clone(), None, inks, palette)
+        .control(Role::RadioButton, label)
+        .aria_toggled(picked.into())
 }
 
 /// A sheet row that forgets something, in danger's ink.
@@ -204,7 +249,8 @@ pub fn danger_row(
     palette: Palette,
 ) -> Stateful<Div> {
     let inks = (palette.danger(), palette.danger());
-    inked_row(id.into(), Some(icon), label, None, inks, palette)
+    let row = inked_row(id.into(), Some(icon), label.clone(), None, inks, palette);
+    a11y::keyboard(row.control(Role::Button, label), palette.foreground())
 }
 
 fn inked_row(
@@ -227,31 +273,34 @@ fn inked_row(
             .flex_none()
             .into_any_element(),
     };
-    let mut row = div()
+    let label = palette
+        .line(look::BODY, FontWeight::NORMAL, ink)
+        .child(label);
+    let hint = hint.map(|hint| {
+        palette
+            .text(look::CAPTION, FontWeight::NORMAL, palette.muted())
+            .child(hint)
+    });
+    let words = div().flex_1().min_w_0().flex();
+    let words = match palette.stacked() {
+        true => words.flex_col().child(label).children(hint),
+        false => words
+            .items_center()
+            .gap(px(14.))
+            .child(label.flex_1().min_w_0())
+            .children(hint.map(|hint| hint.flex_none())),
+    };
+    let row = div()
         .id(id.clone())
-        .control(Role::Button, label.clone())
         .debug_selector(move || id.to_string())
-        .h(px(look::SHEET_ROW))
+        .min_h(px(look::SHEET_ROW))
         .flex()
         .items_center()
         .gap(px(14.))
         .px(px(look::GUTTER))
         .active(|style| style.opacity(look::PRESSED))
         .child(icon)
-        .child(
-            look::text(look::BODY, FontWeight::NORMAL, ink)
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .child(label),
-        );
-    if let Some(hint) = hint {
-        row = row.child(
-            look::text(look::CAPTION, FontWeight::NORMAL, palette.muted())
-                .flex_none()
-                .child(hint),
-        );
-    }
+        .child(words);
     ducktape_host::render::detent(row)
 }
 

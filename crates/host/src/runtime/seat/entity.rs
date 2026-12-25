@@ -708,7 +708,7 @@ impl Seat {
         cx: &mut Context<Self>,
     ) {
         if let Some(tree) = &self.tree {
-            tree.update(cx, |tree, cx| tree.reveal_around(path, reveal, cx));
+            tree.update(cx, |tree, cx| tree.reveal_around(path, 0, reveal, cx));
         }
     }
 
@@ -938,13 +938,13 @@ impl Seat {
     }
 
     /// `PaneLayer` says whether a view here may move the keys (see
-    /// `keys_free`); the tree hears it too. Nothing draws from it, so no
-    /// notify.
+    /// `keys_free`); the tree hears it too, and draws only where a dialog
+    /// of it takes them.
     pub fn set_keys_free(&mut self, keys_free: bool, cx: &mut Context<Self>) {
         self.keys_free = keys_free;
         self.frames.set_keys_free(keys_free, cx);
         if let Some(tree) = &self.tree {
-            tree.update(cx, |tree, _| tree.set_keys_grant(keys_free));
+            tree.update(cx, |tree, cx| tree.set_keys_grant(keys_free, cx));
         }
     }
 

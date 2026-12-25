@@ -7,6 +7,14 @@ use super::*;
 use crate::render::native_id;
 use view_wire::methods::Haptic;
 
+/// A dialog on the screen: where the keys enter it, and what they go back to as it closes, which is
+/// what had them as it first took them (`entered`), or as it opened while it has not.
+pub(super) struct ShownDialog {
+    pub(super) entry: FocusHandle,
+    pub(super) opener: Option<WeakFocusHandle>,
+    entered: bool,
+}
+
 impl ViewTree {
     pub(super) fn overlay(
         &mut self,
@@ -106,7 +114,7 @@ impl ViewTree {
             let popup_around =
                 std::mem::replace(&mut self.popup_shown, anchored.then(|| popup.clone()));
             let (drawn, own) = self.in_own_portal(named || placed.is_some(), |this| {
-                this.node(lowered, window, cx)
+                this.over(|this| this.node(lowered, window, cx))
             });
             self.overlay_base = around;
             self.popup_shown = popup_around;
@@ -165,6 +173,17 @@ impl ViewTree {
         super::anchored::Based(element.into_any_element(), origin).into_any_element()
     }
 
+    /// A dialog that has the keys as the view gets them keeps them (see `dialogs_without_keys`).
+    pub(super) fn a_dialog_keeps_the_keys(&mut self, window: &Window, cx: &App) {
+        if self.dialogs_without_keys.is_empty() {
+            return;
+        }
+        let mut entries = self.dialogs.values().map(|dialog| &dialog.entry);
+        if entries.any(|entry| entry.contains_focused(window, cx)) {
+            self.dialogs_without_keys.clear();
+        }
+    }
+
     #[allow(
         clippy::too_many_arguments,
         reason = "one dialog for the overlay and the sheet: each passes its own layer and node"
@@ -184,33 +203,34 @@ impl ViewTree {
             self.dialogs.remove(&path);
         }
         let opened = named && !self.dialogs.contains_key(&path);
+        let comes_back = self.dialogs_without_keys.remove(&path);
+        let takes_keys = self.keys_grant && (opened || comes_back);
         let entry = (named && !nested).then(|| {
-            self.dialogs
-                .entry(path)
-                .or_insert_with(|| {
-                    let opener = window.focused(cx).map(|focus| focus.downgrade());
-                    (cx.focus_handle(), opener)
-                })
-                .0
-                .clone()
+            let held = window.focused(cx).map(|held| held.downgrade());
+            let dialog = self.dialogs.entry(path).or_insert_with(|| ShownDialog {
+                entry: cx.focus_handle(),
+                opener: held.clone(),
+                entered: false,
+            });
+            let enters = takes_keys && !std::mem::replace(&mut dialog.entered, true);
+            if enters {
+                dialog.opener = held;
+            }
+            dialog.entry.clone()
         });
-        if let Some(entry) = entry.as_ref().filter(|_| opened && self.keys_grant) {
+        if let Some(entry) = entry.as_ref().filter(|_| takes_keys) {
             dialog_entry(entry, window, cx);
         }
+        let layer = escape(layer, dismiss, cx);
         if !named {
-            return escape(layer, dismiss, cx).into_any_element();
+            return layer.into_any_element();
         }
-        match (nested, entry.as_ref()) {
-            (false, Some(entry)) => escape(div().absolute().inset_0(), dismiss, cx)
-                .focus_trap(host_id("focus-trap-container"), entry)
-                .child(crate::a11y::modal(
-                    self.named(announce(layer, accessible(node))),
-                ))
+        let dialog = crate::a11y::modal(self.named(announce(layer, accessible(node))));
+        match entry {
+            Some(entry) => dialog
+                .focus_trap(host_id("focus-trap-container"), &entry)
                 .into_any_element(),
-            _ => crate::a11y::modal(
-                self.named(announce(escape(layer, dismiss, cx), accessible(node))),
-            )
-            .into_any_element(),
+            None => dialog.into_any_element(),
         }
     }
 }

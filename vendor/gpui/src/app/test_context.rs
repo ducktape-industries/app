@@ -255,11 +255,18 @@ impl TestAppContext {
     /// Called by the test helper to end the test.
     /// public so the macro can call it.
     pub fn quit(&self) {
-        self.on_quit.borrow_mut().drain(..).for_each(|f| f());
+        self.run_on_quit();
         self.app.borrow_mut().shutdown();
     }
 
-    /// Register cleanup to run when the test ends.
+    /// Runs what [`Self::on_quit`] registered, windows still open.
+    /// Called by the test macro once the test's body is done.
+    pub fn run_on_quit(&self) {
+        let registered = std::mem::take(&mut *self.on_quit.borrow_mut());
+        registered.into_iter().for_each(|f| f());
+    }
+
+    /// Register what runs when the test ends.
     pub fn on_quit(&mut self, f: impl FnOnce() + 'static) {
         self.on_quit.borrow_mut().push(Box::new(f));
     }

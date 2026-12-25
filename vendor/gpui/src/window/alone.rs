@@ -9,8 +9,8 @@ use super::{
     reuse::{Answer, Around, Painted, Prepainted, Reach},
 };
 use crate::{
-    AnyView, App, Bounds, EntityId, FocusId, GlobalElementId, GroupHitboxes, Pixels, Point,
-    ScaledPixels, Size, add_apart,
+    AnyView, App, Bounds, EntityId, GlobalElementId, GroupHitboxes, Pixels, Point, ScaledPixels,
+    Size, add_apart,
     key_dispatch::GraftedNodes,
     text_system::Graft,
     view::{PrepaintedView, ViewElementState, paint_view, prepaint_again},
@@ -64,7 +64,8 @@ impl Changed {
 /// What the whole window was drawn by, beside what each view answers for. A part is drawn alone only
 /// into a window drawn by the same.
 pub(super) struct DrawnBy {
-    focus: Option<FocusId>,
+    /// The keys going elsewhere, and what they come to asking to be shown.
+    focus: u64,
     is_active: bool,
     is_read_aloud: bool,
     fonts: usize,
@@ -165,7 +166,7 @@ impl Place {
 impl Window {
     pub(super) fn draws_by(&self) -> DrawnBy {
         DrawnBy {
-            focus: self.focus,
+            focus: self.focus_generation,
             is_active: self.active.get(),
             is_read_aloud: self.a11y.is_active(),
             fonts: self.text_system.font_generation(),
@@ -309,7 +310,9 @@ impl Window {
         self.reuse.prepainted.clear();
         self.reuse.replayed.clear();
         self.reuse.laid_out.clear();
+        self.reuse.seen_focus = self.seen_focus;
         self.requested_autoscroll = None;
+        self.to_be_seen = None;
 
         self.invalidator.set_phase(DrawPhase::Prepaint);
         let node = self.next_frame.dispatch_tree.push_node();
@@ -329,6 +332,7 @@ impl Window {
             || !self.next_frame.deferred_draws.is_empty()
             || !self.next_frame.tooltip_requests.is_empty()
             || self.requested_autoscroll.is_some()
+            || self.to_be_seen.is_some()
             || !self.a11y.part_fits();
         if outgrew || self.reuse.redraw {
             return self.take_back(place, outgrew);
@@ -349,9 +353,14 @@ impl Window {
         self.reuse.painting.pop();
         self.step_out();
         let has_other_fonts = !self.has_the_fonts_drawn_by();
-        if self.reuse.redraw || has_other_fonts {
+        let stops = place.paint.start.tab_handle_index..place.paint.end.tab_handle_index;
+        let held_a_stop = self.rendered_frame.tab_stops.holds_a_stop_in(stops);
+        let painted = paint_start.tab_handle_index;
+        let holds_a_stop = self.next_frame.tab_stops.holds_a_stop_since(painted);
+        let is_other_outside = has_other_fonts || held_a_stop != holds_a_stop;
+        if self.reuse.redraw || is_other_outside {
             self.mouse_hit_test = hovered_before;
-            let outgrew = has_other_fonts || self.reuse.again.contains(&view);
+            let outgrew = is_other_outside || self.reuse.again.contains(&view);
             return self.take_back(place, outgrew);
         }
         self.reuse.alone = None;
@@ -507,6 +516,7 @@ impl Window {
         self.step_out();
         self.reuse.alone = None;
         self.reuse.redraw = false;
+        self.seen_focus = self.reuse.seen_focus;
         self.reuse.painting.clear();
         self.reuse.replayed.clear();
         let prepainted = mem::take(&mut self.reuse.prepainted);

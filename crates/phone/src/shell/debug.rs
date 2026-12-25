@@ -1,7 +1,7 @@
 //! Debug mode's readout under Settings' Memory: the app's memory, its native owners and what each
 //! open program's seat costs, with its view's activity, read while Settings draws it.
 
-use super::look::{self, Palette};
+use super::look::{self, Labelled as _, Palette};
 use super::stack::Opened;
 use super::{Root, home};
 use ducktape_host::locale::{Tongue, Words};
@@ -200,27 +200,32 @@ pub fn costs(
 ) -> Div {
     let t = Tongue::of(cx);
     let mono = |text: Words| {
-        look::text(look::CAPTION, FontWeight::NORMAL, palette.muted())
+        palette
+            .text(look::CAPTION, FontWeight::NORMAL, palette.muted())
             .font_family(ducktape_host::fonts::FAMILY_MONO)
             .child(text)
     };
     let mut reading = ducktape_host::memory::read(false);
     ducktape_host::memory::drawn(&mut reading, &[], cx);
+    let elsewhere = cfg!(target_os = "ios").then(|| {
+        t.says(
+            "View WASM is in WebKit's separate process",
+            "화면의 WASM은 WebKit의 별도 프로세스에 있습니다",
+        )
+    });
+    let of_the_app: Vec<Words> = [readout.app(t)].into_iter().chain(elsewhere).collect();
+    let native = native(&reading.owners, t);
+    let read = Words::joined(of_the_app.iter().chain(&native).cloned(), ". ");
     let app = div()
         .id("debug/app")
+        .label(read)
         .debug_selector(|| "debug/app".to_owned())
-        .child(mono(readout.app(t)))
-        .children(cfg!(target_os = "ios").then(|| {
-            mono(t.says(
-                "View WASM is in WebKit's separate process",
-                "화면의 WASM은 WebKit의 별도 프로세스에 있습니다",
-            ))
-        }))
+        .children(of_the_app.into_iter().map(mono))
         .child(
             div()
                 .id("debug/native")
                 .debug_selector(|| "debug/native".to_owned())
-                .children(native(&reading.owners, t).map(mono)),
+                .children(native.map(mono)),
         );
     let programs: Vec<_> = (opened.iter())
         .filter(|opened| opened.seated)
@@ -232,18 +237,24 @@ pub fn costs(
             let seat = seats.read(cx).seat(opened.instance);
             let memory = seat.and_then(|seat| seat.read(cx).memory_bytes());
             let id = format!("debug/{}", ducktape_host::runtime::slug(program));
+            let name = Words::as_is(name);
+            let cost = readout.cost(program, opened.instance, memory).lines(t);
+            let lines: Vec<Words> = cost
+                .into_iter()
+                .chain(readout.activity(program, opened.instance, t))
+                .collect();
+            let read = [name.clone()].into_iter().chain(lines.iter().cloned());
             div()
                 .id(SharedString::from(id.clone()))
+                .label(Words::joined(read, ". "))
                 .debug_selector(move || id.clone())
                 .pt(px(look::gap::SM))
-                .child(look::text(look::CAPTION, FontWeight::MEDIUM, palette.muted()).child(name))
-                .children(
-                    readout
-                        .cost(program, opened.instance, memory)
-                        .lines(t)
-                        .map(mono),
+                .child(
+                    palette
+                        .text(look::CAPTION, FontWeight::MEDIUM, palette.muted())
+                        .child(name),
                 )
-                .children(readout.activity(program, opened.instance, t).map(mono))
+                .children(lines.into_iter().map(mono))
         })
         .collect();
     div()

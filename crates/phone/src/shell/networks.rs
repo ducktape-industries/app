@@ -3,7 +3,7 @@
 
 use super::drawn::Heading;
 use super::home;
-use super::look::{self, Palette};
+use super::look::{self, Palette, Spoken as _};
 use super::stack::Tab;
 use super::{PAGER, Page, Paging, Root, swipe};
 use ducktape_host::a11y::{self, Control as _};
@@ -13,12 +13,13 @@ use ducktape_host::locale::{Tongue, Words};
 use ducktape_host::motion::{self, Tween};
 use ducktape_host::render::{Bar, Risen, breathing, detent};
 use ducktape_host::session::{KnownNetwork, NetworkAction, SWITCHER_TAIL, networks_of};
+use gpui_kit::component::FocusTrapElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Context, Div, Edges, FocusHandle, FontWeight, Hsla, InteractiveElement as _,
-    IntoElement, KeyDownEvent, ParentElement as _, Pixels, Role, ScrollHandle, SharedString,
-    Stateful, StatefulInteractiveElement as _, Styled as _, Svg, Transformation, Window, div, px,
-    radians, svg,
+    IntoElement, ParentElement as _, Pixels, Role, ScrollHandle, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, Svg, Transformation, Window, div, px, radians,
+    svg,
 };
 use view_wire::methods::Haptic;
 
@@ -90,7 +91,11 @@ fn down(size: f32, color: Hsla) -> Svg {
 }
 
 fn network_and_reader(network: &str, reader: &Words, reached_for: bool, palette: Palette) -> Div {
-    let words = || look::text(look::CAPTION, FontWeight::NORMAL, palette.muted()).truncate();
+    let words = || {
+        palette
+            .text(look::CAPTION, FontWeight::NORMAL, palette.muted())
+            .truncate()
+    };
     let reader = (!reader.is_empty()).then(|| Words::as_is(format!(" · {reader}")));
     let network = words()
         .min_w_0()
@@ -125,6 +130,7 @@ pub(super) fn header(
     cx: &Context<Root>,
 ) -> Div {
     let t = Tongue::of(cx);
+    let palette = palette.in_a_bar();
     let heading = &shown.heading;
     let name = &heading.network;
     let reached_for = heading.reached_for() && !awaits_the_mark;
@@ -145,9 +151,9 @@ pub(super) fn header(
         .items_center()
         .gap(px(look::gap::XXS))
         .child(
-            look::text(look::BIG_TITLE, FontWeight::MEDIUM, palette.foreground())
+            palette
+                .line(look::BIG_TITLE, FontWeight::MEDIUM, palette.foreground())
                 .min_w_0()
-                .truncate()
                 .child(name.clone()),
         )
         .child(down(look::ICON_ROW, palette.foreground()));
@@ -181,7 +187,7 @@ pub(super) fn header(
             .h(px(look::HEADER))
             .active(|style| style.opacity(look::PRESSED))
             .on_press(cx.listener(|root, _, _, cx| root.open_networks(cx)))
-            .child(line)
+            .child(a11y::said_otherwise(line))
     });
     let words = div()
         .flex_1()
@@ -199,22 +205,22 @@ pub(super) fn header(
                 .gap(px(look::gap::XXS))
                 .children(reached_for.then(|| motion::loading_circle(px(TURNING), palette.muted())))
                 .child(
-                    look::text(look::CAPTION, FontWeight::NORMAL, palette.muted())
+                    palette
+                        .text(look::CAPTION, FontWeight::NORMAL, palette.muted())
                         .min_w_0()
                         .when(!heading.connecting, |text| text.truncate())
                         .child(caption.clone()),
                 ),
         );
+    let switch = t.says("Switch network", "네트워크 전환");
+    let said = [switch, Words::as_is(name.clone()), caption].into_iter();
     let button = div()
         .id("home/networks")
         .debug_selector(|| "home/networks".to_owned())
         .track_focus(&shown.network_title)
         .control(
             Role::Button,
-            t.says(
-                format!("Switch network, {name}, {caption}"),
-                format!("네트워크 전환, {name}, {caption}"),
-            ),
+            Words::joined(said.filter(|said| !said.is_empty()), ", "),
         )
         .when(gone < 1., |button| match room {
             Some(room) => button.w(room.to - px(look::gap::SM)),
@@ -230,11 +236,24 @@ pub(super) fn header(
         .children((gone < 1.).then_some(words))
         .active(|style| style.opacity(look::PRESSED))
         .on_press(cx.listener(|root, _, _, cx| root.open_networks(cx)));
+    let here = match name.is_empty() {
+        true => t.says("Home", "홈"),
+        false => Words::as_is(name.clone()),
+    };
+    let heading = div()
+        .id("home/title")
+        .absolute()
+        .inset_0()
+        .control(Role::Heading, here.clone())
+        .aria_value(SharedString::from(here))
+        .aria_level(1);
     div()
+        .relative()
         .flex_none()
         .flex()
         .items_center()
         .px(px(look::gap::SM))
+        .children(risen.is_none().then_some(heading))
         .border_b_1()
         .border_color(match risen {
             Some(Risen {
@@ -289,32 +308,6 @@ impl Root {
             }
             _ => {}
         }
-    }
-
-    fn drawer_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let stroke = &event.keystroke;
-        let mut modifiers = stroke.modifiers;
-        let backwards = modifiers.shift;
-        modifiers.shift = false;
-        if modifiers.modified() {
-            return;
-        }
-        let keys = &self.network_keys;
-        match stroke.key.as_str() {
-            "escape" => {
-                keys.title.focus(window, cx);
-                self.shut_networks(cx);
-            }
-            "tab" => match backwards {
-                true if keys.close.is_focused(window) => keys.manage.focus(window, cx),
-                false if keys.manage.is_focused(window) => keys.close.focus(window, cx),
-                true => window.focus_prev(cx),
-                false => window.focus_next(cx),
-            },
-            _ => return,
-        }
-        cx.stop_propagation();
-        window.prevent_default();
     }
 
     fn networks_width(&self) -> f32 {
@@ -532,10 +525,12 @@ impl Root {
             .pl(px(RAIL + look::GUTTER))
             .pr(px(look::gap::SM))
             .child(
-                look::text(look::BIG_TITLE, FontWeight::MEDIUM, palette.foreground())
+                palette
+                    .in_a_bar()
+                    .text(look::BIG_TITLE, FontWeight::MEDIUM, palette.foreground())
                     .flex_1()
                     .min_w_0()
-                    .child(t.says("Networks", "네트워크")),
+                    .heads("networks/title", 1, t.says("Networks", "네트워크")),
             )
             .child(a11y::keyboard(close, palette.foreground()));
         let tail: Vec<_> = SWITCHER_TAIL
@@ -545,9 +540,6 @@ impl Root {
         let panel = div()
             .id("networks")
             .control(Role::Dialog, t.says("Networks", "네트워크"))
-            .track_focus(&self.network_keys.panel)
-            .tab_group()
-            .on_key_down(cx.listener(Self::drawer_key))
             .debug_selector(|| "networks".to_owned())
             .occlude()
             .absolute()
@@ -574,14 +566,11 @@ impl Root {
             )
             .child(head)
             .child(
-                div()
-                    .id("networks/list")
+                look::scrolls("networks/list", t.says("Networks", "네트워크"), palette)
                     .track_scroll(&self.network_keys.scroll)
                     .flex()
                     .flex_col()
                     .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
                     .children(rows),
             )
             .child(
@@ -608,6 +597,7 @@ impl Root {
             .inset_0()
             .child(scrim)
             .child(panel)
+            .focus_trap("networks/around", &self.network_keys.panel)
             .into_any_element()
     }
 }
@@ -699,10 +689,15 @@ fn network_row(
                 .py(px(look::gap::XS))
                 .pl(px(look::GUTTER))
                 .pr(px(look::gap::SM))
-                .child(look::text(look::BODY, weight, palette.foreground()).child(name))
+                .child(
+                    palette
+                        .text(look::BODY, weight, palette.foreground())
+                        .child(name),
+                )
                 .when(!caption.is_empty(), |words| {
                     words.child(
-                        look::text(look::CAPTION, FontWeight::NORMAL, palette.muted())
+                        palette
+                            .text(look::CAPTION, FontWeight::NORMAL, palette.muted())
                             .child(caption),
                     )
                 }),
@@ -755,7 +750,7 @@ fn tail_row(
         })
         .control(Role::Button, label.clone())
         .debug_selector(move || id.to_owned())
-        .h(px(look::SHEET_ROW))
+        .min_h(px(look::SHEET_ROW))
         .flex()
         .items_center()
         .pr(px(look::GUTTER))
@@ -775,12 +770,12 @@ fn tail_row(
                 ),
         ))
         .child(
-            look::text(look::BODY, FontWeight::MEDIUM, palette.foreground())
+            palette
+                .line(look::BODY, FontWeight::MEDIUM, palette.foreground())
                 .pl(px(look::GUTTER))
                 .debug_selector(move || format!("{id}/label"))
                 .flex_1()
                 .min_w_0()
-                .truncate()
                 .child(label),
         )
         .on_press(cx.listener(move |root, _, window, cx| {
@@ -815,8 +810,10 @@ pub(super) fn mark(
         .child(ducktape_host::render::network_mark(
             worn,
             px(size),
-            look::text(look::TITLE, FontWeight::MEDIUM, palette.foreground())
+            palette
+                .in_a_mark()
+                .text(look::TITLE, FontWeight::MEDIUM, palette.foreground())
                 .bg(palette.surface_raised())
-                .child(home::initial(name)),
+                .child(a11y::said_otherwise(div().child(home::initial(name)))),
         ))
 }

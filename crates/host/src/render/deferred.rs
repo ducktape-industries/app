@@ -101,10 +101,10 @@ impl ViewTree {
             unreachable!()
         };
         let Some(portal) = self.portal.clone() else {
-            return self.node(content, window, cx);
+            return self.over(|this| this.node(content, window, cx));
         };
         self.owned().placed_in_an_outer_layer = true;
-        let content = self.node(content, window, cx);
+        let content = self.over(|this| this.node(content, window, cx));
         let lent = self.lent.as_ref().map(|lent| lent.portal.clone());
         let content = match lent.is_some_and(|lent| lent == portal) {
             true => super::pointer::lifted(cx.entity_id(), content),

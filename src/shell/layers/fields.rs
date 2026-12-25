@@ -105,8 +105,8 @@ impl NativeInput {
                 cx,
             )
         };
-        let element = crate::a11y::inspected(bare(key, &self.state, size, masked, cx), native)
-            .aria_label(label);
+        let element =
+            crate::a11y::inspected(bare(key, &self.state, size, masked), native).aria_label(label);
         let element = match masked {
             true => element,
             false => element.aria_value(self.state.read(cx).value().to_string()),
@@ -136,9 +136,7 @@ pub(in crate::shell) fn bare(
     state: &Entity<InputState>,
     size: f32,
     masked: bool,
-    cx: &gpui_kit::App,
-) -> gpui_kit::Stateful<gpui_kit::Div> {
-    use gpui_kit::Focusable as _;
+) -> crate::a11y::TextField<gpui_kit::component::input::InputMode> {
     use gpui_kit::component::input::{Input, InputContentType};
     let input = Input::new(state)
         .id(key)
@@ -153,13 +151,7 @@ pub(in crate::shell) fn bare(
     };
     crate::a11y::text_field(
         gpui_kit::SharedString::from(format!("{key}/field")),
-        &state.read(cx).focus_handle(cx),
-        {
-            let state = state.clone();
-            move |value, window, cx| {
-                state.update(cx, |state, cx| state.replace_all(value, window, cx))
-            }
-        },
+        state,
         input.role(gpui_kit::component::RoleOverride::Presentational),
     )
 }

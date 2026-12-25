@@ -19,7 +19,7 @@ fn stage() -> view_wire::Node {
     })
 }
 
-fn actions() -> view_wire::Node {
+pub(super) fn actions() -> view_wire::Node {
     view_wire::Node::Sheet {
         id: view_wire::ElementIdWire::Name("actions".into()),
         label: Some("Message actions".into()),
@@ -31,7 +31,7 @@ fn actions() -> view_wire::Node {
     }
 }
 
-fn in_a_room(root: &Entity<Root>, cx: &mut VisualTestContext) {
+pub(super) fn in_a_room(root: &Entity<Root>, cx: &mut VisualTestContext) {
     let still = view_wire::Frame {
         unchanged: true,
         ..Default::default()
@@ -44,7 +44,11 @@ fn in_a_room(root: &Entity<Root>, cx: &mut VisualTestContext) {
     open_ticking(root, SWIPED, &ticks, cx);
 }
 
-fn room_shows(root: &Entity<Root>, holds: Vec<view_wire::Node>, cx: &mut VisualTestContext) {
+pub(super) fn room_shows(
+    root: &Entity<Root>,
+    holds: Vec<view_wire::Node>,
+    cx: &mut VisualTestContext,
+) {
     let tree = root.read_with(cx, |root, cx| root.seat_on_screen(cx)?.read(cx).tree());
     if let Some(tree) = tree {
         let room = view_page_of("room", 1, true, holds);
@@ -80,7 +84,7 @@ fn plain(root: &Entity<Root>, cx: &mut VisualTestContext) {
     room_shows(root, vec![marked_row(true)], cx);
 }
 
-fn alerted(root: &Entity<Root>, cx: &mut VisualTestContext) {
+pub(super) fn alerted(root: &Entity<Root>, cx: &mut VisualTestContext) {
     root.update(cx, |root, cx| {
         root.alert(Phrase::as_is("Alert"), Phrase::as_is("Over the view"), cx)
     });
@@ -266,6 +270,26 @@ fn held_by(root: &Entity<Root>, cx: &mut VisualTestContext) -> String {
 
 fn now(root: &Entity<Root>, cx: &mut VisualTestContext) -> swipe::Shown {
     root.read_with(cx, |root, cx| root.swipe_shown(cx))
+}
+
+#[gpui_kit::test]
+fn back_that_takes_an_alert_lets_go_of_the_networks_under_the_finger(cx: &mut TestAppContext) {
+    ducktape_host::contract::testing::touch_first_for_test(true);
+    let (root, _, cx) = phone(cx);
+    run_out(cx);
+    dragged(0.5, &root, cx);
+    let pulled = |root: &Root, _: &App| root.drawer.is_some();
+    assert!(root.read_with(cx, pulled), "no networks under the finger");
+    alerted(&root, cx);
+    back(&root, cx);
+    run_out(cx);
+    frames(cx);
+    assert!(root.read_with(cx, |root, _| root.alert.is_none()));
+    assert!(
+        !root.read_with(cx, pulled),
+        "left half open under no finger"
+    );
+    ducktape_host::contract::testing::touch_first_for_test(false);
 }
 
 fn all_over(root: &Entity<Root>, cx: &mut VisualTestContext) {

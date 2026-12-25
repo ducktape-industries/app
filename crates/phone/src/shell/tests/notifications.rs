@@ -96,7 +96,7 @@ fn settings_says_each_thing_the_phone_refuses_once_and_looks_again_as_it_opens(
         phone.device = of_the_phone;
         phone.registrar = registrar;
     });
-    let (_, _, cx) = shown(shared, stack, cx);
+    let (_, _, cx) = shown(true, shared, stack, cx);
     click("tab/account", cx);
     assert!(
         !drawn(FIRST, cx),

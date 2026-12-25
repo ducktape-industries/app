@@ -1,9 +1,9 @@
 //! A group of views, as their manifests name it: its tile on Home, a face of its first views'
 //! glyphs over the group's name, and its page, the group's views as Home's tiles under a way back.
 
-use super::look::{self, Palette};
+use super::look::{self, Palette, Spoken as _};
 use super::{Root, home};
-use ducktape_host::a11y::Control as _;
+use ducktape_host::a11y::{self, Control as _};
 use ducktape_host::haptics::Pressed as _;
 use ducktape_host::locale::{Tongue, Words};
 use ducktape_host::runtime::RailRow;
@@ -38,11 +38,14 @@ pub fn tile(
             .bg(ground),
         |face, row| face.child(home::glyph(row, MINI, MINI / 2., palette)),
     );
-    div()
+    let names: Vec<String> = members.iter().map(|row| home::name_of(row)).collect();
+    let holds = SharedString::from(names.join(", "));
+    let tile = div()
         .id(SharedString::from(tile_id.clone()))
         .debug_selector(move || tile_id.clone())
         .control(Role::Button, Words::as_is(group))
-        .w(relative(1. / 4.))
+        .aria_description(holds)
+        .w(relative(1. / home::tiles_in_a_row(palette)))
         .flex()
         .flex_col()
         .items_center()
@@ -53,15 +56,17 @@ pub fn tile(
         .active(|style| style.opacity(look::PRESSED))
         .child(face)
         .child(
-            look::text(look::SECONDARY, FontWeight::NORMAL, palette.foreground())
+            palette
+                .line(look::SECONDARY, FontWeight::NORMAL, palette.foreground())
                 .max_w_full()
-                .truncate()
+                .text_center()
                 .child(group),
         )
         .on_press(cx.listener(move |root, _, window, cx| {
             window.blur(cx);
             root.show_group(group, cx);
-        }))
+        }));
+    a11y::keyboard(tile, palette.foreground())
 }
 
 pub fn page(
@@ -72,12 +77,12 @@ pub fn page(
     cx: &mut Context<Root>,
 ) -> Div {
     let back = cx.listener(|root, _, _, cx| root.pop_page(cx));
+    let bar = palette.in_a_bar();
     let header = look::header("group/back", back, palette, Tongue::of(cx)).child(
-        look::text(look::HEADING, FontWeight::MEDIUM, palette.foreground())
+        bar.line(look::HEADING, FontWeight::MEDIUM, palette.foreground())
             .flex_1()
             .min_w_0()
-            .truncate()
-            .child(group),
+            .heads("group/title", 1, Words::as_is(group)),
     );
     let tiles: Vec<Stateful<Div>> = members
         .iter()

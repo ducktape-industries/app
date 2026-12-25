@@ -107,7 +107,10 @@ fn list_page() -> wire::Node {
     };
     let mut list = div().flex_1().min_h_0().flex().flex_col();
     list.style().overflow.y = Some(gpui_kit::Overflow::Scroll);
-    let list = node("list", list, (0..40).map(row).collect());
+    let mut list = node("list", list, (0..40).map(row).collect());
+    if let wire::Node::Container(wire::ContainerNode { interactivity, .. }) = &mut list {
+        interactivity.get_or_insert_default().aria.label = Some("Rows".into());
+    }
     node("view", div().size_full().flex().flex_col(), vec![list])
 }
 

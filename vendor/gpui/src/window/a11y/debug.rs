@@ -354,6 +354,13 @@ fn node_to_json(
     if let Some(v) = node.is_expanded() {
         aria.insert("expanded".into(), json!(v));
     }
+    if node.is_required() {
+        aria.insert("required".into(), json!(true));
+    }
+    if let Some(v) = node.text_selection() {
+        let [anchor, focus] = [v.anchor, v.focus].map(|at| at.character_index);
+        aria.insert("text_selection".into(), json!([anchor, focus]));
+    }
     if let Some(v) = node.toggled() {
         aria.insert("toggled".into(), json!(format!("{v:?}")));
     }

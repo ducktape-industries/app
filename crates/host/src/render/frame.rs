@@ -92,6 +92,7 @@ impl ViewTree {
         let mut focusable = HashMap::new();
         let mut view_focus_ids = std::collections::HashSet::new();
         let mut fields = HashMap::new();
+        let mut linked = std::collections::HashSet::new();
         let mut scrolls = std::collections::HashSet::new();
         let mut uniform_lists = std::collections::HashSet::new();
         let mut variable_lists = std::collections::HashSet::new();
@@ -153,6 +154,9 @@ impl ViewTree {
                     }
                     variable_lists.insert(path.clone());
                 }
+                _ if super::heirs::has_links(node) => {
+                    linked.insert(path.clone());
+                }
                 wire::Node::Field { revision, .. } => {
                     fields.insert(path.clone(), *revision);
                 }
@@ -169,6 +173,7 @@ impl ViewTree {
                 }
                 wire::Node::Sheet { label, .. } => {
                     sheets.insert(path.clone());
+                    scrolls.insert(path.clone());
                     if named_sheet(label) {
                         dialogs.insert(path.clone());
                     }
@@ -181,6 +186,17 @@ impl ViewTree {
         });
         let slid_off = self.turn_page(page, &root, &styles, cx);
         let _asking = slid_off.is_some().then(|| gpui_kit::asking("open"));
+        let is_linked = |key: &AuthoredPath| {
+            linked.contains(key) || (key.split_last()).is_some_and(|(_, at)| linked.contains(at))
+        };
+        let stays = (self.focus_targets.iter())
+            .all(|(key, (kind, _))| focusable.get(key) == Some(kind))
+            && (self.view_focus_targets.keys()).all(|id| view_focus_ids.contains(id))
+            && self.fields.keys().all(|key| fields.contains_key(key))
+            && self.links.keys().all(is_linked);
+        if !stays {
+            self.names_heirs(&root, &dialogs, cx);
+        }
         self.focus_targets
             .retain(|key, (kind, _)| focusable.get(key) == Some(kind));
         self.view_focus_targets
@@ -238,13 +254,15 @@ impl ViewTree {
         self.drags.retain(|key, _| drags.contains(key));
         let let_go = self.holding.take_if(|holding| !holding.lasts(&drags));
         let opener = &mut self.opener;
-        self.dialogs.retain(|key, (entry, was)| {
+        self.dialogs.retain(|key, dialog| {
             let open = dialogs.contains(key);
-            if !open && let Some(was) = was.take() {
-                *opener = Some((entry.clone(), was));
+            if !open && let Some(was) = dialog.opener.take() {
+                *opener = Some((dialog.entry.clone(), was));
             }
             open
         });
+        self.dialogs_without_keys
+            .retain(|key| dialogs.contains(key));
         self.sensors.retain(|key, _| sensors.contains(key));
         self.webs.retain(&placed);
         self.media.retain(&placed);

@@ -2,21 +2,20 @@
 //! goes to the join screens as it is, whole or broken; any other code is said to be none, and the camera looks on. Its
 //! colours are the dark appearance's whatever the phone's is, for it is drawn over a picture.
 
-use super::look::{self, Palette};
+use super::look::{self, Palette, Spoken as _};
 use super::{Root, join};
 use ducktape_av::{Kind, Scanned, Scanner, Status};
-use ducktape_host::a11y::{self, Control as _};
+use ducktape_host::a11y;
 use ducktape_host::haptics::Pressed as _;
 use ducktape_host::locale::{Tongue, Words};
 use gpui_kit::accesskit::Live;
 use gpui_kit::{
     AppContext as _, Context, Div, Edges, Entity, EventEmitter, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, Role, Styled as _,
-    Subscription, Window, div, px, svg,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, Role, Stateful,
+    Styled as _, Subscription, Window, div, px, svg,
 };
 use view_wire::methods::Haptic;
 
-const PALETTE: Palette = Palette::DARK;
 const OF_THE_WINDOW: f32 = 0.72;
 const CORNER: f32 = 28.;
 
@@ -95,8 +94,8 @@ impl Scan {
         cx.notify();
     }
 
-    fn sought(&self, side: Pixels, t: Tongue) -> Div {
-        let shade = || div().bg(PALETTE.scrim());
+    fn sought(&self, side: Pixels, palette: Palette, t: Tongue) -> Div {
+        let shade = || div().bg(palette.scrim());
         let said = match self.read_another {
             false => t.says(
                 "Point the camera at the invite's QR",
@@ -129,11 +128,12 @@ impl Scan {
                     .flex_none()
                     .h(side)
                     .child(shade().flex_1())
-                    .child(square(side))
+                    .child(square(side, palette))
                     .child(shade().flex_1()),
             )
             .child(
-                shade()
+                look::scrolls("scan/words", join::SCAN.said(t), palette)
+                    .bg(palette.scrim())
                     .flex_1()
                     .flex()
                     .flex_col()
@@ -144,25 +144,27 @@ impl Scan {
                     .text_center()
                     .child(
                         status.child(
-                            look::text(look::BODY, FontWeight::MEDIUM, PALETTE.foreground())
+                            palette
+                                .text(look::BODY, FontWeight::MEDIUM, palette.foreground())
                                 .child(said),
                         ),
                     )
                     .child(
-                        look::text(
-                            look::SECONDARY,
-                            FontWeight::NORMAL,
-                            PALETTE.foreground().opacity(0.72),
-                        )
-                        .child(from),
+                        palette
+                            .text(
+                                look::SECONDARY,
+                                FontWeight::NORMAL,
+                                palette.foreground().opacity(0.72),
+                            )
+                            .says("scan/from", from),
                     ),
             )
     }
 }
 
-fn square(side: Pixels) -> Div {
+fn square(side: Pixels, palette: Palette) -> Div {
     let corner = || {
-        let edge = PALETTE.foreground();
+        let edge = palette.foreground();
         div().absolute().size(px(CORNER)).border_color(edge)
     };
     div()
@@ -213,7 +215,14 @@ fn blocked(status: &Status, t: Tongue) -> Option<(Words, Words)> {
     })
 }
 
-fn refused(status: &Status, (said, why): (Words, Words), t: Tongue) -> Div {
+/// Why nothing is read, in the middle of the screen and clear of its header, `top` of the notch.
+fn refused(
+    status: &Status,
+    (said, why): (Words, Words),
+    top: Pixels,
+    palette: Palette,
+    t: Tongue,
+) -> Stateful<Div> {
     let page = ducktape_av::settings_page(Kind::Camera).filter(|_| *status == Status::Denied);
     let settings = page.map(|page| {
         let label = t.says("Open settings", "폰 설정 열기");
@@ -223,7 +232,7 @@ fn refused(status: &Status, (said, why): (Words, Words), t: Tongue) -> Div {
             join::Kind::Small,
             None,
             false,
-            PALETTE,
+            palette,
         )
         .mt(px(look::gap::LG))
         .on_press(move |_, _, cx| crate::os::open_settings(page, cx))
@@ -232,41 +241,53 @@ fn refused(status: &Status, (said, why): (Words, Words), t: Tongue) -> Div {
         "Or go back and paste the invite.",
         "돌아가서 초대를 붙여 넣어도 됩니다.",
     );
-    let line = |said| look::text(look::SECONDARY, FontWeight::NORMAL, PALETTE.muted()).child(said);
+    let line = || palette.text(look::SECONDARY, FontWeight::NORMAL, palette.muted());
     let status = a11y::live(
         div().id("scan/refused"),
         Role::Status,
         Live::Polite,
-        said.clone(),
+        Words::joined([said.clone(), why.clone()], ". "),
     );
-    div()
-        .absolute()
-        .inset_0()
+    let words = div()
+        .my_auto()
         .flex()
         .flex_col()
         .items_center()
-        .justify_center()
         .gap(px(look::gap::XS))
-        .px(px(look::gap::XL))
         .text_center()
         .child(
             svg()
                 .path("icons/camera-off.svg")
                 .size(px(CORNER))
                 .mb(px(look::gap::SM))
-                .text_color(PALETTE.muted()),
+                .text_color(palette.muted()),
         )
         .child(
-            status.child(
-                look::text(look::BODY, FontWeight::MEDIUM, PALETTE.foreground()).child(said),
-            ),
+            status
+                .flex()
+                .flex_col()
+                .gap(px(look::gap::XS))
+                .child(
+                    palette
+                        .text(look::BODY, FontWeight::MEDIUM, palette.foreground())
+                        .child(said),
+                )
+                .children((!why.is_empty()).then(|| line().child(why))),
         )
-        .children((!why.is_empty()).then(|| line(why)))
-        .child(line(paste))
-        .children(settings)
+        .child(line().says("scan/paste", paste))
+        .children(settings);
+    look::scrolls("scan/refused/page", join::SCAN.said(t), palette)
+        .absolute()
+        .inset_0()
+        .flex()
+        .flex_col()
+        .px(px(look::gap::XL))
+        .py(top + px(look::HEADER))
+        .child(words)
 }
 
-fn header(safe: &Edges<Pixels>, t: Tongue, cx: &mut Context<Scan>) -> Div {
+fn header(safe: &Edges<Pixels>, palette: Palette, t: Tongue, cx: &mut Context<Scan>) -> Div {
+    let palette = palette.in_a_bar();
     let title = join::SCAN.said(t);
     let shut = cx.listener(|_, _, _, cx| cx.emit(Ends::Shut));
     let close = t.says("Close", "닫기");
@@ -287,15 +308,18 @@ fn header(safe: &Edges<Pixels>, t: Tongue, cx: &mut Context<Scan>) -> Div {
                 .flex()
                 .justify_center()
                 .child(
-                    look::text(look::TITLE, FontWeight::MEDIUM, PALETTE.foreground()).child(title),
+                    palette
+                        .text(look::TITLE, FontWeight::MEDIUM, palette.foreground())
+                        .heads("scan/title", 1, title),
                 ),
         )
-        .child(look::hit("scan/close", close, "icons/x.svg", shut, PALETTE))
+        .child(look::hit("scan/close", close, "icons/x.svg", shut, palette))
 }
 
 impl Render for Scan {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Tongue::of(cx);
+        let palette = Palette::over_a_picture(cx);
         let safe = ducktape_host::contract::os().insets(window).effective();
         let viewport = window.viewport_size();
         let side = viewport.width.min(viewport.height) * OF_THE_WINDOW;
@@ -304,16 +328,15 @@ impl Render for Scan {
         let camera = scanner.camera().cloned();
         let screen = div()
             .id("scan")
-            .control(Role::Group, join::SCAN.said(t))
             .relative()
             .size_full()
-            .bg(PALETTE.background());
+            .bg(palette.background());
         let screen = match blocked(&status, t) {
             None => screen
                 .children(camera.map(|camera| div().absolute().inset_0().child(camera)))
-                .child(self.sought(side, t)),
-            Some(why) => screen.child(refused(&status, why, t)),
+                .child(self.sought(side, palette, t)),
+            Some(why) => screen.child(refused(&status, why, safe.top, palette, t)),
         };
-        screen.child(header(&safe, t, cx))
+        screen.child(header(&safe, palette, t, cx))
     }
 }

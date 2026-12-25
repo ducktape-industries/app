@@ -2,21 +2,24 @@
 //! account by name or by passkey (where the shell runs passkeys), or this phone added by a code or a passkey. On a
 //! network the address screen is Add a network, a sheet over the Settings tab.
 
-use super::look::{self, Palette};
-use super::{about, account};
-use ducktape_host::a11y::Control as _;
+use super::about;
+use super::field::{Field, Under};
+use super::look::{self, Labelled as _, Palette, Spoken as _};
+use super::row::{self, Row};
+use ducktape_host::a11y::{self, Control as _, Patch};
 use ducktape_host::backend::{READS_ACCESS, has_address};
 use ducktape_host::contract::{Keyboard, SoftKeyboard};
 use ducktape_host::haptics::Pressed as _;
-use ducktape_host::locale::{Both, Phrase, Tongue, Words};
+use ducktape_host::locale::{Both, Phrase, Tongue, Words, phrase};
 use ducktape_host::motion::loading_circle;
 use ducktape_host::render::detent;
 use ducktape_host::session::{
     AccountStep, KEY_MAY_GO, Linking, Screen, SessionState, Shared, Typed,
 };
 use ducktape_host::text_input::TextInput;
+use gpui_kit::accesskit::Live;
 use gpui_kit::base::input::InputMode;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Autocapitalize, ClipboardItem, Context, Div, Entity,
@@ -79,6 +82,11 @@ pub(super) fn reaching(host: &str, t: Tongue) -> Words {
     t.says(format!("Reaching {host}…"), format!("{host}에 닿는 중…"))
 }
 
+const EXAMPLE: Both<&'static str> = Both::new(
+    "duckpond.ducktape.industries",
+    "duckpond.ducktape.industries",
+);
+const NAME_IT: Both<&'static str> = Both::new("Name the new account", "새 계정의 이름");
 const ADD_A_DEVICE: Both<&'static str> = Both::new("Add a device", "기기 추가");
 pub(super) const SCAN: Both<&'static str> = Both::new("Scan an invite QR", "초대 QR 찍기");
 
@@ -124,10 +132,10 @@ impl Join {
             .map(|entry| entry.url);
         let node = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder(Words::as_is("duckpond.ducktape.industries"))
+                .placeholder(EXAMPLE.said(Tongue::of(cx)))
                 .default_value(last.clone().unwrap_or_default())
         });
-        let named = Tongue::of(cx).says("Name the new account", "새 계정의 이름");
+        let named = NAME_IT.said(Tongue::of(cx));
         let name = cx.new(|cx| InputState::new(window, cx).placeholder(named));
         let node_keys = TextInput::new(&node, TextInputConfiguration::default(), cx);
         let name_keys = TextInput::new(&name, name_keyboard(), cx);
@@ -421,11 +429,14 @@ impl Join {
             .flex_col()
             .gap(px(look::gap::LG))
             .children(title.map(|title| {
-                look::text(look::BIG_TITLE, FontWeight::MEDIUM, palette.foreground())
+                palette.text(look::BIG_TITLE, FontWeight::MEDIUM, palette.foreground())
                     .mt(px(look::gap::XL))
-                    .child(title)
+                    .heads("join/title", 1, title)
             }))
-            .child(look::text(look::SECONDARY, FontWeight::NORMAL, palette.muted()).child(said))
+            .child(
+                palette.text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
+                    .says("join/about", said),
+            )
             .children(READS_ACCESS.then(|| {
                 let icon = Some("icons/scan-qr-code.svg");
                 button(
@@ -439,18 +450,26 @@ impl Join {
                 .on_press(cx.listener(|_, _, _, cx| cx.emit(Scans)))
             }))
             .child(
-                field(
-                    &self.node,
-                    url_keyboard(),
-                    "join/node",
-                    t.says("Node address or access info", "노드 주소 또는 접속 정보"),
-                    true,
+                Field {
+                    input: &self.node,
+                    keys: url_keyboard(),
+                    id: "join/node",
+                    label: t.says("Node address or access info", "노드 주소 또는 접속 정보"),
+                    placeholder: Some(EXAMPLE.said(t)),
+                    mono: true,
                     focused,
-                    problem.is_some(),
-                    palette,
-                )
-                .child(TextInput::element(&self.node_keys))
-                .child(under(problem, palette, t)),
+                    required: true,
+                    private: false,
+                    under: match problem {
+                        Some(problem) => Under::Refused(problem),
+                        None => Under::Hint(t.says(
+                            "A domain, or a host and a port, with http:// or https:// in front if you like.",
+                            "도메인, 또는 호스트와 포트를 적으세요. 앞에 http://나 https://를 붙여도 됩니다.",
+                        )),
+                    },
+                }
+                .drawn(palette, cx)
+                .child(TextInput::element(&self.node_keys)),
             );
         let label = match &reaching {
             Some(host) => self::reaching(host, t),
@@ -466,47 +485,53 @@ impl Join {
         let at_a_node = noded_client::endpoint::endpoint_origin(&typed).is_some();
         let settable = at_a_node && !busy;
         let verify = t.says("Verify everything", "모두 직접 확인");
+        let trusts = t.says(
+            "On: this phone checks everything itself. Off: it trusts this node.",
+            "켜면 이 휴대폰이 모두 직접 확인합니다. 끄면 이 노드를 믿습니다.",
+        );
         let switch = div()
             .id("join/verification")
             .control(Role::Switch, verify.clone())
+            .aria_description(SharedString::from(trusts.clone()))
             .aria_toggled(verified.into());
-        let verification = ducktape_host::a11y::Patch {
-            disabled: !settable,
-            ..Default::default()
-        }
-        .on(switch)
-        .flex()
-        .items_center()
-        .gap(px(look::gap::SM))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .child(
-                    look::text(look::SECONDARY, FontWeight::MEDIUM, palette.foreground())
-                        .child(verify),
-                )
-                .child(
-                    look::text(look::CAPTION, FontWeight::NORMAL, palette.muted()).child(t.says(
-                        "On: this phone checks everything itself. Off: it trusts this node.",
-                        "켜면 이 휴대폰이 모두 직접 확인합니다. 끄면 이 노드를 믿습니다.",
-                    )),
-                ),
-        )
-        .child(
-            super::account::toggle(verified, palette)
-                .debug_selector(|| "join/verification/switch".to_owned()),
-        )
-        .when(!settable, |row| row.opacity(look::PREPARING))
-        .when(settable, |row| {
-            row.on_press(cx.listener(move |this, _, _, cx| {
-                this.shared.session.update(cx, |session, cx| {
-                    session.set_join_verification(!verified, cx)
-                });
-            }))
-        });
+        let switch = match settable {
+            true => a11y::keyboard(switch, palette.foreground()),
+            false => Patch::default().disabled().on(switch),
+        };
+        let verification = switch
+            .min_h(px(look::HIT))
+            .flex()
+            .items_center()
+            .gap(px(look::gap::SM))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        palette
+                            .text(look::SECONDARY, FontWeight::MEDIUM, palette.foreground())
+                            .child(verify),
+                    )
+                    .child(
+                        palette
+                            .text(look::CAPTION, FontWeight::NORMAL, palette.muted())
+                            .child(trusts),
+                    ),
+            )
+            .child(
+                row::toggle(verified, palette)
+                    .debug_selector(|| "join/verification/switch".to_owned()),
+            )
+            .when(!settable, |row| row.opacity(look::PREPARING))
+            .when(settable, |row| {
+                row.on_press(cx.listener(move |this, _, _, cx| {
+                    this.shared.session.update(cx, |session, cx| {
+                        session.set_join_verification(!verified, cx)
+                    });
+                }))
+            });
         top = top.child(detent(verification)).child(connect.w_full());
         if busy && !switching {
             top = top.child(
@@ -523,11 +548,8 @@ impl Join {
                 ),
             );
         }
-        let mut body = div()
-            .id("join")
+        let mut body = look::scrolls("join", t.says("Join a network", "네트워크 참여"), palette)
             .flex_grow(1.)
-            .min_h_0()
-            .overflow_y_scroll()
             .track_scroll(&self.scroll)
             .child(top);
         let networks = match switching {
@@ -543,8 +565,9 @@ impl Join {
                     .pb(px(4.))
                     .px(px(look::GUTTER))
                     .child(
-                        look::text(look::CAPTION, FontWeight::MEDIUM, palette.muted())
-                            .child(t.says("Recent", "최근")),
+                        palette
+                            .text(look::CAPTION, FontWeight::MEDIUM, palette.muted())
+                            .heads("join/recents", 2, t.says("Recent", "최근")),
                     ),
             );
         }
@@ -576,44 +599,42 @@ impl Join {
         } else {
             node.network.clone()
         };
-        let caption = has_address(&node.url).then(|| node.url.clone());
-        let tail = if node.url == current {
-            look::text(look::CAPTION, FontWeight::NORMAL, palette.muted())
-                .child(t.says("Current", "현재"))
-                .into_any_element()
-        } else {
-            let forgotten = node.url.clone();
-            div()
-                .id(SharedString::from(format!("join/forget/{at}")))
-                .control(
-                    Role::Button,
-                    t.says(
-                        format!("Forget {}", node.named()),
-                        format!("{} 잊기", node.named()),
-                    ),
-                )
-                .debug_selector(move || format!("join/forget/{at}"))
-                .size(px(look::HIT))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    svg()
-                        .path("icons/x.svg")
-                        .size(px(look::ICON_HIT))
-                        .text_color(palette.muted()),
-                )
-                .on_press(cx.listener(move |this, _, _, cx| {
-                    this.shared
-                        .session
-                        .update(cx, |session, cx| session.forget(&forgotten, cx));
-                }))
-                .into_any_element()
-        };
+        let title = Words::as_is(title);
+        let caption = has_address(&node.url).then(|| Words::as_is(node.url.clone()));
+        let current = (node.url == current).then(|| t.says("Current", "현재"));
+        let forgotten = node.url.clone();
+        let forget = div()
+            .id(SharedString::from(format!("join/forget/{at}")))
+            .control(
+                Role::Button,
+                t.says(
+                    format!("Forget {}", node.named()),
+                    format!("{} 잊기", node.named()),
+                ),
+            )
+            .debug_selector(move || format!("join/forget/{at}"))
+            .size(px(look::HIT))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(
+                svg()
+                    .path("icons/x.svg")
+                    .size(px(look::ICON_HIT))
+                    .text_color(palette.muted()),
+            )
+            .on_press(cx.listener(move |this, _, _, cx| {
+                this.shared
+                    .session
+                    .update(cx, |session, cx| session.forget(&forgotten, cx));
+            }));
+        let forget = a11y::keyboard(forget, palette.foreground());
+        let beside = Words::joined(caption.iter().chain(&current).cloned(), ". ");
         let pick = div()
             .id(SharedString::from(format!("join/recent/{at}")))
-            .control(Role::Button, Words::as_is(title.clone()))
+            .control(Role::Button, title.clone())
+            .aria_description(SharedString::from(beside))
             .debug_selector(move || format!("join/recent/{at}"))
             .flex_1()
             .min_w_0()
@@ -623,14 +644,7 @@ impl Join {
             .gap(px(look::gap::LG))
             .py(px(look::gap::XS))
             .pl(px(look::GUTTER))
-            .child(
-                div().w(px(24.)).flex().justify_center().child(
-                    svg()
-                        .path("icons/server.svg")
-                        .size(px(look::ICON_ROW))
-                        .text_color(palette.muted()),
-                ),
-            )
+            .child(row::lead("icons/server.svg", row::LEAD, palette.muted()))
             .child(
                 div()
                     .flex_1()
@@ -639,23 +653,29 @@ impl Join {
                     .flex_col()
                     .gap(px(1.))
                     .child(
-                        look::text(look::BODY, FontWeight::NORMAL, palette.foreground())
-                            .truncate()
+                        palette
+                            .line(look::BODY, FontWeight::NORMAL, palette.foreground())
                             .child(title),
                     )
                     .children(caption.map(|caption| {
-                        look::text(look::CAPTION, FontWeight::NORMAL, palette.muted())
+                        palette
+                            .line(look::CAPTION, FontWeight::NORMAL, palette.muted())
                             .font_family(ducktape_host::fonts::FAMILY_MONO)
-                            .truncate()
                             .child(caption)
                     })),
             )
+            .children(current.clone().map(|current| {
+                palette
+                    .text(look::CAPTION, FontWeight::NORMAL, palette.muted())
+                    .child(current)
+            }))
             .on_press(cx.listener(move |this, _, _, cx| {
                 let url = url.clone();
                 this.shared
                     .session
                     .update(cx, |session, cx| session.connect(url, cx));
             }));
+        let pick = a11y::keyboard(pick, palette.foreground());
         let row = div()
             .id(SharedString::from(format!("join/recent-row/{at}")))
             .min_h(px(look::ROW_TALL))
@@ -666,7 +686,7 @@ impl Join {
             .border_b_1()
             .border_color(palette.border())
             .child(pick)
-            .child(tail);
+            .children(current.is_none().then_some(forget));
         detent(row).into_any_element()
     }
 
@@ -700,7 +720,7 @@ impl Join {
             },
             plain,
             None,
-            creating,
+            Stands::while_busy(creating, busy),
             palette,
         );
         if !busy {
@@ -711,7 +731,7 @@ impl Join {
             t.says("Create with a passkey", "패스키로 만들기"),
             with_passkey,
             Some("icons/key-round.svg"),
-            passkey_waiting,
+            Stands::while_busy(passkey_waiting, busy),
             palette,
         );
         if !busy {
@@ -731,10 +751,15 @@ impl Join {
                 .flex_col()
                 .gap(px(look::gap::SM))
                 .child(
-                    look::text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
-                        .id("join/passkey-waiting")
-                        .control(Role::Status, PASSKEY_WAITING.said(t))
-                        .child(PASSKEY_WAITING.said(t)),
+                    a11y::live(
+                        palette
+                            .text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
+                            .id("join/passkey-waiting"),
+                        Role::Status,
+                        Live::Polite,
+                        PASSKEY_WAITING.said(t),
+                    )
+                    .child(PASSKEY_WAITING.said(t)),
                 )
                 .child(
                     button(
@@ -748,17 +773,19 @@ impl Join {
                     .on_press(cx.listener(|this, _, _, cx| this.passkey_cancel(cx))),
                 )
         });
+        let create = t.says("Create an account", "계정 만들기");
         let form = div()
             .p(px(look::GUTTER))
             .flex()
             .flex_col()
             .gap(px(look::gap::LG))
             .child(
-                look::text(look::BIG_TITLE, FontWeight::MEDIUM, palette.foreground())
-                    .child(t.says("Create an account", "계정 만들기")),
+                palette.text(look::BIG_TITLE, FontWeight::MEDIUM, palette.foreground())
+                    .heads("join/title", 1, create.clone()),
             )
             .child(
-                look::text(look::SECONDARY, FontWeight::NORMAL, palette.muted()).child(
+                palette.text(look::SECONDARY, FontWeight::NORMAL, palette.muted()).says(
+                    "join/about",
                     t.says(
                         "Your key isn't linked to an account yet. An account gives you a name \
                          others see.",
@@ -767,21 +794,24 @@ impl Join {
                 ),
             )
             .child(
-                field(
-                    &self.name,
-                    Keyboard::default(),
-                    "join/name",
-                    t.says("Account name", "계정 이름"),
-                    false,
+                Field {
+                    input: &self.name,
+                    keys: Keyboard::default(),
+                    id: "join/name",
+                    label: t.says("Account name", "계정 이름"),
+                    placeholder: Some(NAME_IT.said(t)),
+                    mono: false,
                     focused,
-                    false,
-                    palette,
-                )
+                    required: true,
+                    private: false,
+                    under: Under::Nothing,
+                }
+                .drawn(palette, cx)
                 .child(TextInput::element(&self.name_keys)),
             )
             .children(problem.map(|problem| notice("join/problem", problem, palette)))
             .children(passkey_first.then(|| {
-                look::text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
+                palette.text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
                     .id("join/key-may-go")
                     .control(Role::Note, KEY_MAY_GO.said(t))
                     .child(KEY_MAY_GO.said(t))
@@ -790,52 +820,26 @@ impl Join {
             .children(waiting);
         let use_a_passkey = passkeys.then(|| {
             let title = t.says("Use a passkey", "패스키 사용");
-            account::row(
-                "join/passkey",
-                "icons/key-round.svg",
-                title.clone(),
-                None,
-                palette,
-            )
-            .control(Role::Button, title)
-            .active(|style| style.opacity(look::PRESSED))
-            .child(
-                svg()
-                    .path("icons/chevron-right.svg")
-                    .size(px(look::ICON_ROW))
-                    .flex_none()
-                    .text_color(palette.faint()),
-            )
-            .on_press(cx.listener(|this, _, _, cx| this.passkey_sign_in(cx)))
+            Row::new("join/passkey", "icons/key-round.svg", title, palette)
+                .opens()
+                .on_press(cx.listener(|this, _, _, cx| this.passkey_sign_in(cx)))
         });
         let from_another = t.says(
             "Add this phone from another device",
             "다른 기기에서 이 휴대폰 추가",
         );
-        let add = account::row(
+        let add = Row::new(
             "join/add-phone",
             "icons/smartphone.svg",
-            from_another.clone(),
-            None,
+            from_another,
             palette,
         )
-        .control(Role::Button, from_another)
-        .active(|style| style.opacity(look::PRESSED))
-        .child(
-            svg()
-                .path("icons/chevron-right.svg")
-                .size(px(look::ICON_ROW))
-                .flex_none()
-                .text_color(palette.faint()),
-        )
+        .opens()
         .on_press(cx.listener(|this, _, _, cx| this.add_phone(cx)));
-        let body = div()
-            .id("join/account")
+        let body = look::scrolls("join/account", create.clone(), palette)
             .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
             .child(form)
-            .child(about::section(joining, None, palette))
+            .child(about::section("join/joining", joining, None, palette))
             .child(add)
             .children(use_a_passkey);
         #[cfg(feature = "recovery")]
@@ -884,7 +888,7 @@ impl Join {
             .match_indices(*ADD_A_DEVICE.of(t))
             .map(|(at, named)| (at..at + named.len(), bold))
             .collect();
-        let words = StyledText::new(said).with_highlights(named);
+        let words = StyledText::new(said.clone()).with_highlights(named);
         let copy = code.clone().filter(|_| !ended).map(|code| {
             button(
                 "join/copy",
@@ -894,11 +898,49 @@ impl Join {
                 false,
                 palette,
             )
-            .on_press(move |_, _, cx| {
-                cx.write_to_clipboard(ClipboardItem::new_string(code.clone()))
+            .on_press({
+                let toast = self.shared.toast.clone();
+                move |_, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(code.clone()));
+                    let copied = phrase("Copied", "복사됨");
+                    toast.update(cx, |toast, cx| toast.done(copied, cx));
+                }
             })
         });
-        let code = code.unwrap_or_else(|| "…".to_owned());
+        let code = match code {
+            Some(code) => palette
+                .text(look::DISPLAY, FontWeight::MEDIUM, palette.foreground())
+                .id("join/code")
+                .label(Words::as_is(code.clone()))
+                .aria_description(look::spelled(&code))
+                .font_family(ducktape_host::fonts::FAMILY_MONO)
+                .child(code),
+            None => palette
+                .text(look::DISPLAY, FontWeight::MEDIUM, palette.foreground())
+                .id("join/no-code")
+                .font_family(ducktape_host::fonts::FAMILY_MONO)
+                .child("…"),
+        };
+        let fingerprint_named = t.says("Key fingerprint", "키 지문");
+        let fingerprint = div()
+            .id("join/fingerprint")
+            .label(Words::joined(
+                [fingerprint_named.clone(), Words::as_is(fingerprint.clone())],
+                ". ",
+            ))
+            .aria_description(look::spelled(&fingerprint))
+            .map(|row| look::apart(row, palette))
+            .child(
+                palette
+                    .text(look::CAPTION, FontWeight::NORMAL, palette.muted())
+                    .child(fingerprint_named),
+            )
+            .child(
+                palette
+                    .text(look::BODY, FontWeight::NORMAL, palette.foreground())
+                    .font_family(ducktape_host::fonts::FAMILY_MONO)
+                    .child(fingerprint),
+            );
         let mut boxed = div()
             .flex()
             .flex_col()
@@ -907,60 +949,47 @@ impl Join {
             .border_1()
             .border_color(palette.border_strong())
             .child(
-                look::text(look::EYEBROW, FontWeight::MEDIUM, palette.muted())
+                palette
+                    .text(look::EYEBROW, FontWeight::MEDIUM, palette.muted())
                     .font_family(ducktape_host::fonts::FAMILY_MONO)
-                    .child(t.says("THIS PHONE’S CODE", "이 휴대폰의 코드")),
+                    .says(
+                        "join/code/title",
+                        t.says("THIS PHONE’S CODE", "이 휴대폰의 코드"),
+                    ),
             )
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(look::gap::SM))
-                    .child(
-                        look::text(look::DISPLAY, FontWeight::MEDIUM, palette.foreground())
-                            .id("join/code")
-                            .control(Role::Label, Words::as_is(code.clone()))
-                            .font_family(ducktape_host::fonts::FAMILY_MONO)
-                            .child(code),
-                    )
-                    .children(copy),
+                look::apart(div(), palette)
+                    .child(code)
+                    .children(copy.map(|copy| div().flex().child(copy))),
             )
             .child(div().h(px(1.)).bg(palette.border()))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        look::text(look::CAPTION, FontWeight::NORMAL, palette.muted())
-                            .child(t.says("Key fingerprint", "키 지문")),
-                    )
-                    .child(
-                        look::text(look::BODY, FontWeight::NORMAL, palette.foreground())
-                            .font_family(ducktape_host::fonts::FAMILY_MONO)
-                            .child(fingerprint),
-                    ),
-            );
+            .child(fingerprint);
         if ended {
             boxed = boxed.opacity(0.5);
         }
+        let title = t.says(
+            "Approve this phone from another device",
+            "다른 기기에서 이 휴대폰 승인",
+        );
         let mut body = div()
-            .flex_1()
-            .min_h_0()
+            .flex_grow(1.)
+            .flex_shrink_0()
             .flex()
             .flex_col()
             .gap(px(look::gap::LG))
             .p(px(look::GUTTER))
             .child(
-                look::text(look::BIG_TITLE, FontWeight::MEDIUM, palette.foreground()).child(
-                    t.says(
-                        "Approve this phone from another device",
-                        "다른 기기에서 이 휴대폰 승인",
-                    ),
-                ),
+                palette
+                    .text(look::BIG_TITLE, FontWeight::MEDIUM, palette.foreground())
+                    .heads("join/title", 1, title.clone()),
             )
-            .child(look::text(look::SECONDARY, FontWeight::NORMAL, palette.muted()).child(words))
+            .child(
+                palette
+                    .text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
+                    .id("join/how")
+                    .label(said)
+                    .child(words),
+            )
             .child(boxed)
             .children(told.map(|told| notice("join/failure", told, palette)));
         let again = cx.listener(|this, _, _, cx| this.new_code(cx));
@@ -985,8 +1014,15 @@ impl Join {
                         .gap(px(look::gap::SM))
                         .child(loading_circle(px(16.), palette.muted()))
                         .child(
-                            look::text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
-                                .child(waiting),
+                            a11y::live(
+                                palette
+                                    .text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
+                                    .id("join/waiting"),
+                                Role::Status,
+                                Live::Polite,
+                                waiting.clone(),
+                            )
+                            .child(waiting),
                         ),
                 )
                 .child(div().flex_1())
@@ -1011,7 +1047,13 @@ impl Join {
             .flex()
             .flex_col()
             .child(header)
-            .child(body)
+            .child(
+                look::scrolls("join/coming", title, palette)
+                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .child(body),
+            )
     }
 }
 
@@ -1033,6 +1075,7 @@ impl Render for Join {
 }
 
 fn header(session: &SessionState, palette: Palette, cx: &Context<Join>) -> Div {
+    let palette = palette.in_a_bar();
     let back = cx.listener(|this, _, _, cx| this.back(cx));
     look::header("back", back, palette, Tongue::of(cx)).child(
         div()
@@ -1042,120 +1085,32 @@ fn header(session: &SessionState, palette: Palette, cx: &Context<Join>) -> Div {
             .flex()
             .flex_col()
             .child(
-                look::text(look::TITLE, FontWeight::MEDIUM, palette.foreground())
-                    .truncate()
-                    .child(session.network.clone()),
+                palette
+                    .line(look::TITLE, FontWeight::MEDIUM, palette.foreground())
+                    .says("join/network", Words::as_is(session.network.clone())),
             )
             .children(has_address(&session.connected_rpc).then(|| {
-                look::text(look::CAPTION, FontWeight::NORMAL, palette.muted())
-                    .truncate()
-                    .child(host_of(&session.connected_rpc).to_owned())
+                palette
+                    .line(look::CAPTION, FontWeight::NORMAL, palette.muted())
+                    .says(
+                        "join/network/host",
+                        Words::as_is(host_of(&session.connected_rpc).to_owned()),
+                    )
             })),
     )
 }
 
-#[allow(clippy::too_many_arguments, reason = "one field, every join step")]
-pub(super) fn field(
-    input: &Entity<InputState>,
-    keys: Keyboard,
-    id: &'static str,
-    label: Words,
-    mono: bool,
-    focused: bool,
-    problem: bool,
-    palette: Palette,
-) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .child(
-            look::text(look::CAPTION, FontWeight::NORMAL, palette.muted())
-                .mb(px(look::gap::XS))
-                .child(label.clone()),
-        )
-        .child(field_box(
-            input, keys, id, label, mono, focused, problem, palette,
-        ))
-}
-
-#[allow(clippy::too_many_arguments, reason = "one box, every field")]
-#[cfg_attr(
-    not(target_arch = "wasm32"),
-    expect(
-        clippy::disallowed_methods,
-        reason = "a field is typed in: a press puts its caret, as in a view's field"
-    )
-)]
-pub(super) fn field_box(
-    input: &Entity<InputState>,
-    keys: Keyboard,
-    id: &'static str,
-    label: Words,
-    mono: bool,
-    focused: bool,
-    problem: bool,
-    palette: Palette,
-) -> Stateful<Div> {
-    let (edge, thick) = match (problem, focused) {
-        (true, _) => (palette.danger(), 2.),
-        (false, true) => (palette.foreground(), 2.),
-        (false, false) => (palette.border_strong(), 1.),
-    };
-    let (face, role) = match mono {
-        true => (ducktape_host::fonts::FAMILY_MONO, look::SECONDARY),
-        false => (ducktape_host::fonts::FAMILY_UI, look::BODY),
-    };
-    let focus = input.clone();
-    div()
-        .id(id)
-        .debug_selector(move || id.to_owned())
-        .control(Role::Group, label)
-        .min_h(px(look::CONTROL))
-        .flex()
-        .items_center()
-        .px(px(look::gap::LG - (thick - 1.)))
-        .border(px(thick))
-        .border_color(edge)
-        .bg(palette.background())
-        .on_click(move |_, window, cx| {
-            if focus.read(cx).focus_handle(cx).is_focused(window) {
-                keyboard(window, Some(keys));
-            } else {
-                focus.update(cx, |input, cx| input.focus(window, cx));
-            }
-        })
-        .child(
-            Input::new(input)
-                .appearance(false)
-                .font_family(face)
-                .text_size(px(role.size()))
-                .py_0()
-                .px_0(),
-        )
-}
-
-fn under(problem: Option<Words>, palette: Palette, t: Tongue) -> Div {
-    match problem {
-        Some(problem) => {
-            look::text(look::CAPTION, FontWeight::NORMAL, palette.danger()).child(problem)
-        }
-        None => look::text(look::CAPTION, FontWeight::NORMAL, palette.muted()).child(t.says(
-            "A domain, or a host and a port, with http:// or https:// in front if you like.",
-            "도메인, 또는 호스트와 포트를 적으세요. 앞에 http://나 https://를 붙여도 됩니다.",
-        )),
-    }
-    .mt(px(look::gap::XS))
-}
-
 pub(super) fn notice(id: &'static str, said: Words, palette: Palette) -> Stateful<Div> {
-    div()
-        .id(id)
-        .control(Role::Alert, said.clone())
+    a11y::live(div().id(id), Role::Alert, Live::Assertive, said.clone())
         .debug_selector(move || id.to_owned())
         .py(px(look::gap::MD))
         .px(px(look::GUTTER))
         .bg(palette.danger_soft())
-        .child(look::text(look::SECONDARY, FontWeight::NORMAL, palette.danger()).child(said))
+        .child(
+            palette
+                .text(look::SECONDARY, FontWeight::NORMAL, palette.danger())
+                .child(said),
+        )
 }
 
 pub(super) enum Kind {
@@ -1166,15 +1121,52 @@ pub(super) enum Kind {
     Quiet,
 }
 
+/// Whether a button takes a press.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Stands {
+    Ready,
+    /// What it started goes on; its label says so, and is announced.
+    Busy,
+    /// Something else goes on, which it waits for.
+    Off,
+}
+
+impl Stands {
+    /// How a button stands while its page is `busy`, `itself` what the page is busy with.
+    fn while_busy(itself: bool, busy: bool) -> Self {
+        match (itself, busy) {
+            (true, _) => Self::Busy,
+            (false, true) => Self::Off,
+            (false, false) => Self::Ready,
+        }
+    }
+}
+
+impl From<bool> for Stands {
+    fn from(busy: bool) -> Self {
+        match busy {
+            true => Self::Busy,
+            false => Self::Ready,
+        }
+    }
+}
+
+/// A button called `label`, whose press the caller gives while it stands ready. It is pressed in
+/// 44 however low it is drawn, and wears the focus ring over its own ground.
 pub(super) fn button(
     id: &'static str,
     label: Words,
     kind: Kind,
     icon: Option<&'static str>,
-    busy: bool,
+    stands: impl Into<Stands>,
     palette: Palette,
 ) -> gpui_kit::Stateful<Div> {
-    let wide = matches!(kind, Kind::Primary | Kind::Secondary | Kind::Danger);
+    let stands = stands.into();
+    let ring = match kind {
+        Kind::Primary => palette.primary_foreground(),
+        Kind::Danger => palette.background(),
+        Kind::Secondary | Kind::Small | Kind::Quiet => palette.foreground(),
+    };
     let (height, role, weight, tone, ground, edge) = match kind {
         Kind::Primary => (
             look::CONTROL,
@@ -1217,42 +1209,56 @@ pub(super) fn button(
             None,
         ),
     };
-    let mut drawn = div()
-        .h(px(height))
-        .px(px(if height < look::CONTROL {
-            look::gap::LG
-        } else {
-            look::gap::BLOCK
-        }))
-        .flex()
-        .items_center()
-        .justify_center()
-        .gap(px(look::gap::SM));
-    let glyph = if height < look::CONTROL { 16. } else { 18. };
-    if busy {
-        drawn = drawn.child(loading_circle(px(glyph), tone));
-    } else if let Some(icon) = icon {
-        drawn = drawn.child(svg().path(icon).size(px(glyph)).text_color(tone));
-    }
-    drawn = drawn.child(look::text(role, weight, tone).child(label.clone()));
-    if wide {
-        drawn = drawn.flex_1();
-    }
-    if let Some(ground) = ground {
-        drawn = drawn.bg(ground);
-    }
-    if let Some(edge) = edge {
-        drawn = drawn.border_1().border_color(edge);
-    }
-    div()
+    let low = height < look::CONTROL;
+    let glyph = if low { 16. } else { 18. };
+    let lead = match (stands, icon) {
+        (Stands::Busy, _) => Some(loading_circle(px(glyph), tone).into_any_element()),
+        (Stands::Ready | Stands::Off, icon) => icon.map(|icon| {
+            let icon = svg().path(icon).size(px(glyph)).text_color(tone);
+            icon.into_any_element()
+        }),
+    };
+    let faced = |face: Div| {
+        face.min_h(px(height))
+            .py(px(look::gap::XXS))
+            .px(px(if low { look::gap::LG } else { look::gap::BLOCK }))
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap(px(look::gap::SM))
+            .children(lead)
+            .child(
+                palette
+                    .text(role, weight, tone)
+                    .min_w_0()
+                    .text_center()
+                    .child(label.clone()),
+            )
+            .when_some(ground, |face, ground| face.bg(ground))
+            .when_some(edge, |face, edge| face.border_1().border_color(edge))
+    };
+    let button = match low {
+        true => div()
+            .min_h(px(look::HIT))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(faced(div())),
+        false => faced(div()),
+    };
+    let button = button
         .id(id)
         .control(Role::Button, label)
-        .debug_selector(move || id.to_owned())
-        .min_h(px(look::HIT))
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(drawn)
+        .debug_selector(move || id.to_owned());
+    match stands {
+        Stands::Ready => a11y::keyboard(button, ring),
+        Stands::Busy => Patch::default()
+            .busy()
+            .disabled()
+            .live(Live::Polite)
+            .on(a11y::keyboard(button, ring)),
+        Stands::Off => Patch::default().disabled().on(button),
+    }
 }
 
 fn url_keyboard() -> Keyboard {
@@ -1282,6 +1288,7 @@ pub(super) fn keyboard(window: &mut Window, want: Option<Keyboard>) {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+    use crate::shell::tests::phone_window;
     use ducktape_host::session::tests::joining;
     use gpui_kit::{Modifiers, TestAppContext, VisualTestContext};
     use noded_client::join::Unjoined;
@@ -1329,7 +1336,7 @@ pub(super) mod tests {
         cx.executor().allow_parking();
         cx.update(gpui_kit::init);
         let shared = cx.update(|cx| Shared::for_test(Default::default(), Default::default(), cx));
-        let (join, cx) = cx.add_window_view(|window, cx| Join::new(shared.clone(), window, cx));
+        let (join, cx) = phone_window(cx, |window, cx| Join::new(shared.clone(), window, cx));
         let (answers, _) = source(|_| Ok(status(1)));
         shared.session.update(cx, |session, cx| {
             session.connect_through(ORIGIN.into(), answers, cx)
@@ -1352,7 +1359,7 @@ pub(super) mod tests {
         cx.executor().allow_parking();
         cx.update(gpui_kit::init);
         let shared = cx.update(|cx| Shared::for_test(Default::default(), Default::default(), cx));
-        let (join, cx) = cx.add_window_view(|window, cx| Join::new(shared.clone(), window, cx));
+        let (join, cx) = phone_window(cx, |window, cx| Join::new(shared.clone(), window, cx));
         cx.run_until_parked();
         let focused = cx.update(|window, cx| {
             let node = join.read(cx).node.read(cx);
@@ -1410,7 +1417,7 @@ pub(super) mod tests {
         cx.executor().allow_parking();
         cx.update(gpui_kit::init);
         let shared = cx.update(|cx| Shared::for_test(Default::default(), Default::default(), cx));
-        let (_join, cx) = cx.add_window_view(|window, cx| Join::new(shared.clone(), window, cx));
+        let (_join, cx) = phone_window(cx, |window, cx| Join::new(shared.clone(), window, cx));
         cx.simulate_resize(gpui_kit::size(px(402.), px(874.)));
         cx.run_until_parked();
         let switch = cx
@@ -1443,7 +1450,7 @@ pub(super) mod tests {
         });
         let known = ducktape_host::session::KnownState::reached(recent.collect());
         cx.update(|cx| shared.known.update(cx, |it, cx| it.seed(known, cx)));
-        let (_join, cx) = cx.add_window_view(|window, cx| Join::new(shared.clone(), window, cx));
+        let (_join, cx) = phone_window(cx, |window, cx| Join::new(shared.clone(), window, cx));
         cx.simulate_resize(gpui_kit::size(px(402.), px(300.)));
         cx.run_until_parked();
         let finger = |phase: TouchPhase, y: f32, cx: &mut VisualTestContext| {
@@ -1469,6 +1476,9 @@ pub(super) mod tests {
         let played = haptics_played_for_test();
         assert!(played.len() > 2, "{played:?}");
         assert!(played.iter().all(|haptic| *haptic == Haptic::Tick));
+        let every_row_in_sight = gpui_kit::size(px(402.), px(4000.));
+        cx.simulate_resize(every_row_in_sight);
+        cx.run_until_parked();
         touch_first_for_test(false);
     }
 
@@ -1581,6 +1591,11 @@ pub(super) mod tests {
         });
         cx.run_until_parked();
         assert_eq!(drawn(cx), [true, true, true], "the wait went on unsaid");
+        press(cx, "join/copy");
+        let copied = shared
+            .toast
+            .read_with(cx, |toast, _| toast.passing().clone());
+        assert_eq!(*copied.of(Tongue::English), "Copied", "a copy says nothing");
 
         join.update(cx, |join, cx| join.back(cx));
         cx.run_until_parked();

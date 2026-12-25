@@ -6,15 +6,15 @@
 //! pushed over the stack: the header's back arrow (or Back) leaves it, its
 //! link icon copies the program's link.
 
-use super::look::{self, Palette};
-use super::{Root, home};
-use ducktape_host::a11y::Control as _;
+use super::look::{self, Labelled as _, Palette, Spoken as _};
+use super::{Root, home, join};
 use ducktape_host::haptics::Pressed as _;
 use ducktape_host::locale::{Tongue, Words};
 use ducktape_host::runtime::{Listing, RailRow};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Context, Div, FontWeight, InteractiveElement as _, ParentElement as _, Role,
-    StatefulInteractiveElement as _, Styled as _, div, px, svg,
+    Context, Div, FontWeight, InteractiveElement as _, ParentElement as _, SharedString, Stateful,
+    Styled as _, div, px,
 };
 
 /// The page of `row`'s program, its manifest `listing` once its seat has
@@ -31,23 +31,13 @@ pub fn page(
     let back = cx.listener(|root, _, _, cx| root.pop_page(cx));
     let header = look::header("about/back", back, palette, t)
         .justify_between()
-        .child(
-            div()
-                .id("about/copy-link")
-                .control(Role::Button, t.says("Copy link", "링크 복사"))
-                .size(px(look::HIT))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    svg()
-                        .path("icons/link.svg")
-                        .size(px(look::ICON_HIT))
-                        .text_color(palette.foreground()),
-                )
-                .on_press(cx.listener(move |root, _, _, cx| root.copy_link(program, cx))),
-        );
+        .child(look::hit(
+            "about/copy-link",
+            t.says("Copy link", "링크 복사"),
+            "icons/link.svg",
+            cx.listener(move |root, _, _, cx| root.copy_link(program, cx)),
+            palette,
+        ));
     let description = listing
         .as_ref()
         .map(|listing| listing.description.clone())
@@ -59,12 +49,15 @@ pub fn page(
         .flex_col()
         .gap(px(look::gap::XXS))
         .child(
-            look::text(look::HEADING, FontWeight::MEDIUM, palette.foreground())
-                .child(home::name_of(row)),
+            palette
+                .text(look::HEADING, FontWeight::MEDIUM, palette.foreground())
+                .heads("about/title", 1, Words::as_is(home::name_of(row))),
         );
     if !description.is_empty() {
         words = words.child(
-            look::text(look::SECONDARY, FontWeight::NORMAL, palette.muted()).child(description),
+            palette
+                .text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
+                .says("about/description", Words::as_is(description)),
         );
     }
     let hero = div()
@@ -74,29 +67,22 @@ pub fn page(
         .p(px(look::GUTTER))
         .child(home::glyph(row, 56., 28., palette))
         .child(words);
-    let open = div()
-        .id("about/open")
-        .control(Role::Button, t.says("Open", "열기"))
-        .mx(px(look::GUTTER))
-        .mb(px(look::GUTTER))
-        .h(px(look::CONTROL))
-        .flex()
-        .items_center()
-        .justify_center()
-        .bg(palette.primary())
-        .child(
-            look::text(look::BODY, FontWeight::MEDIUM, palette.primary_foreground())
-                .child(t.says("Open", "열기")),
-        )
-        .on_press(cx.listener(move |root, _, _, cx| {
-            root.pop_page(cx);
-            root.open(program, cx);
-        }));
-    let mut body = div()
-        .id("about")
+    let open = join::button(
+        "about/open",
+        t.says("Open", "열기"),
+        join::Kind::Primary,
+        None,
+        join::Stands::Ready,
+        palette,
+    )
+    .mx(px(look::GUTTER))
+    .mb(px(look::GUTTER))
+    .on_press(cx.listener(move |root, _, _, cx| {
+        root.pop_page(cx);
+        root.open(program, cx);
+    }));
+    let mut body = look::scrolls("about", Words::as_is(home::name_of(row)), palette)
         .flex_1()
-        .min_h_0()
-        .overflow_y_scroll()
         .pb(ends_above)
         .child(hero)
         .child(open)
@@ -109,6 +95,7 @@ pub fn page(
         };
         body = body
             .child(section(
+                "about/capabilities",
                 t.says("Capabilities", "권한"),
                 Some(counted),
                 palette,
@@ -116,6 +103,7 @@ pub fn page(
             .children(listing.capabilities.iter().map(|capability| {
                 let allows = capability.allows();
                 fact(
+                    format!("about/capability/{}", capability.as_str()),
                     Words::as_is(capability.as_str()),
                     t.says(allows.english, allows.korean),
                     false,
@@ -123,8 +111,14 @@ pub fn page(
                 )
             }));
         body = body
-            .child(section(t.says("About", "정보"), None, palette))
+            .child(section(
+                "about/facts",
+                t.says("About", "정보"),
+                None,
+                palette,
+            ))
             .child(fact(
+                "about/min-width".to_owned(),
                 t.says("Min width", "최소 너비"),
                 Words::as_is(format!("{} px", listing.min_width)),
                 false,
@@ -140,7 +134,18 @@ pub fn page(
         .child(body)
 }
 
-pub(super) fn section(label: Words, count: Option<Words>, palette: Palette) -> Div {
+/// The heading of a part of a page, `id` its element's, and how many are in it.
+pub(super) fn section(
+    id: &'static str,
+    label: Words,
+    count: Option<Words>,
+    palette: Palette,
+) -> Div {
+    let counted = count.map(|count| {
+        palette
+            .text(look::CAPTION, FontWeight::NORMAL, palette.muted())
+            .says(SharedString::from(format!("{id}/count")), count)
+    });
     div()
         .min_h(px(40.))
         .flex()
@@ -149,31 +154,40 @@ pub(super) fn section(label: Words, count: Option<Words>, palette: Palette) -> D
         .pt(px(look::gap::LG))
         .pb(px(look::gap::XXS))
         .px(px(look::GUTTER))
-        .child(look::text(look::CAPTION, FontWeight::MEDIUM, palette.muted()).child(label))
-        .children(count.map(|count| {
-            look::text(look::CAPTION, FontWeight::NORMAL, palette.muted()).child(count)
-        }))
+        .child(
+            palette
+                .text(look::CAPTION, FontWeight::MEDIUM, palette.muted())
+                .min_w_0()
+                .heads(id, 2, label),
+        )
+        .children(counted)
 }
 
-fn fact(label: Words, value: Words, mono: bool, palette: Palette) -> Div {
-    let mut shown = look::text(look::SMALL, FontWeight::NORMAL, palette.foreground())
+fn fact(id: String, label: Words, value: Words, mono: bool, palette: Palette) -> Stateful<Div> {
+    let mut shown = palette
+        .text(look::SMALL, FontWeight::NORMAL, palette.foreground())
         .flex_1()
         .min_w_0();
     if mono {
         shown = shown.font_family(ducktape_host::fonts::FAMILY_MONO);
     }
     div()
+        .id(SharedString::from(id))
+        .label(Words::joined([label.clone(), value.clone()], ". "))
         .min_h(px(look::CONTROL))
         .flex()
-        .items_start()
-        .gap(px(look::gap::LG))
+        .map(|fact| match palette.stacked() {
+            true => fact.flex_col().gap(px(look::gap::XXS)),
+            false => fact.items_start().gap(px(look::gap::LG)),
+        })
         .py(px(look::gap::MD))
         .px(px(look::GUTTER))
         .border_b_1()
         .border_color(palette.border())
         .child(
-            look::text(look::SMALL, FontWeight::NORMAL, palette.muted())
-                .w(px(96.))
+            palette
+                .text(look::SMALL, FontWeight::NORMAL, palette.muted())
+                .when(!palette.stacked(), |label| label.w(px(96.)))
                 .flex_none()
                 .child(label),
         )

@@ -7,9 +7,9 @@
 //! `min_width` (the narrowest pointer window): never widened, scrolled or
 //! zoomed for it (the seat sends it the body as it is under touch).
 
-use super::look::{self, Palette};
+use super::look::{self, Palette, Spoken as _};
 use super::{Root, home};
-use ducktape_host::locale::Tongue;
+use ducktape_host::locale::{Tongue, Words};
 use ducktape_host::render::{Risen, RowEnd, RowEnds};
 use ducktape_host::runtime::{RailRow, Seat};
 use gpui_kit::{
@@ -85,13 +85,14 @@ pub fn holds_the_controls(seat: &Entity<Seat>, cx: &App) -> bool {
 
 /// The shell's own title row, over what has none: a view that marks none (a web page, a game), a
 /// view on its way or failed.
-pub fn title_row(name: String, ends: &RowEnds, palette: Palette, cx: &App) -> Div {
-    let name = look::text(look::HEADING, FontWeight::MEDIUM, palette.foreground())
+pub fn title_row(name: Words, ends: &RowEnds, palette: Palette, cx: &App) -> Div {
+    let name = palette
+        .in_a_bar()
+        .line(look::HEADING, FontWeight::MEDIUM, palette.foreground())
         .flex_1()
         .min_w_0()
         .px(px(look::gap::SM))
-        .truncate()
-        .child(name);
+        .heads("title-row/name", 1, name);
     look::bar(palette)
         .child(ends(RowEnd::Back, cx))
         .child(name)

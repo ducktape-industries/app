@@ -471,7 +471,7 @@ pub(super) struct Consumer {
 }
 
 impl ViewTree {
-    fn holds_the_keyboard(
+    pub(super) fn holds_the_keyboard(
         &self,
         path: Option<&AuthoredPath>,
         own: Option<u64>,

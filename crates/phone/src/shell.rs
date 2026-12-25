@@ -35,9 +35,11 @@
 mod about;
 mod account;
 mod approve;
+mod covers;
 mod debug;
 mod direct;
 mod drawn;
+mod field;
 mod group;
 mod home;
 mod join;
@@ -46,6 +48,7 @@ mod network;
 mod networks;
 mod notice;
 mod notifications;
+mod row;
 mod running;
 #[cfg_attr(target_arch = "wasm32", path = "shell/scan/web.rs")]
 mod scan;
@@ -57,7 +60,7 @@ mod spent;
 pub mod stack;
 pub mod swipe;
 
-use ducktape_host::a11y::Control as _;
+use ducktape_host::a11y::{self, Control as _};
 use ducktape_host::backend::Appearance;
 use ducktape_host::contract::{Boot, KeyStorage, OsServices, Signal, SoftKeyboard};
 use ducktape_host::haptics::{self, Pressed as _};
@@ -84,6 +87,7 @@ use gpui_kit::{
     Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity,
     Window, WindowOptions, div, px,
 };
+use look::Spoken as _;
 use sheet::Sheet;
 use stack::{Popped, Stack, Tab};
 use std::cell::Cell;
@@ -163,6 +167,7 @@ pub fn started(
     ducktape_host::session::Shared,
     ducktape_host::contract::Inbound,
 ) {
+    covers::bind(cx);
     let boot = Boot {
         os,
         runner,
@@ -738,6 +743,23 @@ impl Page {
     }
 }
 
+/// How a page is drawn while another slides over it or off it. A stop kept past its page (the bar's,
+/// the network's name) is the one on screen's alone: two of it in a frame, and the keys are nowhere.
+#[derive(Clone, Copy)]
+enum Layer {
+    OnScreen,
+    Going,
+}
+
+impl Layer {
+    fn stop(self, kept: &gpui_kit::FocusHandle, cx: &App) -> gpui_kit::FocusHandle {
+        match self {
+            Layer::OnScreen => kept.clone(),
+            Layer::Going => cx.focus_handle(),
+        }
+    }
+}
+
 /// The stack moving from the screen it `left`: pushed over it, or popped
 /// off it (`pop`), as `slide` moves the two.
 #[derive(Clone, Copy, Debug)]
@@ -867,6 +889,11 @@ pub struct Root {
     /// The tabs' swipe, under the finger or settling.
     paging: Option<Paging>,
     network_keys: networks::Keys,
+    covers: covers::Covers,
+    /// The one Tab stop of the tab bar, of a program's notices sheet and of each choice in Settings.
+    dock_stop: gpui_kit::FocusHandle,
+    notices_stop: gpui_kit::FocusHandle,
+    settings_stops: account::Stops,
     drawer: Option<networks::Drawer>,
     /// The view's tree whose page the swipe drags instead, until let go.
     swiped: Option<WeakEntity<ViewTree>>,
@@ -984,6 +1011,7 @@ impl Root {
                 ducktape_host::contract::os().soft_keyboard(window, SoftKeyboard::Hide);
                 cx.notify();
             }),
+            cx.on_focus_lost(window, Self::keys_lost),
             // in front only while the window is
             cx.observe_window_activation(window, |_, _, cx| cx.notify()),
             cx.observe_window_appearance(window, |root, window, cx| {
@@ -1054,6 +1082,10 @@ impl Root {
             swipe: None,
             paging: None,
             network_keys: networks::Keys::new(cx),
+            covers: covers::Covers::new(cx),
+            dock_stop: cx.focus_handle().tab_stop(true),
+            notices_stop: cx.focus_handle().tab_stop(true),
+            settings_stops: account::Stops::new(cx),
             drawer: None,
             swiped: None,
             width: 0.,
@@ -1108,6 +1140,14 @@ impl Root {
             stack.pick(tab, now);
             cx.notify();
         });
+    }
+
+    /// The tab bar turned to `tab`, or to the main view's place at `route`.
+    fn turn(&mut self, tab: Tab, route: Option<&str>, cx: &mut Context<Self>) {
+        match route {
+            Some(route) => self.pick_place(route, cx),
+            None => self.pick(tab, cx),
+        }
     }
 
     fn pick_place(&mut self, route: &str, cx: &mut Context<Self>) {
@@ -1862,6 +1902,9 @@ impl Root {
 
     fn goes_back(&mut self, cx: &mut Context<Self>) -> bool {
         self.paging = None;
+        if matches!(self.drawer, Some(networks::Drawer::Held { .. })) {
+            self.networks_let_go(false, cx);
+        }
         let swiped = self.swiped.take().and_then(|tree| tree.upgrade());
         let went = self.walk_back(cx);
         if let Some(tree) = swiped {
@@ -2454,6 +2497,7 @@ impl Root {
             self.paging = None;
         }
         self.networks_settled(cx);
+        self.keys_follow(frame.page, window, cx);
         let on_first = (frame.page).is_some_and(|page| self.at_first(page, cx));
         if on_first {
             self.focus_networks(window, cx);
@@ -2475,6 +2519,7 @@ impl Root {
         if let Some(frame) = self.frame.take() {
             self.framed(frame, window, cx);
         }
+        self.keys_stand(window, cx);
         self.tell_the_bars(cx);
         swipe::publish(self.swipe_shown(cx));
     }
@@ -2518,7 +2563,7 @@ impl Root {
         let (name, content): (Words, AnyElement) = match sheet {
             Sheet::Program(program) => (
                 t.says("More", "더 보기"),
-                self.program_sheet(program, palette, cx)?,
+                self.program_sheet(program, palette, cx),
             ),
             Sheet::Notifications(program) => (
                 t.says("Notifications", "알림"),
@@ -2553,7 +2598,10 @@ impl Root {
             Sheet::ForgetNetwork(network) => self.forget_sheet(network, palette, cx)?,
         };
         let close = Self::close_sheet;
-        Some(sheet::frame("sheet", name, content, at, close, palette, cx))
+        let hold = self.covers.sheet.clone();
+        let content = look::scrolls("sheet/content", name.clone(), palette).child(content);
+        let told = ("sheet", name);
+        Some(sheet::frame(told, content, at, (&hold, close), palette, cx))
     }
 
     /// The consent sheet for `ask`, its `words`: the
@@ -2579,9 +2627,13 @@ impl Root {
         let approve = answer.clone();
         let approved = move |cx: &mut App| approve(true, cx);
         let colors = ducktape_host::theme::palette(cx);
-        let body = consent::card(words, true, colors, t, approved, answer);
+        let letters = palette.letters().by();
+        let hand = consent::Hand::Finger { letters };
+        let body = consent::card(words, hand, colors, t, approved, answer);
         let refuse = Self::refuse_consent;
-        sheet::frame("consent", title, body, at, refuse, palette, cx)
+        let hold = self.covers.consent.clone();
+        let told = ("consent", title);
+        sheet::frame(told, body, at, (&hold, refuse), palette, cx)
     }
 
     /// The alert up (the shell boards' dialog, Expo `Alert` with one OK): a
@@ -2600,22 +2652,32 @@ impl Root {
         let agreed = t.says("OK", "확인");
         let ok = div()
             .id("alert/ok")
+            .debug_selector(|| "alert/ok".to_owned())
             .control(gpui_kit::Role::Button, agreed.clone())
-            .h(px(look::HIT))
+            .min_h(px(look::HIT))
+            .min_w(px(look::HIT))
             .px(px(look::gap::LG))
             .flex()
+            .justify_end()
             .items_center()
             .active(|style| style.opacity(look::PRESSED))
-            .child(look::text(look::BODY, FontWeight::MEDIUM, palette.foreground()).child(agreed))
+            .child(
+                palette
+                    .text(look::BODY, FontWeight::MEDIUM, palette.foreground())
+                    .child(agreed),
+            )
             .on_press(cx.listener(|root, _, _, cx| {
                 root.alert = None;
                 cx.notify();
             }));
+        let ok = a11y::keyboard(ok, palette.foreground());
         let card = div()
             .id("alert")
             .control(gpui_kit::Role::AlertDialog, title.clone())
+            .aria_description(SharedString::from(said.clone()))
             .occlude()
             .mx(px(24.))
+            .min_h_0()
             .flex()
             .flex_col()
             .pt(px(20.))
@@ -2625,13 +2687,22 @@ impl Root {
             .border_1()
             .border_color(palette.border_strong())
             .child(
-                look::text(look::TITLE, FontWeight::MEDIUM, palette.foreground())
-                    .mb(px(look::gap::SM))
-                    .child(title),
+                look::scrolls("alert/words", title.clone(), palette)
+                    .child(
+                        palette
+                            .text(look::TITLE, FontWeight::MEDIUM, palette.foreground())
+                            .mb(px(look::gap::SM))
+                            .heads("alert/title", 1, title),
+                    )
+                    .child(
+                        palette
+                            .text(look::SMALL, FontWeight::NORMAL, palette.muted())
+                            .says("alert/said", said),
+                    ),
             )
-            .child(look::text(look::SMALL, FontWeight::NORMAL, palette.muted()).child(said))
             .child(
                 div()
+                    .flex_none()
                     .mt(px(look::gap::BLOCK))
                     .flex()
                     .justify_end()
@@ -2655,20 +2726,24 @@ impl Root {
         if leaving {
             return scrim.child(going(card)).into_any_element();
         }
-        scrim
-            .occlude()
-            .child(ducktape_host::a11y::modal(card))
-            .into_any_element()
+        let hold = &self.covers.alert;
+        hold.over("alert/scrim".into(), scrim.occlude(), card)
     }
 
+    /// The menu of `program`, by its own name where the network lists it no longer: its page may
+    /// still be up, and its `···` opens this as ever.
     fn program_sheet(
         &mut self,
         program: &'static str,
         palette: look::Palette,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    ) -> AnyElement {
         let t = Tongue::of(cx);
-        let row = home::row_of(self.drawn.rows(cx), program)?;
+        let row = home::row_of(self.drawn.rows(cx), program);
+        let name = row
+            .as_ref()
+            .map_or_else(|| program.to_owned(), home::name_of);
+        let glyph = row.map(|row| home::glyph(&row, 40., look::ICON_SHEET, palette));
         let heading = self.drawn.heading(cx);
         let (chain, network) = (heading.chain.clone(), heading.network.clone());
         let head = sheet::head(palette).child(
@@ -2676,7 +2751,7 @@ impl Root {
                 .flex()
                 .items_center()
                 .gap(px(look::gap::LG))
-                .child(home::glyph(&row, 40., look::ICON_SHEET, palette))
+                .children(glyph)
                 .child(
                     div()
                         .flex_1()
@@ -2684,17 +2759,20 @@ impl Root {
                         .flex()
                         .flex_col()
                         .child(
-                            look::text(look::BODY, FontWeight::MEDIUM, palette.foreground())
-                                .truncate()
-                                .child(home::name_of(&row)),
+                            palette
+                                .line(look::BODY, FontWeight::MEDIUM, palette.foreground())
+                                .heads("sheet/title", 1, Words::as_is(name)),
                         )
                         .child(
-                            look::text(look::CAPTION, FontWeight::NORMAL, palette.muted())
-                                .truncate()
-                                .child(t.says(
-                                    format!("program · {network}"),
-                                    format!("프로그램 · {network}"),
-                                )),
+                            palette
+                                .line(look::CAPTION, FontWeight::NORMAL, palette.muted())
+                                .says(
+                                    "sheet/network",
+                                    t.says(
+                                        format!("program · {network}"),
+                                        format!("프로그램 · {network}"),
+                                    ),
+                                ),
                         ),
                 ),
         );
@@ -2748,7 +2826,7 @@ impl Root {
             palette,
         )
         .on_press(cx.listener(|root, _, _, cx| root.go_to(Tab::Home, cx)));
-        Some(menu.child(home).into_any_element())
+        menu.child(home).into_any_element()
     }
 
     /// The three words for a program's notices, the one in force checked
@@ -2765,38 +2843,67 @@ impl Root {
             .map_or_else(|| program.to_owned(), |row| home::name_of(&row));
         let notify = &self.shared.prefs.read(cx).get().notify;
         let now = notify.word(self.shared.notifications.read(cx).chain(), program);
+        let from = t.says(format!("Notifications from {name}"), format!("{name} 알림"));
         let head = sheet::head(palette).child(
-            look::text(look::BODY, FontWeight::MEDIUM, palette.foreground())
-                .child(t.says(format!("Notifications from {name}"), format!("{name} 알림"))),
+            palette
+                .text(look::BODY, FontWeight::MEDIUM, palette.foreground())
+                .heads("sheet/title", 1, from.clone()),
         );
-        let choices = Permission::ALL.into_iter().map(|permission| {
-            let is_picked = now == Some(permission);
-            let icon = is_picked.then_some("icons/check.svg");
-            let id = format!("sheet/notifications/{}", permission.word().to_lowercase());
-            let pick = cx.listener(move |root, _, _, cx| {
-                let shared = &root.shared;
-                ducktape_host::session::permission(
-                    &shared.notifications,
-                    &shared.prefs,
-                    program,
-                    permission,
-                    cx,
-                );
-                root.close_sheet(cx);
+        let picked = Permission::ALL.iter().position(|it| now == Some(*it));
+        let at = picked.unwrap_or_default();
+        let stop = self.notices_stop.clone();
+        let choices = Permission::ALL
+            .into_iter()
+            .enumerate()
+            .map(|(nth, permission)| {
+                let is_picked = picked == Some(nth);
+                let icon = is_picked.then_some("icons/check.svg");
+                let id = format!("sheet/notifications/{}", permission.word().to_lowercase());
+                let pick = cx.listener(move |root, _, _, cx| {
+                    root.permit(program, permission, cx);
+                    root.close_sheet(cx);
+                });
+                let choice =
+                    sheet::choice(id, icon, permission.said(t), is_picked, palette).on_press(pick);
+                a11y::roving_item(choice, (nth == at).then_some(&stop), palette.foreground())
             });
-            sheet::row(id, icon, permission.said(t), None, palette).on_press(pick)
-        });
+        let choices = div()
+            .id("sheet/notifications")
+            .control(gpui_kit::Role::RadioGroup, from)
+            .flex()
+            .flex_col()
+            .children(choices);
+        let this = cx.weak_entity();
+        let turn = move |to: usize, _: &mut Window, cx: &mut App| {
+            this.update(cx, |root, cx| root.permit(program, Permission::ALL[to], cx))
+                .unwrap_or_default();
+        };
+        let count = Permission::ALL.len();
+        let along = gpui_kit::accesskit::Orientation::Vertical;
+        let choices = a11y::roving(choices, &stop, along, [at, count], turn);
         div()
             .flex()
             .flex_col()
             .child(head)
-            .children(choices)
+            .child(choices)
             .into_any_element()
+    }
+
+    fn permit(&mut self, program: &'static str, permission: Permission, cx: &mut Context<Self>) {
+        let shared = &self.shared;
+        ducktape_host::session::permission(
+            &shared.notifications,
+            &shared.prefs,
+            program,
+            permission,
+            cx,
+        );
+        cx.notify();
     }
 
     fn layer(
         &mut self,
-        page: Page,
+        (page, drawn): (Page, Layer),
         edges: gpui_kit::Edges<gpui_kit::Pixels>,
         window: &Window,
         palette: look::Palette,
@@ -2851,7 +2958,7 @@ impl Root {
                 let held = drawn.is_some_and(|seat| running::holds_the_controls(&seat, cx));
                 let title = (!held).then(|| {
                     let name = row.map_or_else(|| program.to_owned(), |row| home::name_of(&row));
-                    running::title_row(name, &self.controls, palette, cx)
+                    running::title_row(Words::as_is(name), &self.controls, palette, cx)
                 });
                 let body = safe()
                     .flex()
@@ -2862,7 +2969,7 @@ impl Root {
                 layer.child(body)
             }
             Page::Root(tab) => {
-                let mut screen = self.tab_screen(tab, window, palette, cx);
+                let mut screen = self.tab_screen((tab, drawn), window, palette, cx);
                 // the tabs' swipe: the tab on screen `at` its share of the
                 // width to the right, the tab beside it next to it, the bar
                 // still under both
@@ -2879,7 +2986,7 @@ impl Root {
                             .child(screen)
                     };
                     let beside = beside.map(|beside| {
-                        let other = self.tab_screen(beside, window, palette, cx);
+                        let other = self.tab_screen((beside, Layer::Going), window, palette, cx);
                         going(slot(other, at - at.signum()).id(Page::Root(beside).layer()))
                     });
                     screen = div()
@@ -2897,7 +3004,8 @@ impl Root {
                     places: stack.places().to_vec(),
                     showing: stack.place().map(str::to_owned),
                 };
-                let bar = home::tab_bar(tab, dock, unread, edges.bottom, palette, cx);
+                let stop = drawn.stop(&self.dock_stop, cx);
+                let bar = home::tab_bar(tab, dock, unread, (edges.bottom, &stop), palette, cx);
                 let body = safe().flex().flex_col().child(screen).child(bar);
                 layer.child(body)
             }
@@ -2907,13 +3015,13 @@ impl Root {
     /// `tab`'s root screen, over the tab bar.
     fn tab_screen(
         &mut self,
-        tab: Tab,
+        (tab, drawn): (Tab, Layer),
         window: &Window,
         palette: look::Palette,
         cx: &mut Context<Self>,
     ) -> gpui_kit::Div {
         let shown = home::Shown {
-            network_title: self.network_keys.title.clone(),
+            network_title: drawn.stop(&self.network_keys.title, cx),
             landing: self.landing.clone(),
             heading: self.drawn.heading(cx).clone(),
             rows: self.drawn.rows(cx).to_vec(),
@@ -2983,6 +3091,7 @@ impl Root {
                     drawn: self.drawn.account(cx).clone(),
                     device_removed: self.device_removed,
                     ruler: self.text_ruler.clone(),
+                    stops: self.settings_stops.clone(),
                 };
                 account::tab(&self.shared, shown, storage, memory, palette, window, cx)
                     .child(TextInput::element(&self.view_memory_keys))
@@ -3036,19 +3145,28 @@ impl Render for Root {
             width,
             page: (!joining).then_some(page),
         });
-        let mut root = self.held.on(div()
+        let root = div()
             .size_full()
             .relative()
             .flex()
             .flex_col()
             .bg(palette.background())
-            .text_color(palette.foreground()));
+            .text_color(palette.foreground());
+        let mut root = self.held.on(self.hears_escape(root, cx));
         self.opening.take_if(|_| joining);
         if let Some((scan, _)) = &self.scan {
-            return root.child(scan.clone()).children(passing);
+            let over = div().id("scan/over").size_full();
+            let card = div()
+                .id("scan/card")
+                .control(gpui_kit::Role::Dialog, join::SCAN.said(Tongue::of(cx)))
+                .size_full()
+                .child(scan.clone());
+            let over = self.covers.scan.over("scan/over".into(), over, card);
+            return root.child(over).children(passing);
         }
         if joining {
             let join = div()
+                .id("joining")
                 .flex_1()
                 .min_h_0()
                 .flex()
@@ -3059,11 +3177,12 @@ impl Render for Root {
                 .pb(edges.bottom)
                 .child(self.join.clone());
             return root
-                .child(join)
+                .child(self.covers.ground(join))
                 .children(notice.map(|notice| notice.drawn))
                 .children(passing);
         }
-        let layer = self.layer(page, edges, window, palette, cx);
+        let layer = self.layer((page, Layer::OnScreen), edges, window, palette, cx);
+        let layer = self.covers.ground(layer);
         let networks_open = self.networks_drawn(page, width, window, cx);
         let layer = self.networks_shifted(layer, networks_open, width);
         // the stack moving: the page it left drawn too, and taking no press;
@@ -3089,7 +3208,7 @@ impl Render for Root {
         root = match moving {
             None => root.child(layer),
             Some((left, left_over, placed)) => {
-                let other = going(self.layer(left, edges, window, palette, cx));
+                let other = going(self.layer((left, Layer::Going), edges, window, palette, cx));
                 let (over, under) = match left_over {
                     true => (other, layer),
                     false => (layer, other),
@@ -3185,15 +3304,19 @@ mod tests {
     mod invites;
     mod korean;
     mod leaving;
+    mod letters;
     mod moved;
     mod network_drawer;
     mod network_page;
     mod notice;
     mod notifications;
     mod rising_title;
+    mod screens;
+    mod told;
     mod typing;
     mod whole_screen;
     use super::*;
+    use ducktape_host::ax::held;
     use ducktape_host::runtime::Roster;
     use ducktape_host::session::{Approving, Screen};
     use gpui_kit::test::TestWindowExt as _;
@@ -3246,24 +3369,101 @@ mod tests {
         cx.executor()
             .advance_clock(std::time::Duration::from_secs(1));
         frames(cx);
+        held::passing(cx);
+    }
+
+    /// Holds the phone's windows to `docs/ax.md` when `cx`'s test ends, save one whose page a finger
+    /// holds halfway, which is read where it lands.
+    fn hold(cx: &mut TestAppContext) {
+        held::at_the_end(cx, |window, cx| {
+            let base = window.downcast::<gpui_kit::base::Root>();
+            let base = base.and_then(|window| window.read(cx).ok());
+            let root = base.and_then(|base| base.view().clone().downcast::<Root>().ok());
+            let root = root.map(|root| root.read(cx));
+            let halfway = root.is_some_and(|root| root.swipe.is_some());
+            (!halfway).then(|| held::Told {
+                name: "phone".into(),
+                launcher: !root.is_some_and(|root| titled_by_its_view(root, cx)),
+                fingers: true,
+                chords: Vec::new(),
+            })
+        });
+    }
+
+    /// Whether what `root` shows has its heading in the program's own title row.
+    fn titled_by_its_view(root: &Root, cx: &App) -> bool {
+        let page = root.page(cx);
+        let instance = match page {
+            Page::Root(Tab::Main) => root.stack.read(cx).main().map(|(_, instance)| instance),
+            page => page.instance(),
+        };
+        let seat = instance.and_then(|instance| root.shared.seats.read(cx).seat(instance));
+        seat.is_some_and(|seat| match page {
+            Page::Root(_) => running::risen(&seat, cx).is_some(),
+            _ => {
+                let drawn = seat.read(cx).standin().is_none();
+                drawn && running::holds_the_controls(&seat, cx)
+            }
+        })
+    }
+
+    /// `view` in a window opened as the app opens its own, with a screen reader there. What each
+    /// step comes to ([`run_out`]) and what the test ends on is held to `docs/ax.md`.
+    pub(in crate::shell) fn phone_window<V: Render>(
+        cx: &mut TestAppContext,
+        view: impl FnOnce(&mut Window, &mut Context<V>) -> V,
+    ) -> (Entity<V>, &mut VisualTestContext) {
+        window_of(true, cx, view)
+    }
+
+    /// A phone's window, `heard` by a screen reader from its first frame or not.
+    fn window_of<V: Render>(
+        heard: bool,
+        cx: &mut TestAppContext,
+        view: impl FnOnce(&mut Window, &mut Context<V>) -> V,
+    ) -> (Entity<V>, &mut VisualTestContext) {
+        hold(cx);
+        cx.update(covers::bind);
+        let mut shown = None;
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            if heard {
+                window.simulate_a11y();
+            }
+            let view = cx.new(|cx| view(window, cx));
+            shown = Some(view.clone());
+            gpui_kit::base::Root::new(view, window, cx)
+                .flex()
+                .flex_col()
+        });
+        (shown.expect("the window was built"), cx)
     }
 
     /// A phone's window on a network (the stack, not the join): its root,
     /// its stack, the host's entities.
     fn phone(cx: &mut TestAppContext) -> (Entity<Root>, Entity<Stack>, &mut VisualTestContext) {
+        phone_of(true, cx)
+    }
+
+    /// [`phone`], `heard` by a screen reader or not.
+    fn phone_of(
+        heard: bool,
+        cx: &mut TestAppContext,
+    ) -> (Entity<Root>, Entity<Stack>, &mut VisualTestContext) {
         cx.executor().allow_parking();
         cx.update(gpui_kit::init);
         let (shared, stack) = cx.update(seated);
-        shown(shared, stack, cx)
+        shown(heard, shared, stack, cx)
     }
 
     fn shown(
+        heard: bool,
         shared: Shared,
         stack: Entity<Stack>,
         cx: &mut TestAppContext,
     ) -> (Entity<Root>, Entity<Stack>, &mut VisualTestContext) {
-        let (root, cx) =
-            cx.add_window_view(|window, cx| Root::new(shared.clone(), stack.clone(), window, cx));
+        let (root, cx) = window_of(heard, cx, |window, cx| {
+            Root::new(shared.clone(), stack.clone(), window, cx)
+        });
         cx.update(|window, _| window.activate_window());
         shared.screen.update(cx, |screen, cx| {
             screen.set(Screen::Desk, cx);
@@ -3295,6 +3495,7 @@ mod tests {
     ) {
         cx.executor().allow_parking();
         cx.update(gpui_kit::init);
+        hold(cx);
         let there = cx.update(|cx| {
             let (shared, _) = seated(cx);
             open_window(cx);
@@ -4123,7 +4324,7 @@ mod tests {
         assert_eq!(error(cx), REFUSED);
         run_out(cx);
         assert!(
-            cx.debug_bounds("approve/problem").is_some(),
+            cx.debug_bounds("approve/code/problem").is_some(),
             "the refusal was not under the field"
         );
         assert_eq!(sheet_up(&root, cx), (Some(Sheet::AddDevice), false));
@@ -6054,8 +6255,9 @@ mod tests {
                 registrar,
             })
         });
-        let (root, cx) =
-            cx.add_window_view(|window, cx| Root::new(shared.clone(), stack.clone(), window, cx));
+        let (root, cx) = phone_window(cx, |window, cx| {
+            Root::new(shared.clone(), stack.clone(), window, cx)
+        });
         cx.update(|window, cx| {
             window.activate_window();
             cx.global_mut::<Phone>().window = Some((window.window_handle(), root.downgrade()));
@@ -6205,8 +6407,9 @@ mod tests {
             })
         });
         let (root, window) = {
-            let (root, cx) = cx
-                .add_window_view(|window, cx| Root::new(shared.clone(), stack.clone(), window, cx));
+            let (root, cx) = phone_window(cx, |window, cx| {
+                Root::new(shared.clone(), stack.clone(), window, cx)
+            });
             let window = cx.update(|window, cx| {
                 window.activate_window();
                 cx.global_mut::<Phone>().window = Some((window.window_handle(), root.downgrade()));
@@ -6330,8 +6533,9 @@ mod tests {
                 registrar,
             })
         });
-        let (root, cx) =
-            cx.add_window_view(|window, cx| Root::new(shared.clone(), stack.clone(), window, cx));
+        let (root, cx) = phone_window(cx, |window, cx| {
+            Root::new(shared.clone(), stack.clone(), window, cx)
+        });
         cx.update(|window, _| window.activate_window());
         shared.screen.update(cx, |screen, cx| {
             screen.set(Screen::Desk, cx);
@@ -6532,6 +6736,8 @@ mod tests {
             root.read_with(cx, |root, _| root.sheet),
             Some(Sheet::Program(LEADS))
         );
+        let menu = cx.debug_bounds("sheet/about");
+        assert!(menu.is_some(), "a menu the keys go to and nobody sees");
         root.update(cx, |root, cx| root.close_sheet(cx));
         run_out(cx);
         cx.simulate_click(back.center(), gpui_kit::Modifiers::none());
@@ -6728,10 +6934,15 @@ mod tests {
                 children: Vec::new(),
             }));
         }
+        let named_by_its_width = content.map(|width| {
+            let mut scrolls = view_wire::Interactivity::default();
+            scrolls.aria.label = Some(width.to_string().into());
+            Box::new(scrolls)
+        });
         view_wire::Node::Container(view_wire::ContainerNode {
             id: id.map(|id| view_wire::ElementIdWire::Name(id.into())),
             style: ducktape_host::render::test_style(style),
-            interactivity: None,
+            interactivity: named_by_its_width,
             children,
         })
     }
@@ -7620,8 +7831,9 @@ mod tests {
                 registrar,
             })
         });
-        let (root, cx) =
-            cx.add_window_view(|window, cx| Root::new(shared.clone(), stack.clone(), window, cx));
+        let (root, cx) = phone_window(cx, |window, cx| {
+            Root::new(shared.clone(), stack.clone(), window, cx)
+        });
         cx.update(|window, _| window.activate_window());
         shared.screen.update(cx, |screen, cx| {
             screen.set(Screen::Desk, cx);

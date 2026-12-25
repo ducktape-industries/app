@@ -17,6 +17,7 @@ pub(super) struct Place {
 /// The field that floats and where its slot was laid, held by the owner whose drawing the slot is in.
 pub(super) struct Floating {
     path: AuthoredPath,
+    layer: usize,
     place: RefCell<Option<Place>>,
 }
 
@@ -24,6 +25,7 @@ pub(super) struct Floating {
 pub(super) struct Slot {
     tree: Entity<ViewTree>,
     path: AuthoredPath,
+    layer: usize,
     pixels: AnyElement,
     floating: Option<Rc<Floating>>,
     floats_here: bool,
@@ -32,18 +34,21 @@ pub(super) struct Slot {
 pub(super) fn slot(
     tree: Entity<ViewTree>,
     path: AuthoredPath,
+    layer: usize,
     pixels: AnyElement,
     floats: bool,
 ) -> Slot {
     let floating = floats.then(|| {
         Rc::new(Floating {
             path: path.clone(),
+            layer,
             place: RefCell::default(),
         })
     });
     Slot {
         tree,
         path,
+        layer,
         pixels,
         floating,
         floats_here: false,
@@ -152,7 +157,8 @@ impl Element for Slot {
                 });
             }
             None => {
-                layout::prepaint_field(&self.tree, &self.path, bounds, window, cx, |window, cx| {
+                let (tree, path, layer) = (&self.tree, &self.path, self.layer);
+                layout::prepaint_field(tree, path, layer, bounds, window, cx, |window, cx| {
                     self.pixels.prepaint(window, cx);
                 });
                 let regrown = self.floats_here && self.tree.read(cx).field_regrown(&self.path, cx);
@@ -215,11 +221,12 @@ fn float(
     cx: &mut App,
 ) -> Option<(AnyElement, Place)> {
     let tree = &floating_tree(seated, cx)?;
-    let (path, place, key) = {
+    let (path, layer, place, key) = {
         let drawn = tree.read(cx);
         let floating = drawn.floating.upgrade()?;
         let place = floating.place.borrow().clone()?;
-        (floating.path.clone(), place, drawn.perf_key)
+        let (path, layer) = (floating.path.clone(), floating.layer);
+        (path, layer, place, drawn.perf_key)
     };
     let _timed = key.and_then(|key| {
         crate::perf::count(key, "floats", 1);
@@ -230,7 +237,7 @@ fn float(
         let pixels = drawn.update(cx, |tree, cx| tree.field_pixels(&at, true, window, cx));
         let floated = pixels.map(|pixels| Slot {
             floats_here: true,
-            ..slot(drawn.clone(), at.clone(), pixels, false)
+            ..slot(drawn.clone(), at.clone(), layer, pixels, false)
         });
         div().size_full().children(floated)
     });

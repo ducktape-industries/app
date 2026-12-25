@@ -105,3 +105,135 @@ fn the_rules_are_the_ones_docs_ax_lists() {
         .collect();
     assert_eq!(listed, held);
 }
+
+#[derive(Clone, Copy, PartialEq)]
+enum Says {
+    Nothing,
+    AsDrawn,
+    InFull,
+    AsItGoes,
+}
+
+struct Spoken {
+    says: Says,
+}
+
+impl gpui_kit::Render for Spoken {
+    fn render(
+        &mut self,
+        _: &mut gpui_kit::Window,
+        _: &mut gpui_kit::Context<Self>,
+    ) -> impl gpui_kit::IntoElement {
+        use gpui_kit::{InteractiveElement as _, IntoElement as _, ParentElement as _};
+        use gpui_kit::{Role, StatefulInteractiveElement as _, div};
+        let label = |said| div().id("words").role(Role::Label).aria_label(said);
+        div().child(match self.says {
+            Says::Nothing => div().child("5m").into_any_element(),
+            Says::AsDrawn => label("5m").child("5m").into_any_element(),
+            Says::InFull => label("5 minutes ago")
+                .child(crate::a11y::said_otherwise(div()).child("5m"))
+                .into_any_element(),
+            Says::AsItGoes => crate::a11y::leaving(div().id("goes"))
+                .child("5m")
+                .into_any_element(),
+        })
+    }
+}
+
+/// The rules broken by a window that draws a few words and `says` them so.
+fn broken_by_words(says: Says, cx: &mut TestAppContext) -> Vec<&'static str> {
+    cx.update(gpui_kit::init);
+    let (_, cx) = cx.add_window_view(|_, _| Spoken { says });
+    cx.update(|window, _| window.simulate_a11y());
+    cx.run_until_parked();
+    cx.update(|window, _| {
+        let tree = window.sent_a11y_tree();
+        let reading = audit::Reading {
+            snapshots: vec![snapshot("app", tree.as_ref(), window, true)],
+            painted: words::painted(tree.as_ref(), window),
+            ..Default::default()
+        };
+        let report = audit::audit(&reading, false);
+        report.errors().map(|broken| broken.rule).collect()
+    })
+}
+
+#[gpui_kit::test]
+fn words_painted_that_no_node_says_break_a_rule(cx: &mut TestAppContext) {
+    assert_eq!(broken_by_words(Says::Nothing, cx), ["AX-125"]);
+}
+
+#[gpui_kit::test]
+fn words_painted_that_a_node_says_break_none(cx: &mut TestAppContext) {
+    assert_eq!(broken_by_words(Says::AsDrawn, cx), Vec::<&str>::new());
+}
+
+#[gpui_kit::test]
+fn words_of_what_is_leaving_break_none(cx: &mut TestAppContext) {
+    assert_eq!(broken_by_words(Says::AsItGoes, cx), Vec::<&str>::new());
+}
+
+#[gpui_kit::test]
+fn words_drawn_short_and_said_in_full_break_none(cx: &mut TestAppContext) {
+    assert_eq!(broken_by_words(Says::InFull, cx), Vec::<&str>::new());
+}
+
+struct ScrolledPast {
+    names: usize,
+}
+
+impl gpui_kit::Render for ScrolledPast {
+    fn render(
+        &mut self,
+        _: &mut gpui_kit::Window,
+        _: &mut gpui_kit::Context<Self>,
+    ) -> impl gpui_kit::IntoElement {
+        use gpui_kit::{InteractiveElement as _, ParentElement as _, Styled as _};
+        use gpui_kit::{Role, StatefulInteractiveElement as _, div, px};
+        let names = (0..self.names).map(|nth| {
+            div()
+                .id(("name", nth))
+                .role(Role::Heading)
+                .aria_level(1)
+                .aria_label("Add this phone")
+                .absolute()
+                .top(px(-200.))
+                .size(px(40.))
+        });
+        div().size_full().children(names)
+    }
+}
+
+fn a_screen_scrolled_past_its_names_breaks(
+    names: usize,
+    cx: &mut TestAppContext,
+) -> Vec<&'static str> {
+    cx.update(gpui_kit::init);
+    let (_, cx) = cx.add_window_view(|_, _| ScrolledPast { names });
+    cx.update(|window, _| window.simulate_a11y());
+    cx.run_until_parked();
+    cx.update(|window, _| {
+        let tree = window.sent_a11y_tree();
+        let reading = audit::Reading {
+            snapshots: vec![snapshot("app", tree.as_ref(), window, true)],
+            names: screen_names(tree.as_ref()),
+            ..Default::default()
+        };
+        let report = audit::audit(&reading, true);
+        report.errors().map(|broken| broken.rule).collect()
+    })
+}
+
+#[gpui_kit::test]
+fn a_screen_scrolled_past_its_name_still_has_it(cx: &mut TestAppContext) {
+    let broken = a_screen_scrolled_past_its_names_breaks(1, cx);
+    assert_eq!(broken, Vec::<&str>::new());
+}
+
+#[gpui_kit::test]
+fn a_screen_with_no_name_or_two_breaks_a_rule(cx: &mut TestAppContext) {
+    for names in [0, 2] {
+        let broken = a_screen_scrolled_past_its_names_breaks(names, cx);
+        assert_eq!(broken, ["AX-018"], "{names}");
+    }
+}

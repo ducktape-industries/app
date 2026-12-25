@@ -15,7 +15,7 @@ use super::super::figure::Figure;
 use super::super::ink::{self, Ink};
 use super::super::spin::Spin;
 use super::super::{WindowKey, WindowKind, WindowRoot, chord_label};
-use crate::a11y::Control as _;
+use crate::a11y::{Control as _, Named as _};
 use crate::runtime::{ProgramList, RailRow, Ships};
 use ducktape_host::locale::{Phrase, Tongue, Words};
 use ducktape_host::render::Landing;
@@ -400,7 +400,8 @@ impl EmptyPane {
         let rows = matching(rail, &query);
         let pick = command.pick.min(rows.len().saturating_sub(1));
         command.pick = pick;
-        let typing = focused && field.read(cx).focus_handle(cx).is_focused(window);
+        let typed = field.read(cx).focus_handle(cx);
+        let typing = focused && typed.is_focused(window);
         let bar = div()
             .h(px(tall(52.)))
             .flex_shrink_0()
@@ -416,7 +417,7 @@ impl EmptyPane {
             })
             .child(
                 div().flex_1().min_w_0().child(match focused {
-                    true => command_field(&field, cx),
+                    true => command_field(&field, !rows.is_empty(), cx),
                     false => sans(400, 17.)
                         .text_color(ink.muted)
                         .child(t.says("Open a program", "프로그램 열기"))
@@ -439,7 +440,7 @@ impl EmptyPane {
                 )))
                 .control(Role::ListBoxOption, name.clone())
                 .aria_selected(picked)
-                .when(picked, |row| row.aria_active_descendant())
+                .when(picked, |row| row.aria_active_descendant_of(&typed))
                 .flex()
                 .items_baseline()
                 .gap(px(12.))
@@ -499,20 +500,6 @@ impl EmptyPane {
                         )),
                 )
             });
-        let search = match focused {
-            true => {
-                crate::a11y::combo_box("empty-window/search", &field.read(cx).focus_handle(cx), {
-                    let field = field.clone();
-                    move |value, window, cx| {
-                        field.update(cx, |field, cx| field.replace_all(value, window, cx))
-                    }
-                })
-                .aria_label(t.says("Open a program", "프로그램 열기"))
-                .aria_value(query)
-                .aria_expanded(found)
-            }
-            false => div().id("empty-window/search"),
-        };
         div()
             .id("empty-window")
             .control(Role::Group, t.says("Open in this window", "이 창에서 열기"))
@@ -552,7 +539,7 @@ impl EmptyPane {
                     .flex()
                     .flex_col()
                     .child(
-                        search
+                        div()
                             .flex_1()
                             .min_h_0()
                             .flex()
@@ -641,7 +628,8 @@ fn desk_button(
         .into_any_element()
 }
 
-fn command_field(field: &Entity<InputState>, cx: &mut App) -> AnyElement {
+fn command_field(field: &Entity<InputState>, lists: bool, cx: &App) -> AnyElement {
+    let label = Tongue::of(cx).says("Open a program", "프로그램 열기");
     let input = Input::new(field)
         .appearance(false)
         .text_size(px(ink::fit(17.)))
@@ -650,16 +638,22 @@ fn command_field(field: &Entity<InputState>, cx: &mut App) -> AnyElement {
         .px_0();
     let element = crate::a11y::text_field(
         "empty-window/field",
-        &field.read(cx).focus_handle(cx),
-        {
-            let field = field.clone();
-            move |value, window, cx| {
-                field.update(cx, |field, cx| field.replace_all(value, window, cx))
-            }
-        },
+        field,
         input.role(component::RoleOverride::Presentational),
-    );
-    let native = || super::fields::inspected(field, None, None, false, cx);
+    )
+    .role_named_by_id(Role::EditableComboBox)
+    .aria_label(label.clone())
+    .aria_value(field.read(cx).value().to_string())
+    .aria_expanded(lists);
+    let native = || {
+        super::fields::inspected(
+            field,
+            Some(Role::EditableComboBox),
+            Some(label.into()),
+            false,
+            cx,
+        )
+    };
     crate::a11y::inspected(element, native).into_any_element()
 }
 

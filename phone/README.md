@@ -21,6 +21,32 @@ way and have no detents (`crates/phone/src/shell/sheet.rs`).
 - **The iOS key store:** `make -C phone ios-store-test` runs `ios/DeviceKeyStore.swift` against a Keychain, defaults and a container its test (`ios/DeviceKeyStoreTest/main.swift`) plays, on a Mac in seconds. The TestFlight archive runs it first, so no build goes out over a store that fails it.
 - **The Android key store:** `make -C phone android-store-test TINK=<the tink-android jar>` runs the Kotlin `DeviceKeyStore` against a Keystore its test (`android/DeviceKeyStoreTest`) plays, on Linux with `java` and `kotlinc` on `PATH`; no Android SDK. Nothing runs it by itself: run it for a change to that file.
 
+## What a screen reader and a keyboard meet
+
+The shell's screens follow `docs/ax.md`, and its tests hold them to it: `phone_window` has every window a test leaves open
+walked with Tab (`ducktape_host::ax::held`), and `run_out` looks at each screen it passes. A new screen is held as soon as a
+test opens it. What the rules need is drawn by a few pieces, so a screen is made of these:
+
+- **Words** go through `look::Spoken`: `says` for a line read by itself, `heads` for a heading, one of level 1 on each page,
+  sheet, alert and scan. A string drawn as a bare child says nothing, and is right only inside a control that says it.
+- **A row** is `row::Row`: its title is its name, and what stands under or beside the title its description.
+- **A field** is `field::Field`: its label, and the hint or the refusal under it, are the field's to say, once.
+- **A control** is a button by `Control::control` and `a11y::keyboard`, and takes a finger in 44 (`look::HIT`) however low it
+  is drawn. A choice of one among several is `a11y::roving`: one Tab stop, the arrows inside it.
+- **What stands over the page** (a sheet, the consent sheet, an alert, the scan) is held by `covers::Hold`: it takes the keys
+  as it comes, Tab goes round in it, Escape is Back, and the page has the keys again when it goes. What had them and is
+  drawn no longer (a row its press took away, a page the join replaced) leaves them to what stands over the page, or else
+  to the page (`Root::keys_lost`), or a keyboard goes nowhere from there.
+- **Words are as large as Account's Text size says**, and never smaller than 11. `Palette::text` draws them so; `Palette::line`
+  is for a name in a place one line high, cut there at the default size and gone on to a second line above it. A height that
+  holds words is therefore a least height (`min_h`). In a header they grow by a third at most (`in_a_bar`), and in a mark or
+  a tab not at all (`in_a_mark`); from 28 up (`stacked`) what stands beside words goes under them and a row's icon gives
+  them its room. `tests/letters.rs` holds each screen to it at 23, 33 and 53 on a large phone and a small one.
+- **What changes by itself** is said by `a11y::live`: politely, or at once where something failed.
+
+A finger's gesture is never the only way: a sheet is pulled down or closed by its handle, a page is swiped back or left by
+Back.
+
 ## Device keys
 
 `DeviceKeyStore` (`ios/DeviceKeyStore.swift`, and the Kotlin one beside `android/`'s launcher) keeps this device's keys. They are

@@ -10,8 +10,9 @@ use ducktape_host::fonts::FAMILY_UI;
 use ducktape_host::haptics::Pressed as _;
 use ducktape_host::locale::{Tongue, Words};
 use gpui_kit::{
-    App, ClickEvent, Div, FontWeight, Hsla, InteractiveElement as _, ParentElement as _, Rgba,
-    Stateful, StatefulInteractiveElement as _, Styled as _, Window, div, px, svg,
+    App, ClickEvent, Div, ElementId, FontWeight, Hsla, InteractiveElement as _, ParentElement as _,
+    Pixels, Rgba, SharedString, Stateful, StatefulInteractiveElement as _, Styled, Window, div, px,
+    svg,
 };
 use view_wire::manifest::Tint;
 
@@ -136,14 +137,58 @@ pub mod gap {
     pub const XL: f32 = 24.;
 }
 
-/// Text in `role`, `weight`, `color`, in the app's face.
-pub fn text(role: Role, weight: FontWeight, color: Hsla) -> Div {
-    div()
-        .font_family(FAMILY_UI)
-        .text_size(px(role.size))
-        .line_height(px(role.line))
-        .font_weight(weight)
-        .text_color(color)
+/// Words that stand on a page by themselves, as a screen reader meets them: a string drawn in an
+/// element says nothing. Words inside a named control are the control's to say instead.
+pub trait Spoken: Sized {
+    /// `words` drawn in this, read as one label under the id `id`: none where there are none.
+    fn says(self, id: impl Into<ElementId>, words: Words) -> Self;
+
+    /// `words` drawn in this as the heading of a page (`level` 1, one a page) or of a part of it (2).
+    fn heads(self, id: impl Into<ElementId>, level: usize, words: Words) -> Stateful<Div>;
+}
+
+impl Spoken for Div {
+    fn says(self, id: impl Into<ElementId>, words: Words) -> Self {
+        match words.is_empty() {
+            true => self.child(words),
+            false => self.child(ducktape_host::a11y::words(id, words)),
+        }
+    }
+
+    fn heads(self, id: impl Into<ElementId>, level: usize, words: Words) -> Stateful<Div> {
+        ducktape_host::a11y::heading(self.id(id), level, words)
+    }
+}
+
+/// `drawn`, whatever it draws, read as the one label `words`.
+pub trait Labelled {
+    fn label(self, words: Words) -> Self;
+}
+
+impl Labelled for Stateful<Div> {
+    fn label(self, words: Words) -> Self {
+        ducktape_host::a11y::read_as(self, words)
+    }
+}
+
+/// A code as it is spelt: each letter by itself, a pause where the code has a space.
+pub fn spelled(code: &str) -> SharedString {
+    let spelt = |part: &str| {
+        let letters: Vec<String> = part.chars().map(String::from).collect();
+        letters.join(" ")
+    };
+    let parts: Vec<String> = code.split_whitespace().map(spelt).collect();
+    parts.join(", ").into()
+}
+
+/// `row`, its two things at its ends, one under another once the letters are large: words beside
+/// words push them past the window's edge.
+pub fn apart<E: Styled>(row: E, palette: Palette) -> E {
+    let row = row.flex().gap(px(gap::SM));
+    match palette.stacked() {
+        true => row.flex_col(),
+        false => row.items_center().justify_between(),
+    }
 }
 
 /// The Expo `Header` of a page that is not a root (kit `Header.tsx`): 56
@@ -178,6 +223,13 @@ pub fn bar(palette: Palette) -> Div {
         .bg(palette.background())
 }
 
+/// The part of a page called `name` that scrolls: by a finger, and by the keys from any stop in it,
+/// or from itself where it holds none.
+pub fn scrolls(id: &'static str, name: Words, palette: Palette) -> Stateful<Div> {
+    let page = div().id(id).min_h_0().overflow_y_scroll();
+    ducktape_host::a11y::scrolls(page, gpui_kit::Role::Group, name, palette.foreground())
+}
+
 /// A control in a title row: its icon in the 44 a finger takes.
 pub fn hit(
     id: &'static str,
@@ -186,7 +238,7 @@ pub fn hit(
     press: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     palette: Palette,
 ) -> Stateful<Div> {
-    div()
+    let hit = div()
         .id(id)
         .control(gpui_kit::Role::Button, name)
         .debug_selector(move || id.to_owned())
@@ -202,32 +254,138 @@ pub fn hit(
                 .size(px(ICON_HIT))
                 .text_color(palette.foreground()),
         )
-        .on_press(press)
+        .on_press(press);
+    ducktape_host::a11y::keyboard(hit, palette.foreground())
 }
 
 /// The palette of the kit theme's mode: the appearance the Account tab chose,
 /// or under System the system's (`shell::sync_appearance` sets the theme,
-/// which the views and the host's own chrome read too).
+/// which the views and the host's own chrome read too), and the text size
+/// chosen there, which the views take too.
 pub fn palette(cx: &App) -> Palette {
     Palette {
         colours: ducktape_host::theme::palette(cx),
         dark: gpui_kit::component::Theme::global(cx).is_dark(),
+        letters: Letters::chosen(cx),
     }
 }
 
-/// One appearance's colours, as gpui takes them.
+/// How large the shell's words are drawn: the text size chosen, as a multiple of the default.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Letters {
+    by: f32,
+    /// Whether they stand where nothing grows for them: a header, a mark.
+    held: bool,
+}
+
+/// The least a word shrinks to, in points: the least iOS's text styles go to.
+const LEAST: f32 = 11.;
+/// The most words grow in a header: its two lines, 27 and 16, are 56 there.
+const IN_A_BAR: f32 = 1.3;
+
+impl Letters {
+    #[cfg(not(target_arch = "wasm32"))]
+    const DEFAULT: Self = Self {
+        by: 1.,
+        held: false,
+    };
+
+    pub fn chosen(cx: &App) -> Self {
+        Self {
+            by: ducktape_host::session::text_scale(None, cx).unwrap_or(1.),
+            held: false,
+        }
+    }
+
+    pub fn by(self) -> f32 {
+        self.by
+    }
+
+    /// `role`'s size and the height of its lines.
+    pub fn of(self, role: Role) -> [Pixels; 2] {
+        let by = self.by.max(LEAST / role.size);
+        [px(role.size * by), px(role.line * by)]
+    }
+}
+
+/// One appearance: its colours as gpui takes them, and the letters its words are drawn in.
 #[derive(Clone, Copy)]
 pub struct Palette {
     colours: design::Palette,
     dark: bool,
+    letters: Letters,
 }
 
 impl Palette {
     #[cfg(not(target_arch = "wasm32"))]
-    pub const DARK: Self = Self {
+    const DARK: Self = Self {
         colours: design::DARK,
         dark: true,
+        letters: Letters::DEFAULT,
     };
+
+    /// The dark appearance, whatever is chosen: what stands over the camera's picture.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn over_a_picture(cx: &App) -> Self {
+        Self {
+            letters: Letters::chosen(cx),
+            ..Self::DARK
+        }
+    }
+
+    /// Words in `role`, `weight`, `ink`, in the app's face and at the text size chosen.
+    pub fn text(self, role: Role, weight: FontWeight, ink: Hsla) -> Div {
+        let [size, line] = self.letters.of(role);
+        div()
+            .font_family(FAMILY_UI)
+            .text_size(size)
+            .line_height(line)
+            .font_weight(weight)
+            .text_color(ink)
+    }
+
+    /// [`Self::text`] for a name in a place one line high. Larger letters go on to a line under it
+    /// instead of being cut, except where nothing grows for them.
+    pub fn line(self, role: Role, weight: FontWeight, ink: Hsla) -> Div {
+        let line = self.text(role, weight, ink);
+        match self.larger() {
+            true => line,
+            false => line.truncate(),
+        }
+    }
+
+    pub fn letters(self) -> Letters {
+        self.letters
+    }
+
+    /// Whether the words are larger than the default, where the place they are in grows for them.
+    pub fn larger(self) -> bool {
+        !self.letters.held && self.letters.by > 1.
+    }
+
+    /// Whether they are so large that what stands side by side stands one under another, and an
+    /// icon gives its room to the words.
+    pub fn stacked(self) -> bool {
+        !self.letters.held && ducktape_host::session::stacked(self.letters.by)
+    }
+
+    /// In a header, whose height is one at every text size.
+    pub fn in_a_bar(self) -> Self {
+        self.held_to(IN_A_BAR)
+    }
+
+    /// In a mark or a tab, whose words are one size.
+    pub fn in_a_mark(self) -> Self {
+        self.held_to(1.)
+    }
+
+    fn held_to(self, most: f32) -> Self {
+        let letters = Letters {
+            by: self.letters.by.min(most),
+            held: true,
+        };
+        Self { letters, ..self }
+    }
 
     /// Whether it is the dark appearance's.
     #[cfg(test)]
@@ -295,14 +453,45 @@ mod tests {
     use super::*;
     use gpui_kit::rgb;
 
+    #[test]
+    fn a_code_is_spelt_a_letter_at_a_time() {
+        assert_eq!(spelled("BEAD 09C2"), "B E A D, 0 9 C 2");
+    }
+
     const LIGHT: Palette = Palette {
         colours: design::LIGHT,
         dark: false,
+        letters: Letters::DEFAULT,
     };
-    const DARK: Palette = Palette {
-        colours: design::DARK,
-        dark: true,
-    };
+    const DARK: Palette = Palette::DARK;
+
+    #[test]
+    fn a_header_holds_its_two_lines_at_every_text_size() {
+        let largest = Palette {
+            letters: Letters {
+                by: 53. / 17.,
+                held: false,
+            },
+            ..LIGHT
+        };
+        let [_, title] = largest.in_a_bar().letters().of(BIG_TITLE);
+        let [_, caption] = largest.in_a_bar().letters().of(CAPTION);
+        assert!(title + caption <= px(HEADER), "{title:?} and {caption:?}");
+        assert!(largest.stacked());
+        assert!(!largest.in_a_bar().larger());
+    }
+
+    #[test]
+    fn a_smaller_text_size_leaves_every_word_eleven_points() {
+        let smallest = Letters {
+            by: 14. / 17.,
+            held: false,
+        };
+        for role in [BODY, SECONDARY, CAPTION, TINY] {
+            assert!(smallest.of(role)[0] >= px(LEAST));
+        }
+        assert_eq!(smallest.of(TINY), Letters::DEFAULT.of(TINY));
+    }
 
     #[test]
     fn a_tint_is_its_pair_and_none_is_the_neutral_tile() {

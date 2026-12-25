@@ -38,7 +38,7 @@ use std::sync::{Mutex, OnceLock};
 mod card;
 mod words;
 #[cfg(feature = "ui")]
-pub use card::{card, counts};
+pub use card::{Hand, card, counts};
 pub use words::{
     Card, Fact, Names, Read, RoleAsk, Signing, Step, Takes, allowing, bulk, devices, filled_field,
     names_of, outside_grant,

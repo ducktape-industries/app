@@ -39,7 +39,7 @@ const fn rule(id: &'static str, severity: Severity, predicate: &'static str) -> 
 
 use Severity::{Error, Warn};
 
-pub const RULES: [Rule; 43] = [
+pub const RULES: [Rule; 45] = [
     rule(
         "AX-001",
         Error,
@@ -86,7 +86,7 @@ pub const RULES: [Rule; 43] = [
     rule(
         "AX-012",
         Error,
-        "A node with press also offers focus, or holds the keys now, or sits in a composite that does, or (a node no element draws) under a node that does, or (shell) in a box without the keys whose chord hands them to it.",
+        "A node with press also offers focus, or holds the keys now, or sits in a composite that does, or in a list an open combo box walks, or (a node no element draws) under a node that does, or (shell) in a box without the keys whose chord hands them to it.",
     ),
     rule("AX-013", Error, "A Status or Alert is named."),
     rule("AX-014", Error, "A Heading or Label is named."),
@@ -104,7 +104,7 @@ pub const RULES: [Rule; 43] = [
     rule(
         "AX-018",
         Error,
-        "A launcher screen (no modal) has exactly one shell Heading.",
+        "A launcher screen (no modal) has exactly one shell Heading of level 1.",
     ),
     rule(
         "AX-020",
@@ -114,7 +114,7 @@ pub const RULES: [Rule; 43] = [
     rule(
         "AX-021",
         Error,
-        "Every node offering focus in the first snapshot is focused once in the walk, or is the nearest node offering focus above a focused node that offers none (the keys are in it), or had the keys as a dialog or menu the walk closed opened.",
+        "Every node offering focus in the first snapshot is focused once in the walk, or is the nearest node offering focus above a focused node that offers none (the keys are in it), or had the keys as a dialog or menu the walk closed opened, or is a modal dialog the walk stays in.",
     ),
     rule(
         "AX-022",
@@ -219,6 +219,16 @@ pub const RULES: [Rule; 43] = [
         Error,
         "No view's frame is refused for claiming one element id twice.",
     ),
+    rule(
+        "AX-125",
+        Error,
+        "Words painted are said by a node that stands where they do: its name, value, description or placeholder.",
+    ),
+    rule(
+        "AX-129",
+        Error,
+        "A press target of a phone's shell is at least 44x44 px.",
+    ),
 ];
 
 fn severity(rule: &str) -> Severity {
@@ -272,8 +282,9 @@ pub struct Report {
 /// `outside`, one per snapshot, whether its focus was outside `keep`;
 /// `arrows`, the arrow probe of each composite the focus sat in; and,
 /// the caller's word, `chords`: `(control name, chord)` for each control
-/// the app's Help lists with a chord (AX-114); and `refused`, what the fork
-/// dropped from the tree on the frame of each snapshot (AX-124).
+/// the app's Help lists with a chord (AX-114); `refused`, what the fork
+/// dropped from the tree on the frame of each snapshot (AX-124); and
+/// `painted`, the words on each frame, kept by a test's window alone (AX-125).
 #[derive(Debug, Default)]
 pub struct Reading {
     pub snapshots: Vec<Vec<AxNode>>,
@@ -282,6 +293,11 @@ pub struct Reading {
     pub arrows: Vec<Arrows>,
     pub chords: Vec<(String, String)>,
     pub refused: Vec<Refused>,
+    pub painted: Vec<Painted>,
+    /// The shell is a phone's, pressed with a finger (AX-129).
+    pub fingers: bool,
+    /// The shell's headings of level 1 in the whole tree, out of sight or not (AX-018).
+    pub names: usize,
     /// one per snapshot: the focus is on a node `keep` dropped, and on no
     /// node it kept (a `view=` audit's walk on a shell stop), so the step
     /// is not the view's to judge
@@ -292,6 +308,14 @@ pub struct Reading {
 pub struct Refused {
     pub view: String,
     pub reason: String,
+}
+
+/// Words a frame painted, at `[x0, y0, x1, y1]` in logical px, and whether a node there says them.
+#[derive(Debug)]
+pub struct Painted {
+    pub words: String,
+    pub at: [i32; 4],
+    pub said: bool,
 }
 
 pub(super) fn refused_in(
@@ -618,9 +642,17 @@ fn node_rules(
         });
     }
     if press {
-        let composite = snapshot
-            .ancestors(node)
-            .any(|above| tree::COMPOSITES.contains(&above.role.as_str()) && offers(above, "focus"));
+        let composite = snapshot.ancestors(node).any(|above| {
+            let takes_keys = |node: &AxNode| offers(node, "focus");
+            let walked = |field: &AxNode| {
+                field.role == "EditableComboBox"
+                    && field.scope == above.scope
+                    && has(field, "expanded")
+                    && takes_keys(field)
+            };
+            tree::COMPOSITES.contains(&above.role.as_str())
+                && (takes_keys(above) || above.role == "ListBox" && nodes.iter().any(walked))
+        });
         let linked = node.synthetic && snapshot.ancestors(node).any(|above| offers(above, "focus"));
         let chord = shell(node)
             && snapshot.ancestors(node).any(|above| {
@@ -810,19 +842,45 @@ fn refused_rules(reading: &Reading, tally: &mut Tally) {
     }
 }
 
+fn painted_rules(reading: &Reading, tally: &mut Tally) {
+    for Painted { words, at, said } in &reading.painted {
+        tally.step("AX-125", &format!("{words:?}"), "", words, *said, || {
+            format!(
+                "painted at {at:?} and said by no node there: a control says it in its name, value or description, and any other words are a Label or a Heading"
+            )
+        });
+    }
+}
+
+fn finger_rules(nodes: &[AxNode], reading: &Reading, tally: &mut Tally) {
+    if !reading.fingers {
+        return;
+    }
+    for node in nodes.iter().filter(|node| shell(node)) {
+        let Some([x0, y0, x1, y1]) = node.bounds.filter(|_| offers(node, "press")) else {
+            continue;
+        };
+        let (w, h) = (x1 - x0, y1 - y0);
+        tally.check("AX-129", node, w >= 44 && h >= 44, || {
+            format!("a finger's target is {w}x{h} px")
+        });
+    }
+}
+
 fn screen_rules(nodes: &[AxNode], reading: &Reading, launcher: bool, tally: &mut Tally) {
     if !launcher || reading.modal {
         return;
     }
     let headings = nodes
         .iter()
-        .filter(|node| shell(node) && node.role == "Heading")
+        .filter(|node| shell(node) && node.role == "Heading" && node.more.level == Some(1))
         .count();
     let window = nodes
         .first()
         .map_or("", |node| node.scope.split('/').next().unwrap_or_default());
-    tally.step("AX-018", window, "", "", headings == 1, || {
-        format!("launcher screen has {headings} shell headings")
+    let named = headings == 1 || reading.names == 1;
+    tally.step("AX-018", window, "", "", named, || {
+        format!("launcher screen has {headings} shell headings of level 1")
     });
 }
 
@@ -958,11 +1016,14 @@ fn walk_rules(reading: &Reading, tally: &mut Tally) {
         if outside(n) {
             continue;
         }
-        let now = focused(nodes);
+        let (was, now) = (focused(&snapshots[n - 1]), focused(nodes));
         tally.step("AX-020", &step(n), "", "", now.len() == 1, || {
-            format!("{} nodes focused after tab: {now:?}", now.len())
+            format!(
+                "{} nodes focused after tab from {was:?}: {now:?}",
+                now.len()
+            )
         });
-        let moved = now != focused(&snapshots[n - 1]) || outside(n - 1);
+        let moved = now != was || outside(n - 1);
         tally.step("AX-022", &step(n), "", "", moved, || {
             format!("tab left focus on {now:?}")
         });
@@ -998,7 +1059,12 @@ fn walk_rules(reading: &Reading, tally: &mut Tally) {
             || holds(node)
                 && opened.ancestors(node).any(|above| {
                     matches!(above.role.as_str(), "Dialog" | "Menu") && closed(&above.id)
-                });
+                })
+            || node.more.modal
+                && matches!(node.role.as_str(), "Dialog" | "AlertDialog")
+                && snapshots
+                    .iter()
+                    .all(|nodes| focus_within(nodes, &Snapshot::of(nodes), &node.id));
         tally.check("AX-021", node, reached, || {
             "offers focus but the tab walk never reached it".to_owned()
         });
@@ -1069,10 +1135,12 @@ pub fn audit(reading: &Reading, launcher: bool) -> Report {
             node_rules(node, nodes, &snapshot, reading, &mut tally);
         }
         screen_rules(nodes, reading, launcher, &mut tally);
+        finger_rules(nodes, reading, &mut tally);
         snapshot_rules(nodes, &snapshot, &mut tally);
     }
     walk_rules(reading, &mut tally);
     refused_rules(reading, &mut tally);
+    painted_rules(reading, &mut tally);
     let mut ids = BTreeSet::new();
     let mut actionable = BTreeSet::new();
     for node in reading.snapshots.iter().flatten() {

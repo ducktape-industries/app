@@ -237,7 +237,7 @@ fn a_row_brought_into_sight_stands_above_the_home_bar(cx: &mut gpui_kit::TestApp
             top: f32::from(row.top()),
             bottom: f32::from(row.bottom()),
         };
-        tree.reveal_around(&path, wanted, cx);
+        tree.reveal_around(&path, 0, wanted, cx);
     };
     page.tree.update(&mut page.native, brings);
     page.draw();

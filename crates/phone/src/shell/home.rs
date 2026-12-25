@@ -6,9 +6,9 @@
 
 use super::Root;
 use super::drawn::Heading;
-use super::look::{self, Palette};
+use super::look::{self, Palette, Spoken as _};
 use super::stack::Tab;
-use ducktape_host::a11y::Control as _;
+use ducktape_host::a11y::{self, Control as _, Patch};
 use ducktape_host::emptied::{self, Emptied, Moment};
 use ducktape_host::haptics::Pressed as _;
 use ducktape_host::locale::{Both, Tongue, Words};
@@ -17,12 +17,14 @@ use ducktape_host::runtime::notify::{EntriesRev, Entry, wall};
 use ducktape_host::runtime::{Door, Prep, ProgramList, RailRow, Ships};
 use ducktape_host::session::{Cleared, Link, Notifications};
 use gpui_kit::component::RoleOverride;
-use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::input::{Input, InputMode, InputState};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Context, Div, Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement,
-    ListAlignment, ListOffset, ListSizingBehavior, ListState, PaintPose, ParentElement as _,
-    Pixels, PosedExt as _, Rgba, Role, SharedString, Stateful, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Window, accesskit, div, list, part, px, relative, svg,
+    AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight, Hsla, InteractiveElement as _,
+    IntoElement, ListAlignment, ListOffset, ListSizingBehavior, ListState, PaintPose,
+    ParentElement as _, Pixels, PosedExt as _, Rgba, Role, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, accesskit, div, list, part,
+    px, relative, svg,
 };
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
@@ -155,7 +157,8 @@ fn patterned(name: &str, face: Div) -> Div {
     face.bg(ground).child(shapes)
 }
 
-fn root_header(title: Words, caption: Words, palette: Palette) -> Div {
+fn root_header(id: &str, title: Words, caption: Words, palette: Palette) -> Div {
+    let palette = palette.in_a_bar();
     let words = div()
         .flex_1()
         .min_w_0()
@@ -164,14 +167,14 @@ fn root_header(title: Words, caption: Words, palette: Palette) -> Div {
         .flex_col()
         .justify_center()
         .child(
-            look::text(look::BIG_TITLE, FontWeight::MEDIUM, palette.foreground())
-                .truncate()
-                .child(title),
+            palette
+                .line(look::BIG_TITLE, FontWeight::MEDIUM, palette.foreground())
+                .heads(SharedString::from(format!("{id}/title")), 1, title),
         )
         .child(
-            look::text(look::CAPTION, FontWeight::NORMAL, palette.muted())
-                .truncate()
-                .child(caption),
+            palette
+                .line(look::CAPTION, FontWeight::NORMAL, palette.muted())
+                .says(SharedString::from(format!("{id}/caption")), caption),
         );
     div()
         .h(px(look::HEADER))
@@ -213,7 +216,7 @@ pub(super) fn connecting(node: &str, t: Tongue) -> Words {
     )
 }
 
-fn section_head(label: Words, palette: Palette) -> Div {
+fn section_head(id: &'static str, label: Words, palette: Palette) -> Div {
     div()
         .min_h(px(40.))
         .flex()
@@ -221,12 +224,17 @@ fn section_head(label: Words, palette: Palette) -> Div {
         .pt(px(look::gap::LG))
         .pb(px(look::gap::XXS))
         .px(px(look::GUTTER))
-        .child(look::text(look::CAPTION, FontWeight::MEDIUM, palette.muted()).child(label))
+        .child(
+            palette
+                .text(look::CAPTION, FontWeight::MEDIUM, palette.muted())
+                .heads(id, 2, label),
+        )
 }
 
 /// A program's glyph: the icon its view's manifest declares, or its name's
 /// initial when it declares none, in the ink of the tint the manifest names
-/// on that tint's ground (SPEC §7.7; no tint: the neutral filled tile).
+/// on that tint's ground (SPEC §7.7; no tint: the neutral filled tile). The
+/// name it stands by says the initial.
 pub fn glyph(row: &RailRow, side: f32, icon: f32, palette: Palette) -> Div {
     let (ground, ink) = palette.tint(row.tint);
     let tile = div()
@@ -238,7 +246,11 @@ pub fn glyph(row: &RailRow, side: f32, icon: f32, palette: Palette) -> Div {
         .bg(ground);
     if row.icon.is_empty() {
         let initial = initial(&name_of(row));
-        tile.child(look::text(look::BODY, FontWeight::MEDIUM, ink).child(initial))
+        let word = palette.in_a_mark();
+        tile.child(a11y::said_otherwise(
+            word.text(look::BODY, FontWeight::MEDIUM, ink)
+                .child(initial),
+        ))
     } else {
         tile.child(
             svg()
@@ -263,7 +275,7 @@ fn search(field: &Entity<InputState>, focused: bool, palette: Palette, cx: &gpui
     };
     div().px(px(look::GUTTER)).child(
         div()
-            .h(px(look::CONTROL))
+            .min_h(px(look::CONTROL))
             .flex()
             .items_center()
             .gap(px(look::gap::SM))
@@ -278,26 +290,30 @@ fn search(field: &Entity<InputState>, focused: bool, palette: Palette, cx: &gpui
                     .flex_none()
                     .text_color(palette.muted()),
             )
-            .child(div().flex_1().min_w_0().child(search_field(field, cx))),
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(search_field(field, palette, cx)),
+            ),
     )
 }
 
-fn search_field(field: &Entity<InputState>, cx: &gpui_kit::App) -> Stateful<Div> {
+fn search_field(
+    field: &Entity<InputState>,
+    palette: Palette,
+    cx: &gpui_kit::App,
+) -> a11y::TextField<InputMode> {
+    let [size, _] = palette.letters().of(look::BODY);
     let input = Input::new(field)
         .appearance(false)
-        .text_size(px(look::BODY.size()))
+        .text_size(size)
         .py_0()
         .px_0()
         .role(RoleOverride::Presentational);
-    let set = field.clone();
-    let set_value = move |value: String, window: &mut gpui_kit::Window, cx: &mut gpui_kit::App| {
-        set.update(cx, |state, cx| state.replace_all(value, window, cx));
-    };
-    let focus = gpui_kit::Focusable::focus_handle(field.read(cx), cx);
     let named = FILTER.said(Tongue::of(cx));
-    ducktape_host::a11y::text_field("home/search", &focus, set_value, input)
-        .control(Role::TextInput, named.clone())
-        .aria_placeholder(named)
+    a11y::text_field("home/search", field, input)
+        .control(Role::TextInput, named)
         .aria_value(field.read(cx).value().to_string())
 }
 
@@ -456,6 +472,11 @@ fn sections<'a>(
     (new, rows.iter().collect())
 }
 
+/// Four tiles in a row, and fewer as larger letters take their names' room.
+pub(super) fn tiles_in_a_row(palette: Palette) -> f32 {
+    (4. / palette.letters().by()).round().clamp(1., 4.)
+}
+
 pub(super) fn tile(
     row: &RailRow,
     section: &'static str,
@@ -488,11 +509,20 @@ pub(super) fn tile(
                 .right(px(-5.)),
         );
     }
-    let mut tile = div()
+    let t = Tongue::of(cx);
+    let called = match news {
+        true => t.says(format!("{name}, new"), format!("{name}, 새 소식 있음")),
+        false => Words::as_is(name.clone()),
+    };
+    let stage = row.note.map(|stage| stage.said(t));
+    let tile = div()
         .id(SharedString::from(tile_id.clone()))
         .debug_selector(move || tile_id.clone())
-        .control(Role::Button, Words::as_is(name.clone()))
-        .w(relative(1. / 4.))
+        .control(Role::Button, called)
+        .when_some(stage.clone(), |tile, stage| {
+            tile.aria_description(SharedString::from(stage))
+        })
+        .w(relative(1. / tiles_in_a_row(palette)))
         .flex()
         .flex_col()
         .items_center()
@@ -503,24 +533,29 @@ pub(super) fn tile(
         .active(|style| style.opacity(look::PRESSED))
         .child(face)
         .child(
-            look::text(look::SECONDARY, FontWeight::NORMAL, palette.foreground())
+            palette
+                .line(look::SECONDARY, FontWeight::NORMAL, palette.foreground())
                 .max_w_full()
-                .truncate()
+                .text_center()
                 .child(name),
         )
         .on_press(cx.listener(move |root, _, window, cx| {
             window.blur(cx);
             root.open(program, cx);
-        }));
-    if let Some(stage) = row.note.filter(|_| prepared) {
-        tile = tile.child(
-            look::text(look::TINY, FontWeight::NORMAL, palette.muted())
+        }))
+        .children(stage.filter(|_| prepared).map(|stage| {
+            palette
+                .text(look::TINY, FontWeight::NORMAL, palette.muted())
+                .text_center()
                 .debug_selector(move || note_id.clone())
                 .mt(px(-look::gap::XS))
-                .child(stage.said(Tongue::of(cx))),
-        );
+                .child(stage)
+        }));
+    let tile = a11y::keyboard(tile, palette.foreground());
+    match prepared {
+        true => tile,
+        false => Patch::default().busy().on(tile),
     }
-    tile
 }
 
 fn try_again(palette: Palette, cx: &mut Context<Root>) -> Stateful<Div> {
@@ -545,22 +580,27 @@ fn refusal(link: &Link, palette: Palette, cx: &mut Context<Root>) -> Stateful<Di
     let stays = Link::stays_here(t);
     let said = Words::joined([refuses.clone(), stays.clone()], " ");
     let words = div()
-        .flex_1()
-        .min_w_0()
-        .child(look::text(look::BODY, FontWeight::MEDIUM, palette.foreground()).child(refuses))
-        .child(look::text(look::SECONDARY, FontWeight::NORMAL, palette.muted()).child(stays));
+        .when(!palette.stacked(), |words| words.flex_1().min_w_0())
+        .child(
+            palette
+                .text(look::BODY, FontWeight::MEDIUM, palette.foreground())
+                .child(refuses),
+        )
+        .child(
+            palette
+                .text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
+                .child(stays),
+        );
     let row = div().id("home/refused");
-    ducktape_host::a11y::live(row, Role::Status, gpui_kit::accesskit::Live::Polite, said)
+    let row = a11y::live(row, Role::Status, accesskit::Live::Polite, said);
+    look::apart(row, palette)
         .flex_none()
-        .flex()
-        .items_center()
-        .gap(px(look::gap::SM))
         .px(px(look::GUTTER))
         .py(px(look::gap::SM))
         .border_b_1()
         .border_color(palette.border())
         .child(words)
-        .child(try_again(palette, cx))
+        .child(div().flex().child(try_again(palette, cx)))
 }
 
 fn why_not_listed(
@@ -574,8 +614,16 @@ fn why_not_listed(
         .flex_col()
         .items_center()
         .gap(px(look::gap::SM))
-        .child(look::text(look::BODY, FontWeight::MEDIUM, palette.foreground()).child(why))
-        .child(look::text(look::SECONDARY, FontWeight::NORMAL, palette.muted()).child(next))
+        .child(
+            palette
+                .text(look::BODY, FontWeight::MEDIUM, palette.foreground())
+                .child(why),
+        )
+        .child(
+            palette
+                .text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
+                .child(next),
+        )
         .child(div().pt(px(look::gap::SM)).child(try_again(palette, cx)))
         .into_any_element()
 }
@@ -655,20 +703,24 @@ pub fn home(
                 .children(tiles)
         };
     let (new, every) = sections(&rows, &badges);
-    let mut body = div().id("home").flex_1().min_h_0().overflow_y_scroll();
+    let mut body = look::scrolls("home", t.says("Home", "홈"), palette).flex_1();
     if filtering {
         body = body.child(search(field, searching, palette, cx));
     }
     if !new.is_empty() {
         body = body
-            .child(section_head(t.says("New", "새 소식"), palette))
+            .child(section_head("new/title", t.says("New", "새 소식"), palette))
             .child(grid(&new, "new", false, cx));
     }
     let nothing_to_show = rows.is_empty() && loading;
     let heading = &shown.heading;
     let body = match nothing_to_show {
         false => body
-            .child(section_head(ON_THIS_NETWORK.said(t), palette))
+            .child(section_head(
+                "home/programs",
+                ON_THIS_NETWORK.said(t),
+                palette,
+            ))
             .child(grid(&every, "home", query.is_empty(), cx)),
         true => {
             let why = (shown.list).why(&heading.network, &heading.link, t);
@@ -695,22 +747,8 @@ pub fn home(
         true => ("icons/x.svg", t.says("Close the filter", "찾기 닫기")),
         false => ("icons/search.svg", FILTER.said(t)),
     };
-    let filter = div()
-        .id("home/filter")
-        .control(Role::Button, label)
-        .size(px(look::HIT))
-        .flex_none()
-        .flex()
-        .items_center()
-        .justify_center()
-        .active(|style| style.opacity(look::PRESSED))
-        .child(
-            svg()
-                .path(icon)
-                .size(px(look::ICON_HIT))
-                .text_color(palette.foreground()),
-        )
-        .on_press(cx.listener(move |root, _, window, cx| root.filter(!filtering, window, cx)));
+    let press = cx.listener(move |root, _, window, cx| root.filter(!filtering, window, cx));
+    let filter = look::hit("home/filter", label, icon, press, palette);
     let header =
         super::networks::header(&shown, caption, awaits_the_mark, None, palette, window, cx);
     div()
@@ -768,6 +806,22 @@ pub fn ago(since: Duration, t: Tongue) -> Words {
     }
 }
 
+/// [`ago`] as it is read aloud: a voice reads "5m" as five metres.
+fn ago_aloud(since: Duration, t: Tongue) -> Words {
+    let minutes = since.as_secs() / 60;
+    let (count, unit) = match minutes {
+        1..60 => (minutes, "minute"),
+        60..1440 => (minutes / 60, "hour"),
+        2880.. => (minutes / 1440, "day"),
+        _ => return ago(since, t),
+    };
+    match (t, count) {
+        (Tongue::Korean, _) => ago(since, t),
+        (Tongue::English, 1) => Words::as_is(format!("1 {unit} ago")),
+        (Tongue::English, _) => Words::as_is(format!("{count} {unit}s ago")),
+    }
+}
+
 /// Notifications: the notices the programs posted, as the host's centre
 /// logs them (the desktop bell's list), newest first, each under its
 /// program's name and how long ago it came, an unread one in medium with a
@@ -796,29 +850,30 @@ pub(super) fn notifications(
         }
     };
     let mut header = root_header(
+        "notifications",
         t.says("Notifications", "알림"),
         caption(heading, on, t),
         palette,
     );
     if unread > 0 {
         let mark_all = t.says("Mark all read", "모두 읽음으로 표시");
-        header = header.child(
-            div()
-                .id("notifications/mark-all")
-                .control(Role::Button, mark_all.clone())
-                .debug_selector(|| "notifications/mark-all".to_owned())
-                .h(px(look::HIT))
-                .flex_none()
-                .px(px(look::gap::SM))
-                .flex()
-                .items_center()
-                .active(|style| style.opacity(look::PRESSED))
-                .child(
-                    look::text(look::BODY, FontWeight::MEDIUM, palette.foreground())
-                        .child(mark_all),
-                )
-                .on_press(cx.listener(|root, _, _, cx| root.mark_all_read(cx))),
-        );
+        let press = div()
+            .id("notifications/mark-all")
+            .control(Role::Button, mark_all.clone())
+            .debug_selector(|| "notifications/mark-all".to_owned())
+            .h(px(look::HIT))
+            .flex_none()
+            .px(px(look::gap::SM))
+            .flex()
+            .items_center()
+            .active(|style| style.opacity(look::PRESSED))
+            .child({
+                let palette = palette.in_a_bar();
+                let words = palette.text(look::BODY, FontWeight::MEDIUM, palette.foreground());
+                words.child(mark_all)
+            })
+            .on_press(cx.listener(|root, _, _, cx| root.mark_all_read(cx)));
+        header = header.child(a11y::keyboard(press, palette.foreground()));
     }
     let screen = div().flex_1().min_h_0().flex().flex_col().child(header);
     let now = wall();
@@ -868,15 +923,20 @@ fn quiet(
         })
     });
     let [quiet, here] = emptied::words(t);
+    let said = Words::joined([quiet.clone(), here.clone()], " ");
     let lines = [
-        look::text(look::BODY, FontWeight::MEDIUM, palette.foreground()).child(quiet.clone()),
-        look::text(look::SECONDARY, FontWeight::NORMAL, palette.muted()).child(here),
+        palette
+            .text(look::BODY, FontWeight::MEDIUM, palette.foreground())
+            .child(quiet),
+        palette
+            .text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
+            .child(here),
     ];
-    ducktape_host::a11y::live(
+    a11y::live(
         div().id("notifications/empty"),
         Role::Status,
         accesskit::Live::Polite,
-        quiet,
+        said,
     )
     .debug_selector(|| "notifications/empty".to_owned())
     .flex_1()
@@ -892,12 +952,13 @@ fn quiet(
 
 fn clear_read(palette: Palette, cx: &mut Context<Root>) -> Stateful<Div> {
     let named = clear_read_words(Tongue::of(cx));
-    clear_read_face(named.clone(), palette)
+    let press = clear_read_face(named.clone(), palette)
         .id("notifications/clear-read")
         .control(Role::Button, named)
         .debug_selector(|| "notifications/clear-read".to_owned())
         .active(|style| style.opacity(look::PRESSED))
-        .on_press(cx.listener(|root, _, _, cx| root.clear_read(cx)))
+        .on_press(cx.listener(|root, _, _, cx| root.clear_read(cx)));
+    a11y::keyboard(press, palette.foreground())
 }
 
 fn clear_read_words(t: Tongue) -> Words {
@@ -907,11 +968,15 @@ fn clear_read_words(t: Tongue) -> Words {
 fn clear_read_face(named: Words, palette: Palette) -> Div {
     div()
         .w_full()
-        .h(px(look::HIT))
+        .min_h(px(look::HIT))
         .px(px(look::GUTTER))
         .flex()
         .items_center()
-        .child(look::text(look::SECONDARY, FontWeight::MEDIUM, palette.muted()).child(named))
+        .child(
+            palette
+                .text(look::SECONDARY, FontWeight::MEDIUM, palette.muted())
+                .child(named),
+        )
 }
 
 /// One item of the Notifications list: a centre row by its id, or Clear read under them.
@@ -1108,7 +1173,10 @@ fn notice(
 ) -> Stateful<Div> {
     let t = Tongue::of(cx);
     let name = name_in(&row, entry);
-    let (title, _) = entry.said(t);
+    let (title, body) = entry.said(t);
+    let came = [ago_aloud(since(entry, now), t), Words::as_is(body)];
+    let came = came.into_iter().filter(|said| !said.is_empty());
+    let came = SharedString::from(Words::joined(came, ". "));
     let said = match entry.read {
         true => Words::as_is(format!("{name}: {title}")),
         false => t.says(
@@ -1121,13 +1189,19 @@ fn notice(
     let notice = notice_face(&name, &row, entry, now, palette, t)
         .id(SharedString::from(selector.clone()))
         .control(Role::Button, said)
+        .aria_description(came)
         .debug_selector(move || selector.clone())
         .active(|style| style.opacity(look::PRESSED))
         .on_press(cx.listener(move |root, _, window, cx| {
             window.blur(cx);
             root.open_notice(id, cx);
         }));
-    ducktape_host::render::detent(notice)
+    a11y::keyboard(ducktape_host::render::detent(notice), palette.foreground())
+}
+
+/// How long ago `entry` came.
+fn since(entry: &Entry, now: i64) -> Duration {
+    Duration::from_secs(u64::try_from(now - entry.at).unwrap_or(0))
 }
 
 fn notice_face(
@@ -1143,8 +1217,7 @@ fn notice_face(
         Some(row) => glyph(row, 32., look::ICON_ROW, palette),
         None => avatar(name, 32., palette),
     };
-    let since = Duration::from_secs(u64::try_from(now - entry.at).unwrap_or(0));
-    let when = ago(since, t);
+    let when = ago(since(entry, now), t);
     let (weight, ink) = match entry.read {
         true => (FontWeight::NORMAL, palette.muted()),
         false => (FontWeight::MEDIUM, palette.foreground()),
@@ -1162,23 +1235,24 @@ fn notice_face(
                 .items_center()
                 .gap(px(look::gap::SM))
                 .child(
-                    look::text(look::CAPTION, FontWeight::MEDIUM, palette.muted())
+                    palette
+                        .line(look::CAPTION, FontWeight::MEDIUM, palette.muted())
                         .flex_1()
                         .min_w_0()
-                        .truncate()
                         .child(name.to_owned()),
                 )
-                .child(
-                    look::text(look::CAPTION, FontWeight::NORMAL, palette.muted())
+                .child(a11y::said_otherwise(
+                    palette
+                        .text(look::CAPTION, FontWeight::NORMAL, palette.muted())
                         .flex_none()
                         .child(when),
-                ),
+                )),
         )
-        .child(look::text(look::BODY, weight, ink).truncate().child(title))
+        .child(palette.line(look::BODY, weight, ink).child(title))
         .children((!body.is_empty()).then(|| {
-            look::text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
-                .line_clamp(2)
-                .text_ellipsis()
+            palette
+                .text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
+                .when(!palette.larger(), |body| body.line_clamp(2).text_ellipsis())
                 .child(body)
         }));
     div()
@@ -1191,7 +1265,7 @@ fn notice_face(
         .px(px(look::GUTTER))
         .border_b_1()
         .border_color(palette.border())
-        .child(lead)
+        .children((!palette.stacked()).then_some(lead))
         .child(words)
         .children((!entry.read).then(|| dot(palette)))
 }
@@ -1199,19 +1273,22 @@ fn notice_face(
 /// A program on its way (SPEC §7.3 "loading"): its glyph, its name and the
 /// stage its rail row is at.
 pub fn opening(row: &RailRow, palette: Palette, t: Tongue) -> Div {
-    let mut words = div()
+    let stage = row.note.map(|stage| stage.said(t));
+    let name = Words::as_is(name_of(row));
+    let said = Words::joined([name.clone()].into_iter().chain(stage.clone()), ". ");
+    let muted = || palette.text(look::SECONDARY, FontWeight::NORMAL, palette.muted());
+    let words = div().id("opening");
+    let words = a11y::live(words, Role::Status, accesskit::Live::Polite, said)
         .flex()
         .flex_col()
         .items_center()
         .gap(px(look::gap::XXS))
         .child(
-            look::text(look::BODY, FontWeight::MEDIUM, palette.foreground()).child(name_of(row)),
-        );
-    if let Some(stage) = row.note {
-        words = words.child(
-            look::text(look::SECONDARY, FontWeight::NORMAL, palette.muted()).child(stage.said(t)),
-        );
-    }
+            palette
+                .text(look::BODY, FontWeight::MEDIUM, palette.foreground())
+                .child(name),
+        )
+        .children(stage.map(|stage| muted().child(stage)));
     div()
         .size_full()
         .flex()
@@ -1287,12 +1364,24 @@ pub fn tab_bar(
     on: Tab,
     dock: Dock,
     unread: usize,
-    inset: Pixels,
+    (inset, stop): (Pixels, &FocusHandle),
     palette: Palette,
     cx: &mut Context<Root>,
-) -> Div {
+) -> Stateful<Div> {
     let t = Tongue::of(cx);
-    let items = cells(on, dock, t).into_iter().map(|cell| {
+    let cells = cells(on, dock, t);
+    let at = (cells.iter().position(|cell| cell.chosen)).unwrap_or_default();
+    let count = cells.len();
+    let goes: Vec<_> = (cells.iter())
+        .map(|cell| (cell.tab, cell.route.clone()))
+        .collect();
+    let root = cx.weak_entity();
+    let turn = move |to: usize, _: &mut Window, cx: &mut App| {
+        let (tab, route) = &goes[to];
+        root.update(cx, |root, cx| root.turn(*tab, route.as_deref(), cx))
+            .unwrap_or_default();
+    };
+    let items = cells.into_iter().enumerate().map(|(nth, cell)| {
         let DockCell {
             id,
             label,
@@ -1346,13 +1435,15 @@ pub fn tab_bar(
             .justify_center()
             .gap(px(3.))
             .child(glyph)
-            .child(look::text(look::TINY, weight, tone).child(label))
+            .child({
+                let words = palette.in_a_mark().text(look::TINY, weight, tone);
+                words.child(label)
+            })
             .on_press(cx.listener(move |root, _, window, cx| {
-                window.blur(cx);
-                match &route {
-                    Some(route) => root.pick_place(route, cx),
-                    None => root.pick(tab, cx),
+                if !root.dock_stop.is_focused(window) {
+                    window.blur(cx);
                 }
+                root.turn(tab, route.as_deref(), cx);
             }));
         if chosen {
             item = item.child(
@@ -1365,17 +1456,26 @@ pub fn tab_bar(
                     .bg(palette.foreground()),
             );
         }
-        item
+        a11y::roving_item(item, (nth == at).then_some(stop), palette.foreground())
     });
-    div()
-        .flex_none()
-        .h(px(look::TAB_BAR) + inset)
-        .pb(inset)
-        .flex()
-        .border_t_1()
-        .border_color(palette.border())
-        .bg(palette.background())
-        .children(items)
+    let bar = div()
+        .id("tab")
+        .control(Role::TabList, t.says("Tab bar", "탭 막대"));
+    a11y::roving(
+        bar,
+        stop,
+        accesskit::Orientation::Horizontal,
+        [at, count],
+        turn,
+    )
+    .flex_none()
+    .h(px(look::TAB_BAR) + inset)
+    .pb(inset)
+    .flex()
+    .border_t_1()
+    .border_color(palette.border())
+    .bg(palette.background())
+    .children(items)
 }
 
 fn waits(rail: &[RailRow]) -> bool {
@@ -1719,5 +1819,11 @@ mod tests {
             ago(Duration::from_secs(130 * 60), Tongue::Korean),
             "2시간 전"
         );
+        let aloud = |m: u64| ago_aloud(Duration::from_secs(m * 60), Tongue::English);
+        assert_eq!(aloud(0), "now");
+        assert_eq!(aloud(1), "1 minute ago");
+        assert_eq!(aloud(130), "2 hours ago");
+        assert_eq!(aloud(1500), "yesterday");
+        assert_eq!(aloud(3 * 1440), "3 days ago");
     }
 }

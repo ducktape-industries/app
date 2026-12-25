@@ -963,6 +963,22 @@ impl StateInner {
         }
     }
 
+    /// How much of what lies right above `top` has a height, looking no further than `enough`.
+    fn known_above(&self, top: &ListOffset, enough: Pixels) -> Pixels {
+        let mut above = top.offset_in_item;
+        let mut cursor = self.items.cursor::<Count>(());
+        cursor.seek(&Count(top.item_ix), Bias::Right);
+        while above < enough {
+            cursor.prev();
+            let height = cursor.item().and_then(|item| item.size_hint());
+            let Some(size) = height else {
+                break;
+            };
+            above += size.height;
+        }
+        above
+    }
+
     fn is_item_ready(&self, index: usize, cx: &App) -> bool {
         self.item_measurement_ready
             .as_ref()
@@ -1502,6 +1518,51 @@ impl StateInner {
         } else {
             self.set_scroll_anchor(Some(self.list_offset_at_y(new_scroll_top)));
         }
+    }
+}
+
+/// By keys a list goes a page at a time over rows it has not measured yet, whose heights it does not
+/// know: down as far as the rows it shows, up as far as the rows it knows above them, or by one row
+/// where it knows none.
+impl crate::KeyScrolled for ListState {
+    fn reach(&self) -> Point<Pixels> {
+        let state = self.0.borrow();
+        let bounds = state.last_layout_bounds.unwrap_or_default();
+        let more = match state.items.summary().has_unknown_height {
+            true => bounds.size.height,
+            false => px(0.),
+        };
+        point(px(0.), state.max_scroll_offset() + more)
+    }
+
+    fn offset(&self) -> Point<Pixels> {
+        self.scroll_px_offset_for_scrollbar()
+    }
+
+    fn scroll_to(&self, offset: Point<Pixels>) {
+        let from = -self.scroll_px_offset_for_scrollbar().y;
+        let to = -offset.y;
+        if !self.0.borrow().items.summary().has_unknown_height {
+            return self.set_offset_from_scrollbar(offset);
+        }
+        let state = &mut *self.0.borrow_mut();
+        let mut place = state.list_offset_at_y(to);
+        if to < from {
+            state.follow_state.stop_following();
+            let top = state.list_offset_at_y(from);
+            place = match state.known_above(&top, from - to) {
+                above if above == px(0.) => ListOffset {
+                    item_ix: top.item_ix.saturating_sub(1),
+                    offset_in_item: px(0.),
+                },
+                above => state.list_offset_at_y(from - above.min(from - to)),
+            };
+        }
+        state.set_scroll_anchor(Some(place));
+    }
+
+    fn scroll_to_end(&self, _: Point<Pixels>) {
+        ListState::scroll_to_end(self);
     }
 }
 

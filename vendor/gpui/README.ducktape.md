@@ -206,11 +206,14 @@ Published sources and the Apache-2.0 license retained.
     not reached; one made for a view already drawn, by itself or by one it holds, waits for the next
     frame and asks for none.
   - A replayed view's accessibility nodes, their bounds, listeners and focus come with it, when the
-    last frame built its tree whole; the published one drops them. A hitbox of it that stood in none of
-    its nodes stands in the node now around the view, which may be a new one, and takes a reader's
-    press on it as before. A drawing that `Window::transact` takes back takes its nodes with it.
-    `Window::simulate_a11y` turns the tree on in a test and `Window::simulate_a11y_action` acts as a
-    reader does, and
+    last frame built its tree whole; the published one drops them. The focus comes only where the node
+    that has it stands in that view: one around it is told by its own drawing
+    (`crates/host/src/a11y/tests.rs`). A hitbox of it that stood in none of its nodes stands in the node
+    now around the view, which may be a new one, and takes a reader's press on it as before. A drawing
+    that `Window::transact` takes back takes its nodes with it. `Window::simulate_a11y` turns the tree on
+    in a test, `Window::sent_a11y_tree` is the whole tree a reader then holds,
+    `Window::simulate_a11y_action` acts as a reader does, and what `TestAppContext::on_quit` registered
+    runs as the test ends with its windows still open, so a test may look at what it leaves there.
     `Window::hitbox_index` is a hitbox's place in the frame shown, by which two listeners over one point
     tell which lies in front whatever frame each was drawn in.
   - What a view asks the window as it draws is an input to its drawing, as its bounds are: who has the
@@ -332,15 +335,17 @@ Published sources and the Apache-2.0 license retained.
   each renders, is laid out and is painted into an empty frame, its records take the place of what it
   drew last in the frame that stands, and only the boxes that changed are rendered and shown. It holds
   for any change and any such view, and whoever puts one there adds nothing for it.
-  - A part goes outward only as far as it reaches. The layout tree is kept from frame to frame, so the
-    part is laid out in its place there; where that moves or resizes anything around it, the nearest
-    kept view that holds all of what moved is drawn in its stead, and in the end the window. So is a
-    part that defers an element, asks for a tooltip or scrolls to something, and one of which another
-    view draws some (`Window::drawn_in`), which is drawn along with that one.
-  - The window is drawn whole when it changed itself (`DrawnBy`: its size, scale, focus, text size,
-    fonts, whether it is in front or read aloud), when a font comes as a part is drawn, on `refresh`, and
-    when a marked view lies in none that keeps its drawing. That draw knows nothing of parts and is always right, so whatever a part cannot
-    tell is left to it.
+  - A part goes outward only as far as it reaches. The layout tree is kept from frame to frame, so the part
+    is laid out in its place there; where that moves or resizes anything around it, the nearest kept view
+    that holds all of what moved is drawn in its stead, and in the end the window. So is a part that defers
+    an element, asks for a tooltip, scrolls to something or draws for the first time the control a key
+    brought the keys to, one that comes to hold a Tab stop or holds none any more, as a scroller around it
+    that keys move is a stop only while none lies in it, and one of which another view draws some
+    (`Window::drawn_in`), which is drawn along with that one.
+  - The window is drawn whole when it changed itself (`DrawnBy`: its size, scale, text size, fonts, where
+    the keys are, whether it is in front or read aloud), when a font comes as a part is drawn, on `refresh`,
+    and when a marked view lies in none that keeps its drawing. That draw knows nothing of parts and is
+    always right, so whatever a part cannot tell is left to it.
   - A notify therefore renders no view around the one it is on. A view that shows what another one
     drew or found out has to be told by it, and what stands outside every view hears of each draw,
     also of a part, by `Context::observe_window_draws`.
@@ -349,15 +354,15 @@ Published sources and the Apache-2.0 license retained.
   - A part is drawn with nothing around it on the stack either. A value one element sets for those in
     it goes through `Window::provide` and is read by `Window::provided`, which a part drawn alone still
     finds; a thread-local or a global set while children draw is gone by then.
-  - What moves for as long as it stands is such a part (`window/moves.rs`). As it is painted an element
-    says with `Window::moves` when it looks other
-    next and the box it reaches by then: `Moves::Smoothly` for the next of the thirty moments a second
-    at which all that moves smoothly is shown (`SHOWN_A_SECOND`, the one place that rate is set), or
-    `Moves::After` for one that stands until then. `Window::round` tells where in a round that repeats
-    this draw is, and what to say. The view the element is in is marked as the moment comes, so it alone
-    renders. What lies outside its clip is not asked about, and an inactive window, low power and a hot
-    machine space these frames as they do every animation. The window keeps one timer, for the earliest
-    moment, and no display link between two. Reduce Motion is for the element to answer.
+  - What moves for as long as it stands is such a part (`window/moves.rs`). As it is painted an element says
+    with `Window::moves` when it looks other next and the box it reaches by then: `Moves::Smoothly` for the
+    next of the thirty moments a second at which all that moves smoothly is shown (`SHOWN_A_SECOND`, the one
+    place that rate is set), or `Moves::After` for one that stands until then. `Window::round` tells where
+    in a round that repeats this draw is, and what to say. The view the element is in is marked as the
+    moment comes, so it alone renders. What lies outside its clip is not asked about, and an inactive
+    window, low power and a hot machine space these frames as they do every animation. The window keeps one
+    timer, for the earliest moment, and no display link between two. Reduce Motion is for the element to
+    answer.
   - A motion that ends goes by the published `with_animation` and `Window::request_animation_frame`,
     which mark the view they are in for the next frame, and that view is drawn alone as after any notify.
   - Nothing moves inside a scene that is already drawn. The published crate also turned and faded an svg
@@ -395,6 +400,8 @@ Published sources and the Apache-2.0 license retained.
   `a_letter_typed_shows_its_field_and_no_more`,
   `an_answer_that_grows_is_drawn_alone_and_its_list_only_as_it_takes_another_line`;
   `crates/host/src/render/tests/gpui_reuse.rs`: `a_reader_presses_what_was_drawn_alone`,
+  `a_scroller_is_a_stop_only_while_none_came_to_a_view_in_it`,
+  `a_control_that_had_the_keys_before_it_was_drawn_is_brought_into_sight`,
   `a_font_that_comes_as_a_view_is_drawn_alone_has_the_window_drawn`;
   `crates/host/src/render/tests/motion.rs`:
   `a_repeating_motion_shows_thirty_frames_a_second_and_wakes_no_pane`,
@@ -506,6 +513,47 @@ Published sources and the Apache-2.0 license retained.
   could not see an app end with its last window; `TestAppContext::quit_asked` says it was.
   Files: `src/platform/test/platform.rs`, `src/app/test_context.rs`.
   Tests: `src/shell/entities/windows_tests.rs`: `the_app_outlives_its_last_window_until_quit`.
+- **An element says more of itself than one caller knows.** The published `a11y_synthetic_children` keeps
+  the last closure it was given, so a text field that says it is required lost its text runs, or the other
+  way round. Every closure runs, in the order given.
+  Files: `src/elements/div.rs`.
+  Tests: `crates/host/src/render/tests/heard.rs`:
+  `a_reader_hears_what_is_typed_in_the_field_that_has_the_keys`.
+- **A list beside its field shows a reader where the arrows are.** The published `aria_active_descendant`
+  counts only inside the focused element. A combo box's list is no child of its field, so the picked row
+  was never told. `aria_active_descendant_of` names the handle whose keys walk the row, wherever the row
+  stands.
+  Files: `src/elements/div.rs`, `src/window/a11y.rs`.
+  Tests: `crates/host/src/render/tests/heard.rs`:
+  `a_row_beside_the_field_that_walks_it_has_the_readers_focus`.
+- **What scrolls moves by keys.** The published scrollers hear a wheel and a finger alone. An element
+  that says `scroll_by_keys` moves by the arrows, Page Up and Page Down, Home and End, from any stop
+  inside it that leaves those keys alone. Where it holds no Tab stop and there is something to scroll to
+  it is one stop itself, and Space moves it too; one that takes focus already stays the stop it is. An
+  element that holds what scrolls says how with `scroll_by_keys_of` and a `KeyScrolled`, which a
+  `ListState` is: a list knows no height of a row it has not measured, so by keys it goes a page over the
+  rows it shows, and End goes to its last row.
+  Files: `src/elements/div.rs`, `src/elements/list.rs`, `src/tab_stop.rs`, `src/window/a11y.rs`.
+  Tests: `a_page_with_no_stop_in_it_is_one_and_keys_read_it_to_its_end`, `a_box_moves_what_it_holds_by_keys`;
+  `crates/host/src/render/tests/reached.rs`: `a_list_is_read_by_keys_past_the_rows_it_has_measured`;
+  `crates/host/src/a11y/tests.rs`: `text_that_fits_its_page_is_no_stop`.
+- **What the keys come to is brought into sight.** In the published window a Tab onto a control below
+  the fold of a scroller leaves it there. A control says `seen_by_keys`, and a scroller around it
+  `shows_what_keys_reach`: as a key brings the keys to the control, each such scroller moves by the
+  least that shows it, for the next frame, and only once, so what is scrolled after stays. Where a
+  pointer brought them nothing moves. The app's views answer for theirs in the host, which knows what
+  stands over a list (`crates/host/src/render/reached.rs`).
+  Files: `src/elements/div.rs`, `src/window.rs`.
+  Tests: `crates/host/src/a11y/tests.rs`: `a_control_the_keys_come_to_is_shown_by_every_scroller_around_it`,
+  `a_control_shown_once_leaves_the_page_where_it_is_scrolled_after`,
+  `a_press_moves_no_page_nor_the_first_key_after_it`.
+- **A test reads the words a frame painted.** The published window keeps no record of its text, so
+  nothing tells a word drawn from a word a screen reader is given. `Window::painted_words` lists each
+  string an element drew, with where, in builds with `test-support` alone. They are kept among the
+  frame's debug bounds (`Debugged`), so a part drawn again from what is kept brings its own along.
+  `Window::drawn_as` lists where a `debug_selector` was drawn, every time it was.
+  Files: `src/window.rs`, `src/elements/text.rs`.
+  Tests: `crates/host/src/ax/tests.rs`, and every screen of the shells' tests, by AX-125.
 - **It builds with the app's Rust.** `GpuiBorrow` ends its lease in a `Drop` of its own, as gpui-pre
   0.3.10's did, where the published one keeps it in `std::mem::DropGuard`, which the Rust that
   `rust-toolchain.toml` names does not have (`vendor/gpui-macros` is kept for the same reason and says when

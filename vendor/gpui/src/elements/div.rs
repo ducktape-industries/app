@@ -20,11 +20,12 @@ use crate::{
     DispatchPhase, Display, Element, ElementId, Entity, EntityId, ExternalDragPayload,
     ExternalDragPayloadSource, FileDropEvent, FocusHandle, Global, GlobalElementId, Hitbox,
     HitboxBehavior, HitboxId, InspectorElementId, KeyContext, KeyDownEvent, KeyUpEvent,
-    KeyboardButton, KeyboardClickEvent, LayoutId, LongPressEvent, ModifiersChangedEvent,
-    MouseButton, MouseClickEvent, MouseDownEvent, MouseExitEvent, MouseMoveEvent,
-    MousePressureEvent, MouseUpEvent, Overflow, PanWay, ParentElement, PinchEvent, Pixels, Point,
-    Render, ScrollEvent, ScrollOffer, ScrollTargetId, SharedString, Size, Style, StyleRefinement,
-    Styled, Task, TooltipId, TouchPhase, Visibility, Window, WindowControlArea, point, px, size,
+    KeyboardButton, KeyboardClickEvent, Keystroke, LayoutId, LongPressEvent, Modifiers,
+    ModifiersChangedEvent, MouseButton, MouseClickEvent, MouseDownEvent, MouseExitEvent,
+    MouseMoveEvent, MousePressureEvent, MouseUpEvent, Overflow, PanWay, ParentElement, PinchEvent,
+    Pixels, Point, Render, ScrollEvent, ScrollOffer, ScrollTargetId, SharedString, Size, Style,
+    StyleRefinement, Styled, Task, TooltipId, TouchPhase, Visibility, Window, WindowControlArea,
+    point, px, size,
 };
 use gpui_util::{ResultExt, collections::FxHashMap};
 use refineable::Refineable;
@@ -1345,6 +1346,13 @@ pub trait InteractiveElement: Sized {
         self.interactivity().focus_visible_style = Some(Box::new(f(StyleRefinement::default())));
         self
     }
+
+    /// As the keyboard brings the keys to this element, the scrollers around it that say
+    /// [`StatefulInteractiveElement::shows_what_keys_reach`] move by the least that shows it.
+    fn seen_by_keys(mut self) -> Self {
+        self.interactivity().seen_by_keys = true;
+        self
+    }
 }
 
 /// A trait for elements that want to use the standard GPUI interactivity features
@@ -1419,20 +1427,39 @@ pub trait StatefulInteractiveElement: InteractiveElement {
         self
     }
 
+    /// Mark this element as the active descendant of the element that tracks
+    /// `focus`, wherever in the tree that element stands. A combo box's list
+    /// is no child of its field, so [`Self::aria_active_descendant`] from the
+    /// picked option would be ignored. The claim counts while `focus` holds
+    /// the keys.
+    fn aria_active_descendant_of(mut self, focus: &FocusHandle) -> Self {
+        self.interactivity().active_descendant_of = Some(focus.clone());
+        self
+    }
+
     /// Contribute synthetic accessibility nodes — nodes that don't correspond
     /// to any element — as children of this element's a11y node. For example,
     /// text runs describing an editor's text content.
     ///
     /// The closure is called after this element is prepainted, and only if it
     /// contributed a node to the accessibility tree (i.e. it has an id and a
-    /// [`role`][StatefulInteractiveElement::role]).
+    /// [`role`][StatefulInteractiveElement::role]). Several closures all run,
+    /// in the order they were given.
     ///
     /// See [`Element::a11y_synthetic_children`] for details.
     fn a11y_synthetic_children(
         mut self,
         f: impl FnOnce(&mut crate::A11ySubtreeBuilder) + 'static,
     ) -> Self {
-        self.interactivity().a11y_synthetic_children = Some(Box::new(f));
+        let interactivity = self.interactivity();
+        interactivity.a11y_synthetic_children =
+            Some(match interactivity.a11y_synthetic_children.take() {
+                Some(before) => Box::new(move |builder: &mut crate::A11ySubtreeBuilder| {
+                    before(builder);
+                    f(builder);
+                }),
+                None => Box::new(f),
+            });
         self
     }
 
@@ -1595,6 +1622,38 @@ pub trait StatefulInteractiveElement: InteractiveElement {
     fn track_scroll(mut self, scroll_handle: &ScrollHandle) -> Self {
         self.interactivity().tracked_scroll_handle = Some(scroll_handle.clone());
         self
+    }
+
+    /// Lets the keyboard read what this scroller holds: the arrows, Page Up and Page Down, Home and End
+    /// move it from any stop inside that takes none of them, and it is a Tab stop of its own, moved by
+    /// Space too, while there is something to scroll to and no Tab stop lies inside it. Called last: a
+    /// scroller that takes focus already stays the stop it is.
+    fn scroll_by_keys(mut self) -> Self {
+        let interactivity = self.interactivity();
+        let takes_focus = interactivity.focusable || interactivity.tracked_focus_handle.is_some();
+        interactivity.focusable = true;
+        interactivity.key_scroll = Some(KeyScroll {
+            is_the_stop: !takes_focus,
+            of: None,
+        });
+        self
+    }
+
+    /// Moves by the least that shows a control the keys come to in it, one that asks for it
+    /// ([`InteractiveElement::seen_by_keys`]).
+    fn shows_what_keys_reach(mut self) -> Self {
+        self.interactivity().shows_what_keys_reach = true;
+        self
+    }
+
+    /// [`Self::scroll_by_keys`] for an element that holds what scrolls and does not scroll itself, as
+    /// the box of a [`list`](crate::list).
+    fn scroll_by_keys_of(self, scrolled: Rc<dyn KeyScrolled>) -> Self {
+        let mut element = self.scroll_by_keys();
+        if let Some(keys) = &mut element.interactivity().key_scroll {
+            keys.of = Some(scrolled);
+        }
+        element
     }
 
     /// Track the scroll state of this element with the given handle.
@@ -2260,6 +2319,9 @@ pub struct Interactivity {
     pub(crate) scroll_offset: Option<Rc<RefCell<Point<Pixels>>>>,
     pub(crate) scroll_target: Option<ScrollTargetId>,
     pub(crate) scroll_max: Point<Pixels>,
+    pub(crate) key_scroll: Option<KeyScroll>,
+    pub(crate) seen_by_keys: bool,
+    pub(crate) shows_what_keys_reach: bool,
     pub(crate) first_rest: Pixels,
     pub(crate) pan: Option<(PanWay, PanListener)>,
     pub(crate) pan_target: Option<ScrollTargetId>,
@@ -2311,6 +2373,7 @@ pub struct Interactivity {
         Vec<(accesskit::Action, crate::window::a11y::A11yActionListener)>,
     pub(crate) a11y_synthetic_children: Option<Box<dyn FnOnce(&mut crate::A11ySubtreeBuilder)>>,
     pub(crate) report_active_descendant_focus: bool,
+    pub(crate) active_descendant_of: Option<FocusHandle>,
     pub(crate) override_role: Option<accesskit::Role>,
     pub(crate) aria: AriaProperties,
 
@@ -2452,6 +2515,10 @@ impl Interactivity {
         if let Some(focus_handle) = self.tracked_focus_handle.as_ref() {
             window.set_focus_handle(focus_handle, cx);
 
+            if self.seen_by_keys && focus_handle.is_focused(window) {
+                window.ask_to_be_seen(bounds);
+            }
+
             if window.a11y.is_active() {
                 if let Some(global_id) = global_id {
                     let node_id = global_id.accesskit_node_id();
@@ -2476,6 +2543,13 @@ impl Interactivity {
                     .a11y
                     .set_active_descendant(global_id.accesskit_node_id());
             }
+        }
+        if let Some(focus) = &self.active_descendant_of
+            && let Some(global_id) = global_id
+            && window.a11y.is_active()
+            && focus.is_focused(window)
+        {
+            window.a11y.stand_for_focus(global_id.accesskit_node_id());
         }
         window.with_optional_element_state::<InteractiveElementState, _>(
             global_id,
@@ -2534,6 +2608,9 @@ impl Interactivity {
 
                             let scroll_offset =
                                 self.clamp_scroll_position(bounds, &style, window, cx);
+                            let asked_outside = (self.shows_what_keys_reach)
+                                .then(|| window.to_be_seen.take())
+                                .flatten();
                             let group =
                                 (self.group.clone()).zip(hitbox.as_ref().map(|hitbox| hitbox.id));
                             let result = window.with_element_opacity(style.opacity, |window| {
@@ -2541,6 +2618,11 @@ impl Interactivity {
                                     f(&style, scroll_offset, hitbox, window, cx)
                                 })
                             });
+                            if self.shows_what_keys_reach {
+                                let asked = window.to_be_seen.take();
+                                let shown = asked.map(|asked| self.show(asked, bounds, window));
+                                window.to_be_seen = shown.or(asked_outside);
+                            }
                             (result, element_state)
                         },
                     )
@@ -2689,9 +2771,10 @@ impl Interactivity {
 
                 #[cfg(any(test, all(debug_assertions, feature = "test-support")))]
                 if let Some(debug_selector) = &self.debug_selector {
-                    window
-                        .next_frame
-                        .record_debug_bounds(debug_selector.clone(), bounds);
+                    window.next_frame.record_debug_bounds(
+                        crate::Debugged::Selector(debug_selector.clone()),
+                        bounds,
+                    );
                 }
 
                 self.paint_hover_group_handler(window, cx);
@@ -2760,6 +2843,9 @@ impl Interactivity {
                                         }
 
                                         self.paint_keyboard_listeners(window, cx);
+                                        self.paint_scroll_keys(bounds, &style, window);
+                                        let stops_before =
+                                            window.next_frame.tab_stops.paint_index();
 
                                         if window.a11y.is_active() {
                                             if let Some(global_id) = global_id {
@@ -2777,6 +2863,12 @@ impl Interactivity {
                                         }
 
                                         f(&style, window, cx);
+                                        self.paint_scroll_stop(
+                                            global_id,
+                                            &style,
+                                            stops_before,
+                                            window,
+                                        );
 
                                         if let Some(_hitbox) = hitbox {
                                             #[cfg(any(feature = "inspector", debug_assertions))]
@@ -2936,7 +3028,10 @@ impl Interactivity {
         // If this element can be focused, register a mouse down listener
         // that will automatically transfer focus when hitting the element.
         // This behavior can be suppressed by using `cx.prevent_default()`.
-        if let Some(focus_handle) = self.tracked_focus_handle.clone() {
+        // A scroller the keyboard reads leaves a press to whatever holds it.
+        let taken_by_a_press =
+            (self.tracked_focus_handle.clone()).filter(|_| !self.is_a_scroll_stop());
+        if let Some(focus_handle) = taken_by_a_press {
             let hitbox = hitbox.clone();
             window.on_mouse_event(move |_: &MouseDownEvent, phase, window, cx| {
                 if phase == DispatchPhase::Bubble
@@ -3460,6 +3555,111 @@ impl Interactivity {
         }
     }
 
+    /// Scrolls by the least that shows `asked`, drawn there in the next frame: where it will stand.
+    fn show(
+        &self,
+        asked: Bounds<Pixels>,
+        shown_in: Bounds<Pixels>,
+        window: &mut Window,
+    ) -> Bounds<Pixels> {
+        let Some(offset) = &self.scroll_offset else {
+            return asked;
+        };
+        let was = *offset.borrow();
+        let by = least_that_shows(asked, shown_in);
+        let to = point(
+            (was.x + by.x).clamp(-self.scroll_max.x, px(0.)),
+            (was.y + by.y).clamp(-self.scroll_max.y, px(0.)),
+        );
+        if to != was {
+            *offset.borrow_mut() = to;
+            window.request_animation_frame();
+        }
+        (asked + (to - was)).intersect(&shown_in)
+    }
+
+    fn is_a_scroll_stop(&self) -> bool {
+        (self.key_scroll.as_ref()).is_some_and(|keys| keys.is_the_stop)
+    }
+
+    fn key_scrolled(&self, style: &Style) -> Option<Rc<dyn KeyScrolled>> {
+        let keys = self.key_scroll.as_ref()?;
+        if let Some(of) = &keys.of {
+            return Some(of.clone());
+        }
+        let reach = |overflow, max| match overflow {
+            Overflow::Scroll => max,
+            _ => px(0.),
+        };
+        Some(Rc::new(ScrolledItself {
+            offset: self.scroll_offset.clone()?,
+            reach: point(
+                reach(style.overflow.x, self.scroll_max.x),
+                reach(style.overflow.y, self.scroll_max.y),
+            ),
+        }))
+    }
+
+    fn paint_scroll_keys(&self, bounds: Bounds<Pixels>, style: &Style, window: &mut Window) {
+        let (Some(scrolled), Some(focus)) =
+            (self.key_scrolled(style), self.tracked_focus_handle.clone())
+        else {
+            return;
+        };
+        let line = window.line_height();
+        let current_view = window.current_view();
+        let is_the_stop = self.is_a_scroll_stop();
+        window.on_key_event(move |event: &KeyDownEvent, phase, window, cx| {
+            if phase != DispatchPhase::Bubble {
+                return;
+            }
+            let from = scrolled.offset();
+            let to = scrolled_by_key(
+                &event.keystroke,
+                is_the_stop && focus.is_focused(window),
+                from,
+                scrolled.reach(),
+                bounds.size,
+                line,
+            );
+            if to != from {
+                match event.keystroke.key == "end" {
+                    true => scrolled.scroll_to_end(to),
+                    false => scrolled.scroll_to(to),
+                }
+                cx.stop_propagation();
+                cx.notify(current_view);
+            }
+        });
+    }
+
+    fn paint_scroll_stop(
+        &self,
+        global_id: Option<&GlobalElementId>,
+        style: &Style,
+        stops_before: usize,
+        window: &mut Window,
+    ) {
+        let (Some(scrolled), Some(focus), true) = (
+            self.key_scrolled(style),
+            &self.tracked_focus_handle,
+            self.is_a_scroll_stop(),
+        ) else {
+            return;
+        };
+        let stops = &mut window.next_frame.tab_stops;
+        let is_stop =
+            scrolled.reach() != Point::default() && !stops.holds_a_stop_since(stops_before);
+        if is_stop {
+            stops.insert(&focus.clone().tab_stop(true));
+        }
+        if is_stop || focus.is_focused(window) {
+            if let Some(global_id) = global_id {
+                window.a11y.offer_focus(global_id.accesskit_node_id());
+            }
+        }
+    }
+
     fn paint_hover_group_handler(&self, window: &mut Window, cx: &mut App) {
         let group_hitbox = self
             .group_hover_style
@@ -3736,13 +3936,103 @@ impl Interactivity {
         if !self.click_listeners.is_empty() {
             node.add_action(accesskit::Action::Click);
         }
-        if self.tracked_focus_handle.is_some() || self.focusable {
+        let focusable = self.tracked_focus_handle.is_some() || self.focusable;
+        if focusable && !self.is_a_scroll_stop() {
             node.add_action(accesskit::Action::Focus);
         }
         for (action, _) in &self.a11y_action_listeners {
             node.add_action(*action);
         }
     }
+}
+
+/// The least that brings `asked` into `shown_in`: nothing along a side it is all in sight on, or fills.
+fn least_that_shows(asked: Bounds<Pixels>, shown_in: Bounds<Pixels>) -> Point<Pixels> {
+    let start = shown_in.origin - asked.origin;
+    let end = shown_in.bottom_right() - asked.bottom_right();
+    let along = |start: Pixels, end: Pixels| {
+        let before = start > px(0.) && end > px(0.);
+        let after = start < px(0.) && end < px(0.);
+        match (before, after) {
+            (true, _) => start.min(end),
+            (_, true) => start.max(end),
+            _ => px(0.),
+        }
+    };
+    point(along(start.x, end.x), along(start.y, end.y))
+}
+
+/// What the keyboard moves in an element that scrolls by keys
+/// ([`StatefulInteractiveElement::scroll_by_keys_of`]).
+pub trait KeyScrolled {
+    /// How far it can be moved along each axis from its start.
+    fn reach(&self) -> Point<Pixels>;
+    /// Where it stands: zero at its start, less than that past it, as [`ScrollHandle::offset`].
+    fn offset(&self) -> Point<Pixels>;
+    /// Moves it.
+    fn scroll_to(&self, offset: Point<Pixels>);
+    /// Moves it to its end, which stands at `end` as far as `reach` tells. What measures its content
+    /// as it comes into view knows a further one.
+    fn scroll_to_end(&self, end: Point<Pixels>) {
+        self.scroll_to(end)
+    }
+}
+
+pub(crate) struct KeyScroll {
+    is_the_stop: bool,
+    of: Option<Rc<dyn KeyScrolled>>,
+}
+
+struct ScrolledItself {
+    offset: Rc<RefCell<Point<Pixels>>>,
+    reach: Point<Pixels>,
+}
+
+impl KeyScrolled for ScrolledItself {
+    fn reach(&self) -> Point<Pixels> {
+        self.reach
+    }
+
+    fn offset(&self) -> Point<Pixels> {
+        *self.offset.borrow()
+    }
+
+    fn scroll_to(&self, offset: Point<Pixels>) {
+        *self.offset.borrow_mut() = offset;
+    }
+}
+
+fn scrolled_by_key(
+    keystroke: &Keystroke,
+    is_focused: bool,
+    from: Point<Pixels>,
+    reach: Point<Pixels>,
+    view: Size<Pixels>,
+    line: Pixels,
+) -> Point<Pixels> {
+    let page = (view.height - line).max(line);
+    let to_an_end = |last: bool| match (reach.y > px(0.), last) {
+        (true, true) => point(from.x, -reach.y),
+        (true, false) => point(from.x, px(0.)),
+        (false, true) => point(-reach.x, from.y),
+        (false, false) => point(px(0.), from.y),
+    };
+    let only_shift = keystroke.modifiers == Modifiers::shift();
+    let to = match keystroke.key.as_str() {
+        "space" if is_focused && only_shift => from + point(px(0.), page),
+        _ if keystroke.modifiers.modified() => from,
+        "space" if is_focused => from - point(px(0.), page),
+        "up" => from + point(px(0.), line),
+        "down" => from - point(px(0.), line),
+        "left" => from + point(line, px(0.)),
+        "right" => from - point(line, px(0.)),
+        "pageup" => from + point(px(0.), page),
+        "pagedown" => from - point(px(0.), page),
+        "home" => to_an_end(false),
+        "end" => to_an_end(true),
+        _ => from,
+    };
+    point(to.x.clamp(-reach.x, px(0.)), to.y.clamp(-reach.y, px(0.)))
 }
 
 /// The per-frame state of an interactive element. Used for tracking stateful interactions like clicks
@@ -5819,6 +6109,191 @@ mod tests {
             window.dispatch_event(KeyUpEvent { keystroke }.to_platform_input(), cx);
         })
         .unwrap();
+    }
+
+    struct ReadByKeys {
+        scroll: ScrollHandle,
+        tall: Pixels,
+        stop: Option<FocusHandle>,
+    }
+
+    struct ScrolledByAnother(Rc<Cell<Pixels>>);
+
+    impl KeyScrolled for ScrolledByAnother {
+        fn reach(&self) -> Point<Pixels> {
+            point(px(0.), px(400.))
+        }
+
+        fn offset(&self) -> Point<Pixels> {
+            point(px(0.), self.0.get())
+        }
+
+        fn scroll_to(&self, offset: Point<Pixels>) {
+            self.0.set(offset.y);
+        }
+    }
+
+    struct Boxed {
+        stands: Rc<Cell<Pixels>>,
+        own: Option<FocusHandle>,
+    }
+
+    impl Render for Boxed {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            let rows = div().id("rows").role(Role::Group).size(px(100.));
+            let rows = match &self.own {
+                Some(own) => rows.track_focus(own),
+                None => rows,
+            };
+            let scrolled = Rc::new(ScrolledByAnother(self.stands.clone()));
+            div().size_full().child(rows.scroll_by_keys_of(scrolled))
+        }
+    }
+
+    fn boxed(own: bool) -> (TestAppContext, AnyWindowHandle, Rc<Cell<Pixels>>) {
+        let mut cx = TestAppContext::single();
+        let stands = Rc::new(Cell::new(px(0.)));
+        let own = own.then(|| cx.update(|cx| cx.focus_handle().tab_stop(true)));
+        let held = stands.clone();
+        let window = cx.add_window(move |window, _| {
+            window.a11y.activate();
+            Boxed { stands: held, own }
+        });
+        let window = window.into();
+        cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
+            .unwrap();
+        (cx, window, stands)
+    }
+
+    impl Render for ReadByKeys {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            let text = div().w_full().h(self.tall);
+            div().size_full().child(
+                div()
+                    .id("page")
+                    .role(Role::Group)
+                    .w(px(100.))
+                    .h(px(100.))
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .scroll_by_keys()
+                    .child(match &self.stop {
+                        Some(stop) => text.child(div().id("stop").size(px(10.)).track_focus(stop)),
+                        None => text,
+                    }),
+            )
+        }
+    }
+
+    fn read_by_keys(
+        tall: f32,
+        with_a_stop: bool,
+    ) -> (
+        TestAppContext,
+        AnyWindowHandle,
+        ScrollHandle,
+        Option<FocusHandle>,
+    ) {
+        let mut cx = TestAppContext::single();
+        let scroll = ScrollHandle::new();
+        let stop = with_a_stop.then(|| cx.update(|cx| cx.focus_handle().tab_stop(true)));
+        let (tall, held, inside) = (px(tall), scroll.clone(), stop.clone());
+        let window = cx.add_window(move |window, _| {
+            window.a11y.activate();
+            ReadByKeys {
+                scroll: held,
+                tall,
+                stop: inside,
+            }
+        });
+        let window = window.into();
+        for _ in 0..2 {
+            cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
+                .unwrap();
+        }
+        (cx, window, scroll, stop)
+    }
+
+    fn tab(cx: &mut TestAppContext, window: AnyWindowHandle) -> Option<FocusHandle> {
+        let focused = cx
+            .update_window(window, |_, window, cx| {
+                window.focus_next(cx);
+                window.focused(cx)
+            })
+            .unwrap();
+        cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
+            .unwrap();
+        focused
+    }
+
+    fn focus_is_offered(cx: &mut TestAppContext, window: AnyWindowHandle) -> bool {
+        let tree = cx
+            .update_window(window, |_, window, _| window.sent_a11y_tree())
+            .unwrap()
+            .expect("a tree was sent");
+        (tree.nodes.iter())
+            .filter(|(_, node)| node.role() == Role::Group)
+            .any(|(_, node)| node.supports_action(accesskit::Action::Focus))
+    }
+
+    #[test]
+    fn a_page_with_no_stop_in_it_is_one_and_keys_read_it_to_its_end() {
+        let (mut cx, window, scroll, _) = read_by_keys(500., false);
+        assert!(focus_is_offered(&mut cx, window));
+        assert!(tab(&mut cx, window).is_some());
+        let mut read = |key| {
+            key_down(&mut cx, window, key);
+            f32::from(scroll.offset().y)
+        };
+        let line = -read("down");
+        assert!(line > 0. && line < 100., "a line is {line}");
+        assert_eq!(read("up"), 0.);
+        assert_eq!(read("pagedown"), line - 100.);
+        assert_eq!(read("space"), 2. * (line - 100.));
+        assert_eq!(read("shift-space"), line - 100.);
+        assert_eq!(read("end"), -400.);
+        assert_eq!(read("down"), -400.);
+        assert_eq!(read("home"), 0.);
+    }
+
+    #[test]
+    fn a_page_with_a_stop_in_it_is_none_and_is_read_from_that_stop() {
+        let (mut cx, window, scroll, stop) = read_by_keys(500., true);
+        assert!(!focus_is_offered(&mut cx, window));
+        assert_eq!(tab(&mut cx, window), stop);
+        assert_eq!(tab(&mut cx, window), stop);
+        key_down(&mut cx, window, "space");
+        assert_eq!(f32::from(scroll.offset().y), 0.);
+        key_down(&mut cx, window, "end");
+        assert_eq!(f32::from(scroll.offset().y), -400.);
+    }
+
+    #[test]
+    fn a_box_moves_what_it_holds_by_keys() {
+        let (mut cx, window, stands) = boxed(false);
+        assert!(tab(&mut cx, window).is_some());
+        key_down(&mut cx, window, "end");
+        assert_eq!(stands.get(), px(-400.));
+        key_down(&mut cx, window, "shift-space");
+        assert!(stands.get() > px(-400.));
+    }
+
+    #[test]
+    fn a_scroller_that_takes_focus_already_stays_the_stop_it_is() {
+        let (mut cx, window, stands) = boxed(true);
+        assert!(focus_is_offered(&mut cx, window));
+        assert!(tab(&mut cx, window).is_some());
+        key_down(&mut cx, window, "space");
+        assert_eq!(stands.get(), px(0.));
+        key_down(&mut cx, window, "end");
+        assert_eq!(stands.get(), px(-400.));
+    }
+
+    #[test]
+    fn a_page_that_fits_is_no_stop() {
+        let (mut cx, window, _, _) = read_by_keys(80., false);
+        assert!(!focus_is_offered(&mut cx, window));
+        assert_eq!(tab(&mut cx, window), None);
     }
 
     /// Pressing and releasing Enter on the same focused element fires a click.

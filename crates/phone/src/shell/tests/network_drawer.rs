@@ -1,7 +1,8 @@
+use super::told::press;
 use super::*;
 use ducktape_host::backend::RecentEndpoint;
 use ducktape_host::locale::Phrase;
-use ducktape_host::session::{KnownState, SessionState, Wearer};
+use ducktape_host::session::{KnownState, SessionState, TextSize, Wearer};
 
 const NORTH: &str = "https://north.example";
 const OTHER_NORTH: &str = "https://second-north.example";
@@ -213,6 +214,18 @@ fn a_node_that_refused_in_use_is_asked_again_from_home(cx: &mut TestAppContext) 
         session.seed(refused, cx)
     });
     run_out(cx);
+    let starts_at = |points: Option<u64>, cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            cx.set_global(TextSize::of_points(points));
+            window.refresh();
+            ducktape_host::render::draw_frame(window, cx);
+        });
+        cx.debug_bounds("home/again")
+            .expect("no way to ask again")
+            .left()
+    };
+    assert_eq!(starts_at(Some(53), cx), px(look::GUTTER), "beside words");
+    assert!(starts_at(None, cx) > px(look::GUTTER), "under words");
     tap("home/again", cx);
     let link = shared
         .session
@@ -241,19 +254,6 @@ fn the_main_screens_title_opens_the_networks(cx: &mut TestAppContext) {
         (shared.session).read_with(cx, |session, _| session.get().reaching.clone())
     };
     assert_eq!(reaching(cx), SOUTH);
-}
-
-fn press(key: &str, cx: &mut VisualTestContext) {
-    use gpui_kit::{KeyDownEvent, KeyUpEvent, Keystroke};
-    let keystroke =
-        cx.update(|_, cx| Keystroke::parse_with_os(key, cx.platform_info().os).unwrap());
-    cx.simulate_event(KeyDownEvent {
-        keystroke: keystroke.clone(),
-        is_held: false,
-        prefer_character_input: false,
-    });
-    cx.simulate_event(KeyUpEvent { keystroke });
-    cx.update(ducktape_host::render::draw_frame);
 }
 
 #[gpui_kit::test]

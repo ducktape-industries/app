@@ -72,6 +72,8 @@ struct DrawnCard {
   var isOver: Bool { !said.over.isEmpty }
   /// Whether it goes by stages, and not by how long it runs.
   var goes: Bool { !said.stages.isEmpty && said.since == nil }
+  /// The place of the stage under way.
+  var now: Int { said.stages.lastIndex(where: \.reached) ?? 0 }
 
   var tint: Color {
     switch said.over {
@@ -93,11 +95,12 @@ private struct LockedCard: View {
       HStack(spacing: 12) {
         CardFace(card: card, side: 40)
         CardWords(card: card).frame(maxWidth: .infinity, alignment: .leading)
-        CardEnd(card: card, side: 24).font(.system(size: 14, weight: .semibold))
+        CardEnd(card: card, side: 24).grown(14, .semibold)
       }
       if card.goes { CardWay(card: card) }
     }
     .padding(18)
+    .dynamicTypeSize(...DynamicTypeSize.accessibility1)
   }
 }
 
@@ -106,7 +109,7 @@ private struct CardWords: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 2) {
-      Text(card.said.title).font(.system(size: 16, weight: .semibold))
+      Text(card.said.title).grown(16, .semibold)
       Group {
         if card.said.over == "good", let who = card.said.who {
           Text("\(who.name) finished it")
@@ -114,7 +117,7 @@ private struct CardWords: View {
           Text(card.said.line).contentTransition(.opacity)
         }
       }
-      .font(.system(size: 14))
+      .grown(14)
       .foregroundStyle(card.said.over == "good" ? AnyShapeStyle(Color.done) : AnyShapeStyle(.secondary))
     }
     .lineLimit(1)
@@ -125,6 +128,7 @@ private struct CardWords: View {
 private struct CardEnd: View {
   let card: DrawnCard
   let side: CGFloat
+  @ScaledMetric(relativeTo: .body) private var clock: CGFloat = 56
 
   var body: some View {
     if card.said.over == "good" {
@@ -133,20 +137,22 @@ private struct CardEnd: View {
       Text("Over")
     } else if let since = card.since {
       // a timer asks for all the room there is
-      Text(since, style: .timer).monospacedDigit().multilineTextAlignment(.trailing).frame(maxWidth: 56)
-    } else {
+      Text(since, style: .timer).monospacedDigit().multilineTextAlignment(.trailing).frame(maxWidth: clock)
+    } else if card.goes {
       Text(card.said.count).monospacedDigit().contentTransition(.numericText())
+        .accessibilityLabel(Text("Stage \(card.now + 1) of \(card.said.stages.count)"))
     }
   }
 }
 
 /// The way there: a bar filled as far as the thing is, over the names of its stages, or where they do not all fit those next to
-/// the one under way.
+/// the one under way. It is said as the stage under way and those still to come.
 private struct CardWay: View {
   let card: DrawnCard
 
   private var stages: [DrawnCard.Stage] { card.said.stages }
-  private var now: Int { max(0, stages.lastIndex(where: \.reached) ?? 0) }
+  private var now: Int { card.now }
+  private var ahead: String { stages.dropFirst(now + 1).map(\.name).joined(separator: ", ") }
 
   var body: some View {
     VStack(spacing: 10) {
@@ -155,19 +161,21 @@ private struct CardWay: View {
         Capsule().fill(card.tint).frame(width: max(room.size.height, room.size.width * card.said.share))
       }
       .frame(height: 8)
-      .accessibilityHidden(true)
       ViewThatFits(in: .horizontal) {
         names(0..<stages.count)
         names(max(0, now - 1)..<min(stages.count, now + 2))
       }
     }
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel(Text(verbatim: stages[now].name))
+    .accessibilityValue(ahead.isEmpty ? Text(verbatim: "") : Text("Then \(ahead)"))
   }
 
   private func names(_ places: Range<Int>) -> some View {
     HStack(spacing: 8) {
       ForEach(places, id: \.self) { place in
         Text(stages[place].said)
-          .font(.system(size: 12, weight: place == now ? .medium : .regular))
+          .grown(12, place == now ? .medium : .regular)
           .foregroundStyle(stages[place].reached ? .primary : .secondary)
           .lineLimit(1)
           .frame(maxWidth: .infinity, alignment: .leading)
@@ -176,12 +184,17 @@ private struct CardWay: View {
   }
 }
 
-/// What stands for a card where there is room for one sign: its stage's own icon, else who does it.
+/// What stands for a card where there is room for one sign: its stage's own icon, else who does it. It says what the card
+/// is about.
 private struct CardIcon: View {
   let card: DrawnCard
 
   var body: some View {
-    if card.said.icon.isEmpty || card.isOver { CardFace(card: card, side: 22) } else { Text(card.said.icon).font(.system(size: 15)) }
+    Group {
+      if card.said.icon.isEmpty || card.isOver { CardFace(card: card, side: 22) } else { Text(card.said.icon).font(.system(size: 15)) }
+    }
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel(Text(verbatim: card.said.title))
   }
 }
 
@@ -202,7 +215,8 @@ private struct CardFace: View {
       }
       .frame(width: side, height: side)
       .clipShape(Circle())
-      .accessibilityLabel(Text(who.name))
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel(Text(verbatim: who.name))
     } else {
       Image("Mark").resizable().frame(width: side, height: side).clipShape(RoundedRectangle(cornerRadius: side * 0.25))
         .accessibilityHidden(true)

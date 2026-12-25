@@ -144,7 +144,10 @@ impl Properties {
     }
 }
 
-fn in_window(node: &gpui_kit::accesskit::Node, inherited: Affine) -> (Affine, Option<Rect>) {
+pub(super) fn in_window(
+    node: &gpui_kit::accesskit::Node,
+    inherited: Affine,
+) -> (Affine, Option<Rect>) {
     let transform = node.transform().map_or(inherited, |own| inherited * *own);
     let rect = node
         .bounds()
@@ -401,6 +404,31 @@ pub fn snapshot(
         }
     }
     out
+}
+
+/// How many headings of level 1 the shell has in the tree, those its page is scrolled past too:
+/// a reader still goes to them.
+pub fn screen_names(update: Option<&TreeUpdate>) -> usize {
+    let Some(update) = update else {
+        return 0;
+    };
+    let nodes: HashMap<NodeId, &gpui_kit::accesskit::Node> =
+        update.nodes.iter().map(|(id, node)| (*id, node)).collect();
+    let root = update.tree.as_ref().map_or(NodeId(0), |tree| tree.root);
+    let mut stack = vec![root];
+    let mut names = 0;
+    while let Some(id) = stack.pop() {
+        let Some(node) = nodes.get(&id) else { continue };
+        let of_a_view = node.author_id().and_then(crate::render::view_author);
+        let passed_by = node.is_hidden() || of_a_view.is_some();
+        if passed_by {
+            continue;
+        }
+        let named = node.role() == Role::Heading && node.level() == Some(1);
+        names += usize::from(named);
+        stack.extend(node.children());
+    }
+    names
 }
 
 pub fn modal_active(update: Option<&TreeUpdate>) -> bool {

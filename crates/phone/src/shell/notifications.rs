@@ -1,10 +1,11 @@
 //! What Settings says of notifications: what this phone lets through of no network's, once, and of each network what
 //! keeps its own from coming, in a word in the list and whole on its page.
 
-use super::look::{self, Palette};
+use super::look::{self, Labelled as _, Palette};
+use super::row::{Line, Row};
 use super::stack::{Stack, Tab};
-use super::{Phone, Root, account};
-use ducktape_host::a11y::Control as _;
+use super::{Phone, Root};
+use ducktape_host::a11y::{self, Control as _};
 use ducktape_host::haptics::Pressed as _;
 use ducktape_host::locale::{Tongue, Words};
 use ducktape_host::session::KnownNetwork;
@@ -51,24 +52,43 @@ pub(super) fn refused(palette: Palette, cx: &App) -> Vec<Stateful<Div>> {
 
 fn refusal(at: usize, refused: Refused, palette: Palette) -> Stateful<Div> {
     let press = refused.press.map(|(words, allow)| {
-        look::text(look::SECONDARY, FontWeight::MEDIUM, palette.foreground())
-            .id(("account/notifications/allow", at))
-            .debug_selector(move || format!("account/notifications/{at}/allow"))
-            .control(Role::Button, words.clone())
-            .h(px(look::SMALL_BUTTON))
-            .mt(px(look::gap::SM))
+        let drawn = palette
+            .text(look::SECONDARY, FontWeight::MEDIUM, palette.foreground())
+            .min_h(px(look::SMALL_BUTTON))
             .px(px(look::gap::LG))
             .flex()
             .items_center()
             .border_1()
             .border_color(palette.foreground())
             .bg(palette.background())
+            .child(words.clone());
+        let over_and_under = (look::HIT - look::SMALL_BUTTON) / 2.;
+        let press = div()
+            .id(("account/notifications/allow", at))
+            .debug_selector(move || format!("account/notifications/{at}/allow"))
+            .control(Role::Button, words)
+            .min_h(px(look::HIT))
+            .mt(px(look::gap::SM - over_and_under))
+            .mb(px(-over_and_under))
+            .flex()
+            .items_center()
             .active(|style| style.opacity(look::PRESSED))
-            .child(words)
-            .on_press(move |_, _, _| allow())
+            .child(drawn)
+            .on_press(move |_, _, _| allow());
+        a11y::keyboard(press, palette.foreground())
     });
-    let title = look::text(look::BODY, FontWeight::SEMIBOLD, palette.foreground());
-    let body = look::text(look::SECONDARY, FontWeight::NORMAL, palette.foreground());
+    let whole = Words::joined([refused.title.clone(), refused.body.clone()], ". ");
+    let title = palette.text(look::BODY, FontWeight::SEMIBOLD, palette.foreground());
+    let body = palette.text(look::SECONDARY, FontWeight::NORMAL, palette.foreground());
+    let said = div()
+        .id(("account/notifications/said", at))
+        .label(whole)
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(look::gap::XXS))
+        .child(title.child(refused.title))
+        .child(body.child(refused.body));
     div()
         .id(("account/notifications", at))
         .debug_selector(move || format!("account/notifications/{at}"))
@@ -80,8 +100,7 @@ fn refusal(at: usize, refused: Refused, palette: Palette) -> Stateful<Div> {
         .items_start()
         .gap(px(look::gap::XXS))
         .bg(palette.surface_raised())
-        .child(title.child(refused.title))
-        .child(body.child(refused.body))
+        .child(said)
         .children(press)
 }
 
@@ -94,19 +113,12 @@ pub(super) fn whole(network: &KnownNetwork, palette: Palette, cx: &App) -> Optio
     let registrar = cx.try_global::<Phone>()?.registrar.read(cx);
     let notices = registrar.own(network)?;
     let t = Tongue::of(cx);
-    let said = account::caption(notices.says(t), palette);
     let said = match notices.brief(t) {
-        Some(_) => said
-            .text_color(palette.danger())
-            .debug_selector(|| "network/notifications/wrong".to_owned()),
-        None => said,
+        Some(_) => Line::new(notices.says(t), palette.danger())
+            .at("network/notifications/wrong".to_owned()),
+        None => Line::new(notices.says(t), palette.muted()),
     };
-    let row = account::row(
-        "network/notifications",
-        "icons/bell.svg",
-        t.says("Notifications", "알림"),
-        Some(said),
-        palette,
-    );
-    Some(row)
+    let title = t.says("Notifications", "알림");
+    let row = Row::new("network/notifications", "icons/bell.svg", title, palette).lines([said]);
+    Some(row.words())
 }

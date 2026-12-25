@@ -161,7 +161,8 @@ Published sources and the Apache-2.0 license retained.
   `crates/host/src/render/tests/inputs.rs`: `a_caret_blinks_and_its_view_renders_nothing`.
 - **A field's keys and its pixels may stand apart.** `InputBaseState::keys` puts the field's key handlers,
   focus and accessibility on an element its owner chooses, and the field draws only its text while they are
-  held there (`hold_keys`). The host leaves a focused field's keys at its place in the view and draws its
+  held there (`hold_keys`). That element is the field's one accessibility node, since gpui tells who has the
+  keys by the element that tracks their handle. The host leaves a focused field's keys at its place in the view and draws its
   pixels over that place outside the view's cached tree (`crates/host/src/render/floating.rs`), so a key
   redraws the field alone. `rows_laid` says how many rows a growing field shows, which is when the view
   around it must be laid out again.

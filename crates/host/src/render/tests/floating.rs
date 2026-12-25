@@ -10,7 +10,7 @@ impl Render for Pane {
     }
 }
 
-fn seated(
+pub(super) fn seated(
     root: wire::Node,
     cx: &mut gpui_kit::TestAppContext,
 ) -> (Entity<ViewTree>, gpui_kit::VisualTestContext) {
@@ -30,7 +30,7 @@ fn seated(
     (tree, native)
 }
 
-fn focused(
+pub(super) fn focused(
     tree: &Entity<ViewTree>,
     native: &mut gpui_kit::VisualTestContext,
 ) -> Entity<InputState> {
@@ -51,11 +51,14 @@ fn drawn(native: &mut gpui_kit::VisualTestContext) {
     native.update(crate::render::draw_frame);
 }
 
-fn floats(tree: &Entity<ViewTree>, native: &mut gpui_kit::VisualTestContext) -> bool {
+pub(super) fn floats(tree: &Entity<ViewTree>, native: &mut gpui_kit::VisualTestContext) -> bool {
     tree.read_with(native, |tree, _| tree.floating.strong_count() > 0)
 }
 
-fn value(state: &Entity<InputState>, native: &mut gpui_kit::VisualTestContext) -> String {
+pub(super) fn value(
+    state: &Entity<InputState>,
+    native: &mut gpui_kit::VisualTestContext,
+) -> String {
     state.read_with(native, |state, _| state.value().to_string())
 }
 

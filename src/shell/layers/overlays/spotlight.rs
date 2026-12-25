@@ -3,7 +3,7 @@
 use super::super::super::ink::*;
 use super::super::fields;
 use super::{CARD_EDGE, OverlayLayer, card_edge, dialog_fit, scrim};
-use crate::a11y::Control as _;
+use crate::a11y::{Control as _, Named as _};
 use crate::shell::entities::{Overlay, Picked, Spot, SpotlightMode, actions};
 use crate::shell::keys;
 use ducktape_host::locale::{Tongue, Words};
@@ -37,13 +37,6 @@ impl OverlayLayer {
         let ink = Ink::of(ducktape_host::theme::chosen(cx), self.dark(cx));
         let t = Tongue::of(cx);
         let input = self.field.clone();
-        let field = fields::bare(
-            "spotlight",
-            &input,
-            design::type_scale::TITLE as f32,
-            false,
-            cx,
-        );
         let state = self.spotlight.read(cx).get().clone();
         let ask = self.drawn.read(cx).get().ask.clone();
         let (asks, offers_ask) = (state.mode == SpotlightMode::Ask, ask.is_some());
@@ -97,6 +90,7 @@ impl OverlayLayer {
             .overflow_y_scroll()
             .track_scroll(&self.spotlight_rows)
             .py(px(LIST_EDGE));
+        let typed = input.read(cx).focus_handle(cx);
         let mut children = 0;
         let mut at = Vec::with_capacity(count);
         let chords = crate::shell::chords(t);
@@ -132,7 +126,7 @@ impl OverlayLayer {
                     .id(SharedString::from(format!("spotlight/{nth}")))
                     .control(Role::ListBoxOption, row.title.clone())
                     .aria_selected(picked)
-                    .when(picked, |row| row.aria_active_descendant())
+                    .when(picked, |row| row.aria_active_descendant_of(&typed))
                     .when_some(chord.clone(), |row, chord| row.aria_keyshortcuts(chord))
                     .flex()
                     .items_center()
@@ -217,18 +211,14 @@ impl OverlayLayer {
                     )),
             );
         }
-        let combo = crate::a11y::combo_box("spotlight/search", &input.read(cx).focus_handle(cx), {
-            let input = input.clone();
-            move |value, window, cx| {
-                input.update(cx, |input, cx| input.replace_all(value, window, cx))
-            }
-        })
-        .aria_label(t.says("Search", "검색"))
-        .aria_value(input.read(cx).value().to_string())
-        .aria_expanded(count > 0)
-        .flex()
-        .flex_col()
-        .min_h_0();
+        let field = fields::bare("spotlight", &input, design::type_scale::TITLE as f32, false)
+            .role_named_by_id(Role::EditableComboBox)
+            .aria_label(t.says("Search", "검색"))
+            .aria_value(input.read(cx).value().to_string())
+            .aria_expanded(match asks {
+                true => state.menu.is_some(),
+                false => count > 0,
+            });
         let native = || {
             fields::inspected(
                 &input,
@@ -238,9 +228,9 @@ impl OverlayLayer {
                 cx,
             )
         };
-        let combo = crate::a11y::inspected(combo, native);
+        let field = crate::a11y::inspected(field, native);
         let popped = alone && cfg!(target_os = "macos");
-        let focused = input.read(cx).focus_handle(cx).is_focused(window);
+        let focused = typed.is_focused(window);
         let switch =
             offers_ask.then(|| ask::mode_switch(&ink, state.mode, &self.spotlight, &input, t));
         let header = div()
@@ -276,7 +266,7 @@ impl OverlayLayer {
         };
         let (body, foot) = match &ask {
             Some(ask) => {
-                let (body, foot) = self.ask_parts(ask, &state, &ink, t);
+                let (body, foot) = self.ask_parts(ask, &state, &ink, &typed, t);
                 (body, Some(foot))
             }
             None => (
@@ -355,7 +345,7 @@ impl OverlayLayer {
                     cx.stop_propagation();
                     spotlight.update(cx, |spotlight, cx| spotlight.move_pick(down, count, cx));
                 })
-                .child(combo.child(header).child(body))
+                .child(div().flex().flex_col().min_h_0().child(header).child(body))
                 .children(foot.filter(|_| alone || a_row_shows_over_the_footer(tall)))
                 .into_any_element()
             },

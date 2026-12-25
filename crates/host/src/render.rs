@@ -58,6 +58,8 @@ mod folding;
 mod frame;
 mod gif_frames;
 pub(crate) mod gpui_of;
+mod heirs;
+mod hush;
 pub use drawn::DrawnStyles;
 mod inputs;
 mod inspect;
@@ -78,6 +80,7 @@ mod picture_resources;
 mod pictures;
 mod placed;
 pub mod pointer;
+mod reached;
 mod rerenders;
 mod ripple;
 mod screen;
@@ -442,13 +445,19 @@ pub struct ViewTree {
 
     focus_targets: HashMap<AuthoredPath, (std::mem::Discriminant<wire::Node>, FocusHandle)>,
     view_focus_targets: HashMap<u64, FocusHandle>,
-    /// The overlays showing a dialog: where focus enters each, and what
-    /// held focus as it opened.
-    dialogs: HashMap<AuthoredPath, (FocusHandle, Option<WeakFocusHandle>)>,
-    /// A dialog that has just closed: where focus entered it, and what
-    /// held focus as it opened, which gets focus back if focus went with
-    /// the dialog.
+    /// The overlays showing a dialog.
+    dialogs: HashMap<AuthoredPath, surfaces::ShownDialog>,
+    /// The dialogs shown as the view got the keys (see `keys_grant`): the next draw gives them to
+    /// the one on top, unless one has them.
+    dialogs_without_keys: std::collections::HashSet<AuthoredPath>,
+    /// A dialog that has just closed: where focus entered it, and its
+    /// opener, which gets focus back if focus went with the dialog.
     opener: Option<(FocusHandle, WeakFocusHandle)>,
+    heirs: Vec<heirs::Heir>,
+    within: hush::Within,
+    unseen: bool,
+    layer_from: usize,
+    keys_shown: Option<AuthoredPath>,
     /// The keys a node heard go down and has not heard come up, each told
     /// it came up if the keyboard leaves the node first (`interactivity`).
     held_keys: Vec<interactivity::HeldKey>,
@@ -604,7 +613,13 @@ impl ViewTree {
             leaving_at: None,
             body: None,
             dialogs: HashMap::new(),
+            dialogs_without_keys: Default::default(),
             opener: None,
+            heirs: Vec::new(),
+            within: Default::default(),
+            unseen: false,
+            layer_from: 0,
+            keys_shown: None,
             held_keys: Vec::new(),
             long_pressed: None,
             tip_source: None,
@@ -837,6 +852,8 @@ impl ViewTree {
             self.faded = outer_faded;
             return element;
         }
+        let outer_unseen = self.unseen;
+        self.unseen |= self.is_drawn_unseen(node);
         let outer_pressed_at = self.pressed_at.take();
         let outer_tip_source = self.tip_source.take();
         self.unselected |= node
@@ -910,6 +927,7 @@ impl ViewTree {
         }
         self.unselected = outer_unselected;
         self.faded = outer_faded;
+        self.unseen = outer_unseen;
         // a row with no id of its own is drawn under the index it is filed
         // under, so gpui files its ids (and their accessibility nodes and
         // element state) under the row too
@@ -926,7 +944,7 @@ impl ViewTree {
 
 /// An element drawn under `id` without the box an id-carrying element lays
 /// out: a list row with no id of its own under its index (what `.id(index)`
-/// would do), a list under its own id (gpui's list element takes none).
+/// would do).
 struct Scope {
     id: ElementId,
     element: AnyElement,

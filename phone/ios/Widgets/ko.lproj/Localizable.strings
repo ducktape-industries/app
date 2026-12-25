@@ -8,7 +8,7 @@
 "Not read yet. Open Ducktape to have it read." = "아직 읽지 못했습니다. Ducktape를 열면 다시 읽습니다.";
 "Nothing right now" = "지금은 없습니다";
 /* how a row stands, as VoiceOver says it */
-"Not started" = "시작 전";
+"Not under way" = "진행 중 아님";
 "Working" = "하는 중";
 "Waiting" = "기다리는 중";
 "Yours to do" = "내가 할 일";
@@ -17,3 +17,6 @@
 /* a card of the lock screen, once its thing is over */
 "%@ finished it" = "%@님이 다 끝냈습니다";
 "Over" = "끝";
+/* how far along the thing is, as VoiceOver says it */
+"Stage %lld of %lld" = "%2$lld단계 중 %1$lld단계";
+"Then %@" = "다음: %@";

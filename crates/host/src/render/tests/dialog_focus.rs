@@ -106,6 +106,56 @@ fn a_dialog_takes_no_keys_without_the_grant(cx: &mut gpui_kit::TestAppContext) {
     );
 }
 
+/// What the shell draws over a view has the keys and leaves them to it, before a dialog that opened
+/// meanwhile is drawn: the dialog gives them back to what had them then. One that had them before
+/// gives them back to what it had them from.
+#[gpui_kit::test]
+fn a_dialog_gives_the_keys_back_to_what_had_them_as_it_took_them(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    let window = cx.open_window(size(px(300.), px(200.)), |_, _| {
+        ViewTree::new(screen(false)).with_keys_grant(true)
+    });
+    let tree = window.root(cx).unwrap();
+    let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+    native.update(crate::render::draw_frame);
+    let opener = tree
+        .read_with(&native, |tree, _| tree.view_focus_targets.get(&1).cloned())
+        .expect("the opener is drawn");
+    let shells = native.update(|_, cx| cx.focus_handle());
+    let show = |native: &mut gpui_kit::VisualTestContext, open: bool| {
+        tree.update(native, |tree, cx| tree.replace(screen(open), &[], cx));
+        native.update(crate::render::draw_frame);
+        native.run_until_parked();
+    };
+    let grant =
+        |native: &mut gpui_kit::VisualTestContext, keys: bool, to: &gpui_kit::FocusHandle| {
+            native.update(|window, cx| to.focus(window, cx));
+            tree.update(native, |tree, cx| tree.set_keys_grant(keys, cx));
+            native.update(crate::render::draw_frame);
+            native.run_until_parked();
+        };
+    let holds =
+        |native: &mut gpui_kit::VisualTestContext| native.update(|window, cx| window.focused(cx));
+
+    grant(&mut native, false, &shells);
+    show(&mut native, true);
+    assert_eq!(holds(&mut native).as_ref(), Some(&shells));
+    grant(&mut native, true, &opener);
+    assert!(inside(&tree, &mut native), "the dialog has the keys");
+    show(&mut native, false);
+    assert_eq!(holds(&mut native).as_ref(), Some(&opener));
+
+    show(&mut native, true);
+    assert!(inside(&tree, &mut native), "the dialog has the keys");
+    grant(&mut native, false, &shells);
+    grant(&mut native, true, &shells);
+    assert!(inside(&tree, &mut native), "the dialog has the keys again");
+    show(&mut native, false);
+    assert_eq!(holds(&mut native).as_ref(), Some(&opener));
+}
+
 pub(super) fn holder(
     tree: &gpui_kit::Entity<ViewTree>,
     native: &mut gpui_kit::VisualTestContext,
@@ -180,6 +230,10 @@ fn under_touch_a_view_dialog_opens_on_no_control(cx: &mut gpui_kit::TestAppConte
     native.run_until_parked();
     assert!(inside(&tree, &mut native), "the dialog has the keys");
     assert_eq!(holder(&tree, &mut native), None, "no control has them");
+    native.update(|window, _| window.simulate_a11y());
+    let told = super::heard::told_to_a_reader(&mut native);
+    let entered = told.focused().map(|it| (&it["role"], &it["label"]));
+    assert_eq!(entered, Some((&"Dialog".into(), &"Rename channel".into())));
     native.simulate_keystrokes("tab");
     assert_eq!(holder(&tree, &mut native), Some(2), "Tab goes in, to Save");
     crate::contract::testing::touch_first_for_test(false);
@@ -212,7 +266,10 @@ fn wrapped(open: bool) -> wire::Node {
 
 fn inside(tree: &gpui_kit::Entity<ViewTree>, native: &mut gpui_kit::VisualTestContext) -> bool {
     let entry = tree.read_with(native, |tree, _| {
-        tree.dialogs.values().next().map(|(entry, _)| entry.clone())
+        tree.dialogs
+            .values()
+            .next()
+            .map(|dialog| dialog.entry.clone())
     });
     native.update(|window, cx| entry.is_some_and(|entry| entry.contains_focused(window, cx)))
 }

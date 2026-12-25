@@ -24,23 +24,28 @@ pub(super) struct Strip {
 }
 
 fn words(said: &Words, safe: &Edges<Pixels>, width: Pixels, palette: Palette) -> Stateful<Div> {
-    let above_one_line = (look::HIT - look::SMALL.line()) / 2.;
+    let [_, line] = palette.letters().of(look::SMALL);
+    let above_one_line = ((px(look::HIT) - line) / 2.).max(px(look::gap::SM));
     a11y::live(
         div().id("notice/words"),
-        Role::Status,
-        accesskit::Live::Polite,
+        Role::Alert,
+        accesskit::Live::Assertive,
         said.clone(),
     )
     .debug_selector(|| "notice/words".to_owned())
     .w(width)
     .pl(safe.left + px(look::GUTTER))
     .pr(safe.right + px(look::HIT))
-    .py(px(above_one_line))
-    .child(look::text(look::SMALL, FontWeight::NORMAL, palette.background()).child(said.clone()))
+    .py(above_one_line)
+    .child(
+        palette
+            .text(look::SMALL, FontWeight::NORMAL, palette.background())
+            .child(said.clone()),
+    )
 }
 
 fn cross(palette: Palette, t: Tongue, cx: &mut Context<Root>) -> Stateful<Div> {
-    div()
+    let cross = div()
         .id("notice/dismiss")
         .control(Role::Button, t.says("Dismiss", "닫기"))
         .debug_selector(|| "notice/dismiss".to_owned())
@@ -57,7 +62,8 @@ fn cross(palette: Palette, t: Tongue, cx: &mut Context<Root>) -> Stateful<Div> {
         )
         .on_press(cx.listener(|root, _, _, cx| {
             root.shared.toast.update(cx, |toast, cx| toast.dismiss(cx));
-        }))
+        }));
+    a11y::keyboard(cross, palette.background())
 }
 
 impl Root {
@@ -147,7 +153,11 @@ impl Root {
         .px(px(look::gap::BLOCK))
         .py(px(look::gap::SM))
         .bg(palette.foreground())
-        .child(look::text(look::SMALL, FontWeight::NORMAL, palette.background()).child(said));
+        .child(
+            palette
+                .text(look::SMALL, FontWeight::NORMAL, palette.background())
+                .child(said),
+        );
         let over = div()
             .id("notice/over")
             .absolute()

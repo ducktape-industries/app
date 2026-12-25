@@ -88,11 +88,13 @@ impl ViewTree {
             false => 0,
         });
         let picked = links.picked.get();
-        let pick = links.picked.clone();
+        let (pick, focus) = (links.picked.clone(), links.focus.clone());
+        let shows = (self.keys_came(&picked_at, focused, window))
+            .then(|| self.comes_into_sight(picked_at.clone(), cx));
         let mut element = crate::a11y::keyboard(
             div()
                 .id(id.clone())
-                .track_focus(&links.focus)
+                .track_focus(&focus)
                 .role(Role::Group)
                 .aria_label(text.to_owned())
                 .a11y_synthetic_children({
@@ -130,6 +132,9 @@ impl ViewTree {
                             }
                             _ => return,
                         };
+                        if to == at {
+                            return;
+                        }
                         cx.stop_propagation();
                         pick.set(to);
                         let _ = view.update(cx, |tree, cx| tree.touch(&picked_at, cx));
@@ -137,7 +142,7 @@ impl ViewTree {
                 }),
             crate::a11y::ink(cx),
         );
-        element = self.named(element);
+        element = self.named(element).children(shows);
         if focused {
             element = element.child(
                 self.named(

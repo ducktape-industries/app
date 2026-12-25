@@ -43,6 +43,7 @@ class RingActivity : Activity() {
         val ring = intent.getStringExtra(Ring.RING) ?: return finish()
         this.ring = ring
         current = WeakReference(this)
+        setTitle(intent.getStringExtra(TITLE))
         val title = TextView(this).apply {
             text = intent.getStringExtra(TITLE)
             textSize = 28f

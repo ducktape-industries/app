@@ -690,6 +690,8 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     fun gpuiShowKeyboard(keyboardType: Int, session: Long) = runOnUiThread {
         val field = input ?: InputProxy().also {
             it.alpha = 0f
+            // TalkBack meets the field the app draws, not this one
+            it.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             it.setPadding(0, 0, 0, 0)
             addContentView(it, ViewGroup.LayoutParams(1, 1))
             input = it

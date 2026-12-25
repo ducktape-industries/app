@@ -371,6 +371,14 @@ impl A11y {
         self.focus_ids.insert(node_id, focus_id);
     }
 
+    /// Offers assistive technology the focus of a node that is found to be a
+    /// Tab stop only once what it holds is painted.
+    pub(crate) fn offer_focus(&mut self, node_id: NodeId) {
+        if self.is_active() {
+            self.nodes.offer_focus(node_id);
+        }
+    }
+
     /// Report `node_id` as the currently-focused node, if it is present in the
     /// tree.
     ///
@@ -418,6 +426,13 @@ impl A11y {
             && self.nodes.focus.is_none()
         {
             part.outgrew = true;
+        }
+    }
+
+    /// The node an element that names the focused element as its owner claims for it.
+    pub(crate) fn stand_for_focus(&mut self, node_id: NodeId) {
+        if self.nodes.has_node(node_id) {
+            self.nodes.set_active_descendant(node_id);
         }
     }
 
@@ -500,6 +515,9 @@ impl A11y {
             }
         }
         let (focus, active_descendant) = self.debug.focus();
+        let was_taken = |id: &NodeId| taken.contains(id);
+        let focus = focus.filter(was_taken);
+        let active_descendant = active_descendant.filter(was_taken);
         self.nodes.carry_focus(focus, active_descendant);
     }
 
@@ -777,11 +795,10 @@ impl A11yNodeBuilder {
         self.all_nodes.push((id, node));
     }
 
-    /// Reports the focus of the last frame's tree where its node was taken in.
+    /// Reports the focus of the last frame's tree among the nodes just taken in.
     fn carry_focus(&mut self, focus: Option<NodeId>, active_descendant: Option<NodeId>) {
-        let taken = |id: &NodeId| self.seen_ids.contains(id);
-        self.focus = self.focus.or(focus.filter(taken));
-        self.active_descendant = (self.active_descendant).or(active_descendant.filter(taken));
+        self.focus = self.focus.or(focus);
+        self.active_descendant = self.active_descendant.or(active_descendant);
     }
 
     fn under_root(&self) -> &[NodeId] {
@@ -893,6 +910,13 @@ impl A11yNodeBuilder {
 
         if let (Some(id), Some(node)) = (self.ids_stack.pop(), self.nodes_stack.pop()) {
             self.all_nodes.push((id, node));
+        }
+    }
+
+    fn offer_focus(&mut self, id: NodeId) {
+        let mut built = self.all_nodes.iter_mut().rev();
+        if let Some((_, node)) = built.find(|(built, _)| *built == id) {
+            node.add_action(accesskit::Action::Focus);
         }
     }
 

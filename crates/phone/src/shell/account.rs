@@ -3,9 +3,11 @@
 //! at its foot. A network's row opens its page, a view's row the view; Add a device and Add a network… open sheets.
 
 use super::drawn::{AccountDrawn, Heading};
-use super::look::{self, Palette};
+use super::field::{Field, Under};
+use super::look::{self, Labelled as _, Palette, Spoken as _};
+use super::row::{self, Line, Row};
 use super::{Root, about, home, join, network, networks, notifications};
-use ducktape_host::a11y::Control as _;
+use ducktape_host::a11y::{self, Control as _, Patch};
 use ducktape_host::backend::{Appearance, RecoveryWords, Retype, has_address};
 use ducktape_host::contract::{self, KeyLevel, KeyStorage};
 use ducktape_host::haptics::{Haptics, Pressed as _};
@@ -21,9 +23,9 @@ use gpui_kit::base::input::InputMode;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, Div, Entity, FontWeight, Hsla, InteractiveElement as _,
-    IntoElement, ParentElement as _, Role, SharedString, Stateful, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Window, div, px, svg,
+    AppContext as _, Context, Div, Entity, FocusHandle, FontWeight, InteractiveElement as _,
+    ParentElement as _, Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Window, div, px,
 };
 use view_wire::methods::Haptic;
 
@@ -35,7 +37,35 @@ pub(super) struct Shown {
     pub(super) drawn: AccountDrawn,
     pub(super) device_removed: bool,
     pub(super) ruler: Ruler,
+    pub(super) stops: Stops,
 }
+
+/// The one Tab stop of each choice on the tab, whichever of its answers is picked.
+#[derive(Clone)]
+pub(super) struct Stops {
+    appearance: FocusHandle,
+    preset: FocusHandle,
+    accent: FocusHandle,
+    greys: FocusHandle,
+    contrast: FocusHandle,
+    emphasis: FocusHandle,
+}
+
+impl Stops {
+    pub(super) fn new(cx: &gpui_kit::App) -> Self {
+        let stop = || cx.focus_handle().tab_stop(true);
+        Self {
+            appearance: stop(),
+            preset: stop(),
+            accent: stop(),
+            greys: stop(),
+            contrast: stop(),
+            emphasis: stop(),
+        }
+    }
+}
+
+const THE_MOST: Both<&'static str> = Both::new("This phone's most", "이 휴대폰의 최대치");
 
 /// The Program memory field as the tab draws it, and in debug mode what each open program costs.
 pub(super) struct ViewMemory<'a> {
@@ -54,7 +84,7 @@ pub(super) fn view_memory_field(
     Entity<TextInput<InputMode>>,
     Subscription,
 ) {
-    let most = Tongue::of(cx).says("This phone's most", "이 휴대폰의 최대치");
+    let most = THE_MOST.said(Tongue::of(cx));
     let input = cx.new(|cx| InputState::new(window, cx).placeholder(most));
     let chosen = shared.prefs.read(cx).get().view_bytes;
     let held = chosen.map(view_mib).unwrap_or_default();
@@ -111,7 +141,7 @@ fn allowed_about(network: &str, allowed: &[Allowed], palette: Palette, t: Tongue
         .debug_selector(|| "account/devices".to_owned())
         .py(px(look::gap::SM))
         .px(px(look::GUTTER))
-        .child(caption(said, palette))
+        .child(caption(palette).says("account/devices/about", said))
 }
 
 fn allowed_view((view, held): &Allowed, palette: Palette, cx: &Context<Root>) -> Div {
@@ -128,6 +158,20 @@ fn allowed_view((view, held): &Allowed, palette: Palette, cx: &Context<Root>) ->
     .aria_label(SharedString::from(
         t.says(format!("Remove {screen}"), format!("{screen} 허용 제거")),
     ));
+    let holds = devices::titled(held).said(t);
+    let screen = Words::as_is(screen);
+    let id = SharedString::from(format!("account/devices/{}/held", view.program));
+    let what = div()
+        .id(id)
+        .label(Words::joined([screen.clone(), holds.clone()], ". "))
+        .flex_1()
+        .min_w_0()
+        .child(
+            palette
+                .text(look::BODY, FontWeight::NORMAL, palette.foreground())
+                .child(screen),
+        )
+        .child(caption(palette).child(holds));
     let view = view.clone();
     div()
         .min_h(px(look::CONTROL))
@@ -138,62 +182,45 @@ fn allowed_view((view, held): &Allowed, palette: Palette, cx: &Context<Root>) ->
         .px(px(look::GUTTER))
         .border_b_1()
         .border_color(palette.border())
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(
-                    look::text(look::BODY, FontWeight::NORMAL, palette.foreground())
-                        .child(Words::as_is(screen)),
-                )
-                .child(caption(devices::titled(held).said(t), palette)),
-        )
+        .child(what)
         .child(remove.on_press(cx.listener(move |root, _, _, _| {
             root.device_removed = true;
             devices::grants().remove(&view);
         })))
 }
 
-fn view_memory(memory: ViewMemory<'_>, palette: Palette, t: Tongue) -> Div {
+fn view_memory(memory: ViewMemory<'_>, palette: Palette, cx: &Context<Root>) -> Div {
+    let t = Tongue::of(cx);
     let most = view_mib(ducktape_host::backend::device_view_bytes());
     let under = match memory.refused {
-        Some(refused) => look::text(look::CAPTION, FontWeight::NORMAL, palette.danger())
-            .id("account/view-memory-refused")
-            .control(Role::Alert, refused.said(t))
-            .child(refused.said(t))
-            .into_any_element(),
-        None => caption(
-            t.says(
-                format!(
-                    "The most one program's view may hold. Empty is this phone's most, {most} MiB. A view opened after a change uses it."
-                ),
-                format!(
-                    "프로그램 하나의 화면이 쓸 수 있는 최대 메모리입니다. 비워 두면 이 휴대폰의 최대치인 {most} MiB입니다. 바꾼 값은 그 뒤에 여는 화면부터 적용됩니다."
-                ),
+        Some(refused) => Under::Refused(refused.said(t)),
+        None => Under::Hint(t.says(
+            format!(
+                "The most one program's view may hold. Empty is this phone's most, {most} MiB. A view opened after a change uses it."
             ),
-            palette,
-        )
-        .into_any_element(),
+            format!(
+                "프로그램 하나의 화면이 쓸 수 있는 최대 메모리입니다. 비워 두면 이 휴대폰의 최대치인 {most} MiB입니다. 바꾼 값은 그 뒤에 여는 화면부터 적용됩니다."
+            ),
+        )),
+    };
+    let field = Field {
+        input: memory.input,
+        keys: Default::default(),
+        id: "account/view-memory",
+        label: t.says("Program memory, MiB", "프로그램 메모리, MiB"),
+        placeholder: Some(THE_MOST.said(t)),
+        mono: true,
+        focused: memory.focused,
+        required: false,
+        private: false,
+        under,
     };
     div()
-        .flex()
-        .flex_col()
-        .gap(px(look::gap::XS))
         .py(px(look::gap::SM))
         .px(px(look::GUTTER))
         .border_b_1()
         .border_color(palette.border())
-        .child(join::field(
-            memory.input,
-            Default::default(),
-            "account/view-memory",
-            t.says("Program memory, MiB", "프로그램 메모리, MiB"),
-            true,
-            memory.focused,
-            memory.refused.is_some(),
-            palette,
-        ))
-        .child(under)
+        .child(field.drawn(palette, cx))
 }
 
 /// The tab, `storage` what the key store said for the keyring in hand: its
@@ -214,6 +241,7 @@ pub fn tab(
         drawn,
         device_removed,
         ruler,
+        stops,
     } = shown;
     let lists_devices = device_removed || !drawn.allowed.is_empty();
     let costs = memory.costs.take();
@@ -234,6 +262,7 @@ pub fn tab(
             Words::as_is(heading.network.clone()),
         ),
     };
+    let bar = palette.in_a_bar();
     let header = div()
         .h(px(look::HEADER))
         .flex_none()
@@ -250,14 +279,13 @@ pub fn tab(
                 .flex_col()
                 .justify_center()
                 .child(
-                    look::text(look::BIG_TITLE, FontWeight::MEDIUM, palette.foreground())
-                        .truncate()
-                        .child(name),
+                    bar.line(look::BIG_TITLE, FontWeight::MEDIUM, palette.foreground())
+                        .heads("account/title", 1, name),
                 )
                 .child(
-                    caption(home::caption(&heading, under, t), palette)
+                    bar.line(look::CAPTION, FontWeight::NORMAL, palette.muted())
                         .font_family(ducktape_host::fonts::FAMILY_MONO)
-                        .truncate(),
+                        .says("account/under", home::caption(&heading, under, t)),
                 ),
         );
     let account_program = drawn.view_of(abi::role::PROGRAMS, &rows);
@@ -293,15 +321,9 @@ pub fn tab(
             ),
         ];
         for (id, icon, title, said, route) in sections {
-            let section = row(
-                id,
-                icon,
-                title.clone(),
-                Some(caption(said, palette)),
-                palette,
-            );
+            let section = Row::new(id, icon, title, palette).under(said);
             let open = cx.listener(move |root, _, _, cx| root.open_at(view, route, cx));
-            program.push(opens(section, title, palette).on_press(open));
+            program.push(section.opens().on_press(open));
         }
     }
     let grouped: Vec<_> = (rows.iter())
@@ -314,11 +336,11 @@ pub fn tab(
         .collect();
     for (view, title) in grouped {
         let id = ducktape_host::runtime::intern(&format!("account/view/{view}"));
-        let section = row(id, "icons/key-round.svg", title.clone(), None, palette);
+        let section = Row::new(id, "icons/key-round.svg", title, palette);
         let open = cx.listener(move |root, _, _, cx| {
             root.open(view, cx);
         });
-        program.push(opens(section, title, palette).on_press(open));
+        program.push(section.opens().on_press(open));
     }
     let on_an_account = me.is_some();
     let recovery = shared.account.read(cx).get().recovery;
@@ -329,14 +351,9 @@ pub fn tab(
             "Approve a new device by the code it shows.",
             "새 기기에 나온 코드로 그 기기를 승인합니다.",
         );
-        let add = row(
-            "account/add-device",
-            "icons/smartphone.svg",
-            title.clone(),
-            Some(caption(said, palette)),
-            palette,
-        );
-        opens(add, title, palette)
+        Row::new("account/add-device", "icons/smartphone.svg", title, palette)
+            .under(said)
+            .opens()
             .on_press(cx.listener(|root, _, window, cx| root.show_approve(window, cx)))
     });
     let key = noded_client::hex::hex_decode(&drawn.signer_key)
@@ -350,13 +367,10 @@ pub fn tab(
                 format!("키 {short} · 지문 {fingerprint}"),
             )
         });
-    let phone = row(
-        "account/phone",
-        "icons/smartphone.svg",
-        Words::as_is(crate::os::phone()),
-        key.map(|key| caption(key, palette)),
-        palette,
-    );
+    let phone = Words::as_is(crate::os::phone());
+    let phone = Row::new("account/phone", "icons/smartphone.svg", phone, palette)
+        .under(key)
+        .words();
     let (kept, ok) = match storage {
         Some(Ok(storage)) => (
             t.says(
@@ -382,90 +396,53 @@ pub fn tab(
         ),
         None => (Words::as_is(crate::os::KEY_STORE), false),
     };
-    let mut storage = row(
-        "account/key-storage",
-        "icons/lock.svg",
-        t.says("Key storage", "키 보관"),
-        Some(caption(kept, palette)),
-        palette,
-    );
-    if ok {
-        storage = storage.child(badge(t.says("OK", "안전"), palette));
-    }
+    let storage = t.says("Key storage", "키 보관");
+    let storage = Row::new("account/key-storage", "icons/lock.svg", storage, palette)
+        .under(kept)
+        .badge(ok.then(|| t.says("OK", "안전")))
+        .words();
     let share = t.says("Share the app's log", "앱 로그 공유");
-    let share_log = row(
-        "account/share-log",
-        "icons/file-text.svg",
-        share.clone(),
-        Some(caption(
-            t.says(
-                "The app's log and a record of how much each screen used this phone. Send it with a bug.",
-                "앱 로그와, 화면마다 이 휴대폰을 얼마나 썼는지 적은 기록입니다. 버그를 알릴 때 함께 보내세요.",
-            ),
-            palette,
-        )),
-        palette,
-    )
-    .control(Role::Button, share)
-    .active(|style| style.opacity(look::PRESSED))
-    .on_press(cx.listener(|root, _, _, cx| root.share_log(cx)));
+    let share_log = Row::new("account/share-log", "icons/file-text.svg", share, palette)
+        .under(t.says(
+            "The app's log and a record of how much each screen used this phone. Send it with a bug.",
+            "앱 로그와, 화면마다 이 휴대폰을 얼마나 썼는지 적은 기록입니다. 버그를 알릴 때 함께 보내세요.",
+        ))
+        .button()
+        .on_press(cx.listener(|root, _, _, cx| root.share_log(cx)));
     let another = t.says("Add a network…", "네트워크 추가…");
-    let add_network = row_with_lead(
-        "account/add-network",
-        lead("icons/plus.svg", look::SMALL_BUTTON, palette.muted()),
-        named(another.clone(), FontWeight::NORMAL, palette.foreground()),
-        None,
-        palette,
-    )
-    .control(Role::Button, another)
-    .active(|style| style.opacity(look::PRESSED))
-    .on_press(cx.listener(|root, _, window, cx| root.act(NetworkAction::Add, window, cx)));
+    let plus = row::lead("icons/plus.svg", look::SMALL_BUTTON, palette.muted());
+    let add_network = Row::led("account/add-network", plus, another, palette)
+        .button()
+        .on_press(cx.listener(|root, _, window, cx| root.act(NetworkAction::Add, window, cx)));
     let on = shared.prefs.read(cx).get().debug;
     let debug_mode = t.says("Debug mode", "디버그 모드");
-    let debug = row(
-        "account/debug",
-        "icons/gauge.svg",
-        debug_mode.clone(),
-        Some(caption(
-            t.says(
-                "What each program costs, under Memory.",
-                "프로그램마다 쓰는 자원을 메모리 아래에 보여 줍니다.",
-            ),
-            palette,
-        )),
-        palette,
-    )
-    .control(Role::Switch, debug_mode)
-    .aria_toggled(on.into())
-    .active(|style| style.opacity(look::PRESSED))
-    .child(toggle(on, palette))
-    .on_press(cx.listener(move |root, _, _, cx| {
-        root.shared
-            .prefs
-            .update(cx, |prefs, cx| prefs.set_debug(!on, cx));
-    }));
+    let debug = Row::new("account/debug", "icons/gauge.svg", debug_mode, palette)
+        .under(t.says(
+            "What each program costs, under Memory.",
+            "프로그램마다 쓰는 자원을 메모리 아래에 보여 줍니다.",
+        ))
+        .switch(on)
+        .on_press(cx.listener(move |root, _, _, cx| {
+            root.shared
+                .prefs
+                .update(cx, |prefs, cx| prefs.set_debug(!on, cx));
+        }));
     let policy = t.says("Privacy policy", "개인정보 처리방침");
-    let privacy = row(
-        "account/privacy",
-        "icons/file-text.svg",
-        policy.clone(),
-        None,
-        palette,
-    );
-    let privacy = opens(privacy, policy, palette)
+    let privacy = Row::new("account/privacy", "icons/file-text.svg", policy, palette)
+        .opens()
         .on_press(|_, _, cx| contract::open_web_page(contract::PRIVACY_POLICY, cx));
-    let version = look::text(look::CAPTION, FontWeight::NORMAL, palette.faint())
+    let version = Words::as_is(format!("ducktape mobile {}", env!("CARGO_PKG_VERSION")));
+    let version = palette
+        .text(look::CAPTION, FontWeight::NORMAL, palette.muted())
         .id("account/version")
+        .label(version.clone())
         .debug_selector(|| "account/version".to_owned())
         .font_family(ducktape_host::fonts::FAMILY_MONO)
         .text_center()
         .pt(px(20.))
         .pb(px(look::gap::XL))
         .px(px(look::GUTTER))
-        .child(Words::as_is(format!(
-            "ducktape mobile {}",
-            env!("CARGO_PKG_VERSION")
-        )));
+        .child(version);
     div()
         .flex_1()
         .min_h_0()
@@ -473,13 +450,15 @@ pub fn tab(
         .flex_col()
         .child(header)
         .child(
-            div()
-                .id("account")
+            look::scrolls("account", t.says("Account", "계정"), palette)
                 .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
                 .when(!program.is_empty(), |page| {
-                    page.child(about::section(t.says("Account", "계정"), None, palette))
+                    page.child(about::section(
+                        "account/section/account",
+                        t.says("Account", "계정"),
+                        None,
+                        palette,
+                    ))
                 })
                 .children(program)
                 .children(add)
@@ -490,6 +469,7 @@ pub fn tab(
                 ))
                 .children(type_the_recovery_key(retype, palette, cx))
                 .child(about::section(
+                    "account/section/phone",
                     t.says("This phone", "이 휴대폰"),
                     None,
                     palette,
@@ -499,23 +479,35 @@ pub fn tab(
                 .child(storage)
                 .child(share_log)
                 .child(about::section(
+                    "account/section/networks",
                     t.says("Networks", "네트워크"),
                     None,
                     palette,
                 ))
                 .children(network_rows(&drawn, palette, cx))
                 .child(add_network)
-                .child(about::section(t.says("Appearance", "모양"), None, palette))
-                .child(appearance(shared, palette, cx))
+                .child(about::section(
+                    "account/section/appearance",
+                    t.says("Appearance", "모양"),
+                    None,
+                    palette,
+                ))
+                .child(appearance(shared, &stops, palette, cx))
                 .child(text_size(shared, &ruler, palette, window, cx))
-                .child(look_rows(shared, palette, cx))
+                .child(look_rows(shared, &stops, palette, cx))
                 .children(haptics_rows(shared, palette, cx))
                 .child(debug)
-                .child(about::section(t.says("Memory", "메모리"), None, palette))
-                .child(view_memory(memory, palette, t))
+                .child(about::section(
+                    "account/section/memory",
+                    t.says("Memory", "메모리"),
+                    None,
+                    palette,
+                ))
+                .child(view_memory(memory, palette, cx))
                 .children(costs)
                 .when(lists_devices, |page| {
                     page.child(about::section(
+                        "account/section/devices",
                         t.says("Camera and microphone", "카메라와 마이크"),
                         None,
                         palette,
@@ -530,7 +522,12 @@ pub fn tab(
                         (drawn.allowed.iter()).map(|allowed| allowed_view(allowed, palette, cx)),
                     )
                 })
-                .child(about::section(t.says("About", "정보"), None, palette))
+                .child(about::section(
+                    "account/section/about",
+                    t.says("About", "정보"),
+                    None,
+                    palette,
+                ))
                 .child(privacy)
                 .child(version),
         )
@@ -584,25 +581,15 @@ fn haptics_row(
     palette: Palette,
     cx: &mut Context<Root>,
 ) -> Stateful<Div> {
-    row(
-        id,
-        icon,
-        name.clone(),
-        Some(caption(said, palette)),
-        palette,
-    )
-    .control(Role::Switch, name)
-    .aria_toggled(on.into())
-    .active(|style| style.opacity(look::PRESSED))
-    .child(toggle(on, palette))
-    .on_press(cx.listener(move |root, _, _, cx| {
+    let row = Row::new(id, icon, name, palette).under(said).switch(on);
+    row.on_press(cx.listener(move |root, _, _, cx| {
         root.shared
             .prefs
             .update(cx, |prefs, cx| prefs.set_haptics(turned, cx));
     }))
 }
 
-fn appearance(shared: &Shared, palette: Palette, cx: &mut Context<Root>) -> Div {
+fn appearance(shared: &Shared, stops: &Stops, palette: Palette, cx: &mut Context<Root>) -> Div {
     let t = Tongue::of(cx);
     let now = shared.prefs.read(cx).get().appearance;
     let choices = [
@@ -622,20 +609,36 @@ fn appearance(shared: &Shared, palette: Palette, cx: &mut Context<Root>) -> Div 
         .border_b_1()
         .border_color(palette.border())
         .child(ducktape_host::theme::Keeps)
-        .child(picker("appearance", now, choices, true, palette, set, cx))
+        .child(picker(
+            (
+                "appearance",
+                t.says("Appearance", "모양"),
+                &stops.appearance,
+            ),
+            now,
+            choices,
+            true,
+            palette,
+            set,
+            cx,
+        ))
         .child(
-            look::text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
+            palette
+                .text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
                 .mt(px(look::gap::SM))
-                .child(t.says(
-                    format!(
-                        "Light and dark come from {}'s setting. Every program follows it too.",
-                        crate::os::SYSTEM
+                .says(
+                    "appearance/about",
+                    t.says(
+                        format!(
+                            "Light and dark come from {}'s setting. Every program follows it too.",
+                            crate::os::SYSTEM
+                        ),
+                        format!(
+                            "밝게와 어둡게는 {} 설정을 따릅니다. 모든 프로그램도 함께 따릅니다.",
+                            crate::os::SYSTEM
+                        ),
                     ),
-                    format!(
-                        "밝게와 어둡게는 {} 설정을 따릅니다. 모든 프로그램도 함께 따릅니다.",
-                        crate::os::SYSTEM
-                    ),
-                )),
+                ),
         )
 }
 
@@ -668,32 +671,53 @@ fn text_size(
         .gap(px(look::gap::SM))
         .border_b_1()
         .border_color(palette.border())
-        .child(look::text(look::SECONDARY, FontWeight::NORMAL, palette.muted()).child(name.clone()))
-        .child(ruler.drawn("account/text-size", name, marks, picks, window, cx))
+        .child(
+            palette
+                .text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
+                .says("account/text-size/title", name.clone()),
+        )
+        .child(
+            ruler
+                .drawn("account/text-size", name, marks, picks, window, cx)
+                .debug_selector(|| "account/text-size".to_owned()),
+        )
         .child(
             div()
                 .text_size(px(now as f32))
                 .line_height(px(now as f32 * 1.4))
                 .text_color(palette.foreground())
-                .child(t.says(
-                    "Rooms and pages read at this size.",
-                    "대화와 페이지의 글이 이 크기로 보입니다.",
-                )),
+                .says(
+                    "account/text-size/sample",
+                    t.says(
+                        "Rooms and pages read at this size.",
+                        "대화와 페이지의 글이 이 크기로 보입니다.",
+                    ),
+                ),
         )
 }
 
 type Set<T> = fn(&Root, T, &mut Context<Root>);
 
+/// The most answers in words that a small phone has room for side by side at any size of letters
+/// that does not stack them itself ([`Palette::stacked`]).
+const WORDS_ABREAST: usize = 3;
+
+/// One choice among `choices`: a radio group called `name`, its answer `now` the Tab stop. It is
+/// drawn 36 high and pressed in the 44 around that.
 fn picker<T: Copy + PartialEq + 'static, const N: usize>(
-    group: &str,
+    (group, name, stop): (&'static str, Words, &FocusHandle),
     now: T,
     choices: [(T, Both<&'static str>, Option<gpui_kit::Hsla>); N],
     worded: bool,
     palette: Palette,
     set: Set<T>,
     cx: &mut Context<Root>,
-) -> Div {
+) -> Stateful<Div> {
     let t = Tongue::of(cx);
+    let values = choices.map(|(value, ..)| value);
+    let at = values.iter().position(|value| *value == now);
+    let crowded = worded && N > WORDS_ABREAST && palette.larger();
+    let stacked = crowded || palette.stacked();
     let cells = choices
         .into_iter()
         .enumerate()
@@ -708,17 +732,20 @@ fn picker<T: Copy + PartialEq + 'static, const N: usize>(
                 title.of(Tongue::English).to_lowercase()
             ));
             let selector = id.clone();
-            let mut choice = div()
-                .id(id)
-                .control(Role::RadioButton, title.said(t))
-                .aria_toggled(chosen.into())
-                .debug_selector(move || selector.to_string())
-                .flex_1()
+            let drawn = div()
+                .min_h(px(look::SMALL_BUTTON))
+                .w_full()
                 .flex()
                 .items_center()
                 .justify_center()
                 .gap(px(look::gap::XXS))
-                .active(|style| style.opacity(look::PRESSED))
+                .border_1()
+                .border_color(palette.border_strong())
+                .when(at + 1 < N, |cell| match stacked {
+                    true => cell.border_b_0(),
+                    false => cell.border_r_0(),
+                })
+                .when(chosen, |cell| cell.bg(palette.primary()))
                 .children(swatch.map(|colour| {
                     div()
                         .size(px(10.))
@@ -726,28 +753,53 @@ fn picker<T: Copy + PartialEq + 'static, const N: usize>(
                         .bg(colour)
                         .when(chosen, |dot| dot.border_2().border_color(ink))
                 }))
-                .when(worded, |choice| {
-                    choice.child(look::text(look::SECONDARY, weight, ink).child(title.said(t)))
+                .when(worded, |cell| {
+                    cell.child(
+                        palette
+                            .text(look::SECONDARY, weight, ink)
+                            .child(title.said(t)),
+                    )
                 });
             let pick = cx.listener(move |root, _, _, cx| set(root, value, cx));
-            choice = choice.on_press(pick);
-            if at > 0 {
-                choice = choice.border_l_1().border_color(palette.border_strong());
-            }
-            if chosen {
-                choice = choice.bg(palette.primary());
-            }
-            choice
+            let choice = div()
+                .id(id)
+                .control(Role::RadioButton, title.said(t))
+                .aria_toggled(chosen.into())
+                .debug_selector(move || selector.to_string())
+                .flex()
+                .items_center()
+                .map(|choice| match stacked {
+                    true => choice.w_full().min_h(px(look::HIT)),
+                    false => choice.flex_1().h_full(),
+                })
+                .active(|style| style.opacity(look::PRESSED))
+                .child(drawn)
+                .on_press(pick);
+            a11y::roving_item(choice, chosen.then_some(stop), palette.foreground())
         });
-    div()
-        .h(px(look::SMALL_BUTTON))
+    let picks = cx.listener(move |root, at: &usize, _, cx| set(root, values[*at], cx));
+    let group = div()
+        .id(group)
+        .control(Role::RadioGroup, name)
         .flex()
-        .border_1()
-        .border_color(palette.border_strong())
-        .children(cells)
+        .map(|group| match stacked {
+            true => group.flex_col(),
+            false => group
+                .h(px(look::HIT))
+                .my(px((look::SMALL_BUTTON - look::HIT) / 2.)),
+        })
+        .children(cells);
+    let arrows = match stacked {
+        true => gpui_kit::accesskit::Orientation::Vertical,
+        false => gpui_kit::accesskit::Orientation::Horizontal,
+    };
+    let active = [at.unwrap_or_default(), N];
+    a11y::roving(group, stop, arrows, active, move |at, window, cx| {
+        picks(&at, window, cx)
+    })
 }
 
-fn look_rows(shared: &Shared, palette: Palette, cx: &mut Context<Root>) -> Div {
+fn look_rows(shared: &Shared, stops: &Stops, palette: Palette, cx: &mut Context<Root>) -> Div {
     use design::look::{Accent, Contrast, Emphasis, Greys, Preset};
     use ducktape_host::theme::hsla;
     let t = Tongue::of(cx);
@@ -807,12 +859,15 @@ fn look_rows(shared: &Shared, palette: Palette, cx: &mut Context<Root>) -> Div {
         (Both::new("Medium", "굵게"), Emphasis::Medium),
     ]
     .map(|(title, emphasis)| (design::Look { emphasis, ..chosen }, title, None));
-    let row = |label: Words, picker: Div| {
+    let row = |id: &'static str, label: Words, picker: Stateful<Div>| {
+        let label = palette
+            .text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
+            .says(SharedString::from(format!("{id}/title")), label);
         div()
             .flex()
             .flex_col()
             .gap(px(look::gap::XXS))
-            .child(look::text(look::SECONDARY, FontWeight::NORMAL, palette.muted()).child(label))
+            .child(label)
             .child(picker)
     };
     let is_original = chosen == design::Look::default();
@@ -821,15 +876,25 @@ fn look_rows(shared: &Shared, palette: Palette, cx: &mut Context<Root>) -> Div {
         false => palette.primary(),
     };
     let original = t.says("Reset to Original", "원래대로 되돌리기");
+    let [_, line] = palette.letters().of(look::SECONDARY);
     let reset = div()
         .id("look/reset")
         .control(Role::Button, original.clone())
         .debug_selector(|| "look/reset".to_owned())
-        .when(!is_original, |reset| {
-            reset
-                .on_press(cx.listener(move |root, _, _, cx| set(root, design::Look::default(), cx)))
-        })
-        .child(look::text(look::SECONDARY, FontWeight::MEDIUM, reset_ink).child(original));
+        .min_h(px(look::HIT))
+        .my((line - px(look::HIT)).min(px(0.)) / 2.)
+        .flex()
+        .items_center()
+        .child(
+            palette
+                .text(look::SECONDARY, FontWeight::MEDIUM, reset_ink)
+                .child(original),
+        );
+    let reset = match is_original {
+        true => Patch::default().disabled().on(reset),
+        false => a11y::keyboard(reset, palette.foreground())
+            .on_press(cx.listener(move |root, _, _, cx| set(root, design::Look::default(), cx))),
+    };
     div()
         .pt(px(look::gap::XXS))
         .pb(px(look::gap::LG))
@@ -840,59 +905,86 @@ fn look_rows(shared: &Shared, palette: Palette, cx: &mut Context<Root>) -> Div {
         .flex_col()
         .gap(px(look::gap::LG))
         .child(row(
+            "look/preset",
             t.says("Colours", "색 구성"),
-            picker("look/preset", chosen, presets, true, palette, set, cx),
+            picker(
+                ("look/preset", t.says("Colours", "색 구성"), &stops.preset),
+                chosen,
+                presets,
+                true,
+                palette,
+                set,
+                cx,
+            ),
         ))
         .child(row(
+            "look/accent",
             t.says("Accent", "강조 색"),
-            picker("look/accent", chosen, accents, false, palette, set, cx),
+            picker(
+                ("look/accent", t.says("Accent", "강조 색"), &stops.accent),
+                chosen,
+                accents,
+                false,
+                palette,
+                set,
+                cx,
+            ),
         ))
         .child(row(
+            "look/greys",
             t.says("Greys", "회색 톤"),
-            picker("look/greys", chosen, greys, true, palette, set, cx),
+            picker(
+                ("look/greys", t.says("Greys", "회색 톤"), &stops.greys),
+                chosen,
+                greys,
+                true,
+                palette,
+                set,
+                cx,
+            ),
         ))
         .child(
             row(
+                "look/contrast",
                 t.says("Contrast", "대비"),
-                picker("look/contrast", chosen, contrast, true, palette, set, cx),
+                picker(
+                    ("look/contrast", t.says("Contrast", "대비"), &stops.contrast),
+                    chosen,
+                    contrast,
+                    true,
+                    palette,
+                    set,
+                    cx,
+                ),
             )
             .when(system_contrast, |row| {
                 row.child(
-                    look::text(look::SECONDARY, FontWeight::NORMAL, palette.muted()).child(t.says(
-                        "Your device asks for more contrast, so Standard draws as Crisp.",
-                        "기기 설정에서 대비를 높여 두어, 표준으로 두면 선명하게 보입니다.",
-                    )),
+                    palette
+                        .text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
+                        .says(
+                            "look/contrast/about",
+                            t.says(
+                                "Your device asks for more contrast, so Standard draws as Crisp.",
+                                "기기 설정에서 대비를 높여 두어, 표준으로 두면 선명하게 보입니다.",
+                            ),
+                        ),
                 )
             }),
         )
         .child(row(
+            "look/emphasis",
             t.says("Emphasis", "강조"),
-            picker("look/emphasis", chosen, emphasis, true, palette, set, cx),
+            picker(
+                ("look/emphasis", t.says("Emphasis", "강조"), &stops.emphasis),
+                chosen,
+                emphasis,
+                true,
+                palette,
+                set,
+                cx,
+            ),
         ))
         .child(reset)
-}
-
-pub(super) fn toggle(on: bool, palette: Palette) -> Div {
-    let ground = match on {
-        true => palette.primary(),
-        false => palette.border_strong(),
-    };
-    div()
-        .relative()
-        .w(px(40.))
-        .h(px(24.))
-        .flex_none()
-        .rounded(px(12.))
-        .bg(ground)
-        .child(
-            div()
-                .absolute()
-                .top(px(3.))
-                .left(px(if on { 19. } else { 3. }))
-                .size(px(18.))
-                .rounded(px(9.))
-                .bg(palette.background()),
-        )
 }
 
 #[cfg(feature = "recovery")]
@@ -916,16 +1008,14 @@ fn make_a_recovery_key(
                 "종이에 적어 두는 단어입니다. 다른 기기가 없을 때 이 단어로 기기를 추가합니다.",
             ),
         };
-        row(
+        Row::new(
             "account/recovery-key",
             "icons/key-round.svg",
-            title.clone(),
-            Some(caption(said, palette)),
+            title,
             palette,
         )
-        .control(Role::Button, title)
-        .active(|style| style.opacity(look::PRESSED))
-        .child(chevron(palette))
+        .under(said)
+        .opens()
         .on_press(cx.listener(|root, _, _, cx| {
             root.shared
                 .account
@@ -970,16 +1060,14 @@ fn type_the_recovery_key(
                 ),
             ),
         };
-        row(
+        Row::new(
             "account/recovery-key-move",
             "icons/key-round.svg",
-            named.clone(),
-            Some(caption(said, palette)),
+            named,
             palette,
         )
-        .control(Role::Button, named)
-        .active(|style| style.opacity(look::PRESSED))
-        .child(chevron(palette))
+        .under(said)
+        .opens()
         .on_press(cx.listener(|root, _, _, cx| {
             root.shared
                 .account
@@ -997,89 +1085,6 @@ fn type_the_recovery_key(
     None
 }
 
-/// `row` pressed for what it opens, named `title`.
-pub(super) fn opens(row: Stateful<Div>, title: Words, palette: Palette) -> Stateful<Div> {
-    row.control(Role::Button, title)
-        .active(|style| style.opacity(look::PRESSED))
-        .child(chevron(palette))
-}
-
-fn chevron(palette: Palette) -> gpui_kit::Svg {
-    svg()
-        .path("icons/chevron-right.svg")
-        .size(px(look::ICON_ROW))
-        .flex_none()
-        .text_color(palette.faint())
-}
-
-/// How wide the column of a row's icon is.
-pub(super) const LEAD: f32 = 24.;
-
-pub(super) fn row(
-    id: &'static str,
-    icon: &'static str,
-    title: Words,
-    caption: Option<Div>,
-    palette: Palette,
-) -> Stateful<Div> {
-    let lead = lead(icon, LEAD, palette.muted());
-    let title = named(title, FontWeight::NORMAL, palette.foreground());
-    row_with_lead(id, lead, title, caption, palette)
-}
-
-/// `icon` in the middle of a column `width` wide, so the titles of rows with one width start together.
-pub(super) fn lead(icon: &'static str, width: f32, ink: Hsla) -> Div {
-    div()
-        .w(px(width))
-        .flex_none()
-        .flex()
-        .justify_center()
-        .child(
-            svg()
-                .path(icon)
-                .size(px(look::ICON_ROW))
-                .flex_none()
-                .text_color(ink),
-        )
-}
-
-pub(super) fn named(title: Words, weight: FontWeight, ink: Hsla) -> Div {
-    look::text(look::BODY, weight, ink).truncate().child(title)
-}
-
-pub(super) fn row_with_lead(
-    id: &'static str,
-    lead: Div,
-    title: Div,
-    caption: Option<Div>,
-    palette: Palette,
-) -> Stateful<Div> {
-    let tall = caption.is_some();
-    let words = div()
-        .flex_1()
-        .min_w_0()
-        .flex()
-        .flex_col()
-        .gap(px(1.))
-        .debug_selector(move || format!("{id}/title"))
-        .child(title)
-        .children(caption);
-    let row = div()
-        .id(id)
-        .debug_selector(move || id.to_owned())
-        .min_h(px(if tall { look::ROW_TALL } else { look::ROW }))
-        .flex()
-        .items_center()
-        .gap(px(look::gap::LG))
-        .py(px(look::gap::XS))
-        .px(px(look::GUTTER))
-        .border_b_1()
-        .border_color(palette.border())
-        .child(lead)
-        .child(words);
-    ducktape_host::render::detent(row)
-}
-
 fn network_rows(drawn: &AccountDrawn, palette: Palette, cx: &Context<Root>) -> Vec<Stateful<Div>> {
     let t = Tongue::of(cx);
     let mut rows = Vec::new();
@@ -1092,42 +1097,27 @@ fn network_rows(drawn: &AccountDrawn, palette: Palette, cx: &Context<Root>) -> V
             network::trouble(known, &drawn.networks, t).or_else(|| notifications::brief(known, cx));
         let node = known.node_in_use();
         let said = match trouble {
-            Some(trouble) => Some(
-                caption(trouble, palette)
-                    .text_color(palette.danger())
-                    .debug_selector(move || format!("{id}/trouble")),
-            ),
+            Some(trouble) => Some(Line::new(trouble, palette.danger()).at(format!("{id}/trouble"))),
             None => has_address(&node.url).then(|| {
-                let host = caption(Words::as_is(node.host().to_owned()), palette);
-                host.debug_selector(move || format!("{id}/host"))
+                let host = Words::as_is(node.host().to_owned());
+                Line::new(host, palette.muted()).at(format!("{id}/host"))
             }),
         };
         let mark = networks::mark(&label, &known.mark, look::SMALL_BUTTON, palette);
-        let label = Words::as_is(label);
-        let title = named(label.clone(), FontWeight::MEDIUM, palette.foreground());
-        let row = row_with_lead(id, mark, title, said, palette).when(known.current(), |row| {
-            row.child(badge(t.says("Current", "현재"), palette))
-        });
+        let current = known.current().then(|| t.says("Current", "현재"));
+        let row = Row::led(id, mark, Words::as_is(label), palette)
+            .title_in(FontWeight::MEDIUM, palette.foreground())
+            .lines(said)
+            .badge(current)
+            .opens();
         let open = cx.listener(move |root, _, _, cx| root.show_network(key, cx));
-        rows.push(opens(row, label, palette).on_press(open));
+        rows.push(row.on_press(open));
     }
     rows
 }
 
-pub(super) fn caption(text: Words, palette: Palette) -> Div {
-    look::text(look::CAPTION, FontWeight::NORMAL, palette.muted()).child(text)
-}
-
-pub(super) fn badge(label: Words, palette: Palette) -> AnyElement {
-    div()
-        .h(px(look::BADGE))
-        .flex_none()
-        .px(px(look::gap::XS))
-        .flex()
-        .items_center()
-        .bg(palette.success_soft())
-        .child(look::text(look::TINY, FontWeight::MEDIUM, palette.success()).child(label))
-        .into_any_element()
+fn caption(palette: Palette) -> Div {
+    palette.text(look::CAPTION, FontWeight::NORMAL, palette.muted())
 }
 
 fn words(storage: &KeyStorage, t: Tongue) -> Words {
