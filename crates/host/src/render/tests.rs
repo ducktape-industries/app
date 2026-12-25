@@ -360,6 +360,7 @@ mod overlay;
 mod own_keys;
 mod page_motion;
 mod pans;
+mod picture_memory;
 #[cfg(target_os = "linux")]
 pub(super) mod picture_pixels;
 mod picture_presentation;

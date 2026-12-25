@@ -369,6 +369,7 @@ Published sources and the Apache-2.0 license retained.
   `a_view_with_no_area_that_goes_by_what_is_in_sight_draws_once_it_is`,
   `a_view_that_something_outside_it_goes_by_draws_on_each_scroll`,
   `a_place_kept_from_a_drawing_tells_where_a_scroll_has_it_now`,
+  `a_place_kept_from_a_view_drawn_alone_after_a_scroll_is_where_it_stands`,
   `a_drag_whose_press_was_scrolled_away_begins_from_where_the_view_is_now`,
   `the_keys_moving_draw_the_view_they_left_and_the_one_they_reached`,
   `a_view_taken_with_the_one_around_it_draws_as_the_keys_reach_it`,
@@ -545,6 +546,13 @@ Published sources and the Apache-2.0 license retained.
   `a_frame_shown_long_after_its_time_stands_its_whole_delay`,
   `a_moving_picture_opens_on_its_first_frame_however_long_the_draw_takes`,
   `a_picture_the_atlas_was_told_to_let_go_is_put_back_as_it_plays_on`.
+- **A picture may be held in fewer pixels than it has.** `RenderImage::of_fewer_pixels` takes a frame and
+  the size of the picture it stands for. `RenderImage::size` answers that size, so layout and every
+  `ObjectFit` put the picture where all its pixels would be, and the atlas holds the frame's own. The
+  published crate knows one size, so a picture made smaller to save memory would be drawn smaller.
+  Files: `src/assets.rs`.
+  Tests: `crates/host/src/render/tests/picture_memory.rs`:
+  `a_picture_held_in_fewer_pixels_is_painted_where_the_whole_one_is`.
 - **What a closure paints can fade.** `Window::with_element_opacity` is `pub`, where the published crate
   keeps it to itself, and `ObjectFit` is `Copy`. The host paints the slices of a light over words with
   the one, and a picture's part keeps the other from draw to draw.

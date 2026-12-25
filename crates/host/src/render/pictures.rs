@@ -1,17 +1,17 @@
 //! Image, Svg and Canvas nodes. A picture's bytes cross the wire once; later frames name it by the
 //! view's content hash, drawn from the seat's [`PictureBytes`], and its raster from the app's
 //! [`Rasters`], decoded off the UI thread.
-use super::picture_resources::{RasterFit, decode_fitted, decode_image, raster_fit};
+use super::picture_resources::{RasterFit, decode_fitted, decode_image, halved, raster_fit};
 use super::*;
 use crate::render::native_id;
 use crate::runtime::pictures::{Origin, PictureReader, Read};
-use gpui_kit::WeakEntity;
 
 pub use crate::runtime::pictures::PictureBytes;
 
 mod rasters;
 pub(crate) use rasters::Rasters;
 use rasters::Shown;
+pub(super) use rasters::{pin, unpin};
 
 /// The bytes a raster decodes from.
 enum Decode {
@@ -23,7 +23,7 @@ enum Decode {
 
 async fn decoded(decode: Decode, fit: RasterFit) -> Result<RenderImage, String> {
     let unfit =
-        || "the picture does not decode within the device's picture memory setting".to_owned();
+        || "the picture does not decode, or not within the memory a decode may take".to_owned();
     let bytes = match decode {
         Decode::Held(data) => return decode_image(&data, Some(fit)).ok_or_else(unfit),
         Decode::Read(read) => (read.await).map_err(|why| why.of(Tongue::English).to_string())?,
@@ -35,19 +35,21 @@ fn blob_key(rasters: &Rasters, network: u64, ids: &[String], fit: RasterFit) -> 
     rasters.key(("blobs", network, ids, fit.drawn_box()))
 }
 
-fn start_decode(
-    key: u64,
-    decode: Decode,
-    fit: RasterFit,
-    tree: WeakEntity<ViewTree>,
-    cx: &mut App,
-) {
-    let decoding = cx.background_executor().spawn(decoded(decode, fit));
+fn start_decode(key: u64, decode: Decode, fit: RasterFit, cx: &mut App) {
+    let background = cx.background_executor().clone();
     let landing = cx.spawn(async move |cx| {
-        let landed = decoding.await;
+        let landed = match background.spawn(decoded(decode, fit)).await {
+            Ok(whole) => {
+                let halvings = cx.update(|cx| rasters::halvings_of(key, whole.bytes(), cx));
+                Ok(background
+                    .spawn(async move { halved(whole, halvings) })
+                    .await)
+            }
+            Err(reason) => Err(reason),
+        };
         cx.update(|cx| rasters::land(key, landed, cx));
     });
-    cx.default_global::<Rasters>().decoding(key, landing, tree);
+    cx.default_global::<Rasters>().decoding(key, landing);
 }
 
 fn with_raster(
@@ -187,9 +189,12 @@ impl ViewTree {
         }
     }
 
+    pub(crate) fn lets_go_of_its_pictures(&mut self, cx: &mut Context<Self>) {
+        unpin(cx.entity_id(), cx);
+    }
+
     pub fn release(&mut self, cx: &mut Context<Self>) {
-        let tree = cx.entity_id();
-        cx.default_global::<Rasters>().unpin(tree);
+        self.lets_go_of_its_pictures(cx);
         self.release_media(cx);
     }
 
@@ -234,8 +239,10 @@ impl ViewTree {
             }
             _ => {
                 let fit = raster_fit(element.style(), image_style.object_fit, window);
-                match self.raster(*hash, data, fit, cx) {
-                    Shown::Drawn(image) => {
+                let (key, shown) = self.raster(*hash, data, fit, cx);
+                element = element.child(self.tells_where_it_is(key));
+                match shown {
+                    Shown::Drawn(image) | Shown::AtAnotherShare(image) => {
                         let arrives = self
                             .owned()
                             .played
@@ -267,22 +274,22 @@ impl ViewTree {
         data: Option<&wire::ImageData>,
         fit: RasterFit,
         cx: &mut Context<Self>,
-    ) -> Shown {
+    ) -> (u64, Shown) {
         let origin = (self.reader.as_ref()).map_or_else(Origin::default, PictureReader::origin);
         let rasters = cx.default_global::<Rasters>();
         let key = match data {
             Some(wire::ImageData::Blobs(ids)) => blob_key(rasters, origin.network, ids, fit),
             _ => rasters.key(("held", origin, hash, fit.drawn_box())),
         };
-        self.owned().pictures.insert(key);
-        let budget = crate::backend::memory_bounds().picture_bytes;
-        let tree = cx.entity().downgrade();
-        let shown = cx.default_global::<Rasters>().show(key, &tree, budget);
-        let Shown::Undecoded = shown else {
-            return shown;
+        let shown = rasters.show(key);
+        self.owned().pictures.entry(key).or_default();
+        let until_it_lands = match shown {
+            Shown::Undecoded => Shown::Pending,
+            Shown::AtAnotherShare(image) => Shown::Drawn(image),
+            Shown::Drawn(_) | Shown::Pending | Shown::Failed => return (key, shown),
         };
         let decode = match data {
-            None => return Shown::Pending,
+            None => return (key, until_it_lands),
             Some(wire::ImageData::Blobs(ids)) => {
                 let named: Option<Vec<abi::BlobId>> = (ids.iter())
                     .map(String::as_str)
@@ -292,8 +299,11 @@ impl ViewTree {
                     .zip(named)
                     .map(|(reader, named)| reader.read(named));
                 let Some(read) = read else {
+                    let Shown::Pending = until_it_lands else {
+                        return (key, until_it_lands);
+                    };
                     cx.default_global::<Rasters>().failed(key);
-                    return Shown::Failed;
+                    return (key, Shown::Failed);
                 };
                 Decode::Read(read)
             }
@@ -302,8 +312,19 @@ impl ViewTree {
                     .unwrap_or_else(|| Arc::new(data.clone())),
             ),
         };
-        start_decode(key, decode, fit, tree, cx);
-        Shown::Pending
+        start_decode(key, decode, fit, cx);
+        (key, until_it_lands)
+    }
+
+    fn tells_where_it_is(&self, key: u64) -> impl IntoElement + use<> {
+        let owner = self.standing();
+        canvas(
+            move |bounds, window, _| owner.draws_picture(key, window.drawn_bounds(bounds)),
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .inset_0()
+        .moving_along()
     }
 
     #[cfg(any(test, feature = "test-support"))]

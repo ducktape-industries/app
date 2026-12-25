@@ -1,10 +1,12 @@
 //! Decoding a view's picture (a raster, or an SVG drawn in its own colours) into a gpui
-//! `RenderImage`, bounded by the device's picture memory setting (`backend::memory_bounds`),
-//! what the device viewer is handed of a picture it cannot show itself, and one made small (`file.shrink`).
+//! `RenderImage`, bounded by the device's memory settings (`backend::memory_bounds`), one held in
+//! fewer pixels, what the device viewer is handed, and a picture made small (`file.shrink`).
 use super::gif_frames::GifFrames;
 use super::pictures::Rasters;
 use super::*;
+use gpui_kit::DevicePixels;
 use image::ImageDecoder;
+use image::imageops::FilterType;
 use resvg::tiny_skia::{Pixmap, Transform};
 
 fn picture_bytes() -> u64 {
@@ -51,25 +53,53 @@ fn moving(gif: &[u8], fit: Option<RasterFit>) -> Option<RenderImage> {
 }
 
 fn encoded(bytes: &[u8], fit: Option<RasterFit>) -> Option<image::RgbaImage> {
-    let budget = picture_bytes();
     let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
         .ok()?;
     if reader.format().is_none() {
-        return drawn_svg(bytes, fit, budget);
+        return drawn_svg(bytes, fit, picture_bytes());
     }
+    let budget = crate::backend::memory_bounds().picture_decode_bytes;
     let mut limits = image::Limits::no_limits();
     limits.max_alloc = Some(budget);
     reader.limits(limits);
     let decoder = reader.into_decoder().ok()?;
-    let (width, height) = decoder.dimensions();
-    if !rgba_fits(width, height, budget) {
+    let sides = decoder.dimensions();
+    if decoder.total_bytes() > budget {
         return None;
     }
-    let pixels = image::DynamicImage::from_decoder(decoder)
-        .ok()?
-        .into_rgba8();
-    Some(fitted(pixels, fit))
+    let picture = image::DynamicImage::from_decoder(decoder).ok()?;
+    let (width, height) = fit.map_or(sides, |fit| fit.decoded_sides(sides));
+    let fitted = match (width, height) == sides {
+        true => picture,
+        false => picture.resize_exact(width, height, FilterType::Triangle),
+    };
+    Some(fitted.into_rgba8())
+}
+
+pub(super) fn halved(whole: RenderImage, halvings: u32) -> RenderImage {
+    if halvings == 0 {
+        return whole;
+    }
+    let room = whole.bytes() >> halvings;
+    let still = whole.into_still();
+    if still.bytes() <= room {
+        return still;
+    }
+    let sides = still.size();
+    let scale = (room as f64 / still.bytes() as f64).sqrt();
+    let fewer = |side: DevicePixels| ((f64::from(side.0) * scale) as u32).max(1);
+    let (width, height) = (u32::from(sides.width), u32::from(sides.height));
+    let pixels = (still.as_bytes())
+        .and_then(|bytes| image::ImageBuffer::<image::Rgba<u8>, _>::from_raw(width, height, bytes))
+        .map(|pixels| {
+            let (width, height) = (fewer(sides.width), fewer(sides.height));
+            image::imageops::resize(&pixels, width, height, FilterType::Triangle)
+        });
+    match pixels {
+        Some(pixels) => RenderImage::of_fewer_pixels(image::Frame::new(pixels), sides),
+        None => still,
+    }
 }
 
 fn svg_dimensions(
@@ -342,12 +372,7 @@ fn fitted(pixels: image::RgbaImage, fit: Option<RasterFit>) -> image::RgbaImage 
     if pixels.dimensions() == (width, height) {
         return pixels;
     }
-    image::imageops::resize(
-        &pixels,
-        width,
-        height,
-        image::imageops::FilterType::Triangle,
-    )
+    image::imageops::resize(&pixels, width, height, FilterType::Triangle)
 }
 
 #[cfg(test)]
@@ -373,7 +398,7 @@ mod resource_limits {
     }
 
     #[test]
-    fn a_header_claiming_more_than_the_picture_bytes_is_refused_unallocated() {
+    fn a_header_claiming_more_than_a_decode_may_take_is_refused_unallocated() {
         let side = 300_000u32;
         let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
         let mut chunk = |kind: &[u8], data: &[u8]| {
@@ -402,6 +427,35 @@ mod resource_limits {
         chunk(b"IDAT", &[0x78, 0x9c, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01]);
         chunk(b"IEND", &[]);
         assert!(decode_image(&wire::ImageData::Encoded(png), None).is_none());
+    }
+
+    #[test]
+    fn a_photo_larger_than_the_picture_memory_decodes_to_the_box_it_is_drawn_in() {
+        let (width, height) = (5712, 4284);
+        assert!(!rgba_fits(width, height, picture_bytes()));
+        let mut photo = Vec::new();
+        image::RgbImage::from_pixel(width, height, image::Rgb([200, 60, 20]))
+            .write_to(
+                &mut std::io::Cursor::new(&mut photo),
+                image::ImageFormat::Jpeg,
+            )
+            .unwrap();
+        let drawn = decode_fitted(&photo, RasterFit::Inside(laid_out((2048, 2048)))).unwrap();
+        assert_eq!(drawn.size(), size(2048.into(), 1536.into()));
+    }
+
+    #[test]
+    fn a_picture_held_in_fewer_pixels_is_laid_out_as_it_was() {
+        let sides = size(300.into(), 100.into());
+        let picture = || rendered(image::RgbaImage::from_pixel(300, 100, image::Rgba([9; 4])));
+        assert_eq!(halved(picture(), 0).bytes(), 300 * 100 * 4);
+        for halvings in 1..20 {
+            let held = halved(picture(), halvings);
+            let most = (300 * 100 * 4) >> halvings;
+            assert!(held.bytes() <= most.max(4 * 3), "{halvings} halvings");
+            assert_eq!(held.size(), sides);
+            assert_eq!(held.as_bytes().unwrap()[..4], [9; 4]);
+        }
     }
 
     #[test]

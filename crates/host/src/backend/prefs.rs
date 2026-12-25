@@ -260,11 +260,13 @@ pub fn save_text_size(points: Option<u64>) -> Landing {
 }
 
 const DEFAULT_PICTURE_BYTES: u64 = 64 << 20;
+const DEFAULT_PICTURE_DECODE_BYTES: u64 = 256 << 20;
 const DEFAULT_SVG_RASTER_BYTES: u64 = 256 << 20;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MemoryBounds {
     pub picture_bytes: u64,
+    pub picture_decode_bytes: u64,
     pub svg_raster_bytes: u64,
 }
 
@@ -274,6 +276,7 @@ pub fn load_memory_bounds() -> MemoryBounds {
     let bytes = |key: &str, default: u64| memory[key].as_u64().unwrap_or(default);
     MemoryBounds {
         picture_bytes: bytes("picture_bytes", DEFAULT_PICTURE_BYTES),
+        picture_decode_bytes: bytes("picture_decode_bytes", DEFAULT_PICTURE_DECODE_BYTES),
         svg_raster_bytes: bytes("svg_raster_bytes", DEFAULT_SVG_RASTER_BYTES),
     }
 }

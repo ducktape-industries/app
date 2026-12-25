@@ -352,7 +352,8 @@ impl DispatchTree {
     }
 
     /// Puts the nodes of `part` in the place of those at `range`. The first one of `part` stands for
-    /// the node they lie under, which is the one before `range`.
+    /// the node they lie under, which is the one before `range`: that view was drawn where it stands,
+    /// so no scroll has taken it since.
     pub fn graft(&mut self, range: Range<usize>, part: &mut Self) -> GraftedNodes {
         for node in range.clone().map(DispatchNodeId) {
             let DispatchNode {
@@ -370,6 +371,7 @@ impl DispatchTree {
             was: range.clone(),
             count: part.nodes.len() - 1,
         };
+        self.nodes[grafted.under].scrolled = part.nodes[0].scrolled;
         if grafted.count != range.len() {
             let after =
                 (self.nodes[range.end..].iter_mut()).filter_map(|node| node.parent.as_mut());

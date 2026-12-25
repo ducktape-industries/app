@@ -63,7 +63,7 @@ pub(super) struct Owned {
     pub(super) composites: Vec<Composite>,
     pub(super) row_holders: Vec<(AuthoredPath, bool)>,
     pub(super) consumers: Vec<super::interactivity::Consumer>,
-    pub(super) pictures: HashSet<u64>,
+    pub(super) pictures: HashMap<u64, Vec<gpui_kit::DrawnBounds>>,
     pub(super) code: HashSet<super::code::Key>,
     pub(super) sideways: Vec<super::sideways::TakesDrags>,
     pub(super) pinched: Vec<gpui_kit::DrawnBounds>,
@@ -171,6 +171,11 @@ pub(super) struct Standing {
 impl Standing {
     pub(super) fn drags_sideways(&self, takes: Option<super::sideways::TakesDrags>) {
         self.owned.borrow_mut().sideways.extend(takes);
+    }
+
+    pub(super) fn draws_picture(&self, key: u64, at: gpui_kit::DrawnBounds) {
+        let mut owned = self.owned.borrow_mut();
+        owned.pictures.entry(key).or_default().push(at);
     }
 
     pub(super) fn hears_pinches(&self, at: gpui_kit::DrawnBounds) {
@@ -485,7 +490,7 @@ impl ViewTree {
     }
 
     pub(super) fn touch_picture(&mut self, hash: u64, cx: &mut Context<Self>) {
-        self.touch_owners(cx, |owned| owned.pictures.contains(&hash));
+        self.touch_owners(cx, |owned| owned.pictures.contains_key(&hash));
     }
 
     pub(super) fn touch_code(&mut self, key: super::code::Key, cx: &mut Context<Self>) {
@@ -567,6 +572,10 @@ impl ViewTree {
             return;
         }
         let tree = cx.entity().downgrade();
+        let drawn = tree.clone();
+        window.defer(cx, move |window, cx| {
+            let _ = drawn.update(cx, |tree, cx| tree.pin_pictures(window, cx));
+        });
         cx.defer(move |cx| {
             let _ = tree.update(cx, |tree, cx| tree.passed(cx));
         });
@@ -618,22 +627,31 @@ impl ViewTree {
         }
         let mut links = HashSet::new();
         let mut claims = HashSet::new();
-        let mut pinned = HashSet::new();
         let mut coloured = HashSet::new();
         for owned in self.holds() {
             let owned = owned.borrow();
             links.extend(owned.links.iter().cloned());
             claims.extend(owned.claims.iter().cloned());
-            pinned.extend(owned.pictures.iter().copied());
             coloured.extend(owned.code.iter().copied());
         }
         self.links.retain(|key, _| links.contains(key));
         self.revealed.retain(|path| claims.contains(path));
         self.code.keep(&coloured);
-        let tree = cx.entity_id();
-        cx.default_global::<Rasters>().pin(tree, pinned);
+    }
+
+    fn pin_pictures(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let mut in_sight: HashMap<u64, bool> = HashMap::new();
+        for owned in self.holds() {
+            for (key, places) in &owned.borrow().pictures {
+                let is_seen = places.iter().any(|at| at.was_in_sight(window));
+                *in_sight.entry(*key).or_default() |= is_seen;
+            }
+        }
+        let tree = cx.entity().downgrade();
+        let id = tree.entity_id();
+        super::pictures::pin(tree, in_sight, cx);
         if self.unpinned_on_release.is_none() {
-            let unpin = cx.on_release(move |_, cx| cx.default_global::<Rasters>().unpin(tree));
+            let unpin = cx.on_release(move |_, cx| super::pictures::unpin(id, cx));
             self.unpinned_on_release = Some(unpin);
         }
     }

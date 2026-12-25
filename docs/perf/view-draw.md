@@ -115,8 +115,13 @@ line costs its row, and one that takes another line costs the list around it
 - What keeps the place of something drawn, to use it after that frame, asks gpui
   where it stands now: a scroll may have taken it on without a drawing.
   `Window::drawn_bounds` keeps it and `DrawnBounds::now` answers, as the door
-  and a reader's press do. What has to follow each frame, as the floating field
-  does, calls `Window::draw_on_each_scroll` as its slot is drawn.
+  and a reader's press do. Which pictures are in sight, and so have the picture
+  memory first, a tree asks of their places once a frame that drew any of it is
+  over (`pin_pictures`): a scroll that brings a picture in sight draws no row to
+  find that out, only the one whose picture is then decoded finer. A framed tree
+  asks for itself, as each scroll that moves it in sight draws its root. What
+  has to follow each frame, as the floating field does, calls
+  `Window::draw_on_each_scroll` as its slot is drawn.
 - A scroll starts no slide. A node whose place eases slides when it is laid
   elsewhere, and where it is laid is what gpui says (`Window::laid_at`): its
   place less the whole pixels the scrolls around it moved it by. Taking off the

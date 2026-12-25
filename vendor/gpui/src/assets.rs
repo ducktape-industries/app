@@ -112,6 +112,12 @@ impl RenderImage {
         ))
     }
 
+    /// An image that stands still at `frame`, laid out and fitted as one of `size` however many
+    /// pixels the frame has.
+    pub fn of_fewer_pixels(frame: Frame, size: Size<DevicePixels>) -> Self {
+        Self::of(size, frame_bytes(&frame), Frames::Still(Some(frame)))
+    }
+
     fn still(frame: Option<Frame>) -> Self {
         Self::of(
             frame.as_ref().map(frame_size).unwrap_or_default(),

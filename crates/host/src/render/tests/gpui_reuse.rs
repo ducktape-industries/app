@@ -2129,6 +2129,23 @@ fn a_place_kept_from_a_drawing_tells_where_a_scroll_has_it_now(cx: &mut TestAppC
 }
 
 #[gpui_kit::test]
+fn a_place_kept_from_a_view_drawn_alone_after_a_scroll_is_where_it_stands(cx: &mut TestAppContext) {
+    let kept: Kept = Default::default();
+    let at = kept.clone();
+    let row = piece(cx, move |_, _| keeps_its_place(&at));
+    let scrolls = Scrolls::over(&row, cx);
+    let mut native = open(&scrolls.root, cx);
+    for to in [20., 60., 200.] {
+        scrolls.to(to, &mut native);
+        let before = renders([&scrolls.root], &native);
+        change(&row, &mut native);
+        assert_eq!(renders([&scrolls.root], &native), before, "drawn alone");
+        let now = native.update(|window, _| kept.get().expect("drawn").now(window));
+        assert_eq!(now.top(), px(500. - to), "at {to}");
+    }
+}
+
+#[gpui_kit::test]
 fn a_drag_whose_press_was_scrolled_away_begins_from_where_the_view_is_now(cx: &mut TestAppContext) {
     let held: Rc<Cell<Option<Point<Pixels>>>> = Default::default();
     let told = held.clone();

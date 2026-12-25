@@ -769,7 +769,7 @@ impl Seat {
         self.tell_the_web_whether_it_is_in_sight(cx);
         self.place_frames_again(cx);
         if !shows {
-            self.let_go_of_the_draw();
+            self.goes_out_of_sight(cx);
         }
         self.wake(cx);
     }
@@ -877,7 +877,7 @@ impl Seat {
             let sight_moved = self.placed.hidden != placed.hidden;
             self.placed = placed;
             if placed.hidden {
-                self.let_go_of_the_draw();
+                self.goes_out_of_sight(cx);
                 self.turns_again = false;
             }
             if let Some(tree) = &self.tree {
@@ -1328,6 +1328,13 @@ impl Seat {
                 });
             })
         });
+    }
+
+    fn goes_out_of_sight(&mut self, cx: &mut Context<Self>) {
+        self.let_go_of_the_draw();
+        if let Some(tree) = &self.tree {
+            tree.update(cx, |tree, cx| tree.lets_go_of_its_pictures(cx));
+        }
     }
 
     fn let_go_of_the_draw(&mut self) {
