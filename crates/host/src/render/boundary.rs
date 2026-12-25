@@ -715,11 +715,7 @@ impl ViewTree {
             moved
         });
         let owned = owned.unwrap_or_else(|| {
-            let owned = Rc::new(RefCell::new(Owned {
-                view: Some(view),
-                ..Default::default()
-            }));
-            self.owners.push(Rc::downgrade(&owned));
+            let owned = self.another_owner(Some(view));
             let place = self.places.at_or_new(&self.authored_path, nth);
             place.owned = Rc::downgrade(&owned);
             owned
@@ -734,6 +730,17 @@ impl ViewTree {
                 .holding(owned)
                 .into_any_element(),
         )
+    }
+
+    /// What an owner drawn by `view`, or by the tree where there is none, begins to hold.
+    pub(super) fn another_owner(&mut self, view: Option<EntityId>) -> Holds {
+        let owned = Owned {
+            view,
+            ..Default::default()
+        };
+        let owned = Rc::new(RefCell::new(owned));
+        self.owners.push(Rc::downgrade(&owned));
+        owned
     }
 
     /// Whether `node`, being drawn, is the one the tree holds at its path, and an owner there.
@@ -864,6 +871,20 @@ impl ViewTree {
             faded: self.faded,
             recoloured: self.recoloured.clone(),
         }
+    }
+
+    /// Lowers all that `owned` holds, in place of what it held of its drawing before.
+    pub(super) fn drawing_for<R>(
+        &mut self,
+        owned: &Holds,
+        lower: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        owned.borrow_mut().begin();
+        let standing = Standing {
+            owned: owned.clone(),
+            ..self.standing()
+        };
+        self.standing_at(&standing, lower)
     }
 
     pub(super) fn standing_at<R>(

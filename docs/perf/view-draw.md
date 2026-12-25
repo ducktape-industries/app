@@ -65,6 +65,16 @@ line costs its row, and one that takes another line costs the list around it
   to a row that is not drawn: the node is then drawn leaving past that edge of
   the list, for as long as it is not drawn where it stands (`Ghost::to`), and
   one from such a row comes in over the edge (`Start::Past`).
+- What leaves the tree is drawn over it by the root, in a part of its own
+  (`ViewTree::ghosts`), so each step of its way draws it and nothing else. A line
+  that rolls through a list on every act of a network is on its way much of the
+  time, and whatever is drawn in the same frame waits for it. What its drawing
+  holds is its own (`Owned`), as an owner's is, and goes with it: nothing of it is
+  left to the root, which is not drawn again.
+- What is drawn over the window (`gpui::deferred`) is drawn with all of the
+  window, and no view around it is drawn alone for as long as it is there. A tree
+  whose layer lies over the window (`set_over_window`, the sidebar's) puts it
+  there only while a menu or a tooltip is in it (`OverWindow`).
 - A framed view is kept the same way: a change beside its frame leaves its
   drawing. What it puts in a layer of the tree around it (a frame that shares
   the pane's layer) is placed again in each drawing of that tree, which empties

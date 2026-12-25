@@ -2,7 +2,7 @@
 
 use super::moves::{following, moving, talk_of};
 use super::*;
-use crate::perf::draws::told::{drawn_for, listen};
+use crate::perf::draws::told::{drawn, drawn_for, listen};
 use gpui_kit::{Bounds, ScaledPixels, VisualTestContext};
 use std::time::Duration;
 
@@ -322,6 +322,140 @@ fn a_row_that_comes_or_changes_shows_its_own_place_on_its_way(cx: &mut gpui_kit:
         stands_as_drawn_whole(&mut native, said);
         native.take_shown();
     }
+}
+
+fn rolls(key: &str, colour: u32, holds: Vec<wire::Node>) -> wire::Node {
+    let timing = wire::Timing {
+        duration_ms: 300,
+        ..Default::default()
+    };
+    let unseen = |below: f32| wire::Pose {
+        style: Some(crate::render::test_style(div().opacity(0.).style().clone())),
+        translate: Some([0., below]),
+        ..Default::default()
+    };
+    let motion = wire::Motion {
+        enter: Some(wire::Enter {
+            pose: unseen(20.),
+            timing: timing.clone(),
+            joining: false,
+        }),
+        exit: Some(wire::Exit {
+            pose: unseen(-20.),
+            timing: timing.clone(),
+            dust: false,
+        }),
+        moves: Some(wire::Moves {
+            timing,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let look = div().w_full().h(px(20.)).bg(gpui_kit::rgb(colour));
+    moving(key, look, motion, holds)
+}
+
+fn rolled(rows: [wire::Node; 3]) -> wire::Node {
+    let look = div().w_full().h(px(60.)).flex().flex_col();
+    let rows = container_with_style("rows", { look }.style().clone(), rows);
+    let look = div().size_full().flex().flex_col();
+    let look = { look }.style().clone();
+    container_with_style("page", look, [rows, text("under", "workspace")])
+}
+
+#[gpui_kit::test]
+fn a_line_that_rolls_in_beside_the_panes_draws_nothing_but_the_lines(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let lines = [
+        ("first", 0x112233),
+        ("second", 0x334455),
+        ("third", 0x556677),
+        ("fourth", 0x778899),
+        ("fifth", 0x99aabb),
+        ("sixth", 0xbbccdd),
+    ];
+    let page = |from: usize| {
+        rolled([0, 1, 2].map(|line| {
+            let (key, colour) = lines[from + line];
+            rolls(key, colour, Vec::new())
+        }))
+    };
+    let (tree, mut native) = seated(page(0), cx);
+    tree.update(&mut native, |tree, cx| tree.set_over_window(true, cx));
+    display_frames(60, &native);
+    native.update(|_, cx| listen(cx));
+
+    let roll = |to: usize, native: &mut VisualTestContext| {
+        let before = renders(&tree, native);
+        drawn();
+        native.update(|_, cx| tree.update(cx, |tree, cx| tree.replace(page(to), &[], cx)));
+        native.run_until_parked();
+        display_frames(60, native);
+        let on_its_way = drawn();
+        assert!(on_its_way.len() > 10, "it comes at once: {on_its_way:?}");
+        let whole: Vec<_> = on_its_way.iter().filter_map(|told| told.whole).collect();
+        assert_eq!(whole, [], "the window was drawn");
+        assert_eq!(
+            renders(&tree, native),
+            before + 1,
+            "the tree is drawn for the line that leaves, and not again on its way"
+        );
+    };
+    let unlike =
+        |native: &mut VisualTestContext| native.update(|window, cx| window.unlike_drawn_whole(cx));
+
+    roll(1, &mut native);
+    let left = unlike(&mut native);
+    assert!(
+        left.iter().all(|unlike| unlike.starts_with("holds")),
+        "the line that left leaves its empty place and nothing else: {left:#?}"
+    );
+    roll(2, &mut native);
+    roll(3, &mut native);
+    assert_eq!(
+        unlike(&mut native),
+        left,
+        "each line that leaves takes the empty place of the one before it"
+    );
+}
+
+#[gpui_kit::test]
+fn a_line_that_left_takes_no_drag_and_no_drawing_of_the_tree_to_let_go(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    crate::contract::testing::touch_first_for_test(true);
+    let page = |rows: [&str; 3]| {
+        rolled(rows.map(|key| {
+            let mut look = div().size_full().flex();
+            look.style().overflow.x = Some(gpui_kit::Overflow::Scroll);
+            let long = div().flex_none().w(px(1000.)).h_full();
+            let long = container_with_style("long", { long }.style().clone(), []);
+            let wide = container_with_style("wide", look.style().clone(), [long]);
+            rolls(key, 0x112233, vec![wide])
+        }))
+    };
+    let (tree, mut native) = seated(page(["first", "second", "third"]), cx);
+    display_frames(60, &native);
+    let drags = |native: &mut VisualTestContext| {
+        native.update(|window, cx| tree.read(cx).sideways(window, cx).len())
+    };
+    assert_eq!(drags(&mut native), 3);
+    let before = renders(&tree, &native);
+
+    let next = page(["second", "third", "fourth"]);
+    native.update(|_, cx| tree.update(cx, |tree, cx| tree.replace(next, &[], cx)));
+    native.run_until_parked();
+    display_frames(4, &native);
+    assert_eq!(drags(&mut native), 4, "it is drawn on its way");
+    display_frames(60, &native);
+    assert_eq!(
+        drags(&mut native),
+        3,
+        "a drag over what nobody sees is a swipe"
+    );
+    assert_eq!(renders(&tree, &native), before + 1);
+    crate::contract::testing::touch_first_for_test(false);
 }
 
 #[gpui_kit::test]

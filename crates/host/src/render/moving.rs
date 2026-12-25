@@ -263,6 +263,7 @@ struct Ghost {
     dust: Option<(wire::Timing, super::dust::Clouded)>,
     id: u64,
     done: Rc<Cell<bool>>,
+    owned: Option<Holds>,
 }
 
 struct Leaves {
@@ -1109,6 +1110,7 @@ impl Moving {
                 dust: dust.map(|timing| (timing, Default::default())),
                 id: *made,
                 done: Rc::default(),
+                owned: None,
             });
         };
         for (path, is_whole) in in_document_order(was, frame) {
@@ -1461,6 +1463,7 @@ impl ViewTree {
         }
     }
 
+    /// What leaves, each in a part of its own: a drawing of one on its way draws nothing else.
     pub(super) fn ghosts(
         &mut self,
         window: &mut Window,
@@ -1469,81 +1472,114 @@ impl ViewTree {
         let Some(pane) = self.motions.pane.get() else {
             return Vec::new();
         };
-        let mut ghosts = std::mem::take(&mut self.motions.ghosts);
-        self.motions.draws_ghosts = true;
-        let mut drawn = Vec::new();
+        let ghosts = &mut self.motions.ghosts;
         ghosts.retain_mut(|ghost| ghost.sets_off(window));
-        for ghost in &mut ghosts {
-            let mut path = ghost.path.clone();
-            if wire::identity::segment(ghost.copied.root().identity().cloned(), None).is_some() {
-                path.pop();
-            }
-            let path = std::mem::replace(&mut self.authored_path, path);
-            let index = std::mem::take(&mut self.render_index);
-            std::mem::swap(&mut self.styles, &mut ghost.styles);
-            self.motions.inks = ghost.dust.is_some().then(Default::default);
-            let node = self.lowering(Lowering::Whole, |this| {
-                this.drawing_a_copy(&ghost.copied, |this| {
-                    this.node(ghost.copied.root(), window, cx)
-                })
+        let tree = cx.entity();
+        let ghosts = ghosts.iter().map(|ghost| {
+            let (tree, number) = (tree.clone(), ghost.id);
+            let leaving = gpui_kit::part(move |window, cx| {
+                let ghost = tree.update(cx, |tree, cx| tree.ghost(number, window, cx));
+                div().size_full().children(ghost)
             });
-            let inks = self.motions.inks.take();
-            std::mem::swap(&mut self.styles, &mut ghost.styles);
-            self.render_index = index;
-            self.authored_path = path;
             let at = ghost.at() - pane;
-            let frame = crate::a11y::leaving(div().id(host_id(format!("leaving/{}", ghost.id))))
+            div()
                 .absolute()
                 .left(at.left())
                 .top(at.top())
                 .w(at.size.width)
                 .h(at.size.height)
-                .child(node);
-            if let Some(((timing, cloud), inks)) = ghost.dust.clone().zip(inks) {
-                let (frame, gone) = (frame.into_any_element(), ghost.done.clone());
-                let (number, clock) = (ghost.id, &ghost.clock);
-                drawn.push(super::dust::leaves(
-                    frame, inks, cloud, &timing, number, gone, clock,
-                ));
-                continue;
-            }
-            let to = ghost.to.clone();
-            let leaves = &ghost.leaves;
-            let shifted = Shifted {
-                child: Some(frame),
-                laid: None,
-                posed: None,
-                by: [0.; 2],
-                turn: UNTURNED,
-                round: None,
-                slides: None,
-                at: Point::default(),
-                place: None,
-                line: false,
-                over: None,
-                ends: None,
-                fold: None,
-                scrolled: ([0.; 2], UNTURNED),
-                within: leaves.within,
-                gives_way_to: to.map(|to| (to, self.motions.places.clone())),
-            };
-            let swing = Swing {
-                from: Arc::new(StyleRefinement::default()),
-                to: Arc::new(leaves.pose.clone()),
-                by_from: [0.; 2],
-                by_to: leaves.by,
-                turn_from: UNTURNED,
-                turn_to: leaves.turn,
-            };
-            let ends = Some(ghost.done.clone());
-            let id = ElementId::Integer(ghost.id);
-            let reached = ghost.reached.clone();
-            let leaving = swing.play(shifted, id, &leaves.timing, reached, ends, &ghost.clock);
-            drawn.push(leaving.into_any_element());
+                .child(leaving)
+                .into_any_element()
+        });
+        ghosts.collect()
+    }
+
+    fn ghost(
+        &mut self,
+        number: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let is_gone = |ghost: &Ghost| ghost.id == number && ghost.done.get();
+        if self.motions.ghosts.iter().any(is_gone) {
+            self.passes(None, window, cx);
         }
+        let mut ghosts = std::mem::take(&mut self.motions.ghosts);
+        let ghost = ghosts.iter_mut().find(|ghost| ghost.id == number);
+        self.motions.draws_ghosts = true;
+        let drawn = ghost.map(|ghost| self.leaving_node(ghost, window, cx));
         self.motions.draws_ghosts = false;
         self.motions.ghosts = ghosts;
         drawn
+    }
+
+    fn leaving_node(
+        &mut self,
+        ghost: &mut Ghost,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut path = ghost.path.clone();
+        if wire::identity::segment(ghost.copied.root().identity().cloned(), None).is_some() {
+            path.pop();
+        }
+        let path = std::mem::replace(&mut self.authored_path, path);
+        let index = std::mem::take(&mut self.render_index);
+        std::mem::swap(&mut self.styles, &mut ghost.styles);
+        self.motions.inks = ghost.dust.is_some().then(Default::default);
+        let owned = (ghost.owned).get_or_insert_with(|| self.another_owner(None));
+        let node = self.drawing_for(owned, |this| {
+            this.lowering(Lowering::Whole, |this| {
+                this.drawing_a_copy(&ghost.copied, |this| {
+                    this.node(ghost.copied.root(), window, cx)
+                })
+            })
+        });
+        let inks = self.motions.inks.take();
+        std::mem::swap(&mut self.styles, &mut ghost.styles);
+        self.render_index = index;
+        self.authored_path = path;
+        let frame = crate::a11y::leaving(div().id(host_id(format!("leaving/{}", ghost.id))))
+            .size_full()
+            .child(node);
+        if let Some(((timing, cloud), inks)) = ghost.dust.clone().zip(inks) {
+            let (frame, gone) = (frame.into_any_element(), ghost.done.clone());
+            let (number, clock) = (ghost.id, &ghost.clock);
+            return super::dust::leaves(frame, inks, cloud, &timing, number, gone, clock);
+        }
+        let to = ghost.to.clone();
+        let leaves = &ghost.leaves;
+        let shifted = Shifted {
+            child: Some(frame),
+            laid: None,
+            posed: None,
+            by: [0.; 2],
+            turn: UNTURNED,
+            round: None,
+            slides: None,
+            at: Point::default(),
+            place: None,
+            line: false,
+            over: None,
+            ends: None,
+            fold: None,
+            scrolled: ([0.; 2], UNTURNED),
+            within: leaves.within,
+            gives_way_to: to.map(|to| (to, self.motions.places.clone())),
+        };
+        let swing = Swing {
+            from: Arc::new(StyleRefinement::default()),
+            to: Arc::new(leaves.pose.clone()),
+            by_from: [0.; 2],
+            by_to: leaves.by,
+            turn_from: UNTURNED,
+            turn_to: leaves.turn,
+        };
+        let ends = Some(ghost.done.clone());
+        let id = ElementId::Integer(ghost.id);
+        let reached = ghost.reached.clone();
+        let leaving = swing.play(shifted, id, &leaves.timing, reached, ends, &ghost.clock);
+        leaving.into_any_element()
     }
 
     pub(super) fn held_while_pressed<E: gpui_kit::InteractiveElement>(

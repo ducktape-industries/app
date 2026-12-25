@@ -48,6 +48,13 @@ impl Portal {
         waiting.drawn_in = Some(window.current_view());
         std::mem::take(&mut waiting.placed)
     }
+
+    /// Whether the view that is drawn, which draws what waits here, has nothing to draw.
+    fn is_empty_in(&self, window: &Window) -> bool {
+        let mut waiting = self.0.borrow_mut();
+        waiting.drawn_in = Some(window.current_view());
+        waiting.placed.is_empty()
+    }
 }
 
 /// The portals whose draws are drawn now: one placed in them is drawn where it is.
@@ -80,8 +87,71 @@ pub(super) const VIEW_CEILING: usize = 16;
 
 pub(super) const CHROME_LAYER: usize = HOST_BAND - 1;
 
-pub(super) fn over_window(layer: Portaled) -> gpui_kit::Deferred {
-    gpui_kit::deferred(layer.into_any_element()).with_priority(CHROME_LAYER)
+pub(super) fn over_window(layer: Portaled) -> OverWindow {
+    OverWindow {
+        portal: layer.0.clone(),
+        has_a_tip: layer.1.is_some(),
+        layer: Some(layer.into_any_element()),
+    }
+}
+
+/// A tree's layer drawn over the window. What is drawn over the window is drawn with all of it, and
+/// so is every view around it, so a layer with nothing in it draws nothing there.
+pub(super) struct OverWindow {
+    portal: Portal,
+    has_a_tip: bool,
+    layer: Option<AnyElement>,
+}
+
+impl Element for OverWindow {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        let layer = self.layer.as_mut().expect("a layer is laid out once");
+        (layer.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        _request_layout: &mut (),
+        window: &mut Window,
+        _cx: &mut App,
+    ) {
+        let layer = self.layer.take().expect("a layer is drawn once");
+        if self.portal.is_empty_in(window) && !self.has_a_tip {
+            return;
+        }
+        window.defer_draw(layer, window.element_offset(), CHROME_LAYER, None);
+    }
+
+    fn paint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        _request_layout: &mut (),
+        _prepaint: &mut (),
+        _window: &mut Window,
+        _cx: &mut App,
+    ) {
+    }
 }
 
 pub(super) struct Placed {
