@@ -10,7 +10,7 @@ use crate::shell::entities::{
     DialogShown, DialogStates, Overlay, Overlays, Prefs, SettingsPage, Slice,
 };
 use ducktape_host::contract;
-use ducktape_host::locale::{Tongue, Words};
+use ducktape_host::locale::{Phrase, Tongue, Words, phrase};
 use ducktape_host::runtime::devices;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{App, Context, Window};
@@ -569,7 +569,7 @@ impl OverlayLayer {
         ]
     }
 
-    pub(super) fn set_launcher_shortcut(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn set_launcher_shortcut(&mut self, cx: &mut App) {
         let typed = self
             .launcher_shortcut
             .state
@@ -585,25 +585,54 @@ impl OverlayLayer {
         #[cfg(target_arch = "wasm32")]
         let refused = None;
         self.launcher_shortcut_refused = refused;
-        if self.launcher_shortcut_refused.is_none() {
-            let chosen = crate::shell::launcher_shortcut::chosen(chord.as_deref());
+        let chosen = crate::shell::launcher_shortcut::chosen(chord.as_deref());
+        let changed = self.prefs.read(cx).get().launcher_shortcut != chosen;
+        let taken = changed && self.launcher_shortcut_refused.is_none();
+        if taken {
             self.prefs
                 .update(cx, |prefs, cx| prefs.set_launcher_shortcut(chosen, cx));
+            self.kept_setting(
+                match chord {
+                    Some(chord) => phrase(
+                        format!("The launcher shortcut is now {chord}."),
+                        format!("런처 단축키를 {chord} 키로 정했습니다."),
+                    ),
+                    None => phrase(
+                        "No key opens the launcher.",
+                        "런처를 여는 단축키를 없앴습니다.",
+                    ),
+                },
+                cx,
+            );
         }
-        cx.notify();
     }
 
-    pub(super) fn set_view_memory(&mut self, cx: &mut Context<Self>) {
+    fn kept_setting(&self, said: Phrase, cx: &mut App) {
+        self.app.toast.update(cx, |toast, cx| toast.done(said, cx));
+    }
+
+    pub(super) fn set_view_memory(&mut self, cx: &mut App) {
         let typed = self.view_memory.state.read(cx).value().to_string();
         match ducktape_host::session::view_bytes_typed(&typed) {
             Ok(bytes) => {
                 self.view_memory_refused = None;
-                self.prefs
-                    .update(cx, |prefs, cx| prefs.set_view_bytes(bytes, cx));
+                let changed = self.prefs.read(cx).get().view_bytes != bytes;
+                if changed {
+                    self.prefs
+                        .update(cx, |prefs, cx| prefs.set_view_bytes(bytes, cx));
+                    let most = ducktape_host::backend::view_bytes();
+                    let most = ducktape_host::session::view_mib(most);
+                    self.kept_setting(
+                        phrase(
+                            format!("A program opened from now on may use {most} MiB."),
+                            format!("이제부터 여는 프로그램은 {most} MiB까지 쓸 수 있습니다."),
+                        ),
+                        cx,
+                    );
+                }
             }
             Err(refused) => self.view_memory_refused = Some(refused),
         }
-        cx.notify();
     }
 
     fn view_memory_field(
@@ -877,8 +906,8 @@ impl OverlayLayer {
         page.push(setting(says("Layout", "배치"), layout_hint, layout, ink));
         if headless {
             let hint = says(
-                "A key combination that opens the launcher, even while another app is in front. Type one, like Ctrl+Alt+Space, and press Enter. Leave it empty for none.",
-                "다른 앱이 앞에 있어도 런처를 여는 키 조합입니다. Ctrl+Alt+Space처럼 입력하고 Enter를 누르세요. 비워 두면 없습니다.",
+                "A key combination that opens the launcher, even while another app is in front. Type one, like Ctrl+Alt+Space. Leave it empty for none.",
+                "다른 앱이 앞에 있어도 런처를 여는 키 조합입니다. Ctrl+Alt+Space처럼 입력하세요. 비워 두면 없습니다.",
             );
             let field = self.launcher_shortcut_field(hint.clone(), ink, window, cx);
             page.push(beside(
@@ -1256,11 +1285,7 @@ impl OverlayLayer {
         let t = Tongue::of(cx);
         let mut rows = vec![
             heading(t.says("Updates", "업데이트"), ink),
-            line(
-                t.says("Version", "버전"),
-                Words::as_is(crate::update::version()),
-                ink,
-            ),
+            copied_line(t.says("Version", "버전"), crate::update::version(), ink),
         ];
         let status = |said: Words, bar: Option<(f32, Words)>, waits: bool| {
             parted()
@@ -1379,16 +1404,15 @@ impl OverlayLayer {
                 .cursor_pointer()
                 .child(label)
         };
-        let windows = self.app.windows.clone();
+        let (windows, toast) = (self.app.windows.clone(), self.app.toast.clone());
         let restart = crate::a11y::keyboard(
             button(
                 "updates/restart",
                 t.says("Restart to update", "다시 시작해 업데이트"),
             )
-            .on_click(move |_, _, cx| {
-                if crate::update::restart().is_ok() {
-                    windows.update(cx, |windows, cx| windows.quit(cx));
-                }
+            .on_click(move |_, _, cx| match crate::update::restart() {
+                Ok(()) => windows.update(cx, |windows, cx| windows.quit(cx)),
+                Err(why) => toast.update(cx, |toast, cx| toast.failed(unrestarted(&why), cx)),
             }),
             ink.ink,
         );
@@ -1460,6 +1484,16 @@ impl OverlayLayer {
         }
         rows
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn unrestarted(why: &str) -> Phrase {
+    phrase(
+        format!("Ducktape couldn't restart itself: {why}. Quit it and open it again to update."),
+        format!(
+            "Ducktape가 스스로 다시 시작하지 못했습니다: {why}. 직접 종료했다가 다시 열면 업데이트됩니다."
+        ),
+    )
 }
 
 fn preset_name(preset: design::look::Preset, t: Tongue) -> Words {
@@ -1719,6 +1753,23 @@ fn below(
 }
 
 fn line(key: Words, value: Words, ink: &Ink) -> gpui_kit::Div {
+    let id = gpui_kit::SharedString::from(format!("{key}/value"));
+    line_of(key, words(id, value), ink)
+}
+
+/// A [`line`] whose value a press copies.
+fn copied_line(key: Words, value: impl Into<gpui_kit::SharedString>, ink: &Ink) -> gpui_kit::Div {
+    let value = value.into();
+    let copyable = ink::copyable(
+        format!("{key}/value"),
+        Words::as_is(value.to_string()),
+        value,
+        ink,
+    );
+    line_of(key, copyable.whole(), ink)
+}
+
+fn line_of(key: Words, value: impl gpui_kit::IntoElement, ink: &Ink) -> gpui_kit::Div {
     use gpui_kit::*;
     (div().flex().flex_wrap().gap_x(px(16.)).gap_y(px(4.)))
         .py(px(8.))
@@ -1728,10 +1779,9 @@ fn line(key: Words, value: Words, ink: &Ink) -> gpui_kit::Div {
                 .text_color(ink.muted)
                 .child(words(SharedString::from(key.clone()), key.clone())),
         )
-        .child(labelled(mono(400, 13.).text_color(ink.muted).child(words(
-            SharedString::from(format!("{key}/value")),
-            value,
-        ))))
+        .child(labelled(
+            mono(400, 13.).text_color(ink.muted).flex().child(value),
+        ))
 }
 
 impl OverlayLayer {
@@ -1967,14 +2017,18 @@ impl OverlayLayer {
 
     fn about_page(&self, ink: &Ink, cx: &gpui_kit::App) -> Vec<gpui_kit::Div> {
         use gpui_kit::*;
+        let t = Tongue::of(cx);
+        let log = t.says("Log", "로그");
         #[cfg(not(target_arch = "wasm32"))]
         let log = crate::backend::app_log_path()
-            .map(|path| Words::as_is(path.display().to_string()))
-            .unwrap_or_default();
+            .map(|path| copied_line(log, path.display().to_string(), ink));
         #[cfg(target_arch = "wasm32")]
-        let log = ducktape_host::locale::says(cx, "the browser's console", "브라우저 콘솔");
-        let t = Tongue::of(cx);
-        let rows = vec![
+        let log = Some(line(
+            log,
+            t.says("the browser's console", "브라우저 콘솔"),
+            ink,
+        ));
+        let mut rows = vec![
             heading(t.says("About", "정보"), ink),
             sans(400, 22.)
                 .pb(px(12.))
@@ -1986,18 +2040,14 @@ impl OverlayLayer {
                 false,
                 ink,
             )),
-            line(
-                t.says("Version", "버전"),
-                Words::as_is(crate::version()),
-                ink,
-            ),
+            copied_line(t.says("Version", "버전"), crate::version(), ink),
             line(
                 t.says("Node contract", "노드 계약"),
                 Words::as_is(format!("v{}", noded_client::wire::NODE_CONTRACT)),
                 ink,
             ),
-            line(t.says("Log", "로그"), log, ink),
         ];
+        rows.extend(log);
         let debug = self.states(cx).is_some_and(|states| states.prefs.debug);
         let switch = self.switch(
             "about/debug",
@@ -2006,7 +2056,6 @@ impl OverlayLayer {
             self.on_prefs(move |prefs, cx| prefs.set_debug(!debug, cx)),
             ink,
         );
-        let mut rows = rows;
         rows.push(setting(
             t.says("Debug mode", "디버그 모드"),
             t.says(
@@ -2045,9 +2094,9 @@ impl OverlayLayer {
                         ),
                     )),
             );
-            rows.push(line(
+            rows.push(copied_line(
                 t.says("H.264 licence", "H.264 라이선스"),
-                Words::as_is(openh264::license_path()),
+                openh264::license_path(),
                 ink,
             ));
             rows
@@ -2115,6 +2164,91 @@ mod tests {
         typed("", &mut native);
         assert_eq!(chosen(&native), None);
         assert_eq!(refused(&native), None);
+    }
+
+    fn settings_window(
+        app: &crate::shell::entities::Entities,
+        page: SettingsPage,
+        native: &mut VisualTestContext,
+    ) -> (crate::shell::WindowKey, VisualTestContext) {
+        (app.windows).update(native, |windows, cx| windows.open_settings(Some(page), cx));
+        native.run_until_parked();
+        let settings = crate::shell::WindowKind::View {
+            program: crate::ui::layout::SETTINGS,
+        };
+        let (key, handle) = app.windows.read_with(native, |windows, _| {
+            let mut own = windows.by_window().iter();
+            let (key, _) = own
+                .find(|(_, own)| own.kind == settings)
+                .expect("Settings opens in a window of its own");
+            (*key, windows.handles()[key])
+        });
+        let mut native = VisualTestContext::from_window(handle, native);
+        native.update(|window, _| window.activate_window());
+        native.run_until_parked();
+        (key, native)
+    }
+
+    #[gpui_kit::test]
+    fn a_shortcut_typed_is_kept_once_its_field_is_left_or_its_window_closed(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::shell::layers::tests::{Seed, frame, open_console};
+        use ducktape_host::locale::Tongue;
+        let mut seed = Seed::boot();
+        seed.prefs.layout = Some(crate::backend::Layout::Headless);
+        seed.prefs.launcher_shortcut = None;
+        let (app, _, _, mut console) = open_console(seed, cx);
+        let (key, mut native) = settings_window(&app, SettingsPage::Appearance, &mut console);
+        let typed = |text: &str, native: &mut VisualTestContext| {
+            let layer = app.windows.read_with(native, |windows, cx| {
+                let panes = windows.root(key, cx).read(cx).panes.clone();
+                panes.read(cx).settings(cx).expect("Settings in its pane")
+            });
+            native.update(|window, cx| {
+                layer.update(cx, |layer, cx| {
+                    layer.launcher_shortcut.wipe(window, cx);
+                    layer.launcher_shortcut.focus(window, cx);
+                })
+            });
+            frame(native);
+            native.simulate_input(text);
+        };
+        let kept = |cx: &VisualTestContext| {
+            app.prefs
+                .read_with(cx, |prefs, _| prefs.get().launcher_shortcut.clone())
+        };
+        let said = |cx: &VisualTestContext| {
+            let toast = app.toast.read_with(cx, |toast, _| toast.passing().clone());
+            toast.of(Tongue::English).to_string()
+        };
+        typed("Ctrl+Alt+K", &mut native);
+        assert_eq!(kept(&native), None, "kept before it was typed out");
+        native.simulate_keystrokes("tab");
+        frame(&mut native);
+        native.run_until_parked();
+        assert_eq!(kept(&native).as_deref(), Some("Ctrl+Alt+K"));
+        assert_eq!(said(&native), "The launcher shortcut is now Ctrl+Alt+K.");
+
+        typed("Ctrl+Alt+J", &mut native);
+        native.update(|window, _| window.remove_window());
+        console.run_until_parked();
+        assert_eq!(kept(&console).as_deref(), Some("Ctrl+Alt+J"));
+        assert_eq!(said(&console), "The launcher shortcut is now Ctrl+Alt+J.");
+    }
+
+    #[gpui_kit::test]
+    fn the_version_and_the_logs_path_are_copied_whole(cx: &mut TestAppContext) {
+        use crate::shell::halo_log::tests::click;
+        use crate::shell::layers::tests::{Seed, open_console};
+        let (app, _, _, mut console) = open_console(Seed::boot(), cx);
+        let (_, mut native) = settings_window(&app, SettingsPage::About, &mut console);
+        let log = crate::backend::app_log_path().expect("a home for the log");
+        for value in [crate::version(), log.display().to_string()] {
+            click(&mut native, &format!("Copy {value}"));
+            let copied = native.read_from_clipboard().and_then(|item| item.text());
+            assert_eq!(copied, Some(value));
+        }
     }
 
     #[gpui_kit::test]

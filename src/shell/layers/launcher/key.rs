@@ -133,7 +133,7 @@ impl LauncherLayer {
                 text,
                 Kind::Primary,
                 self.with_field(&self.fields.password, crate::shell::sign_in::unlock),
-                busy,
+                Press::busy(busy),
                 &ink,
             )
         });

@@ -131,6 +131,17 @@ pub(in crate::shell) struct PaneLayer {
 impl EventEmitter<Drawn> for PaneLayer {}
 
 impl PaneLayer {
+    /// Settings where it stands in a window of its own: a test's way to its fields.
+    #[cfg(test)]
+    pub(in crate::shell) fn settings(&self, cx: &gpui_kit::App) -> Option<Entity<OverlayLayer>> {
+        self.views
+            .values()
+            .find_map(|view| match &view.read(cx).body {
+                Body::Settings(settings) => Some(settings.clone()),
+                _ => None,
+            })
+    }
+
     #[allow(clippy::too_many_arguments, reason = "one layer, one window")]
     pub(in crate::shell) fn new(
         app: Entities,
@@ -849,23 +860,12 @@ impl Strip {
             .update(cx, |desk, cx| desk.pane_message(message, window, cx));
     }
 
-    fn copy_link(&self, index: usize, cx: &mut Context<Self>) {
-        let Some(root) = self.window.upgrade() else {
-            return;
-        };
-        let link = {
-            let root = root.read(cx);
-            let chain = &root.app.session.read(cx).get().chain;
-            root.desk
-                .read(cx)
-                .get()
-                .panes
-                .get(index)
-                .and_then(|pane| pane.link(chain))
-        };
-        if let Some(link) = link {
-            crate::shell::spoken::copy(link, cx);
-        }
+    fn link_of(&self, index: usize, cx: &App) -> Option<String> {
+        let root = self.window.upgrade()?;
+        let root = root.read(cx);
+        let chain = &root.app.session.read(cx).get().chain;
+        let panes = &root.desk.read(cx).get().panes;
+        panes.get(index).and_then(|pane| pane.link(chain))
     }
 
     fn hold(&self, index: usize, sides: pane_drag::Sides, at: Point<Pixels>, cx: &mut App) {
@@ -880,8 +880,10 @@ impl Strip {
         program: &'static str,
         action: PaneAction,
         ink: &super::super::ink::Ink,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        use super::super::ink::{Copies, done_for_a_moment, icon};
         let hover = ink.surface;
         let drawn = self.drawn.read(cx).get();
         let (id, name, glyph) = action.parts(&drawn.label, program, Tongue::of(cx));
@@ -890,9 +892,19 @@ impl Strip {
             (true, Some(title)) => Words::joined([name, Words::as_is(title.clone())], ", "),
             _ => name,
         };
+        let id = SharedString::from(format!("pane/{index}/{id}"));
+        let glyph = gpui_kit::component::Icon::new(glyph).size(px(18.));
+        let copies = matches!(action, PaneAction::CopyLink).then(|| Copies::of(&id, window, cx));
+        let glyph = match &copies {
+            Some(copies) => {
+                let done = icon("icons/check.svg", ink.ok).size(px(18.));
+                done_for_a_moment(copies.times(cx), div().child(done), div().child(glyph))
+            }
+            None => div().child(glyph),
+        };
         crate::a11y::keyboard(
             div()
-                .id(SharedString::from(format!("pane/{index}/{id}")))
+                .id(id)
                 .tooltip(tip)
                 .control(Role::Button, name)
                 .size(px(28.))
@@ -912,11 +924,17 @@ impl Strip {
                         PaneAction::PopOut => PaneMessage::PopOut { index, at: None },
                         PaneAction::PopIn => PaneMessage::PopIn,
                         PaneAction::Back => PaneMessage::Back,
-                        PaneAction::CopyLink => return this.copy_link(index, cx),
+                        PaneAction::CopyLink => {
+                            let link = this.link_of(index, cx);
+                            if let Some((copies, link)) = copies.as_ref().zip(link) {
+                                copies.copy(link, cx)
+                            }
+                            return;
+                        }
                     };
                     this.pane_message(message, window, cx);
                 }))
-                .child(gpui_kit::component::Icon::new(glyph).size(px(18.))),
+                .child(glyph),
             ink.ink,
         )
     }
@@ -924,7 +942,7 @@ impl Strip {
     fn title_bar(
         &self,
         ink: &super::super::ink::Ink,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let shown = self.drawn.read(cx).get().clone();
@@ -946,21 +964,21 @@ impl Strip {
             .items_center()
             .gap(px(if filled { 8. } else { 2. }))
             .when(links, |strip| {
-                strip.child(self.pane_button(index, program, PaneAction::CopyLink, ink, cx))
+                strip.child(self.pane_button(index, program, PaneAction::CopyLink, ink, window, cx))
             })
             .when(console, |strip| {
-                strip.child(self.pane_button(index, program, PaneAction::Split, ink, cx))
+                strip.child(self.pane_button(index, program, PaneAction::Split, ink, window, cx))
             })
             .when(filled, |strip| {
-                strip.child(self.pane_button(index, program, PaneAction::Restore, ink, cx))
+                strip.child(self.pane_button(index, program, PaneAction::Restore, ink, window, cx))
             })
             .when(console && pops_out, |strip| {
-                strip.child(self.pane_button(index, program, PaneAction::PopOut, ink, cx))
+                strip.child(self.pane_button(index, program, PaneAction::PopOut, ink, window, cx))
             })
             .when(!console, |strip| {
-                strip.child(self.pane_button(index, program, PaneAction::PopIn, ink, cx))
+                strip.child(self.pane_button(index, program, PaneAction::PopIn, ink, window, cx))
             })
-            .child(self.pane_button(index, program, PaneAction::Close, ink, cx));
+            .child(self.pane_button(index, program, PaneAction::Close, ink, window, cx));
         let lights = theme::traffic_lights(window).filter(|_| !on_desk);
         let tools = (!console && headless && index == 0)
             .then(|| self.window.upgrade())
@@ -969,7 +987,7 @@ impl Strip {
             .map(gpui_kit::AnyView::from);
         let handle = lights.is_some();
         let back = leads_back.then(|| {
-            self.pane_button(index, program, PaneAction::Back, ink, cx)
+            self.pane_button(index, program, PaneAction::Back, ink, window, cx)
                 .into_any_element()
         });
         let (height, left, right) = match filled {

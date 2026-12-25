@@ -85,7 +85,7 @@ impl LauncherLayer {
             t.says("Try again", "다시 시도"),
             Kind::Primary,
             self.with_field(&self.fields.password, crate::shell::sign_in::unlock),
-            self.account.read(cx).get().busy,
+            Press::busy(self.account.read(cx).get().busy),
             ink,
         );
         LauncherScreen {

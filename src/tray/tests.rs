@@ -357,3 +357,26 @@ fn the_menu_speaks_korean_once_korean_is_chosen() {
     assert!(!shown.contains(&"Quit Ducktape"), "{shown:?}");
     assert_eq!(menu.tooltip, "네트워크 없음 — 연결 안 됨");
 }
+
+#[cfg(target_os = "linux")]
+#[gpui_kit::test]
+fn a_launcher_shortcut_the_computer_does_not_give_is_said(cx: &mut gpui_kit::TestAppContext) {
+    use gpui_kit::AppContext as _;
+    let app = cx.update(|cx| {
+        gpui_kit::init(cx);
+        Entities::for_test(Default::default(), Default::default(), cx)
+    });
+    app.prefs.update(cx, |prefs, cx| {
+        prefs.set_layout(crate::backend::Layout::Headless, cx);
+        prefs.set_launcher_shortcut(Some("Ctrl+Nowhere".to_owned()), cx)
+    });
+    let machine = Machine {
+        shortcut: Some(shortcut::Shortcut::portal(unbounded().0)),
+        ..Default::default()
+    };
+    let _tray = cx.update(|cx| cx.new(|cx| Tray::new(&app, machine, cx)));
+    let said = app.toast.read_with(cx, |toast, _| {
+        toast.standing().of(Tongue::English).to_string()
+    });
+    assert!(said.contains("Ctrl+Nowhere"), "{said:?}");
+}

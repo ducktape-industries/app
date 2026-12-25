@@ -586,6 +586,19 @@ impl SpotlightState {
         (self.mode == Mode::Search) & !self.query.trim().is_empty()
     }
 
+    /// Whether a network has yet to answer for the text typed now.
+    pub(crate) fn awaits_bodies(&self) -> bool {
+        let unanswered = (self.searched.networks.iter()).any(|(_, landed)| landed.is_none());
+        self.to_search().is_some() | (self.searches_bodies() & unanswered)
+    }
+
+    /// Whether a network answered that its messages or its pages could not be searched.
+    pub(crate) fn missed_bodies(&self) -> bool {
+        let answered = self.searched.networks.iter();
+        let mut answered = answered.filter_map(|(_, landed)| landed.as_ref());
+        answered.any(|bodies| bodies.messages.is_err() | bodies.pages.is_err())
+    }
+
     fn search(&mut self, text: String, chains: Vec<String>) {
         let networks = chains.into_iter().map(|chain| (chain, None)).collect();
         self.searched = Searched { text, networks };
@@ -1429,6 +1442,27 @@ mod body_tests {
         assert_eq!(state.to_search(), None);
         state.turned_to(Mode::Search);
         assert_eq!(state.to_search().as_deref(), Some("plans"));
+    }
+
+    #[test]
+    fn nothing_is_said_to_be_missing_until_every_network_answered() {
+        let mut state = SpotlightState::default();
+        assert!(!state.awaits_bodies(), "nothing is typed");
+        state.typed("plan".to_owned());
+        assert!(state.awaits_bodies(), "typed, and not asked yet");
+        let mut state = searching("plan", &["a", "b"]);
+        state.land_bodies("plan", "a", bodies(&[], &[]));
+        assert!(state.awaits_bodies(), "b has yet to answer");
+        assert!(!state.missed_bodies());
+        let refused = Bodies {
+            messages: Ok(Vec::new()),
+            pages: Err("refused".to_owned()),
+        };
+        state.land_bodies("plan", "b", refused);
+        assert!(!state.awaits_bodies());
+        assert!(state.missed_bodies());
+        let alone = searching("plan", &[]);
+        assert!(!alone.awaits_bodies(), "no network is there to ask");
     }
 
     #[test]

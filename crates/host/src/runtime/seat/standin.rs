@@ -277,23 +277,10 @@ impl Standin {
                             crate::a11y::inspected(div().id("view-report").child(button), move || {
                                 pressed(said.clone())
                             });
-                        let says = t.says("Copy diagnostics", "진단 내용 복사");
-                        let copy = Button::new("view-report-copy")
-                            .accessibility_id(crate::render::in_view(
-                                program,
-                                "view-report-copy".into(),
-                            ))
-                            .label(says.clone())
-                            .outline()
-                            .on_click(crate::haptics::answered(move |_, _, cx| {
-                                cx.stop_propagation();
-                                let item = gpui_kit::ClipboardItem::new_string(copied.clone());
-                                cx.write_to_clipboard(item);
-                            }));
-                        let copy =
-                            crate::a11y::inspected(div().id("view-report-copy").child(copy), move || {
-                                pressed(says.clone())
-                            });
+                        let copy = CopyDiagnostics {
+                            program,
+                            text: copied,
+                        };
                         div().flex().gap_2().child(submit).children(cancel).child(copy)
                     })
                     .children(error.map(|error| {
@@ -323,6 +310,66 @@ impl Standin {
             .child(div().text_size(px(12.)).opacity(0.7).child(reason))
             .children([0.9, 0.7, 0.8, 0.55, 0.85, 0.65].map(|width| bar(width, 14.)))
             .into_any_element()
+    }
+}
+
+#[derive(gpui_kit::IntoElement)]
+struct CopyDiagnostics {
+    program: &'static str,
+    text: String,
+}
+
+impl gpui_kit::RenderOnce for CopyDiagnostics {
+    fn render(
+        self,
+        window: &mut gpui_kit::Window,
+        cx: &mut gpui_kit::App,
+    ) -> impl gpui_kit::IntoElement {
+        use gpui_kit::accesskit::Live;
+        use gpui_kit::component::button::Button;
+        use gpui_kit::{
+            InteractiveElement as _, ParentElement as _, Role, StatefulInteractiveElement as _,
+            Styled as _, div, px,
+        };
+        const COPY: &str = "view-report-copy";
+        const COPIED: &str = "view-report-copied";
+        let Self { program, text } = self;
+        let t = Tongue::of(cx);
+        let (says, copied) = (
+            t.says("Copy diagnostics", "진단 내용 복사"),
+            t.says("Copied", "복사됨"),
+        );
+        let copies = window.use_keyed_state(COPIED, cx, |_, _| 0_u64);
+        let times = *copies.read(cx);
+        let done = crate::a11y::said_otherwise(div().child(copied.clone()));
+        let shown =
+            crate::motion::done_for_a_moment(times, div().child(done), div().child(says.clone()));
+        let button = Button::new(COPY)
+            .accessibility_id(crate::render::in_view(program, COPY.into()))
+            .accessibility_label(says.clone())
+            .child(shown)
+            .outline()
+            .on_click(crate::haptics::answered(move |_, _, cx| {
+                cx.stop_propagation();
+                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text.clone()));
+                copies.update(cx, |times, cx| {
+                    *times += 1;
+                    cx.notify()
+                });
+            }));
+        let told = (times > 0).then(|| {
+            let told = div()
+                .id((COPIED, times))
+                .absolute()
+                .size(px(1.))
+                .overflow_hidden();
+            crate::a11y::live(told, Role::Status, Live::Polite, copied)
+                .accessibility_id(crate::render::in_view(program, COPIED.into()))
+        });
+        crate::a11y::inspected(div().id(COPY).relative().child(button), move || {
+            pressed(says.clone())
+        })
+        .children(told)
     }
 }
 

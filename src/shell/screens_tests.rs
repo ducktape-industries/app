@@ -838,6 +838,83 @@ fn a_press_on_a_nodes_address_copies_it_and_shows_that_it_did(cx: &mut TestAppCo
     assert_eq!(copied(&mut native).as_deref(), Some(URL));
 }
 
+fn node_status() -> crate::backend::NodeStatus {
+    crate::backend::NodeStatus {
+        network: "testkit".into(),
+        time: 1_790_121_600_000,
+        block_time_ms: 1000,
+        epoch_length: 64,
+        height: 4295,
+        tip: [0xb2; 32],
+        root: abi::Root([0x41; 32]),
+        epoch: 67,
+        identity: vec![0x24; 32],
+        contract: 1,
+        genesis: [0; 32],
+        roles: crate::backend::test_roles(),
+    }
+}
+
+#[gpui_kit::test]
+fn a_copy_in_the_node_menu_and_in_the_account_menu_shows_that_it_copied(cx: &mut TestAppContext) {
+    use super::halo_log::tests::click;
+    use super::layers::tests::show;
+    const URL: &str = "http://127.0.0.1:53244";
+    let mut seed = seeds::desk();
+    seed.session.connected_rpc = URL.into();
+    seed.account.account = Some(Some((7, "ada".into())));
+    seed.chain.node = Some(node_status());
+    let (view, mut native) = open((seed, Overlay::Menu(Popover::Node)), cx);
+    let shown = |native: &mut VisualTestContext| {
+        native.update(draw);
+        native.update(|window, _| window.drawn_as("done-for-a-moment").count())
+    };
+    assert_eq!(shown(&mut native), 0);
+    let whole = "b2".repeat(32);
+    let copies = [
+        ("Copy Tip, b2b2b2b2…b2b2", whole.as_str()),
+        ("Copy node address", URL),
+    ];
+    for (nth, (name, text)) in copies.into_iter().enumerate() {
+        click(&mut native, name);
+        assert_eq!(copied(&mut native).as_deref(), Some(text), "{name}");
+        assert_eq!(shown(&mut native), nth + 1, "{name}");
+    }
+    show(&view, Some(Overlay::Menu(Popover::Account)), &mut native);
+    assert_eq!(shown(&mut native), 0);
+    click(&mut native, "Copy account number");
+    assert_eq!(copied(&mut native).as_deref(), Some("7"));
+    assert_eq!(shown(&mut native), 1);
+}
+
+#[gpui_kit::test]
+fn a_node_menu_with_facts_alone_opens_with_the_keys_on_the_first_that_copies(
+    cx: &mut TestAppContext,
+) {
+    use super::layers::tests::{drawn, named, show};
+    const URL: &str = "https://ab.cd.invalid";
+    let mut seed = seeds::desk();
+    seed.session.connected_rpc = URL.into();
+    seed.chain.node = Some(node_status());
+    let node = crate::backend::RecentEndpoint {
+        url: URL.into(),
+        network: "testkit".into(),
+        founded: 1,
+        ..Default::default()
+    };
+    seed.known = ducktape_host::session::KnownState::reached(vec![node]);
+    let (view, mut native) = open(seed, cx);
+    activate(&mut native);
+    show(&view, Some(Overlay::Menu(Popover::Node)), &mut native);
+    let shown = drawn(&mut native);
+    assert!(!named(&shown, "Node actions"), "{shown:?}");
+    assert!(!named(&shown, "Node facts"), "{shown:?}");
+    native.update(draw);
+    let keys = native.update(overlays::focused_node);
+    let first = "Copy Tip, b2b2b2b2…b2b2".to_owned();
+    assert_eq!(keys, Some((gpui_kit::Role::Button, first)));
+}
+
 #[gpui_kit::test]
 fn a_node_reached_without_an_address_offers_none_to_copy(cx: &mut TestAppContext) {
     use super::layers::tests::{drawn, named, show};

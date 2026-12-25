@@ -92,7 +92,7 @@ impl OverlayLayer {
                                 entity.update(cx, |account, cx| account.approve_find(code, cx))
                             }
                         },
-                        account.busy,
+                        Press::busy(account.busy),
                         &ink,
                     ),
                 )
@@ -113,7 +113,7 @@ impl OverlayLayer {
                     t.says("Approve", "승인"),
                     Kind::Primary,
                     move |cx| entity.update(cx, Account::approve_confirm),
-                    account.busy,
+                    Press::busy(account.busy),
                     &ink,
                 ),
             ),

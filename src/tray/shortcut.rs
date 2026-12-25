@@ -21,13 +21,18 @@ impl Shortcut {
     pub(super) fn new(send: UnboundedSender<String>) -> Result<Self, String> {
         #[cfg(target_os = "linux")]
         if std::env::var_os("WAYLAND_DISPLAY").is_some() {
-            return Ok(Self::Portal(Portal {
-                send,
-                chord: None,
-                stop: None,
-            }));
+            return Ok(Self::portal(send));
         }
         Grab::new(send).map(Self::Grab)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn portal(send: UnboundedSender<String>) -> Self {
+        Self::Portal(Portal {
+            send,
+            chord: None,
+            stop: None,
+        })
     }
 
     pub(super) fn hold(&mut self, chord: Option<&str>) -> Result<(), String> {

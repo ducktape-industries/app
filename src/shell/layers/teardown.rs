@@ -417,7 +417,13 @@ fn why_refused(step: &Step, why: &Why, t: Tongue) -> Words {
             "이 컴퓨터에서 지우지 못했습니다.",
         ),
     };
-    told_by(why, t).unwrap_or(failed)
+    told_by(why, t).unwrap_or_else(|| {
+        let logged = t.says(
+            "The app's log says why. Settings, About shows where it is.",
+            "까닭은 앱 로그에 있습니다. 로그가 있는 곳은 설정의 정보에 나옵니다.",
+        );
+        Words::joined([failed, logged], " ")
+    })
 }
 
 fn unread_notes(plan: &Plan, ink: &Ink, t: Tongue) -> Vec<AnyElement> {
@@ -655,6 +661,20 @@ fn described(step: &Step, t: Tongue) -> (String, Words, Option<Words>) {
     }
 }
 
+fn folder_of(step: &Step) -> Option<&std::path::Path> {
+    match step {
+        Step::Place(
+            What::Workspace(path) | What::LetGo(path) | What::Keys(path) | What::Halo(path),
+        ) => Some(path),
+        Step::Place(What::DeviceKey(_))
+        | Step::Link(_)
+        | Step::Model(_)
+        | Step::Leave
+        | Step::HandOver
+        | Step::Stop(_) => None,
+    }
+}
+
 fn bytes_of(plan: &Plan, step: &Step) -> Option<u64> {
     let bytes = match step {
         Step::Place(What::Workspace(path)) => {
@@ -830,12 +850,21 @@ fn line(row: &Row, walk: &Walk, teardown: &Entity<Teardown>, ink: &Ink, t: Tongu
             .child(words(id("size"), Words::as_is(sized(bytes))))
     });
     let place = place.map(|place| {
+        let place = match folder_of(&row.step) {
+            Some(folder) => {
+                let whole = folder.display().to_string();
+                copyable(id("where"), place, whole, ink).into_any_element()
+            }
+            None => (div().min_w_0().truncate())
+                .child(words(id("where"), place))
+                .into_any_element(),
+        };
         let place = mono(400, 12.)
             .flex_1()
             .min_w_0()
+            .flex()
             .text_color(ink.muted)
-            .truncate()
-            .child(words(id("where"), place));
+            .child(place);
         div().flex().gap(px(24.)).child(place).children(size)
     });
     div()
@@ -1374,7 +1403,7 @@ mod tests {
     #[gpui_kit::test]
     fn a_refused_leave_is_left_by_deleting_it_here_anyway(cx: &mut TestAppContext) {
         let refused = State::Ended(Ended::Refused(Why::Logged));
-        let told = "The node could not leave the network.";
+        let told = "The node could not leave the network. The app's log says why. Settings, About shows where it is.";
         deletes_it_here_anyway(refused, told, cx);
     }
 
@@ -1382,7 +1411,10 @@ mod tests {
     fn a_refused_step_tells_what_the_person_can_act_on_and_otherwise_only_what_failed() {
         let stop = Step::Stop(PathBuf::from("/nodes/1a2b3c4d"));
         let told = |why| why_refused(&stop, &why, ducktape_host::locale::Tongue::English);
-        assert_eq!(told(Why::Logged), "The node did not stop.");
+        assert_eq!(
+            told(Why::Logged),
+            "The node did not stop. The app's log says why. Settings, About shows where it is."
+        );
         let connected = told(Why::ConnectedTo("other-net".to_owned()));
         assert!(connected.contains("connected to other-net"), "{connected}");
     }

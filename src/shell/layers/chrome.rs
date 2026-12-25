@@ -29,7 +29,7 @@ use super::super::entities::{
     MenuStates, Net, NetworksDrawn, Notifications, Observed, Overlay, Overlays, Popover, Prefs,
     Session, SidebarSlot, Slice, Stands, WindowEntities, Windows,
 };
-use super::super::ink::{self, Ink, mono, sans, words};
+use super::super::ink::{self, Copies, Ink, done_for_a_moment, mono, sans, words};
 use super::super::{
     PaneMessage, WindowKey, WindowRoot, chord_label, keys, pane_hold, screens, theme,
 };
@@ -377,26 +377,7 @@ impl Chrome {
         run: impl Fn(&mut App) + 'static,
         ink: &Ink,
     ) -> Stateful<Div> {
-        let surface = ink.surface;
-        let id: SharedString = id.into();
-        crate::a11y::keyboard(
-            sans(400, 14.)
-                .id(id)
-                .control(Role::MenuItem, label.clone())
-                .h(px(36.))
-                .px(px(16.))
-                .flex()
-                .items_center()
-                .justify_between()
-                .cursor_pointer()
-                .hover(move |style| style.bg(surface))
-                .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    run(cx)
-                })
-                .child(label),
-            ink.ink,
-        )
+        row_of(id.into(), label.clone(), label, run, ink)
     }
 
     fn inset(&self, window: &Window, cx: &App) -> Inset {
@@ -635,6 +616,58 @@ impl Chrome {
             .overflow_y_scroll()
             .shows_what_keys_reach()
             .children(rows)
+    }
+}
+
+fn row_of(
+    id: SharedString,
+    name: Words,
+    shown: impl IntoElement,
+    run: impl Fn(&mut App) + 'static,
+    ink: &Ink,
+) -> Stateful<Div> {
+    let surface = ink.surface;
+    crate::a11y::keyboard(
+        sans(400, 14.)
+            .id(id)
+            .control(Role::MenuItem, name)
+            .h(px(36.))
+            .px(px(16.))
+            .flex()
+            .items_center()
+            .justify_between()
+            .cursor_pointer()
+            .hover(move |style| style.bg(surface))
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                run(cx)
+            })
+            .child(shown),
+        ink.ink,
+    )
+}
+
+/// A menu's row that copies `text`, and says in its own place for a moment that it did.
+#[derive(IntoElement)]
+struct CopyRow {
+    id: SharedString,
+    label: Words,
+    text: String,
+    ink: Ink,
+}
+
+impl RenderOnce for CopyRow {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let copies = Copies::of(&self.id, window, cx);
+        let copied = ducktape_host::locale::says(cx, "Copied", "복사됨");
+        let shown = done_for_a_moment(
+            copies.times(cx),
+            div().child(crate::a11y::said_otherwise(div().child(copied))),
+            div().child(self.label.clone()),
+        );
+        let text = self.text;
+        let run = move |cx: &mut App| copies.copy(text.clone(), cx);
+        row_of(self.id, self.label, shown, run, &self.ink)
     }
 }
 

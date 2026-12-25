@@ -138,7 +138,8 @@ impl OverlayLayer {
             |this: &mut Self, cx| this.set_launcher_shortcut(cx),
             window,
             cx,
-        );
+        )
+        .on_leave(Self::set_launcher_shortcut, cx);
         let held_shortcut = crate::shell::launcher_shortcut::held(
             prefs.read(cx).get().launcher_shortcut.as_deref(),
         )
@@ -152,7 +153,8 @@ impl OverlayLayer {
             |this: &mut Self, cx| this.set_view_memory(cx),
             window,
             cx,
-        );
+        )
+        .on_leave(Self::set_view_memory, cx);
         let chosen_view_bytes = prefs.read(cx).get().view_bytes;
         let held_view_memory = chosen_view_bytes
             .map(ducktape_host::session::view_mib)

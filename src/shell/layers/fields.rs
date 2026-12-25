@@ -10,13 +10,16 @@ use crate::a11y::Named as _;
 use ducktape_host::locale::Words;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{
-    AppContext as _, Context, Entity, IntoElement as _, Styled as _, Subscription, Window,
+    App, AppContext as _, Context, Entity, IntoElement as _, Styled as _, Subscription, Window,
 };
+use std::cell::Cell;
+use std::rc::Rc;
 
 pub(in crate::shell) struct NativeInput {
     pub(in crate::shell) state: Entity<InputState>,
     masked: bool,
     _events: Subscription,
+    _leaves: [Option<Subscription>; 2],
 }
 
 pub(in crate::shell) struct TextField {
@@ -56,6 +59,38 @@ impl NativeInput {
             state,
             masked,
             _events: events,
+            _leaves: [None, None],
+        }
+    }
+
+    /// What is done with what a person typed once the keys leave the field or its window goes, as a
+    /// setting is kept without Enter.
+    pub(in crate::shell) fn on_leave<V: 'static>(
+        self,
+        leave: fn(&mut V, &mut App),
+        cx: &mut Context<V>,
+    ) -> Self {
+        let typed = Rc::new(Cell::new(false));
+        let left = {
+            let typed = typed.clone();
+            move |this: &mut V, cx: &mut App| {
+                if typed.take() {
+                    leave(this, cx)
+                }
+            }
+        };
+        let gone = cx.on_release(left.clone());
+        let leaves = cx.subscribe(&self.state, move |this, _, event, cx| match event {
+            InputEvent::Change => typed.set(true),
+            InputEvent::Blur => {
+                left(this, cx);
+                cx.notify()
+            }
+            _ => {}
+        });
+        Self {
+            _leaves: [Some(leaves), Some(gone)],
+            ..self
         }
     }
 

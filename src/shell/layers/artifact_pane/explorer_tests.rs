@@ -214,6 +214,26 @@ fn more_asks_the_next_page_once_and_adds_it_in_order() {
     let more = explorer.more(DESIGN).unwrap();
     assert_eq!(more.after, Some(vec![7]));
     assert_eq!(explorer.more(DESIGN), None);
+    let last = |explorer: &Explorer| {
+        let rows = explorer.rows(None, ducktape_host::locale::Tongue::English);
+        rows.last().cloned().unwrap()
+    };
+    let (folder, depth) = (DESIGN.to_owned(), 0);
+    let asking = Row::Asking {
+        folder: folder.clone(),
+        depth,
+    };
+    assert_eq!(last(&explorer), asking, "the press shows that it is read");
+    let words = Phrase::as_is("the node went away");
+    explorer.answered(&more, Err(words.clone()));
+    let failed = Row::Failed {
+        folder,
+        words,
+        depth,
+    };
+    assert_eq!(last(&explorer), failed);
+    assert_eq!(explorer.retry(DESIGN), Some(more.clone()));
+    assert_eq!(last(&explorer), asking);
     explorer.answered(&more, listed(vec![file("/a.html")], None));
     let names: Vec<Row> = explorer
         .rows(None, ducktape_host::locale::Tongue::English)
@@ -280,6 +300,30 @@ fn find_lists_the_listed_files_whose_name_holds_it_by_their_path_under_the_root(
                 current: false,
             },
         ]
+    );
+}
+
+#[test]
+fn a_find_that_finds_nothing_says_so_and_where_it_looked() {
+    let mut explorer = Explorer::default();
+    show(&mut explorer, &link("/telegram.html"));
+    explorer.answered(&ask(DESIGN), listed(vec![file("/telegram.html")], None));
+    let missed = |explorer: &Explorer| {
+        let rows = explorer.rows(None, ducktape_host::locale::Tongue::English);
+        rows.into_iter().find_map(|row| match row {
+            Row::Missed(said) => Some(said),
+            _ => None,
+        })
+    };
+    assert_eq!(missed(&explorer), None);
+    explorer.find("tele".into());
+    assert_eq!(missed(&explorer), None);
+    explorer.find(" room ".into());
+    assert_eq!(
+        missed(&explorer),
+        Some(Words::as_is(
+            "Nothing matches \u{201c}room\u{201d} in the folders opened here."
+        ))
     );
 }
 

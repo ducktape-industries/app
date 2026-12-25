@@ -4,7 +4,7 @@ use super::super::super::ink::*;
 use super::super::fields;
 use super::{ASK_PLACEHOLDER, CARD_EDGE, OverlayLayer, card_edge, dialog_fit, scrim};
 use crate::a11y::{Control as _, Named as _};
-use crate::shell::entities::{Overlay, Picked, Spot, SpotlightMode, actions};
+use crate::shell::entities::{Overlay, Picked, Spot, SpotlightMode, SpotlightState, actions};
 use crate::shell::keys;
 use ducktape_host::locale::{Tongue, Words};
 use gpui_kit::assets::IconName;
@@ -22,6 +22,47 @@ const LIST_EDGE: f32 = 6.;
 
 fn a_row_shows_over_the_footer(card_tall: f32) -> bool {
     card_tall >= 2. * CARD_EDGE + FIELD + 2. * LIST_EDGE + 2. * ROW
+}
+
+/// What stands where no row does: that what people wrote is still being searched, or that nothing was found.
+fn none_listed(state: &SpotlightState, ink: &Ink, t: Tongue) -> Div {
+    let query = state.query.trim();
+    let searching = state.awaits_bodies();
+    let missed = !searching & state.missed_bodies();
+    let said = match searching {
+        true => t.says(
+            "Searching messages and pages",
+            "메시지와 페이지에서 찾는 중",
+        ),
+        false => t.says(
+            format!("Nothing matches \u{201c}{query}\u{201d}"),
+            format!("\u{201c}{query}\u{201d}와(과) 맞는 항목이 없습니다"),
+        ),
+    };
+    let line = div()
+        .flex()
+        .items_center()
+        .gap(px(design::spacing::SM as f32))
+        .child(status("spotlight/none", said))
+        .when(searching, |line| {
+            line.child(spinner("spotlight/searching", ink.muted))
+        });
+    let missed = missed.then(|| {
+        let missed = t.says(
+            "Some messages or pages could not be searched.",
+            "검색하지 못한 메시지나 페이지가 있습니다.",
+        );
+        note("spotlight/unsearched", missed, ink.muted)
+    });
+    sans(400, design::type_scale::BODY as f32)
+        .px(px(design::spacing::BLOCK as f32))
+        .py(px(design::spacing::LG as f32))
+        .flex()
+        .flex_col()
+        .gap(px(design::spacing::XXS as f32))
+        .text_color(ink.muted)
+        .child(line)
+        .children(missed)
 }
 
 fn is_narrower_than_a_pop_out(window: &Window) -> bool {
@@ -108,7 +149,6 @@ impl OverlayLayer {
         let network = (rows.get(pick))
             .and_then(|row| row.network.as_ref())
             .map(|network| (network.label.clone(), network.connected));
-        let query = state.query.trim().to_owned();
         let (runner, entities, key) = (self.overlays.clone(), self.app.clone(), self.key);
         let alone = self.inset(window, cx).alone;
         let narrow = is_narrower_than_a_pop_out(window);
@@ -245,19 +285,7 @@ impl OverlayLayer {
             );
         }
         if count == 0 {
-            list = list.child(
-                sans(400, design::type_scale::BODY as f32)
-                    .px(px(design::spacing::BLOCK as f32))
-                    .py(px(design::spacing::LG as f32))
-                    .text_color(ink.muted)
-                    .child(status(
-                        "spotlight/none",
-                        t.says(
-                            format!("Nothing matches \u{201c}{query}\u{201d}"),
-                            format!("\u{201c}{query}\u{201d}와(과) 맞는 항목이 없습니다"),
-                        ),
-                    )),
-            );
+            list = list.child(none_listed(&state, &ink, t));
         }
         let ask = ask.filter(|_| asks);
         let field_said = match asks {

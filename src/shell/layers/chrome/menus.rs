@@ -2,13 +2,13 @@
 //! the account on this network (its settings and views, the quickchat agent, a device, Lock), and
 //! the networks this device knows, one row each. Plus the formatters they read by.
 
-use super::Chrome;
+use super::{Chrome, CopyRow};
 use crate::a11y::Control as _;
 use crate::backend::Retype;
 use crate::shell::entities::{
     Account, ChromeDrawn, MenuStates, NodeStates, Overlay, Popover, Session,
 };
-use crate::shell::ink::{Ink, mono, sans, words};
+use crate::shell::ink::{self, Ink, mono, sans, words};
 use crate::shell::status_bar::pulse;
 use ducktape_host::locale::{Tongue, Words};
 use ducktape_host::session::{KnownNetwork, Link, NetworkAction, SWITCHER_TAIL, Standing, Surface};
@@ -38,8 +38,22 @@ impl Chrome {
         let placed = crate::backend::placed(&states.network, &states.connected_rpc);
         let now = crate::runtime::notify::wall();
         let (block_age, heard_age) = (now - chain.block_seen, now - chain.heard);
-        let row = |key: Fact, value: Words, code: bool| {
+        let row = |key: Fact, value: Told| {
             let id = key.id();
+            let value_id = SharedString::from(format!("{id}/value"));
+            let (code, value) = match value {
+                Told::Words(said) => (false, words(value_id, said).into_any_element()),
+                Told::Number(said) => (true, words(value_id, said).into_any_element()),
+                Told::Hex(whole) => {
+                    let (said, shown) = (key.said(t), short_hex(&whole));
+                    let name = t.says(
+                        format!("Copy {said}, {shown}"),
+                        format!("{said} {shown} 복사"),
+                    );
+                    let value = ink::copyable(value_id, Words::as_is(shown), whole, ink);
+                    (true, value.named(name).into_any_element())
+                }
+            };
             div()
                 .flex()
                 .justify_between()
@@ -57,13 +71,13 @@ impl Chrome {
                         false => sans(400, 13.),
                     }
                     .text_color(ink.ink)
-                    .child(words(SharedString::from(format!("{id}/value")), value)),
+                    .child(value),
                 )
         };
         let mut rows = vec![];
         if let Some(node) = &chain.node {
-            for (key, value, code) in node_facts(node, block_age, ok, t) {
-                rows.push(row(key, value, code));
+            for (key, value) in node_facts(node, block_age, ok, t) {
+                rows.push(row(key, value));
                 if key == Fact::Epoch {
                     rows.push(
                         div()
@@ -88,23 +102,22 @@ impl Chrome {
             _ => None,
         };
         let copy = has_address(&states.connected_rpc).then(|| {
-            let url = states.connected_rpc.clone();
-            self.menu_row(
-                "copy-node",
-                t.says("Copy node address", "노드 주소 복사"),
-                move |cx| crate::shell::spoken::copy(url.clone(), cx),
-                ink,
-            )
+            let row = CopyRow {
+                id: "copy-node".into(),
+                label: t.says("Copy node address", "노드 주소 복사"),
+                text: states.connected_rpc.clone(),
+                ink: *ink,
+            };
+            row.into_any_element()
         });
-        let actions = (retry.map(|label| {
+        let retry = retry.map(|label| {
             let press = self.on_session(Session::poll_now);
-            self.menu_row("node-retry", label, press, ink)
-        }))
-        .into_iter()
-        .chain(copy)
-        .chain(states.view.map(|view| {
+            let row = self.menu_row("node-retry", label, press, ink);
+            row.into_any_element()
+        });
+        let view = states.view.map(|view| {
             let net = self.net.clone();
-            self.menu_row(
+            let row = self.menu_row(
                 "node-view",
                 t.says("This node…", "이 노드…"),
                 self.closing(
@@ -114,10 +127,13 @@ impl Chrome {
                     }),
                 ),
                 ink,
-            )
-        }))
-        .chain(self.other_nodes(&states.networks, ink, t))
-        .collect::<Vec<_>>();
+            );
+            row.into_any_element()
+        });
+        let others = self.other_nodes(&states.networks, ink, t).into_iter();
+        let actions = (retry.into_iter().chain(copy).chain(view))
+            .chain(others.map(IntoElement::into_any_element))
+            .collect::<Vec<_>>();
         let facts = div()
             .pb(px(6.))
             .flex()
@@ -148,15 +164,16 @@ impl Chrome {
             .children(heard)
             .child(div().h(px(1.)).mb(px(6.)).bg(ink.line))
             .children(rows);
-        let body = match actions.is_empty() {
-            true => {
+        let body = match (actions.is_empty(), chain.node.is_some()) {
+            (true, true) => facts.into_any_element(),
+            (true, false) => {
                 let facts = (facts.id("node-facts"))
                     .control(Role::Group, t.says("Node facts", "노드 정보"))
                     .focusable()
                     .tab_stop(true);
                 crate::a11y::focus_shown(facts, ink.ink).into_any_element()
             }
-            false => {
+            (false, _) => {
                 let menu = div()
                     .id("node-actions")
                     .control(Role::Menu, t.says("Node actions", "노드 작업"))
@@ -243,12 +260,12 @@ impl Chrome {
                 ink,
             ));
         }
-        rows = rows.child(self.menu_row(
-            "copy-account",
-            t.says("Copy account number", "계정 번호 복사"),
-            move |cx| crate::shell::spoken::copy(number.to_string(), cx),
-            ink,
-        ));
+        rows = rows.child(CopyRow {
+            id: "copy-account".into(),
+            label: t.says("Copy account number", "계정 번호 복사"),
+            text: number.to_string(),
+            ink: *ink,
+        });
         rows = rows
             .child(self.menu_row(
                 "add-device",
@@ -518,11 +535,10 @@ fn comma_grouped_count(number: u64) -> String {
     out
 }
 
-fn short_hex(bytes: &[u8]) -> String {
-    let hex = noded_client::hex::hex_encode(bytes);
+fn short_hex(hex: &str) -> String {
     match hex.len() > 14 {
         true => format!("{}…{}", &hex[..8], &hex[hex.len() - 4..]),
-        false => hex,
+        false => hex.to_owned(),
     }
 }
 
@@ -570,17 +586,23 @@ impl Fact {
     }
 }
 
+/// How a fact is told: in words, as a number, or as hex, which is read by its ends and copied whole.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Told {
+    Words(Words),
+    Number(Words),
+    Hex(String),
+}
+
 fn node_facts(
     node: &crate::backend::NodeStatus,
     block_age: i64,
     answering: bool,
     t: Tongue,
-) -> Vec<(Fact, Words, bool)> {
-    let mut facts = vec![(
-        Fact::Height,
-        Words::as_is(comma_grouped_count(node.height)),
-        true,
-    )];
+) -> Vec<(Fact, Told)> {
+    let number = |said: String| Told::Number(Words::as_is(said));
+    let hex = |bytes: &[u8]| Told::Hex(noded_client::hex::hex_encode(bytes));
+    let mut facts = vec![(Fact::Height, number(comma_grouped_count(node.height)))];
     if answering {
         let last = match block_age {
             ..=0 => t.says("just now", "방금"),
@@ -589,34 +611,24 @@ fn node_facts(
                 format!("{} 전", ago(age, t)),
             ),
         };
-        facts.push((Fact::LastBlock, last, false));
+        facts.push((Fact::LastBlock, Told::Words(last)));
     }
     let seconds = format!("{:.1}", node.block_time_ms as f64 / 1000.);
     facts.push((
         Fact::BlockTime,
-        t.says(format!("{seconds} s"), format!("{seconds}초")),
-        false,
+        Told::Words(t.says(format!("{seconds} s"), format!("{seconds}초"))),
     ));
     let (into, of) = epoch_into(node);
     let epoch = format!("{} · {into} / {of}", node.epoch);
     facts.extend([
-        (Fact::Epoch, Words::as_is(epoch), true),
-        (Fact::Tip, Words::as_is(short_hex(&node.tip)), true),
-        (Fact::StateRoot, Words::as_is(short_hex(&node.root.0)), true),
-        (
-            Fact::NodeIdentity,
-            Words::as_is(short_hex(&node.identity)),
-            true,
-        ),
-        (
-            Fact::ContractVersion,
-            Words::as_is(node.contract.to_string()),
-            true,
-        ),
+        (Fact::Epoch, number(epoch)),
+        (Fact::Tip, hex(&node.tip)),
+        (Fact::StateRoot, hex(&node.root.0)),
+        (Fact::NodeIdentity, hex(&node.identity)),
+        (Fact::ContractVersion, number(node.contract.to_string())),
         (
             Fact::ChainFounded,
-            founding_timestamp_as_day(node.time, t),
-            false,
+            Told::Words(founding_timestamp_as_day(node.time, t)),
         ),
     ]);
     facts
@@ -701,10 +713,10 @@ fn founding_timestamp_as_day(time: u64, t: Tongue) -> Words {
 #[cfg(test)]
 mod tests {
     use super::{
-        Fact, ago, ago_stands_for, comma_grouped_count, epoch_into, founding_timestamp_as_day,
-        last_heard, node_facts, short_hex,
+        Fact, Told, ago, ago_stands_for, comma_grouped_count, epoch_into,
+        founding_timestamp_as_day, last_heard, node_facts, short_hex,
     };
-    use ducktape_host::locale::{Tongue, Words};
+    use ducktape_host::locale::Tongue;
 
     #[test]
     fn an_age_stands_until_its_words_are_due_to_change() {
@@ -723,8 +735,8 @@ mod tests {
         assert_eq!(comma_grouped_count(6230), "6,230");
         assert_eq!(comma_grouped_count(999), "999");
         assert_eq!(comma_grouped_count(1_000_000), "1,000,000");
-        assert_eq!(short_hex(&[0xab; 32]), "abababab…abab");
-        assert_eq!(short_hex(&[1, 2]), "0102");
+        assert_eq!(short_hex(&"ab".repeat(32)), "abababab…abab");
+        assert_eq!(short_hex("0102"), "0102");
         assert_eq!(founding_timestamp_as_day(0, Tongue::English), "1 Jan 1970");
         assert_eq!(
             founding_timestamp_as_day(1_790_121_600, Tongue::English),
@@ -753,10 +765,13 @@ mod tests {
         }
     }
 
-    fn told(facts: Vec<(Fact, Words, bool)>) -> Vec<(Fact, String)> {
-        let told = facts.into_iter();
-        told.map(|(fact, value, _)| (fact, value.to_string()))
-            .collect()
+    fn told(facts: Vec<(Fact, Told)>) -> Vec<(Fact, String)> {
+        let read = |value| match value {
+            Told::Words(said) | Told::Number(said) => said.to_string(),
+            Told::Hex(whole) => short_hex(&whole),
+        };
+        let facts = facts.into_iter();
+        facts.map(|(fact, value)| (fact, read(value))).collect()
     }
 
     #[test]
@@ -796,7 +811,7 @@ mod tests {
             "Last heard at block 4,295, 38s ago. The numbers below are what it said then."
         );
         assert_eq!(
-            node_facts(&node(), 13, true, Tongue::English)[1].1,
+            told(node_facts(&node(), 13, true, Tongue::English))[1].1,
             "13s ago"
         );
         assert!(

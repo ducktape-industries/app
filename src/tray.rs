@@ -530,6 +530,18 @@ pub(crate) fn launcher_shortcut_refused(chord: &str) -> Option<ducktape_host::lo
     })
 }
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn unheld(chord: &str) -> ducktape_host::locale::Phrase {
+    ducktape_host::locale::phrase(
+        format!(
+            "This computer did not give Ducktape the key {chord}, so it does not open the launcher. Choose another in Settings, Appearance."
+        ),
+        format!(
+            "이 컴퓨터가 Ducktape에 {chord} 키를 내주지 않아 런처를 열지 못합니다. 설정의 모양에서 다른 키로 바꿔 주세요."
+        ),
+    )
+}
+
 #[derive(Default)]
 pub(crate) struct Machine {
     #[cfg(target_os = "macos")]
@@ -550,6 +562,8 @@ pub struct Tray {
     windows: Entity<Windows>,
     prefs: Entity<Slice<Prefs>>,
     known: Entity<Known>,
+    #[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
+    toast: Entity<ducktape_host::session::Toast>,
     named: bool,
     _follows: [Subscription; 3],
     _windows: Subscription,
@@ -613,6 +627,7 @@ impl Tray {
             windows: app.windows.clone(),
             prefs: app.prefs.clone(),
             known: app.known.clone(),
+            toast: app.toast.clone(),
             named: !crate::backend::config_is_default(),
             _windows: cx.observe(&app.windows, |tray: &mut Tray, windows, cx| {
                 tray.console_moved(&windows, cx)
@@ -661,21 +676,26 @@ impl Tray {
             tongue: Tongue::of(cx),
         });
         self.sync(next);
-        self.hold_shortcut(held_shortcut.as_deref());
+        self.hold_shortcut(held_shortcut.as_deref(), cx);
         #[cfg(target_os = "macos")]
         self.dock(headless, cx);
     }
 
     #[cfg(any(target_os = "macos", target_os = "linux"))]
-    fn hold_shortcut(&mut self, chord: Option<&str>) {
+    fn hold_shortcut(&mut self, chord: Option<&str>, cx: &mut Context<Self>) {
         let held = (self.machine.shortcut.as_mut()).map(|shortcut| shortcut.hold(chord));
-        if let Some(Err(error)) = held {
-            tracing::warn!(target:"ducktape::app",reason="shortcut_failed",%error,"the Spotlight shortcut was not held");
+        let Some(Err(error)) = held else {
+            return;
+        };
+        tracing::warn!(target:"ducktape::app",reason="shortcut_failed",%error,"the Spotlight shortcut was not held");
+        if let Some(chord) = chord {
+            let said = unheld(chord);
+            self.toast.update(cx, |toast, cx| toast.failed(said, cx))
         }
     }
 
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-    fn hold_shortcut(&mut self, _: Option<&str>) {}
+    fn hold_shortcut(&mut self, _: Option<&str>, _: &mut Context<Self>) {}
 
     #[cfg(target_os = "macos")]
     fn dock(&mut self, headless: bool, cx: &App) {

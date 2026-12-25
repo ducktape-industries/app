@@ -43,8 +43,9 @@
 
 #[cfg(feature = "ui")]
 use gpui_kit::{
-    App, Bounds, Hsla, IntoElement, PaintPose, Pixels, PosedExt as _, Styled as _, Window, part,
-    svg,
+    Animation, AnimationExt as _, App, Bounds, Div, Hsla, InteractiveElement as _, IntoElement,
+    PaintPose, ParentElement as _, Pixels, PosedExt as _, Styled as _, Window, div, ease_in_out,
+    part, svg,
 };
 use rt::time::Instant;
 use std::time::Duration;
@@ -187,6 +188,38 @@ pub const FADE: Motion = Motion {
     curve: Curve::EaseInOut,
     slides: false,
 };
+
+/// How long the answer to a press stands before what it took the place of is back.
+pub const DONE_STANDS: Duration = ms(1500);
+
+/// `done` over what `rests` there, for a moment from the last of `times` presses it answers.
+#[cfg(feature = "ui")]
+pub fn done_for_a_moment(times: u64, done: Div, rests: Div) -> Div {
+    let place = div().relative().flex_none();
+    if times == 0 {
+        return place.child(rests);
+    }
+    let legs = || {
+        let stands = Animation::new(DONE_STANDS).with_steps(1).essential();
+        let goes = Animation::new(FADE.duration).with_easing(ease_in_out);
+        vec![stands, goes]
+    };
+    let gone = |leg: usize, now: f32| match leg {
+        0 => 0.,
+        _ => now,
+    };
+    let rests = rests.with_animations(("rests", times), legs(), move |rests, leg, now| {
+        rests.opacity(gone(leg, now))
+    });
+    let done = done
+        .debug_selector(|| "done-for-a-moment".to_owned())
+        .absolute()
+        .inset_0()
+        .with_animations(("done", times), legs(), move |done, leg, now| {
+            done.opacity(1. - gone(leg, now))
+        });
+    place.child(rests).child(done)
+}
 
 /// How an OS moves a stack's screens and a sheet.
 #[derive(Clone, Copy, Debug, PartialEq)]

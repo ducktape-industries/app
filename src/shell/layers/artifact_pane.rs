@@ -5,6 +5,8 @@
 mod explorer;
 #[cfg(test)]
 mod explorer_tests;
+#[cfg(test)]
+mod tests;
 
 use super::super::WindowKey;
 use super::super::entities::{Derived, Desk, Entities, Net, Observed, Windows};
@@ -202,6 +204,12 @@ impl ArtifactPane {
                     .child(spinner(id("spinner"), ink.muted))
                     .into_any_element();
             }
+            Row::Missed(said) => {
+                return ink::note("artifact-tree/missed", said, ink.muted)
+                    .px(px(12.))
+                    .py(px(6.))
+                    .into_any_element();
+            }
             Row::Failed {
                 folder,
                 words,
@@ -382,7 +390,8 @@ impl ArtifactPane {
                 })
                 .when(chosen, |button| button.bg(ink.raised))
                 .hover(move |style| style.bg(hover))
-                .on_click(cx.listener(move |pane, _, _, cx| press(pane, cx))),
+                .on_click(cx.listener(move |pane, _, _, cx| press(pane, cx)))
+                .child(name),
             ink.ink,
         )
     }
@@ -432,11 +441,13 @@ impl ArtifactPane {
                 mono(400, 12.)
                     .flex_1()
                     .min_w_0()
-                    .truncate()
+                    .flex()
                     .text_color(ink.muted)
-                    .child(words(
+                    .child(ink::copyable(
                         "artifact-path",
                         Words::as_is(explorer::path_of(link)),
+                        explorer::path_of(link),
+                        ink,
                     )),
             )
             .child(
@@ -465,8 +476,19 @@ impl ArtifactPane {
             .into_any_element()
     }
 
-    fn code(&self, ink: &Ink, t: Tongue) -> Option<AnyElement> {
+    fn code(&self, ink: &Ink, t: Tongue, cx: &Context<Self>) -> Option<AnyElement> {
         let (_, read) = self.code.as_ref()?;
+        let failed = matches!(read, Some(Err(_)));
+        let again = failed.then(|| {
+            let pane = cx.weak_entity();
+            let read_again = move |cx: &mut App| {
+                let _ = pane.update(cx, |pane, cx| pane.show_code(true, cx));
+            };
+            let again = t.says("Try again", "다시 시도");
+            let (id, kind) = ("artifact-code-again", ink::Kind::Small);
+            let again = ink::button(id, again, kind, read_again, ink::Press::Ready, ink);
+            div().flex().pt(px(12.)).child(again)
+        });
         let (text, color) = match read {
             None => (t.says("Reading", "읽는 중"), ink.muted),
             Some(Ok(text)) => (Words::as_is(text.clone()), ink.ink),
@@ -494,6 +516,7 @@ impl ArtifactPane {
                             line.child(spinner("artifact-code-reading", ink.muted))
                         }),
                 )
+                .children(again)
                 .into_any_element(),
         )
     }
@@ -575,7 +598,7 @@ impl Render for ArtifactPane {
         let ink = Ink::of(ducktape_host::theme::chosen(cx), *self.dark.read(cx).get());
         let files = self.files_shown.then(|| self.files(&ink, window, cx));
         let bar = self.bar(&link, &ink, cx);
-        let body = match self.code(&ink, Tongue::of(cx)) {
+        let body = match self.code(&ink, t, cx) {
             Some(code) => code,
             None => self.page(&link, window, cx),
         };

@@ -81,8 +81,12 @@ pub(crate) fn own_lines() -> Option<ShellLines> {
         let files = super::app_dirs::halo_log_files().map_err(super::no_home)?;
         Kept::open(&files).map(Arc::new).map_err(|error| {
             phrase(
-                format!("The halo's log could not be opened: {error}"),
-                format!("halo의 로그를 열지 못했습니다: {error}"),
+                format!(
+                    "{error}. Until Ducktape is opened again, the halo's lines go to the app's log. Settings, About shows where that is."
+                ),
+                format!(
+                    "{error}. Ducktape를 다시 열 때까지 halo의 기록은 앱 로그에 남습니다. 앱 로그가 있는 곳은 설정의 정보에 나옵니다."
+                ),
             )
         })
     });

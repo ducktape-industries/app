@@ -11,8 +11,16 @@ pub(super) enum Listing {
     Shown {
         entries: Vec<Entry>,
         next: Option<Vec<u8>>,
-        asked_more: bool,
+        more: More,
     },
+    Failed(Phrase),
+}
+
+/// Where the ask for a folder's next page stands.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum More {
+    Unasked,
+    Asked,
     Failed(Phrase),
 }
 
@@ -55,6 +63,7 @@ pub(super) enum Row {
         words: Phrase,
         depth: usize,
     },
+    Missed(Words),
 }
 
 #[derive(Default)]
@@ -155,7 +164,7 @@ impl Explorer {
     }
 
     pub(super) fn retry(&mut self, folder: &str) -> Option<Ask> {
-        self.asked(folder)
+        self.more(folder).or_else(|| self.asked(folder))
     }
 
     pub(super) fn toggle(&mut self, folder: &str) -> Option<Ask> {
@@ -169,16 +178,16 @@ impl Explorer {
     pub(super) fn more(&mut self, folder: &str) -> Option<Ask> {
         let Some(Listing::Shown {
             next: Some(next),
-            asked_more,
+            more,
             ..
         }) = self.listed.get_mut(folder)
         else {
             return None;
         };
-        if *asked_more {
+        if *more == More::Asked {
             return None;
         }
-        *asked_more = true;
+        *more = More::Asked;
         Some(Ask {
             folder: folder.to_owned(),
             after: Some(next.clone()),
@@ -194,23 +203,23 @@ impl Explorer {
                 Some(Listing::Shown {
                     entries,
                     next,
-                    asked_more,
+                    more,
                 }),
-                Ok(more),
+                Ok(listed),
                 true,
             ) => {
-                entries.extend(more.entries);
+                entries.extend(listed.entries);
                 in_order(entries);
-                *next = more.next;
-                *asked_more = false;
+                *next = listed.next;
+                *more = More::Unasked;
             }
-            (Some(Listing::Shown { asked_more, .. }), Err(_), true) => *asked_more = false,
+            (Some(Listing::Shown { more, .. }), Err(words), true) => *more = More::Failed(words),
             (Some(listing), Ok(mut listed), _) => {
                 in_order(&mut listed.entries);
                 *listing = Listing::Shown {
                     entries: listed.entries,
                     next: listed.next,
-                    asked_more: false,
+                    more: More::Unasked,
                 };
             }
             (Some(listing), Err(words), _) => *listing = Listing::Failed(words),
@@ -233,33 +242,46 @@ impl Explorer {
                 name,
             })
         }));
-        let Some(root) = &self.root else {
-            return rows;
-        };
-        rows.push(Row::Head(Words::as_is(path_of(root))));
-        match find.is_empty() {
-            true => self.tree(root, 0, current, &mut rows),
-            false => self.found(root, &found, current, &mut rows),
+        if let Some(root) = &self.root {
+            rows.push(Row::Head(Words::as_is(path_of(root))));
+            match find.is_empty() {
+                true => self.tree(root, 0, current, &mut rows),
+                false => self.found(root, &found, current, &mut rows),
+            }
         }
+        let root = self.root.as_ref().and_then(|root| self.listed.get(root));
+        let unread = matches!(root, Some(Listing::Asked | Listing::Failed(_)));
+        let empty = rows.iter().all(|row| matches!(row, Row::Head(_)));
+        let missed = empty && !unread && !find.is_empty();
+        rows.extend(missed.then(|| {
+            let sought = self.find.trim();
+            Row::Missed(t.says(
+                format!("Nothing matches \u{201c}{sought}\u{201d} in the folders opened here."),
+                format!("여기서 연 폴더에는 \u{201c}{sought}\u{201d}와(과) 맞는 항목이 없습니다."),
+            ))
+        }));
         rows
     }
 
     fn tree(&self, folder: &str, depth: usize, current: Option<&str>, rows: &mut Vec<Row>) {
-        let (entries, next) = match self.listed.get(folder) {
-            None | Some(Listing::Asked) => {
-                return rows.push(Row::Asking {
-                    folder: folder.to_owned(),
-                    depth,
-                });
-            }
-            Some(Listing::Failed(words)) => {
-                return rows.push(Row::Failed {
-                    folder: folder.to_owned(),
-                    words: words.clone(),
-                    depth,
-                });
-            }
-            Some(Listing::Shown { entries, next, .. }) => (entries, next),
+        let folder_of = || folder.to_owned();
+        let asking = || Row::Asking {
+            folder: folder_of(),
+            depth,
+        };
+        let failed = |words: &Phrase| Row::Failed {
+            folder: folder_of(),
+            words: words.clone(),
+            depth,
+        };
+        let (entries, next, more) = match self.listed.get(folder) {
+            None | Some(Listing::Asked) => return rows.push(asking()),
+            Some(Listing::Failed(words)) => return rows.push(failed(words)),
+            Some(Listing::Shown {
+                entries,
+                next,
+                more,
+            }) => (entries, next, more),
         };
         for entry in entries {
             if !entry.folder {
@@ -283,9 +305,13 @@ impl Explorer {
             }
         }
         if next.is_some() {
-            rows.push(Row::More {
-                folder: folder.to_owned(),
-                depth,
+            rows.push(match more {
+                More::Unasked => Row::More {
+                    folder: folder_of(),
+                    depth,
+                },
+                More::Asked => asking(),
+                More::Failed(words) => failed(words),
             });
         }
     }

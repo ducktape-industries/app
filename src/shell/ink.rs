@@ -5,10 +5,9 @@
 
 use crate::a11y::Control as _;
 use ducktape_host::locale::Words;
-use ducktape_host::motion::FADE;
+pub(super) use ducktape_host::motion::done_for_a_moment;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use std::time::Duration;
 
 /// The canvas's colors for one appearance.
 #[derive(Clone, Copy)]
@@ -369,8 +368,6 @@ pub(super) fn radio_button(
     crate::a11y::keyboard(button, ink.ring(false)).into_any_element()
 }
 
-const DONE_STANDS: Duration = Duration::from_millis(1500);
-
 /// How often a control was pressed to copy, known for as long as the control is drawn.
 pub(super) struct Copies(Entity<u64>);
 
@@ -390,33 +387,6 @@ impl Copies {
             cx.notify()
         });
     }
-}
-
-pub(super) fn done_for_a_moment(times: u64, done: Div, rests: Div) -> Div {
-    let place = div().relative().flex_none();
-    if times == 0 {
-        return place.child(rests);
-    }
-    let legs = || {
-        let stands = Animation::new(DONE_STANDS).with_steps(1).essential();
-        let goes = Animation::new(FADE.duration).with_easing(ease_in_out);
-        vec![stands, goes]
-    };
-    let gone = |leg: usize, now: f32| match leg {
-        0 => 0.,
-        _ => now,
-    };
-    let rests = rests.with_animations(("rests", times), legs(), move |rests, leg, now| {
-        rests.opacity(gone(leg, now))
-    });
-    let done = done
-        .debug_selector(|| "done-for-a-moment".to_owned())
-        .absolute()
-        .inset_0()
-        .with_animations(("done", times), legs(), move |done, leg, now| {
-            done.opacity(1. - gone(leg, now))
-        });
-    place.child(rests).child(done)
 }
 
 /// A button that copies a text made as it is pressed.
@@ -498,6 +468,7 @@ pub(super) struct Copyable {
     shown: Words,
     name: Option<Words>,
     beside: Option<Words>,
+    whole: bool,
     text: SharedString,
     ink: Ink,
 }
@@ -513,6 +484,7 @@ pub(super) fn copyable(
         shown,
         name: None,
         beside: None,
+        whole: false,
         text: text.into(),
         ink: *ink,
     }
@@ -532,6 +504,14 @@ impl Copyable {
             ..self
         }
     }
+
+    /// Over as many lines as it needs, as a path has to be read to its end.
+    pub(super) fn whole(self) -> Self {
+        Self {
+            whole: true,
+            ..self
+        }
+    }
 }
 
 impl RenderOnce for Copyable {
@@ -541,6 +521,7 @@ impl RenderOnce for Copyable {
             shown,
             name,
             beside,
+            whole,
             text,
             ink,
         } = self;
@@ -572,7 +553,7 @@ impl RenderOnce for Copyable {
                 copies.copy(text.to_string(), cx)
             })
             .child(marked(
-                div().min_w_0().truncate().child(shown),
+                (div().min_w_0().child(shown)).when(!whole, |shown| shown.truncate()),
                 beside,
                 &ink,
             ))
@@ -922,6 +903,7 @@ mod tests {
     #[gpui_kit::test]
     fn a_copy_button_says_copied_for_a_moment_at_every_press(cx: &mut gpui_kit::TestAppContext) {
         use crate::shell::layers::tests::{frame, press};
+        use ducktape_host::motion::{DONE_STANDS, FADE};
         cx.update(|cx| {
             gpui_kit::init(cx);
             ducktape_host::ax::natives::serve(cx);
@@ -953,9 +935,9 @@ mod tests {
                 let copied = native.read_from_clipboard().and_then(|item| item.text());
                 assert_eq!(copied.as_deref(), Some(text));
                 assert_eq!(words(&mut native), says);
-                native.executor().advance_clock(super::DONE_STANDS);
+                native.executor().advance_clock(DONE_STANDS);
                 words(&mut native);
-                native.executor().advance_clock(super::FADE.duration * 2);
+                native.executor().advance_clock(FADE.duration * 2);
                 assert_eq!(words(&mut native), ["Copy", "Copy instructions"]);
             }
         }

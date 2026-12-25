@@ -128,13 +128,16 @@ impl Render for HaloLogPane {
                 cx,
             )),
             Err(why) => page.items_center().justify_center().child(
-                sans(400, 13.).text_color(ink.muted).child(words(
+                ink::note(
                     "halo-log/unopened",
                     t.says(
                         format!("The log could not be opened: {}", why.of(t)),
                         format!("로그를 열지 못했습니다: {}", why.of(t)),
                     ),
-                )),
+                    ink.muted,
+                )
+                .max_w(px(480.))
+                .px(px(EDGE)),
             ),
         }
     }

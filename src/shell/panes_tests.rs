@@ -2652,6 +2652,12 @@ fn a_trapped_view_shows_its_standin(cx: &mut TestAppContext) {
         after.contains(&"console:view-report".to_owned()),
         "{after:?}"
     );
+    native.update(|window, cx| press("view-report-copy", window, cx));
+    let copied = native.read_from_clipboard().and_then(|item| item.text());
+    assert!(copied.is_some_and(|copied| !copied.trim().is_empty()));
+    super::layers::tests::frame(&mut native);
+    let checked = native.update(|window, _| window.drawn_as("done-for-a-moment").count());
+    assert_eq!(checked, 1, "nothing shows that it was copied");
 }
 
 /// A popped-out pane's seat is placed in the new window as soon as that
@@ -3099,10 +3105,16 @@ fn copy_link_copies_the_route_the_panes_view_shows(cx: &mut TestAppContext) {
         native.update(|window, cx| press("pane/0/copy-link", window, cx));
         native.read_from_clipboard().and_then(|item| item.text())
     };
+    let checked = |native: &mut VisualTestContext| {
+        super::layers::tests::frame(native);
+        native.update(|window, _| window.drawn_as("done-for-a-moment").count())
+    };
+    assert_eq!(checked(&mut native), 0);
     assert_eq!(
         copied(&mut native).as_deref(),
         Some("duck://testkit-0a1b2c3d/pane-ax-test")
     );
+    assert_eq!(checked(&mut native), 1, "nothing shows that it was copied");
     native.update(|_, cx| {
         let desk = view.read(cx).desk.clone();
         let instance = desk.read(cx).get().panes[0].instance;
