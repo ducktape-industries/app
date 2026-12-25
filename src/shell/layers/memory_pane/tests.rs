@@ -13,7 +13,6 @@ impl Render for Page {
             &self.0,
             None,
             |_| {},
-            360.,
             &Ink::of(design::Look::default(), false),
             ducktape_host::locale::Tongue::English,
         )

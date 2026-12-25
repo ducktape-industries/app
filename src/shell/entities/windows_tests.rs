@@ -2802,6 +2802,40 @@ fn headless_opens_each_dialog_in_a_window_of_its_own_and_never_the_console(
 }
 
 #[gpui_kit::test]
+fn help_left_in_a_narrow_window_of_its_own_tells_of_the_sidebar_chosen(cx: &mut TestAppContext) {
+    use crate::backend::Layout;
+    const NARROW: f32 = 480.;
+    let (app, _) = console(cx);
+    app.screen
+        .update(cx, |screen, cx| screen.set(super::Screen::Desk, cx));
+    let choose = |layout, cx: &mut TestAppContext| {
+        app.prefs
+            .update(cx, |prefs, cx| prefs.set_layout(layout, cx));
+        cx.run_until_parked();
+    };
+    choose(Layout::Headless, cx);
+    app.windows.update(cx, |windows, cx| windows.open_help(cx));
+    cx.run_until_parked();
+    choose(Layout::Sidebar, cx);
+    let program = crate::ui::layout::HELP;
+    let (own, handle) = app.windows.read_with(cx, |windows, _| {
+        let (key, own) = windows
+            .by_window()
+            .iter()
+            .find(|(_, own)| own.kind == WindowKind::View { program })
+            .expect("Help keeps its window");
+        (own.clone(), windows.handles()[key])
+    });
+    let window = VisualTestContext::from_window(handle, cx);
+    window.simulate_resize(size(px(NARROW), px(480.)));
+    window.run_until_parked();
+    let heard = own.window_width.read_with(cx, |width, _| *width.get());
+    assert_eq!(heard, NARROW, "the window's width was not heard");
+    let told = own.help.read_with(cx, |help, _| help.get().layout);
+    assert_eq!(told, Layout::Sidebar);
+}
+
+#[gpui_kit::test]
 fn headless_moves_what_a_pop_out_header_opens_to_a_dialog_of_its_own(cx: &mut TestAppContext) {
     use super::Popover;
     let (app, _) = console(cx);

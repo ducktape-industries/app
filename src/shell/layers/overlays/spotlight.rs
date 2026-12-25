@@ -155,7 +155,8 @@ impl OverlayLayer {
         let narrow = is_narrower_than_a_pop_out(window);
         let mut list = div()
             .id("spotlight-rows")
-            .control(Role::ListBox, t.says("Results", "결과"))
+            .debug_selector(|| "spotlight-rows".into())
+            .scroller_named(Role::ListBox, t.says("Results", "결과"))
             .when(!alone, |list| list.max_h(px(380.)))
             .min_h_0()
             .overflow_y_scroll()

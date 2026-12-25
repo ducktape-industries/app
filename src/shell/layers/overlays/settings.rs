@@ -5,7 +5,7 @@ use super::super::super::ink::{self, Ink, mono, sans, words};
 use super::super::Inset;
 use super::super::fields::TextField;
 use super::{DIALOG_EDGE, OverlayLayer, dialog_fit, scrim};
-use crate::a11y::Control as _;
+use crate::a11y::{Control as _, Named as _};
 use crate::shell::entities::{
     DialogShown, DialogStates, Overlay, Overlays, Prefs, SettingsPage, Slice,
 };
@@ -29,7 +29,7 @@ pub(super) struct Page {
     rows: Vec<gpui_kit::FocusHandle>,
     held: Rc<Cell<Option<usize>>>,
     strip: gpui_kit::ScrollHandle,
-    strip_at: Rc<Cell<Option<usize>>>,
+    strip_at: Rc<Cell<Option<(usize, f32)>>>,
 }
 
 const WIDE: f32 = 760.;
@@ -112,9 +112,7 @@ impl OverlayLayer {
             true => room.0,
             false => WIDE.min(room.0 - inset.left - 2. * DIALOG_EDGE),
         };
-        let narrow = crate::shell::layouts::Room::of(window)
-            .within(wide)
-            .gives_way_under(NAV + crate::ui::layout::MIN_WIDTH);
+        let narrow = wide < NAV + crate::ui::layout::MIN_WIDTH;
         let mut nav: Vec<AnyElement> = Vec::new();
         for (id, label, page) in pages.iter().cloned() {
             let overlays = self.overlays.clone();
@@ -164,7 +162,7 @@ impl OverlayLayer {
             let (handles, held) = (page.rows[..rows.len()].to_vec(), page.held.clone());
             let scroll = page.scroll.clone();
             let (strip, strip_at) = (page.strip.clone(), page.strip_at.clone());
-            let in_strip = narrow.then_some(at);
+            let in_strip = narrow.then_some((at, wide));
             let this = cx.entity();
             canvas(
                 move |_, window, cx| {
@@ -177,7 +175,7 @@ impl OverlayLayer {
                         scroll.scroll_to_item(row);
                     }
                     if in_strip != strip_at.replace(in_strip)
-                        && let Some(tab) = in_strip
+                        && let Some((tab, _)) = in_strip
                     {
                         strip.scroll_to_item(tab);
                     }
@@ -215,7 +213,7 @@ impl OverlayLayer {
             div()
                 .id("settings-nav")
                 .debug_selector(|| "settings-nav".into())
-                .control(Role::TabList, t.says("Settings pages", "설정 페이지")),
+                .scroller_named(Role::TabList, t.says("Settings pages", "설정 페이지")),
             &stop,
             match narrow {
                 true => accesskit::Orientation::Horizontal,
@@ -1655,28 +1653,9 @@ fn setting_below(
 
 const LABEL: f32 = 120.;
 
-#[derive(gpui_kit::IntoElement)]
-struct Labelled {
-    words: gpui_kit::Div,
-    least: f32,
-}
-
-impl gpui_kit::RenderOnce for Labelled {
-    fn render(self, window: &mut Window, _: &mut gpui_kit::App) -> impl gpui_kit::IntoElement {
-        use gpui_kit::*;
-        let least = match crate::shell::layouts::letters_are_large(window) {
-            true => self.least,
-            false => 0.,
-        };
-        self.words.flex_1().min_w(px(least))
-    }
-}
-
-fn labelled(words: gpui_kit::Div) -> Labelled {
-    Labelled {
-        words,
-        least: LABEL,
-    }
+fn labelled(words: gpui_kit::Div) -> gpui_kit::Div {
+    use gpui_kit::*;
+    words.flex_1().min_w(px(LABEL))
 }
 
 fn parted() -> gpui_kit::Div {

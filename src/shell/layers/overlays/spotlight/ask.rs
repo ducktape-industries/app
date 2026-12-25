@@ -3,7 +3,7 @@
 
 use super::super::super::super::ink::*;
 use super::{Cap, OverlayLayer, footer};
-use crate::a11y::Control as _;
+use crate::a11y::{Control as _, Named as _};
 use crate::shell::entities::{
     AgentRow, AskDrawn, Asking, Spotlight, SpotlightMode, SpotlightState,
 };
@@ -355,7 +355,7 @@ fn menu(
 ) -> Stateful<Div> {
     let mut list = div()
         .id("spotlight/agents")
-        .control(Role::ListBox, t.says("Agents", "에이전트"))
+        .scroller_named(Role::ListBox, t.says("Agents", "에이전트"))
         .border_t_1()
         .border_color(ink.line)
         .py(px(6.))
@@ -528,6 +528,11 @@ mod tests {
             native.update(|window, cx| window.simulate_next_frame(cx));
             native.run_until_parked();
             let scroll = view.read_with(native, |view, _| view.stands.scroll.clone());
+            assert_eq!(
+                scroll.children_count(),
+                1 + 30,
+                "the network's name and its agents"
+            );
             let row = scroll.bounds_for_item(at + 1).expect("the row is drawn") + scroll.offset();
             let list = scroll.bounds();
             assert!(

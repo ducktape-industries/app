@@ -1136,14 +1136,18 @@ impl Windows {
             == WindowKind::View {
                 program: layout::SETTINGS,
             };
-        let room = cx.new(|_| Slice::new(crate::shell::layouts::Room::UNMEASURED));
+        let window_width = cx.new(|_| Slice::new(f32::INFINITY));
         let layout = {
-            let (prefs, room) = (self.common.prefs.clone(), room.clone());
+            let (prefs, window_width) = (self.common.prefs.clone(), window_width.clone());
             cx.new(|cx| {
                 super::Derived::new(
                     move |reads| {
                         let chosen = reads.read(&prefs).get().layout_or_default();
-                        crate::shell::layouts::standing(chosen, *reads.read(&room).get())
+                        let width = *reads.read(&window_width).get();
+                        match kind {
+                            WindowKind::Console => crate::shell::layouts::standing(chosen, width),
+                            _ => chosen,
+                        }
                     },
                     cx,
                 )
@@ -1243,7 +1247,7 @@ impl Windows {
                 })
             },
             sidebar,
-            room,
+            window_width,
             layout,
             networks: chrome.networks(cx),
             head: chrome.head(cx),

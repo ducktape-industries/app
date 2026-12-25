@@ -531,12 +531,13 @@ fn program_row(halo: &Entity<Halo>, hosted: &Hosted, network: &str, ink: &Ink, t
                 .flex_shrink_0()
                 .child(words(named("/name"), Words::as_is(hosted.program.clone()))),
         )
-        .child(super::Labelled {
-            words: sans(400, 12.)
+        .child(
+            sans(400, 12.)
+                .flex_1()
+                .min_w(px(80.))
                 .text_color(ink.muted)
                 .children(by.clone().map(|by| words(named("/by"), by))),
-            least: 80.,
-        })
+        )
         .child(
             ink::switch(
                 named(""),

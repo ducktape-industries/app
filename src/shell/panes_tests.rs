@@ -1026,59 +1026,27 @@ fn narrowed(view: &Entity<WindowRoot>, native: &mut VisualTestContext) -> f32 {
     layout::MIN_WIDTH
 }
 
-/// Help in a window narrower than its page keeps the page's width and
-/// scrolls to the rest, rather than squeezing it.
 #[gpui_kit::test]
-fn a_narrow_help_window_scrolls_rather_than_squeezes(cx: &mut TestAppContext) {
-    let (_, _, view, mut native) = console(cx);
-    native.update(|window, cx| {
-        draw(window, cx);
-        window.dispatch_action(Box::new(keys::OpenHelp), cx);
-    });
-    native.update(|window, cx| {
-        draw(window, cx);
-    });
-    narrowed(&view, &mut native);
-    let width = |nodes: &serde_json::Value, id: &str| {
-        nodes
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|node| node["id"] == format!("console:{id}"))
-            .and_then(|node| node["bounds"][2].as_i64())
-            .unwrap_or_else(|| panic!("no {id}: {nodes}"))
-    };
-    let nodes = told(&mut native);
-    let is_the_window = |node: &&serde_json::Value| {
-        (word(node, "role") == "Document") & (word(node, "name") == "Help")
-    };
-    let shown = nodes.iter().find(is_the_window);
-    let shown = shown.and_then(|node| node["bounds"][2].as_i64()).unwrap();
-    native.update(|window, cx| {
-        let nodes = draw(window, cx);
-        let page = width(&nodes, "help/page");
-        // the page runs past the window: there is something to scroll to
-        assert!(page > shown, "squeezed: page {page}, window {shown}");
-    });
-}
-
-#[gpui_kit::test]
-fn large_letters_in_a_narrow_help_window_are_read_without_scrolling_sideways(
-    cx: &mut TestAppContext,
-) {
+fn a_narrow_help_window_is_read_without_scrolling_sideways(cx: &mut TestAppContext) {
     let (app, _, view, mut native) = console(cx);
-    native.simulate_text_scale_factor(2.);
     native.simulate_resize(size(px(2560.), px(1600.)));
     settle(&mut native);
     open_help(&app, &mut native);
     settle(&mut native);
-    let wide = narrowed(&view, &mut native);
-    let page = native.update(|window, cx| {
-        let page = super::layers::tests::native(None, "help/page", window, cx);
-        let page = page.borrow().shown.bounds(window);
-        page.size.width
-    });
-    assert!(page <= px(wide), "{page:?}");
+    for letters in [1., 2.] {
+        native.simulate_text_scale_factor(letters);
+        settle(&mut native);
+        let wide = narrowed(&view, &mut native);
+        let page = native.update(|window, cx| {
+            let page = super::layers::tests::native(None, "help/page", window, cx);
+            let page = page.borrow().shown.bounds(window);
+            page.size.width
+        });
+        assert!(
+            page <= px(wide),
+            "{page:?}, the letters {letters} times the usual"
+        );
+    }
 }
 
 /// A window opened before its view came says so once the view draws (`Intent::Seated`).
@@ -3685,9 +3653,7 @@ fn a_ruler_gone_while_it_is_pulled_holds_no_window_back(cx: &mut TestAppContext)
 }
 
 #[gpui_kit::test]
-fn settings_pages_lie_over_the_page_where_large_letters_leave_no_room_beside_them(
-    cx: &mut TestAppContext,
-) {
+fn settings_pages_lie_over_the_page_where_no_room_is_left_beside_them(cx: &mut TestAppContext) {
     let (_, _, view, mut native) = console(cx);
     show(
         &view,
@@ -3695,7 +3661,9 @@ fn settings_pages_lie_over_the_page_where_large_letters_leave_no_room_beside_the
         &mut native,
     );
     for (letters, wide, over) in [
-        (1., 440., false),
+        (1., 1280., false),
+        (1., 500., true),
+        (1., 720., false),
         (2., 1280., false),
         (2., 900., true),
         (2., 1280., false),
@@ -3710,5 +3678,51 @@ fn settings_pages_lie_over_the_page_where_large_letters_leave_no_room_beside_the
             over,
             "{wide} wide, the letters {letters} times the usual"
         );
+    }
+}
+
+#[gpui_kit::test]
+fn the_settings_page_on_screen_is_in_sight_among_the_pages_over_it(cx: &mut TestAppContext) {
+    let (_, _, view, mut native) = console(cx);
+    for (page, tab) in [
+        (SettingsPage::About, "settings/about"),
+        (SettingsPage::Networks, "settings/networks"),
+        (SettingsPage::Appearance, "settings/appearance"),
+    ] {
+        show(&view, Some(Overlay::Settings(page)), &mut native);
+        for wide in [500., 353., 500.] {
+            native.simulate_resize(size(px(wide), px(800.)));
+            settle(&mut native);
+            native.update(draw);
+            assert!(
+                super::layers::tests::is_in_sight(tab, &mut native),
+                "{tab} at {wide} wide"
+            );
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn a_settings_control_stands_under_its_words_where_it_leaves_them_too_little_room(
+    cx: &mut TestAppContext,
+) {
+    let (_, _, view, mut native) = console(cx);
+    show(
+        &view,
+        Some(Overlay::Settings(SettingsPage::Appearance)),
+        &mut native,
+    );
+    for (wide, under) in [(1280., false), (353., true), (720., false)] {
+        native.simulate_resize(size(px(wide), px(1600.)));
+        settle(&mut native);
+        let [words, control] = ["Theme/hint", "theme"].map(|id| {
+            native.update(|window, cx| {
+                draw(window, cx);
+                let shown = super::layers::tests::native(None, id, window, cx);
+                shown.borrow().shown.bounds(window)
+            })
+        });
+        assert_eq!(control.top() >= words.bottom(), under, "{wide} wide");
+        assert_eq!(control.left() >= words.right(), !under, "{wide} wide");
     }
 }

@@ -95,11 +95,11 @@ impl WindowRoot {
             .own(key)
             .expect("a window's entities are made as it is asked for")
             .clone();
-        let room = own.room.clone();
+        let window_width = own.window_width.clone();
         let measures = move |window: &Window, cx: &mut gpui_kit::App| {
-            let now = crate::shell::layouts::Room::of(window);
-            room.update(cx, |room, cx| {
-                room.set(now, cx);
+            let now = window.viewport_size().width.into();
+            window_width.update(cx, |width, cx| {
+                width.set(now, cx);
             });
         };
         measures(window, cx);

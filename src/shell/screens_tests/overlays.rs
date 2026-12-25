@@ -995,6 +995,37 @@ fn under_touch_the_card_is_a_sheet_at_the_foot(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_result_the_arrows_pick_is_in_sight(cx: &mut TestAppContext) {
+    use crate::shell::layers::tests::is_in_sight;
+    let programs: Vec<&'static str> = (0..30).map(|nth| &*format!("found-{nth}").leak()).collect();
+    let mut seed = seeds::desk();
+    seed.session.chain = "found".into();
+    let (view, mut native) = open(seed, cx);
+    super::activate(&mut native);
+    let app = entities(&view, &mut native);
+    for &program in &programs {
+        crate::runtime::seat_compiled_for_test(&app.net.network, program, program, "");
+    }
+    let roster = crate::runtime::Roster::listing(&programs);
+    app.rail
+        .update(&mut native, |rail, cx| rail.read_off(roster, cx));
+    show(&view, &mut native, Some(Overlay::Spotlight));
+    let down = (1..25).map(|nth| ("down", nth));
+    let up = (5..24).rev().map(|nth| ("up", nth));
+    for (key, nth) in down.chain(up) {
+        native.simulate_keystrokes(key);
+        for _ in 0..2 {
+            native.run_until_parked();
+            native.update(draw);
+        }
+        assert!(
+            is_in_sight(&format!("spotlight/{nth}"), &mut native),
+            "{key} to {nth}"
+        );
+    }
+}
+
+#[gpui_kit::test]
 fn an_agent_is_asked_from_spotlight_only_while_a_network_runs_quickchat(cx: &mut TestAppContext) {
     const QUICKCHAT: &str = ducktape_host::backend::quickchat::PROGRAM;
     let mut seed = seeds::desk();

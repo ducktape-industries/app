@@ -433,12 +433,14 @@ fn a_wide_column_gives_way_when_the_window_narrows(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn large_letters_with_no_room_beside_the_column_are_drawn_without_it(cx: &mut TestAppContext) {
+fn a_window_with_no_room_beside_the_column_is_drawn_without_it(cx: &mut TestAppContext) {
     let seed = sidebar(&["side-left"], &[("side-left", None)]);
     let (view, mut native) = open(seed, cx);
-    let column = crate::shell::layers::SIDEBAR;
+    let (column, least) = (crate::shell::layers::SIDEBAR, crate::ui::layout::MIN_WIDTH);
     for (letters, wide, column) in [
-        (1., 500., column),
+        (1., RAIL + column + least, column),
+        (1., RAIL + column + least - 1., 0.),
+        (1., 1280., column),
         (2., 1280., column),
         (2., 1000., 0.),
         (2., 1280., column),

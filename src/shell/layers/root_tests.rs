@@ -553,22 +553,13 @@ fn spotlight_fits_every_size_a_pop_out_and_a_float_go_down_to(cx: &mut TestAppCo
             "{left}..{right} of {wide}"
         );
         assert!(bottom <= tall as i32, "{bottom} of {tall}");
-        let (rows, first) = window.update(|window, cx| {
-            let nodes = super::tests::natives("popped", window, cx);
-            let bounds = |role: &str| {
-                (nodes.as_array().unwrap().iter())
-                    .find(|node| node["role"] == role)
-                    .map(|node| node["bounds"].clone())
-                    .unwrap_or_else(|| panic!("no {role}: {nodes}"))
-            };
-            (bounds("ListBox"), bounds("ListBoxOption"))
+        let [_, top, _, bottom] = edges(&mut window, "spotlight-rows");
+        let row = window.update(|window, cx| {
+            let first = super::tests::native(None, "spotlight/0", window, cx);
+            let bounds = first.borrow().shown.bounds(window);
+            f32::from(bounds.size.height).round() as i32
         });
-        let high =
-            |bounds: &serde_json::Value| bounds[3].as_i64().unwrap() - bounds[1].as_i64().unwrap();
-        assert!(
-            high(&rows) >= high(&first),
-            "no whole row at {wide} by {tall}"
-        );
+        assert!(bottom - top >= row, "no whole row at {wide} by {tall}");
         let layer =
             window.update(|_, cx| root.read(cx).overlay_layer.clone().expect("its dialogs"));
         assert!(window.update(|window, cx| layer.read(cx).field_focused(window, cx)));

@@ -58,10 +58,7 @@ fn narrow(window: &Window) -> bool {
 }
 
 fn sides(window: &Window) -> f32 {
-    match crate::shell::layouts::letters_are_large(window) {
-        true => (f32::from(window.viewport_size().width) / 12.).clamp(16., 40.),
-        false => 40.,
-    }
+    (f32::from(window.viewport_size().width) / 12.).clamp(16., 40.)
 }
 
 type Back = (&'static str, Words, Box<dyn Fn(&mut App)>);

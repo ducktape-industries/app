@@ -111,6 +111,15 @@ pub trait Named: StatefulInteractiveElement {
             None => element,
         }
     }
+
+    /// A scroller in the tree as `role`, called `name`: by this and never by [`Control`]. The
+    /// inspector's mark is a child ([`inspected`]), and in a scroller a child moves with what
+    /// scrolls, counts, its padding around it, as more to scroll to, and stands first among the
+    /// children `ScrollHandle::scroll_to_item` counts, in the builds that have an inspector alone.
+    fn scroller_named(self, role: Role, name: crate::locale::Words) -> Self {
+        self.role_named_by_id(role)
+            .aria_label(SharedString::from(name))
+    }
 }
 
 impl<E: StatefulInteractiveElement> Named for E {}
@@ -358,10 +367,8 @@ pub fn focus_shown<E: InteractiveElement>(element: E, color: Hsla) -> E {
 /// A scroller the keyboard reads: the arrows, Page Up and Page Down, Home
 /// and End move it from any stop inside that takes none of them, and where
 /// it holds no stop it is one itself while there is something to scroll to,
-/// shown in `color` ([`focus_shown`]). It is `role`, called `name`, by this
-/// and never by [`Control`]: the inspector's mark is a child ([`inspected`]),
-/// and in a scroller a child moves with what scrolls and counts, its padding
-/// around it, as more to scroll to.
+/// shown in `color` ([`focus_shown`]). It is `role`, called `name`
+/// ([`Named::scroller_named`]).
 pub fn scrolls<E: StatefulInteractiveElement>(
     element: E,
     role: Role,
@@ -369,8 +376,7 @@ pub fn scrolls<E: StatefulInteractiveElement>(
     color: Hsla,
 ) -> E {
     let element = element
-        .role_named_by_id(role)
-        .aria_label(SharedString::from(name))
+        .scroller_named(role, name)
         .scroll_by_keys()
         .shows_what_keys_reach();
     focus_shown(element, color)

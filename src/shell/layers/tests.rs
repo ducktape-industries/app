@@ -291,6 +291,16 @@ pub(in crate::shell) fn native(
         .unwrap_or_else(|| panic!("no control {id} in {within:?}"))
 }
 
+pub(in crate::shell) fn is_in_sight(id: &str, cx: &mut VisualTestContext) -> bool {
+    cx.update(|window, cx| {
+        let drawn = native(None, id, window, cx);
+        let drawn = drawn.borrow();
+        let (whole, seen) = (drawn.shown.bounds(window), drawn.shown.visible(window));
+        let slack = gpui_kit::px(1.);
+        seen.size.width + slack >= whole.size.width && seen.size.height + slack >= whole.size.height
+    })
+}
+
 pub(in crate::shell) fn polled(
     app: &Entities,
     status: crate::backend::NodeStatus,
