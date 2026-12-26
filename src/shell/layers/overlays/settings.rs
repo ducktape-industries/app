@@ -745,8 +745,8 @@ impl OverlayLayer {
         page.push(setting(
             says("Language", "언어"),
             says(
-                "The language Ducktape and its programs speak to you in. System follows your computer's.",
-                "Ducktape와 프로그램이 쓰는 언어입니다. 시스템은 컴퓨터 언어를 따릅니다.",
+                "The language of Ducktape's own screens, and of each program that offers it. System follows your computer's.",
+                "Ducktape 화면과, 이 언어를 지원하는 프로그램이 쓰는 언어입니다. 시스템은 컴퓨터 언어를 따릅니다.",
             ),
             language,
             ink,
