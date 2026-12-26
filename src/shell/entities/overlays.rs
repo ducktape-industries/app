@@ -413,6 +413,25 @@ impl Overlays {
         });
     }
 
+    /// How many screens stand here over the window's own: what covers it, and a network's page in it.
+    pub(crate) fn steps_back(&self) -> usize {
+        match self.open.is_some_and(Overlay::covers) {
+            true => 1 + usize::from(self.network.is_some()),
+            false => 0,
+        }
+    }
+
+    /// Back out of the last of them, or of a menu, which is none; whether it was one.
+    pub(crate) fn step_back(&mut self, cx: &mut Context<Self>) -> bool {
+        let _timed = timed();
+        let was_covered = self.steps_back() > 0;
+        match self.network.take() {
+            Some(_) => cx.notify(),
+            None => self.set(None, cx),
+        }
+        was_covered
+    }
+
     pub(crate) fn close(&mut self, overlay: Overlay, cx: &mut Context<Self>) {
         let _timed = timed();
         let open = match (self.open, overlay) {

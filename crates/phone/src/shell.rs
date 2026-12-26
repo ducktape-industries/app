@@ -63,7 +63,7 @@ use ducktape_host::a11y::{self, Control as _};
 use ducktape_host::backend::Appearance;
 use ducktape_host::contract::{Boot, KeyStorage, OsServices, Signal};
 use ducktape_host::haptics::{self, Pressed as _};
-use ducktape_host::history::Arrival;
+use ducktape_host::history::{Arrival, Steps};
 use ducktape_host::kept::Keeper;
 use ducktape_host::locale::{Both, Phrase, Tongue, Words, phrase};
 use ducktape_host::motion::{self, Shown, Slide, Tween};
@@ -173,28 +173,9 @@ pub fn started(
     };
     let (host, inbound) = ducktape_host::start::start(boot, cx);
     crate::os::install_inbound(inbound.clone());
-    let shared = host.shared.clone();
-    if let Some(target) = connect {
-        host.shared
-            .session
-            .update(cx, |session, cx| session.connect(target, cx));
-    }
+    let shared = host.shared;
     let (signals, mut asks) = (host.signals, host.consent);
-    let stack = cx.new(|_| Stack::default());
-    let registrar = push::Registrar::start(host.shared.clone(), device.clone(), cx);
-    log_on_connect(&host.shared, cx);
-    seats_follow(&host.shared, &stack, cx);
-    keep_stack(&host.shared, &stack, Keeper::load("phone.json"), cx);
-    hear_moves(&host.shared, cx);
-    cx.set_global(Phone {
-        shared: host.shared,
-        stack,
-        window: None,
-        waiting: Vec::new(),
-        notices: Vec::new(),
-        device,
-        registrar,
-    });
+    begin(&shared, device, Keeper::load("phone.json"), connect, cx);
     cx.spawn(async move |cx: &mut AsyncApp| {
         while let Ok(signal) = signals.recv().await {
             cx.update(|cx| handed_on(signal, cx));
@@ -236,6 +217,36 @@ pub fn started(
     })
     .detach();
     (shared, inbound)
+}
+
+/// The phone over the host's entities. It connects once all that hears the session does: a network this device reached
+/// before is connected, and told, as it is asked for.
+fn begin(
+    shared: &Shared,
+    device: Arc<dyn push::Device>,
+    keeper: Keeper<stack::Kept>,
+    connect: Option<String>,
+    cx: &mut App,
+) {
+    let stack = cx.new(|_| Stack::default());
+    let registrar = push::Registrar::start(shared.clone(), device.clone(), cx);
+    log_on_connect(shared, cx);
+    seats_follow(shared, &stack, cx);
+    keep_stack(shared, &stack, keeper, cx);
+    hear_moves(shared, cx);
+    cx.set_global(Phone {
+        shared: shared.clone(),
+        stack,
+        window: None,
+        waiting: Vec::new(),
+        notices: Vec::new(),
+        device,
+        registrar,
+    });
+    if let Some(target) = connect {
+        let session = &shared.session;
+        session.update(cx, |session, cx| session.connect(target, cx));
+    }
 }
 
 /// A program's notice the OS showed, as its network's push carried it: into
@@ -404,12 +415,17 @@ fn leave(cx: &mut App) {
 fn take_up(session: &Entity<Session>, stack: &Entity<Stack>, cx: &mut App) {
     let chain = session.read(cx).get().chain.clone();
     let kept = cx.global::<KeptStack>();
+    let tab = ducktape_host::contract::os().tab_history();
+    let is_loaded_again = tab.is_some_and(|tab| tab.is_loaded_again());
     let launching = match &kept.keeping {
         Keeping::Chain(kept_for) if *kept_for == chain => return,
         Keeping::Launch => true,
         Keeping::Chain(_) | Keeping::Left => false,
     };
-    let record = kept.keeper.of(&chain).cloned();
+    let record = (kept.keeper.of(&chain).cloned()).map(|record| stack::Kept {
+        visits: record.visits.filter(|_| is_loaded_again),
+        ..record
+    });
     cx.global_mut::<KeptStack>().keeping = Keeping::Chain(chain);
     let nothing_open = stack.read(cx).open().is_empty();
     let brings_back_the_launch = launching && nothing_open;
@@ -443,7 +459,12 @@ fn keep(stack: &Entity<Stack>, cx: &mut App) {
         return;
     };
     let chain = chain.clone();
-    let record = stack.read(cx).kept();
+    let in_a_tab = ducktape_host::contract::os().tab_history().is_some();
+    let stack = stack.read(cx);
+    let record = stack::Kept {
+        visits: in_a_tab.then(|| stack.visits()),
+        ..stack.kept()
+    };
     cx.update_global::<KeptStack, _>(|kept, _| kept.keeper.keep(&chain, record));
 }
 
@@ -527,7 +548,8 @@ fn opened(handle: AnyWindowHandle, root: &Entity<Root>, cx: &mut App) {
     follow_door(cx);
 }
 
-/// What the host hands on rather than consumes: Back walks the window;
+/// What the host hands on rather than consumes: Back walks the window, and
+/// so does what the person did in the browser tab's own list;
 /// memory pressure lets go of every program not on the stack (SPEC §7.5).
 fn handed_on(signal: Signal, cx: &mut App) {
     match signal {
@@ -541,6 +563,11 @@ fn handed_on(signal: Signal, cx: &mut App) {
         Signal::Back => {
             if let Some(root) = root(cx) {
                 root.update(cx, |root, cx| root.back(cx));
+            }
+        }
+        Signal::Walked { by, drawn } => {
+            if let Some(root) = root(cx) {
+                root.update(cx, |root, cx| root.walked(by, drawn, cx));
             }
         }
         Signal::Swipe { x, speed } => {
@@ -825,6 +852,10 @@ pub struct Root {
     alert: Option<(Phrase, Phrase)>,
     /// The shell's own pages over the stack, the top last.
     pages: Vec<Page>,
+    /// Those Back popped, the next Forward shows again last.
+    pages_ahead: Vec<Page>,
+    /// What the browser's tab was last told of the screens each way.
+    told: Option<Steps>,
     /// The node a network's page switched to that was not reached, and why.
     unreached: Option<(String, Phrase)>,
     /// The network last forgotten, for its page to draw as it slides off.
@@ -1044,6 +1075,8 @@ impl Root {
             consent: None,
             alert: None,
             pages: Vec::new(),
+            pages_ahead: Vec::new(),
+            told: None,
             unreached: None,
             network_left: None,
             storage: None,
@@ -1244,12 +1277,15 @@ impl Root {
         self.set_sheet(None, cx);
         let from = self.page(cx);
         self.pages.push(page);
+        self.pages_ahead.clear();
+        self.stack.update(cx, |stack, _| stack.forget_ahead());
         self.moved(from, false, cx);
         cx.notify();
     }
 
-    /// Only the first `kept` of the shell's pages stay.
+    /// Only the first `kept` of the shell's pages stay, and none is ahead.
     fn keep_pages(&mut self, kept: usize, cx: &mut Context<Self>) {
+        self.pages_ahead.clear();
         let gone = self.pages.split_off(kept.min(self.pages.len()));
         self.pages_went(&gone, cx);
     }
@@ -1266,7 +1302,9 @@ impl Root {
             Page::Network(network) => self.known_network(network, cx).is_some(),
             Page::Root(_) | Page::Program(..) => true,
         };
+        let ahead = self.pages_ahead.iter().copied().filter(listed).collect();
         let (pages, gone): (Vec<_>, Vec<_>) = self.pages.iter().copied().partition(listed);
+        self.pages_ahead = ahead;
         if !gone.is_empty() {
             self.pages = pages;
             self.pages_went(&gone, cx);
@@ -1285,7 +1323,10 @@ impl Root {
     /// The shell's page on top popped.
     fn pop_page(&mut self, cx: &mut Context<Self>) {
         let from = self.page(cx);
+        let mut ahead = std::mem::take(&mut self.pages_ahead);
+        ahead.extend(self.pages.last());
         self.keep_pages(self.pages.len().saturating_sub(1), cx);
+        self.pages_ahead = ahead;
         self.moved(from, true, cx);
         cx.notify();
     }
@@ -1961,7 +2002,7 @@ impl Root {
     /// nowhere; else the consent sheet's ask is refused, an alert dismissed, a sheet closed, the
     /// shell's page on top popped, each first; else the view on top, or the
     /// main view on its own root, goes back inside itself when its last frame's root asks to hear it; else the
-    /// stack pops; at Home nothing does (SPEC §7.6). A drag under way
+    /// stack pops, a root for the first one; at the first nothing does (SPEC §7.6). A drag under way
     /// that this Back does not pop springs back; a view's page under the
     /// finger that the view does not hear it for slides back, and the
     /// tabs' swipe, held or settling, is over.
@@ -2031,9 +2072,36 @@ impl Root {
 
     fn history_back(&mut self, cx: &mut Context<Self>) -> bool {
         let now = Self::now(cx);
+        self.pages_ahead.clear();
+        self.goes_along(|stack| stack.back(now), true, cx)
+    }
+
+    /// Forward, which only a browser's tab has: the visit Back came from last, else the shell's page it popped last.
+    /// What stands over the screen leads nowhere on.
+    fn goes_forward(&mut self, cx: &mut Context<Self>) {
+        if self.covered(cx) {
+            return;
+        }
+        self.paging = None;
+        if self.stack.read(cx).steps().forward > 0 {
+            self.goes_along(Stack::forward, false, cx);
+        } else if let Some(page) = self.pages_ahead.pop() {
+            let from = self.page(cx);
+            self.pages.push(page);
+            self.moved(from, false, cx);
+            cx.notify();
+        }
+    }
+
+    fn goes_along(
+        &mut self,
+        step: impl FnOnce(&mut Stack) -> Popped,
+        pop: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let from = self.page(cx);
         let popped = self.stack.update(cx, |stack, cx| {
-            let popped = stack.back(now);
+            let popped = step(stack);
             cx.notify();
             popped
         });
@@ -2044,14 +2112,93 @@ impl Root {
                 let network = &self.shared.net.network;
                 let stood = self.stack.read(cx).stood();
                 ducktape_host::runtime::return_to(network, program, instance, place, stood);
-                if let Some(seat) = self.seat_on_screen(cx) {
+                if let Some(seat) = self.seat_on_screen(cx).filter(|_| pop) {
                     seat.update(cx, |seat, cx| seat.returned(cx));
                 }
                 self.sent_elsewhere(from, cx);
             }
+            Popped::MainPlace(program, instance, route) => {
+                let network = &self.shared.net.network;
+                ducktape_host::runtime::route_to(network, program, instance, route);
+            }
         }
-        self.moved(from, true, cx);
+        self.moved(from, pop, cx);
         went
+    }
+
+    /// The person went `by` screens through the list their browser's tab keeps, which mirrors the screens here. A way
+    /// the browser has `drawn` is over: Back is a swipe let go with the screen all the way off, and Forward stands.
+    fn walked(&mut self, by: isize, drawn: bool, cx: &mut Context<Self>) {
+        for _ in 0..by.unsigned_abs() {
+            if by > 0 {
+                self.goes_forward(cx);
+                self.moving = self.moving.filter(|_| !drawn);
+                continue;
+            }
+            if drawn && self.drawer.is_none() && !self.can_page(cx) {
+                self.drag(self.width, 0., cx);
+            }
+            self.goes_back(cx);
+        }
+        let steps = self.steps(cx).unwrap_or_default();
+        self.told = Some(steps);
+        if let Some(tab) = ducktape_host::contract::os().tab_history() {
+            tab.walked(steps);
+        }
+    }
+
+    fn tell_the_tab(&mut self, cx: &App) {
+        let Some(tab) = ducktape_host::contract::os().tab_history() else {
+            return;
+        };
+        let moved = self.steps(cx).filter(|steps| self.told != Some(*steps));
+        if let Some(steps) = moved {
+            self.told = Some(steps);
+            tab.stands(steps);
+        }
+    }
+
+    /// How many screens [`Root::walk_back`] and [`Root::goes_forward`] have to go. A view that hears Back goes a visit
+    /// back itself where its seat has one before, and else shuts something of its own, which is a screen more. `None`
+    /// while the app finds out which it opens on, and while a finger holds the drawer, neither open nor shut.
+    fn steps(&self, cx: &App) -> Option<Steps> {
+        let screen = *self.shared.screen.read(cx).get();
+        if let Some(step) = join::step(screen) {
+            let connecting = self.shared.session.read(cx).get().connecting;
+            let back = [self.scan.is_some(), step != join::Step::Node];
+            let steps = Steps {
+                back: back.into_iter().filter(|is_one| *is_one).count(),
+                forward: 0,
+            };
+            return screen.stands(connecting).then_some(steps);
+        }
+        let is_launching = matches!(cx.global::<KeptStack>().keeping, Keeping::Launch);
+        let is_drawer_open = match self.drawer {
+            Some(networks::Drawer::Held { .. }) => return None,
+            Some(networks::Drawer::Settling { open, .. }) => open,
+            Some(networks::Drawer::Open) => true,
+            None => false,
+        };
+        let over = [
+            self.scan.is_some(),
+            self.consent.is_some(),
+            self.alert.is_some(),
+            self.sheet.is_some(),
+            is_drawer_open,
+        ];
+        let over = over.into_iter().filter(|is_up| *is_up).count();
+        let stack = self.stack.read(cx);
+        let goes_a_visit_back = stack.uncovers_within_its_seat().is_some();
+        let inside_the_view = usize::from(self.view_hears_back(cx) && !goes_a_visit_back);
+        let Steps { back, forward } = stack.steps();
+        let steps = Steps {
+            back: over + self.pages.len() + inside_the_view + back,
+            forward: match over {
+                0 => forward + self.pages_ahead.len(),
+                _ => 0,
+            },
+        };
+        (!is_launching).then_some(steps)
     }
 
     fn navigated(&mut self, instance: u64, step: &Navigation, cx: &mut Context<Self>) {
@@ -2062,7 +2209,14 @@ impl Root {
                 }
             }
             Navigation::Visit(place) => {
-                self.name(instance, cx, |stack| stack.visit(instance, place.clone()));
+                let went = self.name(instance, cx, |stack| {
+                    let steps = stack.steps();
+                    stack.visit(instance, place.clone());
+                    steps != stack.steps()
+                });
+                if went {
+                    self.pages_ahead.clear();
+                }
             }
             Navigation::Replace(place) => {
                 let stood = self.name(instance, cx, |stack| stack.replace(instance, place.clone()));
@@ -2081,9 +2235,9 @@ impl Root {
         named: impl FnOnce(&mut Stack) -> T,
     ) -> T {
         self.stack.update(cx, |stack, cx| {
-            let before = stack.before(instance);
+            let before = (stack.before(instance), stack.steps());
             let came = named(stack);
-            if before != stack.before(instance) {
+            if before != (stack.before(instance), stack.steps()) {
                 cx.notify();
             }
             came
@@ -2591,6 +2745,7 @@ impl Root {
         }
         self.keys_stand(window, cx);
         self.tell_the_bars(cx);
+        self.tell_the_tab(cx);
         swipe::publish(self.swipe_shown(window, cx));
     }
 
@@ -3397,6 +3552,7 @@ mod tests {
     mod pressed;
     mod rising_title;
     mod screens;
+    mod tab_history;
     mod told;
     mod typing;
     mod whole_screen;
@@ -7939,6 +8095,49 @@ mod tests {
         });
         cx.run_until_parked();
         (root, stack, shared, cx)
+    }
+
+    #[gpui_kit::test]
+    fn a_launch_on_a_network_reached_before_brings_back_its_stack(cx: &mut TestAppContext) {
+        use ducktape_host::backend::RecentEndpoint;
+        use ducktape_host::session::KnownState;
+        const HERE: &str = "http://127.0.0.1:2";
+        const ROOM: &str = "phone-launch-room";
+        let kept = tempfile::tempdir().expect("a folder");
+        cx.executor().allow_parking();
+        cx.update(gpui_kit::init);
+        let shared = cx.update(|cx| Shared::for_test(Default::default(), Default::default(), cx));
+        let known = KnownState::reached(vec![RecentEndpoint {
+            url: HERE.into(),
+            network: "testkit".into(),
+            genesis: Some([0; 32]),
+            ..RecentEndpoint::default()
+        }]);
+        shared.known.update(cx, |it, cx| it.seed(known, cx));
+        let mut keeper = Keeper::at(kept.path().join("phone.json"));
+        let left = stack::Kept {
+            pushed: vec![ROOM.into()],
+            open: vec![stack::KeptOpen {
+                program: ROOM.into(),
+                showing: None,
+            }],
+            ..stack::Kept::default()
+        };
+        keeper.keep(&chain_of("testkit"), left);
+
+        let mut app = cx.app.borrow_mut();
+        super::begin(
+            &shared,
+            Arc::new(Unasking),
+            keeper,
+            Some(HERE.into()),
+            &mut app,
+        );
+
+        let stack = app.global::<Phone>().stack.clone();
+        let open = stack.read(&app).open().iter();
+        let open: Vec<_> = open.map(|opened| opened.program).collect();
+        assert_eq!(open, [ROOM]);
     }
 
     #[gpui_kit::test]

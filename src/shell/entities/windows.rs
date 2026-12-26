@@ -23,7 +23,7 @@ use crate::ui::layout::{self, Content, Layout, Pane};
 use ducktape_host::backend::quickchat::{self as asking, Asked};
 use ducktape_host::backend::search;
 use ducktape_host::contract::NewWindow;
-use ducktape_host::history::Arrival;
+use ducktape_host::history::{Arrival, Kept};
 use ducktape_host::locale::{Phrase, phrase};
 use ducktape_host::runtime::devices::allowed_on;
 use ducktape_host::runtime::{Link, ProgramList};
@@ -1127,6 +1127,11 @@ impl Windows {
 
     pub(crate) fn handles(&self) -> &BTreeMap<WindowKey, AnyWindowHandle> {
         &self.handles
+    }
+
+    /// Whether the console in front holds the desk its network's windows were left with.
+    pub(crate) fn has_taken_up(&self) -> bool {
+        self.consoles.front.taken_up.is_some()
     }
 
     /// The console's own entities, once it is open.
@@ -4654,7 +4659,7 @@ impl Windows {
     fn take_up_window(
         &mut self,
         key: WindowKey,
-        layout: Layout,
+        (layout, visits): (Layout, Option<Kept>),
         on_top: bool,
         cx: &mut Context<Self>,
     ) {
@@ -4670,7 +4675,8 @@ impl Windows {
             .iter()
             .filter_map(|pane| Some((pane.program()?, pane.instance, pane.showing.clone()?)))
             .collect();
-        own.desk.update(cx, |desk, cx| desk.take_up(layout, cx));
+        own.desk
+            .update(cx, |desk, cx| desk.take_up(layout, visits.as_ref(), cx));
         for (program, instance, route) in routes {
             crate::runtime::route_to(&own.net.network, program, instance, route);
         }
@@ -4689,6 +4695,7 @@ impl Windows {
             return false;
         }
         self.consoles.front.taken_up = Some(chain.clone());
+        cx.notify();
         let elsewhere = (self.keeping.iter()).any(|(net, kept)| *net == home && *kept != chain);
         if elsewhere {
             self.let_go(&home);
@@ -4715,9 +4722,12 @@ impl Windows {
             self.set_on_top(key, true, cx);
         }
         let mut programs_of_the_desk = Vec::new();
+        let tab = ducktape_host::contract::os().tab_history();
+        let is_loaded_again = tab.is_some_and(|tab| tab.is_loaded_again());
         for window in arrangement.windows {
             let placement = window.placement(&displays, primary.as_ref());
-            let mut layout = window.desk.layout();
+            let (mut layout, visits) = window.desk.opened();
+            let visits = visits.filter(|_| is_loaded_again);
             let key = match window.console {
                 true if form == Form::ControlCenter => {
                     programs_of_the_desk = self.without_open_floats(&home, layout).panes;
@@ -4745,7 +4755,7 @@ impl Windows {
                 }
             };
             if let Some(key) = key {
-                self.take_up_window(key, layout, window.on_top, cx);
+                self.take_up_window(key, (layout, visits), window.on_top, cx);
             }
         }
         for pane in programs_of_the_desk {
@@ -4756,7 +4766,7 @@ impl Windows {
             let kind = WindowKind::View(pane.content);
             let key = self.open_at(&home, kind, None, None, cx);
             let alone = Layout::restored(vec![pane], layout::Split::default(), 0, false, None);
-            self.take_up_window(key, alone, false, cx);
+            self.take_up_window(key, (alone, None), false, cx);
         }
         console_placed
     }
@@ -4812,7 +4822,9 @@ impl Windows {
                 on_top: *on_top,
                 seen,
                 layout,
+                visits: None,
             });
+        let in_a_tab = ducktape_host::contract::os().tab_history().is_some();
         let open = shown.iter().filter_map(|(key, own)| {
             let console = self.is_console(*key);
             Some(arrangement::Open {
@@ -4822,6 +4834,7 @@ impl Windows {
                 on_top: self.on_top.contains(key),
                 seen: self.placed.get(key)?,
                 layout: own.desk.read(cx).get(),
+                visits: in_a_tab.then(|| own.desk.read(cx).visits()),
             })
         });
         let mut arrangement = Arrangement::of(carried.into_iter().chain(open));

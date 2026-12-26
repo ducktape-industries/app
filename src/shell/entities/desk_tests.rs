@@ -285,7 +285,7 @@ fn a_kept_pane_stands_where_its_view_lands_in_front_or_behind(cx: &mut TestAppCo
     pages.showing = Some("7".to_owned());
     chat.showing = Some("general".to_owned());
     let kept = Layout::restored(vec![pages, chat], Split::default(), 1, false, Some(DESK));
-    desk.update(cx, |desk, cx| desk.take_up(kept, cx));
+    desk.update(cx, |desk, cx| desk.take_up(kept, None, cx));
     let (_, chat) = pane_of(&desk, "chat", cx);
     let (pages_at, pages) = pane_of(&desk, "pages", cx);
     assert_eq!(front(&desk, cx), chat);

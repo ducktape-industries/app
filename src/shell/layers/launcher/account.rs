@@ -2,7 +2,7 @@
 //! to one that exists through a passkey (`passkey_waiting`) or another
 //! device (`link_waiting`). See launcher.rs for key vs account.
 
-use super::super::super::entities::{Account, Progress, Session};
+use super::super::super::entities::{Account, Progress, Session, WayBack};
 use super::super::super::ink::{self, *};
 use super::super::fields::TextField;
 use super::{Footer, LauncherLayer, LauncherScreen, closing, row, step_rows};
@@ -295,7 +295,7 @@ impl LauncherLayer {
                     back: Some((
                         "passkey-cancel",
                         t.says("Cancel", "취소"),
-                        Box::new(self.on_account(Account::passkey_cancel)),
+                        Box::new(self.leaves(WayBack::Passkey)),
                     )),
                     nudge: Some(t.says("Closed the browser? Cancel, then choose the passkey again.", "브라우저를 닫았나요? 취소한 뒤 패스키를 다시 고르세요.")),
                     ..Footer::default()
@@ -429,7 +429,7 @@ impl LauncherLayer {
                     back: Some((
                         "link-back",
                         t.says("Back", "뒤로"),
-                        Box::new(self.on_account(Account::link_cancel)),
+                        Box::new(self.leaves(WayBack::Link)),
                     )),
                     nudge: (!ended).then(|| {
                         t.says(

@@ -5,7 +5,12 @@
 //! A window split into places shows several seats, and Back and Forward walk the visits of the place
 //! the person is in (`stand_among`): going from one place to another is no visit, and what is done
 //! in one leaves what lies ahead in the others.
+//! A browser's tab has a Back and a Forward of its own, which leave the app where they lead nowhere in it. So they
+//! walk every visit here (`back_in_window`), on from a place with nothing before it to the one the person was in
+//! before. The tab keeps a list beside this one, which mirrors how many visits there are each way (`steps`) and holds
+//! nothing else (`contract::TabHistory`), and `kept` is what a tab loaded again takes its visits up from.
 use crate::runtime::AuthoredPath;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
@@ -67,6 +72,60 @@ pub struct History {
     /// The seats of the place the person is in, whose visits stand last in both lists; none where the
     /// window is one place.
     among: Option<BTreeSet<u64>>,
+}
+
+/// How many screens of the window stand behind the one on screen, for a tab's Back, and ahead of it, for its Forward.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Steps {
+    pub back: usize,
+    pub forward: usize,
+}
+
+/// The visits nearest the one on screen, as many each way as a tab's list has entries for.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Kept {
+    behind: Vec<KeptVisit>,
+    ahead: Vec<KeptVisit>,
+}
+
+/// A visit whose place is unknown stands where its seat is handed next.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct KeptVisit {
+    seat: u64,
+    place: Option<Vec<u8>>,
+}
+
+impl Steps {
+    /// What a tab's list has entries for: a browser keeps 50 in all, and drops the oldest past them.
+    pub const IN_A_TAB: Self = Self {
+        back: 32,
+        forward: 16,
+    };
+}
+
+impl Kept {
+    /// The seats of these visits, one for each.
+    pub fn seats(&self) -> impl Iterator<Item = u64> + '_ {
+        let visits = self.behind.iter().chain(&self.ahead);
+        visits.map(|visit| visit.seat)
+    }
+
+    /// The same visits with each seat as `named` calls it: those of a seat it has no name for are left out.
+    pub fn renamed(&self, named: impl Fn(u64) -> Option<u64>) -> Self {
+        let renamed = |visits: &[KeptVisit]| {
+            let visits = visits.iter().filter_map(|visit| {
+                Some(KeptVisit {
+                    seat: named(visit.seat)?,
+                    place: visit.place.clone(),
+                })
+            });
+            visits.collect()
+        };
+        Self {
+            behind: renamed(&self.behind),
+            ahead: renamed(&self.ahead),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -177,6 +236,55 @@ impl History {
         self.ahead() != Ahead::Root
     }
 
+    pub fn steps(&self) -> Steps {
+        let visits = self.visits.len();
+        Steps {
+            back: match self.stacked {
+                true => visits + usize::from(self.has_a_root_beneath()),
+                false => visits.saturating_sub(1),
+            },
+            forward: self.forward.len(),
+        }
+    }
+
+    pub fn kept(&self) -> Kept {
+        let kept = |visit: &Visit| KeptVisit {
+            seat: visit.seat,
+            place: match &visit.shown {
+                Shown::Standing => self.place_of(visit.seat),
+                Shown::Awaited => None,
+                Shown::Named(place) => Some(place.to_vec()),
+            },
+        };
+        let Steps { back, forward } = Steps::IN_A_TAB;
+        let behind = self.visits.len().saturating_sub(back + 1);
+        let ahead = self.forward.len().saturating_sub(forward);
+        Kept {
+            behind: self.visits[behind..].iter().map(kept).collect(),
+            ahead: self.forward[ahead..].iter().map(kept).collect(),
+        }
+    }
+
+    /// `kept` stands before whatever has been visited since. The seat it ended on shows what it is handed.
+    pub fn take_up(&mut self, kept: &Kept) {
+        let visit = |visit: &KeptVisit| {
+            let place = visit.place.as_deref().map(Arc::from);
+            Visit::new(visit.seat, place.map_or(Shown::Standing, Shown::Named))
+        };
+        let since = std::mem::take(&mut self.visits);
+        self.visits = kept.behind.iter().map(visit).collect();
+        if let Some(last) = self.visits.last_mut() {
+            last.shown = match self.handed_behind.remove(&last.seat) {
+                true => Shown::Awaited,
+                false => Shown::Standing,
+            };
+        }
+        if since.is_empty() {
+            self.forward = kept.ahead.iter().map(visit).collect();
+        }
+        self.visits.extend(since);
+    }
+
     pub fn leads_back_among(&self, seats: &[u64]) -> bool {
         self.ahead_over(&self.visits_of(seats)) != Ahead::Root
     }
@@ -256,12 +364,17 @@ impl History {
         if is_settled {
             return None;
         }
+        let is_the_root = place.is_empty();
         let named = Shown::Named(place);
-        let top = self.visits.len() - 1;
-        let is_shown = self.visits[top].shown == named;
+        let is_shown = self.visits.last().is_some_and(|visit| visit.shown == named);
         if is_shown {
             return None;
         }
+        let is_the_first = self.visits.len() == 1;
+        if is_the_root && is_the_first && self.has_a_root_beneath() {
+            self.lay_the_root_beneath_the_last();
+        }
+        let top = self.visits.len() - 1;
         let earlier = self.visits[..top]
             .iter()
             .rev()
@@ -335,6 +448,21 @@ impl History {
         self.stand_at_the_last(Way::Forward)
     }
 
+    pub fn back_in_window(&mut self) -> Return {
+        self.in_window(Self::back)
+    }
+
+    pub fn forward_in_window(&mut self) -> Return {
+        self.in_window(Self::forward)
+    }
+
+    fn in_window(&mut self, step: impl FnOnce(&mut Self) -> Return) -> Return {
+        let among = self.among.take();
+        let led = step(self);
+        self.among = among;
+        led
+    }
+
     pub fn back_asked(&mut self) -> Return {
         let last = self.walked().last();
         let rooted = last.is_none_or(|visit| self.stands_on_its_root(visit));
@@ -396,16 +524,29 @@ impl History {
     }
 
     fn leave_the_last(&mut self) -> Return {
-        let Some(left) = self.visits.pop() else {
-            return Return::Root;
-        };
-        if self.stands_on_its_root(&left) {
-            return Return::Root;
+        let is_on_its_root = (self.visits.last()).is_none_or(|last| self.stands_on_its_root(last));
+        if !is_on_its_root {
+            self.lay_the_root_beneath_the_last();
+            return self.return_to_the_visit_before();
         }
-        self.visits
-            .push(Visit::new(left.seat, Shown::Named(root())));
-        self.lies_ahead(left);
-        self.stand_at_the_last(Way::Back)
+        if let Some(left) = self.visits.pop() {
+            self.lies_ahead(left);
+        }
+        Return::Root
+    }
+
+    /// Whether the first visit of a stacked window has its seat's root beneath it, which it leaves by though nobody was
+    /// there yet.
+    fn has_a_root_beneath(&self) -> bool {
+        let first = self.visits.first().filter(|_| self.stacked);
+        first.is_some_and(|first| !self.stands_on_its_root(first))
+    }
+
+    fn lay_the_root_beneath_the_last(&mut self) {
+        if let Some(last) = self.visits.pop() {
+            self.visits
+                .extend([Visit::new(last.seat, Shown::Named(root())), last]);
+        }
     }
 
     pub fn remove(&mut self, seat: u64) {
@@ -422,6 +563,11 @@ impl History {
         let current = self.visits.last();
         let is_here = |next: &mut Visit| current.is_some_and(|visit| visit.is_where(next));
         self.forward.pop_if(is_here);
+    }
+
+    /// The person went somewhere new that is no visit of these.
+    pub fn forget_ahead(&mut self) {
+        self.forward.clear();
     }
 
     pub fn leave(&mut self) -> Vec<u64> {

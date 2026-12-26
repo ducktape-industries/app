@@ -152,7 +152,7 @@ programs and then moves the pin here.
   such a step leaves lies ahead, and Forward returns to it the same way, down to
   where its scrollers stood, until the person goes somewhere new. Desktop
   windows have Forward, on the keys and on a mouse's side buttons
-  (`src/shell/keys.rs`); the phone has none.
+  (`src/shell/keys.rs`); the phone has none but a browser's.
   `host.before` tells each view whether a visit is before the one it stands in.
   With one, Back is the window's and returns there. With none there is nowhere
   to return to, and the view leaves its pages one by one down to its root.
@@ -163,6 +163,25 @@ programs and then moves the pin here.
   screen (`body`) is asked before the view is, so a sheet open in a room's
   messages shuts and the room stays. A frame under a sheet or a dialog of the
   view's is not asked, one inside it is (`Seat::back_goes_to`).
+- **A browser's Back.** A tab has a Back and a Forward of its own, a button, a
+  key or a swipe, and they leave the app where they find no screen in it. They
+  walk the same history, never one of the page's: the tab's list mirrors how
+  many screens the app has each way and holds nothing else
+  (`contract::TabHistory`; the page's half is `crates/web-shell/src/tab_history.rs`,
+  whose README section says how). The desk (`src/shell/entities/tab_steps.rs`)
+  and the phone (`Root::steps`) tell it the count as it changes, hear each step
+  the person takes there as `Signal::Walked`, and answer it with the count then.
+  A step is a screen, so one press of Back shuts what covers the screen, or
+  presses the Back button of the launcher's step, or returns to the visit
+  before. It takes a menu or the list of networks with it, which are no screens.
+  On the phone the tabs and the main view's places are roots, and one step leads
+  from any of them to the first (`Stack::back`).
+  On a desk it goes on into the other places once nothing is before the person
+  in theirs, where ← stops, since past the last visit it leaves the app
+  (`History::back_in_window`). A tab loaded again takes its visits up with its
+  desk or its stack, in the same record; no other app keeps them, and a tab
+  newly opened has none. Where a browser draws the way itself, as Safari does
+  under a finger, the phone does not slide the screen a second time.
 - **Opening.** A view hears where it was opened once it has asked for its routes,
   a tick after its first tree, which is of its home. A seat that shows nothing yet
   draws none of it until the view has gone where it was sent, and says it loads

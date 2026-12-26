@@ -29,15 +29,25 @@ pub(crate) fn hear(
     mut posted: UnboundedReceiver<Posted>,
     cx: &mut gpui_kit::App,
 ) {
+    entities::tell_the_tab(&entities.windows, cx);
     let nets = entities.nets.downgrade();
+    let walked = entities.windows.downgrade();
     cx.spawn(async move |cx: &mut AsyncApp| {
         while let Ok(signal) = signals.recv().await {
-            let Signal::Lifecycle(phase) = signal else {
-                continue;
-            };
-            let told = nets.update(cx, |nets, cx| nets.lifecycle(phase, cx));
-            if told.is_err() {
-                break;
+            match signal {
+                Signal::Lifecycle(phase) => {
+                    let told = nets.update(cx, |nets, cx| nets.lifecycle(phase, cx));
+                    if told.is_err() {
+                        break;
+                    }
+                }
+                Signal::Walked { by, .. } => {
+                    let Some(windows) = walked.upgrade() else {
+                        break;
+                    };
+                    cx.update(|cx| entities::walk(&windows, by, cx));
+                }
+                _ => {}
             }
         }
     })

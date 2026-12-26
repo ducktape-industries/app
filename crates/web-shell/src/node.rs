@@ -9,10 +9,9 @@ pub fn page() -> web_sys::Window {
 }
 
 pub fn setup_asked() -> Option<String> {
-    let location = page().location();
-    let hash = location.hash().ok()?;
+    let hash = page().location().hash().ok()?;
     let code = hash.strip_prefix("#setup=")?.to_owned();
-    let _ = location.set_hash("");
+    crate::tab_history::drop_fragment();
     (!code.is_empty()).then_some(code)
 }
 

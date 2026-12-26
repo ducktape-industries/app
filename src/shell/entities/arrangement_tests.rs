@@ -13,7 +13,7 @@ use gpui_kit::{Bounds, Pixels, TestAppContext, WindowBounds, point, px, size};
 const HOME: &str = "home#0a0a0a0a";
 const DESK: (f32, f32) = (1180., 744.);
 
-fn launched(chain: &str, cx: &mut TestAppContext) -> (Entities, WindowKey) {
+pub(super) fn launched(chain: &str, cx: &mut TestAppContext) -> (Entities, WindowKey) {
     let app = cx.update(|cx| {
         gpui_kit::init(cx);
         let app = entities(cx);
@@ -75,7 +75,7 @@ fn place(
     bounds_of(app, key, cx)
 }
 
-fn close(app: &Entities, key: WindowKey, cx: &mut TestAppContext) {
+pub(super) fn close(app: &Entities, key: WindowKey, cx: &mut TestAppContext) {
     let handle = handle(app, key, cx);
     cx.update(|cx| handle.update(cx, |_, window, _| window.remove_window()))
         .unwrap();
@@ -271,6 +271,7 @@ fn full_size_and_a_float_read_back_as_they_were_kept() {
         on_top: console,
         seen,
         layout,
+        visits: None,
     };
     let arrangement = Arrangement::of([
         open(true, false, &seen[0], &console),
@@ -320,7 +321,7 @@ fn open_now(app: &Entities, cx: &TestAppContext) -> Vec<String> {
     app.nets.read_with(cx, |nets, _| nets.open_in_front_order())
 }
 
-fn seeded(app: &Entities, key: WindowKey, cx: &mut TestAppContext) {
+pub(super) fn seeded(app: &Entities, key: WindowKey, cx: &mut TestAppContext) {
     desk_of(app, key, cx).update(cx, |desk, cx| {
         desk.resize(DESK, cx);
         desk.seed("chat", cx);
@@ -422,7 +423,7 @@ fn a_console_opened_again_leaves_its_open_pop_out_alone(cx: &mut TestAppContext)
     assert_eq!((shape(&app, console, cx), shape(&app, popped, cx)), kept);
 }
 
-fn show(app: &Entities, screen: Screen, cx: &mut TestAppContext) {
+pub(super) fn show(app: &Entities, screen: Screen, cx: &mut TestAppContext) {
     app.screen.update(cx, |shown, cx| {
         shown.set(screen, cx);
     });

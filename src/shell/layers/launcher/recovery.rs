@@ -2,7 +2,7 @@
 //! for what they do not do yet (`recover`), and a new key's words to write down (`phrase`), whose sheet
 //! (`words_sheet`) a founding draws too.
 
-use super::super::super::entities::{Account, Progress};
+use super::super::super::entities::{Account, Progress, WayBack};
 use super::super::super::ink::{self, *};
 use super::super::fields::{TextField, typed_in};
 use super::{Footer, LauncherLayer, LauncherScreen, narrow, row, step_rows};
@@ -133,7 +133,7 @@ impl LauncherLayer {
                     back: Some((
                         "recover-back",
                         t.says("Back", "뒤로"),
-                        Box::new(self.on_account(Account::recover_cancel)),
+                        Box::new(self.leaves(WayBack::Recovery)),
                     )),
                     links: vec![other_paper],
                     actions: vec![add],

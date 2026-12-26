@@ -1,7 +1,7 @@
 //! The launcher's key screen while the network keeps it waiting and not this device: its node on this computer is down,
 //! it does not answer, or it answered without saying which of this device's keys the account holds.
 
-use super::super::super::entities::{Account, Progress, Session, Waited};
+use super::super::super::entities::{Account, Progress, Session, Waited, WayBack};
 use super::super::super::ink::{self, *};
 use super::{Footer, LauncherLayer, LauncherScreen, Step, progress, row, step_rows};
 use ducktape_host::locale::{Phrase, Tongue, Words};
@@ -127,7 +127,7 @@ impl LauncherLayer {
             back: Some((
                 "disconnect",
                 t.says("Networks", "네트워크"),
-                Box::new(self.on_session(Session::disconnect)),
+                Box::new(self.leaves(WayBack::Networks)),
             )),
             links,
             nudge,

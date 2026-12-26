@@ -30,8 +30,10 @@ mod sidebar_slot;
 mod slot_feed;
 mod spotlight;
 mod spotlight_view;
+mod tab_steps;
 mod toast_drawn;
 mod waited;
+mod way_back;
 mod windows;
 
 pub(crate) use chrome_drawn::{
@@ -80,8 +82,10 @@ pub(crate) use spotlight_view::{
     Choice as SpotlightChoice, Hindered, Laid as SpotlightLaid, Shown as SpotlightShown,
     SpotlightView,
 };
+pub(crate) use tab_steps::{tell as tell_the_tab, walk};
 pub(crate) use toast_drawn::{Stands, ToastDrawn, ToastSources};
 pub(crate) use waited::{Waited, waited};
+pub(crate) use way_back::WayBack;
 pub(crate) use windows::{OpenedUp, Posted, Raised, Windows, open_banner, posted};
 #[cfg(test)]
 mod account_tests;

@@ -19,6 +19,8 @@ mod shell;
 #[cfg(target_family = "wasm")]
 mod tab;
 #[cfg(target_family = "wasm")]
+mod tab_history;
+#[cfg(target_family = "wasm")]
 mod update;
 
 #[cfg(target_family = "wasm")]

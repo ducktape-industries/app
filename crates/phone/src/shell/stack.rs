@@ -7,12 +7,12 @@
 //!
 //! It lives as long as the process, not the window.
 
-use ducktape_host::history::{Ahead, Arrival, History, Return, Stood};
+use ducktape_host::history::{Ahead, Arrival, History, Kept as Visits, Return, Steps, Stood};
 use ducktape_host::render::Uncovers;
 use ducktape_host::runtime::intern;
 use rt::time::Instant;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use view_wire::manifest::Place;
 
 /// A tab root.
@@ -61,6 +61,10 @@ pub struct Kept {
     /// The view in the `sidebar` role, and the place it showed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub main: Option<KeptOpen>,
+    /// The visits of a browser's tab, each of the program at its place in
+    /// `open`: a tab loaded again takes them up, and no other app keeps them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub visits: Option<Visits>,
 }
 
 /// A program open, as kept.
@@ -81,6 +85,16 @@ pub enum Popped {
     Screen,
     /// The view of `program` in this seat shows this place again.
     Place(&'static str, u64, Vec<u8>),
+    /// The main view, of this program in this seat, shows its place at this route again.
+    MainPlace(&'static str, u64, String),
+}
+
+/// A root Back left for the one before it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Root {
+    Tab(Tab),
+    /// The main view's place at this route.
+    MainPlace(String),
 }
 
 #[derive(Debug)]
@@ -95,6 +109,8 @@ struct Main {
 #[derive(Debug)]
 pub struct Stack {
     tab: Tab,
+    /// The roots Back left, the last one last, until the person goes elsewhere.
+    roots_ahead: Vec<Root>,
     history: History,
     open: Vec<Opened>,
     next: u64,
@@ -107,6 +123,7 @@ impl Default for Stack {
     fn default() -> Self {
         Self {
             tab: Tab::default(),
+            roots_ahead: Vec::new(),
             history: History::stacked(),
             open: Vec::new(),
             next: 1,
@@ -226,6 +243,25 @@ impl Stack {
         Some((self.program_of(instance)?, instance))
     }
 
+    /// How many screens Back and Forward have to go here, the tabs' roots among them.
+    pub(crate) fn steps(&self) -> Steps {
+        let Steps { back, forward } = self.history.steps();
+        let to_the_first_tab = usize::from(self.tab() != self.first());
+        let to_the_first_place = usize::from(self.first_place().is_some());
+        Steps {
+            back: back + to_the_first_tab + to_the_first_place,
+            forward: forward + self.roots_ahead.len(),
+        }
+    }
+
+    /// The route of the main view's first place, while it shows another of them.
+    fn first_place(&self) -> Option<&str> {
+        let (first, others) = self.places().split_first()?;
+        let shown = self.place()?;
+        let is_on_another = others.iter().any(|place| place.route == shown);
+        is_on_another.then_some(first.route.as_str())
+    }
+
     /// Whether a visit stands before the one seat `instance` shows, `None` for a seat with none.
     pub fn before(&self, instance: u64) -> Option<bool> {
         self.history.before(instance)
@@ -287,6 +323,7 @@ impl Stack {
     /// pushed when one is picked.
     pub fn pick(&mut self, tab: Tab, now: Instant) {
         self.tab = tab;
+        self.roots_ahead.clear();
         self.leave_all(now);
     }
 
@@ -299,6 +336,7 @@ impl Stack {
 
     /// `program` on top as `push` puts it, by the way it came there.
     pub fn push_as(&mut self, program: &'static str, arrival: Arrival) -> u64 {
+        self.roots_ahead.clear();
         self.settle();
         let instance = match self
             .open
@@ -314,6 +352,7 @@ impl Stack {
 
     /// A new seat of `program` on top, over whatever seat it has already.
     pub fn push_new(&mut self, program: &'static str, arrival: Arrival) -> u64 {
+        self.roots_ahead.clear();
         self.settle();
         let instance = self.seat_new(program);
         self.history.arrive(instance, arrival);
@@ -367,8 +406,8 @@ impl Stack {
     }
 
     /// Back: the visit before this one, in the seat on top or the one under it (a seat left is
-    /// kept); at a root other than Home, Home; at Home, nothing (the OS then does what it does
-    /// there).
+    /// kept); at a root other than the first, the first, the main view's places being roots too; at
+    /// the first, nothing (the OS then does what it does there).
     pub fn back(&mut self, now: Instant) -> Popped {
         let Some(left) = self.history.current() else {
             return self.back_from_a_root();
@@ -385,23 +424,65 @@ impl Stack {
             self.settle();
             return Popped::Screen;
         };
-        let at = self.open.iter().position(|opened| opened.instance == top);
+        self.stands_at(top, place)
+    }
+
+    fn back_from_a_root(&mut self) -> Popped {
+        let (tab, first) = (self.tab(), self.first());
+        if tab != first {
+            self.tab = first;
+            self.roots_ahead.push(Root::Tab(tab));
+            return Popped::Screen;
+        }
+        let Some(first) = self.first_place().map(str::to_owned) else {
+            return Popped::Nothing;
+        };
+        let left = self.place().map(str::to_owned);
+        self.roots_ahead.extend(left.map(Root::MainPlace));
+        self.stands_at_place(first)
+    }
+
+    /// The main view is on its way to its place at `route`, and stands there for Back and Forward from now on.
+    fn stands_at_place(&mut self, route: String) -> Popped {
+        let Some(main) = &mut self.main else {
+            return Popped::Nothing;
+        };
+        main.showing = Some(route.clone());
+        Popped::MainPlace(main.program, main.instance, route)
+    }
+
+    /// Forward: where Back came from last, the root it left or the visit ahead.
+    pub(crate) fn forward(&mut self) -> Popped {
+        match self.roots_ahead.pop() {
+            Some(Root::Tab(tab)) => {
+                self.tab = tab;
+                return Popped::Screen;
+            }
+            Some(Root::MainPlace(route)) => return self.stands_at_place(route),
+            None => {}
+        }
+        match self.history.forward() {
+            Return::Root => Popped::Nothing,
+            Return::Focus(seat) => self.stands_at(seat, None),
+            Return::Restore(seat, place) => self.stands_at(seat, Some(place)),
+        }
+    }
+
+    fn stands_at(&mut self, seat: u64, place: Option<Vec<u8>>) -> Popped {
+        let at = self.open.iter().position(|opened| opened.instance == seat);
         if let Some(at) = at {
             self.bring_forward(at);
         }
-        match (self.program_of(top), place) {
-            (Some(program), Some(place)) => Popped::Place(program, top, place),
+        match (self.program_of(seat), place) {
+            (Some(program), Some(place)) => Popped::Place(program, seat, place),
             _ => Popped::Screen,
         }
     }
 
-    fn back_from_a_root(&mut self) -> Popped {
-        let first = self.first();
-        if self.tab() == first {
-            return Popped::Nothing;
-        }
-        self.tab = first;
-        Popped::Screen
+    /// The person went somewhere new that is no visit here.
+    pub(crate) fn forget_ahead(&mut self) {
+        self.roots_ahead.clear();
+        self.history.forget_ahead();
     }
 
     pub(crate) fn close(&mut self, instance: u64) {
@@ -435,6 +516,7 @@ impl Stack {
         self.main = None;
         self.main_left = None;
         self.tab = Tab::Home;
+        self.roots_ahead.clear();
     }
 
     /// The route the view in seat `instance` shows now, kept for the next
@@ -492,12 +574,22 @@ impl Stack {
             },
             open: open.collect(),
             main: main.or_else(|| self.main_left.clone()),
+            visits: None,
         }
+    }
+
+    /// The visits, each of the program at its place in what is `kept` open.
+    pub(crate) fn visits(&self) -> Visits {
+        self.history.kept().renamed(|seat| {
+            let mut open = self.open.iter();
+            Some(open.position(|opened| opened.instance == seat)? as u64)
+        })
     }
 
     /// `kept` taken up into a stack with nothing open: its tab, every
     /// program it had open in its order, each once, and those pushed over
-    /// the tab pushed again and seated; the rest listed unseated, each
+    /// the tab pushed again and seated, or its visits made again and theirs
+    /// seated; the rest listed unseated, each
     /// seated when it is next pushed. No age comes back: one starts when it
     /// is left in this run. The route each seated program's view last
     /// showed, by its seat, to hand it.
@@ -507,12 +599,14 @@ impl Stack {
             .iter()
             .map(|program| intern(program.as_str()))
             .collect();
-        for open in &kept.open {
+        let visits = kept.visits.as_ref();
+        let visited: BTreeSet<u64> = visits.into_iter().flat_map(Visits::seats).collect();
+        for (at, open) in kept.open.iter().enumerate() {
             let program = intern(open.program.as_str());
             if self.instance(program).is_some() {
                 continue;
             }
-            let seated = pushed.contains(&program);
+            let seated = pushed.contains(&program) || visited.contains(&(at as u64));
             let instance = self.next;
             self.next += 1;
             self.open.push(Opened {
@@ -539,6 +633,18 @@ impl Stack {
                 Some((opened.program, opened.instance, route))
             })
             .collect();
+        if let Some(visits) = visits {
+            let visits = visits.renamed(|at| {
+                let open = kept.open.get(usize::try_from(at).ok()?)?;
+                self.instance(&open.program)
+            });
+            for (_, instance, _) in &routes {
+                self.history.hand_behind(*instance);
+            }
+            self.history.take_up(&visits);
+            self.forget_the_seats_let_go();
+            return routes;
+        }
         for instance in pushed {
             let is_handed_a_route = routes.iter().any(|(_, handed, _)| *handed == instance);
             self.history
@@ -734,6 +840,128 @@ mod tests {
             assert_eq!(next.back(Instant::now()), Popped::Screen);
             assert_eq!(next.top(), None);
         }
+    }
+
+    #[test]
+    fn forward_shows_again_every_screen_back_left() {
+        let now = Instant::now();
+        let mut stack = Stack::default();
+        stack.pick(Tab::Notifications, now);
+        let chat = stack.push("chat");
+        stack.visit(chat, b"general/9".to_vec());
+        stack.push("forge");
+        let whole = Steps {
+            back: 4,
+            forward: 0,
+        };
+        assert_eq!(stack.steps(), whole);
+        for _ in 0..whole.back {
+            assert_ne!(stack.back(now), Popped::Nothing);
+        }
+        assert_eq!((stack.tab(), stack.top()), (Tab::Home, None));
+        let returned = Steps {
+            back: 0,
+            forward: 4,
+        };
+        assert_eq!(stack.steps(), returned);
+        assert_eq!(stack.forward(), Popped::Screen);
+        assert_eq!((stack.tab(), stack.top()), (Tab::Notifications, None));
+        assert_eq!(stack.forward(), Popped::Screen);
+        assert_eq!(stack.top(), Some("chat"));
+        let general = Popped::Place("chat", chat, b"general/9".to_vec());
+        assert_eq!(stack.forward(), general);
+        assert_eq!(stack.forward(), Popped::Screen);
+        assert_eq!(stack.top(), Some("forge"));
+        assert_eq!(stack.steps(), whole);
+        assert_eq!(stack.forward(), Popped::Nothing);
+    }
+
+    #[test]
+    fn back_goes_from_each_place_of_the_main_view_to_its_first_and_forward_returns() {
+        let now = Instant::now();
+        let place = |route: &str| Place {
+            route: route.into(),
+            icon: "icons/house.svg".into(),
+            name: route.into(),
+        };
+        let mut stack = Stack::default();
+        let (sidebar, main) = stack.seat_main(Some("sidebar")).expect("seated");
+        stack.set_places(vec![place("desk"), place("workspace")]);
+        for route in ["desk", "desk/unread"] {
+            stack.set_showing(main, route);
+            assert_eq!(stack.steps().back, 0, "at {route}");
+            assert_eq!(stack.back(now), Popped::Nothing, "at {route}");
+        }
+        stack.set_showing(main, "workspace");
+        stack.push("chat");
+        assert_eq!(stack.steps().back, 2);
+        assert_eq!(stack.back(now), Popped::Screen);
+        let at = |route: &str| Popped::MainPlace(sidebar, main, route.into());
+        assert_eq!(stack.back(now), at("desk"));
+        assert_eq!(stack.place(), Some("desk"));
+        assert_eq!((stack.steps().back, stack.steps().forward), (0, 2));
+        assert_eq!(stack.forward(), at("workspace"));
+        assert_eq!(stack.forward(), Popped::Screen);
+        assert_eq!(stack.top(), Some("chat"));
+        stack.pick(Tab::Notifications, now);
+        assert_eq!(
+            stack.steps().back,
+            2,
+            "the tab, then the place it stands over"
+        );
+    }
+
+    #[test]
+    fn a_tab_left_by_back_is_not_ahead_once_the_person_goes_elsewhere() {
+        let now = Instant::now();
+        let elsewhere: [fn(&mut Stack); 3] = [
+            |stack| _ = stack.push("chat"),
+            |stack| stack.pick(Tab::Account, Instant::now()),
+            Stack::forget_ahead,
+        ];
+        for goes in elsewhere {
+            let mut stack = Stack::default();
+            stack.pick(Tab::Notifications, now);
+            stack.back(now);
+            assert_eq!(stack.steps().forward, 1);
+            goes(&mut stack);
+            assert_eq!(stack.steps().forward, 0);
+            assert_eq!(stack.forward(), Popped::Nothing);
+        }
+    }
+
+    #[test]
+    fn visits_kept_are_made_again_each_in_its_programs_seat() {
+        let now = Instant::now();
+        let mut stack = Stack::default();
+        let files = stack.push("files");
+        assert!(stack.set_showing(files, "home/tech"));
+        let chat = stack.push("chat");
+        stack.visit(chat, b"general/9".to_vec());
+        stack.push("forge");
+        stack.back(now);
+        let kept = Kept {
+            visits: Some(stack.visits()),
+            ..stack.kept()
+        };
+        let mut next = Stack::default();
+        let routes = next.take_up(&kept);
+        assert_eq!(next.steps(), stack.steps());
+        let (files, chat) = (next.instance("files"), next.instance("chat"));
+        let (files, chat) = (files.expect("listed"), chat.expect("listed"));
+        assert_eq!(routes, [("files", files, "home/tech".to_owned())]);
+        assert_eq!(next.top_seat(), Some(("chat", chat)));
+        assert!(next.open().iter().all(|opened| opened.seated));
+        assert_eq!(next.forward(), Popped::Screen);
+        assert_eq!(next.top(), Some("forge"));
+        next.back(now);
+        assert_eq!(
+            next.back(now),
+            Popped::Place("chat", chat, Vec::new()),
+            "the place chat was at before"
+        );
+        assert_eq!(next.back(now), Popped::Screen);
+        assert_eq!(next.top_seat(), Some(("files", files)));
     }
 
     #[test]

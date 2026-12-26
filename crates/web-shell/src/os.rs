@@ -16,7 +16,7 @@ pub use banners::{ask, ask_on_first_gesture, bannered, hear, permission};
 use ducktape_host::contract::{
     ArtifactFrames, Artifacts, Banners, Dirs, Files, KeyKind, KeyLevel, KeyRefusal, KeyStorage,
     Lent, Limits, MintInvite, Minted, NetworkKeys, NewWindow, OsFacts, OsServices, Passkeys,
-    Preload, Secrets, Videos,
+    Preload, Secrets, TabHistory, Videos,
 };
 use ducktape_host::locale::{Both, Phrase, Tongue, phrase};
 use ducktape_host::memory::{Figure, OsMemory};
@@ -174,6 +174,10 @@ impl OsServices for WebOs {
 
     fn lend(&self, lent: Lent) -> rt::Fut<'static, Result<(), Phrase>> {
         Box::pin(push::lend(&push::Secrets, lent))
+    }
+
+    fn tab_history(&self) -> Option<&dyn TabHistory> {
+        Some(&crate::tab_history::TabList)
     }
 
     fn videos(&self) -> Option<&dyn Videos> {

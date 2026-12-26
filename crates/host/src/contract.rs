@@ -7,7 +7,7 @@
 //! once, read anywhere) and [`Inbound`] (OS events after start). Host to
 //! shell: what [`start`](crate::start::start) returns in
 //! [`Host`](crate::start::Host): the entities to draw, `signals` (the
-//! [`Signal`]s the host hands on: `Back`, `MemoryWarning`), and `consent`, one wake each time the consent queue
+//! [`Signal`]s the host hands on: `Back`, `Walked`, `MemoryWarning`), and `consent`, one wake each time the consent queue
 //! moves (`runtime::consent`: the shell shows the front ask and answers
 //! it); and [`Boot::open`], the shell's opener for what a banner click
 //! names, which `start` installs. Both are in what a shell must pass or
@@ -29,6 +29,8 @@
 #![deny(missing_docs)]
 
 use crate::backend::RpcClient;
+#[cfg(feature = "ui")]
+use crate::history::Steps;
 use crate::motion;
 #[cfg(feature = "ui")]
 use crate::runtime::notify::Opened;
@@ -210,6 +212,12 @@ pub trait OsServices: Send + Sync + 'static {
     fn cards(&self) -> Option<&dyn Cards> {
         None
     }
+    /// The list of where the person has been that the OS keeps beside the app's own; `None`, the
+    /// default, where it keeps none (a computer, a phone).
+    #[cfg(feature = "ui")]
+    fn tab_history(&self) -> Option<&dyn TabHistory> {
+        None
+    }
     /// The shell's passkey touch; `None`, the default, where it runs none.
     fn passkeys(&self) -> Option<&dyn Passkeys> {
         None
@@ -260,6 +268,21 @@ pub struct Lent {
     pub group: Vec<u8>,
     /// None takes the group's back.
     pub reader: Option<Vec<u8>>,
+}
+
+/// A browser tab's list of where the person has been, with a Back and a Forward beside the app's.
+/// The app's visits (`history::History`) are the one record: the list mirrors how many screens Back and
+/// Forward have to go and holds nothing else, and each step the person takes in it comes back as
+/// [`Signal::Walked`], which moves the app.
+#[cfg(feature = "ui")]
+pub trait TabHistory: Send + Sync {
+    /// Back and Forward have so many screens to go from the one on screen. Nothing is told before the
+    /// app knows which screen it opens on, so a tab loaded again keeps its place in its list meanwhile.
+    fn stands(&self, steps: Steps);
+    /// The same, told as the answer to every [`Signal::Walked`], once the app has moved.
+    fn walked(&self, steps: Steps);
+    /// Whether this tab was here before it was loaded, so the visits kept are its own.
+    fn is_loaded_again(&self) -> bool;
 }
 
 /// A shell's player of video files ([`OsServices::videos`]): the host reads each video's bytes
@@ -1169,6 +1192,14 @@ pub enum Signal {
     /// The OS's own way back outside the app's screens: VoiceOver's
     /// two-finger scrub.
     Back,
+    /// The person went through the tab's own list ([`TabHistory`]), by its Back or Forward button, a key
+    /// or a swipe.
+    Walked {
+        /// How many screens: back when negative, else forward.
+        by: isize,
+        /// Whether the browser has drawn the way there itself, as it does under a finger.
+        drawn: bool,
+    },
     /// A sideways swipe under way: iOS's swipe back (from the left edge,
     /// or from anywhere the shell lets one begin), the screen on top
     /// following it; or the tabs' at a tab root.
@@ -1861,6 +1892,43 @@ pub mod testing {
     thread_local! {
         static TEST_COMPUTER: std::cell::Cell<Option<&'static TestComputer>> = const { std::cell::Cell::new(None) };
         static TEST_CARDS: std::cell::Cell<Option<&'static TestCards>> = const { std::cell::Cell::new(None) };
+        static TEST_TAB: std::cell::Cell<Option<&'static TestTab>> = const { std::cell::Cell::new(None) };
+    }
+
+    /// A test's browser tab: what the app told it, in order.
+    pub struct TestTab {
+        /// The counts told as they changed.
+        pub stood: std::sync::Mutex<Vec<Steps>>,
+        /// The answer to each `Signal::Walked`.
+        pub walked: std::sync::Mutex<Vec<Steps>>,
+        is_loaded_again: bool,
+    }
+
+    impl TestTab {
+        /// Puts this test thread's app in a tab.
+        pub fn kept(is_loaded_again: bool) -> &'static TestTab {
+            let tab: &'static TestTab = Box::leak(Box::new(TestTab {
+                stood: std::sync::Mutex::default(),
+                walked: std::sync::Mutex::default(),
+                is_loaded_again,
+            }));
+            TEST_TAB.set(Some(tab));
+            tab
+        }
+    }
+
+    impl TabHistory for TestTab {
+        fn stands(&self, steps: Steps) {
+            self.stood.lock().expect("the counts").push(steps);
+        }
+
+        fn walked(&self, steps: Steps) {
+            self.walked.lock().expect("the answers").push(steps);
+        }
+
+        fn is_loaded_again(&self) -> bool {
+            self.is_loaded_again
+        }
     }
 
     /// A test's lock screen: its cards as they were put up.
@@ -2055,6 +2123,11 @@ pub mod testing {
         fn cards(&self) -> Option<&dyn Cards> {
             let cards: &dyn Cards = TEST_CARDS.with(std::cell::Cell::get)?;
             Some(cards)
+        }
+
+        fn tab_history(&self) -> Option<&dyn TabHistory> {
+            let tab: &dyn TabHistory = TEST_TAB.with(std::cell::Cell::get)?;
+            Some(tab)
         }
 
         fn dirs(&self) -> &Dirs {

@@ -2,7 +2,7 @@
 //! behind a password from before. See launcher.rs for key vs account, and
 //! away.rs for the screen while the network, not this device, keeps it waiting.
 
-use super::super::super::entities::{Progress, Screen, Session, waited};
+use super::super::super::entities::{Progress, Screen, WayBack, waited};
 use super::super::super::ink::{self, *};
 use super::super::fields::TextField;
 use super::{Footer, LauncherLayer, LauncherScreen, progress, row, step_rows};
@@ -172,7 +172,7 @@ impl LauncherLayer {
                     back: Some((
                         "disconnect",
                         t.says("Networks", "네트워크"),
-                        Box::new(self.on_session(Session::disconnect)),
+                        Box::new(self.leaves(WayBack::Networks)),
                     )),
                     links: vec![self.browse(&ink, t)],
                     nudge: (opening && primary.is_none()).then(|| {

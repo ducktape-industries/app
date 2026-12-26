@@ -7,7 +7,7 @@
 use super::{Rail, Slice};
 use crate::runtime::Network;
 use crate::ui::layout::{Content, Landing, Layout, Pane, PaneMessage, Place, Seat, Side};
-use ducktape_host::history::{Arrival, History, Return, Stood};
+use ducktape_host::history::{Arrival, History, Kept, Return, Steps, Stood};
 use ducktape_host::session::TextSize;
 use gpui_kit::{Context, Entity};
 use std::sync::Arc;
@@ -57,6 +57,14 @@ impl Desk {
             },
             cx,
         );
+    }
+
+    pub(crate) fn steps(&self) -> Steps {
+        self.history.steps()
+    }
+
+    pub(crate) fn visits(&self) -> Kept {
+        self.history.kept()
     }
 
     /// Whether Back leads somewhere from the pane, in its own place.
@@ -155,7 +163,7 @@ impl Desk {
         if stands == before {
             return;
         }
-        let led_back = self.history.leads_back();
+        let steps = self.history.steps();
         let layout = self.layout.get();
         self.history
             .retain(|seat| layout.panes.iter().any(|pane| pane.instance == seat));
@@ -163,7 +171,7 @@ impl Desk {
             self.history.stand_among(&stands.place);
             self.history.arrive(front, arrival);
         }
-        if led_back != self.history.leads_back() {
+        if steps != self.history.steps() {
             cx.notify();
         }
     }
@@ -178,7 +186,7 @@ impl Desk {
         step: Navigation,
         cx: &mut Context<Self>,
     ) -> Option<Stood> {
-        let led_back = self.history.leads_back();
+        let steps = self.history.steps();
         let stood = match step {
             Navigation::Visit(place) => {
                 self.history.visit(instance, place);
@@ -191,7 +199,7 @@ impl Desk {
                 return None;
             }
         };
-        if led_back != self.history.leads_back() {
+        if steps != self.history.steps() {
             cx.notify();
         }
         stood
@@ -204,6 +212,17 @@ impl Desk {
 
     pub(crate) fn forward(&mut self, cx: &mut Context<Self>) {
         let step = self.history.forward();
+        self.returned(step, cx);
+    }
+
+    /// Back as a browser's tab takes it: on into the other places once nothing is before the person in theirs.
+    pub(crate) fn back_in_window(&mut self, cx: &mut Context<Self>) {
+        let step = self.history.back_in_window();
+        self.returned(step, cx);
+    }
+
+    pub(crate) fn forward_in_window(&mut self, cx: &mut Context<Self>) {
+        let step = self.history.forward_in_window();
         self.returned(step, cx);
     }
 
@@ -437,12 +456,20 @@ impl Desk {
         self.edit(|layout| _ = layout.set_item(instance, Some(item)), cx);
     }
 
-    pub(crate) fn take_up(&mut self, mut kept: Layout, cx: &mut Context<Self>) {
+    pub(crate) fn take_up(
+        &mut self,
+        mut kept: Layout,
+        visits: Option<&Kept>,
+        cx: &mut Context<Self>,
+    ) {
         let handed_a_route = kept.panes.iter().filter(|pane| pane.showing.is_some());
         let handed_a_route: Vec<u64> = handed_a_route.map(|pane| pane.instance).collect();
         for instance in handed_a_route {
             self.history.hand_behind(instance);
             kept.handed_a_route(instance);
+        }
+        if let Some(visits) = visits {
+            self.history.take_up(visits);
         }
         self.moved(
             |layout| {
@@ -476,9 +503,9 @@ impl Desk {
 
     pub(crate) fn clear(&mut self, cx: &mut Context<Self>) {
         let _timed = timed();
-        let led_back = std::mem::take(&mut self.history).leads_back();
+        let steps = std::mem::take(&mut self.history).steps();
         self.edit(Layout::clear, cx);
-        if led_back {
+        if steps != self.history.steps() {
             cx.notify();
         }
     }

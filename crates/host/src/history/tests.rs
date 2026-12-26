@@ -162,6 +162,23 @@ fn a_step_up_returns_to_the_visit_of_its_place_and_drops_every_visit_made_since(
 }
 
 #[test]
+fn a_step_up_to_the_root_beneath_a_stack_s_first_visit_leaves_that_visit_ahead() {
+    let mut window = History::stacked();
+    linked(&mut window, 1, b"room/17");
+    assert_eq!(window.steps(), steps(2, 0));
+    window.replace(1, Vec::new());
+    assert_eq!(window.steps(), steps(1, 1));
+    assert_eq!(window.back(), Return::Root);
+    assert_eq!(window.steps(), steps(0, 2));
+    assert_eq!(window.forward(), Return::Focus(1));
+    assert_eq!(
+        window.forward(),
+        Return::Restore(1, b"room/17".to_vec()),
+        "where the view went up from"
+    );
+}
+
+#[test]
 fn a_step_up_does_not_reach_past_another_seats_visit() {
     let mut window = History::default();
     standing(&mut window, 1, b"page");
@@ -431,4 +448,123 @@ fn where_a_page_stood_is_kept_with_the_visit_its_view_still_drew() {
     window.back();
     window.back();
     assert_eq!(window.stood(), at(-15.), "one, as it was left again");
+}
+
+fn steps(back: usize, forward: usize) -> Steps {
+    Steps { back, forward }
+}
+
+fn goes_all_the_way_back(window: &mut History) {
+    let whole = window.steps();
+    for behind in (0..whole.back).rev() {
+        window.back();
+        assert_eq!(window.steps(), steps(behind, whole.back - behind));
+    }
+}
+
+#[test]
+fn back_goes_as_many_screens_as_the_window_says_and_forward_all_of_them_again() {
+    let mut panes = History::default();
+    assert_eq!(panes.steps(), steps(0, 0));
+    standing(&mut panes, 1, b"list");
+    assert_eq!(panes.steps(), steps(0, 0));
+    linked(&mut panes, 2, b"room/17");
+    panes.visit(2, b"room/19".to_vec());
+    assert_eq!(panes.steps(), steps(2, 0));
+    goes_all_the_way_back(&mut panes);
+    assert_eq!(panes.back(), Return::Root);
+
+    let mut stacked = History::stacked();
+    assert_eq!(stacked.steps(), steps(0, 0));
+    linked(&mut stacked, 1, b"room/17");
+    assert_eq!(stacked.steps(), steps(2, 0), "its seat's root is under it");
+    linked(&mut stacked, 2, b"");
+    assert_eq!(stacked.steps(), steps(3, 0));
+    goes_all_the_way_back(&mut stacked);
+    assert_eq!(stacked.current(), None);
+    assert_eq!(stacked.forward(), Return::Focus(1));
+    assert_eq!(stacked.forward(), Return::Restore(1, b"room/17".to_vec()));
+    assert_eq!(stacked.steps(), steps(2, 1));
+    assert_eq!(stacked.forward(), Return::Focus(2));
+    assert_eq!(stacked.steps(), steps(3, 0));
+}
+
+#[test]
+fn a_tab_goes_back_out_of_a_place_with_nothing_before_it_and_forward_into_it_again() {
+    let mut window = History::default();
+    window.stand_among(&[1]);
+    standing(&mut window, 1, b"room/17");
+    window.visit(1, b"room/19".to_vec());
+    window.stand_among(&[2]);
+    standing(&mut window, 2, b"document");
+    assert_eq!(window.steps(), steps(2, 0));
+    assert_eq!(window.back(), Return::Root, "nothing is before it there");
+    assert_eq!(window.back_in_window(), Return::Focus(1));
+    window.stand_among(&[1]);
+    assert_eq!(window.current(), Some(1));
+    let room = |id: &[u8]| Return::Restore(1, id.to_vec());
+    assert_eq!(window.back_in_window(), room(b"room/17"));
+    assert_eq!(window.back_in_window(), Return::Root);
+    assert_eq!(window.steps(), steps(0, 2));
+    assert_eq!(window.forward_in_window(), room(b"room/19"));
+    assert_eq!(window.forward_in_window(), Return::Focus(2));
+    window.stand_among(&[2]);
+    assert_eq!(window.steps(), steps(2, 0));
+}
+
+fn loaded_again(window: &History, handed: Option<u64>, mut into: History) -> History {
+    let kept = serde_json::to_string(&window.kept()).expect("JSON");
+    let kept: Kept = serde_json::from_str(&kept).expect("the visits read");
+    let kept = kept.renamed(|seat| (seat != 9).then_some(seat + 10));
+    handed.into_iter().for_each(|seat| into.hand_behind(seat));
+    into.take_up(&kept);
+    into
+}
+
+#[test]
+fn a_window_loaded_again_goes_back_and_forward_as_it_did() {
+    let mut window = History::default();
+    standing(&mut window, 1, b"list");
+    linked(&mut window, 9, b"a seat not opened again");
+    linked(&mut window, 2, b"room/17");
+    window.visit(2, b"room/19".to_vec());
+    window.visit(2, b"room/21".to_vec());
+    window.back();
+    let mut again = loaded_again(&window, Some(12), History::default());
+    assert_eq!(again.steps(), steps(2, 1));
+    again.visit(12, b"room/19".to_vec());
+    assert_eq!(again.steps(), steps(2, 1), "the route it was handed again");
+    assert_eq!(again.forward(), Return::Restore(12, b"room/21".to_vec()));
+    again.back();
+    assert_eq!(again.back(), Return::Restore(12, b"room/17".to_vec()));
+    assert_eq!(again.back(), Return::Restore(11, b"list".to_vec()));
+    assert_eq!(again.back(), Return::Root);
+}
+
+#[test]
+fn what_opened_as_the_window_loaded_stands_after_the_visits_kept() {
+    let mut window = History::default();
+    standing(&mut window, 1, b"list");
+    window.visit(1, b"list/4".to_vec());
+    window.back();
+    let mut opened = History::default();
+    linked(&mut opened, 3, b"room/17");
+    let mut again = loaded_again(&window, None, opened);
+    assert_eq!(again.steps(), steps(1, 0));
+    assert_eq!(again.current(), Some(3));
+    assert_eq!(again.back(), Return::Focus(11));
+}
+
+#[test]
+fn a_tab_keeps_as_many_visits_as_its_list_has_entries_for() {
+    let mut window = History::default();
+    window.arrive(1, Arrival::Front);
+    for place in 0..100u8 {
+        window.visit(1, vec![1, place]);
+    }
+    for _ in 0..40 {
+        window.back();
+    }
+    let again = loaded_again(&window, Some(11), History::default());
+    assert_eq!(again.steps(), Steps::IN_A_TAB);
 }

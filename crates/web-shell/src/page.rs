@@ -162,6 +162,7 @@ fn renderer() -> gpui_kit::web::WebBackendPreference {
 }
 
 async fn boot() {
+    crate::tab_history::follow();
     let setup = crate::node::setup_asked();
     let shell = Shell::of(crate::os::touch_is_the_primary_pointer(), setup.is_some());
     let node = match setup {
@@ -281,6 +282,7 @@ fn launch(
         }
     };
     crate::os::hear(inbound.clone());
+    crate::tab_history::hear(inbound.clone());
     crate::os::ask_on_first_gesture();
     crate::push::follow(inbound.clone());
     follow_visibility(inbound);

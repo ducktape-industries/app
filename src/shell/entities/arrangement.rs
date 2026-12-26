@@ -2,6 +2,7 @@
 //! routes and text size, where the control center was, and each program's last window size. `Windows` keeps it and
 //! takes it up on a desk; which networks a launch opens is `OpenNetworks`'.
 use crate::ui::layout::{Content, Frame, Layout, Pane, Place, Split};
+use ducktape_host::history::Kept;
 use ducktape_host::session::TextSize;
 use gpui_kit::{
     App, Bounds, DisplayId, Pixels, PlatformDisplay, Window, WindowBounds, point, px, size,
@@ -40,7 +41,8 @@ pub(crate) enum State {
 
 /// `split` is how the desk was shared, its panes by their place in `panes`, and `shown` the ones its places
 /// showed. An app from before places had tabs reads a place as showing its last pane, and one it wrote
-/// has no `shown` and is read so. An app from before desks were shared reads the rest of this and of
+/// has no `shown` and is read so. `visits` are those of a browser's tab, each in the pane at its place in
+/// `panes`: a tab loaded again takes them up, and no other app keeps them. An app from before desks were shared reads the rest of this and of
 /// `KeptPane` as windows, the ones that showed side by side where they stood; one it wrote has no
 /// `split`, and its windows open in one place, `z` their order.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -53,6 +55,8 @@ pub(crate) struct KeptDesk {
     pub(crate) split: Option<Split>,
     #[serde(default)]
     pub(crate) shown: Vec<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) visits: Option<Kept>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -97,6 +101,7 @@ pub(crate) struct Open<'a> {
     pub(crate) on_top: bool,
     pub(crate) seen: &'a Seen,
     pub(crate) layout: &'a Layout,
+    pub(crate) visits: Option<Kept>,
 }
 
 impl Arrangement {
@@ -105,7 +110,7 @@ impl Arrangement {
         let mut control_center = None;
         let mut floated = Vec::new();
         for open in open {
-            let desk = KeptDesk::of(open.layout);
+            let desk = KeptDesk::of(open.layout).visited(open.layout, open.visits);
             let (state, frame) = kept_bounds(open.seen.bounds);
             let kept = |desk| KeptWindow {
                 console: open.console,
@@ -294,10 +299,27 @@ impl KeptDesk {
             shown: places
                 .filter_map(|place| Some(index_of(place.shown()?)? as u64))
                 .collect(),
+            visits: None,
+        }
+    }
+
+    fn visited(self, layout: &Layout, visits: Option<Kept>) -> Self {
+        let index_of = |instance: u64| {
+            let mut panes = layout.panes.iter();
+            Some(panes.position(|pane| pane.instance == instance)? as u64)
+        };
+        Self {
+            visits: visits.map(|visits| visits.renamed(index_of)),
+            ..self
         }
     }
 
     pub(crate) fn layout(&self) -> Layout {
+        self.opened().0
+    }
+
+    /// The desk as it was left, and the visits made on it.
+    pub(crate) fn opened(&self) -> (Layout, Option<Kept>) {
         let panes: Vec<Option<Pane>> = self.panes.iter().map(KeptPane::pane).collect();
         let focused = panes.iter().take(self.focused).flatten().count();
         let instance_of = |index: u64| {
@@ -317,9 +339,11 @@ impl KeptDesk {
         };
         let shown = self.shown.iter().filter_map(|&index| instance_of(index));
         shown.for_each(|instance| split.turn_to(instance));
+        let visits = (self.visits.as_ref()).map(|visits| visits.renamed(instance_of));
         let desk = self.desk.filter(|(w, h)| w.is_finite() && h.is_finite());
         let panes = panes.into_iter().flatten().collect();
-        Layout::restored(panes, split, focused, self.filled, desk)
+        let layout = Layout::restored(panes, split, focused, self.filled, desk);
+        (layout, visits)
     }
 }
 
@@ -368,6 +392,7 @@ mod tests {
             desk: None,
             split: None,
             shown: Vec::new(),
+            visits: None,
         };
         let layout = desk.layout();
         let held: Vec<Content> = layout.panes.iter().map(|pane| pane.content).collect();
@@ -571,6 +596,7 @@ mod tests {
             on_top: false,
             seen: &seen,
             layout,
+            visits: None,
         };
         let with_files = Arrangement::of([open(&files)]);
         assert_eq!(
@@ -601,6 +627,7 @@ mod tests {
             on_top: true,
             seen: &seen,
             layout: &Layout::default(),
+            visits: None,
         }]);
         assert!(open.windows.is_empty(), "it was kept as the desk");
         let mut closed = Arrangement::default();

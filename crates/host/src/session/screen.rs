@@ -27,6 +27,17 @@ pub enum Screen {
     Desk,
 }
 
+impl Screen {
+    /// Whether this is a screen the person is on, rather than what stands while the app finds out which to show.
+    pub fn stands(self, connecting: bool) -> bool {
+        match self {
+            Self::Connect => !connecting,
+            Self::Unlock { awaiting } => !awaiting,
+            _ => true,
+        }
+    }
+}
+
 /// The account step's sub-step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AccountStep {

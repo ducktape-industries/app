@@ -22,8 +22,8 @@
 //! a network is one call on `Windows` (`on_windows`), its one owner.
 
 use super::super::entities::{
-    Account, Entities, Founding, Known, Observed, Overlay, Overlays, Prefs, Progress, Screen,
-    Session, Slice, Teardown, Windows,
+    Account, Entities, Founding, Known, Net, Observed, Overlay, Overlays, Prefs, Progress, Screen,
+    Session, Slice, Teardown, WayBack, Windows,
 };
 use super::super::figure::Figure;
 use super::super::ink::{self, *};
@@ -353,6 +353,7 @@ pub(in crate::shell) struct Fields {
 
 pub(in crate::shell) struct LauncherLayer {
     key: WindowKey,
+    net: Net,
     screen: Observed<Slice<Screen>>,
     session: Observed<Session>,
     account: Observed<Account>,
@@ -579,6 +580,7 @@ impl LauncherLayer {
             founding.update(cx, |founding, cx| founding.recall(cx));
         }
         Self {
+            net: entities.net.clone(),
             screen: Observed::new(&screen, cx),
             session: Observed::new(&session, cx),
             account: Observed::new(&account, cx),
@@ -601,6 +603,11 @@ impl LauncherLayer {
             arranging: false,
             _subscriptions: subscriptions,
         }
+    }
+
+    fn leaves(&self, by: WayBack) -> impl Fn(&mut App) + 'static {
+        let net = self.net.clone();
+        move |cx| by.take(&net, cx)
     }
 
     fn on_session(
