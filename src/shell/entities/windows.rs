@@ -1246,6 +1246,7 @@ impl Windows {
             },
             sidebar,
             window_width,
+            text_size_hovered: cx.new(|_| Slice::new(false)),
             layout,
             networks: chrome.networks(cx),
             head: chrome.head(cx),

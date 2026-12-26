@@ -26,6 +26,7 @@ use super::super::{WindowKey, theme};
 use super::fields::NativeInput;
 use super::{BAR, Inset, chrome_inset, sidebar_width_of, view_inset};
 use ducktape_host::locale::{Both, Phrase, Tongue, Words};
+use ducktape_host::session::TextSize;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{
     AppContext as _, Context, Entity, EventEmitter, FocusHandle, IntoElement, ParentElement as _,
@@ -69,7 +70,9 @@ pub(in crate::shell) struct OverlayLayer {
     spotlight_fit: std::rc::Rc<std::cell::Cell<Option<gpui_kit::Pixels>>>,
     settings_rows: settings::Page,
     settings_moved: settings::Moved,
-    text_ruler: ducktape_host::ruler::Ruler,
+    text_size: NativeInput,
+    text_size_refused: Option<Both<&'static str>>,
+    text_size_hovered: Entity<Slice<bool>>,
     net: Net,
     stops: HashMap<gpui_kit::SharedString, FocusHandle>,
     covered: Option<Overlay>,
@@ -82,7 +85,7 @@ pub(in crate::shell) struct OverlayLayer {
     field_mode: SpotlightMode,
     field_asks: Option<(u64, usize)>,
     _notices: Option<Subscription>,
-    _subscriptions: [Subscription; 4],
+    _subscriptions: [Subscription; 5],
 }
 
 const SEARCH_PLACEHOLDER: Both<&str> = Both::new(
@@ -94,10 +97,6 @@ const ASK_PLACEHOLDER: Both<&str> = Both::new("Ask an agent", "에이전트에�
 impl EventEmitter<Shown> for OverlayLayer {}
 
 impl OverlayLayer {
-    pub(super) fn text_ruler(&self) -> &ducktape_host::ruler::Ruler {
-        &self.text_ruler
-    }
-
     pub(in crate::shell) fn new(
         app: Entities,
         key: WindowKey,
@@ -163,6 +162,18 @@ impl OverlayLayer {
             held.unwrap_or_default()
         };
         let view_memory = view_memory.shows(held_view_memory, window, cx);
+        let text_size = NativeInput::new(
+            Words::default(),
+            false,
+            |this: &mut Self, _, _| this.text_size_refused = None,
+            |this: &mut Self, cx| this.set_text_size_typed(cx),
+            window,
+            cx,
+        )
+        .numeric()
+        .on_leave(Self::set_text_size_typed, cx);
+        let drawn_text_size = prefs.read(cx).get().drawn_text_size();
+        text_size.set(drawn_text_size.points().to_string(), window, cx);
         let subscriptions = [
             cx.observe_in(&own.overlays, window, |this, _, window, cx| {
                 this.moved(window, cx)
@@ -182,6 +193,7 @@ impl OverlayLayer {
             cx.observe_in(&spotlight, window, |this, _, window, cx| {
                 this.mode_shown(window, cx)
             }),
+            cx.observe_global_in::<TextSize>(window, Self::show_text_size),
         ];
         cx.defer_in(window, |this, window, cx| {
             this.moved(window, cx);
@@ -211,7 +223,9 @@ impl OverlayLayer {
             spotlight_fit: Default::default(),
             settings_rows: Default::default(),
             settings_moved: Default::default(),
-            text_ruler: ducktape_host::ruler::Ruler::new(cx),
+            text_size,
+            text_size_refused: None,
+            text_size_hovered: own.text_size_hovered.clone(),
             net: own.net.clone(),
             stops: HashMap::new(),
             covered: None,
@@ -285,6 +299,8 @@ impl OverlayLayer {
     }
 
     fn moved(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.text_size_hovered
+            .update(cx, |hovered, cx| hovered.set(false, cx));
         let open = *self.overlays.read(cx).get();
         let says_notices = open == Some(Overlay::Settings(SettingsPage::Notifications));
         let registrar = push::Registered::of(cx).filter(|_| says_notices);

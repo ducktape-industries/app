@@ -20,6 +20,7 @@ use std::rc::Rc;
 mod halo;
 mod networks;
 mod node;
+mod text_size;
 
 type Pick = Rc<dyn Fn(&mut App)>;
 
@@ -713,13 +714,13 @@ impl OverlayLayer {
         &mut self,
         ink: &Ink,
         window: &Window,
-        cx: &gpui_kit::App,
+        cx: &Context<Self>,
     ) -> Vec<gpui_kit::Div> {
         use crate::backend::{Appearance, Layout};
         let Some(states) = self.states(cx) else {
             return Vec::new();
         };
-        let (appearance, layout, motion, haptics, look, drawn_look, text_size, every_window) = {
+        let (appearance, layout, motion, haptics, look, drawn_look) = {
             let prefs = &states.prefs;
             (
                 prefs.appearance,
@@ -728,8 +729,6 @@ impl OverlayLayer {
                 prefs.haptics,
                 prefs.look,
                 prefs.drawn_look(),
-                prefs.text_size,
-                prefs.drawn_text_size(),
             )
         };
         let tune = self.look_rows(look, drawn_look, ink, cx);
@@ -791,78 +790,6 @@ impl OverlayLayer {
             ink,
             cx,
         );
-        let size_hint = says(
-            "The size of text in every window, in points. View › Larger Text and Smaller Text change only the window in front; Default Text Size sets it back to this.",
-            "모든 창의 글자 크기(포인트)입니다. 보기 › 글자 크게와 글자 작게는 앞에 있는 창만 바꾸고, 기본 글자 크기는 이 값으로 되돌립니다.",
-        );
-        let text_size = {
-            use gpui_kit::*;
-            let sizes = &ducktape_host::session::DYNAMIC_TYPE_BODY;
-            let at = sizes.iter().position(|at| *at == every_window.points());
-            let marks = ducktape_host::ruler::Marks {
-                values: sizes,
-                at: at.unwrap_or_default(),
-            };
-            let prefs = self.prefs.clone();
-            let picks = Rc::new(move |at: usize, cx: &mut App| {
-                let size = ducktape_host::session::TextSize::step_at(sizes[at]);
-                prefs.update(cx, |prefs, cx| prefs.set_text_size(size, cx));
-            });
-            let name = says("Text size", "글자 크기");
-            let system_size = text_size.is_none() && !every_window.is_default();
-            let (prefs, ruler) = (self.prefs.clone(), self.text_ruler.clone());
-            let reset = ink::button_in_window(
-                "text-size/reset",
-                says("Reset", "원래대로"),
-                says("Reset text size", "글자 크기 원래대로"),
-                ink::Kind::Small,
-                move |window, cx| {
-                    ruler.focus(window, cx);
-                    prefs.update(cx, |prefs, cx| prefs.set_text_size(None, cx));
-                },
-                ink,
-            );
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(12.))
-                .child(
-                    self.text_ruler
-                        .drawn("text-size", name, marks, picks, window, cx)
-                        .aria_description(size_hint.clone()),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(12.))
-                        .child(
-                            sans(400, every_window.points() as f32 / window.zoom())
-                                .flex_1()
-                                .min_w_0()
-                                .child(words(
-                                    "text-size/shown",
-                                    says(
-                                        "Rooms and pages read at this size.",
-                                        "대화와 페이지의 글이 이 크기로 보입니다.",
-                                    ),
-                                )),
-                        )
-                        .children(text_size.map(|_| reset)),
-                )
-                .children(system_size.then(|| {
-                    sans(400, 13.)
-                        .line_height(px(13. * 1.5))
-                        .text_color(ink.muted)
-                        .child(words(
-                            "text-size/system",
-                            says(
-                                "Your computer asks for this size.",
-                                "컴퓨터 설정에서 고른 글자 크기입니다.",
-                            ),
-                        ))
-                }))
-        };
         let motion = self.switch(
             "motion",
             says("Animations", "애니메이션"),
@@ -894,12 +821,7 @@ impl OverlayLayer {
             language,
             ink,
         ));
-        page.push(below(
-            says("Text size", "글자 크기"),
-            size_hint,
-            text_size,
-            ink,
-        ));
+        page.push(self.text_size_row(ink, window, cx));
         page.extend(tune);
         page.push(setting(says("Layout", "배치"), layout_hint, layout, ink));
         if headless {
@@ -1677,10 +1599,20 @@ fn beside(
     ink: &Ink,
 ) -> gpui_kit::Div {
     use gpui_kit::*;
-    parted()
+    abreast(label, hint, control, ink)
         .py(px(16.))
         .border_b_1()
         .border_color(ink.line)
+}
+
+fn abreast(
+    label: Words,
+    hint: Words,
+    control: impl gpui_kit::IntoElement,
+    ink: &Ink,
+) -> gpui_kit::Div {
+    use gpui_kit::*;
+    parted()
         .child(labelled(
             div()
                 .flex()
@@ -2145,7 +2077,7 @@ mod tests {
         assert_eq!(refused(&native), None);
     }
 
-    fn settings_window(
+    pub(super) fn settings_window(
         app: &crate::shell::entities::Entities,
         page: SettingsPage,
         native: &mut VisualTestContext,

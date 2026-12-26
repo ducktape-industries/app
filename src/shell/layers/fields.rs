@@ -9,10 +9,10 @@
 use super::super::entities::{Derived, Reads};
 use crate::a11y::Named as _;
 use ducktape_host::locale::Words;
-use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputMode, InputState};
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, Focusable as _, IntoElement as _, Styled as _,
-    Subscription, Window,
+    App, AppContext as _, Context, Entity, Focusable as _, IntoElement as _, Role, Styled as _,
+    Subscription, TextAlign, Window,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -20,6 +20,7 @@ use std::rc::Rc;
 pub(in crate::shell) struct NativeInput {
     pub(in crate::shell) state: Entity<InputState>,
     masked: bool,
+    role: Role,
     _events: Subscription,
     _leaves: [Option<Subscription>; 2],
     _shows: Option<(Entity<Derived<String>>, Subscription)>,
@@ -61,6 +62,10 @@ impl NativeInput {
         Self {
             state,
             masked,
+            role: match masked {
+                true => Role::PasswordInput,
+                false => Role::TextInput,
+            },
             _events: events,
             _leaves: [None, None],
             _shows: None,
@@ -141,12 +146,28 @@ impl NativeInput {
         self.state.read(cx).focus_handle(cx).is_focused(window)
     }
 
+    pub(in crate::shell) fn numeric(self) -> Self {
+        Self {
+            role: Role::SpinButton,
+            ..self
+        }
+    }
+
     pub(in crate::shell) fn input(
         &self,
         key: &'static str,
         field: TextField,
         cx: &gpui_kit::App,
     ) -> gpui_kit::AnyElement {
+        self.field(key, field, cx).into_any_element()
+    }
+
+    pub(in crate::shell) fn field(
+        &self,
+        key: &'static str,
+        field: TextField,
+        cx: &gpui_kit::App,
+    ) -> crate::a11y::TextField<InputMode> {
         use gpui_kit::StatefulInteractiveElement as _;
         let TextField {
             label,
@@ -155,11 +176,7 @@ impl NativeInput {
             error,
             size,
         } = field;
-        let masked = self.masked;
-        let role = match masked {
-            true => gpui_kit::Role::PasswordInput,
-            false => gpui_kit::Role::TextInput,
-        };
+        let (masked, role) = (self.masked, self.role);
         let native = || {
             inspected(
                 &self.state,
@@ -170,7 +187,7 @@ impl NativeInput {
             )
         };
         let element =
-            crate::a11y::inspected(bare(key, &self.state, size, masked), native).aria_label(label);
+            crate::a11y::inspected(bare(key, &self.state, size, role), native).aria_label(label);
         let element = match masked {
             true => element,
             false => element.aria_value(self.state.read(cx).value().to_string()),
@@ -186,12 +203,7 @@ impl NativeInput {
             Some(told) => element.aria_description(told),
             None => element,
         };
-        patch
-            .on(match masked {
-                true => element.role_named_by_id(gpui_kit::Role::PasswordInput),
-                false => element.role_named_by_id(gpui_kit::Role::TextInput),
-            })
-            .into_any_element()
+        patch.on(element.role_named_by_id(role))
     }
 }
 
@@ -199,8 +211,8 @@ pub(in crate::shell) fn bare(
     key: &'static str,
     state: &Entity<InputState>,
     size: f32,
-    masked: bool,
-) -> crate::a11y::TextField<gpui_kit::component::input::InputMode> {
+    role: Role,
+) -> crate::a11y::TextField<InputMode> {
     use gpui_kit::component::input::{Input, InputContentType};
     let input = Input::new(state)
         .id(key)
@@ -209,9 +221,10 @@ pub(in crate::shell) fn bare(
         .line_height(gpui_kit::relative(1.4))
         .py_0()
         .px_0();
-    let input = match masked {
-        true => input.content_type(InputContentType::Password),
-        false => input,
+    let input = match role {
+        Role::PasswordInput => input.content_type(InputContentType::Password),
+        Role::SpinButton => input.text_align(TextAlign::Center),
+        _ => input,
     };
     crate::a11y::text_field(
         gpui_kit::SharedString::from(format!("{key}/field")),

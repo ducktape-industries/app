@@ -85,7 +85,7 @@ fn showing(
 
 fn open(busy: Entity<BusyView>, cx: &mut App) -> Task<Result<WindowHandle<Root>>> {
     use gpui_kit::{Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size};
-    let chosen = ducktape_host::backend::load_text_size().and_then(TextSize::step_at);
+    let chosen = ducktape_host::backend::load_text_size().and_then(TextSize::at);
     let size_of_text = chosen.unwrap_or_else(|| TextSize::of_scale(cx.text_scale_factor()));
     let zoom = size_of_text.scale();
     let options = WindowOptions {

@@ -721,11 +721,11 @@ fn text_size(
     let system_size = !chosen && !prefs.drawn_text_size().is_default();
     let marks = Marks {
         values: sizes,
-        at: sizes.iter().position(|at| *at == now).unwrap_or_default(),
+        at: prefs.drawn_text_size().nearest_step(),
     };
     let prefs = shared.prefs.clone();
     let picks = std::rc::Rc::new(move |at: usize, cx: &mut gpui_kit::App| {
-        let size = TextSize::step_at(sizes[at]);
+        let size = TextSize::at(sizes[at]);
         prefs.update(cx, |prefs, cx| prefs.set_text_size(size, cx));
     });
     let name = t.says("Text size", "글자 크기");

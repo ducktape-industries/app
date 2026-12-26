@@ -18,7 +18,7 @@ use std::time::Duration;
 use view_wire::methods::Haptic;
 
 const TALL: f32 = 74.;
-pub const APART: f32 = 39.;
+const APART: f32 = 39.;
 const PARTS: usize = 5;
 const SEEN: f32 = 170.;
 const SETTLES: Motion = Motion {
@@ -37,8 +37,7 @@ pub struct Marks {
 /// What a ruler does with the place it picks.
 pub type Picks = Rc<dyn Fn(usize, &mut App)>;
 
-/// Where a ruler stands, kept by the screen that draws it, and the hand that pulls it, which whoever
-/// waits for that hand to let go observes ([`Ruler::pull`]).
+/// Where a ruler stands, kept by the screen that draws it, and the hand that pulls it.
 #[derive(Clone)]
 pub struct Ruler {
     stand: Rc<RefCell<Stand>>,
@@ -53,7 +52,7 @@ struct Stand {
     keys: Option<FocusHandle>,
 }
 
-pub struct Pull {
+struct Pull {
     x: Pixels,
     place: f32,
 }
@@ -130,12 +129,8 @@ impl Ruler {
         keys.focus(window, cx);
     }
 
-    pub fn is_pulled(&self, cx: &App) -> bool {
+    fn is_pulled(&self, cx: &App) -> bool {
         self.pull.read(cx).is_some()
-    }
-
-    pub fn pull(&self) -> &Entity<Option<Pull>> {
-        &self.pull
     }
 
     fn take(&self, x: Pixels, window: &mut Window, cx: &mut App) {

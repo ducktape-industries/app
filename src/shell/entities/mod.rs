@@ -152,6 +152,7 @@ pub(crate) struct WindowEntities {
     pub(crate) dot: Entity<DotSlot>,
     pub(crate) sidebar: Entity<SidebarSlot>,
     pub(crate) window_width: Entity<Slice<f32>>,
+    pub(crate) text_size_hovered: Entity<Slice<bool>>,
     pub(crate) layout: Entity<Derived<crate::backend::Layout>>,
     pub(crate) chrome: Entity<Derived<ChromeDrawn>>,
     pub(crate) networks: Entity<Derived<NetworksDrawn>>,

@@ -63,8 +63,8 @@ pub use node::{
 pub use notifications::{Cleared, Notifications, permission};
 pub use offers::Offers;
 pub use prefs::{
-    DYNAMIC_TYPE_BODY, Prefs, TextSize, VIEW_MEMORY_REFUSED, stacked, text_scale, view_bytes_typed,
-    view_mib, window_zoom, windows_are_zoomed,
+    DYNAMIC_TYPE_BODY, Prefs, TEXT_SIZE_REFUSED, TextSize, VIEW_MEMORY_REFUSED, stacked,
+    text_scale, text_size_typed, view_bytes_typed, view_mib, window_zoom, windows_are_zoomed,
 };
 pub use rail::{NetworkPage, Opening, Rail};
 pub use screen::{AccountStep, Screen};

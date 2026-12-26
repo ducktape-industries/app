@@ -304,8 +304,9 @@ impl OverlayLayer {
             false => t.says("Search", "검색"),
         };
         let sends_to = ask.as_ref().map(|ask| ask::sends_to(ask, t));
-        let field = fields::bare("spotlight", &input, design::type_scale::TITLE as f32, false)
-            .role_named_by_id(Role::EditableComboBox)
+        let role = Role::EditableComboBox;
+        let field = fields::bare("spotlight", &input, design::type_scale::TITLE as f32, role)
+            .role_named_by_id(role)
             .aria_label(field_said.clone())
             .when_some(sends_to, |field, agent| field.aria_description(agent))
             .aria_value(input.read(cx).value().to_string())
@@ -313,15 +314,7 @@ impl OverlayLayer {
                 true => state.menu.is_some(),
                 false => count > 0,
             });
-        let native = || {
-            fields::inspected(
-                &input,
-                Some(Role::EditableComboBox),
-                Some(field_said.into()),
-                false,
-                cx,
-            )
-        };
+        let native = || fields::inspected(&input, Some(role), Some(field_said.into()), false, cx);
         let field = crate::a11y::inspected(field, native);
         let popped = alone && cfg!(target_os = "macos");
         let focused = typed.is_focused(window);

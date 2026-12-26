@@ -76,12 +76,24 @@ pub fn view_mib(bytes: u64) -> String {
 
 pub const DYNAMIC_TYPE_BODY: [u64; 12] = [14, 15, 16, 17, 19, 21, 23, 28, 33, 40, 47, 53];
 
-const DYNAMIC_TYPE_DEFAULT: usize = 3;
+const DYNAMIC_TYPE_DEFAULT: u64 = 17;
 /// 28: iOS's first accessibility size.
-const DYNAMIC_TYPE_STACKED: usize = 7;
+const DYNAMIC_TYPE_STACKED: u64 = 28;
 
+pub const TEXT_SIZE_REFUSED: Both<&str> = Both::new(
+    "A whole number from 14 to 53.",
+    "14부터 53까지의 정수를 입력하세요.",
+);
+
+pub fn text_size_typed(typed: &str) -> Result<TextSize, Both<&'static str>> {
+    let points = typed.trim().parse::<u64>().ok();
+    points.and_then(TextSize::at).ok_or(TEXT_SIZE_REFUSED)
+}
+
+/// A size of text in points: any from the smallest of [`DYNAMIC_TYPE_BODY`] to the largest, which
+/// are the steps a press goes by and the sizes an OS asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct TextSize(usize);
+pub struct TextSize(u64);
 
 impl Default for TextSize {
     fn default() -> Self {
@@ -93,38 +105,37 @@ impl gpui_kit::Global for TextSize {}
 
 impl TextSize {
     pub fn of_points(points: Option<u64>) -> Self {
-        points.and_then(Self::step_at).unwrap_or_default()
+        points.and_then(Self::at).unwrap_or_default()
     }
 
     pub fn of_scale(scale: f32) -> Self {
-        let asked = scale * DYNAMIC_TYPE_BODY[DYNAMIC_TYPE_DEFAULT] as f32;
-        let away = |step: usize| (DYNAMIC_TYPE_BODY[step] as f32 - asked).abs();
-        let nearest = (1..DYNAMIC_TYPE_BODY.len()).fold(0, |nearest, step| {
-            match away(step) <= away(nearest) {
-                true => step,
-                false => nearest,
-            }
-        });
-        Self(nearest)
+        let asked = scale * DYNAMIC_TYPE_DEFAULT as f32;
+        Self(DYNAMIC_TYPE_BODY[nearest_step(asked)])
     }
 
-    pub fn step_at(points: u64) -> Option<Self> {
-        DYNAMIC_TYPE_BODY
-            .iter()
-            .position(|body| *body == points)
-            .map(Self)
+    pub fn at(points: u64) -> Option<Self> {
+        let [smallest, .., largest] = DYNAMIC_TYPE_BODY;
+        (smallest..=largest)
+            .contains(&points)
+            .then_some(Self(points))
     }
 
     pub fn points(self) -> u64 {
-        DYNAMIC_TYPE_BODY[self.0]
+        self.0
+    }
+
+    pub fn nearest_step(self) -> usize {
+        nearest_step(self.0 as f32)
     }
 
     pub fn larger(self) -> Self {
-        Self((self.0 + 1).min(DYNAMIC_TYPE_BODY.len() - 1))
+        let mut steps = DYNAMIC_TYPE_BODY.into_iter();
+        steps.find(|step| *step > self.0).map_or(self, Self)
     }
 
     pub fn smaller(self) -> Self {
-        Self(self.0.saturating_sub(1))
+        let mut steps = DYNAMIC_TYPE_BODY.into_iter().rev();
+        steps.find(|step| *step < self.0).map_or(self, Self)
     }
 
     pub fn is_default(self) -> bool {
@@ -132,8 +143,16 @@ impl TextSize {
     }
 
     pub fn scale(self) -> f32 {
-        self.points() as f32 / DYNAMIC_TYPE_BODY[DYNAMIC_TYPE_DEFAULT] as f32
+        self.0 as f32 / DYNAMIC_TYPE_DEFAULT as f32
     }
+}
+
+fn nearest_step(points: f32) -> usize {
+    let away = |step: usize| (DYNAMIC_TYPE_BODY[step] as f32 - points).abs();
+    (1..DYNAMIC_TYPE_BODY.len()).fold(0, |nearest, step| match away(step) <= away(nearest) {
+        true => step,
+        false => nearest,
+    })
 }
 
 #[derive(Default)]
@@ -185,7 +204,7 @@ impl Prefs {
             notify: notify::Settings::load(),
             debug: backend::load_debug(),
             haptics: backend::load_haptics(),
-            text_size: backend::load_text_size().and_then(TextSize::step_at),
+            text_size: backend::load_text_size().and_then(TextSize::at),
             system_text_size: TextSize::default(),
             look: backend::look_of(&choices),
             view_bytes: backend::load_view_bytes(),
@@ -474,6 +493,7 @@ impl Slice<Prefs> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ducktape_locale::Tongue;
 
     #[test]
     fn the_text_size_steps_through_dynamic_type_and_stops_at_its_ends() {
@@ -492,10 +512,40 @@ mod tests {
         }
         assert_eq!(bottom.points(), 14);
         assert_eq!(TextSize::of_points(Some(28)).points(), 28);
-        assert_eq!(TextSize::of_points(Some(18)), default, "not a step");
         assert_eq!(TextSize::of_points(None), default);
-        assert_eq!(TextSize::step_at(18), None);
-        assert_eq!(TextSize::step_at(21).map(TextSize::points), Some(21));
+    }
+
+    #[test]
+    fn a_text_size_is_typed_as_any_whole_number_between_the_smallest_step_and_the_largest() {
+        let [smallest, .., largest] = DYNAMIC_TYPE_BODY;
+        for points in smallest..=largest {
+            let typed = text_size_typed(&format!(" {points} ")).map(TextSize::points);
+            assert_eq!(typed, Ok(points));
+        }
+        let past = [smallest - 1, largest + 1].map(|points| points.to_string());
+        let refused = past.iter().map(String::as_str);
+        for refused in refused.chain(["", "-17", "17.5", "large"]) {
+            let typed = text_size_typed(refused);
+            assert_eq!(typed, Err(TEXT_SIZE_REFUSED), "{refused}");
+        }
+        for tongue in [Tongue::English, Tongue::Korean] {
+            let said = TEXT_SIZE_REFUSED.said(tongue).to_string();
+            let says_both =
+                said.contains(&smallest.to_string()) && said.contains(&largest.to_string());
+            assert!(says_both, "{said}");
+        }
+    }
+
+    #[test]
+    fn a_size_between_two_steps_goes_to_the_one_on_the_side_pressed() {
+        let between = TextSize::of_points(Some(18));
+        assert_eq!((between.points(), between.scale()), (18, 18. / 17.));
+        assert_eq!(between.larger().points(), 19);
+        assert_eq!(between.smaller().points(), 17);
+        assert_eq!(DYNAMIC_TYPE_BODY[between.nearest_step()], 19);
+        for (place, body) in DYNAMIC_TYPE_BODY.into_iter().enumerate() {
+            assert_eq!(TextSize::of_points(Some(body)).nearest_step(), place);
+        }
     }
 
     #[test]
@@ -573,7 +623,7 @@ mod tests {
         let prefs = cx.new(|_| Slice::new(Prefs::load()));
         cx.update(|cx| follow_system(&prefs, cx));
         let choose = |points: Option<u64>, cx: &mut TestAppContext| {
-            let size = points.and_then(TextSize::step_at);
+            let size = points.and_then(TextSize::at);
             prefs.update(cx, |prefs, cx| prefs.set_text_size(size, cx));
         };
         let drawn = |cx: &mut TestAppContext| cx.update(|cx| text_scale(None, cx));

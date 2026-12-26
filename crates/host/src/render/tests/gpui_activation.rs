@@ -326,7 +326,7 @@ fn a_link_pressed_in_a_clickable_row_keeps_where_it_was_pressed(cx: &mut gpui_ki
 
 #[gpui_kit::test]
 fn the_place_of_a_press_is_in_the_views_pixels(cx: &mut gpui_kit::TestAppContext) {
-    let larger = crate::session::TextSize::step_at(23);
+    let larger = crate::session::TextSize::at(23);
     let zoom = larger.expect("23 points is a text size").scale();
     let (x, y) = place_a_link_press_holds(larger, cx).expect("a pointer press has a place");
     assert!(

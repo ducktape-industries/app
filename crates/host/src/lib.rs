@@ -22,8 +22,8 @@
 //!   (`GET /inspect/memory`).
 //! - [`motion`]: how a phone moves: each transition's duration and curve,
 //!   Reduce Motion's cross-fade, a motion under way.
-//! - [`ruler`]: a ruler slid under a line to pick one of a few numbers, which both shells'
-//!   text size settings draw.
+//! - [`ruler`]: a ruler slid under a line to pick one of a few numbers, which the phone's
+//!   text size setting draws.
 //! - [`platform`]: the platform a shell runs on, which each wraps before it opens a window, so a look
 //!   chosen spreads over what the windows last showed.
 //! - [`ax`] (feature `door`, which the desktop and the phone turn on): the windows' trees, which

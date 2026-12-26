@@ -19,7 +19,7 @@
 //! it (`panes.rs`), and the switch timer.
 
 use super::super::entities::{
-    Account, Derived, Desk, Entities, Observed, Overlay, Overlays, Raised, RootDrawn, Stands,
+    Account, Derived, Desk, Entities, Observed, Overlay, Overlays, Raised, RootDrawn, Slice, Stands,
 };
 use super::super::spoken::Voice;
 use super::super::{WindowKey, WindowKind, ink, layout, theme};
@@ -73,9 +73,8 @@ pub(in crate::shell) struct WindowRoot {
     switching: Option<crate::perf::Timer>,
     pub(in crate::shell) focus: FocusHandle,
     held: crate::a11y::HeldKeys,
-    /// The hand on the text size's ruler in the dialogs, waited for by [`WindowRoot::follow_text_size`].
-    _pull: Option<Subscription>,
-    _subscriptions: [Subscription; 7],
+    text_size_hovered: Entity<Slice<bool>>,
+    _subscriptions: [Subscription; 8],
 }
 
 impl WindowRoot {
@@ -165,6 +164,9 @@ impl WindowRoot {
                 this.dialogs_follow(window, cx)
             }),
             cx.observe_global_in::<TextSize>(window, Self::follow_text_size),
+            cx.observe_in(&own.text_size_hovered, window, |this, _, window, cx| {
+                this.follow_text_size(window, cx)
+            }),
             cx.subscribe(&app.windows, move |this, _, raised: &Raised, cx| {
                 if raised.0 == key {
                     this.start_switch();
@@ -172,7 +174,6 @@ impl WindowRoot {
                 }
             }),
         ];
-        let pull = Self::follows_a_pull(overlay_layer.as_ref(), window, cx);
         Self {
             key,
             kind,
@@ -195,7 +196,7 @@ impl WindowRoot {
             focus,
             held: Default::default(),
             app,
-            _pull: pull,
+            text_size_hovered: own.text_size_hovered,
             _subscriptions: subscriptions,
         }
     }
@@ -224,30 +225,14 @@ impl WindowRoot {
             let menu = self.menu.clone().unwrap_or_else(|| cx.focus_handle());
             cx.new(|cx| OverlayLayer::new(app, key, &own, menu, window, cx))
         });
-        self._pull = Self::follows_a_pull(self.overlay_layer.as_ref(), window, cx);
-        self.follow_text_size(window, cx);
         cx.notify();
     }
 
-    fn follows_a_pull(
-        dialogs: Option<&Entity<OverlayLayer>>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<Subscription> {
-        let pull = dialogs?.read(cx).text_ruler().pull().clone();
-        Some(cx.observe_in(&pull, window, |this, _, window, cx| {
-            this.follow_text_size(window, cx)
-        }))
-    }
-
-    /// The window drawn at the size of text every window has, once no hand pulls the ruler that
-    /// picks it: what is under that hand stands still. A new size is told to whoever hears the
-    /// window's bounds, this root among them, so it is taken as this update ends.
     fn follow_text_size(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let zoom = ducktape_host::session::window_zoom(cx);
-        let dialogs = self.overlay_layer.as_ref();
-        let waits = dialogs.is_some_and(|dialogs| dialogs.read(cx).text_ruler().is_pulled(cx));
-        if waits || zoom == window.zoom() {
+        let waits_for_the_pointer = *self.text_size_hovered.read(cx).get();
+        let stays = waits_for_the_pointer || zoom == window.zoom();
+        if stays {
             return;
         }
         let launcher = self.kind == WindowKind::Console && !self.on_desk(cx);

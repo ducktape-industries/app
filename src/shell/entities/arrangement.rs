@@ -321,7 +321,7 @@ impl KeptPane {
         let mut pane = Pane::new(Content::read(&self.program)?);
         pane.showing = self.showing.clone().filter(|showing| !showing.is_empty());
         pane.opened_for = self.item.clone().filter(|item| !item.is_empty());
-        pane.text_size = self.text_size.and_then(TextSize::step_at);
+        pane.text_size = self.text_size.and_then(TextSize::at);
         Some(pane)
     }
 }
