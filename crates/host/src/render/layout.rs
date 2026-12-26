@@ -180,6 +180,10 @@ impl ViewTree {
             };
             element = element.child(super::interactivity::long_press(handler, follows, cx));
         }
+        if let Some(named) = &interactivity.scrolls {
+            let turns = self.turns_named(named, cx);
+            element = element.child(over_padding(&style.padding, turns));
+        }
         let motion = interactivity.motion.as_deref();
         let press = motion.and_then(|motion| motion.press.as_ref());
         if let Some(ripple) = press.and_then(|press| press.ripple.as_ref()) {
@@ -453,7 +457,7 @@ impl ViewTree {
         }
     }
 
-    fn scroller_named(
+    pub(super) fn scroller_named(
         &self,
         id: &wire::ElementIdWire,
         near: &[wire::ElementIdWire],

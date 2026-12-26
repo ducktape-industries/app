@@ -63,6 +63,10 @@ pub(super) struct Stays {
 }
 
 impl Stays {
+    pub(super) fn first_rest(&self) -> Pixels {
+        self.first_rest
+    }
+
     /// Where the scroller goes to show the content from `top` to `bottom`, all of it or its start,
     /// clear of what stays: the least it can move, and to a place it may rest at.
     pub(super) fn shows(

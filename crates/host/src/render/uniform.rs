@@ -180,7 +180,9 @@ pub(super) fn beside_its_bar(
         false => gutter
             .relative()
             .flex_none()
-            .child(wheel_for(target, wheel)),
+            .child(super::wheel::turns(move |_| {
+                Some(super::wheel::offer(target, &wheel))
+            })),
     };
     let mut row = div();
     *row.style() = room;
@@ -190,39 +192,6 @@ pub(super) fn beside_its_bar(
     }
     let goes_on = div().absolute().inset_0().bottom(-under).flex();
     row.relative().child(goes_on.child(list).child(gutter))
-}
-
-fn wheel_for(
-    target: gpui_kit::ScrollTargetId,
-    wheel: impl gpui_base::ScrollbarHandle + 'static,
-) -> impl IntoElement {
-    use gpui_kit::Styled as _;
-    gpui_kit::canvas(
-        |bounds, window, _| window.insert_hitbox(bounds, gpui_kit::HitboxBehavior::Normal),
-        move |_, hitbox, window, _| {
-            window.on_mouse_event(move |_: &gpui_kit::ScrollEvent, phase, window, _| {
-                if phase != gpui_kit::DispatchPhase::Capture || !hitbox.should_handle_scroll(window)
-                {
-                    return;
-                }
-                let reach = wheel.content_size().height - wheel.viewport_bounds().size.height;
-                window.offer_scroll(gpui_kit::ScrollOffer {
-                    target,
-                    scrolls_x: false,
-                    scrolls_y: true,
-                    offset: wheel.offset(),
-                    max: point(px(0.), reach.max(px(0.))),
-                    restrict_to_axis: true,
-                    concurrent: false,
-                    pans: false,
-                    first_rest: px(0.),
-                    grows: false,
-                });
-            });
-        },
-    )
-    .absolute()
-    .size_full()
 }
 
 impl ViewTree {
