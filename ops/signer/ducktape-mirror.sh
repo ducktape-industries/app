@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The signer's ducktape-mirror tool: `ducktape-mirror.sh <inputs> <out>` uploads a ducktape release to the R2 mirror under ducktape/: what core's release-ducktape-stable workflow builds (the programs pack, and the web pack with each node, halo and ducktape-found binary and its .sha256), the download page (download-page.py), release.signed.json (release.json's text under the release key, which nodes and foundings take a release from) and release.json last.
+# The signer's ducktape-mirror tool: `ducktape-mirror.sh <inputs> <out>` uploads a ducktape release to the R2 mirror under ducktape/: what core's release-ducktape-stable workflow builds (the programs pack, and the web pack with each node, halo and ducktape-found binary and its .sha256), the download page (download-page.py), release.signed.json (release.json's text under the release key, which nodes and foundings take a release from) and release.json last. Before any of it goes the release's source, under source/ (ops/signer/README.md).
 # The pack advances with what it was made from, the programs, the anchors and, when core's release.json names one, the page's app; the binaries advance with core and app. The web archive goes with the half that names it: the pack that holds its page, or else the binaries, built to fetch it. Each part goes forward or stays: a release older in any of them is not mirrored, nor in part. Read the current release from the bucket and the R2 credentials from the keychain (README.md).
 ((BASH_VERSINFO[0] >= 5)) || { echo "ducktape-mirror: runs under bash 5 or later, as its tests do; this is bash $BASH_VERSION (ops/signer/README.md, Installing)" >&2; exit 1; }
 set -euo pipefail
@@ -70,6 +70,17 @@ if built or repository:
             sys.exit(f"ducktape-mirror: {platform} was built of other {', '.join(apart) or 'rules'} than the platforms before it")
     handed["listed"]["source"] = source
 (staged / "handed.json").write_text(json.dumps(handed))
+source = inputs / "source"
+served = []
+for name, commit in (("core", handed["record"]["commit"]), ("programs", handed["record"]["programs"]), ("app", app)):
+    if not source.is_dir():
+        break
+    copy = source / name
+    if (copy / "info" / "refs").read_text().split() != [commit, "refs/heads/main"]:
+        sys.exit(f"ducktape-mirror: the source handed over is not {name}'s at {commit}")
+    packs = sorted(f"{name}/objects/pack/{pack.name}" for pack in (copy / "objects" / "pack").iterdir())
+    served += [*packs, f"{name}/objects/info/packs", f"{name}/HEAD", f"{name}/info/refs"]
+(staged / "source-order").write_text("".join(f"{path}\n" for path in served))
 PY
 repo=$(cd "$here/../.." && pwd -P)
 (cd "$repo" && cargo build --locked --release -p ducktape-updater --bin sign-node-release) >&2
@@ -145,6 +156,13 @@ if [[ -z "$sequence" ]]; then
 fi
 RELEASE_SIGNING_KEY="$(secret release-signing-key)" "$sign_node_release" "$sequence" "$staged/release.json" > "$staged/release.signed.json"
 python3 "$here/download-page.py" "$staged" "$folder/release.json=$staged/release.json"
+while read -r name; do
+  case "$name" in
+    */objects/pack/*) cache="public, max-age=31536000, immutable" ;;
+    *) cache="no-cache" ;;
+  esac
+  r2 s3 cp "$inputs/source/$name" "s3://$bucket/source/$name" --cache-control "$cache"
+done < "$staged/source-order"
 while read -r name; do
   case "$name" in
     *.tar.zst) cache="public, max-age=31536000, immutable" ;;

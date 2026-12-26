@@ -315,6 +315,19 @@ class Rig:
                 (folder / f"{name}.sha256").write_text(f"{hashlib.sha256(binary).hexdigest()}  {name}\n")
         return [f"programs-{pack_sha}.tar.zst", f"web-{page_sha}.tar.zst"]
 
+    def released_source(self):
+        files = []
+        for name, commit in (("core", COMMIT), ("programs", "ab" * 20), ("app", "ac" * 20)):
+            texts = {"objects/pack/pack-1.idx": "index", "objects/pack/pack-1.pack": "pack",
+                     "objects/info/packs": "P pack-1.pack\n\n", "HEAD": "ref: refs/heads/main\n",
+                     "info/refs": f"{commit}\trefs/heads/main\n"}
+            for path, text in texts.items():
+                file = self.inputs / "source" / name / path
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_text(text)
+                files.append(f"{name}/{path}")
+        return files
+
     def published(self, channel, sequence=1792500000):
         self.release_inputs(sequence)
         ran = self.run("release-manifest.sh", SIGNER_ENV_CHANNEL=channel)
@@ -714,6 +727,27 @@ class DucktapeMirror(unittest.TestCase):
         refused("other DUCKTAPE_PUBLISHED")
         self.built(rest[-1], executes=8)
         refused("other rules")
+
+    def test_the_releases_source_goes_up_before_it_each_copys_refs_after_the_packs_they_need(self):
+        packs = self.rig.ducktape_release()
+        source = self.rig.released_source()
+        ran = self.rig.run("ducktape-mirror.sh")
+        self.assertEqual(ran.returncode, 0, said(ran))
+        uploads = [entry["argv"] for entry in self.uploads()]
+        self.assertEqual([argv[3] for argv in uploads][:len(source) + 1],
+                         [*(f"s3://ducktape-bucket/source/{path}" for path in source), f"s3://ducktape-bucket/ducktape/{packs[0]}"])
+        for argv in uploads[:len(source)]:
+            kept = "public, max-age=31536000, immutable" if "/objects/pack/" in argv[3] else "no-cache"
+            self.assertEqual(argv[argv.index("--cache-control") + 1], kept, argv[3])
+
+    def test_source_at_another_commit_than_the_releases_mirrors_nothing(self):
+        self.rig.ducktape_release()
+        self.rig.released_source()
+        (self.rig.inputs / "source/programs/info/refs").write_text("ad" * 20 + "\trefs/heads/main\n")
+        ran = self.rig.run("ducktape-mirror.sh")
+        self.assertEqual(ran.returncode, 1, said(ran))
+        self.assertIn("the source handed over is not programs's at", said(ran))
+        self.assertEqual(self.uploads(), [])
 
     def test_a_release_the_key_does_not_sign_leaves_the_bucket_as_it_was(self):
         self.rig.ducktape_release()
