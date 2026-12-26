@@ -179,7 +179,6 @@ impl ViewTree {
     ) -> AnyElement {
         let wire::Node::Field {
             id,
-            multiline,
             value,
             cursor,
             generation,
@@ -199,6 +198,7 @@ impl ViewTree {
             language,
             drawn_tokens,
             children,
+            ..
         } = node
         else {
             unreachable!()
@@ -207,120 +207,7 @@ impl ViewTree {
         let path = self.authored_path.clone();
         debug_assert_eq!(path.last(), Some(id));
         self.hear_keystrokes(cx);
-        if !self.fields.contains_key(&path) {
-            let saved = self
-                .presentation
-                .inputs
-                .remove(&path)
-                .filter(|saved| saved.value == *value && saved.secure == *secure);
-            let configuration =
-                super::gpui_of::text_input(&options.text_input.configuration(*secure));
-            let wraps = lines_wrap(&style);
-            let engine = match multiline {
-                false => Engine::Line(cx.new(|cx| {
-                    let mut state = InputState::new(window, cx)
-                        .placeholder(placeholder.clone())
-                        .masked(*secure);
-                    state.hold_keys(true);
-                    state
-                })),
-                true => Engine::Area(cx.new(|cx| {
-                    let mut state = TextareaState::new(window, cx)
-                        .placeholder(placeholder.clone())
-                        .auto_grow(1, usize::MAX)
-                        .soft_wrap(wraps)
-                        .searchable(false)
-                        .context_menu(false);
-                    state.set_editor_paddings(Edges::all(px(0.)));
-                    state.hold_keys(true);
-                    state
-                })),
-            };
-            let contract = match &engine {
-                Engine::Line(state) => Contract::Line(TextInput::new(state, configuration, cx)),
-                Engine::Area(state) => Contract::Area(TextInput::new(state, configuration, cx)),
-            };
-            let observed = path.clone();
-            let observation = engine!(&engine, |state| cx.observe_in(
-                state,
-                window,
-                move |this, _, window, cx| this.field_observed(&observed, window, cx)
-            ));
-            let submitted = path.clone();
-            let events = engine!(&engine, |state| cx.subscribe_in(
-                state,
-                window,
-                move |this, _, event, window, cx| {
-                    if let InputEvent::PressEnter { .. } = event
-                        && let Some(message) = this.fields.get(&submitted).and_then(|f| f.on_submit)
-                    {
-                        this.activate();
-                        this.keep_keys_waiting(window, cx);
-                        cx.emit(wire::Event::Message(message));
-                    }
-                }
-            ));
-            let keyboard = crate::contract::os()
-                .facts()
-                .touch_first
-                .then(|| keyboard::follow(&engine, path.clone(), window, cx));
-            let mut field = Field {
-                engine,
-                contract,
-                on_change: *on_change,
-                on_key: *on_key,
-                on_submit: *on_submit,
-                claims: claims.clone(),
-                edge_claims: edge_claims.clone(),
-                marks: marks.to_vec(),
-                view_marks: marks.clone(),
-                conceal: conceal.to_vec(),
-                view_conceal: conceal.clone(),
-                colors: MarkColors::of(cx),
-                generation: *generation,
-                text: String::new(),
-                cursor: Default::default(),
-                preedit: None,
-                revision: *revision,
-                replays: 0,
-                log: Vec::new(),
-                deferred: Vec::new(),
-                tab_released: false,
-                placeholder: placeholder.clone(),
-                secure: *secure,
-                text_input: options.text_input,
-                fills: true,
-                cap: None,
-                look: None,
-                wraps,
-                language: None,
-                by_hand: Default::default(),
-                colours: Vec::new(),
-                coloured: None,
-                colouring: None,
-                drawn: Vec::new(),
-                owned: Default::default(),
-                stood: None,
-                goes_to: None,
-                _observation: observation,
-                _events: events,
-                _keyboard: keyboard,
-            };
-            let (selection, focused, by_hand) = match saved {
-                Some(saved) => (saved.selection, saved.focused, saved.by_hand),
-                None => (cursor.range(), false, Default::default()),
-            };
-            field.install(value, tokens, selection, window, cx);
-            field.paint_marks(cx);
-            field.conceal_markup(cx);
-            field.text = value.clone();
-            field.by_hand = by_hand;
-            field.cursor = field.read(window, cx).1;
-            if focused {
-                field.focus(window, cx);
-            }
-            self.fields.insert(path.clone(), field);
-        }
+        self.mount_field(&path, node, window, cx);
         let editable = !options.disabled && !options.read_only;
         let field = self.fields.get_mut(&path).expect("field inserted");
         field.on_change = *on_change;
@@ -471,6 +358,155 @@ impl ViewTree {
             field = combo_box.aria_expanded(self.index.has_container(list));
         }
         field.into_any_element()
+    }
+
+    /// The engine of the field `node` at `path`, made as the field is first drawn, or before that
+    /// draw where a command names it (`commands.rs`).
+    pub(super) fn mount_field(
+        &mut self,
+        path: &AuthoredPath,
+        node: &wire::Node,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let wire::Node::Field {
+            multiline,
+            value,
+            cursor,
+            generation,
+            revision,
+            tokens,
+            claims,
+            options,
+            placeholder,
+            secure,
+            on_change,
+            on_key,
+            on_submit,
+            style,
+            marks,
+            edge_claims,
+            conceal,
+            ..
+        } = node
+        else {
+            return;
+        };
+        if self.fields.contains_key(path) {
+            return;
+        }
+        let style = self.style(*style);
+        let saved = self
+            .presentation
+            .inputs
+            .remove(path)
+            .filter(|saved| saved.value == *value && saved.secure == *secure);
+        let configuration = super::gpui_of::text_input(&options.text_input.configuration(*secure));
+        let wraps = lines_wrap(&style);
+        let engine = match multiline {
+            false => Engine::Line(cx.new(|cx| {
+                let mut state = InputState::new(window, cx)
+                    .placeholder(placeholder.clone())
+                    .masked(*secure);
+                state.hold_keys(true);
+                state
+            })),
+            true => Engine::Area(cx.new(|cx| {
+                let mut state = TextareaState::new(window, cx)
+                    .placeholder(placeholder.clone())
+                    .auto_grow(1, usize::MAX)
+                    .soft_wrap(wraps)
+                    .searchable(false)
+                    .context_menu(false);
+                state.set_editor_paddings(Edges::all(px(0.)));
+                state.hold_keys(true);
+                state
+            })),
+        };
+        let contract = match &engine {
+            Engine::Line(state) => Contract::Line(TextInput::new(state, configuration, cx)),
+            Engine::Area(state) => Contract::Area(TextInput::new(state, configuration, cx)),
+        };
+        let observed = path.clone();
+        let observation = engine!(&engine, |state| cx.observe_in(
+            state,
+            window,
+            move |this, _, window, cx| this.field_observed(&observed, window, cx)
+        ));
+        let submitted = path.clone();
+        let events = engine!(&engine, |state| cx.subscribe_in(
+            state,
+            window,
+            move |this, _, event, window, cx| {
+                if let InputEvent::PressEnter { .. } = event
+                    && let Some(message) = this.fields.get(&submitted).and_then(|f| f.on_submit)
+                {
+                    this.activate();
+                    this.keep_keys_waiting(window, cx);
+                    cx.emit(wire::Event::Message(message));
+                }
+            }
+        ));
+        let keyboard = crate::contract::os()
+            .facts()
+            .touch_first
+            .then(|| keyboard::follow(&engine, path.clone(), window, cx));
+        let mut field = Field {
+            engine,
+            contract,
+            on_change: *on_change,
+            on_key: *on_key,
+            on_submit: *on_submit,
+            claims: claims.clone(),
+            edge_claims: edge_claims.clone(),
+            marks: marks.to_vec(),
+            view_marks: marks.clone(),
+            conceal: conceal.to_vec(),
+            view_conceal: conceal.clone(),
+            colors: MarkColors::of(cx),
+            generation: *generation,
+            text: String::new(),
+            cursor: Default::default(),
+            preedit: None,
+            revision: *revision,
+            replays: 0,
+            log: Vec::new(),
+            deferred: Vec::new(),
+            tab_released: false,
+            placeholder: placeholder.clone(),
+            secure: *secure,
+            text_input: options.text_input,
+            fills: true,
+            cap: None,
+            look: None,
+            wraps,
+            language: None,
+            by_hand: Default::default(),
+            colours: Vec::new(),
+            coloured: None,
+            colouring: None,
+            drawn: Vec::new(),
+            owned: Default::default(),
+            stood: None,
+            goes_to: None,
+            _observation: observation,
+            _events: events,
+            _keyboard: keyboard,
+        };
+        let (selection, focused, by_hand) = match saved {
+            Some(saved) => (saved.selection, saved.focused, saved.by_hand),
+            None => (cursor.range(), false, Default::default()),
+        };
+        field.install(value, tokens, selection, window, cx);
+        field.paint_marks(cx);
+        field.conceal_markup(cx);
+        field.text = value.clone();
+        field.by_hand = by_hand;
+        field.cursor = field.read(window, cx).1;
+        if focused {
+            field.focus(window, cx);
+        }
+        self.fields.insert(path.clone(), field);
     }
 
     /// A field's pixels, which its keys and its caret draw alone.
@@ -1198,6 +1234,11 @@ impl Field {
     pub(super) fn holds_the_text_of(&self, command: &wire::WidgetCommand) -> bool {
         let asked_of = command.read_at().map(|(generation, _)| generation);
         asked_of == Some(self.generation)
+    }
+
+    /// Whether the text held is of the document that `node`, this field in the tree now, shows.
+    pub(super) fn holds_the_text_in(&self, node: &wire::Node) -> bool {
+        matches!(node, wire::Node::Field { generation, .. } if *generation == self.generation)
     }
 
     pub(super) fn ask(

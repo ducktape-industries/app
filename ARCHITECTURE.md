@@ -519,14 +519,19 @@ app that ends, and a phone's app behind another, do cut what is under way, and t
 reads that off its state when it starts again. So does the end of a network this app
 does not keep, whose seats go with its last window (`Nets::drop_unheld`).
 
-What a widget command asks is done a frame after the tree it came with is drawn
-(`Seat::run_widget_commands`): an input or a menu that tree brings is made in that
-draw, and a focus before it has nothing to go to. An edit of the text a field holds
-already (its generation) needs no such wait, so it is made with the tree itself, in
-the same frame (`Seat::edit_texts_drawn`): a message box empties as the message it
-sent comes to stand above it. An edit of a text that tree brings waits, since the
-draw is what gives it to the field. Commands keep the order they were asked in, so an
-edit behind one that waits is made after it.
+What a widget command asks is done with the frame it came with, before that frame is
+drawn, where nothing of the draw is needed for it (`ViewTree::is_done_before_the_draw`,
+`Seat::run_commands_before_the_draw`): the keys and the caret given to a field, and an
+edit of a text the field holds already (its generation). So a line that comes with the
+keys has its caret as it comes, and a message box empties as the message it sent comes
+to stand above it. A field that frame brings is made for its command
+(`ViewTree::mount_before_the_draw`), as the draw would make it. The rest waits for the
+draw and is done after it (`Seat::run_widget_commands`): a scroll, the keys given to what
+is no field or by a handle, or to the next or the one before, an edit or a caret in a
+text that frame brings to a field that stands, since the draw is what gives it, and the
+keys given to a field in a dialog that opens with the frame, since the dialog as it is
+drawn keeps what had them before. Commands keep the order they were asked in, so what is
+behind one that waits is done after it.
 
 A notice is of one network, from the program that posts it to the row a person
 reads, and carries that network's chain (`Notice::chain`). Whatever raises, files,

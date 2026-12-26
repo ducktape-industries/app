@@ -2232,11 +2232,11 @@ impl Seat {
         {
             tree.update(cx, |tree, cx| tree.tooltip_responses(tooltips, cx));
         }
-        let edits_made = match commands {
+        let done = match commands {
             0 => 0,
-            _ => self.edit_texts_drawn(generation, cx),
+            _ => self.run_commands_before_the_draw(generation, cx),
         };
-        if commands > edits_made {
+        if commands > done {
             self.run_widget_commands(generation, answered, cx);
         } else if self.holding {
             self.keys_wait.end_with_the_draw(answered);
@@ -2244,7 +2244,7 @@ impl Seat {
         let intents = self.says_where_it_is(intents);
         self.hand_on(intents, &heard, cx);
         self.arm_clock(next_tick, cx);
-        let has_more_to_hear = again || edits_made > 0;
+        let has_more_to_hear = again || done > 0;
         if has_more_to_hear {
             self.turn_after_the_frame(cx);
         }
@@ -2581,7 +2581,9 @@ impl Seat {
         is_the_one_mounted && view.seated_generation() == generation
     }
 
-    fn edit_texts_drawn(&self, generation: u64, cx: &mut Context<Self>) -> usize {
+    /// Runs the commands that need nothing of the draw to come, up to the first that does. Answers how
+    /// many they were.
+    fn run_commands_before_the_draw(&self, generation: u64, cx: &mut Context<Self>) -> usize {
         let (Some(window), Some(tree)) = (self.window, &self.tree) else {
             return 0;
         };
@@ -2593,20 +2595,33 @@ impl Seat {
             return 0;
         }
         let drawn = tree.read(cx);
-        let edits = (view.widget_commands.iter())
-            .take_while(|(_, command)| drawn.edits_a_text_drawn(command))
+        let ready = (view.widget_commands.iter())
+            .take_while(|(_, command)| drawn.is_done_before_the_draw(command))
             .count();
-        if edits == 0 {
+        if ready == 0 {
             return 0;
         }
-        let made = window.update(cx, |_, window, cx| {
-            view.execute_first_widget_commands(edits, |command| {
+        let done = window.update(cx, |_, window, cx| {
+            view.execute_first_widget_commands(ready, |command| {
+                self.lets_move_the_keys(&command)?;
                 tree.update(cx, |tree, cx| {
+                    if let Some(target) = View::command_target(&command) {
+                        tree.mount_before_the_draw(target, window, cx);
+                    }
                     tree.execute_widget_command(command, window, cx)
                 })
             });
         });
-        made.map_or(0, |()| edits)
+        done.map_or(0, |()| ready)
+    }
+
+    /// Judged as a command runs, not as it was asked: one the view held back answers to the desk as
+    /// it is now.
+    fn lets_move_the_keys(&self, command: &wire::WidgetCommand) -> Result<(), String> {
+        match View::moves_keys(command) && !self.keys_free {
+            true => Err("view is not focused".into()),
+            false => Ok(()),
+        }
     }
 
     fn run_widget_commands(
@@ -2639,12 +2654,8 @@ impl Seat {
                         let Some(tree) = &this.tree else {
                             return;
                         };
-                        // judged as it runs, not as it was asked: a command
-                        // the view held back answers to the desk as it is now
                         view.execute_widget_commands(|command| {
-                            if View::moves_keys(&command) && !this.keys_free {
-                                return Err("view is not focused".into());
-                            }
+                            this.lets_move_the_keys(&command)?;
                             tree.update(cx, |tree, cx| {
                                 tree.execute_widget_command(command, window, cx)
                             })

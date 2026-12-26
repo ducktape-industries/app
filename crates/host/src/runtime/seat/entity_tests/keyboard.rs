@@ -51,16 +51,20 @@ fn button() -> wire::Node {
     })
 }
 
-fn two_lines(new: &str) -> wire::Frame {
+fn page(children: Vec<wire::Node>) -> wire::Frame {
     wire::Frame {
         root: Some(wire::Node::Container(view_wire::ContainerNode {
             id: Some(wire::ElementIdWire::Name("page".into())),
             style: crate::render::test_style(div().size_full().flex().flex_col().style().clone()),
             interactivity: Default::default(),
-            children: vec![line("old", "", 11), line("new", new, 12), button()],
+            children,
         })),
         ..Default::default()
     }
+}
+
+fn two_lines(new: &str) -> wire::Frame {
+    page(vec![line("old", "", 11), line("new", new, 12), button()])
 }
 
 fn focus_on(name: &'static str) -> wire::WidgetCommand {
@@ -111,11 +115,15 @@ fn is_waiting(native: &mut VisualTestContext) -> bool {
     native.update(|window, _| window.keyboard_moves().is_some())
 }
 
-fn moves_the_focus_to(name: &'static str, seat: &Entity<Seat>, native: &VisualTestContext) {
+fn commands(command: wire::WidgetCommand, seat: &Entity<Seat>, native: &VisualTestContext) {
     match &mut lock(&mounted_of(seat, native)).slot {
-        Slot::Ready(view) => view.widget_commands.push((7, focus_on(name))),
+        Slot::Ready(view) => view.widget_commands.push((7, command)),
         _ => panic!("not seated"),
     }
+}
+
+fn moves_the_focus_to(name: &'static str, seat: &Entity<Seat>, native: &VisualTestContext) {
+    commands(focus_on(name), seat, native)
 }
 
 fn two_frames(native: &mut VisualTestContext) {
@@ -145,6 +153,50 @@ fn what_is_typed_straight_after_enter_goes_to_the_line_enter_opens(cx: &mut Test
     everything_lands(&pump, &mut native);
     assert_eq!(reads(&seat, &mut native), ["", "ask Bo"]);
     assert!(!is_waiting(&mut native));
+}
+
+#[gpui_kit::test]
+fn a_line_that_comes_with_the_keys_has_them_in_the_draw_that_brings_it(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
+    let one_line = || page(vec![line("old", "", 11)]);
+    let frames = [
+        one_line(),
+        page(vec![line("old", "", 11), line("new", "", 12)]),
+    ];
+    let (seat, _, mut native, pump) = deferred(&network, cx, "keyboard-comes", &frames);
+    seat.update(&mut native, |seat, cx| seat.set_keys_free(true, cx));
+    native.update(|window, _| window.activate_window());
+    draw_now(&mut native);
+    let of_line = |native: &mut VisualTestContext, name: &str| {
+        native.update(|window, cx| {
+            let tree = seat.read(cx).tree().expect("the page is drawn");
+            let line = tree.read(cx).line_for_test(name)?;
+            let line = line.read(cx);
+            let has_keys = gpui_kit::Focusable::focus_handle(line, cx).is_focused(window);
+            Some((has_keys, line.input_bounds().center()))
+        })
+    };
+    let (_, old) = of_line(&mut native, "old").expect("the first line");
+    native.simulate_click(old, Default::default());
+    let has_keys = |native: &mut VisualTestContext| {
+        ["old", "new"].map(|name| of_line(native, name).map(|(has_keys, _)| has_keys))
+    };
+    assert_eq!(has_keys(&mut native), [Some(true), None]);
+    pump.hold();
+    native.simulate_keystrokes("enter");
+    let wire::WidgetCommand::Focus { target } = focus_on("new") else {
+        unreachable!()
+    };
+    let front = wire::WidgetCommand::CursorFront { target };
+    commands(front, &seat, &native);
+    moves_the_focus_to("new", &seat, &native);
+    assert!(pump.release_next());
+    draw_now(&mut native);
+    assert_eq!(
+        has_keys(&mut native),
+        [Some(false), Some(true)],
+        "the new line was drawn with the caret still in the one above it"
+    );
 }
 
 #[gpui_kit::test]
@@ -423,7 +475,7 @@ fn the_door_reads_once_what_waited_is_typed(cx: &mut TestAppContext) {
     native.simulate_click(old, Default::default());
     pump.hold();
     native.simulate_keystrokes("enter a");
-    moves_the_focus_to("new", &seat, &native);
+    commands(wire::WidgetCommand::FocusNext, &seat, &native);
     pump.at_once();
     assert_eq!(pump.release_all(), 1);
     native.run_until_parked();

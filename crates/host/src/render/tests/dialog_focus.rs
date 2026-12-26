@@ -106,6 +106,64 @@ fn a_dialog_takes_no_keys_without_the_grant(cx: &mut gpui_kit::TestAppContext) {
     );
 }
 
+#[gpui_kit::test]
+fn a_field_of_a_dialog_that_opens_is_given_the_keys_once_the_dialog_is_drawn(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    let shows = |open: bool| {
+        let mut children = vec![container("base", [input("Search", false, false)])];
+        let sheet = || container("sheet", [input("Name", false, false)]);
+        children.extend(open.then(sheet));
+        wire::Node::Overlay {
+            id: named_id("rename"),
+            label: Some("Rename channel".into()),
+            on_dismiss: None,
+            children,
+            style: crate::render::test_style(div().size_full().style().clone()),
+        }
+    };
+    let window = cx.open_window(size(px(300.), px(200.)), |_, _| {
+        ViewTree::new(shows(false)).with_keys_grant(true)
+    });
+    let tree = window.root(cx).unwrap();
+    let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+    native.update(crate::render::draw_frame);
+    let field = |inside: &str| ["rename", inside, "i"].map(named_id).to_vec();
+    let focus = |target: &AuthoredPath| wire::WidgetCommand::Focus {
+        target: target.clone(),
+    };
+    let (search, name) = (field("base"), field("sheet"));
+    native.update(|window, cx| {
+        tree.update(cx, |tree, cx| {
+            assert!(tree.is_done_before_the_draw(&focus(&search)));
+            tree.execute_widget_command(focus(&search), window, cx)
+                .unwrap();
+            tree.replace(shows(true), &[], cx);
+            assert!(!tree.is_done_before_the_draw(&focus(&name)));
+        })
+    });
+    native.update(crate::render::draw_frame);
+    native.run_until_parked();
+    native.update(|window, cx| {
+        tree.update(cx, |tree, cx| {
+            assert!(tree.is_done_before_the_draw(&focus(&name)));
+            tree.execute_widget_command(focus(&name), window, cx)
+                .unwrap();
+            assert!(tree.target_focused(&name, window, cx));
+            tree.replace(shows(false), &[], cx);
+        })
+    });
+    native.update(crate::render::draw_frame);
+    native.run_until_parked();
+    native.update(|window, cx| {
+        assert!(
+            tree.read(cx).target_focused(&search, window, cx),
+            "the dialog gave the keys back to what had them before it"
+        )
+    });
+}
+
 /// What the shell draws over a view has the keys and leaves them to it, before a dialog that opened
 /// meanwhile is drawn: the dialog gives them back to what had them then. One that had them before
 /// gives them back to what it had them from.

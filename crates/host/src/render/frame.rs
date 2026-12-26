@@ -358,7 +358,7 @@ fn takes_focus(node: Option<&wire::Node>, kind: std::mem::Discriminant<wire::Nod
     node.is_some_and(|node| std::mem::discriminant(node) == kind)
 }
 
-fn is_a_field(node: Option<&wire::Node>) -> bool {
+pub(super) fn is_a_field(node: Option<&wire::Node>) -> bool {
     matches!(node, Some(wire::Node::Field { .. }))
 }
 

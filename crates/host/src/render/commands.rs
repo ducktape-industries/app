@@ -1,8 +1,8 @@
-//! What a view asks of the mounted tree between frames: widget commands
-//! (`host.widget`: focus, cursor, scroll, a field's edit) on the node at
-//! the whole authored path they name, the user-activation mark an event may
-//! spend, the entry a dialog gives the keyboard when it opens, and the way
-//! back when it closes.
+//! What a view asks of the mounted tree: widget commands (`host.widget`:
+//! focus, cursor, scroll, a field's edit) on the node at the whole authored
+//! path they name, before the draw of the frame they came with or after it,
+//! the user-activation mark an event may spend, the entry a dialog gives the
+//! keyboard when it opens, and the way back when it closes.
 
 use super::*;
 
@@ -257,13 +257,60 @@ impl ViewTree {
             .is_some_and(|field| field.is_focused(window, cx))
     }
 
-    pub fn edits_a_text_drawn(&self, command: &wire::WidgetCommand) -> bool {
+    /// Whether `command` needs nothing of the draw of the frame it came with, so that frame is drawn
+    /// with it done: a line that comes with the keys has its caret as it comes. A field in a dialog
+    /// that opens with the frame waits, since the dialog keeps what had the keys before it.
+    pub fn is_done_before_the_draw(&self, command: &wire::WidgetCommand) -> bool {
         use wire::WidgetCommand as C;
-        let (C::Replace { target, .. } | C::TakeIn { target, .. }) = command else {
-            return false;
-        };
-        let field = self.fields.get(target);
-        field.is_some_and(|field| field.holds_the_text_of(command))
+        match command {
+            C::Replace { target, .. } | C::TakeIn { target, .. } => {
+                let field = self.fields.get(target);
+                field.is_some_and(|field| field.holds_the_text_of(command))
+            }
+            C::CursorFront { target }
+            | C::CursorEnd { target }
+            | C::Cursor { target, .. }
+            | C::SelectAll { target }
+            | C::Select { target, .. } => {
+                let node = self.tree.find(target);
+                match self.fields.get(target) {
+                    Some(field) => node.is_some_and(|node| field.holds_the_text_in(node)),
+                    None => frame::is_a_field(node),
+                }
+            }
+            C::Focus { target } => {
+                frame::is_a_field(self.tree.find(target)) & !self.opens_with_a_dialog(target)
+            }
+            C::FocusHandle { .. }
+            | C::FocusPrevious
+            | C::FocusNext
+            | C::Snap { .. }
+            | C::SnapEnd { .. }
+            | C::ScrollTo { .. }
+            | C::ScrollBy { .. } => false,
+        }
+    }
+
+    fn opens_with_a_dialog(&self, target: &[wire::ElementIdWire]) -> bool {
+        let mut around = (1..target.len()).map(|end| &target[..end]);
+        around.any(|path| {
+            let is_a_dialog = self.tree.find(path).is_some_and(heirs::is_a_dialog);
+            is_a_dialog && !self.dialogs.contains_key(path)
+        })
+    }
+
+    /// Makes the field at `target` that the frame to be drawn brings, for a command that
+    /// `is_done_before_the_draw` and names it.
+    pub fn mount_before_the_draw(
+        &mut self,
+        target: &[wire::ElementIdWire],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let tree = self.tree.clone();
+        if let Some(node) = tree.find(target) {
+            self.mount_field(&target.to_vec(), node, window, cx);
+        }
     }
 
     pub(super) fn input_command(

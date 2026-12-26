@@ -780,14 +780,12 @@ fn a_stage_change_and_a_retry_each_turn_the_seat_once(cx: &mut TestAppContext) {
     );
 }
 
-/// A view whose frame both mounts a `TextInput` and asks `Focus` on it:
-/// the input is created in the draw that mounts the tree, so the command
-/// runs a frame after that draw, and the input has the keys after two
-/// frames with no "focus handle is not mounted" refusal. Then the same
-/// with the turn entered from an `on_next_frame` callback, where the
+/// A view whose frame both mounts a `TextInput` and asks `Focus` on it: the
+/// input has the keys with no "focus handle is not mounted" refusal. Then the
+/// same with the turn entered from an `on_next_frame` callback, where the
 /// window is borrowed: `wake` defers it to app level.
 #[gpui_kit::test]
-fn widget_commands_run_after_the_tree_mounted(cx: &mut TestAppContext) {
+fn a_command_finds_the_field_its_own_frame_mounts(cx: &mut TestAppContext) {
     let network = crate::runtime::Network::new();
     const PROGRAM: &str = "widget-commands-test";
     let field = wire::Node::Field {
@@ -832,10 +830,8 @@ fn widget_commands_run_after_the_tree_mounted(cx: &mut TestAppContext) {
     // queued before the first turn: that turn's frame mounts the input
     focus_it(0);
     // the turn and the frame's first callbacks in one App update, before
-    // the harness's flush-time draw: only a callback nested in the first
-    // waits for the draw that mounts the input. A single callback answers
-    // the Focus `Ok` and loses the focus silently, so the assertion is on
-    // the focus itself, not the reply.
+    // the harness's flush-time draw. The assertion is on the focus itself,
+    // not the reply: a Focus answered `Ok` may still lose it silently.
     cx.update(gpui_kit::init);
     let window = cx.open_window(size(px(400.), px(300.)), |window, cx| {
         let seat = cx.new(|cx| Seat::on(network.clone(), PROGRAM, instance(), cx));
@@ -887,7 +883,7 @@ fn widget_commands_run_after_the_tree_mounted(cx: &mut TestAppContext) {
     two_frames(&mut native);
     assert!(
         input_focused(&mut native),
-        "the Focus ran before the draw that mounts its input"
+        "the Focus did not find the input its frame mounts"
     );
 
     native.update(|window, cx| window.blur(cx));
@@ -1010,23 +1006,21 @@ fn a_drawn_field_is_edited_with_the_tree_the_edit_came_with(cx: &mut TestAppCont
 }
 
 #[gpui_kit::test]
-fn an_edit_behind_a_focus_waits_for_it(cx: &mut TestAppContext) {
+fn an_edit_behind_a_command_the_draw_answers_waits_for_it(cx: &mut TestAppContext) {
     let network = crate::runtime::Network::new();
     const PROGRAM: &str = "field-edit-order-test";
     crate::runtime::seat_drawing_for_test(&network, PROGRAM, 320, message_box(1, SENT));
     let (seat, _, mut native) = open(&network, cx, PROGRAM, false);
     draw_now(&mut native);
-    let focus = wire::WidgetCommand::Focus {
-        target: message_box_target(),
-    };
-    let says = says_in_the_turn_that_asks(&seat, &mut native, vec![focus, emptied(1, SENT)]);
+    let asked = vec![wire::WidgetCommand::FocusNext, emptied(1, SENT)];
+    let says = says_in_the_turn_that_asks(&seat, &mut native, asked);
     assert_eq!(
         says, SENT,
-        "the edit went before the focus asked ahead of it"
+        "the edit went before what was asked ahead of it"
     );
     three_frames(&mut native);
     let at_last = seat.read_with(&native, message_box_says);
-    assert_eq!(at_last, "", "the edit behind the focus was never made");
+    assert_eq!(at_last, "", "the edit behind it was never made");
 }
 
 #[gpui_kit::test]
