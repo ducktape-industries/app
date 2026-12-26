@@ -72,6 +72,8 @@ pub use roster::{
     Guest, Network, OpenNetwork, OtherChain, ProgramList, Roster, SpotlightOffer, chain_named,
     chain_of, changes_channel, name_as_read, named, open_network, slug, visit,
 };
+#[cfg(feature = "ui")]
+pub(crate) use seat::Standin;
 pub use seat::{Back, Failure};
 #[cfg(feature = "ui")]
 pub use seat::{Backgrounded, Framed, MOST_NESTED, MayEnd, Opener, Placed, Seat, serve_starts};

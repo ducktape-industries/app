@@ -1208,6 +1208,66 @@ fn a_frame_with_no_on_stopped_stops_unheard(cx: &mut TestAppContext) {
     assert!(stops_told(&parent, cx).is_empty());
 }
 
+/// What the frame in `native` says of its view's load, once that is a wait.
+fn load_said(native: &mut VisualTestContext) -> Option<String> {
+    use gpui_kit::test::TestWindowExt as _;
+    native.run_until_parked();
+    native
+        .executor()
+        .advance_clock(std::time::Duration::from_millis(400));
+    native.update(crate::render::refresh_and_draw);
+    native.update(|window, _| {
+        let stage = window.try_find("view-loading-stage")?;
+        stage.label().map(str::to_owned)
+    })
+}
+
+#[gpui_kit::test]
+fn a_frame_says_how_far_its_views_load_has_come(cx: &mut TestAppContext) {
+    use super::super::standin::Standin;
+    const PARENT: &str = "frames-loads-parent";
+    let network = crate::runtime::Network::new();
+    cx.update(gpui_kit::init);
+    let framing = filled_by("test:frames-loads-child");
+    crate::runtime::seat_drawing_for_test(&network, PARENT, 320, framing);
+    let (parent, mut native) = opened(cx, &network, PARENT);
+    assert_eq!(
+        load_said(&mut native).as_deref(),
+        Some("Loading the screen…")
+    );
+    let path = vec![
+        wire::ElementIdWire::Name("root".into()),
+        wire::ElementIdWire::Name("frame-0".into()),
+    ];
+    let child = seated(&shown(&parent, &native), &path);
+    stand_in(&child, Standin::from(&Slot::Compiling), &mut native);
+    assert_eq!(
+        load_said(&mut native).as_deref(),
+        Some("Getting the screen ready…")
+    );
+    let failed = Standin::from(ducktape_locale::Phrase::as_is("out of fuel"));
+    stand_in(&child, failed, &mut native);
+    assert_eq!(
+        load_said(&mut native),
+        None,
+        "a view that stopped is its embedder's to say"
+    );
+}
+
+#[gpui_kit::test]
+fn a_frame_with_a_view_to_draw_says_no_load(cx: &mut TestAppContext) {
+    const PARENT: &str = "frames-loaded-parent";
+    const CHILD: &str = "frames-loaded-child";
+    let network = crate::runtime::Network::new();
+    cx.update(gpui_kit::init);
+    crate::runtime::seat_drawing_for_test(&network, CHILD, 320, takes_presses());
+    let framing = filled_by("test:frames-loaded-child");
+    crate::runtime::seat_drawing_for_test(&network, PARENT, 320, framing);
+    let (_parent, mut native) = opened(cx, &network, PARENT);
+    draw_now(&mut native);
+    assert_eq!(load_said(&mut native), None);
+}
+
 fn whole_list_asking_its_end(follows_tail: bool) -> wire::Node {
     let rows: Vec<wire::Node> = (0..20u64)
         .map(|key| {

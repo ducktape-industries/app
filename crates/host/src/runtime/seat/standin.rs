@@ -107,6 +107,46 @@ fn stage_words(slot: &Slot) -> Phrase {
 }
 
 impl Standin {
+    /// How far the load has come, which a screen reader is told as it moves on.
+    fn stage(&self, program: &str, t: Tongue) -> AnyElement {
+        use gpui_kit::StatefulInteractiveElement as _;
+        use gpui_kit::accesskit::Live;
+        use gpui_kit::{InteractiveElement as _, ParentElement as _, Role, div};
+        const STAGE: &str = "view-loading-stage";
+        let is_said_as_drawn = self.words.of(t) == self.told.of(t);
+        let drawn = match is_said_as_drawn {
+            true => div(),
+            false => crate::a11y::said_otherwise(div()),
+        };
+        let stage = crate::a11y::live(
+            div().id(STAGE),
+            Role::Status,
+            Live::Polite,
+            self.told.of(t).clone(),
+        )
+        .accessibility_id(crate::render::in_view(program, STAGE.to_owned()))
+        .child(drawn.child(self.words.of(t).clone()));
+        #[cfg(test)]
+        let stage = {
+            use gpui_kit::test::TestSupportExt as _;
+            stage.test_support()
+        };
+        stage.into_any_element()
+    }
+
+    /// What a frame draws where `seat`'s view is on its way: the load's stage alone, for a frame
+    /// may be no taller than a line, and unseen until it is a wait as a pane's is.
+    pub(crate) fn in_its_frame(&self, seat: &Seat, cx: &gpui_kit::App) -> AnyElement {
+        use gpui_kit::component::ActiveTheme as _;
+        use gpui_kit::{ParentElement as _, div, px};
+        let line = div()
+            .p_2()
+            .text_size(px(12.))
+            .text_color(cx.theme().muted_foreground)
+            .child(self.stage(seat.program(), Tongue::of(cx)));
+        once_it_is_a_wait(line, seat.waits())
+    }
+
     /// THE ONE STAND-IN every pane draws where its view is not, native, so
     /// it draws before any wasm exists: a loading view says its stage over
     /// a skeleton laid out as a view lays itself out — a heading, then
@@ -134,7 +174,7 @@ impl Standin {
         let Standin {
             title,
             words,
-            told,
+            told: _,
             loading,
             retry: offers_retry,
             report: _,
@@ -142,7 +182,6 @@ impl Standin {
         let t = Tongue::of(cx);
         let title = title.map(|title| title.said(t));
         let words = words.of(t).clone();
-        let told = told.of(t).clone();
         let says_retry = TRY_AGAIN.said(t);
         let seat = entity.read(cx);
         let network = seat.network();
@@ -162,7 +201,6 @@ impl Standin {
         };
         const RETRY: &str = "view-retry";
         const UNAVAILABLE: &str = "view-unavailable";
-        const STAGE: &str = "view-loading-stage";
         let reason = div()
             .id("view-standin")
             .max_w_full()
@@ -175,16 +213,7 @@ impl Standin {
             false => reason.items_center().gap_3(),
         };
         let said = match loading {
-            true => {
-                let drawn = match words == told {
-                    true => div(),
-                    false => crate::a11y::said_otherwise(div()),
-                };
-                crate::a11y::live(div().id(STAGE), Role::Status, Live::Polite, told)
-                    .accessibility_id(crate::render::in_view(program, STAGE.to_owned()))
-                    .child(drawn.child(words))
-                    .into_any_element()
-            }
+            true => self.stage(program, t),
             false => crate::a11y::live(
                 div().id(UNAVAILABLE),
                 Role::Alert,

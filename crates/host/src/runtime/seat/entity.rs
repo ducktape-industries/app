@@ -465,6 +465,14 @@ impl Seat {
         self.tree().filter(|_| !self.on_its_way)
     }
 
+    /// The load a frame of this seat says: none once there is a view to draw, and none where the
+    /// load failed, which its embedder is told.
+    pub(crate) fn loads_in_its_frame(&self) -> Option<&Standin> {
+        let has_no_view = self.tree.is_none();
+        self.standin()
+            .filter(|standin| has_no_view & standin.loading)
+    }
+
     pub(super) fn goes_elsewhere(&mut self, cx: &mut Context<Self>) {
         self.on_its_way = true;
         self.let_go_of_the_draw();

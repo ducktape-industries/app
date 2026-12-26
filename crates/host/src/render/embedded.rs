@@ -1,8 +1,9 @@
 //! A frame (`wire::Node::Embed`): the seat its tree's seat holds for it, drawn in its box and
-//! told the body it lays out in and whether it shows; a card where no view opens its link; and, its
-//! box styled by the view alone, always holding a body of the least height that can show.
+//! told the body it lays out in and whether it shows; a line that says how far its view's load has
+//! come, once that is a wait; a card where no view opens its link; and, its box styled by the view
+//! alone, always holding a body of the least height that can show.
 use super::*;
-use crate::runtime::Framed;
+use crate::runtime::{Framed, Standin};
 use gpui_kit::prelude::FluentBuilder as _;
 use std::rc::{Rc, Weak};
 
@@ -27,7 +28,14 @@ pub(super) struct Frames {
     _seats: Vec<Subscription>,
 }
 
-type Seated = (Option<Entity<ViewTree>>, bool);
+/// What a frame draws of its seat: its view's tree and whether that fills the frame, or the load
+/// it waits on.
+#[derive(Clone, Default, PartialEq)]
+struct Seated {
+    tree: Option<Entity<ViewTree>>,
+    fills: bool,
+    loads: Option<Standin>,
+}
 
 /// Held by the owner whose drawing a frame is in.
 pub(super) struct Drawn;
@@ -59,7 +67,11 @@ impl ViewTree {
                         crate::session::Derived::new(
                             move |reads| {
                                 let seat = reads.read(&read);
-                                (seat.tree_in_its_frame(), seat.fills_its_body())
+                                Seated {
+                                    tree: seat.tree_in_its_frame(),
+                                    fills: seat.fills_its_body(),
+                                    loads: seat.loads_in_its_frame().cloned(),
+                                }
                             },
                             cx,
                         )
@@ -127,7 +139,7 @@ impl ViewTree {
     fn drawn_frames(&self, cx: &gpui_kit::App) -> Vec<(AuthoredPath, Entity<ViewTree>)> {
         (self.frames.seated.iter())
             .filter(|(path, _)| self.frames.is_drawn(path))
-            .filter_map(|(path, drawn)| Some((path.clone(), drawn.read(cx).get().0.clone()?)))
+            .filter_map(|(path, drawn)| Some((path.clone(), drawn.read(cx).get().tree.clone()?)))
             .collect()
     }
 
@@ -163,8 +175,8 @@ impl ViewTree {
             in_its_page(&mut style);
         }
         let cap = style.max_size.height;
-        match self.frames.shown.get(&path).cloned() {
-            Some(Framed::Seated(_)) => {}
+        let seat = match self.frames.shown.get(&path).cloned() {
+            Some(Framed::Seated(seat)) => seat,
             Some(Framed::Asleep) => {
                 self.frame_drawn(&path);
                 let asleep = div().id(native_id(id)).relative().refine_style(&style);
@@ -184,8 +196,10 @@ impl ViewTree {
             }
         };
         self.frame_drawn(&path);
-        let (tree, fills) = (self.frames.seated.get(&path))
-            .map_or((None, false), |drawn| drawn.read(cx).get().clone());
+        let Seated { tree, fills, loads } = (self.frames.seated.get(&path))
+            .map(|drawn| drawn.read(cx).get().clone())
+            .unwrap_or_default();
+        let loads = loads.map(|loads| loads.in_its_frame(seat.read(cx), cx));
         if fills {
             style.size.height = cap;
         }
@@ -253,7 +267,7 @@ impl ViewTree {
                 }
             })
             .child(super::deferred::Lending(
-                body.children(framed).into_any_element(),
+                body.children(framed).children(loads).into_any_element(),
                 lent,
             ))
             .when(self.follows.contains_key(&path), |frame| {
