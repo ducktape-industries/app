@@ -181,11 +181,13 @@ impl ViewTree {
         let carries = Rc::new(flight.names);
         let gone_on = Rc::downgrade(&carries);
         let mut tree = self.beside(tree);
+        let frames = super::embedded::Frames::of_the_page(from.clone());
         let leaving = cx.new(|cx| {
             tree.placed = Default::default();
             tree.scrolls = scrolls;
             tree.uniform_lists = uniform_lists;
             tree.variable_lists = variable_lists;
+            tree.frames = frames;
             tree.set_row_ends(ends, cx);
             tree.set_bar(bar, cx);
             tree.set_home_bar(home_bar, cx);
@@ -301,6 +303,7 @@ impl ViewTree {
             uncovered,
             let_go: None,
         });
+        self.frames_go_with_the_page_beside(cx);
         true
     }
 
@@ -350,6 +353,7 @@ impl ViewTree {
         self.touch_page(cx);
         let in_place_already = finger.progress <= 0.;
         if in_place_already {
+            self.frames_go_with_the_page_beside(cx);
             return;
         }
         let (motion, slide) = motion::stack(false, cx);
@@ -475,6 +479,7 @@ impl ViewTree {
         let Some(landed) = self.page_motion.take_if(is_over) else {
             return;
         };
+        self.frames_go_with_the_page_beside(cx);
         let names = landed.carries.iter();
         for path in names.filter_map(|name| self.motions.stands_at(name)) {
             self.touch_down_to(path, cx);

@@ -148,6 +148,12 @@ enum FollowState {
     Tail {
         is_following: bool,
     },
+    /// Paused where it rests at the end: what is in sight stays there as it grows. An item that comes
+    /// after the last one is followed, once a layout found the view still at the end, and so is the
+    /// end as the view gets shorter.
+    HeldAtTheEnd {
+        is_laid_out: bool,
+    },
 }
 
 impl FollowState {
@@ -155,29 +161,53 @@ impl FollowState {
         matches!(self, FollowState::Tail { is_following: true })
     }
 
-    fn has_stopped_following(&self) -> bool {
+    fn is_paused(&self) -> bool {
+        !self.is_following() && *self != FollowState::Normal
+    }
+
+    fn is_held_at_the_end(&self) -> bool {
+        matches!(self, FollowState::HeldAtTheEnd { .. })
+    }
+
+    fn follows_new_items(&self) -> bool {
         matches!(
             self,
-            FollowState::Tail {
-                is_following: false
-            }
+            FollowState::Tail { is_following: true }
+                | FollowState::HeldAtTheEnd { is_laid_out: true }
         )
     }
 
     fn start_following(&mut self) {
-        if let FollowState::Tail {
-            is_following: false,
-        } = self
-        {
+        if *self != FollowState::Normal {
             *self = FollowState::Tail { is_following: true };
         }
     }
 
     fn stop_following(&mut self) {
-        if let FollowState::Tail { is_following: true } = self {
+        if *self != FollowState::Normal {
             *self = FollowState::Tail {
                 is_following: false,
             };
+        }
+    }
+
+    fn laid_out(&mut self, is_at_the_end: bool) {
+        match (self.is_held_at_the_end(), is_at_the_end) {
+            (true, true) => *self = FollowState::HeldAtTheEnd { is_laid_out: true },
+            (false, true) => self.start_following(),
+            (_, false) => self.stop_following(),
+        }
+    }
+
+    fn item_came_after_the_last(&mut self) {
+        if self.follows_new_items() {
+            self.start_following();
+        }
+    }
+
+    fn view_got_shorter(&mut self) {
+        if self.is_held_at_the_end() {
+            self.start_following();
         }
     }
 }
@@ -202,7 +232,7 @@ pub struct ListScrollEvent {
     /// Whether the list has been scrolled.
     pub is_scrolled: bool,
 
-    /// Whether the list is currently in follow-tail mode (auto-scrolling to end).
+    /// Whether an item that comes after the last one is followed ([`ListState::is_following_tail`]).
     pub is_following_tail: bool,
 }
 
@@ -252,6 +282,7 @@ struct LayoutItemsResponse {
     /// How tall the item before the one at the scroll top is, where it is laid out too.
     above: Pixels,
     item_layouts: VecDeque<ItemLayout>,
+    provisional: bool,
 }
 
 struct ItemLayout {
@@ -593,6 +624,7 @@ impl ListState {
         focus_handles: impl IntoIterator<Item = Option<FocusHandle>>,
     ) {
         let state = &mut *self.0.borrow_mut();
+        let ends_the_list = old_range.end >= state.items.summary().count;
 
         let mut spliced_count = 0;
         let replacements = focus_handles.into_iter().map(|focus_handle| {
@@ -603,6 +635,10 @@ impl ListState {
             }
         });
         state.items = replace_item_range(&state.items, old_range.clone(), replacements);
+        let has_come_after_the_last = ends_the_list && spliced_count > old_range.len();
+        if has_come_after_the_last {
+            state.follow_state.item_came_after_the_last();
+        }
 
         if let Some(anchor) = state.scroll_anchor.as_mut() {
             if anchor.provisional && old_range.start <= anchor.position.item_ix {
@@ -678,13 +714,11 @@ impl ListState {
     /// scrolls back to the bottom. In `Normal` mode, no automatic
     /// following occurs.
     pub fn set_follow_mode(&self, mode: FollowMode) {
-        if mode == FollowMode::Normal {
-            self.pause_following_tail();
-        }
         let state = &mut *self.0.borrow_mut();
 
         match mode {
             FollowMode::Normal => {
+                state.forget_a_pending_end();
                 state.follow_state = FollowState::Normal;
             }
             FollowMode::Tail => {
@@ -703,20 +737,28 @@ impl ListState {
     /// Pause tail-following, freezing the list at its current scroll
     /// position. Unlike [`Self::set_follow_mode`] with [`FollowMode::Normal`],
     /// this keeps the list in `Tail` mode, so it will resume following
-    /// automatically once the view returns to the bottom. No-op when the list
-    /// isn't currently following.
+    /// automatically once the view returns to the bottom. Until it has left
+    /// the bottom, only a new item or a shorter view takes it on. No-op when
+    /// the list isn't currently following.
     ///
     /// Useful when something other than the user grows an item (e.g. zooming a
     /// diagram) and the current position should stay put rather than snapping
     /// to the end.
     pub fn pause_following_tail(&self) {
         let state = &mut *self.0.borrow_mut();
-        if state.follow_state.is_following()
-            && let Some(anchor) = state.scroll_anchor.as_mut()
-        {
-            anchor.pending_end = false;
+        if !state.follow_state.is_following() {
+            return;
         }
-        state.follow_state.stop_following();
+        match state.top_of_the_last_view() {
+            Some(top) => {
+                state.set_scroll_anchor(Some(top));
+                state.follow_state = FollowState::HeldAtTheEnd { is_laid_out: false };
+            }
+            None => {
+                state.forget_a_pending_end();
+                state.follow_state.stop_following();
+            }
+        }
     }
 
     /// Sets a predicate queried after item layout to determine whether the measured height is stable.
@@ -726,13 +768,11 @@ impl ListState {
         self.0.borrow_mut().item_measurement_ready = Some(Box::new(ready));
     }
 
-    /// Returns whether the list is currently actively following the
-    /// tail (snapping to the end on each layout).
+    /// Returns whether an item that comes after the last one is followed:
+    /// the list snaps to its end on each layout, or it was paused there
+    /// ([`Self::pause_following_tail`]) and nothing has taken it off.
     pub fn is_following_tail(&self) -> bool {
-        matches!(
-            self.0.borrow().follow_state,
-            FollowState::Tail { is_following: true }
-        )
+        self.0.borrow().follow_state.follows_new_items()
     }
 
     /// Scroll the list to the given offset
@@ -1114,10 +1154,7 @@ impl StateInner {
                     visible_range,
                     count: self.items.summary().count,
                     is_scrolled: self.scroll_anchor.is_some(),
-                    is_following_tail: matches!(
-                        self.follow_state,
-                        FollowState::Tail { is_following: true }
-                    ),
+                    is_following_tail: self.follow_state.follows_new_items(),
                 },
                 window,
                 cx,
@@ -1148,6 +1185,28 @@ impl StateInner {
         match top.item_ix < self.items.summary().count {
             true => top,
             false => self.list_offset_from_scrollbar(self.max_scroll_offset()),
+        }
+    }
+
+    fn top_of_the_last_view(&self) -> Option<ListOffset> {
+        let view = self.last_layout_bounds?.size.height;
+        let padding = self.last_padding.unwrap_or_default();
+        let mut filled = padding.top + padding.bottom;
+        let mut first = self.items.summary().count;
+        while filled < view && first > 0 {
+            first -= 1;
+            filled += self.item(first)?.size_hint()?.height;
+        }
+        Some(ListOffset {
+            item_ix: first,
+            offset_in_item: (filled - view).max(px(0.)),
+        })
+    }
+
+    fn forget_a_pending_end(&mut self) {
+        let is_following = self.follow_state.is_following();
+        if let Some(anchor) = self.scroll_anchor.as_mut().filter(|_| is_following) {
+            anchor.pending_end = false;
         }
     }
 
@@ -1501,6 +1560,12 @@ impl StateInner {
                         scroll_top.offset_in_item = scroll_top.offset_in_item.max(px(0.));
                         self.set_scroll_anchor(Some(scroll_top));
                     }
+                    ListAlignment::Bottom if self.follow_state.is_held_at_the_end() => {
+                        self.set_scroll_anchor(Some(ListOffset {
+                            item_ix: first,
+                            offset_in_item: scroll_top.offset_in_item.max(px(0.)),
+                        }));
+                    }
                     ListAlignment::Bottom => self.set_scroll_anchor(None),
                 };
             }
@@ -1520,17 +1585,6 @@ impl StateInner {
             rendered_focused_item |= self.holds_focus(index, window, cx);
             above = item.size.height;
             item_layouts.push_front(item);
-        }
-
-        // If follow_tail mode is on but the user scrolled away
-        // (is_following is false), check whether the current scroll
-        // position has returned to the bottom.
-        if !provisional && self.follow_state.has_stopped_following() {
-            let (below, ends_there) = self.known_below(&scroll_top, available_height, px(1.0));
-            let has_returned = ends_there & (below <= px(1.0));
-            if has_returned {
-                self.follow_state.start_following();
-            }
         }
 
         // If none of the visible items are focused, check if an off-screen item is focused
@@ -1555,6 +1609,7 @@ impl StateInner {
             scroll_top,
             above,
             item_layouts,
+            provisional,
         }
     }
 
@@ -1888,6 +1943,12 @@ impl Element for List {
             state.measuring_behavior.reset();
         }
 
+        let is_shorter =
+            (state.last_layout_bounds).is_some_and(|last| bounds.size.height < last.size.height);
+        if is_shorter {
+            state.follow_state.view_got_shorter();
+        }
+
         let mut autoscroll = true;
         let layout = loop {
             match state.prepaint_items(
@@ -1931,6 +1992,17 @@ impl Element for List {
         }
         state.last_layout_bounds = Some(bounds);
         state.last_padding = Some(padding);
+
+        // If follow_tail mode is on but the user scrolled away
+        // (is_following is false), check whether the current scroll
+        // position has returned to the bottom.
+        let is_paused_over_known_items = !layout.provisional && state.follow_state.is_paused();
+        if is_paused_over_known_items {
+            let (below, ends_there) =
+                state.known_below(&layout.scroll_top, bounds.size.height, px(1.0));
+            let is_at_the_end = ends_there & (below <= px(1.0));
+            state.follow_state.laid_out(is_at_the_end);
+        }
         let near = state.items_near(&layout.scroll_top, bounds.size.height);
         drop(held);
         if let Some(tell) = &mut self.items_near {

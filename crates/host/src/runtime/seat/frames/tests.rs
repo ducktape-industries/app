@@ -421,6 +421,92 @@ fn a_frame_out_of_sight_is_hidden_keeps_its_seat_and_shows_it_again_until_its_em
     );
 }
 
+fn page(key: &str, depth: u32, children: Vec<wire::Node>) -> wire::Node {
+    wire::Node::Container(view_wire::ContainerNode {
+        id: Some(wire::ElementIdWire::Name(key.to_owned().into())),
+        style: crate::render::test_style(div().size_full().style().clone()),
+        interactivity: Some(Box::new(wire::Interactivity {
+            page: Some(depth),
+            ..Default::default()
+        })),
+        children,
+    })
+}
+
+fn covered_by_the_page_on_top(page: wire::Node) -> wire::Node {
+    wire::Node::Container(view_wire::ContainerNode {
+        id: None,
+        style: crate::render::test_style(div().hidden().style().clone()),
+        interactivity: Default::default(),
+        children: vec![page],
+    })
+}
+
+#[gpui_kit::test]
+fn a_frame_shows_and_turns_for_as_long_as_its_page_is_in_sight_beside_another(
+    cx: &mut TestAppContext,
+) {
+    const PARENT: &str = "frames-paged-parent";
+    const CHILD: &str = "frames-paged-child";
+    crate::contract::testing::touch_first_for_test(true);
+    let network = crate::runtime::Network::new();
+    cx.update(gpui_kit::init);
+    crate::runtime::seat_for_test(&network, CHILD, 320);
+    let room = || {
+        let framed = framing(&["test:frames-paged-child"]);
+        page("room", 0, framed.children().to_vec())
+    };
+    let over_the_room = vec![
+        page("details", 1, Vec::new()),
+        covered_by_the_page_on_top(room()),
+    ];
+    crate::runtime::seat_drawn_once_for_test(&network, PARENT, 320, holding(vec![room()]));
+    let (parent, mut native) = opened(cx, &network, PARENT);
+    draw_now(&mut native);
+    let path = ["root", "room", "frame-0"].map(|name| wire::ElementIdWire::Name(name.into()));
+    let child = seated(&shown(&parent, &native), &path.to_vec());
+    draw_now(&mut native);
+    let in_frame = |native: &VisualTestContext| child.read_with(native, |seat, _| seat.in_frame);
+    let turns = |native: &VisualTestContext| child.read_with(native, |seat, _| seat.turns);
+    assert_eq!(in_frame(&native), Some(true));
+    let tree = (parent.read_with(&native, |seat, _| seat.tree())).expect("the page's tree");
+    let lands = |native: &mut VisualTestContext| {
+        let whole = crate::motion::idiom().push.duration;
+        native.executor().advance_clock(whole);
+        native.update(|window, cx| {
+            window.simulate_next_frame(cx);
+        });
+        native.run_until_parked();
+        draw_now(native);
+        assert!(!tree.read_with(native, |tree, _| tree.page_moving()));
+    };
+
+    tree.update(&mut native, |tree, cx| {
+        tree.replace(holding(over_the_room), &[], cx)
+    });
+    draw_now(&mut native);
+    draw_now(&mut native);
+    assert_eq!(in_frame(&native), Some(true), "as details open over it");
+    lands(&mut native);
+    assert_eq!(in_frame(&native), Some(false), "details cover it");
+
+    let before = turns(&native);
+    let is_held = tree.update(&mut native, |tree, cx| {
+        tree.hold_page(crate::render::Uncovers::Parent, cx) & tree.drag_page(0.25, 0., cx)
+    });
+    assert!(is_held);
+    draw_now(&mut native);
+    draw_now(&mut native);
+    assert_eq!(in_frame(&native), Some(true), "a finger uncovers it");
+    assert!(turns(&native) > before, "what came meanwhile is drawn");
+
+    tree.update(&mut native, |tree, cx| tree.drag_page_cancelled(cx));
+    draw_now(&mut native);
+    lands(&mut native);
+    assert_eq!(in_frame(&native), Some(false), "covered again");
+    crate::contract::testing::touch_first_for_test(false);
+}
+
 const PRESSED: u32 = 7;
 
 fn as_tall_as_the_window() -> wire::StyleId {

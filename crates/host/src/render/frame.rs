@@ -105,6 +105,7 @@ impl ViewTree {
 
         let page = super::page_motion::shown(&now, &self.index);
         let turned = self.turn_page(page, &was, &was_styled, cx);
+        self.frames_go_with_the_page_beside(cx);
         let _asking = turned.is_some().then(|| gpui_kit::asking("open"));
         if self.loses_a_handle(&was, &stood, &turn) {
             self.names_heirs(&was, &was_styled, &turn.stood, cx);

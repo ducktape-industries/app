@@ -3,6 +3,8 @@ use super::*;
 use crate::perf::draws::told::{drawn_for, listen};
 use std::time::Duration;
 
+mod framed;
+
 const WIDTH: f32 = 390.;
 const FLIES: Duration = Duration::from_millis(400);
 

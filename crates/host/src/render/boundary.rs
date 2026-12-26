@@ -315,6 +315,10 @@ impl Places {
         (self.named.values().chain(unnamed)).filter_map(Place::drawn)
     }
 
+    pub(super) fn is_drawn(&self, path: &AuthoredPath) -> bool {
+        self.named.get(path).is_some_and(Place::is_drawn)
+    }
+
     /// Lets go of the owners at `path` that are none any more.
     pub(super) fn keep(&mut self, path: &AuthoredPath, is_owner: bool, unnamed: usize) {
         if !is_owner {
@@ -590,6 +594,7 @@ impl ViewTree {
             super::commands::dialog_exit(&entry, opener, window, cx);
         }
         self.heir_takes_the_keys(window, cx);
+        self.a_page_beside_holds_no_keys(window, cx);
         self.a_dialog_keeps_the_keys(window, cx);
     }
 

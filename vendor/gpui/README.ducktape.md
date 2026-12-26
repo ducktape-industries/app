@@ -226,6 +226,23 @@ Published sources and the Apache-2.0 license retained.
   Tests: `crates/host/src/render/tests/variable_list.rs`:
   `the_bar_of_a_long_list_counts_the_rows_nobody_measured_and_a_drag_to_its_foot_lands_there`,
   `after_the_bar_takes_a_list_over_rows_nobody_measured_the_wheel_moves_it_from_where_it_stands`.
+- **A list paused at its end stays where it is as an item grows.** The published `pause_following_tail`
+  leaves the list on the anchor it had, and a list that rests at its end has that end for one, so the
+  next layout went to the end again; it also follows again as soon as a layout finds it there, which the
+  first frame of an item that opens over time does. Here a pause keeps the item the view begins with
+  (`top_of_the_last_view`), and the list stays on it until it has left the end and is back there
+  (`FollowState::HeldAtTheEnd`). A new item after the last is followed as ever once a layout found the
+  list still at its end, and so is the end as the view itself gets shorter, a keyboard or a field taking
+  room from it: `is_following_tail` answers true meanwhile. A list shorter than its view fills it first.
+  Whether a list stands at its end is judged as it is prepainted, in the height it has, never in the
+  pass that sizes a list as tall as its items, which still has the height before.
+  Files: `src/elements/list.rs`.
+  Tests: `crates/host/src/render/tests/moves.rs`:
+  `what_opens_in_a_list_paused_at_its_end_stands_still_and_grows_down`,
+  `a_short_list_paused_at_its_end_fills_its_view_and_no_more`,
+  `a_list_as_tall_as_its_rows_paused_at_its_end_grows_down_past_its_cap`,
+  `a_short_list_paused_at_its_end_keeps_it_as_its_view_gets_shorter`,
+  `a_list_paused_at_its_end_goes_on_to_a_row_that_comes`.
 - **A view that draws again keeps the cached views in it that did not change.** The published crate
   reuses a cached view only while nothing around it draws: a view that draws again sets the window
   refreshing for as long as it does, so one changed row lays out and paints its whole pane. Here one

@@ -250,7 +250,7 @@ impl ViewTree {
             let stale_key = key.clone();
             window.on_next_frame(move |_, cx| {
                 let _ = weak.update(cx, |this, cx| {
-                    if this.inferred_stale(&stale_key) {
+                    if this.is_to_be_summed_again(&stale_key, cx.motion_clock()) {
                         this.touch(&stale_key, cx);
                     }
                 });
@@ -280,7 +280,8 @@ impl ViewTree {
             let reveal_key = key.clone();
             window.on_next_frame(move |_, cx| {
                 let _ = weak.update(cx, |this, cx| {
-                    let height_to_come = infers && this.inferred_stale(&reveal_key);
+                    let height_to_come =
+                        infers && this.is_to_be_summed_again(&reveal_key, cx.motion_clock());
                     if !height_to_come {
                         this.reveal_in_list(&reveal_key, cx);
                     }
@@ -433,6 +434,7 @@ struct Inferred {
     height: gpui_kit::Pixels,
     rows: usize,
     epoch: u64,
+    summed: std::time::Duration,
 }
 
 impl ViewTree {
@@ -450,8 +452,10 @@ impl ViewTree {
         let width = list.state.viewport_bounds().size.width;
         let count = list.item_count;
         let held = list.inferred;
-        let epoch = self.inferred_epoch;
-        let stands = held.filter(|held| held.width == width && held.epoch == epoch);
+        let (epoch, now) = (self.inferred_epoch, window.draw_clock());
+        let is_laid_as_then = |held: &Inferred| held.width == width && held.epoch == epoch;
+        let went_on = |held: &Inferred| self.motions.a_height_went_on_since(held.summed, now);
+        let stands = held.filter(|held| is_laid_as_then(held) && !went_on(held));
         let (mut height, held_rows) = stands.map_or((px(0.), 0), |held| (held.height, held.rows));
         let mut rows = held_rows;
         if width > px(0.) {
@@ -485,6 +489,7 @@ impl ViewTree {
                 height,
                 rows,
                 epoch,
+                summed: now,
             });
         }
         height
@@ -533,6 +538,12 @@ impl ViewTree {
             list.inferred
                 .is_none_or(|held| held.width != width || held.epoch != self.inferred_epoch)
         })
+    }
+
+    fn is_to_be_summed_again(&self, key: &AuthoredPath, now: std::time::Duration) -> bool {
+        let held = self.variable_lists.get(key).and_then(|list| list.inferred);
+        let went_on = |held: Inferred| self.motions.a_height_went_on_since(held.summed, now);
+        self.inferred_stale(key) || held.is_some_and(went_on)
     }
 
     /// Every list of a tree none came before.

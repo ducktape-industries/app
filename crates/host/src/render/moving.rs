@@ -325,6 +325,29 @@ struct Shifted<E> {
     gives_way_to: Option<(AuthoredPath, Places)>,
 }
 
+impl<E> Shifted<E> {
+    fn still(child: E) -> Self {
+        Self {
+            child: Some(child),
+            laid: None,
+            posed: None,
+            by: [0.; 2],
+            turn: UNTURNED,
+            round: None,
+            slides: None,
+            at: Point::default(),
+            place: None,
+            line: false,
+            over: None,
+            ends: None,
+            fold: None,
+            scrolled: ([0.; 2], UNTURNED),
+            within: None,
+            gives_way_to: None,
+        }
+    }
+}
+
 /// A laid out element drawn off its place, in what holds it or over the whole window.
 struct Posed {
     drawn: AnyElement,
@@ -1037,6 +1060,10 @@ impl Moving {
         (self.drawn_before || is_busy) && joins
     }
 
+    pub(super) fn a_height_went_on_since(&self, then: Duration, now: Duration) -> bool {
+        self.folds.went_on_since(then, now)
+    }
+
     pub(super) fn pane_mark(&self, tree: WeakEntity<ViewTree>) -> AnyElement {
         let (pane, ground) = (self.pane.clone(), self.ground.clone());
         mark(move |bounds, window, cx| {
@@ -1396,6 +1423,35 @@ impl ViewTree {
         Round::of(look, to, &repeat.pose, now, reach(&repeat.timing.curve))
     }
 
+    fn fold(
+        &self,
+        motion: &wire::Motion,
+        identified: bool,
+        enters: bool,
+    ) -> Option<super::folding::Fold> {
+        let timing = motion.height.clone().filter(|_| identified)?;
+        let (motions, path) = (&self.motions, &self.authored_path);
+        let folds = motions.folds.clone();
+        let mut fold = super::folding::Fold::new(path.clone(), folds, timing);
+        fold.opens = motion.enter.is_some() && enters;
+        fold.empty = motions.empty.contains(path);
+        fold.closes = (motions.formers.get(path)).map(|former| former.closing());
+        Some(fold)
+    }
+
+    fn measured_fold(
+        &self,
+        motion: &wire::Motion,
+        identified: bool,
+        is_busy: bool,
+    ) -> Option<super::folding::Fold> {
+        let path = &self.authored_path;
+        let enters = (self.motions).enters(&self.tree, motion, path, identified, is_busy);
+        let mut fold = self.fold(motion, identified, enters)?;
+        fold.is_first_drawn = !(self.was_drawn(path) || self.places.is_drawn(path));
+        Some(fold)
+    }
+
     pub(super) fn moving<E: IntoElement + Styled + 'static>(
         &mut self,
         element: E,
@@ -1405,11 +1461,17 @@ impl ViewTree {
         look: &Arc<StyleRefinement>,
         round: Option<Round>,
     ) -> AnyElement {
-        let measured = self.lowering == Lowering::Measured;
-        let motion = interactivity.motion.as_deref();
-        let Some(motion) = motion.filter(|_| !measured) else {
+        let Some(motion) = interactivity.motion.as_deref() else {
             return element.into_any_element();
         };
+        if self.lowering == Lowering::Measured {
+            let fold = self.measured_fold(motion, identified, interactivity.aria.busy);
+            let measured = Shifted {
+                fold,
+                ..Shifted::still(element)
+            };
+            return measured.into_any_element();
+        }
         let mut element = element;
         if self.motions.draws_ghosts {
             element.style().visibility = Some(Visibility::Hidden);
@@ -1480,36 +1542,21 @@ impl ViewTree {
         });
         self.owned().slides |= place.as_ref().is_some_and(|place| place.slides.is_some());
         let over_its_fold = self.motions.over_its_fold.take();
-        let fold = motion.height.clone().filter(|_| identified).map(|timing| {
-            let motions = &self.motions;
-            let folds = motions.folds.clone();
-            let mut fold = super::folding::Fold::new(path.clone(), folds, timing);
-            fold.opens = motion.enter.is_some() && enters;
-            fold.empty = motions.empty.contains(&path);
-            fold.closes = (motions.formers.get(&path)).map(|former| former.closing());
+        let mut fold = self.fold(motion, identified, enters);
+        if let Some(fold) = &mut fold {
             fold.over = over_its_fold;
-            fold
-        });
+        }
         if let Some(round) = &round {
             ease_into(element.style(), &round.from, &round.to, round.t);
         }
         let shifted = Shifted {
-            child: Some(element),
-            laid: None,
-            posed: None,
-            by: [0.; 2],
-            turn: UNTURNED,
             round,
-            slides: None,
-            at: Point::default(),
             place,
             line: moves.is_some_and(|moves| moves.line),
             over: (moves.filter(|moves| moves.above)).map(|_| self.mask()),
-            ends: None,
             fold,
             scrolled,
-            within: None,
-            gives_way_to: None,
+            ..Shifted::still(element)
         };
         if plays_on {
             return shifted.into_any_element();
@@ -1720,22 +1767,9 @@ impl ViewTree {
         let to = ghost.to.clone();
         let leaves = &ghost.leaves;
         let shifted = Shifted {
-            child: Some(frame),
-            laid: None,
-            posed: None,
-            by: [0.; 2],
-            turn: UNTURNED,
-            round: None,
-            slides: None,
-            at: Point::default(),
-            place: None,
-            line: false,
-            over: None,
-            ends: None,
-            fold: None,
-            scrolled: ([0.; 2], UNTURNED),
             within: leaves.within,
             gives_way_to: to.map(|to| (to, self.motions.places.clone())),
+            ..Shifted::still(frame)
         };
         let swing = Swing {
             from: Arc::new(StyleRefinement::default()),
@@ -2254,7 +2288,7 @@ impl<E: IntoElement + Styled + 'static> Element for Shifted<E> {
         let Some(fold) = self.fold.as_mut().filter(|_| folds) else {
             return (layout, ());
         };
-        let frame = fold.holds(layout, window, cx);
+        let frame = fold.holds(layout, window);
         let over = fold.over.as_mut();
         let over = over.map(|over| over.request_layout(window, cx));
         let held = std::iter::once(layout).chain(over);
@@ -2282,7 +2316,7 @@ impl<E: IntoElement + Styled + 'static> Element for Shifted<E> {
             px(self.by[0] + scrolled[0] + round[0]),
             px(self.by[1] + scrolled[1] + round[1]),
         );
-        let folded = (self.fold.as_mut()).and_then(|fold| fold.cut(bounds, window, cx));
+        let folded = (self.fold.as_mut()).and_then(|fold| fold.cut(bounds, window));
         let (drawn_in, is_brought) = self.drawn_in(bounds, window, cx);
         let (grown, middle) = match self.line {
             true => line_in(bounds.size, drawn_in),

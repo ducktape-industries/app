@@ -1,9 +1,10 @@
-//! A frame (`wire::Node::Embed`): the seat its tree's seat holds for it, drawn in its box and told
-//! the body it lays out in and whether it shows; its view, or how far that has come, or why it
-//! stopped (`Seated`), or a card where no view opens its link.
+//! A frame (`wire::Node::Embed`): the seat its tree's seat holds for it, told its box and whether it shows;
+//! its view, or how far that has come, or why it stopped (`Seated`); or a card where no view opens its link.
+//! What a page frames goes with it as it moves beside another.
 use super::*;
 use crate::runtime::{Framed, Standin, Stop};
 use gpui_kit::prelude::FluentBuilder as _;
+use std::collections::HashSet;
 use std::rc::{Rc, Weak};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -24,7 +25,24 @@ pub(super) struct Frames {
     drawn: HashMap<AuthoredPath, Weak<Drawn>>,
     focus: HashMap<AuthoredPath, FocusHandle>,
     seated: HashMap<AuthoredPath, Entity<crate::session::Derived<Seated>>>,
+    of_the_page: Option<AuthoredPath>,
+    lent: Option<Lent>,
     _seats: Vec<Subscription>,
+}
+
+/// The frames the page beside the one on top draws, by their paths in the tree that lends them: a
+/// seat is drawn in one tree at a time, and that tree alone says where it stands and whether it shows.
+struct Lent {
+    to: Entity<ViewTree>,
+    around_the_page: AuthoredPath,
+    frames: HashSet<AuthoredPath>,
+    _placed: Subscription,
+}
+
+impl Lent {
+    fn in_the_page(&self, path: &AuthoredPath) -> AuthoredPath {
+        path[self.around_the_page.len()..].to_vec()
+    }
 }
 
 /// What a frame draws of its seat: its view's tree and whether that fills the frame, the load it
@@ -41,8 +59,23 @@ struct Seated {
 pub(super) struct Drawn;
 
 impl Frames {
+    pub(super) fn of_the_page(page: AuthoredPath) -> Self {
+        Self {
+            of_the_page: Some(page),
+            ..Default::default()
+        }
+    }
+
+    fn is_lent(&self, path: &AuthoredPath) -> bool {
+        (self.lent.as_ref()).is_some_and(|lent| lent.frames.contains(path))
+    }
+
     fn is_drawn(&self, path: &AuthoredPath) -> bool {
         (self.drawn.get(path)).is_some_and(|drawn| drawn.strong_count() > 0)
+    }
+
+    fn is_left_unseen(&self, path: &AuthoredPath) -> bool {
+        !self.is_drawn(path) & !self.is_lent(path)
     }
 }
 
@@ -96,6 +129,107 @@ impl ViewTree {
         frames.seated = seated;
         frames.shown = shown;
         self.touch_all(&moved, cx);
+        let moves_a_lent_one = moved.iter().any(|path| self.frames.is_lent(path));
+        if moves_a_lent_one {
+            self.hand_the_lent_ones_on(cx);
+        }
+    }
+
+    pub(super) fn frames_go_with_the_page_beside(&mut self, cx: &mut Context<Self>) {
+        let beside = self.page_beside(cx).map(|(page, _)| page);
+        let holds_them = self.frames.lent.as_ref().map(|lent| &lent.to);
+        if holds_them == beside.as_ref() {
+            return;
+        }
+        let lent = beside.map(|page| self.lends_its_frames(page, cx));
+        let was = std::mem::replace(&mut self.frames.lent, lent);
+        self.hand_the_lent_ones_on(cx);
+        if let Some(was) = &was {
+            was.to
+                .update(cx, |page, cx| page.set_frames(HashMap::new(), cx));
+        }
+        let paths = |lent: Option<&Lent>| lent.map(|lent| lent.frames.clone()).unwrap_or_default();
+        let (was, now) = (paths(was.as_ref()), paths(self.frames.lent.as_ref()));
+        let moved: Vec<AuthoredPath> = was.symmetric_difference(&now).cloned().collect();
+        self.touch_all(&moved, cx);
+    }
+
+    fn lends_its_frames(&self, to: Entity<ViewTree>, cx: &mut Context<Self>) -> Lent {
+        let page = to.read(cx).frames.of_the_page.clone();
+        let on_top = self.page.as_ref().map(|(path, _)| path);
+        let stands_in = |path: &AuthoredPath, page: Option<&AuthoredPath>| {
+            page.is_some_and(|page| path.starts_with(page))
+        };
+        let goes = |path: &AuthoredPath| stands_in(path, page.as_ref()) & !stands_in(path, on_top);
+        let frames: HashSet<AuthoredPath> = (self.frames.shown.keys())
+            .filter(|path| goes(path))
+            .cloned()
+            .collect();
+        let mut around_the_page = page.unwrap_or_default();
+        around_the_page.pop();
+        let placed = cx.subscribe(&to, |tree, _, placed: &FramePlaced, cx| {
+            tree.lent_frame_placed(placed, cx)
+        });
+        Lent {
+            to,
+            around_the_page,
+            frames,
+            _placed: placed,
+        }
+    }
+
+    fn hand_the_lent_ones_on(&self, cx: &mut Context<Self>) {
+        let Some(lent) = &self.frames.lent else {
+            return;
+        };
+        let framed: Vec<(AuthoredPath, Framed)> = (lent.frames.iter())
+            .filter_map(|path| Some((lent.in_the_page(path), self.frames.shown.get(path)?.clone())))
+            .collect();
+        let focus: Vec<(AuthoredPath, FocusHandle)> = (lent.frames.iter())
+            .filter_map(|path| Some((lent.in_the_page(path), self.frames.focus.get(path)?.clone())))
+            .collect();
+        lent.to.update(cx, |page, cx| {
+            let mut shown = page.frames.shown.clone();
+            shown.extend(framed);
+            page.set_frames(shown, cx);
+            page.frames.focus.extend(focus);
+        });
+    }
+
+    fn lent_frame_placed(&mut self, placed: &FramePlaced, cx: &mut Context<Self>) {
+        let Some(lent) = &self.frames.lent else {
+            return;
+        };
+        let path = [lent.around_the_page.as_slice(), placed.path.as_slice()].concat();
+        if self.frames.shown.contains_key(&path) {
+            self.frame_placed(path, placed.body, placed.visible, cx);
+        }
+    }
+
+    fn frame_placed(
+        &mut self,
+        path: AuthoredPath,
+        body: (f32, f32),
+        visible: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let told = (self.frames.told).insert(path.clone(), (body, visible));
+        if told != Some((body, visible)) {
+            cx.emit(FramePlaced {
+                path,
+                body,
+                visible,
+            });
+        }
+    }
+
+    pub(super) fn a_page_beside_holds_no_keys(&self, window: &mut Window, cx: &mut App) {
+        let is_beside = self.frames.of_the_page.is_some();
+        let mut held = self.frames.focus.values();
+        let holds_the_keys = is_beside && held.any(|focus| focus.contains_focused(window, cx));
+        if holds_the_keys {
+            window.blur(cx);
+        }
     }
 
     /// Each node that frames a program, by its path.
@@ -124,16 +258,11 @@ impl ViewTree {
 
     fn frames_left_unseen(&mut self, cx: &mut Context<Self>) {
         let unseen: Vec<(AuthoredPath, (f32, f32))> = (self.frames.told.iter())
-            .filter(|(path, (_, visible))| *visible && !self.frames.is_drawn(path))
+            .filter(|(path, (_, visible))| *visible && self.frames.is_left_unseen(path))
             .map(|(path, (body, _))| (path.clone(), *body))
             .collect();
         for (path, body) in unseen {
-            self.frames.told.insert(path.clone(), (body, false));
-            cx.emit(FramePlaced {
-                path,
-                body,
-                visible: false,
-            });
+            self.frame_placed(path, body, false, cx);
         }
     }
 
@@ -176,6 +305,12 @@ impl ViewTree {
             in_its_page(&mut style);
         }
         let cap = style.max_size.height;
+        if self.frames.is_lent(&path) {
+            return div()
+                .id(native_id(id))
+                .refine_style(&style)
+                .into_any_element();
+        }
         let seat = match self.frames.shown.get(&path).cloned() {
             Some(Framed::Seated(seat)) => seat,
             Some(Framed::Asleep) => {
@@ -315,14 +450,7 @@ impl ViewTree {
                 };
                 let body = (f32::from(bounds.size.width), f32::from(height));
                 let _ = weak.update(cx, |this, cx| {
-                    let told = (this.frames.told).insert(path.clone(), (body, visible));
-                    if told != Some((body, visible)) {
-                        cx.emit(FramePlaced {
-                            path,
-                            body,
-                            visible,
-                        });
-                    }
+                    this.frame_placed(path.clone(), body, visible, cx)
                 });
             },
             |_, _, _, _| {},

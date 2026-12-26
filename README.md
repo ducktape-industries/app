@@ -37,7 +37,9 @@ its reach and scrollbar are the sum of every row's real height, and no frame
 lays out more than its view and one view ahead: opening, resizing or zooming a
 long page never lays the whole page out at once. A new width or zoom measures
 every row again the same way, each counting at its last height until its turn,
-and a row that changes is measured again alone. Holding a window of rows (a room's history), it asks the view for a
+and a row that changes is measured again alone. A list drawn as tall as its rows
+is as tall as each frame has them, also while one of them eases open or shut.
+Holding a window of rows (a room's history), it asks the view for a
 row it lacks, and scrolls as far as the rows it has measured reach.
 
 ## Debug information

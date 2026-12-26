@@ -80,6 +80,16 @@ impl Pane {
             .unwrap();
     }
 
+    fn turns_as_a_frame_comes(&mut self, root: wire::Node) {
+        a_frame_later(&self.native);
+        self.native.update(|window, cx| {
+            window.simulate_next_frame(cx);
+            let tree = window.root::<ViewTree>().flatten().expect("a tree");
+            tree.update(cx, |tree, cx| tree.replace(root, &[], cx));
+        });
+        self.native.update(crate::render::draw_frame);
+    }
+
     fn card_at(&mut self) -> f32 {
         let (_, [_, y]) = drawn_card(&mut self.native);
         y
@@ -449,6 +459,153 @@ fn a_row_that_closes_leaves_no_room_in_a_list_as_tall_as_its_rows(
     later(&mut pane.native);
     frames(&mut pane.native, 2);
     assert_eq!(pane.card_at(), 0.);
+}
+
+fn a_frame_later(native: &gpui_kit::VisualTestContext) {
+    let a_frame = std::time::Duration::from_micros(8334);
+    native.executor().advance_clock(a_frame);
+}
+
+fn frames_it_asks_for(native: &mut gpui_kit::VisualTestContext, count: usize) {
+    for _ in 0..count {
+        a_frame_later(native);
+        native.update(|window, cx| {
+            window.simulate_next_frame(cx);
+        });
+        native.run_until_parked();
+        native.update(crate::render::draw_frame);
+    }
+}
+
+#[gpui_kit::test]
+fn a_list_as_tall_as_its_rows_goes_with_one_that_opens_or_closes(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    goes_with_a_row_that_waits(0, cx);
+}
+
+#[gpui_kit::test]
+fn a_list_as_tall_as_its_rows_sets_out_with_one_that_waited(cx: &mut gpui_kit::TestAppContext) {
+    goes_with_a_row_that_waits(100, cx);
+}
+
+fn stands_on(pane: &mut Pane, foot: &str, row: &str) -> f32 {
+    pane.native.update(|window, _| {
+        let of = |key: &str| window.find(crate::render::view_id(key)).bounds();
+        let (row, foot) = (of(row), of(foot));
+        let apart = f32::from(foot.top() - row.bottom());
+        assert!(
+            apart.abs() < 0.1,
+            "{apart} between a list's last row and what stands under it"
+        );
+        f32::from(foot.top())
+    })
+}
+
+fn boxed(id: &str, tall: f32, children: impl IntoIterator<Item = wire::Node>) -> wire::Node {
+    let mut look = div().w_full().h(px(tall)).flex_none();
+    container_with_style(id, look.style().clone(), children)
+}
+
+fn list_over_a_foot(within: &[&str], held: Option<f32>) -> wire::Node {
+    let rows = [row_that_opens(held)]
+        .into_iter()
+        .chain(rows_of_thirty(0..1));
+    let look = div().w_full().flex_none();
+    let mut list = talk_of(rows.collect(), wire::ListSizingBehavior::Infer, look);
+    if let wire::Node::List { path, .. } = &mut list {
+        path.splice(1..1, within.iter().map(|id| named_id(id)));
+    }
+    let foot = still("foot", div().w_full().h(px(10.)));
+    boxed("box", 190., [list, foot])
+}
+
+#[gpui_kit::test]
+fn a_list_as_tall_as_its_rows_goes_with_them_whatever_is_drawn_before_it(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    for at in 0..=6 {
+        let talk = |held: Option<f32>| {
+            let beside = |nth: usize| {
+                let eases = folds_after(0, held.map(|_| 20.));
+                boxed(&format!("beside-{nth}"), 20., [eases])
+            };
+            let mut boxes: Vec<_> = (0..6).map(beside).collect();
+            boxes.insert(at, list_over_a_foot(&["box"], held));
+            container("root", boxes)
+        };
+        let ends = |pane: &mut Pane| stands_on(pane, "foot", "row-0") - 20. * at as f32;
+        let mut pane = Pane::of(talk(None), cx);
+        assert_eq!(ends(&mut pane), 70.);
+        for (held, to) in [(Some(60.), 130.), (None, 70.)] {
+            pane.turns(talk(held), cx);
+            pane.native.update(crate::render::draw_frame);
+            for _ in 0..30 {
+                frames_it_asks_for(&mut pane.native, 1);
+                ends(&mut pane);
+            }
+            assert_eq!(ends(&mut pane), to);
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn a_list_as_tall_as_its_rows_put_away_as_one_eases_ends_with_them_when_it_is_back(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let page = |is_away: bool, held: Option<f32>| {
+        let look = div().w_full().flex_none();
+        let mut look = match is_away {
+            true => look.hidden(),
+            false => look,
+        };
+        let list = list_over_a_foot(&["page", "box"], held);
+        let page = container_with_style("page", look.style().clone(), [list]);
+        container("root", [page])
+    };
+    let ends = |pane: &mut Pane| stands_on(pane, "foot", "row-0");
+    for away in [0, 6, 40] {
+        let mut pane = Pane::of(page(false, None), cx);
+        for (is_away, frames) in [(false, 6), (true, away), (false, 0)] {
+            pane.turns_as_a_frame_comes(page(is_away, Some(80.)));
+            frames_it_asks_for(&mut pane.native, frames);
+        }
+        ends(&mut pane);
+        for _ in 0..30 {
+            frames_it_asks_for(&mut pane.native, 1);
+            ends(&mut pane);
+        }
+        assert_eq!(ends(&mut pane), 150.);
+    }
+}
+
+fn goes_with_a_row_that_waits(delay_ms: u32, cx: &mut gpui_kit::TestAppContext) {
+    let talk = |held: Option<f32>| {
+        let rows = [row_that_opens_after(delay_ms, held)]
+            .into_iter()
+            .chain(rows_of_thirty(0..1));
+        let look = div().w_full().flex_none();
+        let list = talk_of(rows.collect(), wire::ListSizingBehavior::Infer, look);
+        let foot = still("foot", div().w_full().h(px(10.)));
+        container("root", [list, foot])
+    };
+    let mut pane = Pane::of(talk(None), cx);
+    let ends = |pane: &mut Pane| stands_on(pane, "foot", "row-0");
+    assert_eq!(ends(&mut pane), 70.);
+    for (held, from, to) in [(Some(120.), 70., 190.), (None, 190., 70.)] {
+        pane.turns(talk(held), cx);
+        pane.native.update(crate::render::draw_frame);
+        assert_eq!(ends(&mut pane), from, "it starts from where it stood");
+        let next = |_| {
+            frames_it_asks_for(&mut pane.native, 1);
+            ends(&mut pane)
+        };
+        let stood: Vec<f32> = (0..40).map(next).collect();
+        let is_on_its_way = |at: &&f32| (80.0..180.).contains(*at);
+        let on_its_way = stood.iter().filter(is_on_its_way).count();
+        assert!(on_its_way > 10, "{stood:?}");
+        assert_eq!(ends(&mut pane), to);
+    }
 }
 
 #[gpui_kit::test]
@@ -872,4 +1029,231 @@ fn a_row_that_comes_back_does_not_spread_the_press_it_left_with(cx: &mut gpui_ki
     frames(&mut pane.native, 2);
     let nowhere: [f32; 0] = [];
     assert_eq!(spreading(&pane, cx), nowhere);
+}
+
+fn row_that_opens(held: Option<f32>) -> wire::Node {
+    row_that_opens_after(0, held)
+}
+
+fn row_that_opens_after(delay_ms: u32, held: Option<f32>) -> wire::Node {
+    container("opens", [card(), folds_after(delay_ms, held)])
+}
+
+fn folds_after(delay_ms: u32, held: Option<f32>) -> wire::Node {
+    let height = wire::Timing {
+        delay_ms,
+        ..timing()
+    };
+    let motion = wire::Motion {
+        height: Some(height),
+        ..Default::default()
+    };
+    let held = held.map(|tall| still("held", div().w(px(80.)).h(px(tall)).bg(green())));
+    moving("folds", div(), motion, held.into_iter().collect())
+}
+
+fn rows_of_thirty(named: std::ops::Range<usize>) -> impl Iterator<Item = wire::Node> {
+    named.map(|at| still(&format!("row-{at}"), div().h(px(30.))))
+}
+
+type Fit = (wire::ListSizingBehavior, gpui_kit::Div);
+
+fn stands(tall: f32) -> Fit {
+    let look = div().w_full().h(px(tall));
+    (wire::ListSizingBehavior::Auto, look)
+}
+
+fn stands_at_most(tall: f32) -> Fit {
+    let look = div().w_full().max_h(px(tall));
+    (wire::ListSizingBehavior::Infer, look)
+}
+
+fn resting_at_its_end(
+    rows: Vec<wire::Node>,
+    (sizing, look): Fit,
+    sent_at: u64,
+    told: Vec<wire::ListCommand>,
+) -> wire::Node {
+    let mut list = talk_of(rows, sizing, look);
+    if let wire::Node::List {
+        alignment,
+        following_tail,
+        revision,
+        commands,
+        ..
+    } = &mut list
+    {
+        *alignment = wire::ListAlignment::Bottom;
+        *following_tail = true;
+        *revision = sent_at;
+        *commands = told;
+    }
+    container("root", [list])
+}
+
+fn follows_its_tail(pane: &mut Pane) -> bool {
+    pane.window
+        .read_with(&pane.native, |tree, _| {
+            let list = tree.variable_lists.values().next().expect("the list");
+            list.state.is_following_tail()
+        })
+        .unwrap()
+}
+
+#[gpui_kit::test]
+fn what_opens_in_a_list_paused_at_its_end_stands_still_and_grows_down(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let talk = |held: Option<f32>, sent_at: u64, told: Vec<wire::ListCommand>| {
+        let rows = rows_of_thirty(0..6)
+            .chain([row_that_opens(held)])
+            .chain(rows_of_thirty(6..9));
+        resting_at_its_end(rows.collect(), stands(200.), sent_at, told)
+    };
+    let mut pane = Pane::of(talk(None, 0, Vec::new()), cx);
+    assert_eq!(pane.card_at(), 70.);
+    assert!(follows_its_tail(&mut pane));
+
+    let pause = vec![wire::ListCommand::PauseFollowingTail];
+    pane.turns(talk(Some(50.), 1, pause.clone()), cx);
+    for _ in 0..20 {
+        frames(&mut pane.native, 1);
+        assert_eq!(pane.card_at(), 70., "it stands where it was pressed");
+    }
+    later(&mut pane.native);
+    assert_eq!(pane.card_at(), 70.);
+    assert!(
+        !follows_its_tail(&mut pane),
+        "what stood under it is under the view"
+    );
+
+    pane.turns(talk(None, 1, pause.clone()), cx);
+    later(&mut pane.native);
+    frames(&mut pane.native, 2);
+    assert_eq!(pane.card_at(), 70.);
+    assert!(
+        follows_its_tail(&mut pane),
+        "shut, it is at its end and follows it again"
+    );
+
+    pane.turns(talk(Some(50.), 1, pause), cx);
+    later(&mut pane.native);
+    frames(&mut pane.native, 2);
+    assert_eq!(
+        pane.card_at(),
+        20.,
+        "not told to pause again, it keeps its end"
+    );
+}
+
+#[gpui_kit::test]
+fn a_short_list_paused_at_its_end_fills_its_view_and_no_more(cx: &mut gpui_kit::TestAppContext) {
+    let talk = |held: Option<f32>, sent_at: u64, told: Vec<wire::ListCommand>| {
+        let rows = [row_that_opens(held)]
+            .into_iter()
+            .chain(rows_of_thirty(0..3));
+        resting_at_its_end(rows.collect(), stands(200.), sent_at, told)
+    };
+    let mut pane = Pane::of(talk(None, 0, Vec::new()), cx);
+    assert_eq!(pane.card_at(), 70.);
+    let pause = vec![wire::ListCommand::PauseFollowingTail];
+    pane.turns(talk(Some(100.), 1, pause), cx);
+    later(&mut pane.native);
+    frames(&mut pane.native, 2);
+    assert_eq!(pane.card_at(), 0.);
+}
+
+#[gpui_kit::test]
+fn a_list_as_tall_as_its_rows_paused_at_its_end_grows_down_past_its_cap(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let talk = |held: Option<f32>, sent_at: u64, told: Vec<wire::ListCommand>| {
+        let rows = [row_that_opens(held)]
+            .into_iter()
+            .chain(rows_of_thirty(0..3));
+        resting_at_its_end(rows.collect(), stands_at_most(200.), sent_at, told)
+    };
+    let mut pane = Pane::of(talk(None, 0, Vec::new()), cx);
+    frames(&mut pane.native, 2);
+    assert_eq!(pane.card_at(), 0.);
+    let pause = vec![wire::ListCommand::PauseFollowingTail];
+    pane.turns(talk(Some(100.), 1, pause), cx);
+    for _ in 0..20 {
+        frames(&mut pane.native, 1);
+        assert_eq!(pane.card_at(), 0., "its title never leaves by the top");
+    }
+    later(&mut pane.native);
+    frames(&mut pane.native, 2);
+    assert_eq!(pane.card_at(), 0.);
+    assert!(!follows_its_tail(&mut pane), "the last row is past the cap");
+}
+
+#[gpui_kit::test]
+fn a_short_list_paused_at_its_end_keeps_it_as_its_view_gets_shorter(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let talk = |(held, count): (Option<f32>, usize),
+                tall: f32,
+                sent_at: u64,
+                told: Vec<wire::ListCommand>| {
+        let rows = [row_that_opens(held)]
+            .into_iter()
+            .chain(rows_of_thirty(0..count));
+        resting_at_its_end(rows.collect(), stands(tall), sent_at, told)
+    };
+    let mut pane = Pane::of(talk((None, 3), 200., 0, Vec::new()), cx);
+    let pause = vec![wire::ListCommand::PauseFollowingTail];
+    pane.turns(talk((Some(40.), 3), 200., 1, pause.clone()), cx);
+    later(&mut pane.native);
+    frames(&mut pane.native, 2);
+    assert_eq!(pane.card_at(), 30.);
+
+    pane.turns(talk((Some(40.), 3), 165., 1, pause), cx);
+    frames(&mut pane.native, 2);
+    assert_eq!(pane.card_at(), -5., "the last row is in sight");
+    assert!(follows_its_tail(&mut pane));
+
+    let comes = wire::ListCommand::Splice {
+        start: 4,
+        end: 4,
+        count: 1,
+    };
+    pane.turns(talk((Some(40.), 4), 165., 2, vec![comes]), cx);
+    frames(&mut pane.native, 2);
+    assert_eq!(pane.card_at(), -35., "and so is the one that came");
+}
+
+#[gpui_kit::test]
+fn a_list_paused_at_its_end_goes_on_to_a_row_that_comes(cx: &mut gpui_kit::TestAppContext) {
+    let talk = |count: usize, sent_at: u64, told: Vec<wire::ListCommand>| {
+        let rows = rows_of_thirty(0..count).chain([row_that_opens(None)]);
+        resting_at_its_end(rows.collect(), stands(200.), sent_at, told)
+    };
+    let mut pane = Pane::of(talk(9, 0, Vec::new()), cx);
+    assert_eq!(pane.card_at(), 160.);
+    let pause = vec![wire::ListCommand::PauseFollowingTail];
+    pane.turns(talk(9, 1, pause), cx);
+    frames(&mut pane.native, 2);
+    assert_eq!(pane.card_at(), 160.);
+    assert!(follows_its_tail(&mut pane), "nothing in it grew");
+    let comes = wire::ListCommand::Splice {
+        start: 10,
+        end: 10,
+        count: 1,
+    };
+    let wire::Node::Container(mut root) = talk(9, 2, vec![comes]) else {
+        unreachable!("a container")
+    };
+    if let wire::Node::List {
+        children,
+        item_count,
+        ..
+    } = &mut root.children[0]
+    {
+        children.extend(rows_of_thirty(9..10));
+        *item_count += 1;
+    }
+    pane.turns(wire::Node::Container(root), cx);
+    frames(&mut pane.native, 2);
+    assert_eq!(pane.card_at(), 130., "the row that came is in sight");
 }
