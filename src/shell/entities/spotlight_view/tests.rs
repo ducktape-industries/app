@@ -156,6 +156,7 @@ fn numbered(rows: Vec<SpotRow>, desk: &Desk) -> Vec<SpotlightRow> {
     let source = Source {
         in_front: false,
         searching: false,
+        earlier: false,
         missed: false,
         sections: vec![section],
     };

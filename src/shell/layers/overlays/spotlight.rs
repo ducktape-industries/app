@@ -39,8 +39,8 @@ fn a_row_shows_over_the_footer(card_tall: f32) -> bool {
     card_tall >= 2. * CARD_EDGE + FIELD + 2. * LIST_EDGE + 2. * ROW
 }
 
-/// Enter pressed in Search: the picked row runs once the list for `text` is drawn, in a window of
-/// its own where `another` asks for one.
+/// Enter pressed in Search: the picked row runs once the list for `text` is drawn, the first one only
+/// where `text` found it, in a window of its own where `another` asks for one.
 pub(super) struct Enter {
     text: String,
     another: bool,
@@ -459,6 +459,7 @@ impl OverlayLayer {
     }
 
     fn step(&mut self, down: bool, cx: &mut Context<Self>) {
+        self.enters = None;
         let pick = self.spotlight.read(cx).get().pick;
         let Some(laid) = self.spotlight_view.read(cx).laid().cloned() else {
             return;
@@ -480,7 +481,8 @@ impl OverlayLayer {
         let (Some(enter), Some(laid)) = (&self.enters, laid) else {
             return false;
         };
-        laid.text == enter.text
+        let pick = self.spotlight.read(cx).get().pick;
+        (laid.text == enter.text) & laid.has_the_row_enter_runs(pick)
     }
 
     /// Enter's row runs only where the person could see it: the view may have put it out of sight.

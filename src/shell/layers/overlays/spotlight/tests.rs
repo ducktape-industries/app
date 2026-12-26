@@ -5,7 +5,13 @@ use crate::shell::layers::WindowRoot;
 use crate::shell::layers::tests::{open_now, show};
 use crate::shell::panes_tests::{console, settle};
 use crate::shell::screens_tests::told::{told, word};
-use gpui_kit::{Bounds, Entity, TestAppContext, VisualTestContext, accesskit, point, px, size};
+use ducktape_host::backend::search::{Bodies, Found as Body};
+use gpui_kit::{
+    Bounds, Entity, Task, TestAppContext, VisualTestContext, accesskit, point, px, size,
+};
+
+/// The network that answers in a test of what is typed.
+const ON: &str = "spotlight-typed";
 
 fn searching(cx: &mut TestAppContext) -> (Entities, Entity<WindowRoot>, VisualTestContext) {
     let (app, _, root, mut native) = console(cx);
@@ -17,6 +23,13 @@ fn searching(cx: &mut TestAppContext) -> (Entities, Entity<WindowRoot>, VisualTe
 fn layer(root: &Entity<WindowRoot>, native: &VisualTestContext) -> Entity<OverlayLayer> {
     root.read_with(native, |root, _| {
         root.overlay_layer.clone().expect("its dialogs")
+    })
+}
+
+fn ran_last(app: &Entities, native: &VisualTestContext) -> Option<String> {
+    app.prefs.read_with(native, |prefs, _| {
+        let ran = prefs.get().spotlight_recent.rows.first();
+        ran.map(|row| row.key.clone())
     })
 }
 
@@ -35,11 +48,150 @@ fn enter_runs_the_first_row_of_what_was_typed_and_never_one_of_the_list_before_i
         assert!(!layer.lists_what_enter_waits_for(cx), "not laid out yet");
     });
     settle(&mut native);
-    let ran = app.prefs.read_with(&native, |prefs, _| {
-        let ran = prefs.get().spotlight_recent.rows.first();
-        ran.map(|row| row.key.clone())
-    });
-    assert_eq!(ran, Some(Spot::Settings.key()));
+    assert_eq!(ran_last(&app, &native), Some(Spot::Settings.key()));
+}
+
+/// Search open on a network that answers only when the test says so.
+struct Typing {
+    app: Entities,
+    root: Entity<WindowRoot>,
+    layer: Entity<OverlayLayer>,
+    native: VisualTestContext,
+}
+
+impl Typing {
+    fn open(cx: &mut TestAppContext) -> Self {
+        let (app, _, root, mut native) = console(cx);
+        let on_a_network = SessionState {
+            connected: true,
+            chain: ON.into(),
+            ..SessionState::default()
+        };
+        (app.session).update(&mut native, |session, cx| session.seed(on_a_network, cx));
+        show(&root, Some(Overlay::Spotlight), &mut native);
+        settle(&mut native);
+        let layer = layer(&root, &native);
+        Self {
+            app,
+            root,
+            layer,
+            native,
+        }
+    }
+
+    /// Types `text`, and lets the app's own search of it go for one the test answers.
+    fn types(&mut self, text: &str) {
+        let spotlight = (self.layer).read_with(&self.native, |layer, _| layer.spotlight.clone());
+        let typed = text.to_owned();
+        spotlight.update(&mut self.native, |spotlight, cx| {
+            spotlight.set_query(typed.clone(), cx)
+        });
+        let held = vec![(ON.to_owned(), Task::ready(()))];
+        spotlight.update(&mut self.native, |spotlight, cx| {
+            spotlight.searching(typed, held, cx)
+        });
+        settle(&mut self.native);
+    }
+
+    /// The network answers `text` with a message for each of `found`.
+    fn answers(&mut self, text: &str, found: &[&str]) {
+        let message = |said: &&str| Body {
+            title: said.to_string(),
+            meta: String::new(),
+            link: link(said),
+        };
+        let bodies = Bodies {
+            messages: Ok(found.iter().map(message).collect()),
+            pages: Ok(Vec::new()),
+        };
+        let spotlight = (self.layer).read_with(&self.native, |layer, _| layer.spotlight.clone());
+        spotlight.update(&mut self.native, |spotlight, cx| {
+            spotlight.searched(text, ON, bodies, cx)
+        });
+        settle(&mut self.native);
+    }
+
+    fn presses(&mut self, keys: &str) {
+        self.native.simulate_keystrokes(keys);
+        settle(&mut self.native);
+    }
+
+    fn ran(&self) -> Option<String> {
+        ran_last(&self.app, &self.native)
+    }
+
+    fn says(&mut self, line: &str) -> bool {
+        (told(&mut self.native).iter()).any(|node| node.to_string().contains(line))
+    }
+
+    fn is_open(&mut self) -> bool {
+        open_now(&self.root, &mut self.native) == Some(Overlay::Spotlight)
+    }
+}
+
+fn link(said: &str) -> String {
+    format!("duck://{ON}/@acme/chat/general/{said}")
+}
+
+fn enter_waits_for_what_was_typed(earlier: &[&str], cx: &mut TestAppContext) {
+    let mut search = Typing::open(cx);
+    search.types("zebr");
+    search.answers("zebr", earlier);
+    search.types("zebra");
+    search.presses("enter");
+    assert_eq!(search.ran(), None, "nothing answered \"zebra\" yet");
+    assert!(search.is_open());
+    search.answers("zebra", &["stripes"]);
+    assert_eq!(search.ran(), Some(link("stripes")));
+}
+
+#[gpui_kit::test]
+fn enter_never_runs_a_row_only_an_earlier_text_found(cx: &mut TestAppContext) {
+    enter_waits_for_what_was_typed(&["zebrawood"], cx);
+}
+
+#[gpui_kit::test]
+fn enter_waits_where_the_earlier_text_found_nothing(cx: &mut TestAppContext) {
+    enter_waits_for_what_was_typed(&[], cx);
+}
+
+#[gpui_kit::test]
+fn a_row_the_person_walks_to_runs_though_an_earlier_text_found_it(cx: &mut TestAppContext) {
+    let mut search = Typing::open(cx);
+    search.types("zebr");
+    search.answers("zebr", &["zebrawood", "zebrafish"]);
+    search.types("zebra");
+    search.presses("down");
+    assert_eq!(search.ran(), None);
+    search.presses("enter");
+    assert_eq!(search.ran(), Some(link("zebrafish")));
+}
+
+#[gpui_kit::test]
+fn walking_on_lets_an_enter_that_waits_go(cx: &mut TestAppContext) {
+    let mut search = Typing::open(cx);
+    search.types("zebr");
+    search.answers("zebr", &["zebrawood", "zebrafish"]);
+    search.types("zebra");
+    search.presses("enter");
+    search.presses("down");
+    assert_eq!(search.ran(), None, "the row walked to ran by itself");
+    search.answers("zebra", &["stripes"]);
+    assert_eq!(search.ran(), None);
+    assert!(search.is_open());
+}
+
+#[gpui_kit::test]
+fn nothing_matches_is_said_only_of_a_text_that_was_answered(cx: &mut TestAppContext) {
+    let mut search = Typing::open(cx);
+    search.types("zebrax");
+    search.answers("zebrax", &[]);
+    assert!(search.says("Nothing matches “zebrax”"));
+    search.types("zebra");
+    assert!(!search.says("“zebra”"), "nothing answered \"zebra\" yet");
+    assert!(search.says("Nothing matches “zebrax”"), "it went out");
+    search.answers("zebra", &[]);
+    assert!(search.says("Nothing matches “zebra”"));
 }
 
 #[gpui_kit::test]

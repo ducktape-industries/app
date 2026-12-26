@@ -22,7 +22,7 @@ use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, Pixels, Subscription, Task,
 };
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasher as _, RandomState};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -164,7 +164,16 @@ struct Fed {
     number: u64,
     text: String,
     rows: Rc<HashMap<u64, SpotRow>>,
+    out: Out,
     found: Arc<SpotlightFound>,
+}
+
+/// What of a list waits for a network to answer its text: the rows an earlier text found, and whether
+/// any network has yet to.
+#[derive(Clone, Debug, Default)]
+struct Out {
+    earlier: Rc<HashSet<u64>>,
+    any: bool,
 }
 
 /// The list as the view laid it out for `text`: the rows it placed, from the first on, and where
@@ -176,6 +185,7 @@ pub(crate) struct Laid {
     pub(crate) places: Rc<RefCell<HashMap<u64, Bounds<Pixels>>>>,
     at: HashMap<u64, usize>,
     rows: Rc<HashMap<u64, SpotRow>>,
+    out: Out,
 }
 
 impl Laid {
@@ -192,6 +202,17 @@ impl Laid {
     pub(crate) fn picked(&self, pick: Option<u64>) -> Option<u64> {
         let listed = pick.filter(|row| self.at.contains_key(row));
         listed.or_else(|| self.order.first().copied())
+    }
+
+    /// Whether Enter has its row: the one the person went to, or the first once `text` found it, not
+    /// an earlier one. With no row, whether none is still to come.
+    pub(crate) fn has_the_row_enter_runs(&self, pick: Option<u64>) -> bool {
+        let is_theirs = pick.is_some_and(|row| self.at.contains_key(&row));
+        let is_found = match self.order.first() {
+            Some(first) => !self.out.earlier.contains(first),
+            None => !self.out.any,
+        };
+        is_theirs | is_found
     }
 
     /// The row a step from the picked one, which it stays on at either end.
@@ -504,13 +525,18 @@ impl SpotlightView {
             }
         };
         let mut sources = Vec::with_capacity(found.sources.len());
+        let mut earlier = HashSet::new();
         for source in &found.sources {
             let mut sections = Vec::with_capacity(source.sections.len());
             for section in &source.sections {
                 let title = section.title.map(|title| title.said(t).to_string());
+                let rows: Vec<SpotlightRow> = section.rows.iter().map(&mut numbered).collect();
+                if source.earlier & title.is_some() {
+                    earlier.extend(rows.iter().map(|row| row.row));
+                }
                 sections.push(SpotlightSection {
                     title: title.unwrap_or_default(),
-                    rows: section.rows.iter().map(&mut numbered).collect(),
+                    rows,
                 });
             }
             sources.push(SpotlightSource {
@@ -518,6 +544,7 @@ impl SpotlightView {
                 searching: source.searching,
                 missed: source.missed,
                 sections,
+                earlier: source.earlier,
             });
         }
         let text = found.text.clone();
@@ -529,6 +556,10 @@ impl SpotlightView {
             }),
             text,
             rows: Rc::new(rows),
+            out: Out {
+                earlier: Rc::new(earlier),
+                any: (found.sources.iter()).any(|source| source.searching | source.earlier),
+            },
         }
     }
 
@@ -562,6 +593,7 @@ impl SpotlightView {
                 .collect(),
             order,
             rows: fed.rows.clone(),
+            out: fed.out.clone(),
         }));
         self.redraw_rows(cx);
         cx.notify();

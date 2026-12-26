@@ -329,8 +329,9 @@ newest Linux archive of each channel.
   tracks through the node's relay, off consensus, on one QUIC or websocket
   session per connection, `crates/host/src/backend/live.rs`), and the app's own
   (`host.*`, `clock.ticks`, `clipboard.*`, `notify.*`, `store.*`), with
-  `host.random`, `spotlight.found` (what every network found for the text typed in Spotlight, told
-  only to the view that lays it out; ARCHITECTURE.md, What lays Spotlight out), and `voice.open`/
+  `host.random`, `spotlight.found` (what every network found for the text typed in Spotlight, or,
+  marked `earlier` until it answers that text, for the one before it; told only to the view that
+  lays it out; ARCHITECTURE.md, What lays Spotlight out), and `voice.open`/
   `voice.seal`/`voice.accept`/`voice.send`/`voice.mute`/`voice.output` (with feature `call`: a
   WebRTC voice call on the app's one voice I/O, Opus both ways and one text data channel, its
   offer and answer relayed by the view's program; a call that names no device leaves the app's

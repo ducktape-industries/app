@@ -592,10 +592,16 @@ out the next. The view says where each row stands (`Node::SpotlightRow`) and
 draws what stands around them. The rest is the app's: it draws the row over
 all of that, tells a screen reader of it where the view put it, so the rows are
 read in their order, runs it on a person's press, and keeps the field, what a
-row runs and what is typed for an action, none of which the view is told. Enter waits for the list of
-the text typed, then runs the picked row only where the person can see it. An
+row runs and what is typed for an action, none of which the view is told. An
 agent's list (the app gateway) is not the view's: it stands by how well each
 row fits, whatever the person picked.
+
+A network's messages and pages are asked for again at each letter. What it
+answered last stands until it answers the text typed (`Source::earlier`), none
+too, so no row goes and comes back as a person types; an emptied field starts
+over. Enter waits for the list of the text typed and runs the picked row, only
+where the person can see it. The first row, which nobody went to, runs only once
+the text typed found it (`Laid::has_the_row_enter_runs`).
 
 The view is shown what every network found, so nothing it is shown may leave
 it. It is seated on a network of its own that reaches no node (`Seat::apart`).
