@@ -518,7 +518,7 @@ continues to stream framed full blobs.
 
 ### Following a page to its end
 
-A list drawn as tall as its rows asks the page that scrolls it to follow its end. Scrolling up pauses that follow and scrolling back down resumes it. A flowing frame shares the page it stands in; a frame that scrolls by itself has its own. No page offsets cross the wire.
+A list drawn as tall as its rows stands so from the first frame it is in, and asks the page that scrolls it to follow its end. Scrolling up pauses that follow and scrolling back down resumes it. A flowing frame shares the page it stands in; a frame that scrolls by itself has its own. No page offsets cross the wire.
 
 ## Dependency line
 

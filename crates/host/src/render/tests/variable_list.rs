@@ -1811,10 +1811,7 @@ fn a_thread_in_a_room_row_stands_as_tall_as_its_reply(cx: &mut gpui_kit::TestApp
     assert_eq!(row, px(20.) + reply + px(30.));
 }
 
-#[gpui_kit::test]
-fn a_thread_in_a_list_sized_by_its_rows_grows_the_list_around_it(
-    cx: &mut gpui_kit::TestAppContext,
-) {
+fn a_thread_in_a_timeline() -> wire::Node {
     let replies = inferred_list(wrapped_reply(), 2000., "replies");
     let composer = fixed_row(300, 30., 0x808080);
     let thread = div().w_full().flex().flex_col().style().clone();
@@ -1825,7 +1822,87 @@ fn a_thread_in_a_list_sized_by_its_rows_grows_the_list_around_it(
     let timeline = inferred_list(vec![unfolded], 2000., "messages");
     let room = div().size_full().flex().flex_col().style().clone();
     let room = container_with_style("room", room, [timeline]);
-    let (tree, mut native) = opened(filed_where_it_stands(room), 400., cx);
+    filed_where_it_stands(room)
+}
+
+#[gpui_kit::test]
+fn a_list_sized_by_its_rows_is_as_tall_in_its_first_frame_as_it_stays(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    let rooms = [
+        ("one row", inferred(short_rows(1), 400.), px(20.)),
+        (
+            "rows past its cap",
+            inferred(short_rows(30), 400.),
+            px(400.),
+        ),
+        (
+            "a reply that wraps",
+            inferred(wrapped_reply(), 2000.),
+            px(100.),
+        ),
+        (
+            "a thread among its rows",
+            a_thread_in_a_timeline(),
+            px(150.),
+        ),
+    ];
+    for (what, room, at_least) in rooms {
+        let window = cx.open_window(size(px(200.), px(600.)), |_, _| ViewTree::new(room));
+        let tree = window.root(cx).unwrap();
+        let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        let first = stands(&tree, &mut native, "messages").1;
+        assert!(first >= at_least, "{what} opens {first:?} tall");
+        for _ in 0..4 {
+            laid_out(&mut native);
+        }
+        let settled = stands(&tree, &mut native, "messages").1;
+        assert_eq!(first, settled, "{what} does not move what is under it");
+    }
+}
+
+#[gpui_kit::test]
+fn a_list_that_is_given_no_width_is_left_alone_once_that_is_known(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    let rooms = [
+        ("hidden", div().size_full().hidden()),
+        ("no width", div().h_full().w(px(0.)).flex_none()),
+    ];
+    for (what, mut pane) in rooms {
+        let pane = pane.style().clone();
+        for room in [inferred(short_rows(3), 400.), a_thread_in_a_timeline()] {
+            let pane = container_with_style("pane", pane.clone(), [room]);
+            let window = div().size_full().flex().style().clone();
+            let window = container_with_style("window", window, [pane]);
+            let (tree, native) = super::redraw::seated(filed_where_it_stands(window), cx);
+            let frames = (0..20).take_while(|_| {
+                native
+                    .executor()
+                    .advance_clock(std::time::Duration::from_micros(8334));
+                native.run_until_parked();
+                native.simulate_scheduled_frame()
+            });
+            assert!(
+                frames.count() < 20,
+                "{what}: the window never comes to rest"
+            );
+            let is_as_wide_as_nothing = tree.read_with(&native, |tree, _| {
+                let mut lists = tree.variable_lists.values();
+                lists.all(|list| list.state.viewport_bounds().size.width == px(0.))
+            });
+            assert!(is_as_wide_as_nothing, "{what}: no list has a width");
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn a_thread_in_a_list_sized_by_its_rows_grows_the_list_around_it(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let (tree, mut native) = opened(a_thread_in_a_timeline(), 400., cx);
     laid_out(&mut native);
     laid_out(&mut native);
     let (reply, replies) = stands(&tree, &mut native, "replies");

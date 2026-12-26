@@ -235,11 +235,17 @@ impl ViewTree {
                 pixels(own.padding.bottom.as_ref()),
             )
         };
-        if *sizing == wire::ListSizingBehavior::Infer {
+        let infers = *sizing == wire::ListSizingBehavior::Infer;
+        let is_unplaced = state.viewport_bounds().size.width == px(0.);
+        let mut stood = None;
+        if infers {
             let cap = cap(&room, window.rem_size());
             let rows = self.inferred_height(&key, node, cap, window, cx);
             let (above, below) = scroll_inset;
-            room.size.height = Some((rows + above + below).into());
+            match is_unplaced {
+                true => stood = Some(self.rows_stood(node, window, cx)),
+                false => room.size.height = Some((rows + above + below).into()),
+            }
             let weak = cx.entity().downgrade();
             let stale_key = key.clone();
             window.on_next_frame(move |_, cx| {
@@ -272,7 +278,6 @@ impl ViewTree {
         if list.reveal.is_some() {
             let weak = cx.entity().downgrade();
             let reveal_key = key.clone();
-            let infers = *sizing == wire::ListSizingBehavior::Infer;
             window.on_next_frame(move |_, cx| {
                 let _ = weak.update(cx, |this, cx| {
                     let height_to_come = infers && this.inferred_stale(&reveal_key);
@@ -289,7 +294,17 @@ impl ViewTree {
         native.style().padding = std::mem::take(&mut around.padding);
         let mut host = div();
         *host.style() = around;
-        let host = host.id(scope.clone()).child(native.size_full());
+        let host = host.id(scope.clone());
+        let host = match stood {
+            None => host.child(native.size_full()),
+            Some(rows) => {
+                let mut room = div().w_full();
+                room.style().padding = native.style().padding.clone();
+                host.relative()
+                    .child(room.child(rows))
+                    .child(native.absolute().inset_0().size_full())
+            }
+        };
         let host = self.view_aria(host, node, interactivity, window, cx);
         let rows = super::reached::Rows {
             list: state.clone(),
@@ -354,6 +369,63 @@ enum Reveal {
     Item(usize),
 }
 
+/// The rows of a list no frame has placed yet, laid one under another and never drawn: a list as
+/// tall as its rows takes its height from them, at the width its first frame gives it.
+struct RowsStood(Vec<AnyElement>);
+
+impl Element for RowsStood {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn moves_along(&self) -> bool {
+        true
+    }
+
+    fn request_layout(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        let rows = self.0.iter_mut();
+        let rows: Vec<_> = rows.map(|row| row.request_layout(window, cx)).collect();
+        let column = window.request_layout(gpui_kit::Style::default(), rows, cx);
+        (column, ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: gpui_kit::Bounds<gpui_kit::Pixels>,
+        _request_layout: &mut (),
+        _window: &mut Window,
+        _cx: &mut App,
+    ) {
+    }
+
+    fn paint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: gpui_kit::Bounds<gpui_kit::Pixels>,
+        _request_layout: &mut (),
+        _prepaint: &mut (),
+        _window: &mut Window,
+        _cx: &mut App,
+    ) {
+    }
+}
+
 /// How tall the first `rows` rows of a list stand together at `width`.
 #[derive(Clone, Copy)]
 struct Inferred {
@@ -384,7 +456,6 @@ impl ViewTree {
         let mut rows = held_rows;
         if width > px(0.) {
             let (level, listed) = (self.rows_level(), self.listed());
-            let measured = super::boundary::Lowering::Measured;
             let space = gpui_kit::size(
                 gpui_kit::AvailableSpace::Definite(width),
                 gpui_kit::AvailableSpace::MinContent,
@@ -396,12 +467,8 @@ impl ViewTree {
                 rows = index + 1;
                 height += match row(node, index) {
                     Some(row) => {
-                        let mut element = self.drawn_in(&listed, |this| {
-                            this.next_row = Some((index + 1, count));
-                            this.lowering(measured, |this| {
-                                this.in_row(&level, index, |this| this.node(row, window, cx))
-                            })
-                        });
+                        let mut element =
+                            self.measured_row(&listed, &level, row, (index, count), window, cx);
                         element.layout_as_root(space, window, cx).height
                     }
                     None => unsent_row(),
@@ -421,6 +488,43 @@ impl ViewTree {
             });
         }
         height
+    }
+
+    fn measured_row(
+        &mut self,
+        listed: &super::copies::Listed,
+        level: &std::rc::Rc<super::boundary::Level>,
+        row: &wire::Node,
+        (index, count): (usize, usize),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        self.drawn_in(listed, |this| {
+            this.next_row = Some((index + 1, count));
+            this.lowering(super::boundary::Lowering::Measured, |this| {
+                this.in_row(level, index, |this| this.node(row, window, cx))
+            })
+        })
+    }
+
+    fn rows_stood(
+        &mut self,
+        node: &wire::Node,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> RowsStood {
+        let wire::Node::List { item_count, .. } = node else {
+            unreachable!()
+        };
+        let (level, listed) = (self.rows_level(), self.listed());
+        let sent: Vec<AnyElement> = rows(node)
+            .map(|(index, row)| {
+                self.measured_row(&listed, &level, row, (index, *item_count), window, cx)
+            })
+            .collect();
+        let unsent = unsent_row() * item_count.saturating_sub(sent.len()) as f32;
+        let unsent = div().w_full().h(unsent).into_any_element();
+        RowsStood(sent.into_iter().chain([unsent]).collect())
     }
 
     fn inferred_stale(&self, key: &AuthoredPath) -> bool {
