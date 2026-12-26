@@ -662,7 +662,10 @@ Published sources and the Apache-2.0 license retained.
     what lies around the part and nowhere else (`Window::make_room`).
   - An element's state is recorded with the kept view that used it and nowhere else, also what the view used
     as it was laid out (`end_layout_states`). So it goes with an element that leaves a view drawn alone, and
-    with a view that was laid out and not shown.
+    with a view that was laid out and not shown. It goes as the draw ends, for what is drawn after that part
+    may have the element again, as a list does that loses a row and then gets the room for it. A kept view
+    that left has its state till then and no last drawing, whose records went with the part's
+    (`Window::forget_what_left`): it is drawn anew.
   - A part is drawn with nothing around it on the stack either. A value one element sets for those in
     it goes through `Window::provide` and is read by `Window::provided`, which a part drawn alone still
     finds; a thread-local or a global set while children draw is gone by then.

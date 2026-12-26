@@ -95,6 +95,13 @@ impl<K: Clone + Eq + Hash, V> Numbered<K, V> {
         }
     }
 
+    /// What no record names, kept until the next sweep.
+    pub(crate) fn unnamed(&self) -> Vec<Number> {
+        let is_unnamed =
+            |number: &Number| self.kept.get(*number).is_some_and(|kept| kept.named == 0);
+        self.loose.iter().copied().filter(is_unnamed).collect()
+    }
+
     /// Drops what no record names and nothing else holds.
     pub(crate) fn sweep(&mut self, is_held: impl Fn(&V) -> bool) {
         let (kept, numbers) = (&mut self.kept, &mut self.numbers);

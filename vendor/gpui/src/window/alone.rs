@@ -856,6 +856,18 @@ impl Window {
         self.layout_engine.as_mut().unwrap().end_part();
         GroupHitboxes::forget_reads(cx);
         self.next_frame.clear(&mut self.element_states);
+        self.forget_what_left();
+    }
+
+    /// A view the part holds no longer has no last drawing: its records went with the part's own. What
+    /// is drawn after the part may have it again, in the same draw and with the state it had.
+    fn forget_what_left(&mut self) {
+        for number in self.element_states.unnamed() {
+            if let Some(left) = self.kept_view_at(number) {
+                left.prepainted = None;
+                left.painted = None;
+            }
+        }
     }
 
     fn graft_records(

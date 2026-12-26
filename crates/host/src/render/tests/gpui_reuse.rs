@@ -4,10 +4,10 @@ use crate::perf::draws::told::{drawn, listen};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, AnyView, App, AvailableSpace, Bounds, BoxShadow, Context, DragMoveEvent,
-    DrawnBounds, Entity, FocusHandle, GaveUp, Hsla, MouseButton, MouseDownEvent, Pixels, Point,
-    Role, ScrollHandle, SharedString, Stateful, StyledText, TestAppContext, TextLayout, TextRun,
-    TransformationMatrix, VisualTestContext, Whole, Window, black, blue, canvas, deferred, div,
-    fill, green, point, px, red, size,
+    DrawnBounds, Entity, FocusHandle, GaveUp, Hsla, ListAlignment, ListState, MouseButton,
+    MouseDownEvent, Pixels, Point, Role, ScrollHandle, SharedString, Stateful, StyledText,
+    TestAppContext, TextLayout, TextRun, TransformationMatrix, VisualTestContext, Whole, Window,
+    black, blue, canvas, deferred, div, fill, green, point, px, red, size,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
@@ -3143,6 +3143,72 @@ fn what_leaves_a_view_drawn_alone_leaves_no_state_behind(cx: &mut TestAppContext
     let (rendered, given_up) = rendered_for(&row, [&page, &section], &mut native);
     assert_eq!((rendered, given_up), ([0, 0], Vec::new()));
     is_drawn_as_a_whole_window_is(&mut native);
+}
+
+/// A list keeps to its last row as one comes, while what stands under it takes less room. Drawn alone
+/// the list has its first row no longer, and in the room it then gets it has that one again. Which of
+/// the two is drawn first goes by their numbers.
+#[gpui_kit::test]
+fn a_row_that_leaves_a_list_and_is_back_in_the_same_draw_is_drawn_anew(cx: &mut TestAppContext) {
+    let mut was_drawn_alone = false;
+    for made_between in 0..8 {
+        let pressed = Rc::<Cell<Option<usize>>>::default();
+        let rows: [_; 4] = std::array::from_fn(|nth| {
+            let pressed = pressed.clone();
+            piece(cx, move |_, _| {
+                let pressed = pressed.clone();
+                let row = boxed(50., 20.).id("row").bg(red());
+                row.on_mouse_down(MouseButton::Left, move |_, _, _| pressed.set(Some(nth)))
+            })
+        });
+        let state = ListState::new(3, ListAlignment::Bottom, px(0.));
+        let (held, shown) = (rows.clone(), state.clone());
+        let list = piece(cx, move |_, _| {
+            let held = held.clone();
+            let row = move |nth: usize, _: &mut Window, _: &mut App| {
+                held[nth].clone().retained().into_any_element()
+            };
+            gpui_kit::list(shown.clone(), row).size_full()
+        });
+        let _between: Vec<_> = (0..made_between).map(|_| piece(cx, |_, _| div())).collect();
+        let height = Rc::new(Cell::new(40.));
+        let high = height.clone();
+        let under = piece(cx, move |_, _| boxed(50., high.get()));
+        let held = (list.clone(), under.clone());
+        let page = piece(cx, move |_, _| {
+            let filled = div().flex_1().w_full().min_h_0().style().clone();
+            let list = AnyView::from(held.0.clone()).cached(filled);
+            let page = column().size_full().child(list);
+            page.child(held.1.clone().retained())
+        });
+        let held = page.clone();
+        let root = piece(cx, move |_, _| {
+            div().child(AnyView::from(held.clone()).cached(sized(200., 100.)))
+        });
+        let mut native = open(&root, cx);
+        let before = renders([&root, &list], &native);
+        state.splice(3..3, 1);
+        height.set(20.);
+        change_at_once(&[&list, &under], &mut native);
+        let [root_drawn, list_drawn] = renders([&root, &list], &native);
+        assert_eq!(root_drawn, before[0], "the page is drawn alone");
+        was_drawn_alone |= list_drawn > before[1] + 1;
+        for nth in 0..rows.len() {
+            let at = point(px(5.), px(nth as f32 * 20. + 10.));
+            native.simulate_mouse_down(at, MouseButton::Left, Default::default());
+            native.simulate_mouse_up(at, MouseButton::Left, Default::default());
+            assert_eq!(
+                pressed.take(),
+                Some(nth),
+                "{made_between} made between them"
+            );
+        }
+        is_drawn_as_a_whole_window_is(&mut native);
+    }
+    assert!(
+        was_drawn_alone,
+        "the list was drawn before what is under it"
+    );
 }
 
 /// One that shows a hover, and `N` kept views over all of it that each cover it or not. Answers the
