@@ -284,7 +284,7 @@ newest Linux archive of each channel.
   compiled out of it, stays while a network known here lists the program at that code,
   whatever its size, and goes by itself once none does (`backend/views/unused.rs`): each
   time a node's list is read anew, what that list replaced, what a network this device
-  left had, and grammars the app no longer names. A network that cannot be reached keeps
+  left had, and what was compiled out of a grammar the app no longer carries. A network that cannot be reached keeps
   the code it last listed, and one whose last list this device does not have keeps every
   program it has a folder for.
   A roster that can't be read, where none was kept either, is said once, where its
@@ -738,5 +738,5 @@ are separate observations, and unknown paths differ from no observed path.
 ## License
 
 [Apache-2.0](LICENSE). What others made keeps its own license, beside it: each crate under `vendor/`, the
-typefaces in `assets/fonts` and libopus in `crates/av/opus`. Cisco's
+typefaces in `assets/fonts`, the grammars in `assets/grammars` (`LICENSES.txt`) and libopus in `crates/av/opus`. Cisco's
 OpenH264 is fetched by the app, not held here, under `src/backend/openh264-license.txt`.

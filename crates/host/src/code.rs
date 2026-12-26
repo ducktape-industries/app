@@ -1,26 +1,35 @@
-//! Code colouring: each language's tree-sitter grammar is an import-free module (`grammars/`) the index the app carries
-//! names by blob id (`code/grammars.json`); the connected node serves it once, the cache keeps it by id, the runner keeps it
-//! (`ViewRunner::module`), and its `highlight` export answers a text's spans by capture name.
+//! Code colouring: each language's tree-sitter grammar is an import-free module the app carries packed (`grammars/`,
+//! `assets/grammars`), so no network and no cleanup of one can take a language's colours away. The index
+//! (`code/grammars.json`) says which grammar reads a language, by its names, and its module's sha256; the shell hands a
+//! packed file over (`OsServices::grammar`), it is unpacked against `shared`, the runner keeps its module
+//! (`ViewRunner::module`), and the module's `highlight` export answers a text's spans by capture name.
 #[cfg(feature = "ui")]
 pub mod palette;
 
-use crate::backend::RpcClient;
-use crate::backend::blobs::{self, Fetch};
-use crate::contract::{KeptModule, Unanswered};
+mod packed;
+pub(crate) use packed::packed;
+
+use crate::backend::blobs;
+use crate::contract::{Code, KeptModule, Unanswered};
+use futures::FutureExt as _;
+use futures::channel::oneshot;
+use futures::future::Shared;
 use sha2::Digest as _;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+use std::io::{Read as _, Write as _};
 use std::ops::Range;
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
-use tokio::sync::OnceCell;
+use std::sync::{Arc, OnceLock};
+
+const SHARED: &str = "shared";
 
 /// What reading a text's spans came to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Read {
     /// Its spans.
     Spans(Arc<[Span]>),
-    /// No grammar reads its language, the network holds no module for it, or the module fails: it is drawn plain.
+    /// No grammar reads its language, or its module fails: it is drawn plain.
     Plain,
-    /// The runner failed: nothing is known yet, and the next draw asks again.
+    /// The grammar's file did not come, or the runner failed: nothing is known yet, and the next draw asks again.
     Unread,
 }
 
@@ -33,120 +42,164 @@ pub struct Span {
 
 #[derive(serde::Deserialize)]
 struct Index {
-    languages: Vec<Grammar>,
+    languages: Vec<Indexed>,
 }
 
 #[derive(serde::Deserialize)]
-struct Grammar {
+struct Indexed {
     language: String,
     names: Vec<String>,
     module: String,
 }
 
-fn index() -> &'static HashMap<String, abi::BlobId> {
-    static INDEX: OnceLock<HashMap<String, abi::BlobId>> = OnceLock::new();
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Grammar {
+    language: Arc<str>,
+    module: [u8; 32],
+}
+
+fn index() -> &'static HashMap<String, Grammar> {
+    static INDEX: OnceLock<HashMap<String, Grammar>> = OnceLock::new();
     INDEX.get_or_init(|| read_index(include_str!("code/grammars.json")))
 }
 
-pub(crate) fn modules() -> impl Iterator<Item = abi::BlobId> {
-    index().values().copied()
+/// The sha256 of each module the app carries, which is what the runner keeps its code by.
+pub(crate) fn modules() -> impl Iterator<Item = [u8; 32]> {
+    index().values().map(|grammar| grammar.module)
 }
 
-fn read_index(json: &str) -> HashMap<String, abi::BlobId> {
+fn read_index(json: &str) -> HashMap<String, Grammar> {
     let index: Index = serde_json::from_str(json).expect("the grammar index the app carries");
     let mut named = HashMap::new();
-    for grammar in index.languages {
-        let digest = noded_client::hex::hex_decode(&grammar.module)
+    for indexed in index.languages {
+        let module = noded_client::hex::hex_decode(&indexed.module)
             .ok()
-            .and_then(|digest| <[u8; 32]>::try_from(digest).ok())
-            .expect("a grammar's module is named by its sha256 blob id");
-        for name in std::iter::once(grammar.language).chain(grammar.names) {
+            .and_then(|digest| digest.try_into().ok())
+            .expect("a grammar's module is named by its sha256");
+        let grammar = Grammar {
+            language: indexed.language.as_str().into(),
+            module,
+        };
+        for name in std::iter::once(indexed.language).chain(indexed.names) {
             named
                 .entry(name.to_lowercase())
-                .or_insert(abi::BlobId::Sha256(digest));
+                .or_insert_with(|| grammar.clone());
         }
     }
     named
 }
 
-fn named(index: &HashMap<String, abi::BlobId>, language: &str) -> Option<abi::BlobId> {
+/// The grammar that reads `language`: a fence's name, a file's name or its extension.
+fn named<'a>(index: &'a HashMap<String, Grammar>, language: &str) -> Option<&'a Grammar> {
     let language = language.trim().to_lowercase();
     let file = language.rsplit('/').next().unwrap_or_default();
     let extension = file.rsplit_once('.').map(|(_, extension)| extension);
     [Some(language.as_str()), Some(file), extension]
         .into_iter()
         .flatten()
-        .find_map(|name| index.get(name).copied())
+        .find_map(|name| index.get(name))
 }
 
-/// The module of the grammar that reads `language`: a fence's name, a file's name or its extension.
-pub fn grammar(language: &str) -> Option<abi::BlobId> {
-    named(index(), language)
+type Made = Result<Arc<dyn KeptModule>, Read>;
+type Making = Shared<oneshot::Receiver<Made>>;
+
+rt::process_wide!(
+    fn kept() -> BTreeMap<[u8; 32], Making> = BTreeMap::new();
+);
+
+fn making(module: [u8; 32], prepare: rt::Fut<'static, Made>) -> Making {
+    let (tell, made) = oneshot::channel();
+    rt::task::spawn(async move {
+        let made = prepare.await;
+        if matches!(made, Err(Read::Unread)) {
+            kept(|kept| kept.remove(&module));
+        }
+        let _ = tell.send(made);
+    });
+    made.shared()
 }
 
-type Kept = Arc<OnceCell<Arc<dyn KeptModule>>>;
-
-fn kept() -> &'static Mutex<HashMap<abi::BlobId, Kept>> {
-    static KEPT: OnceLock<Mutex<HashMap<abi::BlobId, Kept>>> = OnceLock::new();
-    KEPT.get_or_init(Mutex::default)
+async fn made(module: [u8; 32], prepare: impl FnOnce() -> rt::Fut<'static, Made>) -> Made {
+    let making = kept(|kept| {
+        (kept.entry(module))
+            .or_insert_with(|| making(module, prepare()))
+            .clone()
+    });
+    making.await.unwrap_or(Err(Read::Unread))
 }
 
-async fn made<F: Future<Output = Result<blobs::Blob, Fetch>>>(
-    id: abi::BlobId,
-    fetch: impl FnOnce() -> F,
-) -> Result<Result<Arc<dyn KeptModule>, Read>, Fetch> {
-    let held = kept()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .entry(id)
-        .or_default()
-        .clone();
-    held.get_or_try_init(|| async {
-        let blob = match fetch().await {
-            Ok(blob) => blob,
-            Err(unreached @ Fetch::Unreachable(_)) => return Err(Err(unreached)),
-            Err(_) => return Err(Ok(Read::Plain)),
-        };
-        let hash: [u8; 32] = sha2::Sha256::digest(&*blob).into();
-        crate::backend::views::app_prepares(&id, &hash);
-        let module = crate::contract::runner().module(hash, blob.code()).await;
-        module.map_err(|unanswered| Ok(undrawn(unanswered)))
-    })
-    .await
-    .cloned()
-    .map_or_else(|unmade| unmade.map(Err), |module| Ok(Ok(module)))
+async fn prepared(grammar: Grammar) -> Made {
+    let Grammar { language, module } = grammar;
+    let os = crate::contract::os();
+    let files = futures::future::try_join(os.grammar(SHARED), os.grammar(&language));
+    let (shared, packed) =
+        (files.await).map_err(|error| uncoloured(&language, Read::Unread, error))?;
+    let unpacked = rt::task::blocking(move || Unpacked::of(&module, &shared, &packed)).await;
+    let unpacked = unpacked
+        .map_err(|lost| uncoloured(&language, Read::Unread, lost))?
+        .map_err(|error| uncoloured(&language, Read::Plain, error))?;
+    let kept = crate::contract::runner().module(module, unpacked.code());
+    (kept.await).map_err(|unanswered| undrawn(&language, unanswered))
 }
 
-/// `text`'s spans in `language`, read by its grammar's module from the network `client` reaches: refused only where no
-/// node answered.
-pub async fn spans(client: Option<RpcClient>, language: &str, text: &str) -> Result<Read, Fetch> {
-    let Some(id) = grammar(language) else {
-        return Ok(Read::Plain);
-    };
-    let fetched = || async {
-        let client = client.ok_or_else(|| Fetch::Unreachable(noded_client::words::no_node()))?;
-        blobs::kept_bytes(&client, &id).await.map(|(blob, _)| blob)
-    };
-    match made(id, fetched).await? {
-        Ok(module) => Ok(read(&*module, text).await),
-        Err(read) => Ok(read),
+struct Unpacked {
+    module: Vec<u8>,
+    file: Option<tempfile::NamedTempFile>,
+}
+
+impl Unpacked {
+    fn of(module: &[u8; 32], shared: &[u8], packed: &[u8]) -> std::io::Result<Self> {
+        let shared = zstd::decode_all(shared)?;
+        let mut unpacked = Vec::new();
+        zstd::Decoder::with_dictionary(packed, &shared)?.read_to_end(&mut unpacked)?;
+        let hash: [u8; 32] = sha2::Sha256::digest(&unpacked).into();
+        if hash != *module {
+            let why = "the file unpacks to another module than the index names";
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, why));
+        }
+        let file = blobs::landing(&blobs::kept_path(&abi::BlobId::Sha256(hash)))
+            .and_then(|mut file| file.write_all(&unpacked).map(|()| file));
+        Ok(Self {
+            module: unpacked,
+            file: file.ok(),
+        })
     }
-}
 
-fn undrawn(unanswered: Unanswered) -> Read {
-    match unanswered {
-        Unanswered::Module => Read::Plain,
-        Unanswered::Runner(words) => {
-            tracing::warn!(target: "ducktape::app", reason = "grammar_unread", words, "the view runner read no grammar");
-            Read::Unread
+    fn code(&self) -> Code<'_> {
+        Code {
+            bytes: &self.module,
+            file: self.file.as_ref().map(|file| (file.path(), 0)),
         }
     }
 }
 
-async fn read(module: &dyn KeptModule, text: &str) -> Read {
+/// `text`'s spans in `language`, read by the module of its grammar.
+pub async fn spans(language: &str, text: &str) -> Read {
+    let Some(grammar) = named(index(), language) else {
+        return Read::Plain;
+    };
+    match made(grammar.module, || Box::pin(prepared(grammar.clone()))).await {
+        Ok(module) => read(&grammar.language, &*module, text).await,
+        Err(read) => read,
+    }
+}
+
+fn uncoloured(language: &str, read: Read, why: impl std::fmt::Display) -> Read {
+    tracing::warn!(target: "ducktape::app", reason = "code_uncoloured", language, %why, ?read);
+    read
+}
+
+fn undrawn(language: &str, unanswered: Unanswered) -> Read {
+    match unanswered {
+        Unanswered::Module => uncoloured(language, Read::Plain, "its grammar's module failed"),
+        Unanswered::Runner(words) => uncoloured(language, Read::Unread, words),
+    }
+}
+
+async fn read(language: &str, module: &dyn KeptModule, text: &str) -> Read {
     match module.call("highlight", text.as_bytes().to_vec()).await {
         Ok(answer) => decoded(&answer, text).map_or(Read::Plain, Read::Spans),
-        Err(unanswered) => undrawn(unanswered),
+        Err(unanswered) => undrawn(language, unanswered),
     }
 }
 
@@ -210,7 +263,7 @@ mod tests {
                 crate::contract::runner().module([end; 32], crate::contract::Code::of(&code)),
             )
             .expect("an import-free module is kept");
-            futures::executor::block_on(read(&*module, text))
+            futures::executor::block_on(read("rust", &*module, text))
         };
         let keyword = Span {
             range: 0..2,
@@ -228,42 +281,87 @@ mod tests {
         assert_eq!(spans_of(1, "é"), Read::Plain, "a span inside a character");
     }
 
+    fn asked(module: [u8; 32], prepare: impl FnOnce() -> rt::Fut<'static, Made>) -> Made {
+        futures::executor::block_on(made(module, prepare))
+    }
+
     #[test]
-    fn only_a_module_made_is_kept_and_a_network_without_it_asks_again() {
-        let id = abi::BlobId::Sha256([0x5e; 32]);
-        let ask = |fetched: Result<Vec<u8>, Fetch>| {
-            futures::executor::block_on(made(id, || async move { fetched.map(blobs::Blob::from) }))
+    fn a_module_not_read_yet_is_asked_for_again_and_one_that_failed_is_not() {
+        let answering =
+            |read: Read| || Box::pin(async move { Err(read) }) as rt::Fut<'static, Made>;
+        let module = [0x5e; 32];
+        assert_eq!(
+            asked(module, answering(Read::Unread)).err(),
+            Some(Read::Unread)
+        );
+        assert_eq!(
+            asked(module, answering(Read::Plain)).err(),
+            Some(Read::Plain)
+        );
+        let kept = asked(module, || unreachable!("what a module came to is kept"));
+        assert_eq!(kept.err(), Some(Read::Plain));
+    }
+
+    #[test]
+    fn a_module_on_its_way_comes_for_the_next_ask_when_the_first_is_dropped() {
+        let (come, coming) = oneshot::channel();
+        let module = [0x5f; 32];
+        let mut first = Box::pin(made(module, || {
+            Box::pin(async move { Err(coming.await.expect("told")) })
+        }));
+        assert!(futures::FutureExt::now_or_never(&mut first).is_none());
+        drop(first);
+        come.send(Read::Plain)
+            .expect("the module is still being made");
+        let next = asked(module, || unreachable!("one making is joined"));
+        assert_eq!(next.err(), Some(Read::Plain));
+    }
+
+    #[test]
+    fn every_grammar_the_index_names_is_carried_and_a_runner_takes_it() {
+        let shared = packed(SHARED).expect("the shared file is carried");
+        let grammars: BTreeMap<_, _> = (index().values())
+            .map(|grammar| (grammar.language.clone(), grammar.module))
+            .collect();
+        for (language, module) in grammars {
+            let packed = packed(&language).unwrap_or_else(|| panic!("{language} is carried"));
+            let unpacked = Unpacked::of(&module, shared, packed)
+                .unwrap_or_else(|error| panic!("{language}: {error}"));
+            view_meter::accepts(&unpacked.module)
+                .unwrap_or_else(|refused| panic!("{language}: {refused}"));
+        }
+        assert!(
+            Unpacked::of(&[0; 32], shared, packed("rust").expect("carried")).is_err(),
+            "another module than the index names"
+        );
+    }
+
+    #[test]
+    fn rust_is_coloured_with_no_network_and_nothing_kept() {
+        let Read::Spans(spans) = futures::executor::block_on(spans("src/main.rs", "fn main() {}"))
+        else {
+            panic!("rust was not read");
         };
-        assert!(matches!(ask(Err(Fetch::NotHeld)), Ok(Err(Read::Plain))));
-        assert!(matches!(
-            ask(Err(Fetch::Unreachable(noded_client::words::own("down")))),
-            Err(Fetch::Unreachable(_))
-        ));
-        assert!(matches!(
-            ask(Ok(b"not wasm".to_vec())),
-            Ok(Err(Read::Plain))
-        ));
-        let made_once = ask(Ok(grammar_ending_at(2))).expect("a node answered");
-        let first = made_once.expect("made once the bytes are there");
-        let held = ask(Err(Fetch::NotHeld)).expect("nothing is asked of a node");
-        let again = held.expect("a module made is kept");
-        assert!(Arc::ptr_eq(&first, &again));
+        let keyword = spans
+            .iter()
+            .find(|span| span.range == (0..2))
+            .expect("`fn` is captured");
+        assert!(keyword.capture.starts_with("keyword"), "{keyword:?}");
     }
 
     #[test]
     fn a_language_is_named_by_its_name_its_file_or_its_extension() {
         let index = read_index(&format!(
-            r#"{{"kind":"grammar","languages":[{{"language":"rust","names":["rs"],"module":"{}"}}]}}"#,
+            r#"{{"languages":[{{"language":"rust","names":["rs"],"module":"{}"}}]}}"#,
             "ab".repeat(32)
         ));
-        let rust = Some(abi::BlobId::Sha256([0xab; 32]));
+        let rust = Grammar {
+            language: "rust".into(),
+            module: [0xab; 32],
+        };
         for language in ["rust", "Rust", " rs ", "src/main.rs", "main.RS"] {
-            assert_eq!(named(&index, language), rust, "{language}");
+            assert_eq!(named(&index, language), Some(&rust), "{language}");
         }
         assert_eq!(named(&index, "notes.txt"), None);
-        assert!(
-            grammar("rust").is_some(),
-            "the index the app carries names rust"
-        );
     }
 }

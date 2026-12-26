@@ -85,7 +85,7 @@ pub(super) fn answer(
 
 type Spans = futures::future::BoxFuture<'static, crate::code::Read>;
 
-/// What a view's tree colours its code through: the texts the view opened, and a text's spans read on the network.
+/// What a view's tree colours its code through: the texts the view opened, and a text's spans.
 #[derive(Clone)]
 pub struct CodeReader {
     sources: Sources,
@@ -93,16 +93,12 @@ pub struct CodeReader {
 }
 
 impl CodeReader {
-    pub fn on(network: &Arc<super::Network>, sources: Sources) -> Self {
-        let on = super::roster::On::of(network);
+    pub fn new(sources: Sources) -> Self {
         Self {
             sources,
-            spans: Arc::new(move |language, text| {
-                let on = on.clone();
+            spans: Arc::new(|language, text| {
                 let read = super::pictures::answered(async move {
-                    on.asked(|client| crate::code::spans(client, &language, &text))
-                        .await
-                        .map_err(|fetch| fetch.said())
+                    Ok(crate::code::spans(&language, &text).await)
                 });
                 Box::pin(async move { read.await.unwrap_or(crate::code::Read::Unread) })
             }),
@@ -132,22 +128,6 @@ impl CodeReader {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_grammar_no_node_answered_for_is_read_off_the_next_node_the_app_is_on() {
-        use crate::runtime::roster::{asked, hanging_up};
-        let network = super::super::Network::new();
-        let seat = crate::backend::KeySeats::default().of("code#1", "code");
-        let (gone, gone_asked) = hanging_up();
-        rt::task::handle().block_on(async { network.take(&gone, &seat, false) });
-        let reading =
-            CodeReader::on(&network, Sources::default()).spans("rust".into(), "fn".into());
-        asked(&gone_asked, "the node it is on");
-        let (next, next_asked) = hanging_up();
-        rt::task::handle().block_on(async { network.take(&next, &seat, false) });
-        asked(&next_asked, "the node it moved to");
-        drop(reading);
-    }
 
     #[test]
     fn an_opened_text_is_kept_by_its_handle_until_it_closes() {

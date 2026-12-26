@@ -78,7 +78,6 @@ dependencies = [
  "arborium-markdown",
  "arborium-matlab",
  "arborium-meson",
- "arborium-nginx",
  "arborium-ninja",
  "arborium-nix",
  "arborium-objc",
@@ -816,17 +815,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "arborium-nginx"
-version = "2.18.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c976de7ecd45a27e20c572423a4604edc4fbede7b3a48a8b3fb28d42d8011701"
-dependencies = [
- "arborium-sysroot",
- "cc",
- "tree-sitter-language",
-]
-
-[[package]]
 name = "arborium-ninja"
 version = "2.18.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1469,6 +1457,7 @@ name = "grammar"
 version = "0.1.0"
 dependencies = [
  "arborium",
+ "tree-sitter-nginx",
 ]
 
 [[package]]
@@ -1529,6 +1518,16 @@ name = "tree-sitter-language"
 version = "0.1.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d0af592be68c579aa78a16846bd19422978c3c52e438523d45ff5d1bff1f9d4a"
+
+[[package]]
+name = "tree-sitter-nginx"
+version = "1.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ad358057b6fa3bd3acaab22ab1c866d4746a2417d9f70b7e91cc7cc8732a5716"
+dependencies = [
+ "cc",
+ "tree-sitter-language",
+]
 
 [[package]]
 name = "windows-link"

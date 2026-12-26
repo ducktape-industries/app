@@ -1,6 +1,7 @@
 //! What of the networks' code stays on this device: what each network known here listed last, and beside that what the one just read listed before.
 //! A program's folder in its network's section cache names the code a runner prepared out of it, so what the runner keeps goes with the last folder naming it.
 //! A network whose last list this device does not have keeps every program it has a folder for, and what a network that was left had goes only by a known network's list.
+//! The modules the app itself carries (`crate::code`) keep what a runner prepared out of them.
 //! What is kept is looked up before what is in use, so code that comes meanwhile is never let go.
 use super::BlobId;
 use super::components::Components;
@@ -14,10 +15,10 @@ const PREPARED: &str = "prepared";
 const SECTIONS: &str = "sections";
 const MODULES: &str = "modules";
 
-/// What each network held open lists, and the modules the app itself names.
+/// What each network held open lists, and the sha256 of each module the app itself carries.
 pub struct InUse {
     pub open: Vec<(Arc<Components>, Vec<BlobId>)>,
-    pub app: Vec<BlobId>,
+    pub app: Vec<[u8; 32]>,
 }
 
 pub(super) fn root_of(chain: &str, endpoint: &str) -> PathBuf {
@@ -25,10 +26,6 @@ pub(super) fn root_of(chain: &str, endpoint: &str) -> PathBuf {
     let authority = abi::encode(&(chain, endpoint));
     let namespace = abi::hex(&sha2::Sha256::digest(authority));
     kept(SECTIONS).join(namespace)
-}
-
-pub fn app_prepares(module: &BlobId, hash: &[u8; 32]) {
-    name(&folder_in(&kept(MODULES), module), hash);
 }
 
 fn kept(folder: &str) -> PathBuf {
@@ -81,6 +78,12 @@ fn let_go(folders: &[PathBuf], used: &BTreeSet<String>) -> usize {
         .count()
 }
 
+fn let_go_of_grammars_a_network_gave() {
+    let modules = kept(MODULES);
+    blobs::let_go(folders(&modules).iter().map(|folder| name_of(folder)));
+    let _ = std::fs::remove_dir_all(modules);
+}
+
 fn listed_last(root: &Path) -> BTreeSet<String> {
     match super::kept::listed_in(root) {
         Some(listed) => (listed.programs.iter())
@@ -101,7 +104,7 @@ impl Components {
         in_use: impl FnOnce() -> InUse,
         runner: &dyn ViewRunner,
     ) {
-        let (networks, modules) = (folders(&kept(SECTIONS)), folders(&kept(MODULES)));
+        let networks = folders(&kept(SECTIONS));
         let programs: BTreeMap<_, _> = (networks.iter())
             .map(|root| (root.as_path(), folders(root)))
             .collect();
@@ -132,11 +135,12 @@ impl Components {
         }
         roots.extend(open_now.into_iter().map(Path::to_owned));
         let left = let_go(&networks, &roots.iter().map(|root| name_of(root)).collect());
-        let_go(&modules, &app.iter().map(blobs::named).collect());
+        let_go_of_grammars_a_network_gave();
         let blobs = blobs::let_go_of_programs(whole, &used);
-        let named: BTreeSet<_> = (roots.into_iter().chain([kept(MODULES)]))
-            .flat_map(|root| folders(&root))
+        let named: BTreeSet<_> = (roots.iter())
+            .flat_map(|root| folders(root))
             .flat_map(|folder| named_in(&folder))
+            .chain(app)
             .collect();
         let unused: BTreeSet<_> = prepared.difference(&named).copied().collect();
         runner.forget(&unused);

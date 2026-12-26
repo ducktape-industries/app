@@ -10,6 +10,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 arborium = { version = "=2.18.2", default-features = false }
+tree-sitter-nginx = { version = "=1.0.1", optional = true }
 
 [features]
 lang-ada = ["arborium/lang-ada"]
@@ -72,7 +73,7 @@ lang-make = ["arborium/lang-make"]
 lang-markdown = ["arborium/lang-markdown"]
 lang-matlab = ["arborium/lang-matlab"]
 lang-meson = ["arborium/lang-meson"]
-lang-nginx = ["arborium/lang-nginx"]
+lang-nginx = ["dep:tree-sitter-nginx"]
 lang-ninja = ["arborium/lang-ninja"]
 lang-nix = ["arborium/lang-nix"]
 lang-objc = ["arborium/lang-objc"]

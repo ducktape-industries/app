@@ -113,6 +113,8 @@ zeroize.workspace = true
 design.workspace = true
 describe.workspace = true
 sha2.workspace = true
+# the grammars the app carries, unpacked (`code.rs`)
+zstd = { version = "0.13", default-features = false }
 identity.workspace = true
 # feature `passkey` only: a passkey's answer read and checked, and the frame it signs
 # (`backend/passkey.rs`)

@@ -211,19 +211,31 @@ fn a_network_this_device_does_not_know_lets_go_of_its_own_code_alone() {
 }
 
 #[test]
-fn a_module_the_app_names_stays_and_one_it_named_before_goes() {
+fn a_module_the_app_carries_stays_prepared_and_one_it_carried_before_goes() {
     let device = Device::new();
     let here = known("here");
     listed(&here, &[]);
     for seed in [1, 2] {
-        app_prepares(&program(seed), &hash(seed));
         prepared(&device.runner, seed);
     }
     let in_use = || InUse {
         open: Vec::new(),
-        app: vec![program(1)],
+        app: vec![hash(1)],
     };
     here.let_go_of_unused(BTreeSet::new(), in_use, &device.runner);
     assert!(!device.compiled_again(1));
     assert!(device.compiled_again(2));
+}
+
+#[test]
+fn a_grammar_an_older_app_took_from_a_network_goes_with_the_folder_that_names_it() {
+    let device = Device::new();
+    let here = known("here");
+    listed(&here, &[]);
+    let (grammar, picture) = (keeps(&program(1), "grammar"), keeps(&program(2), "picture"));
+    let modules = kept(MODULES);
+    name(&folder_in(&modules, &program(1)), &hash(1));
+    device.reads(&[], &[(&here, &[])]);
+    assert!(!modules.exists() && !grammar.exists());
+    assert!(picture.exists());
 }

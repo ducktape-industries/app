@@ -130,6 +130,15 @@ pub trait OsServices: Send + Sync + 'static {
     fn open_window(&self, _address: &str) -> NewWindow {
         NewWindow::Os
     }
+    /// One packed file of the grammars the app carries (`crate::code`), by its name: held in the app itself, the
+    /// default. A page has them beside its script and asks for each as a language is first drawn.
+    fn grammar(
+        &self,
+        file: &str,
+    ) -> rt::Fut<'static, std::io::Result<std::borrow::Cow<'static, [u8]>>> {
+        let held = crate::code::packed(file).ok_or(std::io::ErrorKind::NotFound.into());
+        Box::pin(std::future::ready(held.map(std::borrow::Cow::Borrowed)))
+    }
     /// The language the shell speaks, for words the OS half says with no window at hand.
     fn speaks(&self, _tongue: Tongue) {}
     /// The language [`speaks`](Self::speaks) handed last, for words the host says off its window.

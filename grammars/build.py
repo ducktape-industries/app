@@ -1,17 +1,23 @@
 #!/usr/bin/env python3
-"""Builds every grammar module and the index the host reads: python3 build.py OUT INDEX KIND.
+"""Builds every grammar module and packs it for the app to carry: python3 build.py [ROOT], this checkout if omitted.
 
 Each `lang-*` feature is built alone for wasm32, as many at once as the machine has cores, each in a
 target dir of its own. One whose link leaves C functions undefined is built again with their `c-*`
-shims (`src/c.rs`); one that still does not link, or that imports anything, is left out, and the run
-says why. The index names each
-module's language, every name and extension that means it, and its blob id as the network frames a
-blob of KIND."""
-import concurrent.futures, hashlib, json, os, queue, re, subprocess, sys
+shims (`src/c.rs`); one that still does not link, or that imports anything, fails the build, which
+says why and writes nothing.
+
+Every module holds the same runtime beside its grammar, so the smallest is packed alone, as
+`shared.zst`, and each is packed against it. Written under ROOT:
+- `assets/grammars/<language>.zst` and `shared.zst`, and `LICENSES.txt`, each grammar's crate, license and source;
+- `crates/host/src/code/grammars.json`: each language, every name and extension that means it, and the
+  sha256 of its module;
+- `crates/host/src/code/packed.rs`: the packed files as the app holds them."""
+import concurrent.futures, hashlib, json, os, queue, re, shutil, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TARGET = "wasm32-unknown-unknown"
 SHIMS = set(re.findall(r"^c-([a-z]+) = ", open(os.path.join(HERE, "Cargo.toml")).read(), re.M))
+SHARED = "shared"
 
 
 def leb(data, at):
@@ -58,23 +64,48 @@ def imports(data):
 
 
 def languages():
+    """Each language, and the crate its feature takes its grammar from."""
     text = open(os.path.join(HERE, "Cargo.toml")).read()
-    return re.findall(r"^lang-([a-z0-9_-]+) = ", text, re.M)
+    taken = re.findall(r'^lang-([a-z0-9_-]+) = \["(arborium/lang-|dep:)([a-z0-9_-]+)"\]', text, re.M)
+    return {language: f"arborium-{crate}" if by == "arborium/lang-" else crate for language, by, crate in taken}
 
 
-def build(language, targets):
+def crates():
+    meta = json.loads(subprocess.run(
+        ["cargo", "metadata", "--locked", "--format-version", "1", "--all-features"],
+        cwd=HERE, check=True, capture_output=True).stdout)
+    return {package["name"]: package for package in meta["packages"]}
+
+
+def folder(crate):
+    return os.path.dirname(crate["manifest_path"])
+
+
+def c_flags(listed):
+    """just's scanner refuses to compile without assertions, which zig's cc turns off at -Oz; nginx's crate is not
+    arborium's, so it is told where arborium's C headers are."""
+    return {"just": "-UNDEBUG", "nginx": "-I" + os.path.join(folder(listed["arborium-sysroot"]), "wasm-sysroot")}
+
+
+def neutral_paths():
+    cargo = os.environ.get("CARGO_HOME", os.path.join(os.path.expanduser("~"), ".cargo"))
+    return f"--remap-path-prefix={cargo}=/cargo --remap-path-prefix={HERE}=/grammars"
+
+
+def build(language, flags, targets):
     target = targets.get()
     try:
-        return built_in(language, target)
+        return built_in(language, flags, target)
     finally:
         targets.put(target)
 
 
-def built_in(language, target):
+def built_in(language, flags, target):
     missing = []
     for _ in range(2):
         wanted = ",".join([f"lang-{language}"] + [f"c-{name}" for name in missing])
-        env = dict(os.environ, GRAMMAR=language, CARGO_TARGET_DIR=target)
+        env = dict(os.environ, GRAMMAR=language, CARGO_TARGET_DIR=target, RUSTFLAGS=neutral_paths(),
+                   CFLAGS_wasm32_unknown_unknown=flags)
         done = subprocess.run(
             ["cargo", "build", "-q", "--locked", "--release", "--target", TARGET,
              "--no-default-features", "--features", wanted],
@@ -86,20 +117,33 @@ def built_in(language, target):
         undefined = sorted(set(re.findall(r"undefined symbol: (\S+)", done.stderr)))
         unshimmed = [name for name in undefined if name not in SHIMS]
         if missing or unshimmed or not undefined:
-            return language, None, undefined or done.stderr.strip().splitlines()[-1:]
+            return language, None, undefined or done.stderr.strip().splitlines()[-20:]
         missing = undefined
 
 
-def arborium_sources():
-    meta = json.loads(subprocess.run(
-        ["cargo", "metadata", "--locked", "--format-version", "1"],
-        cwd=HERE, check=True, capture_output=True).stdout)
-    package = next(p for p in meta["packages"] if p["name"] == "arborium")
-    return os.path.dirname(package["manifest_path"])
+def built_modules(listed):
+    base = os.environ.get("CARGO_TARGET_DIR", os.path.join(HERE, "target"))
+    workers = os.cpu_count() or 1
+    targets = queue.Queue()
+    for worker in range(workers):
+        targets.put(os.path.join(base, f"worker-{worker}"))
+    built, failed, flags = {}, [], c_flags(listed)
+    with concurrent.futures.ThreadPoolExecutor(workers) as pool:
+        asked = [pool.submit(build, language, flags.get(language, ""), targets) for language in languages()]
+        for done in concurrent.futures.as_completed(asked):
+            language, module, why = done.result()
+            if module is None:
+                failed.append("\n".join([f"{language} was not built:", *why]))
+                continue
+            built[language] = module
+            print("built", language, len(module), flush=True)
+    if failed:
+        sys.exit("\n".join(failed))
+    return dict(sorted(built.items()))
 
 
-def names(built):
-    src = os.path.join(arborium_sources(), "src")
+def names(built, arborium):
+    src = os.path.join(folder(arborium), "src")
     table = {language: {language} for language in built}
     lib = open(os.path.join(src, "lib.rs")).read()
     detect = lib[lib.index("pub fn detect_language"):]
@@ -111,33 +155,63 @@ def names(built):
     return table
 
 
+def packed(built, out):
+    smallest = min(built, key=lambda language: (len(built[language]), language))
+    zstd = ["zstd", "-q", "-f", "--ultra", "-22"]
+    with tempfile.TemporaryDirectory() as raw:
+        shared = os.path.join(raw, SHARED)
+        open(shared, "wb").write(built[smallest])
+        subprocess.run([*zstd, shared, "-o", os.path.join(out, f"{SHARED}.zst")], check=True)
+        for language, module in built.items():
+            whole, small = os.path.join(raw, language), os.path.join(out, f"{language}.zst")
+            open(whole, "wb").write(module)
+            subprocess.run([*zstd, f"--patch-from={shared}", whole, "-o", small], check=True)
+            print("packed", language, os.path.getsize(small), flush=True)
+    print("packed", sum(os.path.getsize(os.path.join(out, name)) for name in os.listdir(out)), "bytes, against", smallest)
+
+
+def licenses(built, listed):
+    lines = ["Each grammar packed here, the crate it was built from, its license and where its source is.", ""]
+    for language in built:
+        crate = listed[languages()[language]]
+        readme = open(os.path.join(folder(crate), "README.md")).read()
+        upstream = re.search(r"^\| \*\*Repository\*\* \| \[[^]]*\]\(([^)]+)\)", readme, re.M)
+        source = upstream[1] if upstream else crate["repository"]
+        lines.append(f"{language}: {crate['name']} {crate['version']}, {crate['license']}, {source}")
+    return "\n".join(lines) + "\n"
+
+
+def held(files):
+    arms = [f'        "{file}" => include_bytes!("../../../../assets/grammars/{file}.zst"),' for file in files]
+    return "\n".join([
+        "//! Every grammar's packed module as the app holds it, written by grammars/build.py.",
+        "",
+        "pub fn packed(file: &str) -> Option<&'static [u8]> {",
+        "    Some(match file {",
+        *arms,
+        "        _ => return None,",
+        "    })",
+        "}",
+        "",
+    ])
+
+
 def main():
-    out, index_path, kind = sys.argv[1], sys.argv[2], sys.argv[3]
-    os.makedirs(out, exist_ok=True)
-    base = os.environ.get("CARGO_TARGET_DIR", os.path.join(HERE, "target"))
-    workers = os.cpu_count() or 1
-    targets = queue.Queue()
-    for worker in range(workers):
-        targets.put(os.path.join(base, f"worker-{worker}"))
-    built, left_out = {}, {}
-    with concurrent.futures.ThreadPoolExecutor(workers) as pool:
-        asked = [pool.submit(build, language, targets) for language in languages()]
-        for done in concurrent.futures.as_completed(asked):
-            language, module, why = done.result()
-            if module is None:
-                left_out[language] = why
-                print("left out", language, *why, flush=True)
-                continue
-            open(os.path.join(out, f"{language}.wasm"), "wb").write(module)
-            framed = f"{kind} {len(module)}\0".encode() + module
-            built[language] = hashlib.sha256(framed).hexdigest()
-            print(language, len(module), built[language], flush=True)
-    table = names(built)
-    index = {"kind": kind, "languages": [
-        {"language": language, "names": sorted(table[language]), "module": blob}
-        for language, blob in sorted(built.items())]}
-    open(index_path, "w").write(json.dumps(index, indent=1) + "\n")
-    print(f"built {len(built)}, left out {len(left_out)}", flush=True)
+    root = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.dirname(HERE)
+    listed = crates()
+    built = built_modules(listed)
+    assets, code = os.path.join(root, "assets/grammars"), os.path.join(root, "crates/host/src/code")
+    shutil.rmtree(assets, ignore_errors=True)
+    for folder in (assets, code):
+        os.makedirs(folder, exist_ok=True)
+    packed(built, assets)
+    open(os.path.join(assets, "LICENSES.txt"), "w").write(licenses(built, listed))
+    table = names(built, listed["arborium"])
+    index = {"languages": [
+        {"language": language, "names": sorted(table[language]), "module": hashlib.sha256(module).hexdigest()}
+        for language, module in built.items()]}
+    open(os.path.join(code, "grammars.json"), "w").write(json.dumps(index, indent=1) + "\n")
+    open(os.path.join(code, "packed.rs"), "w").write(held([*built, SHARED]))
 
 
 main()

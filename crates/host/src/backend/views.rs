@@ -26,7 +26,7 @@ mod kept;
 mod unused;
 pub use components::{Component, Components, Lifted};
 pub use kept::Kept;
-pub use unused::{InUse, app_prepares};
+pub use unused::InUse;
 
 use abi::BlobId;
 

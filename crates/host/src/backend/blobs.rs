@@ -166,7 +166,6 @@ enum Arrived {
 }
 
 async fn arrived(blobs: &mut noded_client::BlobsStream, code: &BlobId) -> Result<Arrived, Fetch> {
-    use std::io::Write as _;
     match blobs.next_blob().await.map_err(fetch_error)? {
         Some(true) => {}
         Some(false) => return Ok(Arrived::Failed(Fetch::NotHeld)),
@@ -177,68 +176,44 @@ async fn arrived(blobs: &mut noded_client::BlobsStream, code: &BlobId) -> Result
         }
     }
     let path = kept_path(code);
-    let landing = landing_beside(&path);
-    let (file, unkept) = match opened(&path, &landing).await {
-        Ok(file) => (Some(file), None),
-        Err(error) => {
-            tracing::warn!(
-                target: "ducktape::app",
-                reason = "blob_unkept",
-                %error,
-                "the store could not keep a blob; it is read whole from the node"
-            );
-            (None, Some(error))
-        }
-    };
+    let mut landing = opened(&path).await;
+    let mut whole = landing.is_err().then(Vec::new);
+    if let Err(error) = &landing {
+        tracing::warn!(
+            target: "ducktape::app",
+            reason = "blob_unkept",
+            %error,
+            "the store could not keep a blob; it is read whole from the node"
+        );
+    }
     let mut hasher = blob::Hasher::new(code.kind());
-    let (mut whole, mut unwritten) = (Vec::new(), None);
-    loop {
-        let piece = match blobs.piece().await {
-            Ok(Some(piece)) => piece,
-            Ok(None) => break,
-            Err(error) => {
-                let _ = remove_landing(&landing).await;
-                return Err(fetch_error(error));
-            }
-        };
+    while let Some(piece) = blobs.piece().await.map_err(fetch_error)? {
         hasher.update(&piece);
-        if file.is_none() {
+        if let Some(whole) = &mut whole {
             whole.extend_from_slice(&piece);
-            continue;
         }
-        let Some(file) = file.clone().filter(|_| unwritten.is_none()) else {
-            continue;
+        landing = match landing {
+            Ok(so_far) => written(so_far, piece).await,
+            unkept => unkept,
         };
-        let written = rt::task::blocking(move || (&*file).write_all(&piece)).await;
-        if let Err(error) = written
-            .map_err(std::io::Error::other)
-            .and_then(|wrote| wrote)
-        {
-            unwritten = Some(error);
-        }
     }
-    let matched = match hasher.finish() {
-        Ok(landed) if landed == *code => None,
-        Ok(_) => Some(Fetch::Corrupt),
-        Err(_) => Some(Fetch::Collision(*code)),
+    match hasher.finish() {
+        Ok(landed) if landed == *code => {}
+        Ok(_) => return Ok(Arrived::Failed(Fetch::Corrupt)),
+        Err(_) => return Ok(Arrived::Failed(Fetch::Collision(*code))),
+    }
+    let kept = match landing {
+        Ok(landing) => landed(landing, &path).await,
+        Err(error) => Err(error),
     };
-    let failed = matched.or_else(|| {
-        unwritten.map(|error| Fetch::Unreadable(format!("the blob was not kept: {error}")))
-    });
-    if let Some(failure) = failed {
-        let _ = remove_landing(&landing).await;
-        return Ok(Arrived::Failed(failure));
-    }
-    if let Some(error) = unkept {
-        return Ok(Arrived::Unkept(whole, error));
-    }
-    if let Err(error) = landed(&landing, &path).await {
-        let _ = remove_landing(&landing).await;
-        return Ok(Arrived::Failed(Fetch::Unreadable(format!(
-            "the blob was not kept: {error}"
-        ))));
-    }
-    Ok(Arrived::Kept(path))
+    Ok(match (kept, whole) {
+        (Ok(()), _) => Arrived::Kept(path),
+        (Err(error), Some(whole)) => Arrived::Unkept(whole, error),
+        (Err(error), None) => {
+            let why = format!("the blob was not kept: {error}");
+            Arrived::Failed(Fetch::Unreadable(why))
+        }
+    })
 }
 
 /// A blob, or a part of it, as this process holds it: the
@@ -487,42 +462,36 @@ async fn fetched(
     code: &BlobId,
     path: &Path,
 ) -> std::io::Result<Result<(), Fetch>> {
-    let landing = landing_beside(path);
-    let landed = async {
-        let file = opened(path, &landing).await?;
-        Ok(match streamed(client, code, file).await? {
-            Ok(()) => Ok(landed(&landing, path).await?),
-            Err(error) => Err(error),
-        })
+    match streamed(client, code, opened(path).await?).await? {
+        Ok(landing) => landed(landing, path).await.map(Ok),
+        Err(error) => Ok(Err(error)),
     }
-    .await;
-    if !matches!(landed, Ok(Ok(()))) {
-        let _ = remove_landing(&landing).await;
-    }
-    landed
 }
 
-fn landing_beside(path: &Path) -> PathBuf {
-    static WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let n = WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    path.with_extension(format!("{}-{n}.partial", rt::process::id()))
+/// A file to write beside `path` and move there once it is whole: it goes with whoever writes it, so a fetch given up
+/// half way leaves nothing.
+pub(crate) fn landing(path: &Path) -> std::io::Result<tempfile::NamedTempFile> {
+    let folder = path.parent().unwrap_or(path);
+    std::fs::create_dir_all(folder)?;
+    tempfile::Builder::new()
+        .prefix(path.file_name().unwrap_or_default())
+        .suffix(".partial")
+        .tempfile_in(folder)
 }
 
-async fn opened(path: &Path, landing: &Path) -> std::io::Result<std::sync::Arc<std::fs::File>> {
-    let (path, landing) = (path.to_path_buf(), landing.to_path_buf());
-    rt::task::blocking(move || {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::File::create(landing).map(std::sync::Arc::new)
-    })
-    .await
-    .map_err(std::io::Error::other)?
+async fn opened(path: &Path) -> std::io::Result<tempfile::NamedTempFile> {
+    let path = path.to_path_buf();
+    rt::task::blocking(move || landing(&path))
+        .await
+        .map_err(std::io::Error::other)?
 }
 
-async fn remove_landing(landing: &Path) -> std::io::Result<()> {
-    let landing = landing.to_path_buf();
-    rt::task::blocking(move || std::fs::remove_file(landing))
+async fn written(
+    mut landing: tempfile::NamedTempFile,
+    piece: impl AsRef<[u8]> + rt::MaybeSend + 'static,
+) -> std::io::Result<tempfile::NamedTempFile> {
+    use std::io::Write as _;
+    rt::task::blocking(move || landing.write_all(piece.as_ref()).map(|()| landing))
         .await
         .map_err(std::io::Error::other)?
 }
@@ -534,14 +503,15 @@ pub(in crate::backend) async fn rename_landing(landing: &Path, path: &Path) -> s
         .map_err(std::io::Error::other)?
 }
 
-async fn landed(landing: &Path, path: &Path) -> std::io::Result<()> {
-    let (blob, place) = (landing.to_path_buf(), path.to_path_buf());
-    let listed = rt::task::blocking(move || match is_a_program(&blob) {
-        true => list_as_a_program(&place),
-        false => Ok(()),
+async fn landed(landing: tempfile::NamedTempFile, path: &Path) -> std::io::Result<()> {
+    let place = path.to_path_buf();
+    let moved = rt::task::blocking(move || {
+        if is_a_program(landing.path()) {
+            list_as_a_program(&place)?;
+        }
+        landing.persist(&place).map(drop).map_err(|held| held.error)
     });
-    listed.await.map_err(std::io::Error::other)??;
-    rename_landing(landing, path).await
+    moved.await.map_err(std::io::Error::other)?
 }
 
 fn is_a_program(blob: &Path) -> bool {
@@ -562,9 +532,8 @@ fn listed_as_a_program(place: &Path) -> PathBuf {
 async fn streamed(
     client: &RpcClient,
     code: &BlobId,
-    file: std::sync::Arc<std::fs::File>,
-) -> std::io::Result<Result<(), Fetch>> {
-    use std::io::Write as _;
+    mut landing: tempfile::NamedTempFile,
+) -> std::io::Result<Result<tempfile::NamedTempFile, Fetch>> {
     let mut blob = match client.blob_stream(*code).await {
         Ok(Some(blob)) => blob,
         Ok(None) => return Ok(Err(Fetch::NotHeld)),
@@ -578,13 +547,10 @@ async fn streamed(
             Err(error) => return Ok(Err(fetch_error(error))),
         };
         hasher.update(&piece);
-        let file = file.clone();
-        rt::task::blocking(move || (&*file).write_all(&piece))
-            .await
-            .map_err(std::io::Error::other)??;
+        landing = written(landing, piece).await?;
     }
     Ok(match hasher.finish() {
-        Ok(landed) if landed == *code => Ok(()),
+        Ok(landed) if landed == *code => Ok(landing),
         Ok(_) => Err(Fetch::Corrupt),
         Err(_) => Err(Fetch::Collision(*code)),
     })
@@ -640,6 +606,12 @@ pub(in crate::backend) fn let_go_of_programs(
             })
         })
         .count()
+}
+
+pub(in crate::backend) fn let_go(names: impl Iterator<Item = String>) {
+    for name in names {
+        let _ = std::fs::remove_file(kept_folder().join(name));
+    }
 }
 
 pub(in crate::backend) fn named(code: &BlobId) -> String {
@@ -1028,6 +1000,28 @@ pub(in crate::backend) mod tests {
         assert_eq!(listed(), programs(&["an older app's"]));
         assert!(kept_path(&landing[1].0).exists());
         assert!(!kept_path(&landing[0].0).exists() && !kept_path(&landing[2].0).exists());
+    }
+
+    #[tokio::test]
+    async fn a_fetch_given_up_half_way_leaves_nothing_in_the_store() {
+        use noded_client::wire::route;
+        let code = framed("given up half way\n");
+        let served = std::slice::from_ref(&code);
+        let (node, client) = Served::serving(served, (route::BLOB_GET, code.0), false).await;
+        let written = || {
+            let names = names_in(&kept_folder()).filter_map(|name| name.into_string().ok());
+            names
+                .filter(|name| name.starts_with(&named(&code.0)))
+                .count()
+        };
+        let mut pane = Box::pin(kept_bytes(&client, &code.0));
+        tokio::select! {
+            _ = &mut pane => panic!("the fake node holds the blob"),
+            () = node.holding.notified() => {}
+        }
+        assert_eq!(written(), 1, "the file the blob is written to");
+        drop(pane);
+        assert_eq!(written(), 0);
     }
 
     #[tokio::test]

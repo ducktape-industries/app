@@ -2028,19 +2028,19 @@ fn a_program_the_cache_cannot_keep_is_read_all_the_same() {
 
 /// A program's code is streamed off the node into the cache as it lands,
 /// never held whole: half of it is on the disk while the node still holds
-/// the rest back, in a file named by this process (another instance of the
-/// app landing the same code never truncates it). It is kept only whole
+/// the rest back, in a file of its own (another instance of the app landing
+/// the same code never truncates it). It is kept only whole
 /// and hashing to its id: other bytes, or fewer than the answer said,
 /// leave nothing behind.
 #[test]
 fn a_program_is_streamed_into_the_cache_and_kept_only_whole() {
-    use super::super::kernel::tests::{read_request, respond};
+    use super::super::kernel::tests::{read_request, respond, waited};
     use std::io::Write as _;
     let body = vec![7; 64 << 10];
     let code = blob_id(&body);
-    // the files `kept` is written beside, as they land, by this process
+    // the files `kept` is written beside, as they land
     let landing = |kept: &std::path::Path| {
-        let name = format!("{}.{}-", abi::hex(code.digest()), std::process::id());
+        let name = abi::hex(code.digest());
         std::fs::read_dir(kept.parent().unwrap())
             .into_iter()
             .flatten()
@@ -2091,12 +2091,12 @@ fn a_program_is_streamed_into_the_cache_and_kept_only_whole() {
         })
     };
     let there = kept.recv().unwrap();
-    while landing(&there)
-        .first()
-        .is_none_or(|landed| *landed < (answer.len() / 2 - 5) as u64)
-    {
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    let half = (answer.len() / 2 - 5) as u64;
+    waited(async {
+        while (landing(&there).first()).is_none_or(|landed| *landed < half) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    });
     release.send(()).unwrap();
     assert_eq!(read.join().unwrap().unwrap(), (body, "node"));
     assert!(there.exists() && landing(&there).is_empty());

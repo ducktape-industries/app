@@ -4069,6 +4069,7 @@ dependencies = [
  "wat",
  "zeroize",
  "zip",
+ "zstd",
 ]
 
 [[package]]

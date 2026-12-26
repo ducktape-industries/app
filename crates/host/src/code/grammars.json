@@ -1,19 +1,18 @@
 {
- "kind": "grammar",
  "languages": [
   {
    "language": "ada",
    "names": [
     "ada"
    ],
-   "module": "d484ae389d1e1dda6148373bf1cb2821f1007a1b5bc4aa78184e39a08856f849"
+   "module": "2d301047d6f3fe6f25c85be359822b56ba30bae993265fd06868a41935d2b0f5"
   },
   {
    "language": "agda",
    "names": [
     "agda"
    ],
-   "module": "a78c05c4b3bf7c16ff3bee85f0c2dc59c6b2cff754f7d5fdebd1bb9896289258"
+   "module": "5798af1f30610ca5e99717fbff67ba37795608b57c6a89273d4e2561d90e1fcc"
   },
   {
    "language": "asciidoc",
@@ -21,7 +20,7 @@
     "adoc",
     "asciidoc"
    ],
-   "module": "b4a0b964ff6a16e7e289a3cb27a7352c00268029f85000e4725e10b6367a3167"
+   "module": "bc5a8fdec64559e81f01153fb6bdab679747b18bdd2147290edc2e5f51225da3"
   },
   {
    "language": "asm",
@@ -29,14 +28,14 @@
     "asm",
     "assembly"
    ],
-   "module": "1fdd5805a42d0cc9f10e756a56f54a482615c7b915b2fb164dc5e47398d5cb4c"
+   "module": "dfdae8f9e4550146665ec308731b34d19831b5c1b1d11fa005bf11b9cd5d0eb9"
   },
   {
    "language": "awk",
    "names": [
     "awk"
    ],
-   "module": "8845ba30af2b81995dbdc6ebf562a4363f070c2f4d47feb626a4942de20effde"
+   "module": "deb214707b73d838be8ee31fa0f518ac0f2316d6f01ba4686a43fe690a9692d1"
   },
   {
    "language": "bash",
@@ -45,7 +44,7 @@
     "sh",
     "shell"
    ],
-   "module": "2b7536ed9cb454aa53d9d92daccd2753cdb1730c53877b47d472083a5779222b"
+   "module": "ed74f966a4028b7adec7e1cf92478ad78545e1d25765fd82e2aecb2a93648218"
   },
   {
    "language": "batch",
@@ -54,7 +53,7 @@
     "batch",
     "cmd"
    ],
-   "module": "d4c9da9db3973fe553c517cada03e12b2b5e8f6521100829d5a0ba753a90d767"
+   "module": "f774556c3c56564bcf48868fe2aa56efb8a69f9c54c4f32e8a849a282b4b0bb2"
   },
   {
    "language": "c",
@@ -62,7 +61,7 @@
     "c",
     "h"
    ],
-   "module": "3e28b3a89ceafa02e68cad1882395e58d4546085544842083a1d8656a37cec04"
+   "module": "734a0f74c3a39cfa9b84e17748dd44f65c27000212d96e88c090e8142bc247bc"
   },
   {
    "language": "c-sharp",
@@ -71,35 +70,35 @@
     "cs",
     "csharp"
    ],
-   "module": "25d278f84f015a23804fc061edd570744d923b9cf0ac7ccb1de6a7bab00f5b67"
+   "module": "eddc461917a2e8e4856c1481b906d05626bb103bf685c4236ca0ea47131a5358"
   },
   {
    "language": "caddy",
    "names": [
     "caddy"
    ],
-   "module": "8120ef1c52f70c88d450b8468cc4d1d146910e810e06a48a7e1645ad8d3e771d"
+   "module": "5e8c71b907276643fba5bd551ac53acaa70c36568d7edd0b4403be8961cd6bb6"
   },
   {
    "language": "capnp",
    "names": [
     "capnp"
    ],
-   "module": "65cae58990419389855904972243ba2f23c7944dd4bb581babbb183929787335"
+   "module": "679ea16d9a758a49ac3340d4e378af1e8b44976a9d54a9b45bdb0cb30279db59"
   },
   {
    "language": "cedar",
    "names": [
     "cedar"
    ],
-   "module": "7866fdc7d4c48369fe264eb83e9d2b7a574bd17ca0c4cf796f0312c0483f6282"
+   "module": "dbe9675260191f25736e140b430b5e36da0a860797e57d0ebcfafdebca6b8b2e"
   },
   {
    "language": "cedarschema",
    "names": [
     "cedarschema"
    ],
-   "module": "97d3e8e5d59912dcd73d80628a5a3047cc6c768c00fa9a33020c433bae8a5d09"
+   "module": "4ccba65f909a6da6bcf9e7c3cfd26523a55b814721cc50929860fcc433c60a57"
   },
   {
    "language": "clojure",
@@ -107,14 +106,14 @@
     "clj",
     "clojure"
    ],
-   "module": "ad6ed0b5213f9a1e727c802dbe2343d7167017f866a14a0b88a67e1dcaf11d8c"
+   "module": "d82ee2f9c91f329d4d3935d08467712317179c19271ec40c773e136ddb3d9935"
   },
   {
    "language": "cmake",
    "names": [
     "cmake"
    ],
-   "module": "c7dcadb19681d6ce88e10e58913ec7d984c0151cecabe65ff14630870beee1d2"
+   "module": "d5125be7c2d4d9d59008a0719fb6a4902a5b8cf84a2f7ac44e76f9d01c66415e"
   },
   {
    "language": "cobol",
@@ -124,7 +123,7 @@
     "cobol",
     "cpy"
    ],
-   "module": "5167226d7bcf83703c8294c4fd5dc4cebc9e37b79f268846aa8658934a7aaebf"
+   "module": "c13300eb4f7da82ea8e9d9db1500aac9bd2307f9b29f55b438990a4ac7fe224a"
   },
   {
    "language": "commonlisp",
@@ -133,7 +132,7 @@
     "commonlisp",
     "lisp"
    ],
-   "module": "6e866ba0ef3b6514220805dde126ac3eaf8cecd390b8f89d7d1cb697e140af1b"
+   "module": "c91a2b4d9c5b06d72bb493bd5e5f02d757ada1bc682d0f8e2a13592ee15071f8"
   },
   {
    "language": "cpp",
@@ -143,14 +142,14 @@
     "cxx",
     "hpp"
    ],
-   "module": "0abed129e281603df59f2e9c510dce80445be852ee1a668e5fdcb57269130831"
+   "module": "285b24b28b0dba829bb1291155a2343dc30955b8c5c106c05b47576b447d3934"
   },
   {
    "language": "css",
    "names": [
     "css"
    ],
-   "module": "8e6bdc399b3b588951ed10d3ba4988c2ce1d34312b0970ffd5fb8c39ea4292e2"
+   "module": "2da17239ec15e647d276969a2ab5e8517a5aee71fb247145dade3267fc9def3f"
   },
   {
    "language": "d",
@@ -158,21 +157,21 @@
     "d",
     "dlang"
    ],
-   "module": "b82b983f6fe7419ef32cd3dae470dd5daaa6e2b29fa88a6a3f94c48135adf5dd"
+   "module": "1c9ca6a3568d01af488bcee09f32da9a22a2ccce3ab8c3e4c81076dd2b6c1077"
   },
   {
    "language": "dart",
    "names": [
     "dart"
    ],
-   "module": "4c537a7e3dc4e15e03ba49e7fe37385f0788527a93e89407ff6172182d0a7df8"
+   "module": "c7f037cd571c7826d9816bf6768a0787d4705da5185ac47c66ebdad6fd23df8b"
   },
   {
    "language": "devicetree",
    "names": [
     "devicetree"
    ],
-   "module": "1ac911da06a819ebe78ef049d2dcfff213c29eead2306e4baa769aedf255d4a6"
+   "module": "98375193a2be4adc0c09ea74c7b57e372174e79448d7871c4d6fcea4acc05f96"
   },
   {
    "language": "diff",
@@ -180,7 +179,7 @@
     "diff",
     "patch"
    ],
-   "module": "ae1f25106a7ee64b50219a1450e6c5b70156a16fe9052db2434c93697baaeb37"
+   "module": "148708d575a25d28f8a04ce9f560c200a33a3671bfb304061bdb1c845e7a7439"
   },
   {
    "language": "dockerfile",
@@ -188,14 +187,14 @@
     "docker",
     "dockerfile"
    ],
-   "module": "959e6e27f37b557a3651b688a37b8827db4c4916d395967048b28cb309bf76ce"
+   "module": "0d5fd261f46225893feb2c65ed0a02e70e400e48b40b7a4db3aebeedfeffe68a"
   },
   {
    "language": "dot",
    "names": [
     "dot"
    ],
-   "module": "21bedb9fc6fc1651461dd663587aae33558325eef7415b7216d1f66004f6ad54"
+   "module": "a214b237693788037cbcbdef3df8828972c865138b2af65c9eac3fcf9ae0eff7"
   },
   {
    "language": "elisp",
@@ -204,7 +203,7 @@
     "elisp",
     "emacs-lisp"
    ],
-   "module": "0f55d39e4e6ac780754b6d9a91bf7616a2db3da0341a7514db6425da4e1f88d8"
+   "module": "05ab8665d1ba3b2c7c4f004c3629c775b7b9fba8b6d5407839244f1b679bcd20"
   },
   {
    "language": "elixir",
@@ -213,14 +212,14 @@
     "ex",
     "exs"
    ],
-   "module": "24be55fc31b1254b4341ae198af52e25c3ae252729105ea5fcb97cf5051a72d1"
+   "module": "2cb1689bf0bd91ae06d5463d67d1efeb17fd8425737e0274e01468884d259a3e"
   },
   {
    "language": "elm",
    "names": [
     "elm"
    ],
-   "module": "21e684447fb6af99c9e43e17fadb46aef9f08f27daaa3af68fc9884374c5752c"
+   "module": "4769b01294d47ab527a17c7b39c7491eefbab5b57fa612c72e662434826af01b"
   },
   {
    "language": "erlang",
@@ -228,14 +227,14 @@
     "erl",
     "erlang"
    ],
-   "module": "3cb6b988a7e4da82f901662eb4e8e14a2bfd7afb7babbba04d64c17d7ffb1082"
+   "module": "c5ad3a17abf40bda93b59c2ddbd5a8a754ba2f249e2bfcbdc8e8160ca852b612"
   },
   {
    "language": "fish",
    "names": [
     "fish"
    ],
-   "module": "ca195c0b61a3323377f4ce2b0c51c95efb2281ec7cb4ea0eeda0937ab7d605d9"
+   "module": "ff64b15f390e743554c2ec7bbd11da8c8ef34119f9190376fce9cd5cefb1b264"
   },
   {
    "language": "fsharp",
@@ -244,21 +243,21 @@
     "fs",
     "fsharp"
    ],
-   "module": "3a7e9e2e8719d3cd102deae0867812fcce048b169c925fc32bf906879a52c56a"
+   "module": "3a9edefa3dc0fd5ca6e6bbd20c73e343e0ffd31b49573bcb1857c3282dbd7727"
   },
   {
    "language": "gitattributes",
    "names": [
     "gitattributes"
    ],
-   "module": "f4b740ba558e1da46cb2f114490ce5afdaa30e81330de64839b21989bfe4b410"
+   "module": "9c7b1a046b018c58daaf5699ce54c0caca63af9d64cc34b26f8a5df7dcc14234"
   },
   {
    "language": "gleam",
    "names": [
     "gleam"
    ],
-   "module": "ef27d06705dc52ffcd9cfa60a8479d525055fe91216c14c2e5fea3b44b7c6c25"
+   "module": "0f02fcdb370dab8c9e3290dcdf102b266822bfb0c0ac730b7d3721d5dd928e2d"
   },
   {
    "language": "glsl",
@@ -267,7 +266,7 @@
     "glsl",
     "vert"
    ],
-   "module": "795497328cd8889d6c178660a0f3e26b7d94370ca7f9b3c5afc61fbbae1552b8"
+   "module": "f6dadb61567c86c525ffb02a6177abc4407ef5dd14fb87ec51f0a1f6c327836c"
   },
   {
    "language": "go",
@@ -275,7 +274,7 @@
     "go",
     "golang"
    ],
-   "module": "9abcb0cecd8429443185c3287a4fe46f327b8ab55c32789a4700c4ca05f9475c"
+   "module": "0e8b4581bd90486920d2f4008e65b6da08988ec1423e9745bc671797d7aa927d"
   },
   {
    "language": "graphql",
@@ -283,7 +282,7 @@
     "gql",
     "graphql"
    ],
-   "module": "f91da658874259d35f2ee8f67b4bb89904ccce23d12181f90803b7ba88ef1e0c"
+   "module": "ee53b9fc45ef42bdc8fd55492256a1f046a0c01c63d929c314e40d3278968394"
   },
   {
    "language": "groovy",
@@ -293,7 +292,7 @@
     "gvy",
     "gy"
    ],
-   "module": "66aeee6e0d033956b1a612f8d620bc9b9dfc5d29df3553aef3730d5e15218357"
+   "module": "b90c999c4ae815b5f8bebb9140f7e4fc61af2e9c6ea437e50738e0c8b271a6e7"
   },
   {
    "language": "haskell",
@@ -301,7 +300,7 @@
     "haskell",
     "hs"
    ],
-   "module": "4843e7c2ccc4a182f404ea41678c4b785b2c68af157d12373ebb5bdcb3f0b10a"
+   "module": "ec213f38511a6559a191010fe1702a74e540377508129f3960ebf0c549bb227a"
   },
   {
    "language": "hcl",
@@ -310,14 +309,14 @@
     "terraform",
     "tf"
    ],
-   "module": "dfb70ce9ecb95da3b69b5e2c886f500825730ee9913705496876e0514ca3a437"
+   "module": "d19d8272fa71591de26d862d50677e1cd715691cb3cb70c54bfe8ca33dc9685f"
   },
   {
    "language": "hlsl",
    "names": [
     "hlsl"
    ],
-   "module": "e4d3f10717bdc2021fad5c1b5b503b6ff83efe2dc2feeb6b3f55e52aa2beb514"
+   "module": "97919233ac89c85c0eb63b412f2ecfc43fc960ac9cdfab0105db5829e780c204"
   },
   {
    "language": "html",
@@ -325,7 +324,7 @@
     "htm",
     "html"
    ],
-   "module": "822f105c209dc7fa2cb65a0ef63773b453eed24d05c350499b3ebfed0d871901"
+   "module": "69955b4e580dc97249561f2db4cd07245bfb94c4f704d22eb06dbdb61ded5ba7"
   },
   {
    "language": "idris",
@@ -333,7 +332,7 @@
     "idr",
     "idris"
    ],
-   "module": "a51a9ad467a3bb26a515fc54046bca50460bcf3dad7fe311ca22956fe5888450"
+   "module": "499695706e8f69862d72d8c97541fd47bf97c5c90a629e22a644450091689694"
   },
   {
    "language": "ini",
@@ -342,14 +341,14 @@
     "conf",
     "ini"
    ],
-   "module": "57bf3481ad93b5ad90242978b33debbcce0300061a7a258fde565f131c2e097d"
+   "module": "2849088cb4bc8b9a4f146339933bec40c69a15062ff100fc7c82d554dfb9aee0"
   },
   {
    "language": "java",
    "names": [
     "java"
    ],
-   "module": "4f81e9bf67418c733b6c759499f584890083c660f0cff3bcc9bdb4abc6fcec7e"
+   "module": "23871742bc54c4d78d4533037ef6bfe0b6176c6a6a4a5a4af68295bdc11cbd50"
   },
   {
    "language": "javascript",
@@ -360,7 +359,7 @@
     "jsx",
     "mjs"
    ],
-   "module": "bb74c600f082ac1342bc3be1cc8afcea3cbe1f0592e32e0d95b100c6168ba0b3"
+   "module": "2e3498b24b2c0143cbcbe006b576eb30ee7e4a74fd0e60e3ea01e6d2904255d6"
   },
   {
    "language": "jinja2",
@@ -369,21 +368,21 @@
     "jinja",
     "jinja2"
    ],
-   "module": "db784a85abb106520d7a8f6aca301c67f892ce110391d905699f8266125c78b8"
+   "module": "2f042ff9e9047fe158618fe37024bdbba00f2bc29aeb354adb28b7fb9cbba934"
   },
   {
    "language": "jq",
    "names": [
     "jq"
    ],
-   "module": "973eebd894f9d4b6b88afa641d4bff43a8d9095f0de25004a73fde9c12303231"
+   "module": "d71e5c18edf143226320fbfd84ae510c6415fa8b3d849625b78b9969e9a34bed"
   },
   {
    "language": "jsdoc",
    "names": [
     "jsdoc"
    ],
-   "module": "795fcd88838163fbd2f17f2ab9361d30e697539031a0b2f6418f61bd29639886"
+   "module": "9c4ba08b82d77fe9b6e36716d8368d4215fb3470eaf1695cdf6ef3881009f4fa"
   },
   {
    "language": "json",
@@ -391,7 +390,7 @@
     "json",
     "jsonc"
    ],
-   "module": "00e2eef27bf3c32962941b25598bfceebd18cf745a40d4d55677d701c07c025e"
+   "module": "1e03f3b97b3131bd7ec993a5d609aa16a1358942947b289dd3fe4bac52c22625"
   },
   {
    "language": "julia",
@@ -399,28 +398,28 @@
     "jl",
     "julia"
    ],
-   "module": "a9f02653ff8aff51485665f7f105e58d290c6e8eb2fa8fbe232c9621ff73d5d8"
+   "module": "5b835c726aa4cdd8bb87f56e8d4fbce637c0b910b24825657cb804ded7f38f4c"
   },
   {
    "language": "just",
    "names": [
     "just"
    ],
-   "module": "c18b99c7c44091670884b110aebf3701865ee9d32e06df0515fc23eddf6d0f94"
+   "module": "ddc3189e1d70a5572656bd50737677d7c2999a3bc9f1933dbd4a0c482195b24b"
   },
   {
    "language": "kconfig",
    "names": [
     "kconfig"
    ],
-   "module": "99982f2efa0f2dd423e91e3655c2ebd9cee70b131dd0a2db151770d96b755cb8"
+   "module": "7314d55d61c823815a7b9049f8d4443e559305305afaf5a207282f12bdc84887"
   },
   {
    "language": "kdl",
    "names": [
     "kdl"
    ],
-   "module": "211ec8fabb8bb6d2a862cc14a403424dba7ab81d405e54434cd17b0ec5996749"
+   "module": "4e2b95eb1a654eddd0878f65cf72eac1d5215b72c9722e0a4bedcd09076080d3"
   },
   {
    "language": "kotlin",
@@ -429,28 +428,28 @@
     "kt",
     "kts"
    ],
-   "module": "85a41e1b1ebed723b123311fd83fc33dcf1962bb349d4e7077dc7a8d228ec5a5"
+   "module": "d2ff6394bcd87f8f283adb18d6ef2ab76b15cebec51e99a63a4eba4c27d0ae95"
   },
   {
    "language": "lean",
    "names": [
     "lean"
    ],
-   "module": "8b1515df916ebf5b5cbc5fa2c9afbbf19a0505d1e7161144d1606d1104885c74"
+   "module": "860288f793a4943a0ad2f449ea3a85dbde3274eccaf081489bd6b03f052fa027"
   },
   {
    "language": "lua",
    "names": [
     "lua"
    ],
-   "module": "c90bd9b33fdcc43ecdeb691e2bbbad380f8487b1b55457d5d4ee79d6beab9817"
+   "module": "727259fb68010682608338fb98e3399beee0a5e30f01737571e157a3007a9c6f"
   },
   {
    "language": "make",
    "names": [
     "make"
    ],
-   "module": "fd0e7a445704ff6f37a01bdb7f9ec0726eae959a5e972842b16fbb860c9659dc"
+   "module": "88da1c0b0bb9d29b56f94bf03238a4200b11d8c08d4287ebfb43e03db4c21080"
   },
   {
    "language": "markdown",
@@ -459,7 +458,7 @@
     "md",
     "mdx"
    ],
-   "module": "688a3d0c1683af2d0457ea5c83617bda001cfe942acab4856e8106f5bf70d6cb"
+   "module": "c683b6d2151ad528e6337dff25e9fb51ae2166d41bc16326966357be9a3ab230"
   },
   {
    "language": "matlab",
@@ -467,35 +466,35 @@
     "m",
     "matlab"
    ],
-   "module": "953e17bbef885e72c8258249ce314fcd656f3af210c8ec39542f3f498f112eb1"
+   "module": "55cda8f512485abefff084f142237f5160708cff99ae8ab0a29fe1e6bae73f1a"
   },
   {
    "language": "meson",
    "names": [
     "meson"
    ],
-   "module": "ff6caae987ccdc272a4cb1130c3d8049118b6c9cc84b704f62c31aa456506352"
+   "module": "48236625002c7a58503c681cb33c248098956495935802c280e733f3bccbdcc4"
   },
   {
    "language": "nginx",
    "names": [
     "nginx"
    ],
-   "module": "f6f8cacbcaa4989b02a1d6a469e51fb7f4ea1030f7383582fde2ce0aa68d7ed6"
+   "module": "28915a0ed6318ec14024d2b8f880e35d211f8da0e1d18d32cbaf47268f2ed618"
   },
   {
    "language": "ninja",
    "names": [
     "ninja"
    ],
-   "module": "d9dc96ec2438eaa0abc58da2ef486d67f2c94740fd9b6e1cdeb68ea346d3afab"
+   "module": "1bd01f98983cf787b71c47db558d1a17cfe61b98e192d2c82314028ff211625d"
   },
   {
    "language": "nix",
    "names": [
     "nix"
    ],
-   "module": "0565d80c343bc08b13fb99aa95b775804208118f5d51095f0f193dbe764ec338"
+   "module": "9459d31e1ec013099ead10b2b709c182638bc666f577871247fa54eded1f7f06"
   },
   {
    "language": "objc",
@@ -504,7 +503,7 @@
     "objc",
     "objective-c"
    ],
-   "module": "adeea05501b84c961a0722277a24cc63db4d7911ae4a614590e675bf4c35cc23"
+   "module": "d85bff631626df7d27cf8e4c3fe748b354c21f11133a2e5a76a58c381ad2d078"
   },
   {
    "language": "ocaml",
@@ -512,14 +511,14 @@
     "ml",
     "ocaml"
    ],
-   "module": "afe2dac5f8d81f6916d8f4685e2da12a75781cf08aa206828546a761c75ebcab"
+   "module": "79f329de91def45e45720befc29587197fa95113f08fcf5c7fa4e0ee5bf8ea07"
   },
   {
    "language": "odin",
    "names": [
     "odin"
    ],
-   "module": "4f60e664787e26024ee786ae1848fad7bacd98d511d10747d5cea03f28856094"
+   "module": "9f478e7edd825879943472a458d6913337320bbbfe429520c32b10b3485ceb5e"
   },
   {
    "language": "perl",
@@ -528,14 +527,14 @@
     "pl",
     "pm"
    ],
-   "module": "262add49d86f17b1026c29e0d4160d9e8a72f518356fecfcde3e6cf6e54e1360"
+   "module": "b6c7ce33a5084d9ced43e1a72a4902b5f11ccf2667bbdde028d58f17b7e02134"
   },
   {
    "language": "php",
    "names": [
     "php"
    ],
-   "module": "cf15106f1df01d0f93ebe5368668d9dc440c527c99aac95e547a633cb1c92f46"
+   "module": "81ba2ffb3779abacbf32027683a01ab024c22001e148c6b595845f7dd5d8a0bf"
   },
   {
    "language": "postscript",
@@ -543,7 +542,7 @@
     "postscript",
     "ps"
    ],
-   "module": "04385e12d2dcfc16772af57b2a40ba6816009b34dd57f5871ea5ff45a117cccc"
+   "module": "935f0e8cf634ecdbeea929a7ce490941eb22abf92009c0ace0d50360166e05c0"
   },
   {
    "language": "powershell",
@@ -552,7 +551,7 @@
     "ps1",
     "pwsh"
    ],
-   "module": "456bb0bb520c579efb168cabb8c3942de6f16609c3ede8ff91fa0fe29989eeaf"
+   "module": "9705346a58081b7ae81676f1387a8f6db47ff5c4bbad509f3da084a413991a34"
   },
   {
    "language": "prolog",
@@ -560,7 +559,7 @@
     "pro",
     "prolog"
    ],
-   "module": "a1eb894b307c2bec9cc625aed520d6bfeacf7d938fc5d207dac203bbfd6fac28"
+   "module": "30aac4577268451eff93b4959bf2df645dc3561d7a0c769bd3a971d4129680e6"
   },
   {
    "language": "proto",
@@ -568,7 +567,7 @@
     "proto",
     "protobuf"
    ],
-   "module": "d92d5ea6c39118a92dc8558dd89f2da071139fcc4ccdae6f742284d4b0124e76"
+   "module": "0f4223d27a83ea189478e80fbfb7beeb00a13dfa371e9a7a6cb858f0a569864d"
   },
   {
    "language": "python",
@@ -578,7 +577,7 @@
     "python",
     "python3"
    ],
-   "module": "95923a130aff3b0835168906f61a223fc860b0d57f0552e29f8f5b7ab6824d53"
+   "module": "0a7bc2e979690d40befef6725838ba37e11b66f182b47ac8995377640ee64def"
   },
   {
    "language": "query",
@@ -586,7 +585,7 @@
     "query",
     "scm"
    ],
-   "module": "f7ab4a79ceaa294dd9184da3f2fce233f433fbf2600f68b2572c6dbdc5fc7072"
+   "module": "32676e30f3b16c9977c5d80065cebcbce3de0c322ba93eb01752a7bcc61e139b"
   },
   {
    "language": "r",
@@ -594,14 +593,14 @@
     "r",
     "rlang"
    ],
-   "module": "3945abe1339981805a42ef92486f4e7a927f47ae528ed70c9c6adc80f721a53d"
+   "module": "165de33778c7d71763ca504f27abc94f5b2a060bae88373dc9499f1d4ab00249"
   },
   {
    "language": "regex",
    "names": [
     "regex"
    ],
-   "module": "f7dcedf6d322490af9b5510d70b6d2e320cbe30d6b93a652d0df674c852b0aa9"
+   "module": "5c08c6259f53a540fee05b6d6cfc570d4f51a1c08a6497ec21f7e1ea329e0100"
   },
   {
    "language": "rego",
@@ -609,7 +608,7 @@
     "opa",
     "rego"
    ],
-   "module": "1250033f280f55d2de5c0310064edfca3119125e6282120eb55f8afe32fd083e"
+   "module": "68fbc8b2b09f868fd96a5a58a7ea23010c13d13945c8aec2f34c7e15db07e5a7"
   },
   {
    "language": "rescript",
@@ -617,14 +616,14 @@
     "res",
     "rescript"
    ],
-   "module": "1abaa8fe7511e4de20d84ab4e1ac3effafb3b08082bc6f478debbc8ebdec9637"
+   "module": "45ee84cab6ccf5f4265348989f5cda2c26bf71a36964a73b5a205734e64eea46"
   },
   {
    "language": "ron",
    "names": [
     "ron"
    ],
-   "module": "f4989313ff05754dae1ff1a0b4c98dc5977fad7d3af26bfce43a33896364fef4"
+   "module": "d1b611709d8785595f82309fa10560b089e096dc2fdd28a6b84f09e3f4224a73"
   },
   {
    "language": "ruby",
@@ -632,7 +631,7 @@
     "rb",
     "ruby"
    ],
-   "module": "574deb8a8e56e69cd1c09fc30fa949cc9bd4168fef3ebe37cf52f4c40a991273"
+   "module": "56f5766ad82fe4f20c322c17ef22525c0d29f033d57a7bd0b391f80cebeb1f65"
   },
   {
    "language": "rust",
@@ -640,14 +639,14 @@
     "rs",
     "rust"
    ],
-   "module": "0a1ad3949857ada59c8e9a8fb74e91d5616fa68b97c67e9e0e152a85caa0d398"
+   "module": "82f707fe61ba340ec360f433afd78d4c46a5fa471b939e47316cdabe95322769"
   },
   {
    "language": "scala",
    "names": [
     "scala"
    ],
-   "module": "75129ce292818f2c6e0058e6a57072701206866fc4ab71b55310bb1c976be560"
+   "module": "e9a5cf64fe896081fd043bf17ce57de5b9746367c05748bd5f4e0e22266fbd30"
   },
   {
    "language": "scheme",
@@ -656,7 +655,7 @@
     "scheme",
     "ss"
    ],
-   "module": "15484cae700b72c8b9da4a45503ca115d65e5f4a33c5e764b250fcf8112fa044"
+   "module": "3b921911b8c635d9b77f283d75c2bd8c5b0e6632010ceb48a23e6a9a6755265e"
   },
   {
    "language": "scss",
@@ -664,7 +663,7 @@
     "sass",
     "scss"
    ],
-   "module": "3fb6246e352a3395c63f883b1f230f0c8cf2c289f3cd2d51995e734c8568c1b2"
+   "module": "2103eff4745a20037059d53c25aa65ad8fadb4f7842eed068d122827de90e42c"
   },
   {
    "language": "solidity",
@@ -672,7 +671,7 @@
     "sol",
     "solidity"
    ],
-   "module": "d334c94d0932fd82ff40a9fe81e3f1be780e41f46d9d4dd3897e3925a779e72e"
+   "module": "4d5ba23a700d5ae6477e1fd6adc551e48817ffaa4442f86366f32a737c3837cb"
   },
   {
    "language": "sparql",
@@ -680,7 +679,7 @@
     "rq",
     "sparql"
    ],
-   "module": "614b4dd79589678c56cf846a97188f4ea440c513e68e8b58157a062dbba60145"
+   "module": "1d2ad1c0f0853c9bf1da8805467dd129650a3f56011bbae483e7af96c90a6b38"
   },
   {
    "language": "sql",
@@ -691,14 +690,14 @@
     "sql",
     "sqlite"
    ],
-   "module": "5a460930b186dab056e9228ef73c56f4755983c56b5c964056540a30aae4c832"
+   "module": "ca29a125e9b8ec48307e820dd18588338f10e797352251329b78b4819f931d60"
   },
   {
    "language": "ssh-config",
    "names": [
     "ssh-config"
    ],
-   "module": "e701e312f994cd219066df5fea1e46bf6eb5295a526db39a2d9b97cf1a33fe71"
+   "module": "5e9eba3b683a867c84909466025c39bbdd5bcb79ee6543e9ecc6869274a3cf2b"
   },
   {
    "language": "starlark",
@@ -707,28 +706,28 @@
     "bzl",
     "starlark"
    ],
-   "module": "886094652d02501aef33f9626789d5f650005cf0bcd810933cba5396796b25fd"
+   "module": "7ee8af67dc73f25790e9abdf55fe22f1fb839a6916728fbef3cd298a7c1d6332"
   },
   {
    "language": "styx",
    "names": [
     "styx"
    ],
-   "module": "0f44c8877ac8039190776087d58a5850fbf07e884f397fd92f2bfcefeb53f3cd"
+   "module": "a53623eb062b23779ca65eb98faf627784943f1a8e12fc29bf068c0433be283e"
   },
   {
    "language": "svelte",
    "names": [
     "svelte"
    ],
-   "module": "cc1d43da0d90ceb43cbd624abc58e6715fdca563191ddb6ed7a1f239d95ee717"
+   "module": "a639494b1dba74580800f699fc384386c7df3a0bea9001cd22813f90acf0be0d"
   },
   {
    "language": "swift",
    "names": [
     "swift"
    ],
-   "module": "b607dd70d8cd03b6569fb5fe45ccca6a5204536d5a9cdfb987b38b577a628bed"
+   "module": "e6b3a8d5145d7d61e868d6ed0b5e74a95af79078888c61135146f04e0650f92a"
   },
   {
    "language": "textproto",
@@ -737,14 +736,14 @@
     "textpb",
     "textproto"
    ],
-   "module": "3456d410243d2f7ebd341fbecf54c521b96c6f98580a002d50ba0013f554df0e"
+   "module": "f69ecc752a6620856f8fca19cb422537dd0154554990706fd95d48693155846c"
   },
   {
    "language": "thrift",
    "names": [
     "thrift"
    ],
-   "module": "0b1d1cb355e88ebcdbb1702e9b744da92ebcc4aee0babf8dbe8b013595c157fd"
+   "module": "b0e352f97d9d8d47bcc9dbe44624efd2a27eb29e6a2bc2f051a1763cfbbfaad2"
   },
   {
    "language": "tlaplus",
@@ -752,21 +751,21 @@
     "tla",
     "tlaplus"
    ],
-   "module": "57a53554b4e2c0129343c165649b9b79dd473629929f933aaad3243543d6c583"
+   "module": "d89e29ac4154395dedc838139fbaab8df14846008214866fbe957f551a271fc1"
   },
   {
    "language": "toml",
    "names": [
     "toml"
    ],
-   "module": "d0329240fbeb70274e087ee9768db86206d06d2fc68e8a4b55f0f7c82ed11948"
+   "module": "4089736a0e6c1c0a6149d936c5a87ab590492b120ac80ca77ca47f8f5454d8f8"
   },
   {
    "language": "tsx",
    "names": [
     "tsx"
    ],
-   "module": "a7c8c6e88f3de86609f403c978ec87e224c70339296ce76d2ffef04f3d3486a8"
+   "module": "c531abc73cde29944d47873435091f2f7ac76f9008a10cb9931c692f72d0a432"
   },
   {
    "language": "typescript",
@@ -776,7 +775,7 @@
     "ts",
     "typescript"
    ],
-   "module": "5a0e8b36f78172e3e3515483f67794c2aa4195b397bac1c65fa4f13b90ed0245"
+   "module": "d40f6a697995926a21d191b72664ca2f77e243defe1bbe619b6c6828c8de89bc"
   },
   {
    "language": "typst",
@@ -784,7 +783,7 @@
     "typ",
     "typst"
    ],
-   "module": "18a58d01b2d63c49341a7e97cc94376707d52cae908d3b92adb3e95aba54f648"
+   "module": "50572258a133045db4c0d9b278480e6ff6632080a4a7b71b2b5cebac180fbdbf"
   },
   {
    "language": "uiua",
@@ -792,7 +791,7 @@
     "ua",
     "uiua"
    ],
-   "module": "7ca9fcf2d608c8555051f6a8f16b6e94e8c78268561301c4bdc640342eed37c2"
+   "module": "29941ae8322f657fc5f33be7de05a3d3e9663ec56d6e10c7187d78c6409b1709"
   },
   {
    "language": "vb",
@@ -801,7 +800,7 @@
     "vbnet",
     "visualbasic"
    ],
-   "module": "36b207fcdc5ea02b029bcea4b0a22ca35af047605d6bf235965dee44aca4e8b7"
+   "module": "aea7b2ddf8bde8cc09730d37e057b89632465d38d944b32f9b6d2050952f9561"
   },
   {
    "language": "verilog",
@@ -811,7 +810,7 @@
     "v",
     "verilog"
    ],
-   "module": "5b22abe038ad2586e0a1a37e96a889f573668cc1c578d86bc0547416b83ec8d3"
+   "module": "fccacdc3225a02c05ff491dd151afa05ef053dd4762017a43383e9f539c768dc"
   },
   {
    "language": "vhdl",
@@ -819,7 +818,7 @@
     "vhd",
     "vhdl"
    ],
-   "module": "1daaa847188440cb7b9155621a570388640f7f25723e995b5de1e749bbfce71a"
+   "module": "c735e1ce9b0706c746926e7741cf6dbe5a72efe3c9f761e18b540396e22c13e0"
   },
   {
    "language": "vim",
@@ -828,14 +827,14 @@
     "viml",
     "vimscript"
    ],
-   "module": "f4d2cdffdd356e6d8585b107d47eaac97660d7614915b733c01ac86bf30577b3"
+   "module": "1d8731f0b96b3ffa3fc71cf5de925d04d835a76e34649e0d851963efe43116eb"
   },
   {
    "language": "vue",
    "names": [
     "vue"
    ],
-   "module": "a5de8774888471cc34ecf08e533642dff18247db00985cb745929ef535575042"
+   "module": "2587a133d69a852abe0e11c2645a1e5e0ed22033109fa565fac57d60aef5a598"
   },
   {
    "language": "wit",
@@ -843,7 +842,7 @@
     "wasm-interface",
     "wit"
    ],
-   "module": "a6c15fd551c31e50492290994a090c28d5a773b9e99b5e736df8d4d4b128981e"
+   "module": "5eb2e83f1a522f23311c9d515aa8718e6d86b0ca871494dc59da9c0dd840be2b"
   },
   {
    "language": "x86asm",
@@ -852,7 +851,7 @@
     "x86",
     "x86asm"
    ],
-   "module": "3259592874f7ed31885d464763464cff6731587eb8cd92d910dec784f45b18cc"
+   "module": "37b9c36710c619e763d9f48f8e1b1bed9a48af85a7829b6750c3cf94d56e1a05"
   },
   {
    "language": "xml",
@@ -862,7 +861,7 @@
     "xsl",
     "xslt"
    ],
-   "module": "ec599d939d80f7f7ab3422a47a2cafe9d6bd9e241bd71fbe41215e1020859303"
+   "module": "3ceecefbbd435781e193292e3f7546edb8a9a3c6a3e429bb4c8c3f69370ba6a3"
   },
   {
    "language": "yaml",
@@ -870,28 +869,28 @@
     "yaml",
     "yml"
    ],
-   "module": "dfb4e315c99821868b0125ba0e484f33c371590335da4e7a1e1bcb49f45034af"
+   "module": "7acf5f3977b2c70506f7587a667ec8472036223440e7b749957b55f05fff5acc"
   },
   {
    "language": "yuri",
    "names": [
     "yuri"
    ],
-   "module": "5d23be8bf7fb2f8912e77c96072735c0b2b6499fff04daf526200d2b0f00690d"
+   "module": "998cbaa69324081cc5f07f5852ccbe63e34e2f739c4c348ec67ef3d59de57c53"
   },
   {
    "language": "zig",
    "names": [
     "zig"
    ],
-   "module": "8e40c4417415c65a5f52203a9ae48a0480c34334c87498b0f6ff2a939ae0ef98"
+   "module": "a6b688bd355db7666e89da18c8c3b22593477494c4874a229e8e2caa3ce91d1a"
   },
   {
    "language": "zsh",
    "names": [
     "zsh"
    ],
-   "module": "6b7988e9060a3c789d92bdf9a7e68e5ff2838e879b427eb8fd130f040e77268a"
+   "module": "433fd39e2a3e166bdaff51ac798cf78d9061bff7f1617aa4e1b6943a9fdd4210"
   }
  ]
 }

@@ -345,6 +345,10 @@ opt-level = 1
 [profile.dev.package.sha2]
 opt-level = 3
 
+# Every grammar the app carries unpacked in one test: 300 MB.
+[profile.dev.package.zstd-sys]
+opt-level = 3
+
 # A call's codecs (ducktape-av's `call`) optimized in a dev build too:
 # unoptimized, the openh264 crate's picture conversions (the H.264 itself
 # is Cisco's binary, or the OS's) and ducktape-av's own scaling take tens

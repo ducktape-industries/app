@@ -1,14 +1,25 @@
 //! One tree-sitter grammar as an import-free wasm module the app runs to colour code: `GRAMMAR`
 //! names its language at build, and `highlight` answers a text's captures with their names.
+use arborium::{GrammarStore, Highlighter};
 use std::cell::RefCell;
+use std::sync::Arc;
 
 mod c;
+#[cfg(feature = "lang-nginx")]
+mod nginx;
 
 const LANGUAGE: &str = env!("GRAMMAR");
 
 thread_local! {
-    static HIGHLIGHTER: RefCell<arborium::Highlighter> = RefCell::new(arborium::Highlighter::new());
+    static HIGHLIGHTER: RefCell<Highlighter> = RefCell::new(Highlighter::with_store(Arc::new(grammars())));
     static ANSWER: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+}
+
+fn grammars() -> GrammarStore {
+    let store = GrammarStore::new();
+    #[cfg(feature = "lang-nginx")]
+    store.insert(LANGUAGE, Arc::new(nginx::grammar()));
+    store
 }
 
 #[unsafe(no_mangle)]

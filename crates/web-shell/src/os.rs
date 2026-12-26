@@ -5,6 +5,7 @@ mod artifacts;
 mod banners;
 pub mod disk;
 mod files;
+mod grammars;
 mod keeping;
 mod key;
 mod passkeys;
@@ -241,6 +242,13 @@ impl OsServices for WebOs {
             .as_f64()?;
         let bytes = gib * f64::from(1u32 << 30);
         (bytes >= 1.0).then_some(bytes as u64)
+    }
+
+    fn grammar(
+        &self,
+        file: &str,
+    ) -> rt::Fut<'static, std::io::Result<std::borrow::Cow<'static, [u8]>>> {
+        Box::pin(grammars::read(file.to_owned()))
     }
 
     fn speaks(&self, tongue: Tongue) {
