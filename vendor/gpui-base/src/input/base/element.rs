@@ -13,8 +13,8 @@ use gpui::{
     HighlightStyle, Hitbox, HitboxBehavior, Hsla, InteractiveElement, IntoElement, LayoutId,
     LongPressEvent, MouseButton, MouseMoveEvent, MouseUpEvent, PaintQuad, ParentElement as _, Path,
     Pixels, Point, Position, ShapedLine, SharedString, Size, StrikethroughStyle, Style,
-    Styled as _, TextAlign, TextRun, TextStyle, TouchDragEvent, TouchPhase, UnderlineStyle, Window,
-    fill, point, px, relative, size,
+    Styled as _, TextAlign, TextRun, TextStyle, TouchDragEvent, TouchPhase, TruncateFrom,
+    UnderlineStyle, Window, fill, point, px, relative, size,
 };
 use ropey::Rope;
 use smallvec::SmallVec;
@@ -4651,25 +4651,11 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
         let state = self.state.read(cx);
         let text = state.text.clone();
         let is_empty = text.len() == 0;
-        let placeholder = self.placeholder.clone();
 
         let text_style = window.text_style();
         let disabled = state.disabled;
         let dim = |color: Hsla| if disabled { color.opacity(0.5) } else { color };
         let fg = dim(text_style.color);
-        let (display_text, text_color) = if is_empty {
-            (
-                &Rope::from(placeholder.as_str()),
-                dim(state.placeholder_color()),
-            )
-        } else if state.masked {
-            (
-                &Rope::from(MASK_CHAR.to_string().repeat(text.chars().count())),
-                fg,
-            )
-        } else {
-            (&text, fg)
-        };
 
         // Wrapping and pointer mapping must share the gutter geometry used for painting.
         let (line_number_width, gutter_gap) =
@@ -4685,6 +4671,25 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
         let (text_origin_x, gutter_origin_x, reserved_width) =
             Self::text_columns(&state, line_number_width, bounds.size.width, cx);
         let text_width = bounds.size.width - reserved_width;
+        let (display_text, text_color) = if is_empty {
+            (
+                &Rope::from(placeholder_within(
+                    self.placeholder.as_str(),
+                    text_width,
+                    &text_style,
+                    text_size,
+                    window,
+                )),
+                dim(state.placeholder_color()),
+            )
+        } else if state.masked {
+            (
+                &Rope::from(MASK_CHAR.to_string().repeat(text.chars().count())),
+                fg,
+            )
+        } else {
+            (&text, fg)
+        };
 
         // From here the field is what its rows are seen in, and its bar lies below: how far they
         // scroll, the row a caret is brought to and a page of rows all go by this height.
@@ -5879,6 +5884,28 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
 
         self.paint_mouse_listeners(&prepaint.frame_hitbox, &prepaint.hitbox, window, cx);
     }
+}
+
+fn placeholder_within(
+    placeholder: &str,
+    room: Pixels,
+    text_style: &TextStyle,
+    text_size: Pixels,
+    window: &Window,
+) -> String {
+    let text_system = window.text_system();
+    let lines = placeholder.split('\n').map(|line| {
+        let runs = [text_style.to_run(line.len())];
+        let line = SharedString::from(line.to_owned());
+        let shaped = text_system.shape_line(line.clone(), text_size, &runs, None);
+        if shaped.width <= room {
+            return line.to_string();
+        }
+        let mut wrapper = text_system.line_wrapper(text_style.font(), text_size);
+        let (cut, _) = wrapper.truncate_line(line, room, "…", &runs, TruncateFrom::End);
+        cut.to_string()
+    });
+    lines.collect::<Vec<_>>().join("\n")
 }
 
 /// Split placeholder text into display lines and trim runs to each line.
@@ -8773,6 +8800,36 @@ mod tests {
                 );
             }
         });
+    }
+
+    #[gpui::test]
+    fn a_placeholder_line_wider_than_its_field_ends_in_an_ellipsis_inside_it(
+        cx: &mut TestAppContext,
+    ) {
+        for wrap in [false, true] {
+            let (editor, window) = decoration_editor(cx, "", wrap);
+            let mut cx = VisualTestContext::from_window(window.into(), cx);
+            cx.update(|window, cx| {
+                let whole = format!("Message {}\nShort hint", "W".repeat(300));
+                editor.update(cx, |state, cx| {
+                    state.set_placeholder(whole.clone(), window, cx);
+                });
+                window.draw(cx).clear(cx);
+                let state = editor.read(cx);
+                let layout = state.last_layout.as_ref().expect("a drawn field");
+                let bounds = state.last_bounds.expect("a drawn field");
+                let room = bounds.size.width - layout.line_number_width;
+                let [wide, short] = &layout.lines[0].wrapped_lines[..] else {
+                    panic!("each line of the placeholder has one row");
+                };
+                let kept = wide.text.strip_suffix('…').expect("an ellipsis");
+                assert!(kept.starts_with("Message W"), "{kept}");
+                assert!(whole.starts_with(kept), "{kept}");
+                assert!(wide.width <= room, "{:?} in {room:?}", wide.width);
+                assert_eq!(short.text, "Short hint");
+                assert_eq!(state.placeholder, whole, "it is said whole");
+            });
+        }
     }
 
     #[gpui::test]

@@ -150,6 +150,11 @@ Published sources and the Apache-2.0 license retained.
   `crates/host/src/render/tests/nested_scroll.rs`:
   `a_wheel_over_a_full_field_leaves_the_list_around_it_still`,
   `a_swipe_over_a_field_at_its_end_goes_on_in_the_list_around_it`.
+- **A placeholder wider than its field ends in an ellipsis.** The published field draws it as far as the edge
+  and cuts the letter that stands there, and nothing scrolls the rest into view. Each line of it is cut to the
+  width the text has (`placeholder_within`); assistive technology still hears the whole.
+  Files: `src/input/base/element.rs`.
+  Tests: `a_placeholder_line_wider_than_its_field_ends_in_an_ellipsis_inside_it`.
 - **A paste into one line loses the breaks that end it.** The published one-line field turns each line break
   of a paste into a space, so a key or a token copied with the end of its line went in with a space after
   it. Breaks between words are still spaces.
