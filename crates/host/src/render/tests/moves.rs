@@ -91,8 +91,13 @@ impl Pane {
     }
 
     fn card_at(&mut self) -> f32 {
-        let (_, [_, y]) = drawn_card(&mut self.native);
+        let [_, y] = self.card_at_both();
         y
+    }
+
+    fn card_at_both(&mut self) -> [f32; 2] {
+        let (_, at) = drawn_card(&mut self.native);
+        at
     }
 
     fn quads(&mut self) -> usize {
@@ -795,6 +800,45 @@ fn a_look_that_names_no_way_follows_to_the_scrollers_end(cx: &mut gpui_kit::Test
     assert_eq!(pane.card_at(), 20.);
 }
 
+/// What a node's own style says of where it stands was done when it was laid out: drawn leaving, it
+/// stands there and is as large, and does it not again.
+#[gpui_kit::test]
+fn a_node_leaves_from_where_its_own_style_put_it(cx: &mut gpui_kit::TestAppContext) {
+    let holds = |look: Option<gpui_kit::Div>| {
+        let exit = wire::Exit {
+            timing: timing(),
+            ..Default::default()
+        };
+        let motion = wire::Motion {
+            exit: Some(exit),
+            ..Default::default()
+        };
+        let node = look.map(|look| moving("leaves", look.h(px(20.)).bg(red()), motion, Vec::new()));
+        let mut page = div().relative().flex().flex_col().size_full();
+        container_with_style("root", page.style().clone(), node)
+    };
+    let looks = [
+        || div().absolute().left(px(50.)).top(px(30.)).w(px(40.)),
+        || div().absolute().right(px(10.)).bottom_0().w(px(40.)),
+        || {
+            div()
+                .relative()
+                .left(px(15.))
+                .ml(px(20.))
+                .mt(px(5.))
+                .w(px(40.))
+        },
+        || div().w(px(10.)).min_w(px(40.)),
+        || div().w_full().max_w(px(40.)),
+    ];
+    for (nth, look) in looks.into_iter().enumerate() {
+        let mut pane = Pane::of(holds(Some(look())), cx);
+        let stood = pane.card_at_both();
+        pane.turns(holds(None), cx);
+        assert_eq!(pane.card_at_both(), stood, "look {nth}");
+    }
+}
+
 #[gpui_kit::test]
 fn a_node_that_leaves_as_dust_is_gone_once_its_dots_are(cx: &mut gpui_kit::TestAppContext) {
     let motion = wire::Motion {
@@ -1221,6 +1265,26 @@ fn a_short_list_paused_at_its_end_keeps_it_as_its_view_gets_shorter(
     pane.turns(talk((Some(40.), 4), 165., 2, vec![comes]), cx);
     frames(&mut pane.native, 2);
     assert_eq!(pane.card_at(), -35., "and so is the one that came");
+}
+
+#[gpui_kit::test]
+fn a_list_paused_with_what_makes_its_view_shorter_stays_on_what_was_read(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let talk = |tall: f32, sent_at: u64, told: Vec<wire::ListCommand>| {
+        let rows = (rows_of_thirty(0..5))
+            .chain([row_that_opens(None)])
+            .chain(rows_of_thirty(5..9));
+        resting_at_its_end(rows.collect(), stands(tall), sent_at, told)
+    };
+    let mut pane = Pane::of(talk(200., 0, Vec::new()), cx);
+    assert_eq!(pane.card_at(), 40.);
+    let pause = vec![wire::ListCommand::PauseFollowingTail];
+    pane.turns(talk(150., 1, pause), cx);
+    assert_eq!(pane.card_at(), 40., "as the field comes");
+    frames(&mut pane.native, 2);
+    assert_eq!(pane.card_at(), 40., "and after it");
+    assert!(!follows_its_tail(&mut pane));
 }
 
 #[gpui_kit::test]

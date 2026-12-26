@@ -30,7 +30,7 @@ pub(super) struct Places {
 pub(super) struct Inherited {
     row: Option<(usize, usize)>,
     unselected: bool,
-    sizing: Option<(wire::HoldAxis, f32)>,
+    sizing: Option<super::sensors::SizedAs>,
     recoloured: Recoloured,
     within: super::hush::Within,
     unseen: bool,
@@ -697,7 +697,7 @@ impl ViewTree {
         let inherited = Inherited {
             row: self.row.filter(|_| told),
             unselected,
-            sizing: sizing.map(|(_, axis, size)| (axis, size)),
+            sizing: sizing.map(|(_, size)| size),
             recoloured: self.recoloured.clone(),
             within: self.within.clone(),
             unseen: self.unseen,
@@ -860,7 +860,7 @@ impl ViewTree {
                     let render_index = std::mem::take(&mut this.render_index);
                     let next_row = std::mem::replace(&mut this.next_row, inherited.row);
                     let unselected = std::mem::replace(&mut this.unselected, inherited.unselected);
-                    let sizing = inherited.sizing.map(|(axis, size)| (1, axis, size));
+                    let sizing = inherited.sizing.map(|size| (1, size));
                     let sizing = std::mem::replace(&mut this.sizing, sizing);
                     let walked = std::mem::take(&mut this.walked);
                     let within = std::mem::replace(&mut this.within, inherited.within.clone());

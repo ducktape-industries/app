@@ -33,6 +33,11 @@ into UIKit's frames.
   Files: `src/gpui_platform_ios.rs`, `src/ios.rs`, `src/ios/window.rs`, `src/ios/text_input.rs`,
   `tests/text_input.rs`.
   Tests: `native_protocol_smoke_test`.
+- **A touch says how long it waited.** A main thread that was busy is handed late what a finger did
+  meanwhile, so each touch says how long ago UIKit took it (`TouchEvent::waited`, from
+  `UITouch.timestamp`). What gpui makes of it is in `vendor/gpui/README.ducktape.md`.
+  Files: `src/ios/events.rs`, `src/ios/window.rs`.
+  Tests: none, the code builds only for iOS.
 - **No view answers whether a gesture begins.** The Metal view was the back gesture's delegate and said no
   whenever no element claimed one. But UIKit also asks the view under the finger, by the same
   `gestureRecognizerShouldBegin:` it asks a delegate, about every recognizer that would take the finger from

@@ -89,12 +89,13 @@ impl Former {
         node: &wire::Node,
         path: &AuthoredPath,
         styles: super::DrawnStyles,
+        typed: &super::copies::Typed,
         goes_on: &impl Fn(&String) -> bool,
     ) -> Self {
         let mut node = node.clone();
         (node.children_mut().iter_mut()).for_each(|child| super::moving::inert(child, goes_on));
         Self {
-            copied: super::copies::Copied::of(node, path),
+            copied: super::copies::Copied::of(node, path, typed),
             styles,
             closed: Rc::default(),
         }

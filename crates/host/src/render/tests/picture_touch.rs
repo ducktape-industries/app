@@ -43,6 +43,7 @@ fn touch(native: &mut gpui_kit::VisualTestContext, phase: gpui_kit::TouchPhase) 
         position: point(px(20.), px(20.)),
         predicted_position: None,
         force: None,
+        ..Default::default()
     };
     native.update(|window, cx| {
         let _ = window.dispatch_event(event.to_platform_input(), cx);

@@ -15,8 +15,8 @@ use super::*;
 use crate::render::native_id;
 use crate::text_input::TextInput;
 use gpui_kit::base::input::{
-    BufferPoint, InlineToken, InlineTokenContext, InputContent, LineBox, TextDecoration, TextFill,
-    Textarea, TextareaState,
+    BufferPoint, InlineToken, InlineTokenContext, InlineTokenSpan, InputContent, LineBox,
+    TextDecoration, TextFill, Textarea, TextareaState,
 };
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -103,6 +103,16 @@ impl MarkColors {
     }
 }
 
+/// What stands in a field, and where its selection is.
+#[derive(Clone)]
+pub(super) struct Words {
+    text: String,
+    tokens: Vec<wire::TextToken>,
+    marks: Vec<wire::TextMark>,
+    conceal: Vec<wire::TextConceal>,
+    cursor: Range<usize>,
+}
+
 struct FieldLook {
     style: std::sync::Arc<gpui_kit::StyleRefinement>,
     disabled: bool,
@@ -168,6 +178,14 @@ enum Pressed {
     Claimed(Box<wire::Event>),
     Taken,
     Passed,
+}
+
+fn tokens_in(spans: &[InlineTokenSpan]) -> Vec<wire::TextToken> {
+    let token = |span: &InlineTokenSpan| wire::TextToken {
+        range: span.range().into(),
+        id: span.token().id().to_string(),
+    };
+    spans.iter().map(token).collect()
 }
 
 impl ViewTree {
@@ -401,6 +419,13 @@ impl ViewTree {
             .inputs
             .remove(path)
             .filter(|saved| saved.value == *value && saved.secure == *secure);
+        let words = self.words_left(path).unwrap_or_else(|| Words {
+            text: value.clone(),
+            tokens: tokens.to_vec(),
+            marks: marks.to_vec(),
+            conceal: conceal.to_vec(),
+            cursor: cursor.range(),
+        });
         let configuration = super::gpui_of::text_input(&options.text_input.configuration(*secure));
         let wraps = lines_wrap(&style);
         let engine = match multiline {
@@ -459,9 +484,9 @@ impl ViewTree {
             on_submit: *on_submit,
             claims: claims.clone(),
             edge_claims: edge_claims.clone(),
-            marks: marks.to_vec(),
+            marks: words.marks,
             view_marks: marks.clone(),
-            conceal: conceal.to_vec(),
+            conceal: words.conceal,
             view_conceal: conceal.clone(),
             colors: MarkColors::of(cx),
             generation: *generation,
@@ -495,12 +520,12 @@ impl ViewTree {
         };
         let (selection, focused, by_hand) = match saved {
             Some(saved) => (saved.selection, saved.focused, saved.by_hand),
-            None => (cursor.range(), false, Default::default()),
+            None => (words.cursor, false, Default::default()),
         };
-        field.install(value, tokens, selection, window, cx);
+        field.install(&words.text, &words.tokens, selection, window, cx);
         field.paint_marks(cx);
         field.conceal_markup(cx);
-        field.text = value.clone();
+        field.text = words.text;
         field.by_hand = by_hand;
         field.cursor = field.read(window, cx).1;
         if focused {
@@ -920,15 +945,7 @@ impl Field {
             let preedit = state
                 .marked_text_range(window, cx)
                 .map(|range| wire::TextRange::from(crate::text_input::bytes(&text, range)));
-            let tokens = state
-                .tokens()
-                .iter()
-                .map(|span| wire::TextToken {
-                    range: span.range().into(),
-                    id: span.token().id().to_string(),
-                })
-                .collect();
-            (text, cursor, preedit, tokens)
+            (text, cursor, preedit, tokens_in(state.tokens()))
         }))
     }
 
@@ -942,6 +959,19 @@ impl Field {
             let rows = cap.filter(|_| !fills).unwrap_or(usize::MAX);
             state.update(cx, |state, cx| state.set_auto_grow(1, rows, cx));
         }
+    }
+
+    pub(super) fn words(&self, cx: &App) -> Words {
+        engine!(&self.engine, |state| {
+            let state = state.read(cx);
+            Words {
+                text: state.value().to_string(),
+                tokens: tokens_in(state.tokens()),
+                marks: self.marks.clone(),
+                conceal: self.conceal.clone(),
+                cursor: state.selected_range(),
+            }
+        })
     }
 
     fn install(

@@ -223,6 +223,7 @@ fn a_finger_that_lands_while_a_pulls_glide_goes_on_can_tap(cx: &mut gpui_kit::Te
             position: point(px(x), px(20.)),
             predicted_position: None,
             force: None,
+            ..Default::default()
         };
         row.native.update(|window, cx| {
             let _ = window.dispatch_event(touch.to_platform_input(), cx);

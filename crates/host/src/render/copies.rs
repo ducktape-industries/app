@@ -1,20 +1,38 @@
 //! What is drawn after the view took it back: a node that fades, what a fold held, a sheet going
 //! down. Each is kept as it was, and a list in it draws its rows from there.
 use super::*;
+use std::collections::HashSet;
 
 /// A part of the tree as it was when the view took it back.
 #[derive(Clone)]
 pub(super) struct Copied {
     held: Arc<wire::Held>,
     path: AuthoredPath,
+    typed: Typed,
+}
+
+/// What stood in each field that left with a frame, by its path then. The tree a view drew can be
+/// behind on it, for a view hears of what is typed and need not draw it.
+#[derive(Clone, Default)]
+pub(super) struct Typed(std::rc::Rc<HashMap<AuthoredPath, super::inputs::Words>>);
+
+impl Typed {
+    /// Of the fields within `page`, by the paths they have in a tree that begins there, which cuts
+    /// `above` names off each.
+    pub(super) fn of_the_page(&self, page: &AuthoredPath, above: usize) -> Self {
+        let within = self.0.iter().filter(|(path, _)| path.starts_with(page));
+        let rooted = within.map(|(path, words)| (path[above..].to_vec(), words.clone()));
+        Self(std::rc::Rc::new(rooted.collect()))
+    }
 }
 
 impl Copied {
     /// `root`, which stood at `path`.
-    pub(super) fn of(root: wire::Node, path: &AuthoredPath) -> Self {
+    pub(super) fn of(root: wire::Node, path: &AuthoredPath, typed: &Typed) -> Self {
         Self {
             held: Arc::new(wire::Held::new(root)),
             path: path.clone(),
+            typed: typed.clone(),
         }
     }
 
@@ -50,6 +68,22 @@ impl Listed {
 }
 
 impl ViewTree {
+    /// What stands in the fields at `paths` that the frame drawn next has not.
+    pub(super) fn typed_in_what_left(&self, paths: &HashSet<AuthoredPath>, cx: &App) -> Typed {
+        let words = |path: &AuthoredPath| {
+            let field = self.fields.get(path)?;
+            let is_gone = !frame::is_a_field(self.tree.find(path));
+            is_gone.then(|| (path.clone(), field.words(cx)))
+        };
+        Typed(std::rc::Rc::new(paths.iter().filter_map(words).collect()))
+    }
+
+    /// What stood at `path` in what is drawn now, where that left the view's tree.
+    pub(super) fn words_left(&self, path: &AuthoredPath) -> Option<super::inputs::Words> {
+        let typed = (self.copied.as_ref()).map_or(&self.typed, |copied| &copied.typed);
+        typed.0.get(path).cloned()
+    }
+
     pub(super) fn drawing_a_copy<R>(
         &mut self,
         copied: &Copied,

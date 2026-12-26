@@ -6,10 +6,12 @@ use gpui::{
     ScrollEvent, ScrollSource, TouchId, TouchPhase, px,
 };
 use objc2_core_foundation::CGPoint;
+use objc2_foundation::NSProcessInfo;
 use objc2_ui_kit::{
     UIGestureRecognizerState, UIKey, UIKeyModifierFlags, UIPanGestureRecognizer, UIRectEdge,
     UIScreenEdgePanGestureRecognizer, UITouch, UITouchPhase, UIView,
 };
+use std::time::Duration;
 
 /// A release faster than this, in points per second toward going back, commits
 /// a back gesture regardless of how far it travelled.
@@ -146,6 +148,12 @@ pub fn keystroke(key: &UIKey) -> Option<Keystroke> {
         key: name.into(),
         key_char: types.then(|| typed.into()),
     })
+}
+
+/// How long the main thread was busy before it was handed `touch`.
+pub fn waited(touch: &UITouch) -> Duration {
+    let now = NSProcessInfo::processInfo().systemUptime();
+    Duration::from_secs_f64((now - touch.timestamp()).max(0.))
 }
 
 pub fn touch_force(touch: &UITouch) -> Option<f32> {

@@ -113,6 +113,7 @@ impl ViewTree {
         page: Option<Shown>,
         before: &wire::Held,
         styled: &DrawnStyles,
+        typed: &super::copies::Typed,
         cx: &mut Context<Self>,
     ) -> Option<Turned> {
         let pressed_at = self.answers_press.take();
@@ -182,8 +183,10 @@ impl ViewTree {
         let gone_on = Rc::downgrade(&carries);
         let mut tree = self.beside(tree);
         let frames = super::embedded::Frames::of_the_page(from.clone());
+        let typed = typed.of_the_page(&from, under);
         let leaving = cx.new(|cx| {
             tree.placed = Default::default();
+            tree.typed = typed;
             tree.scrolls = scrolls;
             tree.uniform_lists = uniform_lists;
             tree.variable_lists = variable_lists;

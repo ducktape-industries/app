@@ -379,6 +379,8 @@ pub struct ViewTree {
     index: index::Index,
     /// The copy being drawn, of what the view has taken back.
     copied: Option<copies::Copied>,
+    /// What was typed in the fields of a page that left, in the tree that page is drawn from.
+    typed: copies::Typed,
     /// The paths of the copies drawn since the frame before, and of the sheet going down: what is
     /// kept in each is let go of once it is over.
     copies: std::collections::HashSet<AuthoredPath>,
@@ -427,7 +429,7 @@ pub struct ViewTree {
     /// What holds a resize handle, and where, while its drag lasts.
     drags: HashMap<AuthoredPath, sensors::Grasp>,
     holding: Option<sensors::Holding>,
-    sizing: Option<(u64, wire::HoldAxis, f32)>,
+    sizing: Option<(u64, sensors::SizedAs)>,
     light: Option<text::Lighting>,
     /// The page the frame shows on top of the view's stack, and the change
     /// from the page before it while that moves (`page_motion.rs`).
@@ -599,6 +601,7 @@ impl ViewTree {
             is_boxed,
             index,
             copied: None,
+            typed: Default::default(),
             copies: Default::default(),
             styles: DrawnStyles::new(styles),
             focus_targets: HashMap::new(),
@@ -773,7 +776,7 @@ impl ViewTree {
     fn own_style(&self, id: wire::StyleId) -> Arc<gpui_kit::StyleRefinement> {
         let style = self.styles.share(id);
         let style = match self.sizing {
-            Some((walk, axis, size)) if walk == self.walked => sensors::sized(style, axis, size),
+            Some((walk, size)) if walk == self.walked => sensors::sized(style, size),
             _ => style,
         };
         scaled(style, self.text_scale)

@@ -55,6 +55,7 @@ pub(super) fn finger(
         position: at,
         predicted_position: None,
         force: None,
+        ..Default::default()
     };
     native.update(|window, cx| {
         let _ = window.dispatch_event(touch.to_platform_input(), cx);

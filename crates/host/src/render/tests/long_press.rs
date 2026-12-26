@@ -23,6 +23,7 @@ fn hold(native: &mut gpui_kit::VisualTestContext, at: gpui_kit::Point<gpui_kit::
         position: at,
         predicted_position: None,
         force: None,
+        ..Default::default()
     };
     native.update(|window, cx| {
         let started = touch(gpui_kit::TouchPhase::Started).to_platform_input();
@@ -119,6 +120,41 @@ fn a_long_press_on_a_node_that_hears_only_clicks_is_its_click(cx: &mut gpui_kit:
     );
 }
 
+/// A finger that was down 600 ms by the time it lifted, and an app that was busy until then: the
+/// press and the lift are handed on together, before any timer runs. The one lifted after 100 ms
+/// is as late.
+#[gpui_kit::test]
+fn a_hold_is_a_hold_though_the_app_was_busy_as_the_finger_lifted(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use gpui_kit::TouchPhase::{Ended, Started};
+    cx.update(gpui_kit::init);
+    let row = container_with_style("row", div().size_full().style().clone(), []);
+    let root = hearing(row, Some(71), Some(72));
+    let window = cx.open_window(size(px(120.), px(80.)), |_, _| ViewTree::new(root));
+    let tree = window.root(cx).unwrap();
+    let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+    let (events, _subscription) = emitted(&tree, &mut native);
+    native.update(crate::render::draw_frame);
+    for (lifted_ago, hears) in [(0, "aux 72"), (500, "click 71")] {
+        native.update(|window, cx| {
+            for (phase, ago) in [(Started, 600), (Ended, lifted_ago)] {
+                let touch = gpui_kit::TouchEvent {
+                    id: gpui_kit::TouchId(1),
+                    phase,
+                    position: point(px(60.), px(40.)),
+                    waited: std::time::Duration::from_millis(ago),
+                    ..Default::default()
+                };
+                let _ = window.dispatch_event(touch.to_platform_input(), cx);
+            }
+        });
+        native.run_until_parked();
+        assert_eq!(heard(&events), [hears], "lifted {lifted_ago} ms before");
+        events.borrow_mut().clear();
+    }
+}
+
 fn following(mut node: wire::Node, moves: Option<u32>, ups: Option<u32>) -> wire::Node {
     if let wire::Node::Container(view_wire::ContainerNode { interactivity, .. }) = &mut node {
         let interactivity = interactivity.get_or_insert_default();
@@ -139,6 +175,7 @@ pub(super) fn finger(
         position: at,
         predicted_position: None,
         force: None,
+        ..Default::default()
     };
     native.update(|window, cx| {
         let _ = window.dispatch_event(touch.to_platform_input(), cx);

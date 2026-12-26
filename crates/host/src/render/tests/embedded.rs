@@ -1064,6 +1064,77 @@ fn what_flies_in_a_frame_goes_over_its_page_only_where_the_page_shares_its_layer
     }
 }
 
+const VEIL: u32 = 0x112233;
+
+/// Rows with a dialog over them: a veil over all there is but a hole of 40 by 20 px, as the wide
+/// border of that hole, which it is let into past its own box.
+fn veiled(open: bool) -> wire::Node {
+    let reach = px(1_000.);
+    let hole = div()
+        .absolute()
+        .left(px(30.) - reach)
+        .top(px(10.) - reach)
+        .w(px(40.) + reach * 2.)
+        .h(px(20.) + reach * 2.)
+        .border(reach)
+        .border_color(gpui_kit::rgb(VEIL));
+    let motion = wire::Motion {
+        exit: Some(wire::Exit {
+            timing: wire::Timing {
+                duration_ms: 200,
+                ..Default::default()
+            },
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let veil = super::moves::moving("veil", hole, motion, Vec::new());
+    let nothing = div().relative().size(px(0.)).style().clone();
+    let held = container_with_style("held", nothing, [veil]);
+    let rows = div().w_full().h(px(60.)).style().clone();
+    let rows = container_with_style("rows", rows, []);
+    wire::Node::Overlay {
+        id: named_id("actions"),
+        label: Some("Actions".into()),
+        on_dismiss: Some(1),
+        children: [rows].into_iter().chain(open.then_some(held)).collect(),
+        style: crate::render::plain_style(),
+    }
+}
+
+/// Each piece the last drawing painted the veil in: where the veil lies and what of it is seen.
+fn veil_in(native: &mut VisualTestContext) -> Vec<[gpui_kit::Bounds<gpui_kit::ScaledPixels>; 2]> {
+    native.update(|window, _| {
+        let colour: gpui_kit::Hsla = gpui_kit::rgb(VEIL).into();
+        let quads = window.painted_quads().into_iter();
+        let pieces = quads.filter(|quad| quad.border_color == colour);
+        pieces
+            .map(|quad| [quad.bounds, quad.content_mask.bounds])
+            .collect()
+    })
+}
+
+#[gpui_kit::test]
+fn what_a_frame_drew_over_its_page_leaves_from_over_all_of_it(cx: &mut gpui_kit::TestAppContext) {
+    let network = crate::runtime::Network::new();
+    let page = sharing_its_layer(page_with_frame(100., 0.));
+    let (_, inner, mut native) = framed_in(&network, cx, "frames-veil", veiled(true), page);
+    let stood = veil_in(&mut native);
+    let seen = stood.iter().map(|[_, seen]| *seen);
+    let seen = seen.reduce(|one, other| one.union(&other));
+    let scale = native.update(|window, _| window.scale_factor());
+    let screen = gpui_kit::Bounds::new(point(px(0.), px(0.)), size(px(300.), px(500.)));
+    assert_eq!(seen, Some(screen.scale(scale)), "over the page around too");
+    inner.update(&mut native, |tree, cx| tree.replace(veiled(false), &[], cx));
+    native.update(crate::render::draw_frame);
+    assert_eq!(veil_in(&mut native), stood, "as it sets off");
+    native
+        .executor()
+        .advance_clock(std::time::Duration::from_millis(100));
+    native.update(crate::render::refresh_and_draw);
+    assert_eq!(veil_in(&mut native), stood, "on its way");
+}
+
 #[gpui_kit::test]
 fn a_photo_opened_in_a_frame_that_shares_its_screens_layer_is_the_whole_screen(
     cx: &mut gpui_kit::TestAppContext,

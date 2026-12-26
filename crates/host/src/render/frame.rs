@@ -103,14 +103,15 @@ impl ViewTree {
             lists,
         } = self.takes_what_moved(&was, moved, &given, cx);
 
+        let typed = self.typed_in_what_left(&stood, cx);
         let page = super::page_motion::shown(&now, &self.index);
-        let turned = self.turn_page(page, &was, &was_styled, cx);
+        let turned = self.turn_page(page, &was, &was_styled, &typed, cx);
         self.frames_go_with_the_page_beside(cx);
         let _asking = turned.is_some().then(|| gpui_kit::asking("open"));
         if self.loses_a_handle(&was, &stood, &turn) {
             self.names_heirs(&was, &was_styled, &turn.stood, cx);
         }
-        self.sheets_leave(&was, &was_styled, &stood, cx);
+        self.sheets_leave(&was, &was_styled, &stood, &typed, cx);
         let copies = self.copies_over();
         stood.extend(self.kept_within(&copies));
         for path in &stood {
@@ -153,6 +154,7 @@ impl ViewTree {
         let frame = moving::Frame {
             was: &was,
             was_styled: &was_styled,
+            typed: &typed,
             now: &now,
             moved,
             said,
@@ -304,6 +306,7 @@ impl ViewTree {
         was: &wire::Held,
         styles: &DrawnStyles,
         paths: &HashSet<AuthoredPath>,
+        typed: &super::copies::Typed,
         cx: &App,
     ) {
         for path in paths {
@@ -312,7 +315,7 @@ impl ViewTree {
                 continue;
             };
             let sheet = was.find(path).filter(|_| state.moves());
-            let leaving = sheet.and_then(|sheet| state.leave(sheet, styles, path, cx));
+            let leaving = sheet.and_then(|sheet| state.leave(sheet, styles, path, typed, cx));
             self.copies.extend(leaving.as_ref().map(|_| path.clone()));
             self.leaving = leaving.or(self.leaving.take());
         }

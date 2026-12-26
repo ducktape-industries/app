@@ -26,6 +26,12 @@ Published sources and the Apache-2.0 license retained.
   page runs are Control's too. It goes once both crates choose every key from `platform_info`.
   Files: `src/events.rs`, `src/platform.rs`.
   Tests: `a_macs_page_takes_command_for_control_and_binds_as_linux`.
+- **A touch says how long it waited.** A page that was busy is handed late what a finger did meanwhile, and
+  gpui took the time of handing it on for the time of the touch. Each touch now says how long ago the browser
+  took it (`TouchEvent::waited`, from the event's `timeStamp`), so a finger that was held is told from one that
+  tapped. What gpui makes of it is in `vendor/gpui/README.ducktape.md`.
+  Files: `src/events.rs`.
+  Tests: none, it reads a browser's clock.
 - **Shift turns a mouse's wheel sideways.** A browser turns it only for content the browser scrolls. The page
   hears a wheel that goes up and down with Shift held, and the published crate scrolls up and down by it, so a
   mouse with one wheel moves nothing sideways. `wheel_delta` turns it, as gpui does on Linux and Windows, and

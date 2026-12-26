@@ -4011,6 +4011,7 @@ mod tests {
                 position,
                 predicted_position: None,
                 force: None,
+                ..Default::default()
             });
         };
         let mut at = point(panel.center().x, panel.top() + px(10.));
@@ -5425,6 +5426,7 @@ mod tests {
                 position: at,
                 predicted_position: None,
                 force: None,
+                ..Default::default()
             });
         };
 

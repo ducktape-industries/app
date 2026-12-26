@@ -1194,6 +1194,66 @@ fn sent(tree: &Entity<ViewTree>, native: &mut gpui_kit::VisualTestContext, node:
     laid_out(native);
 }
 
+fn splice(start: usize, count: usize) -> wire::ListCommand {
+    wire::ListCommand::Splice {
+        start,
+        end: start,
+        count,
+    }
+}
+
+/// How far the top of the view is from the first of the rows 192 to 256, each 60 px, `older` rows
+/// further down than they were first sent.
+fn down_from_the_first_sent(top: gpui_kit::ListOffset, older: usize) -> f32 {
+    (top.item_ix as f32 - (192 + older) as f32) * 60. + f32::from(top.offset_in_item)
+}
+
+#[gpui_kit::test]
+fn the_wheel_goes_on_from_the_row_in_sight_as_older_rows_come(cx: &mut gpui_kit::TestAppContext) {
+    let rows = || keyed_rows(192..256, 60.);
+    let (tree, mut native) = seated(cx, chat_list(192, rows(), 600., 0, vec![]));
+    wheel_frame(&mut native, &[1_000.]);
+    let read = down_from_the_first_sent(scroll_top(&tree, &mut native), 0);
+    let mut older = chat_list(242, rows(), 600., 1, vec![splice(0, 50)]);
+    if let wire::Node::List { item_count, .. } = &mut older {
+        *item_count = 306;
+    }
+    native.update(|window, cx| {
+        wheel(15., window, cx);
+        tree.update(cx, |tree, cx| tree.replace(older, &[], cx));
+        wheel(15., window, cx);
+        crate::render::draw_frame(window, cx);
+    });
+    native.run_until_parked();
+    let now = down_from_the_first_sent(scroll_top(&tree, &mut native), 50);
+    assert_eq!(now, read - 30., "both turns, over the rows that were read");
+}
+
+#[gpui_kit::test]
+fn the_wheel_leaves_the_end_from_what_is_in_sight_as_a_row_comes(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let rows = || keyed_rows(192..256, 60.);
+    let (tree, mut native) = seated(cx, chat_list(192, rows(), 600., 0, vec![]));
+    let newer = rows().into_iter().chain([fixed_row(256, 200., 0x111111)]);
+    let mut newer = chat_list(192, newer.collect(), 600., 1, vec![splice(256, 1)]);
+    if let wire::Node::List { item_count, .. } = &mut newer {
+        *item_count = 257;
+    }
+    native.update(|window, cx| {
+        tree.update(cx, |tree, cx| tree.replace(newer, &[], cx));
+        wheel(15., window, cx);
+        crate::render::draw_frame(window, cx);
+    });
+    native.run_until_parked();
+    let now = down_from_the_first_sent(scroll_top(&tree, &mut native), 0);
+    assert_eq!(
+        now,
+        64. * 60. - LIST_HEIGHT - 15.,
+        "the row that came is below"
+    );
+}
+
 /// A list that follows its end moves for a row that arrives only while it
 /// stands at its end: scrolled up, nothing moves; back at the end, it
 /// follows again. gpui decides it at each layout by where the list stands,

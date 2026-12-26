@@ -436,6 +436,7 @@ impl Phone {
                 position: point(px(*x), px(40.)),
                 predicted_position: None,
                 force: None,
+                ..Default::default()
             });
             self.native.update(crate::render::draw_frame);
         }

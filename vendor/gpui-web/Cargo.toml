@@ -173,6 +173,7 @@ features = [
     "Navigator",
     "OffscreenCanvas",
     "OffscreenCanvasRenderingContext2d",
+    "Performance",
     "PointerEvent",
     "ReadableStream",
     "ReadableStreamDefaultReader",

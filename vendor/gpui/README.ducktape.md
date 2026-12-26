@@ -230,10 +230,12 @@ Published sources and the Apache-2.0 license retained.
   leaves the list on the anchor it had, and a list that rests at its end has that end for one, so the
   next layout went to the end again; it also follows again as soon as a layout finds it there, which the
   first frame of an item that opens over time does. Here a pause keeps the item the view begins with
-  (`top_of_the_last_view`), and the list stays on it until it has left the end and is back there
+  (`rested_at`), and the list stays on it until it has left the end and is back there
   (`FollowState::HeldAtTheEnd`). A new item after the last is followed as ever once a layout found the
   list still at its end, and so is the end as the view itself gets shorter, a keyboard or a field taking
-  room from it: `is_following_tail` answers true meanwhile. A list shorter than its view fills it first.
+  room from it: `is_following_tail` answers true meanwhile. A field that opens with the press that paused
+  the list takes its room in that first layout, and is what the pause is for. A list shorter than its view
+  fills it first.
   Whether a list stands at its end is judged as it is prepainted, in the height it has, never in the
   pass that sizes a list as tall as its items, which still has the height before.
   Files: `src/elements/list.rs`.
@@ -242,7 +244,30 @@ Published sources and the Apache-2.0 license retained.
   `a_short_list_paused_at_its_end_fills_its_view_and_no_more`,
   `a_list_as_tall_as_its_rows_paused_at_its_end_grows_down_past_its_cap`,
   `a_short_list_paused_at_its_end_keeps_it_as_its_view_gets_shorter`,
-  `a_list_paused_at_its_end_goes_on_to_a_row_that_comes`.
+  `a_list_paused_at_its_end_goes_on_to_a_row_that_comes`,
+  `a_list_paused_with_what_makes_its_view_shorter_stays_on_what_was_read`.
+- **A wheel moves a list from where the list stands.** The published list goes from the top it drew by all
+  the wheel turned since, so items spliced in above between that drawing and a turn made the kept index
+  name another item, and a list sent elsewhere came back. A reader who scrolls up to where older items are
+  fetched met both: the list jumped to the top of the page that had come. Here each turn goes from the
+  list's own anchor, which a splice takes along, with what the turn before it left to go. A list that rests
+  at its end has that end for its anchor, so it keeps where its view began at the last layout
+  (`rested_at`), which a splice takes along too.
+  Files: `src/elements/list.rs`.
+  Tests: `crates/host/src/render/tests/variable_list.rs`:
+  `the_wheel_goes_on_from_the_row_in_sight_as_older_rows_come`,
+  `the_wheel_leaves_the_end_from_what_is_in_sight_as_a_row_comes`.
+- **A finger that was held is no tap because the thread was busy.** A long press is offered by a timer, and a
+  busy main thread is handed the finger's lift before the timer it was kept from, so a hold clicked what it
+  was on. A touch says how long ago the platform took it (`TouchEvent::waited`), the recognizer goes by that
+  time, and a finger that had been down for a long press by the time it next moved or lifted is offered one
+  first (`offer_long_press_before`). Two events handed on together no longer look like one moment either, so
+  the speed of a flick and the pause between two taps are the finger's own. The timer still counts from when
+  the press was handed on: a lift that waits behind it is heard first, and a late tap stays a tap.
+  Files: `src/interactive.rs`, `src/gestures.rs`, `src/window.rs`.
+  Tests: `a_finger_held_while_the_thread_was_busy_is_offered_its_long_press`,
+  `a_tap_handed_on_late_is_still_a_tap`; `crates/host/src/render/tests/long_press.rs`:
+  `a_hold_is_a_hold_though_the_app_was_busy_as_the_finger_lifted`.
 - **A view that draws again keeps the cached views in it that did not change.** The published crate
   reuses a cached view only while nothing around it draws: a view that draws again sets the window
   refreshing for as long as it does, so one changed row lays out and paints its whole pane. Here one

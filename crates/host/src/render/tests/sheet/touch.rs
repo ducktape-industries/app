@@ -29,6 +29,7 @@ fn touch_at(
         position: point(px(x), px(y)),
         predicted_position: None,
         force: None,
+        ..Default::default()
     });
     native.update(crate::render::draw_frame);
 }

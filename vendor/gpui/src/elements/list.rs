@@ -83,6 +83,9 @@ struct StateInner {
     last_padding: Option<Edges<Pixels>>,
     items: SumTree<ListItem>,
     scroll_anchor: Option<ScrollAnchor>,
+    /// Where the view began at the last layout, if it rested at the end of the list. Items spliced
+    /// since take it along.
+    rested_at: Option<ListOffset>,
     alignment: ListAlignment,
     overdraw: Pixels,
     reset: bool,
@@ -148,9 +151,9 @@ enum FollowState {
     Tail {
         is_following: bool,
     },
-    /// Paused where it rests at the end: what is in sight stays there as it grows. An item that comes
-    /// after the last one is followed, once a layout found the view still at the end, and so is the
-    /// end as the view gets shorter.
+    /// Paused where it rests at the end: what is in sight stays there as it grows. Once a layout
+    /// found the view still at the end, an item that comes after the last one is followed, and so
+    /// is the end as the view gets shorter.
     HeldAtTheEnd {
         is_laid_out: bool,
     },
@@ -206,7 +209,7 @@ impl FollowState {
     }
 
     fn view_got_shorter(&mut self) {
-        if self.is_held_at_the_end() {
+        if *self == (FollowState::HeldAtTheEnd { is_laid_out: true }) {
             self.start_following();
         }
     }
@@ -431,6 +434,7 @@ impl ListState {
             last_padding: None,
             items: Self::unmeasured_items(item_count, None),
             scroll_anchor: None,
+            rested_at: None,
             alignment,
             overdraw,
             scroll_handler: None,
@@ -510,6 +514,7 @@ impl ListState {
         state.reset = true;
         state.measuring_behavior.reset();
         state.set_scroll_anchor(None);
+        state.rested_at = None;
         state.scrollbar_drag = None;
         state.items = Self::unmeasured_items(count, size_hint);
     }
@@ -640,29 +645,31 @@ impl ListState {
             state.follow_state.item_came_after_the_last();
         }
 
+        let moved = |item_ix: usize| match item_ix < old_range.end {
+            true => (item_ix < old_range.start).then_some(item_ix),
+            false => Some(item_ix - old_range.len() + spliced_count),
+        };
+        let stands = |at: ListOffset| match moved(at.item_ix) {
+            Some(item_ix) => ListOffset { item_ix, ..at },
+            None => ListOffset {
+                item_ix: old_range.start,
+                offset_in_item: px(0.),
+            },
+        };
+        state.rested_at = state.rested_at.map(stands);
         if let Some(anchor) = state.scroll_anchor.as_mut() {
             if anchor.provisional && old_range.start <= anchor.position.item_ix {
                 anchor.provisional = false;
                 anchor.pending = None;
             }
-            let moved = |item_ix: usize| match item_ix < old_range.end {
-                true => (item_ix < old_range.start).then_some(item_ix),
-                false => Some(item_ix - old_range.len() + spliced_count),
-            };
-            let place = moved(anchor.position.item_ix);
+            let is_replaced = moved(anchor.position.item_ix).is_none();
             anchor.left = anchor.left.and_then(|left| match left {
-                Left::By(_) => place.map(|_| left),
+                Left::By(_) => (!is_replaced).then_some(left),
                 Left::ToShow(item_ix) => moved(item_ix).map(Left::ToShow),
             });
-            match place {
-                Some(item_ix) => anchor.position.item_ix = item_ix,
-                None => {
-                    anchor.position = ListOffset {
-                        item_ix: old_range.start,
-                        offset_in_item: px(0.),
-                    };
-                    anchor.pending = None;
-                }
+            anchor.position = stands(anchor.position);
+            if is_replaced {
+                anchor.pending = None;
             }
         }
     }
@@ -738,8 +745,9 @@ impl ListState {
     /// position. Unlike [`Self::set_follow_mode`] with [`FollowMode::Normal`],
     /// this keeps the list in `Tail` mode, so it will resume following
     /// automatically once the view returns to the bottom. Until it has left
-    /// the bottom, only a new item or a shorter view takes it on. No-op when
-    /// the list isn't currently following.
+    /// the bottom, only a new item or a shorter view takes it on, and neither
+    /// one that comes together with the pause. No-op when the list isn't
+    /// currently following.
     ///
     /// Useful when something other than the user grows an item (e.g. zooming a
     /// diagram) and the current position should stay put rather than snapping
@@ -749,9 +757,12 @@ impl ListState {
         if !state.follow_state.is_following() {
             return;
         }
-        match state.top_of_the_last_view() {
+        match state.known_first_in_sight() {
             Some(top) => {
-                state.set_scroll_anchor(Some(top));
+                state.set_scroll_anchor(Some(ListOffset {
+                    offset_in_item: top.offset_in_item.max(px(0.)),
+                    ..top
+                }));
                 state.follow_state = FollowState::HeldAtTheEnd { is_laid_out: false };
             }
             None => {
@@ -1117,10 +1128,10 @@ impl StateInner {
         scroll_top.item_ix..cursor.start().count + 1
     }
 
+    /// Goes by `delta` from where the list stands now. Items come and go, and the list is sent
+    /// elsewhere, between the drawing somebody scrolls and the scroll.
     fn scroll(
         &mut self,
-        scroll_top: &ListOffset,
-        height: Pixels,
         delta: Point<Pixels>,
         current_view: EntityId,
         window: &mut Window,
@@ -1131,16 +1142,20 @@ impl StateInner {
         if self.reset || delta.y == px(0.) {
             return;
         }
+        let Some(height) = self.last_layout_bounds.map(|bounds| bounds.size.height) else {
+            return;
+        };
 
-        let distance = -delta.y;
-        let (below, ends_there) = self.known_below(scroll_top, height, distance);
+        let scroll_top = self.first_in_sight();
+        let distance = self.left_to_go() - delta.y;
+        let (below, ends_there) = self.known_below(&scroll_top, height, distance);
         let is_past_the_end = ends_there & (distance >= below);
         match (is_past_the_end, self.alignment) {
             (true, ListAlignment::Bottom) => self.set_scroll_anchor(None),
             (true, ListAlignment::Top) => {
-                self.scroll_from(*scroll_top, distance.min(below.max(px(0.))))
+                self.scroll_from(scroll_top, distance.min(below.max(px(0.))))
             }
-            (false, _) => self.scroll_from(*scroll_top, distance),
+            (false, _) => self.scroll_from(scroll_top, distance),
         }
 
         if delta.y > px(0.) {
@@ -1148,7 +1163,7 @@ impl StateInner {
         }
 
         if let Some(handler) = self.scroll_handler.as_mut() {
-            let visible_range = Self::visible_range(&self.items, height, scroll_top);
+            let visible_range = Self::visible_range(&self.items, height, &scroll_top);
             handler(
                 &ListScrollEvent {
                     visible_range,
@@ -1179,28 +1194,21 @@ impl StateInner {
             })
     }
 
-    /// Where the view begins. A list that rests at its end has that end for its scroll top.
-    fn first_in_sight(&self) -> ListOffset {
-        let top = self.logical_scroll_top();
-        match top.item_ix < self.items.summary().count {
-            true => top,
-            false => self.list_offset_from_scrollbar(self.max_scroll_offset()),
+    fn rests_at_its_end(&self) -> bool {
+        self.logical_scroll_top().item_ix >= self.items.summary().count
+    }
+
+    /// Where the view begins. None for a list sent to its end that no layout has taken there yet.
+    fn known_first_in_sight(&self) -> Option<ListOffset> {
+        match self.rests_at_its_end() {
+            true => self.rested_at,
+            false => Some(self.logical_scroll_top()),
         }
     }
 
-    fn top_of_the_last_view(&self) -> Option<ListOffset> {
-        let view = self.last_layout_bounds?.size.height;
-        let padding = self.last_padding.unwrap_or_default();
-        let mut filled = padding.top + padding.bottom;
-        let mut first = self.items.summary().count;
-        while filled < view && first > 0 {
-            first -= 1;
-            filled += self.item(first)?.size_hint()?.height;
-        }
-        Some(ListOffset {
-            item_ix: first,
-            offset_in_item: (filled - view).max(px(0.)),
-        })
+    fn first_in_sight(&self) -> ListOffset {
+        let end = || self.list_offset_from_scrollbar(self.max_scroll_offset());
+        self.known_first_in_sight().unwrap_or_else(end)
     }
 
     fn forget_a_pending_end(&mut self) {
@@ -1992,6 +2000,9 @@ impl Element for List {
         }
         state.last_layout_bounds = Some(bounds);
         state.last_padding = Some(padding);
+        let is_empty = state.items.summary().count == 0;
+        let rests = state.rests_at_its_end() & !is_empty;
+        state.rested_at = rests.then_some(layout.scroll_top);
 
         // If follow_tail mode is on but the user scrolled away
         // (is_following is false), check whether the current scroll
@@ -2029,11 +2040,8 @@ impl Element for List {
         // to prevent the list from scrolling. This matches the ordering of
         // div-based scroll containers.
         let list_state = self.state.clone();
-        let height = bounds.size.height;
-        let scroll_top = prepaint.layout.scroll_top;
         let hitbox_id = prepaint.hitbox.id;
         let target = self.state.0.borrow().scroll_target;
-        let mut accumulated_scroll_delta = Point::<Pixels>::default();
         window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
             if phase == DispatchPhase::Capture {
                 if hitbox_id.should_handle_scroll(window) {
@@ -2056,16 +2064,8 @@ impl Element for List {
                 return;
             };
             let taken = take.apply(event.delta.pixel_delta(px(20.)));
-            accumulated_scroll_delta.x += taken.x;
-            accumulated_scroll_delta.y += taken.y;
-            list_state.0.borrow_mut().scroll(
-                &scroll_top,
-                height,
-                accumulated_scroll_delta,
-                current_view,
-                window,
-                cx,
-            )
+            let state = &mut *list_state.0.borrow_mut();
+            state.scroll(taken, current_view, window, cx)
         });
 
         window.with_content_mask(Some(ContentMask { bounds }), |window| {

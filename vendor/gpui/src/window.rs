@@ -7651,6 +7651,9 @@ impl Window {
             }
         }
         let now = cx.background_executor().now();
+        if let Some(held) = self.touch_gestures.offer_long_press_before(&event, now) {
+            self.dispatch_recognized_touch_gesture(held, cx);
+        }
         let recognized_gestures = self.touch_gestures.handle_event_at(&event, now);
         if event.phase == crate::TouchPhase::Started
             && let Some(touch_drag) = self.touch_gestures.offer_touch_drag(event.id)
@@ -12603,6 +12606,7 @@ mod tests {
                         position: point(px(x), px(0.)),
                         predicted_position: None,
                         force: None,
+                        ..Default::default()
                     }
                     .to_platform_input(),
                     cx,

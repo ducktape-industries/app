@@ -3,6 +3,7 @@ use std::{
     cell::{Cell, RefCell},
     path::{Path, PathBuf},
     rc::Rc,
+    time::Duration,
 };
 
 use ducktape_a11y_web::TypingField;
@@ -320,6 +321,7 @@ impl WebWindowInner {
                     position,
                     predicted_position: None,
                     force: None,
+                    waited: waited(&event),
                 }));
                 // Keyboard and IME focus intentionally do not change here:
                 // whether this touch is a tap or a pan is only known at
@@ -393,6 +395,7 @@ impl WebWindowInner {
                     position,
                     predicted_position: None,
                     force: None,
+                    waited: waited(&event),
                 }));
 
                 // A keyboard opening or closing mid-gesture reflows the
@@ -509,6 +512,7 @@ impl WebWindowInner {
                     position: this.position_of(&event),
                     predicted_position: None,
                     force: None,
+                    waited: waited(&event),
                 }));
             } else {
                 this.pressed_button.set(None);
@@ -647,6 +651,7 @@ impl WebWindowInner {
                     position,
                     predicted_position: predicted_pointer_position(&event, position),
                     force: None,
+                    waited: waited(&event),
                 }));
                 return;
             }
@@ -1671,6 +1676,13 @@ fn predicted_pointer_position(
         position.x + px((predicted.client_x() - event.client_x()) as f32 * scale),
         position.y + px((predicted.client_y() - event.client_y()) as f32 * scale),
     ))
+}
+
+/// How long the page was busy before it was handed `event`.
+fn waited(event: &web_sys::PointerEvent) -> Duration {
+    let performance = web_sys::window().and_then(|window| window.performance());
+    let waited = performance.map_or(0., |performance| performance.now() - event.time_stamp());
+    Duration::from_secs_f64(waited.max(0.) / 1000.)
 }
 
 fn mouse_position_in_element(event: &web_sys::MouseEvent) -> Point<Pixels> {

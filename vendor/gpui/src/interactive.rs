@@ -2,8 +2,9 @@ use crate::{
     BackGestureEvent, Bounds, Capslock, Context, Empty, IntoElement, Keystroke, LongPressEvent,
     Modifiers, Pixels, Point, Render, TouchDragEvent, Window, point, seal::Sealed,
 };
+use gpui_scheduler::Instant;
 use smallvec::SmallVec;
-use std::{any::Any, fmt::Debug, ops::Deref, path::PathBuf};
+use std::{any::Any, fmt::Debug, ops::Deref, path::PathBuf, time::Duration};
 
 /// An event from a platform input source.
 pub trait InputEvent: Sealed + 'static {
@@ -134,6 +135,17 @@ pub struct TouchEvent {
     pub predicted_position: Option<Point<Pixels>>,
     /// Normalized touch force in `0.0..=1.0`, if the hardware reports it.
     pub force: Option<f32>,
+    /// How long ago the platform took the event: a busy main thread is handed
+    /// late what the finger did meanwhile. Zero where the platform does not
+    /// say.
+    pub waited: Duration,
+}
+
+impl TouchEvent {
+    /// When the finger did this, handed on at `now`.
+    pub(crate) fn taken_at(&self, now: Instant) -> Instant {
+        now.checked_sub(self.waited).unwrap_or(now)
+    }
 }
 
 impl Sealed for TouchEvent {}

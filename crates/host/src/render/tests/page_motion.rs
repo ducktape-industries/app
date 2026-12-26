@@ -1283,3 +1283,23 @@ fn the_page_kept_under_opens_no_device(cx: &mut gpui_kit::TestAppContext) {
     }
     crate::contract::testing::touch_first_for_test(false);
 }
+
+#[gpui_kit::test]
+fn a_page_that_slides_off_shows_the_words_last_typed_in_it(cx: &mut gpui_kit::TestAppContext) {
+    let (tree, mut native) = open(cx, page("rooms", 0));
+    let form = page_of("room", 1, vec![input("Name", false, false)]);
+    show(&tree, &mut native, form);
+    later(&tree, &mut native, Duration::from_secs(1));
+    let state = super::typed::focused(&tree, &mut native);
+    native.simulate_keystrokes("right");
+    native.simulate_input(" typed");
+    let words = super::typed::value(&state, &mut native);
+    assert_eq!(words, "hunter2 typed");
+    show(&tree, &mut native, page("rooms", 0));
+    let leaving = tree.read_with(&native, |tree, _| tree.leaving_page());
+    let leaving = leaving.expect("the page slides off");
+    native.update(crate::render::draw_frame);
+    let leaves = leaving.read_with(&native, |tree, _| tree.first_input_for_test());
+    let leaves = leaves.expect("its field is drawn");
+    assert_eq!(super::typed::value(&leaves, &mut native), words);
+}

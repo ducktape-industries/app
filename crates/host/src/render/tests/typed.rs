@@ -71,6 +71,75 @@ pub(super) fn value(
     state.read_with(native, |state, _| state.value().to_string())
 }
 
+/// A form that holds its field in what goes that way, or held it.
+fn goes_with_its_field(way: &str, is_held: bool) -> wire::Node {
+    let timing = wire::Timing {
+        duration_ms: 200,
+        ..Default::default()
+    };
+    let field: Vec<_> = (is_held.then(|| input("Name", false, false)))
+        .into_iter()
+        .collect();
+    let held = match way {
+        "folds" => {
+            let motion = wire::Motion {
+                height: Some(timing),
+                ..Default::default()
+            };
+            vec![super::moves::moving(way, div().w_full(), motion, field)]
+        }
+        "fades" => {
+            let motion = wire::Motion {
+                exit: Some(wire::Exit {
+                    timing,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            let holds =
+                |field| super::moves::moving(way, div().w_full(), motion.clone(), vec![field]);
+            field.into_iter().map(holds).collect()
+        }
+        _ => {
+            let holds = |field| wire::Node::Sheet {
+                id: named_id(way),
+                label: Some("Rename".into()),
+                style: crate::render::plain_style(),
+                detents: vec![0.5],
+                on_dismiss: None,
+                docks_below: None,
+                child: Box::new(field),
+            };
+            field.into_iter().map(holds).collect()
+        }
+    };
+    sized("form", container("page", held), Some(fill()), Some(fill()))
+}
+
+/// The view heard of what was typed and drew nothing for it, so the tree it drew last holds the
+/// words from before.
+#[gpui_kit::test]
+fn a_field_that_goes_shows_the_words_last_typed_in_it(cx: &mut gpui_kit::TestAppContext) {
+    crate::contract::testing::touch_first_for_test(true);
+    for way in ["folds", "fades", "slides down"] {
+        let (tree, mut native) = seated(goes_with_its_field(way, true), cx);
+        let state = focused(&tree, &mut native);
+        native.simulate_keystrokes("right");
+        native.simulate_input(" typed");
+        drawn(&mut native);
+        assert_eq!(value(&state, &mut native), "hunter2 typed");
+        tree.update(&mut native, |tree, cx| {
+            tree.replace(goes_with_its_field(way, false), &[], cx)
+        });
+        native.update(crate::render::draw_frame);
+        let leaves = tree.read_with(&native, |tree, _| tree.first_input_for_test());
+        let leaves = leaves.unwrap_or_else(|| panic!("what {way} is still drawn"));
+        assert_ne!(leaves, state, "in a field of its own");
+        assert_eq!(value(&leaves, &mut native), "hunter2 typed", "what {way}");
+    }
+    crate::contract::testing::touch_first_for_test(false);
+}
+
 #[gpui_kit::test]
 fn typing_redraws_the_field_and_not_its_tree(cx: &mut gpui_kit::TestAppContext) {
     let (tree, mut native) = seated(container("form", [input("Name", false, false)]), cx);

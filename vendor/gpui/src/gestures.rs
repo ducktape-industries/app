@@ -574,6 +574,10 @@ enum TouchGestureState {
     /// still resolve into either a tap or a pan.
     Pending {
         touch: ActiveTouch,
+        /// When the finger came down.
+        pressed_at: Instant,
+        /// When its long press is offered: counted from when the press was
+        /// handed on, so that a lift handed on right after it comes first.
         deadline: Instant,
         long_press_offered: bool,
         touch_drag_offered: bool,
@@ -727,6 +731,7 @@ impl TouchGestureRecognizer {
         event: &TouchEvent,
         now: Instant,
     ) -> SmallVec<[RecognizedTouchGesture; 2]> {
+        let taken = event.taken_at(now);
         let mut recognized = SmallVec::new();
         self.thrown = None;
         match event.phase {
@@ -736,7 +741,7 @@ impl TouchGestureRecognizer {
                 recognized.extend(stopped);
                 if matches!(self.state, TouchGestureState::Idle) {
                     let mut velocity_tracker = VelocityTracker::default();
-                    velocity_tracker.push(now, event.position);
+                    velocity_tracker.push(taken, event.position);
                     let touch = ActiveTouch {
                         id: event.id,
                         start_position: event.position,
@@ -762,6 +767,7 @@ impl TouchGestureRecognizer {
                     } else {
                         self.state = TouchGestureState::Pending {
                             touch,
+                            pressed_at: taken,
                             deadline: now + self.tuning.long_press_duration,
                             long_press_offered: false,
                             touch_drag_offered: false,
@@ -772,11 +778,12 @@ impl TouchGestureRecognizer {
             TouchPhase::Moved => match mem::replace(&mut self.state, TouchGestureState::Idle) {
                 TouchGestureState::Pending {
                     mut touch,
+                    pressed_at,
                     deadline,
                     long_press_offered,
                     touch_drag_offered,
                 } if touch.id == event.id => {
-                    touch.velocity_tracker.push(now, event.position);
+                    touch.velocity_tracker.push(taken, event.position);
                     touch.last_position = event.position;
                     let accumulated = event.position - touch.start_position;
                     if accumulated.magnitude() > f64::from(self.tuning.touch_slop) {
@@ -804,6 +811,7 @@ impl TouchGestureRecognizer {
                     } else {
                         self.state = TouchGestureState::Pending {
                             touch,
+                            pressed_at,
                             deadline,
                             long_press_offered,
                             touch_drag_offered,
@@ -828,7 +836,7 @@ impl TouchGestureRecognizer {
                     if raw_delta != Point::default() {
                         touch.last_movement = raw_delta;
                     }
-                    touch.velocity_tracker.push(now, event.position);
+                    touch.velocity_tracker.push(taken, event.position);
                     touch.last_position = event.position;
                     let mut target = event.predicted_position.unwrap_or(event.position);
                     let mut delta = target - touch.emitted_position;
@@ -863,7 +871,7 @@ impl TouchGestureRecognizer {
                     self.state = TouchGestureState::LongPressing(touch);
                 }
                 TouchGestureState::TouchDragging(mut touch) if touch.id == event.id => {
-                    touch.velocity_tracker.push(now, event.position);
+                    touch.velocity_tracker.push(taken, event.position);
                     touch.last_position = event.position;
                     recognized.push(RecognizedTouchGesture::TouchDrag(TouchDragEvent {
                         phase: TouchPhase::Moved,
@@ -878,7 +886,7 @@ impl TouchGestureRecognizer {
                 TouchGestureState::Pending { touch, .. } if touch.id == event.id => {
                     let tap_count = match &self.last_tap {
                         Some(tap)
-                            if now.duration_since(tap.time) <= self.tuning.multi_tap_interval
+                            if taken.duration_since(tap.time) <= self.tuning.multi_tap_interval
                                 && (event.position - tap.position).magnitude()
                                     <= f64::from(self.tuning.multi_tap_slop) =>
                         {
@@ -888,7 +896,7 @@ impl TouchGestureRecognizer {
                     };
                     self.last_tap = Some(CompletedTap {
                         position: event.position,
-                        time: now,
+                        time: taken,
                         count: tap_count,
                     });
                     recognized.push(RecognizedTouchGesture::Tap {
@@ -916,7 +924,7 @@ impl TouchGestureRecognizer {
                     )));
                 }
                 TouchGestureState::Panning { touch, axis } if touch.id == event.id => {
-                    let mut velocity = touch.release_velocity(now);
+                    let mut velocity = touch.release_velocity(taken);
                     match axis {
                         Axis::Vertical => velocity.x = 0.,
                         Axis::Horizontal => velocity.y = 0.,
@@ -972,7 +980,7 @@ impl TouchGestureRecognizer {
                     }));
                 }
                 TouchGestureState::TouchDragging(touch) if touch.id == event.id => {
-                    let velocity = touch.release_velocity(now);
+                    let velocity = touch.release_velocity(taken);
                     self.thrown = self.flight(velocity).map(Flight::thrown);
                     recognized.push(RecognizedTouchGesture::TouchDrag(TouchDragEvent {
                         phase: TouchPhase::Ended,
@@ -1024,6 +1032,29 @@ impl TouchGestureRecognizer {
             return None;
         };
         Some((touch.id, deadline.saturating_duration_since(now)))
+    }
+
+    /// The long press of a finger that was held for one before `event`, though its timer has not run
+    /// yet: a busy thread is handed what the finger did meanwhile before the timer it was kept from.
+    pub(crate) fn offer_long_press_before(
+        &mut self,
+        event: &TouchEvent,
+        now: Instant,
+    ) -> Option<RecognizedTouchGesture> {
+        let TouchGestureState::Pending {
+            touch, pressed_at, ..
+        } = &self.state
+        else {
+            return None;
+        };
+        let held = event.taken_at(now).duration_since(*pressed_at);
+        let strayed = (event.position - touch.start_position).magnitude();
+        let is_held = held >= self.tuning.long_press_duration;
+        let is_still = strayed <= f64::from(self.tuning.touch_slop);
+        let was_down = matches!(event.phase, TouchPhase::Moved | TouchPhase::Ended);
+        (is_held && is_still && was_down)
+            .then(|| self.offer_long_press(event.id))
+            .flatten()
     }
 
     pub(crate) fn offer_long_press(&mut self, id: TouchId) -> Option<RecognizedTouchGesture> {
@@ -2366,6 +2397,61 @@ mod tests {
         assert_eq!(ended.phase, TouchPhase::Ended);
     }
 
+    /// A touch at one place, that far behind as a busy thread is handed it.
+    fn handed_on_late(phase: TouchPhase, waited: u64) -> TouchEvent {
+        TouchEvent {
+            waited: Duration::from_millis(waited),
+            ..touch_event(TouchId(1), phase, 20., 20.)
+        }
+    }
+
+    #[test]
+    fn a_finger_held_while_the_thread_was_busy_is_offered_its_long_press() {
+        let mut recognizer = TouchGestureRecognizer::new(GestureTuning::default());
+        let now = Instant::now();
+        recognizer.handle_event_at(&handed_on_late(TouchPhase::Started, 600), now);
+
+        let lifted = handed_on_late(TouchPhase::Ended, 0);
+        assert!(matches!(
+            recognizer.offer_long_press_before(&lifted, now),
+            Some(RecognizedTouchGesture::LongPress(LongPressEvent {
+                phase: TouchPhase::Started,
+                ..
+            }))
+        ));
+        recognizer.resolve_long_press(true);
+        assert!(
+            recognizer.offer_long_press_before(&lifted, now).is_none(),
+            "offered once"
+        );
+        let recognized = recognizer.handle_event_at(&lifted, now);
+        assert!(
+            matches!(
+                recognized.as_slice(),
+                [RecognizedTouchGesture::LongPress(LongPressEvent {
+                    phase: TouchPhase::Ended,
+                    ..
+                })]
+            ),
+            "{recognized:?}"
+        );
+    }
+
+    #[test]
+    fn a_tap_handed_on_late_is_still_a_tap() {
+        let mut recognizer = TouchGestureRecognizer::new(GestureTuning::default());
+        let now = Instant::now();
+        recognizer.handle_event_at(&handed_on_late(TouchPhase::Started, 600), now);
+
+        let lifted = handed_on_late(TouchPhase::Ended, 500);
+        assert!(recognizer.offer_long_press_before(&lifted, now).is_none());
+        let recognized = recognizer.handle_event_at(&lifted, now);
+        assert!(
+            matches!(recognized.as_slice(), [RecognizedTouchGesture::Tap { .. }]),
+            "{recognized:?}"
+        );
+    }
+
     #[test]
     fn unclaimed_long_press_remains_a_tap_candidate() {
         let mut recognizer = TouchGestureRecognizer::new(GestureTuning::default());
@@ -2524,6 +2610,7 @@ mod tests {
             position: point(px(x), px(y)),
             predicted_position: None,
             force: None,
+            ..Default::default()
         }
     }
 }

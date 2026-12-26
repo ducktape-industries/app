@@ -136,6 +136,7 @@ pub(super) fn fades_in<E: Styled + IntoElement + 'static>(picture: E, shown: Sho
 pub(super) struct Frame<'a> {
     pub(super) was: &'a wire::Held,
     pub(super) was_styled: &'a super::DrawnStyles,
+    pub(super) typed: &'a super::copies::Typed,
     pub(super) now: &'a wire::Held,
     pub(super) moved: &'a wire::Moved,
     pub(super) said: Said,
@@ -1104,6 +1105,7 @@ impl Moving {
         Frame {
             was,
             was_styled,
+            typed,
             now: tree,
             moved: frame,
             said,
@@ -1155,7 +1157,8 @@ impl Moving {
             let holds = !node.children().is_empty() && height_of(node).is_some();
             let empties = empty.contains(path) && holds && !goes_with_another;
             if empties {
-                let former = super::folding::Former::new(node, path, was_styled.clone(), &goes_on);
+                let former =
+                    super::folding::Former::new(node, path, was_styled.clone(), typed, &goes_on);
                 formers.insert(path.clone(), former);
                 gone.push(path.clone());
                 return;
@@ -1234,7 +1237,7 @@ impl Moving {
                 gone.push(path.clone());
             }
             ghosts.push(Ghost {
-                copied: super::copies::Copied::of(node, path),
+                copied: super::copies::Copied::of(node, path, typed),
                 styles: was_styled.clone(),
                 path: path.clone(),
                 placed,
@@ -1749,7 +1752,10 @@ impl ViewTree {
         self.motions.inks = ghost.dust.is_some().then(Default::default);
         let node = self.lowering(Lowering::Whole, |this| {
             this.drawing_a_copy(&ghost.copied, |this| {
-                this.node(ghost.copied.root(), window, cx)
+                this.sizing = Some((this.walked + 1, super::sensors::SizedAs::AsItWasLaid));
+                let node = this.node(ghost.copied.root(), window, cx);
+                this.sizing = None;
+                node
             })
         });
         let inks = self.motions.inks.take();

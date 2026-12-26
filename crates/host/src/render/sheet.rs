@@ -284,12 +284,13 @@ impl SheetState {
         node: &wire::Node,
         styles: &super::DrawnStyles,
         path: &AuthoredPath,
+        typed: &super::copies::Typed,
         cx: &App,
     ) -> Option<Leaving> {
         let drawn = self.drawn?;
         let under_way = self.moving.filter(Moving::goes);
         Some(Leaving {
-            copied: super::copies::Copied::of(node.clone(), path),
+            copied: super::copies::Copied::of(node.clone(), path, typed),
             styles: styles.clone(),
             path: path.clone(),
             moving: under_way.unwrap_or_else(|| Moving::going(drawn, cx)),

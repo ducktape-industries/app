@@ -364,16 +364,37 @@ impl Holding {
     }
 }
 
+/// The size a node is drawn in, whatever its style asks for.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum SizedAs {
+    /// As far along one side as a hand holds its edge.
+    Held(wire::HoldAxis, f32),
+    /// What holds it, which stands where the node was laid out and is as large.
+    AsItWasLaid,
+}
+
 pub(super) fn sized(
     style: Arc<gpui_kit::StyleRefinement>,
-    axis: wire::HoldAxis,
-    size: f32,
+    size: SizedAs,
 ) -> Arc<gpui_kit::StyleRefinement> {
     let mut sized = (*style).clone();
-    let length = Some(px(size).into());
-    match axis {
-        wire::HoldAxis::Width => sized.size.width = length,
-        wire::HoldAxis::Height => sized.size.height = length,
+    match size {
+        SizedAs::Held(axis, size) => {
+            let length = Some(px(size).into());
+            match axis {
+                wire::HoldAxis::Width => sized.size.width = length,
+                wire::HoldAxis::Height => sized.size.height = length,
+            }
+        }
+        SizedAs::AsItWasLaid => {
+            sized.position = None;
+            sized.inset = Default::default();
+            sized.margin = Default::default();
+            sized.min_size = Default::default();
+            sized.max_size = Default::default();
+            sized.size.width = Some(gpui_kit::relative(1.).into());
+            sized.size.height = Some(gpui_kit::relative(1.).into());
+        }
     }
     Arc::new(sized)
 }
@@ -406,7 +427,7 @@ impl ViewTree {
         &self,
         children: &[wire::Node],
         index: usize,
-    ) -> Option<(u64, wire::HoldAxis, f32)> {
+    ) -> Option<(u64, SizedAs)> {
         let holding = self.holding.as_ref()?;
         let before = Some((index + 1, wire::HoldSide::Before));
         let after = index.checked_sub(1).map(|at| (at, wire::HoldSide::After));
@@ -428,7 +449,8 @@ impl ViewTree {
                     wire::HoldAxis::Width => holding.moved.x,
                     wire::HoldAxis::Height => holding.moved.y,
                 };
-                Some((self.walked + 1, hold.axis, hold.moved(f32::from(along))))
+                let size = SizedAs::Held(hold.axis, hold.moved(f32::from(along)));
+                Some((self.walked + 1, size))
             })
     }
 }
