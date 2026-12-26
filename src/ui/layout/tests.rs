@@ -506,6 +506,33 @@ fn a_drop_on_a_pane_that_stands_alone_splits_what_is_seen() {
 }
 
 #[test]
+fn what_goes_round_the_keys_takes_the_lines_shared_and_ends_with_the_desk() {
+    let mut layout = desk(&["chat"]);
+    assert_eq!(layout.round_the_keys(), None, "nothing else shows");
+    dropped(&mut layout, "files", "chat", Side::Right);
+    dropped(&mut layout, "task", "files", Side::Bottom);
+    let round = |layout: &Layout| (front(layout), layout.round_the_keys());
+    let lines = layout.lines();
+    let [across, down] = [lines[0].at, lines[1].at];
+    let below = frame(across.x, down.y, DESK.0 - across.x, DESK.1 - down.y);
+    assert_eq!(round(&layout), ("task", Some(below)));
+    assert!(layout.focus(index(&layout, "files")));
+    let above = frame(across.x, 0., DESK.0 - across.x, down.y + LINE);
+    assert_eq!(round(&layout), ("files", Some(above)));
+    assert!(layout.focus(index(&layout, "chat")));
+    let left = frame(0., 0., across.x + LINE, DESK.1);
+    assert_eq!(round(&layout), ("chat", Some(left)));
+    layout.over = 60.;
+    let under_a_notice = frame(0., 0., across.x + LINE, DESK.1 - 60.);
+    assert_eq!(round(&layout), ("chat", Some(under_a_notice)));
+    layout.toggle_alone(index(&layout, "chat"));
+    assert_eq!(round(&layout), ("chat", None), "it stands alone");
+    layout.toggle_alone(index(&layout, "chat"));
+    layout.desk = Some((500., DESK.1));
+    assert_eq!(round(&layout), ("chat", None), "the others have no room");
+}
+
+#[test]
 fn a_desk_too_small_for_its_split_shows_the_pane_with_the_keys() {
     let mut layout = pair();
     assert_eq!(layout.tabs(1), [1]);

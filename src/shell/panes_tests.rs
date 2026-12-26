@@ -1431,6 +1431,87 @@ fn a_help_window_in_front_keeps_the_keys_in_its_box(cx: &mut TestAppContext) {
     });
 }
 
+/// The colour seen at a point of the window, of what is filled there.
+fn seen_at(native: &mut VisualTestContext, (x, y): (f32, f32)) -> Option<gpui_kit::Hsla> {
+    let (quads, scale) = native.update(|window, _| (window.painted_quads(), window.scale_factor()));
+    let at = gpui_kit::point(px(x), px(y)).scale(scale);
+    let there = quads.iter().rev().filter(|quad| {
+        let seen = quad.bounds.intersect(&quad.content_mask.bounds);
+        seen.contains(&at)
+    });
+    let mut filled = there.filter_map(|quad| quad.background.as_solid());
+    filled.find(|colour| colour.a > 0.)
+}
+
+/// What is seen `within` pixels of the middle of each side of a box: left, top, right and bottom.
+fn seen_on_the_sides(
+    [x0, y0, x1, y1]: [i64; 4],
+    within: f32,
+    native: &mut VisualTestContext,
+) -> [Option<gpui_kit::Hsla>; 4] {
+    let [x0, y0, x1, y1] = [x0, y0, x1, y1].map(|edge| edge as f32);
+    let (x, y) = ((x0 + x1) / 2., (y0 + y1) / 2.);
+    let sides = [
+        (x0 + within, y),
+        (x, y0 + within),
+        (x1 - within, y),
+        (x, y1 - within),
+    ];
+    sides.map(|at| seen_at(native, at))
+}
+
+/// A line in the accent a person picked goes all round the window with the keys, on the line it shares with the
+/// other, and over to that one as the keys go, moving neither. Where only one window shows, none is drawn.
+#[gpui_kit::test]
+fn a_line_in_the_accent_goes_round_the_window_with_the_keys(cx: &mut TestAppContext) {
+    let (app, _, view, mut native) = console(cx);
+    let ink = native.update(|_, cx| {
+        let blue = design::Look {
+            accent: design::look::Accent::Blue,
+            ..design::Look::default()
+        };
+        ducktape_host::theme::choose(blue, cx);
+        ink::Ink::of(blue, app.prefs.read(cx).get().dark())
+    });
+    side_by_side(&view, &mut native);
+    let [left, right] = [0, 1].map(|index| pane_box(&mut native, index));
+    let with_the_line = [
+        [left[0], left[1], left[2] + 1, left[3]],
+        [right[0] - 1, right[1], right[2], right[3]],
+    ];
+    let lit = |edges, within, native: &mut VisualTestContext| {
+        seen_on_the_sides(edges, within, native).map(|seen| seen == Some(ink.accent))
+    };
+    assert_eq!(lit(with_the_line[1], 0.5, &mut native), [true; 4]);
+    assert_eq!(
+        lit(with_the_line[1], 1.5, &mut native),
+        [false; 4],
+        "one thick"
+    );
+    assert_eq!(lit(left, 0.5, &mut native), [false; 4], "the other window");
+    pane(&view, PaneMessage::Focus(0), &mut native);
+    settle(&mut native);
+    assert_eq!(lit(with_the_line[0], 0.5, &mut native), [true; 4]);
+    assert_eq!(lit(right, 0.5, &mut native), [false; 4], "the keys left it");
+    assert_eq!(
+        [0, 1].map(|index| pane_box(&mut native, index)),
+        [left, right]
+    );
+    let on_the_line = (left[2] as f32 + 0.5, (left[1] + left[3]) as f32 / 2.);
+    native.simulate_mouse_down(
+        gpui_kit::point(px(on_the_line.0), px(on_the_line.1)),
+        gpui_kit::MouseButton::Left,
+        gpui_kit::Modifiers::none(),
+    );
+    native.update(draw);
+    assert_eq!(seen_at(&mut native, on_the_line), Some(ink.ink), "held");
+    let_go(&mut native, on_the_line);
+    pane(&view, PaneMessage::Alone(0), &mut native);
+    settle(&mut native);
+    let shown = pane_box(&mut native, 0);
+    assert_eq!(lit(shown, 0.5, &mut native), [false; 4], "shown by itself");
+}
+
 /// The line between two windows follows the moves that come before the next frame: a quick hand's, or
 /// the AX door's drag, which presses, moves and lets go in one go. Let go, it follows no more, and a
 /// double press makes the two even again.

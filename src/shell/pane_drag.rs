@@ -61,6 +61,10 @@ impl HeldLine {
 }
 
 impl PaneLayer {
+    pub(super) fn holds(&self, line: usize) -> bool {
+        self.line.is_some_and(|held| held.line == line)
+    }
+
     pub(super) fn line(
         &self,
         nth: usize,
@@ -109,8 +113,7 @@ impl PaneLayer {
                 .w(px(at.w))
                 .h(px(at.h + 2. * grab)),
         };
-        let is_held = self.line.is_some_and(|held| held.line == nth);
-        let (ink, thick) = match is_held {
+        let (ink, thick) = match self.holds(nth) {
             true => (ink.ink, 2.),
             false => (ink.strong, 1.),
         };

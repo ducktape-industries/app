@@ -200,6 +200,19 @@ impl Frame {
         (within(x, self.x, self.w), within(y, self.y, self.h))
     }
 
+    /// With the lines beside it, as far as `within` goes.
+    pub(crate) fn with_its_lines(&self, within: Frame) -> Frame {
+        let (x, y) = ((self.x - LINE).max(within.x), (self.y - LINE).max(within.y));
+        let right = (self.x + self.w + LINE).min(within.x + within.w);
+        let bottom = (self.y + self.h + LINE).min(within.y + within.h);
+        Frame {
+            x,
+            y,
+            w: right - x,
+            h: bottom - y,
+        }
+    }
+
     /// `margin` in from its edges, and `deep` of it from `side` where one is named.
     pub(crate) fn inset(&self, side: Option<Side>, margin: f32, deep: f32) -> Frame {
         let inner = Frame {

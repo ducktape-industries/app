@@ -436,6 +436,9 @@ one pane of it shown alone, shows the one with the keys, whose strip then has th
 tabs of every place until it shows them all again. Where even
 the whole desk is narrower than the view needs, the view keeps its width and is
 scrolled sideways (`seat_element`).
+Where more than one place shows, a line in the accent the person picked goes
+round the one with the keys, on the lines it shares with the others, so nothing
+moves as the keys go from one to another (`Layout::round_the_keys`).
 
 Whatever the network names is carried to a side of the desk the same way, wherever it
 is shown. A node of a view says the address it stands for

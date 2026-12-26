@@ -13,8 +13,10 @@ use gpui_kit::*;
 #[derive(Clone, Copy)]
 pub(super) struct Ink {
     pub(super) bg: Hsla,
-    /// text, the primary fill, the chosen pane's frame
+    /// text, the primary fill
     pub(super) ink: Hsla,
+    /// what a person picked in Settings: the frame of the window with the keys
+    pub(super) accent: Hsla,
     pub(super) muted: Hsla,
     /// hairlines
     pub(super) line: Hsla,
@@ -64,6 +66,7 @@ impl Ink {
         Self {
             bg: colour(palette.background),
             ink: colour(palette.foreground),
+            accent: colour(palette.accent),
             muted: colour(palette.muted),
             line: colour(palette.border),
             strong: colour(palette.border_strong),
@@ -1019,7 +1022,8 @@ mod tests {
                 ("the focus ring", ring, ink.bg),
                 ("the focus ring on a chosen row", ring, ink.surface),
                 ("the focus ring on a filled button", inverted, ink.ink),
-                ("a chosen pane's frame, a switch on", ink.ink, ink.bg),
+                ("the frame of the window with the keys", ink.accent, ink.bg),
+                ("a switch on", ink.ink, ink.bg),
                 ("the node's dot, in sync", ink.ok, ink.bg),
                 ("the node's dot, reconnecting", ink.muted, ink.bg),
                 (

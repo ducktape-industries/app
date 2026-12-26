@@ -472,6 +472,14 @@ impl Layout {
         (is_split & self.all_fits()).then_some(self.alone)
     }
 
+    /// What goes round the pane with the keys where another shows beside it: it takes the lines they share, and
+    /// where the desk ends the pane's own edge.
+    pub(crate) fn round_the_keys(&self) -> Option<Frame> {
+        let is_beside_another = self.stands_alone() == Some(false);
+        let pane = self.front().filter(|_| is_beside_another)?;
+        Some(self.frame(pane)?.with_its_lines(self.page()?))
+    }
+
     /// Where what is carried opens, let go at `point` of the page.
     pub(crate) fn landing(&self, point: (f32, f32), moving: Moving) -> Option<Landing> {
         self.page().filter(|page| page.holds(point))?;

@@ -549,10 +549,19 @@ impl Render for PaneLayer {
         let over_the_panes = layout.panes.len();
         let lines = layout.lines().into_iter().enumerate();
         let lines = lines.map(|(nth, line)| {
+            let over_the_frame = usize::from(self.holds(nth)) * 2;
             let line = self.line(nth, line, &ink, cx);
-            crate::render::deferred::clipped(line, over_the_panes)
+            crate::render::deferred::clipped(line, over_the_panes + over_the_frame)
         });
         let lines: Vec<_> = lines.collect();
+        let round_the_keys = layout.round_the_keys().map(|at| {
+            let frame = (div().absolute().left(px(at.x)).top(px(at.y)))
+                .w(px(at.w))
+                .h(px(at.h))
+                .border_1()
+                .border_color(ink.accent);
+            crate::render::deferred::clipped(frame.into_any_element(), over_the_panes + 1)
+        });
         div()
             .relative()
             .size_full()
@@ -563,7 +572,8 @@ impl Render for PaneLayer {
                     .overflow_hidden()
                     .children(why)
                     .children(views)
-                    .children(lines),
+                    .children(lines)
+                    .children(round_the_keys),
             )
             .into_any_element()
     }
@@ -1060,7 +1070,6 @@ impl Strip {
             true => sides(&shown),
             false => (lights.unwrap_or(12.), 2.),
         };
-        let has_the_keys = focused && shown.alone == Some(false);
         let named = match shown.tabs.is_empty() {
             true => Self::named(&shown, on_desk || handle, ink),
             false => self.tabs(&shown, ink, window, cx),
@@ -1097,10 +1106,6 @@ impl Strip {
             .child(named)
             .children(tools)
             .child(controls)
-            .when(has_the_keys, |strip| {
-                let mark = div().absolute().left_0().right_0().bottom_0();
-                strip.child(mark.h(px(2.)).bg(ink.ink))
-            })
             .into_any_element()
     }
 
