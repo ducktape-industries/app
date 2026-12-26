@@ -1,9 +1,10 @@
-//! The keys a view took and has not answered yet. What is typed after one waits (`Window::hold_keyboard`)
-//! until the answer has reached the window: its frame landed, and the focus moved where it says.
+//! The keys and presses a view took and has not answered yet. What is typed after one waits
+//! (`Window::hold_keyboard`) until the answer has reached the window: its frame landed, and the focus
+//! moved where it says.
 
 use gpui_kit::{KeyboardHold, Task};
 
-/// The holds of the keys taken, by how far their answers are. A hold let go of here ends its wait.
+/// The holds of what was taken, by how far their answers are. A hold let go of here ends its wait.
 #[derive(Default)]
 pub(super) struct KeysWait {
     asked: Vec<KeyboardHold>,

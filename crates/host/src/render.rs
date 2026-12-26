@@ -566,11 +566,12 @@ pub struct Drawn;
 
 impl EventEmitter<Drawn> for ViewTree {}
 
-/// The view takes a key by the event emitted next, and what is typed after it waits for the answer.
+/// The view takes a key or a press by the event emitted next, and what is typed after it waits for
+/// the answer.
 #[derive(Clone)]
-pub struct KeyTaken(pub gpui_kit::KeyboardHold);
+pub struct InputTaken(pub gpui_kit::KeyboardHold);
 
-impl EventEmitter<KeyTaken> for ViewTree {}
+impl EventEmitter<InputTaken> for ViewTree {}
 
 impl ViewTree {
     pub fn new(tree: impl Into<Tree>) -> Self {

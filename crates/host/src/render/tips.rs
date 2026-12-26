@@ -105,7 +105,7 @@ impl ViewTree {
                 Self::says_what::<web::Opened>(&tree, cx),
                 Self::says_what::<web::OpenArtifact>(&tree, cx),
                 Self::says_what::<Dropped>(&tree, cx),
-                Self::says_what::<KeyTaken>(&tree, cx),
+                Self::says_what::<InputTaken>(&tree, cx),
             ],
         });
         Some(tree)

@@ -513,6 +513,7 @@ impl ViewTree {
                     });
                     let _ = tree.update(cx, |this, cx| {
                         this.activate();
+                        this.keep_keys_waiting(window, cx);
                         cx.emit(wire::Event::Click {
                             handler,
                             event: (&super::gpui_of::view::click(&click)).into(),
@@ -536,9 +537,7 @@ impl ViewTree {
                         return;
                     }
                     this.activate_holding_at(window.modifiers(), place_of(event));
-                    if let gpui_kit::ClickEvent::Keyboard(_) = event {
-                        this.keep_keys_waiting(window, cx);
-                    }
+                    this.keep_keys_waiting(window, cx);
                     cx.emit(wire::Event::Click {
                         handler,
                         event: (&super::gpui_of::view::click(event)).into(),

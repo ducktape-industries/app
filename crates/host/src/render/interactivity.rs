@@ -490,7 +490,7 @@ impl ViewTree {
 
     pub(super) fn keep_keys_waiting(&self, window: &mut Window, cx: &mut Context<Self>) {
         let hold = window.hold_keyboard(cx);
-        cx.emit(super::KeyTaken(hold));
+        cx.emit(super::InputTaken(hold));
     }
 
     pub(super) fn hear_keystrokes(&mut self, cx: &mut Context<Self>) {

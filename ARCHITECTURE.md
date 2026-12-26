@@ -33,10 +33,11 @@ in `Cargo.toml` at the sdk line, and a live shape only grows.
   they moved, never the rest of the tree
   ([docs/perf/view-draw.md](docs/perf/view-draw.md)).
   Events go back as `wire::Event`
-  values carrying the view's own handler ids. A view answers a key in a
-  later frame, and that answer may move the focus. So a key it takes, one it
-  claims or consumes or that presses what the focus is on, keeps what is
-  typed after it until the answer has landed (`ViewTree::keep_keys_waiting`,
+  values carrying the view's own handler ids. A view answers a key or a press
+  in a later frame, and that answer may move the focus. So a key it takes,
+  one it claims or consumes, and a press on what hears a click, by a key, a
+  pointer, a finger or a reader, keep what is typed after them until the
+  answer has landed (`ViewTree::keep_keys_waiting`,
   `crates/host/src/runtime/seat/keys_wait.rs`). A key it only hears keeps
   nothing. What one touch of the keyboard writes reaches the view in one
   tick, however many edits the system makes of it: iOS takes a Hangul

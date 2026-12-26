@@ -1,5 +1,5 @@
-//! What is typed after a key a view took: it waits for that key's answer, goes where the answer leaves
-//! the focus, and waits no longer than the answer can still come.
+//! What is typed after a key or a press a view took: it waits for the answer, goes where the answer
+//! leaves the focus, and waits no longer than the answer can still come.
 use super::*;
 use gpui_kit::component::input::InputState;
 use gpui_kit::{ClipboardItem, KeyDownEvent, Keystroke, Pixels, Point};
@@ -38,13 +38,26 @@ fn line(name: &str, value: &str, on_change: u32) -> wire::Node {
     }
 }
 
+fn button() -> wire::Node {
+    wire::Node::Container(view_wire::ContainerNode {
+        id: Some(wire::ElementIdWire::Name("opens".into())),
+        style: crate::render::test_style(div().w(px(200.)).h(px(24.)).style().clone()),
+        interactivity: Some(Box::new(wire::Interactivity {
+            on_click: Some(3),
+            focusable: true,
+            ..Default::default()
+        })),
+        children: Vec::new(),
+    })
+}
+
 fn two_lines(new: &str) -> wire::Frame {
     wire::Frame {
         root: Some(wire::Node::Container(view_wire::ContainerNode {
             id: Some(wire::ElementIdWire::Name("page".into())),
             style: crate::render::test_style(div().size_full().flex().flex_col().style().clone()),
             interactivity: Default::default(),
-            children: vec![line("old", "", 11), line("new", new, 12)],
+            children: vec![line("old", "", 11), line("new", new, 12), button()],
         })),
         ..Default::default()
     }
@@ -127,6 +140,21 @@ fn what_is_typed_straight_after_enter_goes_to_the_line_enter_opens(cx: &mut Test
     native.simulate_keystrokes("enter");
     native.simulate_input("ask Bo");
     assert!(in_flight(&seat, &native), "Enter's answer is still out");
+    assert_eq!(reads(&seat, &mut native), ["", ""]);
+    moves_the_focus_to("new", &seat, &native);
+    everything_lands(&pump, &mut native);
+    assert_eq!(reads(&seat, &mut native), ["", "ask Bo"]);
+    assert!(!is_waiting(&mut native));
+}
+
+#[gpui_kit::test]
+fn what_is_typed_straight_after_a_press_goes_to_the_line_the_press_opens(cx: &mut TestAppContext) {
+    let (seat, mut native, pump, [old, new]) = page_of("keyboard-pressed", "", cx);
+    native.simulate_click(old, Default::default());
+    pump.hold();
+    native.simulate_click(new + gpui_kit::point(px(0.), px(24.)), Default::default());
+    native.simulate_input("ask Bo");
+    assert!(in_flight(&seat, &native), "the press's answer is still out");
     assert_eq!(reads(&seat, &mut native), ["", ""]);
     moves_the_focus_to("new", &seat, &native);
     everything_lands(&pump, &mut native);

@@ -207,7 +207,7 @@ pub struct Seat {
     web_covered: bool,
     tree: Option<Entity<crate::render::ViewTree>>,
     _tree_events: Option<Subscription>,
-    _tree_key_taken: Option<Subscription>,
+    _tree_input_taken: Option<Subscription>,
     _tree_drawn: Option<Subscription>,
     _tree_opened: Option<Subscription>,
     _tree_artifact: Option<Subscription>,
@@ -345,7 +345,7 @@ impl Seat {
             web_covered: false,
             tree: None,
             _tree_events: None,
-            _tree_key_taken: None,
+            _tree_input_taken: None,
             _tree_drawn: None,
             _tree_opened: None,
             _tree_artifact: None,
@@ -2222,9 +2222,9 @@ impl Seat {
                 }
             }),
         );
-        self._tree_key_taken = Some(cx.subscribe(
+        self._tree_input_taken = Some(cx.subscribe(
             &tree,
-            |this, _, crate::render::KeyTaken(hold): &crate::render::KeyTaken, cx| {
+            |this, _, crate::render::InputTaken(hold): &crate::render::InputTaken, cx| {
                 this.keep_keys_waiting(hold.clone(), cx)
             },
         ));
