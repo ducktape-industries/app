@@ -845,6 +845,45 @@ fn a_list_first_draws_what_is_in_sight_and_one_holding_every_row_then_measures_t
     }
 }
 
+#[gpui_kit::test]
+fn a_list_at_a_new_width_draws_what_is_in_sight_and_measures_the_others_once_its_edge_is_let_go(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let row_height = 70.;
+    let pane = |width: f32| {
+        let look = div().w(px(width)).h_full().style().clone();
+        container_with_style("room", look, [page_list(keyed_rows(0..64, row_height))])
+    };
+    let (tree, mut native) = seated(cx, pane(400.));
+    for _ in 0..64 {
+        next_frame(&mut native);
+    }
+    let last_in_sight = 8;
+    let edge = gpui_kit::HitboxId::default();
+    native.update(|window, _| window.capture_pointer(edge));
+    for width in [380., 340., 300.] {
+        let mut rows = native.update(|window, cx| {
+            tree.update(cx, |tree, cx| {
+                rows_lowered(tree);
+                tree.replace(pane(width), &[], cx);
+            });
+            crate::render::draw_frame(window, cx);
+            tree.update(cx, |tree, _| rows_lowered(tree))
+        });
+        rows.sort_unstable();
+        rows.dedup();
+        assert_eq!(rows, (0..=last_in_sight).collect::<Vec<_>>(), "at {width}");
+        next_frame(&mut native);
+        let past = rows_lowered_past(&tree, &mut native, last_in_sight);
+        assert!(past.is_empty(), "held at {width}: {past:?}");
+    }
+    native.update(|window, _| window.release_pointer());
+    next_frame(&mut native);
+    let past = rows_lowered_past(&tree, &mut native, last_in_sight);
+    let a_view = (LIST_HEIGHT / row_height) as usize;
+    assert!(past.len() >= a_view, "past those in sight: {past:?}");
+}
+
 fn wheeled_to_the_end(
     tree: &Entity<ViewTree>,
     native: &mut gpui_kit::VisualTestContext,

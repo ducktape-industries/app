@@ -872,6 +872,8 @@ pub struct Scrollbar {
     max_fps: usize,
     styles: ScrollbarStyles,
     on_track: Option<OnTrack>,
+    /// Its thumb was held as it was last laid out.
+    is_dragged: bool,
 }
 
 type OnTrack = fn(Axis, &Hitbox, &mut Window, &mut App);
@@ -897,6 +899,7 @@ impl Scrollbar {
             use_layout_bounds: false,
             styles: ScrollbarStyles::default(),
             on_track: None,
+            is_dragged: false,
         }
     }
 
@@ -1353,6 +1356,12 @@ impl Element for Scrollbar {
         None
     }
 
+    /// A held thumb goes by its track wherever the pointer is, and whoever hears of the track keeps
+    /// where that is.
+    fn moves_along(&self) -> bool {
+        !self.is_dragged && self.on_track.is_none()
+    }
+
     fn request_layout(
         &mut self,
         _: Option<&GlobalElementId>,
@@ -1415,6 +1424,7 @@ impl Element for Scrollbar {
 
         let is_hovered = inner.hovered_axis.is_some() || inner.hovered_on_thumb.is_some();
         let is_dragging = inner.dragged_axis.is_some();
+        self.is_dragged = is_dragging;
         let is_currently_visible = inner.visibility.sample(now).opacity > 0.0;
         let visible = hover_keeps_visible(mode, is_hovered, is_currently_visible)
             || wants_visible(
@@ -1995,8 +2005,8 @@ mod tests {
     use std::cell::{Cell, RefCell};
 
     use gpui::{
-        Context, InteractiveElement as _, Modifiers, MouseButton, ParentElement as _, Render,
-        Styled as _, TestAppContext, VisualTestContext, div,
+        AppContext as _, Context, Entity, InteractiveElement as _, Modifiers, MouseButton,
+        ParentElement as _, Render, Styled as _, TestAppContext, VisualTestContext, div,
     };
 
     #[test]
@@ -2532,6 +2542,84 @@ mod tests {
         );
 
         assert_eq!(handle.offset().y, px(-80.));
+    }
+
+    struct Bar {
+        handle: TestHandle,
+        drawn: usize,
+    }
+
+    impl Render for Bar {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl gpui::IntoElement {
+            self.drawn += 1;
+            let bar = Scrollbar::vertical(&self.handle).mode(ScrollbarMode::Always);
+            (div().relative().size(px(100.))).child(bar.viewport_from_layout())
+        }
+    }
+
+    struct Pushed {
+        bar: Entity<Bar>,
+        by: Pixels,
+    }
+
+    impl Render for Pushed {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl gpui::IntoElement {
+            let bar = self.bar.clone();
+            div()
+                .pt(self.by)
+                .child(bar.cached(gpui::StyleRefinement::default().size(px(100.))))
+        }
+    }
+
+    fn push(pushed: &Entity<Pushed>, by: Pixels, cx: &mut VisualTestContext) {
+        pushed.update(cx, |pushed, cx| {
+            pushed.by = by;
+            cx.notify();
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+    }
+
+    fn pushed(cx: &mut TestAppContext) -> (Entity<Pushed>, TestHandle, &mut VisualTestContext) {
+        let handle = TestHandle::new(size(px(100.), px(500.)));
+        let bar = cx.new(|_| Bar {
+            handle: handle.clone(),
+            drawn: 0,
+        });
+        let (pushed, cx) = cx.add_window_view(|_, _| Pushed { bar, by: px(0.) });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        (pushed, handle, cx)
+    }
+
+    #[gpui::test]
+    fn a_bar_is_not_drawn_for_the_layout_taking_it_elsewhere(cx: &mut TestAppContext) {
+        let (view, handle, cx) = pushed(cx);
+        let drawn = |cx: &VisualTestContext| view.read_with(cx, |view, cx| view.bar.read(cx).drawn);
+        let before = drawn(cx);
+        push(&view, px(40.), cx);
+        assert_eq!(drawn(cx), before);
+
+        let thumb = point(px(95.), px(60.));
+        cx.simulate_mouse_down(thumb, MouseButton::Left, Modifiers::default());
+        assert_eq!(handle.drag_starts.get(), 1);
+    }
+
+    #[gpui::test]
+    fn a_held_thumb_keeps_to_the_pointer_as_the_layout_takes_its_bar_elsewhere(
+        cx: &mut TestAppContext,
+    ) {
+        let scrolled = |by: Pixels, cx: &mut TestAppContext| {
+            let (view, handle, cx) = pushed(cx);
+            let thumb = point(px(95.), px(20.));
+            cx.simulate_mouse_down(thumb, MouseButton::Left, Modifiers::default());
+            push(&view, by, cx);
+            let beside = point(px(300.), px(50.) + by);
+            cx.simulate_mouse_move(beside, Some(MouseButton::Left), Modifiers::default());
+            cx.simulate_mouse_up(beside, MouseButton::Left, Modifiers::default());
+            handle.offset().y
+        };
+        let in_place = scrolled(px(0.), cx);
+        assert!(in_place < px(0.));
+        assert_eq!(scrolled(px(40.), cx), in_place);
     }
 
     #[test]

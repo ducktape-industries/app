@@ -93,7 +93,7 @@ pub(crate) struct DispatchNode {
     view_id: Option<EntityId>,
     /// Set for a view that keeps its drawing, by which its state is found.
     kept_as: Option<GlobalElementId>,
-    /// How far scrolls have taken the view since it was drawn.
+    /// How far the view was taken from where it was drawn.
     scrolled: Point<Pixels>,
     /// Set for a view that keeps its drawing.
     clip: Option<Clip>,
@@ -363,7 +363,7 @@ impl DispatchTree {
 
     /// Puts the nodes of `part` in the place of those at `range`. The first one of `part` stands for
     /// the node they lie under, which is the one before `range`: that view was drawn where it stands,
-    /// so no scroll has taken it since.
+    /// so nothing has taken it from there.
     pub fn graft(&mut self, range: Range<usize>, part: &mut Self) -> GraftedNodes {
         for node in range.clone().map(DispatchNodeId) {
             let DispatchNode {
@@ -419,7 +419,7 @@ impl DispatchTree {
         self.node_stack.pop();
     }
 
-    /// Says of the view at the active node how far scrolls have taken it since it was drawn.
+    /// Says of the view at the active node how far it was taken from where it was drawn.
     pub fn set_scrolled(&mut self, scrolled: Point<Pixels>) {
         self.active_node().scrolled = scrolled;
     }

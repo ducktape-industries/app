@@ -1855,7 +1855,6 @@ impl Element for List {
         let mut held = self.state.0.borrow_mut();
         let state = &mut *held;
         state.reset = false;
-        let is_first_drawing = state.last_layout_bounds.is_none();
 
         let mut style = Style::default();
         style.refine(&self.style);
@@ -1873,9 +1872,9 @@ impl Element for List {
                 .map(|(last_bounds, last_padding)| {
                     last_bounds.size.width - last_padding.along(Axis::Horizontal)
                 });
-        if last_item_width
-            .is_none_or(|width| width != bounds.size.width - padding.along(Axis::Horizontal))
-        {
+        let item_width = bounds.size.width - padding.along(Axis::Horizontal);
+        let is_first_at_this_width = last_item_width != Some(item_width);
+        if is_first_at_this_width {
             let keeps_heights = state.measures_ahead;
             let new_items = SumTree::from_iter(
                 state.items.iter().map(|item| ListItem::Unmeasured {
@@ -1907,7 +1906,6 @@ impl Element for List {
             }
         };
 
-        let item_width = bounds.size.width - padding.along(Axis::Horizontal);
         let room = size(item_width, bounds.size.height);
         if self.sizing_behavior == ListSizingBehavior::Infer {
             state.measure_overdraw(
@@ -1919,10 +1917,14 @@ impl Element for List {
                 cx,
             );
         }
-        // Somebody waits for the first drawing, so what it does not show is measured after it.
-        let measuring_continues = match is_first_drawing {
-            true => state.measures_ahead & state.items.summary().has_unmeasured,
-            false => state.measure_ahead(room, &mut self.render_item, window, cx),
+        // Somebody waits for the first drawing, and for each at a new width as an edge is dragged, so
+        // what it does not show is measured after it, and once the edge is let go: at the next width
+        // all of it is measured again.
+        let is_more = state.measures_ahead & state.items.summary().has_unmeasured;
+        let measures = is_more && !window.is_pointer_held();
+        let measuring_continues = match is_first_at_this_width {
+            true => measures,
+            false => measures && state.measure_ahead(room, &mut self.render_item, window, cx),
         };
         if measuring_continues {
             window.request_animation_frame();

@@ -120,7 +120,7 @@ struct Place {
     clip: Clip,
     /// What it read as it was drawn last, which the views around it read too.
     accessed: FxHashSet<EntityId>,
-    /// How far scrolls took what is around it, and it along, since it was drawn.
+    /// How far what is around it was taken, and it along, since it was drawn.
     taken: Point<Pixels>,
 }
 
@@ -566,8 +566,9 @@ impl Window {
         })
     }
 
-    /// Where `view` stands in the last frame, if a scroll that took it from where it was drawn has
-    /// all it is drawn by where it is now.
+    /// Where `view` stands in the last frame, if what took it from where it was drawn has all it is
+    /// drawn by where it is now. The layout has nothing in a view that it took along where it was
+    /// drawn, so that view is drawn in its stead and knows its place again.
     fn place_of(&mut self, view: EntityId) -> Option<Place> {
         let id = self.rendered_frame.dispatch_tree.kept_as(view)?;
         let clipped_now = self.rendered_frame.dispatch_tree.clip(view);
@@ -584,6 +585,9 @@ impl Window {
             let id = self.rendered_frame.dispatch_tree.kept_as(outer)?;
             let state = self.kept_view(&id)?;
             let (prepainted, painted) = (state.prepainted.as_ref()?, state.painted.as_ref()?);
+            if prepainted.is_laid_elsewhere {
+                return None;
+            }
             let taken = prepainted.scrolled;
             let placed = painted.placed.clone();
             within = prepainted.within;
@@ -769,7 +773,7 @@ impl Window {
         self.reuse.again.extend(prepainted);
 
         let (last, next) = (&mut self.rendered_frame, &mut self.next_frame);
-        (last.answers.get_mut()).extend(next.answers.get_mut().drain());
+        last.take_answers(&mut next.answers);
         last.moves.extend(next.moves.drain());
         last.moved.extend(next.moved.drain());
         next.clear(&mut self.element_states);
@@ -797,7 +801,7 @@ impl Window {
         let before = &self.rendered_frame.hitboxes[..was.start];
         let after = &self.rendered_frame.hitboxes[was.end..];
         let hitboxes = before.iter().chain(&self.next_frame.hitboxes).chain(after);
-        let hit_test = HitTest::of(hitboxes, self.mouse_position);
+        let hit_test = HitTest::of(hitboxes, self.mouse_position, self.captured_hitbox);
         let moved = self.hover_moved(&hit_test);
         let tree = &self.rendered_frame.dispatch_tree;
         let part = place.view.entity_id();
@@ -873,10 +877,10 @@ impl Window {
             last.moves.remove(&view);
             last.moved.remove(&view);
         }
-        (last.answers.get_mut()).extend(next.answers.get_mut().drain());
         last.moves.extend(next.moves.drain());
         last.moved.extend(next.moved.drain());
         let nodes = last.dispatch_tree.graft(nodes, &mut next.dispatch_tree);
+        last.take_answers(&mut next.answers);
 
         let hitboxes = was.start.hitboxes_index..was.end.hitboxes_index;
         let gone = last

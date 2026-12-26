@@ -5,7 +5,7 @@ use crate::Inspector;
 #[cfg(feature = "profiler")]
 use crate::profiler;
 use crate::subscription::SingleSubscriberSet;
-use crate::taffy::{LaidWithin, TaffyLayoutEngine};
+use crate::taffy::{Holds, LaidWithin, TaffyLayoutEngine};
 use crate::{
     Action, AnyDrag, AnyElement, AnyImageCache, AnyTooltip, AnyView, App, AppContext, Arena, Asset,
     AsyncWindowContext, AtlasKey, AtlasTextureId, AtlasTile, AvailableSpace, Background,
@@ -858,14 +858,16 @@ pub(crate) struct HitTest {
 }
 
 impl HitTest {
-    /// What of `hitboxes`, in the order they were painted, is at `position`.
+    /// What of `hitboxes`, in the order they were painted, is at `position`. While one of them is the
+    /// `holder` of the pointer, that one alone is hovered, and what is there is for a scroll.
     fn of<'a>(
-        hitboxes: impl DoubleEndedIterator<Item = &'a Hitbox>,
+        hitboxes: impl DoubleEndedIterator<Item = &'a Hitbox> + Clone,
         position: Point<Pixels>,
+        holder: Option<HitboxId>,
     ) -> Self {
         let mut set_hover_hitbox_count = false;
         let mut hit_test = Self::default();
-        for hitbox in hitboxes.rev() {
+        for hitbox in hitboxes.clone().rev() {
             let bounds = hitbox.bounds.intersect(&hitbox.content_mask.bounds);
             if bounds.contains(&position) {
                 hit_test.ids.push(hitbox.id);
@@ -882,6 +884,12 @@ impl HitTest {
         }
         if !set_hover_hitbox_count {
             hit_test.hover_hitbox_count = hit_test.ids.len();
+        }
+        let stands = |holder: &HitboxId| hitboxes.clone().any(|hitbox| hitbox.id == *holder);
+        if let Some(holder) = holder.filter(stands) {
+            hit_test.ids.retain(|id| *id != holder);
+            hit_test.ids.insert(0, holder);
+            hit_test.hover_hitbox_count = 1;
         }
         hit_test
     }
@@ -1047,7 +1055,7 @@ impl Hitbox {
     /// Checks whether this hitbox would be hovered at `position`, regardless of the current input
     /// modality or mouse position.
     pub fn is_hovered_at(&self, position: Point<Pixels>, window: &Window) -> bool {
-        let hit_test = window.rendered_frame.hit_test(position);
+        let hit_test = window.rendered_frame.hit_test(position, None);
         hit_test
             .ids
             .iter()
@@ -1420,8 +1428,8 @@ impl Frame {
             .into_inner()
     }
 
-    pub(crate) fn hit_test(&self, position: Point<Pixels>) -> HitTest {
-        HitTest::of(self.hitboxes.iter(), position)
+    pub(crate) fn hit_test(&self, position: Point<Pixels>, holder: Option<HitboxId>) -> HitTest {
+        HitTest::of(self.hitboxes.iter(), position, holder)
     }
 
     /// Where a press within `bounds` reaches `hitbox`: the middle of what shows of it there, or of the
@@ -4609,20 +4617,33 @@ impl Window {
         self.mouse_position
     }
 
-    /// Captures the pointer for the given hitbox. While captured, all mouse move and mouse up
-    /// events will be routed to listeners that check this hitbox's `is_hovered` status,
-    /// regardless of actual hit testing. This enables drag operations that continue
-    /// even when the pointer moves outside the element's bounds.
+    /// Captures the pointer for the given hitbox, until the button is up. While captured, that
+    /// hitbox alone is hovered, wherever the pointer is, so what a drag passes over neither looks
+    /// hovered nor hears of it. A scroll still goes to what lies under the pointer.
     ///
-    /// The capture is automatically released on mouse up.
+    /// An element drawn again has another hitbox, so one that holds the pointer captures it again
+    /// as it is prepainted. The capture means nothing while no hitbox of the frame has its id.
     pub fn capture_pointer(&mut self, hitbox_id: HitboxId) {
         self.captured_hitbox = Some(hitbox_id);
     }
 
-    /// Releases any active pointer capture.
+    /// Releases any active pointer capture. What lies under the pointer is hovered by the next event
+    /// or drawing.
     pub fn release_pointer(&mut self) {
-        self.captured_hitbox = None;
-        self.ask_again();
+        let Some(holder) = self.captured_hitbox.take() else {
+            return;
+        };
+        if self.rendered_frame.shows_as_held(holder) {
+            self.ask_again();
+        }
+    }
+
+    /// Whether a hitbox holds the pointer. A view that asks as it is drawn is drawn again once that
+    /// is otherwise.
+    pub fn is_pointer_held(&self) -> bool {
+        let is_held = self.captured_hitbox.is_some();
+        self.answer(Answer::IsPointerHeld(is_held));
+        is_held
     }
 
     /// Returns the hitbox that has captured the pointer, if any.
@@ -4905,6 +4926,8 @@ impl Window {
         GroupHitboxes::forget_reads(cx);
         self.next_frame.scene.finish();
         self.next_frame.tell_hovers();
+        let mut answers = mem::take(&mut self.next_frame.answers);
+        self.next_frame.take_answers(&mut answers);
         mem::swap(&mut self.rendered_frame, &mut self.next_frame);
         self.next_frame.clear(&mut self.element_states);
         self.image_atlas_cache.finish_frame(
@@ -6822,6 +6845,7 @@ impl Window {
             &style,
             (),
             |_, _| false,
+            Holds::Last,
             move |_, known_dimensions, available_space, _, window, cx| {
                 measure(known_dimensions, available_space, window, cx)
             },
@@ -6852,6 +6876,7 @@ impl Window {
             &style,
             key,
             |key, previous| key == previous,
+            Holds::Last,
             move |_, known_dimensions, available_space, _, window, cx| {
                 measure(known_dimensions, available_space, window, cx)
             },
@@ -6860,12 +6885,13 @@ impl Window {
 
     /// Like [`Self::request_keyed_measured_layout`], but `reuse` decides whether a key measures
     /// the same as the previous one, and `measure` is given the key and whether this is
-    /// the node's final measurement rather than a sizing probe.
+    /// the node's final measurement rather than a sizing probe. `holds` is which of them it keeps.
     pub(crate) fn request_keyed_measure<K, F>(
         &mut self,
         style: &Style,
         key: K,
         reuse: fn(&mut K, &mut K) -> bool,
+        holds: Holds,
         measure: F,
     ) -> LayoutId
     where
@@ -6892,6 +6918,7 @@ impl Window {
             scale_factor,
             key,
             reuse,
+            holds,
             measure,
         )
     }
@@ -6942,6 +6969,7 @@ impl Window {
             .map(Into::into);
         let snapped_offset = self.pixel_snap_point(self.element_offset());
         bounds.origin += snapped_offset;
+        self.takes_in_edges(layout_id);
         bounds
     }
 
@@ -7747,10 +7775,15 @@ impl Window {
     }
 
     fn dispatch_mouse_event(&mut self, event: &dyn Any, cx: &mut App) {
+        let moved = event.downcast_ref::<MouseMoveEvent>();
+        if moved.is_some_and(|moved| moved.pressed_button.is_none()) {
+            self.release_pointer();
+        }
         self.draw_moved_at_pointer(event, cx);
+        let (pointer, holder) = (self.mouse_position(), self.captured_hitbox);
         self.mouse_hit_test = match self.scroll_gesture.is_meant() {
-            true => self.rendered_frame.scrolled_at(self.mouse_position()),
-            false => self.rendered_frame.hit_test(self.mouse_position()),
+            true => self.rendered_frame.scrolled_at(pointer),
+            false => self.rendered_frame.hit_test(pointer, holder),
         };
 
         #[cfg(any(feature = "inspector", debug_assertions))]
@@ -7833,7 +7866,7 @@ impl Window {
         }
 
         // Auto-release pointer capture on mouse up
-        if event.is::<MouseUpEvent>() && self.captured_hitbox.is_some() {
+        if event.is::<MouseUpEvent>() {
             self.release_pointer();
         }
 
@@ -12576,6 +12609,104 @@ mod tests {
                 );
             })
             .unwrap();
+    }
+
+    /// A list lays out the rows out of sight in views that are made for that and dropped.
+    #[gpui::test]
+    fn what_a_view_laid_out_for_its_size_was_answered_goes_with_it(cx: &mut TestAppContext) {
+        struct Row;
+
+        impl Render for Row {
+            fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let is_active = window.is_window_active();
+                div().h(px(20.)).when(is_active, |row| row.border_1())
+            }
+        }
+
+        struct List;
+
+        impl Render for List {
+            fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                window.is_window_active();
+                let measure = |_: Bounds<Pixels>, window: &mut Window, cx: &mut crate::App| {
+                    let mut row = cx.new(|_| Row).into_any_element();
+                    row.layout_as_root(crate::AvailableSpace::min_size(), window, cx);
+                };
+                canvas(measure, |_, _, _, _| {}).size_full()
+            }
+        }
+
+        struct Root(Entity<List>);
+
+        impl Render for Root {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let filled = crate::StyleRefinement::default().size_full();
+                div().size_full().child(self.0.clone().cached(filled))
+            }
+        }
+
+        let list = cx.new(|_| List);
+        let window = cx.add_window(|_, _| Root(list.clone()));
+        let mut answered = |draws: &str| {
+            cx.update_window(window.into(), |_, window, cx| {
+                window.draw(cx).clear(cx);
+                let answers = window.rendered_frame.answers.borrow();
+                let views: Vec<_> = answers.keys().copied().collect();
+                assert_eq!(views, [list.entity_id()], "{draws}");
+            })
+            .expect("draw the window");
+            list.update(cx, |_, cx| cx.notify());
+        };
+        answered("the window whole");
+        answered("the list alone");
+        answered("the list alone again");
+    }
+
+    /// The layout asks a text how large it would be in all the room around it, and then lays it out in
+    /// the width it has.
+    #[gpui::test]
+    fn a_text_laid_out_as_it_was_is_not_drawn_for_the_room_around_it(cx: &mut TestAppContext) {
+        struct Words {
+            renders: usize,
+        }
+
+        impl Render for Words {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                self.renders += 1;
+                let words = "a line that is wider than the box it stands in ".repeat(8);
+                div().max_w(px(120.)).child(words)
+            }
+        }
+
+        struct Root {
+            width: Pixels,
+            words: Entity<Words>,
+        }
+
+        impl Render for Root {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let room = div().w(self.width).flex().flex_col().items_start();
+                room.child(self.words.clone().retained())
+            }
+        }
+
+        let words = cx.new(|_| Words { renders: 0 });
+        let window = cx.add_window(|_, _| Root {
+            width: px(400.),
+            words: words.clone(),
+        });
+        for width in [400., 380., 300.] {
+            window
+                .update(cx, |root, _, cx| {
+                    root.width = px(width);
+                    cx.notify();
+                })
+                .expect("give the words another room");
+            cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))
+                .expect("draw the window");
+            let renders = words.read_with(cx, |words, _| words.renders);
+            assert_eq!(renders, 1, "in a room of {width} px");
+        }
     }
 
     #[gpui::test]

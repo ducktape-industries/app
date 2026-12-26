@@ -159,6 +159,13 @@ pub(crate) struct LaidAt {
     outer_origin: Point<f32>,
 }
 
+impl LaidAt {
+    /// How far into a device pixel it lies.
+    pub(crate) fn into_pixel(self) -> Point<f32> {
+        self.outer_origin.map(f32::fract)
+    }
+}
+
 /// Where the engine stood when it began to lay out one view.
 pub(crate) struct LayingOut {
     nodes: usize,
@@ -208,16 +215,16 @@ pub(super) struct KeptLayouts {
     adoption: Option<Adoption>,
     /// The last layout kept before the frame, or the part of it now drawn alone, began.
     kept_before: LayoutOwner,
-    /// The layouts kept before the frame whose measured nodes were asked for a size in it, by a part
-    /// that was given up too: what is drawn in its stead holds them.
+    /// The layouts kept before the frame of whose measured elements one holds an answer it gave in it,
+    /// to a part that was given up too: what is drawn in its stead holds them.
     asked: FxHashSet<LayoutOwner>,
     /// Whether a view laid out again in its place may have come to another size there.
     unsettled: bool,
     /// Where each root lay whose place another node took since the tree was last settled, by the
     /// node that took it.
     was: FxHashMap<NodeId, Place>,
-    /// The measured nodes asked for a size as the tree is settled, and whether the last answer of
-    /// each is the one it is laid out by.
+    /// The measured nodes asked for a size as the tree is settled, and whether the answer each holds is
+    /// the one it is laid out by.
     settling: Option<FxHashMap<DefaultKey, bool>>,
 }
 
@@ -256,14 +263,21 @@ impl KeptLayouts {
         self.asked.clear();
     }
 
-    pub(super) fn answered(&mut self, node: DefaultKey, asked: Asked, final_layout: bool) {
-        if let Some(settling) = &mut self.settling {
+    /// `is_held` is whether the element of the node holds this answer now, and not the one before it.
+    pub(super) fn answered(
+        &mut self,
+        node: DefaultKey,
+        asked: Asked,
+        final_layout: bool,
+        is_held: bool,
+    ) {
+        if is_held && let Some(settling) = &mut self.settling {
             settling.insert(node, final_layout);
         }
         let Some(leaf) = self.leaves.get_mut(node) else {
             return;
         };
-        if leaf.laid_by <= self.kept_before {
+        if is_held && leaf.laid_by <= self.kept_before {
             self.asked.insert(leaf.laid_by);
         }
         leaf.answered(asked, final_layout);
@@ -400,8 +414,8 @@ impl TaffyLayoutEngine {
         Some(filled)
     }
 
-    /// Whether a measured node of `kept`, or of a layout kept in it, was asked for a size in this
-    /// frame: what its elements hold of the last answer is then no longer what they were drawn from.
+    /// Whether a measured element of `kept`, or of a layout kept in it, holds an answer it gave in this
+    /// frame, and so no longer what it was drawn from.
     pub(crate) fn asked_again(&self, kept: &KeptLayout) -> bool {
         !self.kept.asked.is_empty()
             && (self.kept.asked.contains(&kept.owner)

@@ -176,7 +176,7 @@ impl Window {
             self.scroll_gesture = under_way;
             self.mouse_position = pointer;
             self.modifiers = modifiers;
-            self.mouse_hit_test = self.rendered_frame.hit_test(pointer);
+            self.mouse_hit_test = (self.rendered_frame).hit_test(pointer, self.captured_hitbox);
             self.reset_cursor_style(cx);
         }
         moved

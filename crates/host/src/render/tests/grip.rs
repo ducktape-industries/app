@@ -1,5 +1,7 @@
+use super::redraw::{painted, seated};
 use super::*;
 use crate::contract::testing::touch_first_for_test;
+use crate::perf::draws::told::{drawn, listen};
 use gpui_kit::TouchPhase::{Cancelled, Ended, Moved, Started};
 
 const RELEASED: u32 = 7;
@@ -334,6 +336,72 @@ fn a_held_divider_draws_its_pane_and_tells_the_view_once(cx: &mut gpui_kit::Test
         right_clicked(&events.borrow()),
         "the view's next frame draws its own width again"
     );
+}
+
+const LIT: u32 = 0x4073bf;
+
+/// `split` with rows in both panes that light up under the pointer and tell their view of it.
+fn with_rows(mut split: wire::Node) -> wire::Node {
+    let row = |pane: usize, at: usize| {
+        let look = div().w_full().h(px(20.)).style().clone();
+        let mut row = container_with_style(&format!("row-{pane}-{at}"), look, []);
+        if let wire::Node::Container(row) = &mut row {
+            row.interactivity = Some(Box::new(wire::Interactivity {
+                hover: Some(crate::render::test_style(
+                    div().bg(rgb(LIT)).style().clone(),
+                )),
+                on_hover: Some(11),
+                on_mouse_move: Some(12),
+                ..Default::default()
+            }));
+        }
+        row
+    };
+    if let wire::Node::Container(split) = &mut split {
+        for (pane, node) in split.children.iter_mut().enumerate() {
+            if let wire::Node::Container(node) = node {
+                node.children = (0..4).map(|at| row(pane, at)).collect();
+            }
+        }
+    }
+    split
+}
+
+#[gpui_kit::test]
+fn what_a_divider_is_dragged_over_neither_lights_up_nor_hears_of_it(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    for split in [held_split(), split()] {
+        let (tree, mut native) = seated(with_rows(split), cx);
+        let (events, _subscription) = emitted(&tree, &mut native);
+        native.update(|_, cx| listen(cx));
+        let at = |x: f32| point(px(x), px(30.));
+        native.simulate_mouse_move(at(100.5), None, Default::default());
+        native.simulate_mouse_down(at(100.5), MouseButton::Left, Default::default());
+        native.run_until_parked();
+        events.borrow_mut().clear();
+        drawn();
+        let past_its_most = 260.;
+        for x in [140., 180., past_its_most, 60.] {
+            native.simulate_mouse_move(at(x), Some(MouseButton::Left), Default::default());
+            native.run_until_parked();
+            let drawn = drawn();
+            let is_drawn_once = |told: &crate::perf::draws::told::Told| {
+                told.whole.is_none() && told.given_up.is_empty()
+            };
+            assert!(drawn.iter().all(is_drawn_once), "at {x}: {drawn:?}");
+            assert_eq!(painted(LIT, &mut native), 0, "at {x}");
+        }
+        let is_of_the_drag = |event: &wire::Event| matches!(event, wire::Event::Drag { .. });
+        let heard = events.borrow();
+        assert!(heard.iter().all(is_of_the_drag), "{heard:?}");
+        drop(heard);
+        native.simulate_mouse_up(at(60.), MouseButton::Left, Default::default());
+        native.simulate_mouse_move(at(20.), None, Default::default());
+        native.run_until_parked();
+        assert_eq!(painted(LIT, &mut native), 1, "let go of, the row lights up");
+    }
 }
 
 struct Phone {

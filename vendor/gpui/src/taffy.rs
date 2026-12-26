@@ -1,6 +1,6 @@
 use crate::{
     AbsoluteLength, App, Bounds, DefiniteLength, Edges, GridTemplate, Length, PathHash, Pixels,
-    Point, Size, Style, Window, size,
+    Point, Size, Style, Window, point, size,
     util::{
         ceil_to_device_pixel, round_half_toward_zero, round_stroke_to_device_pixel,
         round_to_device_pixel,
@@ -29,8 +29,20 @@ pub(crate) use kept::{KeptLayout, LaidAt, LaidWithin, LayingAgain, LayingOut};
 
 type NodeContext = StackSafe<Box<dyn Measure>>;
 
+/// Which of the answers it gave a measured element holds, and is drawn by.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Holds {
+    /// The last one, whatever it was asked.
+    Last,
+    /// The one it is laid out by. A probe of its size leaves what it holds as it is, but for a first
+    /// one, which gives what never held any its answer.
+    Settled,
+}
+
 /// Lets a node hold any [`KeyedMeasure`] in a single allocation.
 trait Measure: Any {
+    fn holds(&self) -> Holds;
+
     /// `final_layout` is false when Taffy is only probing the node's size.
     fn measure(
         &mut self,
@@ -78,7 +90,7 @@ where
     Ok(reused)
 }
 
-fn box_measure<K, F>(key: K, measure: F) -> NodeContext
+fn box_measure<K, F>(key: K, holds: Holds, measure: F) -> NodeContext
 where
     K: 'static,
     F: FnMut(
@@ -91,7 +103,11 @@ where
         ) -> Size<Pixels>
         + 'static,
 {
-    let measure: Box<dyn Measure> = Box::new(KeyedMeasure { key, measure });
+    let measure: Box<dyn Measure> = Box::new(KeyedMeasure {
+        key,
+        holds,
+        measure,
+    });
     #[cfg(feature = "stacker")]
     let measure = StackSafe::new(measure);
     measure
@@ -100,6 +116,7 @@ where
 /// A measure function and the key describing what its measured size depends on.
 struct KeyedMeasure<K, F> {
     key: K,
+    holds: Holds,
     measure: F,
 }
 
@@ -116,6 +133,10 @@ where
         ) -> Size<Pixels>
         + 'static,
 {
+    fn holds(&self) -> Holds {
+        self.holds
+    }
+
     fn measure(
         &mut self,
         known_dimensions: Size<Option<Pixels>>,
@@ -281,6 +302,7 @@ impl TaffyLayoutEngine {
         scale_factor: f32,
         key: K,
         reuse: fn(&mut K, &mut K) -> bool,
+        holds: Holds,
         measure: F,
     ) -> LayoutId
     where
@@ -306,12 +328,12 @@ impl TaffyLayoutEngine {
             match replace_measure_in_place(previous, key, reuse, measure) {
                 Ok(reused) => reused,
                 Err((key, measure)) => {
-                    *previous = box_measure(key, measure);
+                    *previous = box_measure(key, holds, measure);
                     false
                 }
             }
         } else {
-            self.contexts.insert(key_id, box_measure(key, measure));
+            (self.contexts).insert(key_id, box_measure(key, holds, measure));
             self.kept.hold_leaf(key_id);
             false
         };
@@ -616,7 +638,8 @@ impl TaffyLayoutEngine {
                                 available: available_space,
                                 answered: measured_size,
                             };
-                            kept.answered(node_key(id), asked, final_layout);
+                            let is_held = final_layout || node_context.holds() == Holds::Last;
+                            kept.answered(node_key(id), asked, final_layout, is_held);
                             snap_measured_size_to_device_pixels(measured_size, scale_factor).into()
                         },
                     )
@@ -734,6 +757,18 @@ impl TaffyLayoutEngine {
         let bounds = (snapped_bounds / scale_factor).map(Pixels);
         self.absolute_layout_bounds.insert(id, bounds);
         bounds
+    }
+
+    /// Whether an edge of a node that was asked where it lies is other than whole device pixels from
+    /// what lies `into_pixel` of one, along each axis.
+    pub(crate) fn is_between_pixels(&self, id: LayoutId, into_pixel: Point<f32>) -> Point<bool> {
+        let at = self.absolute_outer_origins[&id] - into_pixel;
+        let size = self.taffy.layout(id.into()).expect(EXPECT_MESSAGE).size;
+        let is_between = |edges: [f32; 2]| edges.iter().any(|edge| edge.fract() != 0.);
+        point(
+            is_between([at.x, size.width]),
+            is_between([at.y, size.height]),
+        )
     }
 }
 

@@ -11,19 +11,6 @@ pub(super) struct SensorState {
     pub(super) on_bounds: Option<u32>,
 }
 
-pub(super) fn grip(cursor: CursorStyle) -> gpui_kit::Stateful<Div> {
-    let (x, y) = grip_reach(cursor);
-    div()
-        .id(host_id("grip"))
-        .absolute()
-        .left(px(-x))
-        .right(px(-x))
-        .top(px(-y))
-        .bottom(px(-y))
-        .cursor(cursor)
-        .block_mouse_except_scroll()
-}
-
 pub(super) fn grip_reach(cursor: CursorStyle) -> (f32, f32) {
     let grab = crate::render::GRAB;
     match cursor {
@@ -59,6 +46,69 @@ struct Handle {
     on_drag: Option<u32>,
     on_release: Option<u32>,
     holds: bool,
+}
+
+/// What a pointer takes a handle by. It holds the pointer until the button is up: the pointer goes
+/// ahead of the line that is drawn after it, and comes to nothing it passes over.
+fn grip(
+    handle: Handle,
+    is_held: bool,
+    cursor: CursorStyle,
+    cx: &Context<ViewTree>,
+) -> impl IntoElement + use<> {
+    let hand = Hand::Pointer;
+    let (x, y) = grip_reach(cursor);
+    let view = cx.entity().downgrade();
+    canvas(
+        move |bounds, window, _| {
+            let hitbox = window.insert_hitbox(bounds, HitboxBehavior::BlockMouseExceptScroll);
+            if is_held {
+                window.capture_pointer(hitbox.id);
+            }
+            hitbox
+        },
+        move |_, hitbox, window, _| {
+            window.set_cursor_style(cursor, &hitbox);
+            let (grasped, taken) = (view.clone(), handle.clone());
+            window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+                let is_a_press =
+                    phase == gpui_kit::DispatchPhase::Capture && event.button == MouseButton::Left;
+                if !is_a_press || !hitbox.is_hovered(window) {
+                    return;
+                }
+                cx.stop_propagation();
+                window.capture_pointer(hitbox.id);
+                let _ = grasped.update(cx, |this, cx| {
+                    this.handle_grasped(&taken, hand, event.position, cx)
+                });
+            });
+            let (moving, pulled) = (view.clone(), handle.clone());
+            window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                if phase != gpui_kit::DispatchPhase::Capture {
+                    return;
+                }
+                let _ = moving.update(cx, |this, cx| match event.pressed_button {
+                    Some(MouseButton::Left) => {
+                        this.handle_pulled(&pulled, hand, event.position, cx)
+                    }
+                    _ => this.handle_released(&pulled, hand, cx),
+                });
+            });
+            window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                let is_a_release =
+                    phase == gpui_kit::DispatchPhase::Capture && event.button == MouseButton::Left;
+                if !is_a_release {
+                    return;
+                }
+                let _ = view.update(cx, |this, cx| this.handle_released(&handle, hand, cx));
+            });
+        },
+    )
+    .absolute()
+    .left(px(-x))
+    .right(px(-x))
+    .top(px(-y))
+    .bottom(px(-y))
 }
 
 /// A finger takes a handle by the box its view drew: the grip's reach past it is a pointer's, and
@@ -192,58 +242,19 @@ impl ViewTree {
             on_release: *on_release,
             holds: hold.is_some(),
         };
-        let view = cx.entity().downgrade();
-        let (pulled, released) = (handle.clone(), handle.clone());
-        let capture = canvas(
-            |_, _, _| (),
-            move |_, _, window, _| {
-                let moving = view.clone();
-                window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
-                    if phase != gpui_kit::DispatchPhase::Capture {
-                        return;
-                    }
-                    let hand = Hand::Pointer;
-                    let _ = moving.update(cx, |this, cx| match event.pressed_button {
-                        Some(MouseButton::Left) => {
-                            this.handle_pulled(&pulled, hand, event.position, cx)
-                        }
-                        _ => this.handle_released(&pulled, hand, cx),
-                    });
-                });
-                window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
-                    let is_a_release = phase == gpui_kit::DispatchPhase::Capture
-                        && event.button == MouseButton::Left;
-                    if !is_a_release {
-                        return;
-                    }
-                    let _ = view.update(cx, |this, cx| {
-                        this.handle_released(&released, Hand::Pointer, cx)
-                    });
-                });
-            },
-        )
-        .absolute()
-        .inset_0();
         let cursor = native_cursor(*cursor);
         let touch_first = crate::contract::os().facts().touch_first;
         let goes_sideways = touch_first && grip_reach(cursor).0 > 0.;
         let finger = finger(handle.clone(), goes_sideways, self.standing(), cx);
-        let grip = grip(cursor).capture_any_mouse_down(cx.listener(
-            move |this, event: &MouseDownEvent, _, cx| {
-                if event.button != MouseButton::Left {
-                    return;
-                }
-                cx.stop_propagation();
-                this.handle_grasped(&handle, Hand::Pointer, event.position, cx);
-            },
-        ));
+        let grasp = self.drags.get(&handle.path);
+        let is_held = grasp.is_some_and(|grasp| grasp.hand == Hand::Pointer);
+        let grip = grip(handle, is_held, cursor, cx);
         let element = div()
             .refine_style(&self.style(*style))
             .id(native_id(id))
             .relative()
             .cursor(cursor)
             .child(self.node(content, window, cx))
-            .child(capture)
             .child(grip)
             .child(finger);
         let interactivity = interactivity

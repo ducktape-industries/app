@@ -97,7 +97,7 @@ struct Painting {
 #[derive(Clone, Default)]
 pub(crate) struct Placed {
     painting: Rc<RefCell<Painting>>,
-    /// How far scrolls have it from where it was painted.
+    /// How far it was taken from where it was painted.
     scrolled: Point<ScaledPixels>,
     /// What clips it from around it. None for what floats.
     clip: Option<ContentMask<ScaledPixels>>,

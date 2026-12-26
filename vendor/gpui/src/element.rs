@@ -105,11 +105,11 @@ pub trait Element: 'static + Sized {
         cx: &mut App,
     );
 
-    /// Whether this element, as it was drawn, is still right where a scroll takes the view it is in,
-    /// so that the view need not be drawn again for that. An element that keeps where it was given
-    /// to be, or tells it to anyone, answers no, as it does unless it says otherwise. It may keep
-    /// that by [`Window::drawn_bounds`], and go by it as it hears a pointer event in its own box:
-    /// the view is drawn where it stands before the pointer reaches it. Asked after
+    /// Whether this element, as it was drawn, is still right where a scroll or the layout takes the
+    /// view it is in, so that the view need not be drawn again for that. An element that keeps where
+    /// it was given to be, or tells it to anyone, answers no, as it does unless it says otherwise. It
+    /// may keep that by [`Window::drawn_bounds`], and go by it as it hears a pointer event in its own
+    /// box: the view is drawn where it stands before the pointer reaches it. Asked after
     /// [`Element::prepaint`], and what the element holds answers for itself.
     fn moves_along(&self) -> bool {
         false

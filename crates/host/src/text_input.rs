@@ -88,6 +88,7 @@ impl<M: InputModeKind> TextInput<M> {
                 });
             },
         )
+        .moving_along()
         .absolute()
         .size_0()
     }

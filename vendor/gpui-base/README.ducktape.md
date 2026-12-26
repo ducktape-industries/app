@@ -263,6 +263,25 @@ Published sources and the Apache-2.0 license retained.
   Files: `src/text_selection.rs`, `src/a11y_disabled.rs`, `src/test_support.rs`.
   Tests: `crates/host/src/render/tests/out_of_sight.rs`:
   `a_held_finger_selects_the_word_a_scroll_has_there_and_the_rows_draw_while_it_is_selected`.
+- **A field goes along with a scroll.** Every block of a page is a field, so one that stayed had every row in
+  sight drawn on each notch of a wheel. `TextElement` answers `moves_along`: gpui draws a row
+  where it stands before a pointer event reaches it, so a press goes by the bounds the field was drawn at.
+  What reads those at any other time adds how far a scroll has taken it since (`InputBaseState::drawn`), as a
+  one-line field's runs for a reader do. The field that has the keys is drawn
+  wherever it goes, since its input handler tells the platform its place, and one that frames some of its
+  words as an edge cuts it, since the frame stays inside what shows. A field of several lines holds a
+  `Scrollbar`, also while there is nothing to scroll, and that goes along too, but for one whose thumb is
+  held, which goes by its track wherever the pointer is, and one that tells its track (`on_track`). Its box
+  is the field's. A one-line field stands in a control, and what a Tab goes by to show a control
+  (`reveal_tab_focus.rs`) is asked where that stands and what clips it as the Tab comes: a control that kept
+  either as it was drawn had its view drawn wherever an edge around it moved.
+  Files: `src/input/base/element.rs`, `src/input/base/state.rs`, `src/input/base/a11y_text.rs`,
+  `src/scrollbar.rs`, `src/reveal_tab_focus.rs`.
+  Tests: `a_bar_is_not_drawn_for_the_layout_taking_it_elsewhere`, `tab_goes_by_where_a_scroll_took_the_target`,
+  `a_held_thumb_keeps_to_the_pointer_as_the_layout_takes_its_bar_elsewhere`;
+  `crates/host/src/render/tests/out_of_sight.rs`: `whatever_a_row_holds_goes_with_a_scroll`,
+  `a_press_in_a_field_a_scroll_took_along_lands_on_the_letter_that_shows_there`,
+  `the_row_that_is_typed_into_goes_with_each_scroll`.
 - **Its tests build without a second gpui or an AV1 encoder.** The published dev-dependencies name `gpui-fast`
   and its platform, and every format of `image`, which the tests only fill with a colour. Every lint and test
   of the workspace would compile them, and the encoder's fuzzing crate has a license `deny.toml` does not

@@ -95,9 +95,12 @@ line costs its row, and one that takes another line costs the list around it
   drawing. What it puts in a layer of the tree around it (a frame that shares
   the pane's layer) is placed again in each drawing of that tree, which empties
   the layer.
-- An owner that is laid elsewhere draws again while any of it can be seen, since
-  listeners hold the place they were painted at. A row that grows draws those
-  under it, from the layouts they kept.
+- An owner that is laid elsewhere at the size it had is not drawn again: its last
+  drawing goes there, as it goes along with a scroll. So a row that grows draws
+  none of those under it, and a column of one width is not drawn as the edge of
+  its pane is dragged. One in which something slides to its new place is drawn,
+  and one that comes to lie at another part of a device pixel, if an edge in it
+  is snapped otherwise there (`LastDrawing::is_laid_alike`).
 - A scroll draws the rows it brings in sight that were drawn far from there, once
   each, and no other, in a plain box as in a list. The last drawing of every
   other row stands and goes with the scroll, in sight, cut by an edge and out of
@@ -107,18 +110,19 @@ line costs its row, and one that takes another line costs the list around it
   send, and the pictures in the others are read.
   A row draws again when it changes or claims the scroll, and before it is told of a
   press or a move there. What looks otherwise as the pointer comes to it or leaves it
-  is drawn alone, and so is what changes in a row that scrolls took along. A row
+  is drawn alone, and so is what changes in a row that was taken along. A row
   larger than what shows it draws as an edge cuts it, and so
   does one in which something asks how much of it is in sight
-  (`Window::content_mask`), as a sensor does. Three things draw a row
-  in sight on each scroll: the field that is typed into, since the platform, and
-  the field drawn over its slot, go by its place; an element that tells its place
+  (`Window::content_mask`), as a sensor does, and a field that draws a frame
+  around some of its words. Three things draw a row
+  in sight on each scroll: the field that is typed into, since the platform goes
+  by its place; an element that tells its place
   to something outside the row; and anything that goes by the places of many
   rows for as long as it lasts, as a drag and a selection do. This is gpui's rule
   for every cached view (`vendor/gpui/README.ducktape.md`), so nothing in the
   host or in a view says which rows are in sight. What still costs by how many
   rows there are: a `window.refresh()`, as a drag or a theme asks for, and a
-  change that lays the rows elsewhere.
+  change of the width of the rows.
   `crates/host/src/render/tests/out_of_sight.rs` holds it by count.
 - An element of the host's own says whether it goes along with a scroll
   (`Element::moves_along`, `Canvas::moving_along`). It does where all it keeps of

@@ -77,8 +77,9 @@ impl<M: InputModeKind> InputBaseState<M> {
                     && layout.visible_line_byte_offsets.first() == Some(&0)
                     && layout.lines[0].len() == text.len()
             });
+        let drawn = self.drawn.filter(|_| has_layout);
         A11yTextRuns::capture(text, Some(selection), scale, |bytes| {
-            has_layout.then(|| self.range_to_bounds(&bytes)).flatten()
+            Some(self.range_to_bounds(&bytes)? + drawn?.scrolled(window))
         })
     }
 }

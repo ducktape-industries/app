@@ -245,9 +245,7 @@ fn a_change_reaches_a_deferred_element_that_was_taken_whole(cx: &mut TestAppCont
 }
 
 #[gpui_kit::test]
-fn a_retained_view_has_the_size_of_its_contents_and_draws_when_it_or_its_place_changes(
-    cx: &mut TestAppContext,
-) {
+fn a_retained_view_has_the_size_of_its_contents_and_draws_when_it_changes(cx: &mut TestAppContext) {
     let lines: [Rc<Cell<usize>>; 3] = Default::default();
     let rows = [0, 1, 2].map(|at| {
         let lines = lines[at].clone();
@@ -279,7 +277,11 @@ fn a_retained_view_has_the_size_of_its_contents_and_draws_when_it_or_its_place_c
     );
     lines[0].set(1);
     change(&rows[0], &mut native);
-    assert_eq!(counts(&native), [4, 2, 2, 3]);
+    assert_eq!(
+        counts(&native),
+        [4, 2, 1, 2],
+        "what lies under it is taken along"
+    );
     assert_eq!(
         tops_and_opacities_painted_in(red(), &mut native),
         [(0., 1.), (30., 1.), (50., 1.)]
@@ -318,6 +320,11 @@ fn a_retained_view_only_moved_keeps_the_size_the_view_around_gave_it(cx: &mut Te
     assert_eq!(renders([&root, &row], &native), [3, 3]);
 }
 
+/// What lies in a view that is drawn again wherever that comes to lie.
+fn stays() -> impl IntoElement {
+    canvas(|_, _, _| {}, |_, _, _, _| {}).absolute().size_0()
+}
+
 fn moved_as_it_comes_out_otherwise(
     was: &[&'static str],
     now: &[&'static str],
@@ -327,12 +334,14 @@ fn moved_as_it_comes_out_otherwise(
     let shown = Rc::new(RefCell::new(was.to_vec()));
     let words = shown.clone();
     let row = piece(cx, move |_, _| {
-        column().children(words.borrow().iter().map(|words| {
+        let lines = words.borrow();
+        let lines = lines.iter().map(|words| {
             div()
                 .flex()
                 .flex_wrap()
                 .child(div().bg(red()).child(*words))
-        }))
+        });
+        column().children(lines).child(stays())
     });
     let (held, height) = (row.clone(), above.clone());
     let root = piece(cx, move |_, _| {
@@ -372,7 +381,7 @@ fn moved_as_a_line_comes(
     let top = Rc::new(Cell::new(10.));
     let shown = Rc::new(Cell::new("a word"));
     let words = shown.clone();
-    let row = piece(cx, move |_, _| div().child(words.get()));
+    let row = piece(cx, move |_, _| div().child(words.get()).child(stays()));
     let page = piece(cx, move |_, _| {
         column()
             .when_some(tall, |page, tall| page.h(px(tall)))
@@ -426,7 +435,7 @@ fn a_view_that_moves_as_it_grows_in_the_one_drawn_alone_moves_what_is_under_it(
     let top = Rc::new(Cell::new(10.));
     let shown = Rc::new(Cell::new("a word"));
     let (height, words) = (top.clone(), shown.clone());
-    let row = piece(cx, move |_, _| div().child(words.get()));
+    let row = piece(cx, move |_, _| div().child(words.get()).child(stays()));
     let page = piece(cx, move |_, _| {
         column()
             .h(px(200.))
@@ -815,7 +824,7 @@ fn what_a_text_draws_among_its_words_is_as_wide_as_what_it_says_now(cx: &mut Tes
     for says in ["Grace Hopper", "Bo"] {
         name.set(says);
         above.set(above.get() + 5.);
-        change(&root, &mut native);
+        change_at_once(&[&root, &row], &mut native);
         is_drawn_as_a_whole_window_is(&mut native);
     }
 }
@@ -1994,6 +2003,121 @@ fn what_a_scroll_moved_in_sight_is_as_it_is_drawn_there(cx: &mut TestAppContext)
     }
 }
 
+/// A view that has `held` in the middle of the room it answers beside.
+fn in_the_middle(held: &Entity<Piece>, cx: &mut TestAppContext) -> (Entity<Piece>, Rc<Cell<f32>>) {
+    let room = Rc::new(Cell::new(300.));
+    let (held, wide) = (held.clone(), room.clone());
+    let root = piece(cx, move |_, _| {
+        let room = boxed(wide.get(), 50.).flex().justify_center();
+        room.child(held.clone().retained())
+    });
+    (root, room)
+}
+
+#[gpui_kit::test]
+fn what_the_layout_moved_is_as_it_is_drawn_there(cx: &mut TestAppContext) {
+    let row = of_each_kind(cx);
+    let (root, room) = in_the_middle(&row, cx);
+    let mut native = open(&root, cx);
+    native.update(|window, _| window.simulate_a11y());
+    native.run_until_parked();
+    native.simulate_mouse_move(point(px(390.), px(390.)), None, Default::default());
+    for steps in [[310., 290.], [290.5, 333.], [332.5, 301.5]] {
+        let before = renders([&row], &native);
+        for to in steps {
+            room.set(to);
+            change(&root, &mut native);
+        }
+        assert_eq!(renders([&row], &native), before, "{steps:?}");
+        let unlike = native.update(|window, cx| window.unlike_drawn_whole(cx));
+        assert_eq!(unlike, [""; 0], "{steps:?}");
+    }
+}
+
+#[gpui_kit::test]
+fn a_view_with_an_edge_between_pixels_draws_where_that_is_snapped_otherwise(
+    cx: &mut TestAppContext,
+) {
+    type Holding = fn(gpui_kit::Div) -> gpui_kit::Div;
+    let across: Holding = |row| row.justify_center().child(boxed(9.5, 10.).bg(red()));
+    let down: Holding = |row| row.items_center().child(boxed(10., 9.5).bg(red()));
+    for (between, drawn) in [(across, 1), (down, 0)] {
+        let row = piece(cx, move |_, _| between(boxed(100., 30.).bg(blue()).flex()));
+        let (root, room) = in_the_middle(&row, cx);
+        let mut native = open(&root, cx);
+        for (to, drawn) in [(310., 0), (310.5, drawn), (320.5, 0), (321., drawn)] {
+            let [before] = renders([&row], &native);
+            room.set(to);
+            change(&root, &mut native);
+            assert_eq!(renders([&row], &native), [before + drawn], "{to}");
+            let unlike = native.update(|window, cx| window.unlike_drawn_whole(cx));
+            assert_eq!(unlike, [""; 0], "{to}");
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn what_goes_by_its_place_in_the_layout_draws_as_that_changes_and_by_no_scroll(
+    cx: &mut TestAppContext,
+) {
+    let laid = Rc::new(Cell::new(Point::default()));
+    let tells = laid.clone();
+    let row = piece(cx, move |_, _| {
+        let tells = tells.clone();
+        let mark = canvas(
+            move |bounds, window, _| tells.set(window.laid_at(bounds)),
+            |_, _, _, _| {},
+        );
+        boxed(100., 30.).child(mark.moving_along().size(px(5.)))
+    });
+    let scrolls = Scrolls::over(&row, cx);
+    let mut native = open(&scrolls.root, cx);
+    scrolls.to(200., &mut native);
+    let before = renders([&row], &native);
+    scrolls.to(230., &mut native);
+    assert_eq!(renders([&row], &native), before);
+    assert_eq!(laid.get(), point(px(0.), px(500.)));
+    scrolls.above.set(520.);
+    change(&scrolls.root, &mut native);
+    assert_eq!(laid.get(), point(px(0.), px(520.)));
+}
+
+#[gpui_kit::test]
+fn what_changes_in_a_view_the_layout_took_along_has_that_one_drawn_once(cx: &mut TestAppContext) {
+    let laid = Rc::new(Cell::new(None));
+    let asks = Rc::new(Cell::new(false));
+    let (tells, does_ask) = (laid.clone(), asks.clone());
+    let within = piece(cx, move |_, _| {
+        let tells = tells.clone();
+        let mark = canvas(
+            move |bounds, window, _| tells.set(Some(window.laid_at(bounds))),
+            |_, _, _, _| {},
+        );
+        let mark = does_ask.get().then(|| mark.moving_along().size(px(5.)));
+        boxed(10., 10.).bg(green()).children(mark)
+    });
+    let held = within.clone();
+    let row = piece(cx, move |_, _| {
+        boxed(100., 30.).bg(blue()).child(held.clone().retained())
+    });
+    let (root, room) = in_the_middle(&row, cx);
+    let mut native = open(&root, cx);
+    room.set(320.);
+    change(&root, &mut native);
+    assert_eq!(renders([&root, &row, &within], &native), [2, 1, 1]);
+    asks.set(true);
+    for drawn in [[0, 1, 1], [0, 0, 1]] {
+        let before = renders([&root, &row, &within], &native);
+        change(&within, &mut native);
+        let after = renders([&root, &row, &within], &native);
+        let since: [_; 3] = std::array::from_fn(|at| after[at] - before[at]);
+        assert_eq!(since, drawn);
+        assert_eq!(laid.get(), Some(point(px(110.), px(0.))));
+        let unlike = native.update(|window, cx| window.unlike_drawn_whole(cx));
+        assert_eq!(unlike, [""; 0]);
+    }
+}
+
 #[gpui_kit::test]
 fn a_scroll_that_takes_the_pointer_from_row_to_row_draws_those_two(cx: &mut TestAppContext) {
     for lights in [true, false] {
@@ -2513,7 +2637,7 @@ fn a_moved_view_that_changes_is_drawn_alone_where_it_stands(cx: &mut TestAppCont
 }
 
 #[gpui_kit::test]
-fn a_view_out_of_sight_draws_when_more_than_a_scroll_moved_it(cx: &mut TestAppContext) {
+fn a_view_out_of_sight_draws_when_less_shows_it_and_not_as_it_moved(cx: &mut TestAppContext) {
     let row = piece(cx, |_, _| boxed(100., 20.).bg(red()));
     let scrolls = Scrolls::over(&row, cx);
     let mut native = open(&scrolls.root, cx);
@@ -2521,12 +2645,12 @@ fn a_view_out_of_sight_draws_when_more_than_a_scroll_moved_it(cx: &mut TestAppCo
     assert_eq!(renders([&row], &native), [1]);
     scrolls.above.set(520.);
     scrolls.to(20., &mut native);
-    assert_eq!(renders([&row], &native), [2], "it is laid elsewhere");
+    assert_eq!(renders([&row], &native), [1], "it is laid elsewhere");
     scrolls.height.set(380.);
     scrolls.to(30., &mut native);
-    assert_eq!(renders([&row], &native), [3], "less of the window shows it");
+    assert_eq!(renders([&row], &native), [2], "less of the window shows it");
     change(&row, &mut native);
-    assert_eq!(renders([&row], &native), [4], "it changed");
+    assert_eq!(renders([&row], &native), [3], "it changed");
 }
 
 #[gpui_kit::test]

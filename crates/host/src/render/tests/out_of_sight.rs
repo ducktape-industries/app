@@ -1,7 +1,8 @@
 //! What a scroll draws: the rows it brings in sight that were drawn far from there. The last drawing
 //! of every other row stands, in sight, cut by an edge and out of sight, with all it holds: its
 //! motion, the scroll and the words in it, a press that began there, and what a reader is told of
-//! it. Whatever asks where a row is has to hear where it stands now.
+//! it. Whatever asks where a row is has to hear where it stands now. What the edge of a pane moves as
+//! it is dragged goes along the same way.
 use super::dialog_focus::{handled, holder};
 use super::embedded::wheel;
 use super::long_press::{finger, held_past_long_press};
@@ -75,6 +76,8 @@ struct DrawnNear {
     handle: ScrollHandle,
     /// Those a little nearer, and with them those a little further.
     rows: [BTreeSet<String>; 2],
+    /// Where the scroller stood before each scroll.
+    stood: Vec<Pixels>,
 }
 
 /// What a row holds may reach a little past its own box, as a line higher than the row does.
@@ -82,8 +85,12 @@ const LITTLE: Pixels = px(8.);
 
 impl DrawnNear {
     fn new(handle: ScrollHandle) -> Self {
-        let rows = Self::near(&handle);
-        Self { handle, rows }
+        let (rows, stood) = (Self::near(&handle), Vec::new());
+        Self {
+            handle,
+            rows,
+            stood,
+        }
     }
 
     fn near(handle: &ScrollHandle) -> [BTreeSet<String>; 2] {
@@ -93,12 +100,13 @@ impl DrawnNear {
 
     /// Asserts that a scroll by `by`, from `was` to where the scroller stands now, drew the rows it
     /// brought in sight that were not drawn near, and no other but those the pointer came to or
-    /// left, which may look otherwise for it.
+    /// left, which may look otherwise for it, or is at where they were drawn, which hear it there.
     fn assert_drawn(&mut self, drawn: &BTreeSet<String>, was: Pixels, by: f32) {
+        self.stood.push(was);
         let (now, at) = (self.handle.offset().y, over_the_rows().y);
         let is_met = |row: &usize| {
             let row = self.handle.bounds_for_item(*row).expect("a row");
-            [was, now].iter().any(|offset| {
+            self.stood.iter().chain([&now]).any(|offset| {
                 let row = row + point(px(0.), *offset);
                 row.top() - LITTLE <= at && at < row.bottom() + LITTLE
             })
@@ -187,7 +195,7 @@ fn a_scroll_draws_the_rows_it_brings_in_sight_once(cx: &mut gpui_kit::TestAppCon
     }
 }
 
-/// What rows hold: words, pictures, and boxes that hear a pointer, are read out, or move.
+/// What rows hold: words, fields, pictures, and boxes that hear a pointer, are read out, or move.
 fn parts() -> Vec<wire::Node> {
     let square = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><path d="M0 0h24v24H0z"/></svg>"#;
     let style = || crate::render::test_style(div().size(px(24.)).style().clone());
@@ -269,9 +277,17 @@ fn parts() -> Vec<wire::Node> {
     let moves = moving("moves", div().size(px(24.)), motion, Vec::new());
     let words = super::selection::paragraph("words", "words");
     let said = text("said", "said");
+    let page = area("page", None, "a block of a page", tall().w_full());
+    let lines = "a block\nof more\nlines than\nit shows";
+    let two_lines = div().max_h(px(44.)).w_full().style().clone();
+    let capped = area("capped", None, lines, two_lines);
+    let line = input("line", false, false);
     vec![
         said,
         words,
+        page,
+        capped,
+        line,
         rich(),
         glyph,
         face,
@@ -299,6 +315,103 @@ fn whatever_a_row_holds_goes_with_a_scroll(cx: &mut gpui_kit::TestAppContext) {
             wheel(native, over_the_rows(), by)
         });
         near.assert_drawn(&drawn, was, by);
+    }
+}
+
+/// A column of one width in the middle of a pane, as a page's words are. What slides to its new place
+/// is drawn on its way there, so no column here holds one.
+#[gpui_kit::test]
+fn whatever_a_column_holds_goes_as_the_edge_of_its_pane_is_dragged(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    let mut parts = parts();
+    parts.pop();
+    let row = |(at, part): (usize, &wire::Node)| {
+        let width = div().w(px(120.)).flex_none().style().clone();
+        let column = container_with_style(&format!("column-{at}"), width, [part.clone()]);
+        let mut middle = div().w_full().flex_none().flex().justify_center();
+        container_with_style(&key(at), middle.style().clone(), [column])
+    };
+    let split = |side: f32| {
+        let rows = pane(parts.iter().enumerate().map(row).collect(), Vec::new());
+        let room = div().flex_1().min_w_0().h_full().style().clone();
+        let side = div().w(px(side)).flex_none().style().clone();
+        let sides = [
+            container_with_style("room", room, [rows]),
+            container_with_style("side", side, []),
+        ];
+        container_with_style("split", div().size_full().flex().style().clone(), sides)
+    };
+    let (tree, mut native) = seated(split(40.), cx);
+    super::motion::frames(&mut native, 40);
+    for side in [60., 62., 90., 50.] {
+        let before = renders(&tree, &native);
+        arrives_with_no_input(&tree, &split(side), &mut native);
+        let drawn = owners_drawn_since(&before, &tree, &native);
+        assert!(drawn.contains(&key(0)), "{side}: the pane did not move");
+        let now = renders(&tree, &native).into_iter();
+        let in_a_column: Vec<_> = now
+            .filter(|(path, count)| path.contains("column-") && before.get(path) != Some(count))
+            .collect();
+        assert!(in_a_column.is_empty(), "{side}: {in_a_column:?}");
+        let unlike = native.update(|window, cx| window.unlike_drawn_whole(cx));
+        assert_eq!(unlike, Vec::<String>::new(), "{side}");
+    }
+}
+
+fn tall() -> gpui_kit::StyleRefinement {
+    div().h(px(30.)).style().clone()
+}
+
+/// Fields one under another, some cut by the edge of what is seen: a press lands on the letter that
+/// shows there, a press past the words lands at their end, and what shows is what drawing it all
+/// anew would show.
+#[gpui_kit::test]
+fn a_press_in_a_field_a_scroll_took_along_lands_on_the_letter_that_shows_there(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    const SAID: &str = "a block of a page";
+    let block = |at| holding(at, area("page", None, SAID, tall().w_full()));
+    let caret_after = |by: &[f32], across: f32, cx: &mut gpui_kit::TestAppContext| {
+        let (tree, mut native) = seated(pane((0..ROWS).map(block).collect(), Vec::new()), cx);
+        let handle = scroller(&tree, &native);
+        let mut near = DrawnNear::new(handle.clone());
+        for by in by {
+            let was = handle.offset().y;
+            let drawn = rows_drawn_by(&tree, &mut native, |native| {
+                wheel(native, over_the_rows(), *by)
+            });
+            near.assert_drawn(&drawn, was, *by);
+        }
+        let unlike = native.update(|window, cx| window.unlike_drawn_whole(cx));
+        assert_eq!(unlike, Vec::<String>::new(), "scrolled by {by:?}");
+        let row = handle.bounds_for_item(5).expect("the row") + handle.offset();
+        native.simulate_click(
+            point(row.left() + px(across), row.center().y),
+            Default::default(),
+        );
+        native.run_until_parked();
+        let here = [
+            named_id("page"),
+            named_id("rows"),
+            named_id(&key(5)),
+            named_id("page"),
+        ];
+        native.update(|window, cx| {
+            let said = tree.read(cx).fields[&here[..]].presentation(window, cx);
+            assert!(said.focused, "scrolled by {by:?}");
+            said.selection
+        })
+    };
+    let ways: [&[f32]; 4] = [&[], &[-40.], &[-40., -40.], &[-9., -7.3, -90., 30.]];
+    let letter = caret_after(ways[0], 40., cx);
+    assert!(0 < letter.start && letter.end < SAID.len(), "{letter:?}");
+    for by in ways {
+        assert_eq!(caret_after(by, 40., cx), letter, "scrolled by {by:?}");
+        let end = SAID.len()..SAID.len();
+        assert_eq!(caret_after(by, 280., cx), end, "scrolled by {by:?}");
     }
 }
 

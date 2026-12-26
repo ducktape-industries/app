@@ -1,3 +1,4 @@
+use crate::taffy::Holds;
 use crate::{
     ActiveTooltip, AnyElement, AnyView, App, AvailableSpace, Bounds, DispatchPhase, Element,
     ElementId, GlobalElementId, HighlightStyle, Hitbox, HitboxBehavior, InspectorElementId,
@@ -952,6 +953,7 @@ impl TextLayout {
                 ..self.measurement(text, runs, window)
             },
             TextMeasure::reuse_measurement,
+            Holds::Settled,
             TextMeasure::measure,
         )
     }

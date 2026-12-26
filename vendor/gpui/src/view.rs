@@ -806,7 +806,7 @@ fn prepaint_view(
             let layout = layout.map(|layout| &*layout.kept);
             let stands = window.stands(bounds.origin, layout, state.stands.take());
             state.stands = Some(stands);
-            let inputs = window.prepaint_inputs(bounds);
+            let inputs = window.prepaint_inputs(bounds, state.stands.as_deref());
             let fresh = laid_out.fresh.is_some();
             let inputs = match replay_or_begin(entity_id, &mut state, inputs, fresh, window, cx) {
                 Ok(last) => return (PrepaintedView::Replayed(Some(last)), state),

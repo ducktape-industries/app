@@ -704,6 +704,11 @@ impl<M: InputModeKind> Element for EditorScrollbar<M> {
         None
     }
 
+    /// It goes by what the field's words said in the same drawing. The bar in it answers for itself.
+    fn moves_along(&self) -> bool {
+        true
+    }
+
     fn request_layout(
         &mut self,
         _: Option<&GlobalElementId>,
@@ -713,6 +718,8 @@ impl<M: InputModeKind> Element for EditorScrollbar<M> {
     ) -> (LayoutId, Self::RequestLayoutState) {
         let mut style = Style::default();
         style.position = Position::Absolute;
+        // Unplaced it would lie under the words, and what the field reaches with it.
+        style.inset = Edges::all(px(0.).into());
         style.size.width = relative(1.).into();
         style.size.height = relative(1.).into();
 
@@ -1963,7 +1970,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
         last_layout: &LastLayout,
         bounds: &Bounds<Pixels>,
         window: &Window,
-        content_mask: Bounds<Pixels>,
+        content_mask: impl Fn() -> Bounds<Pixels>,
         cx: &App,
     ) -> (Vec<(Path, Hsla)>, Vec<(Path, Hsla)>) {
         let state = self.state.read(cx);
@@ -2010,7 +2017,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
                         .collect::<Vec<_>>();
                     let (stroke_width, points) =
                         snap_frame_outline(&points, px(1.), window.scale_factor());
-                    let points = clamp_frame_to_content_mask(points, stroke_width, content_mask);
+                    let points = clamp_frame_to_content_mask(points, stroke_width, content_mask());
                     let Some(first) = points.first().copied() else {
                         continue;
                     };
@@ -4498,6 +4505,12 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
         None
     }
 
+    /// Whoever goes by its place past the drawing asks where that is by then ([`DrawnBounds`]), but
+    /// for what goes by the field that has the keys: its input handler has it drawn wherever it goes.
+    fn moves_along(&self) -> bool {
+        true
+    }
+
     fn request_layout(
         &mut self,
         _id: Option<&GlobalElementId>,
@@ -5221,7 +5234,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
             &last_layout,
             &bounds,
             window,
-            window.content_mask().bounds,
+            || window.content_mask().bounds,
             cx,
         );
 
@@ -5406,6 +5419,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
             });
             state.last_layout = Some(last_layout.clone());
             state.last_bounds = Some(bounds);
+            state.drawn = Some(window.drawn_bounds(bounds));
             state.last_cursor = Some(state.cursor());
             state.set_input_bounds(input_bounds, cx);
             if focused {
@@ -10180,7 +10194,7 @@ mod tests {
                 layout,
                 &state.input_bounds,
                 window,
-                state.input_bounds,
+                || state.input_bounds,
                 cx,
             );
             assert_eq!(fills.len(), 1);
@@ -10282,7 +10296,7 @@ mod tests {
                 layout,
                 &state.input_bounds,
                 window,
-                state.input_bounds,
+                || state.input_bounds,
                 cx,
             );
             assert!(fills.is_empty());
@@ -10756,7 +10770,7 @@ mod tests {
                     layout,
                     &state.input_bounds,
                     window,
-                    state.input_bounds,
+                    || state.input_bounds,
                     cx,
                 );
                 assert!(frames.is_empty());

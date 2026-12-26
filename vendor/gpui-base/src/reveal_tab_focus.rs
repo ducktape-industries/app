@@ -77,9 +77,10 @@ fn on_reveal(window: &mut Window, f: impl Fn(&RevealFocus, &mut Window) + 'stati
 }
 
 pub(crate) fn control(bounds: Bounds<Pixels>, window: &mut Window) {
-    let clip = window.content_mask().bounds;
-    on_reveal(window, move |request, _| {
+    let drawn = window.drawn_bounds(bounds);
+    on_reveal(window, move |request, window| {
         if request.0.get().is_none() {
+            let (bounds, clip) = (drawn.now(window), drawn.was_clipped_by(window));
             request.0.set(Some(Target { bounds, clip }));
         }
     });
@@ -205,10 +206,10 @@ mod tests {
     use super::*;
     use crate::{Button, FocusTrapElement as _, Root, ScrollBounce};
     use gpui::{
-        AppContext as _, Bounds, Context, FocusHandle, IntoElement, KeyDownEvent, KeyUpEvent,
-        Keystroke, ParentElement as _, Pixels, Render, ScrollHandle,
-        StatefulInteractiveElement as _, Styled as _, TestAppContext, VisualTestContext, Window,
-        canvas, div, point, px,
+        AppContext as _, Bounds, Context, Entity, FocusHandle, IntoElement, KeyDownEvent,
+        KeyUpEvent, Keystroke, ParentElement as _, Pixels, Render, ScrollHandle,
+        StatefulInteractiveElement as _, StyleRefinement, Styled as _, TestAppContext,
+        VisualTestContext, Window, canvas, div, point, px,
     };
     use std::cell::RefCell;
     use std::rc::Rc;
@@ -437,6 +438,92 @@ mod tests {
             assert_eq!(window.focused(cx).as_ref(), Some(&harness.handles[1]));
         });
         assert_eq!(harness.scroll.offset(), offset_before);
+    }
+
+    struct Row {
+        handle: FocusHandle,
+        drawn: usize,
+    }
+
+    impl Render for Row {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            self.drawn += 1;
+            (Button::new("row").w_full().h(px(ROW_HEIGHT))).track_focus(&self.handle)
+        }
+    }
+
+    struct Rows {
+        scroll: ScrollHandle,
+        rows: Vec<Entity<Row>>,
+    }
+
+    impl Render for Rows {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let look = || StyleRefinement::default().w_full().h(px(ROW_HEIGHT));
+            let rows = self.rows.iter().map(|row| row.clone().cached(look()));
+            let list = (div().id("rows").w(px(240.)).h(px(VIEWPORT_HEIGHT)))
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .children(rows);
+            let list = ScrollBounce::new("bounce", &self.scroll, list);
+            div().tab_group().size_full().child(list)
+        }
+    }
+
+    /// Where a Tab from `row` leaves a list of rows that a scroll took to `offset` and did not draw.
+    fn offset_after_tab(row: usize, offset: Pixels, cx: &mut TestAppContext) -> Pixels {
+        cx.update(crate::init);
+        let scroll = ScrollHandle::new();
+        let rows: Vec<_> = (0..ROW_COUNT)
+            .map(|_| {
+                cx.new(|cx| Row {
+                    handle: cx.focus_handle().tab_stop(true),
+                    drawn: 0,
+                })
+            })
+            .collect();
+        let list = cx.new(|_| Rows {
+            scroll: scroll.clone(),
+            rows: rows.clone(),
+        });
+        let held = list.clone();
+        let (_, cx) = cx.add_window_view(|window, cx| Root::new(held, window, cx));
+        let drawn = |cx: &VisualTestContext| -> Vec<_> {
+            let near = rows
+                .iter()
+                .take(2 * VIEWPORT_HEIGHT as usize / ROW_HEIGHT as usize);
+            near.map(|row| row.read_with(cx, |row, _| row.drawn))
+                .collect()
+        };
+        cx.update(|window, cx| {
+            window.activate_window();
+            window.draw(cx).clear(cx);
+        });
+        cx.run_until_parked();
+        let before = drawn(cx);
+        scroll.set_offset(point(px(0.), offset));
+        cx.update(|window, cx| {
+            list.update(cx, |_, cx| cx.notify());
+            window.draw(cx).clear(cx);
+        });
+        assert_eq!(drawn(cx), before, "the scroll drew a row");
+
+        let handles = rows
+            .iter()
+            .map(|row| row.read_with(cx, |row, _| row.handle.clone()));
+        let handles: Vec<_> = handles.collect();
+        cx.update(|window, cx| handles[row].focus(window, cx));
+        press_key(cx, "tab");
+        cx.update(|window, cx| {
+            assert_eq!(window.focused(cx).as_ref(), Some(&handles[row + 1]));
+        });
+        scroll.offset().y
+    }
+
+    #[gpui::test]
+    fn tab_goes_by_where_a_scroll_took_the_target(cx: &mut TestAppContext) {
+        assert_eq!(offset_after_tab(5, px(-120.), cx), px(-120.));
+        assert_eq!(offset_after_tab(6, px(-120.), cx), px(-160.));
     }
 
     #[gpui::test]
