@@ -132,11 +132,24 @@ fn trigger(chord: &str) -> String {
         .strip_prefix("Key")
         .or_else(|| key.strip_prefix("Digit"))
         .unwrap_or(key);
-    let key = match key.to_ascii_lowercase() {
-        lower if lower == "space" => lower,
-        lower if lower.chars().count() == 1 => lower,
-        _ => key.to_owned(),
-    };
+    let lower = key.to_ascii_lowercase();
+    let key = match lower.as_str() {
+        "enter" => "Return",
+        "backspace" => "BackSpace",
+        "pageup" => "Page_Up",
+        "pagedown" => "Page_Down",
+        "arrowup" | "up" => "Up",
+        "arrowdown" | "down" => "Down",
+        "arrowleft" | "left" => "Left",
+        "arrowright" | "right" => "Right",
+        "backquote" => "grave",
+        "quote" => "apostrophe",
+        "space" | "comma" | "period" | "slash" | "semicolon" | "minus" | "equal" | "backslash"
+        | "bracketleft" | "bracketright" => &lower,
+        letter if letter.chars().count() == 1 => letter,
+        _ => key,
+    }
+    .to_owned();
     let modifiers = parts
         .iter()
         .map(|part| match part.to_ascii_uppercase().as_str() {
@@ -193,6 +206,8 @@ mod tests {
             assert_eq!(super::trigger("Super+Space"), "LOGO+space");
             assert_eq!(super::trigger("ctrl+alt+K"), "CTRL+ALT+k");
             assert_eq!(super::trigger("Ctrl+Shift+KeyK"), "CTRL+SHIFT+k");
+            assert_eq!(super::trigger("Alt+Comma"), "ALT+comma");
+            assert_eq!(super::trigger("Ctrl+Alt+ArrowUp"), "CTRL+ALT+Up");
         }
     }
 }

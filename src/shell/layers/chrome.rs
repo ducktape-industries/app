@@ -31,7 +31,7 @@ use super::super::entities::{
 };
 use super::super::ink::{self, Copies, Ink, done_for_a_moment, mono, sans, words};
 use super::super::layouts::DrawnLayout;
-use super::super::{PaneMessage, WindowKey, WindowRoot, chord_label, panes, screens, theme};
+use super::super::{PaneMessage, WindowKey, WindowRoot, panes, screens, shortcuts, theme};
 use super::hung;
 use crate::a11y::Control as _;
 use crate::render::pointer::{Load, lifts};
@@ -767,8 +767,9 @@ impl Chrome {
         )
     }
 
-    fn search(&self, shows: Shows, ink: &Ink, t: Tongue) -> Stateful<Div> {
-        let chord = chord_label("K");
+    fn search(&self, shows: Shows, ink: &Ink, cx: &App) -> Stateful<Div> {
+        let t = Tongue::of(cx);
+        let chord = shortcuts::label(shortcuts::Does::Search, cx);
         let (windows, key) = (self.windows.clone(), self.key);
         item(
             "rail-search",
@@ -780,17 +781,17 @@ impl Chrome {
             }),
             ink,
         )
-        .aria_keyshortcuts(chord.clone())
+        .when_some(chord.clone(), |item, chord| item.aria_keyshortcuts(chord))
         .when(shows == Shows::Words, |item| {
             item.child(div().text_color(ink.muted).child(t.says("Search", "검색")))
         })
-        .child(match shows {
-            Shows::Icon => gpui_kit::component::Icon::empty()
+        .child(match chord.filter(|_| shows != Shows::Icon) {
+            None => gpui_kit::component::Icon::empty()
                 .path("icons/search.svg")
                 .size(px(16.))
                 .text_color(ink.muted)
                 .into_any_element(),
-            Shows::Words | Shows::Chord => crate::a11y::said_otherwise(mono(400, 12.))
+            Some(chord) => crate::a11y::said_otherwise(mono(400, 12.))
                 .text_color(ink.muted)
                 .px(px(5.))
                 .py(px(1.))
@@ -1332,7 +1333,7 @@ impl Chrome {
             .children(self.menu_backdrop(bar, window, cx))
             .child(programs)
             .child(drag_handle("bar-handle", titlebar).min_w(px(8.)))
-            .child(self.search(search, ink, t))
+            .child(self.search(search, ink, cx))
             .child(Self::hung(self.bell(bar, ink, window, cx)))
             .child(Self::hung(self.node(bar, away, ink, window, cx)))
             .children(refused)

@@ -85,7 +85,7 @@ impl Strip {
             icon: Some(Icon::new(glyph)),
             name: words.clone(),
             words,
-            chord: action.chord().filter(|_| shown.focused),
+            chord: action.chord(cx).filter(|_| shown.focused),
             picked: None,
         };
         let copies = copies.cloned();
@@ -109,7 +109,7 @@ impl Strip {
             icon: icon(tab),
             words: tab.said(),
             name: tab.name(),
-            chord: chord_of(shown, nth),
+            chord: chord_of(shown, nth, cx),
             picked: Some(other == shown.index),
         };
         self.row(row, ink, cx, move |strip, window, cx| {

@@ -29,8 +29,7 @@ pub(crate) mod entities;
 mod figure;
 mod halo_log;
 mod help;
-pub(crate) mod launcher_shortcut;
-pub(crate) use help::chords;
+pub(crate) use shortcuts::chords;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn kept_restore(
@@ -61,6 +60,7 @@ pub(in crate::shell) mod panes_tests;
 mod screens;
 #[cfg(test)]
 mod screens_tests;
+pub(crate) mod shortcuts;
 mod status_bar;
 mod windows;
 
@@ -111,19 +111,4 @@ pub(crate) enum WindowKind {
     Console,
     View(crate::ui::layout::Content),
     Dialog(crate::shell::entities::Overlay),
-}
-
-pub(crate) fn chord_label(key: &str) -> String {
-    let mac = keys::mac_labels();
-    let (shift, key) = match key.strip_prefix('⇧') {
-        Some(key) => (true, key),
-        None => (false, key),
-    };
-    let held = keys::held_label(keys::kept_by_a_browser(key));
-    match (mac, shift) {
-        (true, false) => format!("{held}{key}"),
-        (true, true) => format!("{held}⇧{key}"),
-        (false, false) => format!("{held}{key}"),
-        (false, true) => format!("{held}Shift {}", key.replace('↩', "Enter")),
-    }
 }

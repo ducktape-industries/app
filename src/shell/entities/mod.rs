@@ -116,6 +116,7 @@ impl std::ops::Deref for Entities {
 
 impl Entities {
     pub(crate) fn new(shared: Shared, cx: &mut App) -> Self {
+        crate::shell::keys::follow(&shared.common.prefs, cx);
         let nets = cx.new(|cx| Nets::new(shared.common.clone(), shared.net.clone(), cx));
         let windows =
             cx.new(|cx| Windows::new(shared.common.clone(), &shared.net, nets.clone(), cx));

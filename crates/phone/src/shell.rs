@@ -656,7 +656,7 @@ fn serve_door(calls: ducktape_host::ax::Calls, cx: &mut App) -> gpui_kit::Task<(
         let working = move |cx: &App| working_seats.read(cx).working(cx);
         let settle = move |cx: &mut App| seats.update(cx, |seats, cx| seats.settle(cx));
         let keep = |_: &Window, _: &App| None;
-        let chords = Vec::new;
+        let chords = |_: &gpui_kit::App| Vec::new();
         let door = ax::Door {
             windows: &windows,
             settle: &settle,

@@ -1,7 +1,7 @@
-//! The app's own keys, a mouse's side buttons among them: gpui actions, bound in one table under key
-//! contexts the windows set, and the same actions in the macOS menu bar. `secondary`
-//! is ⌘ on a Mac and Ctrl elsewhere; in a page on a Mac, whose ⌘ the web
-//! platform hands on as Control, the keys the browser keeps go on ⌃.
+//! The app's own keys, a mouse's side buttons among them: gpui actions, bound under key contexts the
+//! windows set, and the same actions in the macOS menu bar. Which key does what is the table's
+//! (`shortcuts`), a person's own choices in it: as one changes, every key is bound again (`follow`)
+//! and the menu bar made again (`Windows`).
 //!
 //! What decides where a key goes is the key context of the focused element
 //! and its parents: a window's root says what it is (`Ducktape`, `console`),
@@ -12,21 +12,24 @@
 //! the kit's window root binds, or Escape answers an action in its own part of the window: a menu
 //! says `menu`, and Spotlight says `asks` while Tab switches it between Search and Ask.
 //!
-//! The nearest context wins, so a text field's own keys would take the same ones from the desk, and which
-//! those are differs by platform: every key of the desk is bound again in a field that stands there (`DESK`, `STEPS`).
-//! The keys that name a side of the desk are one family: what says the side is the same for all (`side_key`),
-//! and what is held with it says what they do there (`Toward`).
+//! The nearest context wins, so a text field's own keys would take the same ones from the app, and which
+//! those are differs by platform: every shortcut is bound again in a field that stands where it is heard.
 //!
 //! A view's text field takes its claimed keys, and a focused
 //! view node the keys it consumes, at the keystroke interceptor, before any binding. An empty window's ↑↓ and Enter are its field's
 //! (`layers::EmptyPane` takes them), and Tab there moves focus. A desk window is a
 //! pane; an OS window's root is a `WindowRoot`.
 
-use super::entities::{Overlay, Popover};
+use super::entities::{Overlay, Popover, Prefs, Slice};
+use super::shortcuts::{Does, Held, Toward};
 use super::*;
 use crate::ui::layout::{Content, Side};
 use ducktape_host::session::TextSize;
-use gpui_kit::{Action, Context, KeyBinding, KeyContext, Menu, MenuItem};
+use gpui_kit::{
+    Action, App, Context, Entity, KeyBinding, KeyBindingContextPredicate, KeyContext, Keystroke,
+    Menu, MenuItem,
+};
+use std::rc::Rc;
 
 pub(crate) fn os() -> gpui_kit::OperatingSystem {
     match mac() {
@@ -53,56 +56,6 @@ fn on_a_mac_page() -> bool {
 #[cfg(not(target_arch = "wasm32"))]
 fn on_a_mac_page() -> bool {
     false
-}
-
-pub(crate) fn primary_modifier() -> &'static str {
-    match mac() {
-        true => "cmd",
-        false => "ctrl",
-    }
-}
-
-pub(crate) fn browser_kept_modifier() -> &'static str {
-    match (cfg!(target_arch = "wasm32"), on_a_mac_page()) {
-        (false, _) => primary_modifier(),
-        (true, true) => "cmd",
-        (true, false) => "alt",
-    }
-}
-
-pub(crate) fn held_label(kept: bool) -> &'static str {
-    match (mac_labels(), kept && cfg!(target_arch = "wasm32")) {
-        (true, false) => "⌘",
-        (true, true) => "⌃",
-        (false, false) => "Ctrl ",
-        (false, true) => "Alt ",
-    }
-}
-
-pub(crate) fn kept_by_a_browser(key: &str) -> bool {
-    BROWSER_KEPT.contains(&key)
-}
-
-const BROWSER_KEPT: [&str; 12] = ["N", "W", "`", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
-
-fn secondary(key: &str) -> &'static str {
-    format!("{}-{key}", primary_modifier()).leak()
-}
-
-fn kept(key: &str) -> &'static str {
-    format!("{}-{key}", browser_kept_modifier()).leak()
-}
-
-fn network_modifier() -> &'static str {
-    match (mac(), on_a_mac_page()) {
-        (true, _) => "ctrl",
-        (false, true) => "ctrl-cmd",
-        (false, false) => "ctrl-alt",
-    }
-}
-
-fn network_chord(key: &str) -> &'static str {
-    format!("{}-{key}", network_modifier()).leak()
 }
 
 gpui_kit::actions!(
@@ -161,224 +114,141 @@ pub(crate) struct CarryToSide(pub(crate) Side);
 #[action(namespace = desk, no_json)]
 pub(crate) struct SizeToSide(pub(crate) Side);
 
-/// What a key that names a side of the desk does there.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Toward {
-    Go,
-    Carry,
-    Size,
-}
-
-impl Toward {
-    pub(super) const EVERY: [Toward; 3] = [Toward::Go, Toward::Carry, Toward::Size];
-
-    /// In a page on a Mac `cmd` is the ⌃ key and `ctrl` the ⌘ key, so ⌥ goes with ⌃ there: a browser
-    /// keeps ⌥⌘ and an arrow for its own tabs.
-    fn held(self) -> &'static str {
-        match (mac_labels(), self) {
-            (true, Toward::Go) => "cmd-alt",
-            (true, Toward::Carry) => "cmd-alt-shift",
-            (true, Toward::Size) => "ctrl-cmd",
-            (false, Toward::Go) => "alt",
-            (false, Toward::Carry) => "ctrl-alt",
-            (false, Toward::Size) => "alt-shift",
-        }
-    }
-
-    fn held_label(self) -> &'static str {
-        match (mac(), mac_labels(), self) {
-            (true, _, Toward::Go) => "⌥⌘",
-            (true, _, Toward::Carry) => "⌥⌘⇧",
-            (false, true, Toward::Go) => "⌃⌥",
-            (false, true, Toward::Carry) => "⌃⌥⇧",
-            (_, true, Toward::Size) | (true, _, Toward::Size) => "⌃⌘",
-            (false, false, Toward::Go) => "Alt ",
-            (false, false, Toward::Carry) => "Ctrl Alt ",
-            (false, false, Toward::Size) => "Alt Shift ",
-        }
-    }
-
-    pub(super) fn stroke(self, side: Side) -> &'static str {
-        format!("{}-{}", self.held(), side_key(side)).leak()
-    }
-
-    fn binding(self, side: Side, within: Option<&str>) -> KeyBinding {
-        let stroke = self.stroke(side);
-        match self {
-            Toward::Go => KeyBinding::new(stroke, GoToSide(side), within),
-            Toward::Carry => KeyBinding::new(stroke, CarryToSide(side), within),
-            Toward::Size => KeyBinding::new(stroke, SizeToSide(side), within),
-        }
-    }
-
-    pub(super) fn label(self, side: Side) -> String {
-        format!("{}{}", self.held_label(), side_label(side))
-    }
-
-    /// The four keys, as Help lists them in one row.
-    pub(super) fn labels(self) -> String {
-        let sides = [Side::Left, Side::Bottom, Side::Top, Side::Right].map(side_label);
-        let between = match mac_labels() {
-            true => "",
-            false => " ",
-        };
-        format!("{}{}", self.held_label(), sides.join(between))
-    }
-}
-
-/// An arrow on a Mac, and elsewhere the letter vi has for it, since a Linux desktop keeps the arrows.
-fn side_key(side: Side) -> &'static str {
-    match (mac_labels(), side) {
-        (true, Side::Left) => "left",
-        (true, Side::Right) => "right",
-        (true, Side::Top) => "up",
-        (true, Side::Bottom) => "down",
-        (false, Side::Left) => "h",
-        (false, Side::Right) => "l",
-        (false, Side::Top) => "k",
-        (false, Side::Bottom) => "j",
-    }
-}
-
-fn side_label(side: Side) -> &'static str {
-    match (mac_labels(), side) {
-        (true, Side::Left) => "←",
-        (true, Side::Right) => "→",
-        (true, Side::Top) => "↑",
-        (true, Side::Bottom) => "↓",
-        (false, Side::Left) => "H",
-        (false, Side::Right) => "L",
-        (false, Side::Top) => "K",
-        (false, Side::Bottom) => "J",
-    }
-}
-
-/// The keys that go to a place by its number, held as those that go to a side are; none in a page, where the
-/// tabs and the browser have them.
-fn place_strokes() -> Vec<&'static str> {
-    let numbers = match cfg!(target_arch = "wasm32") {
-        true => 0..0,
-        false => 1..10,
-    };
-    let stroke = |nth: i32| &*format!("{}-{nth}", Toward::Go.held()).leak();
-    numbers.map(stroke).collect()
-}
-
-pub(super) fn place_label() -> Option<String> {
-    let has_keys = !place_strokes().is_empty();
-    has_keys.then(|| format!("{}1–9", Toward::Go.held_label()))
-}
-
-pub(super) const ALONE_CTRL_ALT: &str = "ctrl-alt-enter";
-
-/// The keys that go back and forward, as every browser of the platform has them.
-pub(super) fn step_keys() -> [&'static str; 2] {
-    match mac_labels() {
-        true => [secondary("["), secondary("]")],
-        false => ["alt-left", "alt-right"],
-    }
-}
-
-pub(super) fn step_labels() -> [&'static str; 2] {
-    match mac_labels() {
-        true => ["⌘[", "⌘]"],
-        false => ["Alt ←", "Alt →"],
-    }
-}
-
 pub(super) const CONTEXT: &str = "Ducktape";
 
 pub(super) const MENU: &str = "menu";
 
 pub(super) const ASKS: &str = "asks";
 
-/// Where the desk hears its own keys, and a text field that stands there.
-const DESK: [&str; 2] = ["Ducktape && desk", "Ducktape && desk > Input"];
+/// Where a shortcut is heard, and a text field that stands there.
+type Heard = &'static [Option<&'static str>];
 
-/// Where a window goes back and forward, and a text field that stands there.
-const STEPS: [&str; 2] = [
-    "Ducktape && on_desk && !overlay",
-    "Ducktape && on_desk && !overlay > Input",
+const DESK: Heard = &[Some("Ducktape && desk"), Some("Ducktape && desk > Input")];
+
+const UNCOVERED: Heard = &[
+    Some("Ducktape && on_desk && !overlay"),
+    Some("Ducktape && on_desk && !overlay > Input"),
 ];
 
-/// With Shift a platform hands a symbol on as what Shift makes of it, and no Shift: ` comes as ~.
-fn desk_keys(within: &str) -> Vec<KeyBinding> {
-    let within = Some(within);
-    let mut keys = vec![
-        KeyBinding::new(kept("n"), NewWindow, within),
-        KeyBinding::new(secondary("/"), OpenHelp, within),
-        KeyBinding::new(secondary("shift-enter"), PaneAlone, within),
-        KeyBinding::new(kept("`"), CycleForward, within),
-        KeyBinding::new(kept("shift-`"), CycleBack, within),
-        KeyBinding::new(kept("~"), CycleBack, within),
-        KeyBinding::new("ctrl-tab", NextTab, within),
-        KeyBinding::new("ctrl-shift-tab", PreviousTab, within),
-    ];
-    if !mac_labels() {
-        keys.push(KeyBinding::new(ALONE_CTRL_ALT, PaneAlone, within));
+const PAST_THE_LAUNCHER: Heard = &[
+    Some("Ducktape && on_desk"),
+    Some("Ducktape && on_desk > Input"),
+];
+
+const EVERY_WINDOW: Heard = &[Some(CONTEXT), Some("Ducktape > Input")];
+
+const EVERYWHERE: Heard = &[None];
+
+/// Where `does` is heard and what it runs there, one action for each number where it counts. The
+/// launcher's key is the system's to hold (`tray`), and a network is moved by its own tile.
+fn answers(does: Does) -> (Heard, Vec<Box<dyn Action>>) {
+    fn one(heard: Heard, action: impl Action) -> (Heard, Vec<Box<dyn Action>>) {
+        (heard, vec![Box::new(action)])
     }
-    for toward in Toward::EVERY {
-        keys.extend(Side::EVERY.map(|side| toward.binding(side, within)));
+    fn counted<A: Action>(heard: Heard, nth: fn(usize) -> A) -> (Heard, Vec<Box<dyn Action>>) {
+        let actions = (0..9).map(|at| -> Box<dyn Action> { Box::new(nth(at)) });
+        (heard, actions.collect())
     }
-    for (nth, stroke) in place_strokes().into_iter().enumerate() {
-        keys.push(KeyBinding::new(stroke, FocusPlace(nth), within));
+    match does {
+        Does::NewWindow => one(DESK, NewWindow),
+        Does::CloseWindow => one(EVERY_WINDOW, CloseWindow),
+        Does::Alone => one(DESK, PaneAlone),
+        Does::KeepOnTop => one(EVERY_WINDOW, KeepOnTop),
+        Does::Back => one(UNCOVERED, GoBack),
+        Does::Forward => one(UNCOVERED, GoForward),
+        Does::NextTab => one(DESK, NextTab),
+        Does::PreviousTab => one(DESK, PreviousTab),
+        Does::TabByNumber => counted(DESK, FocusPane),
+        Does::NextWindow => one(DESK, CycleForward),
+        Does::PreviousWindow => one(DESK, CycleBack),
+        Does::WindowByNumber => counted(DESK, FocusPlace),
+        Does::To(Toward::Go, side) => one(DESK, GoToSide(side)),
+        Does::To(Toward::Carry, side) => one(DESK, CarryToSide(side)),
+        Does::To(Toward::Size, side) => one(DESK, SizeToSide(side)),
+        Does::Search => one(PAST_THE_LAUNCHER, ToggleSpotlight),
+        Does::Ask => one(PAST_THE_LAUNCHER, AskSpotlight),
+        Does::NetworkByNumber => counted(PAST_THE_LAUNCHER, SwitchNetwork),
+        Does::TextLarger => one(EVERYWHERE, TextLarger),
+        Does::TextSmaller => one(EVERYWHERE, TextSmaller),
+        Does::TextReset => one(EVERYWHERE, TextReset),
+        Does::Settings => one(EVERY_WINDOW, OpenSettings),
+        Does::Help => one(DESK, OpenHelp),
+        Does::Quit => one(EVERYWHERE, Quit),
+        Does::Launcher | Does::NetworkUp | Does::NetworkDown => (&[], Vec::new()),
     }
-    for nth in 0..9 {
-        let stroke = kept(&(nth + 1).to_string());
-        keys.push(KeyBinding::new(stroke, FocusPane(nth), within));
-    }
-    keys
 }
 
-fn step_bindings(within: &str) -> [KeyBinding; 4] {
-    let [back, forward] = step_keys();
-    let within = Some(within);
-    [
-        KeyBinding::new(back, GoBack, within),
-        KeyBinding::new("mouseback", GoBack, within),
-        KeyBinding::new(forward, GoForward, within),
-        KeyBinding::new("mouseforward", GoForward, within),
-    ]
+fn shortcut_bindings(held: &Held, cx: &App) -> Vec<KeyBinding> {
+    let mut bindings = Vec::new();
+    for (does, key) in held.every_key() {
+        let (heard, actions) = answers(does);
+        for (nth, action) in actions.iter().enumerate() {
+            let press = Keystroke {
+                modifiers: key.modifiers,
+                key: match does.counts() {
+                    true => (nth + 1).to_string(),
+                    false => key.key.clone(),
+                },
+                key_char: None,
+            };
+            let press = press.unparse(os());
+            bindings.extend(heard.iter().filter_map(|within| {
+                let within = within.map(KeyBindingContextPredicate::parse).transpose();
+                let within = within.ok()?.map(Rc::new);
+                KeyBinding::load(&press, action.boxed_clone(), within, false, None, cx).ok()
+            }));
+        }
+    }
+    bindings
 }
 
-pub(crate) fn bind(cx: &mut gpui_kit::App) {
-    let mut bindings = vec![
-        KeyBinding::new(kept("w"), CloseWindow, Some(CONTEXT)),
-        KeyBinding::new(secondary("k"), ToggleSpotlight, Some("Ducktape && on_desk")),
-        KeyBinding::new(secondary("e"), AskSpotlight, Some("Ducktape && on_desk")),
-        KeyBinding::new(secondary(","), OpenSettings, Some(CONTEXT)),
+/// The keys no shortcut can take.
+fn fixed_bindings() -> Vec<KeyBinding> {
+    let sides = UNCOVERED.iter().flat_map(|within| {
+        [
+            KeyBinding::new("mouseback", GoBack, *within),
+            KeyBinding::new("mouseforward", GoForward, *within),
+        ]
+    });
+    let own = [
         KeyBinding::new("escape", CloseOverlay, Some("Ducktape && overlay")),
         KeyBinding::new("tab", MenuTab, Some(MENU)),
         KeyBinding::new("shift-tab", MenuTabBack, Some(MENU)),
         KeyBinding::new("tab", SwitchMode, Some(ASKS)),
-        KeyBinding::new(secondary("="), TextLarger, None),
-        KeyBinding::new(secondary("+"), TextLarger, None),
-        KeyBinding::new(secondary("-"), TextSmaller, None),
-        KeyBinding::new(secondary("0"), TextReset, None),
     ];
-    if !cfg!(target_arch = "wasm32") {
-        bindings.push(KeyBinding::new(secondary("q"), Quit, None));
-    }
-    if super::windows::can_keep_above(cx) {
-        bindings.push(KeyBinding::new(
-            secondary("shift-t"),
-            KeepOnTop,
-            Some(CONTEXT),
-        ));
-    }
-    for nth in 0..9 {
-        bindings.push(KeyBinding::new(
-            network_chord(&(nth + 1).to_string()),
-            SwitchNetwork(nth),
-            Some("Ducktape && on_desk"),
-        ));
-    }
-    cx.bind_keys(bindings);
-    cx.bind_keys(DESK.into_iter().flat_map(desk_keys));
-    cx.bind_keys(STEPS.into_iter().flat_map(step_bindings));
+    own.into_iter().chain(sides).collect()
 }
 
-pub(crate) fn menus(on_top: bool, cx: &mut gpui_kit::App) {
+/// The keys as the person has them, from now on.
+pub(crate) fn follow(prefs: &Entity<Slice<Prefs>>, cx: &mut App) {
+    hear(prefs, cx);
+    cx.observe(prefs, |prefs, cx| hear(&prefs, cx)).detach();
+}
+
+fn hear(prefs: &Entity<Slice<Prefs>>, cx: &mut App) {
+    let held = Held::of(prefs.read(cx).get(), super::windows::can_keep_above(cx));
+    if cx.try_global::<Held>() != Some(&held) {
+        bind(held, cx);
+    }
+}
+
+/// `held` in place of every key of ours, after the kit's own, so ours win where both are heard.
+pub(crate) fn bind(held: Held, cx: &mut App) {
+    let keymap = cx.key_bindings();
+    let is_the_kits = |binding: &&KeyBinding| !binding.action().name().starts_with("desk::");
+    let kits: Vec<KeyBinding> = (keymap.borrow().bindings())
+        .filter(is_the_kits)
+        .cloned()
+        .collect();
+    let ours = shortcut_bindings(&held, cx);
+    cx.clear_key_bindings();
+    cx.bind_keys(kits);
+    cx.bind_keys(ours);
+    cx.bind_keys(fixed_bindings());
+    cx.set_global(held);
+}
+
+pub(crate) fn menus(on_top: bool, cx: &mut App) {
     if !cfg!(target_os = "macos") {
         return;
     }
@@ -662,6 +532,29 @@ mod tests {
 
     gpui_kit::actions!(field, [Edits]);
 
+    /// The keys as they come, bound.
+    fn comes(cx: &mut App) {
+        bind(as_they_come(), cx);
+    }
+
+    fn as_they_come() -> Held {
+        Held::of(&Prefs::load(), true)
+    }
+
+    /// The first key `does` comes with, one that counts at the number `nth`.
+    fn stroke(does: Does, nth: usize) -> String {
+        let held = as_they_come();
+        let key = held.keys(does).first().expect("a key");
+        let key = Keystroke {
+            key: match does.counts() {
+                true => nth.to_string(),
+                false => key.key.clone(),
+            },
+            ..key.clone()
+        };
+        key.unparse(os())
+    }
+
     fn resolve(
         stroke: &str,
         contexts: &[&str],
@@ -692,7 +585,7 @@ mod tests {
 
     #[gpui_kit::test]
     fn the_desks_keys_answer_only_where_their_context_says(cx: &mut gpui_kit::TestAppContext) {
-        cx.update(bind);
+        cx.update(comes);
         let desk = "Ducktape console on_desk desk";
         assert_eq!(
             resolve("secondary-n", &[desk], cx).as_deref(),
@@ -724,7 +617,7 @@ mod tests {
 
     #[gpui_kit::test]
     fn search_answers_in_every_window_past_the_launcher(cx: &mut gpui_kit::TestAppContext) {
-        cx.update(bind);
+        cx.update(comes);
         let windows = [
             WindowKind::Console,
             WindowKind::View("chat".into()),
@@ -756,12 +649,12 @@ mod tests {
     fn back_and_forward_answer_in_every_window_with_nothing_over_it(
         cx: &mut gpui_kit::TestAppContext,
     ) {
-        cx.update(bind);
-        let [back, forward] = step_keys();
+        cx.update(comes);
+        let (back, forward) = (stroke(Does::Back, 1), stroke(Does::Forward, 1));
         for (stroke, action) in [
-            (back, "desk::GoBack"),
+            (&*back, "desk::GoBack"),
             ("mouseback", "desk::GoBack"),
-            (forward, "desk::GoForward"),
+            (&*forward, "desk::GoForward"),
             ("mouseforward", "desk::GoForward"),
         ] {
             for kind in [WindowKind::Console, WindowKind::View("chat".into())] {
@@ -785,7 +678,7 @@ mod tests {
 
     #[gpui_kit::test]
     fn escape_closes_the_overlay_its_window_shows(cx: &mut gpui_kit::TestAppContext) {
-        cx.update(bind);
+        cx.update(comes);
         for kind in [WindowKind::Console, WindowKind::Dialog(Overlay::Spotlight)] {
             assert_eq!(
                 resolve_in("escape", vec![context_of(kind, false, true)], cx).as_deref(),
@@ -807,7 +700,7 @@ mod tests {
 
     #[gpui_kit::test]
     fn settings_answers_on_every_screen(cx: &mut gpui_kit::TestAppContext) {
-        cx.update(bind);
+        cx.update(comes);
         for context in [
             "Ducktape console",
             "Ducktape console on_desk desk",
@@ -824,7 +717,7 @@ mod tests {
 
     #[gpui_kit::test]
     fn the_alone_chord_answers_on_the_desk_only(cx: &mut gpui_kit::TestAppContext) {
-        cx.update(bind);
+        cx.update(comes);
         let desk = "Ducktape console on_desk desk";
         let stroke = "secondary-shift-enter";
         assert_eq!(
@@ -843,28 +736,27 @@ mod tests {
     }
 
     /// Every key that names a side of the desk or one of its places, and the action it is for.
-    fn keys_about_the_desk() -> Vec<(&'static str, &'static str)> {
-        let named = |toward: Toward| match toward {
-            Toward::Go => "desk::GoToSide",
-            Toward::Carry => "desk::CarryToSide",
-            Toward::Size => "desk::SizeToSide",
-        };
-        let sides = Toward::EVERY
-            .into_iter()
-            .flat_map(|toward| Side::EVERY.map(|side| (toward.stroke(side), named(toward))));
-        let places = place_strokes().into_iter();
-        let places = places.map(|stroke| (stroke, "desk::FocusPlace"));
+    fn keys_about_the_desk() -> Vec<(String, &'static str)> {
+        let sides = [
+            (Toward::Go, "desk::GoToSide"),
+            (Toward::Carry, "desk::CarryToSide"),
+            (Toward::Size, "desk::SizeToSide"),
+        ];
+        let sides = sides.into_iter().flat_map(|(toward, action)| {
+            Side::EVERY.map(|side| (stroke(Does::To(toward, side), 1), action))
+        });
+        let places = (1..=9).map(|nth| (stroke(Does::WindowByNumber, nth), "desk::FocusPlace"));
         sides.chain(places).collect()
     }
 
     #[gpui_kit::test]
     fn the_keys_about_the_desk_answer_on_it_only(cx: &mut gpui_kit::TestAppContext) {
-        cx.update(bind);
+        cx.update(comes);
         let desk = "Ducktape console on_desk desk";
-        for (stroke, action) in keys_about_the_desk() {
+        for (stroke, action) in &keys_about_the_desk() {
             assert_eq!(
                 resolve(stroke, &[desk], cx).as_deref(),
-                Some(action),
+                Some(*action),
                 "{stroke}"
             );
             assert_eq!(resolve(stroke, &["Ducktape console"], cx), None);
@@ -876,61 +768,106 @@ mod tests {
         }
         if !cfg!(target_os = "macos") {
             assert_eq!(
-                resolve(ALONE_CTRL_ALT, &[desk], cx).as_deref(),
+                resolve("ctrl-alt-enter", &[desk], cx).as_deref(),
                 Some("desk::PaneAlone")
             );
         }
     }
 
     /// A text field has keys of its own, some on one platform alone, and stands nearer the focus than the
-    /// desk does: here one has every key the desk has.
+    /// desk does: here one has every key a shortcut has.
     #[gpui_kit::test]
-    fn a_text_field_keeps_no_key_from_the_desk(cx: &mut gpui_kit::TestAppContext) {
-        cx.update(bind);
-        let every = |keys: fn(&'static str) -> Vec<KeyBinding>, [here, _]: [&'static str; 2]| {
-            let strokes = keys(here).into_iter().map(|binding| {
-                let stroke = binding.keystrokes()[0].unparse(os());
-                (&*stroke.leak(), binding.action().name().to_owned())
-            });
-            strokes.collect::<Vec<_>>()
-        };
-        let desks = every(desk_keys, DESK);
-        let steps = every(|within| step_bindings(within).into(), STEPS);
-        let own = desks.into_iter().chain(steps).collect::<Vec<_>>();
+    fn a_text_field_keeps_no_key_from_a_shortcut(cx: &mut gpui_kit::TestAppContext) {
+        let held = as_they_come();
+        let own = held.every_key().filter_map(|(does, key)| {
+            let (heard, actions) = answers(does);
+            let action = actions.first()?.name().to_owned();
+            let is_the_desks = [DESK[0], UNCOVERED[0]].contains(&heard[0]);
+            Some((&*key.unparse(os()).leak(), action, is_the_desks))
+        });
+        let own: Vec<(&'static str, String, bool)> = own.collect();
         cx.update(|cx| {
-            cx.clear_key_bindings();
             let taken = own.iter();
-            cx.bind_keys(taken.map(|&(stroke, _)| KeyBinding::new(stroke, Edits, Some("Input"))));
-            bind(cx);
+            let taken = taken.map(|&(stroke, ..)| KeyBinding::new(stroke, Edits, Some("Input")));
+            cx.bind_keys(taken);
+            comes(cx);
         });
         let field = ["Ducktape console on_desk desk", "pane", "Input"];
-        for (stroke, action) in &own {
+        let covered = ["Ducktape console on_desk overlay", "Input"];
+        for (stroke, action, is_the_desks) in &own {
             assert_eq!(
                 resolve(stroke, &field, cx).as_ref(),
                 Some(action),
                 "{stroke}"
             );
+            let over_the_desk = match is_the_desks {
+                true => "field::Edits",
+                false => action,
+            };
+            assert_eq!(
+                resolve(stroke, &covered, cx).as_deref(),
+                Some(over_the_desk),
+                "{stroke}"
+            );
         }
-        let covered = ["Ducktape console on_desk overlay", "Input"];
-        for (stroke, _) in &own {
-            let taken = resolve(stroke, &covered, cx);
-            assert_eq!(taken.as_deref(), Some("field::Edits"), "{stroke}");
+    }
+
+    #[gpui_kit::test]
+    fn a_key_a_person_chose_is_heard_and_the_one_it_had_is_not(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::AppContext as _;
+        cx.update(comes);
+        let (desk, before) = ("Ducktape console on_desk desk", stroke(Does::NewWindow, 1));
+        let chosen = Keystroke::parse("f9").unwrap();
+        let picks = as_they_come().pick(Does::NewWindow, Some(vec![chosen]));
+        let _prefs = cx.update(|cx| {
+            let prefs = cx.new(|_| Slice::new(Prefs::load()));
+            follow(&prefs, cx);
+            super::super::shortcuts::keep(picks, &prefs, cx);
+            prefs
+        });
+        assert_eq!(resolve(&before, &[desk], cx), None, "the key it had");
+        for stack in [&[desk][..], &[desk, "pane", "Input"]] {
+            let heard = resolve("f9", stack, cx);
+            assert_eq!(heard.as_deref(), Some("desk::NewWindow"), "{stack:?}");
         }
+        assert_eq!(
+            resolve("escape", &["Ducktape console on_desk overlay"], cx).as_deref(),
+            Some("desk::CloseOverlay"),
+            "what no shortcut can take stays"
+        );
+    }
+
+    /// The kit binds its fields' keys once, and they are there after every change.
+    #[gpui_kit::test]
+    fn the_kits_own_keys_stay_as_shortcuts_change(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| cx.bind_keys([KeyBinding::new("f8", Edits, Some("Input"))]));
+        let field = ["Ducktape console on_desk desk", "Input"];
+        for _ in 0..2 {
+            cx.update(comes);
+            let heard = resolve("f8", &field, cx);
+            assert_eq!(heard.as_deref(), Some("field::Edits"));
+        }
+        let bound = cx.update(|cx| cx.key_bindings().borrow().bindings().count());
+        cx.update(comes);
+        let again = cx.update(|cx| cx.key_bindings().borrow().bindings().count());
+        assert_eq!(bound, again, "the old ones stayed beside the new");
     }
 
     /// A platform hands Shift and ` on as ~ with no Shift.
     #[gpui_kit::test]
     fn shift_goes_round_the_windows_the_other_way(cx: &mut gpui_kit::TestAppContext) {
-        cx.update(bind);
+        cx.update(comes);
         let desk = "Ducktape console on_desk desk";
-        for (key, action) in [("`", "desk::CycleForward"), ("~", "desk::CycleBack")] {
-            assert_eq!(resolve(kept(key), &[desk], cx).as_deref(), Some(action));
+        let forward = stroke(Does::NextWindow, 1);
+        let back = forward.replace('`', "~");
+        for (stroke, action) in [(forward, "desk::CycleForward"), (back, "desk::CycleBack")] {
+            assert_eq!(resolve(&stroke, &[desk], cx).as_deref(), Some(action));
         }
     }
 
     #[gpui_kit::test]
     fn no_desk_chord_takes_a_key_gnome_or_text_editing_owns(cx: &mut gpui_kit::TestAppContext) {
-        cx.update(bind);
+        cx.update(comes);
         let desk = "Ducktape console on_desk desk";
         let mut owned = vec![
             "ctrl-alt-tab".to_owned(),
@@ -960,11 +897,10 @@ mod tests {
     fn the_network_keys_answer_past_the_launcher_beside_the_pane_keys(
         cx: &mut gpui_kit::TestAppContext,
     ) {
-        cx.update(bind);
+        cx.update(comes);
         let desk = "Ducktape console on_desk desk";
         for nth in 1..=9 {
-            let place = nth.to_string();
-            let network = network_chord(&place);
+            let network = &stroke(Does::NetworkByNumber, nth);
             for context in [desk, "Ducktape console on_desk overlay", "Ducktape on_desk"] {
                 assert_eq!(
                     resolve(network, &[context], cx).as_deref(),
@@ -978,16 +914,16 @@ mod tests {
                 "the launcher"
             );
             assert_eq!(
-                resolve(kept(&place), &[desk], cx).as_deref(),
+                resolve(&stroke(Does::TabByNumber, nth), &[desk], cx).as_deref(),
                 Some("desk::FocusPane"),
-                "{place}"
+                "{nth}"
             );
         }
     }
 
     #[gpui_kit::test]
     fn the_text_size_keys_answer_on_every_screen(cx: &mut gpui_kit::TestAppContext) {
-        cx.update(bind);
+        cx.update(comes);
         for context in [
             "Ducktape console",
             "Ducktape console on_desk desk",
@@ -1011,7 +947,7 @@ mod tests {
 
     #[gpui_kit::test]
     fn keep_on_top_answers_in_every_window(cx: &mut gpui_kit::TestAppContext) {
-        cx.update(bind);
+        cx.update(comes);
         for context in [
             "Ducktape console on_desk desk",
             "Ducktape console on_desk overlay",
@@ -1057,7 +993,7 @@ mod tests {
 
     #[gpui_kit::test]
     fn tab_in_an_empty_window_moves_focus(cx: &mut gpui_kit::TestAppContext) {
-        cx.update(bind);
+        cx.update(comes);
         let empty = [
             "Ducktape console on_desk desk",
             super::super::layers::CONTEXT,

@@ -2597,7 +2597,7 @@ async fn door_settles(
         windows: &|_| vec![("1".into(), key, window)],
         settle: &settle,
         keep: &|_, _| None,
-        chords: &Vec::new,
+        chords: &|_| Vec::new(),
         views: &|_| Vec::new(),
         reach: &|_| Some(Default::default()),
         stopped: &|_| Vec::new(),

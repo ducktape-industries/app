@@ -469,7 +469,15 @@ impl RenderOnce for CopyButton {
         let text = self.text;
         let run = move |cx: &mut App| copies.copy(text(cx), cx);
         match self.among_links {
-            true => link(self.id, said, name, run, true, Press::Ready, &self.ink),
+            true => link(
+                self.id,
+                said,
+                name,
+                move |_, cx| run(cx),
+                true,
+                Press::Ready,
+                &self.ink,
+            ),
             false => button_named(self.id, said, name, Kind::Small, run, &self.ink),
         }
     }
@@ -704,6 +712,25 @@ pub(super) fn link_named(
     run: impl Fn(&mut App) + 'static,
     ink: &Ink,
 ) -> AnyElement {
+    link(
+        id,
+        text,
+        name,
+        move |_, cx| run(cx),
+        true,
+        Press::Ready,
+        ink,
+    )
+}
+
+/// [`link_named`] that needs the window it is in.
+pub(super) fn link_in_window(
+    id: impl Into<ElementId>,
+    text: Words,
+    name: Words,
+    run: impl Fn(&mut Window, &mut App) + 'static,
+    ink: &Ink,
+) -> AnyElement {
     link(id, text, name, run, true, Press::Ready, ink)
 }
 
@@ -717,14 +744,22 @@ pub(super) fn link_pressed(
     press: Press,
     ink: &Ink,
 ) -> AnyElement {
-    link(id, text.clone(), text, run, small, press, ink)
+    link(
+        id,
+        text.clone(),
+        text,
+        move |_, cx| run(cx),
+        small,
+        press,
+        ink,
+    )
 }
 
 fn link(
     id: impl Into<ElementId>,
     text: impl IntoElement,
     name: Words,
-    run: impl Fn(&mut App) + 'static,
+    run: impl Fn(&mut Window, &mut App) + 'static,
     small: bool,
     press: Press,
     ink: &Ink,
@@ -744,9 +779,9 @@ fn link(
         .when(!disabled, move |link| {
             link.cursor_pointer()
                 .hover(move |style| style.text_color(hover))
-                .on_click(move |_, _, cx| {
+                .on_click(move |_, window, cx| {
                     cx.stop_propagation();
-                    run(cx)
+                    run(window, cx)
                 })
         })
         .child(text)

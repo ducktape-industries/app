@@ -6,6 +6,7 @@ use super::{Chrome, Hang, NetworksDrawn};
 use crate::a11y::Control as _;
 use crate::shell::entities::{NetworkTile, Overlay, Popover};
 use crate::shell::ink::{Ink, mono, sans};
+use crate::shell::shortcuts::{self, Does};
 use crate::shell::spoken;
 use ducktape_host::locale::{Tongue, Words};
 use ducktape_host::motion::{self, Curve};
@@ -15,6 +16,9 @@ use ducktape_host::session::{KnownNetwork, NetworkAction, SWITCHER_TAIL, Surface
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::time::Duration;
+
+/// What moves the network with the keys, and whether down its list.
+const MOVES: [(Does, bool); 2] = [(Does::NetworkUp, false), (Does::NetworkDown, true)];
 
 pub(in crate::shell) const NETWORK_RAIL: f32 = 52.;
 pub(super) const TILE: f32 = 36.;
@@ -185,7 +189,10 @@ impl Chrome {
                     "up" => false,
                     _ => return,
                 };
-                if event.keystroke.modifiers.alt {
+                let moves_it = MOVES
+                    .into_iter()
+                    .any(|(moves, _)| shortcuts::hears(moves, &event.keystroke, cx));
+                if moves_it {
                     return;
                 }
                 cx.stop_propagation();
@@ -351,12 +358,10 @@ impl Chrome {
                     },
                 )
                 .on_key_down(move |event: &KeyDownEvent, _, cx| {
-                    let down = match event.keystroke.key.as_str() {
-                        "down" => true,
-                        "up" => false,
-                        _ => return,
-                    };
-                    if event.keystroke.modifiers == Modifiers::alt() {
+                    let mut moves = MOVES.into_iter();
+                    let moves =
+                        moves.find(|(moves, _)| shortcuts::hears(*moves, &event.keystroke, cx));
+                    if let Some((_, down)) = moves {
                         cx.stop_propagation();
                         moves_by_key(down, cx);
                     }

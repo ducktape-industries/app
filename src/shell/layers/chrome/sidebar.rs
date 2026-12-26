@@ -139,15 +139,10 @@ impl Chrome {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let ink = Ink::of(ducktape_host::theme::chosen(cx), dark);
-        self.search(
-            super::Shows::Words,
-            &ink,
-            ducktape_host::locale::Tongue::of(cx),
-        )
-        .w_full()
-        .px(px(14.))
-        .justify_between()
-        .into_any_element()
+        (self.search(super::Shows::Words, &ink, cx).w_full())
+            .px(px(14.))
+            .justify_between()
+            .into_any_element()
     }
 
     pub(super) fn sidebar_foot(

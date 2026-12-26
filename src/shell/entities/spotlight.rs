@@ -7,7 +7,7 @@ use super::{Picked, RowNetwork, Slice, Spot, SpotRow};
 use crate::backend::SpotlightRecent;
 use crate::runtime::acts::Offered;
 use crate::runtime::{RailRow, Ships};
-use crate::shell::help::carried_to;
+use crate::shell::shortcuts::{Does, Toward};
 use crate::ui::layout::{Layout, Side};
 use ::words::Fit;
 use ducktape_host::backend::quickchat::AskableAgent;
@@ -467,7 +467,8 @@ pub(crate) fn listed(
         });
         let sides = Side::EVERY.map(|side| {
             let meta = t.says("split this desk", "이 데스크 나누기");
-            (carried_to(side).said(t), meta, Spot::Side(side))
+            let carried = Does::To(Toward::Carry, side).name();
+            (carried.said(t), meta, Spot::Side(side))
         });
         for (title, meta, spot) in alone.into_iter().chain(sides) {
             rows.push(row(COMMAND.into(), title, meta, spot, None));

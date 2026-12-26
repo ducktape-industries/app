@@ -313,6 +313,9 @@ impl Windows {
         ducktape_host::session::windows_are_zoomed(cx);
         let subscriptions = vec![
             cx.observe_global::<ducktape_host::locale::Languages>(|this, cx| this.sync_menu(cx)),
+            cx.observe_global::<crate::shell::shortcuts::Held>(|this, cx| {
+                crate::shell::keys::menus(this.menu_on_top, cx)
+            }),
             cx.observe(&common.prefs, |this, prefs, cx| {
                 let appearance = prefs.read(cx).get().appearance;
                 if appearance != this.appearance {

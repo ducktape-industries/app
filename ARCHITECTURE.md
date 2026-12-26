@@ -130,8 +130,9 @@ programs and then moves the pin here.
   answers, the role is read off the program list this device kept
   (`Rail::slotted`), so the app opens on that view with no node in reach, on the
   phone at the place it was left at (`Kept::main`).
-  That view also carries what the person chose about the app itself, its language
-  and its colours, between their devices (`slot.choices`, `slot.choices_taken`).
+  That view also carries what the person chose about the app itself, its language,
+  its colours and its shortcuts, between their devices (`slot.choices`,
+  `slot.choices_taken`).
   The app owns those choices (`crates/host/src/backend/choices.rs`): it counts
   each, and takes one of another device only where that one is later, so every
   network the person opens carries the same ones. Everything else in
@@ -150,8 +151,8 @@ programs and then moves the pin here.
   anew stand there and one that stayed on screen stays as it is. What Back or
   such a step leaves lies ahead, and Forward returns to it the same way, down to
   where its scrollers stood, until the person goes somewhere new. Desktop
-  windows have Forward, on the keys and on a mouse's side buttons, which the
-  table in `src/shell/keys.rs` binds side by side; the phone has none.
+  windows have Forward, on the keys and on a mouse's side buttons
+  (`src/shell/keys.rs`); the phone has none.
   `host.before` tells each view whether a visit is before the one it stands in.
   With one, Back is the window's and returns there. With none there is nowhere
   to return to, and the view leaves its pages one by one down to its root.
@@ -700,6 +701,31 @@ the app's own, never swapped by itself. The pick is one of the person's
 choices, the same on each of their devices, which their networks' sidebar
 views carry (`slot.choices`): so such a view can read which one is picked, and
 could set it.
+
+## The keys
+
+Every shortcut of the app is a row of one table (`src/shell/shortcuts.rs`): what
+it does (`Does`), what it is called, and the keys it comes with on each kind of
+keyboard, a Mac's, another desktop's, and each of the two in a browser's page.
+`Held` is the keys in force: the person's where they chose some, and else those a
+row comes with, less any key a chosen one took. It is made again as the prefs
+change (`keys::follow`), and everything reads it: `src/shell/keys.rs` binds the
+keys, says where each is heard and what it runs, and Settings › Shortcuts, Help,
+the menus, Search, the tips and what a screen reader is told say them. So no key
+is written down anywhere else, and a changed one is right everywhere at once.
+A key stands in the table as every platform hands a press on, which makes one
+symbol of Shift and a key that is no letter (~ of Shift and `), so a press is one
+key wherever it is compared. The system alone knows keys by their place, and
+`write_chord` turns the launcher's key into that.
+
+What a person changes is kept for each shortcut and each kind of keyboard apart
+(`shortcut/linux/search`), as one of their choices, so two changed on two
+computers both stand and a Mac's keys never reach a Linux computer. The key that
+opens Search from another app is the system's to hold (`src/tray/shortcut.rs`),
+which every computer has its own of, so that one stays on its computer
+(`Prefs::launcher_shortcut`). The keys that edit text, move and pick are no rows,
+and Settings lets none of them be taken. What a view hears in its own part of the
+window is the view's (`consumes_keys` in the wire), and no row here.
 
 ## What failed
 

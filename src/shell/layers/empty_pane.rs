@@ -13,9 +13,9 @@ use super::super::entities::{
 };
 use super::super::figure::Figure;
 use super::super::ink::{self, Ink};
+use super::super::shortcuts::{self, Does};
 use super::super::spin::Spin;
-use super::super::{WindowKey, WindowKind, WindowRoot, chord_label};
-use super::overlays::Cap;
+use super::super::{WindowKey, WindowKind, WindowRoot};
 use crate::a11y::{Control as _, Named as _};
 use crate::runtime::{ProgramList, RailRow, Ships};
 use ducktape_host::locale::{Phrase, Tongue, Words};
@@ -259,13 +259,8 @@ impl EmptyPane {
         self.on_desk(cx, |desk, cx| desk.open_here(index, program, window, cx));
     }
 
-    fn desk_body(
-        spin: &Entity<Spin>,
-        programs: &ProgramsDrawn,
-        ink: &Ink,
-        t: Tongue,
-    ) -> AnyElement {
-        let message = empty_panes_message(&programs.rows, programs.list, t);
+    fn desk_body(spin: &Entity<Spin>, programs: &ProgramsDrawn, ink: &Ink, cx: &App) -> AnyElement {
+        let message = empty_panes_message(&programs.rows, programs.list, Tongue::of(cx));
         div()
             .size_full()
             .flex()
@@ -289,25 +284,21 @@ impl EmptyPane {
                     .gap(px(12.))
                     .child(desk_button(
                         "empty-desk/new",
-                        "N",
-                        t.says("New window", "새 창"),
+                        Does::NewWindow,
                         ink,
+                        cx,
                         || Box::new(super::super::keys::NewWindow),
                     ))
                     .child(desk_button(
                         "empty-desk/search",
-                        "K",
-                        t.says("Search", "검색"),
+                        Does::Search,
                         ink,
+                        cx,
                         || Box::new(super::super::keys::ToggleSpotlight),
                     ))
-                    .child(desk_button(
-                        "empty-desk/help",
-                        "/",
-                        t.says("Help", "도움말"),
-                        ink,
-                        || Box::new(super::super::keys::OpenHelp),
-                    ))
+                    .child(desk_button("empty-desk/help", Does::Help, ink, cx, || {
+                        Box::new(super::super::keys::OpenHelp)
+                    }))
                     .into_any_element(),
             })
             .into_any_element()
@@ -478,7 +469,19 @@ impl EmptyPane {
         });
         let found = !programs.is_empty();
         let none_by_that_name = read && !found;
-        let (chord, secondary) = (chord_label("K"), Cap::Secondary.said());
+        let search = (shortcuts::label(Does::Search, cx)).zip(shortcuts::aloud(Does::Search, cx));
+        let search = search.map(|(chord, aloud)| {
+            (
+                t.says(
+                    format!("{chord} search everything"),
+                    format!("{chord} 전체 검색"),
+                ),
+                t.says(
+                    format!("Search everything: {aloud}"),
+                    format!("전체 검색: {aloud}"),
+                ),
+            )
+        });
         let hints = [
             (
                 t.says("↑↓ pick", "↑↓ 고르기"),
@@ -488,21 +491,16 @@ impl EmptyPane {
                 t.says("↵ open", "↵ 열기"),
                 t.says("Open: Enter", "열기: Enter"),
             ),
-            (
-                t.says(
-                    format!("{chord} search everything"),
-                    format!("{chord} 전체 검색"),
-                ),
-                t.says(
-                    format!("Search everything: {secondary} K"),
-                    format!("전체 검색: {secondary} K"),
-                ),
-            ),
         ];
-        let hints = hints.into_iter().enumerate().map(|(nth, (hint, said))| {
-            let line = div().id(("empty-window/hint", nth)).whitespace_nowrap();
-            crate::a11y::read_as(line, said).child(crate::a11y::said_otherwise(div()).child(hint))
-        });
+        let hints = hints
+            .into_iter()
+            .chain(search)
+            .enumerate()
+            .map(|(nth, (hint, said))| {
+                let line = div().id(("empty-window/hint", nth)).whitespace_nowrap();
+                crate::a11y::read_as(line, said)
+                    .child(crate::a11y::said_otherwise(div()).child(hint))
+            });
         let rows = div()
             .id("empty-window/rows")
             .control(Role::ListBox, t.says("Programs", "프로그램"))
@@ -600,7 +598,7 @@ impl Render for EmptyPane {
             if programs.unlisted() {
                 return self.mark_body(&programs, &ink, cx);
             }
-            return Self::desk_body(spin, &programs, &ink, Tongue::of(cx));
+            return Self::desk_body(spin, &programs, &ink, cx);
         }
         let at = (self.pane.as_ref())
             .map(|pane| pane.read(cx).get())
@@ -625,13 +623,14 @@ fn told(said: Option<&Phrase>, more: Vec<Words>, ink: &Ink, t: Tongue) -> Vec<Di
 
 fn desk_button(
     id: &'static str,
-    key: &str,
-    name: Words,
+    does: Does,
     ink: &Ink,
+    cx: &App,
     action: fn() -> Box<dyn Action>,
 ) -> AnyElement {
     use ink::*;
     let hover = ink.surface;
+    let (name, chord) = (does.name().said(Tongue::of(cx)), shortcuts::label(does, cx));
     let button = sans(500, 14.)
         .id(id)
         .control(Role::Button, name.clone())
@@ -649,14 +648,14 @@ fn desk_button(
             cx.stop_propagation();
             window.dispatch_action(action(), cx);
         })
-        .child(
+        .children(chord.clone().map(|chord| {
             crate::a11y::said_otherwise(mono(400, 12.))
                 .text_color(ink.muted)
-                .child(chord_label(key)),
-        )
+                .child(chord)
+        }))
         .child(name);
     crate::a11y::keyboard(button, ink.ink)
-        .aria_keyshortcuts(chord_label(key))
+        .when_some(chord, |button, chord| button.aria_keyshortcuts(chord))
         .into_any_element()
 }
 

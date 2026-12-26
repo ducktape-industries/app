@@ -6,6 +6,7 @@ use super::{OverlayLayer, heading, kept, labelled, parted};
 use crate::a11y::Control as _;
 use crate::shell::entities::{DialogShown, Hindered, SpotlightChoice};
 use crate::shell::keys;
+use crate::shell::shortcuts::{self, Does};
 use ducktape_host::backend::SpotlightFrom;
 use ducktape_host::locale::{Tongue, Words};
 use ducktape_host::runtime::consent::{self, Card, Fact};
@@ -94,14 +95,16 @@ impl OverlayLayer {
             return Vec::new();
         };
         let t = Tongue::of(cx);
-        let chord = crate::shell::chord_label("K");
+        let opens = match shortcuts::label(Does::Search, cx) {
+            Some(chord) => t.says(
+                format!("The window {chord} opens."),
+                format!("{chord}로 여는 창입니다."),
+            ),
+            None => t.says("The window Search opens.", "검색을 누르면 열리는 창입니다."),
+        };
         let what = t.says(
-            format!(
-                "The window {chord} opens. What you pick here is used on every computer of yours."
-            ),
-            format!(
-                "{chord}로 여는 창입니다. 여기서 고른 것은 내가 쓰는 모든 컴퓨터에 적용됩니다."
-            ),
+            format!("{opens} What you pick here is used on every computer of yours."),
+            format!("{opens} 여기서 고른 것은 내가 쓰는 모든 컴퓨터에 적용됩니다."),
         );
         let head = [
             heading(t.says("Spotlight", "Spotlight"), ink),
@@ -188,7 +191,8 @@ impl OverlayLayer {
         let from = self.asks_to_use.as_ref()?;
         let t = Tongue::of(cx);
         let network = &from.network;
-        let chord = crate::shell::chord_label("K");
+        let chord = shortcuts::label(Does::Search, cx);
+        let chord = chord.map_or_else(|| t.says("Search", "검색"), Words::as_is);
         let head = t.says(
             format!("{chord} opens {network}\u{2019}s Spotlight"),
             format!("{chord} 창을 {network}의 Spotlight로 바꿉니다"),

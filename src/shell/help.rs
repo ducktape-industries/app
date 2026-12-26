@@ -4,37 +4,10 @@
 //! once the team started, opens on it, greeted, in front; ⌘/, ⌘K's Help
 //! and the empty desk's Help bring it back, with the keys first.
 
-use super::keys::Toward;
 use super::layouts::DrawnLayout;
-use super::*;
+use super::shortcuts::{self, Does, Held, Toward};
 use crate::a11y::Control as _;
-use crate::ui::layout::Side;
-use ducktape_host::locale::{Both, Tongue, Words};
-
-/// What taking the window with the keys to that side is called wherever it is offered by name.
-pub(crate) const fn carried_to(side: Side) -> Both<&'static str> {
-    match side {
-        Side::Left => Both::new("Move this window left", "이 창을 왼쪽으로 옮기기"),
-        Side::Right => Both::new("Move this window right", "이 창을 오른쪽으로 옮기기"),
-        Side::Top => Both::new("Move this window up", "이 창을 위로 옮기기"),
-        Side::Bottom => Both::new("Move this window down", "이 창을 아래로 옮기기"),
-    }
-}
-
-const CHORDED: [(Both<&str>, &str); 5] = [
-    (Both::new("New window", "새 창"), "N"),
-    (Both::new("Search", "검색"), "K"),
-    (Both::new("Help", "도움말"), "/"),
-    (Both::new("Show only this window", "이 창만 보기"), "⇧↩"),
-    (Both::new("Keep on top", "항상 위에"), "⇧T"),
-];
-
-pub(crate) fn chords(t: Tongue) -> Vec<(Words, String)> {
-    let named = CHORDED.iter();
-    let named = named.map(|(said, key)| (said.said(t), chord_label(key)));
-    let carried = Side::EVERY.map(|side| (carried_to(side).said(t), Toward::Carry.label(side)));
-    named.chain(carried).collect()
-}
+use ducktape_host::locale::{Tongue, Words};
 
 pub(super) fn help_view(
     super::entities::HelpDrawn {
@@ -45,7 +18,7 @@ pub(super) fn help_view(
         asks,
     }: super::entities::HelpDrawn,
     look: design::Look,
-    on_top: bool,
+    held: &Held,
     t: Tongue,
 ) -> gpui_kit::AnyElement {
     use super::ink::*;
@@ -53,7 +26,6 @@ pub(super) fn help_view(
     let side = layout == DrawnLayout::Sidebar;
     let headless = layout == DrawnLayout::Headless;
     let ink = Ink::of(look, dark);
-    let chord = |key| Words::as_is(chord_label(key));
     let section = |id: &'static str, title: Words| {
         mono(400, 12.)
             .text_color(ink.muted)
@@ -91,7 +63,6 @@ pub(super) fn help_view(
             Words::as_is(format!("{what_ducktape_is} {lists}")),
         ),
     };
-    let (n, k, w) = (chord_label("N"), chord_label("K"), chord_label("W"));
     let click = chrome.names_in.as_ref().map(|names_in| {
         t.says(
             format!(
@@ -104,7 +75,7 @@ pub(super) fn help_view(
             ),
         )
     });
-    let open = [
+    let empty = held.label(Does::NewWindow).map(|n| {
         t.says(
             format!(
                 "{n} opens an empty window: type part of a program's name, pick it \
@@ -113,9 +84,12 @@ pub(super) fn help_view(
             format!(
                 "{n}은(는) 빈 창을 엽니다. 프로그램 이름 일부를 입력하고 ↑↓로 고른 뒤 ↵로 여세요."
             ),
-        ),
-        spotlight_words(&k, asks, t),
-    ];
+        )
+    });
+    let search = held.label(Does::Search);
+    let ask = held.label(Does::Ask).filter(|_| asks);
+    let searches = spotlight_words(search.as_deref(), asks.then_some(ask.as_deref()), t);
+    let open = empty.into_iter().chain([searches]);
     let unfolds = (layout != DrawnLayout::Bar).then(|| {
         t.says(
             "Under Resources, a program with a list of its own unfolds it when clicked; the \
@@ -125,19 +99,58 @@ pub(super) fn help_view(
         )
     });
     let open: Vec<Words> = click.into_iter().chain(unfolds).chain(open).collect();
-    let [go, carry, size] = Toward::EVERY.map(Toward::labels);
+    let closes = match held.label(Does::CloseWindow) {
+        Some(w) => t.says(
+            format!("{w} closes the window you see and shows the tab to its left."),
+            format!("{w}은(는) 보던 창을 닫고 바로 왼쪽 탭의 창을 보여 줍니다."),
+        ),
+        None => t.says(
+            "Closing the window you see shows the tab to its left.",
+            "보던 창을 닫으면 바로 왼쪽 탭의 창이 나옵니다.",
+        ),
+    };
+    let alone = match held.label(Does::Alone) {
+        Some(alone) => t.says(
+            format!(
+                "{alone} or a double-click on a title bar shows only that window; again brings \
+                 the others back beside it."
+            ),
+            format!(
+                "{alone}이나 제목 막대 두 번 누르기는 그 창만 보여 주고, 한 번 더 하면 나머지가 \
+                 옆에 돌아옵니다."
+            ),
+        ),
+        None => t.says(
+            "A double-click on a title bar shows only that window; again brings the others back \
+             beside it.",
+            "제목 막대를 두 번 누르면 그 창만 보이고, 한 번 더 하면 나머지가 옆에 돌아옵니다.",
+        ),
+    };
+    let sides = (held.together(&Toward::Go.sides())).zip(held.together(&Toward::Carry.sides()));
+    let sides = sides.map(|(go, carry)| {
+        t.says(
+            format!(
+                "{go} goes to the window on that side, and {carry} takes the one you are in one \
+                 step there: into the window it meets, as a tab, or where there is none, to a \
+                 place of its own."
+            ),
+            format!(
+                "{go}은(는) 그쪽에 있는 창으로 갑니다. {carry}은(는) 지금 창을 그쪽으로 한 걸음 \
+                 옮깁니다. 그쪽에 창이 있으면 그 창의 탭이 되고, 없으면 그쪽에 따로 놓입니다."
+            ),
+        )
+    });
     let windows = [
         t.says(
             format!(
                 "Windows open in one place are tabs in its title bar. Click a tab to turn to its \
-                 window, or drag it to a side to put it beside the others. {w} closes the window \
-                 you see and shows the tab to its left. Tabs with no room are listed by the + and \
-                 a number after the last one."
+                 window, or drag it to a side to put it beside the others. {closes} Tabs with no \
+                 room are listed by the + and a number after the last one."
             ),
             format!(
                 "한자리에 연 창은 그 자리의 제목 막대에 탭으로 나란히 보입니다. 탭을 누르면 그 창이 \
-                 나오고, 끌어서 한쪽에 놓으면 나란히 놓입니다. {w}은(는) 보던 창을 닫고 바로 왼쪽 \
-                 탭의 창을 보여 줍니다. 자리가 모자란 탭은 마지막 탭 옆의 +숫자를 누르면 나옵니다."
+                 나오고, 끌어서 한쪽에 놓으면 나란히 놓입니다. {closes} 자리가 모자란 탭은 마지막 탭 \
+                 옆의 +숫자를 누르면 나옵니다."
             ),
         ),
         t.says(
@@ -154,30 +167,9 @@ pub(super) fn help_view(
              선을 두 번 누르면 크기가 같아집니다.",
         ),
         chrome.buttons,
-        t.says(
-            format!(
-                "{} or a double-click on a title bar shows only that window; again brings \
-                 the others back beside it.",
-                chord_label("⇧↩")
-            ),
-            format!(
-                "{}이나 제목 막대 두 번 누르기는 그 창만 보여 주고, 한 번 더 하면 나머지가 \
-                 옆에 돌아옵니다.",
-                chord_label("⇧↩")
-            ),
-        ),
-        t.says(
-            format!(
-                "{go} goes to the window on that side, and {carry} takes the one you are in one \
-                 step there: into the window it meets, as a tab, or where there is none, to a \
-                 place of its own."
-            ),
-            format!(
-                "{go}은(는) 그쪽에 있는 창으로 갑니다. {carry}은(는) 지금 창을 그쪽으로 한 걸음 \
-                 옮깁니다. 그쪽에 창이 있으면 그 창의 탭이 되고, 없으면 그쪽에 따로 놓입니다."
-            ),
-        ),
+        alone,
     ];
+    let windows: Vec<Words> = windows.into_iter().chain(sides).collect();
     let shift_click = (layout == DrawnLayout::Bar).then(|| {
         t.says(
             format!(
@@ -241,149 +233,8 @@ pub(super) fn help_view(
              이 네트워크의 다른 노드로 옮기고, 네트워크 관리…는 네트워크를 잊습니다.",
         ),
     ];
-    let keys = [
-        Some((
-            Words::as_is(n),
-            t.says(
-                "An empty window: type to find a program for it",
-                "빈 창: 입력해서 넣을 프로그램 찾기",
-            ),
-        )),
-        Some((
-            Words::as_is(k),
-            t.says(
-                "Search programs, networks and actions",
-                "프로그램, 네트워크, 동작 찾기",
-            ),
-        )),
-        Some((Words::as_is(w), t.says("Close the window", "창 닫기"))),
-        (!headless & !cfg!(target_arch = "wasm32")).then(|| {
-            let tab = match super::keys::mac_labels() {
-                true => "⌃Tab",
-                false => "Ctrl Tab",
-            };
-            (
-                Words::as_is(tab),
-                t.says(
-                    "The next tab, and with Shift the one before",
-                    "다음 탭, Shift와 함께 누르면 이전 탭",
-                ),
-            )
-        }),
-        Some((
-            chord("`"),
-            match headless {
-                true => t.says("The next window", "다음 창"),
-                false => t.says("The window beside this one", "옆에 나란히 놓인 창"),
-            },
-        )),
-        Some((
-            Words::as_is(super::keys::step_labels().join(" ")),
-            t.says(
-                "Back to what this window showed before, and forward again: a mouse's \
-                 side buttons too",
-                "이 창에서 전에 보던 곳으로, 그리고 다시 앞으로. 마우스 옆 버튼도 같습니다",
-            ),
-        )),
-        Some((
-            chord("1–9"),
-            t.says(
-                "A tab by its place, or a window where this one has no tabs",
-                "순서로 탭 고르기, 탭이 없으면 자리 순서로 창 고르기",
-            ),
-        )),
-        super::keys::place_label().filter(|_| !headless).map(|label| {
-            (
-                Words::as_is(label),
-                t.says(
-                    "A window by its place, also from one with tabs",
-                    "순서로 창 고르기, 지금 창에 탭이 있어도",
-                ),
-            )
-        }),
-        (!headless).then(|| {
-            (
-                Words::as_is(go),
-                t.says("The window on that side", "그쪽에 있는 창으로 가기"),
-            )
-        }),
-        (!headless).then(|| {
-            (
-                Words::as_is(carry),
-                t.says(
-                    "Move this window that way: into the one there as a tab, or to a place of its own",
-                    "이 창을 그쪽으로 옮기기: 창이 있으면 그 창의 탭으로, 없으면 따로",
-                ),
-            )
-        }),
-        (!headless).then(|| {
-            (
-                Words::as_is(size),
-                t.says(
-                    "Move the line between two windows that way",
-                    "창 사이의 선을 그쪽으로 옮겨 크기 바꾸기",
-                ),
-            )
-        }),
-        Some((
-            Words::as_is(network_label()),
-            t.says(
-                "A network by its place in your networks",
-                "내 네트워크 순서로 네트워크 고르기",
-            ),
-        )),
-        Some((
-            chord("⇧↩"),
-            t.says(
-                "Only this window, or the split again",
-                "이 창만 보기, 다시 나눠 보기",
-            ),
-        )),
-        Some((
-            Words::as_is(match super::keys::mac_labels() {
-                true => "⌥↑↓",
-                false => "Alt ↑↓",
-            }),
-            t.says(
-                "Move the network you are on up or down its list",
-                "고른 네트워크를 목록에서 위나 아래로 옮기기",
-            ),
-        )),
-        Some((
-            Words::as_is(text_size_label()),
-            t.says(
-                "This window's text larger, smaller, or back to Settings' text size",
-                "이 창의 글자를 크게, 작게, 또는 설정의 글자 크기로",
-            ),
-        )),
-        on_top.then(|| {
-            (
-                chord("⇧T"),
-                t.says(
-                    "Keep this window above other apps",
-                    "이 창을 다른 앱 위에 두기",
-                ),
-            )
-        }),
-        Some((chord(","), t.says("Settings", "설정"))),
-        Some((chord("/"), t.says("This help", "이 도움말"))),
-        Some((
-            Words::as_is("Esc"),
-            t.says("Close search, a menu or settings", "검색, 메뉴, 설정 닫기"),
-        )),
-        Some((
-            t.says("Esc, then Tab", "Esc 다음 Tab"),
-            t.says(
-                "In a text editor, move on (Tab alone indents)",
-                "글 편집기에서 다음으로 넘어가기(Tab만 누르면 들여쓰기)",
-            ),
-        )),
-        Some((chord("Q"), t.says("Quit", "끝내기"))),
-    ]
-    .into_iter()
-    .flatten()
-    .enumerate()
-    .map(|(n, (chord, what))| {
+    let keys = shortcuts::listed(held, headless, t).into_iter().enumerate();
+    let keys = keys.map(|(n, (chord, what))| {
         div()
             .flex()
             .items_baseline()
@@ -400,13 +251,25 @@ pub(super) fn help_view(
             )
             .child(
                 sans(400, 13.)
+                    .flex_1()
+                    .min_w_0()
                     .text_color(ink.ink)
                     .child(words(SharedString::from(format!("keys/{n}")), what)),
             )
     });
     let keys = keys.map(IntoElement::into_any_element);
-    let keys =
-        std::iter::once(section("keys", t.says("Keys", "키")).into_any_element()).chain(keys);
+    let changes = t.says(
+        "Settings, Shortcuts changes any of them but the last ones.",
+        "설정의 단축키에서 바꿀 수 있습니다. 마지막 몇 개만 정해져 있습니다.",
+    );
+    let changes = div()
+        .pb(px(6.))
+        .child(note("keys/changes", changes, ink.muted));
+    let section_of_keys = [
+        section("keys", t.says("Keys", "키")).into_any_element(),
+        changes.into_any_element(),
+    ];
+    let keys = section_of_keys.into_iter().chain(keys);
     let (keys_first, keys_last) = match welcome {
         true => (None, Some(keys)),
         false => (Some(keys), None),
@@ -430,7 +293,7 @@ pub(super) fn help_view(
                 .child(section("open", t.says("Open a program", "프로그램 열기")))
                 .children(lines("open", open))
                 .child(section("windows", t.says("Windows", "창")))
-                .children(lines("windows", windows.into()))
+                .children(lines("windows", windows))
                 .child(section("bar", chrome.title))
                 .children(lines("bar", bar))
                 .child(section("account", t.says("Your account", "내 계정")))
@@ -440,40 +303,35 @@ pub(super) fn help_view(
         .into_any_element()
 }
 
-fn spotlight_words(search: &str, asks: bool, t: Tongue) -> Words {
-    let finds = t.says(
-        format!("{search} searches programs, networks and actions from anywhere."),
-        format!("{search}은(는) 어디서든 프로그램, 네트워크, 동작을 찾습니다."),
-    );
-    if !asks {
-        return finds;
-    }
-    let ask = chord_label("E");
-    let sends = t.says(
-        format!(
-            "Tab there, or {ask}, switches it to Ask: what you type goes to an agent as a new \
-             quickchat."
+/// `asks` is where an agent can be asked, with the key that asks where it has one.
+fn spotlight_words(search: Option<&str>, asks: Option<Option<&str>>, t: Tongue) -> Words {
+    let finds = match search {
+        Some(search) => t.says(
+            format!("{search} searches programs, networks and actions from anywhere."),
+            format!("{search}은(는) 어디서든 프로그램, 네트워크, 동작을 찾습니다."),
         ),
-        format!(
-            "거기서 Tab이나 {ask}를 누르면 묻기로 바뀌어, 입력한 내용이 새 퀵챗으로 에이전트에게 갑니다."
+        None => t.says(
+            "Search finds programs, networks and actions.",
+            "검색은 프로그램, 네트워크, 동작을 찾습니다.",
         ),
-    );
+    };
+    let sends = match asks {
+        None => return finds,
+        Some(Some(ask)) => t.says(
+            format!(
+                "Tab there, or {ask}, switches it to Ask: what you type goes to an agent as a new \
+                 quickchat."
+            ),
+            format!(
+                "거기서 Tab이나 {ask}를 누르면 묻기로 바뀌어, 입력한 내용이 새 퀵챗으로 에이전트에게 갑니다."
+            ),
+        ),
+        Some(None) => t.says(
+            "Tab there switches it to Ask: what you type goes to an agent as a new quickchat.",
+            "거기서 Tab을 누르면 묻기로 바뀌어, 입력한 내용이 새 퀵챗으로 에이전트에게 갑니다.",
+        ),
+    };
     Words::as_is(format!("{finds} {sends}"))
-}
-
-fn network_label() -> String {
-    match (super::keys::mac(), super::keys::mac_labels()) {
-        (true, _) => "⌃1–9".to_owned(),
-        (false, true) => "⌃⌘1–9".to_owned(),
-        (false, false) => "Ctrl Alt 1–9".to_owned(),
-    }
-}
-
-fn text_size_label() -> String {
-    match super::keys::mac_labels() {
-        true => "⌘= ⌘- ⌘0".to_owned(),
-        false => "Ctrl = - 0".to_owned(),
-    }
 }
 
 struct ChromeWords {
@@ -589,10 +447,13 @@ mod tests {
 
     #[test]
     fn search_is_told_with_ask_only_where_an_agent_can_be_asked() {
-        let told = |asks| spotlight_words("K", asks, Tongue::English);
-        assert!(told(true).contains("switches it to Ask"));
-        assert!(!told(false).contains("Ask"));
-        assert!(told(false).contains("searches programs"));
+        let told = |asks| spotlight_words(Some("K"), asks, Tongue::English);
+        assert!(told(Some(Some("E"))).contains("or E, switches it to Ask"));
+        assert!(told(Some(None)).contains("Tab there switches it to Ask"));
+        assert!(!told(None).contains("Ask"));
+        assert!(told(None).contains("K searches programs"));
+        let keyless = spotlight_words(None, None, Tongue::English);
+        assert!(keyless.contains("Search finds programs"));
     }
 
     #[test]

@@ -32,9 +32,8 @@ use super::super::entities::{
     Panes, Popover, Prefs, Seats, Slice, Stands, StripDrawn, WindowEntities, Windows,
 };
 use super::super::ink::{self, Copies, Ink};
-use super::super::{
-    PaneMessage, WindowKey, WindowKind, WindowRoot, chord_label, layout, pane_drag, theme,
-};
+use super::super::shortcuts::{self, Does};
+use super::super::{PaneMessage, WindowKey, WindowKind, WindowRoot, layout, pane_drag, theme};
 use super::carried::Page;
 use super::{ArtifactPane, EmptyPane, HaloLogPane, HelpPane, MemoryPane, OverlayLayer};
 use crate::a11y::Control as _;
@@ -170,17 +169,6 @@ pub(in crate::shell) struct PaneLayer {
 impl EventEmitter<Drawn> for PaneLayer {}
 
 impl PaneLayer {
-    /// Settings where it stands in a window of its own: a test's way to its fields.
-    #[cfg(test)]
-    pub(in crate::shell) fn settings(&self, cx: &gpui_kit::App) -> Option<Entity<OverlayLayer>> {
-        self.views
-            .values()
-            .find_map(|view| match &view.read(cx).body {
-                Body::Settings(settings) => Some(settings.clone()),
-                _ => None,
-            })
-    }
-
     #[allow(clippy::too_many_arguments, reason = "one layer, one window")]
     pub(in crate::shell) fn new(
         app: Entities,
@@ -748,10 +736,11 @@ impl Render for PaneView {
                     },
                 )
                 .when(self.kind == WindowKind::Console, |view| {
-                    view.aria_keyshortcuts(match drawn.nth.filter(|nth| *nth < 9) {
-                        Some(nth) => chord_label(&(nth + 1).to_string()),
-                        None => chord_label("`"),
-                    })
+                    let chord = match drawn.nth.filter(|nth| *nth < 9) {
+                        Some(nth) => shortcuts::nth(Does::TabByNumber, nth, cx),
+                        None => shortcuts::label(Does::NextWindow, cx),
+                    };
+                    view.when_some(chord, |view, chord| view.aria_keyshortcuts(chord))
                 })
                 .track_focus(&self.own))
             .flex_1()
@@ -837,10 +826,10 @@ impl PaneAction {
         !matches!(self, Self::Another | Self::Split | Self::Back)
     }
 
-    fn chord(self) -> Option<String> {
+    fn chord(self, cx: &App) -> Option<String> {
         match self {
-            Self::Alone | Self::Split => Some(chord_label("⇧↩")),
-            Self::Back => Some(super::super::keys::step_labels()[0].to_owned()),
+            Self::Alone | Self::Split => shortcuts::label(Does::Alone, cx),
+            Self::Back => shortcuts::label(Does::Back, cx),
             _ => None,
         }
     }
@@ -1014,7 +1003,7 @@ impl Strip {
                 .id(id)
                 .tooltip(tip)
                 .control_known_as(known_as.into(), Role::Button, name)
-                .when_some(action.chord(), |button, chord| {
+                .when_some(action.chord(cx), |button, chord| {
                     button.aria_keyshortcuts(chord)
                 })
                 .size(px(BUTTON))

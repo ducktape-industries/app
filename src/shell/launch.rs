@@ -101,7 +101,6 @@ fn booted(
         handed,
         mut launches,
     } = later;
-    keys::bind(cx);
     keys::menus(false, cx);
     let posted = entities::posted();
     #[cfg(target_os = "macos")]
@@ -282,8 +281,8 @@ fn booted(
                 landings.into_iter().flatten().next()
             };
             let keep = super::kept_restore;
-            let english_chords = || {
-                let said = chords(ducktape_host::locale::Tongue::English).into_iter();
+            let english_chords = |cx: &gpui_kit::App| {
+                let said = chords(ducktape_host::locale::Tongue::English, cx).into_iter();
                 said.map(|(name, chord)| (String::from(name), chord))
                     .collect()
             };

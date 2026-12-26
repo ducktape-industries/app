@@ -606,16 +606,24 @@ fn desk_keys_act_on_windows_only_with_no_overlay_open(cx: &mut TestAppContext) {
     );
 }
 
+/// The first key `does` has while nobody chose another.
+fn comes_with(does: crate::shell::shortcuts::Does) -> String {
+    let held = crate::shell::shortcuts::Held::of(&super::entities::Prefs::load(), false);
+    let key = held.keys(does).first().expect("a key");
+    key.unparse(crate::shell::keys::os())
+}
+
 /// From the text field an empty window opens on, as on any other window.
 #[gpui_kit::test]
 fn the_keys_carry_a_window_to_a_side_go_from_it_and_back_and_size_it(cx: &mut TestAppContext) {
-    use crate::shell::keys::Toward;
+    use crate::shell::shortcuts::{Does, Toward};
     use layout::Side;
     let (_, _, view, mut native) = console(cx);
     key(&mut native, "secondary-n");
     settle(&mut native);
     let mut pressed = |toward: Toward, side: Side| {
-        key(&mut native, toward.stroke(side));
+        let stroke = comes_with(Does::To(toward, side));
+        key(&mut native, &stroke);
         settle(&mut native);
         native.update(|_, cx| view.read(cx).layout(cx))
     };
@@ -643,6 +651,7 @@ fn presses_side_button(toward: gpui_kit::NavigationDirection, native: &mut Visua
 
 #[gpui_kit::test]
 fn a_mouses_side_buttons_and_the_keys_walk_the_desk_back_and_forward(cx: &mut TestAppContext) {
+    use crate::shell::shortcuts::Does;
     use gpui_kit::NavigationDirection::{Back, Forward};
     let (_, _, view, mut native) = console(cx);
     settle(&mut native);
@@ -663,10 +672,10 @@ fn a_mouses_side_buttons_and_the_keys_walk_the_desk_back_and_forward(cx: &mut Te
         presses_side_button(toward, &mut native);
         assert_eq!(panes(&mut native, &view), (2, front), "{pressed}");
     }
-    let [back, forward] = crate::shell::keys::step_keys();
-    key(&mut native, back);
+    let [back, forward] = [Does::Back, Does::Forward].map(comes_with);
+    key(&mut native, &back);
     assert_eq!(panes(&mut native, &view), (2, 0), "{back}");
-    key(&mut native, forward);
+    key(&mut native, &forward);
     assert_eq!(panes(&mut native, &view), (2, 1), "{forward}");
 
     show(&view, Some(Overlay::Spotlight), &mut native);
@@ -1219,15 +1228,24 @@ fn a_narrow_help_window_is_read_without_scrolling_sideways(cx: &mut TestAppConte
         native.simulate_text_scale_factor(letters);
         settle(&mut native);
         let wide = narrowed(&view, &mut native);
-        let page = native.update(|window, cx| {
-            let page = super::layers::tests::native(None, "help/page", window, cx);
-            let page = page.borrow().shown.bounds(window);
-            page.size.width
-        });
+        let nodes = native.update(draw);
+        let nodes = nodes.as_array().expect("what the desk draws");
+        let page = (nodes.iter().find(|node| node["id"] == "console:help/page")).expect("help");
+        let [left, right] = [0, 2].map(|edge| page["bounds"][edge].as_f64().expect("an edge"));
         assert!(
-            page <= px(wide),
-            "{page:?}, the letters {letters} times the usual"
+            right - left <= f64::from(wide),
+            "{page}, the letters {letters} times the usual"
         );
+        let within = nodes.iter().filter(|node| {
+            let at = node["at"].as_str().unwrap_or_default();
+            at.split('.').any(|part| part == "help/page")
+        });
+        for node in within {
+            assert!(
+                node["bounds"][2].as_f64() <= Some(right),
+                "{node}, the letters {letters} times the usual"
+            );
+        }
     }
 }
 

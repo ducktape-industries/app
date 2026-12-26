@@ -78,7 +78,8 @@ pub fn device_invite(_: &str) -> Option<(Vec<u8>, String)> {
     None
 }
 pub use choices::{
-    Chosen, SpotlightFrom, language_of, load_choices, look_of, put, save_choice, spotlight_of,
+    Chosen, Shortcuts, SpotlightFrom, language_of, load_choices, look_of, put, save_choice,
+    shortcuts_of, spotlight_of,
 };
 pub use door::{HeardDoor, note_door};
 #[cfg(any(test, feature = "test-support"))]

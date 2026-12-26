@@ -7,6 +7,7 @@ use crate::runtime::notify::Entry;
 use crate::shell::entities::{
     AccountState, Entities, Known, KnownState, Net, Prefs, SessionState, Slice, Windows,
 };
+use crate::shell::shortcuts::Held;
 use ducktape_host::locale::{Tongue, Words};
 use ducktape_host::session::{Link, Standing};
 use futures::channel::mpsc::{UnboundedReceiver, unbounded};
@@ -513,29 +514,23 @@ pub(crate) fn picked(pick: Pick, tray: &Entity<Tray>, windows: &Entity<Windows>,
     }
 }
 
-pub(crate) fn launcher_shortcut_refused(chord: &str) -> Option<ducktape_host::locale::Phrase> {
+/// Whether the system can hold `chord` for the launcher while another app is in front.
+pub(crate) fn gives(chord: &str) -> bool {
     #[cfg(any(target_os = "macos", target_os = "linux"))]
-    let refused = shortcut::parse(chord).is_err();
+    let gives = shortcut::parse(chord).is_ok();
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-    let refused = false;
-    refused.then(|| {
-        ducktape_host::locale::phrase(
-            format!("{chord} is not a key the launcher can take: try one like Ctrl+Alt+Space."),
-            format!(
-                "{chord}은(는) 런처 단축키로 쓸 수 없습니다. Ctrl+Alt+Space 같은 키를 써 보세요."
-            ),
-        )
-    })
+    let gives = !chord.is_empty();
+    gives
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 fn unheld(chord: &str) -> ducktape_host::locale::Phrase {
     ducktape_host::locale::phrase(
         format!(
-            "This computer did not give Ducktape the key {chord}, so it does not open the launcher. Choose another in Settings, Appearance."
+            "This computer did not give Ducktape the key {chord}, so it does not open Search. Choose another in Settings, Shortcuts."
         ),
         format!(
-            "이 컴퓨터가 Ducktape에 {chord} 키를 내주지 않아 런처를 열지 못합니다. 설정의 모양에서 다른 키로 바꿔 주세요."
+            "이 컴퓨터가 Ducktape에 {chord} 키를 내주지 않아 검색을 열지 못합니다. 설정의 단축키에서 다른 키로 바꿔 주세요."
         ),
     )
 }
@@ -566,6 +561,7 @@ pub struct Tray {
     _follows: [Subscription; 3],
     _windows: Subscription,
     _prefs: Subscription,
+    _shortcuts: Subscription,
     _known: Subscription,
     _languages: Subscription,
 }
@@ -631,6 +627,7 @@ impl Tray {
                 tray.console_moved(&windows, cx)
             }),
             _prefs: cx.observe(&app.prefs, |tray: &mut Tray, _, cx| tray.follow(cx)),
+            _shortcuts: cx.observe_global::<Held>(|tray: &mut Tray, cx| tray.follow(cx)),
             _known: cx.observe(&app.known, |tray: &mut Tray, _, cx| tray.follow(cx)),
             _languages: cx.observe_global::<ducktape_host::locale::Languages>(
                 |tray: &mut Tray, cx| tray.follow(cx),
@@ -656,10 +653,8 @@ impl Tray {
         let paused_until = notifications.center().lock().paused_until;
         let prefs = self.prefs.read(cx).get();
         let headless = prefs.layout_or_default() == crate::backend::Layout::Headless;
-        let held_shortcut =
-            crate::shell::launcher_shortcut::held(prefs.launcher_shortcut.as_deref())
-                .filter(|_| headless)
-                .map(str::to_owned);
+        let held_shortcut = cx.try_global::<Held>().and_then(Held::launcher);
+        let held_shortcut = held_shortcut.map(str::to_owned);
         let listed = self.windows.read(cx).titled(cx);
         let next = Snapshot::of(&Seen {
             session: self.net.session.read(cx).get(),

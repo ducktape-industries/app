@@ -3,9 +3,10 @@
 //! and the button after them counts the rest and lists them all. Which stand first is `Begins`: a press on a
 //! tab moves none of them.
 
+use super::super::super::PaneMessage;
 use super::super::super::entities::{Popover, StripDrawn, TabDrawn};
 use super::super::super::ink::{self, Ink, sans};
-use super::super::super::{PaneMessage, chord_label};
+use super::super::super::shortcuts::{self, Does};
 use super::super::carried::mixed;
 use super::menus::opener;
 use super::{BUTTON, GAP, PaneAction, Strip, sides};
@@ -76,9 +77,11 @@ impl Begins {
     }
 }
 
-pub(super) fn chord_of(shown: &StripDrawn, nth: usize) -> Option<String> {
-    let has_a_key = shown.focused & (nth < 9);
-    has_a_key.then(|| chord_label(&(nth + 1).to_string()))
+pub(super) fn chord_of(shown: &StripDrawn, nth: usize, cx: &App) -> Option<String> {
+    let chord = shown
+        .focused
+        .then(|| shortcuts::nth(Does::TabByNumber, nth, cx));
+    chord.flatten()
 }
 
 pub(super) fn icon(tab: &TabDrawn) -> Option<Icon> {
@@ -143,7 +146,7 @@ impl Strip {
             true => format!("pane/{index}/title"),
             false => format!("pane/{index}/show/{other}"),
         };
-        let chord = chord_of(shown, nth);
+        let chord = chord_of(shown, nth, cx);
         let told = std::iter::once(tab.name()).chain(chord.clone().map(Words::as_is));
         let body = div()
             .id(("tab", instance))

@@ -27,7 +27,7 @@ use super::super::entities::{
 use super::super::{WindowKey, theme};
 use super::fields::NativeInput;
 use super::{BAR, Inset, chrome_inset, sidebar_width_of, view_inset};
-use ducktape_host::locale::{Both, Phrase, Tongue, Words};
+use ducktape_host::locale::{Both, Tongue, Words};
 use ducktape_host::session::TextSize;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{
@@ -44,7 +44,6 @@ mod spotlight;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use settings::Kept;
-pub(super) use spotlight::Cap;
 
 struct Shown;
 
@@ -67,13 +66,14 @@ pub(in crate::shell) struct OverlayLayer {
     kind: crate::shell::WindowKind,
     field: Entity<InputState>,
     approve_code: NativeInput,
-    launcher_shortcut: NativeInput,
-    launcher_shortcut_refused: Option<Phrase>,
     view_memory: NativeInput,
     view_memory_refused: Option<Both<&'static str>>,
     spotlight_rows: gpui_kit::ScrollHandle,
     enters: Option<spotlight::Enter>,
     asks_to_use: Option<ducktape_host::backend::SpotlightFrom>,
+    listening: Option<settings::Listening>,
+    listens: FocusHandle,
+    asks_all_back: bool,
     agent_rows: spotlight::AgentRows,
     spotlight_fit: std::rc::Rc<std::cell::Cell<Option<gpui_kit::Pixels>>>,
     settings_rows: settings::Page,
@@ -140,22 +140,6 @@ impl OverlayLayer {
             window,
             cx,
         );
-        let launcher_shortcut = NativeInput::new(
-            t.says("None", "없음"),
-            false,
-            |this: &mut Self, _, _| this.launcher_shortcut_refused = None,
-            |this: &mut Self, cx| this.set_launcher_shortcut(cx),
-            window,
-            cx,
-        )
-        .on_leave(Self::set_launcher_shortcut, cx);
-        let kept = prefs.clone();
-        let held_shortcut = move |reads: &Reads| {
-            let chosen = reads.read(&kept).get().launcher_shortcut.as_deref();
-            let held = crate::shell::launcher_shortcut::held(chosen);
-            held.unwrap_or_default().to_owned()
-        };
-        let launcher_shortcut = launcher_shortcut.shows(held_shortcut, window, cx);
         let view_memory = NativeInput::new(
             t.says("Device most", "기기 최대"),
             false,
@@ -235,13 +219,14 @@ impl OverlayLayer {
             key,
             field,
             approve_code,
-            launcher_shortcut,
-            launcher_shortcut_refused: None,
             view_memory,
             view_memory_refused: None,
             spotlight_rows: Default::default(),
             enters: None,
             asks_to_use: None,
+            listening: None,
+            listens: cx.focus_handle(),
+            asks_all_back: false,
             agent_rows: Default::default(),
             spotlight_fit: Default::default(),
             settings_rows: Default::default(),
@@ -331,6 +316,8 @@ impl OverlayLayer {
         let was = std::mem::replace(&mut self.covered, open);
         if was != open {
             self.asks_to_use = None;
+            self.listening = None;
+            self.asks_all_back = false;
         }
         if kind(was) == kind(open) {
             return;

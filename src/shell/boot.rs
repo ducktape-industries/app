@@ -102,7 +102,6 @@ pub(crate) fn web(
     ducktape_host::session::Shared,
     ducktape_host::contract::Inbound,
 ) {
-    keys::bind(cx);
     keys::menus(false, cx);
     let posted = entities::posted();
     let boot = ducktape_host::contract::Boot {

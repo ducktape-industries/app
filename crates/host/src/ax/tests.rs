@@ -39,7 +39,7 @@ fn served_over(
             },
             settle: &|_| None,
             keep: &|_, _| None,
-            chords: &Vec::new,
+            chords: &|_| Vec::new(),
             views: &|_| seats.clone(),
             reach: &|_| a11y.clone(),
             stopped: &|_| Vec::new(),

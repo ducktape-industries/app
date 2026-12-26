@@ -97,6 +97,7 @@ pub(crate) enum SettingsPage {
     Appearance,
     Notifications,
     Spotlight,
+    Shortcuts,
     Networks,
     Updates,
     #[cfg(not(target_arch = "wasm32"))]

@@ -1,7 +1,11 @@
 //! What the person chose about the app itself and finds on each of their devices: its language, its
-//! colours and the view that lays Spotlight out, each a key of `prefs.json` beside how many choices
-//! of it came before (`chosen`). The sidebar's view carries them (`slot.choices`); of two, the later
-//! stands (`Choice::is_later_than`).
+//! colours, the view that lays Spotlight out and the keys of each shortcut they changed, each a key
+//! of `prefs.json` beside how many choices of it came before (`chosen`). The sidebar's view carries
+//! them (`slot.choices`); of two, the later stands (`Choice::is_later_than`). Each shortcut is a
+//! choice of its own, so two changed apart on two devices both stand, and one names the kind of
+//! keyboard it is for (`shortcut/linux/search`), so every device keeps those of the others too.
+use std::collections::BTreeMap;
+
 use serde_json::Value;
 use view_wire::methods::{Choice, Choices};
 
@@ -11,7 +15,12 @@ use crate::disk::Landing;
 const LANGUAGE: &str = "language";
 const LOOK: &str = "look";
 const SPOTLIGHT: &str = "spotlight";
+const SHORTCUT: &str = "shortcut/";
 const CHOSEN: &str = "chosen";
+
+/// The keys of every shortcut the person changed, by its name after [`SHORTCUT`]; one with none is
+/// heard by no key.
+pub type Shortcuts = BTreeMap<String, Vec<String>>;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Chosen {
@@ -19,6 +28,8 @@ pub enum Chosen {
     Look(design::Look),
     /// A network's view, or the app's own.
     Spotlight(Option<SpotlightFrom>),
+    /// The keys of one shortcut, or those it came with.
+    Shortcut(String, Option<Vec<String>>),
 }
 
 /// The network a picked Spotlight is from, by its chain and by the name the person knew it by as
@@ -32,6 +43,10 @@ pub struct SpotlightFrom {
 
 impl Chosen {
     fn read(name: &str, value: &Value) -> Option<Self> {
+        if let Some(shortcut) = name.strip_prefix(SHORTCUT) {
+            let keys = serde_json::from_value(value.clone()).ok()?;
+            return Some(Self::Shortcut(shortcut.to_owned(), keys));
+        }
         match (name, value) {
             (LANGUAGE, Value::Null) => Some(Self::Language(None)),
             (LANGUAGE, Value::String(tag)) => Some(Self::Language(Some(tag.clone()))),
@@ -54,25 +69,35 @@ impl Chosen {
         Self::read(&choice.name, &serde_json::from_str(&choice.value).ok()?)
     }
 
-    fn written(&self) -> (&'static str, Value) {
+    fn name(&self) -> String {
         match self {
-            Self::Language(tag) => (LANGUAGE, serde_json::json!(tag)),
-            Self::Look(look) if *look == design::Look::default() => (LOOK, Value::Null),
+            Self::Language(_) => LANGUAGE.to_owned(),
+            Self::Look(_) => LOOK.to_owned(),
+            Self::Spotlight(_) => SPOTLIGHT.to_owned(),
+            Self::Shortcut(shortcut, _) => format!("{SHORTCUT}{shortcut}"),
+        }
+    }
+
+    fn value(&self) -> Value {
+        match self {
+            Self::Language(tag) => serde_json::json!(tag),
+            Self::Look(look) if *look == design::Look::default() => Value::Null,
             Self::Look(look) => {
                 let pairs = look.pairs().into_iter();
                 let keys = pairs.map(|(name, key)| (name.to_owned(), serde_json::json!(key)));
-                (LOOK, Value::Object(keys.collect()))
+                Value::Object(keys.collect())
             }
-            Self::Spotlight(from) => (SPOTLIGHT, serde_json::json!(from)),
+            Self::Spotlight(from) => serde_json::json!(from),
+            Self::Shortcut(_, keys) => serde_json::json!(keys),
         }
     }
 
     pub fn after(&self, standing: &Choices) -> Option<Choice> {
-        let (name, value) = self.written();
-        let own = of(standing, name);
+        let (name, value) = (self.name(), self.value());
+        let own = of(standing, &name);
         let stands = own.map_or(value.is_null(), |own| Self::of(own).as_ref() == Some(self));
         (!stands).then(|| Choice {
-            name: name.to_owned(),
+            name,
             number: own.map_or(0, |own| own.number).saturating_add(1),
             value: value.to_string(),
         })
@@ -103,7 +128,11 @@ fn kept_in(prefs: &Value, name: &str) -> Option<Choice> {
 }
 
 fn choices_in(prefs: &Value) -> Choices {
-    let names = [LANGUAGE, LOOK, SPOTLIGHT].into_iter();
+    let counted = prefs[CHOSEN].as_object().into_iter().flatten();
+    let shortcuts = counted
+        .map(|(name, _)| name.as_str())
+        .filter(|name| name.starts_with(SHORTCUT));
+    let names = [LANGUAGE, LOOK, SPOTLIGHT].into_iter().chain(shortcuts);
     Choices {
         choices: names.filter_map(|name| kept_in(prefs, name)).collect(),
     }
@@ -148,6 +177,15 @@ pub fn spotlight_of(choices: &Choices) -> Option<SpotlightFrom> {
         Chosen::Spotlight(from) => from,
         _ => None,
     }
+}
+
+pub fn shortcuts_of(choices: &Choices) -> Shortcuts {
+    let chosen = choices.choices.iter().filter_map(Chosen::of);
+    let keys = chosen.filter_map(|chosen| match chosen {
+        Chosen::Shortcut(shortcut, keys) => Some((shortcut, keys?)),
+        _ => None,
+    });
+    keys.collect()
 }
 
 #[cfg(test)]
@@ -245,6 +283,29 @@ mod tests {
     }
 
     #[test]
+    fn each_shortcut_is_a_choice_of_its_own_for_its_kind_of_keyboard() {
+        let keys = |keys: &[&str]| Some(keys.iter().map(|key| (*key).to_owned()).collect());
+        let chosen = |shortcut: &str, keys| Chosen::Shortcut(shortcut.to_owned(), keys);
+        assert_eq!(shortcuts_of(&load_choices()), Shortcuts::default());
+        chooses(chosen("linux/search", keys(&["ctrl-j"])));
+        chooses(chosen("mac/search", keys(&["cmd-j"])));
+        chooses(chosen("linux/quit", keys(&[])));
+        let held = Shortcuts::from([
+            ("linux/quit".to_owned(), vec![]),
+            ("linux/search".to_owned(), vec!["ctrl-j".to_owned()]),
+            ("mac/search".to_owned(), vec!["cmd-j".to_owned()]),
+        ]);
+        assert_eq!(shortcuts_of(&load_choices()), held);
+        chooses(chosen("linux/search", None));
+        assert!(!shortcuts_of(&load_choices()).contains_key("linux/search"));
+        let mut counted = numbers().into_iter();
+        let counted = counted.find(|(name, _)| name == "shortcut/linux/search");
+        assert_eq!(counted.map(|(_, number)| number), Some(2));
+        let untouched = chosen("linux/help", None);
+        assert_eq!(untouched.after(&load_choices()), None, "as it came");
+    }
+
+    #[test]
     fn what_this_app_does_not_know_is_no_choice_of_its_own() {
         let of = |name: &str, value: &str| {
             Chosen::of(&Choice {
@@ -255,6 +316,7 @@ mod tests {
         };
         assert_eq!(of("text_size", "17"), None);
         assert_eq!(of(LANGUAGE, "17"), None);
+        assert_eq!(of("shortcut/linux/search", "\"ctrl-j\""), None);
         assert_eq!(of(LOOK, "\"paper\""), None);
         assert_eq!(of(LANGUAGE, "ko"), None, "no JSON");
         assert_eq!(of(LANGUAGE, "null"), Some(Chosen::Language(None)));

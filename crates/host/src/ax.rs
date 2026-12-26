@@ -344,7 +344,7 @@ pub struct Door<'a> {
     /// shell's own (`Kept`); `None` for a window that is not the shell's.
     pub keep: &'a dyn Fn(&Window, &App) -> Option<Restore>,
     /// The shell's command chords, `(control name, chord)`, for the audit.
-    pub chords: &'a dyn Fn() -> Vec<(String, String)>,
+    pub chords: &'a dyn Fn(&App) -> Vec<(String, String)>,
     /// Every seated view the inspector reads: its window, program and
     /// tree (`Seats::seated`).
     pub views: &'a dyn Fn(&App) -> Vec<inspect::Seated>,
@@ -635,7 +635,7 @@ async fn answer(
             handle
                 .update(cx, |_, window, cx| {
                     let mut reading = observer.finish(window, cx);
-                    reading.chords = (door.chords)();
+                    reading.chords = (door.chords)(cx);
                     reading.names = screen_names(a11y.tree().as_ref());
                     reading.refused =
                         audit::refused_in(&name, handle, (door.stopped)(cx), |scope| {

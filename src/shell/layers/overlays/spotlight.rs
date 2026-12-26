@@ -129,7 +129,7 @@ fn is_narrower_than_a_pop_out(window: &Window) -> bool {
 
 /// A key a hint names: drawn as its cap, said as its name.
 #[derive(Clone, Copy)]
-pub(in crate::shell) enum Cap {
+enum Cap {
     Enter,
     Escape,
     Tab,
@@ -147,7 +147,7 @@ impl Cap {
         }
     }
 
-    pub(in crate::shell) fn said(self) -> &'static str {
+    fn said(self) -> &'static str {
         match self {
             Self::Enter => "Enter",
             Self::Escape => "Esc",
@@ -364,7 +364,7 @@ impl OverlayLayer {
         let t = Tongue::of(cx);
         if let Some(SpotlightList::Filling(row)) = listed {
             let Line { said, seen } =
-                self.line(0, *row, true, &crate::shell::chords(t), window, cx);
+                self.line(0, *row, true, &crate::shell::chords(t, cx), window, cx);
             return div().relative().child(said).child(seen).into_any_element();
         }
         let view = self.spotlight_view.read(cx);
@@ -419,7 +419,7 @@ impl OverlayLayer {
             }
         };
         let layer = cx.entity().downgrade();
-        let chords = Rc::new(crate::shell::chords(Tongue::of(cx)));
+        let chords = Rc::new(crate::shell::chords(Tongue::of(cx), cx));
         let draws = move |number: u64, window: &mut Window, cx: &mut App| {
             let layer = layer.upgrade()?;
             let layer = layer.read(cx);

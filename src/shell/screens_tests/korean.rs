@@ -135,6 +135,7 @@ fn the_desk_and_what_opens_over_it_speak_korean(cx: &mut TestAppContext) {
         Some(Overlay::Settings(SettingsPage::Appearance)),
         Some(Overlay::Settings(SettingsPage::Notifications)),
         Some(Overlay::Settings(SettingsPage::Spotlight)),
+        Some(Overlay::Settings(SettingsPage::Shortcuts)),
         Some(Overlay::Settings(SettingsPage::Networks)),
         Some(Overlay::Settings(SettingsPage::Updates)),
         Some(Overlay::Settings(SettingsPage::Sessions)),

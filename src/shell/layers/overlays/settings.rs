@@ -20,8 +20,10 @@ use std::rc::Rc;
 mod halo;
 mod networks;
 mod node;
+mod shortcuts;
 mod spotlight;
 mod text_size;
+pub(super) use shortcuts::Listening;
 
 type Pick = Rc<dyn Fn(&mut App)>;
 
@@ -147,6 +149,7 @@ impl OverlayLayer {
             SettingsPage::Appearance => self.appearance_page(&ink, window, cx),
             SettingsPage::Notifications => self.notifications_page(&ink, cx),
             SettingsPage::Spotlight => self.spotlight_page(&ink, cx),
+            SettingsPage::Shortcuts => self.shortcuts_page(&ink, cx),
             SettingsPage::Networks => self.networks_page(&ink, cx),
             #[cfg(not(target_arch = "wasm32"))]
             SettingsPage::Updates => self.updates_page(&ink, cx),
@@ -573,44 +576,6 @@ impl OverlayLayer {
         ]
     }
 
-    pub(super) fn set_launcher_shortcut(&mut self, cx: &mut App) {
-        let typed = self
-            .launcher_shortcut
-            .state
-            .read(cx)
-            .value()
-            .trim()
-            .to_owned();
-        let chord = (!typed.is_empty()).then_some(typed);
-        #[cfg(not(target_arch = "wasm32"))]
-        let refused = chord
-            .as_deref()
-            .and_then(crate::tray::launcher_shortcut_refused);
-        #[cfg(target_arch = "wasm32")]
-        let refused = None;
-        self.launcher_shortcut_refused = refused;
-        let chosen = crate::shell::launcher_shortcut::chosen(chord.as_deref());
-        let changed = self.prefs.read(cx).get().launcher_shortcut != chosen;
-        let taken = changed && self.launcher_shortcut_refused.is_none();
-        if taken {
-            self.prefs
-                .update(cx, |prefs, cx| prefs.set_launcher_shortcut(chosen, cx));
-            self.kept_setting(
-                match chord {
-                    Some(chord) => phrase(
-                        format!("The launcher shortcut is now {chord}."),
-                        format!("런처 단축키를 {chord} 키로 정했습니다."),
-                    ),
-                    None => phrase(
-                        "No key opens the launcher.",
-                        "런처를 여는 단축키를 없앴습니다.",
-                    ),
-                },
-                cx,
-            );
-        }
-    }
-
     fn kept_setting(&self, said: Phrase, cx: &mut App) {
         self.app.toast.update(cx, |toast, cx| toast.done(said, cx));
     }
@@ -679,49 +644,13 @@ impl OverlayLayer {
             }))
     }
 
-    fn launcher_shortcut_field(
-        &self,
-        hint: Words,
-        ink: &Ink,
-        window: &Window,
-        cx: &gpui_kit::App,
-    ) -> gpui_kit::Div {
-        use gpui_kit::*;
-        let t = Tongue::of(cx);
-        let refused =
-            (self.launcher_shortcut_refused.as_ref()).map(|refused| refused.of(t).clone());
-        let input = self.launcher_shortcut.input(
-            "launcher-shortcut",
-            TextField {
-                label: t.says("Launcher shortcut", "런처 단축키"),
-                private: false,
-                hint: Some(hint),
-                error: refused.clone(),
-                size: 13.,
-            },
-            cx,
-        );
-        let focused = self.launcher_shortcut.focused(window, cx);
-        div()
-            .w(px(220.))
-            .max_w_full()
-            .flex()
-            .flex_col()
-            .gap(px(6.))
-            .child(
-                ink::field_box(input, focused, refused.is_some(), 32., ink)
-                    .font_family(super::super::super::theme::FAMILY_MONO),
-            )
-            .children(refused.map(|refused| ink::alert("launcher-shortcut-refused", refused, ink)))
-    }
-
     fn appearance_page(
         &mut self,
         ink: &Ink,
         window: &Window,
         cx: &Context<Self>,
     ) -> Vec<gpui_kit::Div> {
-        use crate::backend::{Appearance, Layout};
+        use crate::backend::Appearance;
         let Some(states) = self.states(cx) else {
             return Vec::new();
         };
@@ -759,7 +688,6 @@ impl OverlayLayer {
             ink,
             cx,
         );
-        let headless = layout == Layout::Headless;
         let layout_hint = crate::shell::layouts::shows(layout.into(), Tongue::of(cx));
         let theme = self.segmented(
             "theme",
@@ -826,29 +754,6 @@ impl OverlayLayer {
         page.push(self.text_size_row(ink, window, cx));
         page.extend(tune);
         page.extend(layout);
-        if headless {
-            let hint = says(
-                "A key combination that opens the launcher, even while another app is in front. Type one, like Ctrl+Alt+Space. Leave it empty for none.",
-                "다른 앱이 앞에 있어도 런처를 여는 키 조합입니다. Ctrl+Alt+Space처럼 입력하세요. 비워 두면 없습니다.",
-            );
-            let field = self.launcher_shortcut_field(hint.clone(), ink, window, cx);
-            page.push(beside(
-                says("Launcher shortcut", "런처 단축키"),
-                hint,
-                field,
-                ink,
-            ));
-            #[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
-            page.push(below(
-                says("Your own key binder", "직접 정하는 단축키"),
-                says(
-                    "Or make a shortcut for this command in your desktop's keyboard settings. While Ducktape is running, the command opens the launcher.",
-                    "또는 데스크톱 키보드 설정에서 이 명령에 단축키를 만드세요. Ducktape가 실행 중이면 이 명령이 런처를 엽니다.",
-                ),
-                launch_command(ink, Tongue::of(cx)),
-                ink,
-            ));
-        }
         page.extend([
             setting(
                 says("Animations", "애니메이션"),
@@ -1448,6 +1353,20 @@ fn shell_word(path: &std::path::Path) -> String {
     }
 }
 
+/// A desktop's own keyboard settings can open the launcher too.
+#[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
+fn key_binder(ink: &Ink, t: Tongue) -> gpui_kit::Div {
+    below(
+        t.says("Your own key binder", "직접 정하는 단축키"),
+        t.says(
+            "Or make a shortcut for this command in your desktop's keyboard settings. While Ducktape is running, the command opens Search.",
+            "또는 데스크톱 키보드 설정에서 이 명령에 단축키를 만드세요. Ducktape가 실행 중이면 이 명령이 검색을 엽니다.",
+        ),
+        launch_command(ink, t),
+        ink,
+    )
+}
+
 #[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
 fn launch_command(ink: &Ink, t: Tongue) -> gpui_kit::Div {
     use gpui_kit::*;
@@ -1473,7 +1392,6 @@ fn launch_command(ink: &Ink, t: Tongue) -> gpui_kit::Div {
         )
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn subheading(text: Words, ink: &Ink) -> gpui_kit::Div {
     use gpui_kit::*;
     let id = SharedString::from(text.clone());
@@ -1524,6 +1442,11 @@ fn pages(t: Tongue, lists_devices: bool) -> Vec<(gpui_kit::SharedString, Words, 
             "settings/spotlight".into(),
             t.says("Spotlight", "Spotlight"),
             SettingsPage::Spotlight,
+        ),
+        (
+            "settings/shortcuts".into(),
+            t.says("Shortcuts", "단축키"),
+            SettingsPage::Shortcuts,
         ),
     ];
     #[cfg(not(target_arch = "wasm32"))]
@@ -2046,44 +1969,6 @@ mod tests {
         );
     }
 
-    #[gpui_kit::test]
-    fn the_launcher_shortcut_field_sets_the_pref_on_enter_and_refuses_a_chord_with_no_key(
-        cx: &mut TestAppContext,
-    ) {
-        let (app, console, _, mut native) = crate::shell::panes_tests::console(cx);
-        let layer = app.windows.read_with(&native, |windows, cx| {
-            let root = windows.root(console, cx);
-            root.read(cx).overlay_layer.clone().expect("its dialogs")
-        });
-        let typed = |text: &str, native: &mut VisualTestContext| {
-            native.update(|window, cx| {
-                layer.update(cx, |layer, cx| {
-                    layer.launcher_shortcut.set(text.to_owned(), window, cx);
-                    layer.set_launcher_shortcut(cx);
-                })
-            });
-            native.run_until_parked();
-        };
-        let chosen = |native: &VisualTestContext| {
-            app.prefs.read_with(native, |prefs, _| {
-                crate::shell::launcher_shortcut::held(prefs.get().launcher_shortcut.as_deref())
-                    .map(str::to_owned)
-            })
-        };
-        let refused = |native: &VisualTestContext| {
-            layer.read_with(native, |layer, _| layer.launcher_shortcut_refused.clone())
-        };
-        typed("Ctrl+Alt+K", &mut native);
-        assert_eq!(chosen(&native).as_deref(), Some("Ctrl+Alt+K"));
-        assert_eq!(refused(&native), None);
-        typed("Ctrl+Alt", &mut native);
-        assert_eq!(chosen(&native).as_deref(), Some("Ctrl+Alt+K"));
-        assert!(refused(&native).is_some(), "a chord with no key was taken");
-        typed("", &mut native);
-        assert_eq!(chosen(&native), None);
-        assert_eq!(refused(&native), None);
-    }
-
     pub(super) fn settings_window(
         app: &crate::shell::entities::Entities,
         page: SettingsPage,
@@ -2103,54 +1988,6 @@ mod tests {
         native.update(|window, _| window.activate_window());
         native.run_until_parked();
         (key, native)
-    }
-
-    #[gpui_kit::test]
-    fn a_shortcut_typed_is_kept_once_its_field_is_left_or_its_window_closed(
-        cx: &mut TestAppContext,
-    ) {
-        use crate::shell::layers::tests::{Seed, frame, open_console};
-        use ducktape_host::locale::Tongue;
-        let mut seed = Seed::boot();
-        seed.prefs.layout = Some(crate::backend::Layout::Headless);
-        seed.prefs.launcher_shortcut = None;
-        let (app, _, _, mut console) = open_console(seed, cx);
-        let (key, mut native) = settings_window(&app, SettingsPage::Appearance, &mut console);
-        let typed = |text: &str, native: &mut VisualTestContext| {
-            let layer = app.windows.read_with(native, |windows, cx| {
-                let panes = windows.root(key, cx).read(cx).panes.clone();
-                panes.read(cx).settings(cx).expect("Settings in its pane")
-            });
-            native.update(|window, cx| {
-                layer.update(cx, |layer, cx| {
-                    layer.launcher_shortcut.wipe(window, cx);
-                    layer.launcher_shortcut.focus(window, cx);
-                })
-            });
-            frame(native);
-            native.simulate_input(text);
-        };
-        let kept = |cx: &VisualTestContext| {
-            app.prefs
-                .read_with(cx, |prefs, _| prefs.get().launcher_shortcut.clone())
-        };
-        let said = |cx: &VisualTestContext| {
-            let toast = app.toast.read_with(cx, |toast, _| toast.passing().clone());
-            toast.of(Tongue::English).to_string()
-        };
-        typed("Ctrl+Alt+K", &mut native);
-        assert_eq!(kept(&native), None, "kept before it was typed out");
-        native.simulate_keystrokes("tab");
-        frame(&mut native);
-        native.run_until_parked();
-        assert_eq!(kept(&native).as_deref(), Some("Ctrl+Alt+K"));
-        assert_eq!(said(&native), "The launcher shortcut is now Ctrl+Alt+K.");
-
-        typed("Ctrl+Alt+J", &mut native);
-        native.update(|window, _| window.remove_window());
-        console.run_until_parked();
-        assert_eq!(kept(&console).as_deref(), Some("Ctrl+Alt+J"));
-        assert_eq!(said(&console), "The launcher shortcut is now Ctrl+Alt+J.");
     }
 
     #[gpui_kit::test]

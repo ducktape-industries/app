@@ -7,7 +7,7 @@ use super::super::entities::{
     self, AccountState, Chain, Entities, KnownState, Overlay, Prefs, Screen, Secret, SessionState,
 };
 use super::super::layouts::DrawnLayout;
-use super::super::{PaneMessage, WindowKey, WindowKind, keys};
+use super::super::{PaneMessage, WindowKey, WindowKind};
 use super::{NETWORK_RAIL, SIDEBAR, WindowRoot};
 use crate::runtime::Roster;
 use crate::runtime::notify::CenterHandle;
@@ -173,7 +173,7 @@ fn told(
         .find(|(_, _, handle)| *handle == window)?;
     let own = windows.own(key)?;
     let on_the_desk = *own.net.screen.read(cx).get() == Screen::Desk;
-    let chords = super::super::chords(ducktape_host::locale::Tongue::of(cx)).into_iter();
+    let chords = super::super::chords(ducktape_host::locale::Tongue::of(cx), cx).into_iter();
     Some(held::Told {
         name,
         launcher: own.kind == WindowKind::Console && !on_the_desk,
@@ -186,7 +186,6 @@ fn told(
 
 fn begun(cx: &mut gpui_kit::App) {
     gpui_kit::init(cx);
-    keys::bind(cx);
     ducktape_host::ax::natives::serve(cx);
 }
 

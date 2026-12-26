@@ -42,6 +42,8 @@ pub struct Prefs {
     pub choices: Choices,
     /// The network's view picked to lay Spotlight out; none for the app's own.
     pub spotlight: Option<backend::SpotlightFrom>,
+    /// The keys the person chose, those for their other devices' keyboards among them.
+    pub shortcuts: backend::Shortcuts,
     pub view_bytes: Option<u64>,
     pub spotlight_recent: backend::SpotlightRecent,
     /// The app asked once whether to open at login, answered either way.
@@ -214,6 +216,7 @@ impl Prefs {
             login_asked: backend::load_login_asked(),
             language: backend::language_of(&choices),
             spotlight: backend::spotlight_of(&choices),
+            shortcuts: backend::shortcuts_of(&choices),
             choices,
             openh264: backend::load_openh264(),
         }
@@ -300,6 +303,20 @@ impl Slice<Prefs> {
         self.choose(Chosen::Spotlight(from), cx);
     }
 
+    /// The keys of each shortcut named, or with none those it came with.
+    pub fn set_shortcuts(
+        &mut self,
+        shortcuts: impl IntoIterator<Item = (String, Option<Vec<String>>)>,
+        cx: &mut Context<Self>,
+    ) {
+        let _timed = timed();
+        let standing = &self.get().choices;
+        let chosen = shortcuts.into_iter();
+        let chosen = chosen.map(|(shortcut, keys)| Chosen::Shortcut(shortcut, keys));
+        let choices = chosen.filter_map(|chosen| chosen.after(standing)).collect();
+        self.take_choices(choices, cx);
+    }
+
     fn choose(&mut self, chosen: Chosen, cx: &mut Context<Self>) {
         if let Some(choice) = chosen.after(&self.get().choices) {
             self.take_choices(vec![choice], cx);
@@ -325,6 +342,8 @@ impl Slice<Prefs> {
                     crate::theme::choose(next.drawn_look(), cx);
                 }
                 Chosen::Spotlight(from) => next.spotlight = from,
+                Chosen::Shortcut(shortcut, Some(keys)) => _ = next.shortcuts.insert(shortcut, keys),
+                Chosen::Shortcut(shortcut, None) => _ = next.shortcuts.remove(&shortcut),
             }
             backend::save_choice(choice);
         }
