@@ -184,6 +184,27 @@ impl ViewTree {
         }
     }
 
+    /// Opens the dialog that the frame to be drawn brings around what `command`, which
+    /// `is_done_before_the_draw`, gives the keys to: they go back to what has them now.
+    pub fn open_before_the_draw(
+        &mut self,
+        command: &wire::WidgetCommand,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let around = self.dialog_around(command);
+        let Some(path) = around.filter(|path| !self.dialogs.contains_key(path)) else {
+            return;
+        };
+        self.keys_leave_what_went(window, cx);
+        let opened = ShownDialog {
+            entry: cx.focus_handle(),
+            opener: window.focused(cx).map(|held| held.downgrade()),
+            entered: true,
+        };
+        self.dialogs.insert(path, opened);
+    }
+
     #[allow(
         clippy::too_many_arguments,
         reason = "one dialog for the overlay and the sheet: each passes its own layer and node"

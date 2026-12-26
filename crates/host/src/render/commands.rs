@@ -85,6 +85,8 @@ pub fn tab(trap: Option<&FocusHandle>, forward: bool, window: &mut Window, cx: &
 /// own root when its focused element vanishes (`WindowRoot::focus_lost`,
 /// shell/layers/root.rs) has them on the root by then. Focus moved to the
 /// opener before the draw compares focus paths is never lost.
+/// Sooner where that frame gives the keys to a dialog it opens in its place
+/// (`ViewTree::open_before_the_draw`), which has this opener for its own.
 pub fn dialog_exit(
     entry: &FocusHandle,
     opener: WeakFocusHandle,
@@ -110,6 +112,11 @@ pub(super) fn given_by(keystroke: &gpui_kit::Keystroke) -> crate::runtime::Gives
         fields: keystroke.key == "enter",
         clipboard: keystroke.key == "v" && secondary(keystroke.modifiers),
     }
+}
+
+fn is_a_named_container(node: &wire::Node) -> bool {
+    let named = |container: &view_wire::ContainerNode| container.id.is_some();
+    matches!(node, wire::Node::Container(container) if named(container))
 }
 
 impl ViewTree {
@@ -205,10 +212,11 @@ impl ViewTree {
         command.validate()?;
         match command {
             C::FocusHandle { handle } => {
-                let focus = self
-                    .view_focus_targets
-                    .get(&handle)
-                    .ok_or_else(|| "focus handle is not mounted".to_string())?
+                if !self.index.has_focus_id(handle) {
+                    return Err("focus handle is not mounted".into());
+                }
+                let focus = (self.view_focus_targets.entry(handle))
+                    .or_insert_with(|| cx.focus_handle())
                     .clone();
                 focus.focus(window, cx);
             }
@@ -258,8 +266,9 @@ impl ViewTree {
     }
 
     /// Whether `command` needs nothing of the draw of the frame it came with, so that frame is drawn
-    /// with it done: a line that comes with the keys has its caret as it comes. A field in a dialog
-    /// that opens with the frame waits, since the dialog keeps what had the keys before it.
+    /// with it done: a line that comes with the keys has its caret as it comes. Keys asked for by
+    /// name or by handle never wait: an ask that did would run after a newer one, of another view
+    /// or of a dialog that opened meanwhile, and take the keys back from it.
     pub fn is_done_before_the_draw(&self, command: &wire::WidgetCommand) -> bool {
         use wire::WidgetCommand as C;
         match command {
@@ -279,24 +288,17 @@ impl ViewTree {
                 }
             }
             C::Focus { target } => {
-                frame::is_a_field(self.tree.find(target)) & !self.opens_with_a_dialog(target)
+                let node = self.tree.find(target);
+                frame::is_a_field(node) || node.is_some_and(is_a_named_container)
             }
-            C::FocusHandle { .. }
-            | C::FocusPrevious
+            C::FocusHandle { handle } => self.index.has_focus_id(*handle),
+            C::FocusPrevious
             | C::FocusNext
             | C::Snap { .. }
             | C::SnapEnd { .. }
             | C::ScrollTo { .. }
             | C::ScrollBy { .. } => false,
         }
-    }
-
-    fn opens_with_a_dialog(&self, target: &[wire::ElementIdWire]) -> bool {
-        let mut around = (1..target.len()).map(|end| &target[..end]);
-        around.any(|path| {
-            let is_a_dialog = self.tree.find(path).is_some_and(heirs::is_a_dialog);
-            is_a_dialog && !self.dialogs.contains_key(path)
-        })
     }
 
     /// Makes the field at `target` that the frame to be drawn brings, for a command that
@@ -322,13 +324,8 @@ impl ViewTree {
     ) -> Result<(), String> {
         use wire::WidgetCommand as C;
         if matches!(command, C::Focus { .. }) {
-            let named = |node: &&wire::Node| {
-                matches!(
-                    node,
-                    wire::Node::Container(view_wire::ContainerNode { id: Some(_), .. })
-                )
-            };
-            let kind = (self.tree.find(target).filter(named)).map(std::mem::discriminant);
+            let named = (self.tree.find(target)).filter(|node| is_a_named_container(node));
+            let kind = named.map(std::mem::discriminant);
             if let Some(kind) = kind {
                 let (_, handle) = self
                     .focus_targets

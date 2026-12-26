@@ -8,6 +8,8 @@ mod going_on;
 
 mod keyboard;
 
+mod keys_in_order;
+
 use super::tests::wait_for_seat;
 use super::*;
 use gpui_kit::{
@@ -1670,18 +1672,24 @@ fn a_command_given_out_of_sight_runs_against_the_tree_it_names(cx: &mut TestAppC
     draw_now(&mut native);
     subscribe_props(&seat, &native);
     hidden(&seat, true, &mut native);
-    {
-        let mounted = mounted_of(&seat, &native);
-        let mut locked = mounted.lock().unwrap();
-        let Slot::Ready(view) = &mut locked.slot else {
-            panic!("seated")
-        };
+    seat.update(&mut native, |seat, cx| seat.set_keys_free(true, cx));
+    let mounted = mounted_of(&seat, &native);
+    if let Slot::Ready(view) = &mut lock(&mounted).slot {
         let target = vec![wire::ElementIdWire::Name("two".into())];
         (view.widget_commands).push((7, wire::WidgetCommand::Focus { target }));
     }
     nudge(&seat, on_network("one"), &mut native);
-    let taken = seat.read_with(&native, |seat, _| seat.revision);
-    assert_eq!(taken, frame_rev_of(&seat, &native));
+    let locked = lock(&mounted);
+    let Slot::Ready(view) = &locked.slot else {
+        panic!("seated")
+    };
+    let is_done = |event: &wire::Event| {
+        let wire::Event::Response { id: 7, result, .. } = event else {
+            return false;
+        };
+        result.is_ok()
+    };
+    assert!(view.ticked_with.iter().flatten().any(is_done));
 }
 
 /// A loader that panics holding a seat's lock poisons it. The window

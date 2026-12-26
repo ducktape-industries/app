@@ -107,7 +107,7 @@ fn a_dialog_takes_no_keys_without_the_grant(cx: &mut gpui_kit::TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_field_of_a_dialog_that_opens_is_given_the_keys_once_the_dialog_is_drawn(
+fn a_field_of_a_dialog_that_opens_has_the_keys_in_the_draw_that_brings_it(
     cx: &mut gpui_kit::TestAppContext,
 ) {
     cx.update(gpui_kit::init);
@@ -134,22 +134,24 @@ fn a_field_of_a_dialog_that_opens_is_given_the_keys_once_the_dialog_is_drawn(
         target: target.clone(),
     };
     let (search, name) = (field("base"), field("sheet"));
+    let gives = |tree: &mut ViewTree, target, window: &mut Window, cx: &mut Context<ViewTree>| {
+        assert!(tree.is_done_before_the_draw(&focus(target)));
+        tree.mount_before_the_draw(target, window, cx);
+        tree.open_before_the_draw(&focus(target), window, cx);
+        tree.execute_widget_command(focus(target), window, cx)
+            .unwrap();
+    };
     native.update(|window, cx| {
         tree.update(cx, |tree, cx| {
-            assert!(tree.is_done_before_the_draw(&focus(&search)));
-            tree.execute_widget_command(focus(&search), window, cx)
-                .unwrap();
+            gives(tree, &search, window, cx);
             tree.replace(shows(true), &[], cx);
-            assert!(!tree.is_done_before_the_draw(&focus(&name)));
+            gives(tree, &name, window, cx);
         })
     });
     native.update(crate::render::draw_frame);
     native.run_until_parked();
     native.update(|window, cx| {
         tree.update(cx, |tree, cx| {
-            assert!(tree.is_done_before_the_draw(&focus(&name)));
-            tree.execute_widget_command(focus(&name), window, cx)
-                .unwrap();
             assert!(tree.target_focused(&name, window, cx));
             tree.replace(shows(false), &[], cx);
         })

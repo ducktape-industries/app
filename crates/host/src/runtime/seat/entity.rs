@@ -42,7 +42,7 @@ use super::way::{Until, Way};
 use super::*;
 use futures::FutureExt as _;
 use futures::future::LocalBoxFuture;
-use gpui_kit::{AnyWindowHandle, App, Context, Entity, EventEmitter, Subscription};
+use gpui_kit::{AnyWindowHandle, App, Context, Entity, EventEmitter, FocusHandle, Subscription};
 
 const NOT_CONNECTED: Both<&str> = Both::new(
     "The node is not connected.",
@@ -269,6 +269,10 @@ pub struct Seat {
     /// Every focus-moving widget command is judged by it as it runs, and
     /// the tree mirrors it for a dialog's auto-focus (`keys_grant`).
     keys_free: bool,
+    /// What the keys have to be in for a view here to move them, where that is what frees them (the
+    /// sidebar's). Its layer hears that they came or went only as the window is drawn, so a command,
+    /// which may run before that, asks this itself.
+    keys_home: Option<FocusHandle>,
     row_ends: Option<crate::render::RowEnds>,
     bar: Option<crate::render::Bar>,
     /// `MIN_WINDOW_WIDTH` of the seated view; the pane lays out from it.
@@ -415,6 +419,7 @@ impl Seat {
             props: None,
             key: None,
             keys_free: false,
+            keys_home: None,
             row_ends: None,
             bar: None,
             min_width: 0.,
@@ -1026,6 +1031,7 @@ impl Seat {
             props: self.props.clone(),
             key: self.key.clone(),
             keys_free: self.keys_free,
+            keys_home: self.keys_home.clone(),
             text_size: self.placed.text_size,
             web_covered: !self.web_in_sight(),
         }
@@ -1146,8 +1152,20 @@ impl Seat {
     /// keys (see `keys_free`); the tree hears it too, and draws only where a
     /// dialog of it takes them.
     pub fn set_keys_free(&mut self, keys_free: bool, cx: &mut Context<Self>) {
+        self.set_keys_free_in(None, keys_free, cx);
+    }
+
+    /// As `set_keys_free`, for a view that may move the keys while they are in `home`, which they
+    /// were as the window was last drawn if `keys_free`.
+    pub fn set_keys_free_in(
+        &mut self,
+        home: Option<FocusHandle>,
+        keys_free: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.frames.set_keys_free_in(&home, keys_free, cx);
         self.keys_free = keys_free;
-        self.frames.set_keys_free(keys_free, cx);
+        self.keys_home = home;
         if let Some(tree) = &self.tree {
             tree.update(cx, |tree, cx| tree.set_keys_grant(keys_free, cx));
         }
@@ -2645,12 +2663,14 @@ impl Seat {
             return 0;
         }
         let done = window.update(cx, |_, window, cx| {
+            let may_move_the_keys = self.may_move_the_keys(window, cx);
             view.execute_first_widget_commands(ready, |command| {
-                self.lets_move_the_keys(&command)?;
+                lets_move_the_keys(&command, may_move_the_keys)?;
                 tree.update(cx, |tree, cx| {
                     if let Some(target) = View::command_target(&command) {
                         tree.mount_before_the_draw(target, window, cx);
                     }
+                    tree.open_before_the_draw(&command, window, cx);
                     tree.execute_widget_command(command, window, cx)
                 })
             });
@@ -2658,12 +2678,13 @@ impl Seat {
         done.map_or(0, |()| ready)
     }
 
-    /// Judged as a command runs, not as it was asked: one the view held back answers to the desk as
-    /// it is now.
-    fn lets_move_the_keys(&self, command: &wire::WidgetCommand) -> Result<(), String> {
-        match View::moves_keys(command) && !self.keys_free {
-            true => Err("view is not focused".into()),
-            false => Ok(()),
+    /// Asked as commands run, not as they were asked: those the view held back answer to the desk as
+    /// it is now. Asked once for all that run together, since the first may give the keys to what is
+    /// drawn only after them.
+    fn may_move_the_keys(&self, window: &gpui_kit::Window, cx: &App) -> bool {
+        match &self.keys_home {
+            Some(home) => home.contains_focused(window, cx),
+            None => self.keys_free,
         }
     }
 
@@ -2697,8 +2718,9 @@ impl Seat {
                         let Some(tree) = &this.tree else {
                             return;
                         };
+                        let may_move_the_keys = this.may_move_the_keys(window, cx);
                         view.execute_widget_commands(|command| {
-                            this.lets_move_the_keys(&command)?;
+                            lets_move_the_keys(&command, may_move_the_keys)?;
                             tree.update(cx, |tree, cx| {
                                 tree.execute_widget_command(command, window, cx)
                             })
@@ -2711,6 +2733,13 @@ impl Seat {
                 });
             });
         });
+    }
+}
+
+fn lets_move_the_keys(command: &wire::WidgetCommand, may: bool) -> Result<(), String> {
+    match View::moves_keys(command) && !may {
+        true => Err("view is not focused".into()),
+        false => Ok(()),
     }
 }
 

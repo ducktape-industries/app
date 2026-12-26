@@ -5,7 +5,7 @@ use gpui_kit::component::input::InputState;
 use gpui_kit::{ClipboardItem, KeyDownEvent, Keystroke, Pixels, Point};
 use view_wire::keyboard::{Key, Named};
 
-fn line(name: &str, value: &str, on_change: u32) -> wire::Node {
+pub(super) fn line(name: &str, value: &str, on_change: u32) -> wire::Node {
     wire::Node::Field {
         options: Box::new(wire::InputOptions {
             label: name.into(),
@@ -38,7 +38,7 @@ fn line(name: &str, value: &str, on_change: u32) -> wire::Node {
     }
 }
 
-fn button() -> wire::Node {
+pub(super) fn button() -> wire::Node {
     wire::Node::Container(view_wire::ContainerNode {
         id: Some(wire::ElementIdWire::Name("opens".into())),
         style: crate::render::test_style(div().w(px(200.)).h(px(24.)).style().clone()),
@@ -51,7 +51,7 @@ fn button() -> wire::Node {
     })
 }
 
-fn page(children: Vec<wire::Node>) -> wire::Frame {
+pub(super) fn page(children: Vec<wire::Node>) -> wire::Frame {
     wire::Frame {
         root: Some(wire::Node::Container(view_wire::ContainerNode {
             id: Some(wire::ElementIdWire::Name("page".into())),
@@ -67,7 +67,7 @@ fn two_lines(new: &str) -> wire::Frame {
     page(vec![line("old", "", 11), line("new", new, 12), button()])
 }
 
-fn focus_on(name: &'static str) -> wire::WidgetCommand {
+pub(super) fn focus_on(name: &'static str) -> wire::WidgetCommand {
     wire::WidgetCommand::Focus {
         target: ["page", name]
             .map(|name| wire::ElementIdWire::Name(name.into()))
@@ -126,7 +126,7 @@ fn moves_the_focus_to(name: &'static str, seat: &Entity<Seat>, native: &VisualTe
     commands(focus_on(name), seat, native)
 }
 
-fn two_frames(native: &mut VisualTestContext) {
+pub(super) fn two_frames(native: &mut VisualTestContext) {
     for _ in 0..2 {
         next_frame(native);
         draw_now(native);

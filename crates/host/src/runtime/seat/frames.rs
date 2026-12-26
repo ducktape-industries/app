@@ -6,7 +6,7 @@ use super::{Seat, Settled, Until};
 use crate::runtime::{AuthoredPath, Intent, Network, Props, Turn};
 use crate::session::TextSize;
 use futures::future::LocalBoxFuture;
-use gpui_kit::{AnyWindowHandle, App, AppContext as _, Context, Entity, Subscription};
+use gpui_kit::{AnyWindowHandle, App, AppContext as _, Context, Entity, FocusHandle, Subscription};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -60,6 +60,7 @@ pub(super) struct Parent {
     pub(super) props: Option<Props>,
     pub(super) key: Option<Vec<u8>>,
     pub(super) keys_free: bool,
+    pub(super) keys_home: Option<FocusHandle>,
     pub(super) text_size: Option<TextSize>,
     pub(super) web_covered: bool,
 }
@@ -360,11 +361,15 @@ impl Frames {
         }
     }
 
-    pub(super) fn set_keys_free(&self, keys_free: bool, cx: &mut App) {
+    pub(super) fn set_keys_free_in(
+        &self,
+        home: &Option<FocusHandle>,
+        keys_free: bool,
+        cx: &mut App,
+    ) {
         for frame in self.seated.values() {
-            frame
-                .seat
-                .update(cx, |seat, cx| seat.set_keys_free(keys_free, cx));
+            let home = home.clone();
+            (frame.seat).update(cx, |seat, cx| seat.set_keys_free_in(home, keys_free, cx));
         }
     }
 
@@ -533,13 +538,14 @@ fn seat(
     let opener = parent.opener.clone();
     let nesting = parent.nesting.child(parent.program, wanted.body);
     let (props, keys_free) = (parent.props.clone(), parent.keys_free);
+    let keys_home = parent.keys_home.clone();
     let key = parent.key.clone();
     let text_size = parent.text_size;
     let web_covered = parent.web_covered;
     let framing = wanted.framing();
     seat.update(cx, |seat, cx| {
         seat.sit_in_a_frame(opener, nesting);
-        seat.set_keys_free(keys_free, cx);
+        seat.set_keys_free_in(keys_home, keys_free, cx);
         seat.set_text_size(text_size, cx);
         seat.set_web_covered(web_covered, cx);
         seat.set_framed(framing, cx);

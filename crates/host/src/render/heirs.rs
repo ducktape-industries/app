@@ -277,6 +277,24 @@ impl ViewTree {
         itself.next().map(|(_, stand, _)| stand)
     }
 
+    /// The dialog that takes and gives back the keys around what `command` gives them to: none in one
+    /// that another dialog is open in.
+    pub(super) fn dialog_around(&self, command: &wire::WidgetCommand) -> Option<AuthoredPath> {
+        use wire::WidgetCommand as C;
+        let held = match command {
+            C::FocusHandle { handle } => Held::View(*handle),
+            C::Focus { target } => match frame::is_a_field(self.tree.find(target)) {
+                true => Held::Field(target.to_vec()),
+                false => Held::Path(target.to_vec()),
+            },
+            _ => return None,
+        };
+        let path = self.stands_now(&held)?.dialog?;
+        let dialog = self.tree.find(&path)?;
+        let inside = dialog.children().get(dialog_inside(dialog)?)?;
+        (!has_named_overlay(inside)).then_some(path)
+    }
+
     pub(super) fn names_heirs(
         &mut self,
         before: &wire::Held,
@@ -334,9 +352,18 @@ impl ViewTree {
         });
     }
 
+    /// Moves the keys on from what went with the newest frame: from a dialog to its opener, from
+    /// anything else to its heir.
+    pub(super) fn keys_leave_what_went(&mut self, window: &mut Window, cx: &mut App) {
+        if let Some((entry, opener)) = self.opener.take() {
+            super::commands::dialog_exit(&entry, opener, window, cx);
+        }
+        self.heir_takes_the_keys(window, cx);
+    }
+
     /// A field takes the keys from what went only after a key was pressed: under a pointer or a
     /// finger its caret and its keyboard come up where nobody asked for them.
-    pub(super) fn heir_takes_the_keys(&mut self, window: &mut Window, cx: &mut App) {
+    fn heir_takes_the_keys(&mut self, window: &mut Window, cx: &mut App) {
         let heirs = std::mem::take(&mut self.heirs);
         let Some(heir) = heirs.iter().find(|heir| heir.lost.is_focused(window)) else {
             return;

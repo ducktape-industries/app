@@ -590,10 +590,7 @@ impl ViewTree {
         self.find_the_foot(now, cx);
         self.tell_title_row(cx);
         self.frames_drawing(cx);
-        if let Some((entry, opener)) = self.opener.take() {
-            super::commands::dialog_exit(&entry, opener, window, cx);
-        }
-        self.heir_takes_the_keys(window, cx);
+        self.keys_leave_what_went(window, cx);
         self.a_page_beside_holds_no_keys(window, cx);
         self.a_dialog_keeps_the_keys(window, cx);
     }
