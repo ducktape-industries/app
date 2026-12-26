@@ -1296,11 +1296,42 @@ fn a_views_own_cursor_command_grants_it_no_activation(cx: &mut TestAppContext) {
     );
 }
 
-/// A program that leaves the roster gives up its seat: the pane shows the
-/// "no view" standin, not its frozen tree: the retire itself wakes the
-/// seat, since no clock redraws the window.
+/// What a pane is told of the app moves its open view at once: nothing else
+/// wakes a view that waits for no news.
 #[gpui_kit::test]
-fn a_retired_program_shows_no_view(cx: &mut TestAppContext) {
+fn a_view_at_rest_hears_a_language_chosen_and_a_text_size(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
+    const PROGRAM: &str = "told-at-rest-test";
+    crate::runtime::seat_for_test(&network, PROGRAM, 320);
+    let (seat, _, mut native) = open(&network, cx, PROGRAM, false);
+    let told = |native: &VisualTestContext| {
+        let mounted = mounted_of(&seat, native);
+        let locked = lock(&mounted);
+        let Slot::Ready(view) = &locked.slot else {
+            panic!("not seated");
+        };
+        (view.tongue(), view.viewport_sent.unwrap())
+    };
+    let at_first = told(&native);
+    assert_eq!(at_first, (Tongue::English, (400., 300.)));
+    native.update(|_, cx| crate::locale::choose(Some("ko"), cx));
+    native.run_until_parked();
+    assert_eq!(told(&native), (Tongue::Korean, (400., 300.)));
+    let twice = crate::session::TextSize::of_points(Some(34));
+    native.update(|_, cx| cx.set_global(twice));
+    native.run_until_parked();
+    let (_, (width, _)) = told(&native);
+    assert!(
+        width < 400.,
+        "laid out {width} wide in letters twice as large"
+    );
+}
+
+/// A pane with no view says why: its program ships none, or left the
+/// roster. The pane shows that, not its frozen tree: the retire itself
+/// wakes the seat, since no clock redraws the window.
+#[gpui_kit::test]
+fn a_pane_with_no_view_says_whether_its_program_runs_without_one(cx: &mut TestAppContext) {
     let network = crate::runtime::Network::new();
     const PROGRAM: &str = "retired-test";
     crate::runtime::seat_for_test(&network, PROGRAM, 320);
@@ -1308,14 +1339,18 @@ fn a_retired_program_shows_no_view(cx: &mut TestAppContext) {
     assert!(seat.read_with(&native, |s, _| s.tree().is_some() && s.standin().is_none()));
     mounted_of(&seat, &native).lock().unwrap().retire();
     native.run_until_parked();
-    let words = seat.read_with(&native, |s, _| {
-        s.standin()
-            .map(|s| s.words.of(ducktape_locale::Tongue::English).clone())
-    });
-    assert!(
-        words.as_deref().is_some_and(|w| w.contains("has no")),
-        "the retired seat still shows its tree: {words:?}"
-    );
+    let words = |native: &VisualTestContext| {
+        let standin = seat.read_with(native, |s, _| s.standin().cloned());
+        let words = standin.expect("the seat still shows its tree").words;
+        words.of(Tongue::English).to_string()
+    };
+    let gone = "This network no longer runs Retired-test.";
+    assert_eq!(words(&native), gone);
+    network.faces.wear_for_test(PROGRAM, None);
+    mounted_of(&seat, &native).lock().unwrap().retire();
+    native.run_until_parked();
+    let unseen = "Retired-test works in the background and has no screen.";
+    assert_eq!(words(&native), unseen);
 }
 
 /// A load that panics fails as any failed load does: the pane names the
@@ -1665,9 +1700,11 @@ fn a_poisoned_seat_still_draws(cx: &mut TestAppContext) {
         s.standin()
             .map(|s| s.words.of(ducktape_locale::Tongue::English).clone())
     });
-    assert!(
-        words.as_deref().is_some_and(|w| w.contains("has no")),
-        "the poisoned seat drew nothing new: {words:?}"
+    let gone = "This network no longer runs Poisoned-seat-test.";
+    assert_eq!(
+        words.as_deref(),
+        Some(gone),
+        "the poisoned seat drew nothing new"
     );
 }
 

@@ -611,7 +611,10 @@ status item says meanwhile whether the network in front is reached.
 
 The reader's languages are one global, `ducktape_host::locale::Languages`,
 which only `locale::choose` sets: the language chosen in Settings, else the
-OS's. The app's own words are typed in `crates/locale`. A label, a notice or a
+OS's. A view is told them, as it is told the look and the size of its room, by
+its seat's turn alone, so each global a turn reads for its view wakes the seat
+as it moves (`Seat::on`), else a view at rest keeps the old one. The app's own
+words are typed in `crates/locale`. A label, a notice or a
 sheet takes `Words`, and `t.says(english, korean)` makes them, so words in one
 language do not compile. `Words::as_is` marks text that is no word of the
 app's: a name, a number, an answer someone else wrote. A state, an error or a

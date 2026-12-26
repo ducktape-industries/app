@@ -1,6 +1,7 @@
 //! What no type here holds, read out of the sources: gpui's own calls draw and name an element with any `&str`,
 //! `as_is` and `io::Error::other` take any text, and a page's script answers Rust with any string. None gives a
-//! sentence in one language, and an error's own words are never the whole of what a reader gets.
+//! sentence in one language, and an error's own words are never the whole of what a reader gets. Nor do words hold
+//! `··`: the app's face has no room beside that dot, so several are drawn as one bar.
 
 use std::path::Path;
 
@@ -125,6 +126,13 @@ fn scripted(source: &str) -> Vec<&str> {
         .collect()
 }
 
+fn run_together(source: &str) -> Vec<&str> {
+    let code = shipped(source)
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("//"));
+    code.filter(|line| line.contains("··")).collect()
+}
+
 fn found_in(roots: &[&str], kind: &str, bare: fn(&str) -> Vec<&str>) -> Vec<String> {
     let mut folders: Vec<_> = roots
         .iter()
@@ -222,6 +230,14 @@ fn no_error_is_all_a_reader_gets() {
     let said = "phrase(format!(\"It failed: {error}\"), format!(\"실패했습니다: {error}\"))";
     assert!(lifted(said).is_empty());
     let found = found_in(&SPEAKERS, "rs", lifted);
+    assert!(found.is_empty(), "{found:#?}");
+}
+
+#[test]
+fn no_words_hold_dots_that_are_drawn_as_one_bar() {
+    assert_eq!(run_together("\"··· opens it.\""), ["\"··· opens it.\""]);
+    assert!(run_together("/// Its `···` opens it.\n\"⋯ opens it · here.\"").is_empty());
+    let found = found_in(&SPEAKERS, "rs", run_together);
     assert!(found.is_empty(), "{found:#?}");
 }
 

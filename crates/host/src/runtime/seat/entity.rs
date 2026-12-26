@@ -1,7 +1,10 @@
 //! One pane's view, stepped off the draw path: every wake (a reply, a
-//! clock item, a `ViewTree` event, moved props, the theme, a load landing,
-//! a busy frame) ends in one `turn`, never in a draw. What the pane draws
-//! is read off the seat: its `ViewTree`, or the `Standin` to show instead.
+//! clock item, a `ViewTree` event, moved props, the theme, the reader's
+//! languages, the text size, a load landing, a busy frame) ends in one
+//! `turn`, never in a draw. What the pane draws is read off the seat: its
+//! `ViewTree`, or the `Standin` to show instead. A turn is all that tells
+//! the view what the app holds, so whatever it tells wakes the seat as it
+//! moves: a view at rest hears of it no other way.
 //!
 //! One tick per draw: a turn whose tick gave the tree something to draw (a
 //! new tree, or a moved editor document) dirties the tree and holds the
@@ -31,6 +34,7 @@ use ducktape_locale::{Both, Phrase, Tongue, phrase};
 #[cfg(any(test, feature = "test-support"))]
 mod test_support;
 
+use super::super::faces::Face;
 use super::super::left::Close;
 use super::notice::Notice;
 use super::standin::Standin;
@@ -322,6 +326,21 @@ pub struct Placed {
     pub before: bool,
 }
 
+fn why_no_view(network: &crate::runtime::Network, program: &str) -> Phrase {
+    let runs_without_one = network.faces.of(program) == Some(Face::NoView);
+    let name = crate::runtime::name_as_read(program);
+    match runs_without_one {
+        true => phrase(
+            format!("{name} works in the background and has no screen."),
+            format!("{name}은(는) 화면 없이 뒤에서 돌아가는 프로그램입니다."),
+        ),
+        false => phrase(
+            format!("This network no longer runs {name}."),
+            format!("이 네트워크는 이제 {name}을(를) 돌리지 않습니다."),
+        ),
+    }
+}
+
 impl Seat {
     /// The seat on `network` of the pane with this layout `instance`, which
     /// is its key in the network's registry: a link's route waits for it by
@@ -333,6 +352,8 @@ impl Seat {
         cx: &mut Context<Self>,
     ) -> Self {
         let theme = cx.observe_global::<gpui_kit::component::Theme>(|this, cx| this.turn(cx));
+        let languages = cx.observe_global::<crate::locale::Languages>(|this, cx| this.turn(cx));
+        let text_size = cx.observe_global::<crate::session::TextSize>(|this, cx| this.turn(cx));
         let phase = cx.observe_global::<Backgrounded>(|this, cx| {
             this.tell_the_view_whether_it_is_on_screen(cx);
             this.turn(cx);
@@ -402,7 +423,7 @@ impl Seat {
             clock: None,
             turns_again: false,
             animation_frame: Default::default(),
-            _observers: vec![theme, phase],
+            _observers: vec![theme, languages, text_size, phase],
             frames: Default::default(),
             visits: Default::default(),
             opener: None,
@@ -1679,9 +1700,10 @@ impl Seat {
     }
 
     /// Every wake ends here: a reply, a clock item, a `ViewTree` event,
-    /// moved props, the theme, a load landing, a busy frame, the AX door
-    /// before a read (`Seats::settle`). Never a draw, never a window
-    /// callback (those go through `wake`). While a tick that changed what
+    /// moved props, the theme, the reader's languages, the text size, a
+    /// load landing, a busy frame, the AX door before a read
+    /// (`Seats::settle`). Never a draw, never a window callback (those go
+    /// through `wake`). While a tick that changed what
     /// the tree draws waits for its draw, the turn waits too (`Drawn` runs
     /// it): one tick per draw, as when the view ticked on the draw path. A
     /// window nobody is at may not be drawn until someone is: what a person
@@ -1736,15 +1758,7 @@ impl Seat {
             Slot::Ready(view) => view,
             Slot::Empty => {
                 drop(locked);
-                let program = super::super::named(program);
-                let words = phrase(
-                    format!(
-                        "This network has no {program} view. An admin can activate a deployment that ships one."
-                    ),
-                    format!(
-                        "이 네트워크에는 {program} 화면이 없습니다. 관리자가 화면이 든 배포를 켜면 나타납니다."
-                    ),
-                );
+                let words = why_no_view(&self.network, program);
                 return self.show_standin(words.into(), cx);
             }
             Slot::Failed(failure) => {

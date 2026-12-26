@@ -364,10 +364,10 @@ fn chrome_words(layout: DrawnLayout, t: Tongue) -> ChromeWords {
          다른 타일 위에 놓으면 순서가 바뀌며, 그 아래에 네트워크 추가…와 네트워크 관리…가 있습니다.",
     );
     let desk_buttons = t.says(
-        "In a title bar, ··· copies the window's link, opens another window of the \
+        "In a title bar, ⋯ copies the window's link, opens another window of the \
          same program, shows the window alone, or moves it out into one of its own \
          (its arrow brings it back), and × closes it.",
-        "제목 막대의 ···에서는 창의 링크를 복사하고, 같은 프로그램의 창을 하나 더 열고, 그 창만 \
+        "제목 막대의 ⋯에서는 창의 링크를 복사하고, 같은 프로그램의 창을 하나 더 열고, 그 창만 \
          보거나 창을 따로 떼어 냅니다(떼어 낸 창의 화살표로 되돌립니다). ×는 창을 닫습니다.",
     );
     let column = t.says(
@@ -437,8 +437,8 @@ mod tests {
         assert!(headless.line.contains(sidebar.line.as_str()));
         assert!(headless.line.contains("Open Ducktape"));
         assert_eq!(headless.names_in, None);
-        assert!(!headless.buttons.contains("···"));
-        assert!(bar.buttons.contains("··· copies the window's link"));
+        assert!(!headless.buttons.contains('⋯'));
+        assert!(bar.buttons.contains("⋯ copies the window's link"));
         assert!(!bar.line.contains("network's name"));
         assert!(!sidebar.line.contains("to switch networks;"));
         assert!(bar.line.contains("Manage networks…"));
