@@ -6,7 +6,7 @@ use super::super::WindowKey;
 use super::super::entities::{
     Derived, Entities, Observed, Session, Toast, ToastDrawn, WindowEntities,
 };
-use super::super::ink::{Ink, Kind, Press, button, sans, tall};
+use super::super::ink::{Ink, Kind, Press, button, copy_button, sans, tall};
 use super::super::status_bar::pulse;
 use super::{TITLE, WindowRoot};
 use ducktape_host::locale::{Tongue, Words};
@@ -163,6 +163,14 @@ impl Standing {
         });
         let failed = (!standing.is_empty()).then(|| {
             let standing = standing.of(t).clone();
+            let copy = copy_button(
+                "toast-copy",
+                t.says("Copy", "복사"),
+                standing.to_string(),
+                &ink,
+            )
+            .named(t.says("Copy this notice", "이 알림 복사"));
+            let of_this_notice = SharedString::from(standing.to_string());
             crate::a11y::live(
                 row("toast"),
                 Role::Status,
@@ -170,6 +178,7 @@ impl Standing {
                 standing.clone(),
             )
             .child(text(standing))
+            .child(div().id(of_this_notice).flex_none().child(copy))
             .child(button(
                 "toast-dismiss",
                 t.says("Dismiss", "닫기"),

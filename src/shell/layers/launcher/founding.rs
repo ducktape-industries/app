@@ -697,7 +697,14 @@ impl LauncherLayer {
                         false,
                         &ink,
                     );
-                    div().flex().child(open).into_any_element()
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(16.))
+                        .child(open)
+                        .children(copy_page_link(input, t, &ink))
+                        .into_any_element()
                 });
                 let led_to = opens | matches!(input.kind, InputKind::Secret);
                 let another = led_to.then(|| {
@@ -850,17 +857,26 @@ impl LauncherLayer {
     }
 
     fn way_told(&self, input: &Input, cx: &App, ink: &Ink) -> AnyElement {
+        let t = Tongue::of(cx);
         let caption = Words::as_is(input.caption.clone());
         let told = note("founding-way-caption", caption, ink.muted);
         let opens = matches!(input.kind, InputKind::Open { .. });
         let again = opens.then(|| {
             ink::link_running(
                 "founding-open-again",
-                Tongue::of(cx).says("Open the page again", "페이지 다시 열기"),
+                t.says("Open the page again", "페이지 다시 열기"),
                 self.on_founding(Founding::open_page),
                 true,
                 ink,
             )
+        });
+        let links = again.map(|again| {
+            div()
+                .flex()
+                .flex_none()
+                .gap(px(16.))
+                .children(copy_page_link(input, t, ink))
+                .child(again)
         });
         div()
             .flex()
@@ -869,7 +885,7 @@ impl LauncherLayer {
             .justify_between()
             .gap_x(px(12.))
             .child(told)
-            .children(again)
+            .children(links)
             .into_any_element()
     }
 
@@ -1090,6 +1106,21 @@ fn told(attached: &Attached, ink: &Ink) -> Vec<AnyElement> {
             alert("founding-step-result", result, ink)
         })
         .collect()
+}
+
+/// For a person signed in to that service in another browser than the one the page opened in.
+fn copy_page_link(input: &Input, t: Tongue, ink: &Ink) -> Option<CopyButton> {
+    let InputKind::Open { url, .. } = &input.kind else {
+        return None;
+    };
+    let copy = copy_button(
+        "founding-copy-link",
+        t.says("Copy link", "링크 복사"),
+        url.clone(),
+        ink,
+    );
+    let name = t.says("Copy link to the sign-in page", "로그인 페이지 링크 복사");
+    Some(copy.named(name).among_links())
 }
 
 fn terms(ways: &Choosing, ink: &Ink) -> Vec<AnyElement> {
@@ -1476,6 +1507,34 @@ mod tests {
         assert!(named(&shown, "Open the page again"), "{shown:?}");
         assert!(!named(&shown, "Open the sign-in page"), "{shown:?}");
         assert!(!named(&shown, "Choose another way"), "{shown:?}");
+    }
+
+    #[gpui_kit::test]
+    fn the_link_of_a_sign_in_page_is_copied_beside_opening_it(cx: &mut TestAppContext) {
+        const URL: &str = "https://example.com/authorize?state=4f2a";
+        let (app, _, _, mut native) = open_console(founding(), cx);
+        let page = || {
+            let page = InputKind::Open {
+                url: URL.into(),
+                back: "http://localhost:1455/auth/callback".into(),
+            };
+            input("Claude", "Sign in there", page)
+        };
+        let mut taken_up_again = pond();
+        taken_up_again.accept(heard(1, page()));
+        let mut led = pond();
+        led.accept(heard(1, choices("Which AI?", &["Claude"], None)));
+        led.choosing[0].sent = Some("Claude".into());
+        led.accept(heard(2, page()));
+        for attached in [taken_up_again, led] {
+            show(Stage::Attached(attached), &app, &mut native);
+            native.write_to_clipboard(gpui_kit::ClipboardItem::new_string("before".into()));
+            press("Copy link to the sign-in page", &mut native);
+            let copied = native.read_from_clipboard().and_then(|item| item.text());
+            assert_eq!(copied.as_deref(), Some(URL));
+            let shown = native.update(|window, _| window.drawn_as("done-for-a-moment").count());
+            assert_eq!(shown, 1, "nothing shows that it was copied");
+        }
     }
 
     #[gpui_kit::test]

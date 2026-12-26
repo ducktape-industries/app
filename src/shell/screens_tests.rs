@@ -892,6 +892,26 @@ fn a_press_on_a_nodes_address_copies_it_and_shows_that_it_did(cx: &mut TestAppCo
     assert_eq!(copied(&mut native).as_deref(), Some(URL));
 }
 
+#[gpui_kit::test]
+fn a_failure_is_copied_whole_from_its_notice(cx: &mut TestAppContext) {
+    use super::layers::tests::{press, toast};
+    const SAID: &str = "Ducktape couldn't restart itself: Operation not permitted (os error 1).";
+    let (view, mut native) = open(seeds::desk(), cx);
+    activate(&mut native);
+    let app = entities(&view, &mut native);
+    let shown = |native: &mut VisualTestContext| {
+        native.update(draw);
+        native.update(|window, _| window.drawn_as("done-for-a-moment").count())
+    };
+    toast(&app, SAID, &mut native);
+    assert_eq!(shown(&mut native), 0);
+    press("Copy this notice", &mut native);
+    assert_eq!(copied(&mut native).as_deref(), Some(SAID));
+    assert_eq!(shown(&mut native), 1, "nothing shows that it was copied");
+    toast(&app, "Not saved", &mut native);
+    assert_eq!(shown(&mut native), 0, "the next failure reads as copied");
+}
+
 fn node_status() -> crate::backend::NodeStatus {
     crate::backend::NodeStatus {
         network: "testkit".into(),

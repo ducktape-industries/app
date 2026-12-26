@@ -846,7 +846,12 @@ fn a_failure_meets_nothing_and_leaves_a_panes_foot_in_place(cx: &mut TestAppCont
                 super::tests::show(&view, over, &mut native);
                 for node in &drawn(&mut native) {
                     let id = node["id"].as_str().unwrap();
-                    let own = [TOAST, "console:toast-dismiss", "console:desktop-root"];
+                    let own = [
+                        TOAST,
+                        "console:toast-copy",
+                        "console:toast-dismiss",
+                        "console:desktop-root",
+                    ];
                     let [x, y, right, foot] = edges(std::slice::from_ref(node), id);
                     let meets = x < stands[2] && right > stands[0] && y < stands[3];
                     let meets = meets && foot > stands[1];

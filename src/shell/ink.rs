@@ -389,12 +389,25 @@ impl Copies {
     }
 }
 
+/// `rests`, giving way to "Copied" for a moment at each copy, in room for either.
+pub(super) fn copied_over(copies: &Copies, rests: Words, cx: &App) -> Div {
+    let copied = ducktape_host::locale::says(cx, "Copied", "복사됨");
+    let room = div().h_0().overflow_hidden().invisible();
+    let done = crate::a11y::said_otherwise(div().flex().justify_center().child(copied.clone()));
+    done_for_a_moment(copies.times(cx), div().child(done), div().child(rests))
+        .flex()
+        .flex_col()
+        .items_center()
+        .child(room.child(copied))
+}
+
 /// A button that copies a text made as it is pressed.
 #[derive(IntoElement)]
 pub(super) struct CopyButton {
     id: SharedString,
     label: Words,
     name: Option<Words>,
+    among_links: bool,
     text: Box<dyn Fn(&App) -> String>,
     ink: Ink,
 }
@@ -409,6 +422,7 @@ pub(super) fn copy_button_of(
         id: id.into(),
         label,
         name: None,
+        among_links: false,
         text: Box::new(text),
         ink: *ink,
     }
@@ -432,32 +446,27 @@ impl CopyButton {
             ..self
         }
     }
+
+    /// Drawn as the links it stands beside.
+    pub(super) fn among_links(self) -> Self {
+        Self {
+            among_links: true,
+            ..self
+        }
+    }
 }
 
 impl RenderOnce for CopyButton {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let copies = Copies::of(&self.id, window, cx);
-        let copied = ducktape_host::locale::says(cx, "Copied", "복사됨");
-        let room = div().h_0().overflow_hidden().invisible();
-        let done = crate::a11y::said_otherwise(div().flex().justify_center().child(copied.clone()));
-        let said = done_for_a_moment(
-            copies.times(cx),
-            div().child(done),
-            div().child(self.label.clone()),
-        )
-        .flex()
-        .flex_col()
-        .items_center()
-        .child(room.child(copied));
+        let said = copied_over(&copies, self.label.clone(), cx);
+        let name = self.name.unwrap_or(self.label);
         let text = self.text;
-        button_named(
-            self.id,
-            said,
-            self.name.unwrap_or(self.label),
-            Kind::Small,
-            move |cx| copies.copy(text(cx), cx),
-            &self.ink,
-        )
+        let run = move |cx: &mut App| copies.copy(text(cx), cx);
+        match self.among_links {
+            true => link(self.id, said, name, run, true, Press::Ready, &self.ink),
+            false => button_named(self.id, said, name, Kind::Small, run, &self.ink),
+        }
     }
 }
 
@@ -690,7 +699,7 @@ pub(super) fn link_named(
     run: impl Fn(&mut App) + 'static,
     ink: &Ink,
 ) -> AnyElement {
-    link(id, [text, name], run, true, Press::Ready, ink)
+    link(id, text, name, run, true, Press::Ready, ink)
 }
 
 /// [`link_running`] that is off or busy as [`Press`] says: off, it reads at
@@ -703,12 +712,13 @@ pub(super) fn link_pressed(
     press: Press,
     ink: &Ink,
 ) -> AnyElement {
-    link(id, [text.clone(), text], run, small, press, ink)
+    link(id, text.clone(), text, run, small, press, ink)
 }
 
 fn link(
-    id: &'static str,
-    [text, name]: [Words; 2],
+    id: impl Into<ElementId>,
+    text: impl IntoElement,
+    name: Words,
     run: impl Fn(&mut App) + 'static,
     small: bool,
     press: Press,

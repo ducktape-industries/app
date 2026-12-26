@@ -9,6 +9,7 @@
 use super::*;
 use crate::profile::Start;
 use ducktape_host::contract::OsServices;
+use ducktape_host::locale::{Phrase, Words};
 use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender};
 use gpui_kit::AsyncApp;
@@ -148,6 +149,7 @@ fn booted(
             "두 번째로 실행한 Ducktape가 이쪽으로 넘겨주지 못합니다",
             error,
         );
+        let said = tried_again_at_start(&said);
         entities
             .toast
             .update(cx, |toast, cx| toast.failed(said, cx));
@@ -165,6 +167,7 @@ fn booted(
             "앱 밖의 세션이 앱에 닿지 못합니다",
             &error,
         );
+        let said = tried_again_at_start(&said);
         entities
             .toast
             .update(cx, |toast, cx| toast.failed(said, cx));
@@ -312,6 +315,17 @@ fn booted(
         drained
     })
     .detach();
+}
+
+/// `said`, of what is only tried as the app starts, with how to have it tried again.
+fn tried_again_at_start(said: &Phrase) -> Phrase {
+    Phrase::each(|t| {
+        let again = t.says(
+            "Quit Ducktape and open it again to retry.",
+            "Ducktape를 종료했다가 다시 열면 다시 시도합니다.",
+        );
+        Words::joined([said.of(t).clone(), again], ". ")
+    })
 }
 
 /// With perf on: gpui's first present as the `first_present` mark, read

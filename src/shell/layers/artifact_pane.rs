@@ -1,6 +1,6 @@
 //! An artifact opened in the Artifact window, a pane of its own: the page its pane shows (`Pane::showing`), filling
 //! it (`render::web::ArtifactPage`), with the files beside it (`explorer`) and, over it, its path
-//! and Preview / Code.
+//! and Preview / Code, with Copy code while the code shows.
 
 mod explorer;
 #[cfg(test)]
@@ -367,6 +367,31 @@ impl ArtifactPane {
             .into_any_element()
     }
 
+    fn bar_control(
+        &self,
+        id: &'static str,
+        name: Words,
+        ink: &Ink,
+        cx: &mut Context<Self>,
+        press: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) -> Stateful<Div> {
+        let hover = ink.surface;
+        crate::a11y::keyboard(
+            sans(500, 13.)
+                .id(id)
+                .control(Role::Button, name)
+                .h(px(26.))
+                .px(px(10.))
+                .flex()
+                .items_center()
+                .cursor_pointer()
+                .text_color(ink.ink)
+                .hover(move |style| style.bg(hover))
+                .on_click(cx.listener(move |pane, _, window, cx| press(pane, window, cx))),
+            ink.ink,
+        )
+    }
+
     fn bar_button(
         &self,
         id: &'static str,
@@ -376,29 +401,39 @@ impl ArtifactPane {
         cx: &mut Context<Self>,
         press: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) -> Stateful<Div> {
-        let hover = ink.surface;
-        crate::a11y::keyboard(
-            sans(if chosen { 500 } else { 400 }, 13.)
-                .id(id)
-                .control(Role::Button, name.clone())
-                .h(px(26.))
-                .px(px(10.))
-                .flex()
-                .items_center()
-                .cursor_pointer()
-                .text_color(match chosen {
-                    true => ink.ink,
-                    false => ink.muted,
-                })
-                .when(chosen, |button| button.bg(ink.raised))
-                .hover(move |style| style.bg(hover))
-                .on_click(cx.listener(move |pane, _, window, cx| press(pane, window, cx)))
-                .child(name),
-            ink.ink,
-        )
+        let button = self.bar_control(id, name.clone(), ink, cx, press);
+        match chosen {
+            true => button.bg(ink.raised),
+            false => button.font_weight(FontWeight(400.)).text_color(ink.muted),
+        }
+        .child(name)
     }
 
-    fn bar(&self, link: &str, ink: &Ink, cx: &mut Context<Self>) -> AnyElement {
+    /// Copies the code shown whole; none while there is none to copy.
+    fn copy_code(&self, ink: &Ink, window: &mut Window, cx: &mut Context<Self>) -> Option<Div> {
+        let Some((link, Some(Ok(_)))) = &self.code else {
+            return None;
+        };
+        let copies = ink::Copies::of(&link.clone().into(), window, cx);
+        let label = Tongue::of(cx).says("Copy code", "코드 복사");
+        let said = ink::copied_over(&copies, label.clone(), cx);
+        let copy = move |pane: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
+            if let Some((_, Some(Ok(text)))) = &pane.code {
+                copies.copy(text.clone(), cx)
+            }
+        };
+        let button = self.bar_control("artifact-copy-code", label, ink, cx, copy);
+        let edged = div().flex_none().border_1().border_color(ink.ink);
+        Some(edged.child(button.child(said)))
+    }
+
+    fn bar(
+        &self,
+        link: &str,
+        ink: &Ink,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let t = Tongue::of(cx);
         use gpui_kit::assets::IconName;
         let code = self.code.is_some();
@@ -452,6 +487,7 @@ impl ArtifactPane {
                         ink,
                     )),
             )
+            .children(self.copy_code(ink, window, cx))
             .child(
                 div()
                     .flex()
@@ -601,7 +637,7 @@ fn ended() -> Phrase {
 }
 
 impl Render for ArtifactPane {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Tongue::of(cx);
         crate::perf::count(crate::perf::Key::Window(self.key), "renders.artifact", 1);
         let Some(link) = self.shown(cx) else {
@@ -609,7 +645,7 @@ impl Render for ArtifactPane {
         };
         let ink = Ink::of(ducktape_host::theme::chosen(cx), *self.dark.read(cx).get());
         let files = self.files_shown.then(|| self.files(&ink, cx));
-        let bar = self.bar(&link, &ink, cx);
+        let bar = self.bar(&link, &ink, window, cx);
         let body = match self.code(&ink, t, cx) {
             Some(code) => code,
             None => self.page(&link),
