@@ -27,6 +27,7 @@ const KEY: [u8; 32] = {
 
 pub(super) struct Played {
     pub routed: bool,
+    pub answers_alone: Option<Vec<u8>>,
     pub refuses: bool,
     pub refuses_card: Option<String>,
     pub enrolled: Option<Registration>,
@@ -43,6 +44,7 @@ pub(super) fn started() -> (String, Arc<Mutex<Played>>) {
     let url = format!("http://{}", listener.local_addr().unwrap());
     let network = Arc::new(Mutex::new(Played {
         routed: true,
+        answers_alone: None,
         refuses: false,
         refuses_card: None,
         enrolled: None,
@@ -67,15 +69,18 @@ fn answer(mut stream: TcpStream, played: &Mutex<Played>) {
     let mut reads = BufReader::new(stream.try_clone().unwrap());
     while let Some((path, body)) = request(&mut reads) {
         let mut played = played.lock().unwrap();
-        let answer = match path.as_str() {
-            wire::route::STATUS => abi::encode(&status()),
-            wire::route::QUERY => abi::encode(&played.reply(&body)),
-            wire::route::SUBMIT => abi::encode(&played.take(&body)),
+        let (said, answer) = match path.as_str() {
+            wire::route::STATUS => ("200 OK", abi::encode(&status())),
+            wire::route::QUERY => match played.reply(&body) {
+                Ok(reply) => ("200 OK", abi::encode(&reply)),
+                Err(refused) => ("400 Bad Request", abi::encode(&refused)),
+            },
+            wire::route::SUBMIT => ("200 OK", abi::encode(&played.take(&body))),
             other => panic!("nothing asks {other}"),
         };
         drop(played);
         let length = answer.len();
-        let head = format!("HTTP/1.1 200 OK\r\ncontent-length: {length}\r\n\r\n");
+        let head = format!("HTTP/1.1 {said}\r\ncontent-length: {length}\r\n\r\n");
         if stream
             .write_all(&[head.as_bytes(), &answer].concat())
             .is_err()
@@ -173,22 +178,27 @@ pub(super) fn status() -> Status {
 }
 
 impl Played {
-    fn reply(&self, body: &[u8]) -> Vec<u8> {
+    fn reply(&self, body: &[u8]) -> Result<Vec<u8>, abi::Refusal> {
         let asked: wire::Query = abi::decode(body).unwrap();
-        let (target, payload) = match asked.ask {
+        let (signer, target, payload) = match asked.ask {
             Ask::Signed(frame) => {
-                let frame: wire::Frame = abi::decode(&frame).unwrap();
-                (frame.body.target, frame.body.payload)
+                let body = abi::decode::<wire::Frame>(&frame).unwrap().body;
+                (body.signer, body.target, body.payload)
             }
-            Ask::Unsigned { target, payload } => (target, payload),
+            Ask::Unsigned { target, payload } => (Vec::new(), target, payload),
         };
-        match target.as_str() {
+        let own = (self.answers_alone.as_ref()).is_none_or(|alone| *alone == signer);
+        let answered = own | (target == IDENTITY);
+        if !answered {
+            return Err(abi::Refusal::new(abi::reason::UNAUTHORIZED, "none of ours"));
+        }
+        Ok(match target.as_str() {
             PUSH => abi::encode(&self.push(abi::decode(&payload).unwrap())),
             IDENTITY => abi::encode(&self.identity(abi::decode(&payload).unwrap())),
             NOTICES => abi::encode(&self.notices(abi::decode(&payload).unwrap())),
             JOB => self.job(&payload),
             other => panic!("nothing asks {other}"),
-        }
+        })
     }
 
     fn job(&self, asked: &[u8]) -> Vec<u8> {

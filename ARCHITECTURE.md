@@ -193,6 +193,18 @@ programs and then moves the pin here.
   they may be the only way into the account. A passkey's handle names the whole
   genesis (`crates/host/src/backend/passkey.rs`), as no one can rewrite it
   later.
+  A network may answer its own accounts alone (valset's `QueryPolicy::Closed`).
+  A key on none is then answered by identity and by the node only what joining
+  takes, so everything the app does before it has an account (naming a new one,
+  adding this device to one, signing in with a passkey) asks that and nothing
+  else. An account is made there by invite alone, and the step that would ask
+  for its name says so in place of it (`Account::uninvited`,
+  `crates/host/src/session/account.rs`).
+  The app reaches a node before its key opens, and before it has an account, so
+  there what it follows is refused at first. The session keeps for whom it
+  follows its node's writes, and once another key or account reads it hands its
+  runtime the node again, as at a first connect (`hears_as_its_reader`,
+  `crates/host/src/session/node.rs`).
 - **Host and node.** `crates/noded-client` speaks the node's `/v1` wire.
   Every message is core's `node-wire` crate, which the node links too, and none
   is written here. However many programs are followed, a node costs this

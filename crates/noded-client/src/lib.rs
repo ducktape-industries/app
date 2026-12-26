@@ -210,6 +210,21 @@ impl Asked {
 
 pub type Readers = std::sync::Arc<dyn Fn(&str) -> std::sync::Arc<dyn Signer> + Send + Sync>;
 
+/// What a read carries to say who asks: signed by `key`, at the block `at`.
+#[derive(Clone)]
+struct Pass {
+    key: Vec<u8>,
+    at: Tip,
+    signed: String,
+}
+
+impl Pass {
+    fn stands(&self, key: &[u8], anchor: Tip) -> bool {
+        let in_window = anchor.height < self.at.height + wire::ANCHOR_WINDOW;
+        in_window & (self.key == key)
+    }
+}
+
 #[derive(Clone)]
 pub struct Client {
     http: net::Net,
@@ -221,7 +236,7 @@ pub struct Client {
     served: std::sync::Arc<std::sync::Mutex<Option<capabilities::Capabilities>>>,
     readers: Option<Readers>,
     network: std::sync::Arc<std::sync::Mutex<Option<String>>>,
-    pass: std::sync::Arc<std::sync::Mutex<Option<(Tip, String)>>>,
+    pass: std::sync::Arc<std::sync::Mutex<Option<Pass>>>,
     session: std::sync::Arc<session::Session>,
 }
 
@@ -905,15 +920,6 @@ impl Client {
     async fn pass(&self) -> Option<String> {
         let readers = self.readers.clone()?;
         let anchor = self.anchor().await.ok()?;
-        let kept = self
-            .pass
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone();
-        let kept_in_window = kept.filter(|(at, _)| anchor.height < at.height + wire::ANCHOR_WINDOW);
-        if let Some((_, pass)) = kept_in_window {
-            return Some(pass);
-        }
         let heard = self
             .network
             .lock()
@@ -924,15 +930,28 @@ impl Client {
             None => self.status().await.ok()?.network,
         };
         let signer = readers(&network);
+        let key = signer.public_key();
+        let kept = self
+            .pass
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        if let Some(pass) = kept.filter(|kept| kept.stands(&key, anchor)) {
+            return Some(pass.signed);
+        }
         let frame = wire::sign_read(signer.as_ref(), network.as_bytes(), anchor)
             .await
             .ok()?;
-        let pass = hex::hex_encode(&frame.encode());
+        let signed = hex::hex_encode(&frame.encode());
         *self
             .pass
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((anchor, pass.clone()));
-        Some(pass)
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Pass {
+            key,
+            at: anchor,
+            signed: signed.clone(),
+        });
+        Some(signed)
     }
 }
 
@@ -1211,6 +1230,29 @@ impl Signer for FixedSigner {
     }
 }
 
+/// As `FixedSigner`, by the key every byte of which is this one.
+#[cfg(all(test, not(target_family = "wasm")))]
+struct SeatedSigner(u8);
+
+#[cfg(all(test, not(target_family = "wasm")))]
+impl Signer for SeatedSigner {
+    fn scheme(&self) -> abi::Scheme {
+        FixedSigner.scheme()
+    }
+
+    fn public_key(&self) -> Vec<u8> {
+        vec![self.0; 32]
+    }
+
+    fn sign<'a>(
+        &'a self,
+        _: &'a [u8],
+        _: &'a [u8],
+    ) -> rt::Fut<'a, std::result::Result<Vec<u8>, SignError>> {
+        Box::pin(std::future::ready(Ok(vec![2; 64])))
+    }
+}
+
 #[cfg(all(test, not(target_family = "wasm")))]
 mod tests {
     mod offered;
@@ -1347,6 +1389,36 @@ mod tests {
         let frame: Frame = abi::decode(&hex::hex_decode(&renewed).unwrap()).unwrap();
         assert_eq!(frame.body.anchor, aged);
         assert_eq!(Client::new(base).pass().await, None);
+    }
+
+    #[tokio::test]
+    async fn a_read_carries_the_pass_of_the_key_that_reads_now() {
+        let seated = std::sync::Arc::new(std::sync::atomic::AtomicU8::new(1));
+        let seat = seated.clone();
+        let readers: Readers = std::sync::Arc::new(move |_: &str| {
+            let signer: std::sync::Arc<dyn Signer> = std::sync::Arc::new(SeatedSigner(
+                seat.load(std::sync::atomic::Ordering::Relaxed),
+            ));
+            signer
+        });
+        let client = Client::new("http://127.0.0.1:1").reading_as(readers);
+        *client.network.lock().unwrap() = Some("net".into());
+        client.heard(Tip {
+            height: 5,
+            id: [4; 32],
+        });
+        let read_by = async || {
+            let pass = client.pass().await.unwrap();
+            let frame: Frame = abi::decode(&hex::hex_decode(&pass).unwrap()).unwrap();
+            frame.body.signer
+        };
+        assert_eq!(read_by().await, [1; 32]);
+        seated.store(2, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(
+            read_by().await,
+            [2; 32],
+            "the key that read before signs on"
+        );
     }
 
     #[tokio::test]

@@ -1,5 +1,7 @@
 //! What the device asks a network with the reader key it keeps for it: the finished notice by its
 //! number, who said it, when a ring is over, and the panels its programs make.
+use std::sync::Arc;
+
 use abi::ProgramId;
 use abi::open::Open;
 use ducktape_locale::{Both, Phrase};
@@ -15,9 +17,21 @@ use crate::{Face, Network, pictures};
 
 struct Reader(SigningKey);
 
+impl Reader {
+    fn of(seed: &[u8; 32]) -> Reader {
+        Reader(SigningKey::from_bytes(seed))
+    }
+}
+
 /// The key a network reads `seed`'s signature by.
 pub fn reader_key(seed: &[u8; 32]) -> Vec<u8> {
-    Reader(SigningKey::from_bytes(seed)).public_key()
+    Reader::of(seed).public_key()
+}
+
+pub(crate) fn client(network: &Network) -> Client {
+    let seed = network.reader;
+    let reader = move |_: &str| -> Arc<dyn Signer> { Arc::new(Reader::of(&seed)) };
+    Client::new(network.url.clone()).reading_as(Arc::new(reader))
 }
 
 impl Signer for Reader {
@@ -59,7 +73,7 @@ const UNANSWERED: Both<&str> = Both::new(
 );
 
 async fn ask(client: &Client, network: &Network, query: Query) -> Result<Reply, Phrase> {
-    let reader = Reader(SigningKey::from_bytes(&network.reader));
+    let reader = Reader::of(&network.reader);
     let answer = client
         .role_query(
             Layer::Preconfirmed,
@@ -100,7 +114,7 @@ pub(crate) async fn asked(
 }
 
 async fn notice(network: &Network, change: u64) -> Result<Option<Told>, Phrase> {
-    asked(&Client::new(network.url.clone()), network, change).await
+    asked(&client(network), network, change).await
 }
 
 /// An account as its network names and draws it.
@@ -133,7 +147,7 @@ impl From<SaidBy> for Who {
 }
 
 pub(crate) async fn who(client: &Client, network: &Network, account: u64) -> Option<Who> {
-    let reader = Reader(SigningKey::from_bytes(&network.reader));
+    let reader = Reader::of(&network.reader);
     let asked =
         noded_client::identity::account_by_number(client, &network.network, account, &reader);
     let found = asked.await.ok()?;
@@ -191,7 +205,7 @@ pub async fn links(network: &Network, ring: u64) -> Result<Links, Phrase> {
 /// Follows ring `ring` until its network says it is over: true then. False once the network cannot be
 /// followed, or no longer, for that ends no ring: its end comes as a push.
 pub async fn ended(network: &Network, ring: u64) -> bool {
-    let client = Client::new(network.url.clone());
+    let client = client(network);
     let Ok(program) = client.bound(ROLE).await else {
         return false;
     };

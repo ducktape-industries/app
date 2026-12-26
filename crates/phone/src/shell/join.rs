@@ -13,7 +13,9 @@ use ducktape_host::haptics::Pressed as _;
 use ducktape_host::locale::{Both, Phrase, Tongue, Words, phrase};
 use ducktape_host::motion::loading_circle;
 use ducktape_host::render::detent;
-use ducktape_host::session::{AccountStep, Linking, Screen, SessionState, Shared, Typed};
+use ducktape_host::session::{
+    AccountStep, Linking, Screen, SessionState, Shared, Typed, Uninvited,
+};
 use ducktape_host::soft_keyboard;
 use ducktape_host::text_input::TextInput;
 use gpui_kit::accesskit::Live;
@@ -73,10 +75,7 @@ pub(super) fn reaching(host: &str, t: Tongue) -> Words {
     t.says(format!("Reaching {host}…"), format!("{host}에 닿는 중…"))
 }
 
-const EXAMPLE: Both<&'static str> = Both::new(
-    "duckpond.ducktape.industries",
-    "duckpond.ducktape.industries",
-);
+const EXAMPLE: Both<&'static str> = Both::new("node.example.com", "node.example.com");
 const NAME_IT: Both<&'static str> = Both::new("Name the new account", "새 계정의 이름");
 const ADD_A_DEVICE: Both<&'static str> = Both::new("Add a device", "기기 추가");
 pub(super) const SCAN: Both<&'static str> = Both::new("Scan an invite QR", "초대 QR 찍기");
@@ -698,6 +697,115 @@ impl Join {
         let palette = look::palette(cx);
         let t = Tongue::of(cx);
         let session = self.shared.session.read(cx).get();
+        let account = self.shared.account.read(cx);
+        let passkeys = account.offers_passkeys();
+        let before_codes = account.told_before_codes(t);
+        let uninvited = account.uninvited(t);
+        let header = header(session, palette, cx);
+        let joining = t.says(
+            format!("Already have an account on {}?", session.network),
+            format!("{}에 이미 계정이 있나요?", session.network),
+        );
+        let (title, form) = match uninvited {
+            Some(uninvited) => (uninvited.title.clone(), self.uninvited(uninvited, cx)),
+            None => {
+                let title = t.says("Create an account", "계정 만들기");
+                (title.clone(), self.new_account(title, window, cx))
+            }
+        };
+        let use_a_passkey = passkeys.then(|| {
+            let title = t.says("Use a passkey", "패스키 사용");
+            Row::new("join/passkey", "icons/key-round.svg", title, palette)
+                .opens()
+                .on_press(cx.listener(|this, _, _, cx| this.passkey_sign_in(cx)))
+        });
+        let from_another = t.says(
+            "Add this phone from another device",
+            "다른 기기에서 이 휴대폰 추가",
+        );
+        let add = Row::new(
+            "join/add-phone",
+            "icons/smartphone.svg",
+            from_another,
+            palette,
+        )
+        .opens()
+        .on_press(cx.listener(|this, _, _, cx| this.add_phone(cx)));
+        let add = match before_codes {
+            Some(why) => a11y::live(
+                div().id("join/before-codes"),
+                Role::Status,
+                Live::Polite,
+                why.clone(),
+            )
+            .debug_selector(|| "join/before-codes".into())
+            .px(px(look::GUTTER))
+            .py(px(look::gap::SM))
+            .child(
+                palette
+                    .text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
+                    .child(why),
+            )
+            .into_any_element(),
+            None => add.into_any_element(),
+        };
+        let body = look::scrolls("join/account", title, palette)
+            .flex_1()
+            .child(form)
+            .child(about::section("join/joining", joining, None, palette))
+            .child(add)
+            .children(use_a_passkey)
+            .child(self.use_a_recovery_key(palette, cx));
+        div()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .flex()
+            .flex_col()
+            .child(header)
+            .child(body)
+    }
+
+    fn uninvited(&self, uninvited: Uninvited, cx: &Context<Self>) -> Div {
+        let palette = look::palette(cx);
+        let t = Tongue::of(cx);
+        let error = &self.shared.account.read(cx).get().error;
+        let problem = (!error.is_empty()).then(|| error.of(t).clone());
+        let open = uninvited.opens_here.then(|| {
+            button(
+                "join/open-invite",
+                t.says("Open an invite", "초대 열기"),
+                Kind::Primary,
+                None,
+                false,
+                palette,
+            )
+            .on_press(cx.listener(|this, _, _, cx| this.leave(cx)))
+            .w_full()
+        });
+        div()
+            .p(px(look::GUTTER))
+            .flex()
+            .flex_col()
+            .gap(px(look::gap::LG))
+            .child(
+                palette
+                    .text(look::BIG_TITLE, FontWeight::MEDIUM, palette.foreground())
+                    .heads("join/title", 1, uninvited.title),
+            )
+            .child(
+                palette
+                    .text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
+                    .says("join/uninvited", uninvited.about),
+            )
+            .children(problem.map(|problem| notice("join/problem", problem, palette)))
+            .children(open)
+            .children(self.waits_for_a_passkey(cx))
+    }
+
+    fn new_account(&self, title: Words, window: &Window, cx: &mut Context<Self>) -> Div {
+        let palette = look::palette(cx);
+        let t = Tongue::of(cx);
         let passkey_first = self.shared.account.read(cx).passkey_first();
         let account = self.shared.account.read(cx).get();
         let busy = account.busy;
@@ -705,14 +813,8 @@ impl Join {
         let creating = busy && !passkey_waiting;
         let passkeys = self.shared.account.read(cx).offers_passkeys();
         let told = self.shared.account.read(cx).told_before_a_new_account(t);
-        let before_codes = self.shared.account.read(cx).told_before_codes(t);
         let problem = (!account.error.is_empty()).then(|| account.error.of(t).clone());
         let focused = self.name.read(cx).focus_handle(cx).is_focused(window);
-        let header = header(session, palette, cx);
-        let joining = t.says(
-            format!("Already have an account on {}?", session.network),
-            format!("{}에 이미 계정이 있나요?", session.network),
-        );
         let (plain, with_passkey) = match passkey_first {
             true => (Kind::Small, Kind::Primary),
             false => (Kind::Primary, Kind::Small),
@@ -751,43 +853,15 @@ impl Join {
             false => [Some(create), passkey_create],
         };
         let ways = ways.into_iter().flatten();
-        let waiting = passkey_waiting.then(|| {
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(look::gap::SM))
-                .child(
-                    a11y::live(
-                        palette
-                            .text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
-                            .id("join/passkey-waiting"),
-                        Role::Status,
-                        Live::Polite,
-                        PASSKEY_WAITING.said(t),
-                    )
-                    .child(PASSKEY_WAITING.said(t)),
-                )
-                .child(
-                    button(
-                        "join/passkey-cancel",
-                        t.says("Cancel", "취소"),
-                        Kind::Quiet,
-                        None,
-                        false,
-                        palette,
-                    )
-                    .on_press(cx.listener(|this, _, _, cx| this.passkey_cancel(cx))),
-                )
-        });
-        let create = t.says("Create an account", "계정 만들기");
-        let form = div()
+        div()
             .p(px(look::GUTTER))
             .flex()
             .flex_col()
             .gap(px(look::gap::LG))
             .child(
-                palette.text(look::BIG_TITLE, FontWeight::MEDIUM, palette.foreground())
-                    .heads("join/title", 1, create.clone()),
+                palette
+                    .text(look::BIG_TITLE, FontWeight::MEDIUM, palette.foreground())
+                    .heads("join/title", 1, title),
             )
             .child(
                 palette.text(look::SECONDARY, FontWeight::NORMAL, palette.muted()).says(
@@ -824,58 +898,41 @@ impl Join {
                     .child(told)
             }))
             .children(ways)
-            .children(waiting);
-        let use_a_passkey = passkeys.then(|| {
-            let title = t.says("Use a passkey", "패스키 사용");
-            Row::new("join/passkey", "icons/key-round.svg", title, palette)
-                .opens()
-                .on_press(cx.listener(|this, _, _, cx| this.passkey_sign_in(cx)))
-        });
-        let from_another = t.says(
-            "Add this phone from another device",
-            "다른 기기에서 이 휴대폰 추가",
-        );
-        let add = Row::new(
-            "join/add-phone",
-            "icons/smartphone.svg",
-            from_another,
-            palette,
-        )
-        .opens()
-        .on_press(cx.listener(|this, _, _, cx| this.add_phone(cx)));
-        let add = match before_codes {
-            Some(why) => a11y::live(
-                div().id("join/before-codes"),
-                Role::Status,
-                Live::Polite,
-                why.clone(),
-            )
-            .debug_selector(|| "join/before-codes".into())
-            .px(px(look::GUTTER))
-            .py(px(look::gap::SM))
-            .child(
-                palette
-                    .text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
-                    .child(why),
-            )
-            .into_any_element(),
-            None => add.into_any_element(),
-        };
-        let body = look::scrolls("join/account", create.clone(), palette)
-            .flex_1()
-            .child(form)
-            .child(about::section("join/joining", joining, None, palette))
-            .child(add)
-            .children(use_a_passkey)
-            .child(self.use_a_recovery_key(palette, cx));
-        div()
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .flex()
-            .flex_col()
-            .child(header)
-            .child(body)
+            .children(self.waits_for_a_passkey(cx))
+    }
+
+    fn waits_for_a_passkey(&self, cx: &Context<Self>) -> Option<Div> {
+        let palette = look::palette(cx);
+        let t = Tongue::of(cx);
+        let waiting = self.shared.account.read(cx).get().passkey_waiting;
+        waiting.then(|| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(look::gap::SM))
+                .child(
+                    a11y::live(
+                        palette
+                            .text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
+                            .id("join/passkey-waiting"),
+                        Role::Status,
+                        Live::Polite,
+                        PASSKEY_WAITING.said(t),
+                    )
+                    .child(PASSKEY_WAITING.said(t)),
+                )
+                .child(
+                    button(
+                        "join/passkey-cancel",
+                        t.says("Cancel", "취소"),
+                        Kind::Quiet,
+                        None,
+                        false,
+                        palette,
+                    )
+                    .on_press(cx.listener(|this, _, _, cx| this.passkey_cancel(cx))),
+                )
+        })
     }
 
     fn code_step(&self, cx: &mut Context<Self>) -> Div {
@@ -1645,6 +1702,29 @@ pub(super) mod tests {
         });
         cx.run_until_parked();
         assert_eq!(drawn(cx), [false, true]);
+    }
+
+    #[gpui_kit::test]
+    fn where_an_invite_is_needed_the_ways_onto_an_account_stay_and_a_new_name_goes(
+        cx: &mut TestAppContext,
+    ) {
+        let (_join, shared, cx) = on_the_account_step(cx);
+        let drawn = |cx: &mut VisualTestContext| {
+            [
+                "join/name",
+                "join/create",
+                "join/open-invite",
+                "join/add-phone",
+            ]
+            .map(|id| cx.debug_bounds(id).is_some())
+        };
+        assert_eq!(drawn(cx), [true, true, false, true]);
+        (shared.account).update(cx, |account, cx| account.invite_wanted(Ok(true), cx));
+        cx.run_until_parked();
+        assert_eq!(drawn(cx), [false, false, true, true]);
+        press(cx, "join/open-invite");
+        let screen = shared.screen.read_with(cx, |screen, _| *screen.get());
+        assert_eq!(screen, Screen::Connect);
     }
 
     #[gpui_kit::test]

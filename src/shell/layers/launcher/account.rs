@@ -2,13 +2,13 @@
 //! to one that exists through a passkey (`passkey_waiting`) or another
 //! device (`link_waiting`). See launcher.rs for key vs account.
 
-use super::super::super::entities::{Account, Progress};
+use super::super::super::entities::{Account, Progress, Session};
 use super::super::super::ink::{self, *};
 use super::super::fields::TextField;
 use super::{Footer, LauncherLayer, LauncherScreen, closing, row, step_rows};
 use crate::a11y::Control as _;
 use ducktape_host::locale::{Both, Tongue, Words};
-use ducktape_host::session::Linking;
+use ducktape_host::session::{Linking, Uninvited};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -26,6 +26,9 @@ impl LauncherLayer {
         }
         if account.link != Linking::Off {
             return self.link_waiting(window, cx);
+        }
+        if let Some(uninvited) = self.account.read(cx).uninvited(t) {
+            return self.uninvited(uninvited, window, cx);
         }
         let ink = Ink::of(
             ducktape_host::theme::chosen(cx),
@@ -46,19 +49,6 @@ impl LauncherLayer {
         let passkeys = self.account.read(cx).offers_passkeys();
         let passkey_first = self.account.read(cx).passkey_first();
         let told = self.account.read(cx).told_before_a_new_account(t);
-        let from_another_device = match self.account.read(cx).told_before_codes(t) {
-            Some(why) => ink::note("before-codes", why, ink.muted).into_any_element(),
-            None => link_running(
-                "link-device",
-                t.says(
-                    "Add this device from another device",
-                    "다른 기기에서 이 기기 추가",
-                ),
-                self.on_account(Account::link_start),
-                false,
-                &ink,
-            ),
-        };
         let below = match account.error.is_empty() {
             true => ink::note(
                 "account-name-note",
@@ -123,15 +113,55 @@ impl LauncherLayer {
             busy,
             &ink,
         );
-        let later = link_running(
-            "create-account-later",
-            t.says("Not now", "나중에"),
-            self.on_account(Account::create_later),
-            true,
-            &ink,
-        );
         let now = busy.then(|| t.says(format!("Creating {typed}"), format!("{typed} 만드는 중")));
-        let join = closing(
+        let join = self.already_on_an_account(&ink, cx);
+        self.frame(
+            LauncherScreen {
+                id: "account-step",
+                caption: self.node_caption(cx),
+                now,
+                footer: Footer {
+                    links: vec![self.not_now(&ink, cx)],
+                    actions: match (passkeys, passkey_first) {
+                        (false, _) => vec![create],
+                        (true, true) => vec![create, passkey],
+                        (true, false) => vec![passkey, create],
+                    },
+                    ..Footer::default()
+                },
+                label: t.says("Account", "계정"),
+                headline: t.says("What should people call you?", "사람들이 나를 뭐라고 부를까요?"),
+                lead: Some({
+                    let network = &self.session.read(cx).get().network;
+                    t.says(
+                        format!("Your account is the name beside everything you write on {network}. This device's key signs for it."),
+                        format!("계정은 {network}에 내가 쓰는 모든 것 옆에 붙는 이름입니다. 이 기기의 키가 계정을 대신해 서명합니다."),
+                    )
+                }),
+                body: vec![form.into_any_element(), join],
+            },
+            window,
+            cx,
+        )
+    }
+
+    fn already_on_an_account(&self, ink: &Ink, cx: &App) -> AnyElement {
+        let t = Tongue::of(cx);
+        let passkeys = self.account.read(cx).offers_passkeys();
+        let from_another_device = match self.account.read(cx).told_before_codes(t) {
+            Some(why) => ink::note("before-codes", why, ink.muted).into_any_element(),
+            None => link_running(
+                "link-device",
+                t.says(
+                    "Add this device from another device",
+                    "다른 기기에서 이 기기 추가",
+                ),
+                self.on_account(Account::link_start),
+                false,
+                ink,
+            ),
+        };
+        closing(
             [
                 Some(
                     sans(500, 14.)
@@ -162,7 +192,7 @@ impl LauncherLayer {
                                 t.says("a passkey", "패스키"),
                                 t.says("Use a passkey", "패스키 사용"),
                                 self.on_account(Account::passkey_sign_in),
-                                &ink,
+                                ink,
                             ))
                             .child(ink::note(
                                 "join-or",
@@ -175,47 +205,70 @@ impl LauncherLayer {
                             t.says("recovery words", "복구 단어"),
                             t.says("Use recovery words", "복구 단어 사용"),
                             self.on_account(Account::recover_show),
-                            &ink,
+                            ink,
                         ))
                         .into_any_element(),
                 ),
             ]
             .into_iter()
             .flatten(),
-            &ink,
+            ink,
         )
         .id("join-account")
         .control(
             Role::Group,
             t.says("Already have an account", "이미 계정이 있음"),
+        )
+        .into_any_element()
+    }
+
+    fn uninvited(&self, uninvited: Uninvited, window: &mut Window, cx: &App) -> AnyElement {
+        let t = Tongue::of(cx);
+        let error = &self.account.read(cx).get().error;
+        let ink = Ink::of(
+            ducktape_host::theme::chosen(cx),
+            self.prefs.read(cx).get().dark(),
         );
+        let refused =
+            (!error.is_empty()).then(|| alert("create-account-error", error.of(t).clone(), &ink));
+        let open = uninvited.opens_here.then(|| {
+            ink::button(
+                "open-invite",
+                t.says("Open an invite", "초대 열기"),
+                Kind::Primary,
+                self.on_session(Session::disconnect),
+                false,
+                &ink,
+            )
+        });
+        let join = self.already_on_an_account(&ink, cx);
         self.frame(
             LauncherScreen {
-                id: "account-step",
+                id: "uninvited",
                 caption: self.node_caption(cx),
-                now,
+                now: None,
                 footer: Footer {
-                    links: vec![later],
-                    actions: match (passkeys, passkey_first) {
-                        (false, _) => vec![create],
-                        (true, true) => vec![create, passkey],
-                        (true, false) => vec![passkey, create],
-                    },
+                    links: vec![self.not_now(&ink, cx)],
+                    actions: Vec::from_iter(open),
                     ..Footer::default()
                 },
                 label: t.says("Account", "계정"),
-                headline: t.says("What should people call you?", "사람들이 나를 뭐라고 부를까요?"),
-                lead: Some({
-                    let network = &self.session.read(cx).get().network;
-                    t.says(
-                        format!("Your account is the name beside everything you write on {network}. This device's key signs for it."),
-                        format!("계정은 {network}에 내가 쓰는 모든 것 옆에 붙는 이름입니다. 이 기기의 키가 계정을 대신해 서명합니다."),
-                    )
-                }),
-                body: vec![form.into_any_element(), join.into_any_element()],
+                headline: uninvited.title,
+                lead: Some(uninvited.about),
+                body: refused.into_iter().chain([join]).collect(),
             },
             window,
             cx,
+        )
+    }
+
+    fn not_now(&self, ink: &Ink, cx: &App) -> AnyElement {
+        link_running(
+            "create-account-later",
+            Tongue::of(cx).says("Not now", "나중에"),
+            self.on_account(Account::create_later),
+            true,
+            ink,
         )
     }
 

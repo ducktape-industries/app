@@ -12,8 +12,7 @@ use super::*;
 use crate::SignError;
 use crate::capabilities::TX_FIND;
 use crate::wire::{
-    self, Change, Frame, Head, Located, Receipt, Status, Submit, Submitted, Tx, TxFind, TxFound,
-    route,
+    self, Frame, Head, Located, Receipt, Status, Submit, Submitted, Tx, TxFind, TxFound, route,
 };
 
 const NET: &str = "testkit";
@@ -54,7 +53,6 @@ struct Chain {
     joined: Option<(Vec<u8>, u64)>,
     carried: Vec<Located>,
     heads: Vec<UnboundedSender<Vec<u8>>>,
-    changes: Vec<UnboundedSender<Vec<u8>>>,
     looks: Option<UnboundedSender<()>>,
 }
 
@@ -69,13 +67,6 @@ impl Chain {
 
     fn block(&mut self) {
         self.height += 1;
-        let change = abi::encode(&Change {
-            height: self.height,
-            root: abi::Root([0; 32]),
-            writes: Vec::new(),
-        });
-        self.changes
-            .retain(|to| to.unbounded_send(change.clone()).is_ok());
         let head = self.head();
         self.heads
             .retain(|to| to.unbounded_send(head.clone()).is_ok());
@@ -238,10 +229,6 @@ impl Node {
                 to.unbounded_send(chain.head()).unwrap();
                 chain.heads.push(to);
             }
-            return streamed(stream, sent).await;
-        }
-        if path.starts_with(route::CHANGES) {
-            self.chain.lock().unwrap().changes.push(to);
             return streamed(stream, sent).await;
         }
         let mut stream = tokio::io::BufReader::new(stream);
@@ -425,7 +412,7 @@ async fn a_stream_lost_while_a_side_waits_is_opened_again() {
         let mut chain = node.chain.lock().unwrap();
         chain.asking = None;
         chain.joined = Some((NEW.public_key(), ACCOUNT));
-        chain.changes.clear();
+        chain.heads.clear();
     };
     let (heard, ()) = futures::join!(joining.heard(&client, NET, &NEW), cuts);
     assert_eq!(heard, Ok(Heard::Joined(ACCOUNT, "ada".into())));

@@ -528,7 +528,7 @@ The app uses GPUI through crates.io patches and direct path dependencies in `ven
 
 Programs takes core's crates at the core rev it pins, so the two revs move together: a programs commit, and the core commit that programs commit pins. With one spelling of each address, `Cargo.lock` then holds each crate once.
 
-A build fetches both with git-remote-duck on `PATH`. The `duck://` address is the source's name and not the only place it is read from. Where that network cannot be reached, clones that hold the pinned commits build the app, and `Cargo.lock` stays as it is: `git config --global url."<path or address of the clone>".insteadOf duck://duckpond-725bcad1/forge/core`, and the same for `forge/programs`.
+A build fetches both with git-remote-duck on `PATH`. The `duck://` address is the source's name and not the only place it is read from. Each stable release publishes a copy of core, programs and app that takes no account and no node, and a build reads that one with `git config --global url."https://dl.ducktape.industries/source/".insteadOf duck://duckpond-725bcad1/forge/`; `Cargo.lock` stays as it is. The copy ends at its release's commits, so a newer pin is in no copy yet. Any other clone that holds the pinned commits serves the same way.
 
 No required check compiles the phone's iOS code, so a change that moves a dependency the phone builds can break it with every check green. Before such a change merges, run `cargo check --locked --target aarch64-apple-ios -p ducktape-phone --lib` on a Mac.
 

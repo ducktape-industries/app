@@ -2,6 +2,7 @@
 //! holds what the shell draws of it and owns the work that moves it, each a task dropped with
 //! the attempt it belongs to; it writes `Chain` from each head and each status answered.
 
+use super::account::Reader;
 use super::{
     Account, AccountEvent, Chain, Down, Known, KnownState, LocalNodes, Screen, Slice, Wearer,
     on_runtime, spawn_on_runtime,
@@ -410,7 +411,7 @@ pub struct Session {
     door: Option<Task<()>>,
     asking: Option<Task<()>>,
     watched: bool,
-    heard: Vec<Task<()>>,
+    heard: Option<Heard>,
     client: Option<backend::RpcClient>,
     armed: Option<abi::Roles>,
     watch: fn(&backend::RpcClient, &str) -> crate::runtime::Writes,
@@ -421,6 +422,19 @@ pub struct Session {
     tried: Option<Tried>,
     mark_before_the_status: Option<(u64, Option<[u8; 32]>)>,
     silent_since: Option<i64>,
+}
+
+/// What a session hears of its node's writes: for whom, and whether the node refused that reader.
+struct Heard {
+    reader: Reader,
+    refused: bool,
+    _changes: Vec<Task<()>>,
+}
+
+impl Heard {
+    fn refused_another(&self, reader: &Reader) -> bool {
+        self.refused & (self.reader != *reader)
+    }
 }
 
 impl EventEmitter<SessionEvent> for Session {}
@@ -450,6 +464,8 @@ impl Session {
             _ => {}
         })
         .detach();
+        cx.observe(&account, |this, _, cx| this.hears_as_its_reader(cx))
+            .detach();
         if let Some(nodes) = LocalNodes::of(cx) {
             cx.observe(&nodes, |this, _, cx| this.own_node_moved(cx))
                 .detach();
@@ -476,7 +492,7 @@ impl Session {
             door: None,
             asking: None,
             watched: false,
-            heard: Vec::new(),
+            heard: None,
             client: None,
             armed: None,
             watch: crate::runtime::writes,
@@ -556,7 +572,7 @@ impl Session {
             }
             self.client = Some(client.clone());
             self.armed = None;
-            self.heard.clear();
+            self.heard = None;
             let roles = self
                 .chain
                 .read(cx)
@@ -623,7 +639,30 @@ impl Session {
                 this.account.update(cx, |account, cx| account.resolve(cx))
             })
         });
-        self.heard = programs.into_iter().chain(identity).collect();
+        self.heard = Some(Heard {
+            reader: self.account.read(cx).get().reader(),
+            refused: false,
+            _changes: programs.into_iter().chain(identity).collect(),
+        });
+    }
+
+    fn unheard(&mut self, cx: &mut Context<Self>) {
+        if let Some(heard) = &mut self.heard {
+            heard.refused = true;
+        }
+        self.hears_as_its_reader(cx);
+    }
+
+    fn hears_as_its_reader(&mut self, cx: &mut Context<Self>) {
+        let reader = self.account.read(cx).get().reader();
+        let another_reads =
+            (self.heard.as_ref()).is_some_and(|heard| heard.refused_another(&reader));
+        let Some(client) = self.client.clone().filter(|_| another_reads) else {
+            return;
+        };
+        let seat = self.keys.of(&self.state.chain, &self.state.network);
+        self.network.views_start_over();
+        self.hand_runtime(&client, &seat, cx);
     }
 
     fn hear(
@@ -642,6 +681,7 @@ impl Session {
                 reason = "writes_unheard",
                 "the node refused a changes socket the session follows"
             );
+            let _ = this.update(cx, |this, cx| this.unheard(cx));
         })
     }
 
@@ -1991,7 +2031,7 @@ impl Session {
                 self.falls_silent(cx);
                 self.follow = None;
                 self.asking = None;
-                self.heard.clear();
+                self.heard = None;
             }
             Foreground if resumes => {
                 #[cfg(feature = "reach")]
@@ -2074,7 +2114,7 @@ impl Session {
         if self.hands_runtime {
             self.network.disconnected();
         }
-        self.heard.clear();
+        self.heard = None;
         self.client = None;
         self.armed = None;
         self.roster.clear();

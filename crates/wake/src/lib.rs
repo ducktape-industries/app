@@ -109,7 +109,7 @@ pub async fn woken(items: &dyn Items, carried: &str, languages: &str) -> Woken {
     let tongue = tongue(items, languages).await;
     match heard(items, carried, tongue).await {
         Some(heard) => {
-            let client = Client::new(heard.network.url.clone());
+            let client = read::client(&heard.network);
             words(items, &client, &heard).await
         }
         None => Woken::from_no_network(tongue),
@@ -215,7 +215,7 @@ pub async fn message(
     let Some(heard) = heard(items, carried, tongue).await else {
         return stands(&of(Woken::from_no_network(tongue)));
     };
-    let client = Client::new(heard.network.url.clone());
+    let client = read::client(&heard.network);
     let said = words(items, &client, &heard).await;
     let (by, spelled) = (said.by.parse::<u64>(), said.picture.clone());
     let told = heard.says().and_then(|says| says.by).map(Who::from);
@@ -252,7 +252,7 @@ pub async fn message(
 /// The notices no handler could read as they came, read now, each as `woken` says it.
 pub async fn read_again(items: &dyn Items, network: &Network, tongue: Tongue) -> Vec<Woken> {
     let mut said = Vec::new();
-    let client = Client::new(network.url.clone());
+    let client = read::client(network);
     let voice = voice(items, network, tongue).await;
     for change in unread(items, &network.chain).await {
         let Ok(told) = read::asked(&client, network, change).await else {

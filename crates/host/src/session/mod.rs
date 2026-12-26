@@ -35,7 +35,7 @@ mod wakes;
 
 pub use account::{
     Account, AccountEvent, AccountState, Approving, AskableAgents, KeysKept, Linking, Secret,
-    Standing, Visit,
+    Standing, Uninvited, Visit,
 };
 pub use chain::Chain;
 pub use down::{Down, Failure, Outside, Renewal};
@@ -351,6 +351,28 @@ pub mod tests {
     /// centre of its own.
     pub fn session(cx: &mut App) -> Entity<Session> {
         session_of(crate::backend::KeySeats::default(), cx)
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn a_query_answered(node: &tokio::net::TcpListener, reply: &identity::Reply) {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let (mut stream, _) = node.accept().await.unwrap();
+        let mut head = Vec::new();
+        while !head.ends_with(b"\r\n\r\n") {
+            head.push(stream.read_u8().await.unwrap());
+        }
+        let head = String::from_utf8(head).unwrap().to_lowercase();
+        let length = head.split("content-length: ").nth(1).unwrap();
+        let length = length.split("\r\n").next().unwrap().parse().unwrap();
+        let mut asked = vec![0; length];
+        stream.read_exact(&mut asked).await.unwrap();
+        let reply = abi::encode(&abi::encode(reply));
+        let head = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            reply.len()
+        );
+        let answer = [head.as_bytes(), &reply].concat();
+        stream.write_all(&answer).await.unwrap();
     }
 
     pub fn session_of(keys: crate::backend::KeySeats, cx: &mut App) -> Entity<Session> {

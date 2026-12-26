@@ -116,7 +116,7 @@ pub async fn glance(items: &dyn Items, folder: &Path, asks: Asks<'_>, rows: u8) 
 }
 
 async fn made(network: &Network, folder: &Path, rows: u8) -> Result<Vec<Shown>, Phrase> {
-    let client = Client::new(network.url.clone());
+    let client = read::client(network);
     let read: Vec<(ProgramId, Panel, Vec<PanelRow>)> = read::panels(&client, network, rows)
         .await?
         .into_iter()

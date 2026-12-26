@@ -67,6 +67,7 @@ struct Node {
     panels: Mutex<Vec<(ProgramId, Open<Panel>)>>,
     head: std::sync::atomic::AtomicU64,
     readers: Mutex<Vec<Vec<u8>>>,
+    signers_of_blob_passes: Mutex<Vec<Option<Vec<u8>>>>,
     says: tokio::sync::broadcast::Sender<Said>,
     follows: tokio::sync::Semaphore,
     down: std::sync::atomic::AtomicBool,
@@ -91,6 +92,7 @@ impl Node {
             panels: Mutex::default(),
             head: 0.into(),
             readers: Mutex::default(),
+            signers_of_blob_passes: Mutex::default(),
             says: tokio::sync::broadcast::channel(8).0,
             follows: tokio::sync::Semaphore::new(0),
             down: false.into(),
@@ -168,7 +170,7 @@ impl Node {
         if opening[..read].starts_with(b"GET /v1/changes") {
             return self.follow(stream).await;
         }
-        while let Some((path, body)) = request(&mut stream).await {
+        while let Some((path, pass, body)) = request(&mut stream).await {
             if self.is_down() {
                 return;
             }
@@ -179,6 +181,7 @@ impl Node {
                 wire::route::QUERY => abi::encode(&self.reply(&body)),
                 wire::route::BLOB_GET => {
                     let id: BlobId = abi::decode(&body).unwrap();
+                    self.signers_of_blob_passes.lock().unwrap().push(pass);
                     let mut held_back = self.held_back.subscribe();
                     held_back.wait_for(|held| *held != Some(id)).await.unwrap();
                     abi::encode(&self.blobs.lock().unwrap().get(&id).cloned())
@@ -250,7 +253,7 @@ impl Node {
     }
 }
 
-async fn request(stream: &mut TcpStream) -> Option<(String, Vec<u8>)> {
+async fn request(stream: &mut TcpStream) -> Option<(String, Option<Vec<u8>>, Vec<u8>)> {
     let mut read = Vec::new();
     let head = loop {
         if let Some(end) = read.windows(4).position(|end| end == b"\r\n\r\n") {
@@ -276,7 +279,15 @@ async fn request(stream: &mut TcpStream) -> Option<(String, Vec<u8>)> {
         }
     }
     let path = said.split(' ').nth(1)?.split('?').next()?.to_owned();
-    Some((path, body))
+    let pass = said
+        .lines()
+        .find_map(|line| line.strip_prefix(&format!("{}: ", wire::READ_HEADER)));
+    let signed = |pass: &str| -> wire::Frame {
+        let frame = noded_client::hex::hex_decode(pass.trim()).unwrap();
+        abi::decode(&frame).unwrap()
+    };
+    let signer = pass.map(|pass| signed(pass).body.signer);
+    Some((path, signer, body))
 }
 
 fn status() -> Status {
@@ -923,6 +934,17 @@ async fn a_blob_that_is_not_what_its_name_says_is_no_picture() {
     let client = Client::new(node.url.clone());
     let read = pictures::kept(&client, folder.path(), &spelled).await;
     assert_eq!(read, None);
+}
+
+#[tokio::test]
+async fn a_picture_is_asked_for_with_the_key_its_network_reads_this_device_by() {
+    let node = Node::started().await;
+    node.knows(5, "ada", identity::Control::User { keys: Vec::new() });
+    let folder = tempfile::tempdir().unwrap();
+    let face = card::face(&row(&node.url), 5, folder.path()).await.unwrap();
+    assert!(!face.picture.is_empty());
+    let reader = Some(reader_key(&[29; 32]));
+    assert_eq!(*node.signers_of_blob_passes.lock().unwrap(), [reader]);
 }
 
 async fn stood(items: &dyn Items, push: &str, folder: &Path) -> Vec<super::Message> {

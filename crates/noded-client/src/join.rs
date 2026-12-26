@@ -1,6 +1,6 @@
 //! A device joining an account from another device already on it, over the network itself: the new
-//! one asks and shows a code, the other answers it with a sealed consent (`device-code` says what
-//! crosses the network), and each hears the other by identity's own changes.
+//! one asks and shows a code, the other answers it with a sealed consent (`device-code`), and each looks
+//! again at every block, since a network may tell a device on no account none of what programs change.
 
 use abi::open::Open;
 use ducktape_locale::{Phrase, Tongue, phrase};
@@ -390,15 +390,15 @@ async fn until_told<T>(
 ) -> Result<T, Unjoined> {
     let mut block_time = client.block_time();
     loop {
-        let opened = match changes(client).await {
-            Ok(mut changes) => loop {
+        let opened = match client.heads_kept().await {
+            Ok(mut heads) => loop {
                 match look().await {
                     Ok(Some(told)) => return Ok(told),
                     Ok(None) => {}
                     Err(asked) if lost(&asked) => break false,
                     Err(asked) => return Err(unanswered(asked)),
                 }
-                if !matches!(changes.next().await, Some(Ok(_))) {
+                if !matches!(heads.next().await, Some(Ok(_))) {
                     break true;
                 }
             },
@@ -410,13 +410,6 @@ async fn until_told<T>(
         let answered = client.answering(block_time, opened).await;
         block_time = Some(answered.map_err(|error| from_node(&error))?);
     }
-}
-
-async fn changes(
-    client: &Client,
-) -> crate::Result<impl futures::Stream<Item = crate::Result<crate::wire::Change>> + Unpin> {
-    let identity = client.bound(abi::role::IDENTITY).await?;
-    client.changed_keys(&identity).await
 }
 
 fn lost(asked: &Asked) -> bool {

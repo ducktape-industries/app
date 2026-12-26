@@ -114,27 +114,63 @@ pub async fn account_of_key(
     Ok(held.map(|(number, card)| (number, card.name)))
 }
 
+pub async fn number_of_key(
+    client: &Client,
+    network: &str,
+    key: Vec<u8>,
+    signer: &dyn Signer,
+) -> Result<Option<u64>, Missed> {
+    match numbered(client, network, key, signer).await {
+        Err(asked) if unauthorized(&asked) => Ok(None),
+        number => Ok(number?),
+    }
+}
+
 pub(crate) async fn held(
     client: &Client,
     network: &str,
     key: Vec<u8>,
     signer: &dyn Signer,
 ) -> Result<Option<(u64, identity::Card)>, Asked> {
-    let of_key = Query::OfKey { key };
-    let number = match told(client, network, Layer::Preconfirmed, &of_key, signer).await {
-        Ok(Reply::Number(Some(number))) => number,
-        Err(Asked::Node(Error::Refused(refusal)))
-            if refusal.reason == abi::reason::UNAUTHORIZED =>
-        {
-            return Ok(None);
-        }
-        Ok(_) => return Ok(None),
-        Err(asked) => return Err(asked),
-    };
+    match numbered(client, network, key, signer).await {
+        Ok(Some(number)) => shown(client, network, number, signer).await,
+        Ok(None) => Ok(None),
+        Err(asked) if unauthorized(&asked) => Ok(None),
+        Err(asked) => Err(asked),
+    }
+}
+
+async fn shown(
+    client: &Client,
+    network: &str,
+    number: u64,
+    signer: &dyn Signer,
+) -> Result<Option<(u64, identity::Card)>, Asked> {
     let get = Query::Get { number };
     match told(client, network, Layer::Preconfirmed, &get, signer).await? {
         Reply::Account(Some(account)) => Ok(Some((number, account.card))),
         _ => Ok(None),
+    }
+}
+
+async fn numbered(
+    client: &Client,
+    network: &str,
+    key: Vec<u8>,
+    signer: &dyn Signer,
+) -> Result<Option<u64>, Asked> {
+    let of_key = Query::OfKey { key };
+    match told(client, network, Layer::Preconfirmed, &of_key, signer).await {
+        Ok(Reply::Number(number)) => Ok(number),
+        Ok(_) => Ok(None),
+        Err(asked) => Err(asked),
+    }
+}
+
+fn unauthorized(asked: &Asked) -> bool {
+    match asked {
+        Asked::Node(Error::Refused(refusal)) => refusal.reason == abi::reason::UNAUTHORIZED,
+        _ => false,
     }
 }
 
@@ -148,8 +184,6 @@ pub enum Holds {
     Nothing,
 }
 
-/// What `key` holds on `network`, where this device last held account `last` with it. Whether that
-/// account is deleted is identity's word on it: a key another device removed holds nothing either.
 pub async fn holds(
     client: &Client,
     network: &str,
@@ -157,14 +191,26 @@ pub async fn holds(
     last: Option<u64>,
     signer: &dyn Signer,
 ) -> Result<Holds, Phrase> {
-    let held = held(client, network, key, signer).await;
+    let number = match (numbered(client, network, key, signer).await, last) {
+        (Err(asked), None) if unauthorized(&asked) => return Ok(Holds::Nothing),
+        (number, _) => number.map_err(Missed::from)?,
+    };
+    let held = match number {
+        Some(number) => shown(client, network, number, signer).await,
+        None => Ok(None),
+    };
     if let Some((number, card)) = held.map_err(Missed::from)? {
         return Ok(Holds::Account(number, card));
     }
     let Some(number) = last else {
         return Ok(Holds::Nothing);
     };
-    match ask(client, network, Query::Get { number }, signer).await? {
+    let get = Query::Get { number };
+    let told = match told(client, network, Layer::Preconfirmed, &get, signer).await {
+        Err(asked) if unauthorized(&asked) => return Ok(Holds::Nothing),
+        told => told.map_err(Missed::from)?,
+    };
+    match told {
         Reply::Account(Some(account)) if account.revoked() => Ok(Holds::Deleted),
         Reply::Account(_) => Ok(Holds::Nothing),
         _ => Err(phrase(
@@ -264,11 +310,7 @@ pub async fn reads_as(
         )
         .await;
     let reply = match asked {
-        Err(Asked::Node(Error::Refused(refusal)))
-            if refusal.reason == abi::reason::UNAUTHORIZED =>
-        {
-            return Ok(None);
-        }
+        Err(asked) if unauthorized(&asked) => return Ok(None),
         reply => reply.map_err(Asked::said)?,
     };
     match abi::decode(&reply).map_err(|refusal| words::unread(&refusal.sentence))? {
@@ -287,6 +329,34 @@ pub async fn generation(
     match ask(client, network, query, signer).await? {
         Reply::Generation(generation) => Ok(generation),
         _ => Err(words::misanswered("identity", network)),
+    }
+}
+
+pub async fn by_invite_alone(
+    client: &Client,
+    network: &str,
+    signer: &dyn Signer,
+) -> Result<bool, Phrase> {
+    use abi::carrier::valset::{Answer, Read};
+    use abi::kernel::validators::QueryPolicy;
+    let asked = client
+        .role_query(
+            Layer::Confirmed,
+            signer,
+            network.as_bytes(),
+            abi::role::VALIDATORS,
+            abi::encode(&Read::QueryPolicy),
+        )
+        .await;
+    let reply = match asked {
+        Err(Asked::Node(Error::Refused(refusal))) if refusal.reason == abi::reason::UNSUPPORTED => {
+            return Ok(false);
+        }
+        reply => reply.map_err(Asked::said)?,
+    };
+    match abi::decode(&reply).map_err(|refusal| words::unread(&refusal.sentence))? {
+        Answer::QueryPolicy(policy) => Ok(policy == QueryPolicy::Closed),
+        _ => Err(words::misanswered("valset", network)),
     }
 }
 
@@ -583,13 +653,13 @@ mod tests {
         binds: &'static str,
         serves: &'static str,
     ) -> (Client, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
-        node_whose_identity(binds, serves, |_| Reply::Generation(3)).await
+        node_whose_identity(binds, serves, |_| Ok(Reply::Generation(3))).await
     }
 
     async fn node_whose_identity(
         binds: &'static str,
         serves: &'static str,
-        answers: impl Fn(Query) -> Reply + Send + 'static,
+        answers: impl Fn(Query) -> Result<Reply, abi::Refusal> + Send + 'static,
     ) -> (Client, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
         use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _};
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -626,7 +696,10 @@ mod tests {
                         match target == serves {
                             true => {
                                 let query = abi::decode(&frame.body.payload).unwrap();
-                                ("200 OK", abi::encode(&abi::encode(&answers(query))))
+                                match answers(query) {
+                                    Ok(reply) => ("200 OK", abi::encode(&abi::encode(&reply))),
+                                    Err(refused) => ("400 Bad Request", abi::encode(&refused)),
+                                }
                             }
                             false => (
                                 "400 Bad Request",
@@ -708,10 +781,14 @@ mod tests {
             },
         };
         let answers = move |query: Query| match query {
-            Query::OfKey { key } => Reply::Number((key == [9]).then_some(9)),
-            Query::Get { number: 4 } => Reply::Account(Some(account(4, Vec::new()))),
-            Query::Get { number: 5 } => Reply::Account(Some(account(5, vec![vec![2]]))),
-            Query::Get { number: 9 } => Reply::Account(Some(account(9, vec![vec![9]]))),
+            Query::OfKey { key } => Ok(Reply::Number((key == [9]).then_some(9))),
+            Query::Get { number: 4 } => Ok(Reply::Account(Some(account(4, Vec::new())))),
+            Query::Get { number: 5 } => Ok(Reply::Account(Some(account(5, vec![vec![2]])))),
+            Query::Get { number: 6 } => Err(abi::Refusal::new(
+                abi::reason::UNAUTHORIZED,
+                "only people here read",
+            )),
+            Query::Get { number: 9 } => Ok(Reply::Account(Some(account(9, vec![vec![9]])))),
             query => panic!("{query:?}"),
         };
         let (client, _) = node_whose_identity(identity::PROGRAM, identity::PROGRAM, answers).await;
@@ -720,7 +797,39 @@ mod tests {
         assert_eq!(holds(9, Some(4)).await, Ok(Holds::Account(9, shown)));
         assert_eq!(holds(1, Some(4)).await, Ok(Holds::Deleted));
         assert_eq!(holds(1, Some(5)).await, Ok(Holds::Nothing), "a removed key");
+        assert_eq!(
+            holds(1, Some(6)).await,
+            Ok(Holds::Nothing),
+            "one told no more"
+        );
         assert_eq!(holds(1, None).await, Ok(Holds::Nothing));
+    }
+
+    #[tokio::test]
+    async fn an_account_takes_an_invite_where_the_validators_let_its_own_people_alone_read() {
+        use abi::kernel::validators::QueryPolicy;
+        let told = async |status, body: Vec<u8>| {
+            let client = node_answering_with_status_and_content_type(status, BYTES, body).await;
+            client.heard_roles(&abi::Roles::from_iter([(abi::role::VALIDATORS, "valset")]));
+            by_invite_alone(&client, "testkit", &FixedSigner).await
+        };
+        let answers = |policy| {
+            let answer = abi::carrier::valset::Answer::QueryPolicy(policy);
+            abi::encode(&abi::encode(&answer))
+        };
+        assert_eq!(told("200 OK", answers(QueryPolicy::Closed)).await, Ok(true));
+        assert_eq!(
+            told("200 OK", answers(QueryPolicy::Signed)).await,
+            Ok(false)
+        );
+        let refused = |reason| abi::encode(&abi::Refusal::new(reason, "no such query"));
+        let keeps_none = told("400 Bad Request", refused(abi::reason::UNSUPPORTED)).await;
+        assert_eq!(keeps_none, Ok(false));
+        assert!(
+            told("400 Bad Request", refused(abi::reason::PROTOCOL))
+                .await
+                .is_err()
+        );
     }
 
     #[tokio::test]

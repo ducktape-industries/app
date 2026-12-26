@@ -14,7 +14,7 @@ use sha2::{Digest as _, Sha256};
 
 use noded_client::form::url_encode;
 #[cfg(feature = "passkey")]
-use noded_client::identity::{account_by_number, admission, ask, submit};
+use noded_client::identity::{admission, ask, number_of_key, submit};
 #[cfg(feature = "passkey")]
 use noded_client::wire::{Body, FRAME_NAMESPACE, Frame, Tip, salt};
 
@@ -364,7 +364,7 @@ pub async fn sign_in(client: &RpcClient, seat: &NetworkSeat) -> Result<(), Phras
     let genesis = genesis_of(client, seat).await?;
     let hint = asserted(rand::random(), "1/2").await?;
     let number = account_of_handle(network, &genesis, hint.user_handle.as_deref())?;
-    let account = account_by_number(client, network, number, &*seat.query_signer()).await?;
+    let key = passkey_on(client, seat, number, &hint.proof()).await?;
     let device = seat.seated_key().await.map_err(|refusal| refusal.0)?;
     let scheme = seat.seated_scheme().map_err(|refusal| refusal.0)?;
     let admission = admission(
@@ -383,12 +383,12 @@ pub async fn sign_in(client: &RpcClient, seat: &NetworkSeat) -> Result<(), Phras
     )
     .await?;
     let proof = consent.proof();
-    let key = consenting_key(&account, &preimage, &proof).ok_or_else(|| {
-        phrase(
-            "That passkey isn't on this account. Use the same passkey both times.",
-            "이 계정의 패스키가 아닙니다. 두 번 모두 같은 패스키를 쓰세요.",
-        )
-    })?;
+    if !KeyScheme::Secp256r1.verify(&key, CONSENT_NAMESPACE, &preimage, &proof) {
+        return Err(phrase(
+            "That was a different passkey than the first one. Use the same passkey both times.",
+            "처음과 다른 패스키입니다. 두 번 모두 같은 패스키를 쓰세요.",
+        ));
+    }
     let add = Op::AddKey {
         scheme,
         label: Some(crate::contract::os().facts().device_label.into()),
@@ -403,13 +403,23 @@ pub async fn sign_in(client: &RpcClient, seat: &NetworkSeat) -> Result<(), Phras
 }
 
 #[cfg(feature = "passkey")]
-fn consenting_key(account: &identity::Account, preimage: &[u8], proof: &[u8]) -> Option<Vec<u8>> {
-    account
-        .keys()
-        .iter()
-        .filter(|held| held.scheme == abi::Scheme::Secp256r1)
-        .find(|held| KeyScheme::Secp256r1.verify(&held.key, CONSENT_NAMESPACE, preimage, proof))
-        .map(|held| held.key.clone())
+async fn passkey_on(
+    client: &RpcClient,
+    seat: &NetworkSeat,
+    number: u64,
+    proof: &[u8],
+) -> Result<Vec<u8>, Phrase> {
+    let (network, signer) = (seat.network(), seat.query_signer());
+    for key in keyscheme::webauthn_signer_candidates(proof) {
+        let on = number_of_key(client, network, key.clone(), &*signer).await?;
+        if on == Some(number) {
+            return Ok(key);
+        }
+    }
+    Err(phrase(
+        format!("That passkey isn't on its account on {network} any more. Use another way in."),
+        format!("이 패스키는 이제 {network} 계정에 없습니다. 다른 방법으로 로그인하세요."),
+    ))
 }
 
 #[cfg(feature = "passkey")]
@@ -505,7 +515,6 @@ fn account_of_handle(
 mod tests {
     use super::*;
     use identity::Admission;
-    use identity::Control;
     use keyscheme::testkit;
 
     const RP: &str = "auth.ducktape.industries";
@@ -568,8 +577,17 @@ mod tests {
     }
 
     #[test]
-    fn a_passkey_consent_verifies_and_names_the_key_that_gave_it() {
+    fn a_first_touch_leaves_the_passkeys_key_among_a_few_and_the_second_consents_under_it() {
         let sk = testkit::passkey(5);
+        let key = testkit::passkey_pubkey(&sk);
+        let handle = user_handle(&[1; 32], 12);
+        let hint = page_answer(&sk, b"any", b"challenge", &handle);
+        assert_eq!(
+            account_of_handle("testkit", &[1; 32], hint.user_handle.as_deref()),
+            Ok(12)
+        );
+        assert!(keyscheme::webauthn_signer_candidates(&hint.proof()).contains(&key));
+
         let admission = Admission {
             network: b"testkit".to_vec(),
             scheme: abi::Scheme::Ed25519,
@@ -578,45 +596,13 @@ mod tests {
             account: 12,
             expires_at: 99,
         };
-        let preimage = admission.preimage();
-        let assertion = page_answer(
-            &sk,
-            CONSENT_NAMESPACE,
-            &preimage,
-            &user_handle(&[1; 32], 12),
-        );
-        assert_eq!(
-            account_of_handle("testkit", &[1; 32], assertion.user_handle.as_deref()),
-            Ok(12)
-        );
-        let key = |sk| identity::Key {
-            scheme: abi::Scheme::Secp256r1,
-            key: testkit::passkey_pubkey(sk),
-            label: None,
-            added_at: 0,
+        let consents = |sk, admission: &Admission| {
+            let preimage = admission.preimage();
+            let proof = page_answer(sk, CONSENT_NAMESPACE, &preimage, &handle).proof();
+            KeyScheme::Secp256r1.verify(&key, CONSENT_NAMESPACE, &admission.preimage(), &proof)
         };
-        let account = identity::Account {
-            number: 12,
-            card: identity::Card {
-                name: "ada".into(),
-                avatar: None,
-                bio: None,
-                updated_at: 0,
-            },
-            control: Control::User {
-                keys: vec![key(&testkit::passkey(6)), key(&sk)],
-            },
-        };
-        let proof = assertion.proof();
-        let signer = consenting_key(&account, &preimage, &proof).unwrap();
-        assert_eq!(signer, testkit::passkey_pubkey(&sk));
-        assert!(KeyScheme::Secp256r1.verify(&signer, CONSENT_NAMESPACE, &preimage, &proof));
-        let elsewhere = Admission {
-            account: 13,
-            ..admission
-        }
-        .preimage();
-        assert!(consenting_key(&account, &elsewhere, &proof).is_none());
+        assert!(consents(&sk, &admission));
+        assert!(!consents(&testkit::passkey(6), &admission));
     }
 
     #[test]

@@ -41,7 +41,7 @@ test opens it. What the rules need is drawn by a few pieces, so a screen is made
   is for a name in a place one line high, cut there at the default size and gone on to a second line above it. A height that
   holds words is therefore a least height (`min_h`). In a header they grow by a third at most (`in_a_bar`), and in a mark or
   a tab not at all (`in_a_mark`); from 28 up (`stacked`) what stands beside words goes under them and a row's icon gives
-  them its room. `tests/letters.rs` holds each screen to it at 23, 33 and 53 on a large phone and a small one.
+  them its room. `crates/phone/src/shell/tests/letters.rs` holds each screen to it at 23, 33 and 53 on a large phone and a small one.
 - **What changes by itself** is said by `a11y::live`: politely, or at once where something failed.
 
 A finger's gesture is never the only way: a sheet is pulled down or closed by its handle, a page is swiped back or left by
@@ -137,6 +137,9 @@ opens the same way. Whichever way it came, the node it names is reached at once,
 Add a network where the phone is on a network already, which stays until the switch
 is done. The scan takes nothing but access info: any other code is said to be none.
 A browser reads no access info (host feature `reach`), so it offers no scan.
+On a network that answers its own accounts alone an account is made by invite alone: joined there with no
+invite, the phone says so where it would ask for a name, and Open an invite leads back to where one is scanned
+or pasted (`crates/phone/src/shell/join.rs`).
 
 ## The HTTPS links on iOS
 

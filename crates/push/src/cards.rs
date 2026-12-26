@@ -221,12 +221,11 @@ impl Asking<'_> {
     async fn progress(&self, address: &str, asks: &ProgressAsk) -> Settled<Option<Progress>> {
         let (program, path) =
             ducklink::parts(address).ok_or_else(|| Failed::Stopped(UNSAID.into()))?;
-        let reader = os().reader();
         let network = self.network().as_bytes();
         let asked = asks.asked(path);
         let answer = self
             .client
-            .query(Layer::Preconfirmed, &*reader, network, &program, asked)
+            .query(Layer::Preconfirmed, &*self.reader, network, &program, asked)
             .await
             .map_err(unasked)?;
         asks.read(&answer).ok_or_else(unread)

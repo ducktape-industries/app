@@ -166,6 +166,15 @@ pub(super) async fn standing_invite(
     None
 }
 
+pub async fn is_uninvited(client: &RpcClient, seat: &NetworkSeat) -> Result<bool, Phrase> {
+    let scheme = seat.seated_scheme().map_err(|refusal| refusal.0)?;
+    let (network, signer) = (seat.network(), seat.query_signer());
+    match noded_client::identity::by_invite_alone(client, network, &*signer).await? {
+        true => Ok(standing_invite(client, seat, scheme).await.is_none()),
+        false => Ok(false),
+    }
+}
+
 #[cfg(feature = "reach")]
 pub fn invite_spent(client: &RpcClient) {
     super::spend_invite(client.endpoint());

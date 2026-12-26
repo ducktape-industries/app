@@ -235,11 +235,11 @@ pub(crate) async fn reach(url: String) -> Settled<Reached> {
     let Some(key) = moved.or(keys.classical).map(|key| key.public_key()) else {
         return Ok(nobody);
     };
-    let found = identity::account_of_key(&client, network, key.clone(), &*reader)
+    let account = identity::number_of_key(&client, network, key.clone(), &*reader)
         .await
         .map_err(|missed| Failed::Missed(missed.into()))?;
     Ok(Reached {
-        account: found.map(|(number, _)| number),
+        account,
         key: hex_encode(&key),
         ..nobody
     })
@@ -270,6 +270,7 @@ pub(crate) struct Asking<'a> {
     status: Status,
     pub(crate) want: &'a Want,
     pub(crate) key: Vec<u8>,
+    pub(crate) reader: Arc<dyn Signer>,
 }
 
 impl<'a> Asking<'a> {
@@ -279,11 +280,17 @@ impl<'a> Asking<'a> {
         if ducktape_host::runtime::chain_of(&status) != want.chain {
             return Err(Failed::Stopped(ELSEWHERE.into()));
         }
+        let key = hex_decode(&want.key).map_err(|why| Failed::Stopped(unkeyed(&why)))?;
+        let reader = match signer(want).await {
+            Err(Failed::Stopped(_)) => os().reader(),
+            kept => kept?,
+        };
         Ok(Asking {
             client,
             status,
             want,
-            key: hex_decode(&want.key).map_err(|why| Failed::Stopped(unkeyed(&why)))?,
+            key,
+            reader,
         })
     }
 
@@ -310,13 +317,12 @@ impl<'a> Asking<'a> {
     }
 
     pub(crate) async fn ask(&self, query: Query) -> Settled<Reply> {
-        let reader = os().reader();
         let network = self.network().as_bytes();
         let answer = self
             .client
             .role_query(
                 Layer::Preconfirmed,
-                &*reader,
+                &*self.reader,
                 network,
                 ROLE,
                 abi::encode(&query),
@@ -420,7 +426,7 @@ impl<'a> Asking<'a> {
     }
 
     async fn reads_as(&self, key: Vec<u8>) -> Settled<Option<u64>> {
-        identity::reads_as(&self.client, self.network(), key, &*os().reader())
+        identity::reads_as(&self.client, self.network(), key, &*self.reader)
             .await
             .map_err(Failed::Missed)
     }
@@ -446,12 +452,11 @@ impl<'a> Asking<'a> {
         let asked = notifications::Query::Received {
             account: self.want.account,
         };
-        let reader = os().reader();
         let answer = self
             .client
             .role_query(
                 Layer::Preconfirmed,
-                &*reader,
+                &*self.reader,
                 self.network().as_bytes(),
                 notifications::ROLE,
                 abi::encode(&asked),
@@ -602,7 +607,7 @@ pub(crate) async fn settle(
         &asking.client,
         asking.network(),
         &asking.key,
-        &*os().reader(),
+        &*asking.reader,
     )
     .await
     .map_err(Failed::Missed)?;

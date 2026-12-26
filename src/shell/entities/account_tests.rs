@@ -847,6 +847,24 @@ fn a_network_from_before_codes_is_waited_on_for_none(cx: &mut TestAppContext) {
     assert!(!told(cx));
 }
 
+#[gpui_kit::test]
+fn a_device_without_an_invite_is_told_where_one_is_needed(cx: &mut TestAppContext) {
+    let (account, _) = account_step(cx);
+    let told = |cx: &mut TestAppContext| {
+        account.read_with(cx, |account, _| {
+            account.uninvited(Tongue::English).is_some()
+        })
+    };
+    assert!(!told(cx));
+    account.update(cx, |account, cx| account.invite_wanted(Ok(true), cx));
+    assert!(told(cx));
+    let unanswered = Phrase::as_is("no answer");
+    account.update(cx, |account, cx| account.invite_wanted(Err(unanswered), cx));
+    assert!(told(cx), "a node that did not answer changed its mind");
+    account.update(cx, |account, cx| account.invite_wanted(Ok(false), cx));
+    assert!(!told(cx));
+}
+
 struct NeverLandingCall(std::rc::Rc<std::cell::Cell<bool>>);
 
 impl Drop for NeverLandingCall {

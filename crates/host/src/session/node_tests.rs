@@ -7,10 +7,12 @@
 //! machine's, not a unit test's. The sessions here are seeded on a node
 //! already reached (`Session::seed_connected`); the take-up itself is
 //! `Account::take_up`'s row in account_tests.rs and the kit's.
-use super::tests::{Heads, heads, notifies, session, session_of, source, status, still};
+use super::tests::{
+    Heads, a_query_answered, heads, notifies, session, session_of, source, status, still,
+};
 use super::{
-    Account, AccountStep, KnownState, Link, Reach, Screen, Session, SessionEvent, SessionState,
-    Typed,
+    Account, AccountState, AccountStep, KnownState, Link, Reach, Screen, Session, SessionEvent,
+    SessionState, Typed,
 };
 use crate::backend::NodeStatus;
 use ducktape_locale::{Phrase, Tongue, phrase};
@@ -1750,25 +1752,76 @@ fn a_moved_identity_role_moves_the_watch_the_session_follows(cx: &mut TestAppCon
     assert_eq!(watching().len(), 4, "an unmoved binding re-armed");
 }
 
-async fn a_query_answered(node: &tokio::net::TcpListener, reply: &identity::Reply) {
-    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
-    let (mut stream, _) = node.accept().await.unwrap();
-    let mut head = Vec::new();
-    while !head.ends_with(b"\r\n\r\n") {
-        head.push(stream.read_u8().await.unwrap());
-    }
-    let head = String::from_utf8(head).unwrap().to_lowercase();
-    let length = head.split("content-length: ").nth(1).unwrap();
-    let length = length.split("\r\n").next().unwrap().parse().unwrap();
-    let mut asked = vec![0; length];
-    stream.read_exact(&mut asked).await.unwrap();
-    let reply = abi::encode(&abi::encode(reply));
-    let head = format!(
-        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-        reply.len()
+fn every_watch_refused(cx: &mut TestAppContext) -> Vec<String> {
+    let watched = WATCHED.with(|watched| std::mem::take(&mut *watched.borrow_mut()));
+    let open = (watched.iter()).filter(|(_, tell)| !tell.is_closed());
+    let refused = open.map(|(program, _)| program.clone()).collect();
+    drop(watched);
+    cx.run_until_parked();
+    refused
+}
+
+#[gpui_kit::test]
+fn what_a_node_refused_one_reader_is_asked_again_once_another_reads(cx: &mut TestAppContext) {
+    WATCHED.with(|watched| watched.borrow_mut().clear());
+    let session = cx.update(session);
+    let (source, _) = source(|_| {
+        Ok(NodeStatus {
+            roles: abi::Roles::from_iter([
+                (abi::role::PROGRAMS, "programs"),
+                (abi::role::IDENTITY, "identity"),
+            ]),
+            ..testnet(7)
+        })
+    });
+    session.update(cx, |session, cx| {
+        session.on_its_runtime();
+        session.watching_with(crate::backend::rpc_client(ORIGIN), watched);
+        session.seed_connected(on_node(), source, cx);
+        session.node_watched(true, cx);
+        session.node_watched(false, cx);
+    });
+    cx.run_until_parked();
+    let (_, account, _) = session.read_with(cx, |session, _| session.parts());
+    let network = session.read_with(cx, |session, _| session.network().clone());
+    let reads = |key: &str, number: Option<u64>, cx: &mut TestAppContext| {
+        let state = AccountState {
+            key: crate::backend::KeySeat::Open(key.into()),
+            account: Some(number.map(|number| (number, "ada".to_owned()))),
+            ..AccountState::default()
+        };
+        account.update(cx, |account, cx| account.seed(state, None, None, cx));
+        cx.run_until_parked();
+    };
+    let (both, none) = (["programs", "identity"], [""; 0]);
+
+    assert_eq!(every_watch_refused(cx), both);
+    assert_eq!(every_watch_refused(cx), none, "the same reader asked again");
+    assert!(network.reached_client().is_none());
+    reads("aa", None, cx);
+    assert_eq!(
+        every_watch_refused(cx),
+        both,
+        "the opened key heard nothing"
     );
-    let answer = [head.as_bytes(), &reply].concat();
-    stream.write_all(&answer).await.unwrap();
+    assert!(
+        network.reached_client().is_some(),
+        "its programs were not read again"
+    );
+    assert_eq!(every_watch_refused(cx), none, "the opened key asked twice");
+    reads("aa", Some(7), cx);
+    let own = |program: &str| (program.to_owned(), true);
+    let heard = [own("programs"), own("identity")];
+    assert_eq!(watching(), heard, "the key's new account heard nothing");
+
+    reads("bb", Some(8), cx);
+    assert_eq!(watching(), heard, "what is heard was asked again");
+    assert_eq!(every_watch_refused(cx), both);
+    assert_eq!(
+        watching(),
+        heard,
+        "a refusal of the reader before was final"
+    );
 }
 
 #[gpui_kit::test]

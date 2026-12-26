@@ -3,7 +3,6 @@
 //! with the one seed it carries, so nothing here asks for an item or a network.
 use std::path::Path;
 
-use noded_client::Client;
 use noded_client::hex::hex_decode;
 use serde::{Deserialize, Serialize};
 use store::progress::{Over, Progress, ProgressAsk, StageMark, Tone, share};
@@ -173,7 +172,7 @@ fn ended(over: &Over) -> &'static str {
 }
 
 pub async fn face(network: &Network, account: u64, folder: &Path) -> Option<Face> {
-    let client = Client::new(network.url.clone());
+    let client = read::client(network);
     let who = read::who(&client, network, account).await?;
     Some(panels::face(&client, folder, who).await)
 }

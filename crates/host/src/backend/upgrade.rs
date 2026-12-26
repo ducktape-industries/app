@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use identity::{CONSENT_NAMESPACE, Consent, Key, Op};
 use noded_client::Signer;
-use noded_client::identity::{Missed, account_by_number, account_of_key, admission};
+use noded_client::identity::{Missed, account_by_number, admission, number_of_key};
 
 use noded_client::hex::hex_encode;
 
@@ -46,7 +46,7 @@ pub async fn moved_key(
     let Some(moved) = moved else {
         return Ok(None);
     };
-    let account = account_of_key(client, network, moved.public_key(), reader).await?;
+    let account = number_of_key(client, network, moved.public_key(), reader).await?;
     Ok(account.map(|_| moved))
 }
 
@@ -292,6 +292,27 @@ mod tests {
             let opened = key_to_open(&away, &seat, "home", &keys).await;
             assert_eq!(opened.unwrap().map(|key| public(&key)), Some(public(named)));
         }
+    }
+
+    #[tokio::test]
+    async fn a_moved_key_is_known_where_its_account_is_told_to_nobody_outside() {
+        let node = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{}", node.local_addr().unwrap());
+        let client = crate::backend::rpc_client(origin);
+        client.heard_roles(&abi::Roles::from_iter([(abi::role::IDENTITY, "identity")]));
+        client.heard(noded_client::wire::Tip {
+            height: 7,
+            id: [3; 32],
+        });
+        let (moved, reader) = (signer(2), signer(9));
+        let key = moved.public_key();
+        let told = async move {
+            let number = identity::Reply::Number(Some(18));
+            crate::session::tests::a_query_answered(&node, &number).await;
+        };
+        let found = moved_key(&client, "home", Some(moved), &*reader);
+        let (found, ()) = futures::join!(found, told);
+        assert_eq!(found.unwrap().map(|found| found.public_key()), Some(key));
     }
 
     #[test]

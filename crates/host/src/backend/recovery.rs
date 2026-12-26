@@ -333,13 +333,7 @@ pub async fn join_with_recovery_key(
             format!("이 기기는 이미 {network}의 다른 계정에 있습니다."),
         ));
     }
-    let seals = recovery_seals(
-        client,
-        network,
-        recovery.public_key(),
-        &*seat.query_signer(),
-    )
-    .await?;
+    let seals = recovery_seals(client, network, recovery.public_key(), recovery).await?;
     let opened = words.opens.open(seat.chain(), account, &seals);
     let signer = hex_encode(&device);
     keep_opened(seat.chain(), &signer, &opened).await?;

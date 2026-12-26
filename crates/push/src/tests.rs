@@ -431,6 +431,38 @@ async fn a_network_keeps_one_reader_key_of_this_device_and_none_once_it_is_left(
 }
 
 #[tokio::test]
+async fn a_network_that_answers_its_own_alone_is_asked_with_the_key_this_device_keeps() {
+    let os = ducktape_host::contract::os();
+    let key = os.make_device_key("push-inside").await.unwrap();
+    let asked = Want {
+        keyring: "push-inside".into(),
+        ..want(&played::chain(), 15, &hex_encode(&key.public_key()))
+    };
+    let (url, network) = played::started();
+    network.lock().unwrap().answers_alone = Some(key.public_key());
+    let device = Handset::default();
+    let rows = Rows::new(device.items());
+    let settle = async |want: &Want| {
+        let (url, tongue) = (Some(url.clone()), Tongue::English);
+        enroll::settle(&device, &rows, want, url, tongue).await
+    };
+    assert_eq!(settle(&asked).await, Ok(Enrolled::On));
+    assert_eq!(network.lock().unwrap().took, ["add reader", "enroll"]);
+
+    let gone = Want {
+        key: "ab".into(),
+        leaves: true,
+        ..asked
+    };
+    assert!(matches!(settle(&gone).await, Err(Failed::Stopped(_))));
+    assert_eq!(
+        rows.all().await,
+        Ok(Vec::new()),
+        "it stands where no key does"
+    );
+}
+
+#[tokio::test]
 async fn a_device_that_reads_unwoken_keeps_its_reader_key_where_no_push_reaches_it() {
     let os = ducktape_host::contract::os();
     let key = os.make_device_key("push-unwoken").await;

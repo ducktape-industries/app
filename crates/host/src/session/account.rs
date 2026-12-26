@@ -47,6 +47,7 @@ pub struct AccountState {
     pub link: Linking,
     /// The network's identity is from before codes: no device gets on an account by one there.
     pub before_codes: bool,
+    pub uninvited: bool,
     /// A passkey ceremony is in the browser.
     pub passkey_waiting: bool,
     pub passkeys_refused: Option<Phrase>,
@@ -58,6 +59,14 @@ pub struct AccountState {
     pub recovery: backend::RecoveryWords,
     pub recovery_made: bool,
     pub keys_kept: KeysKept,
+}
+
+/// What a person reads in place of naming a new account, where one is made by an invite alone and
+/// this device holds none.
+pub struct Uninvited {
+    pub title: Words,
+    pub about: Words,
+    pub opens_here: bool,
 }
 
 const MADE_WITHOUT_A_PASSKEY: Both<&str> = Both::new(
@@ -159,6 +168,14 @@ pub enum Standing {
     Account(u64, String),
 }
 
+/// Whom a node answers: the key that signs what this device reads, empty while none is open here, and
+/// the account it is known to hold.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Reader {
+    key: String,
+    account: Option<u64>,
+}
+
 impl AccountState {
     pub fn standing(&self) -> Standing {
         let seat_open = matches!(self.key, backend::KeySeat::Open(_));
@@ -188,6 +205,13 @@ impl AccountState {
     fn number(&self) -> Option<u64> {
         let (number, _) = self.account.as_ref()?.as_ref()?;
         Some(*number)
+    }
+
+    pub(super) fn reader(&self) -> Reader {
+        Reader {
+            key: self.signer_key().to_owned(),
+            account: self.number(),
+        }
     }
 
     pub fn retypes_words(&self) -> Option<backend::Retype> {
@@ -716,6 +740,24 @@ impl Account {
         .detach();
     }
 
+    fn ask_invite(&mut self, cx: &mut Context<Self>) {
+        let (client, network) = (self.client(), self.seat.clone());
+        let chain = network.chain().to_owned();
+        let work = async move { backend::identity::is_uninvited(&client, &network).await };
+        spawn_on_runtime(cx, work, move |this, uninvited, cx| {
+            if this.seat.chain() == chain {
+                this.invite_wanted(uninvited, cx);
+            }
+        })
+        .detach();
+    }
+
+    pub fn invite_wanted(&mut self, uninvited: Result<bool, Phrase>, cx: &mut Context<Self>) {
+        if let Ok(uninvited) = uninvited {
+            self.edit(|state| state.uninvited = uninvited, cx);
+        }
+    }
+
     /// The network's programs moved: an identity from before codes may be a newer one now.
     pub(super) fn programs_moved(&mut self, cx: &mut Context<Self>) {
         if self.state.before_codes {
@@ -1059,7 +1101,10 @@ impl Account {
                 self.move_key(reader, cx);
                 self.read_recovery_words(cx);
             }
-            None => self.ask_codes(cx),
+            None => {
+                self.ask_codes(cx);
+                self.ask_invite(cx);
+            }
         }
         let due = std::mem::take(&mut self.recovery_key_due);
         if due {
@@ -1738,6 +1783,7 @@ impl Account {
         let _timed = timed();
         self.ask_passkeys(cx);
         self.ask_codes(cx);
+        self.ask_invite(cx);
         if !self.state.signer_key().is_empty() {
             self.show(
                 Screen::Account {
@@ -1781,6 +1827,35 @@ impl Account {
             }
             None => self.passkey_first().then(|| KEY_MAY_GO.said(tongue)),
         }
+    }
+
+    pub fn uninvited(&self, tongue: Tongue) -> Option<Uninvited> {
+        let network = self.seat.network();
+        let opens_here = backend::READS_ACCESS;
+        let about = match opens_here {
+            true => tongue.says(
+                format!("Ask someone on {network} for one, then open its link on this device."),
+                format!(
+                    "{network}에 있는 사람에게 초대를 부탁하고, 받은 링크를 이 기기에서 여세요."
+                ),
+            ),
+            false => tongue.says(
+                format!(
+                    "Ask someone on {network} for one, then open its link in the Ducktape app."
+                ),
+                format!(
+                    "{network}에 있는 사람에게 초대를 부탁하고, 받은 링크를 Ducktape 앱에서 여세요."
+                ),
+            ),
+        };
+        self.state.uninvited.then(|| Uninvited {
+            title: tongue.says(
+                "New people come in by invite",
+                "새로 들어오려면 초대가 필요합니다",
+            ),
+            about,
+            opens_here,
+        })
     }
 
     /// What stands in place of a code where the network takes none.
