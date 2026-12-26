@@ -174,6 +174,8 @@ pub struct CameraFeed {
     status: Mutex<(Status, Phrase)>,
     /// The newest picture, not yet shown: the latest wins.
     picture: Mutex<Option<Picture>>,
+    /// How wide and tall the last picture is, drawn already or not.
+    picture_size: Mutex<Option<[u32; 2]>>,
     pub mirror: AtomicBool,
     /// Whether the pictures are read for something small held close, which a camera that can draws
     /// nearer ([`crate::backend::Source::draw_near`]).
@@ -259,13 +261,18 @@ impl CameraFeed {
     }
 
     pub fn show(&self, picture: Picture) {
+        *self.picture_size.lock().expect("feed picture size") =
+            Some([picture.width, picture.height]);
         *self.picture.lock().expect("feed picture") = Some(picture);
         self.piece_wake.tell();
     }
 
-    pub(crate) fn picture_waiting(&self) -> Option<[u32; 2]> {
-        let picture = self.picture.lock().expect("feed picture");
-        picture.as_ref().map(|held| [held.width, held.height])
+    pub(crate) fn picture_waits(&self) -> bool {
+        self.picture.lock().expect("feed picture").is_some()
+    }
+
+    pub(crate) fn picture_size(&self) -> Option<[u32; 2]> {
+        *self.picture_size.lock().expect("feed picture size")
     }
 
     pub(crate) fn take_picture(&self) -> Option<Picture> {

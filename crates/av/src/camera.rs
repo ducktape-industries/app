@@ -165,11 +165,11 @@ impl Camera {
 
     fn heard(&mut self, cx: &mut Context<Self>) {
         let (status, device) = self.feed.status();
-        let waiting = self.feed.picture_waiting();
+        let waits = self.feed.picture_waits();
         let state = crate::State {
             status,
             device,
-            picture: waiting.or(self.told.picture),
+            picture: self.feed.picture_size(),
             ..Default::default()
         };
         if state != self.told {
@@ -177,7 +177,7 @@ impl Camera {
             cx.emit(state);
             cx.notify();
         }
-        if waiting.is_some() {
+        if waits {
             match self.asked {
                 false => {
                     self.asked = true;
@@ -240,5 +240,35 @@ fn again(fit: &ObjectFit) -> ObjectFit {
         ObjectFit::Cover => ObjectFit::Cover,
         ObjectFit::ScaleDown => ObjectFit::ScaleDown,
         ObjectFit::None => ObjectFit::None,
+    }
+}
+
+#[cfg(all(test, feature = "call"))]
+mod tests {
+    use super::Camera;
+    use gpui_kit::{ObjectFit, Render as _, TestAppContext};
+
+    #[gpui_kit::test]
+    fn a_picture_drawn_before_its_piece_wakes_is_told_with_its_size(cx: &mut TestAppContext) {
+        let mut feed = None;
+        let (camera, cx) = cx.add_window_view(|_, cx| {
+            let (camera, fed) = Camera::remote(ObjectFit::Contain, cx);
+            feed = Some(fed);
+            camera
+        });
+        let feed = feed.expect("made with the camera");
+        cx.run_until_parked();
+        feed.show(crate::backend::Picture {
+            width: 2,
+            height: 1,
+            bgra: vec![0; 8],
+        });
+        camera.update_in(cx, |camera, window, cx| {
+            let _ = camera.render(window, cx);
+        });
+        assert!(!feed.picture_waits(), "drawn already");
+        cx.run_until_parked();
+        let told = camera.read_with(cx, |camera, _| camera.state().picture);
+        assert_eq!(told, Some([2, 1]));
     }
 }

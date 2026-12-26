@@ -1084,7 +1084,7 @@ mod tests {
             run.released.load(Ordering::SeqCst),
             "told Gone before release"
         );
-        assert!(run.feed.picture_waiting().is_some());
+        assert!(run.feed.picture_waits());
         let (_, last) = run.delivered.lock().unwrap().expect("frames came");
         assert!(
             gone - last > CAMERA_FRAME_SILENCE_TIMEOUT,
@@ -1212,7 +1212,7 @@ mod tests {
             })
         });
         assert_eq!(status(&run.feed), Status::Live);
-        assert!(run.feed.picture_waiting().is_none());
+        assert!(!run.feed.picture_waits());
         run.feed.stop.store(true, Ordering::Relaxed);
         until("released", || run.released.load(Ordering::SeqCst));
         assert!(
