@@ -688,6 +688,7 @@ impl View {
             locale_sent: _,
             drawn: _,
             drawn_sent: _,
+            hears_news: _,
             #[cfg(any(test, feature = "test-support"))]
                 ticked_with: _,
             widget_commands: _,
@@ -712,7 +713,7 @@ impl View {
             key_followed: _,
             visible: _,
             visibility_change: _,
-            on_screen: _,
+            was_on_screen: _,
             in_front: _,
             placement: _,
             placement_change: _,
@@ -725,6 +726,8 @@ impl View {
             keeps_above: _,
             floats: _,
             intents: _,
+            pane_closed: _,
+            asked_for_its_pane: _,
             #[cfg(feature = "catch")]
                 catches: _,
             replies: _,
@@ -859,11 +862,52 @@ impl View {
     }
 
     pub fn has_input_to_answer(&self) -> bool {
-        !self.answers_no_more()
-            && self
-                .pending
-                .iter()
-                .any(|event| !matches!(event, wire::Event::Response { .. }))
+        let is_input = |event: &wire::Event| {
+            let comes_by_itself = matches!(
+                event,
+                wire::Event::Response { .. } | wire::Event::AnimationFrame { .. }
+            );
+            !comes_by_itself
+        };
+        !self.answers_no_more() && self.pending.iter().any(is_input)
+    }
+
+    /// Whether there is something for it to do that waits for nobody to see it: what a person did here, an answer to
+    /// what it asked, or a frame it has not ended. Its news, and an animation, wait until it is seen.
+    pub fn has_work_unseen(&self) -> bool {
+        let has_heard_an_answer =
+            self.pending.iter().any(kernel::is_an_answer) || self.replies.holds_an_answer();
+        let is_due = self.frame.busy || self.has_input_to_answer() || has_heard_an_answer;
+        is_due && self.may_have_been_asked()
+    }
+
+    /// Whether what it was asked to do is still under way: it has work to do now, or waits for an answer to go on from.
+    pub fn is_unfinished(&self) -> bool {
+        let is_under_way =
+            self.ticking || self.has_work_unseen() || kernel::any_awaited(&self.tasks);
+        is_under_way && self.may_have_been_asked()
+    }
+
+    /// A person asks nothing of one that was never on screen: it has its first frame drawn before it goes on.
+    fn may_have_been_asked(&self) -> bool {
+        let was_on_screen = *self.was_on_screen.borrow();
+        was_on_screen && self.ticks > 0 && !self.answers_no_more()
+    }
+
+    /// Whether the view that embeds it holds an ask of its.
+    pub fn waits_for_its_embedder(&self) -> bool {
+        !self.frame_asks.is_empty()
+    }
+
+    /// Its pane closed ([`Self::pane_closed`]): what it asked for that pane ends, a call in it first. All else goes on.
+    pub fn leaves_its_pane(&mut self) {
+        self.say_farewell();
+        for id in std::mem::take(&mut self.asked_for_its_pane) {
+            self.lets_go_of(id);
+        }
+        #[cfg(feature = "catch")]
+        self.catches.clear();
+        self.give_up_item_asks();
     }
 
     fn snapshot_landed(&mut self, landed: Landed) -> Result<Snapshot, String> {
@@ -1123,6 +1167,7 @@ impl View {
             locale_sent: None,
             drawn: true,
             drawn_sent: true,
+            hears_news: true,
             #[cfg(any(test, feature = "test-support"))]
             ticked_with: Vec::new(),
             widget_commands: Vec::new(),
@@ -1147,7 +1192,7 @@ impl View {
             key_followed: None,
             visible: false,
             visibility_change: None,
-            on_screen: tokio::sync::watch::channel(false).0,
+            was_on_screen: tokio::sync::watch::channel(false).0,
             in_front: kernel::in_front(),
             placement: Default::default(),
             placement_change: None,
@@ -1160,6 +1205,8 @@ impl View {
             keeps_above: false,
             floats: crate::contract::os().facts().floats,
             intents: Vec::new(),
+            pane_closed: false,
+            asked_for_its_pane: Default::default(),
             #[cfg(feature = "catch")]
             catches: Vec::new(),
             replies: Arc::default(),
@@ -1224,8 +1271,8 @@ impl View {
     }
 
     pub fn set_visible(&mut self, visible: bool) {
-        self.on_screen
-            .send_if_modified(|shown| std::mem::replace(shown, visible) != visible);
+        self.was_on_screen
+            .send_if_modified(|was| visible && !std::mem::replace(was, true));
         if self.visible == visible {
             return;
         }

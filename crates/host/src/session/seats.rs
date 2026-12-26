@@ -13,7 +13,7 @@
 //! same session and has what it asks routed as a pane's.
 use super::rail::Opening;
 use super::{Account, Notifications, Prefs, Rail, Session, SessionEvent, Slice, Trails};
-use crate::runtime::{Intent, MayEnd, Network, Opener, Placed, Props, Seat, Turn};
+use crate::runtime::{Intent, MayEnd, Network, Opener, Placed, Props, Seat, Settled, Turn};
 use futures::StreamExt as _;
 use futures::future::LocalBoxFuture;
 use gpui_kit::{
@@ -25,7 +25,15 @@ use std::sync::Arc;
 
 struct Routed {
     seat: Entity<Seat>,
-    _intents: Subscription,
+    _heard: [Subscription; 2],
+}
+
+/// What a view whose pane closed may still ask for: that concerns the person, never the pane it had.
+fn outlives_its_pane(intent: &Intent) -> bool {
+    matches!(
+        intent,
+        Intent::Notified | Intent::Failed(_) | Intent::Chosen(_) | Intent::NetworkMark { .. }
+    )
 }
 
 /// Where the shell wants one pane's seat: its program, the window it is
@@ -89,6 +97,9 @@ fn props_of(session: &Entity<Session>, account: &Entity<Account>, cx: &App) -> P
 
 pub struct Seats {
     map: BTreeMap<u64, Routed>,
+    /// Seats whose pane closed while something asked of their view was under way, each until that is done
+    /// ([`Settled`]).
+    leaving: BTreeMap<u64, Routed>,
     session: Entity<Session>,
     account: Entity<Account>,
     rail: Entity<Rail>,
@@ -124,6 +135,7 @@ impl Seats {
         });
         let mut this = Self {
             map: BTreeMap::new(),
+            leaving: BTreeMap::new(),
             props: props_of(session, account, cx),
             key: Vec::new(),
             _intents,
@@ -148,7 +160,7 @@ impl Seats {
     }
 
     pub fn quit(&self, cx: &mut App) -> Vec<LocalBoxFuture<'static, ()>> {
-        (self.map.values())
+        (self.map.values().chain(self.leaving.values()))
             .flat_map(|routed| routed.seat.update(cx, |seat, cx| seat.quit(cx)))
             .collect()
     }
@@ -185,7 +197,7 @@ impl Seats {
         }
         self.key = key;
         self.network.set_key(self.key.clone());
-        for routed in self.map.values() {
+        for routed in self.map.values().chain(self.leaving.values()) {
             let key = self.key.clone();
             routed.seat.update(cx, |seat, cx| seat.set_key(key, cx));
         }
@@ -199,7 +211,7 @@ impl Seats {
         }
         self.props = props;
         self.network.set_props(self.props.clone());
-        for routed in self.map.values() {
+        for routed in self.map.values().chain(self.leaving.values()) {
             let props = self.props.clone();
             routed.seat.update(cx, |seat, cx| seat.set_props(props, cx));
         }
@@ -225,15 +237,25 @@ impl Seats {
             let routed = self.map.entry(instance).or_insert_with(|| {
                 came = true;
                 let seat = cx.new(|cx| Seat::on(network.clone(), program, instance, cx));
-                let _intents = cx.subscribe(&seat, move |this, _, turn: &Turn, cx| {
-                    this.turned(program, instance, turn.0.clone(), cx)
+                let intents = cx.subscribe(&seat, move |this, _, turn: &Turn, cx| {
+                    let mut intents = turn.0.clone();
+                    if this.leaving.contains_key(&instance) {
+                        intents.retain(outlives_its_pane);
+                    }
+                    this.turned(program, instance, intents, cx)
+                });
+                let settles = cx.subscribe(&seat, move |this, _, _: &Settled, _| {
+                    this.leaving.remove(&instance);
                 });
                 seat.update(cx, |seat, cx| {
                     seat.set_opener(opener.clone());
                     seat.set_key(key.clone(), cx);
                     seat.set_props(props.clone(), cx);
                 });
-                Routed { seat, _intents }
+                Routed {
+                    seat,
+                    _heard: [intents, settles],
+                }
             });
             if let Some((window, body, in_front)) = window {
                 routed.seat.update(cx, |seat, cx| {
@@ -247,10 +269,9 @@ impl Seats {
         }
     }
 
-    /// The seat of every other pane let go: told it is hidden first, its
-    /// pictures leave the windows' atlases, and the intents its last update
-    /// produced are routed (its subscription is dropped here, so an emit
-    /// would be lost).
+    /// The seat of every other pane hidden, which routes the intents its
+    /// last update produced, and let go once its view has done what a person
+    /// asked of it ([`Seat::hide`]).
     pub fn keep(&mut self, kept: impl Fn(u64) -> bool, cx: &mut Context<Self>) {
         let gone: Vec<u64> = (self.map.keys().copied())
             .filter(|instance| !kept(*instance))
@@ -265,8 +286,8 @@ impl Seats {
             };
             let program = routed.seat.read(cx).program();
             let intents = routed.seat.update(cx, |seat, cx| seat.hide(cx));
-            if let Some(tree) = routed.seat.read(cx).tree() {
-                tree.update(cx, |tree, cx| tree.release(cx));
+            if !routed.seat.read(cx).is_over() {
+                self.leaving.insert(instance, routed);
             }
             hidden.push((program, instance, intents));
         }

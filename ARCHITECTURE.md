@@ -479,6 +479,28 @@ pane or a frame in it, or a voice call in that frame, from the tree that places
 it until the one that ends it. What is heard or sent opens as that tree arrives
 (`ViewTree::run_placed`), not as it is drawn.
 
+What a person asked of a view is done whatever becomes of its screen. A post is
+many turns of its view (a file put, a name, a seal, the write, the record of how it
+ended), so the app keeps the view going, not one request of it. A view that is
+out of sight, or in a window nobody is at, takes a turn for what was done in it and
+for each answer to what it asked (`View::has_work_unseen`), and waits for no draw
+to do so. In a frame out of sight its news waits until it shows
+(`Seat::hears_news`), so nothing it hears there has it ask on for ever. News that waits
+holds back no answer: what the view asks meanwhile of the program it comes from is told
+past it (`Running::is_taken`). A pane that
+closes is gone from its desk at once, and its seat goes on, drawn nowhere and held
+by `Seats` (`leaving`), until nothing is under way in its view or in one framed in it
+(`Seat::is_unfinished`): then it leaves its state and ends (`Seat::end`). An ask is
+under way until its answer, however much it says on the way there (a file goes up).
+What a view asks for its pane alone (a file the person picks, a sound that plays, a
+call: `kernel::is_for_its_pane`) ends as that pane closes, and none begins from there
+on: the view is told `request_closed`. Two things more end with the pane: the wait for
+a turn another view has, which lasts as long as that view likes (`spawn_turn`), and a
+call into the view that does not return, which only its close ends (`View::stop`). An
+app that ends, and a phone's app behind another, do cut what is under way, and the view
+reads that off its state when it starts again. So does the end of a network this app
+does not keep, whose seats go with its last window (`Nets::drop_unheld`).
+
 What a widget command asks is done a frame after the tree it came with is drawn
 (`Seat::run_widget_commands`): an input or a menu that tree brings is made in that
 draw, and a focus before it has nothing to go to. An edit of the text a field holds
@@ -808,13 +830,15 @@ What a view follows through its node names how a connect opens it again
 (`Follow` in `crates/host/src/runtime/kernel/node.rs`), and a seat that is
 starting, replacing or handing over its view holds that one `Step`
 (`crates/host/src/runtime/seat.rs`), which `step_ended` alone ends, whether it
-landed, failed or lost its pane. A close ends what runs for the pane
-(`Mounted::leave`) and stays on its seat (`Mounted::closed`) until the seat is
+landed, failed or lost its pane. The end of a seat whose pane closed ends what runs
+for it (`Mounted::leave`) and stays on it (`Mounted::closed`) until the seat is
 given back: the view's state is asked first (`Mounted::leave_state`), or as the
-step that runs ends.
+step that runs ends. A pane opened at that place meanwhile waits for the state
+(`left::Coming`).
 
-What a pane showed outlives the app the same way. The quit hook asks every
-open view's state (`Seats::quit`) and waits until it is on disk. A phone ends
+What a pane showed outlives the app the same way. The quit hook asks the state of
+every open view, and of each closed one still at work (`Seats::quit`), and waits
+until it is on disk. A phone ends
 an app behind without a word, so there each view is asked as the app loses the
 front (`MayEnd`, `Seat::put_by`), and what was kept is forgotten when it is in
 front again. The next launch reopens the route it was at, and its view starts
@@ -835,7 +859,7 @@ under itself (`store::left_beside`). No view starts while that key is still open
 (`On::session_past_the_keys_opening`), since until then it could be anyone's.
 
 What a pane left as it closed is there for the next pane at its place, and how
-long depends on the view (`LeftFor::of_a_closed_pane` in
+long depends on the view (`Close::of_a_pane` in
 `crates/host/src/runtime/left.rs`). A view built at wire level 95 or later keeps
 what a person wrote in its own store and never in its state alone; the view
 SDK's README asks that of every view (`programs/crates/sdk/view/README.md`,
@@ -844,6 +868,15 @@ the next start clears them, and a view that keeps unsent words in its state
 alone loses them at a restart. A view built before level 95 was never asked:
 what its closed pane left is kept sealed as well, until a pane starts from it.
 Without a key store it lies there as it was.
+
+A closed pane's view that goes on leaves its state once it is done, and that state goes
+by when its pane closed: it counts until another pane closes at that place, or one
+starts from what this one left, so it brings back neither older words nor ones another
+pane has (`Close`). A pane opened there meanwhile starts without it, since it says that
+what the view is at is under way, which is so of that view alone: two would send one
+post. It finds what was written in the view's own store, and not where the page was
+scrolled to. Only a view from before level 95, whose state is the one copy of what was
+written, leaves it as its pane closes as well (`Mounted::leaves_meanwhile`).
 
 ## Updates
 

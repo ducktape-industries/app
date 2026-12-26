@@ -52,14 +52,72 @@ pub(crate) fn waits_sealed(path: &Path) -> bool {
 fn the_app_starts_again(path: &Path) {
     settled();
     lock(states()).remove(path);
+    lock(closes()).remove(path);
     former::a_run_begins_at(path);
     settle_former_runs();
     settled();
 }
 
 fn a_pane_closed(path: &Path, wire: &str, words: &[u8]) {
-    LeftFor::of_a_closed_pane(path.to_owned(), wire).keep(words.to_vec());
+    leaves(&Close::of_a_pane(path.to_owned(), wire), words);
     settled();
+}
+
+fn leaves(close: &Close, words: &[u8]) {
+    let to = close.leaves().expect("the last to close there");
+    to.keep(words.to_vec());
+}
+
+pub(crate) fn a_pane_left(path: PathBuf, state: &[u8]) {
+    leaves(&Close::of_a_pane(path, "95"), state);
+}
+
+/// A view goes on after its pane closed, for as long as something asked of it is under way.
+#[test]
+fn what_a_view_leaves_once_it_is_done_goes_by_when_its_pane_closed() {
+    for wire in ["94", "95"] {
+        let connection = on_a_network();
+        let path = path_on(&connection);
+        let goes_on = Close::of_a_pane(path.clone(), wire);
+        a_pane_closed(&path, wire, b"the newer pane's");
+        assert!(goes_on.leaves().is_none(), "{wire}");
+        let left = found_on(&connection).expect("the newer pane's state");
+        assert_eq!(left.state, b"the newer pane's", "{wire}");
+        left.taken_up();
+        assert!(goes_on.leaves().is_none(), "{wire}");
+    }
+}
+
+/// Asked for before another pane closed there, landed after.
+#[test]
+fn a_state_on_its_way_as_another_pane_closes_gives_way_to_that_ones() {
+    let connection = on_a_network();
+    let path = path_on(&connection);
+    let coming = Close::of_a_pane(path.clone(), "94").leaves();
+    a_pane_closed(&path, "94", WORDS);
+    coming
+        .expect("nobody else closed yet")
+        .keep(b"older".to_vec());
+    settled();
+    assert_eq!(found_on(&connection).expect("a state").state, WORDS);
+    the_app_starts_again(&path);
+    assert_eq!(found_on(&connection).expect("a sealed one").state, WORDS);
+}
+
+#[test]
+fn words_left_while_their_view_goes_on_are_one_panes_alone() {
+    let connection = on_a_network();
+    let path = path_on(&connection);
+    let goes_on = Close::of_a_pane(path.clone(), "94");
+    leaves(&goes_on, WORDS);
+    leaves(&goes_on, b"as it went on");
+    settled();
+    let left = found_on(&connection).expect("the words it left");
+    assert_eq!(left.state, b"as it went on");
+    left.taken_up();
+    assert!(goes_on.leaves().is_none(), "another pane has them");
+    settled();
+    assert!(found_on(&connection).is_none());
 }
 
 #[test]
@@ -209,11 +267,11 @@ fn a_newer_state_left_while_an_older_one_was_not_drawn_yet_opens_one_pane_alone(
 fn a_state_taken_up_leaves_the_disk_and_a_newer_one_stays() {
     let connection = on_a_network();
     let path = path_on(&connection);
-    keep(path.clone(), b"the first".to_vec());
+    a_pane_left(path.clone(), b"the first");
     settled();
     let first = found_on(&connection).expect("the first state");
     assert_eq!(first.state, b"the first");
-    keep(path.clone(), b"the second".to_vec());
+    a_pane_left(path.clone(), b"the second");
     first.taken_up();
     settled();
     assert_eq!(std::fs::read(&path).unwrap(), b"the second");
@@ -236,7 +294,7 @@ fn a_former_runs_state_is_never_taken_up() {
 fn a_state_nobody_came_back_for_is_gone_at_the_next_start() {
     let connection = on_a_network();
     let path = path_on(&connection);
-    keep(path.clone(), b"words".to_vec());
+    a_pane_left(path.clone(), b"words");
     settled();
     assert!(path.exists());
     settle_former_runs();
@@ -308,7 +366,7 @@ fn a_pane_that_has_not_started_waits_for_what_its_run_left_or_a_former_one_never
     let path = path_on(&connection);
     let waits = || of_this_run(&connection, PROGRAM, PANE, &None);
     assert_eq!(waits(), None);
-    keep(path.clone(), WORDS.to_vec());
+    a_pane_left(path.clone(), WORDS);
     assert_eq!(waits(), Some((path.clone(), WORDS.to_vec())));
     settled();
     assert_eq!(waits(), Some((path.clone(), WORDS.to_vec())));
@@ -368,7 +426,7 @@ fn a_place_left_by_a_pane_that_never_showed_the_older_copy_still_opens_with_it()
     let path = path_on(&connection);
     an_older_build_left(&path, WORDS);
     settle_former_runs();
-    keep(path.clone(), b"the newer".to_vec());
+    a_pane_left(path.clone(), b"the newer");
     settled();
     let older = found_on(&connection).expect("what the older build left");
     assert_eq!(older.state, WORDS);

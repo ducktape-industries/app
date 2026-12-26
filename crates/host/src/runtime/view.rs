@@ -165,6 +165,8 @@ pub(super) struct View {
     pub locale_sent: Option<Vec<String>>,
     pub drawn: bool,
     pub drawn_sent: bool,
+    /// Someone sees it, so its next redraw takes its news with the answers it waits for.
+    pub(in crate::runtime) hears_news: bool,
     /// The events every tick carried, in order, for tests of what a view
     /// knew when it drew.
     #[cfg(any(test, feature = "test-support"))]
@@ -208,9 +210,9 @@ pub(super) struct View {
     pub key_followed: Option<Vec<u8>>,
     pub visible: bool,
     pub visibility_change: Option<bool>,
-    /// `visible`, for the kernel's tasks: on a phone a node subscription
-    /// begins once its view is on screen (`kernel::node::Wanted`).
-    pub(crate) on_screen: tokio::sync::watch::Sender<bool>,
+    /// Whether it has been `visible`, for the kernel's tasks: on a phone a node
+    /// subscription begins once its view was on screen (`kernel::node::Wanted`).
+    pub(crate) was_on_screen: tokio::sync::watch::Sender<bool>,
     /// Whether the app is in front (`kernel::set_in_front`), as this
     /// view's tasks read it.
     pub(crate) in_front: tokio::sync::watch::Receiver<bool>,
@@ -232,6 +234,9 @@ pub(super) struct View {
     pub floats: bool,
     /// What the view asked the app to do this redraw.
     pub intents: Vec<Intent>,
+    /// No pane shows it any more, though it may go on: what is for a pane alone ([`kernel::is_for_its_pane`]) is refused.
+    pub pane_closed: bool,
+    pub(super) asked_for_its_pane: std::collections::BTreeSet<u64>,
     /// The loopback ports its `link.catch` calls hold, one catch each, ended with the view.
     #[cfg(feature = "catch")]
     pub catches: Vec<crate::browser::Catching>,

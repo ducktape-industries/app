@@ -31,6 +31,7 @@ use ducktape_locale::{Both, Phrase, Tongue, phrase};
 #[cfg(any(test, feature = "test-support"))]
 mod test_support;
 
+use super::super::left::Close;
 use super::notice::Notice;
 use super::standin::Standin;
 use super::*;
@@ -79,6 +80,24 @@ enum Going {
     Pane,
     App,
 }
+
+/// Whether the seat's pane is there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Pane {
+    Open,
+    /// Gone from every desk (`hide`): the seat is drawn nowhere, and its view goes on, unseen, until what a person asked of
+    /// it is done (`View::is_unfinished`). A frame `with_its_embedder` ends as the seat that embeds it does, which may
+    /// hear it still.
+    Closed {
+        with_its_embedder: bool,
+    },
+    /// Done: no turn after.
+    Over,
+}
+
+/// A seat whose pane closed has nothing under way, nor any frame of it: it is over ([`Seat::is_over`]), or ends with
+/// its embedder.
+pub struct Settled;
 
 /// Whether the app is in the background (`Backgrounded`).
 fn parked_where_it_revives(
@@ -229,9 +248,9 @@ pub struct Seat {
     /// The wait on that landing.
     _landing: Option<gpui_kit::Task<()>>,
     landings: Vec<futures::channel::oneshot::Sender<()>>,
-    /// Gone from every desk (`hide`): no turn after, and a frame landing
-    /// after is kept on the view, never drawn.
-    hidden: bool,
+    pane: Pane,
+    /// Its close at the path its view stood at, by which what the view leaves counts.
+    closed_at: Option<Close>,
     generation: u64,
     alive: Option<Arc<()>>,
     pub(super) revision: u64,
@@ -276,6 +295,8 @@ pub struct Seat {
 }
 
 impl EventEmitter<crate::runtime::Turn> for Seat {}
+
+impl EventEmitter<Settled> for Seat {}
 
 /// Where a pane sits beyond its window, as the shell says (the desktop's
 /// `DeskSeats` reads it off its windows): floated by its view
@@ -360,7 +381,8 @@ impl Seat {
             being_written: None,
             _landing: None,
             landings: Vec::new(),
-            hidden: false,
+            pane: Pane::Open,
+            closed_at: None,
             generation: 0,
             alive: None,
             revision: 0,
@@ -628,7 +650,8 @@ impl Seat {
         cx: &mut Context<Self>,
     ) {
         if self.window != Some(window) || self.body != body || self.in_front != in_front {
-            self.turns_again &= self.window == Some(window);
+            let leaves_the_front = self.in_front && !in_front;
+            self.turns_again &= self.window == Some(window) && !leaves_the_front;
             self.window = Some(window);
             self.body = body;
             self.in_front = in_front;
@@ -641,14 +664,35 @@ impl Seat {
     }
 
     fn in_sight(&self) -> bool {
-        let drawn = !self.placed.hidden;
+        let drawn = self.pane == Pane::Open && !self.placed.hidden;
         let shows_in_its_frame = self.in_frame != Some(false);
         drawn && shows_in_its_frame
     }
 
     fn rests(&self, view: &View, cx: &App) -> bool {
         let comes_or_holds_one = view.placed_a_device || self.holds_a_device(cx);
-        self.tree.is_some() && !self.in_sight() && !comes_or_holds_one
+        let plays_nothing = self.pane != Pane::Open || !comes_or_holds_one;
+        self.tree.is_some() && !self.in_sight() && plays_nothing
+    }
+
+    /// Out of sight in its frame, or its pane closed, its news waits until it is seen again, so nothing it hears there has it
+    /// ask on for ever. What a person did and what it asked for wait for nobody ([`View::has_work_unseen`]).
+    fn hears_news(&self, cx: &App) -> bool {
+        let is_open = self.pane == Pane::Open;
+        is_open && (self.in_frame != Some(false) || self.goes_on_unseen(cx))
+    }
+
+    fn has_work_unseen(&self) -> bool {
+        match &lock(&self.mounted).slot {
+            Slot::Ready(view) => view.has_work_unseen(),
+            _ => false,
+        }
+    }
+
+    /// Whether the tree the pane draws is this view's.
+    fn owns(&self, view: &View) -> bool {
+        let is_the_one = |alive: &Arc<()>| Arc::ptr_eq(alive, &view.alive);
+        self.generation == view.seated_generation() && self.alive.as_ref().is_some_and(is_the_one)
     }
 
     pub(super) fn holds_a_device(&self, cx: &App) -> bool {
@@ -716,15 +760,42 @@ impl Seat {
         self.wake(cx);
     }
 
-    pub(super) fn frame_asked(
+    /// What the view framed at `path` as `instance` asks of this one, and what of it goes on up, to the window.
+    pub(super) fn a_frame_said(
         &mut self,
-        path: &crate::runtime::AuthoredPath,
+        (path, instance): (&crate::runtime::AuthoredPath, u64),
+        intents: Vec<Intent>,
+        cx: &mut Context<Self>,
+    ) -> Vec<Intent> {
+        let mut passed = Vec::new();
+        for intent in intents {
+            match intent {
+                Intent::FrameAsk(child, kind, body) => {
+                    self.frame_asked((path, instance), child, kind, body, cx);
+                }
+                Intent::Stopped(fault) => self.frame_stopped((path, instance), fault, cx),
+                Intent::Reveal(reveal) => self.frame_reveal(path, reveal, cx),
+                other if super::frames::passes_up_from_a_frame(&other) => passed.push(other),
+                _ => {}
+            }
+        }
+        passed
+    }
+
+    pub(super) fn a_frame_settled(&mut self, cx: &mut Context<Self>) {
+        self.frames.let_go_of_those_over(cx);
+        self.ends_once_finished(cx);
+    }
+
+    fn frame_asked(
+        &mut self,
+        (path, instance): (&crate::runtime::AuthoredPath, u64),
         child: Option<u64>,
         kind: String,
         body: Vec<u8>,
         cx: &mut Context<Self>,
     ) {
-        let Some((handler, ask)) = self.frames.asked(path, child, cx) else {
+        let Some((handler, ask)) = self.frames.asked(path, instance, child, cx) else {
             return;
         };
         let delivered = match &mut lock(&self.mounted).slot {
@@ -743,13 +814,13 @@ impl Seat {
         self.wake(cx);
     }
 
-    pub(super) fn frame_stopped(
+    fn frame_stopped(
         &mut self,
-        path: &crate::runtime::AuthoredPath,
+        (path, instance): (&crate::runtime::AuthoredPath, u64),
         fault: String,
         cx: &mut Context<Self>,
     ) {
-        let Some(handler) = self.frames.stopped(path) else {
+        let Some(handler) = self.frames.stopped(path, instance) else {
             return;
         };
         if let Slot::Ready(view) = &mut lock(&self.mounted).slot {
@@ -758,7 +829,7 @@ impl Seat {
         self.wake(cx);
     }
 
-    pub(super) fn frame_reveal(
+    fn frame_reveal(
         &mut self,
         path: &crate::runtime::AuthoredPath,
         reveal: crate::runtime::Reveal,
@@ -775,7 +846,19 @@ impl Seat {
         heard: &std::collections::BTreeSet<u64>,
         cx: &mut Context<Self>,
     ) {
-        use crate::runtime::Intent;
+        let passed = self.answered_here(intents, heard, cx);
+        if !passed.is_empty() {
+            cx.emit(crate::runtime::Turn(passed));
+        }
+    }
+
+    /// Answers what the seat itself answers of `intents`: the rest is for whoever holds it.
+    fn answered_here(
+        &mut self,
+        intents: Vec<Intent>,
+        heard: &std::collections::BTreeSet<u64>,
+        cx: &mut Context<Self>,
+    ) -> Vec<Intent> {
         let mut passed = Vec::new();
         for intent in intents {
             match intent {
@@ -785,9 +868,7 @@ impl Seat {
             }
         }
         self.frames.forget_unheard(heard, cx);
-        if !passed.is_empty() {
-            cx.emit(crate::runtime::Turn(passed));
-        }
+        passed
     }
 
     fn answer_text_measure(
@@ -936,7 +1017,7 @@ impl Seat {
     }
 
     fn tell_the_view_whether_it_is_on_screen(&self, cx: &App) {
-        if self.hidden {
+        if self.pane != Pane::Open {
             return;
         }
         let on_screen = self.on_screen(cx);
@@ -955,7 +1036,6 @@ impl Seat {
             self.placed = placed;
             if placed.hidden {
                 self.goes_out_of_sight(cx);
-                self.turns_again = false;
             }
             if let Some(tree) = &self.tree {
                 tree.update(cx, |tree, cx| {
@@ -1189,26 +1269,136 @@ impl Seat {
             .filter(|_| heard)
     }
 
-    /// The pane left every desk: one bounded update, then no more turns.
-    /// Returns the intents that update produced: the caller (`Seats`) is
-    /// about to drop this seat and its subscription in the same update, so
-    /// an emit here would be lost. In the background there is no update:
-    /// no call into a view is begun there (SPEC §4.3).
+    /// The pane left every desk: one last update, drawn nowhere, and the
+    /// intents it produced. With nothing under way the seat is over then;
+    /// else it goes on until there is nothing ([`Settled`]), and whoever
+    /// holds it holds it until then: dropped, it takes along what a person
+    /// asked of its view. In the background there is no update: no call into
+    /// a view is begun there (SPEC §4.3).
     #[must_use]
-    pub fn hide(&mut self, cx: &mut App) -> Vec<Intent> {
-        let mut intents = self.frames.hide_all(cx);
-        intents.extend(self.hide_view(cx));
+    pub fn hide(&mut self, cx: &mut Context<Self>) -> Vec<Intent> {
+        let last = self.close(false, cx);
+        if !self.is_unfinished(cx) {
+            self.end(cx);
+        }
+        last
+    }
+
+    /// [`Self::hide`], but for its end: of a frame, whose embedder ends it.
+    pub(super) fn close(&mut self, with_its_embedder: bool, cx: &mut Context<Self>) -> Vec<Intent> {
+        let mut last = Vec::new();
+        for (path, instance, said) in self.frames.close_all(cx) {
+            last.extend(self.a_frame_said((&path, instance), said, cx));
+        }
+        self.pane = Pane::Closed { with_its_embedder };
+        last.extend(self.hide_view(cx));
+        self.closes_at_its_path(cx);
+        self.forget_its_pane();
+        if let Some(tree) = &self.tree {
+            tree.update(cx, |tree, cx| tree.release(cx));
+        }
+        self.wake(cx);
+        last
+    }
+
+    /// What its view leaves goes by this close, however long the view goes on ([`Close`]). Whoever opens there meanwhile
+    /// starts without it: it says that what the view is at is under way, which is so of this view alone. Only where it holds
+    /// the one copy of what a person wrote is it left at once too.
+    fn closes_at_its_path(&mut self, cx: &mut Context<Self>) {
+        let mut locked = lock(&self.mounted);
+        let Some(Holds::Drawn(path)) = self.holds(&locked) else {
+            return;
+        };
+        let Slot::Ready(view) = &locked.slot else {
+            return;
+        };
+        let close = Close::of_a_pane(path, &view.listing.wire);
+        if close.leaves_the_only_words() && !backgrounded(cx) {
+            locked.leaves_meanwhile = close.leaves();
+        }
+        drop(locked);
+        self.closed_at = Some(close);
+        self.leaves_its_words_meanwhile(cx);
+    }
+
+    fn leaves_its_words_meanwhile(&self, cx: &mut Context<Self>) {
+        if lock(&self.mounted).leaves_meanwhile.is_some() {
+            let mounted = self.mounted.clone();
+            cx.spawn(async move |_, _| keep_in(mounted).await).detach();
+        }
+    }
+
+    pub(super) fn goes_with_its_embedder(&mut self) {
+        if let Pane::Closed { with_its_embedder } = &mut self.pane {
+            *with_its_embedder = true;
+        }
+    }
+
+    fn forget_its_pane(&self) {
         crate::runtime::seat_gone(&self.network, self.program(), self.instance);
         if let Some(chain) = self.network.chain() {
             crate::runtime::create::gone(chain, self.instance);
             crate::runtime::acts::gone(chain, self.instance);
         }
+    }
+
+    /// Whether anything asked of its view, or of a view framed in it, is under way. An ask that an embedder holds is its
+    /// embedder's to finish, once both are closed.
+    pub(super) fn is_unfinished(&self, cx: &App) -> bool {
+        let embedder_stays =
+            matches!(self.pane, Pane::Closed { with_its_embedder } if !with_its_embedder);
+        let its_view_goes_on = match &lock(&self.mounted).slot {
+            Slot::Ready(view) if self.owns(view) => {
+                view.is_unfinished() || embedder_stays && view.waits_for_its_embedder()
+            }
+            _ => false,
+        };
+        its_view_goes_on || self.frames.are_unfinished(cx)
+    }
+
+    /// Ends a closed seat once nothing of it is under way. What a frame asked last is heard before this seat ends: its word
+    /// was emitted ahead of the end deferred here.
+    fn ends_once_finished(&mut self, cx: &mut Context<Self>) {
+        let Pane::Closed { with_its_embedder } = self.pane else {
+            return;
+        };
+        if self.is_unfinished(cx) {
+            return;
+        }
+        if with_its_embedder {
+            cx.emit(Settled);
+            return;
+        }
+        let this = cx.weak_entity();
+        cx.defer(move |cx| {
+            let _ = this.update(cx, |this, cx| {
+                if this.is_over() || this.is_unfinished(cx) {
+                    return;
+                }
+                this.end(cx);
+                cx.emit(Settled);
+            });
+        });
+    }
+
+    /// Closed, with nothing under way: whoever holds it lets it go.
+    pub fn is_over(&self) -> bool {
+        self.pane == Pane::Over
+    }
+
+    pub(super) fn end(&mut self, cx: &mut App) {
+        if self.is_over() {
+            return;
+        }
+        self.pane = Pane::Over;
+        self.frames.end_all(cx);
+        self.forget_its_pane();
         self.leave(cx);
-        intents
     }
 
     fn leave(&mut self, cx: &mut App) {
         self.forget_what_was_put_by();
+        lock(&self.mounted).leaves_meanwhile = None;
         if backgrounded(cx) {
             return;
         }
@@ -1245,9 +1435,7 @@ impl Seat {
         };
         let to = match (holds, going) {
             (Holds::Drawn(path), Going::App) => LeftFor::NextStart(path),
-            (Holds::Drawn(path), Going::Pane) => {
-                LeftFor::of_a_closed_pane(path, &view?.listing.wire)
-            }
+            (Holds::Drawn(_), Going::Pane) => self.closed_at.take()?.leaves()?,
             (Holds::Undrawn { .. }, Going::Pane) => {
                 let view = view.filter(|view| view.fault.is_none())?;
                 view.from.take()?.closed_undrawn();
@@ -1278,9 +1466,7 @@ impl Seat {
                 on_disk: false,
             });
         };
-        let owns = self.generation == view.seated_generation()
-            && (self.alive.as_ref()).is_some_and(|alive| Arc::ptr_eq(alive, &view.alive));
-        let drew = owns && view.ticks > 0;
+        let drew = self.owns(view) && view.ticks > 0;
         if !drew {
             return view.from.as_ref().map(|from| Holds::Undrawn {
                 path: from.path.clone(),
@@ -1298,7 +1484,11 @@ impl Seat {
 
     pub(crate) fn quit(&mut self, cx: &mut App) -> Vec<LocalBoxFuture<'static, ()>> {
         let mut left = self.frames.quit(cx);
-        left.extend((self.left(Going::App)).map(|left| left.boxed_local()));
+        let going = match self.pane {
+            Pane::Open => Going::App,
+            Pane::Closed { .. } | Pane::Over => Going::Pane,
+        };
+        left.extend((self.left(going)).map(|left| left.boxed_local()));
         left
     }
 
@@ -1337,7 +1527,7 @@ impl Seat {
         }
     }
 
-    fn hide_view(&mut self, cx: &mut App) -> Vec<Intent> {
+    fn hide_view(&mut self, cx: &mut Context<Self>) -> Vec<Intent> {
         let released = self
             .tree
             .as_ref()
@@ -1351,13 +1541,10 @@ impl Seat {
         let Slot::Ready(view) = slot else {
             return Vec::new();
         };
-        let owns = self.generation == view.seated_generation()
-            && self
-                .alive
-                .as_ref()
-                .is_some_and(|alive| Arc::ptr_eq(alive, &view.alive));
-        self.hidden = true;
+        let owns = self.owns(view);
         self.keys_wait = Default::default();
+        self.holding = false;
+        self.turns_again = false;
         self.animation_frame.forget_the_wait();
         if owns {
             view.pending.extend(released);
@@ -1368,10 +1555,17 @@ impl Seat {
             return Vec::new();
         }
         view.set_visible(false);
+        view.drawn = false;
+        view.pane_closed = true;
         // a tick in flight lands on the view as it is, kept, never drawn
         // (`landed`); this update's own waits behind it as any turn would,
-        // nor runs while a step has the view (`Step`). `Seats` drops this seat after, and the view goes with it
-        if !view.ticking() && step.is_none() && !backgrounded(cx) {
+        // nor runs while a step has the view (`Step`). A call that never
+        // returns ends with its pane: from here on each has a slice to land
+        // (`View::stop`)
+        if view.ticking() {
+            view.stop();
+        } else if step.is_none() && !backgrounded(cx) {
+            let (ticks, began) = (view.ticks, Instant::now());
             match view.begin_redraw(props) {
                 Redraw::Quiet => {}
                 Redraw::Ready => {
@@ -1385,12 +1579,18 @@ impl Seat {
                         view.redraw_landed(landed);
                         view.finish_redraw(props);
                     }
-                    None => {}
+                    None => {
+                        view.stop();
+                        self.wait(view, ticks, began, None, cx);
+                    }
                 },
             }
         }
-        view.give_up_item_asks();
-        std::mem::take(&mut view.intents)
+        view.leaves_its_pane();
+        let intents = std::mem::take(&mut view.intents);
+        let heard = view.heard_frame_asks().clone();
+        drop(locked);
+        self.answered_here(intents, &heard, cx)
     }
 
     /// Whether a tick is in flight (begun, its frame not landed) or a step
@@ -1433,6 +1633,7 @@ impl Seat {
 
     fn goes_out_of_sight(&mut self, cx: &mut Context<Self>) {
         self.let_go_of_the_draw();
+        self.turns_again = false;
         if let Some(tree) = &self.tree {
             tree.update(cx, |tree, cx| tree.lets_go_of_its_pictures(cx));
         }
@@ -1482,20 +1683,30 @@ impl Seat {
     /// before a read (`Seats::settle`). Never a draw, never a window
     /// callback (those go through `wake`). While a tick that changed what
     /// the tree draws waits for its draw, the turn waits too (`Drawn` runs
-    /// it): one tick per draw, as when the view ticked on the draw path.
+    /// it): one tick per draw, as when the view ticked on the draw path. A
+    /// window nobody is at may not be drawn until someone is: what a person
+    /// did there, and what the view asked for, waits for no draw of it.
     pub fn turn(&mut self, cx: &mut Context<Self>) {
         self.tell_landed();
-        if self.hidden {
+        if self.is_over() {
             return;
         }
+        if self.pane == Pane::Open || self.is_unfinished(cx) {
+            self.take_a_turn(cx);
+        }
+        self.ends_once_finished(cx);
+    }
+
+    fn take_a_turn(&mut self, cx: &mut Context<Self>) {
         // a step that runs has the drawn view until it ends; it wakes the
         // seat then
-        let out_of_sight_in_its_frame = self.in_frame == Some(false);
-        let turns_later = backgrounded(cx) || out_of_sight_in_its_frame && !self.goes_on_unseen(cx);
+        let hears_news = self.hears_news(cx);
+        let turns_later = backgrounded(cx) || !hears_news && !self.has_work_unseen();
         if turns_later {
             self.keys_wait.wait_for_no_turn();
         }
-        let waits = self.holding
+        let waits_for_its_draw = self.holding && (self.on_screen(cx) || !self.has_work_unseen());
+        let waits = waits_for_its_draw
             || self.in_flight.is_some()
             || self.being_written.is_some()
             || lock(&self.mounted).step.is_some()
@@ -1546,7 +1757,7 @@ impl Seat {
             Slot::Compiled(_) if to_start.is_some() => {
                 drop(locked);
                 if start_here(&mounted, program, cx) {
-                    return self.turn(cx);
+                    return self.take_a_turn(cx);
                 }
                 return self.show_standin(Standin::from(&Slot::Loading), cx);
             }
@@ -1583,7 +1794,9 @@ impl Seat {
             .detach();
             return;
         }
-        let swap_comes = (swap.as_ref()).is_some_and(|swap| !self.finishes_before(swap, view, cx));
+        let is_open = self.pane == Pane::Open;
+        let swap_comes =
+            is_open && (swap.as_ref()).is_some_and(|swap| !self.finishes_before(swap, view, cx));
         let swap_now = swap_comes && !view.has_input_to_answer();
         if swap_now {
             drop(locked);
@@ -1647,6 +1860,7 @@ impl Seat {
         let root = f32::from(gpui_kit::component::Theme::global(cx).font_size);
         view.sync_viewport(width, height, root);
         view.drawn = !self.rests(view, cx);
+        view.hears_news = hears_news;
         self.keys_wait.answered_by_the_tick_that_begins();
         let again = match view.begin_redraw(props) {
             Redraw::Quiet => false,
@@ -1664,7 +1878,7 @@ impl Seat {
                 None => {
                     let other_code_waits =
                         (swap.as_ref()).is_some_and(|swap| !view.runs(&swap.code.hash));
-                    if other_code_waits {
+                    if other_code_waits || !is_open {
                         view.stop();
                     }
                     return self.wait(view, ticks, shown, None, cx);
@@ -1686,6 +1900,12 @@ impl Seat {
     }
 
     fn after_turn(&self, cx: &mut Context<Self>) {
+        // a view whose pane closed ends as the code it runs, and leaves its
+        // state as it ends
+        if self.pane != Pane::Open {
+            self.leaves_its_words_meanwhile(cx);
+            return;
+        }
         self.drew_in_front(cx);
         let (swap, keep, puts_by) = {
             let mut locked = lock(&self.mounted);
@@ -1749,13 +1969,14 @@ impl Seat {
             let _ = this.update(cx, |this, cx| {
                 this.landed(&alive, landed, cx);
                 this.tell_landed();
+                this.ends_once_finished(cx);
             });
         }));
     }
 
     /// A frame that landed after its turn returned: taken in by the view it
-    /// was asked of, and the turn finished. After `hide` it is kept on the
-    /// view, its requests answered, and nothing is drawn. A turn owed
+    /// was asked of, and the turn finished. After `hide` its requests are
+    /// answered, and nothing is drawn. A turn owed
     /// meanwhile runs now, unless the tree holds for its draw. `None`: a
     /// death parked on the view, which the next turn in front takes up
     /// (`View::parked`).
@@ -1780,7 +2001,7 @@ impl Seat {
             Slot::Ready(view) if Arc::ptr_eq(alive, &view.alive) => {
                 view.redraw_landed(landed);
                 let again = view.finish_redraw(props);
-                if self.hidden {
+                if self.is_over() {
                     return;
                 }
                 self.finish(locked, ticks, shown, again, cx);
@@ -1811,6 +2032,9 @@ impl Seat {
         let Slot::Ready(view) = &mut locked.slot else {
             return;
         };
+        if self.pane != Pane::Open {
+            view.execute_widget_commands(|_| Err("its pane closed".to_owned()));
+        }
         clipboard::mount(view, cx);
         picker::mount(view, cx);
         // a clipboard answer lands after `redraw` judged the frame: it is
@@ -1825,11 +2049,7 @@ impl Seat {
         }
         let generation = view.seated_generation();
         let key = view.perf_key();
-        let same = self.generation == generation
-            && self
-                .alive
-                .as_ref()
-                .is_some_and(|alive| Arc::ptr_eq(alive, &view.alive));
+        let same = self.owns(view);
         let commanded = !view.widget_commands.is_empty();
         let takes_moves = commanded || !self.rests(view, cx);
         let moved = self.revision != view.frame_rev;

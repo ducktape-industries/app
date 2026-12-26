@@ -20,6 +20,8 @@ pub(super) struct Mounted {
     pub(super) replacing: Option<(u64, Prep)>,
     pub(super) outdated: Option<Failure>,
     pub(super) put_by: Option<PutBy>,
+    /// Where a closed pane's view, which goes on, is to leave its state now as well: it is the only copy of what was written.
+    pub(super) leaves_meanwhile: Option<LeftFor>,
 }
 
 /// What a seat does with its drawn view across more than one turn: the view does not turn meanwhile, and `Mounted::closed` waits for the step's end.
@@ -83,6 +85,7 @@ impl Mounted {
             replacing: None,
             outdated: None,
             put_by: None,
+            leaves_meanwhile: None,
         }))
     }
 
@@ -1751,12 +1754,18 @@ pub(super) async fn keep_in(mounted: Arc<Mutex<Mounted>>) {
         if locked.step.is_some() {
             return;
         }
-        let Mounted { slot, put_by, .. } = &mut *locked;
+        let Mounted {
+            slot,
+            put_by,
+            leaves_meanwhile,
+            ..
+        } = &mut *locked;
         let Slot::Ready(view) = slot else {
             return;
         };
         let put_by = (put_by.as_mut()).filter(|put_by| !put_by.asked);
-        let due = view.keep_due() || (put_by.is_some() && view.may_be_asked());
+        let is_wanted = put_by.is_some() || leaves_meanwhile.is_some();
+        let due = view.keep_due() || (is_wanted && view.may_be_asked());
         if !due {
             return;
         }
@@ -1770,7 +1779,12 @@ pub(super) async fn keep_in(mounted: Arc<Mutex<Mounted>>) {
     let landed = super::view::next(&landing).await;
     {
         let mut locked = lock(&mounted);
-        let Mounted { slot, put_by, .. } = &mut *locked;
+        let Mounted {
+            slot,
+            put_by,
+            leaves_meanwhile,
+            ..
+        } = &mut *locked;
         if let Slot::Ready(view) = slot
             && Arc::ptr_eq(&view.alive, &alive)
         {
@@ -1778,6 +1792,9 @@ pub(super) async fn keep_in(mounted: Arc<Mutex<Mounted>>) {
                 death @ Landed::Fault(Fault::Runner(_)) => view.parked = Some(death),
                 landed => {
                     let state = view.kept_landed(landed);
+                    if let (Some(to), Some(state)) = (leaves_meanwhile.take(), &state) {
+                        to.keep(state.clone());
+                    }
                     if let (Some(put_by), Some(state)) = (put_by, state) {
                         put_by.asked = true;
                         LeftFor::NextStart(put_by.path.clone()).keep(state);
@@ -2021,7 +2038,7 @@ mod standin;
 mod visits;
 
 #[cfg(feature = "ui")]
-pub use entity::{Backgrounded, MayEnd, Placed, Seat, serve_starts};
+pub use entity::{Backgrounded, MayEnd, Placed, Seat, Settled, serve_starts};
 #[cfg(feature = "ui")]
 pub use frames::{Framed, MOST_NESTED, Opener};
 #[cfg(feature = "ui")]

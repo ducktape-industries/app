@@ -40,8 +40,7 @@ fn an_end_told_before_its_view_joins_still_reaches_that_view() {
     assert!(told.is_some());
     let (joined, _gone) = watching(held, 2);
     let replies = Replies::default();
-    let mut drained = replies.drains();
-    assert!(joined.tell(&replies, &mut drained, Delivery::default()));
+    assert!(joined.tell(&replies, Delivery::default(), |_| true));
     let mut items = Vec::new();
     replies.drain_into(&mut items);
     let ended = wire::Event::Response {

@@ -1,7 +1,8 @@
 //! The frames a seat's view places (`wire::Node::Embed`): one seat each by the node's path, seated once
 //! its box first shows, running the view its link opens, handed its `given`, its asks carried to `on_ask` and its
-//! stop to `on_stopped` once; undrawn on its way to another place, hidden out of sight, let go with its node.
-use super::Seat;
+//! stop to `on_stopped` once; undrawn on its way to another place, hidden out of sight, closed with its node and let go
+//! once nothing asked of its view is under way.
+use super::{Seat, Settled};
 use crate::runtime::{AuthoredPath, Intent, Network, Props, Turn};
 use crate::session::TextSize;
 use futures::future::LocalBoxFuture;
@@ -89,7 +90,7 @@ struct Frame {
     on_stopped: Option<u32>,
     stop_told: bool,
     asks: BTreeMap<u64, u64>,
-    _turns: Subscription,
+    _heard: [Subscription; 2],
 }
 
 #[derive(Default)]
@@ -97,6 +98,8 @@ pub(super) struct Frames {
     seated: HashMap<AuthoredPath, Frame>,
     cards: HashMap<AuthoredPath, String>,
     asleep: HashMap<AuthoredPath, Wanted>,
+    /// Frames whose node went while something asked of their view was under way, each until that is done.
+    leaving: Vec<Frame>,
 }
 
 /// The programs `tree` frames, by the path each stands at.
@@ -163,7 +166,7 @@ impl Frames {
             .collect();
         for path in gone {
             if let Some(frame) = self.seated.remove(&path) {
-                last.extend(let_go(frame, cx));
+                self.let_go(frame, &mut last, cx);
             }
         }
         self.cards.retain(|path, _| kept.contains(path));
@@ -198,7 +201,7 @@ impl Frames {
     ) {
         let Some((program, route)) = opening(&wanted.link, wanted.body, parent, cx) else {
             if let Some(frame) = self.seated.remove(&path) {
-                last.extend(let_go(frame, cx));
+                self.let_go(frame, last, cx);
             }
             self.cards.insert(path, wanted.link);
             return;
@@ -227,7 +230,7 @@ impl Frames {
             }
         }
         if let Some(frame) = self.seated.remove(&path) {
-            last.extend(let_go(frame, cx));
+            self.let_go(frame, last, cx);
         }
         let frame = seat(program, route, path.clone(), wanted, parent, cx);
         self.seated.insert(path, frame);
@@ -236,11 +239,15 @@ impl Frames {
     pub(super) fn asked(
         &mut self,
         path: &AuthoredPath,
+        instance: u64,
         child: Option<u64>,
         cx: &mut App,
     ) -> Option<(u32, Option<u64>)> {
-        let frame = self.seated.get_mut(path)?;
-        let Some(handler) = frame.on_ask else {
+        let is_it = |frame: &&mut Frame| frame.instance == instance;
+        let placed = self.seated.get_mut(path).filter(is_it);
+        let is_placed = placed.is_some();
+        let frame = placed.or_else(|| self.leaving.iter_mut().find(|frame| is_it(frame)))?;
+        let Some(handler) = frame.on_ask.filter(|_| is_placed) else {
             if let Some(child) = child {
                 (frame.seat).update(cx, |seat, cx| seat.frame_answered(child, None, cx));
             }
@@ -255,14 +262,15 @@ impl Frames {
         Some((handler, Some(ask)))
     }
 
-    pub(super) fn stopped(&mut self, path: &AuthoredPath) -> Option<u32> {
-        let frame = self.seated.get_mut(path)?;
+    pub(super) fn stopped(&mut self, path: &AuthoredPath, instance: u64) -> Option<u32> {
+        let placed = self.seated.get_mut(path);
+        let frame = placed.filter(|frame| frame.instance == instance)?;
         let first = !std::mem::replace(&mut frame.stop_told, true);
         frame.on_stopped.filter(|_| first)
     }
 
     pub(super) fn answer(&mut self, ask: u64, answer: Option<Vec<u8>>, cx: &mut App) {
-        let found = (self.seated.values_mut())
+        let found = (self.every_frame())
             .find_map(|frame| Some((frame.asks.remove(&ask)?, frame.seat.clone())));
         if let Some((child, seat)) = found {
             seat.update(cx, |seat, cx| seat.frame_answered(child, answer, cx));
@@ -270,7 +278,7 @@ impl Frames {
     }
 
     pub(super) fn forget_unheard(&mut self, heard: &BTreeSet<u64>, cx: &mut App) {
-        for frame in self.seated.values_mut() {
+        for frame in self.every_frame() {
             let unheard: Vec<u64> = (frame.asks.keys())
                 .filter(|ask| !heard.contains(ask))
                 .copied()
@@ -333,14 +341,14 @@ impl Frames {
     }
 
     pub(super) fn set_props(&self, props: &Props, cx: &mut App) {
-        for frame in self.seated.values() {
+        for frame in self.seated.values().chain(&self.leaving) {
             let props = props.clone();
             frame.seat.update(cx, |seat, cx| seat.set_props(props, cx));
         }
     }
 
     pub(super) fn set_key(&self, key: &[u8], cx: &mut App) {
-        for frame in self.seated.values() {
+        for frame in self.seated.values().chain(&self.leaving) {
             let key = key.to_vec();
             frame.seat.update(cx, |seat, cx| seat.set_key(key, cx));
         }
@@ -386,7 +394,7 @@ impl Frames {
     }
 
     pub(super) fn quit(&self, cx: &mut App) -> Vec<LocalBoxFuture<'static, ()>> {
-        (self.seated.values())
+        (self.seated.values().chain(&self.leaving))
             .flat_map(|frame| frame.seat.update(cx, |seat, cx| seat.quit(cx)))
             .collect()
     }
@@ -403,14 +411,57 @@ impl Frames {
         }
     }
 
-    pub(super) fn hide_all(&mut self, cx: &mut App) -> Vec<Intent> {
-        let frames: Vec<Frame> = self.seated.drain().map(|(_, frame)| frame).collect();
+    fn every_frame(&mut self) -> impl Iterator<Item = &mut Frame> {
+        self.seated.values_mut().chain(self.leaving.iter_mut())
+    }
+
+    /// The embedder's pane closed: what each frame says in its last update, beside where it stands. The frames stay, unseen,
+    /// until their embedder ends: one may ask it for something still.
+    pub(super) fn close_all(&mut self, cx: &mut App) -> Vec<(AuthoredPath, u64, Vec<Intent>)> {
         self.cards.clear();
         self.asleep.clear();
-        frames
-            .into_iter()
-            .flat_map(|frame| let_go(frame, cx))
+        for frame in &self.leaving {
+            (frame.seat).update(cx, |seat, _| seat.goes_with_its_embedder());
+        }
+        (self.seated.iter())
+            .map(|(path, frame)| {
+                let last = frame.seat.update(cx, |seat, cx| seat.close(true, cx));
+                (path.clone(), frame.instance, last)
+            })
             .collect()
+    }
+
+    pub(super) fn are_unfinished(&self, cx: &App) -> bool {
+        let mut frames = self.seated.values().chain(&self.leaving);
+        frames.any(|frame| frame.seat.read(cx).is_unfinished(cx))
+    }
+
+    pub(super) fn end_all(&mut self, cx: &mut App) {
+        let seated = self.seated.drain().map(|(_, frame)| frame);
+        for frame in seated.chain(self.leaving.drain(..)) {
+            frame.seat.update(cx, |seat, cx| seat.end(cx));
+        }
+    }
+
+    pub(super) fn let_go_of_those_over(&mut self, cx: &App) {
+        self.leaving.retain(|frame| !frame.seat.read(cx).is_over());
+    }
+
+    /// `frame`'s node is gone, and with it the handler that heard its asks.
+    fn let_go(&mut self, frame: Frame, last: &mut Vec<Intent>, cx: &mut App) {
+        let said = frame.seat.update(cx, |seat, cx| seat.hide(cx));
+        for intent in said {
+            match intent {
+                Intent::FrameAsk(Some(ask), ..) => {
+                    (frame.seat).update(cx, |seat, cx| seat.frame_answered(ask, None, cx));
+                }
+                other if passes_up_from_a_frame(&other) => last.push(other),
+                _ => {}
+            }
+        }
+        if !frame.seat.read(cx).is_over() {
+            self.leaving.push(frame);
+        }
     }
 }
 
@@ -493,24 +544,14 @@ fn seat(
             seat.set_props(props, cx);
         }
     });
-    let _turns = cx.subscribe(&seat, move |embedder, _, turn: &Turn, cx| {
-        for intent in &turn.0 {
-            match intent {
-                Intent::FrameAsk(child, kind, body) => {
-                    embedder.frame_asked(&path, *child, kind.clone(), body.clone(), cx)
-                }
-                Intent::Stopped(fault) => embedder.frame_stopped(&path, fault.clone(), cx),
-                Intent::Reveal(reveal) => embedder.frame_reveal(&path, *reveal, cx),
-                _ => {}
-            }
-        }
-        let passed: Vec<Intent> = (turn.0.iter())
-            .filter(|intent| passes_up_from_a_frame(intent))
-            .cloned()
-            .collect();
+    let turns = cx.subscribe(&seat, move |embedder, _, turn: &Turn, cx| {
+        let passed = embedder.a_frame_said((&path, instance), turn.0.clone(), cx);
         if !passed.is_empty() {
             cx.emit(Turn(passed));
         }
+    });
+    let settles = cx.subscribe(&seat, |embedder, _, _: &Settled, cx| {
+        embedder.a_frame_settled(cx);
     });
     Frame {
         link: wanted.link,
@@ -523,11 +564,11 @@ fn seat(
         on_stopped: wanted.on_stopped,
         stop_told: false,
         asks: BTreeMap::new(),
-        _turns,
+        _heard: [turns, settles],
     }
 }
 
-fn passes_up_from_a_frame(intent: &Intent) -> bool {
+pub(super) fn passes_up_from_a_frame(intent: &Intent) -> bool {
     match intent {
         Intent::OpenLink(_)
         | Intent::OpenLinkFrom(..)
@@ -577,15 +618,6 @@ fn place_frame(
         seat.place(window, Some(body), in_front, cx);
         seat.show_in_its_frame(shows, cx);
     });
-}
-
-fn let_go(frame: Frame, cx: &mut App) -> Vec<Intent> {
-    let last = frame.seat.update(cx, |seat, cx| seat.hide(cx));
-    let tree = frame.seat.read(cx).tree();
-    if let Some(tree) = tree {
-        tree.update(cx, |tree, cx| tree.release(cx));
-    }
-    last.into_iter().filter(passes_up_from_a_frame).collect()
 }
 
 #[cfg(test)]

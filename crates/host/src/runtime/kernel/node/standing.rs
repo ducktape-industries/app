@@ -766,24 +766,36 @@ impl Running {
                 },
             };
             let ended = matches!(delivery.change, Some(Err(_)));
-            let told = self.joined.tell(&self.replies, &mut drained, delivery);
+            drained.borrow_and_update();
+            let told = self.joined.tell(&self.replies, delivery, |_| true);
             if ended {
                 self.feed = None;
                 after_an_end = true;
                 continue;
             }
-            if !told {
-                continue;
-            }
-            tokio::select! {
-                drawn = drained.changed() => {
-                    if drawn.is_err() {
-                        return;
-                    }
-                }
-                () = self.wanted.end() => self.feed = None,
+            if told && !self.is_taken(&mut drained).await {
+                return;
             }
         }
+    }
+
+    /// Once the view took what it was told, or its app went behind another; false once the view is gone. One that nobody
+    /// sees leaves its news where it is and goes on by the first word of what it asks, which is told here.
+    async fn is_taken(&mut self, drained: &mut tokio::sync::watch::Receiver<()>) -> bool {
+        while let Some((_, slot)) = &self.feed {
+            tokio::select! {
+                drawn = drained.changed() => return drawn.is_ok(),
+                () = self.wanted.end() => {
+                    self.feed = None;
+                    return true;
+                }
+                () = self.joined.poked.notified() => {}
+                () = slot.filled.notified() => {}
+            }
+            let waits = |member: &Member| !member.claim.has_said();
+            self.joined.tell(&self.replies, Delivery::default(), waits);
+        }
+        true
     }
 }
 
@@ -796,15 +808,12 @@ impl Joined {
         }
     }
 
-    fn tell(
-        &self,
-        replies: &Replies,
-        drained: &mut tokio::sync::watch::Receiver<()>,
-        delivery: Delivery,
-    ) -> bool {
+    /// Tells each member `to` holds for what `delivery` has for it; whether anyone was told.
+    fn tell(&self, replies: &Replies, delivery: Delivery, to: impl Fn(&Member) -> bool) -> bool {
         let mut members = lock(&self.members);
         let mut items = Vec::new();
-        for (at, member) in members.iter_mut().enumerate() {
+        let each = members.iter_mut().enumerate();
+        for (at, member) in each.filter(|(_, member)| to(member)) {
             let item = match &mut member.kind {
                 Kind::Changes { reread } => match std::mem::take(reread) {
                     true => Some((Ok(super::reread()), false)),
@@ -829,7 +838,6 @@ impl Joined {
             }
         }
         let ends: Vec<(usize, bool)> = items.iter().map(|(at, _, done)| (*at, *done)).collect();
-        drained.borrow_and_update();
         let told = replies.items(
             items
                 .into_iter()

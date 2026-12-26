@@ -1659,12 +1659,18 @@ fn change_item(height: Option<u64>) -> wire::Event {
     }
 }
 
+/// A view that was never on screen.
+fn unseen() -> View {
+    let view = view();
+    view.was_on_screen.send_replace(false);
+    view
+}
+
 #[test]
 fn a_phones_view_opens_its_feed_once_it_shows_and_keeps_it_until_its_app_is_behind_another() {
     let watched = counted_changes_node(&[5], None);
     let (front, in_front) = tokio::sync::watch::channel(true);
-    let mut view = view();
-    view.set_visible(false);
+    let mut view = unseen();
     view.in_front = in_front;
     follow_changes(&mut view, 1, watched.node.clone(), "chat".into());
     assert_eq!(drained(&view, 0), []);
@@ -1676,8 +1682,7 @@ fn a_phones_view_opens_its_feed_once_it_shows_and_keeps_it_until_its_app_is_behi
     front.send_replace(false);
     assert_eq!(counted(&watched.closed, 1), 1, "behind another app");
     front.send_replace(true);
-    view.set_visible(true);
-    assert_eq!(drained(&view, 2), from_the_start, "shown again");
+    assert_eq!(drained(&view, 2), from_the_start, "in front, covered");
     assert_eq!(counted(&watched.opened, 2), 2);
 }
 
@@ -1690,9 +1695,8 @@ fn a_phones_view_opens_its_feed_once_it_shows_and_keeps_it_until_its_app_is_behi
 fn an_app_behind_another_holds_no_socket() {
     let watched = counted_changes_node(&[5], None);
     let (front, in_front) = tokio::sync::watch::channel(true);
-    let mut notifier = view();
+    let mut notifier = unseen();
     notifier.notifier = true;
-    notifier.set_visible(false);
     notifier.in_front = in_front;
     follow_changes(&mut notifier, 1, watched.node.clone(), "chat".into());
     assert_eq!(
@@ -1714,8 +1718,7 @@ fn an_app_behind_another_holds_no_socket() {
 #[test]
 fn heads_begin_once_a_view_shows_and_go_on_while_it_is_covered() {
     let fake = heads_node(5);
-    let mut view = view();
-    view.set_visible(false);
+    let mut view = unseen();
     follow_heads(&mut view, 1, fake.node.clone());
     assert_eq!(fake.sockets.try_recv().ok(), None, "a socket for no one");
     view.set_visible(true);
@@ -2254,6 +2257,18 @@ fn one_drain(view: &View) -> Vec<wire::Event> {
     })
 }
 
+/// What a view that nobody sees takes: the answers, its news left where it is.
+fn one_drain_unseen(view: &View) -> Vec<wire::Event> {
+    let mut changed = view.replies.changes();
+    let mut items = Vec::new();
+    futures::executor::block_on(async {
+        while view.replies.drain_answers_into(&mut items) == 0 {
+            changed.changed().await.unwrap();
+        }
+    });
+    items
+}
+
 fn watch_item<A: AsRef<[u8]>>(id: u64, answer: Option<A>) -> wire::Event {
     let pushed = methods::Pushed(answer.map(|bytes| bytes.as_ref().to_vec()));
     wire::Event::Response {
@@ -2617,6 +2632,36 @@ fn a_covered_view_hears_each_block_and_nothing_is_read_again_when_it_shows() {
         );
     }
     assert_eq!(fake.seen.try_recv().ok(), None, "the node is asked nothing");
+}
+
+/// It has a post on its way, whose next step waits for what it asks here.
+#[test]
+fn a_view_nobody_sees_hears_what_it_asks_of_a_program_whose_news_it_left() {
+    let fake = watch_node(true);
+    let mut view = view();
+    on(&mut view, &fake);
+    changes_of_probe(&mut view, 1);
+    assert_eq!(seen(&fake), Seen::Opened);
+    let block = |height, answers| {
+        let pushed = pushed_block(height, &[b"k"], answers);
+        fake.push.send(pushed).unwrap();
+    };
+    block(8, Vec::new());
+    assert_eq!(one_drain_unseen(&view), [change_at(1, 8, b"k")]);
+    watched(&mut view, 2, b"x");
+    let (id, _) = asked_of(&fake);
+    let answer = first(b"x", id);
+    let is_told = |id| [watch_item(id, Some(&answer))];
+    assert_eq!(one_drain_unseen(&view), is_told(2), "asked of the node");
+    watched(&mut view, 3, b"x");
+    assert_eq!(one_drain_unseen(&view), is_told(3), "held already");
+    block(9, vec![(id, noded::Outcome::Answered(b"x1".to_vec()))]);
+    let news = [
+        change_at(1, 9, b"k"),
+        watch_item(2, Some(b"x1")),
+        watch_item(3, Some(b"x1")),
+    ];
+    assert_eq!(one_drain(&view), news, "seen again");
 }
 
 #[test]

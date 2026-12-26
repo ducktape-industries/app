@@ -274,11 +274,34 @@ pub(in crate::runtime) fn hold_for_test(
 
 #[cfg(test)]
 pub(in crate::runtime) fn asked_for_test(view: &mut View, id: u64) -> impl FnOnce(Answer) + use<> {
+    let says = asked_at_length_for_test(view, id);
+    move |answer| says(answer, true)
+}
+
+/// A request that says how far it is before its answer, which is `done`.
+#[cfg(test)]
+pub(in crate::runtime) fn asked_at_length_for_test(
+    view: &mut View,
+    id: u64,
+) -> impl Fn(Answer, bool) + use<> {
     hold_for_test(view, id, std::future::pending());
     let claim = view.tasks[view.tasks.len() - 1].1.claim.clone();
     let replies = view.replies.clone();
-    move |answer| {
-        replies.answer(&claim, id, answer, true);
+    move |said, done| {
+        replies.answer(&claim, id, said, done);
+    }
+}
+
+/// A follow of a program's changes, each item as the test says it.
+#[cfg(test)]
+pub(in crate::runtime) fn follows_for_test(view: &mut View, id: u64) -> impl Fn(Answer) + use<> {
+    hold_for_test(view, id, std::future::pending());
+    let task = view.tasks.last_mut().expect("held above");
+    task.1.follows = Some(Follow::Changes("followed".into()));
+    let claim = task.1.claim.clone();
+    let replies = view.replies.clone();
+    move |item| {
+        replies.answer(&claim, id, item, false);
     }
 }
 
@@ -288,6 +311,24 @@ where
     Fut: std::future::Future<Output = ()> + rt::MaybeSend + 'static,
 {
     spawn_subscription(view, id, Follow::Host, body);
+}
+
+/// A turn at what one view has at a time (`store.turn`, `key.mls_turn`). One that `is_behind` another view's may come
+/// only once that view's pane closes, so a closed pane does not stay for it.
+pub(in crate::runtime) fn spawn_turn<Body, Fut>(
+    view: &mut View,
+    id: u64,
+    is_behind: bool,
+    body: Body,
+) where
+    Body: FnOnce(Items) -> Fut + rt::MaybeSend + 'static,
+    Fut: std::future::Future<Output = ()> + rt::MaybeSend + 'static,
+{
+    let follows = match is_behind {
+        true => Follow::Host,
+        false => Follow::Turn,
+    };
+    spawn_subscription(view, id, follows, body);
 }
 
 /// Runs `future` on the kernel runtime and delivers its result as the one
@@ -348,7 +389,10 @@ fn node_on(connection: &super::super::Connection) -> Option<Node> {
 pub(in crate::runtime) fn reconnected(view: &mut View, connection: &super::super::Connection) {
     view.joints.clear();
     for (id, mut task) in std::mem::take(&mut view.tasks) {
-        let goes_on = matches!(task.follows, Some(Follow::Host | Follow::Write));
+        let goes_on = matches!(
+            task.follows,
+            Some(Follow::Host | Follow::Write | Follow::Turn)
+        );
         if goes_on {
             view.tasks.push((id, task));
             continue;
@@ -489,7 +533,7 @@ fn reread() -> Vec<u8> {
 /// another); being covered moves neither, so a covered view is current when it shows.
 struct Wanted {
     front: tokio::sync::watch::Receiver<bool>,
-    on_screen: Option<tokio::sync::watch::Receiver<bool>>,
+    was_on_screen: Option<tokio::sync::watch::Receiver<bool>>,
 }
 
 impl Wanted {
@@ -497,21 +541,24 @@ impl Wanted {
         let waits = crate::contract::os().facts().feeds_wait_for_screen && !view.notifier;
         Self {
             front: view.in_front.clone(),
-            on_screen: waits.then(|| view.on_screen.subscribe()),
+            was_on_screen: waits.then(|| view.was_on_screen.subscribe()),
         }
     }
 
     fn begins(&self) -> bool {
-        let shown = self.on_screen.as_ref().is_none_or(|shown| *shown.borrow());
+        let shown = self.was_on_screen.as_ref().is_none_or(|was| *was.borrow());
         shown && *self.front.borrow()
     }
 
     async fn begin(&mut self) {
         while !self.begins() {
-            let Self { front, on_screen } = self;
+            let Self {
+                front,
+                was_on_screen,
+            } = self;
             tokio::select! {
                 () = moved(Some(front)) => {}
-                () = moved(on_screen.as_mut()) => {}
+                () = moved(was_on_screen.as_mut()) => {}
             }
         }
     }
@@ -911,6 +958,21 @@ pub(in crate::runtime) fn any_unanswered(tasks: &[(u64, NodeTask)]) -> bool {
     (tasks.iter()).any(|(_, task)| task.follows.is_none() && !task.claim.is_answered())
 }
 
+/// Whether the view waits for something it goes on from: an answer or how a write ended, whose last word that is, however
+/// much is said on the way there (`op.put`), and what a watch stands at or its turn, which the first word says. A feed of
+/// news alone owes it none.
+pub(in crate::runtime) fn any_awaited(tasks: &[(u64, NodeTask)]) -> bool {
+    (tasks.iter()).any(|(_, task)| {
+        let is_awaited = match task.follows {
+            None | Some(Follow::Write) => !task.claim.is_answered(),
+            Some(Follow::Watch(_) | Follow::Turn) => !task.claim.has_said(),
+            Some(Follow::Changes(_) | Follow::Heads | Follow::Live(_)) => false,
+            Some(Follow::Session(_) | Follow::Host) => false,
+        };
+        is_awaited && !task.task.is_finished()
+    })
+}
+
 /// A subscription, as a reconnect opens it again.
 pub(super) enum Follow {
     /// `program.changes` of this program.
@@ -926,6 +988,8 @@ pub(super) enum Follow {
     Host,
     /// A write its network's outbox holds: it goes on, through the new node.
     Write,
+    /// A turn at what one view has at a time, had by no other as it was asked for: its first item says that it came.
+    Turn,
 }
 
 impl Drop for NodeTask {

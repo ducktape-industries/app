@@ -125,10 +125,15 @@ impl View {
             return Redraw::Quiet;
         }
         self.sync_session(props);
-        let backlog = self.replies.drain_into(&mut self.pending);
+        let backlog = match self.hears_news {
+            true => self.replies.drain_into(&mut self.pending),
+            false => self.replies.drain_answers_into(&mut self.pending),
+        };
         crate::perf::record(self.perf_key(), "backlog", backlog as u64);
-        self.pending
-            .extend(kernel::ticked(&mut self.clocks, rt::time::Instant::now()));
+        if self.hears_news {
+            self.pending
+                .extend(kernel::ticked(&mut self.clocks, rt::time::Instant::now()));
+        }
         self.sync_visibility();
         self.sync_placement();
         self.sync_before();
@@ -188,16 +193,21 @@ impl View {
         for id in std::mem::take(&mut self.frame.cancels) {
             self.replies.trace_cancel(id);
             self.older.cancelled(id);
-            self.clipboard.cancel(id);
-            self.picker.cancel(id);
-            self.widget_commands.retain(|(request, _)| *request != id);
-            self.subscribers.cancel(id);
-            self.tracks.cancel(id);
-            self.record_holds.retain(|(hold, _)| *hold != id);
-            self.tasks.retain(|(task, _)| *task != id);
-            self.clocks.retain(|clock| clock.id != id);
+            self.lets_go_of(id);
         }
         self.fault.is_none() && (self.frame.busy || !self.pending.is_empty())
+    }
+
+    pub(super) fn lets_go_of(&mut self, id: u64) {
+        self.clipboard.cancel(id);
+        self.picker.cancel(id);
+        self.widget_commands.retain(|(request, _)| *request != id);
+        self.subscribers.cancel(id);
+        self.tracks.cancel(id);
+        self.record_holds.retain(|(hold, _)| *hold != id);
+        self.tasks.retain(|(task, _)| *task != id);
+        self.clocks.retain(|clock| clock.id != id);
+        self.asked_for_its_pane.remove(&id);
     }
 
     #[cfg(feature = "call")]
@@ -270,6 +280,13 @@ impl View {
                 format!("`{kind}` needs the `{name}` capability, which this view does not declare"),
             );
             return;
+        }
+        if kernel::is_for_its_pane(capability, operation) {
+            if self.pane_closed {
+                let gone = format!("`{kind}` is for an open pane, and this view's closed");
+                return self.refuse(id, refusal::REQUEST_CLOSED, gone);
+            }
+            self.asked_for_its_pane.insert(id);
         }
         if kernel::answer(self, capability, operation, id, &payload, props) {
             return;

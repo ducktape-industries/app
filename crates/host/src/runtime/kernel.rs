@@ -66,11 +66,11 @@ pub mod slot;
 
 use hosted::hosted;
 pub(super) use node::{
-    Carried, Farewell, Joints, NodeTask, any_unanswered, carried, farewells, farewells_under_way,
-    reconnected, say_kept, spawn_host_subscription, spawn_reply,
+    Carried, Farewell, Joints, NodeTask, any_awaited, any_unanswered, carried, farewells,
+    farewells_under_way, reconnected, say_kept, spawn_host_subscription, spawn_reply, spawn_turn,
 };
 #[cfg(test)]
-pub(super) use node::{asked_for_test, hold_for_test};
+pub(super) use node::{asked_at_length_for_test, asked_for_test, follows_for_test, hold_for_test};
 use node::{
     blob_get, blob_manifest, blob_section, block, blocks, changes, facts, heads, invite, link_read,
     network, query, spawn_asked, spawn_put, spawn_submit, status, tx, txs, watch,
@@ -176,6 +176,24 @@ fn queues() -> std::sync::MutexGuard<'static, Queues> {
         .get_or_init(Mutex::default)
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// What a view asks for its pane alone: what the person picks or makes for it meanwhile, and what plays, listens or stands
+/// open for them there. It ends as that pane closes, and from there on none begins ([`View::leaves_its_pane`]). All else a
+/// view asks goes on.
+pub(super) fn is_for_its_pane(capability: Capability, operation: &str) -> bool {
+    matches!(
+        (capability, operation),
+        (Capability::File, "pick")
+            | (Capability::Slot, "create")
+            | (Capability::Host, "card")
+            | (Capability::Link, "catch")
+            | (Capability::Sound, "play")
+            | (Capability::Microphone, "chime")
+            | (Capability::Live, "publish" | "subscribe" | "tracks")
+            | (Capability::Session, "watch")
+            | (Capability::Voice, "open" | "join" | "lend")
+    )
 }
 
 /// Routes one kernel request; `false` when the kind is not the kernel's.

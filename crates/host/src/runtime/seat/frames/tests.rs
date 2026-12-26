@@ -947,7 +947,8 @@ fn a_frame_is_handed_its_given_and_heard_only_through_on_ask(cx: &mut TestAppCon
         layout: FrameLayout::Flow,
     };
     assert_eq!(child.read_with(cx, |seat, _| seat.framed().clone()), given);
-    let asked = parent.update(cx, |seat, cx| seat.frames.asked(&at("a"), Some(5), cx));
+    let of = child.read_with(cx, |seat, _| seat.instance());
+    let asked = parent.update(cx, |seat, cx| seat.frames.asked(&at("a"), of, Some(5), cx));
     assert!(
         matches!(asked, Some((3, Some(_)))),
         "an ask of a heard frame reaches its on_ask: {asked:?}"
@@ -959,7 +960,7 @@ fn a_frame_is_handed_its_given_and_heard_only_through_on_ask(cx: &mut TestAppCon
         "the same link keeps its seat"
     );
     assert!(!child.read_with(cx, |seat, _| seat.framed().hears));
-    let asked = parent.update(cx, |seat, cx| seat.frames.asked(&at("a"), Some(6), cx));
+    let asked = parent.update(cx, |seat, cx| seat.frames.asked(&at("a"), of, Some(6), cx));
     assert_eq!(asked, None, "a frame with no on_ask hears no ask");
 }
 
@@ -1035,14 +1036,14 @@ fn asking() -> Vec<u8> {
 fn asked_of(seat: &Entity<Seat>, cx: &mut TestAppContext) -> Vec<Option<u64>> {
     seat.update(cx, |seat, _| {
         seat.with_view_for_test(|view| {
-            (view.pending.iter())
-                .filter_map(|event| match event {
-                    wire::Event::FrameAsked {
-                        handler: 3, ask, ..
-                    } => Some(*ask),
-                    _ => None,
-                })
-                .collect()
+            let told = view.ticked_with.iter().flatten().chain(&view.pending);
+            told.filter_map(|event| match event {
+                wire::Event::FrameAsked {
+                    handler: 3, ask, ..
+                } => Some(*ask),
+                _ => None,
+            })
+            .collect()
         })
     })
 }
@@ -1054,7 +1055,8 @@ fn reply_of(
 ) -> Option<Result<Vec<u8>, String>> {
     seat.update(cx, |seat, _| {
         seat.with_view_for_test(|view| {
-            view.pending.iter().find_map(|event| match event {
+            let mut told = view.ticked_with.iter().flatten().chain(&view.pending);
+            told.find_map(|event| match event {
                 wire::Event::Response { id: at, result, .. } if *at == id => Some(match result {
                     Ok(reply) => Ok(reply.clone()),
                     Err(refusal) => Err(refusal.code.to_string()),
@@ -1123,6 +1125,117 @@ fn an_ask_no_embedder_view_hears_is_refused_unheard(cx: &mut TestAppContext) {
         unheard,
         "an embedder whose view went before answering refuses the ask"
     );
+}
+
+fn blank() -> wire::Frame {
+    wire::Frame {
+        root: Some(wire::Node::empty()),
+        ..Default::default()
+    }
+}
+
+/// `parent` draws `child` in a frame it hears, and `after` once it ticks again.
+fn drawn_in_a_frame_it_hears(
+    cx: &mut TestAppContext,
+    [parent, child]: [&'static str; 2],
+    after: Option<wire::Frame>,
+) -> (Entity<Seat>, Entity<Seat>, VisualTestContext) {
+    cx.update(gpui_kit::init);
+    let network = crate::runtime::Network::new();
+    crate::runtime::seat_ticking_for_test(&network, child, 320, &[blank()]);
+    let mut page = framing(&[&format!("test:{child}")]);
+    if let wire::Node::Container(page) = &mut page {
+        for frame in &mut page.children {
+            if let wire::Node::Embed { on_ask, .. } = frame {
+                *on_ask = Some(3);
+            }
+        }
+    }
+    let page = wire::Frame {
+        root: Some(page),
+        ..Default::default()
+    };
+    let frames: Vec<wire::Frame> = std::iter::once(page).chain(after).collect();
+    crate::runtime::seat_ticking_for_test(&network, parent, 320, &frames);
+    let (parent, mut native) = opened(cx, &network, parent);
+    draw_now(&mut native);
+    let path = ["root", "frame-0"].map(|key| wire::ElementIdWire::Name(key.into()));
+    let child = seated(&shown(&parent, &native), &path.to_vec());
+    draw_now(&mut native);
+    (parent, child, native)
+}
+
+fn waits_for_an_answer(
+    seat: &Entity<Seat>,
+    cx: &mut TestAppContext,
+) -> impl FnOnce(Result<Vec<u8>, wire::Error>) + use<> {
+    seat.update(cx, |seat, _| {
+        seat.with_view_for_test(|view| crate::runtime::kernel::asked_for_test(view, 90))
+    })
+}
+
+#[gpui_kit::test]
+fn a_closed_embedder_goes_on_with_its_frame_until_what_that_asked_is_done(cx: &mut TestAppContext) {
+    let programs = ["frames-closed-parent", "frames-closed"];
+    let (parent, child, mut native) = drawn_in_a_frame_it_hears(cx, programs, None);
+    kernel(&child, "frame_ask", 9, asking(), &mut native);
+    let [Some(asked)] = asked_of(&parent, &mut native)[..] else {
+        panic!("the ask reaches the embedder");
+    };
+    let sent = waits_for_an_answer(&parent, &mut native);
+    parent.update(&mut native, |seat, cx| {
+        let _ = seat.hide(cx);
+    });
+    native.run_until_parked();
+    let over = |cx: &TestAppContext| {
+        [&parent, &child].map(|seat| seat.read_with(cx, |seat, _| seat.is_over()))
+    };
+    assert_eq!(
+        over(&native),
+        [false; 2],
+        "the embedder waits for an answer"
+    );
+    let answering = wire::methods::FrameAnswer::encode_request(&wire::methods::FrameAnswering {
+        ask: asked,
+        body: vec![2],
+    });
+    kernel(&parent, "frame_answer", 20, answering, &mut native);
+    let answer = reply_of(&child, 9, &mut native)
+        .map(|reply| reply.map(|bytes| wire::methods::FrameAsk::decode_reply(&bytes).unwrap()));
+    assert_eq!(answer, Some(Ok(vec![2])), "the frame hears its answer");
+    native.run_until_parked();
+    assert_eq!(
+        over(&native),
+        [false; 2],
+        "the frame ends with its embedder"
+    );
+    sent(Ok(Vec::new()));
+    native.run_until_parked();
+    assert_eq!(
+        over(&native),
+        [true; 2],
+        "with nothing left to do, both end"
+    );
+}
+
+#[gpui_kit::test]
+fn a_frame_whose_node_goes_ends_once_its_post_went(cx: &mut TestAppContext) {
+    let programs = ["frames-gone-parent", "frames-gone"];
+    let (parent, child, mut native) = drawn_in_a_frame_it_hears(cx, programs, Some(blank()));
+    let sent = waits_for_an_answer(&child, &mut native);
+    parent.update(&mut native, |seat, cx| {
+        seat.with_view_for_test(|view| view.pending.push(wire::Event::Message(1)));
+        seat.turn(cx);
+    });
+    draw_now(&mut native);
+    assert!(shown(&parent, &native).is_empty(), "it is drawn no more");
+    let held = child.downgrade();
+    drop(child);
+    native.run_until_parked();
+    assert!(held.upgrade().is_some(), "its post was let go of");
+    sent(Ok(Vec::new()));
+    native.run_until_parked();
+    assert!(held.upgrade().is_none(), "it is held with nothing to do");
 }
 
 fn stopping_frame(

@@ -740,3 +740,19 @@ fn a_renamed_programs_folder_is_carried_to_its_new_id_once() {
     );
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn a_closed_pane_stays_for_a_turn_only_while_no_other_has_it() {
+    let config = scratch();
+    let kept = device(&config, "dev#01", "chat");
+    let mut one = crate::runtime::kernel::tests::view();
+    let mut other = crate::runtime::kernel::tests::view();
+    turn(&mut one, 1, kept.clone(), "room".into());
+    assert!(crate::runtime::kernel::any_awaited(&one.tasks));
+    replies(&mut one, |heard| !heard.is_empty());
+    turn(&mut other, 1, kept, "room".into());
+    assert!(!crate::runtime::kernel::any_awaited(&other.tasks));
+    one.tasks.clear();
+    replies(&mut other, |heard| !heard.is_empty());
+    let _ = std::fs::remove_dir_all(config);
+}

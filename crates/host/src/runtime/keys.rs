@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use mls_keys::{Call, Kept, Names, Store, mls_member};
 use rand::RngCore as _;
 
-use super::kernel::{done, in_turn, spawn_host_subscription, spawn_reply};
+use super::kernel::{done, in_turn, spawn_reply, spawn_turn};
 use super::roster::{self, Reader};
 use super::store::{self, File, Whose};
 use super::wire::{self, methods, methods::Capability, methods::refusal};
@@ -274,7 +274,7 @@ async fn opened<'a>(seat: &'a mut Seat, disk: &Disk) -> Result<&'a Kept, wire::E
 
 fn turn(view: &mut View, id: u64, disk: Disk) {
     let holder = store::instance(view);
-    spawn_host_subscription(view, id, move |mut items| async move {
+    spawn_turn(view, id, false, move |mut items| async move {
         let member = disk.member();
         let alone = member.turns.clone().lock_owned().await;
         let (tell, entered) = tokio::sync::oneshot::channel();

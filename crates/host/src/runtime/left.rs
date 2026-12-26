@@ -1,11 +1,14 @@
 //! A pane's view state past its instance: the snapshot its view handed over, kept beside its program's store for the
 //! next pane opened on the same route. What a pane that closed left lasts as long as the app runs, or, where its view
 //! keeps what a person wrote nowhere else, until a pane starts from it, as what stands open as the app goes (`former`).
+//! From the moment it is asked for, whoever opens on that route waits for it. A closed pane's view may go on, so what it
+//! leaves goes by when its pane closed, never by when the view was done ([`Close`]).
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use sha2::{Digest, Sha256};
+use tokio::sync::watch;
 
 use super::{Connection, Props, lock};
 
@@ -13,7 +16,7 @@ mod former;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
-pub(crate) use tests::{a_key_every_test_shares, an_older_build_left, waits_sealed};
+pub(crate) use tests::{a_key_every_test_shares, a_pane_left, an_older_build_left, waits_sealed};
 
 pub(super) const THIS_RUN: &str = "run";
 const IN_TURN: &str = "left";
@@ -23,25 +26,102 @@ type States = Mutex<HashMap<PathBuf, State>>;
 
 /// Who a state is left for.
 pub(super) enum LeftFor {
-    ThisRun(PathBuf),
-    UntilOpened(PathBuf),
+    NextPane(Close, Coming),
     NextStart(PathBuf),
 }
 
-impl LeftFor {
-    pub(super) fn of_a_closed_pane(path: PathBuf, wire: &str) -> Self {
-        match super::view::level(wire) < KEEPS_ITS_OWN_WORDS {
-            true => Self::UntilOpened(path),
-            false => Self::ThisRun(path),
-        }
+/// The close of a pane at its path. What it leaves there counts until another pane closes there, or one starts from what
+/// this one left: a view that went on longer brings back neither older words nor ones another pane has.
+#[derive(Clone)]
+pub(super) struct Close {
+    path: PathBuf,
+    leave: Arc<Leave>,
+}
+
+impl Close {
+    pub(super) fn of_a_pane(path: PathBuf, wire: &str) -> Self {
+        Self::now(path, super::view::level(wire) < KEEPS_ITS_OWN_WORDS)
     }
 
+    fn now(path: PathBuf, outlives_this_run: bool) -> Self {
+        let leave = Arc::new(Leave { outlives_this_run });
+        lock(closes()).insert(path.clone(), leave.clone());
+        Self { path, leave }
+    }
+
+    /// Whether the state is the only copy of what a person wrote there.
+    pub(super) fn leaves_the_only_words(&self) -> bool {
+        self.leave.outlives_this_run
+    }
+
+    fn counts(&self) -> bool {
+        let last = lock(closes()).get(&self.path).cloned();
+        last.is_some_and(|last| Arc::ptr_eq(&last, &self.leave))
+    }
+
+    /// Where its state goes, which is asked for now: nowhere once this close counts no more.
+    pub(super) fn leaves(&self) -> Option<LeftFor> {
+        let counts = self.counts();
+        counts.then(|| LeftFor::NextPane(self.clone(), Coming::to(self.path.clone())))
+    }
+}
+
+/// The last close at each path that nobody started from yet.
+fn closes() -> &'static Mutex<HashMap<PathBuf, Arc<Leave>>> {
+    static CLOSES: OnceLock<Mutex<HashMap<PathBuf, Arc<Leave>>>> = OnceLock::new();
+    CLOSES.get_or_init(Mutex::default)
+}
+
+/// A state on its way to `path`, until it is kept or there is none ([`found`]).
+pub(super) struct Coming {
+    path: PathBuf,
+    until_then: watch::Sender<()>,
+}
+
+impl Coming {
+    fn to(path: PathBuf) -> Self {
+        let (until_then, told) = watch::channel(());
+        lock(coming()).insert(path.clone(), told);
+        Self { path, until_then }
+    }
+}
+
+impl Drop for Coming {
+    fn drop(&mut self) {
+        let mut coming_now = lock(coming());
+        let its = self.until_then.subscribe();
+        if (coming_now.get(&self.path)).is_some_and(|told| told.same_channel(&its)) {
+            coming_now.remove(&self.path);
+        }
+    }
+}
+
+fn coming() -> &'static Mutex<HashMap<PathBuf, watch::Receiver<()>>> {
+    static COMING: OnceLock<Mutex<HashMap<PathBuf, watch::Receiver<()>>>> = OnceLock::new();
+    COMING.get_or_init(Mutex::default)
+}
+
+async fn until_none_comes(path: &Path) {
+    loop {
+        let Some(mut told) = lock(coming()).get(path).cloned() else {
+            return;
+        };
+        let _ = told.changed().await;
+    }
+}
+
+impl LeftFor {
     pub(super) fn keep(self, state: Vec<u8>) {
         match self {
-            Self::ThisRun(path) => keep(path, state),
-            Self::UntilOpened(path) => {
-                former::keep_past_this_run(path.clone(), state.clone());
-                keep_as(path, state, true);
+            Self::NextPane(close, _coming) => {
+                if !close.counts() {
+                    return;
+                }
+                let Close { path, leave } = close;
+                if leave.outlives_this_run {
+                    former::keep_past_this_run(path.clone(), state.clone());
+                }
+                keep_as(path, state, leave);
             }
             Self::NextStart(path) => former::keep(path, state),
         }
@@ -107,12 +187,8 @@ pub(super) fn located(
     Some(folder.join(noded_client::hex::hex_encode(route.as_slice())))
 }
 
-pub(super) fn keep(path: PathBuf, state: Vec<u8>) {
-    keep_as(path, state, false);
-}
-
-fn keep_as(path: PathBuf, state: Vec<u8>, outlives_this_run: bool) {
-    let (leave, state) = (Arc::new(Leave { outlives_this_run }), Arc::new(state));
+fn keep_as(path: PathBuf, state: Vec<u8>, leave: Arc<Leave>) {
+    let state = Arc::new(state);
     let mut states_now = lock(states());
     let unwritten = State::Unwritten(leave.clone(), state.clone());
     states_now.insert(path.clone(), unwritten);
@@ -153,6 +229,10 @@ impl Left {
         let mut states_now = lock(states());
         if (states_now.get(&path)).is_some_and(|state| state.is_of(leave)) {
             states_now.remove(&path);
+            let mut closes_now = lock(closes());
+            if (closes_now.get(&path)).is_some_and(|last| Arc::ptr_eq(last, leave)) {
+                closes_now.remove(&path);
+            }
             if leave.outlives_this_run {
                 former::forget(path.clone(), former::Former::Closed);
             }
@@ -177,10 +257,11 @@ impl Left {
     pub(super) fn closed_undrawn(self) {
         let Self { path, by, state } = self;
         match by {
-            LeftBy::ThisRun(leave) if leave.outlives_this_run => {
-                LeftFor::UntilOpened(path).keep(state)
+            LeftBy::ThisRun(leave) => {
+                if let Some(to) = Close::now(path, leave.outlives_this_run).leaves() {
+                    to.keep(state);
+                }
             }
-            LeftBy::ThisRun(_) => LeftFor::ThisRun(path).keep(state),
             LeftBy::Former(former::Former::Closed) if a_newer_one_took_its_place(&path) => {}
             LeftBy::Former(former) => former::wait_again(path, former),
         }
@@ -215,7 +296,7 @@ pub(super) fn waits(
     let Some(path) = opens_on(connection, program, instance, props) else {
         return false;
     };
-    former::waits(&path) || lock(states()).contains_key(&path)
+    former::waits(&path) || lock(states()).contains_key(&path) || lock(coming()).contains_key(&path)
 }
 
 pub(super) async fn found(
@@ -225,6 +306,7 @@ pub(super) async fn found(
     props: &Option<Props>,
 ) -> Option<Left> {
     let path = opens_on(connection, program, instance, props)?;
+    until_none_comes(&path).await;
     if let Some((former, state)) = former::read(&path).await {
         let by = LeftBy::Former(former);
         return Some(Left { path, by, state });

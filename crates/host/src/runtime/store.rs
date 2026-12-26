@@ -4,11 +4,11 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
 use sha2::{Digest as _, Sha256};
 
-use super::kernel::{done, in_turn, spawn_host_subscription, spawn_reply};
+use super::kernel::{done, in_turn, spawn_host_subscription, spawn_reply, spawn_turn};
 use super::roster::{self, Reader};
 use super::wire::{self, methods, methods::Capability};
 use super::{Props, View};
@@ -163,9 +163,24 @@ async fn hold(path: PathBuf) -> Result<Box<dyn Send>, wire::Error> {
     held.await.map_err(fault)
 }
 
+/// The mark that whoever has the turn at `path` or waits for it holds, and whether another view held it already.
+fn stands_for(path: &Path) -> (Arc<()>, bool) {
+    static MARKS: Mutex<BTreeMap<PathBuf, Weak<()>>> = Mutex::new(BTreeMap::new());
+    let mut marks = MARKS.lock().unwrap_or_else(PoisonError::into_inner);
+    marks.retain(|_, mark| mark.strong_count() > 0);
+    if let Some(mark) = marks.get(path).and_then(Weak::upgrade) {
+        return (mark, true);
+    }
+    let mark = Arc::new(());
+    marks.insert(path.to_owned(), Arc::downgrade(&mark));
+    (mark, false)
+}
+
 fn turn(view: &mut View, id: u64, file: File, asked: String) {
     let path = turn_path(&file, &asked);
-    spawn_host_subscription(view, id, move |mut items| async move {
+    let (mark, is_behind) = stands_for(&path);
+    spawn_turn(view, id, is_behind, move |mut items| async move {
+        let _mark = mark;
         let (tell, held) = tokio::sync::oneshot::channel();
         let name = path.to_string_lossy().into_owned();
         in_turn(&name, move || async move {

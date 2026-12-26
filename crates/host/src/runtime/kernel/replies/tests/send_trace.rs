@@ -23,7 +23,7 @@ fn a_carried_write_is_traced_when_queued_before_the_view_drains_it() {
         };
         replies.trace_request(KEY, 3, 41, "op.submit", &[]);
         assert!(replies.answer(&Claim::default(), 41, receipt(), true));
-        assert_eq!(replies.events.lock().unwrap().len(), 1);
+        assert_eq!(replies.said.lock().unwrap().events.len(), 1);
     });
     assert!(log.contains("carried"));
     assert!(log.contains("request_id=41"));
