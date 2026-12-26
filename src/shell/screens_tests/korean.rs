@@ -76,46 +76,49 @@ fn launcher(screen: Screen, key: KeySeat) -> Seed {
     seed
 }
 
-#[gpui_kit::test]
-fn every_launcher_screen_speaks_korean(cx: &mut TestAppContext) {
-    let step = |step| Screen::Account { step };
-    let screens = [
-        Screen::Connect,
-        Screen::Unlock { awaiting: false },
-        Screen::Unlock { awaiting: true },
-        Screen::Phrase,
-        Screen::Recover { retype: None },
-        Screen::Recover {
-            retype: Some(Retype::OpenMessages),
-        },
-        Screen::Recover {
-            retype: Some(Retype::Move),
-        },
-        step(AccountStep::Name),
-        step(AccountStep::Link),
-        step(AccountStep::Passkey),
-        Screen::Founding,
-        Screen::Layout,
-    ];
+fn speaks_korean(screen: Screen, cx: &mut TestAppContext) {
     let mut left = Vec::new();
-    for screen in screens {
-        for key in [
-            KeySeat::Closed,
-            KeySeat::Open("ab".into()),
-            KeySeat::Locked,
-            KeySeat::Password,
-            KeySeat::Opening,
-        ] {
-            let (_view, mut native) = open_in_korean(launcher(screen, key), cx);
-            left.extend(
-                left_in_english(&mut native)
-                    .into_iter()
-                    .map(|said| format!("{screen:?}: {said}")),
-            );
-        }
+    for key in [
+        KeySeat::Closed,
+        KeySeat::Open("ab".into()),
+        KeySeat::Locked,
+        KeySeat::Password,
+        KeySeat::Opening,
+    ] {
+        let (_view, mut native) = open_in_korean(launcher(screen, key), cx);
+        left.extend(left_in_english(&mut native));
     }
     left.dedup();
     assert!(left.is_empty(), "{left:#?}");
+}
+
+mod every_launcher_screen_speaks_korean {
+    use super::*;
+
+    const fn account(step: AccountStep) -> Screen {
+        Screen::Account { step }
+    }
+
+    const fn retyped(retype: Retype) -> Screen {
+        Screen::Recover {
+            retype: Some(retype),
+        }
+    }
+
+    each! { speaks_korean:
+        connect => Screen::Connect,
+        unlock => Screen::Unlock { awaiting: false },
+        unlock_awaiting => Screen::Unlock { awaiting: true },
+        phrase => Screen::Phrase,
+        recover => Screen::Recover { retype: None },
+        recover_to_open_messages => retyped(Retype::OpenMessages),
+        recover_to_move => retyped(Retype::Move),
+        account_name => account(AccountStep::Name),
+        account_link => account(AccountStep::Link),
+        account_passkey => account(AccountStep::Passkey),
+        founding => Screen::Founding,
+        layout => Screen::Layout,
+    }
 }
 
 #[gpui_kit::test]

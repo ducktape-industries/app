@@ -109,6 +109,10 @@ blob is successfully held. no local."
 A crate's tests run at once in one process, on a machine other builds keep busy. A test that leans
 on what they share fails by chance, and takes whatever change is staged out of `main`'s line.
 
+- A crate's tests end with its longest one, and every change in `main`'s line waits for that end.
+  Each window a test leaves open is walked with Tab as the test ends (`crates/host/src/ax/held.rs`),
+  one after another, which takes seconds for a screen of many fields. So what holds of every screen
+  is one test per screen, never one loop over them all (`each!` in `src/shell/screens_tests.rs`).
 - An address nothing answers at is a fixed low port (`http://127.0.0.1:9`), which the OS hands to
   nobody. A port bound and let go is given to the next test that binds one. A test that needs the
   address to refuse asks the near end of a connection it keeps open (`TcpStream::local_addr`), since

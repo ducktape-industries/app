@@ -25,70 +25,66 @@ fn drawn_ids(window: &mut Window, cx: &mut gpui_kit::App) -> std::collections::B
         .collect()
 }
 
-#[gpui_kit::test]
-fn the_launcher_size_agrees_with_the_screen_drawn(cx: &mut TestAppContext) {
-    use crate::shell::entities::{AccountStep, Screen};
-    use crate::shell::layers::tests::Seed;
-    let words = || {
-        Some(crate::shell::entities::Secret::from(String::from(
-            "canoe pond forest",
-        )))
-    };
-    let screens: Vec<(Screen, &str)> = vec![
-        (Screen::Connect, "connect"),
-        (Screen::Unlock { awaiting: false }, "sign-in"),
-        (Screen::Unlock { awaiting: true }, "sign-in"),
-        (Screen::Phrase, "recovery"),
-        (Screen::Recover { retype: None }, "recover"),
-        (
-            Screen::Account {
-                step: AccountStep::Name,
-            },
-            "account-step",
-        ),
-        (
-            Screen::Account {
-                step: AccountStep::Link,
-            },
-            "link-waiting",
-        ),
-        (Screen::Layout, "layout-step"),
-        (Screen::Desk, "sidebar"),
-    ];
-    let names: std::collections::BTreeSet<&str> = screens.iter().map(|(_, id)| *id).collect();
-    for (screen, id) in &screens {
-        for bits in 0..6u8 {
-            let mut seed = Seed::boot();
-            seed.screen = *screen;
-            if *screen == Screen::Phrase {
-                seed.phrase = words();
-            }
-            if let Screen::Account {
-                step: AccountStep::Link,
-            } = screen
-            {
-                seed.account.link = Linking::Waiting("ABCD-EFGH".into(), None);
-            }
-            seed.account.key = match bits {
-                0 => ducktape_host::backend::KeySeat::Closed,
-                1 => ducktape_host::backend::KeySeat::Open("ab".into()),
-                2 => ducktape_host::backend::KeySeat::Locked,
-                3 => ducktape_host::backend::KeySeat::Password,
-                4 => ducktape_host::backend::KeySeat::Opening,
-                _ => ducktape_host::backend::KeySeat::Failed(
-                    ducktape_host::locale::Phrase::as_is("no").into(),
-                ),
-            };
-            let launcher = *screen != Screen::Desk;
-            let (_view, mut native) = open(seed, cx);
-            let ids = native.update(drawn_ids);
-            let drawn: Vec<_> = names
-                .iter()
-                .filter(|screen| ids.contains(**screen))
-                .collect();
-            assert_eq!(drawn, vec![id], "{id} with bits {bits:03b}");
-            assert_eq!(launcher, *id != "sidebar", "{id} with bits {bits:03b}");
+const DRAWN_AS: [&str; 8] = [
+    "connect",
+    "sign-in",
+    "recovery",
+    "recover",
+    "account-step",
+    "link-waiting",
+    "layout-step",
+    "sidebar",
+];
+
+fn draws_its_screen_alone((screen, id): (Screen, &str), cx: &mut TestAppContext) {
+    for bits in 0..6u8 {
+        let mut seed = Seed::boot();
+        seed.screen = screen;
+        if screen == Screen::Phrase {
+            let words = String::from("canoe pond forest");
+            seed.phrase = Some(crate::shell::entities::Secret::from(words));
         }
+        if let Screen::Account {
+            step: AccountStep::Link,
+        } = screen
+        {
+            seed.account.link = Linking::Waiting("ABCD-EFGH".into(), None);
+        }
+        seed.account.key = match bits {
+            0 => ducktape_host::backend::KeySeat::Closed,
+            1 => ducktape_host::backend::KeySeat::Open("ab".into()),
+            2 => ducktape_host::backend::KeySeat::Locked,
+            3 => ducktape_host::backend::KeySeat::Password,
+            4 => ducktape_host::backend::KeySeat::Opening,
+            _ => ducktape_host::backend::KeySeat::Failed(
+                ducktape_host::locale::Phrase::as_is("no").into(),
+            ),
+        };
+        let launcher = screen != Screen::Desk;
+        let (_view, mut native) = open(seed, cx);
+        let ids = native.update(drawn_ids);
+        let drawn: Vec<_> = DRAWN_AS
+            .into_iter()
+            .filter(|name| ids.contains(*name))
+            .collect();
+        assert_eq!(drawn, [id], "{id} with bits {bits:03b}");
+        assert_eq!(launcher, id != "sidebar", "{id} with bits {bits:03b}");
+    }
+}
+
+mod the_launcher_size_agrees_with_the_screen_drawn {
+    use super::*;
+
+    each! { draws_its_screen_alone:
+        connect => (Screen::Connect, "connect"),
+        unlock => (Screen::Unlock { awaiting: false }, "sign-in"),
+        unlock_awaiting => (Screen::Unlock { awaiting: true }, "sign-in"),
+        phrase => (Screen::Phrase, "recovery"),
+        recover => (Screen::Recover { retype: None }, "recover"),
+        account_name => (Screen::Account { step: AccountStep::Name }, "account-step"),
+        account_link => (Screen::Account { step: AccountStep::Link }, "link-waiting"),
+        layout => (Screen::Layout, "layout-step"),
+        desk => (Screen::Desk, "sidebar"),
     }
 }
 

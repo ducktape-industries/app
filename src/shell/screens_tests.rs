@@ -4,6 +4,15 @@
 use super::*;
 use ducktape_host::locale::Phrase;
 
+macro_rules! each {
+    ($check:ident: $($name:ident => $case:expr),+ $(,)?) => {$(
+        #[gpui_kit::test]
+        fn $name(cx: &mut TestAppContext) {
+            $check($case, cx);
+        }
+    )+};
+}
+
 mod korean;
 mod launcher;
 mod overlays;
