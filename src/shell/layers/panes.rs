@@ -160,6 +160,7 @@ pub(in crate::shell) struct PaneLayer {
     pub(in crate::shell) panes_moved: bool,
     front: Option<u64>,
     menu: Option<FocusHandle>,
+    begins: tabs::Begins,
     pub(in crate::shell) line: Option<pane_drag::HeldLine>,
     /// Where its page begins in the window, for what is carried over it.
     pub(in crate::shell) page: Page,
@@ -237,6 +238,7 @@ impl PaneLayer {
             panes_moved: false,
             front: None,
             menu,
+            begins: tabs::Begins::default(),
             line: None,
             page: Page::default(),
             _subscriptions: subscriptions,
@@ -253,6 +255,7 @@ impl PaneLayer {
         let layout = self.layout(cx);
         let here = |instance: &u64| layout.panes.iter().any(|pane| pane.instance == *instance);
         self.pane_keys.retain(|instance, _| here(instance));
+        self.begins.keep(here);
         let views_before = self.views.len();
         self.views.retain(|instance, _| here(instance));
         let unread_before = std::mem::replace(&mut self.unread, layout.unread());
@@ -282,12 +285,14 @@ impl PaneLayer {
             let (help, dark) = (self.help.clone(), self.dark.clone());
             let desk_window = self.window.clone();
             let menus = (self.overlays.clone(), self.menu.clone());
+            let begins = self.begins.clone();
             let (content, instance) = (pane.content, pane.instance);
             let slices = self.panes.update(cx, |panes, cx| panes.of(instance, cx));
             let view = cx.new(|cx| {
                 let strip = cx.new(|cx| {
                     let root = desk_window.clone();
-                    Strip::new((key, kind), &app, &slices.strip, menus, root, window, cx)
+                    let drawn = (&slices.strip, begins);
+                    Strip::new((key, kind), &app, drawn, menus, root, window, cx)
                 });
                 let body = match (seat, content) {
                     (Some(seat), _) => Body::Seat(Observed::new(&seat, cx)),
@@ -763,6 +768,7 @@ pub(in crate::shell) struct Strip {
     kind: WindowKind,
     window: WeakEntity<WindowRoot>,
     drawn: Observed<Derived<StripDrawn>>,
+    begins: tabs::Begins,
     stop: FocusHandle,
     overlays: Entity<Overlays>,
     menu: Option<FocusHandle>,
@@ -893,7 +899,7 @@ impl Strip {
     fn new(
         (key, kind): (WindowKey, WindowKind),
         app: &Entities,
-        drawn: &Entity<Derived<StripDrawn>>,
+        (drawn, begins): (&Entity<Derived<StripDrawn>>, tabs::Begins),
         (overlays, menu): (Entity<Overlays>, Option<FocusHandle>),
         root: WeakEntity<WindowRoot>,
         window: &mut Window,
@@ -911,6 +917,7 @@ impl Strip {
             kind,
             window: root,
             drawn: Observed::new(drawn, cx),
+            begins,
             stop: cx.focus_handle().tab_stop(true),
             overlays,
             menu,

@@ -489,7 +489,7 @@ fn tabs_with_no_room_are_listed_by_the_button_that_counts_them(cx: &mut TestAppC
     assert!(!ids(&native.update(draw)).contains(&rest));
     resized(layers::NETWORK_RAIL + 420., &mut native);
     let tabs = strip_tabs(&view, &mut native);
-    assert_eq!(tabs, [(4, true)], "two stand at a time, by their places");
+    assert_eq!(tabs, [(3, false), (4, true)], "two have room");
     native.update(|window, cx| press("pane/4/tabs/rest", window, cx));
     let listed = ids(&native.update(draw));
     for index in 0..5 {
@@ -501,6 +501,16 @@ fn tabs_with_no_room_are_listed_by_the_button_that_counts_them(cx: &mut TestAppC
     assert_eq!(panes(&mut native, &view), (5, 1));
     let tabs = strip_tabs(&view, &mut native);
     assert_eq!(tabs, [(0, false), (1, true)]);
+    for (pressed, shown) in [("pane/1/show/0", 0), ("pane/0/show/1", 1)] {
+        native.update(|window, cx| press(pressed, window, cx));
+        settle(&mut native);
+        let tabs = strip_tabs(&view, &mut native);
+        assert_eq!(
+            tabs,
+            [(0, shown == 0), (1, shown == 1)],
+            "a press moves none"
+        );
+    }
     let is_open = |native: &mut VisualTestContext| {
         native.update(|_, cx| view.read(cx).overlays.read(cx).get().is_some())
     };

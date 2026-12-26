@@ -1,6 +1,7 @@
 //! A pane's windows as tabs in its strip, while it has more than one: a tab turns the pane to its window, and
-//! its × closes that window. No tab is narrower than `LEAST`: where they do not all fit they stand in pages,
-//! so a press on one moves none, and the button after them counts the rest and lists them all.
+//! its × closes that window. No tab is narrower than `LEAST`: where they do not all fit, as many stand as do,
+//! and the button after them counts the rest and lists them all. Which stand first is `Begins`: a press on a
+//! tab moves none of them.
 
 use super::super::super::entities::{Popover, StripDrawn, TabDrawn};
 use super::super::super::ink::{self, Ink, sans};
@@ -15,7 +16,10 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::ops::Range;
+use std::rc::Rc;
 
 const TAB: f32 = 220.;
 const LEAST: f32 = 120.;
@@ -39,9 +43,37 @@ fn fitting(room: f32, count: usize) -> usize {
     }
 }
 
-fn page(at: usize, fits: usize, count: usize) -> Range<usize> {
-    let from = at / fits * fits;
+/// Those that stand while the one at `at` is shown and those from `began` on stood before: the same where it is
+/// among them, else moved until it is, with the one before it, which closing it shows.
+fn standing(began: usize, at: usize, fits: usize, count: usize) -> Range<usize> {
+    let from = match (at < began, at < began + fits) {
+        (true, _) => at.saturating_sub(usize::from(fits > 1)),
+        (false, true) => began,
+        (false, false) => at + 1 - fits,
+    };
+    let from = from.min(count.saturating_sub(fits));
     from..(from + fits).min(count)
+}
+
+/// Which tab each row begins with, by every window of the row: one for all the strips of a desk, since the tab
+/// a person turns to is drawn by the strip of its own window.
+#[derive(Clone, Default)]
+pub(super) struct Begins(Rc<RefCell<HashMap<u64, usize>>>);
+
+impl Begins {
+    fn stand(&self, shown: &StripDrawn, at: usize) -> Range<usize> {
+        let mut begins = self.0.borrow_mut();
+        let row = || shown.tabs.iter().map(|tab| tab.instance);
+        let began = row().find_map(|instance| begins.get(&instance).copied());
+        let count = shown.tabs.len();
+        let standing = standing(began.unwrap_or_default(), at, shown.fits, count);
+        begins.extend(row().map(|instance| (instance, standing.start)));
+        standing
+    }
+
+    pub(super) fn keep(&self, here: impl Fn(&u64) -> bool) {
+        self.0.borrow_mut().retain(|instance, _| here(instance));
+    }
 }
 
 pub(super) fn chord_of(shown: &StripDrawn, nth: usize) -> Option<String> {
@@ -65,9 +97,9 @@ impl Strip {
         let count = shown.tabs.len();
         let own = |tab: &TabDrawn| tab.index == shown.index;
         let at = shown.tabs.iter().position(own).unwrap_or_default();
-        let page = page(at, shown.fits, count);
-        let left_out = count - page.len();
-        let tabs: Vec<_> = page.map(|nth| self.tab(shown, nth, ink, cx)).collect();
+        let standing = self.begins.stand(shown, at);
+        let left_out = count - standing.len();
+        let tabs: Vec<_> = standing.map(|nth| self.tab(shown, nth, ink, cx)).collect();
         let list = div()
             .id("tabs")
             .control_known_as(
@@ -267,7 +299,7 @@ pub(super) fn drawn_icon(icon: Icon) -> Div {
 
 #[cfg(test)]
 mod tests {
-    use super::{fitting, page};
+    use super::{fitting, standing};
 
     #[test]
     fn tabs_that_do_not_all_fit_leave_room_for_the_button_that_lists_them() {
@@ -279,10 +311,19 @@ mod tests {
     }
 
     #[test]
-    fn a_tab_stands_where_it_did_whichever_of_its_page_is_shown() {
-        for at in 2..4 {
-            assert_eq!(page(at, 2, 5), 2..4);
+    fn as_many_tabs_stand_as_fit_and_none_moves_for_one_that_stands() {
+        assert_eq!(standing(0, 7, 7, 8), 1..8);
+        for at in 1..8 {
+            assert_eq!(standing(1, at, 7, 8), 1..8);
         }
-        assert_eq!(page(4, 2, 5), 4..5);
+        assert_eq!(standing(4, 6, 7, 7), 0..7, "one closed: all fit");
+    }
+
+    #[test]
+    fn what_comes_to_stand_brings_the_tab_before_it() {
+        assert_eq!(standing(3, 2, 3, 9), 1..4);
+        assert_eq!(standing(3, 0, 3, 9), 0..3);
+        assert_eq!(standing(3, 6, 3, 9), 4..7);
+        assert_eq!(standing(3, 2, 1, 9), 2..3, "room for itself alone");
     }
 }
