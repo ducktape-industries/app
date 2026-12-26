@@ -151,7 +151,8 @@ av = ["ducktape-host/av", "dep:ducktape-av", "ducktape-av/capture"]
 # default: the app's own build makes and takes calls. The picture codec
 # is each OS's own licensed H.264; on Linux Cisco's prebuilt OpenH264,
 # fetched onto this machine by `src/backend/openh264.rs` and switched in
-# Settings › About. libopus is built from its vendored source.
+# Settings › About, with which video files play there too. libopus is built
+# from its vendored source.
 call = ["av", "ducktape-host/call", "dep:ducktape-av", "dep:bzip2", "ducktape-av/call"]
 default = ["av", "call", "web"]
 
@@ -361,6 +362,16 @@ opt-level = 3
 # to hundreds of ms a picture (a 720p picture scaled to 360p: 565 ms,
 # 10.8 ms optimized). libopus sets its own, in crates/av/build.rs.
 [profile.dev.package.openh264]
+opt-level = 3
+
+# A video file's VP9, AAC and colours, which take several times as long as the film unoptimized.
+[profile.dev.package.rusty_vp9]
+opt-level = 3
+
+[profile.dev.package.yuv]
+opt-level = 3
+
+[profile.dev.package.symphonia-codec-aac]
 opt-level = 3
 
 [profile.dev.package.ducktape-av]

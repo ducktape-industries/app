@@ -1704,7 +1704,7 @@ fn line_of(key: Words, value: impl gpui_kit::IntoElement, ink: &Ink) -> gpui_kit
 
 impl OverlayLayer {
     /// Settings › About: the product, its version and log; and on a
-    /// machine whose call picture is Cisco's OpenH264 binary, the switch
+    /// machine whose H.264 is Cisco's OpenH264 binary, the switch
     /// that fetches and uses it, with Cisco's line (its licence's terms).
     #[cfg(not(target_arch = "wasm32"))]
     fn sessions_page(&self, ink: &Ink, cx: &gpui_kit::App) -> Vec<gpui_kit::Div> {
@@ -1989,13 +1989,13 @@ impl OverlayLayer {
             let on = self.states(cx).is_some_and(|states| states.prefs.openh264);
             let switch = self.switch(
                 "about/openh264",
-                t.says("Video calls with H.264", "H.264 영상 통화"),
+                t.says("H.264 video", "H.264 영상"),
                 on,
                 self.on_prefs(move |prefs, cx| prefs.set_openh264(!on, cx)),
                 ink,
             );
             rows.push(setting(
-                t.says("Video calls with H.264", "H.264 영상 통화"),
+                t.says("H.264 video", "H.264 영상"),
                 Words::as_is(openh264::ATTRIBUTION),
                 switch,
                 ink,
@@ -2007,8 +2007,8 @@ impl OverlayLayer {
                     .child(words(
                         "about/openh264/hint",
                         t.says(
-                            "Video in calls uses Cisco's free H.264 codec, downloaded the first time a call sends or shows video. Off: calls are voice only.",
-                            "통화 영상에는 Cisco의 무료 H.264 코덱을 쓰며, 통화에서 처음 영상을 보내거나 볼 때 내려받습니다. 끄면 음성 통화만 됩니다.",
+                            "Video in calls, and most video files in messages, use Cisco's free H.264 codec, downloaded the first time one is shown. Off: calls are voice only, and those files don't play.",
+                            "통화 영상과 메시지에 붙은 대부분의 동영상은 Cisco의 무료 H.264 코덱으로 보여 주며, 처음 볼 때 내려받습니다. 끄면 통화는 음성만 되고, 그런 동영상은 재생되지 않습니다.",
                         ),
                     )),
             );

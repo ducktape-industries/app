@@ -1,6 +1,7 @@
-//! A video file played in a gpui window: the system's player decodes it, plays its sound and keeps
-//! its time, reading the file's bytes range by range as it needs them ([`MovieBytes`]), and the
-//! picture it holds for the moment is drawn each time the window draws a frame.
+//! A video file played in a gpui window: a player decodes it, plays its sound and keeps its time,
+//! reading the file's bytes range by range as it needs them ([`MovieBytes`]), and the picture it
+//! holds for the moment is drawn each time the window draws a frame. The player is the system's on
+//! macOS, iOS and in a browser, and one of this crate's own on Linux.
 use ducktape_locale::Phrase;
 use std::sync::Arc;
 
@@ -13,6 +14,10 @@ use crate::camera::{drawn, rendered};
 mod apple;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 use apple::Player;
+#[cfg(all(target_os = "linux", feature = "call"))]
+mod linux;
+#[cfg(all(target_os = "linux", feature = "call"))]
+use linux::Player;
 #[cfg(target_family = "wasm")]
 mod web;
 #[cfg(target_family = "wasm")]
@@ -24,6 +29,7 @@ pub use web::movies_fed_by;
 pub const PLAYS_VIDEO: bool = cfg!(any(
     target_os = "macos",
     target_os = "ios",
+    all(target_os = "linux", feature = "call"),
     target_family = "wasm"
 ));
 
@@ -42,7 +48,12 @@ pub trait MovieBytes: Send + Sync + 'static {
     fn read(&self, offset: u64, len: u64, piece: MoviePiece, end: MovieEnd) -> Box<dyn Send>;
 }
 
-#[cfg(any(target_os = "macos", target_os = "ios", target_family = "wasm"))]
+#[cfg(any(
+    target_os = "macos",
+    target_os = "ios",
+    all(target_os = "linux", feature = "call"),
+    target_family = "wasm"
+))]
 fn unread(why: &Phrase) -> Phrase {
     Phrase::each(|t| {
         let why = why.of(t);
@@ -223,10 +234,20 @@ impl Render for Movie {
     }
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "ios", target_family = "wasm")))]
+#[cfg(not(any(
+    target_os = "macos",
+    target_os = "ios",
+    all(target_os = "linux", feature = "call"),
+    target_family = "wasm"
+)))]
 struct Player;
 
-#[cfg(not(any(target_os = "macos", target_os = "ios", target_family = "wasm")))]
+#[cfg(not(any(
+    target_os = "macos",
+    target_os = "ios",
+    all(target_os = "linux", feature = "call"),
+    target_family = "wasm"
+)))]
 impl Player {
     fn open(
         _: Arc<dyn MovieBytes>,

@@ -122,7 +122,7 @@ pub fn main() {
         _ => {}
     }
     let os = install_os();
-    // a call's picture codec on Linux is Cisco's binary: where it is
+    // the H.264 of a call and of a video file on Linux is Cisco's binary: where it is
     #[cfg(all(feature = "call", target_os = "linux"))]
     backend::openh264::supply();
     // the sampler reads the OS facts: after them

@@ -47,7 +47,7 @@ pub struct Prefs {
     /// The app asked once whether to open at login, answered either way.
     pub login_asked: bool,
     pub language: Option<String>,
-    /// Video calls on Linux use Cisco's OpenH264 binary; on until turned off.
+    /// Video calls and H.264 video files on Linux use Cisco's OpenH264 binary; on until turned off.
     pub openh264: bool,
 }
 

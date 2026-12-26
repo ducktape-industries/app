@@ -28,7 +28,9 @@
 # on macOS and iOS, Cisco's prebuilt
 # OpenH264 loaded at run time on Linux, `src/codec/openh264.rs`): nothing
 # here compiles H.264 code, so no build of this crate carries it without
-# its patent licence.
+# its patent licence. On Linux `call` also plays video files
+# (`src/movie/linux.rs`), whose H.264 that same OpenH264 decodes: macOS, iOS
+# and a browser play one through the system's own player.
 # From the workspace root:
 #   cargo test --locked -p ducktape-av --features capture
 #   cargo test --locked -p ducktape-av --features call
@@ -60,6 +62,7 @@ capture = [
 call = [
     "capture", "dep:sonora", "dep:cc",
     "dep:openh264", "dep:openh264-sys2",
+    "dep:mp4parse", "dep:h264-reader", "dep:rusty_vp9", "dep:yuv",
     "dep:objc2-video-toolbox", "dep:objc2-core-foundation",
     "objc2-core-media?/CMBlockBuffer", "objc2-core-media?/CMFormatDescription",
     "objc2-core-media?/CMTime", "objc2-core-media?/CMBase",
@@ -121,13 +124,22 @@ x11rb = { version = "0.13", optional = true }
 ashpd = { version = "0.13", default-features = false, features = ["async-io", "screencast"], optional = true }
 libloading = { version = "0.8", optional = true }
 pulseaudio = { version = "0.3", optional = true }
-# a call's picture: Cisco's prebuilt OpenH264 (the one build Cisco's
-# AVC/H.264 patent licence covers), fetched by the app onto this device
+# a call's picture, and a video file's: Cisco's prebuilt OpenH264 (the one build
+# Cisco's AVC/H.264 patent licence covers), fetched by the app onto this device
 # and loaded here (`libloading`; the crate checks its sha256 against the
 # builds it knows). Never `source`: that compiles OpenH264 in, unlicensed.
-openh264 = { version = "0.9.9", default-features = false, features = ["libloading"], optional = true }
-# its raw options: the bitrate changed while it runs
-openh264-sys2 = { version = "0.9.9", default-features = false, optional = true }
+openh264 = { version = "0.9.10", default-features = false, features = ["libloading"], optional = true }
+# its raw options and calls: the bitrate changed while it runs, a film's pictures each
+# known by its packet
+openh264-sys2 = { version = "0.9.10", default-features = false, optional = true }
+# a video file (`src/movie/linux.rs`), pure Rust: what an mp4's `moov` says (Firefox's
+# reader), what an H.264 file says of its pictures, VP9, and AAC-LC, which other systems'
+# own players decode; a picture's colours made a screen's
+mp4parse = { version = "0.17", optional = true }
+h264-reader = { version = "0.10", optional = true }
+rusty_vp9 = { version = "0.4", optional = true }
+yuv = { version = "0.8", optional = true }
+symphonia = { version = "0.5", default-features = false, features = ["aac"], optional = true }
 
 # macOS and iOS: the camera and microphone permission, and the camera
 # through AVFoundation (a capture session, its frames as BGRA pixel buffers

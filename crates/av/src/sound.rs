@@ -53,7 +53,7 @@ impl<R: Read> Read for Bytes<R> {
     }
 }
 
-enum Decodes {
+pub(crate) enum Decodes {
     Read(Box<dyn Decoder>),
     #[cfg(all(feature = "call", not(target_family = "wasm")))]
     Opus {
@@ -63,7 +63,7 @@ enum Decodes {
 }
 
 impl Decodes {
-    fn of(name: &str, params: &CodecParameters) -> Result<Self, Phrase> {
+    pub(crate) fn of(name: &str, params: &CodecParameters) -> Result<Self, Phrase> {
         let unread = |error: String| {
             phrase(
                 format!("this app plays no sound coded as {name} is: {error}"),
@@ -83,7 +83,16 @@ impl Decodes {
             .map_err(|error| unread(error.to_string()))
     }
 
-    fn mono(&mut self, packet: &Packet) -> Result<Option<Vec<f32>>, Error> {
+    /// How many samples a second it decodes to.
+    #[cfg(all(target_os = "linux", feature = "call"))]
+    pub(crate) fn rate(&self) -> u32 {
+        match self {
+            Self::Read(decoder) => decoder.last_decoded().spec().rate,
+            Self::Opus { .. } => crate::codec::SAMPLE_RATE,
+        }
+    }
+
+    pub(crate) fn mono(&mut self, packet: &Packet) -> Result<Option<Vec<f32>>, Error> {
         match self {
             Self::Read(decoder) => match decoder.decode(packet) {
                 Ok(decoded) => Ok(Some(mixed(decoded))),

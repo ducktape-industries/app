@@ -1,34 +1,37 @@
-//! Cisco's OpenH264 binary, the H.264 of a call on Linux
+//! Cisco's OpenH264 binary, the H.264 of a call and of a video file on Linux
 //! (`ducktape_av::codec::cisco`). Cisco's AVC/H.264 patent licence covers
 //! only the build Cisco made, fetched by the user's own machine: never
 //! bundled, so it comes from ciscobinary.openh264.org the first time a
-//! call needs a picture, into the data dir, its sha256 checked against
+//! picture needs it, into the data dir, its sha256 checked against
 //! the build this app knows before anything is written, its licence text
 //! written beside it. Settings › About switches it off and on (`openh264`
 //! in prefs.json; on until turned off), shows Cisco's line and where the
-//! licence is. Off, not fetched, or offline: a call goes on by voice.
+//! licence is. Off, not fetched, or offline: a call goes on by voice, and an
+//! H.264 video file says why it does not play.
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use sha2::Digest as _;
 
-const VERSION: &str = "2.6.0";
+const VERSION: &str = "2.7.0";
 #[cfg(target_arch = "x86_64")]
 const BUILD: (&str, &str) = (
-    "libopenh264-2.6.0-linux64.8.so",
-    "2f0cde7c6a6abcf5cae76942894ea42897fa677bce4ed6c91a24dd1b041d5f04",
+    "libopenh264-2.7.0-linux64.8.so",
+    "1522f873a482923c5ec018a4415e1866898197528828c50f90fd300c94620df3",
 );
 #[cfg(target_arch = "aarch64")]
 const BUILD: (&str, &str) = (
-    "libopenh264-2.6.0-linux-arm64.8.so",
-    "12e7b33623667cdab0e575170c147b1b36eadb77d0d2aa7ceb5afd3e58902140",
+    "libopenh264-2.7.0-linux-arm64.8.so",
+    "9ac664b0154fd0868491c2a904397b8a05779874c0603b8b1f16ad15de1ffd82",
 );
 #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
 const BUILD: (&str, &str) = ("", "");
 
 pub(crate) const ATTRIBUTION: &str = "OpenH264 Video Codec provided by Cisco Systems, Inc.";
 const LICENSE: &str = include_str!("openh264-license.txt");
+const LICENSE_FILE: &str = "LICENSE.txt";
 
 pub(crate) fn supply() {
     ducktape_av::codec::cisco::supply(library);
@@ -38,14 +41,30 @@ pub(crate) fn license_path() -> String {
     super::data_dir()
         .map(|dir| {
             dir.join("openh264")
-                .join("LICENSE.txt")
+                .join(LICENSE_FILE)
                 .display()
                 .to_string()
         })
         .unwrap_or_default()
 }
 
-static FETCHING: Mutex<()> = Mutex::new(());
+/// The one fetch at a time: how many ended, and why the last one failed.
+#[derive(Default)]
+struct Fetching {
+    ended: AtomicU64,
+    failure: Mutex<String>,
+}
+
+static FETCHING: Fetching = Fetching {
+    ended: AtomicU64::new(0),
+    failure: Mutex::new(String::new()),
+};
+
+impl Fetching {
+    fn ended(&self) -> u64 {
+        self.ended.load(Ordering::SeqCst)
+    }
+}
 
 fn library() -> Result<PathBuf, String> {
     if !super::load_openh264() {
@@ -67,15 +86,18 @@ fn library() -> Result<PathBuf, String> {
             .into());
     }
     let dir = super::data_dir()?.join("openh264");
-    let path = fetched(&FETCHING, &dir, name, || {
+    let path = fetched(&FETCHING, FETCHING.ended(), &dir, name, || {
         let packed = fetch(&format!("https://ciscobinary.openh264.org/{name}.bz2"))?;
         unpack_known_library_build(&packed, sha256)
     })?;
     Ok(path)
 }
 
+/// Where the library is, fetched if it is not there. A fetch that ended since this was `asked`, by how many had ended
+/// then, answers it too: many who ask at once never wait for a server that is out of reach one after another.
 fn fetched(
-    fetching: &Mutex<()>,
+    fetching: &Fetching,
+    asked: u64,
     dir: &Path,
     name: &str,
     fetch: impl FnOnce() -> Result<Vec<u8>, String>,
@@ -84,29 +106,40 @@ fn fetched(
     if path.exists() {
         return Ok(path);
     }
-    let _fetching = fetching
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut failure = (fetching.failure.lock()).unwrap_or_else(PoisonError::into_inner);
     if path.exists() {
         return Ok(path);
+    }
+    if fetching.ended() != asked {
+        return Err(failure.clone());
     }
     let written = fetch().and_then(|library| {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let part = dir.join(format!("{name}.part"));
         std::fs::write(&part, library)
-            .and_then(|()| std::fs::write(dir.join("LICENSE.txt"), LICENSE))
+            .and_then(|()| std::fs::write(dir.join(LICENSE_FILE), LICENSE))
             .and_then(|()| std::fs::rename(&part, &path))
             .map_err(|e| format!("{}: {e}", path.display()))
     });
+    fetching.ended.fetch_add(1, Ordering::SeqCst);
     match written {
         Ok(()) => {
+            remove_other_builds(dir, name);
             tracing::info!(target: "ducktape::call", path = %path.display(), version = VERSION, "Cisco's OpenH264 fetched");
             Ok(path)
         }
         Err(error) => {
             tracing::warn!(target: "ducktape::call", %error, "Cisco's OpenH264 not fetched");
+            failure.clone_from(&error);
             Err(error)
         }
+    }
+}
+
+fn remove_other_builds(dir: &Path, name: &str) {
+    let held = std::fs::read_dir(dir).into_iter().flatten().flatten();
+    for file in held.filter(|file| file.file_name() != name && file.file_name() != LICENSE_FILE) {
+        let _ = std::fs::remove_file(file.path());
     }
 }
 
@@ -186,12 +219,14 @@ mod tests {
         let dir =
             std::env::temp_dir().join(format!("ducktape-openh264-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let fetching = Mutex::new(());
+        let fetching = Fetching::default();
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("older.so"), b"an older build").unwrap();
         let fetches = AtomicUsize::new(0);
         std::thread::scope(|scope| {
             for _ in 0..4 {
                 scope.spawn(|| {
-                    let path = fetched(&fetching, &dir, "lib.so", || {
+                    let path = fetched(&fetching, fetching.ended(), &dir, "lib.so", || {
                         fetches.fetch_add(1, Ordering::SeqCst);
                         Ok(b"library".to_vec())
                     })
@@ -202,11 +237,12 @@ mod tests {
         });
         assert_eq!(fetches.load(Ordering::SeqCst), 1);
         assert!(dir.join("LICENSE.txt").exists());
+        assert!(!dir.join("older.so").exists());
 
-        let failing = Mutex::new(());
+        let failing = Fetching::default();
         let tries = AtomicUsize::new(0);
         let attempt = || {
-            fetched(&failing, &dir, "missing.so", || {
+            fetched(&failing, failing.ended(), &dir, "missing.so", || {
                 tries.fetch_add(1, Ordering::SeqCst);
                 Err("offline".to_string())
             })
@@ -215,5 +251,24 @@ mod tests {
         assert_eq!(attempt().unwrap_err(), "offline");
         assert_eq!(tries.load(Ordering::SeqCst), 2, "the next ask tries again");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn whoever_waited_for_a_fetch_takes_its_failure() {
+        let dir = std::env::temp_dir().join("ducktape-openh264-never-made");
+        let fetching = Fetching::default();
+        let tries = AtomicU64::new(0);
+        let ask = |asked| {
+            fetched(&fetching, asked, &dir, "missing.so", || {
+                tries.fetch_add(1, Ordering::SeqCst);
+                Err("offline".to_string())
+            })
+        };
+        let together = fetching.ended();
+        assert_eq!(ask(together).unwrap_err(), "offline");
+        assert_eq!(ask(together).unwrap_err(), "offline");
+        assert_eq!(tries.load(Ordering::SeqCst), 1);
+        assert_eq!(ask(fetching.ended()).unwrap_err(), "offline");
+        assert_eq!(tries.load(Ordering::SeqCst), 2);
     }
 }

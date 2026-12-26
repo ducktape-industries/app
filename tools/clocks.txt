@@ -4,6 +4,7 @@
 2 crates/av/src/backend.rs Capture: the silence after which a camera is gone, and how long its first picture may take, which no system reports.
 3 crates/av/src/broadcast.rs Capture: a camera or a screen that stops sending tells nobody, so the wait for its next picture ends and the silence is counted (`crates/av/src/backend.rs`); and how long whoever connects to the broadcast's port may take to say its token.
 1 crates/av/src/meter.rs Screen: someone speaks once their voice has been loud for a moment and stops once it has been quiet for one, which is what the mark shows.
+1 crates/av/src/movie/linux.rs Screen: a film whose sound is over, or that has none, ends when its last picture was shown for its time, which only time tells.
 1 crates/av/src/sck.rs Capture: a camera or a screen that stops sending tells nobody, so the wait for its next picture ends and the silence is counted (`crates/av/src/backend.rs`).
 2 crates/av/src/wayland.rs Capture: a camera or a screen that stops sending tells nobody, so the wait for its next picture ends and the silence is counted (`crates/av/src/backend.rs`); and pictures are taken no faster than the screen is shared at.
 2 crates/av/src/web/media.js Connection: sound is placed on the browser's own audio clock, and pictures leave no faster than the line's rung allows.

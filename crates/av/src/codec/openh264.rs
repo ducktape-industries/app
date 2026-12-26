@@ -3,6 +3,8 @@
 //! against the builds it knows before it loads, so a file that is not
 //! Cisco's is refused. Loaded again for each encoder or decoder made (a
 //! few ms: a rung change is rare), so the switch holds from the next one.
+use std::ffi::c_int;
+use std::ptr::null_mut;
 use std::time::Duration;
 
 use openh264::OpenH264API;
@@ -12,10 +14,12 @@ use openh264::encoder::{
 };
 use openh264::formats::{BgraSliceU8, YUVBuffer, YUVSource};
 use openh264_sys2::{
-    ENCODER_OPTION_BITRATE, ENCODER_OPTION_MAX_BITRATE, SBitrateInfo, SPATIAL_LAYER_0,
+    DECODER_OPTION, DECODER_OPTION_END_OF_STREAM, DECODER_OPTION_NUM_OF_FRAMES_REMAINING_IN_BUFFER,
+    DECODING_STATE, ENCODER_OPTION_BITRATE, ENCODER_OPTION_MAX_BITRATE, SBitrateInfo, SBufferInfo,
+    SPATIAL_LAYER_0,
 };
 
-use super::{VideoPacket, cisco};
+use super::{VideoPacket, Yuv, cisco};
 use crate::Picture;
 
 fn api() -> Result<OpenH264API, String> {
@@ -132,6 +136,102 @@ impl Decoder {
             return Ok(None);
         };
         Ok(Some(picture(&yuv)))
+    }
+}
+
+/// Decodes a film, whose pictures come later than their packets and not always in the order they are shown, so each
+/// comes with the mark its packet was given. Never set its threads: with them Cisco's build crashes.
+pub(crate) struct Marked(Inner);
+
+type Out<'a> = &'a mut dyn FnMut(u64, Yuv<'_>);
+
+impl Marked {
+    pub(crate) fn new() -> Result<Self, String> {
+        Decoder::new().map(|decoder| Self(decoder.0))
+    }
+
+    pub(crate) fn decode(&mut self, packet: &[u8], mark: u64, out: Out<'_>) -> Result<(), String> {
+        let length = c_int::try_from(packet.len()).map_err(|error| format!("openh264: {error}"))?;
+        let mut told = SBufferInfo {
+            uiInBsTimeStamp: mark,
+            ..Default::default()
+        };
+        let mut planes = [null_mut::<u8>(); 3];
+        // SAFETY: `packet` is `length` bytes, and the decoder writes one `SBufferInfo` and three pointers, all live for
+        // the call
+        let state = unsafe {
+            self.0.raw_api().decode_frame_no_delay(
+                packet.as_ptr(),
+                length,
+                planes.as_mut_ptr(),
+                &raw mut told,
+            )
+        };
+        self.give(state, planes, &told, out)
+    }
+
+    /// Gives the pictures still held, once every packet was decoded.
+    pub(crate) fn finish(&mut self, out: Out<'_>) -> Result<(), String> {
+        let (mut over, mut held): (DECODER_OPTION, DECODER_OPTION) = (1, 0);
+        // SAFETY: each option is one int, live for the call
+        let codes = unsafe {
+            let decoder = self.0.raw_api();
+            let ended = decoder.set_option(DECODER_OPTION_END_OF_STREAM, (&raw mut over).cast());
+            let left = DECODER_OPTION_NUM_OF_FRAMES_REMAINING_IN_BUFFER;
+            [ended, decoder.get_option(left, (&raw mut held).cast())]
+        };
+        if codes != [0, 0] {
+            return Err(format!("openh264 did not end the film ({codes:?})"));
+        }
+        for _ in 0..held {
+            let mut told = SBufferInfo::default();
+            let mut planes = [null_mut::<u8>(); 3];
+            // SAFETY: the decoder writes one `SBufferInfo` and three pointers, both live for the call
+            let state =
+                unsafe { (self.0.raw_api()).flush_frame(planes.as_mut_ptr(), &raw mut told) };
+            self.give(state, planes, &told, out)?;
+        }
+        Ok(())
+    }
+
+    fn give(
+        &mut self,
+        state: DECODING_STATE,
+        planes: [*mut u8; 3],
+        told: &SBufferInfo,
+        out: Out<'_>,
+    ) -> Result<(), String> {
+        if state != 0 {
+            return Err(format!("openh264 could not decode it ({state:#x})"));
+        }
+        // SAFETY: the union has this one member
+        let laid = unsafe { told.UsrData.sSystemBuffer };
+        let sides = [laid.iWidth, laid.iHeight, laid.iStride[0], laid.iStride[1]];
+        let sides = sides.map(|side| usize::try_from(side).unwrap_or(0));
+        let missing = planes.iter().any(|plane| plane.is_null()) || sides.contains(&0);
+        let ready = told.iBufferStatus == 1 && !missing;
+        if !ready {
+            return Ok(());
+        }
+        let [width, height, light, tint] = sides;
+        let plane = |at: usize, stride: usize, width: usize, height: usize| {
+            // SAFETY: a ready picture's plane is `height` rows `stride` apart, each of `width` bytes, the decoder's own
+            // until its next call, which waits for `self`
+            unsafe { std::slice::from_raw_parts(planes[at], stride * (height - 1) + width) }
+        };
+        let (across, down) = (width.div_ceil(2), height.div_ceil(2));
+        let yuv = Yuv {
+            width,
+            height,
+            planes: [
+                plane(0, light, width, height),
+                plane(1, tint, across, down),
+                plane(2, tint, across, down),
+            ],
+            strides: [light, tint, tint],
+        };
+        out(told.uiOutYuvTimeStamp, yuv);
+        Ok(())
     }
 }
 

@@ -246,6 +246,13 @@ impl Queued {
         self.at_ms(&self.line())
     }
 
+    /// Whether the speaker took every sample of a sound that is over.
+    #[cfg(all(target_os = "linux", feature = "call"))]
+    pub(crate) fn heard_out(&self) -> bool {
+        let line = self.line();
+        line.whole && line.played >= line.came
+    }
+
     fn at_ms(&self, line: &Line) -> u64 {
         line.played.min(line.came) * 1000 / u64::from(self.rate)
     }

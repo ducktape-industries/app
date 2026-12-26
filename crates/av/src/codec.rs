@@ -22,6 +22,8 @@
 //!   asked ([`VideoEncoder::keyframe`]); a receiver that joins, or lost a
 //!   packet, asks, and the host asks once a group holds all the pictures
 //!   or bytes it may.
+//!
+//! On Linux Cisco's OpenH264 also decodes the H.264 of a video file ([`Marked`], for `movie/linux.rs`).
 use std::time::Duration;
 
 use crate::Picture;
@@ -33,8 +35,20 @@ mod videotoolbox;
 
 #[cfg(target_os = "linux")]
 use openh264 as h264;
+#[cfg(target_os = "linux")]
+pub(crate) use openh264::Marked;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 use videotoolbox as h264;
+
+/// A decoded picture where its decoder keeps it: its brightness, then blue and red differences of half its width and
+/// height, each plane's rows a stride apart.
+#[cfg(target_os = "linux")]
+pub(crate) struct Yuv<'a> {
+    pub(crate) width: usize,
+    pub(crate) height: usize,
+    pub(crate) planes: [&'a [u8]; 3],
+    pub(crate) strides: [usize; 3],
+}
 
 /// Where Cisco's OpenH264 binary is, on an OS whose H.264 it is (Linux).
 /// Cisco's patent licence covers only the build Cisco made,
@@ -765,8 +779,8 @@ pub(crate) mod tests {
                 return Ok(PathBuf::from(path));
             }
             let name = match std::env::consts::ARCH {
-                "x86_64" => "libopenh264-2.6.0-linux64.8.so",
-                "aarch64" => "libopenh264-2.6.0-linux-arm64.8.so",
+                "x86_64" => "libopenh264-2.7.0-linux64.8.so",
+                "aarch64" => "libopenh264-2.7.0-linux-arm64.8.so",
                 other => return Err(format!("no Cisco build for {other}")),
             };
             // one fetch, however many tests ask at once
