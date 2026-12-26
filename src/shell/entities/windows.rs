@@ -920,7 +920,7 @@ impl Windows {
     }
 
     fn fronted(&mut self, net: &Net, cx: &mut Context<Self>) {
-        net.account.update(cx, |account, cx| account.ask_key(cx));
+        net.account.update(cx, |account, cx| account.attend(cx));
         self.settings_follow_the_console(net, cx);
     }
 
@@ -1235,7 +1235,7 @@ impl Windows {
         back: Option<Seating>,
         cx: &mut Context<Self>,
     ) {
-        net.account.update(cx, |account, cx| account.ask_key(cx));
+        net.account.update(cx, |account, cx| account.attend(cx));
         let (desk, sidebar) = match back {
             Some(seating) => (seating.desk, seating.sidebar),
             None => {

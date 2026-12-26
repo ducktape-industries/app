@@ -99,6 +99,7 @@ impl Nets {
         let heard = [
             cx.observe(windows, |this, _, cx| {
                 this.drop_unheld(cx);
+                this.leave_unshown_unattended(cx);
                 this.keep_open(cx);
             }),
             cx.subscribe(windows, |this, _, _: &OpenedUp, cx| {
@@ -277,7 +278,7 @@ impl Nets {
 
     fn connect_kept(&mut self, chain: String, node: String, cx: &mut Context<Self>) -> Net {
         let net = Net::new(&self.common, crate::runtime::Network::new(), cx);
-        net.account.update(cx, |account, _| account.hold_key());
+        (net.account).update(cx, |account, _| account.leave_unattended());
         self.hold_net(net.clone(), Some(chain.clone()), Some(chain), cx);
         net.session
             .update(cx, |session, cx| session.connect(node, cx));
@@ -338,6 +339,19 @@ impl Nets {
         for net in gone {
             net.leave(cx);
             cx.emit(NetsEvent::Dropped(net));
+        }
+    }
+
+    /// `Windows` attends a network as it shows it, which is until none of them does.
+    fn leave_unshown_unattended(&self, cx: &mut Context<Self>) {
+        let shown = self.shown(cx);
+        if shown.is_empty() {
+            return;
+        }
+        for net in self.held() {
+            if !shown.contains(&net) {
+                (net.account).update(cx, |account, _| account.leave_unattended());
+            }
         }
     }
 

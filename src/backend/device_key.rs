@@ -11,10 +11,13 @@
 //! themselves are locked, not a check in front of them. That item is the only read that asks: a
 //! run's first read of it asks, every later read rides that answer ([`Prompt`]), and only a refusal
 //! or Lock makes the next read ask again, however many networks the device holds. A key an earlier
-//! build kept behind Touch ID on its own is sealed once and its item deleted.
+//! build kept behind Touch ID on its own is sealed once and its item deleted, as a window first shows
+//! its network: that item asks for itself, and a read for a network no window shows ([`Asks::Nobody`])
+//! leaves it.
 
 use std::sync::Arc;
 
+use ducktape_host::backend::Asks;
 use ducktape_host::contract::{KeyKind, KeyLevel, NetworkKeys};
 use ducktape_host::locale::{Phrase, phrase};
 use keystore::Kind;
@@ -345,13 +348,20 @@ fn account(keyring: &str, kind: Kind) -> Result<String, Phrase> {
 }
 
 #[cfg(target_os = "macos")]
-fn front(account: &str, prompt: Option<&Prompt>) -> Result<Option<Box<dyn Keychain>>, Phrase> {
+fn front(
+    account: &str,
+    prompt: Option<&Prompt>,
+    asks: Asks,
+) -> Result<Option<Box<dyn Keychain>>, Phrase> {
     let home = ducktape_home::root().map_err(super::no_home)?;
+    let asked = |question: Option<Prompt>| {
+        keychain::Access::TouchId(question.filter(|_| asks == Asks::Person))
+    };
     Ok(Some(Box::new(Sealed {
         vault: Box::new(keychain::Item::new(
             SERVICE,
             format!("device-key-vault:{}", home.display()),
-            keychain::Access::TouchId(prompt.cloned()),
+            asked(prompt.cloned()),
         )),
         sealed: Box::new(keychain::Item::new(
             SERVICE,
@@ -361,18 +371,18 @@ fn front(account: &str, prompt: Option<&Prompt>) -> Result<Option<Box<dyn Keycha
         before: Box::new(keychain::Item::new(
             SERVICE,
             account.to_owned(),
-            keychain::Access::TouchId(Some(Prompt::new())),
+            asked(Some(Prompt::new())),
         )),
         question: prompt.cloned(),
     })))
 }
 
 #[cfg(not(target_os = "macos"))]
-fn front(_: &str, _: Option<&Prompt>) -> Result<Option<Box<dyn Keychain>>, Phrase> {
+fn front(_: &str, _: Option<&Prompt>, _: Asks) -> Result<Option<Box<dyn Keychain>>, Phrase> {
     Ok(None)
 }
 
-fn place(keyring: &str, kind: Kind, prompt: Option<&Prompt>) -> Result<Place, Phrase> {
+fn place(keyring: &str, kind: Kind, prompt: Option<&Prompt>, asks: Asks) -> Result<Place, Phrase> {
     #[cfg(test)]
     tests::opened_on(keyring, prompt);
     let name = match kind {
@@ -385,7 +395,7 @@ fn place(keyring: &str, kind: Kind, prompt: Option<&Prompt>) -> Result<Place, Ph
     }
     let account = account(keyring, kind)?;
     let place = Place::in_os(SERVICE, kind, &account, file).map_err(words)?;
-    Ok(match front(&account, prompt)? {
+    Ok(match front(&account, prompt, asks)? {
         Some(keychain) => place.behind(Box::new(Behind(keychain))),
         None => place,
     })
@@ -395,36 +405,62 @@ fn signer(key: impl noded_client::Signer + 'static) -> Arc<dyn noded_client::Sig
     Arc::new(key)
 }
 
-pub(crate) fn open_all(keyring: &str, prompt: &Prompt) -> Result<NetworkKeys, Phrase> {
-    let open = |kind| {
-        let place = place(keyring, kind, Some(prompt))?;
-        place.open().map_err(words)
-    };
-    let classical = open(Kind::Ed25519)?.map(signer);
-    Ok(NetworkKeys {
+fn kept(
+    keyring: &str,
+    classical: Option<Arc<dyn noded_client::Signer>>,
+    moved: Option<Arc<dyn noded_client::Signer>>,
+) -> NetworkKeys {
+    NetworkKeys {
         password_locked: classical.is_none() && super::key_exists(keyring),
         classical,
-        moved: open(Kind::MlDsa65)?.map(signer),
-    })
+        moved,
+    }
+}
+
+pub(crate) fn open_all(keyring: &str, prompt: &Prompt) -> Result<NetworkKeys, Phrase> {
+    let open = |kind| {
+        let place = place(keyring, kind, Some(prompt), Asks::Person)?;
+        place.open().map(|key| key.map(signer)).map_err(words)
+    };
+    Ok(kept(keyring, open(Kind::Ed25519)?, open(Kind::MlDsa65)?))
+}
+
+/// `open_all` riding `prompt`'s answer alone: none where a key is still behind a question of its own.
+pub(crate) fn open_unasked(keyring: &str, prompt: &Prompt) -> Result<Option<NetworkKeys>, Phrase> {
+    let open = |kind| {
+        let place = place(keyring, kind, Some(prompt), Asks::Nobody)?;
+        unasked(place.open().map(|key| key.map(signer)))
+    };
+    let (classical, moved) = (open(Kind::Ed25519)?, open(Kind::MlDsa65)?);
+    let keys = classical.zip(moved);
+    Ok(keys.map(|(classical, moved)| kept(keyring, classical, moved)))
+}
+
+fn unasked<T>(opened: Result<T, Refusal>) -> Result<Option<T>, Phrase> {
+    match opened {
+        Err(Refusal::Front(LOCKED)) => Ok(None),
+        opened => opened.map(Some).map_err(words),
+    }
 }
 
 pub(crate) fn make(
     keyring: &str,
     prompt: &Prompt,
 ) -> Result<Arc<dyn noded_client::Signer>, Phrase> {
-    let made = place(keyring, Kind::MlDsa65, Some(prompt))?.make();
+    let made = place(keyring, Kind::MlDsa65, Some(prompt), Asks::Person)?.make();
     made.map(signer).map_err(words)
 }
 
 pub(crate) fn save(keyring: &str, kind: Kind, seed: Seed) -> Result<(), Phrase> {
-    let place = place(keyring, kind, Some(&Prompt::standing()))?;
+    let place = place(keyring, kind, Some(&Prompt::standing()), Asks::Person)?;
     place.keep(seed).map_err(words)
 }
 
 pub(crate) fn forget(keyring: &str) -> Result<bool, Phrase> {
     let mut held = false;
     for kind in Kind::ALL {
-        held |= place(keyring, kind, None)?.forget().map_err(words)?;
+        let place = place(keyring, kind, None, Asks::Nobody)?;
+        held |= place.forget().map_err(words)?;
     }
     Ok(held)
 }
@@ -435,7 +471,7 @@ pub(crate) fn level(keyring: &str, kind: KeyKind) -> Result<KeyLevel, Phrase> {
     }
     let account = account(keyring, kept_as(kind))?;
     keystore::device::entry(SERVICE, &account).map_err(refused)?;
-    level_in(front(&account, None)?.as_deref())
+    level_in(front(&account, None, Asks::Nobody)?.as_deref())
 }
 
 fn level_in(keychain: Option<&dyn Keychain>) -> Result<KeyLevel, Phrase> {
@@ -629,8 +665,8 @@ mod keychain {
         }
     }
 
-    /// Who an item asks before it is read: the person, by Touch ID, on the run's one question; or
-    /// no one while this Mac is unlocked.
+    /// Who an item asks before it is read: the person, by Touch ID, on the question given, and with
+    /// none it is refused as `LOCKED`; or no one while this Mac is unlocked.
     pub(super) enum Access {
         TouchId(Option<super::Prompt>),
         WhenUnlocked,
@@ -652,10 +688,15 @@ mod keychain {
         }
 
         fn attributes(&self) -> Result<CFType, i32> {
-            // SAFETY: the Security framework's constant keys and value
+            // SAFETY: the Security framework's constant key
+            self.unasked(unsafe { kSecReturnAttributes })
+        }
+
+        fn unasked(&self, returned: CFStringRef) -> Result<CFType, i32> {
+            // SAFETY: the Security framework's constant key and value
             self.matching(unsafe {
                 [
-                    (kSecReturnAttributes, CFBoolean::true_value().into_CFType()),
+                    (returned, CFBoolean::true_value().into_CFType()),
                     (
                         kSecUseAuthenticationUI,
                         CFString::wrap_under_get_rule(kSecUseAuthenticationUIFail).into_CFType(),
@@ -737,7 +778,9 @@ mod keychain {
     impl super::Keychain for Item {
         fn copy(&self) -> Result<Zeroizing<Vec<u8>>, i32> {
             let found = match &self.access {
-                Access::TouchId(prompt) => self.asked(prompt.as_ref().ok_or(errSecParam)?)?,
+                Access::TouchId(Some(prompt)) => self.asked(prompt)?,
+                // SAFETY: the Security framework's constant key
+                Access::TouchId(None) => self.unasked(unsafe { kSecReturnData })?,
                 Access::WhenUnlocked => self.read()?,
             };
             let seed = found.downcast_into::<CFData>().ok_or(errSecParam)?;
@@ -1174,6 +1217,33 @@ mod tests {
             "leaving one network dropped every network's vault key"
         );
         assert!(!file.exists());
+    }
+
+    #[test]
+    fn a_read_that_asks_nobody_rides_the_answer_and_leaves_a_key_that_asks_itself() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("device.key");
+        let [vault, sealed, own, none] = std::array::from_fn(|_| Rc::new(Fake::default()));
+        let question = Prompt::new();
+        let opened = |sealed: &Rc<Fake>, before: &Rc<Fake>, question: &Prompt| {
+            let keychain = sealed_asking(&vault, sealed, before, question);
+            let opened = behind(keychain, Kind::Ed25519, &file).open();
+            unasked(opened).map(|key| key.map(|key| key.map(|key| key.public_key())))
+        };
+        let shown = sealed_asking(&vault, &sealed, &none, &question);
+        behind(shown, Kind::Ed25519, &file).keep(seed(3)).unwrap();
+        vault.read.set(Some(LOCKED));
+        let key = public(Kind::Ed25519, &seed(3));
+        assert_eq!(opened(&sealed, &none, &question), Ok(Some(Some(key))));
+        assert_eq!(
+            opened(&sealed, &none, &Prompt::new()),
+            Ok(None),
+            "a vault key nobody answered for was taken for a refusal"
+        );
+        own.held.replace(Some(seed(4).to_vec()));
+        own.read.set(Some(LOCKED));
+        assert_eq!(opened(&none, &own, &question), Ok(None));
+        assert!(own.held().is_some(), "a key nobody asked for left its item");
     }
 
     #[test]

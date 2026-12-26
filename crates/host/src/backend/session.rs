@@ -37,6 +37,8 @@ impl KeySeat {
 /// Why a key asked to open did not.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Unopened {
+    /// It asks the person for itself, and no window shows its network.
+    Unasked,
     /// This device did not hand it over.
     Device(Phrase),
     /// The node did not say which of this device's keys the account holds.
@@ -44,11 +46,21 @@ pub enum Unopened {
 }
 
 impl Unopened {
-    pub fn said(&self) -> &Phrase {
+    pub fn said(&self) -> Phrase {
         match self {
-            Self::Device(why) | Self::Node(Missed::Unanswered(why) | Missed::Otherwise(why)) => why,
+            Self::Unasked => UNASKED.into(),
+            Self::Device(why) | Self::Node(Missed::Unanswered(why) | Missed::Otherwise(why)) => {
+                why.clone()
+            }
         }
     }
+}
+
+/// Whom this device's key store may ask as a network's key opens: the person, where a window shows the network.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Asks {
+    Person,
+    Nobody,
 }
 
 impl From<Phrase> for Unopened {
@@ -91,6 +103,12 @@ struct Seat {
     device: Vec<String>,
 }
 
+impl Seat {
+    fn opens_by(&self, ticket: u64) -> bool {
+        matches!(self.phase, Phase::Opening { ticket: out, .. } if out == ticket)
+    }
+}
+
 /// One app's seats, each network's under its chain: made once with the app and handed to
 /// whatever signs for it, so two apps (tests in one process) never share a key. An open key
 /// stays seated for the app's run after its last session leaves, until Lock or until this
@@ -98,9 +116,20 @@ struct Seat {
 #[derive(Clone, Default)]
 pub struct KeySeats(Arc<Held>);
 
+/// The person's one answer every key of this device opens on, by the number of the opening that asked for it: none
+/// until a key is first read or made, and none after a refusal; Lock takes it away until an Unlock is answered.
+#[derive(Clone, Copy, Default)]
+enum Answer {
+    #[default]
+    None,
+    Locked,
+    Stands(u64),
+}
+
 #[derive(Default)]
 struct Held {
     seats: Mutex<BTreeMap<String, Seat>>,
+    answer: Mutex<Answer>,
     opens: AtomicU64,
     moves: Mutex<Vec<async_channel::Sender<()>>>,
 }
@@ -112,6 +141,11 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 const LOCKED: Both<&str> = Both::new(
     "This device's key is locked. Unlock it first.",
     "이 기기의 키가 잠겨 있습니다. 먼저 잠금을 해제하세요.",
+);
+
+const UNASKED: Both<&str> = Both::new(
+    "This network's key asks you before it opens. Open the network to answer.",
+    "이 네트워크의 키는 열기 전에 확인을 받습니다. 네트워크를 열어 확인하세요.",
 );
 
 fn locked_seat() -> SignError {
@@ -160,13 +194,24 @@ impl KeySeats {
         self.0.opens.fetch_add(1, Ordering::Relaxed) + 1
     }
 
+    /// The person's answer that stands: a key opened on it asks nobody.
+    pub fn answer(&self) -> Option<u64> {
+        match *lock(&self.0.answer) {
+            Answer::Stands(ticket) => Some(ticket),
+            Answer::None | Answer::Locked => None,
+        }
+    }
+
     /// Locks every network's key; whether one was open.
     pub fn lock_signer(&self) -> bool {
-        let held = self.seats().values_mut().fold(false, |held, seat| {
+        let mut seats = self.seats();
+        let held = seats.values_mut().fold(false, |held, seat| {
             let open = matches!(seat.phase, Phase::Open(_));
             seat.phase = Phase::Locked;
             held || open
         });
+        *lock(&self.0.answer) = Answer::Locked;
+        drop(seats);
         crate::contract::os().keys_locked();
         self.moved();
         held
@@ -302,16 +347,40 @@ impl NetworkSeat {
         client: RpcClient,
         keyring: &str,
         unlock: bool,
+        asks: Asks,
     ) -> Option<impl Future<Output = Option<Option<crate::contract::NetworkKeys>>> + 'static> {
         let (keyring, seat) = (keyring.to_owned(), self.clone());
-        self.open_with(unlock, async move {
-            let keys = match super::upgrade::network_keys(&keyring).await {
-                Ok(keys) => keys,
-                Err(sentence) => return (Err(sentence.into()), None),
+        self.opened_by(unlock, move |ticket| async move {
+            let answered = |opened| {
+                if asks == Asks::Person {
+                    seat.answered(ticket, unlock, opened);
+                }
             };
-            let held = [&keys.classical, &keys.moved].into_iter().flatten();
-            seat.seat_device_keys(held.map(|key| hex_encode(&key.public_key())).collect());
+            let read = match asks {
+                Asks::Person => super::upgrade::network_keys(&keyring).await.map(Some),
+                Asks::Nobody => super::upgrade::network_keys_unasked(&keyring).await,
+            };
+            let keys = match read {
+                Ok(Some(keys)) => keys,
+                Ok(None) => return (Err(Unopened::Unasked), None),
+                Err(sentence) => {
+                    answered(false);
+                    return (Err(sentence.into()), None);
+                }
+            };
+            let held: Vec<_> = [&keys.classical, &keys.moved]
+                .into_iter()
+                .flatten()
+                .map(|key| hex_encode(&key.public_key()))
+                .collect();
+            if !held.is_empty() {
+                answered(true);
+            }
+            seat.seat_device_keys(held);
             let opened = super::upgrade::key_to_open(&client, &seat, &keyring, &keys).await;
+            if matches!(opened, Ok(Some(_))) {
+                answered(true);
+            }
             (opened, Some(keys))
         })
     }
@@ -320,6 +389,31 @@ impl NetworkSeat {
         &self,
         unlock: bool,
         opener: impl Future<Output = (Opened, T)> + 'static,
+    ) -> Option<impl Future<Output = Option<T>> + 'static> {
+        self.opened_by(unlock, |_| opener)
+    }
+
+    fn answered(&self, ticket: u64, unlock: bool, opened: bool) {
+        {
+            let seats = self.seats.seats();
+            if !(seats.get(&self.chain)).is_some_and(|seat| seat.opens_by(ticket)) {
+                return;
+            }
+            let mut answer = lock(&self.seats.0.answer);
+            *answer = match (*answer, opened) {
+                (Answer::Locked, _) if !unlock => return,
+                (Answer::Locked, false) | (Answer::Stands(_), true) => return,
+                (_, true) => Answer::Stands(ticket),
+                (_, false) => Answer::None,
+            };
+        }
+        self.seats.moved();
+    }
+
+    fn opened_by<T: 'static, O: Future<Output = (Opened, T)> + 'static>(
+        &self,
+        unlock: bool,
+        opener: impl FnOnce(u64) -> O,
     ) -> Option<impl Future<Output = Option<T>> + 'static> {
         let ticket = self.seats.ticket();
         let (open_runs_while_held, ended) = async_channel::bounded::<()>(1);
@@ -340,7 +434,7 @@ impl NetworkSeat {
             };
         }
         self.seats.moved();
-        let seat = self.clone();
+        let (seat, opener) = (self.clone(), opener(ticket));
         Some(async move {
             let opener = std::pin::pin!(opener);
             let ended = std::pin::pin!(async move { ended.recv().await.is_err() });
@@ -360,7 +454,7 @@ impl NetworkSeat {
             let Some(seat) = seats.get_mut(&self.chain) else {
                 return;
             };
-            if !matches!(seat.phase, Phase::Opening { ticket: out, .. } if out == ticket) {
+            if !seat.opens_by(ticket) {
                 return;
             }
             seat.phase = match opened {
@@ -609,7 +703,8 @@ mod tests {
             "the last session leaving dropped the open key"
         );
         assert!(shared.seated());
-        let reread = (shared.open_key(super::super::rpc_client(""), "", false)).is_some();
+        let reread =
+            (shared.open_key(super::super::rpc_client(""), "", false, Asks::Person)).is_some();
         assert!(!reread, "a session coming back read the store again");
         seats.lock_signer();
         assert!(!shared.seated(), "a Lock left the key seated");
@@ -622,7 +717,8 @@ mod tests {
             .await;
         left.drop_key();
         assert!(!left.seated(), "a network left kept its key seated");
-        let reread = (left.open_key(super::super::rpc_client(""), "", false)).is_some();
+        let reread =
+            (left.open_key(super::super::rpc_client(""), "", false, Asks::Person)).is_some();
         assert!(reread, "a network joined again never read its key");
     }
 
@@ -775,7 +871,7 @@ mod tests {
             Ok(Some(key))
         };
         let open = |unlock| {
-            a.open_key(super::super::rpc_client(""), "", unlock)
+            a.open_key(super::super::rpc_client(""), "", unlock, Asks::Person)
                 .is_some()
         };
         a.hold_seat(1);
@@ -825,8 +921,8 @@ mod tests {
         let seats = KeySeats::default();
         let fresh = seat(&seats, "fresh");
         let keyring = "never-met";
-        let open =
-            (fresh.open_key(super::super::rpc_client(""), keyring, false)).expect("an open starts");
+        let open = (fresh.open_key(super::super::rpc_client(""), keyring, false, Asks::Person))
+            .expect("an open starts");
         open.await;
         assert_eq!(fresh.seated_scheme().ok(), Some(abi::Scheme::MlDsa65));
         assert!(held_key_for_test(keyring, KeyKind::MlDsa65));
@@ -837,7 +933,8 @@ mod tests {
         let made = fresh.seated_signer().expect("a key is seated").public_key();
         let unreachable = super::super::rpc_client("http://127.0.0.1:41");
         let again = seat(&KeySeats::default(), "fresh");
-        let open = (again.open_key(unreachable, keyring, false)).expect("an open starts");
+        let open =
+            (again.open_key(unreachable, keyring, false, Asks::Person)).expect("an open starts");
         open.await;
         assert_eq!(
             again.seated_signer().map(|key| key.public_key()).ok(),
@@ -852,8 +949,8 @@ mod tests {
         let once = seat(&seats, "once");
         let keyring = "read-once";
         crate::contract::testing::keep_classical_key_for_test(keyring);
-        let open =
-            (once.open_key(super::super::rpc_client(""), keyring, false)).expect("an open starts");
+        let open = (once.open_key(super::super::rpc_client(""), keyring, false, Asks::Person))
+            .expect("an open starts");
         let handed = open.await.flatten().and_then(|keys| keys.classical);
         assert_eq!(
             crate::contract::testing::network_key_reads_for_test(keyring),
@@ -865,5 +962,88 @@ mod tests {
             once.open().map(|key| key.public_key()),
             "the open handed on another key than it seated"
         );
+    }
+
+    async fn read(seat: &NetworkSeat, unlock: bool, asks: Asks) -> KeySeat {
+        let client = super::super::rpc_client("");
+        let open = (seat.open_key(client, seat.chain(), unlock, asks)).expect("an open starts");
+        open.await;
+        seat.key_seat()
+    }
+
+    #[tokio::test]
+    async fn an_answer_stands_from_the_read_the_person_let_through_until_one_they_refuse() {
+        use crate::contract::testing::{keys_asked_for_test, refuse_keys_for_test};
+        let seats = KeySeats::default();
+        let [shown, behind, late] = ["shown", "behind", "late"].map(|net| seats.of(net, net));
+        assert_eq!(seats.answer(), None);
+        assert!(matches!(
+            read(&shown, false, Asks::Person).await,
+            KeySeat::Open(_)
+        ));
+        let stands = seats.answer();
+        assert!(stands.is_some(), "the person's answer did not stand");
+        assert!(matches!(
+            read(&behind, false, Asks::Nobody).await,
+            KeySeat::Open(_)
+        ));
+        assert_eq!(seats.answer(), stands, "a read that asked nobody answered");
+        assert_eq!(keys_asked_for_test(), ["shown"]);
+        refuse_keys_for_test(true);
+        assert!(matches!(
+            read(&late, false, Asks::Person).await,
+            KeySeat::Failed(Unopened::Device(_))
+        ));
+        assert_eq!(seats.answer(), None, "an answer stood past a refusal");
+    }
+
+    #[tokio::test]
+    async fn a_lock_ends_the_answer_until_an_unlock_is_answered() {
+        use crate::contract::testing::refuse_keys_for_test;
+        let seats = KeySeats::default();
+        let [locked, joined] = ["locked", "joined"].map(|net| seats.of(net, net));
+        read(&locked, false, Asks::Person).await;
+        seats.lock_signer();
+        assert_eq!(seats.answer(), None, "an answer stood past Lock");
+        read(&joined, false, Asks::Person).await;
+        assert!(joined.seated());
+        assert_eq!(
+            seats.answer(),
+            None,
+            "a network joined after Lock would unlock the others"
+        );
+        refuse_keys_for_test(true);
+        read(&locked, true, Asks::Person).await;
+        assert_eq!(seats.answer(), None, "a refused Unlock answered");
+        refuse_keys_for_test(false);
+        read(&locked, true, Asks::Person).await;
+        assert!(seats.answer().is_some(), "Unlock left the others locked");
+    }
+
+    #[tokio::test]
+    async fn a_lock_pressed_while_an_unlock_is_out_ends_its_answer() {
+        let seats = KeySeats::default();
+        let seat = seats.of("home", "home");
+        let out = seat.open_key(super::super::rpc_client(""), "home", true, Asks::Person);
+        seats.lock_signer();
+        out.expect("an open starts").await;
+        assert_eq!(seats.answer(), None);
+        assert_eq!(seat.key_seat(), KeySeat::Locked);
+    }
+
+    #[tokio::test]
+    async fn a_key_that_asks_for_itself_stays_shut_while_nobody_may_be_asked() {
+        use crate::contract::testing::{each_key_asks_for_test, keys_asked_for_test};
+        let seat = KeySeats::default().of("home", "home");
+        each_key_asks_for_test(true);
+        assert_eq!(
+            read(&seat, false, Asks::Nobody).await,
+            KeySeat::Failed(Unopened::Unasked)
+        );
+        assert!(keys_asked_for_test().is_empty(), "it asked the person");
+        assert!(matches!(
+            read(&seat, false, Asks::Person).await,
+            KeySeat::Open(_)
+        ));
     }
 }

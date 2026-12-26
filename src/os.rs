@@ -228,6 +228,13 @@ impl OsServices for DesktopOs {
         opened_in_turn(keyring, crate::backend::device_key::open_all)
     }
 
+    fn network_keys_unasked(
+        &self,
+        keyring: &str,
+    ) -> rt::Fut<'static, Result<Option<NetworkKeys>, KeyRefusal>> {
+        opened_in_turn(keyring, crate::backend::device_key::open_unasked)
+    }
+
     fn make_device_key(
         &self,
         keyring: &str,

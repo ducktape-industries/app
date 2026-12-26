@@ -23,6 +23,13 @@ pub async fn network_keys(keyring: &str) -> Result<NetworkKeys, Phrase> {
         .map_err(|refused| refused.sentence())
 }
 
+pub async fn network_keys_unasked(keyring: &str) -> Result<Option<NetworkKeys>, Phrase> {
+    crate::contract::os()
+        .network_keys_unasked(keyring)
+        .await
+        .map_err(|refused| refused.sentence())
+}
+
 async fn made_key(keyring: &str) -> Result<Arc<dyn Signer>, Phrase> {
     crate::contract::os()
         .make_device_key(keyring)

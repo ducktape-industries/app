@@ -60,6 +60,17 @@ pub trait OsServices: Send + Sync + 'static {
     /// prompt runs on `rt::task::blocking`, never in this call or in its
     /// future itself: the caller awaits it on the kernel's one thread.
     fn network_keys(&self, keyring: &str) -> rt::Fut<'static, Result<NetworkKeys, KeyRefusal>>;
+    /// `network_keys` for a network no window shows, read once the person's
+    /// answer to another one's read stands: it rides that answer and never
+    /// asks. `None` where a key of its own still has to be asked for. A
+    /// store that never asks reads it as any other.
+    fn network_keys_unasked(
+        &self,
+        keyring: &str,
+    ) -> rt::Fut<'static, Result<Option<NetworkKeys>, KeyRefusal>> {
+        let read = self.network_keys(keyring);
+        Box::pin(async move { read.await.map(Some) })
+    }
     /// This device's ML-DSA-65 key for `keyring`, made and kept when the
     /// store keeps none, else read as `network_keys` reads it. The only key
     /// a device ever makes: a classical one is read where an earlier build
@@ -1767,6 +1778,39 @@ pub mod testing {
     }
 
     thread_local! {
+        static KEYS_ASKED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+        static REFUSED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        static EACH_ASKS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    /// The keyrings whose read asked this test thread's person, in order.
+    pub fn keys_asked_for_test() -> Vec<String> {
+        KEYS_ASKED.with_borrow(Vec::clone)
+    }
+
+    /// The person refuses each read that asks from now on.
+    pub fn refuse_keys_for_test(refused: bool) {
+        REFUSED.set(refused);
+    }
+
+    /// Each key asks for itself from now on, as one an earlier build kept behind Touch ID does.
+    pub fn each_key_asks_for_test(each: bool) {
+        EACH_ASKS.set(each);
+    }
+
+    fn read_keys(keyring: &str) -> NetworkKeys {
+        NETWORK_KEY_READS.with_borrow_mut(|reads| {
+            *reads.entry(keyring.to_owned()).or_default() += 1;
+        });
+        let kept = |kind| held_key_for_test(keyring, kind).then(|| fake_key(keyring, kind));
+        NetworkKeys {
+            classical: kept(KeyKind::Ed25519),
+            moved: kept(KeyKind::MlDsa65),
+            password_locked: false,
+        }
+    }
+
+    thread_local! {
         static KEYS_LOCKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     }
 
@@ -2030,15 +2074,18 @@ pub mod testing {
         }
 
         fn network_keys(&self, keyring: &str) -> rt::Fut<'static, Result<NetworkKeys, KeyRefusal>> {
-            NETWORK_KEY_READS.with_borrow_mut(|reads| {
-                *reads.entry(keyring.to_owned()).or_default() += 1;
-            });
-            let kept = |kind| held_key_for_test(keyring, kind).then(|| fake_key(keyring, kind));
-            Box::pin(std::future::ready(Ok(NetworkKeys {
-                classical: kept(KeyKind::Ed25519),
-                moved: kept(KeyKind::MlDsa65),
-                password_locked: false,
-            })))
+            KEYS_ASKED.with_borrow_mut(|asked| asked.push(keyring.to_owned()));
+            let refused = || KeyRefusal::Denied(phrase("dismissed", "취소됨"));
+            let read = (!REFUSED.get()).then(|| read_keys(keyring));
+            Box::pin(std::future::ready(read.ok_or_else(refused)))
+        }
+
+        fn network_keys_unasked(
+            &self,
+            keyring: &str,
+        ) -> rt::Fut<'static, Result<Option<NetworkKeys>, KeyRefusal>> {
+            let read = (!EACH_ASKS.get()).then(|| read_keys(keyring));
+            Box::pin(std::future::ready(Ok(read)))
         }
 
         fn make_device_key(

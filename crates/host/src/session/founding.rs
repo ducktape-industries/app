@@ -1501,7 +1501,7 @@ impl Founding {
         self.show(Screen::Founding, cx);
         self.edit(|state| state.busy = false, cx);
         self.account.update(cx, |account, cx| {
-            account.ask_key(cx);
+            account.attend(cx);
             if matches!(account.get().key, crate::backend::KeySeat::Failed(_)) {
                 account.open_device_key(cx);
             }
@@ -1539,7 +1539,7 @@ impl Founding {
         let state = account.get();
         let signers = account.signers();
         let failure = match &state.key {
-            crate::backend::KeySeat::Failed(why) => Some(why.said().clone()),
+            crate::backend::KeySeat::Failed(why) => Some(why.said()),
             crate::backend::KeySeat::Closed
             | crate::backend::KeySeat::Locked
             | crate::backend::KeySeat::Password => Some(phrase(

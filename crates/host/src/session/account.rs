@@ -265,7 +265,8 @@ pub struct Account {
     opened_keys: Option<crate::contract::NetworkKeys>,
     unanswered: Option<Unanswered>,
     guest: Option<Visit>,
-    holds_key: bool,
+    attended: bool,
+    rode: Option<u64>,
     /// The key this device signs with, and whether its account holds one that is not this device's, once read.
     elsewhere: Option<(String, bool)>,
     recovery_key_due: bool,
@@ -315,7 +316,8 @@ impl Account {
             opened_keys: None,
             unanswered: None,
             guest: None,
-            holds_key: false,
+            attended: true,
+            rode: None,
             elsewhere: None,
             recovery_key_due: false,
         }
@@ -467,6 +469,7 @@ impl Account {
         self.seat_moves = Some(spawn_on_runtime(cx, moved, |this, open, cx| {
             if open {
                 this.seat_moved(cx);
+                this.ride_the_answer(cx);
                 this.follow_seat(moves, cx);
             }
         }));
@@ -597,19 +600,55 @@ impl Account {
     }
 
     pub fn open_device_key(&mut self, cx: &mut Context<Self>) {
-        if !self.holds_key {
-            self.open_key(false, cx);
+        self.open_key(false, cx);
+    }
+
+    /// No window shows this network: its key asks nobody from now on.
+    pub fn leave_unattended(&mut self) {
+        self.attended = false;
+    }
+
+    /// A window shows this network: a key that nobody was asked for yet asks now.
+    pub fn attend(&mut self, cx: &mut Context<Self>) {
+        let attended = std::mem::replace(&mut self.attended, true);
+        if !attended {
+            self.ask_what_nobody_was_asked(cx);
         }
     }
 
-    pub fn hold_key(&mut self) {
-        self.holds_key = true;
-    }
-
-    pub fn ask_key(&mut self, cx: &mut Context<Self>) {
-        if std::mem::take(&mut self.holds_key) {
+    fn ask_what_nobody_was_asked(&mut self, cx: &mut Context<Self>) {
+        let unasked = matches!(
+            self.state.key,
+            backend::KeySeat::Closed | backend::KeySeat::Failed(backend::Unopened::Unasked)
+        );
+        if unasked {
             self.open_key(false, cx);
             self.show_presumed_desk(cx);
+        }
+    }
+
+    /// Every key of this device opens on one answer of the person's: as one comes, a key a Lock put away opens with
+    /// it, and so does one of a network no window shows. Each answer is taken once.
+    fn ride_the_answer(&mut self, cx: &mut Context<Self>) {
+        let left_unasked = self.state.key == backend::KeySeat::Failed(backend::Unopened::Unasked);
+        if self.attended && left_unasked {
+            return self.ask_what_nobody_was_asked(cx);
+        }
+        let Some(answer) = self.keys.answer() else {
+            return;
+        };
+        if self.rode.replace(answer) == Some(answer) {
+            return;
+        }
+        let shut = match self.state.key {
+            backend::KeySeat::Locked => true,
+            backend::KeySeat::Closed | backend::KeySeat::Failed(_) => !self.attended,
+            backend::KeySeat::Opening | backend::KeySeat::Open(_) | backend::KeySeat::Password => {
+                false
+            }
+        };
+        if shut {
+            self.open_key(true, cx);
         }
     }
 
@@ -618,9 +657,14 @@ impl Account {
         if self.guest.is_some() || self.keyring.is_empty() {
             return;
         }
+        let asks = match (self.attended, self.keys.answer()) {
+            (true, _) => backend::Asks::Person,
+            (false, Some(_)) => backend::Asks::Nobody,
+            (false, None) => return,
+        };
         self.ask_keys_kept(cx);
         self.ask_passkeys(cx);
-        let Some(work) = self.seat.open_key(self.client(), &self.keyring, unlock) else {
+        let Some(work) = (self.seat).open_key(self.client(), &self.keyring, unlock, asks) else {
             return;
         };
         spawn_on_runtime(cx, work, |this, keys, cx| {

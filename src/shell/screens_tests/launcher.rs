@@ -232,7 +232,8 @@ fn an_open_that_never_answers_still_offers_unlock(cx: &mut TestAppContext) {
             account.seed_network("", "testkit", "hung-testkit");
             account.seat().clone()
         });
-        let _hung = seat.open_key(seat.client(""), "hung-testkit", false);
+        let person = crate::backend::Asks::Person;
+        let _hung = seat.open_key(seat.client(""), "hung-testkit", false, person);
         native.update(|window, cx| press(within, "unlock", window, cx));
         native.run_until_parked();
         let key = native.update(|_, cx| app.account.read(cx).get().signer_key().to_owned());

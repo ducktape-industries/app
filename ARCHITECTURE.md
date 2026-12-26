@@ -511,6 +511,15 @@ connects, one no window shows any more leaves, and a launch opens each of them
 again, the one in front in the main window. A background connection never adds
 to or reorders them, and windows.json keeps only each network's window layout.
 
+What a network counts and tells is for the account of this device's key there,
+so a network no window shows has its key open too. The person answers once for
+all of the device's keys, and `KeySeats` (`crates/host/src/backend/session.rs`)
+holds that answer: the network a window shows asks for it, and every other one
+opens its key as the answer comes (`Account::ride_the_answer`). A refusal or
+Lock takes the answer away, and the next one given opens them all again. A
+network no window shows never asks: a key that would ask for itself waits until
+a window shows its network.
+
 The app outlives its windows on every desktop, whatever the layout: with the
 last one closed it still holds its connections, notices and the nodes it runs,
 and only Quit (the status item, the menu bar, Ctrl+Q in a window) ends it. A

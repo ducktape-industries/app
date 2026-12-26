@@ -3,6 +3,8 @@
 //! network's sidebar on it, and each network keeps its own windows, open no more once none of them
 //! shows it.
 //! A network the console left in its window keeps its views open beneath the one shown.
+//! A launch opens the key of every network it connects, on the one answer the network shown asked for: a
+//! network's notices are for the account of its key, so one left shut raises none until it is visited.
 use super::tests::{desk_of, entities, source, status};
 use super::{Entities, Net, Screen, Windows};
 use crate::runtime::{WindowKey, slot};
@@ -2286,4 +2288,122 @@ fn add_a_device_closed_on_one_network_is_closed_while_another_has_it_open(cx: &m
         Approving::default(),
         "its approval outlived the close"
     );
+}
+
+const C: &str = "http://127.0.0.1:3";
+
+/// Networks B and C as a launch connects them, behind a console whose own network, A, is not reached yet.
+fn launched(cx: &mut TestAppContext) -> (Entities, WindowKey, [Net; 2]) {
+    cx.executor().allow_parking();
+    let app = cx.update(|cx| {
+        gpui_kit::init(cx);
+        let app = entities(cx);
+        Windows::forget_closed(&app.windows, cx);
+        app
+    });
+    let console = (app.windows).update(cx, |windows, cx| {
+        windows.open(WindowKind::Console, None, None, cx)
+    });
+    cx.run_until_parked();
+    let behind = [(B, "nets-b"), (C, "nets-c")].map(|(at, network)| {
+        let chain = crate::runtime::chain_of(&node(network, 1));
+        let net = (app.nets).update(cx, |nets, cx| nets.kept(chain, at.into(), cx));
+        reaches(&net, at, network, cx);
+        net
+    });
+    (app, console, behind)
+}
+
+fn reaches(net: &Net, at: &str, network: &'static str, cx: &mut TestAppContext) {
+    let answering = source(move |_| Ok(node(network, 1))).0;
+    (net.session).update(cx, |session, cx| {
+        session.connect_through(at.into(), answering, cx)
+    });
+    cx.run_until_parked();
+}
+
+fn seated(net: &Net, cx: &TestAppContext) -> bool {
+    (net.account).read_with(cx, |account, _| account.seat().seated())
+}
+
+#[gpui_kit::test]
+fn a_launch_opens_every_networks_key_on_the_one_answer_the_shown_one_asked_for(
+    cx: &mut TestAppContext,
+) {
+    use ducktape_host::contract::testing::keys_asked_for_test;
+    let (app, console, behind) = launched(cx);
+    assert!(
+        behind.iter().all(|net| !seated(net, cx)),
+        "a network no window shows asked for its key"
+    );
+    assert_eq!(keys_asked_for_test().len(), 0);
+    let a = net_of(&app, console, cx);
+    reaches(&a, A, "nets-a", cx);
+    assert!(seated(&a, cx));
+    assert!(
+        behind.iter().all(|net| seated(net, cx)),
+        "a network waits to be shown before its notices come"
+    );
+    assert_eq!(keys_asked_for_test().len(), 1, "the person was asked again");
+    assert!(net_of(&app, console, cx) == a, "the console moved");
+    assert_eq!(
+        app.windows
+            .read_with(cx, |windows, _| windows.by_window().len()),
+        1
+    );
+}
+
+#[gpui_kit::test]
+fn a_refusal_asks_for_no_network_behind_and_the_next_answer_opens_them(cx: &mut TestAppContext) {
+    use ducktape_host::contract::testing::{keys_asked_for_test, refuse_keys_for_test};
+    refuse_keys_for_test(true);
+    let (app, console, behind) = launched(cx);
+    let a = net_of(&app, console, cx);
+    reaches(&a, A, "nets-a", cx);
+    assert_eq!(keys_asked_for_test().len(), 1, "a refusal asked again");
+    assert!(behind.iter().all(|net| !seated(net, cx)));
+    refuse_keys_for_test(false);
+    (a.account).update(cx, |account, cx| _ = account.unlock(cx));
+    cx.run_until_parked();
+    assert!(seated(&a, cx));
+    assert!(behind.iter().all(|net| seated(net, cx)));
+    assert_eq!(keys_asked_for_test().len(), 2);
+}
+
+#[gpui_kit::test]
+fn a_lock_puts_every_network_away_and_one_unlock_opens_them(cx: &mut TestAppContext) {
+    use ducktape_host::contract::testing::keys_asked_for_test;
+    let (app, console, behind) = launched(cx);
+    let a = net_of(&app, console, cx);
+    reaches(&a, A, "nets-a", cx);
+    (a.account).update(cx, |account, cx| account.lock(cx));
+    cx.run_until_parked();
+    assert!(!seated(&a, cx));
+    assert!(behind.iter().all(|net| !seated(net, cx)), "one stayed open");
+    (a.account).update(cx, |account, cx| account.sign_in(cx));
+    cx.run_until_parked();
+    assert!(seated(&a, cx));
+    assert!(
+        behind.iter().all(|net| seated(net, cx)),
+        "one stayed locked"
+    );
+    assert_eq!(keys_asked_for_test().len(), 2);
+}
+
+#[gpui_kit::test]
+fn a_key_that_asks_for_itself_asks_once_a_window_shows_its_network(cx: &mut TestAppContext) {
+    use ducktape_host::contract::testing::{each_key_asks_for_test, keys_asked_for_test};
+    each_key_asks_for_test(true);
+    let (app, console, [b, c]) = launched(cx);
+    let a = net_of(&app, console, cx);
+    reaches(&a, A, "nets-a", cx);
+    assert_eq!(keys_asked_for_test().len(), 1);
+    assert!(!seated(&b, cx) && !seated(&c, cx));
+    let on_b = source(|_| Ok(node("nets-b", 1))).0;
+    (app.windows).update(cx, |windows, cx| windows.switch_through(B.into(), on_b, cx));
+    cx.run_until_parked();
+    assert!(net_of(&app, console, cx) == b, "the console is not on B");
+    assert!(seated(&b, cx), "B showed and its key did not ask");
+    assert!(!seated(&c, cx));
+    assert_eq!(keys_asked_for_test().len(), 2);
 }

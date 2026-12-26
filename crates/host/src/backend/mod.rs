@@ -106,7 +106,7 @@ pub use prefs::{
 };
 pub use prefs::{load_haptics, load_openh264, save_haptics, save_openh264};
 pub use session::{
-    KeySeat, KeySeats, NetworkSeat, Opened, Seated, Unopened, signed_query, unsigned,
+    Asks, KeySeat, KeySeats, NetworkSeat, Opened, Seated, Unopened, signed_query, unsigned,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use session::{test_seat, test_seats};

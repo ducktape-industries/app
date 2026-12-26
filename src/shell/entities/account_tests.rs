@@ -1272,7 +1272,8 @@ fn sign_in_opens_the_key_again_while_an_earlier_open_never_answers(cx: &mut Test
     cx.executor().allow_parking();
     let (account, screen) = fresh(cx);
     let seat = seat_of(&account, "testkit", cx);
-    let _hung = seat.open_key(backend::rpc_client(""), "hung-testkit", false);
+    let person = backend::Asks::Person;
+    let _hung = seat.open_key(backend::rpc_client(""), "hung-testkit", false, person);
     account.update(cx, |account, cx| {
         account.seed_network(UNREACHABLE_NODE, "testkit", "hung-testkit");
         account.seat_moved(cx);
@@ -1394,40 +1395,40 @@ fn a_guest_lands_on_the_desk_signing_with_its_home_key(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
-fn a_presumed_network_shows_its_desk_once_its_held_key_is_asked(cx: &mut TestAppContext) {
+fn a_presumed_network_shows_its_desk_once_a_window_attends_it(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     layout_picked();
     let (account, screen) = fresh(cx);
     account.update(cx, |account, cx| {
         account.seed_network(UNREACHABLE_NODE, "testkit", "held-testkit");
-        account.hold_key();
+        account.leave_unattended();
         account.open_device_key(cx);
         account.presume(cx);
     });
     assert_eq!(state(&account, cx).key, backend::KeySeat::Closed);
     assert_eq!(shown(&screen, cx), "Unlock");
-    account.update(cx, |account, cx| account.ask_key(cx));
+    account.update(cx, |account, cx| account.attend(cx));
     let asked = state(&account, cx);
     assert_eq!(asked.key, backend::KeySeat::Opening);
     assert_eq!(
         shown(&screen, cx),
         "Desk",
-        "the key screen stayed up while the held key was asked"
+        "the key screen stayed up while the key was asked for"
     );
     assert!(asked.desk_waits_on_key());
 }
 
 #[gpui_kit::test]
-fn a_held_key_that_stays_locked_keeps_the_key_screen(cx: &mut TestAppContext) {
+fn a_locked_network_keeps_the_key_screen_as_a_window_attends_it(cx: &mut TestAppContext) {
     layout_picked();
     let (account, screen) = fresh(cx);
     account.update(cx, |account, cx| {
         account.seed_network(UNREACHABLE_NODE, "testkit", "held-testkit");
-        account.hold_key();
+        account.leave_unattended();
         opened(account, 0xab, cx);
         account.lock(cx);
         account.presume(cx);
-        account.ask_key(cx);
+        account.attend(cx);
     });
     assert_eq!(state(&account, cx).key, backend::KeySeat::Locked);
     assert_eq!(shown(&screen, cx), "Unlock");

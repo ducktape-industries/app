@@ -1970,13 +1970,13 @@ fn a_node_that_refuses_this_app_or_a_device_offline_is_lost_and_says_why(cx: &mu
 }
 
 #[gpui_kit::test]
-fn a_held_key_opens_only_once_it_is_asked_for(cx: &mut TestAppContext) {
+fn a_key_no_window_attends_opens_only_once_one_does(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     const SAVED: &str = "http://127.0.0.1:4401";
     saved(SAVED, true, [0; 32]);
     let session = cx.update(session);
     let (_, account, _) = session.read_with(cx, |session, _| session.parts());
-    account.update(cx, |account, _| account.hold_key());
+    account.update(cx, |account, _| account.leave_unattended());
     let (source, _) = source(|_| Ok(status(7)));
     session.update(cx, |session, cx| {
         session.connect_through(SAVED.into(), source, cx)
@@ -1986,12 +1986,12 @@ fn a_held_key_opens_only_once_it_is_asked_for(cx: &mut TestAppContext) {
     assert_eq!(
         seat.key_seat(),
         crate::backend::KeySeat::Closed,
-        "a held key opened as its network connected"
+        "a key nobody was asked for opened as its network connected"
     );
-    account.update(cx, |account, cx| account.ask_key(cx));
+    account.update(cx, |account, cx| account.attend(cx));
     cx.run_until_parked();
     assert!(
         seat.seated(),
-        "the key did not open once a window asked for it"
+        "the key did not open once a window showed its network"
     );
 }
