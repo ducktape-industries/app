@@ -26,6 +26,9 @@ pub struct Keyboard {
     pub kind: KeyboardKind,
     /// What is typed is a secret: no suggestions, no third-party keyboard.
     pub secure: bool,
+    /// The field's app hears `paste:` itself and takes a copied picture there, so the edit menu
+    /// offers Paste for one as it does for text.
+    pub takes_pictures: bool,
 }
 
 /// Where the focused text field sits and where its text is drawn, in window coordinates

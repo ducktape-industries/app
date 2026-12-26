@@ -21,7 +21,8 @@ pub mod ios {
     pub(crate) mod pages;
 
     /// Tells gpui_platform_ios the keyboard a field asks for, which its text view
-    /// answers UIKit's `keyboardType` and `isSecureTextEntry` with.
+    /// answers UIKit's `keyboardType` and `isSecureTextEntry` with, and what its
+    /// edit menu may paste.
     pub fn keyboard(keyboard: ducktape_host::contract::Keyboard) {
         use gpui_platform_ios::KeyboardKind as Kind;
         use view_wire::VirtualKeyboard as Asked;
@@ -36,6 +37,7 @@ pub mod ios {
                 Asked::Search => Kind::Search,
             },
             secure: keyboard.secure,
+            takes_pictures: keyboard.takes_pictures,
         });
     }
 

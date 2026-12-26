@@ -1996,6 +1996,7 @@ fn a_field_raises_the_keyboard_it_asks_for_and_again_when_that_changes(
         SoftKeyboard::Show(Keyboard {
             kind: wire::VirtualKeyboard::Email,
             secure,
+            takes_pictures: false,
         })
     };
     let (tree, mut native) = mounted(form(false), cx);

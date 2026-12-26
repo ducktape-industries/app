@@ -1343,7 +1343,7 @@ pub(super) fn button(
 fn url_keyboard() -> Keyboard {
     Keyboard {
         kind: view_wire::VirtualKeyboard::Url,
-        secure: false,
+        ..Keyboard::default()
     }
 }
 

@@ -976,9 +976,10 @@ pub struct TextFrame {
     pub text: Bounds<Pixels>,
 }
 
-/// The keyboard a field asks for: the keys it opens with, and whether what
-/// is typed is a secret, which a phone keeps from suggestions and other
-/// keyboards. The shell tells its OS both (iOS: `gpui_platform_ios::ios::set_keyboard`).
+/// The keyboard a field asks for: the keys it opens with, whether what is
+/// typed is a secret, which a phone keeps from suggestions and other
+/// keyboards, and what the OS's edit menu may paste there. The shell tells
+/// its OS all three (iOS: `gpui_platform_ios::ios::set_keyboard`).
 #[cfg(feature = "ui")]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Keyboard {
@@ -986,9 +987,14 @@ pub struct Keyboard {
     pub kind: view_wire::VirtualKeyboard,
     /// The field is masked.
     pub secure: bool,
+    /// A copied picture pastes there too: the view claims the paste key and
+    /// asks for the clipboard itself, where a field alone takes only text.
+    pub takes_pictures: bool,
 }
 
-/// An edit the person picks in the OS's own edit menu ([`Signal::Edit`]).
+/// An edit the person picks in the OS's own edit menu ([`Signal::Edit`]),
+/// which reaches the focused field as the key that asks the same
+/// ([`EditAction::chord`]).
 #[cfg(feature = "ui")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EditAction {
@@ -998,6 +1004,28 @@ pub enum EditAction {
     Copy,
     /// Paste the clipboard over the selection.
     Paste,
+}
+
+#[cfg(feature = "ui")]
+impl EditAction {
+    /// The key a keyboard asks this edit with, by the OS's own modifier.
+    pub fn chord(self) -> gpui_kit::Keystroke {
+        let key = match self {
+            Self::Cut => "x",
+            Self::Copy => "c",
+            Self::Paste => "v",
+        };
+        let command = os().facts().mac_modifiers;
+        gpui_kit::Keystroke {
+            modifiers: gpui_kit::Modifiers {
+                platform: command,
+                control: !command,
+                ..Default::default()
+            },
+            key: key.into(),
+            key_char: None,
+        }
+    }
 }
 
 /// What the host made of a window the shell asked it to open

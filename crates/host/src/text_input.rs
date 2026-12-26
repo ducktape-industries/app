@@ -3,7 +3,7 @@
 //! its Enter; and the focused field, told to the OS each frame, is the one a pick in the OS's edit menu lands in.
 
 use crate::contract::EditAction;
-use gpui_kit::base::input::{self, InputBaseState, InputEvent, InputModeKind};
+use gpui_kit::base::input::{InputBaseState, InputEvent, InputModeKind};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Bounds, ClipboardItem, Context, ElementInputHandler,
     Entity, EntityInputHandler, Focusable as _, IntoElement, Pixels, Point, SharedString,
@@ -22,13 +22,9 @@ pub(crate) fn picked_by_the_os(action: EditAction, cx: &mut App) {
         return;
     };
     let _ = window.update(cx, |_, window, cx| {
-        let Some(field) = field.upgrade().filter(|field| field.is_focused(window)) else {
-            return;
-        };
-        match action {
-            EditAction::Cut => field.dispatch_action(&input::Cut, window, cx),
-            EditAction::Copy => field.dispatch_action(&input::Copy, window, cx),
-            EditAction::Paste => field.dispatch_action(&input::Paste, window, cx),
+        let still_there = (field.upgrade()).is_some_and(|field| field.is_focused(window));
+        if still_there {
+            window.dispatch_keystroke(action.chord(), cx);
         }
     });
 }

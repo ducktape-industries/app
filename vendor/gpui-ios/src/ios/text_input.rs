@@ -239,9 +239,9 @@ define_class!(
             let Some(standard) = standard_action(action) else {
                 return unsafe { msg_send![super(self), canPerformAction: action, withSender: sender] };
             };
-            let pasteable = standard == Standard::Paste
-                && unsafe { UIPasteboard::generalPasteboard().hasStrings() };
-            let secure = self.ivars().keyboard.get().secure;
+            let keyboard = self.ivars().keyboard.get();
+            let pasteable = standard == Standard::Paste && copied_for(keyboard);
+            let secure = keyboard.secure;
             self.with_handler(|handler| {
                 Some(FieldFacts {
                     editable: handler.query_accepts_focused_text_input(),
@@ -933,6 +933,11 @@ fn standard_action(action: Sel) -> Option<Standard> {
     .map(|(_, standard)| standard)
 }
 
+fn copied_for(keyboard: Keyboard) -> bool {
+    let pasteboard = UIPasteboard::generalPasteboard();
+    unsafe { pasteboard.hasStrings() || (keyboard.takes_pictures && pasteboard.hasImages()) }
+}
+
 struct FieldFacts {
     editable: bool,
     secure: bool,
@@ -1215,6 +1220,7 @@ pub(super) mod tests {
         view.set_keyboard(Keyboard {
             kind: KeyboardKind::Email,
             secure: true,
+            takes_pictures: false,
         });
         assert_eq!(view.keyboardType(), UIKeyboardType::EmailAddress);
         assert!(view.isSecureTextEntry());
@@ -1222,6 +1228,7 @@ pub(super) mod tests {
         view.set_keyboard(Keyboard {
             kind: KeyboardKind::Email,
             secure: true,
+            takes_pictures: false,
         });
         assert!(!view.ivars().configuration_changed.get());
         assert_eq!(view.autocorrectionType(), UITextAutocorrectionType::No);

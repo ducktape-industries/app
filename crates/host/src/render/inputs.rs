@@ -228,6 +228,7 @@ impl ViewTree {
         self.mount_field(&path, node, window, cx);
         let editable = !options.disabled && !options.read_only;
         let field = self.fields.get_mut(&path).expect("field inserted");
+        let asked = field.keyboard();
         field.on_change = *on_change;
         field.on_key = *on_key;
         field.on_submit = *on_submit;
@@ -299,7 +300,6 @@ impl ViewTree {
                 state.set_placeholder(placeholder.clone(), window, cx)
             }));
         }
-        let asked = field.keyboard();
         let reconfigured = field.text_input != options.text_input || field.secure != *secure;
         if field.secure != *secure {
             field.secure = *secure;
@@ -311,12 +311,12 @@ impl ViewTree {
             field.text_input = options.text_input;
             let configuration = field.configuration();
             field.contract.configure(configuration, cx);
-            let raised = field.keyboard() != asked
-                && crate::contract::os().facts().touch_first
-                && field.is_focused(window, cx);
-            if raised {
-                keyboard::raise(field, window);
-            }
+        }
+        let raised = field.keyboard() != asked
+            && crate::contract::os().facts().touch_first
+            && field.is_focused(window, cx);
+        if raised {
+            keyboard::raise(field, window);
         }
         if let Engine::Area(state) = field.engine.clone() {
             let laid = state.read(cx).line_height();
@@ -884,10 +884,17 @@ impl Field {
     }
 
     fn keyboard(&self) -> crate::contract::Keyboard {
+        let paste = crate::contract::EditAction::Paste.chord();
         crate::contract::Keyboard {
             kind: self.text_input.virtual_keyboard,
             secure: self.secure,
+            takes_pictures: self.claims_key(&key_state(&paste)),
         }
+    }
+
+    fn claims_key(&self, key: &wire::keyboard::KeyState) -> bool {
+        let mac_modifiers = crate::contract::os().facts().mac_modifiers;
+        (self.claims.iter()).any(|claim| claim.matches(key, mac_modifiers))
     }
 
     pub(super) fn focus_handle(&self, cx: &App) -> FocusHandle {
@@ -1412,11 +1419,8 @@ impl Field {
             && !keystroke.modifiers.platform
             && !keystroke.modifiers.function;
         let leaving = released && plain_tab;
-        let key = wire::keyboard::KeyState::from(&super::gpui_of::view::keystroke(keystroke));
-        let by_claim = self
-            .claims
-            .iter()
-            .any(|claim| claim.matches(&key, crate::contract::os().facts().mac_modifiers));
+        let key = key_state(keystroke);
+        let by_claim = self.claims_key(&key);
         let by_edge = !by_claim && self.on_key.is_some() && self.edge_claimed(&key, cx);
         let claimed = by_claim | by_edge;
         if !leaving
@@ -1761,6 +1765,10 @@ mod keyboard {
 fn engine_edits_touched_text() -> bool {
     let facts = crate::contract::os().facts();
     facts.touch_first && !facts.os_edits_touched_text
+}
+
+fn key_state(keystroke: &Keystroke) -> wire::keyboard::KeyState {
+    wire::keyboard::KeyState::from(&super::gpui_of::view::keystroke(keystroke))
 }
 
 fn typed(keystroke: &Keystroke) -> bool {

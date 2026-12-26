@@ -18,7 +18,7 @@ use futures::{
 };
 use gpui::{
     AccessibilityPreferences, Action, AnyWindowHandle, AppLifecyclePhase, BackgroundExecutor,
-    ClipboardEntry, ClipboardItem, CursorStyle, DummyKeyboardMapper, ForegroundExecutor,
+    ClipboardEntry, ClipboardItem, CursorStyle, DummyKeyboardMapper, ForegroundExecutor, Image,
     ImageFormat, Keymap, Menu, MenuItem, PathPromptOptions, Platform, PlatformDisplay,
     PlatformKeyboardLayout, PlatformKeyboardMapper, PlatformTextSystem, PlatformWindow, PowerMode,
     Result, Task, ThermalState, WindowAppearance, WindowParams,
@@ -57,6 +57,13 @@ use std::{
 const TEXT_TYPE: &str = "public.utf8-plain-text";
 /// A copied text's own metadata beside it, by the name the Mac platform gives it.
 const METADATA_TYPE: &str = "zed-metadata";
+const DRAWN_ANYWHERE: [ImageFormat; 4] = [
+    ImageFormat::Png,
+    ImageFormat::Jpeg,
+    ImageFormat::Gif,
+    ImageFormat::Webp,
+];
+const COPIED_JPEG_QUALITY: f64 = 0.9;
 
 fn pasteboard_type(format: ImageFormat) -> &'static str {
     match format {
@@ -70,6 +77,22 @@ fn pasteboard_type(format: ImageFormat) -> &'static str {
         ImageFormat::Ico => "com.microsoft.ico",
         ImageFormat::Pnm => "public.pbm",
     }
+}
+
+/// The picture the pasteboard holds: the bytes it was copied as in a format that is drawn wherever
+/// it goes, else, such as a camera's HEIC, the JPEG UIKit makes of it.
+fn copied_picture(pasteboard: &UIPasteboard) -> Option<Image> {
+    let held = DRAWN_ANYWHERE.into_iter().find_map(|format| {
+        let kind = NSString::from_str(pasteboard_type(format));
+        let copied =
+            pasteboard.containsPasteboardTypes(&NSArray::from_retained_slice(&[kind.clone()]));
+        let bytes = (copied.then(|| pasteboard.dataForPasteboardType(&kind))).flatten()?;
+        Some(Image::from_bytes(format, bytes.to_vec()))
+    });
+    held.or_else(|| {
+        let jpeg = unsafe { pasteboard.image() }?.jpeg_representation(COPIED_JPEG_QUALITY)?;
+        Some(Image::from_bytes(ImageFormat::Jpeg, jpeg.to_vec()))
+    })
 }
 
 pub struct IosPlatform(Rc<IosPlatformState>);
@@ -554,7 +577,11 @@ impl Platform for IosPlatform {
 
     fn read_from_clipboard(&self) -> Option<ClipboardItem> {
         let pasteboard = UIPasteboard::generalPasteboard();
-        let text = unsafe { pasteboard.string() }?.to_string();
+        let text = unsafe { pasteboard.string() };
+        let Some(text) = text else {
+            return copied_picture(&pasteboard).map(|picture| ClipboardItem::new_image(&picture));
+        };
+        let text = text.to_string();
         let kind = NSString::from_str(METADATA_TYPE);
         let has_metadata =
             pasteboard.containsPasteboardTypes(&NSArray::from_retained_slice(&[kind.clone()]));

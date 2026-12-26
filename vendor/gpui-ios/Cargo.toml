@@ -157,6 +157,7 @@ features = [
     "UITextInteraction",
     "UIScreenEdgePanGestureRecognizer",
     "UIInterface",
+    "UIImage",
     "UIKey",
     "UIKeyConstants",
     "UIOpenURLContext",

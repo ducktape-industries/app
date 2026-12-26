@@ -2,10 +2,11 @@
 //! host shuts the kit's drawn menu and draws a growing field's handles; where the OS owns it, the
 //! host only focuses and picks reach the focus.
 use super::*;
-use crate::contract::EditAction;
 use crate::contract::testing::{
-    edit_picked_for_test, os_edits_touched_text_for_test, touch_first_for_test,
+    edit_picked_for_test, keyboards_asked_for_test, os_edits_touched_text_for_test,
+    touch_first_for_test,
 };
+use crate::contract::{EditAction, Keyboard, SoftKeyboard};
 use crate::render::inputs::Engine;
 
 const VALUE: &str = "quick select value";
@@ -32,6 +33,21 @@ fn composer() -> wire::Node {
     )
 }
 
+fn claiming_paste(mut field: wire::Node) -> wire::Node {
+    if let wire::Node::Field { claims, .. } = &mut field {
+        *claims = Box::new([view_wire::KeyClaim {
+            key: view_wire::keyboard::Key::Character("v".into()),
+            modifiers: Default::default(),
+            command: true,
+        }]);
+    }
+    field
+}
+
+fn rooted(field: wire::Node) -> wire::Node {
+    container_with_style("root", div().size_full().style().clone(), [field])
+}
+
 fn mounted_under(
     touch: bool,
     field: wire::Node,
@@ -39,8 +55,7 @@ fn mounted_under(
 ) -> (Entity<ViewTree>, gpui_kit::VisualTestContext) {
     touch_first_for_test(touch);
     cx.update(gpui_kit::init);
-    let root = container_with_style("root", div().size_full().style().clone(), [field]);
-    let window = cx.open_window(size(px(320.), px(80.)), |_, _| ViewTree::new(root));
+    let window = cx.open_window(size(px(320.), px(80.)), |_, _| ViewTree::new(rooted(field)));
     let tree = window.root(cx).unwrap();
     let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
     drawn(&mut native);
@@ -223,6 +238,61 @@ fn where_the_os_owns_touch_editing_the_host_only_focuses_and_picks_reach_the_foc
             "{kind}: the OS's paste missed the focused field"
         );
     }
+    os_edits_touched_text_for_test(false);
+    touch_first_for_test(false);
+}
+
+#[gpui_kit::test]
+fn a_paste_the_view_claims_is_its_key_and_offers_a_picture(cx: &mut gpui_kit::TestAppContext) {
+    os_edits_touched_text_for_test(true);
+    let (tree, mut native) = mounted_under(true, claiming_paste(composer()), cx);
+    native.update(|window, _| window.activate_window());
+    let (events, _heard) = emitted(&tree, &mut native);
+    let offers_a_picture = || match keyboards_asked_for_test().last() {
+        Some(SoftKeyboard::Show(Keyboard { takes_pictures, .. })) => Some(*takes_pictures),
+        _ => None,
+    };
+    offers_a_picture();
+    long_press(&mut native, on_the_word());
+    assert_eq!(offers_a_picture(), Some(true));
+    let pasted = || {
+        let of_paste = |event: &wire::Event| match event {
+            wire::Event::KeyDown { event, .. } => {
+                event.state.key == view_wire::keyboard::Key::Character("v".into())
+            }
+            _ => false,
+        };
+        let mut events = events.borrow_mut();
+        std::mem::take(&mut *events)
+            .iter()
+            .filter(|event| of_paste(event))
+            .count()
+    };
+    pasted();
+    tree.read_with(&native, |tree, _| tree.take_activation());
+    native
+        .cx
+        .write_to_clipboard(gpui_kit::ClipboardItem::new_string(" again".to_owned()));
+    pick(&mut native, EditAction::Paste);
+    assert_eq!(pasted(), 1, "the view did not hear the paste it claims");
+    assert_eq!(shown(&tree, &mut native).1, VALUE, "the field pasted too");
+    let pressed = tree.read_with(&native, |tree, _| tree.take_activation());
+    assert!(
+        pressed.is_some(),
+        "a paste picked is no press of the person's"
+    );
+    native.update(|_, cx| {
+        tree.update(cx, |tree, cx| tree.replace(rooted(composer()), &[], cx));
+    });
+    drawn(&mut native);
+    assert_eq!(
+        offers_a_picture(),
+        Some(false),
+        "the claim went and the offer stayed"
+    );
+    pick(&mut native, EditAction::Paste);
+    assert_eq!(pasted(), 0);
+    assert!(shown(&tree, &mut native).1.contains(" again"));
     os_edits_touched_text_for_test(false);
     touch_first_for_test(false);
 }

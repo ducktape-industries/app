@@ -24,7 +24,7 @@ into UIKit's frames.
 ## Changes
 
 - **The keyboard a field asks for.** `keyboardType` and `isSecureTextEntry` answer the keyboard the phone
-  last told the crate with `ios::set_keyboard(Keyboard { kind, secure })`; the published crate always answers
+  last told the crate with `ios::set_keyboard(Keyboard { kind, secure, .. })`; the published crate always answers
   the default keyboard, not secure. A change while the keyboard is up reloads it, and telling the same one
   again reloads nothing. What gpui's own `TextInputConfiguration` says (autocorrect, autocapitalize,
   suggestions, the Return key) stays read from there. The keyboard curls quotes and joins dashes except in a
@@ -127,6 +127,14 @@ into UIKit's frames.
   itself, under the type its format has on Apple's pasteboards; the published crate writes text only.
   Files: `src/ios/platform.rs`.
   Tests: none, it needs a device's pasteboard.
+- **A copied picture pastes in a field whose app takes one.** The published crate reads text alone from the
+  pasteboard and offers Paste for text alone. `read_from_clipboard` answers the picture where no text was
+  copied, as the Mac platform does: its own bytes where they are a PNG, a JPEG, a GIF or a WebP, else the JPEG
+  UIKit makes of it, as of a camera's HEIC. `Keyboard::takes_pictures` says whether the field's app takes one,
+  and only then does the edit menu offer Paste for it: in any other field that Paste would do nothing.
+  Files: `src/gpui_platform_ios.rs`, `src/ios/platform.rs`, `src/ios/text_input.rs`, `Cargo.toml`.
+  Tests: `crates/host/src/render/tests/touch_editing.rs`: `a_paste_the_view_claims_is_its_key_and_offers_a_picture`
+  holds the app's half; the pasteboard's needs a device.
 - **A copied text keeps its metadata.** `write_to_clipboard` puts a text entry's metadata beside the text, as
   the Mac platform does, and `read_from_clipboard` answers it, so what the app wrote is known from what
   another app did after a restart too; the published crate drops it.

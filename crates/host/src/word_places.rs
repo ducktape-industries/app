@@ -50,6 +50,7 @@ pub fn keyboard() -> Keyboard {
     Keyboard {
         kind: VirtualKeyboard::Text,
         secure: true,
+        takes_pictures: false,
     }
 }
 

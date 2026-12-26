@@ -656,6 +656,7 @@ mod tests {
         SoftKeyboard::Show(Keyboard {
             kind: view_wire::VirtualKeyboard::Text,
             secure: true,
+            takes_pictures: false,
         })
     }
 

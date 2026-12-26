@@ -1,5 +1,5 @@
-//! Decoding a view's picture (a raster, or an SVG drawn in its own colours) into a gpui
-//! `RenderImage`, bounded by the device's memory settings (`backend::memory_bounds`), one held in
+//! Decoding a view's picture (a raster, upright as its EXIF orientation says, or an SVG drawn in
+//! its own colours) into a gpui `RenderImage`, bounded by the device's memory settings (`backend::memory_bounds`), one held in
 //! fewer pixels, what the device viewer is handed, and a picture made small (`file.shrink`).
 use super::gif_frames::GifFrames;
 use super::pictures::Rasters;
@@ -7,6 +7,7 @@ use super::*;
 use gpui_kit::DevicePixels;
 use image::ImageDecoder;
 use image::imageops::FilterType;
+use image::metadata::Orientation;
 use resvg::tiny_skia::{Pixmap, Transform};
 
 fn picture_bytes() -> u64 {
@@ -63,18 +64,34 @@ fn encoded(bytes: &[u8], fit: Option<RasterFit>) -> Option<image::RgbaImage> {
     let mut limits = image::Limits::no_limits();
     limits.max_alloc = Some(budget);
     reader.limits(limits);
-    let decoder = reader.into_decoder().ok()?;
+    let mut decoder = reader.into_decoder().ok()?;
     let sides = decoder.dimensions();
     if decoder.total_bytes() > budget {
         return None;
     }
+    let turn = decoder.orientation().unwrap_or(Orientation::NoTransforms);
     let picture = image::DynamicImage::from_decoder(decoder).ok()?;
-    let (width, height) = fit.map_or(sides, |fit| fit.decoded_sides(sides));
-    let fitted = match (width, height) == sides {
+    let upright = turned(sides, turn);
+    let (width, height) = turned(fit.map_or(upright, |fit| fit.decoded_sides(upright)), turn);
+    let mut fitted = match (width, height) == sides {
         true => picture,
         false => picture.resize_exact(width, height, FilterType::Triangle),
     };
+    fitted.apply_orientation(turn);
     Some(fitted.into_rgba8())
+}
+
+fn turned((width, height): (u32, u32), turn: Orientation) -> (u32, u32) {
+    match turn {
+        Orientation::Rotate90
+        | Orientation::Rotate270
+        | Orientation::Rotate90FlipH
+        | Orientation::Rotate270FlipH => (height, width),
+        Orientation::NoTransforms
+        | Orientation::Rotate180
+        | Orientation::FlipHorizontal
+        | Orientation::FlipVertical => (width, height),
+    }
 }
 
 pub(super) fn halved(whole: RenderImage, halvings: u32) -> RenderImage {
@@ -442,6 +459,39 @@ mod resource_limits {
             .unwrap();
         let drawn = decode_fitted(&photo, RasterFit::Inside(laid_out((2048, 2048)))).unwrap();
         assert_eq!(drawn.size(), size(2048.into(), 1536.into()));
+    }
+
+    fn taken_upright(width: u32, height: u32) -> Vec<u8> {
+        let on_its_side = image::RgbImage::from_fn(width, height, |x, _| match x < width / 2 {
+            true => image::Rgb([220, 20, 20]),
+            false => image::Rgb([20, 20, 220]),
+        });
+        let mut photo = Vec::new();
+        on_its_side
+            .write_to(
+                &mut std::io::Cursor::new(&mut photo),
+                image::ImageFormat::Jpeg,
+            )
+            .unwrap();
+        let turned_right =
+            b"Exif\0\0II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0";
+        let mut kept = vec![0xff, 0xe1];
+        kept.extend((turned_right.len() as u16 + 2).to_be_bytes());
+        kept.extend(turned_right);
+        photo.splice(2..2, kept);
+        photo
+    }
+
+    #[test]
+    fn a_photo_taken_upright_is_decoded_upright() {
+        let photo = taken_upright(400, 300);
+        let whole = encoded(&photo, None).unwrap();
+        assert_eq!(whole.dimensions(), (300, 400));
+        let red = |pixel: &image::Rgba<u8>| pixel.0[0] > pixel.0[2];
+        assert!(red(whole.get_pixel(150, 40)), "the photo's top is not up");
+        assert!(!red(whole.get_pixel(150, 360)));
+        let drawn = decode_fitted(&photo, RasterFit::Inside(laid_out((150, 100)))).unwrap();
+        assert_eq!(drawn.size(), size(75.into(), 100.into()));
     }
 
     #[test]
