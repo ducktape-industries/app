@@ -421,6 +421,25 @@ mod tests {
     }
 
     #[wasm_bindgen_test]
+    fn shift_turns_a_mouses_wheel_sideways_and_a_mac_has_turned_it_already() {
+        let moved = |x: f64, y: f64, shift: bool, is_mac: bool| {
+            let turned = web_sys::WheelEventInit::new();
+            turned.set_delta_x(x);
+            turned.set_delta_y(y);
+            turned.set_shift_key(shift);
+            let turned =
+                web_sys::WheelEvent::new_with_event_init_dict("wheel", &turned).expect("a wheel");
+            let delta = gpui_kit::web::wheel_delta(&turned, is_mac).pixel_delta(gpui_kit::px(20.));
+            (f32::from(delta.x), f32::from(delta.y))
+        };
+        assert_eq!(moved(0., 120., false, false), (0., -120.));
+        assert_eq!(moved(0., 120., true, false), (-120., 0.));
+        assert_eq!(moved(0., -120., true, false), (120., 0.));
+        assert_eq!(moved(120., 0., true, false), (-120., 0.));
+        assert_eq!(moved(0., 120., true, true), (0., -120.));
+    }
+
+    #[wasm_bindgen_test]
     async fn a_page_opened_from_the_app_gets_no_hold_on_it() {
         let channel = web_sys::BroadcastChannel::new("a-page-opened-from-the-app").unwrap();
         let (told, heard) = futures::channel::oneshot::channel::<Option<bool>>();

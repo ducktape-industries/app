@@ -26,6 +26,14 @@ Published sources and the Apache-2.0 license retained.
   page runs are Control's too. It goes once both crates choose every key from `platform_info`.
   Files: `src/events.rs`, `src/platform.rs`.
   Tests: `a_macs_page_takes_command_for_control_and_binds_as_linux`.
+- **Shift turns a mouse's wheel sideways.** A browser turns it only for content the browser scrolls. The page
+  hears a wheel that goes up and down with Shift held, and the published crate scrolls up and down by it, so a
+  mouse with one wheel moves nothing sideways. `wheel_delta` turns it, as gpui does on Linux and Windows, and
+  leaves a Mac's as it came: its system has turned a mouse's by then and not a trackpad's. It reads the wheel's
+  unit before its amount, since Firefox answers in pixels once an amount was read.
+  Files: `src/events.rs`, `src/gpui_platform_web.rs`.
+  Tests: `crates/web-shell/src/page.rs`:
+  `shift_turns_a_mouses_wheel_sideways_and_a_mac_has_turned_it_already`.
 - **A key that waits is kept from the browser, but not what it writes.** While `Window::hold_keyboard`
   (gpui's README) keeps what is typed, the page prevents each key's own effect as for one the app took, so a
   browser shortcut pressed in the wait does nothing. A key whose text the browser itself writes afterwards, a

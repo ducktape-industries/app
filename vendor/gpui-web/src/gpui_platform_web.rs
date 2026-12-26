@@ -45,7 +45,7 @@ pub use a11y::ScreenReader;
 #[cfg(target_family = "wasm")]
 pub use dispatcher::WebDispatcher;
 #[cfg(target_family = "wasm")]
-pub use events::take_dropped_file;
+pub use events::{take_dropped_file, wheel_delta};
 #[cfg(target_family = "wasm")]
 pub use display::WebDisplay;
 #[cfg(target_family = "wasm")]

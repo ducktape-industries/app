@@ -707,15 +707,7 @@ impl WebWindowInner {
             let position = this.position_of(mouse_event);
             let modifiers = modifiers_from_wheel_event(mouse_event, this.is_mac);
 
-            let delta_mode = event.delta_mode();
-            let delta = if delta_mode == 1 {
-                ScrollDelta::Lines(point(-event.delta_x() as f32, -event.delta_y() as f32))
-            } else {
-                ScrollDelta::Pixels(point(
-                    px(-event.delta_x() as f32),
-                    px(-event.delta_y() as f32),
-                ))
-            };
+            let delta = wheel_delta(&event, this.is_mac);
 
             {
                 let mut current_state = this.state.borrow_mut();
@@ -1407,6 +1399,22 @@ fn modifiers_from_wheel_event(event: &web_sys::MouseEvent, is_mac: bool) -> Modi
         event.shift_key(),
         is_mac,
     )
+}
+
+/// How far a turned wheel moves what is under it. The page scrolls its own content, so while Shift is held it
+/// turns an up-and-down wheel sideways, as a browser does for content it scrolls and gpui does on Linux and
+/// Windows. A Mac has turned a mouse's wheel before the browser hears of it, and keeps a trackpad's as it goes.
+pub fn wheel_delta(event: &web_sys::WheelEvent, is_mac: bool) -> ScrollDelta {
+    let lines = event.delta_mode() == web_sys::WheelEvent::DOM_DELTA_LINE;
+    let (mut x, mut y) = (-event.delta_x() as f32, -event.delta_y() as f32);
+    if event.shift_key() && !is_mac && y != 0. {
+        (x, y) = (y, 0.);
+    }
+    if lines {
+        ScrollDelta::Lines(point(x, y))
+    } else {
+        ScrollDelta::Pixels(point(px(x), px(y)))
+    }
 }
 
 /// On a Mac's page Command is `control` and Control is `platform`: a page's key
