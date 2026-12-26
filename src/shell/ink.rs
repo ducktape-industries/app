@@ -304,19 +304,20 @@ pub(super) fn button_named(
     run: impl Fn(&mut App) + 'static,
     ink: &Ink,
 ) -> AnyElement {
-    button_in_window(id, text, name, kind, move |_, cx| run(cx), ink)
+    let run = move |_: &ClickEvent, _: &mut Window, cx: &mut App| run(cx);
+    drawn(id.into(), text, name, kind, run, Press::Ready, ink).into_any_element()
 }
 
 pub(super) fn button_in_window(
     id: impl Into<ElementId>,
-    text: impl IntoElement,
-    name: Words,
+    text: Words,
     kind: Kind,
     run: impl Fn(&mut Window, &mut App) + 'static,
+    press: impl Into<Press>,
     ink: &Ink,
 ) -> AnyElement {
     let run = move |_: &ClickEvent, window: &mut Window, cx: &mut App| run(window, cx);
-    drawn(id.into(), text, name, kind, run, Press::Ready, ink).into_any_element()
+    drawn(id.into(), text.clone(), text, kind, run, press.into(), ink).into_any_element()
 }
 
 pub(super) fn radio_mark(picked: bool) -> &'static str {

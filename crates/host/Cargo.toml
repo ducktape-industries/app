@@ -93,7 +93,7 @@ reach = ["dep:ducktape-reach", "node-seal/reach"]
 # a recovery key made, or typed to join an account (`backend/recovery.rs`, keystore's BIP39 words and
 # the ML-DSA-65 key they hold, or the ed25519 key they held before): every shell. Off by default, so
 # the host stays key-blind (tools/dep-gate.sh row 1)
-recovery = ["dep:keystore", "dep:commonware-cryptography", "dep:commonware-codec", "noded-client/keyscheme", "dep:mldsa"]
+recovery = ["dep:keystore", "dep:bip39", "dep:commonware-cryptography", "dep:commonware-codec", "noded-client/keyscheme", "dep:mldsa"]
 # the test helpers the desktop shell's tests reach (`*_for_test`,
 # `test_style`, ...): on for every test build, never for a shipped one;
 # `wat` turns the test views' text into the wasm a runner takes
@@ -124,7 +124,9 @@ identity.workspace = true
 # feature `passkey` only: a passkey's answer read and checked, and the frame it signs
 # (`backend/passkey.rs`)
 keyscheme = { workspace = true, optional = true }
-# feature `recovery` only: the words, and the key they hold signing the frame that joins
+# feature `recovery` only: the words, the list they are of that keystore makes them from, and the
+# key they hold signing the frame that joins
+bip39 = { version = "2", optional = true }
 keystore = { workspace = true, optional = true }
 mldsa = { workspace = true, optional = true }
 commonware-cryptography = { workspace = true, optional = true }

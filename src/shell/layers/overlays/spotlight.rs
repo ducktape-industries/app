@@ -305,7 +305,8 @@ impl OverlayLayer {
         };
         let sends_to = ask.as_ref().map(|ask| ask::sends_to(ask, t));
         let role = Role::EditableComboBox;
-        let field = fields::bare("spotlight", &input, design::type_scale::TITLE as f32, role)
+        let size = design::type_scale::TITLE as f32;
+        let field = fields::bare("spotlight", &input, size, role, None)
             .role_named_by_id(role)
             .aria_label(field_said.clone())
             .when_some(sends_to, |field, agent| field.aria_description(agent))

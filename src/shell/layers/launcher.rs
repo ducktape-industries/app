@@ -32,6 +32,7 @@ use super::super::{WindowKey, theme};
 use super::fields::NativeInput;
 use ducktape_host::locale::{Tongue, Words};
 use ducktape_host::session::{InputKind, Stage, Step, Waiting};
+use ducktape_host::word_places::WordPlaces;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -337,7 +338,7 @@ fn figure(screen: Screen) -> Figure {
 pub(in crate::shell) struct Fields {
     pub(in crate::shell) endpoint: NativeInput,
     pub(in crate::shell) password: NativeInput,
-    pub(in crate::shell) restore: NativeInput,
+    places: Entity<WordPlaces>,
     pub(in crate::shell) words: [NativeInput; 3],
     pub(in crate::shell) name: NativeInput,
     pub(in crate::shell) setup_endpoint: NativeInput,
@@ -371,7 +372,7 @@ pub(in crate::shell) struct LauncherLayer {
     quiz: Option<[usize; 3]>,
     choices: founding::Choices,
     arranging: bool,
-    _subscriptions: [Subscription; 6],
+    _subscriptions: [Subscription; 8],
 }
 
 impl LauncherLayer {
@@ -477,17 +478,7 @@ impl LauncherLayer {
                 window,
                 cx,
             ),
-            restore: NativeInput::new(
-                Tongue::of(cx).says(
-                    "Recovery words, separated by spaces",
-                    "띄어쓰기로 구분한 복구 단어",
-                ),
-                false,
-                typed,
-                enter(|fields| &fields.restore, Account::recover_with),
-                window,
-                cx,
-            ),
+            places: cx.new(|cx| WordPlaces::new(window, cx)),
             words: [word(window, cx), word(window, cx), word(window, cx)],
             name: NativeInput::new(
                 Words::default(),
@@ -579,6 +570,10 @@ impl LauncherLayer {
             cx.observe_in(&account, window, |this, account, window, cx| {
                 this.account_moved(&account, window, cx)
             }),
+            cx.subscribe_in(&fields.places, window, |this, _, event, window, cx| {
+                this.places_moved(*event, window, cx)
+            }),
+            cx.observe(&fields.places, |_, _, cx| cx.notify()),
         ];
         if shown == Screen::Connect {
             founding.update(cx, |founding, cx| founding.recall(cx));
@@ -685,7 +680,6 @@ impl LauncherLayer {
         let fields = &self.fields;
         for field in [
             &fields.password,
-            &fields.restore,
             &fields.setup_code,
             &fields.secret,
             &fields.pasted,
@@ -698,6 +692,13 @@ impl LauncherLayer {
         if !matches!(now, Screen::Account { .. } | Screen::Recover { .. }) {
             fields.name.wipe(window, cx);
         }
+        let recovers = matches!(now, Screen::Recover { .. });
+        fields.places.update(cx, |places, cx| {
+            places.wipe(window, cx);
+            if recovers {
+                places.focus(0, window, cx);
+            }
+        });
     }
 
     fn session_moved(&mut self, window: &mut Window, cx: &mut Context<Self>) {

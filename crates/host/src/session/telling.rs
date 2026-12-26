@@ -236,8 +236,8 @@ fn may_clear(network: &str) -> [Phrase; 2] {
             format!("{network} 계정의 키가 이 브라우저에만 있습니다."),
         ),
         phrase(
-            "The browser may clear it, and nobody can bring it back. Open this notice to make a recovery key.",
-            "브라우저가 이 키를 지울 수 있고, 지워지면 아무도 되찾아 줄 수 없습니다. 이 알림을 누르면 복구 키를 만들 수 있습니다.",
+            "The browser may clear it, and nobody can bring it back. Open this notice to write down recovery words.",
+            "브라우저가 이 키를 지울 수 있고, 지워지면 아무도 되찾아 줄 수 없습니다. 이 알림을 누르면 복구 단어를 만들 수 있습니다.",
         ),
     ]
 }

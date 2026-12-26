@@ -172,8 +172,8 @@ impl LauncherLayer {
                         })
                         .child(link_named(
                             "recover",
-                            t.says("a recovery key", "복구 키"),
-                            t.says("Use a recovery key", "복구 키 사용"),
+                            t.says("recovery words", "복구 단어"),
+                            t.says("Use recovery words", "복구 단어 사용"),
                             self.on_account(Account::recover_show),
                             &ink,
                         ))

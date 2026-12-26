@@ -283,17 +283,20 @@ impl Chrome {
             ))
             .child(self.menu_row(
                 "recovery-key",
-                t.says("Make a recovery key…", "복구 키 만들기…"),
+                t.says("Make recovery words…", "복구 단어 만들기…"),
                 self.closing(menu, self.on_account(Account::recovery_key_make)),
                 ink,
             ));
         if let Some(retype) = retype {
             let label = match retype {
                 Retype::OpenMessages => t.says(
-                    "Open messages with your recovery key…",
-                    "복구 키로 메시지도 열 수 있게 하기…",
+                    "Open messages with your recovery words…",
+                    "복구 단어로 메시지도 열 수 있게 하기…",
                 ),
-                Retype::Move => t.says("Move your recovery key…", "복구 키 옮기기…"),
+                Retype::Move => t.says(
+                    "Register your recovery words again…",
+                    "복구 단어 다시 등록…",
+                ),
             };
             rows = rows.child(self.menu_row(
                 "recovery-key-move",

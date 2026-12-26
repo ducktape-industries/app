@@ -4,23 +4,17 @@
 
 use super::*;
 use ducktape_host::backend::Retype;
+use ducktape_host::backend::recovery::typed::Sheet;
+use ducktape_host::word_places::{self, PLACE_IDS, PlacesEvent, WordPlaces};
+use gpui_kit::base::input::Backspace;
 
 const HIDDEN: &str = "\u{2022}\u{2022}\u{2022}\u{2022}";
-const SPACED: Both<&'static str> = Both::new(
-    "Recovery words, separated by spaces",
-    "띄어쓰기로 구분한 복구 단어",
-);
-
-fn words_keyboard() -> Keyboard {
-    Keyboard {
-        kind: view_wire::VirtualKeyboard::Text,
-        secure: true,
-    }
-}
+const RECOVERY_WORDS: Both<&'static str> = Both::new("Recovery words", "복구 단어");
 
 pub(super) struct Fields {
-    phrase: Entity<InputState>,
-    phrase_keys: Entity<TextInput<InputMode>>,
+    places: Entity<WordPlaces>,
+    place_keys: Vec<Entity<TextInput<InputMode>>>,
+    page: ScrollHandle,
     words: [Entity<InputState>; 3],
     word_keys: [Entity<TextInput<InputMode>>; 3],
     _subscriptions: Vec<Subscription>,
@@ -28,26 +22,28 @@ pub(super) struct Fields {
 
 impl Fields {
     pub(super) fn new(window: &mut Window, cx: &mut Context<Join>) -> Self {
-        let hint = SPACED.said(Tongue::of(cx));
-        let phrase = cx.new(|cx| InputState::new(window, cx).placeholder(hint));
+        let places = cx.new(|cx| WordPlaces::new(window, cx));
+        let inputs: Vec<_> = places.read(cx).all_inputs().cloned().collect();
+        let place_keys = inputs
+            .iter()
+            .map(|input| TextInput::new(input, TextInputConfiguration::default(), cx))
+            .collect();
         let words = [
             cx.new(|cx| InputState::new(window, cx)),
             cx.new(|cx| InputState::new(window, cx)),
             cx.new(|cx| InputState::new(window, cx)),
         ];
-        let phrase_keys = TextInput::new(&phrase, TextInputConfiguration::default(), cx);
         let word_keys = [
             TextInput::new(&words[0], TextInputConfiguration::default(), cx),
             TextInput::new(&words[1], TextInputConfiguration::default(), cx),
             TextInput::new(&words[2], TextInputConfiguration::default(), cx),
         ];
-        let mut subscriptions = vec![cx.subscribe_in(
-            &phrase,
-            window,
-            |this, phrase, event: &InputEvent, window, cx| {
-                typed(this, phrase, event, Join::recover, window, cx)
-            },
-        )];
+        let mut subscriptions = vec![
+            cx.subscribe_in(&places, window, |this, _, event, window, cx| {
+                this.places_moved(*event, window, cx)
+            }),
+            cx.observe(&places, |_, _, cx| cx.notify()),
+        ];
         for word in &words {
             subscriptions.push(cx.subscribe_in(
                 word,
@@ -58,13 +54,18 @@ impl Fields {
                         let account = this.shared.account.clone();
                         account.update(cx, |account, cx| account.recovery_words_typed(answers, cx))
                     }
-                    _ => typed(this, word, event, Join::confirm, window, cx),
+                    InputEvent::PressEnter { .. } => this.confirm(cx),
+                    InputEvent::Focus => {
+                        soft_keyboard::raise(word.entity_id(), word_places::keyboard(), window)
+                    }
+                    InputEvent::Blur => soft_keyboard::let_go(word.entity_id(), window, cx),
                 },
             ));
         }
         Self {
-            phrase,
-            phrase_keys,
+            places,
+            place_keys,
+            page: ScrollHandle::new(),
             words,
             word_keys,
             _subscriptions: subscriptions,
@@ -72,31 +73,25 @@ impl Fields {
     }
 }
 
-fn typed(
-    join: &mut Join,
-    field: &Entity<InputState>,
-    event: &InputEvent,
-    entered: fn(&mut Join, &mut Context<Join>),
-    window: &mut Window,
-    cx: &mut Context<Join>,
-) {
-    match event {
-        InputEvent::Change => join
-            .shared
-            .account
-            .update(cx, |account, cx| account.clear_error(cx)),
-        InputEvent::PressEnter { .. } => entered(join, cx),
-        InputEvent::Focus => soft_keyboard::raise(field.entity_id(), words_keyboard(), window),
-        InputEvent::Blur => soft_keyboard::let_go(field.entity_id(), window, cx),
-    }
-}
-
 impl Join {
-    fn recover(&mut self, cx: &mut Context<Self>) {
-        let phrase = self.recovery.phrase.read(cx).value().to_string();
-        self.shared
-            .account
-            .update(cx, |account, cx| account.recover_with(phrase, cx));
+    fn places_moved(&mut self, event: PlacesEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match event {
+            PlacesEvent::Typed => self
+                .shared
+                .account
+                .update(cx, |account, cx| account.clear_error(cx)),
+            PlacesEvent::Filled => window.blur(cx),
+            PlacesEvent::Entered => self.recover(window, cx),
+        }
+    }
+
+    fn recover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let places = self.recovery.places.clone();
+        if let Some(phrase) = places.update(cx, |places, cx| places.submit(window, cx)) {
+            self.shared
+                .account
+                .update(cx, |account, cx| account.recover_with(phrase, cx));
+        }
     }
 
     fn answers(&self, cx: &App) -> [String; 3] {
@@ -126,11 +121,17 @@ impl Join {
     }
 
     pub(super) fn recovery_moved(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let recovering = self.shown(cx) == Some(Step::Recover);
+        let shown = self.shown(cx);
+        if shown != Some(Step::Recover) {
+            let places = self.recovery.places.clone();
+            places.update(cx, |places, cx| places.wipe(window, cx));
+        }
+        if !matches!(shown, Some(Step::Recover | Step::Phrase)) {
+            self.recovery.page.set_offset(Default::default());
+        }
         let quizzing = self.shared.account.read(cx).get().quiz.is_some();
-        let left = [(&self.recovery.phrase, recovering)]
-            .into_iter()
-            .chain(self.recovery.words.iter().map(|word| (word, quizzing)))
+        let left = (self.recovery.words.iter())
+            .map(|word| (word, quizzing))
             .filter(|(_, shown)| !shown)
             .map(|(field, _)| field.clone())
             .collect::<Vec<_>>();
@@ -150,7 +151,7 @@ impl Join {
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let title = Tongue::of(cx).says("Use a recovery key", "복구 키 사용");
+        let title = Tongue::of(cx).says("Use recovery words", "복구 단어 사용");
         Row::new("join/recover", "icons/key-round.svg", title, palette)
             .opens()
             .on_press(cx.listener(|this, _, _, cx| {
@@ -170,13 +171,17 @@ impl Join {
             Screen::Recover { retype } => retype,
             _ => None,
         };
-        let problem = (!account.error.is_empty()).then(|| account.error.of(t).clone());
-        let focused = self
-            .recovery
-            .phrase
-            .read(cx)
-            .focus_handle(cx)
-            .is_focused(window);
+        let places = self.recovery.places.read(cx);
+        let sheet = places.sheet(window, cx);
+        let unsent = (!account.error.is_empty()).then(|| account.error.clone());
+        let problem = sheet.problem().or(unsent).map(|said| said.of(t).clone());
+        let (above_the_keys, under_the_words) = match sheet.keys {
+            Some(_) => (Some(self.over_the_keys(&sheet, problem, palette, cx)), None),
+            None => (
+                None,
+                problem.map(|problem| says_what_is_wrong(problem, palette)),
+            ),
+        };
         let header = header(session, palette, cx);
         let mut add = button(
             "join/recover-submit",
@@ -185,8 +190,8 @@ impl Join {
                 (Some(Retype::OpenMessages), false) => {
                     t.says("Open messages too", "메시지도 열 수 있게 하기")
                 }
-                (Some(Retype::Move), true) => t.says("Moving…", "옮기는 중…"),
-                (Some(Retype::Move), false) => t.says("Move recovery key", "복구 키 옮기기"),
+                (Some(Retype::Move), true) => t.says("Registering…", "등록하는 중…"),
+                (Some(Retype::Move), false) => t.says("Register again", "다시 등록"),
                 (None, true) => t.says("Adding…", "추가하는 중…"),
                 (None, false) => t.says("Add this device", "이 기기 추가"),
             },
@@ -196,63 +201,58 @@ impl Join {
             palette,
         );
         if !busy {
-            add = add.on_press(cx.listener(|this, _, _, cx| this.recover(cx)));
+            add = add.on_press(cx.listener(|this, _, window, cx| this.recover(window, cx)));
         }
-        let named = t.says("Your recovery key", "내 복구 키");
+        let other_paper = button(
+            "join/recover-other-paper",
+            places.other_paper().of(t).clone(),
+            Kind::Quiet,
+            None,
+            false,
+            palette,
+        )
+        .on_press(cx.listener(|this, _, window, cx| {
+            let places = this.recovery.places.clone();
+            places.update(cx, |places, cx| places.switch(window, cx))
+        }));
+        let named = word_places::TITLE.said(t);
+        let asked = div()
+            .flex()
+            .flex_col()
+            .gap(px(look::gap::SM))
+            .child(
+                palette
+                    .text(look::BIG_TITLE, FontWeight::MEDIUM, palette.foreground())
+                    .heads("join/title", 1, named.clone()),
+            )
+            .child(
+                palette
+                    .text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
+                    .says("join/how", places.asks(retype).of(t).clone()),
+            );
         let form = div()
             .p(px(look::GUTTER))
             .flex()
             .flex_col()
             .gap(px(look::gap::LG))
-            .child(
-                palette.text(look::BIG_TITLE, FontWeight::MEDIUM, palette.foreground())
-                    .heads("join/title", 1, named.clone()),
-            )
-            .child(
-                palette.text(look::SECONDARY, FontWeight::NORMAL, palette.muted()).says(
-                    "join/how",
-                    match retype {
-                        Some(Retype::OpenMessages) => t.says(
-                            "Type this account's recovery words once more. The words stay the same. \
-                             From then on, if you lose every device, they open your old encrypted \
-                             messages too, and so can anyone holding them.",
-                            "이 계정의 복구 단어를 한 번 더 입력하세요. 단어는 그대로입니다. 그다음부터는 기기를 \
-                             모두 잃어도 이 단어로 예전 암호화 메시지까지 열 수 있고, 단어를 가진 누구라도 \
-                             그렇게 할 수 있습니다.",
-                        ),
-                        Some(Retype::Move) => t.says(
-                            "Type this account's recovery words once more. They stay the same words; \
-                             the key they make moves to one a quantum computer can't forge.",
-                            "이 계정의 복구 단어를 한 번 더 입력하세요. 단어는 그대로이고, 그 단어로 만드는 키가 \
-                             양자 컴퓨터도 위조할 수 없는 키로 바뀝니다.",
-                        ),
-                        None => t.says(
-                            "The words you wrote down for this account. They add this device \
-                             and open the old encrypted messages they were set up for.",
-                            "이 계정을 위해 적어 둔 단어입니다. 이 기기를 추가하고, 이 단어로 열 수 있게 해 둔 \
-                             예전 암호화 메시지도 엽니다.",
-                        ),
-                    },
-                ),
-            )
-            .child(
-                Field {
-                    input: &self.recovery.phrase,
-                    keys: words_keyboard(),
-                    id: "join/recover-phrase",
-                    label: t.says("Recovery key", "복구 키"),
-                    placeholder: Some(SPACED.said(t)),
-                    mono: false,
-                    focused,
-                    required: true,
-                    private: true,
-                    under: (problem.clone()).map_or(Under::Nothing, Under::RefusedOnThePage),
-                }
-                .drawn(palette, cx)
-                .child(TextInput::element(&self.recovery.phrase_keys)),
-            )
-            .children(problem.map(|problem| notice("join/problem", problem, palette)))
-            .child(add.w_full());
+            .child(asked)
+            .child(self.places_sheet(&sheet, palette, cx))
+            .children(under_the_words)
+            .child(add.w_full())
+            .child(other_paper.w_full());
+        self.page("join/recovering", named, header, form, palette)
+            .children(above_the_keys)
+    }
+
+    fn page(
+        &self,
+        id: &'static str,
+        named: Words,
+        header: Div,
+        body: Div,
+        palette: Palette,
+    ) -> Div {
+        let page = look::scrolls(id, named, palette).track_scroll(&self.recovery.page);
         div()
             .flex_1()
             .min_h_0()
@@ -260,11 +260,136 @@ impl Join {
             .flex()
             .flex_col()
             .child(header)
-            .child(
-                look::scrolls("join/recovering", named, palette)
-                    .flex_1()
-                    .child(form),
-            )
+            .child(page.flex_1().child(body))
+            .child(look::brings_the_typed_field_into_sight(&self.recovery.page))
+    }
+
+    fn places_sheet(&self, sheet: &Sheet, palette: Palette, cx: &Context<Self>) -> Stateful<Div> {
+        let t = Tongue::of(cx);
+        let places = self.recovery.places.read(cx);
+        let cells = places.inputs().zip(&self.recovery.place_keys).enumerate();
+        let cells = cells.map(|(nth, (input, keys))| {
+            let problem = sheet.problem_of(nth);
+            let is_typed_in = sheet.keys == Some(nth);
+            let field = Field {
+                input,
+                keys: word_places::keyboard(),
+                id: PLACE_IDS[nth],
+                label: WordPlaces::name_of(nth, t),
+                placeholder: None,
+                mono: false,
+                focused: is_typed_in,
+                required: true,
+                private: true,
+                under: problem.map_or(Under::Nothing, |said| {
+                    Under::RefusedOnThePage(said.of(t).clone())
+                }),
+            };
+            let ink = match field.under {
+                Under::RefusedOnThePage(_) => palette.danger(),
+                _ => palette.muted(),
+            };
+            let number = palette
+                .text(look::CAPTION, FontWeight::NORMAL, ink)
+                .font_family(ducktape_host::fonts::FAMILY_MONO)
+                .min_w(px(24.))
+                .flex_none()
+                .child((nth + 1).to_string());
+            let cell = div()
+                .relative()
+                .child(field.ruled(number, palette))
+                .child(TextInput::element(keys))
+                .children(is_typed_in.then(look::asks_for_the_whole_of_its_box));
+            field.spoken(cell, cx).into_any_element()
+        });
+        let across = match palette.stacked() {
+            true => 1,
+            false => 2,
+        };
+        let down = sheet.letters.len().div_ceil(across);
+        let mut cells = cells.collect::<Vec<_>>().into_iter();
+        let columns = (0..across).map(|_| {
+            let column = div().flex_1().min_w_0().flex().flex_col().gap(px(1.));
+            column.children(cells.by_ref().take(down))
+        });
+        let columns: Vec<_> = columns.collect();
+        div()
+            .id("join/recover-words")
+            .control(Role::Group, RECOVERY_WORDS.said(t))
+            .on_action(cx.listener(|this, _: &Backspace, window, cx| {
+                let places = this.recovery.places.clone();
+                places.update(cx, |places, cx| places.back(window, cx))
+            }))
+            .flex()
+            .map(|sheet| match palette.stacked() {
+                true => sheet.flex_col(),
+                false => sheet,
+            })
+            .gap(px(1.))
+            .border_1()
+            .border_color(palette.faint())
+            .bg(palette.border_strong())
+            .children(columns)
+    }
+
+    fn over_the_keys(
+        &self,
+        sheet: &Sheet,
+        problem: Option<Words>,
+        palette: Palette,
+        cx: &Context<Self>,
+    ) -> Div {
+        let strip = div()
+            .min_h(px(look::HIT))
+            .flex_none()
+            .w_full()
+            .flex()
+            .items_center()
+            .border_t_1()
+            .border_color(palette.border());
+        let offered = sheet.offered();
+        if offered.is_empty() {
+            let problem = problem.map(|problem| says_what_is_wrong(problem, palette));
+            return strip
+                .px(px(look::GUTTER))
+                .py(px(look::gap::XS))
+                .children(problem);
+        }
+        strip.children(offered.iter().enumerate().map(|(nth, word)| {
+            let ids = [
+                "join/recover-offered-1",
+                "join/recover-offered-2",
+                "join/recover-offered-3",
+            ];
+            let word = *word;
+            let offer = div()
+                .id(ids[nth])
+                .debug_selector(move || ids[nth].to_owned())
+                .control(Role::Button, Words::as_is(word))
+                .flex_1()
+                .min_w_0()
+                .min_h(px(look::HIT))
+                .flex()
+                .items_center()
+                .justify_center()
+                .when(nth > 0, |offer| {
+                    offer.border_l_1().border_color(palette.border())
+                })
+                .active(|style| style.opacity(look::PRESSED))
+                .on_mouse_down(gpui_kit::MouseButton::Left, |_, window, _| {
+                    window.prevent_default()
+                })
+                .on_press(cx.listener(move |this, _, window, cx| {
+                    let places = this.recovery.places.clone();
+                    places.update(cx, |places, cx| places.take(word, window, cx))
+                }))
+                .child(
+                    palette
+                        .line(look::BODY, FontWeight::MEDIUM, palette.foreground())
+                        .child(word),
+                );
+            a11y::private(offer)
+        }))
     }
 
     pub(super) fn phrase_step(&self, window: &Window, cx: &mut Context<Self>) -> Div {
@@ -352,18 +477,7 @@ impl Join {
             .child(later);
         let session = self.shared.session.read(cx).get();
         let header = header(session, palette, cx);
-        div()
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .flex()
-            .flex_col()
-            .child(header)
-            .child(
-                look::scrolls("join/phrase", title, palette)
-                    .flex_1()
-                    .child(body),
-            )
+        self.page("join/phrase", title, header, body, palette)
     }
 
     fn words_grid(&self, window: &Window, palette: Palette, cx: &App) -> Stateful<Div> {
@@ -390,7 +504,7 @@ impl Join {
             .collect();
         div()
             .id("join/phrase-words")
-            .control(Role::Group, t.says("Recovery words", "복구 단어"))
+            .control(Role::Group, RECOVERY_WORDS.said(t))
             .flex()
             .map(|grid| match palette.stacked() {
                 true => grid.flex_col(),
@@ -453,9 +567,9 @@ impl Join {
         let focused = input.read(cx).focus_handle(cx).is_focused(window);
         let field = Field {
             input,
-            keys: words_keyboard(),
+            keys: word_places::keyboard(),
             id: ids[blank],
-            label: t.says(format!("Word {}", nth + 1), format!("{}번째 단어", nth + 1)),
+            label: WordPlaces::name_of(nth, t),
             placeholder: None,
             mono: false,
             focused,
@@ -512,6 +626,21 @@ impl Join {
     }
 }
 
+fn says_what_is_wrong(problem: Words, palette: Palette) -> Stateful<Div> {
+    a11y::live(
+        div().id("join/problem"),
+        Role::Alert,
+        Live::Assertive,
+        problem.clone(),
+    )
+    .debug_selector(|| "join/problem".to_owned())
+    .child(
+        palette
+            .text(look::SECONDARY, FontWeight::NORMAL, palette.danger())
+            .child(problem),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::tests::{on_the_account_step, paste_over, press, until};
@@ -530,36 +659,41 @@ mod tests {
         })
     }
 
-    fn typing_the_words(
-        cx: &mut TestAppContext,
-    ) -> (
-        Entity<Join>,
-        Shared,
-        Entity<InputState>,
-        &mut VisualTestContext,
-    ) {
+    const PAPER: &str =
+        "legal winner thank year wave sausage worth useful legal winner thank yellow";
+
+    fn typing_the_words(cx: &mut TestAppContext) -> (Entity<Join>, Shared, &mut VisualTestContext) {
         touch_first_for_test(true);
         os_edits_touched_text_for_test(true);
         let (join, shared, cx) = on_the_account_step(cx);
         press(cx, "join/recover");
         assert_eq!(shown(&join, cx), Some(Step::Recover));
         keyboards_asked_for_test();
-        press(cx, "join/recover-phrase");
-        let phrase = join.read_with(cx, |join, _| join.recovery.phrase.clone());
-        (join, shared, phrase, cx)
+        press(cx, PLACE_IDS[0]);
+        (join, shared, cx)
     }
 
     fn shown(join: &Entity<Join>, cx: &mut VisualTestContext) -> Option<Step> {
         join.read_with(cx, |join, cx| join.shown(cx))
     }
 
-    fn write(field: &Entity<InputState>, words: &str, cx: &mut VisualTestContext) {
-        press(cx, "join/recover-phrase");
-        assert_eq!(paste_over(field, words, cx), words);
+    fn sheet(join: &Entity<Join>, cx: &mut VisualTestContext) -> Sheet {
+        join.update_in(cx, |join, window, cx| {
+            join.recovery.places.read(cx).sheet(window, cx)
+        })
     }
 
-    fn typed(field: &Entity<InputState>, cx: &mut VisualTestContext) -> String {
-        field.read_with(cx, |field, _| field.value().to_string())
+    fn write(join: &Entity<Join>, words: &str, cx: &mut VisualTestContext) {
+        press(cx, PLACE_IDS[0]);
+        let first = join.read_with(cx, |join, cx| {
+            let places = join.recovery.places.read(cx);
+            places.inputs().next().cloned().expect("the first place")
+        });
+        paste_over(&first, words, cx);
+    }
+
+    fn typed(join: &Entity<Join>, cx: &mut VisualTestContext) -> String {
+        sheet(join, cx).phrase().trim().to_owned()
     }
 
     fn refused(shared: &Shared, cx: &mut VisualTestContext) -> Phrase {
@@ -574,40 +708,75 @@ mod tests {
     fn words_that_make_no_key_are_refused_and_stay_to_be_mended_until_back(
         cx: &mut TestAppContext,
     ) {
-        let (join, shared, phrase, cx) = typing_the_words(cx);
-        let whole = new_recovery_phrase();
-        let (cut_short, last) = whole.rsplit_once(' ').expect("twelve words");
+        let (join, shared, cx) = typing_the_words(cx);
+        let (cut_short, _) = PAPER.rsplit_once(' ').expect("twelve words");
         let misspelt = format!("{cut_short} ducktape");
-        for wrong in [cut_short, last, &misspelt] {
-            write(&phrase, wrong, cx);
+        for wrong in [cut_short, &misspelt] {
+            write(&join, wrong, cx);
             press(cx, "join/recover-submit");
-            assert_eq!(refused(&shared, cx), not_a_recovery_phrase());
             assert!(cx.debug_bounds("join/problem").is_some());
-            assert_eq!(shown(&join, cx), Some(Step::Recover));
-            assert_eq!(typed(&phrase, cx), wrong);
-            assert!(!busy(&shared, cx));
+            assert_eq!(sheet(&join, cx).keys, Some(11), "the place to mend");
+            assert_eq!(typed(&join, cx), wrong);
+            assert!(refused(&shared, cx).is_empty(), "sent as they are");
         }
-        write(&phrase, &whole, cx);
+        let swapped = PAPER.replacen("winner thank", "thank winner", 1);
+        write(&join, &swapped, cx);
+        assert_eq!(sheet(&join, cx).keys, None, "the last word was typed");
+        assert!(cx.debug_bounds("join/problem").is_some());
+        press(cx, "join/recover-submit");
+        assert_eq!(refused(&shared, cx), not_a_recovery_phrase(&swapped));
+        assert_eq!(shown(&join, cx), Some(Step::Recover));
+        assert!(!busy(&shared, cx));
+
+        write(&join, PAPER, cx);
         assert!(refused(&shared, cx).is_empty(), "an edit takes it down");
+        assert!(cx.debug_bounds("join/problem").is_none());
         join.update(cx, |join, cx| join.back(cx));
         cx.run_until_parked();
         assert_eq!(shown(&join, cx), Some(Step::Name));
-        assert_eq!(typed(&phrase, cx), "", "the words outlived their step");
+        assert_eq!(typed(&join, cx), "", "the words outlived their step");
+    }
+
+    #[gpui_kit::test]
+    fn a_word_offered_over_the_keyboard_is_taken_and_the_keys_go_on(cx: &mut TestAppContext) {
+        let (join, _, cx) = typing_the_words(cx);
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        keyboards_asked_for_test();
+        let first = cx.debug_bounds(PLACE_IDS[0]).expect("the first place");
+        cx.simulate_click(first.center(), Modifiers::none());
+        cx.simulate_keystrokes("s a u");
+        cx.run_until_parked();
+        press(cx, "join/recover-offered-2");
+        let taken = sheet(&join, cx);
+        assert_eq!(taken.letters[0], "sausage");
+        assert_eq!(taken.keys, Some(1));
+        assert!(
+            !keyboards_asked_for_test().contains(&SoftKeyboard::Hide),
+            "the keyboard went as a word was taken"
+        );
+        assert!(cx.debug_bounds("join/recover-offered-2").is_none());
+        write(&join, PAPER, cx);
+        assert_eq!(
+            keyboards_asked_for_test().last(),
+            Some(&SoftKeyboard::Hide),
+            "every word is in and the keyboard still covers the button"
+        );
     }
 
     #[gpui_kit::test]
     fn words_whose_network_does_not_answer_stay_to_be_sent_again(cx: &mut TestAppContext) {
-        let (join, shared, phrase, cx) = typing_the_words(cx);
-        let whole = new_recovery_phrase();
-        write(&phrase, &whole, cx);
+        let (join, shared, cx) = typing_the_words(cx);
+        write(&join, PAPER, cx);
         for _ in 0..2 {
             press(cx, "join/recover-submit");
             until(cx, |cx| {
                 !busy(&shared, cx) && !refused(&shared, cx).is_empty()
             });
-            assert_ne!(refused(&shared, cx), not_a_recovery_phrase());
+            assert_ne!(refused(&shared, cx), not_a_recovery_phrase(PAPER));
+            assert!(cx.debug_bounds("join/problem").is_some());
             assert_eq!(shown(&join, cx), Some(Step::Recover));
-            assert_eq!(typed(&phrase, cx), whole);
+            assert_eq!(typed(&join, cx), PAPER);
             shared
                 .account
                 .update(cx, |account, cx| account.clear_error(cx));
@@ -616,8 +785,8 @@ mod tests {
 
     #[gpui_kit::test]
     fn a_second_press_sends_nothing_and_back_lets_go_of_what_was_sent(cx: &mut TestAppContext) {
-        let (join, shared, phrase, cx) = typing_the_words(cx);
-        write(&phrase, &new_recovery_phrase(), cx);
+        let (join, shared, cx) = typing_the_words(cx);
+        write(&join, PAPER, cx);
         let sent = |cx: &mut VisualTestContext| {
             let (held, let_go) = futures::channel::oneshot::channel::<()>();
             shared.account.update(cx, |account, cx| {
@@ -632,8 +801,8 @@ mod tests {
         };
         let mut let_go = sent(cx);
         press(cx, "join/recover-submit");
-        let field = cx.debug_bounds("join/recover-phrase").expect("the field");
-        cx.simulate_click(field.center(), Modifiers::none());
+        let first = cx.debug_bounds(PLACE_IDS[0]).expect("the first place");
+        cx.simulate_click(first.center(), Modifiers::none());
         cx.simulate_keystrokes("enter");
         assert_eq!(let_go.try_recv(), Ok(None), "a second press took its place");
         assert!(busy(&shared, cx));
@@ -643,28 +812,29 @@ mod tests {
         assert!(let_go.try_recv().is_err(), "Back left it going");
         assert_eq!(shown(&join, cx), Some(Step::Name));
         assert!(!busy(&shared, cx));
-        assert_eq!(typed(&phrase, cx), "");
+        assert_eq!(typed(&join, cx), "");
     }
 
     #[gpui_kit::test]
     fn the_words_leave_the_screen_once_this_device_is_on_the_account(cx: &mut TestAppContext) {
-        let (join, shared, phrase, cx) = typing_the_words(cx);
-        write(&phrase, &new_recovery_phrase(), cx);
+        let (join, shared, cx) = typing_the_words(cx);
+        write(&join, PAPER, cx);
+        press(cx, PLACE_IDS[0]);
         keyboards_asked_for_test();
         (shared.account).update(cx, |account, cx| account.joined(Ok(()), cx));
         cx.run_until_parked();
         assert_ne!(shown(&join, cx), Some(Step::Recover));
-        assert_eq!(typed(&phrase, cx), "");
+        assert_eq!(typed(&join, cx), "");
         assert_eq!(keyboards_asked_for_test().last(), Some(&SoftKeyboard::Hide));
     }
 
     #[gpui_kit::test]
     fn every_recovery_word_is_typed_on_a_keyboard_that_learns_nothing(cx: &mut TestAppContext) {
-        let (join, shared, _, cx) = typing_the_words(cx);
+        let (join, shared, cx) = typing_the_words(cx);
         let secret = a_keyboard_that_learns_nothing();
         assert_eq!(keyboards_asked_for_test().last(), Some(&secret));
-        press(cx, "join/recover-phrase");
-        assert_eq!(keyboards_asked_for_test(), [secret], "a tap in the field");
+        press(cx, PLACE_IDS[0]);
+        assert_eq!(keyboards_asked_for_test(), [secret], "a tap in the place");
 
         join.update(cx, |join, cx| join.back(cx));
         shared.account.update(cx, |account, cx| {

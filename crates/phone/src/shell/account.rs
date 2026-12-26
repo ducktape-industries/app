@@ -1102,7 +1102,7 @@ fn make_a_recovery_key(
 ) -> Option<Stateful<Div>> {
     words.map(|words| {
         let t = Tongue::of(cx);
-        let title = t.says("Make a recovery key", "복구 키 만들기");
+        let title = t.says("Make recovery words", "복구 단어 만들기");
         let said = match words.open_messages {
             true => t.says(
                 "Words on paper, that add a device and open your old encrypted messages when \
@@ -1141,19 +1141,19 @@ fn type_the_recovery_key(
         let (named, said) = match retype {
             Retype::OpenMessages => (
                 t.says(
-                    "Open messages with your recovery key",
-                    "복구 키로 메시지도 열 수 있게 하기",
+                    "Open messages with your recovery words",
+                    "복구 단어로 메시지도 열 수 있게 하기",
                 ),
                 t.says(
-                    "Type its words once, and they open your old encrypted messages too.",
+                    "Type them once, and they open your old encrypted messages too.",
                     "단어를 한 번 입력하면 예전 암호화 메시지도 이 단어로 열 수 있습니다.",
                 ),
             ),
             Retype::Move => (
-                t.says("Move your recovery key", "복구 키 옮기기"),
+                t.says("Register your recovery words again", "복구 단어 다시 등록"),
                 t.says(
-                    "Type its words once, so a quantum computer can't forge it.",
-                    "양자 컴퓨터도 위조할 수 없도록 단어를 한 번 입력합니다.",
+                    "Type them once, so a quantum computer can't forge their key.",
+                    "단어를 한 번 입력하면 양자 컴퓨터도 위조할 수 없는 키로 바뀝니다.",
                 ),
             ),
         };

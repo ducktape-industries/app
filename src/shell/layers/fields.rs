@@ -11,15 +11,14 @@ use crate::a11y::Named as _;
 use ducktape_host::locale::Words;
 use gpui_kit::component::input::{InputEvent, InputMode, InputState};
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, Focusable as _, IntoElement as _, Role, Styled as _,
-    Subscription, TextAlign, Window,
+    App, AppContext as _, Context, Entity, Focusable as _, Hsla, IntoElement as _, Role,
+    Styled as _, Subscription, TextAlign, Window,
 };
 use std::cell::Cell;
 use std::rc::Rc;
 
 pub(in crate::shell) struct NativeInput {
     pub(in crate::shell) state: Entity<InputState>,
-    masked: bool,
     role: Role,
     _events: Subscription,
     _leaves: [Option<Subscription>; 2],
@@ -61,7 +60,6 @@ impl NativeInput {
         });
         Self {
             state,
-            masked,
             role: match masked {
                 true => Role::PasswordInput,
                 false => Role::TextInput,
@@ -168,43 +166,54 @@ impl NativeInput {
         field: TextField,
         cx: &gpui_kit::App,
     ) -> crate::a11y::TextField<InputMode> {
-        use gpui_kit::StatefulInteractiveElement as _;
-        let TextField {
-            label,
-            private,
-            hint,
-            error,
-            size,
-        } = field;
-        let (masked, role) = (self.masked, self.role);
-        let native = || {
-            inspected(
-                &self.state,
-                Some(role),
-                Some(label.clone().into()),
-                masked || private,
-                cx,
-            )
-        };
-        let element =
-            crate::a11y::inspected(bare(key, &self.state, size, role), native).aria_label(label);
-        let element = match masked {
-            true => element,
-            false => element.aria_value(self.state.read(cx).value().to_string()),
-        };
-        let mut patch = crate::a11y::Patch::default().required();
-        if private {
-            patch = patch.class_name(crate::a11y::AX_PRIVATE);
-        }
-        if error.is_some() {
-            patch = patch.invalid();
-        }
-        let element = match error.or(hint) {
-            Some(told) => element.aria_description(told),
-            None => element,
-        };
-        patch.on(element.role_named_by_id(role))
+        typed_in(key, &self.state, self.role, None, field, cx)
     }
+}
+
+pub(in crate::shell) fn typed_in(
+    key: &'static str,
+    state: &Entity<InputState>,
+    role: Role,
+    lit: Option<Hsla>,
+    field: TextField,
+    cx: &gpui_kit::App,
+) -> crate::a11y::TextField<InputMode> {
+    use gpui_kit::StatefulInteractiveElement as _;
+    let TextField {
+        label,
+        private,
+        hint,
+        error,
+        size,
+    } = field;
+    let masked = role == Role::PasswordInput;
+    let native = || {
+        inspected(
+            state,
+            Some(role),
+            Some(label.clone().into()),
+            masked || private,
+            cx,
+        )
+    };
+    let element =
+        crate::a11y::inspected(bare(key, state, size, role, lit), native).aria_label(label);
+    let element = match masked {
+        true => element,
+        false => element.aria_value(state.read(cx).value().to_string()),
+    };
+    let mut patch = crate::a11y::Patch::default().required();
+    if private {
+        patch = patch.class_name(crate::a11y::AX_PRIVATE);
+    }
+    if error.is_some() {
+        patch = patch.invalid();
+    }
+    let element = match error.or(hint) {
+        Some(told) => element.aria_description(told),
+        None => element,
+    };
+    patch.on(element.role_named_by_id(role))
 }
 
 pub(in crate::shell) fn bare(
@@ -212,6 +221,7 @@ pub(in crate::shell) fn bare(
     state: &Entity<InputState>,
     size: f32,
     role: Role,
+    lit: Option<Hsla>,
 ) -> crate::a11y::TextField<InputMode> {
     use gpui_kit::component::input::{Input, InputContentType};
     let input = Input::new(state)
@@ -221,6 +231,10 @@ pub(in crate::shell) fn bare(
         .line_height(gpui_kit::relative(1.4))
         .py_0()
         .px_0();
+    let input = match lit {
+        Some(lit) => input.text_color(lit),
+        None => input,
+    };
     let input = match role {
         Role::PasswordInput => input.content_type(InputContentType::Password),
         Role::SpinButton => input.text_align(TextAlign::Center),

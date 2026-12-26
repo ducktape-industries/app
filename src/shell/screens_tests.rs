@@ -191,6 +191,31 @@ fn the_buttons_under_a_launcher_screen_stay_in_a_narrow_window(cx: &mut TestAppC
 }
 
 #[gpui_kit::test]
+fn recovery_words_are_typed_from_the_first_place_and_a_gap_is_said_under_them(
+    cx: &mut TestAppContext,
+) {
+    let (view, mut native) = open(Seed::boot(), cx);
+    activate(&mut native);
+    set_screen(&view, Screen::Recover { retype: None }, &mut native);
+    let nodes = native.update(draw);
+    let first = "shell:recovery-word-1/field";
+    assert_eq!(node(&nodes, first)["keys"], true, "ready to type into");
+    native.simulate_click(middle(&nodes, first), gpui_kit::Modifiers::none());
+    native.simulate_keystrokes("l e g a l space w i n n e r space");
+    let nodes = native.update(draw);
+    assert_eq!(node(&nodes, "shell:recovery-word-3/field")["keys"], true);
+    let missing = "Type all 12 words.";
+    assert!(!nodes.to_string().contains(missing), "{nodes}");
+    native.update(|window, cx| press("launcher", "recover-submit", window, cx));
+    let nodes = native.update(draw);
+    find(&nodes, "Alert", missing);
+    native.update(|window, cx| press("launcher", "recover-other-paper", window, cx));
+    let nodes = native.update(draw);
+    find(&nodes, "TextInput", "Word 24");
+    find(&nodes, "Button", "Type 12 words");
+}
+
+#[gpui_kit::test]
 fn sign_in_screens_keep_secret_fields_out_of_the_ax_value(cx: &mut TestAppContext) {
     let mut seed = Seed::boot();
     seed.screen = Screen::Unlock { awaiting: false };
@@ -223,17 +248,17 @@ fn sign_in_screens_keep_secret_fields_out_of_the_ax_value(cx: &mut TestAppContex
     set_screen(&view, Screen::Recover { retype: None }, &mut native);
     native.update(|window, cx| {
         type_into(
-            "restore-phrase/field",
+            "recovery-word-1/field",
             "abandon abandon abandon",
             window,
             cx,
         )
     });
     let nodes = native.update(draw);
-    let phrase = find(&nodes, "TextInput", "Recovery key");
+    let third = find(&nodes, "TextInput", "Word 3");
     assert!(
-        !phrase.to_string().contains("abandon"),
-        "the inspector reads the recovery phrase: {phrase}"
+        !third.to_string().contains("abandon"),
+        "the inspector reads a recovery word: {third}"
     );
     assert!(
         !nodes.to_string().contains("abandon"),
@@ -306,7 +331,7 @@ fn the_key_step_asks_nothing_about_accounts_and_the_account_step_does(cx: &mut T
     find(&nodes, "Button", "Create account");
     find(&nodes, "Button", "Add this device from another device");
     find(&nodes, "Button", "Use a passkey");
-    find(&nodes, "Button", "Use a recovery key");
+    find(&nodes, "Button", "Use recovery words");
     find(&nodes, "Button", "Create with a passkey");
 
     native.update(|_, cx| {
@@ -319,7 +344,7 @@ fn the_key_step_asks_nothing_about_accounts_and_the_account_step_does(cx: &mut T
     let nodes = native.update(draw);
     find(&nodes, "Button", "Create account");
     find(&nodes, "Button", "Add this device from another device");
-    find(&nodes, "Button", "Use a recovery key");
+    find(&nodes, "Button", "Use recovery words");
     let offered = nodes.as_array().unwrap().iter().any(|node| {
         let button = node["role"] == "Button";
         let name = node["name"].as_str().unwrap_or_default();

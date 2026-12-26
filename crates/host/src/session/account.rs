@@ -61,13 +61,13 @@ pub struct AccountState {
 }
 
 const MADE_WITHOUT_A_PASSKEY: Both<&str> = Both::new(
-    "Create your account without one and write down a recovery key next: with it you can sign in again on any device.",
-    "패스키 없이 계정을 만들고 이어서 복구 키를 적어 두세요. 복구 키가 있으면 어느 기기에서든 다시 로그인할 수 있습니다.",
+    "Create your account without one and write down recovery words next: with them you can sign in again on any device.",
+    "패스키 없이 계정을 만들고 이어서 복구 단어를 적어 두세요. 복구 단어가 있으면 어느 기기에서든 다시 로그인할 수 있습니다.",
 );
 
 const KEY_MAY_GO: Both<&str> = Both::new(
-    "This browser may clear this account's key along with its other data. With a passkey you can always sign in again; without one, write down a recovery key next.",
-    "이 브라우저가 저장한 데이터를 지우면 이 계정의 키도 함께 사라질 수 있습니다. 패스키로 만들면 언제든 다시 로그인할 수 있고, 패스키 없이 만들면 다음 화면에서 복구 키를 적어 두세요.",
+    "This browser may clear this account's key along with its other data. With a passkey you can always sign in again; without one, write down recovery words next.",
+    "이 브라우저가 저장한 데이터를 지우면 이 계정의 키도 함께 사라질 수 있습니다. 패스키로 만들면 언제든 다시 로그인할 수 있고, 패스키 없이 만들면 다음 화면에서 복구 단어를 적어 두세요.",
 );
 
 /// Whether this device keeps its keys until the person removes them ([`contract::OsServices::keeps_keys`]).
@@ -1118,7 +1118,6 @@ impl Account {
         .detach();
     }
 
-    /// "Make a recovery key…": its words, to write down.
     pub fn recovery_key_start(&mut self, phrase: Secret, cx: &mut Context<Self>) {
         let _timed = timed();
         let from = self.screen(cx);
@@ -1197,15 +1196,15 @@ impl Account {
                 self.words_added(cx);
                 self.leave_phrase(cx);
                 cx.emit(AccountEvent::Done(phrase(
-                    "Recovery key added. Keep the paper somewhere safe.",
-                    "복구 키를 추가했습니다. 종이를 안전한 곳에 보관하세요.",
+                    "Recovery words added. Keep the paper somewhere safe.",
+                    "복구 단어를 추가했습니다. 종이를 안전한 곳에 보관하세요.",
                 )));
             }
             Err(error) => match self.phrase.is_some() {
                 true => self.fail(error, cx),
                 false => cx.emit(AccountEvent::Failed(noded_client::words::because(
-                    "The recovery key was not added",
-                    "복구 키를 추가하지 못했습니다",
+                    "The recovery words were not added",
+                    "복구 단어를 추가하지 못했습니다",
                     &error,
                 ))),
             },
@@ -1362,7 +1361,7 @@ impl Account {
             return;
         };
         if !backend::recovery::is_a_recovery_phrase(&phrase) {
-            return self.fail(backend::recovery::not_a_recovery_phrase(), cx);
+            return self.fail(backend::recovery::not_a_recovery_phrase(&phrase), cx);
         }
         let (client, network) = (self.client(), self.seat.clone());
         let call = match retype {
@@ -1397,12 +1396,12 @@ impl Account {
             Ok(()) => {
                 let said = match retype {
                     backend::Retype::OpenMessages => phrase(
-                        "Your recovery key opens your old encrypted messages too now. The words stay the same.",
-                        "이제 복구 키로 예전 암호화 메시지도 열 수 있습니다. 단어는 그대로입니다.",
+                        "Your recovery words open your old encrypted messages too now. They stay the same words.",
+                        "이제 복구 단어로 예전 암호화 메시지도 열 수 있습니다. 적어 둔 단어를 그대로 쓰면 됩니다.",
                     ),
                     backend::Retype::Move => phrase(
-                        "Recovery key moved. The same words work as before.",
-                        "복구 키를 옮겼습니다. 전과 같은 단어를 그대로 씁니다.",
+                        "Recovery words registered again. The same words work as before.",
+                        "복구 단어를 다시 등록했습니다. 적어 둔 단어를 그대로 쓰면 됩니다.",
                     ),
                 };
                 self.read_recovery_words(cx);

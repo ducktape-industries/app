@@ -10,9 +10,9 @@ use ducktape_host::fonts::FAMILY_UI;
 use ducktape_host::haptics::Pressed as _;
 use ducktape_host::locale::{Tongue, Words};
 use gpui_kit::{
-    App, ClickEvent, Div, ElementId, FontWeight, Hsla, InteractiveElement as _, ParentElement as _,
-    Pixels, Rgba, SharedString, Stateful, StatefulInteractiveElement as _, Styled, Window, div, px,
-    svg,
+    App, ClickEvent, Div, ElementId, FontWeight, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement as _, Pixels, Rgba, ScrollHandle, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled, Window, canvas, div, px, svg,
 };
 use view_wire::manifest::Tint;
 
@@ -228,6 +228,44 @@ pub fn bar(palette: Palette) -> Div {
 pub fn scrolls(id: &'static str, name: Words, palette: Palette) -> Stateful<Div> {
     let page = div().id(id).min_h_0().overflow_y_scroll();
     ducktape_host::a11y::scrolls(page, gpui_kit::Role::Group, name, palette.foreground())
+}
+
+pub fn brings_the_typed_field_into_sight(page: &ScrollHandle) -> impl IntoElement + use<> {
+    let page = page.clone();
+    let after_the_page = canvas(
+        move |_, window, cx| {
+            let Some(asked) = window.take_autoscroll() else {
+                return;
+            };
+            let (page, view) = (page.clone(), window.current_view());
+            cx.defer(move |cx| {
+                let seen = page.bounds();
+                let over_the_top = (seen.top() - asked.top()).max(px(0.));
+                let under_the_bottom = (asked.bottom() - seen.bottom()).max(px(0.));
+                let mut offset = page.offset();
+                offset.y += match over_the_top > px(0.) {
+                    true => over_the_top,
+                    false => -under_the_bottom,
+                };
+                page.set_offset(offset);
+                cx.notify(view);
+            });
+        },
+        |_, _, _, _| {},
+    );
+    after_the_page.absolute().size_0()
+}
+
+pub fn asks_for_the_whole_of_its_box() -> impl IntoElement {
+    let after_the_field = canvas(
+        |bounds, window, _| {
+            if window.take_autoscroll().is_some() {
+                window.request_autoscroll(bounds.dilate(px(gap::XS)));
+            }
+        },
+        |_, _, _, _| {},
+    );
+    after_the_field.absolute().inset_0()
 }
 
 /// A control in a title row: its icon in the 44 a finger takes.

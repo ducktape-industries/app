@@ -97,3 +97,5 @@ pub mod start;
 pub mod text_input;
 #[cfg(feature = "ui")]
 pub mod theme;
+#[cfg(all(feature = "ui", feature = "recovery"))]
+pub mod word_places;

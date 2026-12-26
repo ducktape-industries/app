@@ -100,7 +100,6 @@ impl Field<'_> {
         self.spoken(whole.children(under), cx)
     }
 
-    /// The box alone, which a tap puts the keys in. What holds it says it ([`Self::spoken`]).
     #[cfg_attr(
         not(target_arch = "wasm32"),
         expect(
@@ -108,34 +107,65 @@ impl Field<'_> {
             reason = "a field is typed in: a press puts its caret, as in a view's field"
         )
     )]
-    pub fn boxed(&self, palette: Palette) -> Stateful<Div> {
-        let (edge, thick) = palette.field_edge(self.under.refuses(), self.focused);
+    fn tapped(&self) -> Stateful<Div> {
+        let (id, keys, input) = (self.id, self.keys, self.input.clone());
+        div()
+            .id(SharedString::from(format!("{id}/box")))
+            .debug_selector(move || id.to_owned())
+            .flex()
+            .items_center()
+            .on_click(move |_, window, cx| taken(&input, keys, window, cx))
+    }
+
+    fn typed(&self, palette: Palette) -> Input {
         let (face, role) = match self.mono {
             true => (ducktape_host::fonts::FAMILY_MONO, look::SECONDARY),
             false => (ducktape_host::fonts::FAMILY_UI, look::BODY),
         };
         let [size, _] = palette.letters().of(role);
-        let (id, keys, input) = (self.id, self.keys, self.input.clone());
-        div()
-            .id(SharedString::from(format!("{id}/box")))
-            .debug_selector(move || id.to_owned())
+        Input::new(self.input)
+            .appearance(false)
+            .font_family(face)
+            .text_size(size)
+            .py_0()
+            .px_0()
+            .role(RoleOverride::Presentational)
+    }
+
+    /// The box alone, which a tap puts the keys in. What holds it says it ([`Self::spoken`]).
+    pub fn boxed(&self, palette: Palette) -> Stateful<Div> {
+        let (edge, thick) = palette.field_edge(self.under.refuses(), self.focused);
+        self.tapped()
             .min_h(px(look::CONTROL))
-            .flex()
-            .items_center()
             .px(px(look::gap::LG - (thick - 1.)))
             .border(px(thick))
             .border_color(edge)
             .bg(palette.background())
-            .on_click(move |_, window, cx| taken(&input, keys, window, cx))
-            .child(
-                Input::new(self.input)
-                    .appearance(false)
-                    .font_family(face)
-                    .text_size(size)
-                    .py_0()
-                    .px_0()
-                    .role(RoleOverride::Presentational),
-            )
+            .child(self.typed(palette))
+    }
+
+    pub fn ruled(&self, number: Div, palette: Palette) -> Stateful<Div> {
+        let refused = self.under.refuses();
+        let (edge, thick) = palette.field_edge(refused, self.focused);
+        let typed = match refused {
+            true => self.typed(palette).text_color(edge),
+            false => self.typed(palette),
+        };
+        let marked = (refused | self.focused).then(|| {
+            div()
+                .absolute()
+                .inset_0()
+                .border(px(thick))
+                .border_color(edge)
+        });
+        self.tapped()
+            .relative()
+            .min_h(px(look::HIT))
+            .px(px(look::gap::LG))
+            .bg(palette.background())
+            .child(number)
+            .child(div().flex_1().min_w_0().child(typed))
+            .children(marked)
     }
 
     /// `drawn`, which holds the field's box, as the field's one node.

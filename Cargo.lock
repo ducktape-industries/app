@@ -3979,6 +3979,7 @@ dependencies = [
  "access-contract",
  "async-channel",
  "base64 0.22.1",
+ "bip39",
  "blob",
  "blobs-contract",
  "borsh",

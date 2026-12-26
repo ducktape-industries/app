@@ -208,17 +208,17 @@ pub(super) fn help_view(
         ),
         match words_open_messages {
             true => t.says(
-                "Make a recovery key… writes down words that get you back in, and open your \
+                "Make recovery words… writes down words that get you back in, and open your \
                  old encrypted messages, if you lose every device. Anyone holding them can \
                  do both. Keep them on paper, somewhere safe.",
-                "복구 키 만들기…는 기기를 모두 잃어도 다시 들어와 예전 암호화 메시지까지 열 수 있는 \
+                "복구 단어 만들기…는 기기를 모두 잃어도 다시 들어와 예전 암호화 메시지까지 열 수 있는 \
                  단어를 적게 합니다. 단어를 가진 누구라도 그렇게 할 수 있으니 종이에 적어 안전한 \
                  곳에 두세요.",
             ),
             false => t.says(
-                "Make a recovery key… writes down words that get you back in if you \
+                "Make recovery words… writes down words that get you back in if you \
                  lose every device. Keep them on paper, somewhere safe.",
-                "복구 키 만들기…는 기기를 모두 잃어도 다시 들어올 수 있는 단어를 적게 합니다. \
+                "복구 단어 만들기…는 기기를 모두 잃어도 다시 들어올 수 있는 단어를 적게 합니다. \
                  종이에 적어 안전한 곳에 두세요.",
             ),
         },

@@ -20,6 +20,8 @@ use super::{NetworkSeat, RecoveryWords, Retype, RpcClient};
 use crate::contract::KeyRefusal;
 use crate::secrets::{self, Owner};
 
+pub mod typed;
+
 const LABEL: &str = "Recovery key";
 
 pub fn new_recovery_phrase() -> String {
@@ -30,17 +32,14 @@ pub fn is_a_recovery_phrase(phrase: &str) -> bool {
     keystore::userkey::seed_of_mnemonic(phrase).is_ok()
 }
 
-pub fn not_a_recovery_phrase() -> Phrase {
-    phrase(
-        "Those words aren't a recovery key — check each one.",
-        "복구 키의 단어가 아닙니다. 하나씩 확인하세요.",
-    )
+pub fn not_a_recovery_phrase(phrase: &str) -> Phrase {
+    typed::not_together(phrase.split_whitespace().count())
 }
 
 fn no_key() -> Phrase {
     phrase(
         "Those words make no key.",
-        "그 단어들로는 키가 만들어지지 않습니다.",
+        "이 단어로는 키를 만들 수 없습니다.",
     )
 }
 
@@ -53,7 +52,8 @@ struct Words {
 }
 
 fn words_of_phrase(phrase: &str) -> Result<Words, Phrase> {
-    let seed = keystore::userkey::seed_of_mnemonic(phrase).map_err(|_| not_a_recovery_phrase())?;
+    let seed =
+        keystore::userkey::seed_of_mnemonic(phrase).map_err(|_| not_a_recovery_phrase(phrase))?;
     let classical = ed25519::PrivateKey::decode(Copying(seed.as_slice())).map_err(|_| no_key())?;
     Ok(Words {
         moved: mldsa::SigningKey::from_seed(&seed),
@@ -163,8 +163,8 @@ pub async fn retype_recovery_key(
     let seated = Seated::read(client, seat, &words).await?;
     if !seated.on(account) {
         return Err(ducktape_locale::phrase(
-            "Those aren't the words of this account's recovery key.",
-            "이 계정의 복구 키 단어가 아닙니다.",
+            "Those aren't this account's recovery words.",
+            "이 계정의 복구 단어가 아닙니다.",
         ));
     }
     settle(client, seat, (device, account), &words, seated).await
@@ -320,8 +320,8 @@ pub async fn join_with_recovery_key(
         (None, Some(account)) => (&words.classical, account),
         (None, None) => {
             return Err(ducktape_locale::phrase(
-                format!("That recovery key isn't on an account on {network}."),
-                format!("그 복구 키가 속한 계정이 {network}에 없습니다."),
+                format!("No account on {network} has those recovery words."),
+                format!("{network}에 이 복구 단어를 쓰는 계정이 없습니다."),
             ));
         }
     };
