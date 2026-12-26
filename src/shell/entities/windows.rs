@@ -237,6 +237,17 @@ impl Seating {
         let hosted = self.sidebar.read(cx).hosted();
         on_desk | hosted.is_some_and(|hosted| hosted.instance == instance)
     }
+
+    /// Whether the view `instance` stands here, on the desk or in the sidebar, or framed in one that
+    /// does.
+    fn seats_the_view(&self, instance: u64, cx: &App) -> bool {
+        let seats = self.net.seats.read(cx);
+        let hosted = self.sidebar.read(cx).hosted().map(|hosted| hosted.instance);
+        let panes = self.desk.read(cx).get().panes.iter();
+        (panes.map(|pane| pane.instance).chain(hosted))
+            .filter_map(|seated| seats.seat(seated))
+            .any(|seat| seat.read(cx).seats_the_view(instance, cx))
+    }
 }
 
 struct Covered {
@@ -670,11 +681,6 @@ impl Windows {
         self.form_of(net, cx) == Form::ControlCenter
     }
 
-    fn in_dialog(&mut self, overlay: Overlay, cx: &mut Context<Self>) -> WindowKey {
-        let home = self.home().clone();
-        self.in_dialog_on(&home, overlay, cx)
-    }
-
     fn in_dialog_on(&mut self, net: &Net, overlay: Overlay, cx: &mut Context<Self>) -> WindowKey {
         let kind = WindowKind::Dialog(overlay.sort());
         let open = (self.by_window.iter())
@@ -692,17 +698,33 @@ impl Windows {
         key
     }
 
-    fn consent_window(&mut self, front: Option<u64>, cx: &mut Context<Self>) -> Option<WindowKey> {
-        let kind = WindowKind::Dialog(Overlay::Consent(0));
-        let open = self
-            .by_window
-            .iter()
-            .find_map(|(key, own)| (own.kind == kind).then_some(*key));
-        match (open, front) {
-            (Some(key), _) => Some(key),
-            (None, Some(front)) => Some(self.in_dialog(Overlay::Consent(front), cx)),
-            (None, None) => None,
+    /// Where the card of `ask` stands: in the window that seats its view. An ask no window seats (one
+    /// from outside the app) stays where its card is, and comes up in the console in front. A console
+    /// that is a control center has its cards in a dialog's window.
+    fn consent_window(
+        &mut self,
+        ask: u64,
+        seated: Option<WindowKey>,
+        cx: &mut Context<Self>,
+    ) -> Option<WindowKey> {
+        let asking = |own: &WindowEntities| own.overlays.read(cx).asking() == Some(ask);
+        let shown = (self.by_window.iter()).find_map(|(key, own)| asking(own).then_some(*key));
+        let key = seated.or(shown).or(self.console());
+        let key = key.filter(|key| self.by_window.contains_key(key));
+        let own = key.and_then(|key| self.by_window.get(&key));
+        let is_a_console = own.is_none_or(|own| own.kind == WindowKind::Console);
+        let net = own.map_or_else(|| self.home(), |own| &own.net).clone();
+        match is_a_console && self.has_a_control_center(&net, cx) {
+            true => Some(self.consent_dialog(&net, ask, cx)),
+            false => key,
         }
+    }
+
+    fn consent_dialog(&mut self, net: &Net, ask: u64, cx: &mut Context<Self>) -> WindowKey {
+        let kind = WindowKind::Dialog(Overlay::Consent(0));
+        let open = (self.by_window.iter())
+            .find_map(|(key, own)| (own.kind == kind && own.net == *net).then_some(*key));
+        open.unwrap_or_else(|| self.in_dialog_on(net, Overlay::Consent(ask), cx))
     }
 
     pub(crate) fn cycled(&self) -> Vec<WindowKey> {
@@ -771,13 +793,13 @@ impl Windows {
         };
         let (kind, overlays) = (own.kind, own.overlays.clone());
         let dialog = matches!(kind, WindowKind::Dialog(_));
-        let the_live_program = matches!(kind, WindowKind::View(_)) && self.is_console(key);
-        let stays = match dialog {
-            true => WindowKind::Dialog(open.sort()) == kind,
-            false => {
-                let menu = matches!(open, Overlay::Menu(_));
-                menu || the_live_program || !self.has_a_control_center(on, cx)
-            }
+        let is_of_a_view = matches!(kind, WindowKind::View(_));
+        let the_live_program = is_of_a_view && self.is_console(key);
+        let stays = match (dialog, open) {
+            (true, _) => WindowKind::Dialog(open.sort()) == kind,
+            (false, Overlay::Menu(_)) => true,
+            (false, Overlay::Consent(_)) if is_of_a_view => true,
+            (false, _) => the_live_program || !self.has_a_control_center(on, cx),
         };
         if stays {
             return;
@@ -1368,6 +1390,7 @@ impl Windows {
                     false => this.popped_moved(cx),
                 }
                 this.keep(key, cx);
+                this.sync_consent(cx);
             })
         };
         let dialog = matches!(kind, WindowKind::Dialog(_));
@@ -1377,10 +1400,8 @@ impl Windows {
             this.search_bodies(cx);
             let open = *overlays.read(cx).get();
             let before = std::mem::replace(&mut was, open);
-            let console = this.is_console(key);
-            let draws = dialog || console;
             let moved_out = this.moved_out.remove(&key);
-            let closed = before.filter(|before| draws && !moved_out && open != Some(*before));
+            let closed = before.filter(|before| !moved_out && open != Some(*before));
             match closed {
                 Some(Overlay::Approve) => {
                     account.update(cx, |account, cx| account.approve_closed(cx));
@@ -1390,11 +1411,9 @@ impl Windows {
                 }
                 _ => {}
             }
-            let asks_over_the_desk = console && !this.has_a_control_center(&on, cx);
-            let console_cleared = asks_over_the_desk && open.is_none();
-            if console_cleared {
-                let front = crate::runtime::consent::front_asker();
-                overlays.update(cx, |overlays, cx| overlays.follow_consent(front, cx));
+            let cleared = open.is_none() && !dialog;
+            if cleared {
+                this.sync_consent(cx);
             }
             if let Some(open) = open {
                 this.overlay_moves_out(key, &on, open, cx);
@@ -2387,27 +2406,46 @@ impl Windows {
         self.desk_of(net)
     }
 
-    /// The console's card follows the consent queue (`runtime::consent`):
-    /// a view's op waits on the person, and the console shows the front of
-    /// the queue; the front withdrawn (its request gone), its card closes
-    /// and the next ask waiting opens as a new card
-    /// (`Overlays::follow_consent`). With no console to ask in, every ask is
-    /// refused at once. A view's ask never replaces a dialog the person has
-    /// open: its card is the same frame as "Add a device…"'s second screen,
-    /// Approve in the same spot, and a view in a pop-out window could land
-    /// it under a press meant for that. It opens over a bare desk, or once
-    /// the open dialog closes (`make_own`'s observer).
+    /// The cards follow the consent queue (`runtime::consent`): a view's op waits on the person, and
+    /// its card stands where the person pressed for it, in the window that seats the view
+    /// ([`Self::consent_window`]), whichever is in front, and waits while that window shows another
+    /// network. Each window shows the oldest ask of those that stand in it; one withdrawn (its
+    /// request gone), its card closes and the next opens as a new card (`Overlays::follow_consent`), and one whose view moved to another
+    /// window goes there unanswered. An ask with nowhere to stand is refused at once. A view's ask
+    /// never replaces a dialog the person has open: its card is the same frame as "Add a device…"'s
+    /// second screen, Approve in the same spot, and a view could land it under a press meant for
+    /// that. It opens over a bare desk, or once the open dialog closes (`make_own`'s observer), and
+    /// raises no window: a view takes no keys from another by asking.
     pub(crate) fn sync_consent(&mut self, cx: &mut Context<Self>) {
-        let front = crate::runtime::consent::front_asker();
-        let host = match self.has_a_control_center(self.home(), cx) {
-            true => self.consent_window(front.map(|(ask, _)| ask), cx),
-            false => self.console(),
-        };
-        let Some(own) = host.and_then(|key| self.by_window.get(&key)) else {
-            return crate::runtime::consent::refuse_all();
-        };
-        own.overlays
-            .update(cx, |overlays, cx| overlays.follow_consent(front, cx));
+        use crate::runtime::consent;
+        let askers = consent::askers();
+        let seatings = self.seatings();
+        let mut cards = BTreeMap::new();
+        for asker in &askers {
+            let seats_it = |seating: &&Seating| {
+                (asker.view).is_some_and(|view| seating.seats_the_view(view, cx))
+            };
+            let seated = seatings.iter().find(seats_it);
+            if seated.is_some_and(|seating| seating.covered) {
+                continue;
+            }
+            match self.consent_window(asker.ask, seated.map(|seating| seating.key), cx) {
+                Some(key) => _ = cards.entry(key).or_insert(asker.ask),
+                None => _ = consent::answer(asker.ask, false),
+            }
+        }
+        let windows: Vec<(WindowKey, Entity<Overlays>)> = (self.by_window.iter())
+            .map(|(key, own)| (*key, own.overlays.clone()))
+            .collect();
+        for (key, overlays) in windows {
+            let card = cards.get(&key).copied();
+            let leaves = overlays.read(cx).asking().filter(|ask| card != Some(*ask));
+            let still_waits = leaves.is_some_and(|ask| askers.iter().any(|it| it.ask == ask));
+            if still_waits {
+                self.moved_out.insert(key);
+            }
+            overlays.update(cx, |overlays, cx| overlays.follow_consent(card, cx));
+        }
     }
 
     /// The OS window `key` off the screen: `closed` follows, from the
@@ -2533,6 +2571,7 @@ impl Windows {
         }
         self.popped_moved(cx);
         self.sync_menu(cx);
+        self.sync_consent(cx);
         if let Some(net) = net {
             self.keep_of(&net, cx);
         }
@@ -4320,6 +4359,7 @@ impl Windows {
         if console_moves {
             self.swap_console(&net, from, cx);
         }
+        self.sync_consent(cx);
         self.open_held(cx);
         cx.notify();
     }

@@ -5,7 +5,7 @@ use super::*;
 use crate::shell::PaneMessage;
 use crate::shell::entities::Entities;
 use crate::shell::entities::tests::status;
-use crate::shell::layers::tests::{draw_as, pane, polled};
+use crate::shell::layers::tests::{draw_as, pane, polled, show};
 use crate::ui::layout::{Content, Side};
 use ducktape_host::session::Link;
 
@@ -104,6 +104,90 @@ fn a_network_that_names_no_sidebar_has_its_programs_in_a_bar_until_it_names_one(
     };
     polled(&app, names_one, &mut native);
     assert!(!bar_lists(&mut native), "the bar stayed over its sidebar");
+}
+
+/// A view that is one button, which a press gives the keys to.
+fn one_button(name: &str) -> view_wire::Node {
+    use gpui_kit::Styled as _;
+    let mut interactivity = view_wire::Interactivity {
+        role: Some(gpui_kit::Role::Button),
+        focusable: true,
+        tab_stop: Some(true),
+        on_click: Some(1),
+        ..Default::default()
+    };
+    interactivity.aria.label = Some(name.into());
+    view_wire::Node::Container(view_wire::ContainerNode {
+        id: Some(view_wire::ElementIdWire::Name("button".into())),
+        style: crate::render::test_style(gpui_kit::div().size_full().style().clone()),
+        interactivity: Some(Box::new(interactivity)),
+        children: Vec::new(),
+    })
+}
+
+/// A menu of the slot's hears Escape only where its view was let give it the keys
+/// (`Seat::keys_free`); let do so at any time, the view would take them out of what the person
+/// writes in a pane.
+#[gpui_kit::test]
+fn the_slots_view_moves_the_keys_from_the_persons_press_in_it_until_they_leave(
+    cx: &mut TestAppContext,
+) {
+    use view_wire::methods::Capability;
+    const PANE: &str = "side-keys-pane";
+    const SLOT: &str = "side-keys-slot";
+    let (view, mut native) = open(sidebar(&[PANE, SLOT], &[]), cx);
+    activate(&mut native);
+    let app = entities(&view, &mut native);
+    let network = &app.net.network;
+    crate::runtime::seat_drawing_for_test(network, PANE, 400, one_button("Write"));
+    crate::runtime::seat_drawing_for_test(network, SLOT, 200, one_button("New"));
+    crate::runtime::declare_for_test(network, SLOT, &[Capability::Host, Capability::Slot]);
+    pane(&view, PaneMessage::Select(PANE), &mut native);
+    let names_the_slot = crate::backend::NodeStatus {
+        roles: abi::Roles::from_iter([(crate::runtime::slot::ROLE, SLOT)]),
+        ..status(7)
+    };
+    polled(&app, names_the_slot, &mut native);
+    let settle = |native: &mut VisualTestContext| {
+        for _ in 0..8 {
+            native.update(draw);
+            native.run_until_parked();
+        }
+    };
+    let slot_and_pane = |native: &mut VisualTestContext| {
+        settle(native);
+        native.update(|_, cx| {
+            let windows = app.windows.read(cx);
+            let console = windows.console().and_then(|key| windows.own(key));
+            let hosted = console.expect("the console").sidebar.read(cx).hosted();
+            let layout = view.read(cx).layout(cx);
+            let front = layout.front_pane().expect("the pane").instance;
+            [hosted.expect("the slot's view").instance, front].map(|instance| {
+                let seat = app.seats.read(cx).seat(instance).expect("seated");
+                seat.read(cx).keys_free()
+            })
+        })
+    };
+    let none = gpui_kit::Modifiers::none();
+
+    assert_eq!(slot_and_pane(&mut native), [false, true], "nobody is in it");
+    let slot = native.debug_bounds("sidebar-slot").expect("the slot");
+    native.simulate_click(slot.center(), none);
+    assert_eq!(slot_and_pane(&mut native), [true, true], "pressed in it");
+    show(&view, Some(Overlay::Spotlight), &mut native);
+    assert_eq!(
+        slot_and_pane(&mut native),
+        [false, false],
+        "under Spotlight"
+    );
+    show(&view, None, &mut native);
+    assert_eq!(slot_and_pane(&mut native), [true, true], "Spotlight closed");
+    native.simulate_click(gpui_kit::point(px(900.), px(400.)), none);
+    assert_eq!(
+        slot_and_pane(&mut native),
+        [false, true],
+        "pressed in a pane"
+    );
 }
 
 #[gpui_kit::test]

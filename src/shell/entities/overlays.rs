@@ -344,10 +344,18 @@ impl Overlays {
         self.set(Some(overlay), cx);
     }
 
-    pub(crate) fn follow_consent(&mut self, front: Option<(u64, u64)>, cx: &mut Context<Self>) {
+    /// The consent ask whose card is open here.
+    pub(crate) fn asking(&self) -> Option<u64> {
+        match self.open {
+            Some(Overlay::Consent(ask)) => Some(ask),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn follow_consent(&mut self, card: Option<u64>, cx: &mut Context<Self>) {
         let _timed = timed();
-        match (self.open, front) {
-            (None | Some(Overlay::Consent(_)), Some((ask, _))) => {
+        match (self.open, card) {
+            (None | Some(Overlay::Consent(_)), Some(ask)) => {
                 self.set(Some(Overlay::Consent(ask)), cx)
             }
             (Some(Overlay::Consent(_)), None) => self.set(None, cx),

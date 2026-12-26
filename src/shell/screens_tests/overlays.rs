@@ -2,7 +2,8 @@
 //! back as it closes (docs/ax.md §3): the dialogs on a scrim and the
 //! menus hanging from the bar alike, and one giving way to the next. A menu
 //! the keys leave closes, and leaves them where they went.
-use super::super::layers::tests::open_now;
+use super::super::layers::tests::{line, open_now, pane, pop_out};
+use super::super::{PaneMessage, WindowKey, WindowKind};
 use super::*;
 use crate::runtime::consent;
 use ducktape_host::locale::{Both, Words};
@@ -596,8 +597,171 @@ fn to_approve(native: &mut VisualTestContext) {
     }
 }
 
+fn answered(told: &mut consent::Told) -> Option<bool> {
+    futures::FutureExt::now_or_never(told.answer()).flatten()
+}
+
 fn approved(told: &mut consent::Told) -> bool {
-    futures::FutureExt::now_or_never(told.answer()) == Some(Some(true))
+    answered(told) == Some(true)
+}
+
+/// A view in a window of its own, as a call is: its window, brought to the front, and its instance.
+fn popped_out(
+    program: &'static str,
+    view: &Entity<WindowRoot>,
+    native: &mut VisualTestContext,
+) -> (WindowKey, VisualTestContext, u64) {
+    let app = super::super::layers::tests::entities(view, native);
+    let console = (app.windows).read_with(native, |windows, _| windows.console());
+    crate::runtime::seat_drawing_for_test(&app.net.network, program, 400, line("a call"));
+    pane(view, PaneMessage::Select(program), native);
+    let (key, handle, root) = pop_out(&app, console.expect("the console"), view, native);
+    let instance = root.read_with(native, |root, cx| root.layout(cx).panes[0].instance);
+    let mut window = VisualTestContext::from_window(handle, native);
+    super::activate(&mut window);
+    (key, window, instance)
+}
+
+fn waits(view: Option<u64>) -> bool {
+    consent::askers().iter().any(|asker| asker.view == view)
+}
+
+/// Escape is heard by the window the person is in, so a card anywhere else stays under it, and a
+/// call's window hid the console that had its card.
+#[gpui_kit::test]
+fn a_card_stands_in_the_window_its_view_has_and_hears_escape_and_approve_there(
+    cx: &mut TestAppContext,
+) {
+    let (view, mut native) = open(seeds::desk(), cx);
+    let app = super::super::layers::tests::entities(&view, &mut native);
+    let (popped, mut window, instance) = popped_out("consent-call", &view, &mut native);
+    let (here, elsewhere) = ("Let it use your camera?", "chat asks to suspend agent #3.");
+    let other = ask(&view, &mut native, "chat", elsewhere);
+    let asked = |native: &mut VisualTestContext| {
+        let told = consent::queue("consent-call", instance, saying(here)).expect("queued");
+        sync(&view, native);
+        told
+    };
+
+    let mut told = asked(&mut native);
+    assert!(shows(&mut window, here), "no card where its view stands");
+    assert!(!shows(&mut native, here), "the card stands in the console");
+    assert!(
+        shows(&mut native, elsewhere),
+        "one ask holds back another's"
+    );
+    assert!(!shows(&mut window, elsewhere));
+    let front = app.windows.read_with(&native, |windows, _| windows.front());
+    assert_eq!(front, Some(popped), "an ask raised a window");
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+    assert_eq!(answered(&mut told), Some(false), "Escape did not refuse it");
+    assert!(!shows(&mut window, here), "the card stayed on Escape");
+
+    let mut told = asked(&mut native);
+    let at = bar_button(&mut window, "consent-approve");
+    window.simulate_click(at, gpui_kit::Modifiers::none());
+    window.run_until_parked();
+    assert!(approved(&mut told), "Approve did not answer its own ask");
+    assert!(!shows(&mut window, here));
+    assert!(waits(Some(0)), "the console's ask was answered too");
+    assert!(shows(&mut native, elsewhere));
+    drop(other);
+}
+
+#[gpui_kit::test]
+fn a_card_goes_unanswered_with_its_view_from_a_window_of_its_own_to_the_console(
+    cx: &mut TestAppContext,
+) {
+    let (view, mut native) = open(seeds::desk(), cx);
+    let app = super::super::layers::tests::entities(&view, &mut native);
+    let (popped, mut window, instance) = popped_out("consent-moves", &view, &mut native);
+    let said = "Let it use your microphone?";
+    let told = consent::queue("consent-moves", instance, saying(said)).expect("queued");
+    sync(&view, &mut native);
+    assert!(shows(&mut window, said));
+
+    app.windows
+        .update(&mut native, |windows, cx| windows.pop_in(popped, cx));
+    native.run_until_parked();
+    assert!(waits(Some(instance)), "the move refused it");
+    assert!(
+        shows(&mut native, said),
+        "the card did not go with its view"
+    );
+    drop(told);
+}
+
+/// Two networks each have a console, and whatever moves in the one in front asks again where every
+/// card stands: one that jumped there would take the keys from what is being written.
+#[gpui_kit::test]
+fn a_card_stays_in_its_views_console_as_another_networks_comes_to_the_front(
+    cx: &mut TestAppContext,
+) {
+    const ASKS: &str = "consent-stays";
+    let (view, mut native) = open(seeds::desk(), cx);
+    let app = super::super::layers::tests::entities(&view, &mut native);
+    crate::runtime::seat_drawing_for_test(&app.net.network, ASKS, 400, line("a room"));
+    pane(&view, PaneMessage::Select(ASKS), &mut native);
+    let instance = view.read_with(&native, |root, cx| {
+        let layout = root.layout(cx);
+        layout.front_pane().expect("the pane").instance
+    });
+    let said = "chat asks to suspend agent #3.";
+    let told = consent::queue(ASKS, instance, saying(said)).expect("queued");
+    sync(&view, &mut native);
+    assert!(shows(&mut native, said));
+
+    let in_front = |native: &VisualTestContext| {
+        (app.windows).read_with(native, |windows, _| windows.console().expect("a console"))
+    };
+    let first = in_front(&native);
+    app.windows.update(&mut native, |windows, cx| {
+        windows.act(ducktape_host::session::NetworkAction::Add, &app.session, cx)
+    });
+    native.run_until_parked();
+    let second = in_front(&native);
+    assert_ne!(first, second, "no other console came to the front");
+    let (desk, overlays) = app.windows.read_with(&native, |windows, _| {
+        let own = windows.own(second).expect("the second console");
+        (own.desk.clone(), own.overlays.clone())
+    });
+    desk.update(&mut native, |desk, cx| {
+        desk.moved_by(PaneMessage::Select("consent-elsewhere"), cx)
+    });
+    native.run_until_parked();
+    assert!(waits(Some(instance)), "it was answered for the person");
+    assert!(shows(&mut native, said), "the card left its view's console");
+    let asked_there = overlays.read_with(&native, |overlays, _| overlays.asking());
+    assert_eq!(asked_there, None, "it came up over another network's");
+    drop(told);
+}
+
+#[gpui_kit::test]
+fn a_card_stands_in_its_views_window_where_every_program_has_one(cx: &mut TestAppContext) {
+    let (view, mut native) = open(seeds::desk(), cx);
+    let app = super::super::layers::tests::entities(&view, &mut native);
+    let (_, mut window, instance) = popped_out("consent-apart", &view, &mut native);
+    app.prefs.update(&mut native, |prefs, cx| {
+        prefs.set_layout(crate::backend::Layout::Headless, cx)
+    });
+    native.run_until_parked();
+    let said = "Let it use your camera?";
+    let told = consent::queue("consent-apart", instance, saying(said)).expect("queued");
+    app.windows
+        .update(&mut native, |windows, cx| windows.sync_consent(cx));
+    native.run_until_parked();
+    assert!(shows(&mut window, said), "no card where its view stands");
+    let has_another = app.windows.read_with(&native, |windows, _| {
+        let mut kinds = windows.by_window().values().map(|own| own.kind);
+        kinds.any(|kind| matches!(kind, WindowKind::Dialog(_)))
+    });
+    assert!(!has_another, "a window opened for the card alone");
+    assert!(waits(Some(instance)));
+    drop(told);
+    app.prefs.update(&mut native, |prefs, cx| {
+        prefs.set_layout(crate::backend::Layout::Sidebar, cx)
+    });
 }
 
 #[gpui_kit::test]

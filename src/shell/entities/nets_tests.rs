@@ -1336,6 +1336,38 @@ fn a_network_left_in_its_window_keeps_its_views_open_and_comes_back_as_it_was(
     assert_eq!(active, Some("nets-left-open"));
 }
 
+/// Asked over B, the card would have its reader approve what a view of A does.
+#[gpui_kit::test]
+fn a_card_of_a_network_left_in_its_window_waits_until_it_comes_back(cx: &mut TestAppContext) {
+    use crate::runtime::consent;
+    let left = left_in_place("nets-left-asks", cx);
+    let askers = [("nets-left-asks", left.pane), (LEFT_SIDEBAR, left.slotted)];
+    let _told = askers.map(|(program, instance)| {
+        consent::queue(program, instance, Default::default()).expect("queued")
+    });
+    let waits = || -> Vec<u64> {
+        let askers = consent::askers().into_iter();
+        askers.map(|asker| asker.ask).collect()
+    };
+    let asked = waits();
+    let shown = |cx: &TestAppContext| {
+        (left.app.windows).read_with(cx, |windows, cx| {
+            let own = windows.own(left.console).expect("the console");
+            own.overlays.read(cx).asking()
+        })
+    };
+    (left.app.windows).update(cx, |windows, cx| windows.sync_consent(cx));
+    cx.run_until_parked();
+    assert_eq!(shown(cx), None, "a view of A asks over B");
+    assert_eq!(waits(), asked, "refused for no one having seen it");
+
+    back_to_a(&left, cx);
+    assert_eq!(shown(cx), Some(asked[0]), "A came back and does not ask");
+    to_b(&left.app, left.console, cx);
+    assert_eq!(shown(cx), None, "the card stayed as the console left A");
+    assert_eq!(waits(), asked, "leaving A answered it");
+}
+
 /// A call in a pane goes on and a message half written stays, since neither view is closed.
 #[gpui_kit::test]
 fn another_networks_notice_leaves_the_views_of_the_one_in_front_open(cx: &mut TestAppContext) {

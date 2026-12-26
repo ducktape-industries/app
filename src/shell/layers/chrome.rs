@@ -161,12 +161,15 @@ pub(in crate::shell) struct Chrome {
     rail_scroll: ScrollHandle,
     sidebar_held: Option<(f32, f32)>,
     slot_seat: Option<(u64, Observed<Seat>)>,
+    /// On the way to whatever in the slot has the keys (`slot_met`).
+    slot_keys: FocusHandle,
+    slot_has_the_keys: bool,
     ages: Option<Task<()>>,
     bell_rows: Option<bell::BellRows>,
     stepped_out: Option<SteppedOut>,
     was_away: bool,
     reached_again: Option<rt::time::Instant>,
-    _subscriptions: [Subscription; 6],
+    _subscriptions: [Subscription; 8],
 }
 
 impl Chrome {
@@ -185,6 +188,7 @@ impl Chrome {
             app.prefs.clone(),
         );
         let (stop, menu) = (cx.focus_handle().tab_stop(true), cx.focus_handle());
+        let slot_keys = cx.focus_handle();
         let subscriptions = [
             cx.on_blur(&stop, window, |this, _, cx| {
                 if this.rail_cursor.take().is_some() {
@@ -194,9 +198,14 @@ impl Chrome {
             cx.on_focus_out(&menu, window, |this, _, window, cx| {
                 this.keys_left(window, cx)
             }),
+            cx.on_focus_in(&slot_keys, window, |this, _, cx| this.slot_met(true, cx)),
+            cx.on_focus_out(&slot_keys, window, |this, _, _, cx| {
+                this.slot_met(false, cx)
+            }),
             cx.observe_in(&own.overlays, window, |this, overlays, window, cx| {
                 let open = *overlays.read(cx).get();
                 this.bell_follows(&open, window, cx);
+                this.slot_keys_follow(cx);
             }),
             cx.subscribe_in(
                 &notifications,
@@ -245,6 +254,8 @@ impl Chrome {
             rail_scroll: ScrollHandle::default(),
             sidebar_held: None,
             slot_seat: None,
+            slot_keys,
+            slot_has_the_keys: false,
             ages: None,
             bell_rows: None,
             stepped_out: None,

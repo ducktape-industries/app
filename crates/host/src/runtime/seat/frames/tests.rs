@@ -135,6 +135,25 @@ fn a_frame_keeps_its_seat_by_path_routes_within_its_view_and_reseats_for_another
 }
 
 #[gpui_kit::test]
+fn a_seat_knows_its_own_view_and_the_ones_framed_in_it(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
+    cx.update(gpui_kit::init);
+    let parent = cx.new(|cx| Seat::on(network.clone(), "frames-knows", instance(), cx));
+    parent.update(cx, |seat, _| seat.set_opener(opener()));
+    reconcile(&parent, &[("a", "test:frames-known")], cx);
+    let framed = seated(&shown(&parent, cx), &at("a"));
+    let seats = |instance: u64, cx: &TestAppContext| {
+        parent.read_with(cx, |seat, cx| seat.seats_the_view(instance, cx))
+    };
+    let its_own = parent.read_with(cx, |seat, _| seat.instance());
+    let framed = framed.read_with(cx, |seat, _| seat.instance());
+    assert!(seats(its_own, cx) & seats(framed, cx));
+    assert!(!seats(instance(), cx), "a view that stands elsewhere");
+    reconcile(&parent, &[], cx);
+    assert!(!seats(framed, cx), "a view no longer framed in it");
+}
+
+#[gpui_kit::test]
 fn a_link_no_view_opens_and_a_frame_past_the_deepest_are_cards(cx: &mut TestAppContext) {
     let network = crate::runtime::Network::new();
     cx.update(gpui_kit::init);

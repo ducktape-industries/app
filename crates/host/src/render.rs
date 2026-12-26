@@ -66,6 +66,7 @@ mod inputs;
 mod inspect;
 mod interactivity;
 mod keys;
+pub use keys::on_the_way;
 mod layout;
 mod measure;
 mod moving;

@@ -312,7 +312,9 @@ newest Linux archive of each channel.
   only under the key it was left under, and stands on the device until it went: where the app crashed,
   was killed or quit before it did, the next run says it as it reaches the network with that key; `crates/host/src/runtime/kernel/node/outbox/farewell.rs`),
   `op.submit` itself asking
-  the person first in two cases (`runtime/consent.rs`): the program it goes to says the op takes
+  the person first in two cases (`runtime/consent.rs`), on a card in the window the asking view
+  stands in, whichever is in front (`Windows::sync_consent`):
+  the program it goes to says the op takes
   something away (its `ducktape.warning` section, whose words the card shows; an identity that
   ships none is asked about before each of its ops), or a view whose
   program is bound to no role writes to a role's (but not for identity's ops on that view's own device

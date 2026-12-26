@@ -74,14 +74,8 @@ pub(super) type AskPerson = Arc<dyn Fn(Both<Card>) -> BoxFuture<'static, bool> +
 
 fn through_consent() -> AskPerson {
     Arc::new(|words| {
-        let told = consent::queue_outside(words);
-        async move {
-            match told {
-                Some(mut told) => told.answer().await == Some(true),
-                None => false,
-            }
-        }
-        .boxed()
+        let mut told = consent::queue_outside(words);
+        async move { told.answer().await == Some(true) }.boxed()
     })
 }
 

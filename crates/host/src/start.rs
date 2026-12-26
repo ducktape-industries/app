@@ -21,9 +21,9 @@ pub struct Host {
     /// The [`Signal`]s the host hands on.
     pub signals: async_channel::Receiver<Signal>,
     /// One item each time the consent queue moved (an ask queued, or its
-    /// request let go of it): the shell shows `consent::front()` and
-    /// answers it with `consent::answer`, or refuses every ask
-    /// (`consent::refuse_all`) when it has nowhere to show one.
+    /// request let go of it): the shell shows what waits (`consent::front`,
+    /// `consent::askers`) and answers it with `consent::answer`, or refuses
+    /// what it has nowhere to show (`consent::refuse_all`).
     pub consent: UnboundedReceiver<()>,
 }
 

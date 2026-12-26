@@ -23,7 +23,8 @@
 //! The ask waits here, as a notice waits in `notify::center`: the
 //! request's `op.submit` task queues an [`Ask`] once its words are whole
 //! (the target's description read), parks on its answer, and wakes the
-//! shell ([`changes_channel`]), which shows the front of the queue in its
+//! shell ([`changes_channel`]). A shell of one screen shows the front of the queue; one of several
+//! windows shows each ask where its view stands ([`askers`]), a window's oldest first, in its
 //! dialog (`shell/layers/overlays/consent.rs`; under touch, a sheet), answering
 //! [`answer`] with the person's Approve or Cancel. Cancel, the dialog
 //! closed any other way, or a window to ask in missing, refuses the view
@@ -95,7 +96,8 @@ pub(super) fn moved() {
 pub struct Ask {
     pub id: u64,
     pub program: &'static str,
-    pub instance: u64,
+    /// The view that asks; none for a request from outside the app.
+    pub view: Option<u64>,
     pub words: Both<Card>,
     signs: bool,
     tell: tokio::sync::oneshot::Sender<bool>,
@@ -116,7 +118,7 @@ impl Queue {
     }
 }
 
-/// The asks waiting for the person, oldest first; the shell shows the front.
+/// The asks waiting for the person, oldest first.
 /// One queue for the process, as there is one person. On the test services
 /// (`contract::testing`), one per test thread: the tests share the process,
 /// and a card one test asks for would open in another test's window as its
@@ -171,19 +173,37 @@ pub fn front() -> Option<(u64, Both<Card>)> {
     lock().front().map(|ask| (ask.id, ask.words.clone()))
 }
 
-pub fn front_asker() -> Option<(u64, u64)> {
-    lock().front().map(|ask| (ask.id, ask.instance))
+/// An ask that waits, and the view it waits for ([`Ask::view`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Asker {
+    pub ask: u64,
+    pub view: Option<u64>,
+}
+
+/// Every ask that waits, oldest first.
+pub fn askers() -> Vec<Asker> {
+    let asker = |ask: &Ask| Asker {
+        ask: ask.id,
+        view: ask.view,
+    };
+    lock().iter().map(asker).collect()
+}
+
+/// What ask `id` says, while it waits.
+pub fn words_of(id: u64) -> Option<Both<Card>> {
+    (lock().iter())
+        .find(|ask| ask.id == id)
+        .map(|ask| ask.words.clone())
 }
 
 /// The person's answer to ask `id`: Approve (`true`) lets the op's task go
-/// on to sign, anything else refuses it. An id that is not the front's is
+/// on to sign, anything else refuses it. An id nothing waits under is
 /// one already answered, and nothing happens. Answers whether another
-/// ask waits behind it.
+/// ask waits.
 pub fn answer(id: u64, yes: bool) -> bool {
     let mut waiting = lock();
-    if waiting.front().is_some_and(|ask| ask.id == id)
-        && let Some(ask) = waiting.pop_front()
-    {
+    let at = waiting.iter().position(|ask| ask.id == id);
+    if let Some(ask) = at.and_then(|at| waiting.remove(at)) {
         let _ = ask.tell.send(yes);
     }
     !waiting.is_empty()
@@ -224,12 +244,13 @@ pub(super) fn queue_in(
     words: Both<Card>,
 ) -> Option<Told> {
     let asks = lock_in(waiting);
+    let view = Some(instance);
     let one_waits =
-        (asks.iter()).any(|ask| ask.signs && ask.program == program && ask.instance == instance);
+        (asks.iter()).any(|ask| ask.signs && ask.program == program && ask.view == view);
     if one_waits {
         return None;
     }
-    Some(last_in(waiting, asks, true, program, instance, words))
+    Some(last_in(waiting, asks, true, program, view, words))
 }
 
 /// The card of a device, behind every ask that waits.
@@ -239,7 +260,8 @@ pub(super) fn queue_device_in(
     instance: u64,
     words: Both<Card>,
 ) -> Told {
-    last_in(waiting, lock_in(waiting), false, program, instance, words)
+    let view = Some(instance);
+    last_in(waiting, lock_in(waiting), false, program, view, words)
 }
 
 fn last_in(
@@ -247,7 +269,7 @@ fn last_in(
     mut asks: std::sync::MutexGuard<'static, VecDeque<Ask>>,
     signs: bool,
     program: &'static str,
-    instance: u64,
+    view: Option<u64>,
     words: Both<Card>,
 ) -> Told {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -255,7 +277,7 @@ fn last_in(
     asks.push_back(Ask {
         id: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         program,
-        instance,
+        view,
         words,
         signs,
         tell,
@@ -264,10 +286,10 @@ fn last_in(
     Told(told)
 }
 
-pub fn queue_outside(words: Both<Card>) -> Option<Told> {
-    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-    let instance = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let told = queue_in(waiting(), "gateway", instance, words);
+/// The card of a request from outside the app, behind every ask that waits.
+pub fn queue_outside(words: Both<Card>) -> Told {
+    let waiting = waiting();
+    let told = last_in(waiting, lock_in(waiting), true, "gateway", None, words);
     moved();
     told
 }

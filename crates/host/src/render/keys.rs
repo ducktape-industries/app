@@ -153,6 +153,17 @@ impl ViewTree {
     }
 }
 
+/// `element` with `way` on the way to whatever in it has the keys: `on_focus_in` and `on_focus_out` of
+/// `way` tell when they come into it and leave, and no press, Tab or reader gives them to `way` itself.
+pub fn on_the_way(way: FocusHandle, element: AnyElement) -> AnyElement {
+    Met {
+        element,
+        way: Some(way),
+        is_passed: false,
+    }
+    .into_any_element()
+}
+
 /// `element` as the keys meet it: a place on the way to what has them, which no press gives them to
 /// (`way`), or a row whose stops Tab passes, each a place Tab still goes on from (`is_passed`).
 pub(super) struct Met {

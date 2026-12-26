@@ -377,6 +377,10 @@ impl Frames {
         })
     }
 
+    pub(super) fn seat_the_view(&self, instance: u64, cx: &App) -> bool {
+        (self.seated.values()).any(|frame| frame.seat.read(cx).seats_the_view(instance, cx))
+    }
+
     pub(super) fn are_in_a_call(&self, cx: &App) -> bool {
         (self.seated.values()).any(|frame| frame.seat.read(cx).is_in_a_call(cx))
     }

@@ -237,9 +237,9 @@ pub struct Seat {
     pub(super) revision: u64,
     props: Option<Props>,
     key: Option<Vec<u8>>,
-    /// Whether a view here may move the keys: its pane in front, nothing
-    /// open over the desk, no keyboard hold (`PaneLayer` says; `false`
-    /// until it has). The web's rule: a background document takes no focus.
+    /// Whether a view here may move the keys, as the layer that draws the seat says (`false` until
+    /// it has): a pane's in front (`PaneLayer`), the sidebar's while they are in it (`Chrome`), both
+    /// with nothing open over the desk. The web's rule: a background document takes no focus.
     /// Every focus-moving widget command is judged by it as it runs, and
     /// the tree mirrors it for a dialog's auto-focus (`keys_grant`).
     keys_free: bool,
@@ -400,6 +400,11 @@ impl Seat {
     /// Its pane's layout instance (its perf key).
     pub fn instance(&self) -> u64 {
         self.instance
+    }
+
+    /// Whether the view seated as `instance` is this seat's, or one framed in it.
+    pub fn seats_the_view(&self, instance: u64, cx: &App) -> bool {
+        self.instance == instance || self.frames.seat_the_view(instance, cx)
     }
 
     /// The id around the view's tree, `view/<program>`: the AX test door
@@ -934,9 +939,9 @@ impl Seat {
         }
     }
 
-    /// `PaneLayer` says whether a view here may move the keys (see
-    /// `keys_free`); the tree hears it too, and draws only where a dialog
-    /// of it takes them.
+    /// The layer that draws the seat says whether a view here may move the
+    /// keys (see `keys_free`); the tree hears it too, and draws only where a
+    /// dialog of it takes them.
     pub fn set_keys_free(&mut self, keys_free: bool, cx: &mut Context<Self>) {
         self.keys_free = keys_free;
         self.frames.set_keys_free(keys_free, cx);

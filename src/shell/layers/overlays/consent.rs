@@ -1,5 +1,5 @@
-//! A view's op waiting on the person's yes (`runtime::consent`): the
-//! front of the queue, in a dialog, or under touch in a sheet.
+//! A view's op waiting on the person's yes (`runtime::consent`): the ask
+//! this window shows (`Windows::sync_consent`), in a dialog, or under touch in a sheet.
 
 use super::super::super::ink::*;
 use super::{OverlayLayer, dialog_fit, scrim};
@@ -22,16 +22,15 @@ impl OverlayLayer {
     pub(super) fn consent(&self, ask: u64, window: &Window, cx: &App) -> AnyElement {
         let t = ducktape_host::locale::Tongue::of(cx);
         let dark = self.dark(cx);
-        let Some((_, words)) = consent::front().filter(|(front, _)| *front == ask) else {
+        let Some(words) = consent::words_of(ask) else {
             return div().into_any_element();
         };
         let words = words.of(t).clone();
         let title = words.head.clone();
-        let overlays = self.overlays.clone();
+        let windows = self.app.windows.clone();
         let answer = move |yes: bool, cx: &mut App| {
             consent::answer(ask, yes);
-            let front = consent::front_asker();
-            overlays.update(cx, |overlays, cx| overlays.follow_consent(front, cx));
+            windows.update(cx, |windows, cx| windows.sync_consent(cx));
         };
         let approved = {
             let answer = answer.clone();

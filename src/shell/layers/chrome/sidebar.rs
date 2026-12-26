@@ -191,6 +191,23 @@ impl Chrome {
             return;
         }
         self.slot_seat = seated.map(|(instance, seat)| (instance, Observed::new(&seat, cx)));
+        self.slot_keys_follow(cx);
+    }
+
+    /// The person's keys came into the slot, or left it.
+    pub(super) fn slot_met(&mut self, has_the_keys: bool, cx: &mut Context<Self>) {
+        self.slot_has_the_keys = has_the_keys;
+        self.slot_keys_follow(cx);
+    }
+
+    /// The slot's view moves the keys only while they are in it (`Seat::keys_free`), as a page does:
+    /// asked from anywhere else, it would take them out of what the person writes in a pane.
+    pub(super) fn slot_keys_follow(&self, cx: &mut Context<Self>) {
+        let is_uncovered = self.overlays.read(cx).get().is_none();
+        let keys_free = self.slot_has_the_keys && is_uncovered;
+        if let Some((_, seat)) = &self.slot_seat {
+            (seat.entity()).update(cx, |seat, cx| seat.set_keys_free(keys_free, cx));
+        }
     }
 
     fn slot(
@@ -227,7 +244,10 @@ impl Chrome {
         )
         .absolute()
         .size_full();
-        let drawn = seat.map(|seat| super::super::panes::seat_element(&seat, cx));
+        let drawn = seat.map(|seat| {
+            let drawn = super::super::panes::seat_element(&seat, cx);
+            ducktape_host::render::on_the_way(self.slot_keys.clone(), drawn)
+        });
         column.child(measure).children(drawn)
     }
 
