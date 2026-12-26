@@ -209,7 +209,7 @@ fn two_windows_of_one_program_are_told_apart_by_what_each_shows(cx: &mut TestApp
     let windows = [("chat", Some("general")), ("chat", Some("random"))];
     let mut seed = sidebar::sidebar(&["chat"], &windows);
     let desk = seed.layout.as_mut().expect("the desk it opens with");
-    desk.split_to(crate::ui::layout::Side::Right);
+    desk.carry(crate::ui::layout::Side::Right, None);
     let (_, mut native) = open(seed, cx);
     let nodes = told(&mut native);
     let mut closes: Vec<_> = nodes

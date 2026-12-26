@@ -138,7 +138,7 @@ fn a_restart_opens_the_windows_it_quit_with(cx_a: &mut TestAppContext, cx_b: &mu
         desk.resize(DESK, cx);
         desk.seed("chat", cx);
         desk.another("calendar", cx);
-        desk.split_to(Side::Right, cx);
+        desk.carry(Side::Right, cx);
         desk.move_line(0, 700., cx);
         desk.another("files", cx);
     });

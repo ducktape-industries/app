@@ -1423,7 +1423,7 @@ fn a_views_deferred_draw_takes_no_click_outside_its_pane(cx: &mut TestAppContext
     pane(&view, PaneMessage::Another(NEIGHBOUR.into()), &mut native);
     pane(
         &view,
-        PaneMessage::Side(crate::ui::layout::Side::Right),
+        PaneMessage::Carry(crate::ui::layout::Side::Right),
         &mut native,
     );
     for _ in 0..4 {
@@ -1540,7 +1540,7 @@ fn side_by_side(
     pane(&view, PaneMessage::Another(right.into()), &mut native);
     pane(
         &view,
-        PaneMessage::Side(crate::ui::layout::Side::Right),
+        PaneMessage::Carry(crate::ui::layout::Side::Right),
         &mut native,
     );
     for _ in 0..4 {

@@ -7,6 +7,7 @@ use super::{Picked, RowNetwork, Slice, Spot, SpotRow};
 use crate::backend::SpotlightRecent;
 use crate::runtime::acts::Offered;
 use crate::runtime::{RailRow, Ships};
+use crate::shell::help::carried_to;
 use crate::ui::layout::{Layout, Side};
 use ::words::Fit;
 use ducktape_host::backend::quickchat::AskableAgent;
@@ -461,17 +462,14 @@ pub(crate) fn listed(
                 false => t.says("Show only this window", "이 창만 보기"),
                 true => t.says("Show the split again", "나눠 보기로 돌아가기"),
             };
-            (title, Spot::Alone(alone))
-        });
-        let sides = [
-            (t.says("Split left", "왼쪽으로 나누기"), Side::Left),
-            (t.says("Split right", "오른쪽으로 나누기"), Side::Right),
-            (t.says("Split up", "위로 나누기"), Side::Top),
-            (t.says("Split down", "아래로 나누기"), Side::Bottom),
-        ];
-        let sides = sides.map(|(title, side)| (title, Spot::Side(side)));
-        for (title, spot) in alone.into_iter().chain(sides) {
             let meta = t.says("this desk", "이 데스크");
+            (title, meta, Spot::Alone(alone))
+        });
+        let sides = Side::EVERY.map(|side| {
+            let meta = t.says("split this desk", "이 데스크 나누기");
+            (carried_to(side).said(t), meta, Spot::Side(side))
+        });
+        for (title, meta, spot) in alone.into_iter().chain(sides) {
             rows.push(row(COMMAND.into(), title, meta, spot, None));
         }
     }
@@ -1036,7 +1034,7 @@ mod tests {
         );
         assert_eq!(count("Account"), 0, "the console's own menu holds it");
         assert_eq!(
-            count("Show only this window") + count("Split right") + count("Keep on top"),
+            count("Show only this window") + count("Move this window right") + count("Keep on top"),
             0,
             "no window in front"
         );

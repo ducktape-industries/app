@@ -17,7 +17,18 @@ pub(crate) enum Axis {
     Down,
 }
 
+impl Axis {
+    fn other(self) -> Axis {
+        match self {
+            Axis::Across => Axis::Down,
+            Axis::Down => Axis::Across,
+        }
+    }
+}
+
 impl Side {
+    pub(crate) const EVERY: [Side; 4] = [Side::Left, Side::Right, Side::Top, Side::Bottom];
+
     pub(crate) fn axis(self) -> Axis {
         match self {
             Side::Left | Side::Right => Axis::Across,
@@ -34,7 +45,7 @@ impl Side {
         }
     }
 
-    fn leads(self) -> bool {
+    pub(super) fn leads(self) -> bool {
         matches!(self, Side::Left | Side::Top)
     }
 }
@@ -142,11 +153,28 @@ impl Frame {
         }
     }
 
-    fn start(&self, axis: Axis) -> f32 {
+    pub(super) fn start(&self, axis: Axis) -> f32 {
         match axis {
             Axis::Across => self.x,
             Axis::Down => self.y,
         }
+    }
+
+    fn end(&self, axis: Axis) -> f32 {
+        self.start(axis) + self.long(axis)
+    }
+
+    /// `other` stands against that side of it, only the line between them.
+    pub(super) fn meets(&self, side: Side, other: &Frame) -> bool {
+        let (axis, along) = (side.axis(), side.axis().other());
+        let (before, after) = match side.leads() {
+            true => (other, self),
+            false => (self, other),
+        };
+        let apart = (after.start(axis) - before.end(axis)).abs();
+        let shared =
+            self.end(along).min(other.end(along)) - self.start(along).max(other.start(along));
+        (apart < 2. * LINE) & (shared > 0.)
     }
 
     fn part(&self, axis: Axis, from: f32, to: f32) -> Frame {
@@ -423,6 +451,30 @@ impl Split {
         own.chain(inside).collect()
     }
 
+    fn line_count(&self) -> usize {
+        match self {
+            Split::Place(_) => 0,
+            Split::Shared(_, parts) => {
+                let inside = parts.iter().map(|(_, part)| part.line_count());
+                parts.len() - 1 + inside.sum::<usize>()
+            }
+        }
+    }
+
+    /// The line of the place `instance` stands in that moves along `axis`, by its place in `lines`: the one
+    /// after it, or the one before it where it is the last of its row.
+    pub(crate) fn line_of(&self, instance: u64, axis: Axis) -> Option<usize> {
+        let Split::Shared(along, parts) = self else {
+            return None;
+        };
+        let own = parts.len() - 1;
+        let at = (parts.iter()).position(|(_, part)| part.place(instance).is_some())?;
+        let before = parts[..at].iter().map(|(_, part)| part.line_count());
+        let inside = parts[at].1.line_of(instance, axis);
+        let inside = inside.map(|line| own + before.sum::<usize>() + line);
+        inside.or_else(|| (*along == axis).then(|| at.min(own - 1)))
+    }
+
     fn at_line(&mut self, within: Frame, line: &mut usize, widths: Widths) -> Option<AtLine<'_>> {
         let Split::Shared(axis, parts) = self else {
             return None;
@@ -556,16 +608,6 @@ impl Split {
         }
     }
 
-    /// The whole place `instance` stands in, out of it.
-    pub(crate) fn take_place(&mut self, instance: u64) -> Place {
-        let Some(place) = self.place_mut(instance) else {
-            return Place::default();
-        };
-        let place = std::mem::take(place);
-        *self = std::mem::take(self).without_empty().unwrap_or_default();
-        place
-    }
-
     fn without_empty(self) -> Option<Split> {
         let (axis, parts) = match self {
             Split::Place(place) => {
@@ -585,9 +627,25 @@ impl Split {
         Split::shared(axis, left)
     }
 
-    /// `place` at the desk's `side`, as large as each of the parts it stands among.
-    pub(crate) fn at_the_edge(&mut self, side: Side, place: Place) {
-        let new = Split::Place(place);
+    /// All of that side of the desk is the place `instance` stands in.
+    pub(crate) fn is_at_the_edge(&self, side: Side, instance: u64) -> bool {
+        let Split::Shared(axis, parts) = self else {
+            return false;
+        };
+        let edge = match side.leads() {
+            true => parts.first(),
+            false => parts.last(),
+        };
+        let place = edge.and_then(|(_, part)| match part {
+            Split::Place(place) => Some(place),
+            Split::Shared(..) => None,
+        });
+        place.is_some_and(|place| place.holds(instance)) & (*axis == side.axis())
+    }
+
+    /// `instance` in a place of its own at the desk's `side`, as large as each of the parts it stands among.
+    pub(crate) fn at_the_edge(&mut self, side: Side, instance: u64) {
+        let new = Split::one(instance);
         let rest = std::mem::take(self);
         let axis = side.axis();
         let mut parts = match rest {

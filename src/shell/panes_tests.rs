@@ -137,7 +137,7 @@ fn choose_front(row: &str, view: &Entity<WindowRoot>, native: &mut VisualTestCon
 /// Two windows side by side, the second on the right with the keys.
 fn side_by_side(view: &Entity<WindowRoot>, native: &mut VisualTestContext) {
     choose_front("another", view, native);
-    pane(view, PaneMessage::Side(layout::Side::Right), native);
+    pane(view, PaneMessage::Carry(layout::Side::Right), native);
     settle(native);
     let layout = native.update(|_, cx| view.read(cx).layout(cx));
     assert_eq!((layout.shown(), layout.focused()), (vec![0, 1], 1));
@@ -604,6 +604,33 @@ fn desk_keys_act_on_windows_only_with_no_overlay_open(cx: &mut TestAppContext) {
         native.windows().is_empty(),
         "⌘W on the empty desk closes the app's window"
     );
+}
+
+/// From the text field an empty window opens on, as on any other window.
+#[gpui_kit::test]
+fn the_keys_carry_a_window_to_a_side_go_from_it_and_back_and_size_it(cx: &mut TestAppContext) {
+    use crate::shell::keys::Toward;
+    use layout::Side;
+    let (_, _, view, mut native) = console(cx);
+    key(&mut native, "secondary-n");
+    settle(&mut native);
+    let mut pressed = |toward: Toward, side: Side| {
+        key(&mut native, toward.stroke(side));
+        settle(&mut native);
+        native.update(|_, cx| view.read(cx).layout(cx))
+    };
+    let split = pressed(Toward::Carry, Side::Right);
+    assert_eq!((split.shown(), split.focused()), (vec![0, 1], 1));
+    assert_eq!(pressed(Toward::Go, Side::Left).focused(), 0);
+    assert_eq!(pressed(Toward::Go, Side::Left).focused(), 0);
+    assert_eq!(pressed(Toward::Go, Side::Right).focused(), 1);
+    let sized = pressed(Toward::Size, Side::Left);
+    let line = |layout: &layout::Layout| layout.lines()[0].at.x;
+    assert!(line(&sized) < line(&split));
+    let sized = pressed(Toward::Size, Side::Right);
+    assert_eq!(line(&sized), line(&split));
+    let joined = pressed(Toward::Carry, Side::Left);
+    assert_eq!((joined.shown(), joined.focused()), (vec![1], 1));
 }
 
 fn presses_side_button(toward: gpui_kit::NavigationDirection, native: &mut VisualTestContext) {
@@ -1169,7 +1196,7 @@ fn help_opens_in_a_window_the_app_draws(cx: &mut TestAppContext) {
 
 /// The window with the keys on the right of the desk, as narrow as it goes.
 fn narrowed(view: &Entity<WindowRoot>, native: &mut VisualTestContext) -> f32 {
-    pane(view, PaneMessage::Side(layout::Side::Right), native);
+    pane(view, PaneMessage::Carry(layout::Side::Right), native);
     native.update(|_, cx| {
         let desk = view.read(cx).desk.clone();
         desk.update(cx, |desk, cx| desk.move_line(0, f32::MAX, cx));
@@ -1246,7 +1273,7 @@ fn a_view_that_needs_more_than_its_half_has_it_as_it_comes(cx: &mut TestAppConte
     const PROGRAM: &str = "pane-wide-view";
     let (app, _, view, mut native) = console(cx);
     pane(&view, PaneMessage::Select(PROGRAM), &mut native);
-    pane(&view, PaneMessage::Side(layout::Side::Left), &mut native);
+    pane(&view, PaneMessage::Carry(layout::Side::Left), &mut native);
     settle(&mut native);
     let [x0, y0, x1, y1] = pane_box(&mut native, 0);
     assert!(x1 - x0 < 600, "half the desk is less than it needs");
@@ -2598,7 +2625,7 @@ fn a_views_link_into_its_own_program_reaches_its_own_window_only(cx: &mut TestAp
         .update(&mut native, |rail, cx| rail.read_off(roster, cx));
     pane(&view, PaneMessage::Select(PROGRAM), &mut native);
     pane(&view, PaneMessage::Another(PROGRAM.into()), &mut native);
-    let right = PaneMessage::Side(layout::Side::Right);
+    let right = PaneMessage::Carry(layout::Side::Right);
     pane(&view, right, &mut native);
     // the second window's seat holds a view too
     crate::runtime::seat_for_test(&app.net.network, PROGRAM, 400);
@@ -2660,7 +2687,7 @@ fn each_window_takes_the_title_its_own_view_gave(cx: &mut TestAppContext) {
     crate::runtime::seat_for_test(&app.net.network, PROGRAM, 400);
     pane(&view, PaneMessage::Select(PROGRAM), &mut native);
     pane(&view, PaneMessage::Another(PROGRAM.into()), &mut native);
-    let right = PaneMessage::Side(layout::Side::Right);
+    let right = PaneMessage::Carry(layout::Side::Right);
     pane(&view, right, &mut native);
     // the second window's seat holds a view too
     crate::runtime::seat_for_test(&app.net.network, PROGRAM, 400);
@@ -3376,7 +3403,7 @@ fn a_pane_wake_re_renders_its_tree_and_not_the_siblings(cx: &mut TestAppContext)
     crate::runtime::seat_drawing_for_test(&app.net.network, SECOND, 400, line("second"));
     pane(&view, PaneMessage::Select(FIRST), &mut native);
     pane(&view, PaneMessage::Another(SECOND.into()), &mut native);
-    pane(&view, PaneMessage::Side(layout::Side::Right), &mut native);
+    pane(&view, PaneMessage::Carry(layout::Side::Right), &mut native);
     for _ in 0..8 {
         frame(&mut native);
     }
@@ -3422,7 +3449,7 @@ fn a_switch_between_panes_or_windows_renders_no_view_tree(cx: &mut TestAppContex
     }
     let (_, out, _) = pop_out(&app, key, &view, &mut native);
     pane(&view, PaneMessage::Focus(2), &mut native);
-    pane(&view, PaneMessage::Side(layout::Side::Right), &mut native);
+    pane(&view, PaneMessage::Carry(layout::Side::Right), &mut native);
     let mut windows = [VisualTestContext::from_window(out, &native), native];
     let settled = |windows: &mut [VisualTestContext; 2]| {
         for _ in 0..8 {
@@ -3523,7 +3550,7 @@ fn a_picture_put_back_lies_still_as_a_window_opens_and_closes_beside_its_own(
     crate::runtime::seat_drawn_once_for_test(&app.net.network, ROOM, 400, pictured(false));
     pane(&view, PaneMessage::Select(FRONT), &mut native);
     pane(&view, PaneMessage::Another(ROOM.into()), &mut native);
-    pane(&view, PaneMessage::Side(layout::Side::Right), &mut native);
+    pane(&view, PaneMessage::Carry(layout::Side::Right), &mut native);
     pane(&view, PaneMessage::Focus(0), &mut native);
     let passes = |count: usize, native: &mut VisualTestContext| {
         for _ in 0..count {
@@ -3701,7 +3728,7 @@ fn a_pane_is_hidden_under_another_beside_one_alone_and_in_a_hidden_window(cx: &m
     };
     assert!(!hidden(FRONT, &mut native));
     assert!(hidden(BACK, &mut native), "under it");
-    let right = PaneMessage::Side(layout::Side::Right);
+    let right = PaneMessage::Carry(layout::Side::Right);
     for (message, back_is_hidden) in [
         (right, false),
         (PaneMessage::Alone(1), true),
@@ -3743,7 +3770,7 @@ fn a_pane_under_another_is_told_nobody_sees_it_and_beside_it_that_they_do(cx: &m
         })
     };
     assert_eq!(drawn_and_seen(&mut native), [(false, false), (true, true)]);
-    let right = PaneMessage::Side(layout::Side::Right);
+    let right = PaneMessage::Carry(layout::Side::Right);
     pane(&view, right, &mut native);
     native.run_until_parked();
     assert_eq!(drawn_and_seen(&mut native), [(true, true); 2], "beside it");
@@ -3847,7 +3874,7 @@ fn a_copied_link_stays_marked_as_a_window_opens_and_closes_before_its_own(cx: &m
         native.update(|window, _| window.drawn_as("done-for-a-moment").count())
     };
     pane(&view, PaneMessage::Another(LINKED.into()), &mut native);
-    pane(&view, PaneMessage::Side(layout::Side::Right), &mut native);
+    pane(&view, PaneMessage::Carry(layout::Side::Right), &mut native);
     assert_eq!(marked(&mut native), 0);
     native.update(|window, cx| press("pane/1/more", window, cx));
     native.update(|window, cx| press("pane/1/copy-link", window, cx));

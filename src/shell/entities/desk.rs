@@ -94,6 +94,9 @@ impl std::ops::DerefMut for Desk {
     }
 }
 
+/// How far one press of the keys that size a pane takes its line.
+const SIZED_BY_A_KEY: f32 = 32.;
+
 /// The pane with the keys and the place it is in: what the visits go by.
 #[derive(PartialEq)]
 struct Standing {
@@ -350,8 +353,36 @@ impl Desk {
         }
     }
 
-    pub(crate) fn split_to(&mut self, side: Side, cx: &mut Context<Self>) {
-        self.moved(|layout| layout.split_to(side), cx);
+    pub(crate) fn go_to_nth(&mut self, nth: usize, cx: &mut Context<Self>) {
+        self.moved(|layout| _ = layout.go_to_nth(nth), cx);
+    }
+
+    /// What stands on that side of the pane with the keys: of several, the one the person was in last.
+    fn on_that_side(&self, side: Side) -> Option<u64> {
+        let there = self.get().beside_the_front(side);
+        let mut visited = self.history.seats().rev();
+        let last = visited.find(|seat| there.contains(seat));
+        last.or(there.first().copied())
+    }
+
+    pub(crate) fn go(&mut self, side: Side, cx: &mut Context<Self>) {
+        let there = self.on_that_side(side);
+        let index = there.and_then(|instance| self.get().index_of(instance));
+        if let Some(index) = index {
+            self.focus(index, cx);
+        }
+    }
+
+    /// While one pane covers the split, nothing is seen beside it.
+    pub(crate) fn carry(&mut self, side: Side, cx: &mut Context<Self>) {
+        let is_seen = self.get().shows_every_place();
+        let onto = self.on_that_side(side).filter(|_| is_seen);
+        self.moved(|layout| layout.carry(side, onto), cx);
+    }
+
+    pub(crate) fn size(&mut self, side: Side, cx: &mut Context<Self>) {
+        let _timed = timed();
+        self.edit(|layout| layout.size(side, SIZED_BY_A_KEY), cx);
     }
 
     pub(crate) fn move_line(&mut self, line: usize, at: f32, cx: &mut Context<Self>) {
@@ -451,7 +482,10 @@ impl Desk {
             PaneMessage::Turn { forward } => self.turn(forward, cx),
             PaneMessage::Tab(nth) => self.turn_to_nth(nth, cx),
             PaneMessage::Alone(index) => self.toggle_alone(index, cx),
-            PaneMessage::Side(side) => self.split_to(side, cx),
+            PaneMessage::Place(nth) => self.go_to_nth(nth, cx),
+            PaneMessage::Go(side) => self.go(side, cx),
+            PaneMessage::Carry(side) => self.carry(side, cx),
+            PaneMessage::Size(side) => self.size(side, cx),
             PaneMessage::Put(index, landing) => self.put(index, landing, cx),
             PaneMessage::Close(index) => _ = self.close(index, cx),
             PaneMessage::PopOut { .. } | PaneMessage::PopIn => {}

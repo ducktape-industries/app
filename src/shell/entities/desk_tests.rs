@@ -65,7 +65,7 @@ fn a_move_that_changes_nothing_notifies_nobody(cx: &mut TestAppContext) {
         desk.resize(DESK, cx);
     });
     assert_eq!(seen.get(), 0);
-    desk.update(cx, |desk, cx| desk.split_to(Side::Left, cx));
+    desk.update(cx, |desk, cx| desk.carry(Side::Left, cx));
     assert_ne!(seen.get(), 0);
 }
 
@@ -166,8 +166,64 @@ fn a_pane_split_off_goes_back_to_nothing_it_left_beneath(cx: &mut TestAppContext
     let desk = desk(cx);
     desk.update(cx, |desk, cx| desk.another("files", cx));
     assert!(leads_back(&desk, cx));
-    desk.update(cx, |desk, cx| desk.split_to(Side::Right, cx));
+    desk.update(cx, |desk, cx| desk.carry(Side::Right, cx));
     assert!(!leads_back(&desk, cx), "chat is beside it now");
+}
+
+/// chat on the left, files over task on the right, with the keys.
+fn shared(cx: &mut TestAppContext) -> Entity<Desk> {
+    let desk = desk(cx);
+    for (program, side) in [("files", Side::Right), ("task", Side::Bottom)] {
+        desk.update(cx, |desk, cx| desk.another(program, cx));
+        desk.update(cx, |desk, cx| desk.carry(side, cx));
+    }
+    assert_eq!(layout(&desk, cx).shown().len(), 3);
+    desk
+}
+
+fn in_front(desk: &Entity<Desk>, cx: &TestAppContext) -> &'static str {
+    layout(desk, cx).front_pane().unwrap().content.word()
+}
+
+#[gpui_kit::test]
+fn the_keys_go_to_a_side_and_back_to_the_pane_they_came_from(cx: &mut TestAppContext) {
+    let desk = shared(cx);
+    for (side, program) in [
+        (Side::Left, "chat"),
+        (Side::Right, "task"),
+        (Side::Right, "task"),
+        (Side::Top, "files"),
+        (Side::Left, "chat"),
+        (Side::Bottom, "chat"),
+        (Side::Right, "files"),
+    ] {
+        desk.update(cx, |desk, cx| desk.go(side, cx));
+        assert_eq!(in_front(&desk, cx), program, "{side:?}");
+    }
+}
+
+#[gpui_kit::test]
+fn with_one_pane_shown_alone_the_keys_go_through_the_split_and_carry_what_is_seen(
+    cx: &mut TestAppContext,
+) {
+    let desk = shared(cx);
+    let (task_at, _) = pane_of(&desk, "task", cx);
+    desk.update(cx, |desk, cx| desk.toggle_alone(task_at, cx));
+    desk.update(cx, |desk, cx| desk.go(Side::Top, cx));
+    let alone = layout(&desk, cx);
+    assert_eq!(
+        (in_front(&desk, cx), alone.shown().len(), alone.alone()),
+        ("files", 1, true)
+    );
+    desk.update(cx, |desk, cx| desk.carry(Side::Left, cx));
+    let beside = layout(&desk, cx);
+    let (files_at, _) = pane_of(&desk, "files", cx);
+    assert_eq!((beside.shown().len(), beside.alone()), (2, false));
+    assert_eq!(
+        beside.shown()[0],
+        files_at,
+        "not a tab of chat, which was not seen"
+    );
 }
 
 #[gpui_kit::test]

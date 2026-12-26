@@ -389,7 +389,7 @@ mod tests {
         for program in ["files", "task", "chat"] {
             layout.another(program);
         }
-        layout.split_to(crate::ui::layout::Side::Right);
+        layout.carry(crate::ui::layout::Side::Right, None);
         layout.move_line(0, 600.);
         let kept = serde_json::to_string(&KeptDesk::of(&layout)).unwrap();
         let back: KeptDesk = serde_json::from_str(&kept).unwrap();
@@ -435,7 +435,7 @@ mod tests {
         for program in ["files", "task", "chat"] {
             layout.another(program);
         }
-        layout.split_to(crate::ui::layout::Side::Right);
+        layout.carry(crate::ui::layout::Side::Right, None);
         let kept = serde_json::to_value(KeptDesk::of(&layout)).unwrap();
         assert_eq!(kept["filled"], false);
         assert_eq!(

@@ -196,7 +196,7 @@ pub(crate) fn run(app: &Entities, picked: Picked, cx: &mut App) {
         }
         (Spot::Side(side), _) => {
             if let Some(desk) = arranged(cx) {
-                desk.update(cx, |desk, cx| desk.split_to(side, cx));
+                desk.update(cx, |desk, cx| desk.carry(side, cx));
             }
         }
         (Spot::KeepOnTop(key), _) => {

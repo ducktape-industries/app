@@ -2,12 +2,24 @@
 //! windows and the sidebar, the bar or the window tops work, the account, and the keys,
 //! in the words of the layout this window is drawn in. A new account, or a founder
 //! once the team started, opens on it, greeted, in front; ⌘/, ⌘K's Help
-//! and the empty desk's Help bring it back.
+//! and the empty desk's Help bring it back, with the keys first.
 
+use super::keys::Toward;
 use super::layouts::DrawnLayout;
 use super::*;
 use crate::a11y::Control as _;
+use crate::ui::layout::Side;
 use ducktape_host::locale::{Both, Tongue, Words};
+
+/// What taking the window with the keys to that side is called wherever it is offered by name.
+pub(crate) const fn carried_to(side: Side) -> Both<&'static str> {
+    match side {
+        Side::Left => Both::new("Move this window left", "이 창을 왼쪽으로 옮기기"),
+        Side::Right => Both::new("Move this window right", "이 창을 오른쪽으로 옮기기"),
+        Side::Top => Both::new("Move this window up", "이 창을 위로 옮기기"),
+        Side::Bottom => Both::new("Move this window down", "이 창을 아래로 옮기기"),
+    }
+}
 
 const CHORDED: [(Both<&str>, &str); 5] = [
     (Both::new("New window", "새 창"), "N"),
@@ -18,10 +30,10 @@ const CHORDED: [(Both<&str>, &str); 5] = [
 ];
 
 pub(crate) fn chords(t: Tongue) -> Vec<(Words, String)> {
-    CHORDED
-        .iter()
-        .map(|(said, key)| (said.said(t), chord_label(key)))
-        .collect()
+    let named = CHORDED.iter();
+    let named = named.map(|(said, key)| (said.said(t), chord_label(key)));
+    let carried = Side::EVERY.map(|side| (carried_to(side).said(t), Toward::Carry.label(side)));
+    named.chain(carried).collect()
 }
 
 pub(super) fn help_view(
@@ -113,6 +125,7 @@ pub(super) fn help_view(
         )
     });
     let open: Vec<Words> = click.into_iter().chain(unfolds).chain(open).collect();
+    let [go, carry, size] = Toward::EVERY.map(Toward::labels);
     let windows = [
         t.says(
             format!(
@@ -155,14 +168,13 @@ pub(super) fn help_view(
         ),
         t.says(
             format!(
-                "{} splits the desk: the window you are in goes to its left, right, top or \
-                 bottom, and the rest stays beside it.",
-                side_label()
+                "{go} goes to the window on that side, and {carry} takes the one you are in one \
+                 step there: into the window it meets, as a tab, or where there is none, to a \
+                 place of its own."
             ),
             format!(
-                "{}은(는) 데스크를 나눕니다. 지금 창이 왼쪽, 오른쪽, 위, 아래로 가고 나머지는 \
-                 그 옆에 남습니다.",
-                side_label()
+                "{go}은(는) 그쪽에 있는 창으로 갑니다. {carry}은(는) 지금 창을 그쪽으로 한 걸음 \
+                 옮깁니다. 그쪽에 창이 있으면 그 창의 탭이 되고, 없으면 그쪽에 따로 놓입니다."
             ),
         ),
     ];
@@ -280,6 +292,39 @@ pub(super) fn help_view(
                 "순서로 탭 고르기, 탭이 없으면 자리 순서로 창 고르기",
             ),
         )),
+        super::keys::place_label().filter(|_| !headless).map(|label| {
+            (
+                Words::as_is(label),
+                t.says(
+                    "A window by its place, also from one with tabs",
+                    "순서로 창 고르기, 지금 창에 탭이 있어도",
+                ),
+            )
+        }),
+        (!headless).then(|| {
+            (
+                Words::as_is(go),
+                t.says("The window on that side", "그쪽에 있는 창으로 가기"),
+            )
+        }),
+        (!headless).then(|| {
+            (
+                Words::as_is(carry),
+                t.says(
+                    "Move this window that way: into the one there as a tab, or to a place of its own",
+                    "이 창을 그쪽으로 옮기기: 창이 있으면 그 창의 탭으로, 없으면 따로",
+                ),
+            )
+        }),
+        (!headless).then(|| {
+            (
+                Words::as_is(size),
+                t.says(
+                    "Move the line between two windows that way",
+                    "창 사이의 선을 그쪽으로 옮겨 크기 바꾸기",
+                ),
+            )
+        }),
         Some((
             Words::as_is(network_label()),
             t.says(
@@ -292,13 +337,6 @@ pub(super) fn help_view(
             t.says(
                 "Only this window, or the split again",
                 "이 창만 보기, 다시 나눠 보기",
-            ),
-        )),
-        Some((
-            Words::as_is(side_label()),
-            t.says(
-                "Split the desk, this window on that side",
-                "이 창을 그쪽에 두고 데스크 나누기",
             ),
         )),
         Some((
@@ -366,6 +404,13 @@ pub(super) fn help_view(
                     .child(words(SharedString::from(format!("keys/{n}")), what)),
             )
     });
+    let keys = keys.map(IntoElement::into_any_element);
+    let keys =
+        std::iter::once(section("keys", t.says("Keys", "키")).into_any_element()).chain(keys);
+    let (keys_first, keys_last) = match welcome {
+        true => (None, Some(keys)),
+        false => (Some(keys), None),
+    };
     let page = div().id("help").size_full().overflow_scroll();
     crate::a11y::scrolls(page, Role::Document, t.says("Help", "도움말"), ink.ink)
         .child(
@@ -381,6 +426,7 @@ pub(super) fn help_view(
                 .flex_col()
                 .child(h1("heading", heading, &ink))
                 .child(div().pt(px(12.)).child(lead("lead", lead_text, &ink)))
+                .children(keys_first.into_iter().flatten())
                 .child(section("open", t.says("Open a program", "프로그램 열기")))
                 .children(lines("open", open))
                 .child(section("windows", t.says("Windows", "창")))
@@ -389,8 +435,7 @@ pub(super) fn help_view(
                 .children(lines("bar", bar))
                 .child(section("account", t.says("Your account", "내 계정")))
                 .children(lines("account", account.into()))
-                .child(section("keys", t.says("Keys", "키")))
-                .children(keys),
+                .children(keys_last.into_iter().flatten()),
         )
         .into_any_element()
 }
@@ -414,13 +459,6 @@ fn spotlight_words(search: &str, asks: bool, t: Tongue) -> Words {
         ),
     );
     Words::as_is(format!("{finds} {sends}"))
-}
-
-fn side_label() -> String {
-    match super::keys::mac_labels() {
-        true => "⌘⇧←→↑↓".to_owned(),
-        false => "Ctrl Alt H L K J".to_owned(),
-    }
 }
 
 fn network_label() -> String {

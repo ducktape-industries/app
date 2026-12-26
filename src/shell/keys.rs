@@ -11,6 +11,12 @@
 //! (`overlay`). A bound key runs its action and reaches no key listener, so what wants Tab, which
 //! the kit's window root binds, or Escape answers an action in its own part of the window: a menu
 //! says `menu`, and Spotlight says `asks` while Tab switches it between Search and Ask.
+//!
+//! The nearest context wins, so a text field's own keys would take the same ones from the desk, and which
+//! those are differs by platform: every key of the desk is bound again in a field that stands there (`DESK`, `STEPS`).
+//! The keys that name a side of the desk are one family: what says the side is the same for all (`side_key`),
+//! and what is held with it says what they do there (`Toward`).
+//!
 //! A view's text field takes its claimed keys, and a focused
 //! view node the keys it consumes, at the keystroke interceptor, before any binding. An empty window's ↑↓ and Enter are its field's
 //! (`layers::EmptyPane` takes them), and Tab there moves focus. A desk window is a
@@ -135,40 +141,135 @@ pub(crate) struct FocusPane(pub(crate) usize);
 #[action(namespace = desk, no_json)]
 pub(crate) struct SwitchNetwork(pub(crate) usize);
 
+/// The keys to the place so many after the first, whatever tabs the one with them has.
 #[derive(Clone, Debug, PartialEq, Action)]
 #[action(namespace = desk, no_json)]
-pub(crate) struct PaneToSide(pub(crate) Side);
+pub(crate) struct FocusPlace(pub(crate) usize);
 
-pub(super) const SIDE_CMD: [(&str, Side); 4] = [
-    ("cmd-shift-left", Side::Left),
-    ("cmd-shift-right", Side::Right),
-    ("cmd-shift-up", Side::Top),
-    ("cmd-shift-down", Side::Bottom),
-];
+/// The keys to the pane on that side.
+#[derive(Clone, Debug, PartialEq, Action)]
+#[action(namespace = desk, no_json)]
+pub(crate) struct GoToSide(pub(crate) Side);
 
-pub(super) const SIDE_CTRL_ALT: [(&str, Side); 4] = [
-    ("ctrl-alt-h", Side::Left),
-    ("ctrl-alt-l", Side::Right),
-    ("ctrl-alt-k", Side::Top),
-    ("ctrl-alt-j", Side::Bottom),
-];
+/// The pane with the keys one step to that side.
+#[derive(Clone, Debug, PartialEq, Action)]
+#[action(namespace = desk, no_json)]
+pub(crate) struct CarryToSide(pub(crate) Side);
 
-pub(super) const SIDE_MAC_PAGE: [(&str, Side); 4] = [
-    ("ctrl-shift-left", Side::Left),
-    ("ctrl-shift-right", Side::Right),
-    ("ctrl-shift-up", Side::Top),
-    ("ctrl-shift-down", Side::Bottom),
-];
+/// The line of the pane with the keys moved to that side.
+#[derive(Clone, Debug, PartialEq, Action)]
+#[action(namespace = desk, no_json)]
+pub(crate) struct SizeToSide(pub(crate) Side);
 
-pub(super) const ALONE_CTRL_ALT: &str = "ctrl-alt-enter";
+/// What a key that names a side of the desk does there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Toward {
+    Go,
+    Carry,
+    Size,
+}
 
-pub(super) fn side_keys() -> [(&'static str, Side); 4] {
-    match (mac(), on_a_mac_page()) {
-        (true, _) => SIDE_CMD,
-        (false, true) => SIDE_MAC_PAGE,
-        (false, false) => SIDE_CTRL_ALT,
+impl Toward {
+    pub(super) const EVERY: [Toward; 3] = [Toward::Go, Toward::Carry, Toward::Size];
+
+    /// In a page on a Mac `cmd` is the ⌃ key and `ctrl` the ⌘ key, so ⌥ goes with ⌃ there: a browser
+    /// keeps ⌥⌘ and an arrow for its own tabs.
+    fn held(self) -> &'static str {
+        match (mac_labels(), self) {
+            (true, Toward::Go) => "cmd-alt",
+            (true, Toward::Carry) => "cmd-alt-shift",
+            (true, Toward::Size) => "ctrl-cmd",
+            (false, Toward::Go) => "alt",
+            (false, Toward::Carry) => "ctrl-alt",
+            (false, Toward::Size) => "alt-shift",
+        }
+    }
+
+    fn held_label(self) -> &'static str {
+        match (mac(), mac_labels(), self) {
+            (true, _, Toward::Go) => "⌥⌘",
+            (true, _, Toward::Carry) => "⌥⌘⇧",
+            (false, true, Toward::Go) => "⌃⌥",
+            (false, true, Toward::Carry) => "⌃⌥⇧",
+            (_, true, Toward::Size) | (true, _, Toward::Size) => "⌃⌘",
+            (false, false, Toward::Go) => "Alt ",
+            (false, false, Toward::Carry) => "Ctrl Alt ",
+            (false, false, Toward::Size) => "Alt Shift ",
+        }
+    }
+
+    pub(super) fn stroke(self, side: Side) -> &'static str {
+        format!("{}-{}", self.held(), side_key(side)).leak()
+    }
+
+    fn binding(self, side: Side, within: Option<&str>) -> KeyBinding {
+        let stroke = self.stroke(side);
+        match self {
+            Toward::Go => KeyBinding::new(stroke, GoToSide(side), within),
+            Toward::Carry => KeyBinding::new(stroke, CarryToSide(side), within),
+            Toward::Size => KeyBinding::new(stroke, SizeToSide(side), within),
+        }
+    }
+
+    pub(super) fn label(self, side: Side) -> String {
+        format!("{}{}", self.held_label(), side_label(side))
+    }
+
+    /// The four keys, as Help lists them in one row.
+    pub(super) fn labels(self) -> String {
+        let sides = [Side::Left, Side::Bottom, Side::Top, Side::Right].map(side_label);
+        let between = match mac_labels() {
+            true => "",
+            false => " ",
+        };
+        format!("{}{}", self.held_label(), sides.join(between))
     }
 }
+
+/// An arrow on a Mac, and elsewhere the letter vi has for it, since a Linux desktop keeps the arrows.
+fn side_key(side: Side) -> &'static str {
+    match (mac_labels(), side) {
+        (true, Side::Left) => "left",
+        (true, Side::Right) => "right",
+        (true, Side::Top) => "up",
+        (true, Side::Bottom) => "down",
+        (false, Side::Left) => "h",
+        (false, Side::Right) => "l",
+        (false, Side::Top) => "k",
+        (false, Side::Bottom) => "j",
+    }
+}
+
+fn side_label(side: Side) -> &'static str {
+    match (mac_labels(), side) {
+        (true, Side::Left) => "←",
+        (true, Side::Right) => "→",
+        (true, Side::Top) => "↑",
+        (true, Side::Bottom) => "↓",
+        (false, Side::Left) => "H",
+        (false, Side::Right) => "L",
+        (false, Side::Top) => "K",
+        (false, Side::Bottom) => "J",
+    }
+}
+
+/// The keys that go to a place by its number, held as those that go to a side are; none in a page, where the
+/// tabs and the browser have them.
+fn place_strokes() -> Vec<&'static str> {
+    let numbers = match cfg!(target_arch = "wasm32") {
+        true => 0..0,
+        false => 1..10,
+    };
+    let stroke = |nth: i32| &*format!("{}-{nth}", Toward::Go.held()).leak();
+    numbers.map(stroke).collect()
+}
+
+pub(super) fn place_label() -> Option<String> {
+    let has_keys = !place_strokes().is_empty();
+    has_keys.then(|| format!("{}1–9", Toward::Go.held_label()))
+}
+
+pub(super) const ALONE_CTRL_ALT: &str = "ctrl-alt-enter";
 
 /// The keys that go back and forward, as every browser of the platform has them.
 pub(super) fn step_keys() -> [&'static str; 2] {
@@ -191,25 +292,58 @@ pub(super) const MENU: &str = "menu";
 
 pub(super) const ASKS: &str = "asks";
 
-pub(crate) fn bind(cx: &mut gpui_kit::App) {
-    const DESK: Option<&str> = Some("Ducktape && desk");
-    const STEPS: Option<&str> = Some("Ducktape && on_desk && !overlay");
+/// Where the desk hears its own keys, and a text field that stands there.
+const DESK: [&str; 2] = ["Ducktape && desk", "Ducktape && desk > Input"];
+
+/// Where a window goes back and forward, and a text field that stands there.
+const STEPS: [&str; 2] = [
+    "Ducktape && on_desk && !overlay",
+    "Ducktape && on_desk && !overlay > Input",
+];
+
+/// With Shift a platform hands a symbol on as what Shift makes of it, and no Shift: ` comes as ~.
+fn desk_keys(within: &str) -> Vec<KeyBinding> {
+    let within = Some(within);
+    let mut keys = vec![
+        KeyBinding::new(kept("n"), NewWindow, within),
+        KeyBinding::new(secondary("/"), OpenHelp, within),
+        KeyBinding::new(secondary("shift-enter"), PaneAlone, within),
+        KeyBinding::new(kept("`"), CycleForward, within),
+        KeyBinding::new(kept("shift-`"), CycleBack, within),
+        KeyBinding::new(kept("~"), CycleBack, within),
+        KeyBinding::new("ctrl-tab", NextTab, within),
+        KeyBinding::new("ctrl-shift-tab", PreviousTab, within),
+    ];
+    if !mac_labels() {
+        keys.push(KeyBinding::new(ALONE_CTRL_ALT, PaneAlone, within));
+    }
+    for toward in Toward::EVERY {
+        keys.extend(Side::EVERY.map(|side| toward.binding(side, within)));
+    }
+    for (nth, stroke) in place_strokes().into_iter().enumerate() {
+        keys.push(KeyBinding::new(stroke, FocusPlace(nth), within));
+    }
+    for nth in 0..9 {
+        let stroke = kept(&(nth + 1).to_string());
+        keys.push(KeyBinding::new(stroke, FocusPane(nth), within));
+    }
+    keys
+}
+
+fn step_bindings(within: &str) -> [KeyBinding; 4] {
     let [back, forward] = step_keys();
+    let within = Some(within);
+    [
+        KeyBinding::new(back, GoBack, within),
+        KeyBinding::new("mouseback", GoBack, within),
+        KeyBinding::new(forward, GoForward, within),
+        KeyBinding::new("mouseforward", GoForward, within),
+    ]
+}
+
+pub(crate) fn bind(cx: &mut gpui_kit::App) {
     let mut bindings = vec![
-        KeyBinding::new(kept("n"), NewWindow, DESK),
-        KeyBinding::new(secondary("/"), OpenHelp, DESK),
         KeyBinding::new(kept("w"), CloseWindow, Some(CONTEXT)),
-        KeyBinding::new(secondary("shift-enter"), PaneAlone, DESK),
-        KeyBinding::new(kept("`"), CycleForward, DESK),
-        KeyBinding::new(kept("~"), CycleForward, DESK),
-        KeyBinding::new(kept("shift-`"), CycleBack, DESK),
-        KeyBinding::new(kept("shift-~"), CycleBack, DESK),
-        KeyBinding::new("ctrl-tab", NextTab, DESK),
-        KeyBinding::new("ctrl-shift-tab", PreviousTab, DESK),
-        KeyBinding::new(back, GoBack, STEPS),
-        KeyBinding::new("mouseback", GoBack, STEPS),
-        KeyBinding::new(forward, GoForward, STEPS),
-        KeyBinding::new("mouseforward", GoForward, STEPS),
         KeyBinding::new(secondary("k"), ToggleSpotlight, Some("Ducktape && on_desk")),
         KeyBinding::new(secondary("e"), AskSpotlight, Some("Ducktape && on_desk")),
         KeyBinding::new(secondary(","), OpenSettings, Some(CONTEXT)),
@@ -225,12 +359,6 @@ pub(crate) fn bind(cx: &mut gpui_kit::App) {
     if !cfg!(target_arch = "wasm32") {
         bindings.push(KeyBinding::new(secondary("q"), Quit, None));
     }
-    for (stroke, side) in side_keys() {
-        bindings.push(KeyBinding::new(stroke, PaneToSide(side), DESK));
-    }
-    if !mac_labels() {
-        bindings.push(KeyBinding::new(ALONE_CTRL_ALT, PaneAlone, DESK));
-    }
     if super::windows::can_keep_above(cx) {
         bindings.push(KeyBinding::new(
             secondary("shift-t"),
@@ -240,17 +368,14 @@ pub(crate) fn bind(cx: &mut gpui_kit::App) {
     }
     for nth in 0..9 {
         bindings.push(KeyBinding::new(
-            kept(&(nth + 1).to_string()),
-            FocusPane(nth),
-            DESK,
-        ));
-        bindings.push(KeyBinding::new(
             network_chord(&(nth + 1).to_string()),
             SwitchNetwork(nth),
             Some("Ducktape && on_desk"),
         ));
     }
     cx.bind_keys(bindings);
+    cx.bind_keys(DESK.into_iter().flat_map(desk_keys));
+    cx.bind_keys(STEPS.into_iter().flat_map(step_bindings));
 }
 
 pub(crate) fn menus(on_top: bool, cx: &mut gpui_kit::App) {
@@ -261,6 +386,24 @@ pub(crate) fn menus(on_top: bool, cx: &mut gpui_kit::App) {
 }
 
 fn menu_bar(on_top: bool, t: ducktape_host::locale::Tongue) -> Vec<Menu> {
+    let go = Menu::new(t.says("Go to Window", "다른 창으로 가기")).items([
+        MenuItem::action(t.says("On the Left", "왼쪽 창"), GoToSide(Side::Left)),
+        MenuItem::action(t.says("On the Right", "오른쪽 창"), GoToSide(Side::Right)),
+        MenuItem::action(t.says("Above", "위쪽 창"), GoToSide(Side::Top)),
+        MenuItem::action(t.says("Below", "아래쪽 창"), GoToSide(Side::Bottom)),
+    ]);
+    let carry = Menu::new(t.says("Move This Window", "이 창 옮기기")).items([
+        MenuItem::action(t.says("Left", "왼쪽으로"), CarryToSide(Side::Left)),
+        MenuItem::action(t.says("Right", "오른쪽으로"), CarryToSide(Side::Right)),
+        MenuItem::action(t.says("Up", "위로"), CarryToSide(Side::Top)),
+        MenuItem::action(t.says("Down", "아래로"), CarryToSide(Side::Bottom)),
+    ]);
+    let size = Menu::new(t.says("Move the Line Beside It", "창 사이의 선 옮기기")).items([
+        MenuItem::action(t.says("Left", "왼쪽으로"), SizeToSide(Side::Left)),
+        MenuItem::action(t.says("Right", "오른쪽으로"), SizeToSide(Side::Right)),
+        MenuItem::action(t.says("Up", "위로"), SizeToSide(Side::Top)),
+        MenuItem::action(t.says("Down", "아래로"), SizeToSide(Side::Bottom)),
+    ]);
     vec![
         Menu::new("Ducktape").items([
             MenuItem::action(t.says("Settings…", "설정…"), OpenSettings),
@@ -280,19 +423,9 @@ fn menu_bar(on_top: bool, t: ducktape_host::locale::Tongue) -> Vec<Menu> {
             MenuItem::action(t.says("Close", "닫기"), CloseWindow),
             MenuItem::separator(),
             MenuItem::action(t.says("Show Only This Window", "이 창만 보기"), PaneAlone),
-            MenuItem::action(
-                t.says("Split Left", "왼쪽으로 나누기"),
-                PaneToSide(Side::Left),
-            ),
-            MenuItem::action(
-                t.says("Split Right", "오른쪽으로 나누기"),
-                PaneToSide(Side::Right),
-            ),
-            MenuItem::action(t.says("Split Up", "위로 나누기"), PaneToSide(Side::Top)),
-            MenuItem::action(
-                t.says("Split Down", "아래로 나누기"),
-                PaneToSide(Side::Bottom),
-            ),
+            MenuItem::submenu(go),
+            MenuItem::submenu(carry),
+            MenuItem::submenu(size),
             MenuItem::action(t.says("Keep on Top", "항상 위에"), KeepOnTop).checked(on_top),
             MenuItem::separator(),
             MenuItem::action(t.says("Next Tab", "다음 탭"), NextTab),
@@ -405,8 +538,21 @@ impl WindowRoot {
             }))
             .on_action(cx.listener(|this, _: &PaneAlone, window, cx| this.pane_alone(window, cx)))
             .on_action(
-                cx.listener(|this, PaneToSide(side): &PaneToSide, window, cx| {
-                    this.pane_to_side(*side, window, cx)
+                cx.listener(|this, FocusPlace(nth): &FocusPlace, window, cx| {
+                    this.pane_by_key(PaneMessage::Place(*nth), window, cx)
+                }),
+            )
+            .on_action(cx.listener(|this, GoToSide(side): &GoToSide, window, cx| {
+                this.pane_by_key(PaneMessage::Go(*side), window, cx)
+            }))
+            .on_action(
+                cx.listener(|this, CarryToSide(side): &CarryToSide, window, cx| {
+                    this.pane_by_key(PaneMessage::Carry(*side), window, cx)
+                }),
+            )
+            .on_action(
+                cx.listener(|this, SizeToSide(side): &SizeToSide, window, cx| {
+                    this.pane_by_key(PaneMessage::Size(*side), window, cx)
                 }),
             )
             .on_action(cx.listener(|this, _: &TextLarger, _, cx| {
@@ -513,6 +659,8 @@ fn context_of(kind: WindowKind, on_desk: bool, open: bool) -> KeyContext {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    gpui_kit::actions!(field, [Edits]);
 
     fn resolve(
         stroke: &str,
@@ -694,15 +842,30 @@ mod tests {
         }
     }
 
+    /// Every key that names a side of the desk or one of its places, and the action it is for.
+    fn keys_about_the_desk() -> Vec<(&'static str, &'static str)> {
+        let named = |toward: Toward| match toward {
+            Toward::Go => "desk::GoToSide",
+            Toward::Carry => "desk::CarryToSide",
+            Toward::Size => "desk::SizeToSide",
+        };
+        let sides = Toward::EVERY
+            .into_iter()
+            .flat_map(|toward| Side::EVERY.map(|side| (toward.stroke(side), named(toward))));
+        let places = place_strokes().into_iter();
+        let places = places.map(|stroke| (stroke, "desk::FocusPlace"));
+        sides.chain(places).collect()
+    }
+
     #[gpui_kit::test]
-    fn the_split_chords_answer_on_the_desk_only(cx: &mut gpui_kit::TestAppContext) {
+    fn the_keys_about_the_desk_answer_on_it_only(cx: &mut gpui_kit::TestAppContext) {
         cx.update(bind);
         let desk = "Ducktape console on_desk desk";
-        for (stroke, side) in side_keys() {
+        for (stroke, action) in keys_about_the_desk() {
             assert_eq!(
                 resolve(stroke, &[desk], cx).as_deref(),
-                Some("desk::PaneToSide"),
-                "{stroke}: {side:?}"
+                Some(action),
+                "{stroke}"
             );
             assert_eq!(resolve(stroke, &["Ducktape console"], cx), None);
             assert_eq!(
@@ -716,6 +879,52 @@ mod tests {
                 resolve(ALONE_CTRL_ALT, &[desk], cx).as_deref(),
                 Some("desk::PaneAlone")
             );
+        }
+    }
+
+    /// A text field has keys of its own, some on one platform alone, and stands nearer the focus than the
+    /// desk does: here one has every key the desk has.
+    #[gpui_kit::test]
+    fn a_text_field_keeps_no_key_from_the_desk(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(bind);
+        let every = |keys: fn(&'static str) -> Vec<KeyBinding>, [here, _]: [&'static str; 2]| {
+            let strokes = keys(here).into_iter().map(|binding| {
+                let stroke = binding.keystrokes()[0].unparse(os());
+                (&*stroke.leak(), binding.action().name().to_owned())
+            });
+            strokes.collect::<Vec<_>>()
+        };
+        let desks = every(desk_keys, DESK);
+        let steps = every(|within| step_bindings(within).into(), STEPS);
+        let own = desks.into_iter().chain(steps).collect::<Vec<_>>();
+        cx.update(|cx| {
+            cx.clear_key_bindings();
+            let taken = own.iter();
+            cx.bind_keys(taken.map(|&(stroke, _)| KeyBinding::new(stroke, Edits, Some("Input"))));
+            bind(cx);
+        });
+        let field = ["Ducktape console on_desk desk", "pane", "Input"];
+        for (stroke, action) in &own {
+            assert_eq!(
+                resolve(stroke, &field, cx).as_ref(),
+                Some(action),
+                "{stroke}"
+            );
+        }
+        let covered = ["Ducktape console on_desk overlay", "Input"];
+        for (stroke, _) in &own {
+            let taken = resolve(stroke, &covered, cx);
+            assert_eq!(taken.as_deref(), Some("field::Edits"), "{stroke}");
+        }
+    }
+
+    /// A platform hands Shift and ` on as ~ with no Shift.
+    #[gpui_kit::test]
+    fn shift_goes_round_the_windows_the_other_way(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(bind);
+        let desk = "Ducktape console on_desk desk";
+        for (key, action) in [("`", "desk::CycleForward"), ("~", "desk::CycleBack")] {
+            assert_eq!(resolve(kept(key), &[desk], cx).as_deref(), Some(action));
         }
     }
 
@@ -744,9 +953,6 @@ mod tests {
         }
         for stroke in &owned {
             assert_eq!(resolve(stroke, &[desk], cx), None, "{stroke}");
-        }
-        for (stroke, _) in SIDE_CTRL_ALT {
-            assert!(!owned.iter().any(|it| it == stroke), "{stroke}");
         }
     }
 

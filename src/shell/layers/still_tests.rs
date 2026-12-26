@@ -74,7 +74,7 @@ fn desk(layout: DrawnLayout, cx: &mut TestAppContext) -> Opened {
     crate::runtime::seat_drawing_for_test(network, OTHER, 300, line("the other"));
     pane(&view, PaneMessage::Select(VIEW), &mut native);
     pane(&view, PaneMessage::Another(OTHER.into()), &mut native);
-    pane(&view, PaneMessage::Side(layout::Side::Right), &mut native);
+    pane(&view, PaneMessage::Carry(layout::Side::Right), &mut native);
     match layout {
         DrawnLayout::Bar => polled(&app, status(7), &mut native),
         _ => block(&app, 7, &mut native),

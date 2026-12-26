@@ -267,8 +267,15 @@ pub(crate) enum PaneMessage {
     },
     /// The keys to the tab so many after the first.
     Tab(usize),
+    /// The keys to the place so many after the first.
+    Place(usize),
+    /// The keys to the place on that side.
+    Go(Side),
+    /// The pane with the keys one step to that side.
+    Carry(Side),
+    /// The line of the place with the keys moved that way.
+    Size(Side),
     Alone(usize),
-    Side(Side),
     Put(usize, Landing),
 }
 
@@ -295,7 +302,7 @@ impl Layout {
         pane.is_some_and(|pane| !(self.unread && pane.needs_programs()))
     }
 
-    fn index_of(&self, instance: u64) -> Option<usize> {
+    pub(crate) fn index_of(&self, instance: u64) -> Option<usize> {
         self.panes.iter().position(|pane| pane.instance == instance)
     }
 
@@ -359,7 +366,7 @@ impl Layout {
         }
     }
 
-    fn shows_every_place(&self) -> bool {
+    pub(crate) fn shows_every_place(&self) -> bool {
         !self.alone & self.all_fits()
     }
 
@@ -514,7 +521,7 @@ impl Layout {
                 index.and_then(|index| self.frame(index)).unwrap_or(page),
             )
         };
-        let sides = [Side::Left, Side::Right, Side::Top, Side::Bottom].map(Some);
+        let sides = Side::EVERY.map(Some);
         let shown = self
             .frames()
             .into_iter()
@@ -686,6 +693,27 @@ impl Layout {
     pub(crate) fn turn_to_nth(&mut self, nth: usize) -> bool {
         let row = self.turned_through();
         row.get(nth).is_some_and(|&index| self.focus(index))
+    }
+
+    /// The keys to the place so many after the first, as `cycle` goes round them.
+    pub(crate) fn go_to_nth(&mut self, nth: usize) -> bool {
+        let tops = self.tops();
+        tops.get(nth).is_some_and(|&index| self.focus(index))
+    }
+
+    /// What the places on that side of the one with the keys show, from the left and from the top, as they
+    /// stand in the split whether or not the desk shows them all now.
+    pub(crate) fn beside_the_front(&self, side: Side) -> Vec<u64> {
+        let (Some(desk), Some(split), Some(front)) =
+            (self.whole(), self.every_place(), self.front_pane())
+        else {
+            return Vec::new();
+        };
+        let frames = split.frames(desk, &|instance| self.least(instance));
+        let own = frames.iter().find(|(at, _)| *at == front.instance);
+        let meets = |other: &Frame| own.is_some_and(|(_, own)| own.meets(side, other));
+        let there = frames.iter().filter(|(_, frame)| meets(frame));
+        there.map(|(instance, _)| *instance).collect()
     }
 
     /// The pane's place in what `turn_to_nth` counts.
@@ -869,22 +897,44 @@ impl Layout {
         }
     }
 
-    /// The pane with the keys at that side of the desk and the rest beside it: the others of its place, or
-    /// an empty pane where there were none. In a split its place goes there whole.
-    pub(crate) fn split_to(&mut self, side: Side) {
+    /// The pane with the keys one step to that side: a tab of the pane `onto` that stands there, else out of
+    /// the place it shares into one of its own on that side of it, else to that side of the desk.
+    pub(crate) fn carry(&mut self, side: Side, onto: Option<u64>) {
+        let Some((index, front)) = self.front().zip(self.front_pane()) else {
+            return;
+        };
+        let instance = front.instance;
+        let onto = onto.map(|at| Landing {
+            at: Some(at),
+            side: None,
+        });
+        let out = Landing {
+            at: Some(instance),
+            side: Some(side),
+        };
+        let leaves_others = self.leaves_one_behind(instance, out.side);
+        match onto.or(leaves_others.then_some(out)) {
+            None => self.stand_at_the_edge(side),
+            Some(landing) if self.takes(landing, Moving::Pane(instance)) => {
+                self.put(index, landing)
+            }
+            Some(_) => {}
+        }
+    }
+
+    /// The pane with the keys at that side of the desk, the rest beside it, or an empty pane where there is
+    /// nothing else.
+    fn stand_at_the_edge(&mut self, side: Side) {
         let Some(front) = self.front_pane() else {
             return;
         };
         let (instance, is_empty) = (front.instance, front.is_empty());
         let before = self.clone();
         self.settle_on_what_is_seen();
-        let place = match self.split.is_shared() {
-            true => self.split.take_place(instance),
-            false => {
-                self.split.take(instance);
-                vec![instance].into()
-            }
-        };
+        if self.split.is_at_the_edge(side, instance) {
+            return;
+        }
+        self.split.take(instance);
         let mut beside = self.split.places().into_iter();
         let nothing_beside = beside.all(|place| place.held().is_empty());
         let finds_nothing = self.unread | is_empty;
@@ -896,7 +946,7 @@ impl Layout {
         if nothing_beside {
             self.insert(Pane::new(Content::Empty), self.focused + 1);
         }
-        self.split.at_the_edge(side, place);
+        self.split.at_the_edge(side, instance);
         if !self.all_fits() {
             *self = before;
         }
@@ -919,6 +969,23 @@ impl Layout {
         let mut split = std::mem::take(&mut self.split);
         split.move_line(desk, line, at, &|instance| self.least(instance));
         self.split = split;
+    }
+
+    /// The line of the place with the keys taken `by` to that side.
+    pub(crate) fn size(&mut self, side: Side, by: f32) {
+        let axis = side.axis();
+        let front = self.front_pane().map(|pane| pane.instance);
+        let line = front.and_then(|front| self.split.line_of(front, axis));
+        let Some((line, drawn)) = line.and_then(|line| Some((line, *self.lines().get(line)?)))
+        else {
+            return;
+        };
+        let stands = drawn.at.start(axis);
+        let to = match side.leads() {
+            true => stands - by,
+            false => stands + by,
+        };
+        self.move_line(line, to);
     }
 
     pub(crate) fn even_out(&mut self, line: usize) {

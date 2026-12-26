@@ -191,7 +191,7 @@ impl Spot {
             Spot::Appearance(Appearance::System) => "appearance/system".into(),
             Spot::Help => "help".into(),
             Spot::Alone(_) => "show-alone".into(),
-            Spot::Side(side) => format!("split-{}", side.name()),
+            Spot::Side(side) => format!("move-{}", side.name()),
             Spot::KeepOnTop(_) => "keep-on-top".into(),
             Spot::Notifications => "notifications".into(),
             Spot::Account => "account".into(),

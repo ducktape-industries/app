@@ -402,14 +402,45 @@ fn a_pane_changes_sides_on_a_desk_with_room_for_only_two() {
     assert_eq!(programs(&layout), ["files", "chat"]);
 }
 
+/// The pane with the keys carried to that side as the desk does it, onto the first pane that stands there.
+fn carried(layout: &mut Layout, side: Side) {
+    let onto = layout.beside_the_front(side).first().copied();
+    layout.carry(side, onto);
+}
+
 #[test]
-fn the_keys_split_the_desk_and_move_a_pane_about_it() {
+fn a_pane_is_carried_across_the_desk_a_step_at_a_time_and_back() {
     let mut layout = desk(&["pages", "chat", "files"]);
-    layout.split_to(Side::Right);
-    assert_eq!(programs(&layout), ["chat", "files"]);
-    layout.split_to(Side::Left);
-    assert_eq!(programs(&layout), ["files", "chat"]);
-    layout.split_to(Side::Bottom);
+    carried(&mut layout, Side::Right);
+    assert_eq!(programs(&layout), ["chat", "files"], "out of its tabs");
+    let apart = seen(&layout);
+    carried(&mut layout, Side::Left);
+    assert_eq!(programs(&layout), ["files"]);
+    assert_eq!(
+        tabs(&layout),
+        ["pages", "chat", "files"],
+        "a tab of the one it met"
+    );
+    carried(&mut layout, Side::Right);
+    assert_eq!(seen(&layout), apart, "back as it was");
+    carried(&mut layout, Side::Left);
+    carried(&mut layout, Side::Left);
+    assert_eq!(programs(&layout), ["files", "chat"], "out on the far side");
+    assert_eq!((layout.panes.len(), front(&layout)), (3, "files"));
+    shares_the_desk(&layout);
+}
+
+#[test]
+fn a_pane_with_nothing_on_that_side_goes_to_the_desks_own() {
+    let mut layout = pair();
+    layout.size(Side::Left, 100.);
+    let stands = layout.clone();
+    carried(&mut layout, Side::Right);
+    assert_eq!(
+        layout, stands,
+        "it is there already, as wide as it was made"
+    );
+    carried(&mut layout, Side::Bottom);
     assert_eq!(
         seen(&layout),
         [
@@ -417,26 +448,130 @@ fn the_keys_split_the_desk_and_move_a_pane_about_it() {
             ("files", frame(0., 431., 1401., 430.)),
         ]
     );
-    assert_eq!((layout.panes.len(), front(&layout)), (3, "files"));
     layout.close(index(&layout, "chat"));
-    assert_eq!(programs(&layout), ["pages", "files"]);
+    assert_eq!(seen(&layout), [("files", WHOLE)]);
 }
 
 #[test]
-fn the_keys_split_one_pane_beside_an_empty_one_to_fill() {
+fn one_pane_is_carried_beside_an_empty_one_to_fill() {
     let mut layout = desk(&["chat"]);
-    layout.split_to(Side::Left);
+    carried(&mut layout, Side::Left);
     assert_eq!(programs(&layout), ["chat", EMPTY]);
     assert_eq!(front(&layout), EMPTY);
     let mut bare = desk(&[EMPTY]);
     let before = bare.clone();
-    bare.split_to(Side::Left);
+    carried(&mut bare, Side::Left);
     assert_eq!(bare, before, "an empty pane beside an empty one");
     let mut small = desk(&["chat", "files"]);
     small.desk = Some((600., 400.));
     let before = small.clone();
-    small.split_to(Side::Left);
+    carried(&mut small, Side::Left);
     assert_eq!(small, before, "no room");
+}
+
+/// chat on the left; files over pages on the right, with a line between calendar and pages under it.
+fn nested() -> Layout {
+    let mut layout = pair();
+    dropped(&mut layout, "pages", "files", Side::Bottom);
+    dropped(&mut layout, "calendar", "pages", Side::Left);
+    assert_eq!(programs(&layout), ["chat", "files", "calendar", "pages"]);
+    layout
+}
+
+#[test]
+fn the_panes_beside_one_are_those_its_edge_meets() {
+    let mut layout = nested();
+    let cases: [(&str, Side, &[&str]); 9] = [
+        ("chat", Side::Right, &["files", "calendar"]),
+        ("chat", Side::Left, &[]),
+        ("chat", Side::Bottom, &[]),
+        ("files", Side::Left, &["chat"]),
+        ("files", Side::Bottom, &["calendar", "pages"]),
+        ("calendar", Side::Left, &["chat"]),
+        ("calendar", Side::Right, &["pages"]),
+        ("pages", Side::Left, &["calendar"]),
+        ("pages", Side::Top, &["files"]),
+    ];
+    for (at, side, there) in cases {
+        layout.focus(index(&layout, at));
+        let beside = layout.beside_the_front(side);
+        let beside = beside.into_iter().map(|instance| {
+            let index = layout.index_of(instance).unwrap();
+            layout.panes[index].content.word()
+        });
+        assert_eq!(beside.collect::<Vec<_>>(), there, "{side:?} of {at}");
+    }
+}
+
+#[test]
+fn the_keys_move_the_line_beside_their_pane() {
+    let mut layout = nested();
+    let stood = seen(&layout);
+    let moved = |layout: &Layout| {
+        let now = seen(layout).into_iter().zip(&stood);
+        let moved = now.filter(|(now, before)| now != *before);
+        moved.map(|((program, _), _)| program).collect::<Vec<_>>()
+    };
+    let cases: [(&str, Side, Side, &[&str]); 6] = [
+        (
+            "chat",
+            Side::Right,
+            Side::Left,
+            &["chat", "files", "calendar", "pages"],
+        ),
+        (
+            "files",
+            Side::Bottom,
+            Side::Top,
+            &["files", "calendar", "pages"],
+        ),
+        (
+            "pages",
+            Side::Top,
+            Side::Bottom,
+            &["files", "calendar", "pages"],
+        ),
+        ("calendar", Side::Left, Side::Right, &["calendar", "pages"]),
+        ("pages", Side::Left, Side::Right, &["calendar", "pages"]),
+        ("chat", Side::Bottom, Side::Top, &[]),
+    ];
+    for (at, side, back, those) in cases {
+        layout.focus(index(&layout, at));
+        let before = layout.lines();
+        layout.size(side, 8.);
+        assert_eq!(moved(&layout), those, "{side:?} from {at}");
+        let lines = before
+            .iter()
+            .zip(layout.lines())
+            .filter(|(before, now)| **before != *now);
+        for (before, now) in lines.take(1) {
+            let axis = side.axis();
+            let by = now.at.start(axis) - before.at.start(axis);
+            let went = match side.leads() {
+                true => -by,
+                false => by,
+            };
+            assert!((went - 8.).abs() < 1.5, "{side:?} from {at}: {by}");
+        }
+        layout.size(back, 8.);
+        assert_eq!(moved(&layout), Vec::<&str>::new(), "{back:?} from {at}");
+    }
+    layout.alone = true;
+    let alone = layout.clone();
+    layout.size(Side::Left, 8.);
+    assert_eq!(layout, alone, "no line is seen");
+}
+
+#[test]
+fn a_place_is_gone_to_by_its_number_from_one_with_tabs() {
+    let mut layout = nested();
+    layout.another("task");
+    for (nth, program) in ["chat", "files", "task", "pages"].into_iter().enumerate() {
+        assert!(layout.go_to_nth(nth));
+        assert_eq!(front(&layout), program);
+    }
+    assert!(!layout.go_to_nth(4));
+    assert_eq!(front(&layout), "pages");
 }
 
 #[test]

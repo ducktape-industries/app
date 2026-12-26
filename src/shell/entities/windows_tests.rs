@@ -1098,7 +1098,7 @@ fn the_bar_follows_focus_and_not_the_line_between_windows(cx: &mut TestAppContex
     desk.update(cx, |desk, cx| {
         desk.resize((1200., 700.), cx);
         desk.open("front-test-view", crate::ui::layout::Seat::Any, cx);
-        desk.split_to(crate::ui::layout::Side::Right, cx);
+        desk.carry(crate::ui::layout::Side::Right, cx);
     });
     let chrome = app
         .windows

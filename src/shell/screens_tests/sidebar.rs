@@ -499,7 +499,7 @@ fn the_columns_edge_is_pulled_beside_a_window_and_kept_once_let_go(cx: &mut Test
     );
     let (view, mut native) = open(seed, cx);
     let at = instances(&view, &mut native);
-    pane(&view, PaneMessage::Side(Side::Right), &mut native);
+    pane(&view, PaneMessage::Carry(Side::Right), &mut native);
     let column = (RAIL + 218., 400.);
     drag(&mut native, column, (column.0 + 80., column.1));
     let app = entities(&view, &mut native);

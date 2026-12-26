@@ -346,7 +346,7 @@ fn a_line_pulled_moves_the_desk_once_and_leaves_the_chrome_cached(cx: &mut TestA
     pane(&view, PaneMessage::Another(PROGRAM.into()), &mut native);
     pane(
         &view,
-        PaneMessage::Side(crate::ui::layout::Side::Right),
+        PaneMessage::Carry(crate::ui::layout::Side::Right),
         &mut native,
     );
     for _ in 0..3 {

@@ -146,14 +146,15 @@ impl WindowRoot {
         }
     }
 
-    pub(super) fn pane_to_side(
+    /// A key's or a menu's `message`, while the desk's own keys are heard.
+    pub(super) fn pane_by_key(
         &mut self,
-        side: layout::Side,
+        message: PaneMessage,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.desk_pane(cx).is_some() {
-            self.pane_message(PaneMessage::Side(side), window, cx);
+            self.pane_message(message, window, cx);
         }
     }
 }
