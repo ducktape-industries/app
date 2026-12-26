@@ -281,5 +281,6 @@ told where the scroll has them now, though the row is not drawn
 (`a_reader_is_told_where_each_row_is_after_a_scroll`).
 A window with a11y on (`a11y_on` in `/perf`) still builds its accessibility
 tree on every draw of the whole window; a part drawn alone tells its own nodes
-and no other. The app has no call that turns a11y back off, so a measurement that must not carry the door's draws uses the
-press that reads nothing ([README.md](README.md#the-door)).
+and no other. It is on while something reads the tree, a call of the door for
+as long as the call goes on, so a measurement that must not carry the door's
+draws uses the press that reads nothing ([README.md](README.md#the-door)).

@@ -49,7 +49,7 @@ pub use ducktape_artifact_fence::private;
 #[cfg(not(feature = "cef"))]
 pub use native::{
     Engine, Go, Page, Placed, Steer, Told, abilities, child, color_scheme, install,
-    owes_unconfined, read_unconfined, serve, shutdown, tell,
+    owes_unconfined, read_unconfined, serve, shutdown, tell, tree_owed,
 };
 #[cfg(feature = "cef")]
 pub use page::Page;
@@ -100,9 +100,9 @@ use ducktape_locale::{Phrase, phrase};
 #[cfg(feature = "cef")]
 use futures::StreamExt as _;
 #[cfg(feature = "cef")]
-use futures::channel::mpsc;
+use futures::channel::{mpsc, oneshot};
 #[cfg(feature = "cef")]
-use gpui_kit::{App, AsyncApp, WeakEntity};
+use gpui_kit::{App, AsyncApp, WeakEntity, WindowId};
 #[cfg(feature = "cef")]
 use std::cell::RefCell;
 #[cfg(feature = "cef")]
@@ -261,6 +261,8 @@ struct Engine {
     /// Pages run outside Chromium's sandbox and the person has not said they read so: the file that will keep that they
     /// did.
     owed: Option<PathBuf>,
+    /// Each told once the pages have heard something more ([`tree_owed`]).
+    waiting: Vec<oneshot::Sender<()>>,
 }
 
 #[cfg(feature = "cef")]
@@ -393,7 +395,8 @@ pub fn read_unconfined() {
     }
 }
 
-/// CEF told something: the pages hear it, outside CEF's callbacks.
+/// CEF told something, or a page went out of sight, or drew its tree or let it go: the pages hear it,
+/// outside CEF's callbacks and the draw, and so does who waits for a tree ([`tree_owed`]).
 #[cfg(feature = "cef")]
 pub(crate) fn tell() {
     TOLD.with_borrow_mut(|told| {
@@ -443,12 +446,35 @@ async fn settle(mut told: mpsc::Receiver<()>, cx: &mut AsyncApp) {
             }
             let _ = page.update(cx, |page, cx| page.settled(cx));
         }
+        for waiting in ENGINE.with_borrow_mut(|engine| std::mem::take(&mut engine.waiting)) {
+            let _ = waiting.send(());
+        }
     }
+}
+
+/// While the newest frame of one of `windows` holds a page that has loaded, and none of the
+/// accessibility tree the page was asked for: the wait until the pages have heard something more. A page
+/// that has none to send, as its renderer ended or it went out of sight, owes none, nor does one its owner
+/// draws no more.
+#[cfg(feature = "cef")]
+pub fn tree_owed(windows: &[WindowId]) -> Option<oneshot::Receiver<()>> {
+    ENGINE.with_borrow_mut(|engine| {
+        let mut pages = engine.pages.iter();
+        let is_owed = pages.any(|(_, page)| page.owes_its_tree(windows));
+        is_owed.then(|| {
+            let (tell, told) = oneshot::channel();
+            engine.waiting.push(tell);
+            told
+        })
+    })
 }
 
 #[cfg(feature = "cef")]
 fn refuse_pages(cx: &mut AsyncApp) {
-    let pages = ENGINE.with_borrow_mut(|engine| std::mem::take(&mut engine.pages));
+    let pages = ENGINE.with_borrow_mut(|engine| {
+        engine.waiting.clear();
+        std::mem::take(&mut engine.pages)
+    });
     for (page, shared) in pages {
         shared.state.borrow_mut().loaded = Some(Loaded::Failed);
         shared.dirty.set(true);

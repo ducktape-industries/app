@@ -139,7 +139,7 @@ pub(super) async fn read(
     filter: &Filter,
     bounds: bool,
     until: Option<std::time::Instant>,
-    seen: &RefCell<Seen>,
+    reader: &Reader<'_>,
     cx: &mut AsyncApp,
 ) -> Vec<AxNode> {
     let reached: Vec<super::Reached> = cx
@@ -148,10 +148,15 @@ pub(super) async fn read(
         .filter(|(name, _, _)| filter.window.as_deref().is_none_or(|want| want == name))
         .filter_map(|(name, _, handle)| Some((name, handle, (door.reach)(handle)?)))
         .collect();
+    for (_, handle, a11y) in &reached {
+        reader.comes_to(*handle, a11y);
+    }
     super::presented(&reached, door, until, cx).await;
     let mut out = Vec::new();
     for (name, handle, a11y) in &reached {
-        let nodes = handle.update(cx, |_, window, _| current(name, window, a11y, bounds, seen));
+        let nodes = handle.update(cx, |_, window, _| {
+            current(name, window, a11y, bounds, reader)
+        });
         out.extend(nodes.unwrap_or_default());
     }
     out.retain(|node| filter.keeps(&node.scope));
@@ -163,12 +168,12 @@ pub(super) fn current(
     window: &Window,
     a11y: &WindowA11y,
     bounds: bool,
-    seen: &RefCell<Seen>,
+    reader: &Reader<'_>,
 ) -> Vec<AxNode> {
     let Some(tree) = a11y.tree() else {
         return Vec::new();
     };
-    seen.borrow_mut().saw(name, &tree);
+    reader.seen.borrow_mut().saw(name, &tree);
     snapshot(name, Some(&tree), window, bounds)
 }
 

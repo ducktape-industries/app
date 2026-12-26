@@ -9,7 +9,7 @@ use std::rc::Rc;
 use std::sync::{Mutex, OnceLock, PoisonError};
 
 use futures::StreamExt as _;
-use futures::channel::mpsc;
+use futures::channel::{mpsc, oneshot};
 use gpui_kit::*;
 
 use crate::{Abilities, Heard, Leave, Network, PageState, SocketHeard};
@@ -139,6 +139,11 @@ pub fn owes_unconfined() -> bool {
 }
 
 pub fn read_unconfined() {}
+
+/// The phone reads its own web view's tree to its person itself.
+pub fn tree_owed(_windows: &[WindowId]) -> Option<oneshot::Receiver<()>> {
+    None
+}
 
 pub fn child() -> Option<i32> {
     None

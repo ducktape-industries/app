@@ -91,8 +91,8 @@ The AX door answers three routes, over loopback with the bearer token from
 the door file, as every door call does:
 
 - `GET /perf[?by=instance]` (`ducktape-app ax perf [--by instance]`) answers
-  the registry. It never draws a window and never reads a tree: its one
-  window access reads whether a11y is active and, on a desktop, gpui's
+  the registry. It never draws a window and never reads a tree: of a window
+  it asks whether anything reads its tree and, on a desktop, gpui's
   histograms.
 - `POST /perf/reset` (`ax perf --reset`) opens the door's measurement
   window (`ax::measure::Measurement`, held by `ax::serve`): it clears the
@@ -120,18 +120,23 @@ The reply:
 - `windows` are keyed by their `WindowKey` number, with the door's `name`
   for the window (`console`, `console2`, …) beside it.
 - `since_ms` is the time since the last reset.
-- `a11y_on` is true when a served window has a11y active, as a tree read or
-  an assistive client left it. Such a window builds its accessibility tree
-  on every draw ([view-draw.md](view-draw.md)).
+- `a11y_on` is true while something reads a served window's accessibility
+  tree: an assistive client, or a call of the door still going on. Such a
+  window builds its tree on every draw ([view-draw.md](view-draw.md)).
 - Off, the door answers 409 with
   `{"error": "perf is off: turn on Debug mode (Settings › About)"}`, so a
   reader fails loudly instead of reading empty data.
 
-Every `/tree`, `/act`, `/wait`, `/keys`, `/drag` and ordinary `/key` reads a
-window's tree. The first read turns a11y on for that window, and each read
-draws the window once more. `POST /key` with `"delta": false`
+Every `/tree`, `/actions`, `/act`, `/wait`, `/keys`, `/audit`, `/drag` and
+ordinary `/key` reads a window's tree. A window has a tree only while
+something reads it (`crates/a11y-platform/src/readers.rs`): the call has it
+built, by a draw of the whole window, and once the call is answered or its
+caller leaves, one more whole draw goes without it, unless another call or an
+assistive client reads on. The web pages the window shows send their trees
+for as long, and the call waits for those of the loaded pages that the windows
+it reads show. `POST /key` with `"delta": false`
 (`ax key <keys> --no-read`) is the one press that reads nothing: no tree
-before or after, so a11y stays as it was and the door draws nothing. It
+before or after, so the door draws nothing. It
 answers `{}` instead of the delta, and its `window` resolves from the
 door's window list, an unnamed press going to the first window served.
 

@@ -16,6 +16,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use ducktape_a11y_platform::Reading;
 pub use ducktape_a11y_platform::WindowA11y;
 
 mod actions;
@@ -294,6 +295,21 @@ impl Seen {
     }
 }
 
+/// What one call reads: each window it came to, whose tree is built from then until the call ends.
+struct Reader<'a> {
+    seen: &'a RefCell<Seen>,
+    windows: RefCell<HashMap<WindowId, Reading>>,
+}
+
+impl Reader<'_> {
+    fn comes_to(&self, window: AnyWindowHandle, a11y: &WindowA11y) {
+        let mut windows = self.windows.borrow_mut();
+        windows
+            .entry(window.window_id())
+            .or_insert_with(|| a11y.read());
+    }
+}
+
 /// A request and where its answer goes.
 pub type Call = (Request, oneshot::Sender<Reply>);
 
@@ -352,17 +368,6 @@ impl Door<'_> {
     }
 }
 
-pub fn seen(name: &str, a11y: &WindowA11y, window: &mut Window, cx: &mut App) -> Vec<AxNode> {
-    let wants_tree = !window.is_a11y_active() || !a11y.has_tree();
-    if wants_tree {
-        a11y.activate();
-        window.refresh();
-    }
-    window.draw(cx).clear(cx);
-    let nodes = snapshot(name, a11y.tree().as_ref(), window, true);
-    compact(&nodes).into_iter().cloned().collect()
-}
-
 fn deadline(ms: u64) -> Option<Instant> {
     Instant::now().checked_add(Duration::from_millis(ms))
 }
@@ -411,13 +416,17 @@ pub async fn serve(
         .for_each_concurrent(None, |(request, mut reply)| {
             let mut cx = cx.clone();
             let kept = Kept::default();
+            let reader = Reader {
+                seen,
+                windows: RefCell::default(),
+            };
             async move {
                 let answered = async {
                     let _acting = match request.acts() {
                         true => Some(acting.lock().await),
                         false => None,
                     };
-                    answer(request, door, seen, measurement, &kept, &mut cx).await
+                    answer(request, door, &reader, measurement, &kept, &mut cx).await
                 };
                 let answered = {
                     futures::pin_mut!(answered);
@@ -426,6 +435,7 @@ pub async fn serve(
                         futures::future::Either::Right(_) => None,
                     }
                 };
+                drop(reader);
                 if let Some(kept) = kept.take() {
                     cx.update(|cx| kept(cx));
                 }
@@ -442,7 +452,7 @@ pub async fn serve(
 async fn answer(
     request: Request,
     door: &Door<'_>,
-    seen: &RefCell<Seen>,
+    reader: &Reader<'_>,
     measurement: &RefCell<Measurement>,
     kept: &Kept,
     cx: &mut AsyncApp,
@@ -454,18 +464,18 @@ async fn answer(
             compact: small,
             bounds,
         } => {
-            let nodes = read(door, &filter, bounds, None, seen, cx).await;
+            let nodes = read(door, &filter, bounds, None, reader, cx).await;
             match small {
                 true => Reply::ok(json!(compact(&nodes))),
                 false => Reply::ok(json!(nodes)),
             }
         }
         Request::Actions(filter) => Reply::ok(json!(offers(
-            &read(door, &filter, false, None, seen, cx).await
+            &read(door, &filter, false, None, reader, cx).await
         ))),
         Request::Act(act) => {
             let until = act.deadline_ms.and_then(deadline);
-            let before = read(door, &all, false, until, seen, cx).await;
+            let before = read(door, &all, false, until, reader, cx).await;
             let Some(target) = before.iter().find(|node| node.id == act.id) else {
                 return Reply::new(
                     404,
@@ -502,16 +512,16 @@ async fn answer(
                 );
             }
             if act.action == "type" {
-                read(door, &all, false, until, seen, cx).await;
+                read(door, &all, false, until, reader, cx).await;
                 let _ = handle.update(cx, |_, window, cx| type_text(window, cx, &value));
             }
-            let after = read(door, &all, false, until, seen, cx).await;
+            let after = read(door, &all, false, until, reader, cx).await;
             Reply::ok(json!(delta(&before, &after)))
         }
         Request::Key(key) => {
             let until = key.deadline_ms.and_then(deadline);
             let before = match key.delta {
-                true => read(door, &all, false, until, seen, cx).await,
+                true => read(door, &all, false, until, reader, cx).await,
                 false => Vec::new(),
             };
             let Some(handle) = keyboard_window(key.window.as_deref(), &before, door, cx) else {
@@ -528,7 +538,7 @@ async fn answer(
             if !key.delta {
                 return Reply::ok(json!({}));
             }
-            let after = read(door, &all, false, until, seen, cx).await;
+            let after = read(door, &all, false, until, reader, cx).await;
             Reply::ok(json!(delta(&before, &after)))
         }
         Request::Drag(drag) => {
@@ -536,7 +546,7 @@ async fn answer(
                 return reply;
             }
             let until = drag.deadline_ms.and_then(deadline);
-            let before = read(door, &all, false, until, seen, cx).await;
+            let before = read(door, &all, false, until, reader, cx).await;
             let handle = match &drag.id {
                 Some(id) => {
                     if !before.iter().any(|node| node.id == *id) {
@@ -566,11 +576,11 @@ async fn answer(
             if sent.status != 200 {
                 return sent;
             }
-            read(door, &all, false, until, seen, cx).await;
+            read(door, &all, false, until, reader, cx).await;
             sent
         }
         Request::Keys(filter) => {
-            let before = read(door, &all, false, None, seen, cx).await;
+            let before = read(door, &all, false, None, reader, cx).await;
             let Some(handle) = keyboard_window(filter.window.as_deref(), &before, door, cx) else {
                 return Reply::new(404, json!({ "error": "no such window" }));
             };
@@ -583,7 +593,7 @@ async fn answer(
             walk,
             launcher,
         } => {
-            let before = read(door, &all, false, None, seen, cx).await;
+            let before = read(door, &all, false, None, reader, cx).await;
             let Some(handle) = keyboard_window(filter.window.as_deref(), &before, door, cx) else {
                 return Reply::new(404, json!({ "error": "no such window" }));
             };
@@ -606,7 +616,7 @@ async fn answer(
                     walk,
                     modal,
                     |scope| filter.keeps(scope),
-                    |window, _| current(&name, window, &a11y, true, seen),
+                    |window, _| current(&name, window, &a11y, true, reader),
                 )
             });
             let Ok(mut observer) = opened else {
@@ -638,7 +648,7 @@ async fn answer(
         Request::Wait(wait) => {
             let deadline = deadline(wait.deadline_ms);
             loop {
-                let nodes = read(door, &all, false, deadline, seen, cx).await;
+                let nodes = read(door, &all, false, deadline, reader, cx).await;
                 if let Some(reply) = wait.step(&nodes, passed(deadline)) {
                     return reply;
                 }
@@ -651,12 +661,12 @@ async fn answer(
             for (name, key, handle) in served {
                 let id = handle.window_id();
                 let read = handle.update(cx, |_, window, _| {
-                    let gpui = gpui_perf(window, id, &measurement.borrow());
-                    (window.is_a11y_active(), gpui)
+                    gpui_perf(window, id, &measurement.borrow())
                 });
-                let Ok((a11y, gpui)) = read else {
+                let Ok(gpui) = read else {
                     continue;
                 };
+                let a11y = (door.reach)(handle).is_some_and(|a11y| a11y.is_read());
                 windows.push(ServedPerf {
                     name,
                     key,
@@ -808,6 +818,19 @@ async fn presented(
 ) {
     queued_work_runs(cx).await;
     settled(door, until, cx).await;
+    frames_shown(windows, until, cx).await;
+    let read: Vec<WindowId> = (windows.iter())
+        .map(|(_, handle, _)| handle.window_id())
+        .collect();
+    while let Some(change) = cx.update(|_| crate::render::web::tree_owed(&read)) {
+        if within(change, until, cx).await.is_none() {
+            return;
+        }
+        frames_shown(windows, until, cx).await;
+    }
+}
+
+async fn frames_shown(windows: &[Reached], until: Option<Instant>, cx: &mut AsyncApp) {
     let owed: Vec<oneshot::Receiver<()>> = windows
         .iter()
         .filter_map(|(_, handle, a11y)| {
@@ -835,12 +858,7 @@ fn owed_frame(
     cx: &mut App,
     a11y: &WindowA11y,
 ) -> Option<oneshot::Receiver<()>> {
-    let active = window.is_a11y_active();
-    if !active {
-        a11y.activate();
-    }
-    let first_tree_owed = !active || !a11y.has_tree();
-    if first_tree_owed {
+    if !a11y.has_tree() {
         window.refresh();
     }
     draw_unpresented(window, cx, a11y);

@@ -23,6 +23,16 @@ pub fn shutdown() {
     ducktape_web::shutdown();
 }
 
+#[cfg(all(feature = "door", feature = "web"))]
+pub(crate) use ducktape_web::tree_owed;
+
+#[cfg(all(feature = "door", not(feature = "web")))]
+pub(crate) fn tree_owed(
+    _windows: &[gpui_kit::WindowId],
+) -> Option<futures::channel::oneshot::Receiver<()>> {
+    None
+}
+
 pub struct Opened(pub String);
 
 /// An artifact asked to open in the Artifact window: its page in a pane of its own.

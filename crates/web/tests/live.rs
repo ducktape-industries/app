@@ -924,6 +924,57 @@ impl Run {
         }
     }
 
+    /// A page tells its words to a reader that was there before it, and tells them anew once it is back
+    /// in sight and once it is in another browser.
+    fn spoken(&mut self) -> Verdict {
+        type Change = fn(&mut Page, &mut Context<Page>);
+
+        println!("live spoken: opens");
+        let (window, page) = self.open(&format!("{SITE}outline.html"));
+        let mut visual = VisualTestContext::from_window(window.into(), &self.cx);
+        visual.update(|window, _| window.simulate_a11y());
+        self.visual = Some(visual.clone());
+        self.refusal = None;
+        let mut drawn = visual.clone();
+        let mut says_its_words = move || {
+            let tree = visual.update(|window, _| window.sent_a11y_tree());
+            let nodes = tree.into_iter().flat_map(|tree| tree.nodes);
+            let mut said = nodes.filter_map(|(_, node)| node.label().map(str::to_owned));
+            said.any(|said| said == "ducktape for self-improvement")
+        };
+        self.until(&page, |_| says_its_words());
+        let changes: [(&str, Change); 2] = [
+            ("back in sight", |page, cx| {
+                page.set_hidden(true, cx);
+                page.set_hidden(false, cx);
+            }),
+            ("in another browser", |page, _| {
+                page.serve(vec![format!("{SITE}served")]);
+            }),
+        ];
+        let mut missing = None;
+        for (now, change) in changes {
+            page.update(&mut self.cx, change);
+            drawn.update(|window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+            });
+            match says_its_words() {
+                true => missing = Some(format!("its words anew, {now}")),
+                false => self.until(&page, |_| says_its_words()),
+            }
+        }
+        let verdict = Verdict {
+            case: "spoken",
+            title: self.state(&page).title,
+            reached: Vec::new(),
+            missing,
+        };
+        verdict.say();
+        self.close(window.into());
+        verdict
+    }
+
     fn missing(&mut self) -> Verdict {
         println!("live missing: opens");
         let (window, page) = self.open(&format!("{SITE}missing.html"));
@@ -1330,6 +1381,9 @@ fn every_case(mut run: Run, root: &Path) -> i32 {
         .collect();
     if chosen("outline") {
         verdicts.push(run.outline());
+    }
+    if chosen("spoken") {
+        verdicts.push(run.spoken());
     }
     if chosen("missing") {
         verdicts.push(run.missing());

@@ -260,6 +260,7 @@ impl Shared {
     /// changed list is a new browser, never a told one. Its sockets close.
     fn remake(&self, browser: cef::Browser, address: String) {
         self.retired.borrow_mut().push(browser.identifier());
+        self.a11y.forgets();
         let address = if address.is_empty() {
             self.asked.borrow().1.clone()
         } else {
@@ -313,11 +314,30 @@ impl Shared {
         self.browser.borrow().as_ref()?.host()
     }
 
+    fn is_on_screen(&self) -> bool {
+        !self.hidden.get() && !self.closing.get()
+    }
+
+    /// Chromium sends the tree of a page that is on screen and has loaded, and the next frame that holds
+    /// the page tells it.
+    pub(crate) fn owes_its_tree(&self, windows: &[WindowId]) -> bool {
+        let state = self.state.borrow();
+        let is_answered = matches!(state.loaded, Some(crate::Loaded::Answered(_)));
+        let sends_one = self.is_on_screen() && is_answered && !state.loading;
+        sends_one && self.a11y.is_owed_in(windows)
+    }
+
     pub(crate) fn show_again(&self) {
-        let on_screen = !self.hidden.get() && !self.closing.get();
-        if let (true, Some(host)) = (on_screen, self.host()) {
-            crate::handlers::hide(&host, true);
-            crate::handlers::hide(&host, false);
+        if let (true, Some(host)) = (self.is_on_screen(), self.host()) {
+            self.tell_hidden(&host, true);
+            self.tell_hidden(&host, false);
+        }
+    }
+
+    fn tell_hidden(&self, host: &cef::BrowserHost, hidden: bool) {
+        crate::handlers::hide(host, hidden);
+        if !hidden {
+            crate::a11y::asks_again(self);
         }
     }
 
@@ -839,7 +859,8 @@ impl Page {
             return;
         };
         if moved {
-            crate::handlers::hide(&host, hidden);
+            self.shared.tell_hidden(&host, hidden);
+            crate::tell();
         }
         if hidden {
             self.shared.frames.drop_buffers();
@@ -1319,9 +1340,6 @@ impl Render for Page {
         if let Some(opened_window) = opened_window {
             self.opened = Some(self.open(opened_window, window, cx));
         }
-        self.shared
-            .a11y
-            .follow(self.shared.host(), window.is_a11y_active());
         let entity = cx.entity();
         let focus = self.focus.clone();
         let shared = self.shared.clone();
@@ -1410,7 +1428,10 @@ impl Render for Page {
             }))
             .child(
                 canvas(
-                    |_, _, _| {},
+                    {
+                        let shared = self.shared.clone();
+                        move |_, window, _| crate::a11y::follow(&shared, window)
+                    },
                     move |bounds, (), window, cx| {
                         window.handle_input(&focus, ElementInputHandler::new(bounds, entity), cx);
                         crate::a11y::actions(&shared, &focus, window);

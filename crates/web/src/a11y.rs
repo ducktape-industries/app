@@ -4,21 +4,27 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
+use std::os::raw::c_int;
 use std::rc::Rc;
 
+use cef::ImplBrowser as _;
 use gpui_kit::accesskit::{self, Action, Affine, NodeId, Role, Toggled};
-use gpui_kit::{A11ySubtreeBuilder, FocusHandle, Window};
+use gpui_kit::{A11ySubtreeBuilder, FocusHandle, Window, WindowId};
 use serde::Deserialize;
 use serde::de::{IntoDeserializer, value::StrDeserializer};
 
 use crate::page::Shared;
 
-/// What the page's node holds of the page's tree, and whether Chromium is
-/// asked to send it.
+/// The page's tree while a window that holds the page is read: which windows those are, what Chromium
+/// was asked, and what a frame was told.
 #[derive(Default)]
 pub(crate) struct Accessibility {
     pub(crate) tree: RefCell<PageTree>,
-    on: Cell<bool>,
+    /// The windows whose newest frame was read and holds the page, once for each [`InFrame`].
+    read_in: RefCell<Vec<WindowId>>,
+    /// The page's browser that was asked for the tree, while one is.
+    asked: Cell<Option<c_int>>,
+    /// The nodes the newest of those frames holds.
     built: RefCell<Option<Built>>,
     /// Each node a reader may Click and the page point it clicks, as the
     /// last build made them.
@@ -26,24 +32,115 @@ pub(crate) struct Accessibility {
 }
 
 impl Accessibility {
-    /// Chromium builds the page's tree only while the app's own is
-    /// `active`: it costs the renderer memory and time on every change. Off,
-    /// the tree goes. Applied once the browser is there.
-    pub(crate) fn follow(&self, host: Option<cef::BrowserHost>, active: bool) {
-        if self.on.get() == active {
-            return;
-        }
-        let Some(host) = host else { return };
-        cef_side::set(&host, active);
-        self.on.set(active);
-        if !active {
-            self.tree.replace(PageTree::default());
-            self.built.replace(None);
+    /// Whether `browser` is to be asked for the tree: it is the page's now, and was not.
+    pub(crate) fn asks(&self, browser: c_int) -> bool {
+        self.asked.replace(Some(browser)) != Some(browser)
+    }
+
+    /// Ends the ask, and what came of it: the browser asked is told to stop, or is the page's no more.
+    pub(crate) fn forgets(&self) {
+        self.asked.set(None);
+        self.tree.borrow_mut().goes();
+        self.built.replace(None);
+    }
+
+    /// Whether the newest frame of one of `windows` holds the page and none of the tree it was asked for.
+    pub(crate) fn is_owed_in(&self, windows: &[WindowId]) -> bool {
+        let read_in = self.read_in.borrow();
+        read_in.iter().any(|window| windows.contains(window)) && self.is_owed()
+    }
+
+    fn is_owed(&self) -> bool {
+        let built = self.built.borrow();
+        let is_untold = built.as_ref().is_some_and(|built| !built.has_document);
+        self.asked.get().is_some() && is_untold
+    }
+
+    /// Whether what Chromium sent, read by `heard`, changes the tree asked of it.
+    fn hears(&self, heard: impl FnOnce(&mut PageTree) -> bool) -> bool {
+        self.asked.get().is_some() && heard(&mut self.tree.borrow_mut())
+    }
+}
+
+/// The page in the frames of a window that is read, from the first that holds it to the last: gpui
+/// keeps it with the page's element, and drops it as it draws one that does not.
+struct InFrame {
+    shared: Rc<Shared>,
+    window: WindowId,
+}
+
+impl InFrame {
+    fn begins(shared: &Rc<Shared>, window: WindowId) -> Self {
+        shared.a11y.read_in.borrow_mut().push(window);
+        Self {
+            shared: shared.clone(),
+            window,
         }
     }
 }
 
+impl Drop for InFrame {
+    fn drop(&mut self) {
+        let a11y = &self.shared.a11y;
+        let mut read_in = a11y.read_in.borrow_mut();
+        if let Some(at) = read_in.iter().position(|window| *window == self.window) {
+            read_in.swap_remove(at);
+        }
+        let is_read = !read_in.is_empty();
+        drop(read_in);
+        if !is_read {
+            stops(&self.shared);
+        }
+        crate::tell();
+    }
+}
+
+/// Holds the page in the frame `window` draws, if that is read, and has Chromium send its tree.
+pub(crate) fn follow(shared: &Rc<Shared>, window: &mut Window) {
+    if !window.is_a11y_active() {
+        return;
+    }
+    let this_window = window.window_handle().window_id();
+    window.with_global_id("web-page-read".into(), |id, window| {
+        window.with_element_state(id, |held: Option<InFrame>, _| {
+            let held = held.unwrap_or_else(|| InFrame::begins(shared, this_window));
+            ((), held)
+        })
+    });
+    begins(shared);
+}
+
+/// Asks for the tree anew, once the page is back in sight. Chromium then forgets that CEF asked,
+/// and sends no more of it: as a page comes in sight, its `OnWebContentsRevealed` gives the page
+/// back the accessibility its own readers ask for, and CEF's is not counted among them.
+pub(crate) fn asks_again(shared: &Shared) {
+    if shared.a11y.asked.get().is_some() {
+        stops(shared);
+        begins(shared);
+    }
+}
+
+/// Chromium builds a page's tree only once its browser is asked: it costs the renderer memory and
+/// time on every change.
+fn begins(shared: &Shared) {
+    let browser = shared.browser.borrow();
+    if let Some(browser) = browser.as_ref()
+        && shared.a11y.asks(browser.identifier())
+    {
+        cef_side::set(browser, true);
+    }
+}
+
+fn stops(shared: &Shared) {
+    let was_asked = shared.a11y.asked.get().is_some();
+    shared.a11y.forgets();
+    if let (true, Some(browser)) = (was_asked, shared.browser.borrow().as_ref()) {
+        cef_side::set(browser, false);
+    }
+}
+
 pub(crate) fn children(shared: &Shared, tree: &mut A11ySubtreeBuilder) {
+    let was_owed = shared.a11y.is_owed();
     let page = shared.a11y.tree.borrow();
     let parent = tree.synthetic_node_id(());
     let mut built = shared.a11y.built.borrow_mut();
@@ -59,7 +156,11 @@ pub(crate) fn children(shared: &Shared, tree: &mut A11ySubtreeBuilder) {
         (Some(built), Some(piece)) => built.push(tree, piece, page.scroll, shared.density().told),
         _ => Vec::new(),
     };
+    drop(built);
     shared.a11y.clicks.replace(clicks);
+    if was_owed && !shared.a11y.is_owed() {
+        crate::tell();
+    }
 }
 
 /// A reader's Click on a page node: the page takes the keys, as a pointer's
@@ -268,6 +369,15 @@ pub(crate) struct PageTree {
 }
 
 impl PageTree {
+    /// Lets the documents go. Where the page is scrolled to is told as it scrolls, whether or not
+    /// anything reads it.
+    fn goes(&mut self) {
+        *self = Self {
+            scroll: self.scroll,
+            ..Self::default()
+        };
+    }
+
     /// Chromium's `OnAccessibilityTreeChange`, as JSON.
     pub(crate) fn changed(&mut self, json: &str) -> bool {
         let Ok(change) = serde_json::from_str::<TreeChange>(json) else {
@@ -357,6 +467,7 @@ impl PageTree {
             built.root = roots.contains(&built.id);
         }
         Built {
+            has_document: top.is_some(),
             changes_applied: self.changes_applied,
             parent,
             nodes: build.nodes,
@@ -373,6 +484,7 @@ impl PageTree {
 
 /// The page's nodes as one change of its tree made them, placed on the page unscrolled.
 struct Built {
+    has_document: bool,
     changes_applied: u64,
     parent: NodeId,
     nodes: Vec<BuiltNode>,
@@ -624,8 +736,10 @@ mod cef_side {
     use cef::*;
     use std::rc::Rc;
 
-    pub(super) fn set(host: &BrowserHost, on: bool) {
-        host.set_accessibility_state(if on { State::ENABLED } else { State::DISABLED });
+    pub(super) fn set(browser: &Browser, on: bool) {
+        if let Some(host) = browser.host() {
+            host.set_accessibility_state(if on { State::ENABLED } else { State::DISABLED });
+        }
     }
 
     /// A left click at page point `at`.
@@ -656,14 +770,14 @@ mod cef_side {
 
         impl AccessibilityHandler {
             fn on_accessibility_tree_change(&self, value: Option<&mut Value>) {
-                let changed = self.shared.a11y.tree.borrow_mut().changed(&json(value));
+                let changed = self.shared.a11y.hears(|tree| tree.changed(&json(value)));
                 if changed {
                     self.shared.tell();
                 }
             }
 
             fn on_accessibility_location_change(&self, value: Option<&mut Value>) {
-                let moved = self.shared.a11y.tree.borrow_mut().moved(&json(value));
+                let moved = self.shared.a11y.hears(|tree| tree.moved(&json(value)));
                 if moved {
                     self.shared.tell();
                 }
@@ -716,6 +830,56 @@ mod tests {
         assert!(!page.moved(LINK_MOVED));
         assert!(!page.moved("[]"));
         assert_eq!(page.changes_applied, 2);
+    }
+
+    #[test]
+    fn a_tree_that_goes_and_comes_back_is_where_the_page_is_scrolled_to() {
+        let mut page = PageTree::default();
+        page.changed(PAGE);
+        page.scrolled(0., 300.);
+        page.goes();
+        assert!(page.build(NodeId(0), &id).roots.is_empty());
+        assert_eq!(page.scroll, (0., 300.));
+        assert!(page.changed(PAGE));
+        assert!(!page.build(NodeId(0), &id).roots.is_empty());
+    }
+
+    /// A frame of a window that is read, as the page's node is given its children.
+    fn is_drawn(a11y: &Accessibility) {
+        let built = a11y.tree.borrow().build(NodeId(0), &id);
+        a11y.built.replace(Some(built));
+    }
+
+    #[test]
+    fn a_page_owes_its_tree_from_when_it_is_asked_for_until_a_frame_tells_it() {
+        let a11y = Accessibility::default();
+        assert!(!a11y.hears(|tree| tree.changed(PAGE)), "nobody asked");
+        is_drawn(&a11y);
+        assert!(!a11y.is_owed());
+        assert!(a11y.asks(1));
+        assert!(a11y.is_owed());
+        assert!(!a11y.asks(1), "asked once");
+        assert!(a11y.hears(|tree| tree.changed(PAGE)));
+        assert!(a11y.is_owed(), "no frame has it yet");
+        is_drawn(&a11y);
+        assert!(!a11y.is_owed());
+    }
+
+    #[test]
+    fn a_browser_given_up_takes_its_tree_along_and_the_next_is_asked_for_its_own() {
+        let a11y = Accessibility::default();
+        a11y.asks(1);
+        a11y.hears(|tree| tree.changed(PAGE));
+        is_drawn(&a11y);
+        a11y.forgets();
+        assert!(!a11y.hears(|tree| tree.changed(PAGE)), "the old one's");
+        is_drawn(&a11y);
+        assert!(!a11y.is_owed(), "there is no browser to owe it");
+        assert!(a11y.asks(2));
+        assert!(a11y.is_owed());
+        assert!(a11y.hears(|tree| tree.changed(PAGE)));
+        is_drawn(&a11y);
+        assert!(!a11y.is_owed());
     }
 
     #[test]

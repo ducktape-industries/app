@@ -14,23 +14,34 @@ fn ask(asks: &Asks, request: Request) -> oneshot::Receiver<Reply> {
 }
 
 fn served(seats: Vec<inspect::Seated>, cx: &TestAppContext) -> (Asks, Rc<Cell<bool>>) {
+    let named = |(window, ..): &inspect::Seated| *window;
+    let windows = seats.iter().map(named).collect();
+    served_over(windows, seats, None, cx)
+}
+
+fn served_over(
+    windows: Vec<AnyWindowHandle>,
+    seats: Vec<inspect::Seated>,
+    a11y: Option<Rc<WindowA11y>>,
+    cx: &TestAppContext,
+) -> (Asks, Rc<Cell<bool>>) {
     let (asks, calls) = futures::channel::mpsc::unbounded();
     let closed = Rc::new(Cell::new(false));
     let done = closed.clone();
     cx.spawn(async move |mut cx| {
         let door = Door {
             windows: &|_| {
-                let named = |(window, ..): &inspect::Seated| {
+                let named = |window: &AnyWindowHandle| {
                     let key = crate::runtime::WindowKey(window.window_id().as_u64());
                     (format!("window-{}", key.0), key, *window)
                 };
-                seats.iter().map(named).collect()
+                windows.iter().map(named).collect()
             },
             settle: &|_| None,
             keep: &|_, _| None,
             chords: &Vec::new,
             views: &|_| seats.clone(),
-            reach: &|_| None,
+            reach: &|_| a11y.clone(),
             stopped: &|_| Vec::new(),
             working: &|_| Vec::new(),
         };
@@ -54,18 +65,22 @@ pub(crate) fn asked(
     (answered.status, answered.body)
 }
 
-#[gpui_kit::test]
-fn a_wait_holds_up_no_other_call_and_ends_when_its_caller_leaves(cx: &mut TestAppContext) {
-    let (asks, closed) = served(Vec::new(), cx);
-    let never = Wait {
+/// A wait for what never comes.
+fn never() -> Request {
+    Request::Wait(Wait {
         role: None,
         name: Some("never".into()),
         state: None,
         scope: None,
         gone: false,
         deadline_ms: 3_600_000,
-    };
-    let mut waiting = ask(&asks, Request::Wait(never));
+    })
+}
+
+#[gpui_kit::test]
+fn a_wait_holds_up_no_other_call_and_ends_when_its_caller_leaves(cx: &mut TestAppContext) {
+    let (asks, closed) = served(Vec::new(), cx);
+    let mut waiting = ask(&asks, never());
     cx.run_until_parked();
     let mut read = ask(&asks, Request::Actions(Filter::default()));
     cx.run_until_parked();
@@ -81,6 +96,29 @@ fn a_wait_holds_up_no_other_call_and_ends_when_its_caller_leaves(cx: &mut TestAp
     drop(waiting);
     cx.run_until_parked();
     assert!(closed.get(), "the wait outlived its caller");
+}
+
+#[gpui_kit::test]
+fn a_windows_tree_is_read_while_a_call_goes_on_and_no_longer(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let window = cx.add_window(|_, _| Panes(1)).into();
+    let a11y = Rc::new(WindowA11y::default());
+    let (asks, _closed) = served_over(vec![window], Vec::new(), Some(a11y.clone()), cx);
+    let answered = |request| {
+        let mut owed = ask(&asks, request);
+        cx.run_until_parked();
+        assert!(matches!(owed.try_recv(), Ok(Some(_))), "answered");
+    };
+    answered(Request::Actions(Filter::default()));
+    assert!(!a11y.is_read(), "the call was answered");
+    let waiting = ask(&asks, never());
+    cx.run_until_parked();
+    assert!(a11y.is_read());
+    answered(Request::Actions(Filter::default()));
+    assert!(a11y.is_read(), "the wait goes on");
+    drop(waiting);
+    cx.run_until_parked();
+    assert!(!a11y.is_read(), "the caller left");
 }
 
 #[test]

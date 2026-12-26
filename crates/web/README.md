@@ -55,6 +55,14 @@ takes back, forward, reload, stop, find and zoom. Nothing here knows of views or
   asking the last helper for textures, each ask ends it, and three such deaths end the process
   Chromium runs in, the app (`GPU process isn't usable`). So as a helper starts, each page on
   screen is hidden and shown again (`gpu_helper_started`) and CEF settles it anew.
+- A page's accessibility tree is Chromium's (`a11y.rs`): its browser is asked for it from the first
+  frame of a read window that holds the page to the last (`InFrame`), whatever the reason a later one
+  holds it no more: nothing reads the window, the page's row is scrolled out, its owner shows its own
+  words for a 404. What was asked and what came of it end with the browser asked, so a new browser is
+  asked for its own. Chromium forgets that CEF asked each time a page comes in sight, a start of the
+  GPU helper included, so the page then asks anew (`asks_again`). While the newest frame of a window
+  holds the page and none of the tree asked for, the page owes it (`tree_owed`), and who reads that
+  window waits for it.
 - GPUI gives a page keyboard focus on a press or keyboard traversal. CEF can focus its widget
   only while the page holds the keys. Loading a page does not give it the keys, and a Tab
   leaving the page moves focus only if the person has not moved it elsewhere.

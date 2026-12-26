@@ -1,22 +1,21 @@
-//! A gpui `Platform` that wraps another: each window it opens keeps the accessibility callbacks
-//! gpui gives it and the tree gpui's updates build, hands both on, and lets the host activate, read
-//! and act on that tree the way an OS adapter does; a new look spreads over what it last showed.
+//! A gpui `Platform` that wraps another: each window it opens has its accessibility tree built while
+//! the OS adapter or the host reads it ([`readers`]), and the host acts on it the way an adapter does;
+//! a new look spreads over what it last showed.
+mod readers;
 mod spread;
 
+pub use readers::Reading;
 pub use spread::{Grown, Keeping};
 
 use std::{
     any::Any,
     cell::{Cell, RefCell},
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     ffi::{OsString, c_void},
     path::{Path, PathBuf},
     ptr::NonNull,
     rc::{Rc, Weak},
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::Arc,
 };
 
 use futures::channel::oneshot;
@@ -35,7 +34,6 @@ use gpui::{
     WindowButtonLayout, WindowControlArea, WindowControls, WindowDecorations, WindowId,
     WindowInsets, WindowParams, WindowVisibility, WindowingRequest, accesskit,
 };
-use parking_lot::Mutex;
 use raw_window_handle::{
     DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, WindowHandle,
 };
@@ -86,14 +84,11 @@ impl A11yPlatform {
 
 #[derive(Default)]
 pub struct WindowA11y {
-    callbacks: RefCell<Option<Arc<Mutex<A11yCallbacks>>>>,
-    tree: RefCell<Option<Held>>,
+    readers: readers::Shared,
     waiting_for_a_frame: RefCell<Vec<oneshot::Sender<()>>>,
     frame_wanted: Cell<bool>,
     drawn_not_shown: Cell<bool>,
     woken_in_this_request: Cell<bool>,
-    wrapped_adapter_active: Arc<AtomicBool>,
-    wrapped_adapter_needs_whole: Arc<AtomicBool>,
     hidden: Cell<bool>,
     frames: Rc<Cell<Frames>>,
     waiting_anywhere: Rc<RefCell<Vec<oneshot::Sender<()>>>>,
@@ -101,28 +96,26 @@ pub struct WindowA11y {
 }
 
 impl WindowA11y {
-    pub fn activate(&self) -> bool {
-        let Some(callbacks) = self.callbacks() else {
-            return false;
-        };
-        (callbacks.lock().activation)();
-        true
+    /// Has the window's tree built until what this answers is dropped.
+    pub fn read(&self) -> Reading {
+        self.readers.read()
+    }
+
+    /// Whether anything reads the tree, so that each draw builds it.
+    pub fn is_read(&self) -> bool {
+        self.readers.lock().any()
     }
 
     pub fn act(&self, request: accesskit::ActionRequest) -> bool {
-        let Some(callbacks) = self.callbacks() else {
-            return false;
-        };
-        (callbacks.lock().action)(request);
-        true
+        self.readers.lock().act(request)
     }
 
     pub fn tree(&self) -> Option<accesskit::TreeUpdate> {
-        self.tree.borrow().as_ref().map(Held::whole)
+        self.readers.lock().tree()
     }
 
     pub fn has_tree(&self) -> bool {
-        self.tree.borrow().is_some()
+        self.readers.lock().has_tree()
     }
 
     pub fn wants_frame(&self) -> bool {
@@ -197,113 +190,11 @@ impl WindowA11y {
         tell(&self.waiting_for_a_frame);
         tell(&self.waiting_anywhere);
     }
-
-    fn callbacks(&self) -> Option<Arc<Mutex<A11yCallbacks>>> {
-        self.callbacks.borrow().clone()
-    }
-}
-
-struct Held {
-    nodes: HashMap<accesskit::NodeId, accesskit::Node>,
-    tree: Option<accesskit::Tree>,
-    tree_id: accesskit::TreeId,
-    focus: accesskit::NodeId,
-}
-
-impl Held {
-    fn empty(update: &accesskit::TreeUpdate) -> Self {
-        Self {
-            nodes: HashMap::new(),
-            tree: None,
-            tree_id: update.tree_id,
-            focus: update.focus,
-        }
-    }
-
-    fn apply(&mut self, update: accesskit::TreeUpdate) -> accesskit::TreeUpdate {
-        let changed: Vec<(accesskit::NodeId, accesskit::Node)> = update
-            .nodes
-            .into_iter()
-            .filter(|(id, node)| self.nodes.get(id) != Some(node))
-            .collect();
-        let adopted: HashSet<accesskit::NodeId> = changed
-            .iter()
-            .flat_map(|(_, node)| node.children().iter().copied())
-            .collect();
-        let mut dropped = Vec::new();
-        for (id, node) in &changed {
-            if let Some(old) = self.nodes.insert(*id, node.clone()) {
-                dropped.extend_from_slice(old.children());
-            }
-        }
-        while let Some(id) = dropped.pop() {
-            if adopted.contains(&id) {
-                continue;
-            }
-            if let Some(old) = self.nodes.remove(&id) {
-                dropped.extend_from_slice(old.children());
-            }
-        }
-        if update.tree.is_some() {
-            self.tree.clone_from(&update.tree);
-        }
-        self.tree_id = update.tree_id;
-        self.focus = update.focus;
-        accesskit::TreeUpdate {
-            nodes: changed,
-            ..update
-        }
-    }
-
-    fn whole(&self) -> accesskit::TreeUpdate {
-        let mut nodes = Vec::with_capacity(self.nodes.len());
-        let mut stack: Vec<(accesskit::NodeId, bool)> =
-            self.tree.iter().map(|tree| (tree.root, false)).collect();
-        while let Some((id, below_done)) = stack.pop() {
-            let Some(node) = self.nodes.get(&id) else {
-                continue;
-            };
-            if below_done {
-                nodes.push((id, node.clone()));
-            } else {
-                stack.push((id, true));
-                stack.extend(node.children().iter().rev().map(|child| (*child, false)));
-            }
-        }
-        accesskit::TreeUpdate {
-            nodes,
-            tree: self.tree.clone(),
-            tree_id: self.tree_id,
-            focus: self.focus,
-        }
-    }
 }
 
 fn tell(waiting: &RefCell<Vec<oneshot::Sender<()>>>) {
     for waiting in waiting.take() {
         let _ = waiting.send(());
-    }
-}
-
-fn handed_on(
-    kept: Arc<Mutex<A11yCallbacks>>,
-    adapter_active: Arc<AtomicBool>,
-    adapter_needs_whole: Arc<AtomicBool>,
-) -> A11yCallbacks {
-    let activation = kept.clone();
-    let action = kept.clone();
-    let activated = adapter_active.clone();
-    A11yCallbacks {
-        activation: Box::new(move || {
-            activated.store(true, Ordering::SeqCst);
-            adapter_needs_whole.store(true, Ordering::SeqCst);
-            (activation.lock().activation)()
-        }),
-        action: Box::new(move |request| (action.lock().action)(request)),
-        deactivation: Box::new(move || {
-            adapter_active.store(false, Ordering::SeqCst);
-            (kept.lock().deactivation)()
-        }),
     }
 }
 
@@ -318,6 +209,12 @@ impl A11yWindow {
         if let Some(wake) = self.inner.frame_waker() {
             wake();
         }
+    }
+}
+
+impl Drop for A11yWindow {
+    fn drop(&mut self) {
+        self.a11y.readers.lock().window_closes();
     }
 }
 
@@ -1027,31 +924,11 @@ impl PlatformWindow for A11yWindow {
         self.inner.play_system_bell()
     }
     fn a11y_init(&self, callbacks: A11yCallbacks) {
-        let kept = Arc::new(Mutex::new(callbacks));
-        *self.a11y.callbacks.borrow_mut() = Some(kept.clone());
-        self.inner.a11y_init(handed_on(
-            kept,
-            self.a11y.wrapped_adapter_active.clone(),
-            self.a11y.wrapped_adapter_needs_whole.clone(),
-        ));
+        self.inner.a11y_init(self.a11y.readers.serve(callbacks));
     }
     fn a11y_tree_update(&self, tree_update: accesskit::TreeUpdate) {
-        let mut held_tree = self.a11y.tree.borrow_mut();
-        let held = held_tree.get_or_insert_with(|| Held::empty(&tree_update));
-        let changed = held.apply(tree_update);
-        let wrapped_adapter_active = self.a11y.wrapped_adapter_active.load(Ordering::SeqCst);
-        let handed_on = wrapped_adapter_active.then(|| {
-            let needs_whole = self
-                .a11y
-                .wrapped_adapter_needs_whole
-                .swap(false, Ordering::SeqCst);
-            match needs_whole {
-                true => held.whole(),
-                false => changed,
-            }
-        });
-        drop(held_tree);
-        if let Some(tree_update) = handed_on {
+        let for_the_adapter = self.a11y.readers.lock().hears(tree_update);
+        if let Some(tree_update) = for_the_adapter {
             self.inner.a11y_tree_update(tree_update);
         }
     }
@@ -1155,69 +1032,5 @@ mod frame_tests {
         a11y.presented();
         a11y.presented();
         assert_eq!(a11y.frames.get(), Frames { drawn: 1, shown: 2 });
-    }
-}
-
-#[cfg(test)]
-mod held_tests {
-    use super::*;
-    use accesskit::{Node, NodeId, Role, Tree, TreeUpdate};
-
-    fn update(nodes: Vec<(NodeId, Node)>) -> TreeUpdate {
-        TreeUpdate {
-            nodes,
-            tree: Some(Tree::new(NodeId(0))),
-            tree_id: accesskit::TreeId::ROOT,
-            focus: NodeId(0),
-        }
-    }
-
-    fn parent(children: &[u64]) -> Node {
-        let mut node = Node::new(Role::Group);
-        node.set_children(children.iter().copied().map(NodeId).collect::<Vec<_>>());
-        node
-    }
-
-    fn named(label: &str) -> Node {
-        let mut node = Node::new(Role::Label);
-        node.set_label(label);
-        node
-    }
-
-    fn ids(update: &TreeUpdate) -> Vec<u64> {
-        update.nodes.iter().map(|(id, _)| id.0).collect()
-    }
-
-    #[test]
-    fn a_frame_hands_on_only_the_nodes_it_changed() {
-        let first = update(vec![
-            (NodeId(0), parent(&[1, 2])),
-            (NodeId(1), named("one")),
-            (NodeId(2), named("two")),
-        ]);
-        let mut held = Held::empty(&first);
-        assert_eq!(ids(&held.apply(first)), vec![0, 1, 2]);
-        let second = update(vec![
-            (NodeId(0), parent(&[1, 2])),
-            (NodeId(1), named("one")),
-            (NodeId(2), named("deux")),
-        ]);
-        assert_eq!(ids(&held.apply(second)), vec![2]);
-        assert_eq!(ids(&held.whole()), vec![1, 2, 0]);
-    }
-
-    #[test]
-    fn a_child_its_parent_lets_go_leaves_the_held_tree() {
-        let first = update(vec![
-            (NodeId(0), parent(&[1, 2])),
-            (NodeId(1), named("one")),
-            (NodeId(2), named("two")),
-        ]);
-        let mut held = Held::empty(&first);
-        held.apply(first);
-        let second = update(vec![(NodeId(0), parent(&[1])), (NodeId(1), named("one"))]);
-        assert_eq!(ids(&held.apply(second)), vec![0]);
-        assert_eq!(ids(&held.whole()), vec![1, 0]);
-        assert!(!held.nodes.contains_key(&NodeId(2)));
     }
 }
