@@ -753,6 +753,41 @@ fn a_view_told_of_a_change_after_it_outgrew_its_place_shows_it_then(cx: &mut Tes
     assert_eq!(renders([&root, &page, &row], &native), [1, 2, 3]);
 }
 
+/// The new words fit in the old ones' width when they are cut short, so only what the box asks for
+/// where it is given no width says that it is another.
+#[gpui_kit::test]
+fn words_that_are_cut_short_take_the_room_there_is_once_they_grow(cx: &mut TestAppContext) {
+    for sizes_before in [0, 40] {
+        let said = Rc::new(Cell::new("000000000"));
+        let beside = Rc::new(Cell::new(0.));
+        let (says, stands) = (said.clone(), beside.clone());
+        let row = piece(cx, move |_, _| {
+            let words = div().min_w_0().truncate().bg(red()).child(says.get());
+            let row = div().w(px(300.)).flex().child(words);
+            row.child(boxed(stands.get(), 10.)).child(div().flex_1())
+        });
+        let held = row.clone();
+        let root = piece(cx, move |_, _| column().child(held.clone().retained()));
+        let mut native = open(&root, cx);
+        for size in 0..sizes_before {
+            beside.set(200. + size as f32);
+            change(&row, &mut native);
+        }
+        beside.set(0.);
+        change(&row, &mut native);
+
+        said.set("000000000000000000000000000000000000000000000000000000000000");
+        change(&row, &mut native);
+        let width = native.update(|window, _| {
+            let mut quads = window.painted_quads().into_iter();
+            let words = quads.find(|quad| quad.background.as_solid() == Some(red()));
+            words.expect("they are drawn").bounds.size.width.0 / window.scale_factor()
+        });
+        assert_eq!(width, 300., "after {sizes_before} sizes");
+        is_drawn_as_a_whole_window_is(&mut native);
+    }
+}
+
 #[gpui_kit::test]
 fn a_window_that_changes_scale_lays_out_anew_what_its_views_had_kept(cx: &mut TestAppContext) {
     let row = piece(cx, |_, _| boxed(10., 10.).bg(red()));

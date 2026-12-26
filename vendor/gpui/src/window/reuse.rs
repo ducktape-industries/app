@@ -1509,8 +1509,8 @@ impl Window {
         self.layout_engine.as_ref().unwrap().asked_again(kept)
     }
 
-    pub(crate) fn begin_adoption(&mut self, kept: Rc<KeptLayout>, changed: bool) -> LayingOut {
-        (self.layout_engine.as_mut().unwrap()).begin_adoption(kept, changed)
+    pub(crate) fn begin_adoption(&mut self, kept: Rc<KeptLayout>) -> LayingOut {
+        self.layout_engine.as_mut().unwrap().begin_adoption(kept)
     }
 
     pub(crate) fn begin_layout_again(&mut self, kept: Rc<KeptLayout>) -> LayingAgain {

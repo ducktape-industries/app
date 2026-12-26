@@ -15,7 +15,16 @@ use std::{
 };
 use taffy::{TaffyTree, TraversePartialTree as _, geometry, tree::NodeId};
 
-type Asked = (Size<Option<Pixels>>, Size<AvailableSpace>, Size<Pixels>);
+/// What a measured node was asked to lie in, and the size it answered.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct Asked {
+    pub(super) known: Size<Option<Pixels>>,
+    pub(super) available: Size<AvailableSpace>,
+    pub(super) answered: Size<Pixels>,
+}
+
+/// A node asked for more sizes than this since it last changed is asked anew once it changes.
+const MOST_ASKED: usize = 16;
 
 /// Where a node lies in the one around it, and its size.
 type Place = (geometry::Point<f32>, geometry::Size<f32>);
@@ -91,8 +100,45 @@ impl Drop for LaidWithin {
 /// A measured node of a kept layout.
 struct KeptLeaf {
     laid_by: LayoutOwner,
-    /// What the node was last asked to lay itself out in, and the size it answered.
+    /// What the node was last asked to lay itself out in.
     settled: Option<Asked>,
+    /// What else it was asked since it last changed. The layout around it was made by those answers
+    /// too. None where they were too many to keep.
+    probed: Option<Vec<Asked>>,
+    /// Whether the engine forgot what the node answered, so what it is asked next is all of it.
+    is_forgotten: bool,
+}
+
+impl KeptLeaf {
+    fn laid_by(laid_by: LayoutOwner) -> Self {
+        Self {
+            laid_by,
+            settled: None,
+            probed: Some(Vec::new()),
+            is_forgotten: false,
+        }
+    }
+
+    fn answered(&mut self, asked: Asked, final_layout: bool) {
+        if self.is_forgotten {
+            *self = Self::laid_by(self.laid_by);
+        }
+        let probed = match final_layout {
+            true => self.settled.replace(asked),
+            false => Some(asked),
+        };
+        let probed = probed.filter(|probed| self.settled.as_ref() != Some(probed));
+        let (Some(probed), Some(kept)) = (probed, &mut self.probed) else {
+            return;
+        };
+        if kept.contains(&probed) {
+            return;
+        }
+        match kept.len() < MOST_ASKED {
+            true => kept.push(probed),
+            false => self.probed = None,
+        }
+    }
 }
 
 /// A kept layout that new elements of its view are taking over, node by node.
@@ -102,9 +148,6 @@ struct Adoption {
     same: bool,
     /// The measured nodes whose size does not stand by their key.
     measured: Vec<NodeId>,
-    /// Set when the view changed, so that what else the engine holds of those nodes is an answer
-    /// of the elements it had before.
-    changed: bool,
 }
 
 /// Where a frame laid the root of a kept layout, kept past what the root lay in.
@@ -193,13 +236,7 @@ impl KeptLayouts {
     pub(super) fn hold_leaf(&mut self, node: DefaultKey) {
         if self.are_laid_out() {
             let laid_by = self.owner;
-            self.leaves.insert(
-                node,
-                KeptLeaf {
-                    laid_by,
-                    settled: None,
-                },
-            );
+            self.leaves.insert(node, KeptLeaf::laid_by(laid_by));
         }
     }
 
@@ -227,9 +264,7 @@ impl KeptLayouts {
         if leaf.laid_by <= self.kept_before {
             self.asked.insert(leaf.laid_by);
         }
-        if final_layout {
-            leaf.settled = Some(asked);
-        }
+        leaf.answered(asked, final_layout);
     }
 
     /// Asks an adopted node for its size again before its layout is taken as it was.
@@ -388,13 +423,12 @@ impl TaffyLayoutEngine {
             .insert(kept.root, at.outer_origin);
     }
 
-    /// Begins to hand the nodes of `kept`, whose places are settled, to new elements of its view,
-    /// which `changed` or was only moved.
-    pub(crate) fn begin_adoption(&mut self, kept: Rc<KeptLayout>, changed: bool) -> LayingOut {
-        self.adopt_for(LayoutOwner::FRAME, kept, changed)
+    /// Begins to hand the nodes of `kept`, whose places are settled, to new elements of its view.
+    pub(crate) fn begin_adoption(&mut self, kept: Rc<KeptLayout>) -> LayingOut {
+        self.adopt_for(LayoutOwner::FRAME, kept)
     }
 
-    fn adopt_for(&mut self, owner: LayoutOwner, kept: Rc<KeptLayout>, changed: bool) -> LayingOut {
+    fn adopt_for(&mut self, owner: LayoutOwner, kept: Rc<KeptLayout>) -> LayingOut {
         for node in kept.nodes.borrow().iter() {
             self.absolute_layout_bounds.remove(&LayoutId(*node));
             self.absolute_outer_origins.remove(&LayoutId(*node));
@@ -404,7 +438,6 @@ impl TaffyLayoutEngine {
             next: 0,
             same: true,
             measured: Vec::new(),
-            changed,
         };
         self.begin(owner, Some(adoption))
     }
@@ -416,7 +449,7 @@ impl TaffyLayoutEngine {
         let seat = self.seat_of(kept.root.into());
         let filled = self.unstretch(kept.root.into());
         self.kept.last_owner.0 += 1;
-        let began = self.adopt_for(self.kept.last_owner, kept, true);
+        let began = self.adopt_for(self.kept.last_owner, kept);
         LayingAgain {
             began,
             seat,
@@ -473,10 +506,10 @@ impl TaffyLayoutEngine {
         }
         nodes.extend(made);
         for node in adoption.measured {
-            if !self.answers_as_settled(node_key(node), window, cx) {
+            if !self.answers_as_before(node_key(node), window, cx) {
                 self.kept.unsettled = true;
+                self.ask_anew(node);
             }
-            self.taffy.mark_dirty(node).expect(EXPECT_MESSAGE);
         }
         let root_now = NodeId::from(root);
         if seat.root != root_now {
@@ -591,7 +624,7 @@ impl TaffyLayoutEngine {
     }
 
     /// Whether the elements asked for the layout as it was kept, node for node, and each measured
-    /// one answers the size it was placed at. If not, the sizes the engine holds of the measured nodes
+    /// one answers as the one before it did. If not, the sizes the engine holds of the measured nodes
     /// they took are another element's answers, so it asks each of them again.
     #[cfg_attr(feature = "stacker", stacksafe::stacksafe)]
     pub(crate) fn end_adoption(
@@ -607,24 +640,40 @@ impl TaffyLayoutEngine {
         let stands = adoption.same
             && adoption.kept.root == root
             && (adoption.measured.iter())
-                .all(|node| self.answers_as_settled(node_key(*node), window, cx));
-        if !stands || adoption.changed {
+                .all(|node| self.answers_as_before(node_key(*node), window, cx));
+        if !stands {
             for node in adoption.measured {
-                self.taffy.mark_dirty(node).expect(EXPECT_MESSAGE);
+                self.ask_anew(node);
             }
         }
         stands
     }
 
-    fn answers_as_settled(&mut self, node: DefaultKey, window: &mut Window, cx: &mut App) -> bool {
-        let settled = self.kept.leaves.get(node).and_then(|leaf| leaf.settled);
-        let Some((known, available, answered)) = settled else {
+    fn ask_anew(&mut self, node: NodeId) {
+        if let Some(leaf) = self.kept.leaves.get_mut(node_key(node)) {
+            leaf.is_forgotten = true;
+        }
+        self.taffy.mark_dirty(node).expect(EXPECT_MESSAGE);
+    }
+
+    /// Whether the node, which another element has now, answers all it was asked as it did before.
+    /// What is around it was made by each of those answers and not by the last alone: a text that is
+    /// cut short fits any width it is given, and asks for its own only where none is. The last is
+    /// asked for last, as the element is drawn by it.
+    fn answers_as_before(&mut self, node: DefaultKey, window: &mut Window, cx: &mut App) -> bool {
+        let leaf = self.kept.leaves.get(node);
+        let Some((leaf, context)) = leaf.zip(self.contexts.get_mut(node)) else {
             return true;
         };
-        let Some(context) = self.contexts.get_mut(node) else {
-            return true;
+        let Some(probed) = &leaf.probed else {
+            return false;
         };
-        context.measure(known, available, true, window, cx) == answered
+        let probed = probed.iter().map(|probed| (probed, false));
+        let mut asked = probed.chain(leaf.settled.iter().map(|settled| (settled, true)));
+        asked.all(|(asked, final_layout)| {
+            let answered = context.measure(asked.known, asked.available, final_layout, window, cx);
+            answered == asked.answered
+        })
     }
 
     fn begin(&mut self, owner: LayoutOwner, adoption: Option<Adoption>) -> LayingOut {

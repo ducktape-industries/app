@@ -309,7 +309,9 @@ Published sources and the Apache-2.0 license retained.
     rows of a list, and so what an element it defers holds) stays as long as that drawing does
     (`LaidWithin`), however often the window or another part is drawn meanwhile. A clean view
     that has to draw anyway, as when it only moved, renders into the nodes it kept, and a measured leaf
-    whose key does not say it measures the same is asked again at the size it settled on. A view
+    whose key does not say it measures the same is asked again all that it was asked (`KeptLeaf`), as
+    what is around it was made by each of those answers: words that are cut short fit any width they
+    are given, and say that they want more only where they are given none. A view
     that comes out otherwise than it was kept, as an animation does when it moves between the frames
     it asked for, draws once more, and until then the engine asks each of those leaves again: a size
     it holds is the answer of the element that gave it, never of the one that took its node.

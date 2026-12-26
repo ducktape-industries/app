@@ -610,7 +610,11 @@ impl TaffyLayoutEngine {
                                 window,
                                 cx,
                             );
-                            let asked = (known_dimensions, available_space, measured_size);
+                            let asked = kept::Asked {
+                                known: known_dimensions,
+                                available: available_space,
+                                answered: measured_size,
+                            };
                             kept.answered(node_key(id), asked, final_layout);
                             snap_measured_size_to_device_pixels(measured_size, scale_factor).into()
                         },

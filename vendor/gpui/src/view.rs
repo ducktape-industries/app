@@ -894,8 +894,7 @@ fn prepaint_rendered(
             }
             return (element, Some(kept));
         }
-        let changed = window.must_draw(entity_id);
-        let began = window.begin_adoption(kept.clone(), changed);
+        let began = window.begin_adoption(kept.clone());
         let root = element.request_layout(window, cx);
         if window.end_adoption(began, root, cx) {
             element.prepaint(window, cx);
