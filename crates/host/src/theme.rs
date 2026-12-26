@@ -23,6 +23,7 @@ pub fn choose(look: design::Look, cx: &mut gpui_kit::App) {
     changes(cx, |cx| {
         cx.set_global(Chosen(look));
         configure_native_theme(cx);
+        #[expect(clippy::disallowed_methods, reason = "every drawing reads the look")]
         cx.refresh_windows();
     });
 }

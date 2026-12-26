@@ -3,7 +3,7 @@ use crate::backend::RecentEndpoint;
 use borsh_json::SECTION;
 use commonware_codec::{Copying, DecodeExt as _};
 use commonware_cryptography::{Signer as _, Verifier as _, ed25519};
-use ducktape_host::backend::founding::Seat;
+use ducktape_host::backend::programs::Seat;
 use ducktape_host::session::KnownState;
 use noded_client::wire::{
     FRAME_NAMESPACE, Frame, Head, Layer, Located, Preconfirm, Receipt, Submit, Submitted, Tip, Tx,

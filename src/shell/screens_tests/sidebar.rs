@@ -5,7 +5,7 @@ use super::*;
 use crate::shell::PaneMessage;
 use crate::shell::entities::Entities;
 use crate::shell::layers::tests::pane;
-use crate::ui::layout::{HELP, Side};
+use crate::ui::layout::{Content, Side};
 use ducktape_host::session::Link;
 
 const RAIL: f32 = crate::shell::layers::NETWORK_RAIL;
@@ -15,8 +15,8 @@ pub(super) fn sidebar(programs: &[&str], windows: &[(&'static str, Option<&str>)
     seed.prefs.layout = Some(crate::backend::Layout::Sidebar);
     seed.roster = crate::runtime::Roster::listing(programs);
     let mut layout = crate::ui::layout::Layout::default();
-    for (program, title) in windows {
-        layout.another(program);
+    for (word, title) in windows {
+        layout.another(Content::read(word).unwrap());
         let instance = layout.panes[layout.focused()].instance;
         layout.set_title(instance, title.map(Into::into));
     }
@@ -64,7 +64,7 @@ fn the_column_draws_no_rows_of_its_own(cx: &mut TestAppContext) {
         &[
             ("side-chat", Some("# general")),
             ("side-forge", None),
-            (HELP, None),
+            (Content::Help.word(), None),
         ],
     );
     let (_view, mut native) = open(seed, cx);

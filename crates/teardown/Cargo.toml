@@ -11,7 +11,6 @@ abi.workspace = true
 chat.workspace = true
 conversations.workspace = true
 ducktape-locale.workspace = true
-ducktape-founding = { path = "../founding" }
 futures.workspace = true
 model.workspace = true
 noded-client = { path = "../noded-client" }

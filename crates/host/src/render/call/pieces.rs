@@ -504,7 +504,7 @@ impl ViewTree {
         else {
             unreachable!()
         };
-        let on_a_network = self.live.is_some();
+        let on_a_network = self.supplies.live.is_some();
         let opens = self.calls.remotes.get(path).is_none_or(|held| {
             let serves = match (&held.plays, media) {
                 (Plays::Video(..), wire::RemoteMedia::Video { .. })
@@ -550,7 +550,7 @@ impl ViewTree {
             stopper: None,
         };
         teller.say(News::Status(Status::Starting));
-        let Some(live) = &self.live else {
+        let Some(live) = &self.supplies.live else {
             teller.say(News::Status(Status::Failed(NO_NETWORK.into())));
             return remote;
         };

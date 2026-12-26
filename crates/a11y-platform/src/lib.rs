@@ -872,6 +872,10 @@ impl PlatformWindow for A11yWindow {
     fn set_exclusive_zone(&self, zone: Pixels) {
         self.inner.set_exclusive_zone(zone)
     }
+    #[cfg(target_os = "linux")]
+    fn set_exclusive_edge(&self, edge: gpui::layer_shell::Anchor) {
+        self.inner.set_exclusive_edge(edge)
+    }
     fn set_input_region(&self, region: Option<&[Bounds<Pixels>]>) {
         self.inner.set_input_region(region)
     }
@@ -947,10 +951,10 @@ mod handed_on_tests {
         let body = source.split_once(opening).unwrap().1;
         let body = body.split_once("\n}").unwrap().0;
         let mut names = Vec::new();
-        let mut behind_a_feature = false;
+        let mut for_tests = false;
         for line in body.lines() {
             if line.starts_with("    #[cfg(") {
-                behind_a_feature = line.contains("feature = ");
+                for_tests = line.contains("test-support");
             }
             let method = line
                 .strip_prefix("    fn ")
@@ -958,10 +962,10 @@ mod handed_on_tests {
             let Some(method) = method else {
                 continue;
             };
-            if !behind_a_feature {
+            if !for_tests {
                 names.push(method.split('(').next().unwrap());
             }
-            behind_a_feature = false;
+            for_tests = false;
         }
         names
     }

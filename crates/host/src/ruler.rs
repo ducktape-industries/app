@@ -6,11 +6,11 @@ use crate::locale::Words;
 use crate::motion::{Curve, Motion, Tween, now, reduced};
 use crate::theme::{hsla, palette};
 use gpui_kit::{
-    AccessibleAction, AnyElement, App, Bounds, Context, CursorStyle, DispatchPhase, Div,
-    FocusHandle, FontWeight, HitboxBehavior, Hsla, InteractiveElement as _, IntoElement as _,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Role,
-    Stateful, StatefulInteractiveElement as _, Styled as _, TouchDragEvent, TouchPhase, Window,
-    canvas, div, fill, point, px, relative, size,
+    AccessibleAction, AnyElement, App, AppContext as _, Bounds, Context, CursorStyle,
+    DispatchPhase, Div, Entity, FocusHandle, FontWeight, HitboxBehavior, Hsla,
+    InteractiveElement as _, IntoElement as _, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, ParentElement as _, Pixels, Role, Stateful, StatefulInteractiveElement as _,
+    Styled as _, TouchDragEvent, TouchPhase, Window, canvas, div, fill, point, px, relative, size,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -37,20 +37,23 @@ pub struct Marks {
 /// What a ruler does with the place it picks.
 pub type Picks = Rc<dyn Fn(usize, &mut App)>;
 
-/// Where a ruler stands, kept by the screen that draws it.
-#[derive(Clone, Default)]
-pub struct Ruler(Rc<RefCell<Stand>>);
+/// Where a ruler stands, kept by the screen that draws it, and the hand that pulls it, which whoever
+/// waits for that hand to let go observes ([`Ruler::pull`]).
+#[derive(Clone)]
+pub struct Ruler {
+    stand: Rc<RefCell<Stand>>,
+    pull: Entity<Option<Pull>>,
+}
 
 #[derive(Default)]
 struct Stand {
     at: Option<usize>,
     place: f32,
     settles: Option<Tween>,
-    pull: Option<Pull>,
     keys: Option<FocusHandle>,
 }
 
-struct Pull {
+pub struct Pull {
     x: Pixels,
     place: f32,
 }
@@ -63,9 +66,9 @@ impl Stand {
         self.at = Some(at);
     }
 
-    fn stands(&mut self, cx: &App) -> f32 {
+    fn stands(&mut self, is_pulled: bool, cx: &App) -> f32 {
         let to = self.at.unwrap_or_default() as f32;
-        let is_at_rest = self.pull.is_some() || self.place == to;
+        let is_at_rest = is_pulled || self.place == to;
         if is_at_rest {
             self.settles = None;
             return self.place;
@@ -84,26 +87,13 @@ impl Stand {
         self.place
     }
 
-    fn take(&mut self, x: Pixels) {
-        self.settles = None;
-        self.pull = Some(Pull {
-            x,
-            place: self.place,
-        });
-    }
-
-    fn slide(&mut self, x: Pixels, count: usize) -> Option<usize> {
-        let pull = self.pull.as_ref()?;
+    fn slide(&mut self, pull: &Pull, x: Pixels, count: usize) -> Option<usize> {
         let slid = f32::from(x - pull.x) / APART;
         self.place = (pull.place - slid).clamp(0., count.saturating_sub(1) as f32);
         let nearest = self.place.round() as usize;
         let picks = self.at != Some(nearest);
         self.at = Some(nearest);
         picks.then_some(nearest)
-    }
-
-    fn let_go(&mut self) {
-        self.pull = None;
     }
 
     fn keys(&mut self, cx: &App) -> FocusHandle {
@@ -115,11 +105,10 @@ impl Stand {
 struct OnScreen;
 
 impl OnScreen {
-    fn of(stand: Rc<RefCell<Stand>>, window: &Window, cx: &mut Context<Self>) -> Self {
-        let leaves = cx.on_release_in(window, move |_, window, _| {
-            let pull = stand.borrow_mut().pull.take();
-            if pull.is_some() {
-                window.refresh();
+    fn of(ruler: Ruler, window: &Window, cx: &mut Context<Self>) -> Self {
+        let leaves = cx.on_release_in(window, move |_, window, cx| {
+            if ruler.is_pulled(cx) {
+                ruler.let_go(window, cx);
             }
         });
         leaves.detach();
@@ -128,14 +117,51 @@ impl OnScreen {
 }
 
 impl Ruler {
+    pub fn new(cx: &mut App) -> Self {
+        Self {
+            stand: Default::default(),
+            pull: cx.new(|_| None),
+        }
+    }
+
     /// Gives it the keys: for a control beside it that leaves the screen as it is pressed.
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
-        let keys = self.0.borrow_mut().keys(cx);
+        let keys = self.stand.borrow_mut().keys(cx);
         keys.focus(window, cx);
     }
 
-    pub fn is_pulled(&self) -> bool {
-        self.0.borrow().pull.is_some()
+    pub fn is_pulled(&self, cx: &App) -> bool {
+        self.pull.read(cx).is_some()
+    }
+
+    pub fn pull(&self) -> &Entity<Option<Pull>> {
+        &self.pull
+    }
+
+    fn take(&self, x: Pixels, window: &mut Window, cx: &mut App) {
+        let place = {
+            let mut stand = self.stand.borrow_mut();
+            stand.settles = None;
+            stand.place
+        };
+        self.pulls(Some(Pull { x, place }), window, cx);
+    }
+
+    fn let_go(&self, window: &mut Window, cx: &mut App) {
+        self.pulls(None, window, cx);
+    }
+
+    fn pulls(&self, pull: Option<Pull>, window: &mut Window, cx: &mut App) {
+        self.pull.update(cx, |held, cx| {
+            *held = pull;
+            cx.notify();
+        });
+        window.refresh();
+    }
+
+    fn slide(&self, x: Pixels, count: usize, cx: &App) -> Option<usize> {
+        let pull = self.pull.read(cx).as_ref()?;
+        self.stand.borrow_mut().slide(pull, x, count)
     }
 
     pub fn drawn(
@@ -149,9 +175,11 @@ impl Ruler {
     ) -> Stateful<Div> {
         let Marks { values, at } = marks;
         let (place, settles, focus) = {
-            let mut stand = self.0.borrow_mut();
+            let is_pulled = self.is_pulled(cx);
+            let mut stand = self.stand.borrow_mut();
             stand.shows(at);
-            (stand.stands(cx), stand.settles.is_some(), stand.keys(cx))
+            let place = stand.stands(is_pulled, cx);
+            (place, stand.settles.is_some(), stand.keys(cx))
         };
         if settles {
             window.request_animation_frame();
@@ -219,7 +247,7 @@ impl Ruler {
     }
 
     fn hears(&self, count: usize, picks: Picks) -> AnyElement {
-        let (stand, stood) = (self.0.clone(), self.0.clone());
+        let (ruler, stood) = (self.clone(), self.clone());
         canvas(
             move |bounds, window, cx| {
                 window.use_keyed_state("on-screen", cx, |window, cx| {
@@ -228,50 +256,43 @@ impl Ruler {
                 window.insert_hitbox(bounds, HitboxBehavior::Normal)
             },
             move |_, hitbox, window, _| {
-                let held = |stand: &Rc<RefCell<Stand>>| stand.borrow().pull.is_some();
                 let slides = {
-                    let stand = stand.clone();
+                    let ruler = ruler.clone();
                     move |x: Pixels, window: &mut Window, cx: &mut App| {
-                        let picked = stand.borrow_mut().slide(x, count);
-                        if let Some(at) = picked {
+                        if let Some(at) = ruler.slide(x, count, cx) {
                             crate::haptics::play(Haptic::Tick);
                             picks(at, cx);
                         }
                         window.refresh();
                     }
                 };
-                let (over, takes) = (hitbox.clone(), stand.clone());
-                window.on_mouse_event(move |event: &MouseDownEvent, phase, window, _| {
+                let (over, takes) = (hitbox.clone(), ruler.clone());
+                window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
                     let starts = event.button == MouseButton::Left
                         && phase.bubble()
                         && over.is_hovered(window);
                     if starts {
-                        takes.borrow_mut().take(event.position.x);
-                        window.refresh();
+                        takes.take(event.position.x, window, cx);
                     }
                 });
-                let (moves, follows) = (stand.clone(), slides.clone());
+                let (moves, follows) = (ruler.clone(), slides.clone());
                 window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
-                    let follows_it = phase == DispatchPhase::Capture && held(&moves);
+                    let follows_it = phase == DispatchPhase::Capture && moves.is_pulled(cx);
                     if !follows_it {
                         return;
                     }
                     match event.pressed_button {
                         Some(MouseButton::Left) => follows(event.position.x, window, cx),
-                        _ => {
-                            moves.borrow_mut().let_go();
-                            window.refresh();
-                        }
+                        _ => moves.let_go(window, cx),
                     }
                 });
-                let lets_go = stand.clone();
-                window.on_mouse_event(move |event: &MouseUpEvent, phase, window, _| {
+                let lets_go = ruler.clone();
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
                     let ends = event.button == MouseButton::Left
                         && phase == DispatchPhase::Capture
-                        && held(&lets_go);
+                        && lets_go.is_pulled(cx);
                     if ends {
-                        lets_go.borrow_mut().let_go();
-                        window.refresh();
+                        lets_go.let_go(window, cx);
                     }
                 });
                 window.on_mouse_event(move |event: &TouchDragEvent, phase, window, cx| {
@@ -286,13 +307,13 @@ impl Ruler {
                             }
                             window.prevent_default();
                             cx.stop_propagation();
-                            stand.borrow_mut().take(event.position.x);
-                            window.refresh();
+                            ruler.take(event.position.x, window, cx);
                         }
-                        TouchPhase::Moved if held(&stand) => slides(event.position.x, window, cx),
-                        TouchPhase::Ended | TouchPhase::Cancelled if held(&stand) => {
-                            stand.borrow_mut().let_go();
-                            window.refresh();
+                        TouchPhase::Moved if ruler.is_pulled(cx) => {
+                            slides(event.position.x, window, cx)
+                        }
+                        TouchPhase::Ended | TouchPhase::Cancelled if ruler.is_pulled(cx) => {
+                            ruler.let_go(window, cx)
                         }
                         _ => {}
                     }
@@ -367,30 +388,43 @@ mod tests {
     #[test]
     fn a_ruler_picks_each_number_as_it_comes_under_the_line() {
         let mut stand = standing(3);
-        stand.take(px(100.));
-        assert_eq!(stand.slide(px(90.), 12), None);
-        assert_eq!(stand.slide(px(100. - APART * 0.6), 12), Some(4));
-        assert_eq!(stand.slide(px(100. - APART * 0.9), 12), None);
-        assert_eq!(stand.slide(px(100. + APART), 12), Some(2));
-        assert_eq!(stand.slide(px(1000.), 12), Some(0), "it stops at its first");
-        assert_eq!(stand.slide(px(-1000.), 12), Some(11), "and at its last");
+        let pull = Pull {
+            x: px(100.),
+            place: 3.,
+        };
+        assert_eq!(stand.slide(&pull, px(90.), 12), None);
+        assert_eq!(stand.slide(&pull, px(100. - APART * 0.6), 12), Some(4));
+        assert_eq!(stand.slide(&pull, px(100. - APART * 0.9), 12), None);
+        assert_eq!(stand.slide(&pull, px(100. + APART), 12), Some(2));
+        assert_eq!(
+            stand.slide(&pull, px(1000.), 12),
+            Some(0),
+            "it stops at its first"
+        );
+        assert_eq!(
+            stand.slide(&pull, px(-1000.), 12),
+            Some(11),
+            "and at its last"
+        );
     }
 
     #[gpui_kit::test]
     fn a_ruler_let_go_between_two_settles_and_rests(cx: &mut gpui_kit::TestAppContext) {
         let mut stand = standing(3);
-        stand.take(px(100.));
-        stand.slide(px(100. - APART * 0.6), 12);
-        let held = cx.update(|cx| stand.stands(cx));
+        let pull = Pull {
+            x: px(100.),
+            place: 3.,
+        };
+        stand.slide(&pull, px(100. - APART * 0.6), 12);
+        let held = cx.update(|cx| stand.stands(true, cx));
         assert!((held - 3.6).abs() < 0.01, "under a finger it holds");
-        stand.let_go();
-        cx.update(|cx| stand.stands(cx));
+        cx.update(|cx| stand.stands(false, cx));
         cx.executor().advance_clock(SETTLES.duration / 2);
-        let midway = cx.update(|cx| stand.stands(cx));
+        let midway = cx.update(|cx| stand.stands(false, cx));
         assert!(midway > 3.6 && midway < 4., "{midway}");
         assert!(stand.settles.is_some());
         cx.executor().advance_clock(SETTLES.duration);
-        assert_eq!(cx.update(|cx| stand.stands(cx)), 4.);
+        assert_eq!(cx.update(|cx| stand.stands(false, cx)), 4.);
         assert!(stand.settles.is_none(), "a ruler at rest asks for no frame");
     }
 
@@ -399,16 +433,20 @@ mod tests {
         let mut stand = standing(3);
         stand.shows(5);
         cx.update(|cx| {
-            assert_eq!(stand.stands(cx), 3.);
+            assert_eq!(stand.stands(false, cx), 3.);
             cx.set_reduce_motion(true);
-            assert_eq!(stand.stands(cx), 5., "Reduce Motion goes there at once");
+            assert_eq!(
+                stand.stands(false, cx),
+                5.,
+                "Reduce Motion goes there at once"
+            );
         });
     }
 
     #[gpui_kit::test]
     fn a_ruler_drawn_first_stands_still(cx: &mut gpui_kit::TestAppContext) {
         let mut stand = standing(7);
-        cx.update(|cx| assert_eq!(stand.stands(cx), 7.));
+        cx.update(|cx| assert_eq!(stand.stands(false, cx), 7.));
         assert!(stand.settles.is_none());
     }
 
@@ -447,7 +485,7 @@ mod tests {
     #[gpui_kit::test]
     fn a_pull_ends_where_the_ruler_leaves_the_screen(cx: &mut gpui_kit::TestAppContext) {
         cx.update(gpui_kit::init);
-        let ruler = Ruler::default();
+        let ruler = cx.update(Ruler::new);
         let shown = Sizes::of(&ruler);
         let window = cx.open_window(size(px(390.), px(TALL)), |_, _| shown);
         let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
@@ -455,24 +493,21 @@ mod tests {
         let at = point(px(200.), px(40.));
         native.simulate_mouse_down(at, MouseButton::Left, Default::default());
         native.update(crate::render::draw_frame);
-        assert!(ruler.is_pulled(), "drawn again, it is still held");
+        native.update(|_, cx| assert!(ruler.is_pulled(cx), "drawn again, it is still held"));
         let closes = |sizes: &mut Sizes, _: &mut Window, cx: &mut Context<Sizes>| {
             sizes.is_open = false;
             cx.notify();
         };
         window.update(&mut native, closes).unwrap();
         native.update(crate::render::draw_frame);
-        assert!(!ruler.is_pulled());
+        native.update(|_, cx| assert!(!ruler.is_pulled(cx)));
     }
 
     #[gpui_kit::test]
     fn a_number_that_comes_under_the_line_is_felt(cx: &mut gpui_kit::TestAppContext) {
         use crate::contract::testing::haptics_played_for_test;
         cx.update(gpui_kit::init);
-        let window = cx.open_window(
-            size(px(390.), px(TALL)),
-            |_, _| Sizes::of(&Ruler::default()),
-        );
+        let window = cx.open_window(size(px(390.), px(TALL)), |_, cx| Sizes::of(&Ruler::new(cx)));
         let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
         let (at, still) = (|x: f32| point(px(x), px(40.)), Default::default());
         native.update(crate::render::draw_frame);

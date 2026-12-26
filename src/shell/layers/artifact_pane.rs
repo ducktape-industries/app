@@ -39,7 +39,7 @@ pub(in crate::shell) struct ArtifactPane {
     explorer: Explorer,
     files_shown: bool,
     code: Option<(String, Option<Result<String, Phrase>>)>,
-    find: Option<NativeInput>,
+    find: NativeInput,
     page: Option<(
         String,
         Entity<ducktape_host::render::web::ArtifactPage>,
@@ -49,6 +49,7 @@ pub(in crate::shell) struct ArtifactPane {
 }
 
 impl ArtifactPane {
+    #[allow(clippy::too_many_arguments, reason = "one pane, its window")]
     pub(in crate::shell) fn new(
         app: &Entities,
         desk: &Entity<Desk>,
@@ -56,8 +57,21 @@ impl ArtifactPane {
         dark: &Entity<Derived<bool>>,
         key: WindowKey,
         instance: u64,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let t = Tongue::of(cx);
+        let find = NativeInput::new(
+            t.says("Find a page", "페이지 찾기"),
+            false,
+            |pane: &mut Self, text, cx| {
+                pane.explorer.find(text);
+                cx.notify();
+            },
+            |_, _| {},
+            window,
+            cx,
+        );
         let mut pane = Self {
             key,
             instance,
@@ -69,17 +83,20 @@ impl ArtifactPane {
             explorer: Explorer::default(),
             files_shown: true,
             code: None,
-            find: None,
+            find,
             page: None,
             _observing: [
-                cx.observe(showing, |pane, _, cx| {
+                cx.observe_in(showing, window, |pane, _, window, cx| {
                     pane.follow_showing(cx);
-                    pane.tell_page(cx);
+                    pane.page_follows(window, cx);
                 }),
-                cx.observe(desk, |pane, _, cx| pane.tell_page(cx)),
+                cx.observe_in(desk, window, |pane, _, window, cx| {
+                    pane.page_follows(window, cx)
+                }),
             ],
         };
         pane.follow_showing(cx);
+        pane.page_follows(window, cx);
         pane
     }
 
@@ -137,12 +154,12 @@ impl ArtifactPane {
         .detach();
     }
 
-    fn show_code(&mut self, code: bool, cx: &mut Context<Self>) {
+    fn show_code(&mut self, code: bool, window: &mut Window, cx: &mut Context<Self>) {
         match (code, self.shown(cx)) {
             (true, Some(link)) => self.read_code(link, cx),
             _ => self.code = None,
         }
-        self.tell_page(cx);
+        self.page_follows(window, cx);
         cx.notify();
     }
 
@@ -303,34 +320,19 @@ impl ArtifactPane {
         .into_any_element()
     }
 
-    fn files(&mut self, ink: &Ink, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn files(&mut self, ink: &Ink, cx: &mut Context<Self>) -> AnyElement {
         let t = Tongue::of(cx);
-        if self.find.is_none() {
-            self.find = Some(NativeInput::new(
-                t.says("Find a page", "페이지 찾기"),
-                false,
-                |pane: &mut Self, text, cx| {
-                    pane.explorer.find(text);
-                    cx.notify();
-                },
-                |_, _| {},
-                window,
-                cx,
-            ));
-        }
-        let find = self.find.as_ref().map(|find| {
-            find.input(
-                "artifact-files-find",
-                TextField {
-                    label: t.says("Find a page", "페이지 찾기"),
-                    hint: None,
-                    private: false,
-                    error: None,
-                    size: 13.,
-                },
-                cx,
-            )
-        });
+        let find = self.find.input(
+            "artifact-files-find",
+            TextField {
+                label: t.says("Find a page", "페이지 찾기"),
+                hint: None,
+                private: false,
+                error: None,
+                size: 13.,
+            },
+            cx,
+        );
         let shown = self.shown(cx);
         let rows: Vec<AnyElement> = self
             .explorer
@@ -347,7 +349,7 @@ impl ArtifactPane {
             .border_r_1()
             .border_color(ink.line)
             .bg(ink.surface)
-            .child(div().p(px(8.)).children(find))
+            .child(div().p(px(8.)).child(find))
             .child(
                 crate::a11y::scrolls(
                     div()
@@ -372,7 +374,7 @@ impl ArtifactPane {
         chosen: bool,
         ink: &Ink,
         cx: &mut Context<Self>,
-        press: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+        press: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) -> Stateful<Div> {
         let hover = ink.surface;
         crate::a11y::keyboard(
@@ -390,7 +392,7 @@ impl ArtifactPane {
                 })
                 .when(chosen, |button| button.bg(ink.raised))
                 .hover(move |style| style.bg(hover))
-                .on_click(cx.listener(move |pane, _, _, cx| press(pane, cx)))
+                .on_click(cx.listener(move |pane, _, window, cx| press(pane, window, cx)))
                 .child(name),
             ink.ink,
         )
@@ -462,7 +464,7 @@ impl ArtifactPane {
                         !code,
                         ink,
                         cx,
-                        |pane, cx| pane.show_code(false, cx),
+                        |pane, window, cx| pane.show_code(false, window, cx),
                     ))
                     .child(self.bar_button(
                         "artifact-code",
@@ -470,7 +472,7 @@ impl ArtifactPane {
                         code,
                         ink,
                         cx,
-                        |pane, cx| pane.show_code(true, cx),
+                        |pane, window, cx| pane.show_code(true, window, cx),
                     )),
             )
             .into_any_element()
@@ -482,7 +484,12 @@ impl ArtifactPane {
         let again = failed.then(|| {
             let pane = cx.weak_entity();
             let read_again = move |cx: &mut App| {
-                let _ = pane.update(cx, |pane, cx| pane.show_code(true, cx));
+                let _ = pane.update(cx, |pane, cx| {
+                    if let Some(link) = pane.shown(cx) {
+                        pane.read_code(link, cx);
+                        cx.notify();
+                    }
+                });
             };
             let again = t.says("Try again", "다시 시도");
             let (id, kind) = ("artifact-code-again", ink::Kind::Small);
@@ -521,44 +528,49 @@ impl ArtifactPane {
         )
     }
 
-    fn page(&mut self, link: &str, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let holds_this_link = self.page.as_ref().is_some_and(|(held, _, _)| held == link);
-        if !holds_this_link {
-            let Some(net) = self.net.clone() else {
-                return quiet(Words::as_is(link.to_owned()));
-            };
-            let page = cx.new(|cx| {
-                ducktape_host::render::web::ArtifactPage::new(
-                    link,
-                    &net.network,
-                    crate::ui::layout::ARTIFACT,
-                    window,
-                    cx,
-                )
-            });
-            let (windows, net) = (self.windows.clone(), net.clone());
-            let left = cx.subscribe(
-                &page,
-                move |_, _, opened: &ducktape_host::render::web::Opened, cx| {
-                    windows.update(cx, |windows, cx| {
-                        windows.open_link(&net, &opened.0, None, cx)
-                    });
-                },
-            );
-            self.page = Some((link.to_owned(), page, left));
-            self.tell_page(cx);
-        }
+    fn page(&self, link: &str) -> AnyElement {
         match &self.page {
-            Some((_, page, _)) => div().size_full().child(page.clone()).into_any_element(),
-            None => quiet(Words::as_is(link.to_owned())),
+            Some((held, page, _)) if held == link => {
+                div().size_full().child(page.clone()).into_any_element()
+            }
+            _ => quiet(Words::as_is(link.to_owned())),
         }
     }
 
-    fn tell_page(&self, cx: &mut App) {
+    /// The page is opened where the pane first shows it, never while it is covered or its code is read.
+    fn page_follows(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let hidden = self.code.is_some() || self.covered(cx);
+        let held = self.page.as_ref().map(|(held, _, _)| held.as_str());
+        let asked = (self.shown(cx)).filter(|link| !hidden && held != Some(link.as_str()));
+        if let Some((link, net)) = asked.zip(self.net.clone()) {
+            self.open_page(link, net, window, cx);
+        }
         if let Some((_, page, _)) = &self.page {
-            let hidden = self.code.is_some() || self.covered(cx);
             page.update(cx, |page, cx| page.set_hidden(hidden, cx));
         }
+    }
+
+    fn open_page(&mut self, link: String, net: Net, window: &mut Window, cx: &mut Context<Self>) {
+        let page = cx.new(|cx| {
+            ducktape_host::render::web::ArtifactPage::new(
+                &link,
+                &net.network,
+                crate::ui::layout::Content::Artifact.word(),
+                window,
+                cx,
+            )
+        });
+        let windows = self.windows.clone();
+        let left = cx.subscribe(
+            &page,
+            move |_, _, opened: &ducktape_host::render::web::Opened, cx| {
+                windows.update(cx, |windows, cx| {
+                    windows.open_link(&net, &opened.0, None, cx)
+                });
+            },
+        );
+        self.page = Some((link, page, left));
+        cx.notify();
     }
 
     fn covered(&self, cx: &App) -> bool {
@@ -589,18 +601,18 @@ fn ended() -> Phrase {
 }
 
 impl Render for ArtifactPane {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Tongue::of(cx);
         crate::perf::count(crate::perf::Key::Window(self.key), "renders.artifact", 1);
         let Some(link) = self.shown(cx) else {
             return quiet(t.says("No artifact is open.", "열린 아티팩트가 없습니다."));
         };
         let ink = Ink::of(ducktape_host::theme::chosen(cx), *self.dark.read(cx).get());
-        let files = self.files_shown.then(|| self.files(&ink, window, cx));
+        let files = self.files_shown.then(|| self.files(&ink, cx));
         let bar = self.bar(&link, &ink, cx);
         let body = match self.code(&ink, t, cx) {
             Some(code) => code,
-            None => self.page(&link, window, cx),
+            None => self.page(&link),
         };
         div()
             .size_full()

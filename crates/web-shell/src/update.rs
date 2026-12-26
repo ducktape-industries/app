@@ -74,7 +74,6 @@ fn announce(shared: &Shared, cx: &mut App) {
         .update(cx, |notifications, cx| notifications.refresh(cx));
     let said = Both::each(|t| Words::joined([READY.said(t), TAKE_IT.said(t)], " "));
     shared.toast.update(cx, |toast, cx| toast.done(said, cx));
-    cx.refresh_windows();
 }
 
 pub(crate) fn running_build(document: &web_sys::Document) -> Option<String> {

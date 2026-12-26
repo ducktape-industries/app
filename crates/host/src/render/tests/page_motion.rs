@@ -183,6 +183,32 @@ fn a_push_and_a_pop_slide_and_land_still(cx: &mut gpui_kit::TestAppContext) {
     crate::contract::testing::touch_first_for_test(false);
 }
 
+#[gpui_kit::test]
+fn the_page_going_is_as_large_as_it_stood_and_follows_its_views_text_size(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    crate::contract::testing::touch_first_for_test(true);
+    let points = |points: u8| crate::session::TextSize::of_points(Some(points.into()));
+    let wide = |native: &mut gpui_kit::VisualTestContext| {
+        native.update(crate::render::draw_frame);
+        f32::from(bounds(native, "card").size.width)
+    };
+    let card = container_with_style("card", div().size(px(85.)).style().clone(), []);
+    let (tree, mut native) = open(cx, page_of("rooms", 0, vec![card]));
+    tree.update(&mut native, |tree, cx| {
+        tree.set_text_size(Some(points(21)), cx)
+    });
+    assert_eq!(wide(&mut native), 105.);
+    show(&tree, &mut native, page("room", 1));
+    assert!(moving(&tree, &native));
+    assert_eq!(wide(&mut native), 105., "the page going shrank");
+    tree.update(&mut native, |tree, cx| {
+        tree.set_text_size(Some(points(17)), cx)
+    });
+    assert_eq!(wide(&mut native), 85., "the page going kept the old size");
+    crate::contract::testing::touch_first_for_test(false);
+}
+
 fn held_at(page: &str, depth: u32, id: &str, top: f32, side: f32) -> wire::Node {
     let face = named_at("face", FLIES, id, top, side);
     page_of(page, depth, vec![face])

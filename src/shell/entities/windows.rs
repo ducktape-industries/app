@@ -18,7 +18,7 @@ use crate::shell::address::Address;
 use crate::shell::layers::{self, WindowRoot};
 use crate::shell::windows::{release_window_input, remove};
 use crate::shell::{WindowKind, theme, windows};
-use crate::ui::layout::{self, Layout, Pane};
+use crate::ui::layout::{self, Content, Layout, Pane};
 use ducktape_host::backend::quickchat::{self as asking, Asked};
 use ducktape_host::backend::search;
 use ducktape_host::contract::NewWindow;
@@ -263,7 +263,8 @@ fn rooms_of(net: &Net, cx: &App) -> Option<&'static str> {
 }
 
 fn taking(layout: &Layout, program: &'static str, seat: layout::Seat) -> Option<u64> {
-    let pane = layout.panes.iter().find(|pane| seat.takes(pane, program));
+    let mut panes = layout.panes.iter();
+    let pane = panes.find(|pane| seat.takes(pane, program.into()));
     pane.map(|pane| pane.instance)
 }
 
@@ -570,15 +571,15 @@ impl Windows {
         }
         let Some(desk) = self.desk_of(net) else {
             if let Some(rooms) = rooms {
-                self.own_window_seat(net, rooms, None, false, None, cx);
+                self.own_window_seat(net, rooms.into(), None, false, None, cx);
             }
-            return self.own_window_seat(net, layout::HELP, None, false, None, cx);
+            return self.own_window_seat(net, Content::Help, None, false, None, cx);
         };
         desk.update(cx, |desk, cx| {
             if let Some(rooms) = rooms {
                 desk.open(rooms, layout::Seat::Any, cx);
             }
-            desk.open(layout::HELP, layout::Seat::Any, cx);
+            desk.open(Content::Help, layout::Seat::Any, cx);
         });
     }
 
@@ -705,12 +706,12 @@ impl Windows {
         let Some(console) = self.console_showing(net) else {
             return;
         };
-        let programs: Vec<&'static str> = self.by_window.get(&console).map_or(Vec::new(), |own| {
+        let empty: Vec<bool> = self.by_window.get(&console).map_or(Vec::new(), |own| {
             let layout = own.desk.read(cx).get();
-            layout.panes.iter().map(|pane| pane.program).collect()
+            layout.panes.iter().map(Pane::is_empty).collect()
         });
-        for (index, program) in programs.into_iter().enumerate().rev() {
-            match program == layout::EMPTY {
+        for (index, is_empty) in empty.into_iter().enumerate().rev() {
+            match is_empty {
                 true => {
                     let desk = self.by_window[&console].desk.clone();
                     desk.update(cx, |desk, cx| drop(desk.close(index, cx)));
@@ -1015,7 +1016,7 @@ impl Windows {
         let own = self.by_window.get(&key)?;
         match own.kind {
             WindowKind::Console => Some(&own.overlays),
-            WindowKind::View { program } if program == layout::SETTINGS => Some(&self.settings),
+            WindowKind::View(Content::Settings) => Some(&self.settings),
             _ => None,
         }
     }
@@ -1095,7 +1096,7 @@ impl Windows {
     /// the one dialogs (a consent card) open in.
     #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
     pub(crate) fn open_live(&mut self, program: &'static str, cx: &mut Context<Self>) {
-        let key = self.open(WindowKind::View { program }, None, None, cx);
+        let key = self.open(WindowKind::View(program.into()), None, None, cx);
         self.consoles.front.key = Some(key);
         self.by_window[&key]
             .desk
@@ -1132,10 +1133,7 @@ impl Windows {
             Front::of_desk(&desk, cx),
             cx.new(|cx| Overlays::new(&session, cx)),
         );
-        let is_settings = kind
-            == WindowKind::View {
-                program: layout::SETTINGS,
-            };
+        let is_settings = kind == WindowKind::View(Content::Settings);
         let window_width = cx.new(|_| Slice::new(f32::INFINITY));
         let layout = {
             let (prefs, window_width) = (self.common.prefs.clone(), window_width.clone());
@@ -1303,7 +1301,7 @@ impl Windows {
             }
             let foreign = open.filter(|open| match kind {
                 WindowKind::Dialog(_) => WindowKind::Dialog(open.sort()) != kind,
-                WindowKind::View { .. } => {
+                WindowKind::View(_) => {
                     let headless = this.headless_desk(&on, cx) && !console;
                     headless && !matches!(open, Overlay::Menu(_))
                 }
@@ -1357,8 +1355,8 @@ impl Windows {
         let title = match kind {
             WindowKind::Console => ducktape_host::locale::Words::as_is("Ducktape"),
             WindowKind::Dialog(overlay) => overlay.title(t),
-            WindowKind::View { program } => {
-                crate::shell::panes::label(net.rail.read(cx).rows(), program, t)
+            WindowKind::View(content) => {
+                crate::shell::panes::label(net.rail.read(cx).rows(), content, t)
             }
         };
         // the launcher is a small window of a fixed size; the desk grows
@@ -1370,10 +1368,10 @@ impl Windows {
         let extent = match kind {
             WindowKind::Console if launcher => whole(layers::LAUNCHER_SIZE),
             WindowKind::Console => whole(windows::WINDOW_SIZE),
-            WindowKind::View { program } => match self.last_size(&net, program, cx) {
+            WindowKind::View(content) => match self.last_size(&net, content, cx) {
                 Some(last) => last.max(&windows::min_size(&net.network, kind)),
                 None => {
-                    let laid_out = windows::popout_extent(&net.network, Some(program));
+                    let laid_out = windows::popout_extent(&net.network, content.program());
                     windows::drawn_whole(laid_out, screen, cx)
                 }
             },
@@ -1568,21 +1566,13 @@ impl Windows {
                 let open = (*own.overlays.read(cx).get()).unwrap_or(asked);
                 Address::of_overlay(open, chain)
             }
-            WindowKind::View {
-                program: layout::SETTINGS,
-            } => return None,
-            WindowKind::View {
-                program: layout::HELP,
-            } => Address::Help,
-            WindowKind::View {
-                program: layout::MEMORY,
-            } => Address::Memory,
-            WindowKind::View {
-                program: layout::HALO_LOG,
-            } => Address::HaloLog,
-            WindowKind::View { program } => {
+            WindowKind::View(Content::Settings) => return None,
+            WindowKind::View(Content::Help) => Address::Help,
+            WindowKind::View(Content::Memory) => Address::Memory,
+            WindowKind::View(Content::HaloLog) => Address::HaloLog,
+            WindowKind::View(content) => {
                 let desk = own.desk.read(cx).get();
-                let pane = desk.panes.iter().find(|pane| pane.program == program);
+                let pane = desk.panes.iter().find(|pane| pane.content == content);
                 let link = pane.and_then(|pane| pane.link(chain.as_deref().unwrap_or_default()));
                 link.map_or(Address::Desk(chain), Address::Link)
             }
@@ -1682,7 +1672,7 @@ impl Windows {
         };
         let layout = own.desk.read(cx).get();
         let pane = layout.front_pane();
-        let focused = pane.map_or(layout::EMPTY, |pane| pane.program);
+        let focused = pane.and_then(Pane::program).unwrap_or_default();
         let item = pane.and_then(|pane| pane.item.clone());
         let chain = own.net.session.read(cx).get().chain.clone();
         let front = self.front == Some(key);
@@ -1704,7 +1694,7 @@ impl Windows {
             let panes = layout.panes.iter();
             popped
                 .open
-                .extend(panes.map(|pane| Listed::of(pane, Some(*key))));
+                .extend(panes.filter_map(|pane| Listed::of(pane, Some(*key))));
             if self.front == Some(*key) {
                 popped.front = layout.front_pane().map(|pane| pane.instance);
             }
@@ -1832,7 +1822,7 @@ impl Windows {
         }
         let any_device_allowed = self.any_device_allowed(on, cx);
         Overlays::show_settings(&self.settings, page, any_device_allowed, cx);
-        self.own_window_seat(on, layout::SETTINGS, None, another, at, cx);
+        self.own_window_seat(on, Content::Settings, None, another, at, cx);
         NewWindow::Os
     }
 
@@ -1842,9 +1832,7 @@ impl Windows {
     }
 
     fn settings_windows(&self) -> Vec<WindowKey> {
-        let settings = WindowKind::View {
-            program: layout::SETTINGS,
-        };
+        let settings = WindowKind::View(Content::Settings);
         (self.by_window.iter())
             .filter(|(_, own)| own.kind == settings)
             .map(|(key, _)| *key)
@@ -2035,9 +2023,9 @@ impl Windows {
             .iter()
             .filter(|(key, _)| !self.is_console(**key))
             .filter_map(|(key, own)| {
-                let program = own.desk.read(cx).get().panes.first()?.program;
+                let content = own.desk.read(cx).get().panes.first()?.content;
                 let rail = own.net.rail.read(cx).rows();
-                Some((key.0, crate::shell::panes::label(rail, program, t)))
+                Some((key.0, crate::shell::panes::label(rail, content, t)))
             })
             .collect()
     }
@@ -2051,7 +2039,7 @@ impl Windows {
                 layout
                     .panes
                     .iter()
-                    .map(|pane| pane.program)
+                    .filter_map(Pane::program)
                     .collect::<Vec<_>>()
             })
             .collect()
@@ -2583,9 +2571,9 @@ impl Windows {
         let own = self.by_window.get(&from)?;
         let net = own.net.clone();
         let crossing = own.desk.update(cx, |desk, cx| desk.take_out(index, cx))?;
-        let program = crossing.pane.program;
-        let min = min.or_else(|| Some(windows::popout_size(&net.network, program)));
-        let kind = WindowKind::View { program };
+        let content = crossing.pane.content;
+        let min = min.or_else(|| Some(windows::popout_size(&net.network, content.program())));
+        let kind = WindowKind::View(content);
         let key = self.open_at(&net, kind, at.map(Placement::windowed), min, cx);
         self.by_window[&key]
             .desk
@@ -2604,7 +2592,7 @@ impl Windows {
                 .panes
                 .iter()
                 .position(|pane| pane.instance == instance && pane.is_view())?;
-            Some((*key, index, layout.panes[index].program))
+            Some((*key, index, layout.panes[index].program()?))
         })
     }
 
@@ -2826,7 +2814,7 @@ impl Windows {
                 // `Layout::open` leaves the pane it opened or found focused
                 let layout = desk.read(cx).get();
                 let pane = layout.panes.get(layout.focused())?;
-                (pane.program == program).then_some(pane.instance)
+                (pane.program() == Some(program)).then_some(pane.instance)
             }
         }
     }
@@ -2909,22 +2897,21 @@ impl Windows {
 
     pub(crate) fn open_another(
         &mut self,
-        program: &'static str,
+        content: impl Into<Content>,
         on: &Net,
         at: Option<Bounds<Pixels>>,
         cx: &mut Context<Self>,
     ) {
-        if program == layout::SETTINGS {
-            self.settings_seat(on, None, None, true, at, cx);
-            return;
+        match content.into() {
+            Content::Settings => _ = self.settings_seat(on, None, None, true, at, cx),
+            content => self.own_window_seat(on, content, None, true, at, cx),
         }
-        self.own_window_seat(on, program, None, true, at, cx);
     }
 
     fn own_window_seat(
         &mut self,
         on: &Net,
-        program: &'static str,
+        content: Content,
         route: Option<String>,
         another: bool,
         at: Option<Bounds<Pixels>>,
@@ -2937,7 +2924,7 @@ impl Windows {
             .filter(|(key, own)| !self.is_console(**key) && own.net == *on)
             .find_map(|(key, own)| {
                 let layout = own.desk.read(cx).get();
-                let pane = layout.panes.iter().find(|pane| pane.program == program)?;
+                let pane = layout.panes.iter().find(|pane| pane.content == content)?;
                 Some((*key, pane.instance))
             })
             .filter(|_| !another);
@@ -2947,9 +2934,9 @@ impl Windows {
                 instance
             }
             None => {
-                let pane = Pane::new(program);
+                let pane = Pane::new(content);
                 let instance = pane.instance;
-                let kind = WindowKind::View { program };
+                let kind = WindowKind::View(content);
                 let arrival = Arrival::handed(route.is_some());
                 let key = self.open_at(on, kind, at.map(Placement::windowed), None, cx);
                 self.by_window[&key]
@@ -2958,7 +2945,7 @@ impl Windows {
                 instance
             }
         };
-        if let Some(route) = route {
+        if let Some((program, route)) = content.program().zip(route) {
             crate::runtime::route_to(&on.network, program, instance, route);
         }
     }
@@ -2969,13 +2956,13 @@ impl Windows {
     pub(crate) fn open_help(&mut self, cx: &mut Context<Self>) {
         let _timed = timed();
         if self.headless_desk(self.home(), cx) {
-            let net = self.net_showing(layout::HELP, cx);
-            return self.own_window_seat(&net, layout::HELP, None, false, None, cx);
+            let net = self.net_showing(Content::Help, cx);
+            return self.own_window_seat(&net, Content::Help, None, false, None, cx);
         }
         let home = self.home().clone();
         if let Some(desk) = self.console_desk(&home, cx) {
             desk.update(cx, |desk, cx| {
-                desk.open(layout::HELP, layout::Seat::Any, cx)
+                desk.open(Content::Help, layout::Seat::Any, cx)
             });
         }
     }
@@ -2995,7 +2982,7 @@ impl Windows {
         let home = self.home().clone();
         if let Some(desk) = self.console_desk(&home, cx) {
             desk.update(cx, |desk, cx| {
-                desk.open(layout::MEMORY, layout::Seat::Any, cx)
+                desk.open(Content::Memory, layout::Seat::Any, cx)
             });
         }
     }
@@ -3003,8 +2990,8 @@ impl Windows {
     /// The halo log in a window of its own, the one it already has if any.
     pub(crate) fn open_halo_log(&mut self, cx: &mut Context<Self>) {
         let _timed = timed();
-        let net = self.net_showing(layout::HALO_LOG, cx);
-        self.own_window_seat(&net, layout::HALO_LOG, None, false, None, cx);
+        let net = self.net_showing(Content::HaloLog, cx);
+        self.own_window_seat(&net, Content::HaloLog, None, false, None, cx);
     }
 
     pub(crate) fn open_artifact(
@@ -3020,26 +3007,26 @@ impl Windows {
         }
         if let Some(desk) = beside.or_else(|| self.console_desk(on, cx)) {
             desk.update(cx, |desk, cx| {
-                desk.open_beside(layout::ARTIFACT, link.to_owned(), cx)
+                desk.open_beside(Content::Artifact, link.to_owned(), cx)
             });
         }
     }
 
     fn artifact_window(&mut self, on: &Net, link: &str, cx: &mut Context<Self>) {
-        let program = layout::ARTIFACT;
+        let content = Content::Artifact;
         let held = self.by_window.iter().find_map(|(key, own)| {
             let panes = &own.desk.read(cx).get().panes;
             let shows =
-                |pane: &Pane| pane.program == program && pane.showing.as_deref() == Some(link);
+                |pane: &Pane| pane.content == content && pane.showing.as_deref() == Some(link);
             let popped = !self.is_console(*key) && own.net == *on;
             (popped && panes.iter().any(shows)).then_some(*key)
         });
         if let Some(key) = held {
             return self.raise(key, cx);
         }
-        let mut pane = Pane::new(program);
+        let mut pane = Pane::new(content);
         pane.showing = Some(link.to_owned());
-        let key = self.open_at(on, WindowKind::View { program }, None, None, cx);
+        let key = self.open_at(on, WindowKind::View(content), None, None, cx);
         self.by_window[&key]
             .desk
             .update(cx, |desk, cx| desk.popin(pane, Arrival::Front, cx));
@@ -3566,7 +3553,7 @@ impl Windows {
                 let layout = own.desk.read(cx).get();
                 let seats = own.net.seats.read(cx);
                 (layout.panes.iter())
-                    .filter(|pane| pane.program == program)
+                    .filter(|pane| pane.program() == Some(program))
                     .filter_map(|pane| seats.seat(pane.instance))
                     .collect::<Vec<_>>()
             })
@@ -3741,7 +3728,7 @@ impl Windows {
         cx: &mut Context<Self>,
     ) {
         if self.headless() {
-            return self.own_window_seat(on, program, route, true, None, cx);
+            return self.own_window_seat(on, program.into(), route, true, None, cx);
         }
         let beside = from.map(|(_, instance)| instance);
         let asking = beside
@@ -3801,7 +3788,8 @@ impl Windows {
                 let pane = Pane::new(program);
                 let instance = pane.instance;
                 let arrival = Arrival::handed(route.is_some());
-                let key = self.open_at(on, WindowKind::View { program }, None, None, cx);
+                let kind = WindowKind::View(program.into());
+                let key = self.open_at(on, kind, None, None, cx);
                 self.by_window[&key]
                     .desk
                     .update(cx, |desk, cx| desk.popin(pane, arrival, cx));
@@ -3834,7 +3822,7 @@ impl Windows {
             return;
         }
         if self.headless() {
-            return self.own_window_seat(on, program, route, false, None, cx);
+            return self.own_window_seat(on, program.into(), route, false, None, cx);
         }
         let (taken, arrival) = match route.is_some() {
             true => (layout::Seat::Any, Arrival::Link),
@@ -3859,7 +3847,7 @@ impl Windows {
         }
     }
 
-    fn console_holds(&self, net: &Net, program: &str, cx: &App) -> bool {
+    fn console_holds(&self, net: &Net, program: &'static str, cx: &App) -> bool {
         self.desk_of(net)
             .is_some_and(|desk| desk.read(cx).holds(program))
     }
@@ -4287,9 +4275,7 @@ impl Windows {
     }
 
     fn settings_follow_the_console(&mut self, net: &Net, cx: &mut Context<Self>) {
-        let settings = WindowKind::View {
-            program: layout::SETTINGS,
-        };
+        let settings = WindowKind::View(Content::Settings);
         let elsewhere: Vec<WindowKey> = (self.by_window.iter())
             .filter(|(_, own)| own.kind == settings)
             .filter(|(_, own)| own.net != *net)
@@ -4297,7 +4283,7 @@ impl Windows {
             .collect();
         for key in elsewhere {
             self.make_own(key, settings, net, None, cx);
-            let pane = Pane::new(layout::SETTINGS);
+            let pane = Pane::new(Content::Settings);
             self.by_window[&key]
                 .desk
                 .update(cx, |desk, cx| desk.popin(pane, Arrival::Front, cx));
@@ -4311,9 +4297,9 @@ impl Windows {
     }
 
     fn shows_apart(&self, kept: &Pane, cx: &App) -> bool {
-        let one_window_each = kept.program == layout::ARTIFACT;
+        let one_window_each = kept.content == Content::Artifact;
         let same = |pane: &Pane| {
-            pane.program == kept.program && (!one_window_each || pane.showing == kept.showing)
+            pane.content == kept.content && (!one_window_each || pane.showing == kept.showing)
         };
         self.by_window.iter().any(|(key, own)| {
             let apart = !self.is_console(*key) && own.net == *self.home();
@@ -4321,10 +4307,10 @@ impl Windows {
         })
     }
 
-    fn net_showing(&self, program: &'static str, cx: &App) -> Net {
+    fn net_showing(&self, content: Content, cx: &App) -> Net {
         (self.by_window.iter())
             .filter(|(key, _)| !self.is_console(**key))
-            .find(|(_, own)| own.desk.read(cx).holds(program))
+            .find(|(_, own)| own.desk.read(cx).holds(content))
             .map_or_else(|| self.home().clone(), |(_, own)| own.net.clone())
     }
 
@@ -4500,7 +4486,8 @@ impl Windows {
             .filter(|(key, _)| self.net_of(**key).as_ref() == Some(net))
             .map(|(_, floated)| floated.program);
         for program in floating {
-            let folded_back = (layout.panes.iter()).rposition(|pane| pane.program == program);
+            let mut panes = layout.panes.iter();
+            let folded_back = panes.rposition(|pane| pane.program() == Some(program));
             if let Some(index) = folded_back {
                 layout.close(index);
             }
@@ -4525,7 +4512,7 @@ impl Windows {
         let routes: Vec<(&'static str, u64, String)> = layout
             .panes
             .iter()
-            .filter_map(|pane| Some((pane.program, pane.instance, pane.showing.clone()?)))
+            .filter_map(|pane| Some((pane.program()?, pane.instance, pane.showing.clone()?)))
             .collect();
         own.desk.update(cx, |desk, cx| desk.take_up(layout, cx));
         for (program, instance, route) in routes {
@@ -4575,13 +4562,13 @@ impl Windows {
                 }
                 false => {
                     let alone = layout.panes.first().filter(|_| layout.panes.len() == 1);
-                    let Some(program) = alone
+                    let Some(content) = alone
                         .filter(|pane| pane.pops_out() && !self.shows_apart(pane, cx))
-                        .map(|pane| pane.program)
+                        .map(|pane| pane.content)
                     else {
                         continue;
                     };
-                    let kind = WindowKind::View { program };
+                    let kind = WindowKind::View(content);
                     let min = windows::min_size(&self.home().network, kind);
                     let placement = Placement {
                         bounds: arrangement::at_least(placement.bounds, min),
@@ -4663,9 +4650,9 @@ impl Windows {
         self.kept.keep(chain, arrangement);
     }
 
-    fn last_size(&self, net: &Net, program: &str, cx: &App) -> Option<Size<Pixels>> {
+    fn last_size(&self, net: &Net, content: Content, cx: &App) -> Option<Size<Pixels>> {
         let chain = &net.session.read(cx).get().chain;
-        self.kept.of(chain)?.last_size(program)
+        self.kept.of(chain)?.last_size(content.word())
     }
 
     /// `net` keeps its chain's windows no more: it left the network, went to another chain, or

@@ -109,7 +109,7 @@ pub(crate) use crate::runtime::WindowKey;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum WindowKind {
     Console,
-    View { program: &'static str },
+    View(crate::ui::layout::Content),
     Dialog(crate::shell::entities::Overlay),
 }
 

@@ -3,8 +3,8 @@ use std::rc::Rc;
 
 use ducktape_locale::Phrase;
 use gpui_kit::{
-    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, ScrollDelta, ScrollEvent, ScrollHandle, ScrollStrategy,
+    AnyWindowHandle, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, ScrollDelta, ScrollEvent, ScrollHandle, ScrollStrategy,
     StatefulInteractiveElement as _, Styled as _, TestAppContext, UniformListScrollHandle,
     VisualTestContext, Window, WindowId, div, point, px, uniform_list,
 };
@@ -130,6 +130,7 @@ fn a_page_gets_the_keys_on_press_and_cannot_move_them_after_blur(cx: &mut TestAp
         let shared = shared.clone();
         move |window, cx| super::Page::drawing(shared, window, cx)
     });
+    let page = window.root(cx).expect("the page in its window");
     let mut visual = VisualTestContext::from_window(window.into(), cx);
     visual.update(|window, _| window.activate_window());
     visual.run_until_parked();
@@ -149,12 +150,40 @@ fn a_page_gets_the_keys_on_press_and_cannot_move_them_after_blur(cx: &mut TestAp
         let other = cx.focus_handle();
         window.focus(&other, cx);
         window.draw(cx).clear(cx);
+        page.update(cx, |page, cx| page.settled_in(window, cx));
         other
     });
     visual.run_until_parked();
     assert!(!shared.has_keys.get());
     assert_eq!(shared.take_focus.get(), None);
     assert!(visual.update(|window, _| other.is_focused(window)));
+}
+
+#[gpui_kit::test]
+fn a_popup_opens_as_the_page_is_told_and_no_draw_opens_it(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let shared = Rc::new(super::Shared::new(
+        Default::default(),
+        "about:blank",
+        false,
+        1.,
+    ));
+    let window = cx.add_window({
+        let shared = shared.clone();
+        move |window, cx| super::Page::drawing(shared, window, cx)
+    });
+    let page = window.root(cx).expect("the page in its window");
+    let mut visual = VisualTestContext::from_window(window.into(), cx);
+    shared.open_window("about:blank".to_owned(), None);
+    visual.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(
+        page.read_with(&visual, |page, _| page.opened.is_none()),
+        "a draw opened it"
+    );
+    visual.update(|window, cx| page.update(cx, |page, cx| page.settled_in(window, cx)));
+    page.read_with(&visual, |page, _| {
+        assert!(page.opened.is_some(), "the page was told and opened none")
+    });
 }
 
 #[gpui_kit::test]
@@ -311,4 +340,131 @@ fn a_page_is_waited_for_by_who_reads_its_own_window(cx: &mut TestAppContext) {
     other.draws(|owner| owner.draws = Draws::Nothing);
     assert!(read.is_waited_for());
     assert!(!other.is_waited_for());
+}
+
+/// A page made in the window its pane opened in, the window the pane goes to next, and what the page's
+/// owner hears of it.
+struct Moved {
+    page: Entity<super::Page>,
+    shared: Rc<super::Shared>,
+    first: AnyWindowHandle,
+    second: AnyWindowHandle,
+    titles: Rc<RefCell<Vec<String>>>,
+    redraws: Rc<Cell<usize>>,
+}
+
+impl Moved {
+    fn opens(cx: &mut TestAppContext) -> Self {
+        cx.update(gpui_kit::init);
+        let mut read = Read::opens(Draws::Page, cx);
+        let page = read.owner.read_with(cx, |owner, _| owner.page.clone());
+        let second = cx.add_window({
+            let page = page.clone();
+            move |_, _| Owner {
+                page,
+                draws: Draws::Page,
+                rows: UniformListScrollHandle::new(),
+            }
+        });
+        let titles = Rc::new(RefCell::new(Vec::new()));
+        let redraws = Rc::new(Cell::new(0));
+        cx.update(|cx| {
+            let (titles, redraws) = (titles.clone(), redraws.clone());
+            cx.subscribe(&page, move |_, state: &crate::PageState, _| {
+                titles.borrow_mut().push(state.title.clone())
+            })
+            .detach();
+            cx.observe(&page, move |_, _| redraws.set(redraws.get() + 1))
+                .detach();
+        });
+        Self {
+            page,
+            first: read.visual.update(|window, _| window.window_handle()),
+            shared: read.shared,
+            second: second.into(),
+            titles,
+            redraws,
+        }
+    }
+
+    fn moves(&self, cx: &mut TestAppContext) {
+        self.page
+            .update(cx, |page, cx| page.set_window(self.second, cx));
+        cx.run_until_parked();
+    }
+
+    fn first_closes(&self, cx: &mut TestAppContext) {
+        let closed = self.first.update(cx, |_, window, _| window.remove_window());
+        assert!(closed.is_ok());
+        cx.run_until_parked();
+    }
+
+    fn paints(&self, title: &str, cx: &mut TestAppContext) {
+        self.shared.state.borrow_mut().title = title.to_owned();
+        self.shared.dirty.set(true);
+        self.redraws.set(0);
+        super::Page::settle(&self.page.downgrade(), &mut cx.to_async());
+        cx.run_until_parked();
+    }
+
+    fn popup_is_in(&self, cx: &TestAppContext) -> Option<AnyWindowHandle> {
+        self.page.read_with(cx, |page, cx| {
+            let opened = page.opened.as_ref()?;
+            Some(opened.page.read(cx).window)
+        })
+    }
+}
+
+#[gpui_kit::test]
+fn a_page_goes_on_in_the_window_it_moved_to_once_the_first_is_closed(cx: &mut TestAppContext) {
+    let moved = Moved::opens(cx);
+    moved.moves(cx);
+    moved.first_closes(cx);
+    moved.shared.open_window("about:blank".to_owned(), None);
+    moved.paints("Moved", cx);
+    assert_eq!(*moved.titles.borrow(), ["Moved"]);
+    assert!(moved.redraws.get() > 0, "what CEF painted is not drawn");
+    assert_eq!(moved.popup_is_in(cx), Some(moved.second));
+}
+
+#[gpui_kit::test]
+fn a_page_between_two_windows_tells_its_owner_and_its_popup_waits(cx: &mut TestAppContext) {
+    let moved = Moved::opens(cx);
+    moved.first_closes(cx);
+    moved.shared.open_window("about:blank".to_owned(), None);
+    moved.paints("Between", cx);
+    assert_eq!(*moved.titles.borrow(), ["Between"]);
+    assert!(moved.redraws.get() > 0, "what CEF painted is not drawn");
+    assert_eq!(moved.popup_is_in(cx), None);
+    moved.moves(cx);
+    assert_eq!(moved.popup_is_in(cx), Some(moved.second));
+}
+
+#[gpui_kit::test]
+fn a_page_and_its_popup_go_by_the_keys_of_the_window_they_moved_to(cx: &mut TestAppContext) {
+    let moved = Moved::opens(cx);
+    moved.shared.open_window("about:blank".to_owned(), None);
+    moved.paints("Opened", cx);
+    assert_eq!(moved.popup_is_in(cx), Some(moved.first));
+    moved.moves(cx);
+    assert_eq!(moved.popup_is_in(cx), Some(moved.second));
+
+    moved.page.update(cx, |page, _| page.opened = None);
+    let focus = moved.page.read_with(cx, |page, _| page.focus.clone());
+    let takes_the_keys = |window: AnyWindowHandle, cx: &mut TestAppContext| {
+        let mut visual = VisualTestContext::from_window(window, cx);
+        visual.update(|window, _| window.activate_window());
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            window.focus(&focus, cx);
+            window.draw(cx).clear(cx);
+        });
+        visual.run_until_parked();
+        moved.shared.has_keys.get()
+    };
+    assert!(
+        !takes_the_keys(moved.first, cx),
+        "its pane left that window"
+    );
+    assert!(takes_the_keys(moved.second, cx));
 }

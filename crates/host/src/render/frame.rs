@@ -15,12 +15,6 @@ struct Told {
 }
 
 impl ViewTree {
-    /// The seat's picture bytes, handed with each root it draws: what a
-    /// node that names a picture by hash alone draws.
-    pub fn set_pictures(&mut self, pictures: Arc<PictureBytes>) {
-        self.pictures = pictures;
-    }
-
     /// Takes what the view built for tooltip routes, each with the table
     /// it came with: a content is its own tree, and names its styles in the
     /// table of the frame that brought it, whatever table the tree has by
@@ -94,7 +88,7 @@ impl ViewTree {
             is_boxed,
         } = tree;
         let is_another_table = !styles.extends(self.styles.wire());
-        super::rerenders::arrived(self.perf_key, moved, &styles, self.styles.wire());
+        super::rerenders::arrived(self.supplies.perf_key, moved, &styles, self.styles.wire());
         let over_the_rest = self.index.over_the_rest();
         let was_boxed = std::mem::replace(&mut self.is_boxed, is_boxed);
         let mut drawn = self.styles.clone();

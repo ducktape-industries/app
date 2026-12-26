@@ -29,6 +29,10 @@ pub fn says(cx: &gpui_kit::App, english: impl Into<Text>, korean: impl Into<Text
 pub fn choose(chosen: Option<&str>, cx: &mut gpui_kit::App) {
     cx.set_global(Languages(of_reader(chosen)));
     crate::contract::os().speaks(Tongue::of(cx));
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "every drawing reads the language"
+    )]
     cx.refresh_windows();
 }
 

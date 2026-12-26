@@ -420,6 +420,7 @@ fn what_a_pane_keeps_is_what_drawing_it_anew_would_show(cx: &mut gpui_kit::TestA
     for points in sizes {
         keeps.update(|_, cx| {
             cx.set_global(crate::session::TextSize::of_points(points));
+            #[expect(clippy::disallowed_methods, reason = "what a new text size does")]
             cx.refresh_windows();
         });
         keeps.run_until_parked();
@@ -490,6 +491,7 @@ fn a_new_look_reaches_every_owner(cx: &mut gpui_kit::TestAppContext) {
     let (tree, mut native) = seated(pane(plain(), Vec::new()), cx);
     let before = renders(&tree, &native);
     assert!(before.len() > 4, "{before:?}");
+    #[expect(clippy::disallowed_methods, reason = "what a new look does")]
     native.update(|_, cx| cx.refresh_windows());
     native.run_until_parked();
     assert_eq!(

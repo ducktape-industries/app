@@ -7,7 +7,7 @@ use super::tests::{active, desk_of, programs, session};
 use super::{Account, AccountStep, Entities, Screen, Slice};
 use crate::backend;
 use crate::shell::sign_in;
-use crate::ui::layout::{EMPTY, HELP};
+use crate::ui::layout::Content;
 use ducktape_host::backend::join::Next;
 use ducktape_host::locale::{Phrase, Tongue};
 use ducktape_host::session::tests::{join_request, joining};
@@ -16,6 +16,8 @@ use gpui_kit::{Bounds, Entity, TestAppContext, point, px, size};
 use noded_client::identity::Missed;
 use noded_client::join::Unjoined;
 
+const EMPTY: &str = Content::Empty.word();
+const HELP: &str = Content::Help.word();
 const UNREACHABLE_NODE: &str = "";
 const AB: &str = "abababababababababababababababababababababababababababababababab";
 const CD: &str = "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd";
@@ -995,7 +997,7 @@ fn desktop(cx: &mut TestAppContext) -> (Entities, WindowKey) {
     cx.run_until_parked();
     desk_of(&entities, key, cx).update(cx, |desk, cx| {
         desk.resize((1280., 764.), cx);
-        desk.another(EMPTY, cx);
+        desk.another(Content::Empty, cx);
     });
     (entities, key)
 }
@@ -1039,7 +1041,7 @@ fn a_new_account_is_greeted_once_its_networks_programs_are_read(cx: &mut TestApp
         assert_eq!(programs(&entities, key, cx), opens, "{listed:?}");
         let front = desk_of(&entities, key, cx).read_with(cx, |desk, _| {
             let layout = desk.get();
-            layout.panes[layout.focused()].program
+            layout.panes[layout.focused()].content.word()
         });
         assert_eq!(front, HELP, "{listed:?}");
         let quiet = (entities.toast).read_with(cx, |toast, _| toast.standing().is_empty());

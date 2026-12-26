@@ -2,8 +2,8 @@
 //! its steps tell it; and what its owner rules for it on chain, read again at each write of the halo program: this
 //! owner's switches, another device's, a node reached again.
 
-use ducktape_founding::Unanswered;
 use ducktape_locale::{Phrase, Tongue, phrase};
+use noded_client::programs::Unanswered;
 
 use futures::StreamExt as _;
 use futures::channel::mpsc;
@@ -13,7 +13,7 @@ use noded_client::hex::hex_encode;
 use serde_json::{Value, json};
 
 use super::{Account, Known, LocalNodes, NodeHere, Session, spawn_on_runtime};
-use crate::backend::founding::Seat;
+use crate::backend::programs::Seat;
 use crate::backend::{NetworkSeat, RpcClient, address_client};
 use crate::contract::{HaloAsked, HaloEnd, HaloServing, HaloStop, HaloTold, Halos, Vouch};
 

@@ -4,13 +4,15 @@
 //! (`NativeInput::new`), and nothing is written into it at a draw. What
 //! the model resets without typing (a password wiped as its step goes, the
 //! address rewritten to the node reached) the layer writes into the field
-//! from its observers.
+//! from its observers; a field of something kept follows it by itself (`shows`).
 
+use super::super::entities::{Derived, Reads};
 use crate::a11y::Named as _;
 use ducktape_host::locale::Words;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, IntoElement as _, Styled as _, Subscription, Window,
+    App, AppContext as _, Context, Entity, Focusable as _, IntoElement as _, Styled as _,
+    Subscription, Window,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -20,6 +22,7 @@ pub(in crate::shell) struct NativeInput {
     masked: bool,
     _events: Subscription,
     _leaves: [Option<Subscription>; 2],
+    _shows: Option<(Entity<Derived<String>>, Subscription)>,
 }
 
 pub(in crate::shell) struct TextField {
@@ -60,6 +63,31 @@ impl NativeInput {
             masked,
             _events: events,
             _leaves: [None, None],
+            _shows: None,
+        }
+    }
+
+    /// The field says what is kept, now and as that moves from elsewhere, unless a person has the
+    /// keys in it.
+    pub(in crate::shell) fn shows<V: 'static>(
+        self,
+        kept: impl Fn(&Reads) -> String + 'static,
+        window: &mut Window,
+        cx: &mut Context<V>,
+    ) -> Self {
+        let kept = cx.new(|cx| Derived::new(kept, cx));
+        self.set(kept.read(cx).get().clone(), window, cx);
+        let state = self.state.clone();
+        let follows = cx.observe_in(&kept, window, move |_, kept, window, cx| {
+            let is_typed_in = state.read(cx).focus_handle(cx).is_focused(window);
+            if !is_typed_in {
+                let kept = kept.read(cx).get().clone();
+                state.update(cx, |state, cx| state.set_value(kept, window, cx));
+            }
+        });
+        Self {
+            _shows: Some((kept, follows)),
+            ..self
         }
     }
 
@@ -110,7 +138,6 @@ impl NativeInput {
     }
 
     pub(in crate::shell) fn focused(&self, window: &Window, cx: &gpui_kit::App) -> bool {
-        use gpui_kit::Focusable as _;
         self.state.read(cx).focus_handle(cx).is_focused(window)
     }
 

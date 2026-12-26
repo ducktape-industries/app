@@ -170,7 +170,7 @@ fn listed(app: &Entities, cx: &App) -> Vec<WindowRow> {
         .map(|(key, own)| {
             let panes = (own.desk.read(cx).get().panes.iter())
                 .map(|pane| Shown {
-                    program: pane.program.to_string(),
+                    program: pane.content.word().to_owned(),
                     item: pane.item.clone(),
                 })
                 .collect();
@@ -178,7 +178,7 @@ fn listed(app: &Entities, cx: &App) -> Vec<WindowRow> {
                 id: key.0,
                 kind: match own.kind {
                     WindowKind::Console => "console",
-                    WindowKind::View { .. } | WindowKind::Dialog(_) => "view",
+                    WindowKind::View(_) | WindowKind::Dialog(_) => "view",
                 },
                 front: front == Some(*key),
                 shown: windows.presented(*key),

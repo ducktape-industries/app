@@ -4,6 +4,7 @@
 use super::overlays::ActSpot;
 use super::{Picked, RowNetwork, Slice, Spot, SpotRow};
 use crate::backend::SpotlightRecent;
+use crate::runtime::acts::Offered;
 use crate::runtime::{RailRow, Ships};
 use crate::ui::layout::{Layout, Side};
 use ducktape_host::backend::quickchat::AskableAgent;
@@ -12,6 +13,7 @@ use ducktape_host::backend::search::{Bodies, Found};
 use ducktape_host::locale::{Both, Phrase, Tongue, Words};
 use ducktape_host::session::NetworkAction;
 use gpui_kit::{Context, Task};
+use view_wire::methods::Findable;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct SpotlightState {
@@ -216,12 +218,14 @@ pub(crate) struct SpotNetwork<'a> {
     pub(crate) reached: Option<Reached<'a>>,
 }
 
-/// A network the app holds: its chain, whether its node answers now, its rail, what its account
-/// can do, and the programs its own windows hold.
+/// A network the app holds: its chain, whether its node answers now, its rail, what its views offer
+/// Search, what its account can do, and the programs its own windows hold.
 pub(crate) struct Reached<'a> {
     pub(crate) chain: String,
     pub(crate) connected: bool,
     pub(crate) rail: &'a [RailRow],
+    pub(crate) findable: Vec<Findable>,
+    pub(crate) acts: Vec<Offered>,
     pub(crate) keyed: bool,
     pub(crate) without_an_account: bool,
     pub(crate) held: Vec<&'static str>,
@@ -302,8 +306,7 @@ pub(crate) fn listed(
             section: None,
             network: Some(named.clone()),
         }));
-        let items = crate::runtime::slot::findable(&reached.chain);
-        rows.extend(items.into_iter().map(|item| {
+        rows.extend(reached.findable.iter().cloned().map(|item| {
             let owner = owner_of(reached.rail, &item.link);
             let spot = Spot::Link(item.link);
             row(
@@ -314,8 +317,7 @@ pub(crate) fn listed(
                 Some(named.clone()),
             )
         }));
-        let acts = crate::runtime::acts::offered(&reached.chain);
-        rows.extend(acts.into_iter().map(|offered| {
+        rows.extend(reached.acts.iter().cloned().map(|offered| {
             let owner = (reached.rail.iter())
                 .find(|listed| listed.program == offered.program)
                 .map_or_else(|| offered.program.to_owned(), |listed| listed.label.clone());
@@ -974,6 +976,8 @@ mod tests {
             chain: chain.to_owned(),
             connected: true,
             rail,
+            findable: Vec::new(),
+            acts: Vec::new(),
             keyed,
             without_an_account,
             held: Vec::new(),

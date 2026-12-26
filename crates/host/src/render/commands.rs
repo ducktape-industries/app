@@ -131,7 +131,7 @@ impl ViewTree {
             shift: held.shift,
         });
         self.activation.set(Some(rt::time::Instant::now()));
-        if let Some(key) = self.perf_key {
+        if let Some(key) = self.supplies.perf_key {
             crate::perf::count(key, "activations", 1);
         }
     }

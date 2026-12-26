@@ -10,11 +10,8 @@ description = "The app's side of founding a ducktape network: the setup channel 
 abi.workspace = true
 ducklink.workspace = true
 ducktape-locale.workspace = true
-identity.workspace = true
 node-seal.workspace = true
 noded-client = { path = "../noded-client" }
-rt = { package = "ducktape-rt", path = "../rt" }
-serde_json.workspace = true
 
 [dev-dependencies]
 futures.workspace = true

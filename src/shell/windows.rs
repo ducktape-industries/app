@@ -21,9 +21,12 @@ pub(in crate::shell) const POPOUT_MIN: f32 = 480.;
 
 /// The narrowest a pop-out holding `program`'s view goes: the view's own
 /// minimum once it is drawn, never under [`POPOUT_MIN`].
-pub(in crate::shell) fn popout_min(network: &crate::runtime::Network, program: &str) -> f32 {
-    network
-        .min_width(program)
+pub(in crate::shell) fn popout_min(
+    network: &crate::runtime::Network,
+    program: Option<&str>,
+) -> f32 {
+    program
+        .and_then(|program| network.min_width(program))
         .map_or(POPOUT_MIN, |min_width| min_width.max(POPOUT_MIN))
 }
 
@@ -39,14 +42,14 @@ pub(in crate::shell) fn popout_extent(
         .height(program)
         .map_or(WINDOW_SIZE.1, |height| height + layout::TITLE);
     size(
-        px(width.max(popout_min(network, program))),
+        px(width.max(popout_min(network, Some(program)))),
         px(height.max(POPOUT_MIN)),
     )
 }
 
 pub(in crate::shell) fn popout_size(
     network: &crate::runtime::Network,
-    program: &str,
+    program: Option<&str>,
 ) -> Size<Pixels> {
     size(px(popout_min(network, program)), px(POPOUT_MIN))
 }
@@ -63,9 +66,7 @@ pub(in crate::shell) fn min_size(
             let (wide, tall) = super::layers::dialog_size(overlay);
             size(px(wide), px(tall))
         }
-        super::WindowKind::View { program } => {
-            size(px(popout_min(network, program)), px(POPOUT_MIN))
-        }
+        super::WindowKind::View(content) => popout_size(network, content.program()),
     }
 }
 
@@ -290,7 +291,7 @@ pub(in crate::shell) fn traffic_lights(
     let zoom = ducktape_host::session::window_zoom(cx);
     let tall = match kind {
         super::WindowKind::Console => super::layers::BAR * zoom,
-        super::WindowKind::View { .. } => (super::layers::TITLE - 1.) * zoom,
+        super::WindowKind::View(_) => (super::layers::TITLE - 1.) * zoom,
         super::WindowKind::Dialog(_) => super::layers::TITLE - 1.,
     };
     point(px(11.), px((tall - 14.) / 2.))
@@ -962,7 +963,7 @@ mod tests {
         use ducktape_host::session::{TextSize, windows_are_zoomed};
         let kinds = [
             WindowKind::Console,
-            WindowKind::View { program: "notes" },
+            WindowKind::View("notes".into()),
             WindowKind::Dialog(crate::shell::entities::Overlay::Approve),
         ];
         cx.update(|cx| {
@@ -1051,14 +1052,14 @@ mod tests {
     fn a_popout_is_never_narrower_than_its_view_nor_480() {
         let network = crate::runtime::Network::new();
         assert_eq!(
-            popout_min(&network, "popout-unseated-view"),
+            popout_min(&network, Some("popout-unseated-view")),
             POPOUT_MIN,
             "not drawn yet"
         );
         crate::runtime::seat_for_test(&network, "popout-wide-view", 640);
-        assert_eq!(popout_min(&network, "popout-wide-view"), 640.);
+        assert_eq!(popout_min(&network, Some("popout-wide-view")), 640.);
         crate::runtime::seat_for_test(&network, "popout-narrow-view", 320);
-        assert_eq!(popout_min(&network, "popout-narrow-view"), POPOUT_MIN);
+        assert_eq!(popout_min(&network, Some("popout-narrow-view")), POPOUT_MIN);
     }
 
     /// A pop-out steps 32 px off its source window, unless that would

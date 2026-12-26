@@ -28,7 +28,7 @@ fn a_views_first_tick_carries_the_body_its_pane_lays_it_out_in(cx: &mut TestAppC
         .expect("the desk is measured before it is seeded");
     assert_eq!(layout.panes.len(), 1);
     let pane = layout.panes[0].clone();
-    assert_eq!(pane.program, PROGRAM);
+    assert_eq!(pane.program(), Some(PROGRAM));
     let room = layout
         .frame(0)
         .expect("the pane has its room before its view loads");

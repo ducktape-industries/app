@@ -246,7 +246,7 @@ fn the_programs_rail_is_one_tab_stop_whose_arrows_move_the_keys(cx: &mut TestApp
             layout
                 .panes
                 .iter()
-                .map(|pane| pane.program)
+                .map(|pane| pane.content)
                 .collect::<Vec<_>>()
         })
     };

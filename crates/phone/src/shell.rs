@@ -182,6 +182,7 @@ pub fn started(
     let stack = cx.new(|_| Stack::default());
     let registrar = push::Registrar::start(host.shared.clone(), device.clone(), cx);
     log_on_connect(&host.shared, cx);
+    seats_follow(&host.shared, &stack, cx);
     keep_stack(&host.shared, &stack, Keeper::load("phone.json"), cx);
     hear_moves(&host.shared, cx);
     cx.set_global(Phone {
@@ -325,6 +326,17 @@ fn keep_stack(shared: &Shared, stack: &Entity<Stack>, keeper: Keeper<stack::Kept
     cx.observe(stack, |stack, cx| keep(&stack, cx)).detach();
 }
 
+/// A network's seats go as the stack closes their programs, by whatever closed them.
+fn seats_follow(shared: &Shared, stack: &Entity<Stack>, cx: &mut App) {
+    let seats = shared.seats.downgrade();
+    cx.observe(stack, move |stack, cx| {
+        if let Some(seats) = seats.upgrade() {
+            let_go_closed(&stack, &seats, cx);
+        }
+    })
+    .detach();
+}
+
 fn hear_stack(shared: &Shared, stack: &Entity<Stack>, cx: &mut App) {
     let taking = stack.clone();
     cx.subscribe(
@@ -359,6 +371,7 @@ fn move_to(there: Elsewhere, cx: &mut App) {
     let shared = Shared::of(&common, &net);
     let registrar = push::Registrar::start(shared.clone(), device, cx);
     log_on_connect(&shared, cx);
+    seats_follow(&shared, &stack, cx);
     hear_stack(&shared, &stack, cx);
     hear_moves(&shared, cx);
     let phone = cx.global_mut::<Phone>();
@@ -518,13 +531,11 @@ fn opened(handle: AnyWindowHandle, root: &Entity<Root>, cx: &mut App) {
 fn handed_on(signal: Signal, cx: &mut App) {
     match signal {
         Signal::MemoryWarning => {
-            let phone = cx.global::<Phone>();
-            let (stack, seats) = (phone.stack.clone(), phone.shared.seats.clone());
+            let stack = cx.global::<Phone>().stack.clone();
             stack.update(cx, |stack, cx| {
                 stack.trim();
                 cx.notify();
             });
-            let_go_closed(&stack, &seats, cx);
         }
         Signal::Back => {
             if let Some(root) = root(cx) {
@@ -581,26 +592,17 @@ fn handed_on(signal: Signal, cx: &mut App) {
     }
 }
 
-/// Every seat of a program no longer open let go now, drawn or not: memory
-/// runs short in the background too, where no draw comes.
-/// The seats that stay are kept where they are; the next draw places them
-/// again.
+/// Every seat of a program no longer open let go now, drawn or not: memory runs short in the
+/// background too, where no draw comes.
 fn let_go_closed(stack: &Entity<Stack>, seats: &Entity<Seats>, cx: &mut App) {
-    let kept = stack
-        .read(cx)
-        .open()
-        .iter()
-        .filter(|opened| opened.seated)
-        .map(|opened| (opened.instance, opened.program))
-        .chain(
-            stack
-                .read(cx)
-                .main()
-                .map(|(program, instance)| (instance, program)),
-        )
-        .map(|(instance, program)| (instance, (program, None, Placed::default())))
+    let stack = stack.read(cx);
+    let open = stack.open().iter().filter(|opened| opened.seated);
+    let kept: Vec<u64> = (open.map(|opened| opened.instance))
+        .chain(stack.main().map(|(_, instance)| instance))
         .collect();
-    seats.update(cx, |seats, cx| seats.place(kept, cx));
+    seats.update(cx, |seats, cx| {
+        seats.keep(|instance| kept.contains(&instance), cx)
+    });
 }
 
 /// `appearance` (the Account tab's Appearance) onto the app's iOS windows,
@@ -1028,6 +1030,7 @@ impl Root {
         ));
         let notices = cx.new(|cx| home::Notices::following(&shared.notifications, cx));
         let drawn = drawn::Drawn::new(&shared, cx);
+        subscriptions.push(drawn.as_networks_change(Self::keep_listed_pages, cx));
         let mut root = Self {
             shared,
             window: window.window_handle(),
@@ -1065,7 +1068,7 @@ impl Root {
             view_memory_keys,
             view_memory_refused: None,
             device_removed: false,
-            text_ruler: Default::default(),
+            text_ruler: ducktape_host::ruler::Ruler::new(cx),
             moving: None,
             dragged: None,
             swipe: None,
@@ -1203,10 +1206,34 @@ impl Root {
         cx.notify();
     }
 
-    /// Only the first `kept` of the shell's pages stay. A network's page
-    /// going, a switch made on it waits no longer.
+    /// Only the first `kept` of the shell's pages stay.
     fn keep_pages(&mut self, kept: usize, cx: &mut Context<Self>) {
         let gone = self.pages.split_off(kept.min(self.pages.len()));
+        self.pages_went(&gone, cx);
+    }
+
+    /// The page of what is listed no more leaves the stack, wherever in it it stands: a program's
+    /// or a group's with the network's list, a network's with this phone's.
+    fn keep_listed_pages(&mut self, cx: &mut Context<Self>) {
+        let rows = self.shared.rail.read(cx).rows();
+        let listed = |page: &Page| match page {
+            Page::About(program) => home::row_of(rows, program).is_some(),
+            Page::Group(group) => home::listed(rows)
+                .iter()
+                .any(|row| row.group.as_deref() == Some(*group)),
+            Page::Network(network) => self.known_network(network, cx).is_some(),
+            Page::Root(_) | Page::Program(..) => true,
+        };
+        let (pages, gone): (Vec<_>, Vec<_>) = self.pages.iter().copied().partition(listed);
+        if !gone.is_empty() {
+            self.pages = pages;
+            self.pages_went(&gone, cx);
+            cx.notify();
+        }
+    }
+
+    /// A network's page gone, a switch made on it waits no longer.
+    fn pages_went(&self, gone: &[Page], cx: &mut Context<Self>) {
         let switches = gone.iter().any(|page| matches!(page, Page::Network(_)));
         if switches {
             (self.shared.session).update(cx, |session, cx| session.waits_for_its_way(false, cx));
@@ -1342,19 +1369,10 @@ impl Root {
         }
     }
 
-    /// What the stack shows now: the shell's page on top (a program's page
-    /// while the network lists it, a network's while this phone knows it),
-    /// else the program on top, else the tab's root.
+    /// What the stack shows now: the shell's page on top, else the program on top, else the tab's
+    /// root.
     fn page(&self, cx: &App) -> Page {
-        let listed = |page: &&Page| match page {
-            Page::About(program) => home::row_of(self.drawn.rows(cx), program).is_some(),
-            Page::Group(group) => home::listed(self.drawn.rows(cx))
-                .iter()
-                .any(|row| row.group.as_deref() == Some(*group)),
-            Page::Network(network) => self.known_network(network, cx).is_some(),
-            _ => true,
-        };
-        if let Some(&page) = self.pages.last().filter(listed) {
+        if let Some(&page) = self.pages.last() {
             return page;
         }
         let stack = self.stack.read(cx);
@@ -2080,6 +2098,7 @@ impl Root {
             self.drawn_sheet = None;
             self.set_sheet(None, cx);
         }
+        self.keep_listed_pages(cx);
         for (link, opens) in std::mem::take(&mut self.links_waiting_for_the_views) {
             self.open_link_as(&link, opens, cx);
         }
@@ -3300,6 +3319,7 @@ mod tests {
     mod network_page;
     mod notice;
     mod notifications;
+    mod pages;
     mod rising_title;
     mod screens;
     mod told;
@@ -3467,6 +3487,7 @@ mod tests {
         let stack = cx.new(|_| Stack::default());
         let (device, registrar) = registrar(&shared, cx);
         log_on_connect(&shared, cx);
+        seats_follow(&shared, &stack, cx);
         cx.set_global(Phone {
             shared: shared.clone(),
             stack: stack.clone(),

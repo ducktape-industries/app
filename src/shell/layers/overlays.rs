@@ -19,8 +19,8 @@
 
 use super::super::entities::{
     Account, Derived, DialogStates, Entities, Net, Notifications, Observed, Overlay, OverlayDrawn,
-    Overlays, Prefs, Session, SettingsPage, Slice, SpotRow, Spotlight, SpotlightMode, Stands,
-    Teardown, WindowEntities,
+    Overlays, Prefs, Reads, Session, SettingsPage, Slice, SpotRow, Spotlight, SpotlightMode,
+    Stands, Teardown, WindowEntities,
 };
 use super::super::{WindowKey, theme};
 use super::fields::NativeInput;
@@ -94,8 +94,8 @@ const ASK_PLACEHOLDER: Both<&str> = Both::new("Ask an agent", "에이전트에�
 impl EventEmitter<Shown> for OverlayLayer {}
 
 impl OverlayLayer {
-    pub(super) fn picks_a_text_size(&self) -> bool {
-        self.text_ruler.is_pulled()
+    pub(super) fn text_ruler(&self) -> &ducktape_host::ruler::Ruler {
+        &self.text_ruler
     }
 
     pub(in crate::shell) fn new(
@@ -140,12 +140,13 @@ impl OverlayLayer {
             cx,
         )
         .on_leave(Self::set_launcher_shortcut, cx);
-        let held_shortcut = crate::shell::launcher_shortcut::held(
-            prefs.read(cx).get().launcher_shortcut.as_deref(),
-        )
-        .unwrap_or_default()
-        .to_owned();
-        launcher_shortcut.set(held_shortcut, window, cx);
+        let kept = prefs.clone();
+        let held_shortcut = move |reads: &Reads| {
+            let chosen = reads.read(&kept).get().launcher_shortcut.as_deref();
+            let held = crate::shell::launcher_shortcut::held(chosen);
+            held.unwrap_or_default().to_owned()
+        };
+        let launcher_shortcut = launcher_shortcut.shows(held_shortcut, window, cx);
         let view_memory = NativeInput::new(
             t.says("Device most", "기기 최대"),
             false,
@@ -155,11 +156,13 @@ impl OverlayLayer {
             cx,
         )
         .on_leave(Self::set_view_memory, cx);
-        let chosen_view_bytes = prefs.read(cx).get().view_bytes;
-        let held_view_memory = chosen_view_bytes
-            .map(ducktape_host::session::view_mib)
-            .unwrap_or_default();
-        view_memory.set(held_view_memory, window, cx);
+        let kept = prefs.clone();
+        let held_view_memory = move |reads: &Reads| {
+            let chosen = reads.read(&kept).get().view_bytes;
+            let held = chosen.map(ducktape_host::session::view_mib);
+            held.unwrap_or_default()
+        };
+        let view_memory = view_memory.shows(held_view_memory, window, cx);
         let subscriptions = [
             cx.observe_in(&own.overlays, window, |this, _, window, cx| {
                 this.moved(window, cx)
@@ -208,7 +211,7 @@ impl OverlayLayer {
             spotlight_fit: Default::default(),
             settings_rows: Default::default(),
             settings_moved: Default::default(),
-            text_ruler: Default::default(),
+            text_ruler: ducktape_host::ruler::Ruler::new(cx),
             net: own.net.clone(),
             stops: HashMap::new(),
             covered: None,
@@ -240,7 +243,7 @@ impl OverlayLayer {
                 alone: true,
             };
         }
-        if matches!(self.kind, crate::shell::WindowKind::View { .. }) {
+        if matches!(self.kind, crate::shell::WindowKind::View(_)) {
             return view_inset();
         }
         let framing = self.drawn.read(cx).get().framing.as_ref();

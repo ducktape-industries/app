@@ -621,7 +621,7 @@ fn request_layout_view(
             request_kept_layout(entity_id, global_id.unwrap(), window, cx, render)
         }
         _ => {
-            window.views_drawn += 1;
+            window.drawing_now(entity_id);
             let mut element = render(window, cx);
             let layout_id = element.request_layout(window, cx);
             let laid_out = LaidOutView {

@@ -6,7 +6,7 @@
 //! popped out or back in, a pop-out closing with its pane) is `Windows`'.
 use super::{Rail, Slice};
 use crate::runtime::Network;
-use crate::ui::layout::{Landing, Layout, Pane, PaneMessage, Seat, Side};
+use crate::ui::layout::{Content, Landing, Layout, Pane, PaneMessage, Seat, Side};
 use ducktape_host::history::{Arrival, History, Return, Stood};
 use ducktape_host::session::TextSize;
 use gpui_kit::{Context, Entity};
@@ -209,8 +209,7 @@ impl Desk {
         let Some(index) = panes.iter().position(|pane| pane.instance == seat) else {
             return;
         };
-        let program = panes[index].program;
-        if let Some(place) = place {
+        if let Some((program, place)) = panes[index].program().zip(place) {
             let stood = self.history.stood();
             ducktape_host::runtime::return_to(&self.network, program, seat, place, stood);
         }
@@ -218,12 +217,12 @@ impl Desk {
         cx.notify();
     }
 
-    pub(crate) fn select(&mut self, program: &'static str, cx: &mut Context<Self>) {
-        self.moved(|layout| _ = layout.select(program), cx);
+    pub(crate) fn select(&mut self, content: impl Into<Content>, cx: &mut Context<Self>) {
+        self.moved(|layout| _ = layout.select(content), cx);
     }
 
-    pub(crate) fn open(&mut self, program: &'static str, seat: Seat, cx: &mut Context<Self>) {
-        self.moved(|layout| _ = layout.open(program, seat), cx);
+    pub(crate) fn open(&mut self, content: impl Into<Content>, seat: Seat, cx: &mut Context<Self>) {
+        self.moved(|layout| _ = layout.open(content, seat), cx);
     }
 
     pub(crate) fn open_for_link(
@@ -239,17 +238,17 @@ impl Desk {
         self.arrived(Arrival::Link, |layout| _ = layout.focus(index), cx);
     }
 
-    pub(crate) fn another(&mut self, program: &'static str, cx: &mut Context<Self>) {
-        self.moved(|layout| layout.another(program), cx);
+    pub(crate) fn another(&mut self, content: impl Into<Content>, cx: &mut Context<Self>) {
+        self.moved(|layout| layout.another(content), cx);
     }
 
     pub(crate) fn open_beside(
         &mut self,
-        program: &'static str,
+        content: impl Into<Content>,
         showing: String,
         cx: &mut Context<Self>,
     ) {
-        self.moved(|layout| layout.open_beside(program, showing), cx);
+        self.moved(|layout| layout.open_beside(content, showing), cx);
     }
 
     pub(crate) fn open_new(
@@ -438,7 +437,7 @@ impl Desk {
             PaneMessage::Open(program) => self.open(program, Seat::Any, cx),
             PaneMessage::Back => self.back(cx),
             PaneMessage::Forward => self.forward(cx),
-            PaneMessage::Another(program) => self.another(program, cx),
+            PaneMessage::Another(content) => self.another(content, cx),
             PaneMessage::Focus(index) => self.focus(index, cx),
             PaneMessage::Cycle { forward } => self.cycle(forward, cx),
             PaneMessage::Alone(index) => self.toggle_alone(index, cx),
@@ -449,7 +448,8 @@ impl Desk {
         }
     }
 
-    pub(crate) fn holds(&self, program: &str) -> bool {
-        self.get().panes.iter().any(|pane| pane.program == program)
+    pub(crate) fn holds(&self, content: impl Into<Content>) -> bool {
+        let content = content.into();
+        self.get().panes.iter().any(|pane| pane.content == content)
     }
 }

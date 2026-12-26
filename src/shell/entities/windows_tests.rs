@@ -5,7 +5,7 @@ use super::tests::{active, desk_of, entities, notifies, programs};
 use super::{Entities, Overlay, SessionState, Windows};
 use crate::runtime::WindowKey;
 use crate::shell::WindowKind;
-use crate::ui::layout::EMPTY;
+use crate::ui::layout::Content;
 use ducktape_host::contract::testing::{TestHost, host_for_test, windows_asked_for_test};
 use ducktape_host::locale::{Both, Phrase, Tongue};
 use ducktape_host::session::Approving;
@@ -69,7 +69,10 @@ fn routed(
     cx: &TestAppContext,
 ) -> Option<String> {
     let layout = desk_of(app, key, cx).read_with(cx, |desk, _| desk.get().clone());
-    let pane = layout.panes.iter().find(|pane| pane.program == program)?;
+    let pane = layout
+        .panes
+        .iter()
+        .find(|pane| pane.program() == Some(program))?;
     crate::runtime::take_route(&app.net.network, program, pane.instance)
 }
 
@@ -149,14 +152,17 @@ fn pop_out_and_back_in_keep_the_pane(cx: &mut TestAppContext) {
     );
     assert_eq!(window_count(&app, cx), 1);
     // an empty window has no view to carry out
-    desk.update(cx, |desk, cx| desk.another(EMPTY, cx));
+    desk.update(cx, |desk, cx| desk.another(Content::Empty, cx));
     let focused = desk.read_with(cx, |desk, _| desk.get().focused());
     app.windows.update(cx, |windows, cx| {
         windows.pop_out(console, focused, None, None, cx)
     });
     cx.run_until_parked();
     assert_eq!(window_count(&app, cx), 1);
-    assert_eq!(programs(&app, console, cx), ["chat", "files", EMPTY]);
+    assert_eq!(
+        programs(&app, console, cx),
+        ["chat", "files", Content::Empty.word()]
+    );
 }
 
 /// The AX door names a window for its life: the console closing renames
@@ -507,7 +513,7 @@ fn an_outside_link_reaches_only_the_window_it_brings_forward(cx: &mut TestAppCon
     let other = layout
         .panes
         .iter()
-        .find(|pane| pane.program == PROGRAM && pane.instance != forward)
+        .find(|pane| pane.program() == Some(PROGRAM) && pane.instance != forward)
         .expect("two windows of the program")
         .instance;
     assert_eq!(
@@ -1848,7 +1854,7 @@ fn a_link_a_later_launch_hands_over_reaches_its_pane_whole(cx: &mut TestAppConte
     );
     let layout = desk.read_with(cx, |desk, _| desk.get().clone());
     let pane = &layout.panes[layout.focused()];
-    assert_eq!(pane.program, PROGRAM);
+    assert_eq!(pane.program(), Some(PROGRAM));
     assert_eq!(
         crate::runtime::take_route(&app.net.network, PROGRAM, pane.instance).as_deref(),
         Some("channel-7/thread/42")
@@ -1871,7 +1877,10 @@ fn a_launch_that_becomes_the_app_opens_its_own_link_once_the_desk_is_up(cx: &mut
     cx.run_until_parked();
     let shows = |cx: &TestAppContext| {
         let layout = desk.read_with(cx, |desk, _| desk.get().clone());
-        layout.panes.iter().any(|pane| pane.program == PROGRAM)
+        layout
+            .panes
+            .iter()
+            .any(|pane| pane.program() == Some(PROGRAM))
     };
     assert!(!shows(cx), "opened before the network was in hand");
     app.session.update(cx, |session, cx| {
@@ -1887,7 +1896,11 @@ fn a_launch_that_becomes_the_app_opens_its_own_link_once_the_desk_is_up(cx: &mut
     cx.run_until_parked();
     let layout = desk.read_with(cx, |desk, _| desk.get().clone());
     let pane = &layout.panes[layout.focused()];
-    assert_eq!(pane.program, PROGRAM, "the launch's own link did not open");
+    assert_eq!(
+        pane.program(),
+        Some(PROGRAM),
+        "the launch's own link did not open"
+    );
     assert_eq!(
         crate::runtime::take_route(&app.net.network, PROGRAM, pane.instance).as_deref(),
         Some("channel-7/thread/42")
@@ -2146,6 +2159,51 @@ fn search_twice_over_the_console_opens_spotlight_then_closes_it(cx: &mut TestApp
         .update(cx, |windows, cx| windows.toggle_spotlight(key, cx));
     cx.run_until_parked();
     assert_eq!(overlays.read_with(cx, |it, _| *it.get()), None);
+}
+
+/// An open Search lists an act as its view offers it and drops it as the view goes: a press on a row
+/// left standing would run nothing.
+#[gpui_kit::test]
+fn an_open_search_follows_what_the_views_offer(cx: &mut TestAppContext) {
+    use crate::runtime::acts;
+    use view_wire::methods::ActOffer;
+    const CHAIN: &str = "search-offers-net";
+    let (app, key) = console(cx);
+    let state = SessionState {
+        connected: true,
+        chain: CHAIN.into(),
+        ..SessionState::default()
+    };
+    app.session
+        .update(cx, |session, cx| session.seed(state, cx));
+    app.windows
+        .update(cx, |windows, cx| windows.toggle_spotlight(key, cx));
+    cx.run_until_parked();
+    let drawn = app
+        .windows
+        .read_with(cx, |windows, _| windows.own(key).unwrap().overlay.clone());
+    let listed_acts = |cx: &TestAppContext| -> Vec<String> {
+        drawn.read_with(cx, |drawn, _| {
+            let rows = drawn.get().spotlight.as_ref().expect("Search is open");
+            (rows.iter())
+                .filter(|row| matches!(row.spot, super::Spot::Act(_)))
+                .map(|row| row.title.as_str().to_owned())
+                .collect()
+        })
+    };
+    assert!(listed_acts(cx).is_empty());
+    let star = ActOffer {
+        key: 1,
+        target: "QA".into(),
+        name: "Star".into(),
+        ..ActOffer::default()
+    };
+    acts::offer_for_test(CHAIN, 7, "chat", vec![star]);
+    cx.run_until_parked();
+    assert_eq!(listed_acts(cx), ["Star · QA"]);
+    acts::gone(CHAIN, 7);
+    cx.run_until_parked();
+    assert!(listed_acts(cx).is_empty(), "the act left with its view");
 }
 
 #[gpui_kit::test]
@@ -2447,9 +2505,8 @@ fn headless_spotlight_lists_a_held_program_once_and_is_as_tall_as_its_rows(
 
 /// The window Settings opened in, while one is open.
 fn settings_window(windows: &Windows) -> Option<WindowKey> {
-    let program = crate::ui::layout::SETTINGS;
     (windows.by_window().iter())
-        .find(|(_, own)| own.kind == WindowKind::View { program })
+        .find(|(_, own)| own.kind == WindowKind::View(Content::Settings))
         .map(|(key, _)| *key)
 }
 
@@ -2588,7 +2645,7 @@ fn account_settings_open_as_a_pane_on_the_console_desk(cx: &mut TestAppContext) 
     let desk = desk_of(&app, console, cx);
     let instance = desk.read_with(cx, |desk, _| {
         (desk.get().panes.iter())
-            .find(|pane| pane.program == PROGRAM)
+            .find(|pane| pane.program() == Some(PROGRAM))
             .map(|pane| pane.instance)
     });
     let instance = instance.expect("a pane on the console's desk");
@@ -2619,7 +2676,7 @@ fn headless_opens_a_views_link_pane_in_a_window_of_its_own(cx: &mut TestAppConte
     let windows_of = |cx: &TestAppContext| -> Vec<Vec<u64>> {
         app.windows.read_with(cx, |windows, cx| {
             (windows.by_window().values())
-                .filter(|own| own.kind == WindowKind::View { program: PROGRAM })
+                .filter(|own| own.kind == WindowKind::View(PROGRAM.into()))
                 .map(|own| {
                     let panes = &own.desk.read(cx).get().panes;
                     panes.iter().map(|pane| pane.instance).collect()
@@ -2708,9 +2765,8 @@ fn headless_opens_each_dialog_in_a_window_of_its_own_and_never_the_console(
                 .iter()
                 .filter(|(_, own)| {
                     let panes = &own.desk.read(cx).get().panes;
-                    let alone = panes.len() == 1 && panes[0].program == crate::ui::layout::SETTINGS;
-                    let program = crate::ui::layout::SETTINGS;
-                    alone && own.kind == WindowKind::View { program }
+                    let alone = panes.len() == 1 && panes[0].content == Content::Settings;
+                    alone && own.kind == WindowKind::View(Content::Settings)
                 })
                 .map(|(key, _)| {
                     let overlays = windows.settings_over(*key).unwrap();
@@ -2817,12 +2873,11 @@ fn help_left_in_a_narrow_window_of_its_own_tells_of_the_sidebar_chosen(cx: &mut 
     app.windows.update(cx, |windows, cx| windows.open_help(cx));
     cx.run_until_parked();
     choose(Layout::Sidebar, cx);
-    let program = crate::ui::layout::HELP;
     let (own, handle) = app.windows.read_with(cx, |windows, _| {
         let (key, own) = windows
             .by_window()
             .iter()
-            .find(|(_, own)| own.kind == WindowKind::View { program })
+            .find(|(_, own)| own.kind == WindowKind::View(Content::Help))
             .expect("Help keeps its window");
         (own.clone(), windows.handles()[key])
     });
@@ -2847,12 +2902,11 @@ fn headless_moves_what_a_pop_out_header_opens_to_a_dialog_of_its_own(cx: &mut Te
     cx.run_until_parked();
     app.windows.update(cx, |windows, cx| windows.open_help(cx));
     cx.run_until_parked();
-    let help = crate::ui::layout::HELP;
     let overlays = app.windows.read_with(cx, |windows, _| {
         let (_, own) = windows
             .by_window()
             .iter()
-            .find(|(_, own)| own.kind == WindowKind::View { program: help })
+            .find(|(_, own)| own.kind == WindowKind::View(Content::Help))
             .unwrap();
         own.overlays.clone()
     });
@@ -2909,7 +2963,7 @@ fn an_outside_link_to_an_item_a_pane_shows_brings_that_pane_forward(cx: &mut Tes
     });
     let layout = desk.read_with(cx, |desk, _| desk.get().clone());
     let shown: Vec<u64> = (layout.panes.iter())
-        .filter(|pane| pane.program == PROGRAM)
+        .filter(|pane| pane.program() == Some(PROGRAM))
         .map(|pane| pane.instance)
         .collect();
     let (general, random) = (shown[0], shown[1]);
@@ -2958,7 +3012,7 @@ fn a_link_to_a_place_in_an_item_a_pane_shows_opens_there_once_its_view_names_the
     cx.run_until_parked();
     let layout = desk.read_with(cx, |desk, _| desk.get().clone());
     let shown: Vec<u64> = (layout.panes.iter())
-        .filter(|pane| pane.program == PROGRAM)
+        .filter(|pane| pane.program() == Some(PROGRAM))
         .map(|pane| pane.instance)
         .collect();
     let (random, general) = (shown[0], shown[1]);
@@ -3006,7 +3060,7 @@ fn a_link_to_an_item_raises_no_pane_of_another_network(cx: &mut TestAppContext) 
     let (at, there) = desk.read_with(cx, |desk, _| {
         let layout = desk.get();
         let at = (layout.panes.iter())
-            .position(|pane| pane.program == PROGRAM)
+            .position(|pane| pane.program() == Some(PROGRAM))
             .expect("its pane");
         (at, layout.panes[at].instance)
     });
@@ -3043,7 +3097,7 @@ fn a_new_window_opens_on_the_network_of_the_window_that_asked(cx: &mut TestAppCo
     desk.update(cx, |desk, cx| desk.another(PROGRAM, cx));
     let at = desk.read_with(cx, |desk, _| {
         (desk.get().panes.iter())
-            .position(|pane| pane.program == PROGRAM)
+            .position(|pane| pane.program() == Some(PROGRAM))
             .expect("its pane")
     });
     app.windows.update(cx, |windows, cx| {
@@ -3092,7 +3146,7 @@ fn a_pane_that_moves_names_no_item_until_its_new_place_is_answered(cx: &mut Test
     let pane = desk.read_with(cx, |desk, _| {
         let layout = desk.get();
         (layout.panes.iter())
-            .find(|pane| pane.program == PROGRAM)
+            .find(|pane| pane.program() == Some(PROGRAM))
             .expect("its pane")
             .instance
     });
@@ -3263,7 +3317,7 @@ fn a_tagged_open_names_its_opener_once_the_view_names_its_item(cx: &mut TestAppC
     cx.run_until_parked();
     let instance = desk.read_with(cx, |desk, _| {
         let panes = &desk.get().panes;
-        let pane = panes.iter().find(|pane| pane.program == PROGRAM);
+        let pane = panes.iter().find(|pane| pane.program() == Some(PROGRAM));
         pane.expect("its pane").instance
     });
     crate::runtime::follow_items_for_test(&app.net.network, PROGRAM, instance);
@@ -3356,7 +3410,7 @@ fn a_close_from_the_sidebar_closes_its_item_in_every_window_of_the_network(
         open.then(|| {
             desk_of(&app, key, native).read_with(native, |desk, _| {
                 (desk.get().panes.iter())
-                    .find(|pane| pane.program == PROGRAM)
+                    .find(|pane| pane.program() == Some(PROGRAM))
                     .map(|pane| (pane.instance, pane.item.clone()))
             })
         })
@@ -3484,7 +3538,7 @@ fn a_link_to_a_place_in_the_item_a_covered_pane_shows_raises_that_pane(cx: &mut 
         turn(&app, &mut native);
         let chats = desk.read_with(&native, |desk, _| {
             (desk.get().panes.iter())
-                .filter(|pane| pane.program == CHAT)
+                .filter(|pane| pane.program() == Some(CHAT))
                 .count()
         });
         assert_eq!(chats, 1, "a link from {from} opened another chat pane");
@@ -3530,7 +3584,7 @@ fn each_sidebar_row_opens_its_own_pane_and_raises_it_again(cx: &mut TestAppConte
     let panes = |native: &VisualTestContext| -> Vec<u64> {
         let layout = desk.read_with(native, |desk, _| desk.get().clone());
         (layout.panes.iter())
-            .filter(|pane| pane.program == CHAT)
+            .filter(|pane| pane.program() == Some(CHAT))
             .map(|pane| pane.instance)
             .collect()
     };
@@ -3677,10 +3731,10 @@ fn a_new_account_meets_help_in_front_of_its_rooms(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let desk = desk_of(&app, console, cx);
     let layout = desk.read_with(cx, |desk, _| desk.get().clone());
-    let rooms = (layout.panes.iter()).any(|pane| pane.program == PROGRAM);
+    let rooms = (layout.panes.iter()).any(|pane| pane.program() == Some(PROGRAM));
     assert!(rooms, "the rooms open on the desk");
-    let front = layout.panes[layout.focused()].program;
-    assert_eq!(front, crate::ui::layout::HELP, "help in front");
+    let front = layout.panes[layout.focused()].content;
+    assert_eq!(front, Content::Help, "help in front");
 }
 
 /// The desk first opens over its display's work area, in place rather
@@ -3816,7 +3870,7 @@ fn a_programs_root_opens_beside_its_open_item_rather_than_jumping_to_it(cx: &mut
         pick(program, cx);
         let layout = desk.read_with(cx, |desk, _| desk.get().clone());
         let front = &layout.panes[layout.focused()];
-        assert_eq!(front.program, program);
+        assert_eq!(front.program(), Some(program));
         assert_ne!(
             front.instance, shown,
             "{program}'s root is in front, not its open item"
@@ -3997,7 +4051,7 @@ fn a_popout_handled_by_the_host_leaves_only_the_console(cx: &mut TestAppContext)
     host_for_test(TestHost::Web);
     let (app, _) = console(cx);
     app.windows.update(cx, |windows, cx| {
-        windows.open_another(crate::ui::layout::HELP, &app.net, None, cx)
+        windows.open_another(Content::Help, &app.net, None, cx)
     });
     cx.run_until_parked();
     assert_eq!(

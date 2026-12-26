@@ -36,17 +36,20 @@ use crate::render::pointer::{Load, lifts};
 use ducktape_host::locale::{Tongue, Words};
 use ducktape_host::motion;
 use ducktape_host::render::Landing;
+use ducktape_host::runtime::Seat;
 use ducktape_host::session::{Cleared, Link, Standing};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 mod bell;
+mod fitted;
 mod menus;
 mod network_rail;
 mod part;
 mod refused;
 mod sidebar;
 
+use fitted::Fitted;
 use part::Part;
 use refused::SteppedOut;
 
@@ -156,11 +159,8 @@ pub(in crate::shell) struct Chrome {
     tiles: std::collections::HashMap<String, FocusHandle>,
     rail_cursor: Option<Row>,
     rail_scroll: ScrollHandle,
-    bar_needs: f32,
-    bar_made: u64,
-    bar_drawn: Option<f32>,
     sidebar_held: Option<(f32, f32)>,
-    slot_seat: Option<(u64, Subscription)>,
+    slot_seat: Option<(u64, Observed<Seat>)>,
     ages: Option<Task<()>>,
     bell_rows: Option<bell::BellRows>,
     stepped_out: Option<SteppedOut>,
@@ -206,7 +206,10 @@ impl Chrome {
             cx.observe_in(&notifications, window, |this, _, window, cx| {
                 this.bell_rows_moved(window, cx)
             }),
-            cx.observe(&own.frame, |this, _, cx| this.mark_follows(cx)),
+            cx.observe(&own.frame, |this, _, cx| {
+                this.mark_follows(cx);
+                this.slot_follows(cx);
+            }),
         ];
         let mut this = Self {
             key,
@@ -240,9 +243,6 @@ impl Chrome {
             rail_cursor: None,
             tiles: Default::default(),
             rail_scroll: ScrollHandle::default(),
-            bar_needs: 0.,
-            bar_made: 0,
-            bar_drawn: None,
             sidebar_held: None,
             slot_seat: None,
             ages: None,
@@ -254,6 +254,7 @@ impl Chrome {
         };
         let open = *own.overlays.read(cx).get();
         this.bell_follows(&open, window, cx);
+        this.slot_follows(cx);
         let frame = this.frame.read(cx).get();
         this.was_away = frame.away.is_some();
         let refused = frame.refused.clone();
@@ -426,7 +427,7 @@ impl Chrome {
     }
 
     fn in_a_view(&self, _: &App) -> bool {
-        matches!(self.kind, crate::shell::WindowKind::View { .. })
+        matches!(self.kind, crate::shell::WindowKind::View(_))
     }
 
     fn menu_room(&self, window: &Window, cx: &App) -> f32 {
@@ -1168,7 +1169,7 @@ impl Chrome {
         }
         match bar.layout {
             crate::backend::Layout::Sidebar => self.sidebar_foot(bar, &ink, window, cx),
-            _ => self.bar(bar, &ink, window, cx),
+            _ => Fitted::new(cx.weak_entity(), bar).into_any_element(),
         }
     }
 
@@ -1200,56 +1201,15 @@ impl Chrome {
     }
 
     fn bar(
-        &mut self,
-        bar: Bar,
+        &self,
+        bar: &Bar,
+        narrow: bool,
         ink: &Ink,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = Tongue::of(cx);
-        let made_of = {
-            use std::hash::{Hash as _, Hasher as _};
-            let mut hasher = std::collections::hash_map::DefaultHasher::new();
-            bar.network.hash(&mut hasher);
-            for row in &bar.tabs.rows {
-                (
-                    row.program,
-                    &row.label,
-                    row.note,
-                    row.ships,
-                    &row.group,
-                    row.door,
-                )
-                    .hash(&mut hasher);
-            }
-            (bar.tabs.unread, bar.away).hash(&mut hasher);
-            bar.standing.hash(&mut hasher);
-            hasher.finish()
-        };
-        let remade = self.bar_made != made_of;
-        if remade {
-            self.bar_made = made_of;
-            self.bar_needs = 0.;
-        }
-        let width = f32::from(window.viewport_size().width);
-        let over = f32::from(self.rail_scroll.max_offset().x);
-        if let Some(drawn) = self.bar_drawn
-            && !remade
-            && over > 0.
-            && drawn + over > self.bar_needs
-        {
-            self.bar_needs = drawn + over;
-        }
-        let narrow = width < self.bar_needs;
-        let drawn = (!narrow).then_some(width);
-        if drawn.is_some() && (remade || drawn != self.bar_drawn) {
-            let this = cx.weak_entity();
-            window.on_next_frame(move |_, cx| {
-                let _ = this.update(cx, |this, cx| this.tools_moved(cx));
-            });
-        }
-        self.bar_drawn = drawn;
-
+        let width = window.viewport_size().width;
         let stop = self.stop.clone();
         let rows: Vec<&crate::runtime::RailRow> = (bar.tabs.rows.iter())
             .filter(|row| row.ships != crate::runtime::Ships::Nothing)
@@ -1270,7 +1230,7 @@ impl Chrome {
                     Tab::Group(group, members) => {
                         let roving = (n == active).then_some(&stop);
                         return self
-                            .group_tab(group, members, roving, &bar, narrow, ink, window, cx);
+                            .group_tab(group, members, roving, bar, narrow, ink, window, cx);
                     }
                     Tab::Program(row) => *row,
                 };
@@ -1340,7 +1300,7 @@ impl Chrome {
         let moved = cx.entity().downgrade();
         let network: Vec<AnyElement> = match bar.layout {
             crate::backend::Layout::Headless => vec![
-                Self::hung(self.network(&bar, narrow, ink, window, cx)),
+                Self::hung(self.network(bar, narrow, ink, window, cx)),
                 div()
                     .w(px(1.))
                     .h(px(16.))
@@ -1351,9 +1311,8 @@ impl Chrome {
             _ => Vec::new(),
         };
         let away = away_in_words(bar.away == Some(Away::ReachedFor), ink, t);
-        let refused =
-            (bar.away == Some(Away::Refused)).then(|| self.refused_in_words(&bar, ink, t));
-        let search = match (narrow, width < crate::ui::layout::MIN_WIDTH) {
+        let refused = (bar.away == Some(Away::Refused)).then(|| self.refused_in_words(bar, ink, t));
+        let search = match (narrow, width < px(crate::ui::layout::MIN_WIDTH)) {
             (false, _) => Shows::Words,
             (true, false) => Shows::Chord,
             (true, true) => Shows::Icon,
@@ -1418,15 +1377,15 @@ impl Chrome {
             .border_b_1()
             .border_color(ink.line)
             .bg(ink.bg)
-            .children(self.menu_backdrop(&bar, window, cx))
+            .children(self.menu_backdrop(bar, window, cx))
             .children(network)
             .child(programs)
             .child(drag_handle("menubar-handle", titlebar).min_w(px(8.)))
             .child(self.search(search, ink, t))
-            .child(Self::hung(self.bell(&bar, ink, window, cx)))
-            .child(Self::hung(self.node(&bar, away, ink, window, cx)))
+            .child(Self::hung(self.bell(bar, ink, window, cx)))
+            .child(Self::hung(self.node(bar, away, ink, window, cx)))
             .children(refused)
-            .children(self.who(&bar, narrow, ink, window, cx).map(Self::hung))
+            .children(self.who(bar, narrow, ink, window, cx).map(Self::hung))
             .child(self.gear(ink, t))
             .into_any_element()
     }

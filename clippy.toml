@@ -2,6 +2,7 @@
 # moments `Window::moves` gives it and never at the display's rate: docs/perf/shell.md.
 # A level and a place are counted from 1 by people and from 0 by AccessKit: one place turns the one into the
 # other, and it alone may hand the number over.
+# Whatever is drawn observes what it reads: only a fact every drawing reads has every window drawn anew.
 # `allow-invalid`: some crates of the workspace have no gpui to find these in.
 disallowed-methods = [
     { path = "gpui::Animation::repeat", allow-invalid = true, reason = "it draws the view again on every display frame; draw the mark in a part of its own and say with Window::moves when it moves next (docs/perf/shell.md)" },
@@ -10,6 +11,7 @@ disallowed-methods = [
     { path = "gpui::StatefulInteractiveElement::aria_position_in_set", allow-invalid = true, reason = "AccessKit counts it from 0; use ducktape_host::a11y::from_zero (docs/ax.md AX-135)" },
     { path = "gpui::StatefulInteractiveElement::aria_row_index", allow-invalid = true, reason = "AccessKit counts it from 0; use ducktape_host::a11y::from_zero (docs/ax.md AX-135)" },
     { path = "gpui::StatefulInteractiveElement::aria_column_index", allow-invalid = true, reason = "AccessKit counts it from 0; use ducktape_host::a11y::from_zero (docs/ax.md AX-135)" },
+    { path = "gpui::App::refresh_windows", allow-invalid = true, reason = "it draws every window anew and says nothing of what changed; keep the fact in an entity and let what draws it observe it (ARCHITECTURE.md, The entity graph)" },
 ]
 disallowed-types = [
     { path = "gpui_component::spinner::Spinner", allow-invalid = true, reason = "it draws the view again on every display frame; use ducktape_host::motion::loading_circle (docs/perf/shell.md)" },

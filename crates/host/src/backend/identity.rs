@@ -26,8 +26,9 @@ pub async fn create_plain_account(
     let scheme = seat.seated_scheme().map_err(|refusal| refusal.0)?;
     let invite = standing_invite(client, seat, scheme).await;
     let spends = invite.is_some();
-    let seat = super::founding::Seat::new(client.clone(), seat)?;
-    let made = ducktape_founding::account(&seat.node(), name, invite).await?;
+    let signer = seat.seated_signer().map_err(|refusal| refusal.0)?;
+    let made =
+        noded_client::identity::account(client, seat.network(), &signer, name, invite).await?;
     if spends {
         invite_spent(client);
     }

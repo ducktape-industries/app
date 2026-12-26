@@ -315,7 +315,9 @@ Published sources and the Apache-2.0 license retained.
     in no view that keeps its drawing read it (`read_unkept`), and one of a view that is drawn no more
     draws nothing. The published crate draws the window for both. A mark made during a draw counts
     for every view the draw has not reached; one made for a view already drawn, by itself or by one
-    it holds, waits for the next frame and asks for none.
+    it holds, waits for the next frame and asks for none. The focus listeners run once the frame is
+    painted, so a mark one of them makes is as any made between frames: it asks for the next, and
+    what observes the view is told. The published crate loses it.
   - A replayed view's accessibility nodes, their bounds, listeners and focus come with it, when the
     last frame built its tree whole; the published one drops them. The focus comes only where the node
     that has it stands in that view: one around it is told by its own drawing
@@ -359,6 +361,7 @@ Published sources and the Apache-2.0 license retained.
   `a_tab_to_a_row_out_of_sight_moves_the_list_to_it_or_not_at_all`,
   `the_row_that_is_typed_into_goes_with_each_scroll`,
   `a_press_that_no_pointer_made_tells_where_the_button_is_now`;
+  `crates/host/src/render/tests/told_by_focus.rs`: `what_a_field_says_as_the_keys_move_is_drawn_and_told`;
   `crates/host/src/render/tests/gpui_reuse.rs`:
   `a_cached_view_that_draws_keeps_the_unchanged_ones_in_it`,
   `a_scroll_that_takes_the_pointer_from_row_to_row_draws_those_two`,
@@ -464,6 +467,19 @@ Published sources and the Apache-2.0 license retained.
   `a_turn_undone_by_its_inverse_lands_where_it_began`,
   `the_painted_box_of_a_turned_box_holds_its_corners`, `a_transformed_quad_is_twelve_instance_texels`,
   `a_path_is_split_anew_where_a_turn_puts_it`.
+- **A change that comes too late for its draw fails a test.** In the published crate a view told of a
+  change by the draw that has drawn it already stays marked, with no frame asked for and nothing said to
+  whoever observes it, so the window shows what was until something else draws. Under `test-support` such
+  a draw panics and names the line that told it (`Window::refuse_what_is_left`). A view the draw has not
+  come to yet is drawn by the change, and one that is drawn no more has nothing to show: neither is a
+  fault. A view that keeps no drawing, as a window's root does not, stayed marked even so, and was drawn
+  once more with whatever drew next (`Window::drawing_now`). What a published crate leaves marked is let
+  be, as `gpui-base`'s field does, which tells itself that its caret moved for whatever goes by that in
+  the next frame.
+  Files: `src/window.rs`, `src/view.rs`, `src/app.rs`, `src/app/context.rs`.
+  Tests: `crates/host/src/render/tests/changed_while_drawn.rs`:
+  `what_the_draw_has_not_come_to_is_drawn_as_it_was_changed`,
+  `what_the_draw_has_drawn_is_not_changed_by_it`.
 - **A part of the window is drawn and shown with nothing around it.** In the published crate one changed
   view has the window drawn whole: every view around it renders, and showing the frame renders each
   pixel of the window again. A mark that turned beside an agent at work kept a phone doing that 120

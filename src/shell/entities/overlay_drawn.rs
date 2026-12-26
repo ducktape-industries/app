@@ -386,10 +386,13 @@ fn reached<'a>(
         true => windows.held(net, reads),
         false => Vec::new(),
     };
+    let offers = reads.read(&net.offers);
     Reached {
         chain,
         connected: reads.read(&net.session).get().connected,
         rail: reads.read(&net.rail).rows(),
+        findable: offers.findable(),
+        acts: offers.acts(),
         keyed: !account.signer_key().is_empty(),
         without_an_account: account.standing() == Standing::NoAccount,
         held,

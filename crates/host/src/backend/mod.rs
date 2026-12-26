@@ -29,6 +29,7 @@ pub mod live;
 mod networks;
 pub mod passkey;
 mod prefs;
+pub mod programs;
 pub mod quickchat;
 #[cfg(feature = "reach")]
 pub mod reach;

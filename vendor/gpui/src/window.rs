@@ -161,6 +161,9 @@ struct WindowInvalidatorInner {
     pub asked_at: Option<Instant>,
     clock: BackgroundExecutor,
     pub update_count: usize,
+    /// The views marked while the window is drawn, and who marked them.
+    #[cfg(any(test, feature = "test-support"))]
+    marked_by: FxHashMap<EntityId, &'static core::panic::Location<'static>>,
     #[cfg(feature = "profiler")]
     pub frame_dirty: FrameDirtyAccumulator,
     pub platform_waker: Option<Rc<dyn Fn()>>,
@@ -203,6 +206,8 @@ impl WindowInvalidator {
                 asked_at: None,
                 clock,
                 update_count: 0,
+                #[cfg(any(test, feature = "test-support"))]
+                marked_by: FxHashMap::default(),
                 #[cfg(feature = "profiler")]
                 frame_dirty: FrameDirtyAccumulator::default(),
                 platform_waker: None,
@@ -210,6 +215,7 @@ impl WindowInvalidator {
         }
     }
 
+    #[track_caller]
     pub fn invalidate_view(&self, entity: EntityId, cx: &mut App) -> bool {
         let draws = self.mark_view(entity);
         if draws {
@@ -220,11 +226,12 @@ impl WindowInvalidator {
 
     /// Has `view` drawn, with nothing said to what observes it, and answers whether a frame comes
     /// for it.
+    #[track_caller]
     pub fn mark_view(&self, view: EntityId) -> bool {
         let mut inner = self.inner.borrow_mut();
         inner.update_count += 1;
         inner.dirty_views.insert(view);
-        if inner.draw_phase == DrawPhase::None {
+        if matches!(inner.draw_phase, DrawPhase::None | DrawPhase::Focus) {
             inner.ask();
             #[cfg(feature = "profiler")]
             let dirty_at = Self::record_frame_dirty(&mut inner);
@@ -243,8 +250,20 @@ impl WindowInvalidator {
             }
             true
         } else {
+            #[cfg(any(test, feature = "test-support"))]
+            (inner.marked_by).insert(view, core::panic::Location::caller());
             false
         }
+    }
+
+    /// The views still marked of those marked while the window was drawn, and who marked them.
+    #[cfg(any(test, feature = "test-support"))]
+    fn take_left(&self) -> Vec<(EntityId, &'static core::panic::Location<'static>)> {
+        let mut inner = self.inner.borrow_mut();
+        let marked = mem::take(&mut inner.marked_by).into_iter();
+        marked
+            .filter(|(view, _)| inner.dirty_views.contains(view))
+            .collect()
     }
 
     pub fn is_dirty(&self) -> bool {
@@ -3218,6 +3237,22 @@ impl ContentMask<ScaledPixels> {
 }
 
 impl Window {
+    /// A view changed after this draw had drawn it stands as it was: nobody is told and no frame
+    /// comes for it. What a published crate (`vendor/`, cargo's registry) leaves so is let be.
+    #[cfg(any(test, feature = "test-support"))]
+    fn refuse_what_is_left(&self) {
+        for (view, by) in self.invalidator.take_left() {
+            let path = std::path::Path::new(by.file());
+            let is_published = path.is_absolute() || path.starts_with("vendor");
+            let is_shown = self.rendered_frame.dispatch_tree.draws(view);
+            assert!(
+                is_published || !is_shown,
+                "{by} changed a view the window had drawn already, in the same draw: change it \
+                 before the draw or once it is over"
+            );
+        }
+    }
+
     fn mark_view_dirty(&mut self, view_id: EntityId) {
         // Mark the view and its ancestors as dirty. If already in the `dirty_views` set, then all
         // its ancestors should already be dirty. A view the last frame did not hold has none. Of one
@@ -4765,6 +4800,8 @@ impl Window {
                 });
         }
 
+        #[cfg(any(test, feature = "test-support"))]
+        self.refuse_what_is_left();
         self.invalidator.set_phase(DrawPhase::Focus);
         let current_focus_path = self.rendered_frame.focus_path();
         let current_window_active = self.rendered_frame.window_active;

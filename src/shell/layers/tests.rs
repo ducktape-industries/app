@@ -465,7 +465,7 @@ pub(in crate::shell) fn popped(
                 **candidate != console
                     && windows
                         .own(**candidate)
-                        .is_some_and(|own| matches!(own.kind, WindowKind::View { .. }))
+                        .is_some_and(|own| matches!(own.kind, WindowKind::View(_)))
             })
             .expect("a window of its own opened");
         let view = windows.root(key, cx);

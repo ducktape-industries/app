@@ -58,6 +58,10 @@ impl Drawn {
 pub fn serve(cx: &mut App) {
     cx.set_global(Natives::default());
     cx.set_global(Views::default());
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "every drawing reads whether its elements are kept"
+    )]
     cx.refresh_windows();
 }
 
@@ -69,6 +73,10 @@ pub fn stop(cx: &mut App) {
     if cx.has_global::<Views>() {
         cx.remove_global::<Views>();
     }
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "every drawing reads whether its elements are kept"
+    )]
     cx.refresh_windows();
 }
 

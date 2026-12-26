@@ -24,13 +24,14 @@ pub(crate) struct Listed {
 }
 
 impl Listed {
-    pub(crate) fn of(pane: &Pane, away: Option<WindowKey>) -> Self {
-        Self {
-            program: pane.program,
+    /// None for a pane that holds no program's view.
+    pub(crate) fn of(pane: &Pane, away: Option<WindowKey>) -> Option<Self> {
+        Some(Self {
+            program: pane.program()?,
             instance: pane.instance,
             title: pane.title.clone(),
             away,
-        }
+        })
     }
 }
 
@@ -44,12 +45,12 @@ impl Front {
     fn of(layout: &Layout) -> Self {
         let front = layout.front_pane();
         Self {
-            focused: front.map(|pane| pane.program),
+            focused: front.and_then(Pane::program),
             front: front.map(|pane| pane.instance),
             open: layout
                 .panes
                 .iter()
-                .map(|pane| Listed::of(pane, None))
+                .filter_map(|pane| Listed::of(pane, None))
                 .collect(),
         }
     }

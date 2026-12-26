@@ -93,7 +93,7 @@ fn offer_of<'a>(acts: &'a Acts, pane: &Pane, key: u64) -> Option<&'a methods::Ac
     offers.rows.iter().find(|offer| offer.key == key)
 }
 
-pub fn offered(chain: &str) -> Vec<Offered> {
+pub(crate) fn offered(chain: &str) -> Vec<Offered> {
     let acts = acts();
     let here = (chain.to_owned(), 0)..=(chain.to_owned(), u64::MAX);
     (acts.offers.range(here))
@@ -151,16 +151,26 @@ pub fn run(
 
 pub fn gone(chain: &str, instance: u64) {
     let pane = (chain.to_owned(), instance);
-    let mut acts = acts();
-    acts.offers.remove(&pane);
-    acts.runs.gone(&pane);
+    let withdrawn = {
+        let mut acts = acts();
+        acts.runs.gone(&pane);
+        acts.offers.remove(&pane)
+    };
+    if withdrawn.is_some() {
+        slot::offers_moved(chain);
+    }
 }
 
 pub(in crate::runtime) fn reconnected(chain: &str, instance: u64) {
     let pane = (chain.to_owned(), instance);
-    let mut acts = acts();
-    acts.offers.remove(&pane);
-    acts.runs.cancel_handed(&pane);
+    let withdrawn = {
+        let mut acts = acts();
+        acts.runs.cancel_handed(&pane);
+        acts.offers.remove(&pane)
+    };
+    if withdrawn.is_some() {
+        slot::offers_moved(chain);
+    }
 }
 
 struct Offerer {
@@ -170,20 +180,30 @@ struct Offerer {
 }
 
 fn offer(from: Offerer, offered: methods::ActsOffered) {
-    let mut acts = acts();
+    let chain = from.pane.0.clone();
+    let moved = put(&mut acts().offers, from, offered);
+    if moved {
+        slot::offers_moved(&chain);
+    }
+}
+
+/// Whether what the pane offers is another thing now.
+fn put(offers: &mut BTreeMap<Pane, Offers>, from: Offerer, offered: methods::ActsOffered) -> bool {
     if offered.whole {
-        let offers = Offers {
+        let whole = Offers {
             rev: from.rev,
             program: from.program,
             rows: offered.put,
         };
-        acts.offers.insert(from.pane, offers);
-        return;
+        let now = whole.rows.clone();
+        let was = offers.insert(from.pane, whole).map(|was| was.rows);
+        return was.unwrap_or_default() != now;
     }
-    let current = (acts.offers.get_mut(&from.pane)).filter(|offers| offers.rev == from.rev);
+    let current = (offers.get_mut(&from.pane)).filter(|offers| offers.rev == from.rev);
     let Some(offers) = current else {
-        return;
+        return false;
     };
+    let was = offers.rows.clone();
     offers
         .rows
         .retain(|offer| !offered.gone.contains(&offer.key));
@@ -193,6 +213,28 @@ fn offer(from: Offerer, offered: methods::ActsOffered) {
             None => offers.rows.push(offer),
         }
     }
+    was != offers.rows
+}
+
+/// A pane's view offers these acts, and none beside them.
+#[cfg(any(test, feature = "test-support"))]
+pub fn offer_for_test(
+    chain: &str,
+    instance: u64,
+    program: &'static str,
+    put: Vec<methods::ActOffer>,
+) {
+    let from = Offerer {
+        pane: (chain.to_owned(), instance),
+        rev: 0,
+        program,
+    };
+    let whole = methods::ActsOffered {
+        whole: true,
+        put,
+        gone: Vec::new(),
+    };
+    offer(from, whole);
 }
 
 fn settle(pane: &Pane, ran: methods::ActRan) {

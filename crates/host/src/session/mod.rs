@@ -3,8 +3,9 @@
 //! app-wide, `Known` (the networks this device knows, their rail order and the pictures worn there);
 //! per network (`Net`), `Session` (its node), `Chain`, `Account` (this device's key and
 //! the account it holds), `Screen` (which launcher step, or the desk),
-//! `Rail` (the programs the network lists), `Notifications`, `Toast`,
-//! `Prefs` and `Seats` (every placed view pane's seat). A shell adds its
+//! `Rail` (the programs the network lists), `Notifications`, `Offers` (what
+//! its views offer Search), `Toast`, `Prefs` and `Seats` (every placed view
+//! pane's seat). A shell adds its
 //! own (the desktop: its windows, each one's desk, overlays, spotlight)
 //! and drives the desktop-only sign-in steps through `Account`'s
 //! callbacks (`src/shell/sign_in.rs`).
@@ -19,6 +20,7 @@ mod local_nodes;
 mod networks;
 mod node;
 mod notifications;
+mod offers;
 mod prefs;
 mod rail;
 mod screen;
@@ -59,6 +61,7 @@ pub use node::{
     Session, SessionEvent, SessionState, StatusSource, Typed,
 };
 pub use notifications::{Cleared, Notifications, permission};
+pub use offers::Offers;
 pub use prefs::{
     DYNAMIC_TYPE_BODY, Prefs, TextSize, VIEW_MEMORY_REFUSED, stacked, text_scale, view_bytes_typed,
     view_mib, window_zoom, windows_are_zoomed,
@@ -179,6 +182,7 @@ pub struct Net {
     pub screen: Entity<Slice<Screen>>,
     pub rail: Entity<Rail>,
     pub notifications: Entity<Notifications>,
+    pub offers: Entity<Offers>,
     pub seats: Entity<Seats>,
     pub trails: Entity<Trails>,
     pub founding: Entity<Founding>,
@@ -231,6 +235,7 @@ impl Net {
         let rail = cx.new(|cx| Rail::new(network.clone(), roster, wake, &session, cx));
         let notifications = cx.new(|_| Notifications::new(common.center.clone(), network.clone()));
         notifications.update(cx, |notifications, cx| notifications.follow(&session, cx));
+        let offers = cx.new(|cx| Offers::new(&session, cx));
         common
             .toast
             .update(cx, |toast, cx| toast.follow(&session, &account, cx));
@@ -255,6 +260,7 @@ impl Net {
             screen,
             rail,
             notifications,
+            offers,
             seats,
             trails,
             founding,

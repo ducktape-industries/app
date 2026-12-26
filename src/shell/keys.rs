@@ -18,7 +18,7 @@
 
 use super::entities::{Overlay, Popover};
 use super::*;
-use crate::ui::layout::Side;
+use crate::ui::layout::{Content, Side};
 use ducktape_host::session::TextSize;
 use gpui_kit::{Action, Context, KeyBinding, KeyContext, Menu, MenuItem};
 
@@ -327,7 +327,7 @@ impl WindowRoot {
     pub(super) fn key_context(&self, cx: &gpui_kit::App) -> KeyContext {
         let drawn = self.drawn.read(cx).get();
         let mut context = context_of(self.kind, self.on_desk(cx), drawn.overlaid);
-        let dialog_over_a_view = drawn.dialog && matches!(self.kind, WindowKind::View { .. });
+        let dialog_over_a_view = drawn.dialog && matches!(self.kind, WindowKind::View(_));
         if dialog_over_a_view {
             context.add("overlay");
         }
@@ -336,10 +336,9 @@ impl WindowRoot {
 
     fn another_window(&self, window: &gpui_kit::Window, cx: &mut Context<Self>) {
         let desk = self.desk.read(cx).get();
-        let program = desk
-            .front_pane()
-            .filter(|pane| pane.program != layout::EMPTY)
-            .map(|pane| pane.program);
+        let content = (desk.front_pane())
+            .filter(|pane| !pane.is_empty())
+            .map(|pane| pane.content);
         let (bounds, zoom) = (window.bounds(), window.zoom());
         let display = window.display(cx).map(|display| display.bounds());
         let (windows, key) = (self.app.windows.clone(), self.key);
@@ -348,11 +347,12 @@ impl WindowRoot {
                 let Some(net) = windows.net_of(key) else {
                     return;
                 };
+                let program = content.and_then(Content::program);
                 let extent = super::windows::popout_extent(&net.network, program);
                 let extent = extent.map(|side| side * zoom);
                 let at = super::windows::cascade(bounds, display, extent);
-                match program {
-                    Some(program) => windows.open_another(program, &net, Some(at), cx),
+                match content {
+                    Some(content) => windows.open_another(content, &net, Some(at), cx),
                     None => windows.show_spotlight(Some(key), cx),
                 }
             })
@@ -389,7 +389,7 @@ impl WindowRoot {
             .on_action(cx.listener(|this, _: &NewWindow, window, cx| {
                 match this.app.windows.read(cx).headless() {
                     true => this.another_window(window, cx),
-                    false => this.pane_message(PaneMessage::Another(layout::EMPTY), window, cx),
+                    false => this.pane_message(PaneMessage::Another(Content::Empty), window, cx),
                 }
             }))
             .on_action(cx.listener(|this, _: &PaneAlone, window, cx| this.pane_alone(window, cx)))
@@ -562,7 +562,7 @@ mod tests {
         cx.update(bind);
         let windows = [
             WindowKind::Console,
-            WindowKind::View { program: "chat" },
+            WindowKind::View("chat".into()),
             WindowKind::Dialog(Overlay::Spotlight),
         ];
         for kind in windows {
@@ -579,7 +579,7 @@ mod tests {
                 "{kind:?} on the launcher"
             );
         }
-        let popped = context_of(WindowKind::View { program: "chat" }, true, false);
+        let popped = context_of(WindowKind::View("chat".into()), true, false);
         assert_eq!(
             resolve_in("secondary-shift-enter", vec![popped], cx),
             None,
@@ -599,7 +599,7 @@ mod tests {
             (forward, "desk::GoForward"),
             ("mouseforward", "desk::GoForward"),
         ] {
-            for kind in [WindowKind::Console, WindowKind::View { program: "chat" }] {
+            for kind in [WindowKind::Console, WindowKind::View("chat".into())] {
                 let window = context_of(kind, true, false);
                 let mut covered = window.clone();
                 covered.add("overlay");
@@ -633,7 +633,7 @@ mod tests {
                 "{kind:?}"
             );
         }
-        let view = WindowKind::View { program: "chat" };
+        let view = WindowKind::View("chat".into());
         assert_eq!(
             resolve_in("escape", vec![context_of(view, false, true)], cx),
             None

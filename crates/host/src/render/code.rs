@@ -21,7 +21,6 @@ enum Colouring {
 
 #[derive(Default)]
 pub(super) struct Colourings {
-    pub(super) reader: Option<crate::runtime::code::CodeReader>,
     by_key: HashMap<Key, Colouring>,
 }
 
@@ -32,11 +31,6 @@ impl Colourings {
 }
 
 impl ViewTree {
-    pub fn with_code(mut self, reader: crate::runtime::code::CodeReader) -> Self {
-        self.code.reader = Some(reader);
-        self
-    }
-
     pub(super) fn code_colours(
         &mut self,
         language: Option<&str>,
@@ -68,7 +62,7 @@ impl ViewTree {
     }
 
     fn read_code(&mut self, key: Key, language: Option<&str>, text: &str, cx: &mut Context<Self>) {
-        let Some(reader) = self.code.reader.clone() else {
+        let Some(reader) = self.supplies.code.clone() else {
             return;
         };
         let (language, whole, lines): (Arc<str>, Arc<str>, _) = match key {

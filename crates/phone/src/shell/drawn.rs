@@ -1,12 +1,12 @@
 //! What Root's render draws from the owners, derived at the top: one compare-first slice per
 //! part, read in render only while its part is on screen, so an owner that moves redraws the
 //! window only when what is on screen changes.
-use super::{home, join};
+use super::{Root, home, join};
 use ducktape_host::locale::Phrase;
 use ducktape_host::runtime::devices::{Allowed, allowed_on};
 use ducktape_host::runtime::{ProgramList, RailRow};
 use ducktape_host::session::{Derived, KnownState, Link, Reads, SessionState, Shared};
-use gpui_kit::{App, AppContext as _, Entity};
+use gpui_kit::{App, AppContext as _, Context, Entity, Subscription};
 use std::collections::BTreeMap;
 
 /// A tab's header: the network, who reads, and how its node answers.
@@ -129,6 +129,14 @@ impl Drawn {
 
     pub(super) fn debug(&self, cx: &App) -> bool {
         *self.debug.read(cx).get()
+    }
+
+    pub(super) fn as_networks_change(
+        &self,
+        told: fn(&mut Root, &mut Context<Root>),
+        cx: &mut Context<Root>,
+    ) -> Subscription {
+        cx.observe(&self.account, move |root, _, cx| told(root, cx))
     }
 
     pub(super) fn account<'a>(&self, cx: &'a App) -> &'a AccountDrawn {

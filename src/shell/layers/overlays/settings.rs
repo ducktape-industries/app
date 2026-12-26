@@ -2152,9 +2152,7 @@ mod tests {
     ) -> (crate::shell::WindowKey, VisualTestContext) {
         (app.windows).update(native, |windows, cx| windows.open_settings(Some(page), cx));
         native.run_until_parked();
-        let settings = crate::shell::WindowKind::View {
-            program: crate::ui::layout::SETTINGS,
-        };
+        let settings = crate::shell::WindowKind::View(crate::ui::layout::Content::Settings);
         let (key, handle) = app.windows.read_with(native, |windows, _| {
             let mut own = windows.by_window().iter();
             let (key, _) = own

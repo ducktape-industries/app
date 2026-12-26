@@ -150,8 +150,8 @@ impl DeskSeats {
                 .panes
                 .iter()
                 .enumerate()
-                .filter(|(_, pane)| pane.is_view());
-            for (index, pane) in views {
+                .filter_map(|(index, pane)| Some((index, pane, pane.program()?)));
+            for (index, pane, program) in views {
                 let body = view_body(on_desk, layout, index);
                 let covered = layout.covered(index);
                 let seen = in_front && !covered;
@@ -162,7 +162,7 @@ impl DeskSeats {
                     before: seating.desk.read(cx).before(pane.instance),
                     ..*placed
                 };
-                places.insert(pane.instance, (pane.program, window, placed));
+                places.insert(pane.instance, (program, window, placed));
             }
             if let Some(sidebar) = sidebar {
                 let window = window.map(|window| (window, sidebar.body, in_front));
@@ -273,7 +273,7 @@ impl DeskSeats {
             SeatsEvent::Seated(program) => {
                 let desks: Vec<_> = (windows.read(cx).seatings().into_iter())
                     .map(|seating| seating.desk)
-                    .filter(|desk| desk.read(cx).holds(program))
+                    .filter(|desk| desk.read(cx).holds(*program))
                     .collect();
                 for desk in desks {
                     desk.update(cx, |desk, cx| desk.settle(cx));
@@ -362,7 +362,7 @@ fn named(windows: &Entity<Windows>, instance: u64, cx: &App) -> Option<Pane> {
             item: pane.item.clone(),
             title: pane.title.clone(),
         };
-        Some((window, chain, pane.program, named))
+        Some((window, chain, pane.program()?, named))
     })
 }
 

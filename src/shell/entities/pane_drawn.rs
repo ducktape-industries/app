@@ -3,7 +3,7 @@
 //! One set per pane, made the first time a pane's views ask and let go once the pane leaves the desk.
 use super::{Desk, Notifications, Prefs, Rail, Slice};
 use crate::shell::{WindowKind, panes};
-use crate::ui::layout::Frame;
+use crate::ui::layout::{Content, Frame, Pane};
 use ducktape_host::locale::Words;
 use ducktape_host::session::{Derived, Reads, Trails};
 use gpui_kit::{App, AppContext as _, Context, Entity, Subscription};
@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 pub(crate) struct PaneDrawn {
     pub(crate) here: bool,
     pub(crate) index: usize,
-    pub(crate) program: &'static str,
+    pub(crate) content: Content,
     pub(crate) title: Option<String>,
     pub(crate) label: Words,
     pub(crate) frame: Option<Frame>,
@@ -28,7 +28,7 @@ pub(crate) struct PaneDrawn {
 pub(crate) struct TabDrawn {
     pub(crate) index: usize,
     pub(crate) instance: u64,
-    pub(crate) program: &'static str,
+    pub(crate) content: Content,
     pub(crate) label: Words,
     pub(crate) title: Option<String>,
 }
@@ -48,7 +48,7 @@ pub(crate) struct StripDrawn {
     pub(crate) tabs: Vec<TabDrawn>,
     pub(crate) title: Option<String>,
     pub(crate) within: Vec<String>,
-    pub(crate) program: &'static str,
+    pub(crate) content: Content,
     pub(crate) label: Words,
     pub(crate) is_view: bool,
     pub(crate) pops_out: bool,
@@ -120,6 +120,13 @@ fn beside(label: &Words, within: &[String], title: Option<&String>) -> Option<St
 }
 
 impl PaneSources {
+    /// Its view asks to be let notify the person.
+    fn asks(&self, pane: &Pane, reads: &Reads) -> bool {
+        let notifications = reads.read(&self.notifications);
+        pane.program()
+            .is_some_and(|program| notifications.asking(program))
+    }
+
     fn pane_drawn(&self, instance: u64, reads: &Reads) -> PaneDrawn {
         let layout = reads.read(&self.desk).get();
         let Some(index) = layout
@@ -132,16 +139,16 @@ impl PaneSources {
         let pane = &layout.panes[index];
         let rows = reads.read(&self.rail).rows();
         let t = ducktape_host::locale::read(reads);
-        let label = panes::label(rows, pane.program, t);
+        let label = panes::label(rows, pane.content, t);
         PaneDrawn {
             here: true,
             index,
-            program: pane.program,
+            content: pane.content,
             title: beside(&label, &[], pane.title.as_ref()),
             label,
             frame: layout.frame(index),
             on_desk: self.kind == WindowKind::Console,
-            strip_grows: pane.is_view() && reads.read(&self.notifications).asking(pane.program),
+            strip_grows: self.asks(pane, reads),
             dark: reads.read(&self.prefs).get().dark(),
         }
     }
@@ -159,25 +166,28 @@ impl PaneSources {
         let prefs = reads.read(&self.prefs).get();
         let on_desk = self.kind == WindowKind::Console;
         let within = (reads.read(&self.trails))
-            .within(pane.program, pane.item.as_deref().unwrap_or_default())
+            .within(
+                pane.content.word(),
+                pane.item.as_deref().unwrap_or_default(),
+            )
             .to_vec();
-        let label = |program| {
+        let label = |content| {
             let rows = reads.read(&self.rail).rows();
-            panes::label(rows, program, ducktape_host::locale::read(reads))
+            panes::label(rows, content, ducktape_host::locale::read(reads))
         };
         let tab = |index: usize| {
             let pane = &layout.panes[index];
-            let label = label(pane.program);
+            let label = label(pane.content);
             TabDrawn {
                 index,
                 instance: pane.instance,
-                program: pane.program,
+                content: pane.content,
                 title: beside(&label, &[], pane.title.as_ref()),
                 label,
             }
         };
         let tabs = layout.one_at_a_time().into_iter().map(tab).collect();
-        let label = label(pane.program);
+        let label = label(pane.content);
         StripDrawn {
             here: true,
             index,
@@ -189,12 +199,12 @@ impl PaneSources {
             tabs,
             title: beside(&label, &within, pane.title.as_ref()),
             within,
-            program: pane.program,
+            content: pane.content,
             label,
             is_view: pane.is_view(),
             pops_out: pane.pops_out(),
             links: pane.links(),
-            asking: pane.is_view() && reads.read(&self.notifications).asking(pane.program),
+            asking: self.asks(pane, reads),
             dark: prefs.dark(),
             headless: prefs.layout_or_default() == crate::backend::Layout::Headless,
         }

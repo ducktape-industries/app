@@ -1031,9 +1031,7 @@ mod tests {
             windows.open_settings(Some(SettingsPage::Networks), cx)
         });
         console.run_until_parked();
-        let settings = WindowKind::View {
-            program: crate::ui::layout::SETTINGS,
-        };
+        let settings = WindowKind::View(crate::ui::layout::Content::Settings);
         let handle = app.windows.read_with(&console, |windows, _| {
             let (key, _) = (windows.by_window().iter())
                 .find(|(_, own)| own.kind == settings)

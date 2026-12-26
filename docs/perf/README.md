@@ -52,6 +52,9 @@ as `SIMCTL_CHILD_DUCKTAPE_PERF=1 xcrun simctl launch …`.
   instance showing it. Two windows can show the same view, and a row must
   outlive a swap and hold load stages that run before the `View` exists,
   so the key is the seat's, not the `View`'s.
+- `Key::Closed { program }` is every view of that program that is gone, in one
+  row: a view on its way out hands its numbers there and leaves no row of its
+  own, so the map holds the views open now and one row a program.
 - `Key::Window(WindowKey)` is one OS window.
 - `Key::Shell` holds startup, the entities' methods, I/O and RSS.
 
@@ -115,8 +118,8 @@ The reply:
 ```
 
 - `views` are keyed by program, or by `program/instance` (with `instance`
-  beside `program`) when asked `?by=instance`. A closed seat's rows stay
-  counted.
+  beside `program`) when asked `?by=instance`. The views that are gone stay
+  counted in their program's, by instance under `program/closed`.
 - `windows` are keyed by their `WindowKey` number, with the door's `name`
   for the window (`console`, `console2`, …) beside it.
 - `since_ms` is the time since the last reset.

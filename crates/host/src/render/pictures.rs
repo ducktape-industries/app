@@ -89,7 +89,7 @@ impl ViewTree {
         let its_own = match node {
             wire::Node::Svg { source, .. } => match source {
                 wire::SvgSource::Data { hash, bytes } => {
-                    let held = || Some(self.pictures.vector.get(hash)?.bytes.clone());
+                    let held = || Some(self.supplies.pictures.vector.get(hash)?.bytes.clone());
                     let brought = bytes.as_ref().map(|bytes| Arc::from(bytes.as_slice()));
                     brought.or_else(held).map(GlyphSource::Data)
                 }
@@ -130,7 +130,7 @@ impl ViewTree {
                 Some((bytes, checked))
             }
             wire::SvgSource::Data { hash, bytes: None } => {
-                self.pictures.vector.get(hash).map(|held| {
+                self.supplies.pictures.vector.get(hash).map(|held| {
                     let checked = held
                         .checked
                         .get_or_init(|| super::svg_check::parse(&held.bytes).map(drop));
@@ -238,7 +238,7 @@ impl ViewTree {
             unreachable!()
         };
         let t = Tongue::of(cx);
-        let held = self.pictures.raster.get(hash).cloned();
+        let held = self.supplies.pictures.raster.get(hash).cloned();
         let data = data.as_ref().or(held.as_deref());
         let mut element = div();
         *element.style() = Arc::unwrap_or_clone(self.style(*style));
@@ -304,7 +304,7 @@ impl ViewTree {
             ..
         } = node
         {
-            let held = self.pictures.raster.get(hash).cloned();
+            let held = self.supplies.pictures.raster.get(hash).cloned();
             let data = data.as_ref().or(held.as_deref());
             let is_readable = !matches!(
                 data,
@@ -327,7 +327,8 @@ impl ViewTree {
         fit: RasterFit,
         cx: &mut Context<Self>,
     ) -> (u64, Shown) {
-        let origin = (self.reader.as_ref()).map_or_else(Origin::default, PictureReader::origin);
+        let origin =
+            (self.supplies.reader.as_ref()).map_or_else(Origin::default, PictureReader::origin);
         let rasters = cx.default_global::<Rasters>();
         let key = match data {
             Some(wire::ImageData::Blobs(ids)) => blob_key(rasters, origin.network, ids, fit),
@@ -346,7 +347,7 @@ impl ViewTree {
                     .map(String::as_str)
                     .map(crate::runtime::pictures::blob_id)
                     .collect();
-                let read = (self.reader.as_ref())
+                let read = (self.supplies.reader.as_ref())
                     .zip(named)
                     .map(|(reader, named)| reader.read(named));
                 let Some(read) = read else {
@@ -359,7 +360,7 @@ impl ViewTree {
                 Decode::Read(read)
             }
             Some(data) => Decode::Held(
-                (self.pictures.raster.get(&hash).cloned())
+                (self.supplies.pictures.raster.get(&hash).cloned())
                     .unwrap_or_else(|| Arc::new(data.clone())),
             ),
         };

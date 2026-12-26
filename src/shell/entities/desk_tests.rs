@@ -27,7 +27,9 @@ fn desk(cx: &mut TestAppContext) -> Entity<Desk> {
 
 fn programs(desk: &Entity<Desk>, cx: &TestAppContext) -> Vec<&'static str> {
     desk.read_with(cx, |desk, _| {
-        desk.get().panes.iter().map(|pane| pane.program).collect()
+        (desk.get().panes.iter())
+            .map(|pane| pane.content.word())
+            .collect()
     })
 }
 
@@ -82,7 +84,9 @@ fn a_cleared_desk_keeps_its_measure_and_seeds_again(cx: &mut TestAppContext) {
 fn pane_of(desk: &Entity<Desk>, program: &str, cx: &TestAppContext) -> (usize, u64) {
     desk.read_with(cx, |desk, _| {
         let panes = &desk.get().panes;
-        let at = panes.iter().position(|pane| pane.program == program);
+        let at = panes
+            .iter()
+            .position(|pane| pane.program() == Some(program));
         let at = at.expect("the program has a pane");
         (at, panes[at].instance)
     })

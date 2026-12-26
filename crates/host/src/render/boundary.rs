@@ -417,7 +417,7 @@ impl ViewTree {
             let mut root = self.tree.root().clone();
             restyled(&mut root, None, &mut Vec::new(), old, new, &mut out);
         }
-        if let Some(view) = self.perf_key.filter(|_| self.send_trace) {
+        if let Some(view) = self.supplies.perf_key.filter(|_| self.send_trace) {
             tracing::debug!(
                 target: "ducktape::send_trace",
                 stage = "frame_touched",
@@ -454,7 +454,7 @@ impl ViewTree {
         for path in paths {
             self.touch(path, cx);
         }
-        if let Some(view) = self.perf_key.filter(|_| self.send_trace) {
+        if let Some(view) = self.supplies.perf_key.filter(|_| self.send_trace) {
             tracing::debug!(
                 target: "ducktape::send_trace",
                 stage = "boundaries_touched",
@@ -595,6 +595,8 @@ impl ViewTree {
 
     fn passed(&mut self, cx: &mut Context<Self>) {
         self.passing = false;
+        self.land_the_page(cx);
+        self.tell_title_row(cx);
         let left_behind = self.left_behind(None, cx.entity_id());
         self.catches_up = !self.catches_up && !left_behind.is_empty();
         if self.catches_up {
@@ -815,7 +817,7 @@ impl ViewTree {
         let Some((level, owned)) = standing else {
             return div().into_any_element();
         };
-        if let Some(view) = self.perf_key.filter(|_| self.send_trace) {
+        if let Some(view) = self.supplies.perf_key.filter(|_| self.send_trace) {
             tracing::debug!(
                 target: "ducktape::send_trace",
                 stage = "boundary_drawn",
@@ -825,7 +827,7 @@ impl ViewTree {
                 ?key,
             );
         }
-        if let Some(perf_key) = self.perf_key {
+        if let Some(perf_key) = self.supplies.perf_key {
             crate::perf::count(perf_key, "owners", 1);
         }
         let tree = self.tree.clone();

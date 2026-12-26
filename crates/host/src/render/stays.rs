@@ -221,30 +221,9 @@ pub(super) struct Rise {
     scroller: ScrollHandle,
     has_heading: bool,
     last_drawn: LastDrawn,
-    /// How far it was as this frame began, which is what the shell drew its bar by.
-    told: f32,
-    told_room: Option<TitleRoom>,
 }
 
 impl Rise {
-    fn of(bar: Bar, scroller: ScrollHandle, has_heading: bool, last_drawn: LastDrawn) -> Self {
-        let told_room = last_drawn.room.get();
-        let mut rise = Self {
-            bar,
-            scroller,
-            has_heading,
-            last_drawn,
-            told: 0.,
-            told_room,
-        };
-        rise.told = rise.by();
-        rise
-    }
-
-    fn is_as_told(&self) -> bool {
-        self.by() == self.told && self.last_drawn.room.get() == self.told_room
-    }
-
     fn by(&self) -> f32 {
         (-self.scroller.offset().y / self.bar.height).clamp(0., 1.)
     }
@@ -351,12 +330,7 @@ impl Element for RisingPart {
         });
         match self.part {
             Part::Heading(_) => self.rise.last_drawn.heading.set(bounds.left()),
-            Part::Lead => {
-                self.rise.lead_drawn(bounds, across);
-                if !self.rise.is_as_told() {
-                    window.request_animation_frame();
-                }
-            }
+            Part::Lead => self.rise.lead_drawn(bounds, across),
         }
         shrunk
     }
@@ -452,10 +426,12 @@ impl ViewTree {
     fn rise(&self) -> Option<Rise> {
         let rising = self.title_row.rising.as_ref()?;
         let scroller = self.scrolls.get(&rising.scroller)?.handle.clone();
-        let has_heading = rising.heading.is_some();
-        let last_drawn = self.title_row.last_drawn.clone();
-        let bar = self.title_row.bar?;
-        Some(Rise::of(bar, scroller, has_heading, last_drawn))
+        Some(Rise {
+            bar: self.title_row.bar?,
+            scroller,
+            has_heading: rising.heading.is_some(),
+            last_drawn: self.title_row.last_drawn.clone(),
+        })
     }
 
     /// How much of this view's top the shell's bar is over.

@@ -349,7 +349,7 @@ fn a_line_pulled_moves_the_desk_once_and_leaves_the_chrome_cached(cx: &mut TestA
     let (app, key, view, mut native) = console(cx);
     crate::runtime::seat_for_test(&app.net.network, PROGRAM, 400);
     pane(&view, PaneMessage::Select(PROGRAM), &mut native);
-    pane(&view, PaneMessage::Another(PROGRAM), &mut native);
+    pane(&view, PaneMessage::Another(PROGRAM.into()), &mut native);
     pane(
         &view,
         PaneMessage::Side(crate::ui::layout::Side::Right),

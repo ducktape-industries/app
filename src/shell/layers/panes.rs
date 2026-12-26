@@ -37,6 +37,7 @@ use super::{ArtifactPane, EmptyPane, HaloLogPane, HelpPane, MemoryPane, OverlayL
 use crate::a11y::Control as _;
 use crate::render::pointer::{Load, lifts};
 use crate::runtime::Seat;
+use crate::ui::layout::Content;
 use ducktape_host::locale::{Tongue, Words};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -256,20 +257,21 @@ impl PaneLayer {
             let (app, key, kind, desk) = (self.app.clone(), self.key, self.kind, self.desk.clone());
             let (help, dark) = (self.help.clone(), self.dark.clone());
             let desk_window = self.window.clone();
-            let (program, instance) = (pane.program, pane.instance);
+            let (content, instance) = (pane.content, pane.instance);
             let slices = self.panes.update(cx, |panes, cx| panes.of(instance, cx));
             let view = cx.new(|cx| {
-                let strip = cx
-                    .new(|cx| Strip::new(key, kind, &app, &slices.strip, desk_window.clone(), cx));
-                let body = match seat {
-                    Some(seat) => Body::Seat(Observed::new(&seat, cx)),
-                    None if program == layout::HELP => {
-                        Body::Help(cx.new(|cx| HelpPane::new(&help, key, cx)))
-                    }
-                    None if program == layout::MEMORY => {
+                let strip = cx.new(|cx| {
+                    let root = desk_window.clone();
+                    Strip::new(key, kind, &app, &slices.strip, root, window, cx)
+                });
+                let body = match (seat, content) {
+                    (Some(seat), _) => Body::Seat(Observed::new(&seat, cx)),
+                    (None, Content::View(_)) => Body::Missing,
+                    (None, Content::Help) => Body::Help(cx.new(|cx| HelpPane::new(&help, key, cx))),
+                    (None, Content::Memory) => {
                         Body::Memory(cx.new(|cx| MemoryPane::new(&app, &dark, key, cx)))
                     }
-                    None if program == layout::SETTINGS => {
+                    (None, Content::Settings) => {
                         let own = (app.windows)
                             .update(cx, |windows, cx| windows.settings_entities(key, cx));
                         match own {
@@ -280,14 +282,22 @@ impl PaneLayer {
                             None => Body::Missing,
                         }
                     }
-                    None if program == layout::HALO_LOG => {
+                    (None, Content::HaloLog) => {
                         Body::HaloLog(cx.new(|cx| HaloLogPane::new(&app, &dark, window, cx)))
                     }
-                    None if program == layout::ARTIFACT => Body::Artifact(cx.new(|cx| {
-                        ArtifactPane::new(&app, &desk, &slices.showing, &dark, key, instance, cx)
+                    (None, Content::Artifact) => Body::Artifact(cx.new(|cx| {
+                        ArtifactPane::new(
+                            &app,
+                            &desk,
+                            &slices.showing,
+                            &dark,
+                            key,
+                            instance,
+                            window,
+                            cx,
+                        )
                     })),
-                    None if pane.is_view() => Body::Missing,
-                    None => Body::Empty(cx.new(|cx| {
+                    (None, Content::Empty) => Body::Empty(cx.new(|cx| {
                         EmptyPane::window(
                             &app,
                             key,
@@ -606,7 +616,7 @@ impl PaneView {
             on_desk,
             ..
         } = *drawn;
-        let window = window_name(&drawn.label, drawn.program, Tongue::of(cx));
+        let window = window_name(&drawn.label, drawn.content, Tongue::of(cx));
         let body = div()
             .id("pane")
             .debug_selector(move || format!("pane/{index}"))
@@ -687,7 +697,7 @@ pub(in crate::shell) struct Strip {
     drawn: Observed<Derived<StripDrawn>>,
     notifications: Entity<Notifications>,
     prefs: Entity<Slice<Prefs>>,
-    os_title: String,
+    _names_its_window: Option<Subscription>,
 }
 
 #[derive(Clone, Copy)]
@@ -713,11 +723,11 @@ impl PaneAction {
     fn parts(
         self,
         label: &str,
-        program: &str,
+        content: Content,
         t: Tongue,
     ) -> (&'static str, Words, gpui_kit::assets::IconName) {
         use gpui_kit::assets::IconName;
-        let window = window_name(label, program, t);
+        let window = window_name(label, content, t);
         match self {
             Self::Another => (
                 "another",
@@ -777,17 +787,25 @@ impl Strip {
         kind: WindowKind,
         app: &Entities,
         drawn: &Entity<Derived<StripDrawn>>,
-        window: WeakEntity<WindowRoot>,
+        root: WeakEntity<WindowRoot>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let has_a_window_of_its_own = kind != WindowKind::Console;
+        let names_its_window = has_a_window_of_its_own.then(|| {
+            name_the_window(drawn.read(cx).get(), window);
+            cx.observe_in(drawn, window, |_, drawn, window, cx| {
+                name_the_window(drawn.read(cx).get(), window)
+            })
+        });
         Self {
             key,
             kind,
-            window,
+            window: root,
             drawn: Observed::new(drawn, cx),
             notifications: app.notifications.clone(),
             prefs: app.prefs.clone(),
-            os_title: String::new(),
+            _names_its_window: names_its_window,
         }
     }
 
@@ -808,7 +826,7 @@ impl Strip {
     fn pane_button(
         &self,
         index: usize,
-        program: &'static str,
+        content: Content,
         action: PaneAction,
         ink: &super::super::ink::Ink,
         window: &mut Window,
@@ -817,7 +835,7 @@ impl Strip {
         use super::super::ink::{Copies, done_for_a_moment, icon};
         let hover = ink.surface;
         let drawn = self.drawn.read(cx).get();
-        let (id, name, glyph) = action.parts(&drawn.label, program, Tongue::of(cx));
+        let (id, name, glyph) = action.parts(&drawn.label, content, Tongue::of(cx));
         let tip = super::super::ink::tip(name.clone());
         let name = match (action.is_of_one_window(), &drawn.title) {
             (true, Some(title)) => Words::joined([name, Words::as_is(title.clone())], ", "),
@@ -852,7 +870,7 @@ impl Strip {
                 .on_click(cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
                     let message = match action {
-                        PaneAction::Another => PaneMessage::Another(program),
+                        PaneAction::Another => PaneMessage::Another(content),
                         PaneAction::Alone | PaneAction::Split => PaneMessage::Alone(index),
                         PaneAction::Close => PaneMessage::Close(index),
                         PaneAction::PopOut => PaneMessage::PopOut { index, at: None },
@@ -882,7 +900,7 @@ impl Strip {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = Tongue::of(cx);
-        let window = window_name(&tab.label, tab.program, t);
+        let window = window_name(&tab.label, tab.content, t);
         let shows = t.says(format!("Show {window}"), format!("{window} 보기"));
         let (name, said) = match &tab.title {
             Some(title) => {
@@ -933,7 +951,7 @@ impl Strip {
             leads_back,
             on_desk,
             alone,
-            program,
+            content,
             pops_out,
             links,
             headless,
@@ -945,25 +963,25 @@ impl Strip {
             .items_center()
             .gap(px(if on_desk { 8. } else { 2. }))
             .when(links, |strip| {
-                strip.child(self.pane_button(index, program, PaneAction::CopyLink, ink, window, cx))
+                strip.child(self.pane_button(index, content, PaneAction::CopyLink, ink, window, cx))
             })
             .when(console, |strip| {
-                strip.child(self.pane_button(index, program, PaneAction::Another, ink, window, cx))
+                strip.child(self.pane_button(index, content, PaneAction::Another, ink, window, cx))
             })
             .when(console && pops_out, |strip| {
-                strip.child(self.pane_button(index, program, PaneAction::PopOut, ink, window, cx))
+                strip.child(self.pane_button(index, content, PaneAction::PopOut, ink, window, cx))
             })
             .when(!console, |strip| {
-                strip.child(self.pane_button(index, program, PaneAction::PopIn, ink, window, cx))
+                strip.child(self.pane_button(index, content, PaneAction::PopIn, ink, window, cx))
             })
             .when_some(alone, |strip, alone| {
                 let action = match alone {
                     false => PaneAction::Alone,
                     true => PaneAction::Split,
                 };
-                strip.child(self.pane_button(index, program, action, ink, window, cx))
+                strip.child(self.pane_button(index, content, action, ink, window, cx))
             })
-            .child(self.pane_button(index, program, PaneAction::Close, ink, window, cx));
+            .child(self.pane_button(index, content, PaneAction::Close, ink, window, cx));
         let lights = theme::traffic_lights(window).filter(|_| !on_desk);
         let tools = (!console && headless && index == 0)
             .then(|| self.window.upgrade())
@@ -972,7 +990,7 @@ impl Strip {
             .map(gpui_kit::AnyView::from);
         let handle = lights.is_some();
         let back = leads_back.then(|| {
-            self.pane_button(index, program, PaneAction::Back, ink, window, cx)
+            self.pane_button(index, content, PaneAction::Back, ink, window, cx)
                 .into_any_element()
         });
         let (left, right) = match on_desk {
@@ -1129,9 +1147,21 @@ impl Strip {
     }
 }
 
-fn window_name(label: &str, program: &str, t: Tongue) -> Words {
-    match program {
-        layout::EMPTY => t.says("empty window", "빈 창"),
+/// The system calls a view's own window by the pane in front in it.
+fn name_the_window(front: &StripDrawn, window: &mut Window) {
+    if !(front.here & front.focused) {
+        return;
+    }
+    let name = match &front.title {
+        Some(title) => format!("{} — {title}", front.label),
+        None => front.label.to_string(),
+    };
+    window.set_window_title(&name);
+}
+
+fn window_name(label: &str, content: Content, t: Tongue) -> Words {
+    match content {
+        Content::Empty => t.says("empty window", "빈 창"),
         _ => t.says(format!("{label} window"), format!("{label} 창")),
     }
 }
@@ -1192,7 +1222,7 @@ impl Render for Strip {
         let StripDrawn {
             here,
             index,
-            program,
+            content,
             asking,
             dark,
             ..
@@ -1207,19 +1237,10 @@ impl Render for Strip {
                 1,
             );
         }
-        if self.kind != WindowKind::Console {
-            let name = match &shown.title {
-                Some(title) => format!("{} — {title}", shown.label),
-                None => shown.label.to_string(),
-            };
-            if name != self.os_title {
-                window.set_window_title(&name);
-                self.os_title = name;
-            }
-        }
         let ink = super::super::ink::Ink::of(ducktape_host::theme::chosen(cx), dark);
         let title = self.title_bar(&ink, window, cx);
-        let asking = asking.then(|| self.permission_bar(program, &ink, cx));
+        let asking = (content.program().filter(|_| asking))
+            .map(|program| self.permission_bar(program, &ink, cx));
         div()
             .w_full()
             .flex_shrink_0()

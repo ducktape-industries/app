@@ -1,7 +1,7 @@
 //! The windows each network last had, as `windows.json` beside the prefs keeps them: every window's
 //! display, bounds, panes, routes and text size, and each program's last window size. Which
 //! networks a launch opens is `OpenNetworks`'. `Windows` keeps it and takes it up on a desk.
-use crate::ui::layout::{self, Frame, Layout, Pane, Split};
+use crate::ui::layout::{Content, Frame, Layout, Pane, Split};
 use ducktape_host::session::TextSize;
 use gpui_kit::{
     App, Bounds, DisplayId, Pixels, PlatformDisplay, Window, WindowBounds, point, px, size,
@@ -139,8 +139,9 @@ impl Arrangement {
         self.sizes = sizes;
     }
 
-    pub(crate) fn last_size(&self, program: &str) -> Option<gpui_kit::Size<Pixels>> {
-        let (w, h) = *self.sizes.get(program)?;
+    /// `word` is what the window held, as [`Content::word`] says it.
+    pub(crate) fn last_size(&self, word: &str) -> Option<gpui_kit::Size<Pixels>> {
+        let (w, h) = *self.sizes.get(word)?;
         let finite = w.is_finite() && h.is_finite();
         finite.then(|| size(px(w), px(h)))
     }
@@ -279,12 +280,8 @@ impl KeptDesk {
     }
 
     pub(crate) fn layout(&self) -> Layout {
-        let made = |pane: &&KeptPane| !layout::retired(&pane.program);
-        let focused = self.panes.iter().take(self.focused).filter(made).count();
-        let panes = self.panes.iter();
-        let panes: Vec<Option<Pane>> = panes
-            .map(|pane| Some(pane).filter(made).map(KeptPane::pane))
-            .collect();
+        let panes: Vec<Option<Pane>> = self.panes.iter().map(KeptPane::pane).collect();
+        let focused = panes.iter().take(self.focused).flatten().count();
         let instance_of = |index: u64| {
             let pane = panes.get(usize::try_from(index).ok()?)?;
             pane.as_ref().map(|pane| pane.instance)
@@ -309,7 +306,7 @@ impl KeptDesk {
 impl KeptPane {
     fn of(pane: &Pane, frame: Option<Frame>, z: u64) -> Self {
         Self {
-            program: pane.program.to_owned(),
+            program: pane.content.word().to_owned(),
             frame,
             z,
             by_hand: false,
@@ -319,12 +316,13 @@ impl KeptPane {
         }
     }
 
-    fn pane(&self) -> Pane {
-        let mut pane = Pane::new(crate::runtime::intern(&self.program));
+    /// None where no build makes what it held any more.
+    fn pane(&self) -> Option<Pane> {
+        let mut pane = Pane::new(Content::read(&self.program)?);
         pane.showing = self.showing.clone().filter(|showing| !showing.is_empty());
         pane.opened_for = self.item.clone().filter(|item| !item.is_empty());
         pane.text_size = self.text_size.and_then(TextSize::step_at);
-        pane
+        Some(pane)
     }
 }
 
@@ -351,15 +349,15 @@ mod tests {
             split: None,
         };
         let layout = desk.layout();
-        let programs: Vec<&str> = layout.panes.iter().map(|pane| pane.program).collect();
-        assert_eq!(programs, ["ducktape:help", "chat"]);
+        let held: Vec<Content> = layout.panes.iter().map(|pane| pane.content).collect();
+        assert_eq!(held, [Content::Help, "chat".into()]);
         assert_eq!(layout.focused(), 1);
     }
 
     fn seen_of(layout: &Layout) -> Vec<(&str, Frame)> {
         let frames = layout.frames().into_iter();
         frames
-            .map(|(index, frame)| (layout.panes[index].program, frame))
+            .map(|(index, frame)| (layout.panes[index].content.word(), frame))
             .collect()
     }
 
@@ -370,15 +368,18 @@ mod tests {
         for program in ["files", "task", "chat"] {
             layout.another(program);
         }
-        layout.split_to(layout::Side::Right);
+        layout.split_to(crate::ui::layout::Side::Right);
         layout.move_line(0, 600.);
         let kept = serde_json::to_string(&KeptDesk::of(&layout)).unwrap();
         let back: KeptDesk = serde_json::from_str(&kept).unwrap();
         let mut back = back.layout();
         assert_eq!(seen_of(&back), seen_of(&layout));
         assert_eq!(seen_of(&back).len(), 2);
-        assert_eq!(back.front_pane().map(|pane| pane.program), Some("chat"));
-        let task = back.panes.iter().position(|pane| pane.program == "task");
+        assert_eq!(back.front_pane().and_then(Pane::program), Some("chat"));
+        let task = back
+            .panes
+            .iter()
+            .position(|pane| pane.program() == Some("task"));
         back.close(task.unwrap());
         let programs: Vec<&str> = seen_of(&back).iter().map(|(program, _)| *program).collect();
         assert_eq!(programs, ["files", "chat"], "what stood under it is there");
@@ -413,7 +414,7 @@ mod tests {
         for program in ["files", "task", "chat"] {
             layout.another(program);
         }
-        layout.split_to(layout::Side::Right);
+        layout.split_to(crate::ui::layout::Side::Right);
         let kept = serde_json::to_value(KeptDesk::of(&layout)).unwrap();
         assert_eq!(kept["filled"], false);
         assert_eq!(
@@ -444,10 +445,10 @@ mod tests {
         pane.text_size = Some(TextSize::of_points(Some(21)));
         let kept = KeptPane::of(&pane, None, 0);
         assert_eq!(serde_json::to_value(&kept).unwrap()["text_size"], 21);
-        assert_eq!(kept.pane().text_size, pane.text_size);
+        assert_eq!(kept.pane().unwrap().text_size, pane.text_size);
         let before = r#"{"program":"chat","frame":null,"z":0,"by_hand":false,"showing":null}"#;
         let before: KeptPane = serde_json::from_str(before).unwrap();
-        assert_eq!(before.pane().text_size, None);
+        assert_eq!(before.pane().unwrap().text_size, None);
     }
 
     #[test]
@@ -460,13 +461,13 @@ mod tests {
         for (pane, item) in [(opened, "general"), (showing, "random")] {
             let kept = serde_json::to_string(&KeptPane::of(&pane, None, 0)).unwrap();
             let kept: KeptPane = serde_json::from_str(&kept).unwrap();
-            let back = kept.pane();
+            let back = kept.pane().unwrap();
             assert!(back.holds("chat", item), "{item} is not held: {back:?}");
             assert_eq!(back.item, None, "its view has not said {item} yet");
         }
         let before = r#"{"program":"chat","frame":null,"z":0,"by_hand":false,"showing":null}"#;
         let before: KeptPane = serde_json::from_str(before).unwrap();
-        assert_eq!(before.pane().item(), None);
+        assert_eq!(before.pane().unwrap().item(), None);
     }
 
     fn at(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {

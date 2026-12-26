@@ -1,13 +1,27 @@
 //! A view's tooltip, drawn in its pane's portal while the window's pointer
 //! router holds it open (`pointer.rs`): at the pointer, fitted to the pane.
+//! Its content is a tree beside the view's own (`supplies.rs`), and what
+//! happens in it happens in the view's: a click in a tooltip is the person's.
 use super::*;
-use gpui_kit::{Anchor, Edges};
+use gpui_kit::{Anchor, Edges, Subscription};
 
 pub(super) struct Tip {
     request: u32,
     character_index: Option<u32>,
     at: Point<Pixels>,
-    drawn: Option<(Arc<wire::Node>, gpui_kit::AnyView)>,
+    drawn: Option<Drawing>,
+}
+
+struct Drawing {
+    content: Arc<wire::Node>,
+    tree: Entity<ViewTree>,
+    _said: [Subscription; 5],
+}
+
+impl Tip {
+    pub(super) fn tree(&self) -> Option<&Entity<ViewTree>> {
+        self.drawn.as_ref().map(|drawn| &drawn.tree)
+    }
 }
 
 impl ViewTree {
@@ -50,21 +64,9 @@ impl ViewTree {
         if !self.tip_shows() {
             return None;
         }
-        let home_bar = self.home_bar();
-        let tip = self.tip.as_mut()?;
-        let held = self.tooltips.get(&tip.request)?;
-        let view = match &tip.drawn {
-            Some((content, view)) if Arc::ptr_eq(content, &held.content) => view.clone(),
-            _ => {
-                let tree = Tree::of((*held.content).clone(), held.styles.wire().clone());
-                let shared = (self.pictures.clone(), self.reader.clone());
-                let view =
-                    super::tooltip_containment::build(cx.entity().downgrade(), tree, shared, cx);
-                tip.drawn = Some((held.content.clone(), view.clone()));
-                view
-            }
-        };
-        let surface = super::pointer::surface(cx.entity_id(), view.into_any_element());
+        let tree = self.tip_tree(cx)?;
+        let tip = self.tip.as_ref()?;
+        let surface = super::pointer::surface(cx.entity_id(), tree.into_any_element());
         Some(
             super::anchored::Fitted {
                 children: vec![surface],
@@ -73,7 +75,7 @@ impl ViewTree {
                 local: false,
                 offset: Point::default(),
                 margin: Edges {
-                    bottom: home_bar,
+                    bottom: self.home_bar(),
                     ..Edges::default()
                 },
                 base: None,
@@ -81,5 +83,45 @@ impl ViewTree {
             }
             .into_any_element(),
         )
+    }
+
+    /// The tree its content is drawn in, built anew for new content.
+    fn tip_tree(&mut self, cx: &mut Context<Self>) -> Option<Entity<ViewTree>> {
+        let tip = self.tip.as_ref()?;
+        let held = self.tooltips.get(&tip.request)?;
+        let drawn = (tip.drawn.as_ref()).filter(|drawn| Arc::ptr_eq(&drawn.content, &held.content));
+        if let Some(drawn) = drawn {
+            return Some(drawn.tree.clone());
+        }
+        let content = held.content.clone();
+        let mut tree = self.beside(Tree::of((*content).clone(), held.styles.wire().clone()));
+        tree.layer = None;
+        let tree = cx.new(|_| tree);
+        self.tip.as_mut()?.drawn = Some(Drawing {
+            content,
+            tree: tree.clone(),
+            _said: [
+                Self::says_what::<wire::Event>(&tree, cx),
+                Self::says_what::<web::Opened>(&tree, cx),
+                Self::says_what::<web::OpenArtifact>(&tree, cx),
+                Self::says_what::<Dropped>(&tree, cx),
+                Self::says_what::<KeyTaken>(&tree, cx),
+            ],
+        });
+        Some(tree)
+    }
+
+    fn says_what<E: Clone + 'static>(tip: &Entity<Self>, cx: &mut Context<Self>) -> Subscription
+    where
+        Self: EventEmitter<E>,
+    {
+        cx.subscribe(tip, |this, tip, said: &E, cx| {
+            let tip = tip.read(cx);
+            if let Some(at) = tip.take_activation() {
+                this.activation.set(Some(at));
+                this.held.set(tip.take_held());
+            }
+            cx.emit(said.clone());
+        })
     }
 }

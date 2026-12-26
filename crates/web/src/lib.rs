@@ -444,7 +444,7 @@ async fn settle(mut told: mpsc::Receiver<()>, cx: &mut AsyncApp) {
             if ready {
                 shared.create(context);
             }
-            let _ = page.update(cx, |page, cx| page.settled(cx));
+            Page::settle(&page, cx);
         }
         for waiting in ENGINE.with_borrow_mut(|engine| std::mem::take(&mut engine.waiting)) {
             let _ = waiting.send(());
@@ -478,7 +478,7 @@ fn refuse_pages(cx: &mut AsyncApp) {
     for (page, shared) in pages {
         shared.state.borrow_mut().loaded = Some(Loaded::Failed);
         shared.dirty.set(true);
-        let _ = page.update(cx, |page, cx| page.settled(cx));
+        Page::settle(&page, cx);
     }
 }
 

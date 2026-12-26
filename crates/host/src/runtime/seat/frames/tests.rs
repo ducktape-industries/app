@@ -402,6 +402,31 @@ fn a_frame_out_of_sight_is_hidden_keeps_its_seat_and_shows_it_again_until_its_em
     );
 }
 
+#[gpui_kit::test]
+fn what_a_framed_view_offers_search_goes_with_its_frame(cx: &mut TestAppContext) {
+    use crate::runtime::acts;
+    const CHAIN: &str = "frames-offers-net";
+    let network = crate::runtime::Network::new();
+    network.bind_for_test(CHAIN);
+    cx.update(gpui_kit::init);
+    let parent = cx.new(|cx| Seat::on(network.clone(), "frames-offers-parent", instance(), cx));
+    parent.update(cx, |seat, _| seat.set_opener(opener()));
+    reconcile(&parent, &[("a", "test:frames-offers")], cx);
+    let framed = seated(&shown(&parent, cx), &at("a")).read_with(cx, |seat, _| seat.instance());
+    let star = view_wire::methods::ActOffer {
+        key: 1,
+        name: "Star".into(),
+        ..Default::default()
+    };
+    acts::offer_for_test(CHAIN, framed, "frames-offers", vec![star]);
+    assert_eq!(acts::offered(CHAIN).len(), 1);
+    reconcile(&parent, &[], cx);
+    assert!(
+        acts::offered(CHAIN).is_empty(),
+        "an act of a view no pane shows any more was still offered"
+    );
+}
+
 fn hears_back(mut root: wire::Node, handler: Option<u32>) -> wire::Node {
     if let wire::Node::Container(node) = &mut root {
         node.interactivity = Some(Box::new(wire::Interactivity {

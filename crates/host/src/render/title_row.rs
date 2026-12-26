@@ -42,6 +42,7 @@ impl ViewTree {
         self.title_row.at.is_some()
     }
 
+    /// `view` draws by where the title row stands, and is drawn again as that changes.
     pub fn tell_of_title_row(&self, view: gpui_kit::EntityId, cx: &App) {
         let stands = (self.risen(cx), self.holds_row_ends());
         self.title_row.told.set(Some((view, stands)));
@@ -51,7 +52,6 @@ impl ViewTree {
         let stands = (self.risen(cx), self.holds_row_ends());
         let told = self.title_row.told.get();
         if let Some((view, _)) = told.filter(|(_, told)| *told != stands) {
-            self.title_row.told.set(None);
             App::notify(cx, view);
         }
     }

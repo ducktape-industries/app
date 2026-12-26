@@ -194,8 +194,7 @@ pub(crate) fn open(
         menu
     });
     let _closed = cx.subscribe(&menu, |page, _, _: &DismissEvent, cx| page.menu_closed(cx));
-    let focus = menu.focus_handle(cx);
-    cx.defer_in(window, move |_, window, cx| window.focus(&focus, cx));
+    window.focus(&menu.focus_handle(cx), cx);
     Open {
         menu,
         at: origin + point(px(at.0), px(at.1)),

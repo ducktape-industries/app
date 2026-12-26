@@ -190,7 +190,9 @@ fn spotlight_lists_each_networks_view_by_its_name_and_a_pick_runs_on_its_own_net
     let (home, shown) = two.app.windows.read_with(cx, |windows, cx| {
         let shown = (windows.by_window().values())
             .filter(|own| own.net == two.a)
-            .any(|own| (own.desk.read(cx).get().panes.iter()).any(|pane| pane.program == VIEW));
+            .any(|own| {
+                (own.desk.read(cx).get().panes.iter()).any(|pane| pane.program() == Some(VIEW))
+            });
         (windows.home().clone(), shown)
     });
     let console = two
@@ -950,9 +952,9 @@ fn settings_follows_the_console_through_a_parked_console(cx: &mut TestAppContext
     cx.run_until_parked();
     let nets = |cx: &TestAppContext| {
         two.app.windows.read_with(cx, |windows, _| {
-            let program = crate::ui::layout::SETTINGS;
+            let kind = WindowKind::View(crate::ui::layout::Content::Settings);
             let settings = (windows.by_window().values())
-                .find(|own| own.kind == WindowKind::View { program })
+                .find(|own| own.kind == kind)
                 .expect("a Settings window");
             (settings.net.clone(), windows.home().clone())
         })
@@ -1597,7 +1599,7 @@ fn showing(app: &Entities, program: &str, cx: &TestAppContext) -> Vec<(WindowKey
     (app.windows).read_with(cx, |windows, cx| {
         let shown = windows.by_window().iter().flat_map(|(key, own)| {
             let panes = own.desk.read(cx).get().panes.iter();
-            let on = panes.filter(|pane| pane.program == program);
+            let on = panes.filter(|pane| pane.program() == Some(program));
             on.map(|pane| (*key, own.net.clone(), pane.instance))
                 .collect::<Vec<_>>()
         });

@@ -6,6 +6,8 @@ use super::*;
 const DESK: (f32, f32) = (1401., 861.);
 /// Something new carried over the desk, whose view asks for no more than any pane has.
 const NEW: Moving = Moving::New(MIN_WIDTH);
+const EMPTY: &str = Content::Empty.word();
+const HELP: &str = Content::Help.word();
 
 fn frame(x: f32, y: f32, w: f32, h: f32) -> Frame {
     Frame { x, y, w, h }
@@ -18,20 +20,23 @@ const WHOLE: Frame = Frame {
     h: DESK.1,
 };
 
-fn desk(programs: &[&'static str]) -> Layout {
+/// A desk with a pane of each, the last one opened in front.
+fn desk(words: &[&str]) -> Layout {
     let mut layout = Layout {
         desk: Some(DESK),
         ..Layout::default()
     };
-    for program in programs {
-        layout.another(program);
+    for word in words {
+        layout.another(Content::read(word).unwrap());
     }
     layout
 }
 
 fn index(layout: &Layout, program: &str) -> usize {
     let mut panes = layout.panes.iter();
-    panes.position(|pane| pane.program == program).unwrap()
+    panes
+        .position(|pane| pane.content.word() == program)
+        .unwrap()
 }
 
 fn side_of(layout: &Layout, program: &str, side: Option<Side>) -> Landing {
@@ -42,9 +47,9 @@ fn side_of(layout: &Layout, program: &str, side: Option<Side>) -> Landing {
 }
 
 /// `program` let go on that side of `at`.
-fn dropped(layout: &mut Layout, program: &'static str, at: &str, side: Side) {
+fn dropped(layout: &mut Layout, program: &str, at: &str, side: Side) {
     let landing = side_of(layout, at, Some(side));
-    layout.open_at(program, None, landing);
+    layout.open_at(Content::read(program).unwrap(), None, landing);
 }
 
 /// chat on the left, files on the right with the keys.
@@ -57,7 +62,7 @@ fn pair() -> Layout {
 fn seen(layout: &Layout) -> Vec<(&'static str, Frame)> {
     let frames = layout.frames().into_iter();
     frames
-        .map(|(index, frame)| (layout.panes[index].program, frame))
+        .map(|(index, frame)| (layout.panes[index].content.word(), frame))
         .collect()
 }
 
@@ -69,7 +74,7 @@ fn programs(layout: &Layout) -> Vec<&'static str> {
 }
 
 fn front(layout: &Layout) -> &'static str {
-    layout.front_pane().unwrap().program
+    layout.front_pane().unwrap().content.word()
 }
 
 /// What shows shares the desk with no gap and no overlap, a line between each two.
@@ -241,7 +246,7 @@ fn a_side_with_no_room_for_a_pane_is_not_offered() {
 /// `needs` for each pane of a program, as its view says it when it comes.
 fn needing(layout: &mut Layout, needs: &[(&str, f32)]) {
     for &(program, least) in needs {
-        let its = |pane: &&mut Pane| pane.program == program;
+        let its = |pane: &&mut Pane| pane.program() == Some(program);
         layout
             .panes
             .iter_mut()
@@ -614,10 +619,13 @@ fn popout_and_popin_transfer_instance_and_add_a_window() {
 #[test]
 fn the_menu_bar_fills_an_empty_window_focuses_an_open_one_else_opens_another() {
     let mut layout = Layout::default();
-    layout.another(EMPTY);
+    layout.another(Content::Empty);
     let empty = layout.panes[0].instance;
     assert!(layout.open("chat", Seat::Root));
-    assert_eq!((layout.panes.len(), layout.panes[0].program), (1, "chat"));
+    assert_eq!(
+        (layout.panes.len(), layout.panes[0].program()),
+        (1, Some("chat"))
+    );
     assert_ne!(layout.panes[0].instance, empty);
     assert!(layout.open("files", Seat::Root), "a window of its own");
     assert_eq!((layout.panes.len(), layout.focused), (2, 1), "and the keys");
@@ -699,7 +707,7 @@ fn a_pane_off_the_desk_covers_nothing_and_has_no_keys_and_is_back_in_front() {
     assert!(layout.covered(1));
     assert_eq!(layout.front(), Some(0), "what a key acts on");
     assert!(!layout.cycle(true), "one window is on the desk");
-    layout.another(EMPTY);
+    layout.another(Content::Empty);
     assert_eq!(layout.panes.len(), 2, "nothing to find a program in");
     layout.set_unread(false);
     assert_eq!(layout.front(), Some(1), "chat is where it was");
@@ -762,7 +770,7 @@ fn a_window_keeps_its_text_size_as_another_view_loads_into_it() {
     assert!(layout.set_text_size(instance, size));
     assert!(!layout.set_text_size(instance, size), "unchanged");
     layout.load("files");
-    assert_eq!(layout.panes[0].program, "files");
+    assert_eq!(layout.panes[0].program(), Some("files"));
     assert_eq!(layout.panes[0].text_size, size);
     layout.another("chat");
     assert_eq!(
@@ -779,7 +787,7 @@ fn a_pane_holds_what_it_was_opened_for_until_its_view_goes_elsewhere() {
     assert!(holds(&layout, "general"), "its view has said nothing yet");
     assert!(!holds(&layout, "random"));
     assert!(!layout.panes[0].holds("files", "general"));
-    assert!(!Seat::Root.takes(&layout.panes[0], "chat"));
+    assert!(!Seat::Root.takes(&layout.panes[0], "chat".into()));
     layout.set_showing(instance, Some("general/1".into()));
     assert!(holds(&layout, "general"), "its place's item is still asked");
     layout.set_item(instance, Some("general".into()));
@@ -789,5 +797,5 @@ fn a_pane_holds_what_it_was_opened_for_until_its_view_goes_elsewhere() {
     layout.set_item(instance, Some("random".into()));
     assert!(holds(&layout, "random"));
     layout.set_showing(instance, None);
-    assert!(Seat::Root.takes(&layout.panes[0], "chat"));
+    assert!(Seat::Root.takes(&layout.panes[0], "chat".into()));
 }

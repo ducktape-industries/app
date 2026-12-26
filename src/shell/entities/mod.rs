@@ -198,7 +198,9 @@ pub(crate) mod tests {
         cx: &gpui_kit::TestAppContext,
     ) -> Vec<&'static str> {
         desk_of(app, key, cx).read_with(cx, |desk, _| {
-            desk.get().panes.iter().map(|pane| pane.program).collect()
+            (desk.get().panes.iter())
+                .map(|pane| pane.content.word())
+                .collect()
         })
     }
 

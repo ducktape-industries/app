@@ -18,7 +18,7 @@ use std::path::PathBuf;
 use ducktape_locale::{Phrase, Tongue};
 
 pub use chain::{Delivery, Epochs, Reached, close_link, close_when_delivered};
-pub use ducktape_founding::{Host, Node, Unanswered};
+pub use noded_client::programs::{Host, Node, Unanswered};
 pub use walk::{Held, Next, Reach, Row, State, Step, Walk, run, unfounded};
 
 /// A chain told apart from another of its name by its genesis block, which a founding that stopped

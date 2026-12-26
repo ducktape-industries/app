@@ -16,7 +16,7 @@ type Names = Rc<HashSet<String>>;
 pub(super) struct PageMotion {
     /// The page that was on top, in its own tree: drawn, never heard.
     /// Sliding back from a finger, the page kept under the one on top.
-    leaving: Entity<ViewTree>,
+    pub(super) leaving: Entity<ViewTree>,
     /// Whether the new page is shallower: the old slides off it.
     pop: bool,
     motion: Motion,
@@ -163,7 +163,6 @@ impl ViewTree {
         let variable_lists: HashMap<_, _> =
             self.variable_lists.extract_if(|p, _| theirs(p)).collect();
         let tree = Tree::of(root, styled.wire().clone());
-        let (pictures, reader, body) = (self.pictures.clone(), self.reader.clone(), self.body);
         let (ends, bar) = (self.title_row.ends.clone(), self.title_row.bar);
         let home_bar = self.own_home_bar();
         let still = led || motion::reduced(cx);
@@ -173,15 +172,12 @@ impl ViewTree {
         };
         let carries = Rc::new(flight.names);
         let gone_on = Rc::downgrade(&carries);
+        let mut tree = self.beside(tree);
         let leaving = cx.new(|cx| {
-            let mut tree = ViewTree::new(tree);
             tree.placed = Default::default();
-            tree.pictures = pictures;
-            tree.reader = reader;
             tree.scrolls = scrolls;
             tree.uniform_lists = uniform_lists;
             tree.variable_lists = variable_lists;
-            tree.body = body;
             tree.set_row_ends(ends, cx);
             tree.set_bar(bar, cx);
             tree.set_home_bar(home_bar, cx);
@@ -405,14 +401,6 @@ impl ViewTree {
                 draws::since(at, "page.moves");
             }
             if tween.done(now) {
-                let landed = moving.carries.clone();
-                self.page_motion = None;
-                for path in landed
-                    .iter()
-                    .filter_map(|name| self.motions.stands_at(name))
-                {
-                    self.touch_down_to(path, cx);
-                }
                 return page;
             }
             // it is still moving at `now`: one clock read for the frame
@@ -469,6 +457,21 @@ impl ViewTree {
             )
             .child(screen(placed.top, top).opacity(placed.opacity));
         super::screen::cut_below(both, below).into_any_element()
+    }
+
+    /// Lets go of a page change that is over, and has what it carried over the pages drawn where it
+    /// stands.
+    pub(super) fn land_the_page(&mut self, cx: &mut Context<Self>) {
+        let now = motion::now(cx);
+        let is_over = |moving: &mut PageMotion| moving.tween.is_some_and(|tween| tween.done(now));
+        let Some(landed) = self.page_motion.take_if(is_over) else {
+            return;
+        };
+        let names = landed.carries.iter();
+        for path in names.filter_map(|name| self.motions.stands_at(name)) {
+            self.touch_down_to(path, cx);
+            cx.notify();
+        }
     }
 
     pub(super) fn carries(&self, name: &str) -> bool {

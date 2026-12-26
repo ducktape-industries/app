@@ -516,7 +516,7 @@ impl ViewTree {
             return;
         };
         let (trace, revision) = (
-            self.perf_key.filter(|_| self.send_trace),
+            self.supplies.perf_key.filter(|_| self.send_trace),
             self.trace_revision,
         );
         let Some(list) = self.variable_lists.get_mut(path) else {
@@ -571,6 +571,7 @@ impl ViewTree {
         };
         let zoom = self.text_scale;
         let trace = self
+            .supplies
             .perf_key
             .filter(|_| self.send_trace)
             .map(|view| ListTrace {
@@ -680,7 +681,7 @@ impl ViewTree {
         handler: u32,
         cx: &mut Context<Self>,
     ) {
-        let traced = self.perf_key.filter(|_| self.send_trace);
+        let traced = self.supplies.perf_key.filter(|_| self.send_trace);
         if let Some((view, list)) = traced.zip(self.variable_lists.get(key)) {
             ListTrace {
                 view,
@@ -699,7 +700,7 @@ impl ViewTree {
     }
 
     fn settle_list(&mut self, key: &AuthoredPath, handler: u32, cx: &mut Context<Self>) {
-        let trace_view = self.perf_key.filter(|_| self.send_trace);
+        let trace_view = self.supplies.perf_key.filter(|_| self.send_trace);
         let Some(list) = self.variable_lists.get_mut(key) else {
             return;
         };

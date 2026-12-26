@@ -5,37 +5,28 @@
 //! which has the keys is `ui::layout`'s; their seats are
 //! `entities::Seats`'.
 use super::*;
+use crate::ui::layout::Content;
 use ducktape_host::history::Arrival;
 use ducktape_host::locale::Words;
 use gpui_kit::{Context, Window};
 
 pub(in crate::shell) fn label(
     rail: &[crate::runtime::RailRow],
-    program: &str,
+    content: Content,
     t: ducktape_host::locale::Tongue,
 ) -> Words {
-    if program == layout::EMPTY {
-        return t.says("Empty", "빈 창");
+    match content {
+        Content::Empty => t.says("Empty", "빈 창"),
+        Content::Help => t.says("Help", "도움말"),
+        Content::Memory => t.says("Memory", "메모리"),
+        Content::Artifact => t.says("Artifact", "아티팩트"),
+        Content::Settings => t.says("Settings", "설정"),
+        Content::HaloLog => t.says("Halo log", "halo 로그"),
+        Content::View(program) => (rail.iter().find(|row| row.program == program)).map_or_else(
+            || Words::as_is(program.to_owned()),
+            |row| Words::as_is(row.label.clone()),
+        ),
     }
-    if program == layout::HELP {
-        return t.says("Help", "도움말");
-    }
-    if program == layout::MEMORY {
-        return t.says("Memory", "메모리");
-    }
-    if program == layout::ARTIFACT {
-        return t.says("Artifact", "아티팩트");
-    }
-    if program == layout::SETTINGS {
-        return t.says("Settings", "설정");
-    }
-    if program == layout::HALO_LOG {
-        return t.says("Halo log", "halo 로그");
-    }
-    rail.iter().find(|row| row.program == program).map_or_else(
-        || Words::as_is(program.to_owned()),
-        |row| Words::as_is(row.label.clone()),
-    )
 }
 
 /// The key that keeps a menu's pick, as this machine's keyboards name it.
@@ -64,7 +55,7 @@ impl WindowRoot {
                 let network = self.app.net.network.clone();
                 let at = at.or_else(|| {
                     let layout = self.layout(cx);
-                    let pane = layout.panes.get(index);
+                    let program = layout.panes.get(index).and_then(layout::Pane::program);
                     let in_a_split = layout.stands_alone() == Some(false);
                     let frame = layout.frame(index).filter(|_| in_a_split);
                     let frame = frame.map(|frame| layout::Frame {
@@ -82,10 +73,8 @@ impl WindowRoot {
                         inset,
                         frame,
                         window.display(cx).map(|display| display.bounds()),
-                        pane.map_or(super::windows::POPOUT_MIN, |pane| {
-                            super::windows::popout_min(&network, pane.program)
-                        }),
-                        super::windows::popout_extent(&network, pane.map(|pane| pane.program)),
+                        super::windows::popout_min(&network, program),
+                        super::windows::popout_extent(&network, program),
                     ))
                 });
                 windows.update(cx, |windows, cx| {

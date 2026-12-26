@@ -383,6 +383,37 @@ pub fn invited(op: Op, invite: Option<Invited>) -> Op {
     }
 }
 
+/// The account the signer's key holds, named as asked, by its number and name; made, with the
+/// invite the device came to the node by, where the key holds none.
+pub async fn account(
+    client: &Client,
+    network: &str,
+    signer: &dyn Signer,
+    name: &str,
+    invite: Option<Invited>,
+) -> Result<(u64, String), Missed> {
+    let name = name.trim();
+    match account_of_key(client, network, signer.public_key(), signer).await? {
+        Some((number, held)) if held == name => return Ok((number, held)),
+        Some((number, _)) => {
+            let rename = Op::SetName {
+                account: number,
+                name: name.to_owned(),
+            };
+            submit_signed(client, network, &rename, signer).await?;
+            return Ok((number, name.to_owned()));
+        }
+        None => {}
+    }
+    let create = Op::Create {
+        name: name.to_owned(),
+        scheme: signer.scheme(),
+    };
+    let output = submit_signed(client, network, &invited(create, invite), signer).await?;
+    let number = abi::decode::<u64>(&output).map_err(|refusal| words::unread(&refusal.sentence))?;
+    Ok((number, name.to_owned()))
+}
+
 /// Why an op is not known to have applied.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Unlanded {

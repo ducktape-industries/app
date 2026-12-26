@@ -85,7 +85,7 @@ impl ViewTree {
         if playing.is_none_or(|playing| playing.file != *file) {
             self.sounds.pieces.remove(path);
             let (_reading, stopped) = futures::channel::oneshot::channel();
-            let opens = opens(self.reader.clone(), file, stopped);
+            let opens = opens(self.supplies.reader.clone(), file, stopped);
             let player = cx.new(|cx| ducktape_av::Player::new(opens, *paused, cx));
             let on_state = std::rc::Rc::new(std::cell::Cell::new(*on_state));
             let heard = on_state.clone();

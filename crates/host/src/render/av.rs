@@ -271,11 +271,20 @@ pub(super) struct Media {
     #[cfg(feature = "av")]
     pressed: bool,
     #[cfg(feature = "av")]
-    asker: Option<devices::Asker>,
-    #[cfg(feature = "av")]
     asking: Option<gpui_kit::Task<()>>,
     #[cfg(feature = "av")]
     grants: Option<gpui_kit::Task<()>>,
+}
+
+#[cfg(feature = "av")]
+impl supplies::Supplies {
+    fn permits(&self, kind: ducktape_av::Kind) -> bool {
+        needed(kind).is_none_or(|device| {
+            self.asker
+                .as_ref()
+                .is_some_and(|asker| asker.allows(device))
+        })
+    }
 }
 
 #[cfg(feature = "av")]
@@ -479,22 +488,13 @@ impl Media {
     }
 
     #[cfg(feature = "av")]
-    fn permits(&self, kind: ducktape_av::Kind) -> bool {
-        needed(kind).is_none_or(|device| {
-            self.asker
-                .as_ref()
-                .is_some_and(|asker| asker.allows(device))
-        })
-    }
-
-    #[cfg(feature = "av")]
-    fn next_ask(&mut self) -> BTreeSet<Device> {
+    fn next_ask(&mut self, supplies: &supplies::Supplies) -> BTreeSet<Device> {
         let kinds = self.pieces.values().filter_map(|piece| match piece.opened {
             Opened::Asking(kind) => Some(kind),
             _ => None,
         });
         let asked: BTreeSet<Device> = kinds
-            .filter(|kind| !self.permits(*kind))
+            .filter(|kind| !supplies.permits(*kind))
             .filter_map(needed)
             .collect();
         if asked.is_empty() {
@@ -575,7 +575,7 @@ impl ViewTree {
     pub fn with_devices(mut self, asker: crate::runtime::devices::Asker, pressed: bool) -> Self {
         #[cfg(feature = "av")]
         {
-            self.media.asker = Some(asker);
+            self.supplies.asker = Some(asker);
             self.media.pressed = pressed;
         }
         #[cfg(not(feature = "av"))]
@@ -717,14 +717,14 @@ impl ViewTree {
 
     #[cfg(feature = "av")]
     fn ask_for_devices(&mut self, cx: &mut Context<Self>) {
-        let Some(asker) = self.media.asker.clone() else {
+        let Some(asker) = self.supplies.asker.clone() else {
             return;
         };
         if self.media.asking.is_some() {
             return;
         }
         self.media.asking = Some(cx.spawn(async move |this, cx| {
-            while let Ok(asked) = this.update(cx, |tree, _| tree.media.next_ask()) {
+            while let Ok(asked) = this.update(cx, |tree, _| tree.media.next_ask(&tree.supplies)) {
                 if asked.is_empty() {
                     return;
                 }
@@ -756,7 +756,7 @@ impl ViewTree {
 
     #[cfg(feature = "av")]
     fn follow_grants(&mut self, cx: &mut Context<Self>) {
-        let Some(asker) = &self.media.asker else {
+        let Some(asker) = &self.supplies.asker else {
             return;
         };
         if self.media.grants.is_some() {
@@ -775,9 +775,9 @@ impl ViewTree {
 
     #[cfg(feature = "av")]
     fn grants_moved(&mut self, cx: &mut Context<Self>) {
-        let media = &self.media;
-        let taken_back = media.paths_where(|piece| {
-            piece.opened.holds_a_device() && !media.permits(piece.opened.kind())
+        let supplies = &self.supplies;
+        let taken_back = self.media.paths_where(|piece| {
+            piece.opened.holds_a_device() && !supplies.permits(piece.opened.kind())
         });
         self.not_allowed(&taken_back, devices::TAKEN_BACK, cx);
         self.run_undrawn(cx);
@@ -823,7 +823,7 @@ impl ViewTree {
             publishing,
         } = source;
         let refusal = self.media.refusal(path, kind, &device);
-        let permitted = self.media.permits(kind);
+        let permitted = self.supplies.permits(kind);
         let again = self.media.pieces.get(path).is_none_or(|piece| {
             piece.opened.kind() != kind
                 || piece.device != device
@@ -842,21 +842,22 @@ impl ViewTree {
             let last = told_state.clone();
             let kept = Kept::default();
             let at = path.clone();
-            let tell =
-                move |this: &mut Self, state: &ducktape_av::State, cx: &mut Context<Self>| {
-                    let taken = state.taken.as_ref();
-                    let taken = taken.and_then(|taken| kept.held(this.holds.as_ref()?, taken));
-                    let mut state = told(state, kind, Tongue::of(cx));
-                    state.taken = taken;
-                    let before = last.replace(state.clone());
-                    if before.speaking != state.speaking {
-                        this.touch_voices(cx);
-                    }
-                    if let Some(handler) = heard.get() {
-                        this.calls.adorn(&at, &mut state, Tongue::of(cx));
-                        cx.emit(wire::Event::Media { handler, state });
-                    }
-                };
+            let tell = move |this: &mut Self,
+                             state: &ducktape_av::State,
+                             cx: &mut Context<Self>| {
+                let taken = state.taken.as_ref();
+                let taken = taken.and_then(|taken| kept.held(this.supplies.holds.as_ref()?, taken));
+                let mut state = told(state, kind, Tongue::of(cx));
+                state.taken = taken;
+                let before = last.replace(state.clone());
+                if before.speaking != state.speaking {
+                    this.touch_voices(cx);
+                }
+                if let Some(handler) = heard.get() {
+                    this.calls.adorn(&at, &mut state, Tongue::of(cx));
+                    cx.emit(wire::Event::Media { handler, state });
+                }
+            };
             let opened = match (refusal, permitted) {
                 (Some(why), _) => {
                     if let Some(handler) = on_state {
@@ -971,7 +972,7 @@ impl ViewTree {
         });
         #[cfg(feature = "call")]
         {
-            let (publish, live) = (publish.as_ref(), self.live.as_ref());
+            let (publish, live) = (publish.as_ref(), self.supplies.live.as_ref());
             let kind = crate::backend::live::media::PictureKind::Camera;
             self.calls.camera(path, publish, &camera, live, kind, cx);
         }
@@ -1017,7 +1018,7 @@ impl ViewTree {
         screen.update(cx, |screen, cx| screen.set_fit(fit(), cx));
         #[cfg(feature = "call")]
         {
-            let (publish, live) = (publish.as_ref(), self.live.as_ref());
+            let (publish, live) = (publish.as_ref(), self.supplies.live.as_ref());
             let kind = crate::backend::live::media::PictureKind::Screen;
             self.calls.camera(path, publish, &screen, live, kind, cx);
             self.calls.sound(path, audio, &screen, live, cx);
@@ -1077,7 +1078,7 @@ impl ViewTree {
         }
         #[cfg(feature = "call")]
         if let Opened::Meter(meter) = &piece.opened {
-            let live = self.live.as_ref();
+            let live = self.supplies.live.as_ref();
             self.calls.microphone(path, node, meter, live, cx);
         }
         self.media.steer(node, path, cx);

@@ -26,11 +26,11 @@ fn preview_and_code_are_written_on_their_buttons(cx: &mut TestAppContext) {
         .windows
         .read_with(cx, |windows, _| windows.own(console).cloned())
         .expect("the console's entities");
-    let pane = cx.update(|cx| {
+    let window = cx.open_window(size(px(720.), px(40.)), |window, cx| {
         let showing = cx.new(|cx| Derived::new(|_| None, cx));
-        cx.new(|cx| ArtifactPane::new(&app, &own.desk, &showing, &own.dark, console, 0, cx))
+        let (desk, dark) = (&own.desk, &own.dark);
+        Bar(cx.new(|cx| ArtifactPane::new(&app, desk, &showing, dark, console, 0, window, cx)))
     });
-    let window = cx.open_window(size(px(720.), px(40.)), |_, _| Bar(pane));
     let mut native = VisualTestContext::from_window(window.into(), cx);
     frame(&mut native);
     let written: Vec<String> = native.update(|window, _| {

@@ -74,7 +74,7 @@ fn desk(layout: Layout, cx: &mut TestAppContext) -> Opened {
     crate::runtime::seat_drawing_for_test(network, VIEW, 300, line("the view"));
     crate::runtime::seat_drawing_for_test(network, OTHER, 300, line("the other"));
     pane(&view, PaneMessage::Select(VIEW), &mut native);
-    pane(&view, PaneMessage::Another(OTHER), &mut native);
+    pane(&view, PaneMessage::Another(OTHER.into()), &mut native);
     pane(&view, PaneMessage::Side(layout::Side::Right), &mut native);
     block(&app, 7, &mut native);
     settle(&mut native);
@@ -93,7 +93,10 @@ fn wake(app: &Entities, instance: u64, native: &mut VisualTestContext) {
 fn instance_of(view: &Entity<WindowRoot>, program: &str, native: &mut VisualTestContext) -> u64 {
     native.update(|_, cx| {
         let layout = view.read(cx).layout(cx);
-        let pane = layout.panes.iter().find(|pane| pane.program == program);
+        let pane = layout
+            .panes
+            .iter()
+            .find(|pane| pane.program() == Some(program));
         pane.expect("open").instance
     })
 }
@@ -258,7 +261,10 @@ fn a_view_waking_draws_no_artifact_and_no_settings_beside_it(cx: &mut TestAppCon
     let _on = crate::perf::on_for_test();
     let (app, key, view, mut native) = desk(Layout::MenuBar, cx);
     let other = instance_of(&view, OTHER, &mut native);
-    for (beside, over) in [(layout::ARTIFACT, VIEW), (layout::SETTINGS, OTHER)] {
+    for (beside, over) in [
+        (layout::Content::Artifact, VIEW),
+        (layout::Content::Settings, OTHER),
+    ] {
         let under_it = layout::Landing {
             at: Some(instance_of(&view, over, &mut native)),
             side: Some(layout::Side::Bottom),

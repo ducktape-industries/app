@@ -25,6 +25,7 @@ pub mod keyring;
 pub mod landing;
 mod listing;
 mod net;
+pub mod programs;
 mod session;
 #[cfg(not(target_family = "wasm"))]
 pub mod ways;

@@ -114,20 +114,20 @@ fn number(key: WindowKey) -> u32 {
 }
 
 fn window_of(key: WindowKey, layout: &Layout) -> SlotWindow {
-    let views: Vec<(usize, &crate::ui::layout::Pane)> = layout
+    let views: Vec<(usize, &str, &crate::ui::layout::Pane)> = layout
         .panes
         .iter()
         .enumerate()
-        .filter(|(_, pane)| pane.is_view())
+        .filter_map(|(index, pane)| Some((index, pane.program()?, pane)))
         .collect();
     let front_pane = views
         .iter()
-        .position(|(index, _)| layout.front() == Some(*index))
+        .position(|(index, ..)| layout.front() == Some(*index))
         .unwrap_or(views.len());
     let panes = views
         .iter()
-        .map(|(_, pane)| SlotPane {
-            program: pane.program.to_owned(),
+        .map(|(_, program, pane)| SlotPane {
+            program: (*program).to_owned(),
             item: pane.item.clone().unwrap_or_default(),
             title: pane.title.clone().unwrap_or_default(),
         })
@@ -174,7 +174,7 @@ mod tests {
         let mut layout = Layout::default();
         layout.panes = vec![
             crate::ui::layout::Pane::new("chat"),
-            crate::ui::layout::Pane::new(crate::ui::layout::HELP),
+            crate::ui::layout::Pane::new(crate::ui::layout::Content::Help),
         ];
         layout.focus(1);
         let shown = window_of(WindowKey(1), &layout);

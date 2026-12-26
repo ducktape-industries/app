@@ -12,7 +12,8 @@ use noded_client::Signer;
 
 use super::{Account, Chain, Session, spawn_on_runtime};
 use crate::backend::NetworkPlace;
-use crate::backend::founding::{Seat, held_founder_key};
+use crate::backend::founding::held_founder_key;
+use crate::backend::programs::Seat;
 
 /// Where the walk stands.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

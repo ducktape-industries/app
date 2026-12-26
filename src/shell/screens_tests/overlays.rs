@@ -495,9 +495,8 @@ fn the_bells_settings_row_opens_the_notifications_page(cx: &mut TestAppContext) 
     assert_eq!(open_now(&view, &mut native), None, "the bell stayed open");
     let settings = native.update(|_, cx| {
         let windows = view.read(cx).app.windows.read(cx);
-        let program = crate::ui::layout::SETTINGS;
-        let (key, _) = (windows.by_window().iter())
-            .find(|(_, own)| own.kind == crate::shell::WindowKind::View { program })?;
+        let settings = crate::shell::WindowKind::View(crate::ui::layout::Content::Settings);
+        let (key, _) = (windows.by_window().iter()).find(|(_, own)| own.kind == settings)?;
         Some((
             windows.handles()[key],
             *windows.settings_over(*key)?.read(cx).get(),

@@ -33,9 +33,11 @@ pub(crate) fn tree_owed(
     None
 }
 
+#[derive(Clone)]
 pub struct Opened(pub String);
 
 /// An artifact asked to open in the Artifact window: its page in a pane of its own.
+#[derive(Clone)]
 pub struct OpenArtifact(pub String);
 
 impl EventEmitter<Opened> for ViewTree {}
@@ -50,16 +52,6 @@ pub(super) struct Pages {
     commands: Revised<wire::WebCommand>,
     #[cfg(feature = "web")]
     out_of_sight: bool,
-    #[cfg(feature = "web")]
-    profile: Option<std::path::PathBuf>,
-}
-
-#[cfg(feature = "web")]
-impl Pages {
-    fn profile(&self) -> std::path::PathBuf {
-        let unknown = || crate::backend::dirs().cache.join("web").join("unknown");
-        self.profile.clone().unwrap_or_else(unknown)
-    }
 }
 
 #[cfg(feature = "web")]
@@ -187,8 +179,7 @@ impl ViewTree {
             return self.unplaced(id, *style);
         }
         #[cfg(feature = "web")]
-        {
-            let piece = self.page(node, url, *on_state, false, window, cx);
+        if let Some(piece) = self.page(node, url, *on_state, false, window, cx) {
             let page = piece.page.clone();
             self.webs
                 .heard(node, &self.authored_path, &Given::default(), cx);
@@ -272,9 +263,11 @@ impl ViewTree {
         #[cfg(feature = "web")]
         {
             let served = crate::runtime::artifact::serves(link) && ducktape_web::loads(link);
-            let shown_in_place = *open && served;
-            if shown_in_place {
-                let piece = self.page(node, link, None, true, window, cx);
+            let piece = match *open && served {
+                true => self.page(node, link, None, true, window, cx),
+                false => None,
+            };
+            if let Some(piece) = piece {
                 let (page, height) = (piece.page.clone(), piece.height.get());
                 let shown = page.read(cx);
                 if shows_its_page(shown.unavailable(), shown.state()) {
@@ -309,14 +302,14 @@ impl ViewTree {
         follows: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> &mut Piece {
+    ) -> Option<&mut Piece> {
         follow_the_app(cx);
         let zoom = f64::from(self.text_scale.unwrap_or(1.));
         let opens = placed::opens(node).expect("a web piece");
         let key = (self.authored_path.clone(), opens);
         if !self.webs.pages.contains_key(&key) {
             let path = self.authored_path.clone();
-            let profile = self.webs.profile();
+            let profile = self.supplies.web_profile.clone()?;
             let piece = open(address, on_state, follows, profile, path, window, cx);
             let hidden = self.webs.out_of_sight;
             piece
@@ -327,7 +320,7 @@ impl ViewTree {
         let piece = self.webs.pages.get_mut(&key).expect("made above");
         piece.on_state.set(on_state);
         piece.page.read(cx).follow_app_zoom(zoom);
-        piece
+        Some(piece)
     }
 }
 
@@ -339,6 +332,16 @@ impl ViewTree {
             self.hide_pages(cx);
         }
         let _ = (in_sight, cx);
+    }
+
+    pub(crate) fn set_web_window(&self, window: gpui_kit::AnyWindowHandle, cx: &mut gpui_kit::App) {
+        #[cfg(feature = "web")]
+        for piece in self.webs.pages.values() {
+            piece
+                .page
+                .update(cx, |page, cx| page.set_window(window, cx));
+        }
+        let _ = (window, cx);
     }
 
     #[cfg(feature = "web")]
@@ -588,7 +591,7 @@ fn told(state: &ducktape_web::PageState) -> wire::WebState {
 #[cfg(feature = "web")]
 impl ViewTree {
     pub fn with_web_profile(mut self, network: &crate::runtime::Network, program: &str) -> Self {
-        self.webs.profile = Some(profile_of(network, program));
+        self.supplies.web_profile = Some(profile_of(network, program));
         self
     }
 }

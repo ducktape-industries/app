@@ -464,12 +464,6 @@ impl Rows {
         self.unread.counts(program, after)
     }
 
-    pub(super) fn first(&self, matches: impl Fn(&Entry) -> bool) -> Option<u64> {
-        self.iter()
-            .find(|entry| matches(entry))
-            .map(|entry| entry.id)
-    }
-
     pub(super) fn last(&self, matches: impl Fn(&Entry) -> bool) -> Option<u64> {
         self.iter()
             .rev()

@@ -3960,12 +3960,9 @@ dependencies = [
  "abi",
  "ducklink",
  "ducktape-locale",
- "ducktape-rt",
  "futures",
- "identity-contract",
  "node-seal",
  "noded-client",
- "serde_json",
  "tokio",
 ]
 
@@ -4239,7 +4236,6 @@ dependencies = [
  "abi",
  "chat-contract",
  "conversations-contract",
- "ducktape-founding",
  "ducktape-locale",
  "ducktape-rt",
  "futures",

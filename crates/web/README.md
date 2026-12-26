@@ -66,6 +66,10 @@ takes back, forward, reload, stop, find and zoom. Nothing here knows of views or
 - GPUI gives a page keyboard focus on a press or keyboard traversal. CEF can focus its widget
   only while the page holds the keys. Loading a page does not give it the keys, and a Tab
   leaving the page moves focus only if the person has not moved it elsewhere.
+- Which window a page is in is its owner's to say, as its pane is popped out and back
+  (`Page::set_window`): the keys, whether the window shows, the menu and a popup go by it, and wait
+  while the pane is between two (`settled_in`). What the page tells its owner goes by no window
+  (`settled`).
 - Every page loads only what `loadable` allows, its own navigations included. A web page's popup
   (`window.open` with window features, on a press or key) is a browser of its own in a pane over
   the page, in its profile, its `window.opener` kept, until it closes itself or Close is

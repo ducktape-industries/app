@@ -21,6 +21,7 @@ struct Slot {
     unread: HashMap<String, Watch<methods::SlotUnread>>,
     choices: Watch<methods::Choices>,
     findable: BTreeMap<(&'static str, u64), Vec<methods::Findable>>,
+    offers: HashMap<String, Watch<()>>,
     opened: Hearers,
 }
 
@@ -40,15 +41,34 @@ fn slot() -> std::sync::MutexGuard<'static, Slot> {
 }
 
 pub fn seat(chain: &str, program: &'static str, instance: u64, window: u32) {
-    slot()
-        .seats
-        .insert((program, instance), (chain.to_owned(), window));
+    let mut slot = slot();
+    let seat = (program, instance);
+    let was = slot.seats.insert(seat, (chain.to_owned(), window));
+    let was = was.map(|(on, _)| on);
+    if (was.as_deref() != Some(chain)) & slot.findable.contains_key(&seat) {
+        for moved in was.as_deref().into_iter().chain([chain]) {
+            watch(&mut slot.offers, moved).send_replace(());
+        }
+    }
 }
 
 pub fn unseat(program: &'static str, instance: u64) {
     let mut slot = slot();
-    slot.seats.remove(&(program, instance));
-    slot.findable.remove(&(program, instance));
+    let seated = slot.seats.remove(&(program, instance));
+    let withdrawn = slot.findable.remove(&(program, instance));
+    if let (Some((chain, _)), Some(_)) = (seated, withdrawn) {
+        watch(&mut slot.offers, &chain).send_replace(());
+    }
+}
+
+/// What the views of `chain` offer Search moved: `Findable` rows here, acts in `acts`.
+pub(super) fn offers_moved(chain: &str) {
+    watch(&mut slot().offers, chain).send_replace(());
+}
+
+/// Told at each move of what the views of `chain` offer Search from here on.
+pub(crate) fn follow_offers(chain: &str) -> tokio::sync::watch::Receiver<()> {
+    watch(&mut slot().offers, chain).subscribe()
 }
 
 pub fn seated_instances() -> Vec<(&'static str, u64)> {
@@ -127,7 +147,7 @@ pub fn hear_opened(chain: &str) -> Heard {
     heard
 }
 
-pub fn findable(chain: &str) -> Vec<methods::Findable> {
+pub(crate) fn findable(chain: &str) -> Vec<methods::Findable> {
     let slot = slot();
     let mut rows: Vec<methods::Findable> = Vec::new();
     let here = slot
@@ -147,9 +167,11 @@ pub fn findable(chain: &str) -> Vec<methods::Findable> {
 pub(super) fn set_findable(view: &mut View, id: u64, payload: &[u8]) {
     match methods::SetSlotFindable::decode_request(payload) {
         Ok(offered) => {
-            slot()
-                .findable
-                .insert((view.program, view.instance), offered.rows);
+            let (seat, now) = ((view.program, view.instance), offered.rows.clone());
+            let was = slot().findable.insert(seat, offered.rows);
+            if was.unwrap_or_default() != now {
+                offers_moved(&view.connection.chain);
+            }
             view.reply(id, Ok(methods::SetSlotFindable::encode_reply(&())));
         }
         Err(error) => view.refuse(id, refusal::MALFORMED_REQUEST, error),
@@ -401,7 +423,17 @@ mod tests {
         let links: Vec<&str> = found.iter().map(|row| row.link.as_str()).collect();
         assert_eq!(links, ["duck://a", "duck://b"]);
         assert!(findable("elsewhere").is_empty());
+        let mut moved = follow_offers("find-net");
+        set_findable(&mut view, 3, &offered(&["duck://a", "duck://b"]));
+        assert!(!moved.has_changed().unwrap(), "the same rows");
         unseat(view.program, 51);
+        assert!(moved.has_changed().unwrap(), "a seat took its rows away");
+        moved.mark_unchanged();
+        seat("find-net-too", view.program, 52, 1);
+        assert!(
+            moved.has_changed().unwrap(),
+            "a seat went to another network"
+        );
         unseat(view.program, 52);
         assert!(findable("find-net").is_empty());
     }

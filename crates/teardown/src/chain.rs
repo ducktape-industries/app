@@ -3,8 +3,8 @@
 
 use std::collections::BTreeSet;
 
-use ducktape_founding::Unanswered;
 use futures::StreamExt as _;
+use noded_client::programs::Unanswered;
 use noded_client::wire::Network;
 use serde_json::{Value, json};
 

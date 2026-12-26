@@ -363,7 +363,6 @@ impl Slice<Prefs> {
         backend::save_debug(on);
         crate::perf::switch(on);
         crate::runtime::set_debug(on);
-        cx.refresh_windows();
         self.edit(|prefs| prefs.debug = on, cx);
     }
 
@@ -371,7 +370,6 @@ impl Slice<Prefs> {
         let _timed = timed();
         backend::save_haptics(haptics);
         crate::haptics::choose(haptics);
-        cx.refresh_windows();
         self.edit(|prefs| prefs.haptics = haptics, cx);
     }
 
@@ -389,6 +387,10 @@ impl Slice<Prefs> {
 
     fn draw_text_size(&self, cx: &mut Context<Self>) {
         cx.set_global(self.get().drawn_text_size());
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "every drawing reads the text size"
+        )]
         cx.refresh_windows();
     }
 

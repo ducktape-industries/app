@@ -267,6 +267,9 @@ impl Page {
         self.unavailable
     }
 
+    /// A phone has one window, and nothing of a page is kept with it.
+    pub fn set_window(&mut self, _: AnyWindowHandle, _: &mut Context<Self>) {}
+
     pub fn set_hidden(&mut self, hidden: bool, _: &mut Context<Self>) {
         self.hidden = hidden;
         if hidden {

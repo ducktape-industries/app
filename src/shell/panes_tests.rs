@@ -473,7 +473,11 @@ fn a_mouses_side_buttons_and_the_keys_walk_the_desk_back_and_forward(cx: &mut Te
     use gpui_kit::NavigationDirection::{Back, Forward};
     let (_, _, view, mut native) = console(cx);
     settle(&mut native);
-    pane(&view, PaneMessage::Another("pane-ax-other"), &mut native);
+    pane(
+        &view,
+        PaneMessage::Another("pane-ax-other".into()),
+        &mut native,
+    );
     settle(&mut native);
     assert_eq!(panes(&mut native, &view), (2, 1));
 
@@ -500,12 +504,16 @@ fn a_mouses_side_buttons_and_the_keys_walk_the_desk_back_and_forward(cx: &mut Te
     settle(&mut native);
 
     presses_side_button(Back, &mut native);
-    pane(&view, PaneMessage::Another("pane-ax-third"), &mut native);
+    pane(
+        &view,
+        PaneMessage::Another("pane-ax-third".into()),
+        &mut native,
+    );
     settle(&mut native);
     presses_side_button(Forward, &mut native);
     let in_front = native.update(|_, cx| {
         let layout = view.read(cx).layout(cx);
-        layout.panes[layout.focused()].program
+        layout.panes[layout.focused()].content.word()
     });
     assert_eq!(in_front, "pane-ax-third", "nothing lies past a new window");
 }
@@ -622,7 +630,7 @@ fn the_focused_window_is_the_active_program(cx: &mut TestAppContext) {
     });
     native.update(|window, cx| {
         view.update(cx, |view, cx| {
-            view.pane_message(PaneMessage::Another("pane-ax-other"), window, cx)
+            view.pane_message(PaneMessage::Another("pane-ax-other".into()), window, cx)
         })
     });
     assert_eq!(active(&app, &native), Some("pane-ax-other"));
@@ -740,7 +748,7 @@ fn a_view_the_model_selects_has_the_keys(cx: &mut TestAppContext) {
     native.update(|window, cx| {
         draw(window, cx);
         view.update(cx, |view, cx| {
-            view.pane_message(PaneMessage::Another("pane-ax-other"), window, cx)
+            view.pane_message(PaneMessage::Another("pane-ax-other".into()), window, cx)
         })
     });
     settle(&mut native);
@@ -978,7 +986,7 @@ fn an_empty_window_opens_what_its_field_finds(cx: &mut TestAppContext) {
     native.update(|window, cx| {
         draw(window, cx);
         let layout = view.read(cx).layout(cx);
-        assert_eq!(layout.panes[1].program, "cmdtest-beta");
+        assert_eq!(layout.panes[1].program(), Some("cmdtest-beta"));
     });
 }
 
@@ -997,7 +1005,7 @@ fn help_opens_in_a_window_the_app_draws(cx: &mut TestAppContext) {
         let index = layout
             .panes
             .iter()
-            .position(|pane| pane.program == layout::HELP)
+            .position(|pane| pane.content == layout::Content::Help)
             .expect("help opened");
         let instance = layout.panes[index].instance;
         assert!(app.seats.read(cx).seat(instance).is_none());
@@ -1248,7 +1256,7 @@ fn a_help_window_in_front_keeps_the_keys_in_its_box(cx: &mut TestAppContext) {
         layout
             .panes
             .iter()
-            .position(|pane| pane.program == layout::HELP)
+            .position(|pane| pane.content == layout::Content::Help)
             .expect("help opened")
     });
     // brought to the front by a desk key, as the other windows are
@@ -1399,7 +1407,9 @@ fn programs(native: &mut VisualTestContext, view: &Entity<WindowRoot>) -> Vec<&'
     native.update(|_, cx| {
         let layout = view.read(cx).layout(cx);
         let shown = layout.shown().into_iter();
-        shown.map(|index| layout.panes[index].program).collect()
+        shown
+            .map(|index| layout.panes[index].content.word())
+            .collect()
     })
 }
 
@@ -1490,7 +1500,10 @@ fn a_row_and_a_link_carried_out_of_a_view_open_where_they_are_let_go(cx: &mut Te
     }
     let opened_for = native.update(|_, cx| {
         let layout = view.read(cx).layout(cx);
-        let led_to = layout.panes.iter().filter(|pane| pane.program == LED_TO);
+        let led_to = layout
+            .panes
+            .iter()
+            .filter(|pane| pane.program() == Some(LED_TO));
         led_to
             .map(|pane| pane.opened_for.clone().unwrap_or_default())
             .collect::<Vec<_>>()
@@ -1577,7 +1590,7 @@ fn a_bell_row_clicked_with_the_secondary_key_opens_in_a_window_of_its_own(cx: &m
     settle(&mut native);
     let (on_the_desk, windows) = native.update(|_, cx| {
         let windows = app.windows.read(cx).by_window().values();
-        let of_its_own = windows.filter(|own| own.kind == WindowKind::View { program: PROGRAM });
+        let of_its_own = windows.filter(|own| own.kind == WindowKind::View(PROGRAM.into()));
         (
             view.read(cx).desk.read(cx).holds(PROGRAM),
             of_its_own.count(),
@@ -2083,9 +2096,8 @@ fn a_bell_row_of_the_updater_opens_settings_updates(cx: &mut TestAppContext) {
     );
     let settings = native.update(|_, cx| {
         let windows = app.windows.read(cx);
-        let program = crate::ui::layout::SETTINGS;
-        let (key, _) = (windows.by_window().iter())
-            .find(|(_, own)| own.kind == WindowKind::View { program })?;
+        let settings = WindowKind::View(layout::Content::Settings);
+        let (key, _) = (windows.by_window().iter()).find(|(_, own)| own.kind == settings)?;
         Some(*windows.settings_over(*key)?.read(cx).get())
     });
     assert_eq!(
@@ -2110,7 +2122,7 @@ fn a_hidden_seats_intents_still_arrive(cx: &mut TestAppContext) {
         let index = layout
             .panes
             .iter()
-            .position(|pane| pane.program == PROGRAM)
+            .position(|pane| pane.program() == Some(PROGRAM))
             .expect("the pane opened");
         let instance = layout.panes[index].instance;
         let seat = app.seats.read(cx).seat(instance).expect("seated");
@@ -2171,7 +2183,7 @@ fn a_closed_panes_pictures_stay_drawn_for_the_next_view(cx: &mut TestAppContext)
         let index = layout
             .panes
             .iter()
-            .position(|pane| pane.program == PROGRAM)
+            .position(|pane| pane.program() == Some(PROGRAM))
             .expect("the pane opened");
         let image = ducktape_host::render::ViewTree::rasters_for_test(cx)
             .pop()
@@ -2208,14 +2220,14 @@ fn a_seats_keys_are_free_only_in_front_with_nothing_over_the_desk(cx: &mut TestA
     crate::runtime::seat_for_test(&app.net.network, BACK, 400);
     crate::runtime::seat_for_test(&app.net.network, FRONT, 400);
     pane(&view, PaneMessage::Select(BACK), &mut native);
-    pane(&view, PaneMessage::Another(FRONT), &mut native);
+    pane(&view, PaneMessage::Another(FRONT.into()), &mut native);
     let keys_free = |program: &str, native: &mut VisualTestContext| {
         native.update(|_, cx| {
             let layout = view.read(cx).layout(cx);
             let pane = layout
                 .panes
                 .iter()
-                .find(|pane| pane.program == program)
+                .find(|pane| pane.program() == Some(program))
                 .expect("the pane opened");
             let seat = app.seats.read(cx).seat(pane.instance).expect("seated");
             seat.read(cx).keys_free()
@@ -2258,7 +2270,7 @@ fn a_views_link_opens_its_seat_on_the_console(cx: &mut TestAppContext) {
         let pane = layout
             .panes
             .iter()
-            .find(|pane| pane.program == PROGRAM)
+            .find(|pane| pane.program() == Some(PROGRAM))
             .expect("the pane opened");
         let seat = app.seats.read(cx).seat(pane.instance).expect("seated");
         seat.read(cx).instance()
@@ -2277,7 +2289,10 @@ fn a_views_link_opens_its_seat_on_the_console(cx: &mut TestAppContext) {
         frame(&mut native);
     }
     let layout = native.update(|_, cx| view.read(cx).layout(cx).clone());
-    let opened = layout.panes.iter().find(|pane| pane.program == LINKED);
+    let opened = layout
+        .panes
+        .iter()
+        .find(|pane| pane.program() == Some(LINKED));
     let Some(opened) = opened else {
         panic!("the link opened nothing: {:?}", layout.panes);
     };
@@ -2304,7 +2319,7 @@ fn a_views_link_into_its_own_program_reaches_its_own_window_only(cx: &mut TestAp
     app.rail
         .update(&mut native, |rail, cx| rail.read_off(roster, cx));
     pane(&view, PaneMessage::Select(PROGRAM), &mut native);
-    pane(&view, PaneMessage::Another(PROGRAM), &mut native);
+    pane(&view, PaneMessage::Another(PROGRAM.into()), &mut native);
     let right = PaneMessage::Side(layout::Side::Right);
     pane(&view, right, &mut native);
     // the second window's seat holds a view too
@@ -2366,7 +2381,7 @@ fn each_window_takes_the_title_its_own_view_gave(cx: &mut TestAppContext) {
     let (app, _, view, mut native) = console(cx);
     crate::runtime::seat_for_test(&app.net.network, PROGRAM, 400);
     pane(&view, PaneMessage::Select(PROGRAM), &mut native);
-    pane(&view, PaneMessage::Another(PROGRAM), &mut native);
+    pane(&view, PaneMessage::Another(PROGRAM.into()), &mut native);
     let right = PaneMessage::Side(layout::Side::Right);
     pane(&view, right, &mut native);
     // the second window's seat holds a view too
@@ -2467,7 +2482,11 @@ fn a_popped_out_window_names_its_os_window(cx: &mut TestAppContext) {
         rail.read_off(Roster::listing(&[PROGRAM]), cx)
     });
     // the console keeps a window of its own, so its title is in play too
-    pane(&view, PaneMessage::Another(layout::EMPTY), &mut native);
+    pane(
+        &view,
+        PaneMessage::Another(layout::Content::Empty),
+        &mut native,
+    );
     pane(&view, PaneMessage::Select(PROGRAM), &mut native);
     let (_, handle, popped) = super::layers::tests::pop_out(&app, key, &view, &mut native);
     let mut out = VisualTestContext::from_window(handle, cx);
@@ -2916,7 +2935,7 @@ fn a_trapped_view_shows_its_standin(cx: &mut TestAppContext) {
         let pane = layout
             .panes
             .iter()
-            .find(|pane| pane.program == PROGRAM)
+            .find(|pane| pane.program() == Some(PROGRAM))
             .unwrap();
         let seat = app.seats.read(cx).seat(pane.instance).unwrap();
         (seat.read(cx).instance(), ids(&nodes))
@@ -2963,7 +2982,7 @@ fn a_popped_out_seat_moves_into_its_window_when_it_opens(cx: &mut TestAppContext
         let index = layout
             .panes
             .iter()
-            .position(|pane| pane.program == PROGRAM)
+            .position(|pane| pane.program() == Some(PROGRAM))
             .unwrap();
         (index, layout.panes[index].instance)
     });
@@ -3076,7 +3095,7 @@ fn a_pane_wake_re_renders_its_tree_and_not_the_siblings(cx: &mut TestAppContext)
     crate::runtime::seat_drawing_for_test(&app.net.network, FIRST, 400, line("first"));
     crate::runtime::seat_drawing_for_test(&app.net.network, SECOND, 400, line("second"));
     pane(&view, PaneMessage::Select(FIRST), &mut native);
-    pane(&view, PaneMessage::Another(SECOND), &mut native);
+    pane(&view, PaneMessage::Another(SECOND.into()), &mut native);
     pane(&view, PaneMessage::Side(layout::Side::Right), &mut native);
     for _ in 0..8 {
         frame(&mut native);
@@ -3119,7 +3138,7 @@ fn a_switch_between_panes_or_windows_renders_no_view_tree(cx: &mut TestAppContex
     set_motion(&app, false, &mut native);
     for name in VIEWS {
         crate::runtime::seat_drawing_for_test(&app.net.network, name, 400, line(name));
-        pane(&view, PaneMessage::Another(name), &mut native);
+        pane(&view, PaneMessage::Another(name.into()), &mut native);
     }
     let (_, out, _) = pop_out(&app, key, &view, &mut native);
     pane(&view, PaneMessage::Focus(1), &mut native);
@@ -3223,7 +3242,7 @@ fn a_picture_put_back_lies_still_as_a_window_opens_and_closes_beside_its_own(
     }
     crate::runtime::seat_drawn_once_for_test(&app.net.network, ROOM, 400, pictured(false));
     pane(&view, PaneMessage::Select(FRONT), &mut native);
-    pane(&view, PaneMessage::Another(ROOM), &mut native);
+    pane(&view, PaneMessage::Another(ROOM.into()), &mut native);
     pane(&view, PaneMessage::Side(layout::Side::Right), &mut native);
     pane(&view, PaneMessage::Focus(0), &mut native);
     let passes = |count: usize, native: &mut VisualTestContext| {
@@ -3249,7 +3268,10 @@ fn a_picture_put_back_lies_still_as_a_window_opens_and_closes_beside_its_own(
     }
     assert_eq!(picture_seen(&mut native), small, "back in its place");
     let drawn = tree_renders(ROOM);
-    for (panes, message) in [(3, PaneMessage::Another(NOW)), (2, PaneMessage::Close(1))] {
+    for (panes, message) in [
+        (3, PaneMessage::Another(NOW.into())),
+        (2, PaneMessage::Close(1)),
+    ] {
         pane(&view, message, &mut native);
         for passed in 0..16 {
             passes(1, &mut native);
@@ -3384,14 +3406,14 @@ fn a_pane_is_hidden_under_another_beside_one_alone_and_in_a_hidden_window(cx: &m
     crate::runtime::seat_for_test(&app.net.network, BACK, 400);
     crate::runtime::seat_for_test(&app.net.network, FRONT, 400);
     pane(&view, PaneMessage::Select(BACK), &mut native);
-    pane(&view, PaneMessage::Another(FRONT), &mut native);
+    pane(&view, PaneMessage::Another(FRONT.into()), &mut native);
     let hidden = |program: &str, native: &mut VisualTestContext| {
         native.update(|_, cx| {
             let layout = view.read(cx).layout(cx);
             let pane = layout
                 .panes
                 .iter()
-                .find(|pane| pane.program == program)
+                .find(|pane| pane.program() == Some(program))
                 .expect("the pane opened");
             let seat = app.seats.read(cx).seat(pane.instance).expect("seated");
             seat.read(cx).placed().hidden
@@ -3428,12 +3450,12 @@ fn a_pane_under_another_is_told_nobody_sees_it_and_beside_it_that_they_do(cx: &m
     crate::runtime::seat_for_test(&app.net.network, OVER, 320);
     native.update(|window, _| window.activate_window());
     pane(&view, PaneMessage::Select(UNDER), &mut native);
-    pane(&view, PaneMessage::Another(OVER), &mut native);
+    pane(&view, PaneMessage::Another(OVER.into()), &mut native);
     let drawn_and_seen = |native: &mut VisualTestContext| {
         native.update(|_, cx| {
             let layout = view.read(cx).layout(cx);
             [UNDER, OVER].map(|program| {
-                let pane = (layout.panes.iter()).find(|pane| pane.program == program);
+                let pane = (layout.panes.iter()).find(|pane| pane.program() == Some(program));
                 let instance = pane.expect("the pane opened").instance;
                 let seat = app.seats.read(cx).seat(instance).expect("seated");
                 (!seat.read(cx).placed().hidden, seat.read(cx).in_front())
@@ -3449,13 +3471,14 @@ fn a_pane_under_another_is_told_nobody_sees_it_and_beside_it_that_they_do(cx: &m
 
 #[test]
 fn a_panes_link_names_its_program_and_the_route_its_view_shows() {
-    use crate::ui::layout::{ARTIFACT, EMPTY, Pane};
+    use crate::ui::layout::{Content, Pane};
     let chain = "testkit#0a1b2c3d";
-    let link = |program: &'static str, showing: Option<&str>| {
-        let mut pane = Pane::new(program);
+    let link_of = |content: Content, showing: Option<&str>| {
+        let mut pane = Pane::new(content);
         pane.showing = showing.map(str::to_owned);
         pane.link(chain)
     };
+    let link = |program: &'static str, showing| link_of(program.into(), showing);
     assert_eq!(
         link("ducktape-industries/monitor", Some("agents/17/metrics/7d")).as_deref(),
         Some("duck://testkit-0a1b2c3d/@ducktape-industries/monitor/agents/17/metrics/7d")
@@ -3482,9 +3505,12 @@ fn a_panes_link_names_its_program_and_the_route_its_view_shows() {
         ["forge:web:3", "42"]
     );
     let artifact = "duck://testkit-0a1b2c3d/files/shared/design/system.html";
-    assert_eq!(link(ARTIFACT, Some(artifact)).as_deref(), Some(artifact));
-    assert_eq!(link(ARTIFACT, None), None);
-    assert_eq!(link(EMPTY, Some("x")), None);
+    assert_eq!(
+        link_of(Content::Artifact, Some(artifact)).as_deref(),
+        Some(artifact)
+    );
+    assert_eq!(link_of(Content::Artifact, None), None);
+    assert_eq!(link_of(Content::Empty, Some("x")), None);
 }
 
 #[gpui_kit::test]
@@ -3539,14 +3565,14 @@ fn a_copied_link_stays_marked_as_a_window_opens_and_closes_before_its_own(cx: &m
         frame(native);
         native.update(|window, _| window.drawn_as("done-for-a-moment").count())
     };
-    pane(&view, PaneMessage::Another(LINKED), &mut native);
+    pane(&view, PaneMessage::Another(LINKED.into()), &mut native);
     pane(&view, PaneMessage::Side(layout::Side::Right), &mut native);
     assert_eq!(marked(&mut native), 0);
     native.update(|window, cx| press("pane/1/copy-link", window, cx));
     pane(&view, PaneMessage::Focus(0), &mut native);
     assert_eq!(marked(&mut native), 1);
     for (panes, message) in [
-        (3, PaneMessage::Another(LINKED)),
+        (3, PaneMessage::Another(LINKED.into())),
         (2, PaneMessage::Close(1)),
     ] {
         pane(&view, message, &mut native);
@@ -3568,7 +3594,7 @@ fn a_view_whose_update_failed_draws_the_notice_over_its_tree(cx: &mut TestAppCon
         let pane = layout
             .panes
             .iter()
-            .find(|pane| pane.program == PROGRAM)
+            .find(|pane| pane.program() == Some(PROGRAM))
             .unwrap();
         let seat = app.seats.read(cx).seat(pane.instance).unwrap();
         seat.read(cx).instance()

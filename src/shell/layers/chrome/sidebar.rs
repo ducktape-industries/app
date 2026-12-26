@@ -3,8 +3,8 @@
 //! slot, and a footer. Every one but the slot is a cached part, so the program's view waking draws none of them.
 
 use super::{
-    Bar, Chrome, ChromeFrame, HeadDrawn, NETWORK_RAIL, SIDEBAR_FOOTER_HEIGHT, away_in_words,
-    drag_handle, sidebar_fitted, sidebar_width,
+    Bar, Chrome, ChromeFrame, HeadDrawn, NETWORK_RAIL, Observed, SIDEBAR_FOOTER_HEIGHT,
+    away_in_words, drag_handle, sidebar_fitted, sidebar_width,
 };
 use crate::a11y::Control as _;
 use crate::runtime::Seat;
@@ -154,7 +154,6 @@ impl Chrome {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        self.bar_drawn = None;
         let t = ducktape_host::locale::Tongue::of(cx);
         let foot = |(button, menu): (Stateful<Div>, Option<AnyElement>)| {
             Self::footed(button.h_full().px(px(8.)), menu)
@@ -180,8 +179,19 @@ impl Chrome {
             .into_any_element()
     }
 
+    /// The seat in the slot is drawn by the column itself, so the column is drawn as the seat moves.
+    pub(super) fn slot_follows(&mut self, cx: &mut Context<Self>) {
+        let hosted = self.frame.read(cx).get().hosted.clone();
+        let seated = hosted.and_then(|(instance, seat)| Some((instance, seat?)));
+        let followed = self.slot_seat.as_ref().map(|(instance, _)| *instance);
+        if followed == seated.as_ref().map(|(instance, _)| *instance) {
+            return;
+        }
+        self.slot_seat = seated.map(|(instance, seat)| (instance, Observed::new(&seat, cx)));
+    }
+
     fn slot(
-        &mut self,
+        &self,
         hosted: Option<(u64, Option<Entity<Seat>>)>,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
@@ -193,16 +203,9 @@ impl Chrome {
             .w_full()
             .relative()
             .overflow_hidden();
-        let Some((instance, seat)) = hosted else {
+        let Some((_, seat)) = hosted else {
             return column;
         };
-        if let Some(seat) = &seat {
-            let followed = self.slot_seat.as_ref().map(|(instance, _)| *instance);
-            if followed != Some(instance) {
-                let following = cx.observe(seat, |_, _, cx| cx.notify());
-                self.slot_seat = Some((instance, following));
-            }
-        }
         let sidebar = self.sidebar.clone();
         let measure = canvas(
             move |bounds, window, cx| {

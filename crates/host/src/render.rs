@@ -97,6 +97,7 @@ mod stays;
 mod stood;
 pub use stays::{Bar, Risen, TitleRoom};
 mod style;
+mod supplies;
 mod surfaces;
 mod svg_check;
 mod svg_limits;
@@ -105,7 +106,6 @@ mod tips;
 mod title_row;
 mod typed;
 pub use title_row::{RowEnd, RowEnds};
-mod tooltip_containment;
 mod uniform;
 mod variable_list;
 mod video;
@@ -401,8 +401,6 @@ pub struct ViewTree {
     /// text to read, and stay out of the window's text selection.
     unselected: bool,
     text_scale: Option<f32>,
-    text_size: Option<crate::session::TextSize>,
-
     // Native widgets, one per mounted node.
     fields: HashMap<AuthoredPath, Field>,
     hears_keys: bool,
@@ -419,10 +417,8 @@ pub struct ViewTree {
     videos: video::Videos,
     sounds: sound::Sounds,
     frames: embedded::Frames,
-    /// The pieces that publish or play a live track (`call.rs`), and the
-    /// live session they open tracks on (none for a tree no view seats).
+    /// The pieces that publish or play a live track (`call.rs`).
     calls: call::Calls,
-    live: Option<crate::runtime::HostLive>,
     /// What holds a resize handle, and where, while its drag lasts.
     drags: HashMap<AuthoredPath, sensors::Grasp>,
     holding: Option<sensors::Holding>,
@@ -447,10 +443,6 @@ pub struct ViewTree {
     /// and while it is walked, how much of it is drawn (`sheet.rs`).
     leaving: Option<sheet::Leaving>,
     leaving_at: Option<sheet::Stance>,
-    /// The body the view is laid out in, as its seat last told the view
-    /// (`Event::Viewport`): its width class docks a sheet or centres it.
-    /// `None` before a seat tells it (a tree drawn alone): the window's.
-    body: Option<Size<Pixels>>,
 
     // Scrolling.
     /// Identified containers that scroll either way: the scroll widget commands' targets, and the
@@ -489,11 +481,8 @@ pub struct ViewTree {
     tip_source: Option<pointer::TipSpec>,
     lifts: Option<pointer::LiftSpec>,
 
-    pictures: Arc<PictureBytes>,
-    reader: Option<crate::runtime::pictures::PictureReader>,
-    #[cfg(feature = "av")]
-    holds: Option<Holds>,
-    /// The view's code and the colours read for it (`code.rs`).
+    supplies: supplies::Supplies,
+    /// The colours read for the view's code (`code.rs`).
     code: code::Colourings,
     /// What the view built for the tree's tooltip routes, by route
     /// (`wire::TooltipResponse`): beside the tree, never written into it,
@@ -512,10 +501,6 @@ pub struct ViewTree {
     /// (`Seat::keys_free`, mirrored here): a dialog that opens in it takes
     /// the keyboard only then.
     keys_grant: bool,
-    /// The seat this tree draws for, once a widget owns it: its renders,
-    /// their time and gpui's passes over what they build (`deferred::Layer`)
-    /// are counted there (docs/perf/view-draw.md).
-    perf_key: Option<crate::perf::Key>,
     send_trace: bool,
     trace_revision: u64,
     portal: Option<deferred::Portal>,
@@ -551,6 +536,7 @@ impl EventEmitter<wire::Event> for ViewTree {}
 /// Files dropped on a node that listens for them (`on_file_drop`): its
 /// route, and the paths, which the seat opens and holds for the view
 /// before it tells it (`Event::FileDrop`).
+#[derive(Clone)]
 pub struct Dropped {
     pub handler: u32,
     pub paths: Vec<std::path::PathBuf>,
@@ -577,6 +563,7 @@ pub struct Drawn;
 impl EventEmitter<Drawn> for ViewTree {}
 
 /// The view takes a key by the event emitted next, and what is typed after it waits for the answer.
+#[derive(Clone)]
 pub struct KeyTaken(pub gpui_kit::KeyboardHold);
 
 impl EventEmitter<KeyTaken> for ViewTree {}
@@ -640,7 +627,6 @@ impl ViewTree {
             back_queued: false,
             leaving: None,
             leaving_at: None,
-            body: None,
             dialogs: HashMap::new(),
             dialogs_without_keys: Default::default(),
             opener: None,
@@ -662,11 +648,7 @@ impl ViewTree {
             sounds: Default::default(),
             frames: Default::default(),
             calls: Default::default(),
-            live: None,
-            pictures: Default::default(),
-            reader: None,
-            #[cfg(feature = "av")]
-            holds: None,
+            supplies: Default::default(),
             code: Default::default(),
             tooltips: HashMap::new(),
             presentation: NativePresentation::default(),
@@ -677,8 +659,6 @@ impl ViewTree {
             walked: 0,
             unselected: false,
             text_scale: None,
-            text_size: None,
-            perf_key: None,
             send_trace: crate::send_trace::enabled(),
             trace_revision: 0,
             portal: None,
@@ -710,33 +690,6 @@ impl ViewTree {
         tree
     }
 
-    /// The body the view is laid out in, as its seat told the view: a
-    /// sheet docks or centres by its width class.
-    pub fn set_body(&mut self, body: Option<(f32, f32)>, cx: &mut Context<Self>) {
-        let body = body.map(|(width, height)| size(px(width), px(height)));
-        if self.body != body {
-            self.body = body;
-            cx.notify();
-        }
-    }
-
-    /// The perf key this tree's renders count under.
-    pub fn with_perf_key(mut self, key: crate::perf::Key) -> Self {
-        self.perf_key = Some(key);
-        self
-    }
-
-    pub fn set_text_size(
-        &mut self,
-        text_size: Option<crate::session::TextSize>,
-        cx: &mut Context<Self>,
-    ) {
-        if self.text_size != text_size {
-            self.text_size = text_size;
-            cx.notify();
-        }
-    }
-
     /// Draws this tree's layer (its deferred draws and tooltip) over the whole window, fitted to
     /// it, rather than inside its pane: the chrome slot, whose popups lie over the panes beside it.
     pub fn set_over_window(&mut self, over_window: bool, cx: &mut Context<Self>) {
@@ -751,7 +704,7 @@ impl ViewTree {
     }
 
     fn in_its_view(&self, segment: String) -> String {
-        match self.perf_key {
+        match self.supplies.perf_key {
             Some(crate::perf::Key::View { program, .. }) => in_view(program, segment),
             _ => segment,
         }
@@ -769,24 +722,6 @@ impl ViewTree {
             ),
             None => element,
         }
-    }
-
-    /// The live session the tree's publishing and remote pieces open their
-    /// tracks on (`call.rs`).
-    pub fn with_live(mut self, live: crate::runtime::HostLive) -> Self {
-        self.live = Some(live);
-        self
-    }
-
-    pub fn with_reader(mut self, reader: crate::runtime::pictures::PictureReader) -> Self {
-        self.reader = Some(reader);
-        self
-    }
-
-    #[cfg(feature = "av")]
-    pub fn with_holder(mut self, holds: Holds) -> Self {
-        self.holds = Some(holds);
-        self
     }
 
     /// The first one-line field this tree mounted, for a test to focus and blur.
@@ -927,7 +862,7 @@ impl ViewTree {
         let element = self.marked(node, entered_scope, place, element, cx);
         let element = self.met_by_the_keys(node, element, window, cx);
         let capture = self.send_trace && entered_scope;
-        let element = match self.perf_key.filter(|_| capture) {
+        let element = match self.supplies.perf_key.filter(|_| capture) {
             Some(key) => send_trace::recorded(
                 element,
                 key,
@@ -1032,16 +967,16 @@ impl Render for ViewTree {
             self.renders += 1;
             self.claimed.clear();
         }
-        if let Some(crate::perf::Key::View { program, .. }) = self.perf_key {
+        if let Some(crate::perf::Key::View { program, .. }) = self.supplies.perf_key {
             crate::spent::rendered(program);
         }
-        let _timed = self.perf_key.and_then(|key| {
+        let _timed = self.supplies.perf_key.and_then(|key| {
             crate::perf::count(key, "renders", 1);
             crate::perf::time(key, "render")
         });
         self.authored_path.clear();
         self.render_index = 0;
-        let text_scale = crate::session::text_scale(self.text_size, cx);
+        let text_scale = crate::session::text_scale(self.supplies.text_size, cx);
         if std::mem::replace(&mut self.text_scale, text_scale) != text_scale {
             self.touch_every_owner(cx);
         }
@@ -1136,7 +1071,7 @@ impl Render for ViewTree {
             .children(mask)
             .child(pointer::pane(
                 cx.entity_id(),
-                deferred::Layer(node, self.perf_key).into_any_element(),
+                deferred::Layer(node, self.supplies.perf_key).into_any_element(),
             ))
             // over the whole body, in the view's layer like the rest
             .children(ghosts)

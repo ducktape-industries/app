@@ -615,7 +615,7 @@ impl ViewTree {
     }
 
     fn colour_field(&mut self, path: &AuthoredPath, cx: &mut Context<Self>) {
-        let reader = self.code.reader.clone();
+        let reader = self.supplies.code.clone();
         let Some(field) = self.fields.get_mut(path) else {
             return;
         };

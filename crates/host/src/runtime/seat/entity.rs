@@ -558,6 +558,9 @@ impl Seat {
             self.window = Some(window);
             self.body = body;
             self.in_front = in_front;
+            if let Some(tree) = &self.tree {
+                tree.update(cx, |tree, cx| tree.set_web_window(window, cx));
+            }
             self.frames.place_all(window, in_front, self.in_sight(), cx);
             self.wake(cx);
         }
@@ -1102,6 +1105,10 @@ impl Seat {
         let mut intents = self.frames.hide_all(cx);
         intents.extend(self.hide_view(cx));
         crate::runtime::seat_gone(&self.network, self.program(), self.instance);
+        if let Some(chain) = self.network.chain() {
+            crate::runtime::create::gone(chain, self.instance);
+            crate::runtime::acts::gone(chain, self.instance);
+        }
         self.leave(cx);
         intents
     }

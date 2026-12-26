@@ -211,26 +211,19 @@ impl Seats {
     }
 
     /// A seat for every pane in `wanted`, placed where it says, and none
-    /// for a pane no longer there: that one is told it is hidden first,
-    /// its pictures leave the windows' atlases, and the intents its last
-    /// update produced are routed (its subscription is dropped here, so an
-    /// emit would be lost). Notifies when a seat came or went, never when
-    /// one moved: a pane's view observes its own seat.
+    /// for a pane no longer there ([`Seats::keep`]). Notifies when a seat
+    /// came or went, never when one moved: a pane's view observes its own
+    /// seat.
     pub fn place(&mut self, wanted: BTreeMap<u64, Place>, cx: &mut Context<Self>) {
-        let gone: Vec<u64> = self
-            .map
-            .keys()
-            .filter(|instance| !wanted.contains_key(instance))
-            .copied()
-            .collect();
-        let mut moved = !gone.is_empty();
+        self.keep(|instance| wanted.contains_key(&instance), cx);
+        let mut came = false;
         let opener = self.opener();
         for (instance, (program, window, placed)) in wanted {
             let props = &self.props;
             let key = &self.key;
             let network = &self.network;
             let routed = self.map.entry(instance).or_insert_with(|| {
-                moved = true;
+                came = true;
                 let seat = cx.new(|cx| Seat::on(network.clone(), program, instance, cx));
                 let _intents = cx.subscribe(&seat, move |this, _, turn: &Turn, cx| {
                     this.turned(program, instance, turn.0.clone(), cx)
@@ -249,11 +242,24 @@ impl Seats {
                 });
             }
         }
+        if came {
+            cx.notify();
+        }
+    }
+
+    /// The seat of every other pane let go: told it is hidden first, its
+    /// pictures leave the windows' atlases, and the intents its last update
+    /// produced are routed (its subscription is dropped here, so an emit
+    /// would be lost).
+    pub fn keep(&mut self, kept: impl Fn(u64) -> bool, cx: &mut Context<Self>) {
+        let gone: Vec<u64> = (self.map.keys().copied())
+            .filter(|instance| !kept(*instance))
+            .collect();
+        if !gone.is_empty() {
+            cx.notify();
+        }
         let mut hidden = Vec::new();
-        let chain = self.session.read(cx).get().chain.clone();
         for instance in gone {
-            crate::runtime::create::gone(&chain, instance);
-            crate::runtime::acts::gone(&chain, instance);
             let Some(routed) = self.map.remove(&instance) else {
                 continue;
             };
@@ -263,9 +269,6 @@ impl Seats {
                 tree.update(cx, |tree, cx| tree.release(cx));
             }
             hidden.push((program, instance, intents));
-        }
-        if moved {
-            cx.notify();
         }
         for (program, instance, intents) in hidden {
             self.turned(program, instance, intents, cx);

@@ -821,25 +821,26 @@ fn a_call_with_no_until_rings_alone_until_its_change_is_over_or_it_is_declined()
 
 #[test]
 fn a_declined_call_lets_its_program_ring_again() {
+    const HUDDLE: &str = "ducktape-industries/huddle";
     let mut center = Center::default();
     let allowed = settings(Some(Permission::Allow));
-    center.post(CHAIN, &allowed, "chat", "Chat", call("call/1", 100), 0);
+    center.post(CHAIN, &allowed, HUDDLE, "Huddle", call("call/1", 100), 0);
     assert_eq!(
         center
-            .post(CHAIN, &allowed, "chat", "Chat", call("call/2", 100), 1)
+            .post(CHAIN, &allowed, HUDDLE, "Huddle", call("call/2", 100), 1)
             .0,
         Delivery::Logged
     );
-    center.declined(CHAIN, "chat/call/1");
+    center.declined(CHAIN, "ducktape-industries/huddle/call/1");
     assert_eq!(
         center
-            .post(CHAIN, &allowed, "chat", "Chat", call("call/2", 100), 2)
+            .post(CHAIN, &allowed, HUDDLE, "Huddle", call("call/2", 100), 2)
             .0,
         Delivery::Banner,
         "the declined call still held its program"
     );
     assert!(
-        !center.ring_over(CHAIN, "chat/call/1", 100),
+        !center.ring_over(CHAIN, "ducktape-industries/huddle/call/1", 100),
         "declined, it is down"
     );
 }

@@ -1529,6 +1529,7 @@ fn zoom_remeasures_cached_rows_without_a_new_wire_revision(cx: &mut gpui_kit::Te
     for points in [19, 23, 17] {
         native.update(|_, cx| {
             cx.set_global(crate::session::TextSize::of_points(Some(points)));
+            #[expect(clippy::disallowed_methods, reason = "what a new text size does")]
             cx.refresh_windows();
         });
         native.update(crate::render::draw_frame);
@@ -1570,6 +1571,7 @@ fn zoom_discards_offscreen_measured_row_heights(cx: &mut gpui_kit::TestAppContex
     assert_eq!(state.bounds_for_item(19).unwrap().size.height, px(20.));
     native.update(|_, cx| {
         cx.set_global(crate::session::TextSize::of_points(Some(19)));
+        #[expect(clippy::disallowed_methods, reason = "what a new text size does")]
         cx.refresh_windows();
     });
     native.update(crate::render::draw_frame);

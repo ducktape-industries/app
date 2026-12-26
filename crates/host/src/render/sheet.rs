@@ -573,7 +573,7 @@ impl ViewTree {
         let path = self.authored_path.clone();
         let body = match &self.lent {
             Some(lent) => lent.body,
-            None => self.body,
+            None => self.supplies.body,
         };
         let mut body = body.unwrap_or_else(|| window.viewport_size());
         body.height = (body.height - self.under_the_bar()).max(px(0.));

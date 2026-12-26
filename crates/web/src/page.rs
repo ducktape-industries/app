@@ -504,6 +504,8 @@ fn downloads_bar(rows: &[crate::downloads::Download], cx: &mut Context<Page>) ->
 /// [`PageState`] as it changes; closed when dropped.
 pub struct Page {
     shared: Rc<Shared>,
+    /// The window its pane is in, as its owner says ([`Page::set_window`]).
+    window: AnyWindowHandle,
     focus: FocusHandle,
     shown: Option<crate::frame::Frame>,
     popup_shown: Option<crate::frame::Frame>,
@@ -521,8 +523,7 @@ pub struct Page {
     opened: Option<Opened>,
     pinched: crate::wheel::Carry,
     scrolled: crate::wheel::Carry,
-    _focus_events: [Subscription; 2],
-    _window_events: [Subscription; 2],
+    _in_window: [Subscription; 4],
 }
 
 /// A window the page opened, drawn in a pane over it until it closes.
@@ -562,39 +563,10 @@ impl Page {
             crate::register(cx.weak_entity(), shared.clone());
         }
         let focus = cx.focus_handle().tab_stop(true);
-        let _focus_events = [
-            cx.on_focus(&focus, window, |this: &mut Self, _, _| {
-                this.shared.set_focus(true);
-            }),
-            // the page's own menu holds the keys for the page: CEF keeps
-            // its focus, else it drops the edit command chosen there
-            cx.on_blur(&focus, window, |this: &mut Self, window, cx| {
-                if this
-                    .menu
-                    .as_ref()
-                    .is_some_and(|menu| menu.has_keys(window, cx))
-                {
-                    return;
-                }
-                this.shared.set_focus(false);
-            }),
-        ];
-        let _window_events = [
-            cx.observe_window_visibility(window, |this: &mut Self, visibility, _, _| {
-                this.window_hidden = !visibility.is_visible();
-                this.tell_hidden();
-            }),
-            cx.on_release_in(window, |this: &mut Self, window, _| {
-                if let Some(frame) = this.shown.take() {
-                    frame.release(None, window);
-                }
-                if let Some(popup) = this.popup_shown.take() {
-                    popup.release(None, window);
-                }
-            }),
-        ];
+        let _in_window = Self::hears(&focus, window, cx);
         Self {
             shared,
+            window: window.window_handle(),
             focus,
             shown: None,
             popup_shown: None,
@@ -609,9 +581,76 @@ impl Page {
             opened: None,
             pinched: crate::wheel::Carry::default(),
             scrolled: crate::wheel::Carry::default(),
-            _focus_events,
-            _window_events,
+            _in_window,
         }
+    }
+
+    fn hears(
+        focus: &FocusHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> [Subscription; 4] {
+        [
+            cx.on_focus(focus, window, |this: &mut Self, _, _| {
+                this.shared.set_focus(true);
+            }),
+            // the page's own menu holds the keys for the page: CEF keeps
+            // its focus, else it drops the edit command chosen there
+            cx.on_blur(focus, window, |this: &mut Self, window, cx| {
+                if this
+                    .menu
+                    .as_ref()
+                    .is_some_and(|menu| menu.has_keys(window, cx))
+                {
+                    return;
+                }
+                this.shared.set_focus(false);
+            }),
+            cx.observe_window_visibility(window, |this: &mut Self, visibility, _, _| {
+                this.window_hidden = !visibility.is_visible();
+                this.tell_hidden();
+            }),
+            cx.on_release_in(window, |this: &mut Self, window, _| this.leaves(window)),
+        ]
+    }
+
+    /// The page's pane is in `window` now, popped out of another or back into it. Said by whoever places
+    /// the pane, as it does, so either window may be the one being updated: the page moves once it is not.
+    pub fn set_window(&mut self, window: AnyWindowHandle, cx: &mut Context<Self>) {
+        let left = std::mem::replace(&mut self.window, window);
+        if left == window {
+            return;
+        }
+        if let Some(opened) = &self.opened {
+            opened
+                .page
+                .update(cx, |page, cx| page.set_window(window, cx));
+        }
+        let page = cx.weak_entity();
+        cx.defer(move |cx| {
+            let _ = left.update(cx, |_, window, cx| {
+                page.update(cx, |page, _| page.leaves(window))
+            });
+            let _ = window.update(cx, |_, window, cx| {
+                page.update(cx, |page, cx| page.enters(window, cx))
+            });
+        });
+    }
+
+    fn leaves(&self, window: &mut Window) {
+        for frame in [&self.shown, &self.popup_shown].into_iter().flatten() {
+            frame.clone().release(None, window);
+        }
+    }
+
+    fn enters(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self._in_window = Self::hears(&self.focus, window, cx);
+        self.menu = None;
+        self.shared.set_focus(self.focus.is_focused(window));
+        self.window_hidden = !window.is_visible();
+        self.tell_hidden();
+        self.settled_in(window, cx);
+        cx.notify();
     }
 
     /// Opens `url`, if [`crate::loadable`] or the page its owner wrote itself; else the page
@@ -877,7 +916,7 @@ impl Page {
             page
         });
         let focus = page.read(cx).focus.clone();
-        cx.defer_in(window, move |_, window, cx| window.focus(&focus, cx));
+        window.focus(&focus, cx);
         Opened {
             _events: [
                 cx.observe(&page, |_, _, cx| cx.notify()),
@@ -891,9 +930,31 @@ impl Page {
         }
     }
 
-    /// After CEF told something: a popup's address opened here, the state emitted if
-    /// it moved, a redraw if CEF painted.
-    pub(crate) fn settled(&mut self, cx: &mut Context<Self>) {
+    /// After CEF told something, what takes the page's window, and waits in [`Shared`] while its pane is
+    /// between two: the menu it asked for opened, the keys passed on where Tab ran off the page, a
+    /// popup's address opened here.
+    fn settled_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let asked = self.shared.menu.borrow_mut().take();
+        if let Some(asked) = asked {
+            let origin = self.origin.get();
+            self.menu = Some(crate::menu::open(asked, &self.shared, origin, window, cx));
+        }
+        let ran_off = self.shared.take_focus.take();
+        match ran_off.filter(|_| self.focus.is_focused(window)) {
+            Some(true) => window.focus_next(cx),
+            Some(false) => window.focus_prev(cx),
+            None => {}
+        }
+        let opened_window = self.shared.opened_window.borrow_mut().take();
+        if let Some(opened_window) = opened_window {
+            self.opened = Some(self.open(opened_window, window, cx));
+        }
+    }
+
+    /// After CEF told something, what takes no window: a popup that closed itself let go, an address
+    /// that came back to the page loaded, what is the owner's emitted, the state among it if it moved,
+    /// a redraw if CEF painted.
+    fn settled(&mut self, cx: &mut Context<Self>) {
         let opened_closed = (self.opened.as_ref()).is_some_and(|opened| opened.shared.closed.get());
         if opened_closed {
             self.opened = None;
@@ -923,6 +984,16 @@ impl Page {
         if self.shared.dirty.replace(false) {
             cx.notify();
         }
+    }
+
+    pub(crate) fn settle(page: &WeakEntity<Self>, cx: &mut AsyncApp) {
+        let Ok(window) = page.read_with(cx, |page, _| page.window) else {
+            return;
+        };
+        let _ = window.update(cx, |_, window, cx| {
+            page.update(cx, |page, cx| page.settled_in(window, cx))
+        });
+        let _ = page.update(cx, |page, cx| page.settled(cx));
     }
 
     /// The context menu closed; the kit gives the keys back to the page.
@@ -1317,28 +1388,6 @@ impl Render for Page {
             && let Some(old) = self.popup_shown.take()
         {
             old.release(None, window);
-        }
-        let asked = self.shared.menu.borrow_mut().take();
-        if let Some(asked) = asked {
-            let origin = self.origin.get();
-            self.menu = Some(crate::menu::open(asked, &self.shared, origin, window, cx));
-        }
-        if let Some(next) = self.shared.take_focus.take() {
-            cx.defer_in(window, move |this, window, cx| {
-                if !this.focus.is_focused(window) {
-                    return;
-                }
-                if next {
-                    window.focus_next(cx);
-                } else {
-                    window.focus_prev(cx);
-                }
-            });
-        }
-
-        let opened_window = self.shared.opened_window.borrow_mut().take();
-        if let Some(opened_window) = opened_window {
-            self.opened = Some(self.open(opened_window, window, cx));
         }
         let entity = cx.entity();
         let focus = self.focus.clone();

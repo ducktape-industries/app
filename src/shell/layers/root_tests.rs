@@ -1428,7 +1428,7 @@ fn a_views_deferred_draw_takes_no_click_outside_its_pane(cx: &mut TestAppContext
     crate::runtime::seat_drawing_for_test(&app.net.network, NEIGHBOUR, 400, neighbour);
     set_motion(&app, false, &mut native);
     pane(&view, PaneMessage::Select(HOSTILE), &mut native);
-    pane(&view, PaneMessage::Another(NEIGHBOUR), &mut native);
+    pane(&view, PaneMessage::Another(NEIGHBOUR.into()), &mut native);
     pane(
         &view,
         PaneMessage::Side(crate::ui::layout::Side::Right),
@@ -1445,7 +1445,7 @@ fn a_views_deferred_draw_takes_no_click_outside_its_pane(cx: &mut TestAppContext
             let pane = layout
                 .panes
                 .iter()
-                .find(|pane| pane.program == program)
+                .find(|pane| pane.program() == Some(program))
                 .expect("the pane opened");
             let tree = app.seats.read(cx).seat(pane.instance).expect("seated");
             let tree = tree.read(cx).tree().expect("the view drew");
@@ -1545,7 +1545,7 @@ fn side_by_side(
     crate::runtime::seat_drawing_for_test(&app.net.network, right, 400, body);
     set_motion(&app, false, &mut native);
     pane(&view, PaneMessage::Select(left), &mut native);
-    pane(&view, PaneMessage::Another(right), &mut native);
+    pane(&view, PaneMessage::Another(right.into()), &mut native);
     pane(
         &view,
         PaneMessage::Side(crate::ui::layout::Side::Right),
@@ -1562,7 +1562,7 @@ fn side_by_side(
             let pane = layout
                 .panes
                 .iter()
-                .find(|pane| pane.program == program)
+                .find(|pane| pane.program() == Some(program))
                 .expect("the pane opened");
             let tree = app.seats.read(cx).seat(pane.instance).expect("seated");
             let tree = tree.read(cx).tree().expect("the view drew");

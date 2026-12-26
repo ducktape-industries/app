@@ -30,6 +30,7 @@ use super::{
 use crate::a11y::Named as _;
 use crate::render::deferred::HOST_BAND;
 use ducktape_host::render::OpeningMark;
+use ducktape_host::session::TextSize;
 use gpui_kit::{
     AnyView, AppContext as _, Context, Entity, FocusHandle, IntoElement, ParentElement as _,
     Render, StyleRefinement, Styled as _, Subscription, Window, deferred, div, px,
@@ -72,7 +73,9 @@ pub(in crate::shell) struct WindowRoot {
     switching: Option<crate::perf::Timer>,
     pub(in crate::shell) focus: FocusHandle,
     held: crate::a11y::HeldKeys,
-    _subscriptions: [Subscription; 5],
+    /// The hand on the text size's ruler in the dialogs, waited for by [`WindowRoot::follow_text_size`].
+    _pull: Option<Subscription>,
+    _subscriptions: [Subscription; 7],
 }
 
 impl WindowRoot {
@@ -106,8 +109,7 @@ impl WindowRoot {
         let (desk, overlays) = (own.desk.clone(), own.overlays.clone());
         let drawn = Observed::new(&own.root, cx);
         let console = kind == WindowKind::Console;
-        let alone = matches!(kind, WindowKind::Dialog(_));
-        let view = matches!(kind, WindowKind::View { .. });
+        let view = matches!(kind, WindowKind::View(_));
         let menus = console
             || view
             || matches!(
@@ -119,7 +121,7 @@ impl WindowRoot {
             cx.new(|cx| Chrome::new(app, key, &own, this, window, cx))
         });
         let menu = chrome.as_ref().map(|chrome| chrome.read(cx).menu.clone());
-        let dialogs = console || alone || app.windows.read(cx).console() == Some(key);
+        let dialogs = Self::has_dialogs(&app, key, kind, &drawn, cx);
         let overlay_layer = dialogs.then(|| {
             let (app, menu) = (
                 app.clone(),
@@ -156,8 +158,13 @@ impl WindowRoot {
             cx.on_focus_lost(window, |this, window, cx| this.focus_lost(window, cx)),
             cx.observe_window_bounds(window, move |_, window, cx| measures(window, cx)),
             cx.observe_in(&app.windows, window, |this, _, window, cx| {
-                this.follow_its_window(window, cx)
+                this.follow_its_window(window, cx);
+                this.dialogs_follow(window, cx);
             }),
+            cx.observe_in(&own.root, window, |this, _, window, cx| {
+                this.dialogs_follow(window, cx)
+            }),
+            cx.observe_global_in::<TextSize>(window, Self::follow_text_size),
             cx.subscribe(&app.windows, move |this, _, raised: &Raised, cx| {
                 if raised.0 == key {
                     this.start_switch();
@@ -165,6 +172,7 @@ impl WindowRoot {
                 }
             }),
         ];
+        let pull = Self::follows_a_pull(overlay_layer.as_ref(), window, cx);
         Self {
             key,
             kind,
@@ -187,34 +195,62 @@ impl WindowRoot {
             focus,
             held: Default::default(),
             app,
+            _pull: pull,
             _subscriptions: subscriptions,
         }
     }
 
-    fn popout_dialogs(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if !open {
-            self.overlay_layer = None;
-            return;
-        }
-        if self.overlay_layer.is_some() {
-            return;
-        }
-        let Some(own) = self.app.windows.read(cx).own(self.key).cloned() else {
-            return;
-        };
-        let menu = self.menu.clone().unwrap_or_else(|| cx.focus_handle());
-        self.overlay_layer = Some(
-            cx.new(|cx| OverlayLayer::new(self.app.clone(), self.key, &own, menu, window, cx)),
-        );
+    /// Whether this window has dialogs over it now: a view's own window only while one is open.
+    fn has_dialogs(
+        app: &Entities,
+        key: WindowKey,
+        kind: WindowKind,
+        drawn: &Observed<Derived<RootDrawn>>,
+        cx: &gpui_kit::App,
+    ) -> bool {
+        let is_of_a_view = matches!(kind, WindowKind::View(_));
+        let stands_for_the_console = app.windows.read(cx).console() == Some(key);
+        !is_of_a_view | stands_for_the_console | drawn.read(cx).get().dialog
     }
 
-    fn follow_text_size(&self, launcher: bool, window: &mut Window, cx: &mut gpui_kit::App) {
+    fn dialogs_follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let dialogs = Self::has_dialogs(&self.app, self.key, self.kind, &self.drawn, cx);
+        if dialogs == self.overlay_layer.is_some() {
+            return;
+        }
+        let own = self.app.windows.read(cx).own(self.key).cloned();
+        self.overlay_layer = own.filter(|_| dialogs).map(|own| {
+            let (app, key) = (self.app.clone(), self.key);
+            let menu = self.menu.clone().unwrap_or_else(|| cx.focus_handle());
+            cx.new(|cx| OverlayLayer::new(app, key, &own, menu, window, cx))
+        });
+        self._pull = Self::follows_a_pull(self.overlay_layer.as_ref(), window, cx);
+        self.follow_text_size(window, cx);
+        cx.notify();
+    }
+
+    fn follows_a_pull(
+        dialogs: Option<&Entity<OverlayLayer>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Subscription> {
+        let pull = dialogs?.read(cx).text_ruler().pull().clone();
+        Some(cx.observe_in(&pull, window, |this, _, window, cx| {
+            this.follow_text_size(window, cx)
+        }))
+    }
+
+    /// The window drawn at the size of text every window has, once no hand pulls the ruler that
+    /// picks it: what is under that hand stands still. A new size is told to whoever hears the
+    /// window's bounds, this root among them, so it is taken as this update ends.
+    fn follow_text_size(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let zoom = ducktape_host::session::window_zoom(cx);
         let dialogs = self.overlay_layer.as_ref();
-        let waits = dialogs.is_some_and(|dialogs| dialogs.read(cx).picks_a_text_size());
+        let waits = dialogs.is_some_and(|dialogs| dialogs.read(cx).text_ruler().is_pulled(cx));
         if waits || zoom == window.zoom() {
             return;
         }
+        let launcher = self.kind == WindowKind::Console && !self.on_desk(cx);
         let kind = self.kind;
         let laid_out = match kind {
             WindowKind::Dialog(overlay) => Some(super::dialog_size(overlay)),
@@ -291,11 +327,11 @@ impl WindowRoot {
     ///
     /// gpui says so as it draws, and next tells whoever watches the keys,
     /// so they move at once: a menu they were found outside of would close.
-    /// It draws no frame for keys moved then, so one is asked for after it.
+    /// Keys moved then ask for no frame themselves, so this view does.
     fn focus_lost(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let around = window.focus_lost_restore_target(cx);
         self.keys_go_on(around, window, cx);
-        cx.defer_in(window, |_, _, cx| cx.notify());
+        cx.notify();
     }
 
     fn keys_go_on(
@@ -371,16 +407,10 @@ impl Render for WindowRoot {
         }
         let layer = || StyleRefinement::default().absolute().inset_0();
         let launcher = self.kind == WindowKind::Console && !self.on_desk(cx);
-        self.follow_text_size(launcher, window, cx);
         // what opens over the window (Settings, ⌘K, a dialog): on the
         // launcher's screens too, where the menu's Settings… and an update
         // notice's click open Settings before any network is joined
         let drawn = self.drawn.read(cx).get().clone();
-        let view = matches!(self.kind, WindowKind::View { .. });
-        let popout = view && self.app.windows.read(cx).console() != Some(self.key);
-        if popout {
-            self.popout_dialogs(drawn.dialog, window, cx);
-        }
         let ink = ink::Ink::of(ducktape_host::theme::chosen(cx), drawn.dark);
         self.opening.take_if(|_| launcher);
         let opening = OpeningMark::over(

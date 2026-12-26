@@ -106,7 +106,7 @@ impl ViewTree {
         if again {
             self.videos.pieces.remove(&path);
             let chunks = Chunks {
-                reader: self.reader.clone(),
+                reader: self.supplies.reader.clone(),
                 starts: file.starts(),
                 length: file.length(),
                 ids: (file.blobs.iter().copied())

@@ -99,7 +99,7 @@ fn shape(app: &Entities, key: WindowKey, cx: &TestAppContext) -> Shape {
                 .iter()
                 .position(|it| it.instance == pane.instance);
             let frame = at.and_then(|at| layout.frame(at));
-            (pane.program, frame, showing)
+            (pane.content.word(), frame, showing)
         });
         let nth = |instance| {
             let at = layout
@@ -117,7 +117,10 @@ fn routed(app: &Entities, key: WindowKey, cx: &TestAppContext) -> Vec<Option<Str
     desk_of(app, key, cx).read_with(cx, |desk, _| {
         let panes = desk.get().panes.iter();
         panes
-            .map(|pane| crate::runtime::take_route(&app.net.network, pane.program, pane.instance))
+            .map(|pane| {
+                let program = pane.program()?;
+                crate::runtime::take_route(&app.net.network, program, pane.instance)
+            })
             .collect()
     })
 }
@@ -288,7 +291,9 @@ fn full_size_and_a_float_read_back_as_they_were_kept() {
     );
     let programs = |index: usize| -> Vec<&'static str> {
         let layout = read.windows[index].desk.layout();
-        layout.panes.iter().map(|pane| pane.program).collect()
+        (layout.panes.iter())
+            .map(|pane| pane.content.word())
+            .collect()
     };
     assert_eq!(programs(0), ["chat", "call"], "a float lands on the desk");
     assert_eq!(programs(1), ["files"]);
@@ -495,12 +500,12 @@ fn a_pop_out_closed_after_its_console_comes_back_with_it(cx: &mut TestAppContext
 
 #[gpui_kit::test]
 fn a_console_opened_again_opens_no_second_artifact_window_or_float(cx: &mut TestAppContext) {
-    use crate::ui::layout::ARTIFACT;
+    use crate::ui::layout::Content;
     let (app, console) = launched("apart-stays#31313131", cx);
     seeded(&app, console, cx);
     let desk = desk_of(&app, console, cx);
     let floats = desk.update(cx, |desk, cx| {
-        desk.another(ARTIFACT, cx);
+        desk.another(Content::Artifact, cx);
         desk.another("files", cx);
         desk.get().panes[2].instance
     });
@@ -630,7 +635,10 @@ fn pick(app: &Entities, program: &'static str, cx: &mut TestAppContext) {
 fn window_of(app: &Entities, program: &str, cx: &TestAppContext) -> WindowKey {
     let holds = |key: &WindowKey| {
         desk_of(app, *key, cx).read_with(cx, |desk, _| {
-            desk.get().panes.iter().any(|pane| pane.program == program)
+            desk.get()
+                .panes
+                .iter()
+                .any(|pane| pane.program() == Some(program))
         })
     };
     keys(app, cx)

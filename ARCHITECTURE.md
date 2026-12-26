@@ -242,6 +242,19 @@ never back into the caller, because an entity read under its own update
 panics: `Session` writes `Account`, `Account` writes `Screen`, and
 `Account` never reads `Session`.
 
+What is drawn reads and writes nothing. A `render`, an element's prepaint and
+its paint change no entity's fact, and mark no view that was drawn already:
+while a window draws, gpui tells no observer of a mark and asks for no frame,
+so what changed there is shown by whatever happens to draw next. A test in
+which that happens fails, and names the line that did it
+(`vendor/gpui/README.ducktape.md`). A fact a drawing reads is an entity's, or a
+global's that is observed, and is told where it changes; one kept beside them
+(a `Cell`, a `static`) tells nobody. What only a drawing knows (a size it
+measured, what is in sight) is an event, or a call deferred until the draw is
+over. Every window is drawn anew (`App::refresh_windows`) for a fact every
+drawing reads, as the look, the language and the text size, and for no other:
+`clippy.toml` refuses it, and each place excepted says which fact.
+
 One app process holds every network this device knows. What every window
 shares is `Common`; each network's entities are its `Net`; a window draws
 from both (`Shared::of`). Both are built in
@@ -275,6 +288,7 @@ flowchart LR
     Halo --> Account
     Rail --> Session
     Notifications --> Session
+    Offers --> Session
     Seats --> Session
     Seats --> Account
     Seats --> Rail
@@ -510,9 +524,9 @@ inside that sentence too, so an error that can carry it holds a `Phrase`:
 file. Where a system's player hands back one language, the film keeps why its
 last read failed beside it (`crates/av/src/movie`).
 
-`noded_client::SignError` and `ducktape_founding::Unanswered` have no `Display`,
-so the compiler refuses one written into a sentence, and its `Phrase` is handed
-on. `noded_client::Error`, `backend::blobs::Fetch`, `runtime::Failure` and
+`noded_client::SignError` and `noded_client::programs::Unanswered` have no
+`Display`, so the compiler refuses one written into a sentence, and its `Phrase`
+is handed on. `noded_client::Error`, `backend::blobs::Fetch`, `runtime::Failure` and
 `words::Told` have one, in English, for the log and for the refusal a view gets
 beside its code. The compiler does not keep that English out of a person's
 sentence, so a sentence takes `said()`, or `words::why` of an `io::Error`. The

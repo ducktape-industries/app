@@ -9,7 +9,7 @@
 
 use hdrhistogram::Histogram;
 use rt::time::Instant;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, btree_map::Entry};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
@@ -200,6 +200,10 @@ pub enum Key {
         program: &'static str,
         instance: u64,
     },
+    /// Every seat of the program that is gone, in one.
+    Closed {
+        program: &'static str,
+    },
     Window(WindowKey),
     /// Startup, the entities' methods, I/O, RSS.
     Shell,
@@ -210,6 +214,29 @@ enum Metric {
     Gauge { max: u64, last: u64 },
     Hist(Samples),
     Spread(Spread),
+}
+
+impl Metric {
+    fn take_in(&mut self, other: Self) {
+        match (self, other) {
+            (Self::Count(n), Self::Count(more)) => *n += more,
+            (Self::Gauge { max, .. }, Self::Gauge { max: other, .. }) => *max = (*max).max(other),
+            (Self::Hist(samples), Self::Hist(other)) => samples.take_in(&other),
+            (Self::Spread(spread), Self::Spread(other)) => {
+                spread.values += &other.values;
+                spread.sum += other.sum;
+            }
+            (kept, other) => *kept = other,
+        }
+    }
+
+    /// What it leaves behind as its seat goes: nothing is held there any more.
+    fn left(self) -> Self {
+        match self {
+            Self::Gauge { max, .. } => Self::Gauge { max, last: 0 },
+            kept => kept,
+        }
+    }
 }
 
 struct Samples {
@@ -241,6 +268,15 @@ impl Samples {
 
     fn recent(&self) -> &[u64] {
         &self.ring[..(self.n as usize).min(PERCENTILE_SAMPLE_WINDOW)]
+    }
+
+    fn take_in(&mut self, other: &Self) {
+        let (n, sum) = (self.n + other.n, self.sum + other.sum);
+        for value in other.recent() {
+            self.push(*value);
+        }
+        (self.n, self.sum) = (n, sum);
+        (self.max, self.last) = (self.max.max(other.max), other.last);
     }
 }
 
@@ -431,6 +467,13 @@ pub fn snapshot(by_instance: bool) -> serde_json::Value {
                 };
                 merged.entry((name, stage)).or_default().push(metric);
             }
+            Key::Closed { program } => {
+                let name = match by_instance {
+                    true => format!("{program}/closed"),
+                    false => program.to_string(),
+                };
+                merged.entry((name, stage)).or_default().push(metric);
+            }
             Key::Window(window) => {
                 windows
                     .entry(window.0.to_string())
@@ -446,12 +489,9 @@ pub fn snapshot(by_instance: bool) -> serde_json::Value {
         let entry = views.entry(name.clone()).or_default();
         if !by_instance {
             entry.insert("program".into(), json!(name));
-        } else if let Some((program, instance)) = name.split_once('/') {
+        } else if let Some((program, instance)) = name.rsplit_once('/') {
             entry.insert("program".into(), json!(program));
-            entry.insert(
-                "instance".into(),
-                json!(instance.parse::<u64>().unwrap_or(0)),
-            );
+            entry.insert("instance".into(), json!(instance.parse::<u64>().ok()));
         }
         entry.insert(stage.to_string(), json_of(&metrics));
     }
@@ -550,8 +590,8 @@ pub fn summary() {
     tracing::info!(target: "ducktape::perf", snapshot = %snapshot, "perf_summary");
 }
 
-/// One `view_perf` line for an instance on its way out: its own numbers,
-/// under the same names as `/perf` gives them.
+/// One `view_perf` line for an instance on its way out: its own numbers, under the same names as
+/// `/perf` gives them. They are kept in its program's from then on, and in no row of its own.
 pub fn retire(program: &'static str, instance: u64) {
     if !on() {
         return;
@@ -560,6 +600,18 @@ pub fn retire(program: &'static str, instance: u64) {
         return;
     };
     tracing::info!(target: "ducktape::perf", program, instance, perf = %own, "view_perf");
+    let mut registry = registry();
+    let own = Key::View { program, instance };
+    let stages: Vec<_> = rows_of(&registry, own).map(|(stage, _)| stage).collect();
+    for stage in stages {
+        let Some(left) = registry.metrics.remove(&(own, stage)).map(Metric::left) else {
+            continue;
+        };
+        match registry.metrics.entry((Key::Closed { program }, stage)) {
+            Entry::Occupied(mut kept) => kept.get_mut().take_in(left),
+            Entry::Vacant(first) => _ = first.insert(left),
+        }
+    }
 }
 
 fn own_row(program: &'static str, instance: u64) -> Option<serde_json::Value> {
@@ -753,6 +805,57 @@ mod tests {
         assert_eq!(own["fuel.tick"]["sum"], 9);
         assert_eq!(own["memory"]["max"], 4096);
         assert_eq!(own_row("perf-own", 9), None);
+    }
+
+    #[test]
+    fn a_view_on_its_way_out_leaves_its_numbers_to_its_program_and_no_row_of_its_own() {
+        const LEFT: &str = "perf-tests/left";
+        let _on = on_for_test();
+        let view = |instance| Key::View {
+            program: LEFT,
+            instance,
+        };
+        for instance in 1..=3 {
+            count(view(instance), "renders", instance);
+            record(view(instance), "fuel.tick", 10 * instance);
+            spread(view(instance), "frame.wait", instance);
+            gauge(view(instance), "memory", 4096);
+        }
+        let whole = snapshot(false)["views"][LEFT].take();
+        retire(LEFT, 1);
+        retire(LEFT, 2);
+
+        let rows = registry().metrics.len();
+        for instance in 4..=40 {
+            count(view(instance), "renders", 0);
+            retire(LEFT, instance);
+        }
+        assert_eq!(registry().metrics.len(), rows, "each view gone kept a row");
+
+        let by_instance = snapshot(true)["views"].take();
+        assert!(by_instance[format!("{LEFT}/1")].is_null());
+        let closed = &by_instance[format!("{LEFT}/closed")];
+        assert_eq!(closed["program"], LEFT);
+        assert!(closed["instance"].is_null());
+        assert_eq!(closed["renders"], 3);
+        assert_eq!(closed["fuel.tick"]["n"], 2);
+        assert_eq!(closed["fuel.tick"]["sum"], 30);
+        assert_eq!(closed["frame.wait"]["n"], 2);
+        assert_eq!(
+            closed["memory"],
+            serde_json::json!({ "max": 4096, "last": 0 }),
+            "a view that is gone holds nothing"
+        );
+        let open = &by_instance[format!("{LEFT}/3")];
+        assert_eq!(open["program"], LEFT);
+        assert_eq!(open["instance"], 3);
+
+        let mut now = snapshot(false)["views"][LEFT].take();
+        now["fuel.tick"]["last"] = whole["fuel.tick"]["last"].clone();
+        assert_eq!(
+            now, whole,
+            "a program's row lost what its views gone had done"
+        );
     }
 
     #[test]

@@ -240,7 +240,11 @@ impl Host<'_> {
         crate::runtime::declare_for_test(&self.app.net.network, program, &[Capability::Host]);
         turn(&self.app, &mut self.native);
         let instance = desk.read_with(&self.native, |desk, _| {
-            let pane = desk.get().panes.iter().find(|pane| pane.program == program);
+            let pane = desk
+                .get()
+                .panes
+                .iter()
+                .find(|pane| pane.program() == Some(program));
             pane.expect("the window's pane").instance
         });
         self.windows.insert(window, key);

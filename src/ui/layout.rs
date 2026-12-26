@@ -32,16 +32,71 @@ pub(crate) struct Frame {
     pub(crate) h: f32,
 }
 
-pub(crate) const EMPTY: &str = "";
-pub(crate) const HELP: &str = "ducktape:help";
-pub(crate) const MEMORY: &str = "ducktape:memory";
-pub(crate) const ARTIFACT: &str = "ducktape:canvas";
-pub(crate) const SETTINGS: &str = "ducktape:settings";
-pub(crate) const HALO_LOG: &str = "ducktape:halo-log";
+/// What a pane holds: a program's view, or something of the app's own.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Content {
+    /// Nothing yet: it lists what may open in it.
+    #[default]
+    Empty,
+    Help,
+    Memory,
+    Settings,
+    HaloLog,
+    Artifact,
+    View(&'static str),
+}
 
-pub(crate) fn retired(program: &str) -> bool {
-    program.starts_with("ducktape:")
-        && ![HELP, MEMORY, ARTIFACT, SETTINGS, HALO_LOG].contains(&program)
+impl From<&'static str> for Content {
+    fn from(program: &'static str) -> Self {
+        Self::View(program)
+    }
+}
+
+/// What starts the word of everything of the app's own, as no program's name does.
+const OWN: &str = "ducktape:";
+
+impl Content {
+    /// The one word it goes by outside the app: in an arrangement kept on disk and to whoever asks what
+    /// a window shows.
+    pub(crate) const fn word(self) -> &'static str {
+        match self {
+            Self::Empty => "",
+            Self::Help => "ducktape:help",
+            Self::Memory => "ducktape:memory",
+            Self::Settings => "ducktape:settings",
+            Self::HaloLog => "ducktape:halo-log",
+            Self::Artifact => "ducktape:canvas",
+            Self::View(program) => program,
+        }
+    }
+
+    /// What `word` names; none where it names something of the app's own that this build no longer makes.
+    pub(crate) fn read(word: &str) -> Option<Self> {
+        let own = [
+            Self::Empty,
+            Self::Help,
+            Self::Memory,
+            Self::Settings,
+            Self::HaloLog,
+            Self::Artifact,
+        ];
+        let named = own.into_iter().find(|content| content.word() == word);
+        let is_a_view = || !word.starts_with(OWN);
+        named.or_else(|| is_a_view().then(|| Self::View(crate::runtime::intern(word))))
+    }
+
+    /// The program whose view it is.
+    pub(crate) fn program(self) -> Option<&'static str> {
+        match self {
+            Self::View(program) => Some(program),
+            Self::Empty
+            | Self::Help
+            | Self::Memory
+            | Self::Settings
+            | Self::HaloLog
+            | Self::Artifact => None,
+        }
+    }
 }
 
 pub(crate) fn fresh_instance() -> u64 {
@@ -65,9 +120,9 @@ pub(crate) enum Seat {
 }
 
 impl Seat {
-    pub(crate) fn takes(self, pane: &Pane, program: &str) -> bool {
+    pub(crate) fn takes(self, pane: &Pane, content: Content) -> bool {
         let shows_root = pane.item().is_none() & pane.showing.is_none();
-        (pane.program == program)
+        (pane.content == content)
             & match self {
                 Seat::Any => true,
                 Seat::Root => shows_root,
@@ -77,9 +132,7 @@ impl Seat {
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Pane {
-    /// The program shown, or [`EMPTY`] / [`HELP`] / [`MEMORY`] / [`ARTIFACT`] / [`SETTINGS`] / [`HALO_LOG`]:
-    /// `is_view` tells them apart.
-    pub(crate) program: &'static str,
+    pub(crate) content: Content,
     pub(crate) instance: u64,
     pub(crate) title: Option<String>,
     pub(crate) showing: Option<String>,
@@ -91,9 +144,9 @@ pub(crate) struct Pane {
 }
 
 impl Pane {
-    pub(crate) fn new(program: &'static str) -> Self {
+    pub(crate) fn new(content: impl Into<Content>) -> Self {
         Self {
-            program,
+            content: content.into(),
             instance: fresh_instance(),
             title: None,
             showing: None,
@@ -105,7 +158,12 @@ impl Pane {
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.program == EMPTY
+        self.content == Content::Empty
+    }
+
+    /// The program whose view is in it; none for what is the app's own.
+    pub(crate) fn program(&self) -> Option<&'static str> {
+        self.content.program()
     }
 
     pub(crate) fn item(&self) -> Option<&str> {
@@ -113,15 +171,11 @@ impl Pane {
     }
 
     pub(crate) fn holds(&self, program: &str, item: &str) -> bool {
-        (self.program == program) & (self.item() == Some(item))
+        (self.program() == Some(program)) & (self.item() == Some(item))
     }
 
-    /// A program's view is in it: not empty, not the app's help or memory.
     pub(crate) fn is_view(&self) -> bool {
-        !matches!(
-            self.program,
-            EMPTY | HELP | MEMORY | ARTIFACT | SETTINGS | HALO_LOG
-        )
+        self.program().is_some()
     }
 
     /// What it shows is opened out of the network's programs.
@@ -130,24 +184,21 @@ impl Pane {
     }
 
     pub(crate) fn pops_out(&self) -> bool {
-        self.is_view() || self.program == ARTIFACT
+        self.is_view() || self.content == Content::Artifact
     }
 
     pub(crate) fn links(&self) -> bool {
-        self.is_view() || (self.program == ARTIFACT && self.showing.is_some())
+        self.is_view() || (self.content == Content::Artifact && self.showing.is_some())
     }
 
     pub(crate) fn link(&self, chain: &str) -> Option<String> {
         let showing = self.showing.as_deref().filter(|route| !route.is_empty());
-        if self.program == ARTIFACT {
+        if self.content == Content::Artifact {
             return showing.map(str::to_owned);
         }
-        if !self.is_view() {
-            return None;
-        }
+        let program = self.program()?;
         let route: Vec<&str> = showing.map_or_else(Vec::new, |route| route.split('/').collect());
-        ducklink::mint(chain, self.program, &route)
-            .or_else(|| ducklink::mint(chain, self.program, &[]))
+        ducklink::mint(chain, program, &route).or_else(|| ducklink::mint(chain, program, &[]))
     }
 }
 
@@ -194,7 +245,7 @@ pub(crate) struct Offer {
 pub(crate) enum PaneMessage {
     Select(&'static str),
     Open(&'static str),
-    Another(&'static str),
+    Another(Content),
     Close(usize),
     Focus(usize),
     PopOut {
@@ -318,7 +369,8 @@ impl Layout {
     /// Each pane as wide as its view says it must be, as far as `network` knows it yet.
     pub(crate) fn settle(&mut self, network: &Network) {
         for pane in &mut self.panes {
-            pane.least = least_width(network, pane.program);
+            pane.least =
+                (pane.program()).map_or(MIN_WIDTH, |program| least_width(network, program));
         }
     }
 
@@ -455,7 +507,7 @@ impl Layout {
                 after.settle_on_what_is_seen();
                 let pane = Pane {
                     least,
-                    ..Pane::new(EMPTY)
+                    ..Pane::new(Content::Empty)
                 };
                 after.land_new(pane, landing);
             }
@@ -498,7 +550,7 @@ impl Layout {
             let views = shown.chain(&self.panes);
             views.into_iter().find(|pane| pane.is_view())
         };
-        focused.or_else(shown).map(|pane| pane.program)
+        focused.or_else(shown).and_then(Pane::program)
     }
 
     pub(crate) fn clear(&mut self) {
@@ -543,33 +595,35 @@ impl Layout {
         self.focused = self.index_of(instance).unwrap_or(0);
     }
 
-    pub(crate) fn select(&mut self, program: &'static str) -> bool {
+    pub(crate) fn select(&mut self, content: impl Into<Content>) -> bool {
+        let content = content.into();
         let focused = self.panes.get(self.focused);
-        if focused.is_some_and(|pane| pane.program == program) {
+        if focused.is_some_and(|pane| pane.content == content) {
             return false;
         }
-        if let Some(index) = self.panes.iter().position(|pane| pane.program == program) {
+        if let Some(index) = self.panes.iter().position(|pane| pane.content == content) {
             return self.focus(index);
         }
-        self.load(program);
+        self.load(content);
         true
     }
 
-    pub(crate) fn open(&mut self, program: &'static str, seat: Seat) -> bool {
+    pub(crate) fn open(&mut self, content: impl Into<Content>, seat: Seat) -> bool {
+        let content = content.into();
         if self.front_pane().is_some_and(Pane::is_empty) {
-            self.load(program);
+            self.load(content);
             return true;
         }
-        if let Some(index) = self.panes.iter().position(|pane| seat.takes(pane, program)) {
+        if let Some(index) = self.panes.iter().position(|pane| seat.takes(pane, content)) {
             return self.focus(index);
         }
-        self.another(program);
+        self.another(content);
         true
     }
 
-    /// `program` where the pane with the keys was.
-    pub(crate) fn load(&mut self, program: &'static str) {
-        let mut pane = Pane::new(program);
+    /// `content` where the pane with the keys was.
+    pub(crate) fn load(&mut self, content: impl Into<Content>) {
+        let mut pane = Pane::new(content);
         let Some(index) = self.front() else {
             self.split.put_over(self.keys(), pane.instance);
             self.panes.push(pane);
@@ -619,9 +673,9 @@ impl Layout {
         true
     }
 
-    /// `program` in a pane of its own over the one with the keys.
-    pub(crate) fn another(&mut self, program: &'static str) {
-        let pane = Pane::new(program);
+    /// `content` in a pane of its own over the one with the keys.
+    pub(crate) fn another(&mut self, content: impl Into<Content>) {
+        let pane = Pane::new(content);
         let finds_nothing = self.unread && pane.is_empty();
         if finds_nothing {
             return;
@@ -636,10 +690,11 @@ impl Layout {
         self.focused = index;
     }
 
-    pub(crate) fn open_beside(&mut self, program: &'static str, showing: String) {
-        match self.panes.iter().position(|pane| pane.program == program) {
+    pub(crate) fn open_beside(&mut self, content: impl Into<Content>, showing: String) {
+        let content = content.into();
+        match self.panes.iter().position(|pane| pane.content == content) {
             Some(index) => _ = self.focus(index),
-            None => self.another(program),
+            None => self.another(content),
         };
         self.panes[self.focused].showing = Some(showing);
     }
@@ -670,19 +725,20 @@ impl Layout {
         instance
     }
 
-    /// `program` where `landing` says, with the keys, showing `opened_for` or its root. A pane of it covered
+    /// `content` where `landing` says, with the keys, showing `opened_for` or its root. A pane of it covered
     /// by another is brought out for it, which changes no place on the desk; one in sight stays where it is,
     /// and a second opens. So the room it takes is what `offer` showed, whatever is open already.
     pub(crate) fn open_at(
         &mut self,
-        program: &'static str,
+        content: impl Into<Content>,
         opened_for: Option<String>,
         landing: Landing,
     ) -> u64 {
         self.settle_on_what_is_seen();
-        let shows = |pane: &Pane| match &opened_for {
-            Some(item) => pane.holds(program, item),
-            None => Seat::Root.takes(pane, program),
+        let content = content.into();
+        let shows = |pane: &Pane| match opened_for.as_deref() {
+            Some(item) => (pane.content == content) & (pane.item() == Some(item)),
+            None => Seat::Root.takes(pane, content),
         };
         let at = landing.at.and_then(|at| self.index_of(at));
         let onto_itself = at.filter(|&at| landing.side.is_none() & shows(&self.panes[at]));
@@ -696,7 +752,7 @@ impl Layout {
         let Some(covered) = covered else {
             let pane = Pane {
                 opened_for,
-                ..Pane::new(program)
+                ..Pane::new(content)
             };
             return self.land_new(pane, landing);
         };
@@ -784,7 +840,7 @@ impl Layout {
         }
         self.give_keys(instance);
         if nothing_beside {
-            self.insert(Pane::new(EMPTY), self.focused + 1);
+            self.insert(Pane::new(Content::Empty), self.focused + 1);
         }
         self.split.at_the_edge(side, held);
         if !self.all_fits() {

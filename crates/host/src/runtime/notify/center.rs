@@ -538,9 +538,11 @@ impl Center {
             return;
         };
         log.until.remove(tag);
-        let rung = log
-            .rows
-            .first(|entry| entry.rings && format!("{}/{}", entry.program, entry.tag) == tag);
+        let rung = tag.match_indices('/').find_map(|(at, _)| {
+            let (program, under) = (&tag[..at], &tag[at + 1..]);
+            let rings = |entry: &&Arc<Entry>| entry.rings && entry.program == program;
+            log.rows.under_tag(under).find(rings).map(|entry| entry.id)
+        });
         let declined = rung.and_then(|id| {
             log.rows.change(id, |rung| {
                 rung.rings = false;

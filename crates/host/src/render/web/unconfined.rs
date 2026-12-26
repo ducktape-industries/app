@@ -9,6 +9,10 @@ pub(super) fn beside(page: Entity<ducktape_web::Page>, cx: &App) -> AnyElement {
     }
     let read = |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut App| {
         ducktape_web::read_unconfined();
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "every open page reads whether it was read"
+        )]
         cx.refresh_windows();
     };
     div()

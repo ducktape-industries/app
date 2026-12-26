@@ -6,9 +6,9 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 use abi::Refusal;
-use ducktape_founding::Unanswered;
 use ducktape_locale::Phrase;
 use futures::StreamExt as _;
+use noded_client::programs::Unanswered;
 use noded_client::wire::{Network, PeerStatus};
 use noded_client::{Client, SignError, Signer};
 use serde_json::Value;
