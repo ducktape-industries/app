@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# The mirror's download page: `download-page.py <staged> <key>=<file>` writes `index.html` in <staged>, in the publisher's site's look, listing the app's stable and development channel files (each platform's archive, and its installer where one is signed) and the node's release and development release.json by the urls each names.
+# The mirror's download page: `download-page.py <staged> <key>=<file>` writes `index.html` in <staged>, in the publisher's site's look, listing the app's stable and development channel files (each platform's archive, and its installer where one is signed) and the node's release.json, by the urls each names.
 # <key> is the document the calling mirror is about to publish, read from <file>; the others are read from the mirror, each left out while one of its links doesn't answer.
 import html
 import json
@@ -19,7 +19,6 @@ DOCUMENTS = {
     "app/stable.json": ("app", "app-stable", "Stable"),
     "app/development.json": ("app", "app-development", "Development"),
     "ducktape/release.json": ("node", "node-release", "Release"),
-    "ducktape/development/release.json": ("node", "node-development", "Development"),
 }
 GROUPS = {
     "app": ("The app", 'For Mac and Linux. Once installed it keeps itself up to date on the channel you pick in Settings › Updates. '
@@ -169,7 +168,7 @@ PAGE = """<!doctype html>
 <main>
 <p class="eyebrow">{mirror}</p>
 <h1>All builds</h1>
-<p class="lede">The newest build on each channel. Stable is the release, built once at each stable cut of main; development is built as changes land.</p>
+<p class="lede">The newest build on each channel. Stable is the release, built once at each stable cut of main; development, which the app alone has, is built as changes land.</p>
 {groups}
 </main>
 <footer><span>Each link is the one its signed file names.</span><a href="{site}/">{host}</a></footer>

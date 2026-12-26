@@ -64,10 +64,9 @@ impl Verb {
     }
 }
 
-/// The folder this build's channel publishes the node release in, and the platform it takes its binary for.
+/// The node release as an app that was itself released takes it, for this computer's platform.
 struct Released {
     platform: &'static str,
-    folder: &'static str,
 }
 
 /// A node release: the signed file it is published as, and the `ducktape` that file names for this computer.
@@ -76,8 +75,8 @@ struct Published {
     binary: NodeBinary,
 }
 
-static RELEASED: Option<Released> = match (PLATFORM, option_env!("DUCKTAPE_NODE_RELEASE")) {
-    (Some(platform), Some(folder)) => Some(Released { platform, folder }),
+static RELEASED: Option<Released> = match PLATFORM {
+    Some(platform) if crate::update::PUBLISHED => Some(Released { platform }),
     _ => None,
 };
 
@@ -138,10 +137,10 @@ impl LocalNode for Released {
         workspace: PathBuf,
         fetching: Fetched,
     ) -> rt::Fut<'static, Result<Release, Phrase>> {
-        let (platform, folder) = (self.platform, self.folder);
+        let platform = self.platform;
         Box::pin(async move {
             let client = reqwest::Client::new();
-            let published = published(&client, folder, platform).await?;
+            let published = published(&client, platform).await?;
             let held = own_sha256(&workspace).await?;
             let is_the_release = held == Some(published.binary.sha256);
             if is_the_release {
@@ -155,7 +154,7 @@ impl LocalNode for Released {
     }
 
     fn give_each_its_own(&self) -> rt::Fut<'static, Result<Vec<PathBuf>, Phrase>> {
-        let (platform, folder) = (self.platform, self.folder);
+        let platform = self.platform;
         Box::pin(async move {
             let without: Vec<PathBuf> = workspaces()?
                 .into_iter()
@@ -165,7 +164,7 @@ impl LocalNode for Released {
                 return Ok(without);
             }
             let client = reqwest::Client::new();
-            let published = published(&client, folder, platform).await?;
+            let published = published(&client, platform).await?;
             let unheard: Fetched = std::sync::Arc::new(|_| {});
             let binary = checked(&client, &published.binary, &unheard).await?;
             for workspace in &without {
@@ -180,10 +179,10 @@ impl LocalNode for Released {
         workspace: PathBuf,
         fetching: Fetched,
     ) -> rt::Fut<'static, Result<Release, Phrase>> {
-        let (platform, folder) = (self.platform, self.folder);
+        let platform = self.platform;
         Box::pin(async move {
             let client = reqwest::Client::new();
-            let published = published(&client, folder, platform).await?;
+            let published = published(&client, platform).await?;
             let held = own_sha256(&workspace).await?;
             let kept = kept_release(&workspace, platform).await?;
             match newer(held, kept.as_ref(), &published.binary) {
@@ -496,12 +495,8 @@ fn kept(held: Held) -> Kept {
     }
 }
 
-async fn published(
-    client: &reqwest::Client,
-    folder: &str,
-    platform: &str,
-) -> Result<Published, Phrase> {
-    let at = format!("{folder}/{SIGNED_RELEASE}");
+async fn published(client: &reqwest::Client, platform: &str) -> Result<Published, Phrase> {
+    let at = format!("{}/{SIGNED_RELEASE}", publisher::NODE_RELEASE);
     let file = fetched(client, &at).await?;
     let binary = named_in(&file, platform).map_err(|refusal| {
         phrase(
@@ -818,7 +813,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn each_release_builds_installs_and_checks_its_own_channels_node() {
+    fn each_channels_app_is_built_to_found_networks_here_and_published_on_its_channel() {
         let releases = [
             (
                 "stable",
@@ -837,6 +832,17 @@ mod tests {
             let publish = job(&jobs, "publish");
             assert_eq!(publish["env"]["CHANNEL"].as_str(), Some(channel));
         }
+    }
+
+    #[test]
+    fn the_node_is_taken_from_the_one_folder_the_mirror_publishes_it_in() {
+        let mirror = include_str!("../../ops/signer/ducktape-mirror.sh");
+        let folders: Vec<_> = mirror
+            .lines()
+            .filter_map(|line| line.trim_start().split_once("folder=")?.1.split(' ').next())
+            .collect();
+        let taken_from = publisher::NODE_RELEASE.rsplit('/').next().unwrap();
+        assert_eq!(folders, [taken_from]);
     }
 
     fn jobs_of(workflow: &str) -> Vec<toml::Value> {

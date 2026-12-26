@@ -32,7 +32,8 @@ use ducktape_updater::{Phase, Sha, state};
 const TARGET: &str = "ducktape::update";
 const APP_EXE: &str = "ducktape-app";
 const BUNDLE: &str = "Ducktape.app";
-const PUBLISHED: bool = option_env!("DUCKTAPE_NODE_RELEASE").is_some();
+/// Whether a release workflow built this app, for whichever channel.
+pub(crate) const PUBLISHED: bool = option_env!("DUCKTAPE_CHANNEL").is_some();
 const PARTIAL_SUFFIX: &str = ".partial";
 const RELEASES: &str = match cfg!(target_os = "macos") {
     true => "releases.noindex",

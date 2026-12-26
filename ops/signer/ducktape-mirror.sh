@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# The signer's ducktape-mirror tool: `ducktape-mirror.sh <inputs> <out>` uploads a ducktape release to the R2 mirror under ducktape/ or ducktape/development/ for CHANNEL: what core's release-ducktape workflows build (the programs pack, and the web pack with each node, halo and ducktape-found binary and its .sha256), the download page (download-page.py), release.signed.json (release.json's text under the release key, which nodes and foundings take a release from) and release.json last.
-# The pack advances with what it was made from, the programs, the anchors and, when core's release.json names one, the page's app; the binaries advance with core and app. The web archive goes with the half that names it: the pack that holds its page, or else the binaries, built to fetch it. Stable advances both together; development may leave the pack or the binaries as they are. Read the current release from the bucket and the R2 credentials from the keychain (README.md).
+# The signer's ducktape-mirror tool: `ducktape-mirror.sh <inputs> <out>` uploads a ducktape release to the R2 mirror under ducktape/: what core's release-ducktape-stable workflow builds (the programs pack, and the web pack with each node, halo and ducktape-found binary and its .sha256), the download page (download-page.py), release.signed.json (release.json's text under the release key, which nodes and foundings take a release from) and release.json last.
+# The pack advances with what it was made from, the programs, the anchors and, when core's release.json names one, the page's app; the binaries advance with core and app. The web archive goes with the half that names it: the pack that holds its page, or else the binaries, built to fetch it. Each part goes forward or stays: a release older in any of them is not mirrored, nor in part. Read the current release from the bucket and the R2 credentials from the keychain (README.md).
 ((BASH_VERSINFO[0] >= 5)) || { echo "ducktape-mirror: runs under bash 5 or later, as its tests do; this is bash $BASH_VERSION (ops/signer/README.md, Installing)" >&2; exit 1; }
 set -euo pipefail
 inputs=${1:?the inputs folder the signer hands over}
 out=${2:?the folder the signer keeps}
 case "${SIGNER_ENV_CHANNEL:-}" in
-  "" | stable) folder=ducktape ;;
-  development) folder=ducktape/development ;;
+  "" | stable) ;;
   *) echo "ducktape-mirror: no node release is published on channel $SIGNER_ENV_CHANNEL" >&2; exit 1 ;;
 esac
+folder=ducktape
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 source "$here/r2.sh"
 mirror=$DOWNLOADS/$folder
@@ -112,24 +112,23 @@ def advance(source, stamp):
         sys.exit(f"ducktape-mirror: different {source} commits share {stamp} {date}: not mirrored")
     return 1 if date > previous else -1
 
-stable = folder == "ducktape"
 made_from = {"programs": "programs_time", "anchors": "anchors_time"}
 if "page" in record:
     made_from["page"] = "page_time"
 pack = [advance(source, stamp) for source, stamp in made_from.items()]
 node = [advance("commit", "time"), advance("app", "app_time")]
-if stable and min(pack + node) < 0:
+if min(pack + node) < 0:
     if max(pack + node) > 0:
-        sys.exit("ducktape-mirror: stable cannot advance one input while rolling back another")
+        sys.exit("ducktape-mirror: a release cannot advance one input while rolling back another")
     sys.exit(0)
 merged = dict(held)
 order = []
-if min(pack) >= 0 and max(pack) > 0:
+if max(pack) > 0:
     for key in ("page", "page_time"):
         merged.pop(key, None)
     merged.update({key: record[key] for key in ("pack", *made_from, *made_from.values())})
     order += handed["pack"]
-if min(node) >= 0 and max(node) > 0:
+if max(node) > 0:
     merged.pop("source", None)
     merged.update({key: record[key] for key in ("commit", "time", "app", "app_time")})
     merged.update(handed["listed"])

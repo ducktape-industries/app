@@ -20,17 +20,6 @@ fn main() {
         }
     }
 
-    println!("cargo:rerun-if-env-changed=DUCKTAPE_CHANNEL");
-    if let Ok(channel) = std::env::var("DUCKTAPE_CHANNEL") {
-        match node_release(checkout, &channel) {
-            Ok(release) => println!("cargo:rustc-env=DUCKTAPE_NODE_RELEASE={release}"),
-            Err(said) => {
-                println!("cargo:warning=DUCKTAPE_CHANNEL={channel}: {said}");
-                std::process::exit(1);
-            }
-        }
-    }
-
     if let Some(build) = commit_with_worktree_digest(checkout) {
         println!("cargo:rustc-env=DUCKTAPE_APP_BUILD={build}");
     }
@@ -57,19 +46,6 @@ fn main() {
             "cargo:rustc-link-arg-bins=-Wl,-sectcreate,__TEXT,__info_plist,{}",
             plist.display()
         );
-    }
-}
-
-fn node_release(checkout: &Path, channel: &str) -> Result<String, String> {
-    let top = git_stdout(checkout, &["rev-parse", "--show-toplevel"]).ok_or("no git checkout")?;
-    let script = Path::new(&top).join("ops/node-release.sh");
-    println!("cargo:rerun-if-changed={}", script.display());
-    println!("cargo:rerun-if-changed={top}/publisher.env");
-    let named = Command::new("sh").arg(&script).arg(channel).output();
-    let named = named.map_err(|error| format!("{}: {error}", script.display()))?;
-    match named.status.success() {
-        true => Ok(String::from_utf8_lossy(&named.stdout).trim().to_owned()),
-        false => Err(String::from_utf8_lossy(&named.stderr).trim().to_owned()),
     }
 }
 

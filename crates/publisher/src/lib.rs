@@ -2,6 +2,8 @@
 
 /// Each channel's manifest and the archives it names.
 pub const APP_RELEASES: &str = concat!(env!("PUBLISHER_DOWNLOADS"), "/app/");
+/// The one ducktape node release, core's stable, which an app of either channel founds a network with.
+pub const NODE_RELEASE: &str = concat!(env!("PUBLISHER_DOWNLOADS"), "/ducktape");
 /// The ed25519 key releases are signed by, in hex.
 pub const RELEASE_KEY: &str = env!("PUBLISHER_RELEASE_KEY");
 /// The page passkeys are made and used on: its host is the RP ID each is scoped to for good.
