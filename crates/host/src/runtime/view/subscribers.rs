@@ -18,6 +18,7 @@ pub enum Topic {
     Return,
     Framing,
     Items,
+    Spotlight,
 }
 
 /// Each topic's subscription ids, in the order they asked.

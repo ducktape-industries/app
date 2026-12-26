@@ -1,0 +1,170 @@
+//! What Enter runs in Search, over the app's own view.
+use super::{Enter, OverlayLayer, ROW, shows};
+use crate::shell::entities::{Entities, Overlay, SessionState, Spot};
+use crate::shell::layers::WindowRoot;
+use crate::shell::layers::tests::{open_now, show};
+use crate::shell::panes_tests::{console, settle};
+use crate::shell::screens_tests::told::{told, word};
+use gpui_kit::{Bounds, Entity, TestAppContext, VisualTestContext, accesskit, point, px, size};
+
+fn searching(cx: &mut TestAppContext) -> (Entities, Entity<WindowRoot>, VisualTestContext) {
+    let (app, _, root, mut native) = console(cx);
+    show(&root, Some(Overlay::Spotlight), &mut native);
+    settle(&mut native);
+    (app, root, native)
+}
+
+fn layer(root: &Entity<WindowRoot>, native: &VisualTestContext) -> Entity<OverlayLayer> {
+    root.read_with(native, |root, _| {
+        root.overlay_layer.clone().expect("its dialogs")
+    })
+}
+
+#[gpui_kit::test]
+fn enter_runs_the_first_row_of_what_was_typed_and_never_one_of_the_list_before_it(
+    cx: &mut TestAppContext,
+) {
+    let (app, root, mut native) = searching(cx);
+    let layer = layer(&root, &native);
+    let before = native.update(|_, cx| layer.read(cx).rows(cx));
+    assert_ne!(before[0].spot, Spot::Settings);
+    layer.update(&mut native, |layer, cx| {
+        let typed = "ducktape settings".to_owned();
+        (layer.spotlight).update(cx, |spotlight, cx| spotlight.set_query(typed, cx));
+        layer.enter(false, cx);
+        assert!(!layer.lists_what_enter_waits_for(cx), "not laid out yet");
+    });
+    settle(&mut native);
+    let ran = app.prefs.read_with(&native, |prefs, _| {
+        let ran = prefs.get().spotlight_recent.rows.first();
+        ran.map(|row| row.key.clone())
+    });
+    assert_eq!(ran, Some(Spot::Settings.key()));
+}
+
+#[gpui_kit::test]
+fn typing_on_after_enter_lets_what_it_waited_for_go(cx: &mut TestAppContext) {
+    let (_, root, mut native) = searching(cx);
+    let layer = layer(&root, &native);
+    layer.update(&mut native, |layer, _| {
+        layer.enters = Some(Enter {
+            text: "ducktape".into(),
+            another: false,
+        });
+    });
+    native.simulate_input("ducktape");
+    settle(&mut native);
+    let open = open_now(&root, &mut native);
+    assert_eq!(open, Some(Overlay::Spotlight), "a row ran by itself");
+}
+
+#[gpui_kit::test]
+fn the_picked_row_stays_picked_as_more_is_found(cx: &mut TestAppContext) {
+    const LATE: &str = "spotlight-late-view";
+    let (app, _, root, mut native) = console(cx);
+    let on_a_network = SessionState {
+        connected: true,
+        chain: "spotlight-late".into(),
+        ..SessionState::default()
+    };
+    (app.session).update(&mut native, |session, cx| session.seed(on_a_network, cx));
+    show(&root, Some(Overlay::Spotlight), &mut native);
+    settle(&mut native);
+    native.simulate_input("a");
+    native.simulate_keystrokes("down");
+    settle(&mut native);
+    let layer = layer(&root, &native);
+    let picked = |native: &VisualTestContext| {
+        layer.read_with(native, |layer, cx| {
+            let laid = layer.spotlight_view.read(cx).laid().expect("a list");
+            let picked = laid.picked(layer.spotlight.read(cx).get().pick);
+            let number = picked.expect("a row");
+            let row = laid.row(number).expect("its row");
+            (laid.at(number), row.spot.clone(), laid.order.len())
+        })
+    };
+    let (at, before, listed) = picked(&native);
+    assert_eq!(at, Some(1));
+    crate::runtime::seat_compiled_for_test(&app.net.network, LATE, "a late view", "");
+    let roster = crate::runtime::Roster::listing(&[LATE]);
+    (app.rail).update(&mut native, |rail, cx| rail.read_off(roster, cx));
+    settle(&mut native);
+    let (at, after, more) = picked(&native);
+    assert_eq!(more, listed + 1, "the app that came is listed");
+    assert_eq!(
+        (at, after),
+        (Some(2), before),
+        "it stands above the picked row"
+    );
+}
+
+#[gpui_kit::test]
+fn a_screen_reader_is_told_every_row_in_its_order_and_runs_one(cx: &mut TestAppContext) {
+    let (app, _, root, mut native) = console(cx);
+    let on_a_network = SessionState {
+        connected: true,
+        chain: "spotlight-told".into(),
+        ..SessionState::default()
+    };
+    (app.session).update(&mut native, |session, cx| session.seed(on_a_network, cx));
+    let programs: Vec<_> = (10..40)
+        .map(|nth| format!("spotlight-told-{nth}"))
+        .collect();
+    let programs: Vec<_> = programs.iter().map(String::as_str).collect();
+    let roster = crate::runtime::Roster::listing(&programs);
+    (app.rail).update(&mut native, |rail, cx| rail.read_off(roster, cx));
+    show(&root, Some(Overlay::Spotlight), &mut native);
+    settle(&mut native);
+    native.simulate_keystrokes("down");
+    settle(&mut native);
+    let layer = layer(&root, &native);
+    let nodes = told(&mut native);
+    let rows = nodes
+        .iter()
+        .filter(|node| word(node, "role") == "ListBoxOption");
+    let rows: Vec<_> = rows.map(|row| word(row, "name").to_owned()).collect();
+    layer.read_with(&native, |layer, cx| {
+        let laid = layer.spotlight_view.read(cx).laid().expect("a list");
+        let in_sight = f32::from(layer.spotlight_rows.bounds().size.height) / ROW;
+        assert!(laid.order.len() as f32 > in_sight, "some are out of sight");
+        let title = |row: &u64| laid.row(*row).expect("its row").title.to_string();
+        assert_eq!(rows, laid.order.iter().map(title).collect::<Vec<_>>());
+        let places = laid.places.borrow();
+        assert!(laid.order.iter().all(|row| places.contains_key(row)));
+    });
+    let settings = native.update(|window, _| {
+        let tree = window.sent_a11y_tree().expect("a tree");
+        let is_settings = |node: &accesskit::Node| node.label() == Some("Ducktape settings");
+        let mut nodes = tree.nodes.iter();
+        let found = nodes
+            .find(|(_, node)| (node.role() == accesskit::Role::ListBoxOption) & is_settings(node));
+        found.map(|(id, _)| *id).expect("its row")
+    });
+    native.update(|window, cx| {
+        let press = accesskit::ActionRequest {
+            action: accesskit::Action::Click,
+            target_tree: accesskit::TreeId::ROOT,
+            target_node: settings,
+            data: None,
+        };
+        window.simulate_a11y_action(press, cx);
+    });
+    settle(&mut native);
+    let open = open_now(&root, &mut native);
+    assert_ne!(open, Some(Overlay::Spotlight), "the row did not run");
+}
+
+#[test]
+fn enter_runs_no_row_the_view_squeezed_or_put_where_nobody_sees_it() {
+    let place = |left: f32, top: f32, wide: f32| {
+        Bounds::new(point(px(left), px(top)), size(px(wide), px(ROW)))
+    };
+    let shows = |place| shows(place, size(px(596.), px(380.)), px(900.));
+    assert!(shows(place(0., 0., 596.)));
+    assert!(shows(place(0., 860., 596.)), "a scroll away");
+    assert!(!shows(place(0., 0., 40.)), "too narrow to say what it is");
+    assert!(!shows(place(500., 0., 596.)), "most of it past the edge");
+    assert!(!shows(place(-500., 0., 596.)));
+    assert!(!shows(place(0., -40., 596.)), "above the first line");
+    assert!(!shows(place(0., 900., 596.)), "below the last");
+}

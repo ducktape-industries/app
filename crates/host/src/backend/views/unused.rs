@@ -15,7 +15,7 @@ const PREPARED: &str = "prepared";
 const SECTIONS: &str = "sections";
 const MODULES: &str = "modules";
 
-/// What each network held open lists, and the sha256 of each module the app itself carries.
+/// What each network held open lists, and the sha256 of each module and view this device hands over itself.
 pub struct InUse {
     pub open: Vec<(Arc<Components>, Vec<BlobId>)>,
     pub app: Vec<[u8; 32]>,

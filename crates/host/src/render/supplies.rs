@@ -25,6 +25,7 @@ pub(super) struct Supplies {
     /// it. `None` before a seat tells it: the window's.
     pub(super) body: Option<Size<Pixels>>,
     pub(super) text_size: Option<crate::session::TextSize>,
+    pub(super) spotlight_rows: Option<spotlight::SpotlightRows>,
 }
 
 impl ViewTree {

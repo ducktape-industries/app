@@ -633,6 +633,10 @@ pub(super) fn answer(
         (Capability::Host, "reads_owed") => reads::owed(view, id, payload),
         (Capability::Host, "reads_taken") => reads::taken(view, id, payload),
         (Capability::Host, "reads_told") => reads::tell(view, id, payload),
+        (Capability::Spotlight, "found") => match wire::decode_asked::<()>(payload) {
+            Ok(()) => view.follow_spotlight(id),
+            Err(error) => view.refuse(id, refusal::MALFORMED_REQUEST, error),
+        },
         (Capability::Slot, _) if !slot::seated(view) => return false,
         (Capability::Slot, "windows") => slot::follow_windows(view, id),
         (Capability::Slot, "rail") => slot::follow_rail(view, id),

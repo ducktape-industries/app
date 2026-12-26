@@ -38,6 +38,7 @@ pub mod recovery;
 pub mod search;
 mod session;
 mod spotlight_recent;
+pub mod spotlight_view;
 pub mod upgrade;
 pub mod views;
 
@@ -76,7 +77,9 @@ pub fn holds_access(_: &str) -> bool {
 pub fn device_invite(_: &str) -> Option<(Vec<u8>, String)> {
     None
 }
-pub use choices::{Chosen, language_of, load_choices, look_of, put, save_choice};
+pub use choices::{
+    Chosen, SpotlightFrom, language_of, load_choices, look_of, put, save_choice, spotlight_of,
+};
 pub use door::{HeardDoor, note_door};
 #[cfg(any(test, feature = "test-support"))]
 pub use networks::records_of;

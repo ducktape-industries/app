@@ -469,6 +469,7 @@ impl View {
         let key = self.perf_key();
         let level = super::level(&self.listing.wire);
         let mut events = std::mem::take(&mut self.pending);
+        self.laying.tick_begins();
         events.retain(|event| event.level() <= level);
         if self.drawn != self.drawn_sent && level >= wire::DRAWN_LEVEL {
             self.drawn_sent = self.drawn;
@@ -505,6 +506,7 @@ impl View {
         use crate::perf;
         let key = self.perf_key();
         self.tick_ended();
+        self.laying.tick_landed();
         let answer = match landed {
             Landed::Frame(frame) => Ok(frame),
             Landed::Fault(fault) => {
@@ -536,6 +538,14 @@ impl View {
                         "the view places a {name} piece, and its manifest does not declare `{name}`"
                     ))
                 }
+                None => Ok(shaped),
+            }
+        });
+        let outcome = outcome.and_then(|shaped| {
+            match super::spotlight::beyond(&shaped.0, &self.listing.capabilities) {
+                Some(piece) => Err(format!(
+                    "the view places {piece}, which one that lays out Spotlight may not"
+                )),
                 None => Ok(shaped),
             }
         });

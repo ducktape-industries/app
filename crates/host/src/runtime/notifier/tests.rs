@@ -113,7 +113,7 @@ fn notifier_asking(name: &str, capabilities: &str, requests: Vec<wire::Request>)
 
 /// A program's code blob carrying `view` as its view section, as a
 /// founding packs it: a core module of custom sections.
-pub(super) fn blob_carrying(view: &[u8]) -> Vec<u8> {
+pub(in crate::runtime) fn blob_carrying(view: &[u8]) -> Vec<u8> {
     fn leb(out: &mut Vec<u8>, mut value: usize) {
         loop {
             let byte = (value & 0x7f) as u8;

@@ -24,7 +24,7 @@
 mod components;
 mod kept;
 mod unused;
-pub use components::{Component, Components, Lifted};
+pub use components::{Component, Components, Lifted, Read};
 pub use kept::Kept;
 pub use unused::InUse;
 

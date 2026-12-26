@@ -194,7 +194,10 @@ impl Mounted {
             .as_ref()
             .and_then(|code| code.blob.as_ref())
             .map(code_digest);
-        let a_newer_code_failed = asked_for.is_some() && asked_for != drawn;
+        let a_newer_code_failed = match asked_for {
+            Some(_) => asked_for != drawn,
+            None => failed_on.is_some_and(|hash| !view.runs(&hash)),
+        };
         if a_newer_code_failed {
             self.outdated = Some(failure);
         }
@@ -740,9 +743,9 @@ pub(super) fn mounted(
         locked.list_unread(failure);
     }
     let first = locked.generation == 0;
-    let overridden = view_override(program).is_some();
-    let roster_answered = listing.read() || overridden;
-    let asked = snapshot.client.is_some() && listing.read() || overridden;
+    let here = code_is_here(network, program);
+    let roster_answered = listing.read() || here;
+    let asked = snapshot.client.is_some() && listing.read() || here;
     let ready_to_load = matches!(locked.slot, Slot::Compiled(_) | Slot::Faced);
     let components = snapshot.components.clone();
     let reading = !first
@@ -774,6 +777,23 @@ pub(super) fn mounted(
     seat
 }
 
+/// Whether `program`'s code is this device's own to hand over, asked of no node.
+fn code_is_here(network: &Network, program: &str) -> bool {
+    network.given(program).is_some() || view_override(program).is_some()
+}
+
+/// `code` is what `program` runs on `network` from now on, handed over by this device: a seat that
+/// draws other code of it takes this in its place, as it does what a network deploys.
+fn give(
+    network: &Arc<Network>,
+    program: &'static str,
+    instance: u64,
+    code: crate::backend::blobs::Blob,
+) {
+    network.give(program, code);
+    retry(network, program, instance);
+}
+
 /// Try again, as a failed or stopped tab offers it: the seat's view is asked for
 /// again now, under a new generation, past any hold-off a block's retries
 /// left. A failure goes back to loading, and a stopped view gives up its
@@ -797,7 +817,7 @@ pub fn retry(network: &Arc<Network>, program: &'static str, instance: u64) {
     drop(locked);
     drop(registry);
     rail_moved();
-    let answered = listing.read() || view_override(program).is_some();
+    let answered = listing.read() || code_is_here(network, program);
     if snapshot.client.is_some() && !answered {
         network.deployments_checked();
         return;
@@ -832,6 +852,12 @@ static LOADING: Mutex<Loaders> = Mutex::new(Loaders {
 });
 
 pub(super) fn queue(load: Load) {
+    // A test's scheduler belongs to its thread, so code handed over there loads in place.
+    #[cfg(any(test, feature = "test-support"))]
+    if (load.asked_of.on.get()).is_some_and(|on| on.given(load.program).is_some()) {
+        let (loaded, timing) = futures::executor::block_on(load.loaded(&AtomicBool::new(false)));
+        return load.settle(loaded, timing);
+    }
     let claimed = lock(&load.seat).instance != 0;
     let mut loaders = lock(&LOADING);
     match claimed {
@@ -1270,6 +1296,14 @@ impl Load {
     }
 
     async fn run(self, waits_for_code: Arc<AtomicBool>) {
+        let (loaded, timing) = self.loaded(&waits_for_code).await;
+        let _settled = rt::task::blocking(move || self.settle(loaded, timing)).await;
+    }
+
+    async fn loaded(
+        &self,
+        waits_for_code: &AtomicBool,
+    ) -> (std::thread::Result<Result<Loaded, Unloaded>>, LoadTiming) {
         use futures::FutureExt as _;
         use std::panic::AssertUnwindSafe;
         let mut timing = LoadTiming::default();
@@ -1280,10 +1314,10 @@ impl Load {
             self.generation,
             &self.seat,
             &mut timing,
-            &waits_for_code,
+            waits_for_code,
         );
         let loaded = AssertUnwindSafe(loading).catch_unwind().await;
-        let _settled = rt::task::blocking(move || self.settle(loaded, timing)).await;
+        (loaded, timing)
     }
 
     pub(super) fn land(

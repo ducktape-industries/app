@@ -242,6 +242,7 @@ fn what_a_pointer_presses_is_as_large_as_a_pointer_needs(cx: &mut TestAppContext
     for page in [
         SettingsPage::Appearance,
         SettingsPage::Notifications,
+        SettingsPage::Spotlight,
         SettingsPage::Networks,
         SettingsPage::Devices,
         SettingsPage::About,

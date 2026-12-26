@@ -1,5 +1,6 @@
 //! Spotlight's rows and the running of one: the one list of what a person can find and run,
-//! and the one way a row runs, which Spotlight and the app gateway both use.
+//! and the one way a row runs, which Spotlight and the app gateway both use. The gateway's list is
+//! the app's own: which view lays Spotlight out never moves it.
 use ducktape_host::locale::{Phrase, Words, phrase};
 use gpui_kit::{App, AsyncApp, Entity};
 
@@ -13,7 +14,7 @@ use ducktape_host::session::NetworkAction;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn rows(app: &Entities, query: &str, cx: &App) -> Vec<super::SpotRow> {
     let can_keep_above = crate::shell::windows::can_keep_above(cx);
-    let (offered, chain_in_front) = ducktape_host::session::read_once(
+    let offered = ducktape_host::session::read_once(
         |reads| {
             let windows = reads.read(&app.windows);
             let console = windows.console().and_then(|key| windows.own(key));
@@ -24,14 +25,11 @@ pub(crate) fn rows(app: &Entities, query: &str, cx: &App) -> Vec<super::SpotRow>
             let nets = super::overlay_drawn::spot_networks(windows, &held, known, prefs, reads);
             let t = ducktape_host::locale::read(reads);
             let keeps_above = windows.spotlight_host(None).filter(|_| can_keep_above);
-            let offered =
-                super::overlay_drawn::offered_on(&nets, windows, prefs, keeps_above, desk, t);
-            (offered, windows.chain_in_front(reads))
+            super::overlay_drawn::offered_on(&nets, windows, prefs, keeps_above, desk, t)
         },
         cx,
     );
-    let recent = &app.prefs.read(cx).get().spotlight_recent;
-    super::spotlight::found_for(query, offered, recent, &chain_in_front)
+    super::spotlight::best_first(query, offered)
 }
 
 #[cfg(not(target_arch = "wasm32"))]

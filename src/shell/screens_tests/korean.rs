@@ -6,10 +6,32 @@ use super::*;
 use ducktape_host::backend::{KeySeat, Retype};
 use ducktape_host::session::Linking;
 
-const AS_IS: [&str; 24] = [
-    "Ducktape", "testkit", "far", "ada", "http", "https", "English", "canoe", "pond", "forest",
-    "ABCD", "EFGH", "Ctrl", "Alt", "Shift", "Enter", "Tab", "Esc", "MiB", "KiB", "wasm", "halo",
-    "stable", "dev",
+const AS_IS: [&str; 25] = [
+    "Ducktape",
+    "testkit",
+    "far",
+    "ada",
+    "http",
+    "https",
+    "English",
+    "canoe",
+    "pond",
+    "forest",
+    "ABCD",
+    "EFGH",
+    "Ctrl",
+    "Alt",
+    "Shift",
+    "Enter",
+    "Tab",
+    "Esc",
+    "MiB",
+    "KiB",
+    "wasm",
+    "halo",
+    "stable",
+    "dev",
+    "Spotlight",
 ];
 const CREDIT: &str = "OpenH264 Video Codec provided by Cisco Systems, Inc.";
 const MANUAL: &str = "The Ducktape app on this computer serves a local gateway: ";
@@ -109,6 +131,7 @@ fn the_desk_and_what_opens_over_it_speak_korean(cx: &mut TestAppContext) {
         Some(Overlay::Menu(Popover::NetworkTile(0))),
         Some(Overlay::Settings(SettingsPage::Appearance)),
         Some(Overlay::Settings(SettingsPage::Notifications)),
+        Some(Overlay::Settings(SettingsPage::Spotlight)),
         Some(Overlay::Settings(SettingsPage::Networks)),
         Some(Overlay::Settings(SettingsPage::Updates)),
         Some(Overlay::Settings(SettingsPage::Sessions)),

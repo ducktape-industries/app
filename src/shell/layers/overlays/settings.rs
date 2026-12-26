@@ -20,6 +20,7 @@ use std::rc::Rc;
 mod halo;
 mod networks;
 mod node;
+mod spotlight;
 mod text_size;
 
 type Pick = Rc<dyn Fn(&mut App)>;
@@ -145,6 +146,7 @@ impl OverlayLayer {
         let rows = match shown {
             SettingsPage::Appearance => self.appearance_page(&ink, window, cx),
             SettingsPage::Notifications => self.notifications_page(&ink, cx),
+            SettingsPage::Spotlight => self.spotlight_page(&ink, cx),
             SettingsPage::Networks => self.networks_page(&ink, cx),
             #[cfg(not(target_arch = "wasm32"))]
             SettingsPage::Updates => self.updates_page(&ink, cx),
@@ -155,6 +157,7 @@ impl OverlayLayer {
             SettingsPage::Devices => self.devices_page(&ink, cx),
             SettingsPage::About => self.about_page(&ink, cx),
         };
+        let asks = self.asks_to_use(&ink, cx);
         let page = &mut self.settings_rows;
         while page.rows.len() < rows.len() {
             page.rows.push(cx.focus_handle().tab_stop(false));
@@ -241,6 +244,7 @@ impl OverlayLayer {
         };
         let body = div()
             .id("settings-body")
+            .relative()
             .flex_1()
             .min_h_0()
             .flex()
@@ -267,7 +271,8 @@ impl OverlayLayer {
                 .px(px(sides))
                 .py(px(ends))
                 .children(rows),
-            );
+            )
+            .children(asks);
         if self.alone {
             return div()
                 .id("settings-window")
@@ -1514,6 +1519,11 @@ fn pages(t: Tongue, lists_devices: bool) -> Vec<(gpui_kit::SharedString, Words, 
             "settings/notifications".into(),
             t.says("Notifications", "알림"),
             SettingsPage::Notifications,
+        ),
+        (
+            "settings/spotlight".into(),
+            t.says("Spotlight", "Spotlight"),
+            SettingsPage::Spotlight,
         ),
     ];
     #[cfg(not(target_arch = "wasm32"))]

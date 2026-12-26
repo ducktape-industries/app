@@ -86,7 +86,8 @@ fn draws(node: NodeKind) -> bool {
         | NodeKind::Sheet
         | NodeKind::Anchored
         | NodeKind::Artifact
-        | NodeKind::Embed => cfg!(feature = "ui"),
+        | NodeKind::Embed
+        | NodeKind::SpotlightRow => cfg!(feature = "ui"),
     }
 }
 

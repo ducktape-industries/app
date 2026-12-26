@@ -115,6 +115,7 @@ fn page_name(page: SettingsPage) -> &'static str {
     match page {
         SettingsPage::Appearance => "appearance",
         SettingsPage::Notifications => "notifications",
+        SettingsPage::Spotlight => "spotlight",
         SettingsPage::Devices => "devices",
         SettingsPage::Networks => "networks",
         SettingsPage::Updates => "updates",
@@ -128,6 +129,7 @@ fn page_named(name: &str) -> Option<SettingsPage> {
     match name {
         "appearance" => Some(SettingsPage::Appearance),
         "notifications" => Some(SettingsPage::Notifications),
+        "spotlight" => Some(SettingsPage::Spotlight),
         "devices" => Some(SettingsPage::Devices),
         "networks" => Some(SettingsPage::Networks),
         "updates" => Some(SettingsPage::Updates),
@@ -154,6 +156,7 @@ mod tests {
             Address::Settings(None),
             Address::Settings(Some(SettingsPage::Appearance)),
             Address::Settings(Some(SettingsPage::Notifications)),
+            Address::Settings(Some(SettingsPage::Spotlight)),
             Address::Settings(Some(SettingsPage::Devices)),
             Address::Settings(Some(SettingsPage::Networks)),
             Address::Settings(Some(SettingsPage::Updates)),

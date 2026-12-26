@@ -29,6 +29,7 @@ mod sessions;
 mod sidebar_slot;
 mod slot_feed;
 mod spotlight;
+mod spotlight_view;
 mod toast_drawn;
 mod waited;
 mod windows;
@@ -54,7 +55,7 @@ pub(crate) use nets::{Nets, NetsEvent};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use overlay_drawn::UpdaterMoved;
 pub(crate) use overlay_drawn::{
-    DialogShown, DialogStates, NetworksShown, OverlayDrawn, OverlaySources,
+    DialogShown, DialogStates, NetworksShown, OverlayDrawn, OverlaySources, SpotlightList,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use overlays::act_of_key;
@@ -74,6 +75,10 @@ pub(crate) use spotlight::AskNetwork;
 pub(crate) use spotlight::{
     AgentRow, AskDrawn, Asking, Mode as SpotlightMode, Reached, SpotNetwork, Spotlight,
     SpotlightState, listed,
+};
+pub(crate) use spotlight_view::{
+    Choice as SpotlightChoice, Hindered, Laid as SpotlightLaid, Shown as SpotlightShown,
+    SpotlightView,
 };
 pub(crate) use toast_drawn::{Stands, ToastDrawn, ToastSources};
 pub(crate) use waited::{Waited, waited};

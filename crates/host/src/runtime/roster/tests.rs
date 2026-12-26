@@ -69,3 +69,27 @@ fn a_network_asked_twice_for_its_roster_reads_it_twice_and_again_when_asked_agai
     node.network.deployments_checked();
     node.wait_for_schedule_asks(3);
 }
+
+#[tokio::test]
+async fn a_listed_view_is_read_from_its_node_bare_or_out_of_its_program() {
+    use crate::runtime::notifier::tests::blob_carrying;
+    use crate::runtime::seat::tests::{FakeNode, blob_id};
+
+    let view = b"roster-tests: a view that lays Spotlight out".to_vec();
+    let program = blob_carrying(&view);
+    let held = vec![view.clone(), program.clone()];
+    let node = FakeNode::new(Vec::new(), Vec::new(), held);
+    for code in [(blob_id(&view), true), (blob_id(&program), false)] {
+        let (read, _) = node.network.view_code(code).await.unwrap().unwrap();
+        assert_eq!(&*read, &view[..]);
+    }
+    let unheld = node.network.view_code((blob_id(b"held nowhere"), true));
+    assert!(unheld.await.is_err());
+    let unconnected = Network::new()
+        .view_code((blob_id(b"asked of no node"), true))
+        .await;
+    assert!(matches!(
+        unconnected,
+        Err(crate::backend::blobs::Fetch::Unreachable(_))
+    ));
+}

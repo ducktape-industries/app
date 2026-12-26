@@ -1,6 +1,7 @@
-//! What the person chose about the app itself and finds on each of their devices: its language and its
-//! colours, each a key of `prefs.json` beside how many choices of it came before (`chosen`). The
-//! sidebar's view carries them (`slot.choices`); of two, the later stands (`Choice::is_later_than`).
+//! What the person chose about the app itself and finds on each of their devices: its language, its
+//! colours and the view that lays Spotlight out, each a key of `prefs.json` beside how many choices
+//! of it came before (`chosen`). The sidebar's view carries them (`slot.choices`); of two, the later
+//! stands (`Choice::is_later_than`).
 use serde_json::Value;
 use view_wire::methods::{Choice, Choices};
 
@@ -9,12 +10,24 @@ use crate::disk::Landing;
 
 const LANGUAGE: &str = "language";
 const LOOK: &str = "look";
+const SPOTLIGHT: &str = "spotlight";
 const CHOSEN: &str = "chosen";
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Chosen {
     Language(Option<String>),
     Look(design::Look),
+    /// A network's view, or the app's own.
+    Spotlight(Option<SpotlightFrom>),
+}
+
+/// The network a picked Spotlight is from, by its chain and by the name the person knew it by as
+/// they picked, and its program there.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SpotlightFrom {
+    pub chain: String,
+    pub network: String,
+    pub program: String,
 }
 
 impl Chosen {
@@ -29,6 +42,10 @@ impl Chosen {
                     .filter_map(|(name, key)| Some((name.as_str(), key.as_str()?)));
                 Some(Self::Look(design::Look::from_pairs(pairs)))
             }
+            (SPOTLIGHT, Value::Null) => Some(Self::Spotlight(None)),
+            (SPOTLIGHT, from) => Some(Self::Spotlight(Some(
+                serde_json::from_value(from.clone()).ok()?,
+            ))),
             _ => None,
         }
     }
@@ -46,6 +63,7 @@ impl Chosen {
                 let keys = pairs.map(|(name, key)| (name.to_owned(), serde_json::json!(key)));
                 (LOOK, Value::Object(keys.collect()))
             }
+            Self::Spotlight(from) => (SPOTLIGHT, serde_json::json!(from)),
         }
     }
 
@@ -85,7 +103,7 @@ fn kept_in(prefs: &Value, name: &str) -> Option<Choice> {
 }
 
 fn choices_in(prefs: &Value) -> Choices {
-    let names = [LANGUAGE, LOOK].into_iter();
+    let names = [LANGUAGE, LOOK, SPOTLIGHT].into_iter();
     Choices {
         choices: names.filter_map(|name| kept_in(prefs, name)).collect(),
     }
@@ -114,7 +132,7 @@ pub fn save_choice(choice: Choice) -> Landing {
 pub fn language_of(choices: &Choices) -> Option<String> {
     match Chosen::of(of(choices, LANGUAGE)?)? {
         Chosen::Language(tag) => tag,
-        Chosen::Look(_) => None,
+        _ => None,
     }
 }
 
@@ -122,6 +140,13 @@ pub fn look_of(choices: &Choices) -> design::Look {
     match of(choices, LOOK).and_then(Chosen::of) {
         Some(Chosen::Look(look)) => look,
         _ => design::Look::default(),
+    }
+}
+
+pub fn spotlight_of(choices: &Choices) -> Option<SpotlightFrom> {
+    match Chosen::of(of(choices, SPOTLIGHT)?)? {
+        Chosen::Spotlight(from) => from,
+        _ => None,
     }
 }
 
@@ -202,6 +227,21 @@ mod tests {
             ..design::Look::default()
         };
         assert_eq!(look_of(&load_choices()), read);
+    }
+
+    #[test]
+    fn a_picked_spotlight_reads_back_and_the_apps_own_is_a_choice_too() {
+        let from = SpotlightFrom {
+            chain: "picks#0".into(),
+            network: "Picks".into(),
+            program: "picks/spotlight".into(),
+        };
+        assert_eq!(spotlight_of(&load_choices()), None);
+        chooses(Chosen::Spotlight(Some(from.clone())));
+        assert_eq!(spotlight_of(&load_choices()), Some(from));
+        chooses(Chosen::Spotlight(None));
+        assert_eq!(spotlight_of(&load_choices()), None);
+        assert_eq!(numbers(), [("spotlight".to_owned(), 2)]);
     }
 
     #[test]

@@ -69,8 +69,8 @@ pub use roster::{
     Door, Link, Note, Prep, Props, RailRow, Ships, key_props, link_to, props, valid_route,
 };
 pub use roster::{
-    Guest, Network, OpenNetwork, OtherChain, ProgramList, Roster, chain_named, chain_of,
-    changes_channel, name_as_read, named, open_network, slug, visit,
+    Guest, Network, OpenNetwork, OtherChain, ProgramList, Roster, SpotlightOffer, chain_named,
+    chain_of, changes_channel, name_as_read, named, open_network, slug, visit,
 };
 pub use seat::{Back, Failure};
 #[cfg(feature = "ui")]
@@ -83,6 +83,7 @@ use seat::{
     view_override,
 };
 pub use view::Holding;
+pub use view::spotlight::{SpotlightFeed, may_lay_out};
 use view::{Redraw, Topic, View};
 
 #[cfg(test)]
@@ -222,6 +223,8 @@ pub enum Intent {
     Chosen(Vec<view_wire::methods::Choice>),
     FrameAsk(Option<u64>, String, Vec<u8>),
     FrameAnswer(u64, Vec<u8>),
+    /// The tree a view that lays out Spotlight now holds answers the thing found of this number.
+    LaidOut(u64),
     /// `slot.create`: a pane of this program to open for the numbered ask, handed back with `create::hand`.
     Create(u64, String),
     OpenLinkFrom(String, u64),
@@ -590,6 +593,25 @@ pub fn seat_grouped_for_test(network: &Network, program: &'static str, name: &st
     let listing = Listing {
         name: name.into(),
         group: Some(group.into()),
+        ..Default::default()
+    };
+    network.faces.wear_for_test(program, Some(listing));
+    seat_slot_for_test(network, program, Slot::Listed);
+}
+
+/// `program`'s seat with its manifest read: `name`, which lays Spotlight out and asks for `more`
+/// beside that.
+#[cfg(any(test, feature = "test-support"))]
+pub fn seat_spotlight_for_test(
+    network: &Network,
+    program: &'static str,
+    name: &str,
+    more: &[wire::methods::Capability],
+) {
+    let asks = std::iter::once(&wire::methods::Capability::Spotlight).chain(more);
+    let listing = Listing {
+        name: name.into(),
+        capabilities: asks.copied().collect(),
         ..Default::default()
     };
     network.faces.wear_for_test(program, Some(listing));

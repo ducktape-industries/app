@@ -244,6 +244,11 @@ pub(super) fn deferred(child: AnyElement, priority: usize, portal: &Portal) -> S
     slot(child, priority, Destination::Pane(portal.clone()))
 }
 
+/// Drawn where it is placed whatever cuts it off there: only the portal's own mask cuts it.
+pub(super) fn never_cut_off(child: AnyElement, priority: usize, portal: &Portal) -> SlotDeferred {
+    slot(child, priority, Destination::Place(portal.clone()))
+}
+
 pub(super) fn over_layer(child: AnyElement, priority: usize, portal: &Portal) -> SlotDeferred {
     slot(child, priority, Destination::Layer(portal.clone()))
 }
@@ -258,6 +263,7 @@ pub(super) fn over_tree(
 
 enum Destination {
     Pane(Portal),
+    Place(Portal),
     Layer(Portal),
     Tree(Portal, gpui_kit::EntityId),
 }
@@ -265,7 +271,10 @@ enum Destination {
 impl Destination {
     fn portal(&self) -> &Portal {
         match self {
-            Self::Pane(portal) | Self::Layer(portal) | Self::Tree(portal, _) => portal,
+            Self::Pane(portal)
+            | Self::Place(portal)
+            | Self::Layer(portal)
+            | Self::Tree(portal, _) => portal,
         }
     }
 }
@@ -345,6 +354,7 @@ impl Element for SlotDeferred {
                 }
                 (portal.clone(), Some(bounds))
             }
+            Destination::Place(portal) => (portal.clone(), Some(bounds)),
             Destination::Layer(portal) | Destination::Tree(portal, _) => (portal.clone(), None),
         };
         *self.scopes.borrow_mut() = Some(match &self.destination {

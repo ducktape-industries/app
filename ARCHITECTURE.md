@@ -15,8 +15,9 @@ is [docs/perf/](docs/perf/README.md).
 The app reaches a node, reads the programs its network runs (the roster),
 takes each program's view (a wasm module in its code blob), seats it and
 draws what it sends. Every screen inside the app's chrome is a view a
-program shipped; the app ships none of its own. With no node there is no
-view.
+program shipped. The app ships one view alone, the default Spotlight, since
+⌘K opens with no node as well (What lays Spotlight out); with no node there
+is no other.
 
 ## Between a view and the app: three channels
 
@@ -564,6 +565,47 @@ beside its code. The compiler does not keep that English out of a person's
 sentence, so a sentence takes `said()`, or `words::why` of an `io::Error`. The
 log, the command line, the local gateway and a diagnostic posted for others to
 read are English.
+
+## What lays Spotlight out
+
+What a text finds and how it is listed are two facts. What each network
+found is that network's, and the app's own rows are the app's
+(`src/shell/entities/spotlight.rs`, `Found`, one source each). The one list
+of it all is laid out by a view the person picks in Settings › Spotlight: the
+app's own (`assets/spotlight`), or one a network they are in lists, which is a
+program's view that declares `Capability::Spotlight` and nothing beside it. A
+network that chose it would fight the others over a screen that shows them
+all.
+
+`SpotlightView` (`src/shell/entities/spotlight_view.rs`), one for the whole
+app, runs that view. It hands over what was found with a number for each row,
+and the list the view laid out last (`Laid`) stands whole until it has laid
+out the next. The view says where each row stands (`Node::SpotlightRow`) and
+draws what stands around them. The rest is the app's: it draws the row over
+all of that, tells a screen reader of it where the view put it, so the rows are
+read in their order, runs it on a person's press, and keeps the field, what a
+row runs and what is typed for an action, none of which the view is told. Enter waits for the list of
+the text typed, then runs the picked row only where the person can see it. An
+agent's list (the app gateway) is not the view's: it stands by how well each
+row fits, whatever the person picked.
+
+The view is shown what every network found, so nothing it is shown may leave
+it. It is seated on a network of its own that reaches no node (`Seat::apart`).
+What it may draw is an allow list
+(`crates/host/src/runtime/view/spotlight.rs`, `beyond`), shut to whatever the
+wire adds until somebody opens it. It holds nothing that would stand over the
+app's rows or hide one, and no address a person could carry off. A version that
+asks for another capability is not taken.
+
+New versions come only from the network the view was picked from, as it lists
+them. The last one that opened is kept on this device
+(`crates/host/src/backend/spotlight_view.rs`) and goes on once that network is
+left. The app's own stands in while the picked one has no version here, and
+Settings says why; a picked one that stops is said to have, with a button to
+the app's own, never swapped by itself. The pick is one of the person's
+choices, the same on each of their devices, which their networks' sidebar
+views carry (`slot.choices`): so such a view can read which one is picked, and
+could set it.
 
 ## What failed
 

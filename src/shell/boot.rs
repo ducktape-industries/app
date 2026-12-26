@@ -13,6 +13,8 @@ pub(crate) fn entities(shared: ducktape_host::session::Shared, cx: &mut gpui_kit
     let entities = entities::Entities::new(shared, cx);
     let windows = entities.windows.clone();
     windows.update(cx, |windows, cx| windows.sync_appearance(cx));
+    let spotlight = windows.read(cx).spotlight_view().clone();
+    spotlight.update(cx, |spotlight, cx| spotlight.start(cx));
     let quitting = windows.downgrade();
     cx.on_action(move |_: &keys::Quit, cx| {
         let _ = quitting.update(cx, |windows, cx| windows.quit(cx));

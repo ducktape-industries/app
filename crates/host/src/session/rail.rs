@@ -5,7 +5,7 @@
 //! (the session empties the roster then); the badges come from each view's
 //! `Intent::Badge` (`Seats`), and go when the network is left.
 use super::{Session, SessionEvent};
-use crate::runtime::{Door, Link, Network, ProgramList, RailRow, Roster, Ships};
+use crate::runtime::{Door, Link, Network, ProgramList, RailRow, Roster, Ships, SpotlightOffer};
 use ducktape_locale::{Phrase, Tongue, Words, phrase};
 use futures::StreamExt as _;
 use futures::channel::mpsc::UnboundedReceiver;
@@ -140,6 +140,7 @@ fn computers_page(rows: &[RailRow], roles: &abi::Roles) -> Option<&'static str> 
 
 pub struct Rail {
     rows: Vec<RailRow>,
+    spotlights: Vec<SpotlightOffer>,
     badges: BTreeMap<&'static str, i64>,
     roster: Roster,
     list: ProgramList,
@@ -189,6 +190,7 @@ impl Rail {
         });
         Self {
             rows: rows(&network, &roster, cx.asset_source().as_ref()),
+            spotlights: network.spotlights(&roster),
             badges: BTreeMap::new(),
             list: roster.list(),
             recalls: roster.recalls(),
@@ -303,6 +305,16 @@ impl Rail {
         &self.rows
     }
 
+    /// What this network calls the program it once listed as `program`.
+    pub fn now_named(&self, program: &str) -> String {
+        self.roster.current(program)
+    }
+
+    /// The views of this network a person can pick to lay Spotlight out.
+    pub fn spotlights(&self) -> &[SpotlightOffer] {
+        &self.spotlights
+    }
+
     pub fn list(&self) -> ProgramList {
         self.list
     }
@@ -353,11 +365,15 @@ impl Rail {
     /// The rows read off the roster again; notifies only when they moved.
     pub fn refresh(&mut self, cx: &mut Context<Self>) -> bool {
         let rows = rows(&self.network, &self.roster, cx.asset_source().as_ref());
+        let spotlights = self.network.spotlights(&self.roster);
         let (list, recalls) = (self.roster.list(), self.roster.recalls());
-        if (&rows, list, recalls) == (&self.rows, self.list, self.recalls) {
+        let unmoved = (&rows, &spotlights) == (&self.rows, &self.spotlights)
+            && (list, recalls) == (self.list, self.recalls);
+        if unmoved {
             return false;
         }
-        (self.rows, self.list, self.recalls) = (rows, list, recalls);
+        (self.rows, self.spotlights) = (rows, spotlights);
+        (self.list, self.recalls) = (list, recalls);
         cx.notify();
         true
     }

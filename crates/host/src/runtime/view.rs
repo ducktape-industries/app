@@ -5,6 +5,7 @@ mod kept;
 mod lifecycle;
 mod older;
 mod requests;
+pub(super) mod spotlight;
 mod subscribers;
 
 use kept::Kept;
@@ -280,6 +281,7 @@ pub(super) struct View {
     pub(crate) showing: Option<String>,
     pub(crate) asked_items: std::collections::BTreeMap<u64, String>,
     pub(crate) framed: wire::methods::Framing,
+    pub(super) laying: spotlight::Laying,
     pub(crate) frame_asks: std::collections::BTreeMap<u64, u64>,
     pub(crate) heard_asks: std::collections::BTreeSet<u64>,
 }

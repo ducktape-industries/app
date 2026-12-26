@@ -220,6 +220,7 @@ pub struct Network {
     pub(super) said: Mutex<Option<super::notifier::Said>>,
     pub(super) notifiers: super::notifier::Notifiers,
     pub(super) outbox: super::kernel::WriteQueue,
+    given: Mutex<std::collections::HashMap<&'static str, crate::backend::blobs::Blob>>,
 }
 
 impl Drop for Network {
@@ -285,6 +286,7 @@ impl Network {
             said: Mutex::new(None),
             notifiers: Default::default(),
             outbox: Default::default(),
+            given: Default::default(),
         });
         lock(&network.connection).on = On::of(&network);
         let mut every = lock(every());
@@ -292,6 +294,22 @@ impl Network {
         every.push(Arc::downgrade(&network));
         drop(every);
         network
+    }
+
+    /// The code this device hands over itself for `program`, whatever the roster lists.
+    pub(super) fn given(&self, program: &str) -> Option<crate::backend::blobs::Blob> {
+        lock(&self.given).get(program).cloned()
+    }
+
+    fn given_hashes(&self) -> Vec<[u8; 32]> {
+        use sha2::Digest as _;
+        let given = lock(&self.given);
+        let hashes = given.values().map(|code| sha2::Sha256::digest(&**code));
+        hashes.map(Into::into).collect()
+    }
+
+    pub(super) fn give(&self, program: &'static str, code: crate::backend::blobs::Blob) {
+        lock(&self.given).insert(program, code);
     }
 
     pub(super) fn take(
@@ -497,6 +515,48 @@ impl Network {
 
     pub fn rail(&self, roster: &Roster) -> Vec<RailRow> {
         roster.rail_among(&self.seats, &self.faces)
+    }
+
+    /// The views `roster` lists that lay Spotlight out, as their code last said on this device.
+    pub fn spotlights(&self, roster: &Roster) -> Vec<SpotlightOffer> {
+        let listed = roster.listed_codes().into_iter();
+        listed
+            .filter_map(|(program, code)| {
+                let lays_out = |listing: &Listing| {
+                    let asks_more = super::view::spotlight::asks_beside(listing)?;
+                    Some(SpotlightOffer {
+                        program,
+                        name: listing.name.clone(),
+                        code,
+                        asks_more,
+                    })
+                };
+                self.view_says(program, lays_out)?
+            })
+            .collect()
+    }
+
+    /// The code of a view this network lists, read from its node, or off this device where it was
+    /// read before; none where the code ships no view.
+    pub async fn view_code(
+        &self,
+        (code, bare): (abi::BlobId, bool),
+    ) -> crate::backend::views::Read {
+        let (components, client) = {
+            let connection = lock(&self.connection);
+            (connection.components.clone(), connection.client.clone())
+        };
+        let view = crate::backend::views::Component::View;
+        match (components, client) {
+            (Some(components), _) => components.one(code, bare, view, |_| {}).await,
+            (None, Some(client)) => {
+                crate::backend::views::view_of(&client, &code, bare, || {}).await
+            }
+            (None, None) => Err(crate::backend::blobs::Fetch::Unreachable(phrase(
+                "not connected to a node yet",
+                "아직 노드에 연결되지 않았습니다",
+            ))),
+        }
     }
 
     pub fn parse_link(&self, roster: &Roster, link: &str) -> Link {
@@ -893,6 +953,14 @@ impl Roster {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    fn listed_codes(&self) -> Vec<(&'static str, (abi::BlobId, bool))> {
+        let listed = self.lock();
+        let codes = listed.iter();
+        codes
+            .map(|program| (intern(&program.name), (program.code, program.bare)))
+            .collect()
+    }
+
     pub(super) fn codes(&self) -> Vec<abi::BlobId> {
         self.lock().iter().map(|program| program.code).collect()
     }
@@ -1278,6 +1346,16 @@ pub enum Door {
     LinksOnly,
 }
 
+/// A view a network lists that a person can pick to lay Spotlight out: which code it is now, and
+/// what it asks for beside Spotlight, for which it is never run as one.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SpotlightOffer {
+    pub program: &'static str,
+    pub name: String,
+    pub code: (abi::BlobId, bool),
+    pub asks_more: Vec<Capability>,
+}
+
 const SETTINGS_GROUP: &str = "Settings";
 
 impl RailRow {
@@ -1631,7 +1709,9 @@ fn let_go_of_unused(
         open: (networks().iter())
             .filter_map(|network| Some((network.components()?, network.roster.codes())))
             .collect(),
-        app: crate::code::modules().collect(),
+        app: crate::code::modules()
+            .chain(networks().iter().flat_map(|network| network.given_hashes()))
+            .collect(),
     };
     drop(rt::task::blocking(move || {
         components.let_go_of_unused(listed, in_use, &**crate::contract::runner())

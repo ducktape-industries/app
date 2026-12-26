@@ -19,11 +19,12 @@ pub(super) enum Kind {
     /// A dialog's layer, which covers what is not in it.
     Cover,
     Embed,
+    SpotlightRow,
     /// What goes on moving.
     GoesOn,
 }
 
-const KINDS: [Kind; 8] = [
+const KINDS: [Kind; 9] = [
     Kind::Page,
     Kind::TitleRow,
     Kind::Stays,
@@ -31,6 +32,7 @@ const KINDS: [Kind; 8] = [
     Kind::Sheet,
     Kind::Cover,
     Kind::Embed,
+    Kind::SpotlightRow,
     Kind::GoesOn,
 ];
 
@@ -44,6 +46,7 @@ impl Kind {
             Self::Sheet => matches!(node, wire::Node::Sheet { .. }),
             Self::Cover => boundary::covers(node),
             Self::Embed => matches!(node, wire::Node::Embed { .. }),
+            Self::SpotlightRow => matches!(node, wire::Node::SpotlightRow { .. }),
             Self::GoesOn => moving::goes_on(node),
         }
     }

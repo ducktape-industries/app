@@ -382,6 +382,7 @@ impl Seats {
             }
             Intent::FrameAsk(..)
             | Intent::FrameAnswer(..)
+            | Intent::LaidOut(_)
             | Intent::MeasureText(..)
             | Intent::Stopped(_)
             | Intent::Reveal(_) => {}

@@ -112,6 +112,7 @@ pub(crate) struct Windows {
     front: Option<WindowKey>,
     last_window_in_front: Option<WindowKey>,
     spotlight: Entity<Spotlight>,
+    spotlight_view: Entity<super::SpotlightView>,
     spotlight_hands_back_to: Option<windows::FrontApp>,
     #[cfg(test)]
     handed_back: usize,
@@ -332,6 +333,11 @@ impl Windows {
                 this.nets_said(event, cx)
             }),
         ];
+        let spotlight_view = {
+            let (nets, known) = (nets.read(cx).slice(), common.known.clone());
+            let prefs = common.prefs.clone();
+            cx.new(|cx| super::SpotlightView::new(nets, known, prefs, cx))
+        };
         let mut this = Self {
             common,
             consoles: Consoles::new(Console::of(launch, Form::of(launch, layout, cx))),
@@ -345,6 +351,7 @@ impl Windows {
             front: None,
             last_window_in_front: None,
             spotlight: cx.new(|_| Spotlight::default()),
+            spotlight_view,
             spotlight_hands_back_to: None,
             #[cfg(test)]
             handed_back: 0,
@@ -2009,6 +2016,7 @@ impl Windows {
             held_nets: self.nets.read(cx).slice(),
             asked_nets: self.nets.read(cx).asked(),
             spotlight: self.spotlight.clone(),
+            spotlight_view: self.spotlight_view.clone(),
             overlays: overlays.clone(),
             desk: desk.clone(),
             session: net.session.clone(),
@@ -2141,6 +2149,10 @@ impl Windows {
 
     pub(crate) fn spotlight(&self) -> &Entity<Spotlight> {
         &self.spotlight
+    }
+
+    pub(crate) fn spotlight_view(&self) -> &Entity<super::SpotlightView> {
+        &self.spotlight_view
     }
 
     pub(crate) fn show_spotlight(&mut self, over: Option<WindowKey>, cx: &mut Context<Self>) {

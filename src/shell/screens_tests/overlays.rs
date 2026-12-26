@@ -1174,6 +1174,8 @@ fn the_result_the_arrows_pick_is_in_sight(cx: &mut TestAppContext) {
     app.rail
         .update(&mut native, |rail, cx| rail.read_off(roster, cx));
     show(&view, &mut native, Some(Overlay::Spotlight));
+    native.run_until_parked();
+    native.update(draw);
     let down = (1..25).map(|nth| ("down", nth));
     let up = (5..24).rev().map(|nth| ("up", nth));
     for (key, nth) in down.chain(up) {

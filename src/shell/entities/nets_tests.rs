@@ -248,15 +248,21 @@ fn a_typed_app_comes_first_on_the_network_of_the_window_spotlight_opens_over(
         let roster = crate::runtime::Roster::listing(&[VIEW]);
         net.rail.update(cx, |rail, cx| rail.read_off(roster, cx));
     }
-    let (on_a, on_b) = (chain_of(&two.a, cx), chain_of(&two.b, cx));
-    let first_over = |front: WindowKey, cx: &mut TestAppContext| {
+    let on_a = chain_of(&two.a, cx);
+    let for_an_agent = |front: WindowKey, cx: &mut TestAppContext| {
         (two.app.windows).update(cx, |windows, cx| windows.raise(front, cx));
         cx.run_until_parked();
         let rows = cx.update(|cx| super::actions::rows(&two.app, "shared", cx));
-        rows[0].chain().map(str::to_owned)
+        let chains = rows.iter().map(|row| row.chain().map(str::to_owned));
+        chains.collect::<Vec<_>>()
     };
-    assert_eq!(first_over(two.popped, cx), Some(on_a.clone()));
-    assert_eq!(first_over(two.console, cx), Some(on_b));
+    let over_a = for_an_agent(two.popped, cx);
+    assert_eq!(over_a.len(), 2);
+    assert_eq!(
+        over_a,
+        for_an_agent(two.console, cx),
+        "an agent's list stands in one order whatever window is in front"
+    );
 
     (two.b.screen).update(cx, |screen, cx| _ = screen.set(Screen::Desk, cx));
     (two.app.prefs).update(cx, |prefs, cx| prefs.set_layout(Layout::Headless, cx));

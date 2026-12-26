@@ -1,7 +1,8 @@
 //! What one window's overlay layer draws, derived at the top: the dialog open over its desk, the
-//! states that dialog or page of Settings shows and no other's, and Spotlight's rows as
-//! `spotlight.rs` orders them, or Ask's networks. With none open it holds only the login question.
-use super::spotlight::{Arranges, AskDrawn, AskNetwork, Mode, SpotlightState, row_networks};
+//! states that dialog or page of Settings shows and no other's, and what Spotlight found
+//! (`spotlight.rs`), or Ask's networks. With none open it holds only the login question.
+use super::spotlight::{Arranges, AskDrawn, AskNetwork, Found, Mode, OnOffer, SpotlightState};
+use super::spotlight_view::{Choice, SpotlightView};
 use super::{
     Account, Desk, Known, Net, Notifications, Overlay, Overlays, Prefs, Rail, Reached, Screen,
     Session, SettingsPage, Slice, Spot, SpotNetwork, SpotRow, Spotlight, Teardown, Windows, listed,
@@ -16,6 +17,7 @@ use ducktape_host::session::{
     networks_of,
 };
 use gpui_kit::{App, AppContext as _, Entity, WeakEntity};
+use std::rc::Rc;
 
 /// The updater's word that what it shows moved: set as it says so, followed by whatever reads it.
 #[cfg(not(target_arch = "wasm32"))]
@@ -40,6 +42,8 @@ pub(crate) enum DialogShown {
     Approve(Box<AccountState>),
     /// Each view, its notices this week, and the person's word on them.
     Notifications(Vec<(RailRow, u32, Option<Permission>)>),
+    /// The views Spotlight can be laid out by.
+    SpotlightViews(Vec<Choice>),
     Networks(Box<NetworksShown>),
     #[cfg(not(target_arch = "wasm32"))]
     Updates(Box<crate::update::Updates>),
@@ -71,13 +75,23 @@ pub(crate) struct Framing {
     pub(crate) dark: bool,
 }
 
+/// What Search lists.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum SpotlightList {
+    /// The act whose next value is being typed: the app draws it itself, since what a person types
+    /// for an act is no view's to see.
+    Filling(Box<SpotRow>),
+    /// What was found, for the view that lays Spotlight out.
+    Found(Rc<Found>),
+}
+
 /// Everything one window's overlay layer draws.
 #[derive(Clone, Default, PartialEq)]
 pub(crate) struct OverlayDrawn {
     pub(crate) open: Option<Overlay>,
     pub(crate) framing: Option<Framing>,
     pub(crate) states: Option<DialogStates>,
-    pub(crate) spotlight: Option<Vec<SpotRow>>,
+    pub(crate) spotlight: Option<SpotlightList>,
     pub(crate) ask: Option<AskDrawn>,
     pub(crate) login_ask: bool,
 }
@@ -90,6 +104,7 @@ pub(crate) struct OverlaySources {
     pub(crate) held_nets: Entity<Slice<Vec<Net>>>,
     pub(crate) asked_nets: Entity<super::nets::AskedNets>,
     pub(crate) spotlight: Entity<Spotlight>,
+    pub(crate) spotlight_view: Entity<SpotlightView>,
     pub(crate) overlays: Entity<Overlays>,
     pub(crate) desk: Entity<Desk>,
     pub(crate) session: Entity<Session>,
@@ -134,13 +149,13 @@ impl OverlaySources {
             };
         }
         let shown = self.shown(open, prefs, reads);
-        let (rows, ask) = match &shown {
+        let (list, ask) = match &shown {
             DialogShown::Spotlight(spotlight) => {
-                let rows = match spotlight.mode {
-                    Mode::Search => self.spotlight_rows(spotlight, prefs, reads),
+                let list = match spotlight.mode {
+                    Mode::Search => self.spotlight_list(spotlight, prefs, reads),
                     Mode::Ask => None,
                 };
-                (rows, self.ask(spotlight, prefs, reads))
+                (list, self.ask(spotlight, prefs, reads))
             }
             _ => (None, None),
         };
@@ -152,7 +167,7 @@ impl OverlaySources {
                 lists_devices: self.lists_devices(open, reads),
                 shown,
             }),
-            spotlight: rows,
+            spotlight: list,
             ask,
             login_ask: false,
         }
@@ -177,6 +192,9 @@ impl OverlaySources {
                         (row.clone(), week, word)
                     });
                 DialogShown::Notifications(listed.collect())
+            }
+            Overlay::Settings(SettingsPage::Spotlight) => {
+                DialogShown::SpotlightViews(reads.read(&self.spotlight_view).choices(reads))
             }
             Overlay::Settings(SettingsPage::Networks) => {
                 let session = reads.read(&self.session).get();
@@ -238,12 +256,12 @@ impl OverlaySources {
         on_desk && connected && is_in_front
     }
 
-    fn spotlight_rows(
+    fn spotlight_list(
         &self,
         spotlight: &SpotlightState,
         prefs: &Prefs,
         reads: &Reads,
-    ) -> Option<Vec<SpotRow>> {
+    ) -> Option<SpotlightList> {
         if let Some(act) = spotlight.filling() {
             let about = act.asked().map(|(_, about)| about.clone());
             let filled = SpotRow {
@@ -252,10 +270,9 @@ impl OverlaySources {
                 meta: about.map(Words::as_is).unwrap_or_default(),
                 spot: Spot::Act(act.clone()),
                 held: false,
-                section: None,
                 network: None,
             };
-            return Some(vec![filled]);
+            return Some(SpotlightList::Filling(Box::new(filled)));
         }
         let windows = reads.read(&self.windows.upgrade()?);
         let arranges = self.kind == crate::shell::WindowKind::Console;
@@ -269,10 +286,8 @@ impl OverlaySources {
             .filter(|_| self.keeps_above);
         let offered = offered_on(&networks, windows, prefs, over, desk.flatten(), t);
         let chain_in_front = windows.chain_in_front(reads);
-        let mut rows = spotlight.found(offered, &prefs.spotlight_recent, &chain_in_front);
-        let bodies = spotlight.bodies(&row_networks(&networks), &rows);
-        rows.extend(bodies);
-        Some(rows)
+        let found = spotlight.found(offered, &chain_in_front);
+        Some(SpotlightList::Found(Rc::new(found)))
     }
 
     fn ask(&self, spotlight: &SpotlightState, prefs: &Prefs, reads: &Reads) -> Option<AskDrawn> {
@@ -324,7 +339,7 @@ pub(crate) fn offered_on(
     keeps_above: Option<crate::shell::WindowKey>,
     desk: Option<Arranges>,
     t: ducktape_host::locale::Tongue,
-) -> Vec<SpotRow> {
+) -> OnOffer {
     let headless = prefs.layout_or_default() == crate::backend::Layout::Headless;
     let on_top = keeps_above.map(|key| (key, windows.on_top(key)));
     listed(networks, t, headless, desk, on_top)

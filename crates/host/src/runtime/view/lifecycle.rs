@@ -92,22 +92,30 @@ impl View {
         if startable {
             return Self::start(program, code, mounted, asked_of, timing);
         }
-        let Some(client) = asked_of.client.as_ref() else {
-            let why = phrase(
-                "not connected to a node yet",
-                "아직 노드에 연결되지 않았습니다",
-            );
-            logged(None, "Failed", why.of(Tongue::English));
-            return Err(before_any_candidate(Failure::Unreachable(why)));
+        let given = asked_of.on.get().and_then(|on| on.given(program));
+        let listed = match given {
+            Some(_) => None,
+            None => {
+                let Some(client) = asked_of.client.as_ref() else {
+                    let why = phrase(
+                        "not connected to a node yet",
+                        "아직 노드에 연결되지 않았습니다",
+                    );
+                    logged(None, "Failed", why.of(Tongue::English));
+                    return Err(before_any_candidate(Failure::Unreachable(why)));
+                };
+                let Some((blob, bare)) = code else {
+                    let why = phrase(
+                        format!("this network's roster does not list {program}"),
+                        format!("이 네트워크의 목록에 {program}이(가) 없습니다"),
+                    );
+                    logged(None, "Failed", why.of(Tongue::English));
+                    return Err(before_any_candidate(Failure::NotListed(why)));
+                };
+                Some((client, blob, bare))
+            }
         };
-        let Some((blob, bare)) = code else {
-            let why = phrase(
-                format!("this network's roster does not list {program}"),
-                format!("이 네트워크의 목록에 {program}이(가) 없습니다"),
-            );
-            logged(None, "Failed", why.of(Tongue::English));
-            return Err(before_any_candidate(Failure::NotListed(why)));
-        };
+        let blob = listed.map(|(_, blob, _)| blob);
         timing.started = Some(Instant::now());
         timing.path = "first";
         let key = crate::perf::Key::View { program, instance };
@@ -119,12 +127,15 @@ impl View {
                 total: None,
             })
         };
-        let bytes = match &asked_of.components {
-            Some(components) => {
+        let bytes = match (listed, &asked_of.components) {
+            (None, _) => Ok(given.map(|bytes| (bytes, "app"))),
+            (Some((_, blob, bare)), Some(components)) => {
                 let view = crate::backend::views::Component::View;
                 components.one(blob, bare, view, |_| fetching()).await
             }
-            None => crate::backend::views::view_of(client, &blob, bare, fetching).await,
+            (Some((client, blob, bare)), None) => {
+                crate::backend::views::view_of(client, &blob, bare, fetching).await
+            }
         };
         timing.fetch = fetched.elapsed();
         crate::perf::record(key, "fetch", timing.fetch.as_micros() as u64);
@@ -137,9 +148,9 @@ impl View {
             }
         };
         let Some((view_bytes, from)) = bytes else {
-            let hash = code_digest(&blob);
-            logged(Some(&hash), "Missing", "");
-            timing.hash = Some(hash);
+            let hash = blob.as_ref().map(code_digest);
+            logged(hash.as_ref(), "Missing", "");
+            timing.hash = hash;
             timing.outcome = "Missing";
             says(None);
             return Ok(Loaded::Empty);
@@ -148,6 +159,7 @@ impl View {
         crate::perf::count(
             key,
             match from {
+                "app" => "fetch.app",
                 "disk" => "fetch.disk",
                 _ => "fetch.node",
             },
@@ -159,8 +171,8 @@ impl View {
             sha2::Sha256::digest(&*view_bytes).into()
         };
         let shown = shown_as(program, &hash);
-        if let Some(components) = &asked_of.components {
-            components.prepares(&blob, &hash);
+        if let (Some(components), Some(blob)) = (&asked_of.components, &blob) {
+            components.prepares(blob, &hash);
         }
         // the bytes are here: the rail and Home list the program by its
         // manifest before any of its code is compiled
@@ -203,7 +215,7 @@ impl View {
                 },
                 1,
             );
-            let mut view = view_code(runner, Some(blob), (hash, prepared.hold), &view_bytes);
+            let mut view = view_code(runner, blob, (hash, prepared.hold), &view_bytes);
             view.components = asked_of.components.clone();
             // a seat no pane holds stops here where the host preloads by
             // compiling (`Preload::Compile`, the desktop): the rail reads its
@@ -736,6 +748,7 @@ impl View {
             showing: _,
             asked_items: _,
             framed: _,
+            laying: _,
             frame_asks: _,
             heard_asks: _,
         } = self;
@@ -1172,6 +1185,7 @@ impl View {
             showing: None,
             asked_items: Default::default(),
             framed: Default::default(),
+            laying: Default::default(),
             frame_asks: Default::default(),
             heard_asks: Default::default(),
         })

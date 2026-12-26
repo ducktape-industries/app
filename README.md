@@ -329,7 +329,8 @@ newest Linux archive of each channel.
   tracks through the node's relay, off consensus, on one QUIC or websocket
   session per connection, `crates/host/src/backend/live.rs`), and the app's own
   (`host.*`, `clock.ticks`, `clipboard.*`, `notify.*`, `store.*`), with
-  `host.random`, and `voice.open`/
+  `host.random`, `spotlight.found` (what every network found for the text typed in Spotlight, told
+  only to the view that lays it out; ARCHITECTURE.md, What lays Spotlight out), and `voice.open`/
   `voice.seal`/`voice.accept`/`voice.send`/`voice.mute`/`voice.output` (with feature `call`: a
   WebRTC voice call on the app's one voice I/O, Opus both ways and one text data channel, its
   offer and answer relayed by the view's program; a call that names no device leaves the app's
@@ -447,8 +448,9 @@ fails at once.
 - App verbs: `POST /v1/open {link, as}` (`as` is `desk`, the
   default, `window` or `pane`), `GET /v1/windows`, `POST /v1/windows/focus
   {window}`, `POST /v1/windows/close {window}`, `GET /v1/actions?query=`
-  (Spotlight's one list across the networks this device knows, in its order: a
-  query puts the matching apps of the network in front first; each row with
+  (Spotlight's rows across the networks this device knows, those a query fits
+  with the best fit first, and otherwise as they are offered, each network's
+  before the app's own, whichever view lays Spotlight out for the person; each row with
   its `network` as Spotlight names it, null for a row of the whole app such
   as Settings, its fixed `key`, and the `inputs` it asks, each `{name, about}`),
   `POST /v1/actions/run {network, key, values}` (`network` is required, null

@@ -453,6 +453,12 @@ fn opening(
     Some((program, route))
 }
 
+/// The number of a seat that is no pane's: a frame's, or one that stands apart.
+pub(super) fn next_instance() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(FIRST_FRAME_INSTANCE);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
 fn seat(
     program: &'static str,
     route: Option<String>,
@@ -461,8 +467,7 @@ fn seat(
     parent: &Parent,
     cx: &mut Context<Seat>,
 ) -> Frame {
-    static NEXT: AtomicU64 = AtomicU64::new(FIRST_FRAME_INSTANCE);
-    let instance = NEXT.fetch_add(1, Ordering::Relaxed);
+    let instance = next_instance();
     if let Some(route) = route {
         crate::runtime::route_to(&parent.network, program, instance, route);
     }
@@ -549,6 +554,7 @@ fn passes_up_from_a_frame(intent: &Intent) -> bool {
         | Intent::Chosen(_)
         | Intent::FrameAsk(..)
         | Intent::FrameAnswer(..)
+        | Intent::LaidOut(_)
         | Intent::Create(..)
         | Intent::MeasureText(..)
         | Intent::Stopped(_)

@@ -266,6 +266,9 @@ pub struct Seat {
     nesting: super::frames::Nesting,
     pub(super) in_frame: Option<bool>,
     framed: wire::methods::Framing,
+    spotlight: Option<crate::runtime::SpotlightFeed>,
+    spotlight_rows: Option<crate::render::spotlight::SpotlightRows>,
+    laid_out: Option<u64>,
     #[cfg(any(test, feature = "test-support"))]
     pub(super) turns: u64,
     /// Let go after `_wake`: a network that goes wakes the seats it held, from another thread.
@@ -384,9 +387,44 @@ impl Seat {
             nesting: super::frames::Nesting::default(),
             in_frame: None,
             framed: Default::default(),
+            spotlight: None,
+            spotlight_rows: None,
+            laid_out: None,
             #[cfg(any(test, feature = "test-support"))]
             turns: 0,
         }
+    }
+
+    /// A seat for `code`, which this device hands over itself, on a network of its own that reaches
+    /// no node, chain or key: whatever its view asks of one is refused.
+    pub fn apart(
+        program: &'static str,
+        code: crate::backend::blobs::Blob,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let network = crate::runtime::Network::new();
+        network.give(program, code);
+        Self::on(network, program, super::frames::next_instance(), cx)
+    }
+
+    /// Other `code` for a seat that stands [`apart`](Self::apart): it takes the place of what is
+    /// drawn once its first tree is good, and [`Self::outdated`] says why where it does not.
+    pub fn give(&self, code: crate::backend::blobs::Blob) {
+        super::give(&self.network, self.program, self.instance, code);
+    }
+
+    /// Whether the view this seat draws is of `code`.
+    pub fn draws(&self, code: &[u8]) -> bool {
+        use sha2::Digest as _;
+        match &lock(&self.mounted).slot {
+            Slot::Ready(view) => view.runs(&sha2::Sha256::digest(code).into()),
+            _ => false,
+        }
+    }
+
+    /// Why a newer version than the one drawn is not drawn.
+    pub fn outdated(&self) -> Option<&Failure> {
+        self.notice.outdated.as_ref()
     }
 
     pub fn program(&self) -> &'static str {
@@ -958,6 +996,24 @@ impl Seat {
         self.row_ends = Some(ends.clone());
         if let Some(tree) = &self.tree {
             tree.update(cx, |tree, cx| tree.set_row_ends(Some(ends.clone()), cx));
+        }
+    }
+
+    /// What Spotlight found, for the view of this seat to lay out; [`Intent::LaidOut`] says when it has.
+    pub fn set_spotlight(&mut self, feed: crate::runtime::SpotlightFeed, cx: &mut Context<Self>) {
+        self.spotlight = Some(feed);
+        self.wake(cx);
+    }
+
+    /// How the shell draws the rows the view of this seat lays out.
+    pub fn set_spotlight_rows(
+        &mut self,
+        rows: crate::render::spotlight::SpotlightRows,
+        cx: &mut Context<Self>,
+    ) {
+        self.spotlight_rows = Some(rows.clone());
+        if let Some(tree) = &self.tree {
+            tree.update(cx, |tree, cx| tree.set_spotlight_rows(Some(rows), cx));
         }
     }
 
@@ -1545,6 +1601,7 @@ impl Seat {
         view.set_visible(self.on_screen(cx));
         view.keeps_above = self.placed.keeps_above;
         view.sync_framed(&self.framed);
+        view.sync_spotlight(self.spotlight.as_ref());
         view.set_placement(wire::methods::Placement {
             floating: self.placed.float_min.is_some(),
             on_top: self.placed.on_top,
@@ -1783,6 +1840,7 @@ impl Seat {
             })
             .collect();
         let intents = std::mem::take(&mut view.intents);
+        let laid_out = view.laying.answered();
         let handed = view.handed.take();
         let heard = view.heard_frame_asks().clone();
         let tooltips = std::mem::take(&mut view.tooltip_responses);
@@ -1805,7 +1863,10 @@ impl Seat {
             true => "reply",
             false => "program",
         });
-        let intents = (self.visits).follow(handed, intents, self.tree.as_ref(), cx);
+        let mut intents = (self.visits).follow(handed, intents, self.tree.as_ref(), cx);
+        let lays_out_anew = fresh.is_some() | (self.laid_out != laid_out);
+        self.laid_out = laid_out;
+        intents.extend(laid_out.filter(|_| lays_out_anew).map(Intent::LaidOut));
 
         if arrives {
             self.on_its_way = false;
@@ -2092,10 +2153,12 @@ impl Seat {
         let text_size = self.placed.text_size;
         let placed = self.placed;
         let (row_ends, bar) = (self.row_ends.clone(), self.bar);
+        let spotlight_rows = self.spotlight_rows.clone();
         tree.update(cx, |tree, cx| {
             tree.set_pictures(pictures);
             tree.set_row_ends(row_ends, cx);
             tree.set_bar(bar, cx);
+            tree.set_spotlight_rows(spotlight_rows, cx);
             tree.set_web_in_sight(web_in_sight, cx);
             tree.set_text_size(text_size, cx);
             tree.set_over_window(placed.over_window, cx);

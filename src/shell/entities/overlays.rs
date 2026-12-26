@@ -96,6 +96,7 @@ pub(crate) enum SettingsPage {
     #[default]
     Appearance,
     Notifications,
+    Spotlight,
     Networks,
     Updates,
     #[cfg(not(target_arch = "wasm32"))]
@@ -199,8 +200,7 @@ impl Spot {
     }
 }
 
-/// One row Spotlight lists: what it is (`kind`), its words, what running it does, and the
-/// part of the list it sits in when nothing is typed (`section`), and its network.
+/// One row Spotlight lists: what it is (`kind`), its words, what running it does, and its network.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SpotRow {
     pub(crate) kind: ducktape_host::locale::Phrase,
@@ -208,7 +208,6 @@ pub(crate) struct SpotRow {
     pub(crate) meta: ducktape_host::locale::Words,
     pub(crate) spot: Spot,
     pub(crate) held: bool,
-    pub(crate) section: Option<ducktape_host::locale::Both<&'static str>>,
     pub(crate) network: Option<RowNetwork>,
 }
 

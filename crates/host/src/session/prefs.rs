@@ -40,6 +40,8 @@ pub struct Prefs {
     pub system_text_size: TextSize,
     pub look: design::Look,
     pub choices: Choices,
+    /// The network's view picked to lay Spotlight out; none for the app's own.
+    pub spotlight: Option<backend::SpotlightFrom>,
     pub view_bytes: Option<u64>,
     pub spotlight_recent: backend::SpotlightRecent,
     /// The app asked once whether to open at login, answered either way.
@@ -211,6 +213,7 @@ impl Prefs {
             spotlight_recent: backend::load_spotlight_recent(),
             login_asked: backend::load_login_asked(),
             language: backend::language_of(&choices),
+            spotlight: backend::spotlight_of(&choices),
             choices,
             openh264: backend::load_openh264(),
         }
@@ -292,6 +295,11 @@ impl Slice<Prefs> {
         self.choose(Chosen::Language(language), cx);
     }
 
+    pub fn set_spotlight(&mut self, from: Option<backend::SpotlightFrom>, cx: &mut Context<Self>) {
+        let _timed = timed();
+        self.choose(Chosen::Spotlight(from), cx);
+    }
+
     fn choose(&mut self, chosen: Chosen, cx: &mut Context<Self>) {
         if let Some(choice) = chosen.after(&self.get().choices) {
             self.take_choices(vec![choice], cx);
@@ -316,6 +324,7 @@ impl Slice<Prefs> {
                     next.look = look;
                     crate::theme::choose(next.drawn_look(), cx);
                 }
+                Chosen::Spotlight(from) => next.spotlight = from,
             }
             backend::save_choice(choice);
         }
@@ -490,6 +499,7 @@ impl Slice<Prefs> {
         backend::seat_views_in(loaded.view_bytes.unwrap_or_else(backend::device_view_bytes));
         self.choose(Chosen::Look(loaded.look), cx);
         self.choose(Chosen::Language(loaded.language), cx);
+        self.choose(Chosen::Spotlight(loaded.spotlight), cx);
         crate::runtime::set_debug(loaded.debug);
         crate::haptics::choose(loaded.haptics);
         self.draw_text_size(cx);

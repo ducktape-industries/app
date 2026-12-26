@@ -2309,9 +2309,12 @@ fn an_open_search_follows_what_the_views_offer(cx: &mut TestAppContext) {
         .read_with(cx, |windows, _| windows.own(key).unwrap().overlay.clone());
     let listed_acts = |cx: &TestAppContext| -> Vec<String> {
         drawn.read_with(cx, |drawn, _| {
-            let rows = drawn.get().spotlight.as_ref().expect("Search is open");
-            (rows.iter())
-                .filter(|row| matches!(row.spot, super::Spot::Act(_)))
+            let Some(super::SpotlightList::Found(found)) = &drawn.get().spotlight else {
+                panic!("Search is open");
+            };
+            let sections = found.sources.iter().flat_map(|source| &source.sections);
+            let rows = sections.flat_map(|section| &section.rows);
+            rows.filter(|row| matches!(row.spot, super::Spot::Act(_)))
                 .map(|row| row.title.as_str().to_owned())
                 .collect()
         })

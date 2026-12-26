@@ -5,7 +5,9 @@
 //! and with none of them open the ask about opening at login
 //! (`open_at_login.rs`). A
 //! keystroke in Spotlight's field moves `Spotlight` and draws this layer,
-//! and nothing else in the window.
+//! and nothing else in the window; what it finds goes to the view that lays
+//! the list out (`SpotlightView`), and Enter runs the picked row once the
+//! list for what was typed is drawn.
 //!
 //! Here the keys go where something opening or closing over the desk
 //! sends them, whoever draws it (the bar's menus are `Chrome`'s): whatever
@@ -19,7 +21,7 @@
 
 use super::super::entities::{
     Account, Derived, DialogStates, Entities, Net, Notifications, Observed, Overlay, OverlayDrawn,
-    Overlays, Prefs, Reads, Session, SettingsPage, Slice, SpotRow, Spotlight, SpotlightMode,
+    Overlays, Prefs, Reads, Session, SettingsPage, Slice, Spotlight, SpotlightMode, SpotlightView,
     Stands, Teardown, WindowEntities,
 };
 use super::super::{WindowKey, theme};
@@ -46,6 +48,9 @@ pub(super) use spotlight::Cap;
 
 struct Shown;
 
+/// The list Enter waits for is drawn.
+struct Listed;
+
 pub(in crate::shell) struct OverlayLayer {
     app: Entities,
     key: WindowKey,
@@ -53,6 +58,7 @@ pub(in crate::shell) struct OverlayLayer {
     overlays: Entity<Overlays>,
     stands: Stands,
     spotlight: Entity<Spotlight>,
+    spotlight_view: Entity<SpotlightView>,
     notifications: Entity<Notifications>,
     session: Entity<Session>,
     account: Entity<Account>,
@@ -66,6 +72,8 @@ pub(in crate::shell) struct OverlayLayer {
     view_memory: NativeInput,
     view_memory_refused: Option<Both<&'static str>>,
     spotlight_rows: gpui_kit::ScrollHandle,
+    enters: Option<spotlight::Enter>,
+    asks_to_use: Option<ducktape_host::backend::SpotlightFrom>,
     agent_rows: spotlight::AgentRows,
     spotlight_fit: std::rc::Rc<std::cell::Cell<Option<gpui_kit::Pixels>>>,
     settings_rows: settings::Page,
@@ -85,7 +93,7 @@ pub(in crate::shell) struct OverlayLayer {
     field_mode: SpotlightMode,
     field_asks: Option<(u64, usize)>,
     _notices: Option<Subscription>,
-    _subscriptions: [Subscription; 5],
+    _subscriptions: [Subscription; 9],
 }
 
 const SEARCH_PLACEHOLDER: Both<&str> = Both::new(
@@ -95,6 +103,7 @@ const SEARCH_PLACEHOLDER: Both<&str> = Both::new(
 const ASK_PLACEHOLDER: Both<&str> = Both::new("Ask an agent", "에이전트에게 묻기");
 
 impl EventEmitter<Shown> for OverlayLayer {}
+impl EventEmitter<Listed> for OverlayLayer {}
 
 impl OverlayLayer {
     pub(in crate::shell) fn new(
@@ -106,6 +115,7 @@ impl OverlayLayer {
         cx: &mut Context<Self>,
     ) -> Self {
         let spotlight = app.windows.read(cx).spotlight().clone();
+        let spotlight_view = app.windows.read(cx).spotlight_view().clone();
         let (notifications, session, account, prefs) = (
             app.notifications.clone(),
             app.session.clone(),
@@ -181,6 +191,7 @@ impl OverlayLayer {
             cx.subscribe(&field, |this, field, event: &InputEvent, cx| match event {
                 InputEvent::PressEnter { .. } => this.submit(cx),
                 InputEvent::Change => {
+                    this.enters = None;
                     let query = field.read(cx).value().to_string();
                     this.spotlight
                         .update(cx, |spotlight, cx| spotlight.set_query(query, cx));
@@ -193,17 +204,27 @@ impl OverlayLayer {
             cx.observe_in(&spotlight, window, |this, _, window, cx| {
                 this.mode_shown(window, cx)
             }),
+            cx.observe_in(&own.overlay, window, |this, _, window, cx| {
+                this.list_moved(window, cx)
+            }),
+            cx.observe(&spotlight_view, |this, _, cx| this.laid_out(cx)),
+            cx.subscribe(&cx.entity(), |this, _, _: &Listed, cx| {
+                this.run_what_is_picked(cx)
+            }),
+            cx.observe_window_bounds(window, |this, window, cx| this.list_moved(window, cx)),
             cx.observe_global_in::<TextSize>(window, Self::show_text_size),
         ];
         cx.defer_in(window, |this, window, cx| {
             this.moved(window, cx);
             this.mode_shown(window, cx);
+            this.list_moved(window, cx);
         });
         Self {
             drawn: Observed::new(&own.overlay, cx),
             overlays: own.overlays.clone(),
             stands: own.stands.clone(),
             spotlight,
+            spotlight_view,
             notifications,
             session,
             account,
@@ -219,6 +240,8 @@ impl OverlayLayer {
             view_memory,
             view_memory_refused: None,
             spotlight_rows: Default::default(),
+            enters: None,
+            asks_to_use: None,
             agent_rows: Default::default(),
             spotlight_fit: Default::default(),
             settings_rows: Default::default(),
@@ -306,6 +329,9 @@ impl OverlayLayer {
         let registrar = push::Registered::of(cx).filter(|_| says_notices);
         self._notices = registrar.map(|it| cx.observe(&it, |_, _, cx| cx.notify()));
         let was = std::mem::replace(&mut self.covered, open);
+        if was != open {
+            self.asks_to_use = None;
+        }
         if kind(was) == kind(open) {
             return;
         }
@@ -358,13 +384,9 @@ impl OverlayLayer {
     fn submit(&mut self, cx: &mut Context<Self>) {
         let state = self.spotlight.read(cx).get().clone();
         match state.mode {
+            SpotlightMode::Search if state.filling.is_none() => self.enter(false, cx),
             SpotlightMode::Search => {
-                let picked = match state.filling.is_some() {
-                    true => self
-                        .spotlight
-                        .update(cx, |spotlight, cx| spotlight.filled(cx)),
-                    false => state.picked(&self.rows(cx)),
-                };
+                let picked = (self.spotlight).update(cx, |spotlight, cx| spotlight.filled(cx));
                 super::super::entities::actions::picked(
                     &self.overlays,
                     &self.app,
@@ -417,13 +439,17 @@ impl OverlayLayer {
         self.drawn.read(cx).get().states.clone()
     }
 
-    pub(in crate::shell) fn rows(&self, cx: &gpui_kit::App) -> Vec<SpotRow> {
-        self.drawn
-            .read(cx)
-            .get()
-            .spotlight
-            .clone()
-            .unwrap_or_default()
+    /// The rows of the list as it is drawn.
+    #[cfg(test)]
+    pub(in crate::shell) fn rows(
+        &self,
+        cx: &gpui_kit::App,
+    ) -> Vec<super::super::entities::SpotRow> {
+        let Some(laid) = self.spotlight_view.read(cx).laid() else {
+            return Vec::new();
+        };
+        let rows = laid.order.iter().filter_map(|row| laid.row(*row));
+        rows.cloned().collect()
     }
 }
 
@@ -439,6 +465,9 @@ impl Render for OverlayLayer {
         crate::perf::count(crate::perf::Key::Window(self.key), "renders.overlays", 1);
         if self.entering.is_some() {
             cx.emit(Shown);
+        }
+        if self.lists_what_enter_waits_for(cx) {
+            cx.emit(Listed);
         }
         let login_ask = self.drawn.read(cx).get().login_ask;
         let dialog = match self.drawn.read(cx).get().open {

@@ -94,6 +94,7 @@ mod sideways;
 pub use page_motion::Uncovers;
 pub use sideways::SidewaysDrag;
 mod sound;
+pub mod spotlight;
 mod stays;
 mod stood;
 pub use stays::{Bar, Risen, TitleRoom};
@@ -848,6 +849,7 @@ impl ViewTree {
             Node::Video { .. } => self.video(node, cx),
             Node::Sound { .. } => gpui_kit::Empty.into_any_element(),
             Node::Embed { .. } => self.embedded(node, cx),
+            Node::SpotlightRow { .. } => self.spotlight_row(node, window, cx),
         };
         let element = self.inks_box(node, element);
         let element = match std::mem::replace(&mut self.pressed_at, outer_pressed_at) {

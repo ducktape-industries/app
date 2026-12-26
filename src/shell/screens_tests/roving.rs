@@ -76,7 +76,7 @@ fn settings_pages_are_one_tab_stop_whose_arrows_open_the_next(cx: &mut TestAppCo
         &mut native,
         &[
             ("down", "shell:settings/notifications"),
-            ("down", "shell:settings/updates"),
+            ("down", "shell:settings/spotlight"),
             ("up", "shell:settings/notifications"),
             ("end", "shell:settings/about"),
             ("down", "shell:settings/appearance"),
