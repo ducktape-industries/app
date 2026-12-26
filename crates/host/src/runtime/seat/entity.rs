@@ -473,9 +473,18 @@ impl Seat {
             .filter(|standin| has_no_view & standin.loading)
     }
 
-    pub(super) fn goes_elsewhere(&mut self, cx: &mut Context<Self>) {
+    /// Whoever draws this seat has just sent it to another place, away from the one it shows: nothing
+    /// of that one is drawn from now on, and the new one is put in place as its view has gone there.
+    pub fn goes_elsewhere(&mut self, cx: &mut Context<Self>) {
         self.on_its_way = true;
         self.let_go_of_the_draw();
+        if let Some(tree) = &self.tree {
+            tree.update(cx, |tree, _| tree.goes_out_of_sight());
+        }
+        if self.standin.is_none() {
+            self.waits = Default::default();
+            self.standin = Some(Standin::from(&Slot::Loading));
+        }
         cx.notify();
     }
 
@@ -1169,9 +1178,11 @@ impl Seat {
     }
 
     /// The handler a Back goes to: the `on_back` of the root of the last
-    /// frame that landed, while this seat's view draws it unfaulted.
+    /// frame that landed, while this seat's view draws it unfaulted and is
+    /// not on its way elsewhere.
     fn back_handler(&self, view: &View) -> Option<u32> {
-        let heard = view.fault.is_none() && self.generation == view.seated_generation();
+        let is_drawn = view.fault.is_none() && self.generation == view.seated_generation();
+        let heard = is_drawn && !self.on_its_way;
         view.root()
             .and_then(wire::Node::interactivity)
             .and_then(|interactivity| interactivity.on_back)
@@ -1514,6 +1525,7 @@ impl Seat {
             Slot::Ready(view) => view,
             Slot::Empty => {
                 drop(locked);
+                let program = super::super::named(program);
                 let words = phrase(
                     format!(
                         "This network has no {program} view. An admin can activate a deployment that ships one."

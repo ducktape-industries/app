@@ -1179,43 +1179,62 @@ impl Root {
     }
 
     fn open_as(&mut self, program: &'static str, arrival: Arrival, cx: &mut Context<Self>) -> u64 {
+        self.open_in_its_seat(program, None, arrival, cx)
+    }
+
+    fn open_at(&mut self, program: &'static str, route: &str, cx: &mut Context<Self>) {
+        self.open_in_its_seat(program, Some(route.to_owned()), Arrival::Link, cx);
+    }
+
+    /// `program` in its one seat at `route`: with none at the place it is woken at, or as it stands.
+    fn open_in_its_seat(
+        &mut self,
+        program: &'static str,
+        route: Option<String>,
+        arrival: Arrival,
+        cx: &mut Context<Self>,
+    ) -> u64 {
+        let route = route.or_else(|| self.stack.read(cx).waking(program));
+        self.open_by(Stack::push_as, program, route, arrival, cx)
+    }
+
+    /// `program` pushed over the screen by `push`, and sent to `route`.
+    fn open_by(
+        &mut self,
+        push: fn(&mut Stack, &'static str, Arrival) -> u64,
+        program: &'static str,
+        route: Option<String>,
+        arrival: Arrival,
+        cx: &mut Context<Self>,
+    ) -> u64 {
         self.set_sheet(None, cx);
         let from = self.page(cx);
         self.keep_pages(0, cx);
-        let (instance, route) = self.stack.update(cx, |stack, cx| {
-            let route = stack.waking(program);
-            let arrival = match route {
-                Some(_) => Arrival::Link,
-                None => arrival,
-            };
-            let instance = stack.push_as(program, arrival);
+        let arrival = match route {
+            Some(_) => Arrival::Link,
+            None => arrival,
+        };
+        let instance = self.stack.update(cx, |stack, cx| {
+            let instance = push(stack, program, arrival);
             cx.notify();
-            (instance, route)
+            instance
         });
         if let Some(route) = route {
             ducktape_host::runtime::route_to(&self.shared.net.network, program, instance, route);
+            self.sent_elsewhere(from, cx);
         }
         self.moved(from, false, cx);
         instance
     }
 
-    fn open_at(&mut self, program: &'static str, route: &str, cx: &mut Context<Self>) {
-        let instance = self.open_as(program, Arrival::Link, cx);
-        let network = &self.shared.net.network;
-        ducktape_host::runtime::route_to(network, program, instance, route.to_owned());
-    }
-
-    fn open_new(&mut self, program: &'static str, arrival: Arrival, cx: &mut Context<Self>) -> u64 {
-        self.set_sheet(None, cx);
-        let from = self.page(cx);
-        self.keep_pages(0, cx);
-        let instance = self.stack.update(cx, |stack, cx| {
-            let instance = stack.push_new(program, arrival);
-            cx.notify();
-            instance
-        });
-        self.moved(from, false, cx);
-        instance
+    /// The seat on the screen now was sent to another place as the person came to it from `from`.
+    /// Coming from another screen, that screen's slide is the one movement, and the seat shows
+    /// nothing of the place it left. On its own screen its view moves by itself.
+    fn sent_elsewhere(&self, from: Page, cx: &mut Context<Self>) {
+        let comes_from_another_screen = from != self.page(cx);
+        if let Some(seat) = (self.seat_on_screen(cx)).filter(|_| comes_from_another_screen) {
+            seat.update(cx, |seat, cx| seat.goes_elsewhere(cx));
+        }
     }
 
     /// One of the shell's own pages pushed over the screen, the sheet it
@@ -1431,12 +1450,20 @@ impl Root {
     /// one off the new. A move under way ends where it was going, unless
     /// this one undoes it (Back during a push): that turns back from where
     /// it is. A pop the finger let go of goes on from where it let go, at
-    /// the finger's speed. Tab switches do not move.
+    /// the finger's speed. Tab switches do not move, and neither does a
+    /// screen the press on a sheet brings: it stands where the sheet goes
+    /// down, and that is the one movement.
     fn moved(&mut self, from: Page, pop: bool, cx: &mut Context<Self>) {
         let dragged = self.dragged.take();
         let to = self.page(cx);
         if from == to || matches!((from, to), (Page::Root(_), Page::Root(_))) {
             return;
+        }
+        let shuts_a_sheet =
+            self.sheet.is_none() && (self.drawn_sheet.as_ref()).is_some_and(|shown| !shown.leaving);
+        if shuts_a_sheet {
+            self.moving = None;
+            return cx.notify();
         }
         let (motion, slide) = motion::stack(pop, cx);
         let speed = self.swipe.map_or(0., |(_, speed)| speed);
@@ -2019,6 +2046,7 @@ impl Root {
                 if let Some(seat) = self.seat_on_screen(cx) {
                     seat.update(cx, |seat, cx| seat.returned(cx));
                 }
+                self.sent_elsewhere(from, cx);
             }
         }
         self.moved(from, true, cx);
@@ -2250,20 +2278,18 @@ impl Root {
                 route,
                 notice,
             } => {
-                let arrival = Arrival::handed(route.is_some());
+                let (at, arrival) = (route.clone(), Arrival::Front);
                 let instance = match opens {
-                    Opens::InANewSeat => self.open_new(program, arrival, cx),
-                    Opens::InItsSeat | Opens::ForALook(_) => self.open_as(program, arrival, cx),
+                    Opens::InANewSeat => self.open_by(Stack::push_new, program, at, arrival, cx),
+                    Opens::InItsSeat | Opens::ForALook(_) => {
+                        self.open_in_its_seat(program, at, arrival, cx)
+                    }
                 };
                 let looks = match opens {
                     Opens::ForALook(origin) => Some(origin),
                     Opens::InItsSeat | Opens::InANewSeat => None,
                 };
                 self.panes.opened_by(instance, route.as_deref(), looks);
-                if let Some(route) = route {
-                    let network = &self.shared.net.network;
-                    ducktape_host::runtime::route_to(network, program, instance, route);
-                }
                 if let Some(said) = notice {
                     self.refused(said, cx);
                 }
@@ -3365,6 +3391,7 @@ mod tests {
     mod network_page;
     mod notice;
     mod notifications;
+    mod one_move;
     mod pages;
     mod pressed;
     mod rising_title;

@@ -904,6 +904,22 @@ impl Moving {
         self.turned_before = std::mem::take(&mut self.turned);
     }
 
+    /// Whether something was drawn, and is on the screen since.
+    pub(super) fn has_drawn(&self) -> bool {
+        self.drawn
+    }
+
+    /// Forgets what was drawn: the next drawing is as the first one.
+    pub(super) fn starts_anew(&mut self) {
+        self.drawn = false;
+        self.places.borrow_mut().clear();
+        self.waiting.clear();
+        self.ghosts.clear();
+        self.formers.clear();
+        self.folds.heights.borrow_mut().clear();
+        self.turned = Turned::default();
+    }
+
     pub(super) fn go_over_it(&self) -> bool {
         !self.ghosts.is_empty() || !self.waiting.is_empty()
     }

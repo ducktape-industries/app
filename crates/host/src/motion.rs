@@ -227,12 +227,14 @@ pub const IOS: Idiom = Idiom {
         under: 0.3,
         dim: 0.1,
         fade: None,
+        under_fades: None,
     },
     popped: Slide {
         over: 1.,
         under: 0.3,
         dim: 0.1,
         fade: None,
+        under_fades: None,
     },
     sheet: Motion {
         duration: ms(500),
@@ -261,12 +263,14 @@ pub const POINTER: Idiom = Idiom {
         under: 0.,
         dim: 0.,
         fade: None,
+        under_fades: None,
     },
     popped: Slide {
         over: 1.,
         under: 0.,
         dim: 0.,
         fade: None,
+        under_fades: None,
     },
     sheet: Motion {
         duration: ms(250),
@@ -328,6 +332,9 @@ pub struct Slide {
     /// of the motion's time: from the first, over the second. `None`: it
     /// stays opaque.
     pub fade: Option<(f32, f32)>,
+    /// When the screen under it fades, the other way (out on a push, in on a
+    /// pop), as `fade` says it.
+    pub under_fades: Option<(f32, f32)>,
 }
 
 /// Where a stack's screens are, a moment into a move.
@@ -341,6 +348,8 @@ pub struct Placed {
     pub dim: f32,
     /// The top screen's opacity.
     pub opacity: f32,
+    /// The opacity of the screen under it.
+    pub under_opacity: f32,
 }
 
 impl Slide {
@@ -348,13 +357,15 @@ impl Slide {
     /// at its end) and `time` (its share of the motion's time) into a push,
     /// or a pop when `pop`.
     pub fn at(self, progress: f32, time: f32, pop: bool) -> Placed {
-        let shown = self.fade.map_or(1., |(from, over)| {
-            let faded = ((time - from) / over).clamp(0., 1.);
-            match pop {
-                true => 1. - faded,
-                false => faded,
-            }
-        });
+        let shown = |fade: Option<(f32, f32)>, comes: bool| {
+            fade.map_or(1., |(from, over)| {
+                let faded = ((time - from) / over).clamp(0., 1.);
+                match comes {
+                    true => faded,
+                    false => 1. - faded,
+                }
+            })
+        };
         let out = match pop {
             true => progress,
             false => 1. - progress,
@@ -363,7 +374,8 @@ impl Slide {
             top: self.over * out,
             under: -self.under * (1. - out),
             dim: self.dim * (1. - out),
-            opacity: shown,
+            opacity: shown(self.fade, !pop),
+            under_opacity: shown(self.under_fades, pop),
         }
     }
 }
@@ -373,6 +385,24 @@ const CROSS_FADE: Slide = Slide {
     under: 0.,
     dim: 0.,
     fade: Some((0., 1.)),
+    under_fades: None,
+};
+
+const GOES: (f32, f32) = (0., 0.35);
+const COMES: (f32, f32) = (0.35, 0.65);
+
+/// The screen left fades out before the one entered fades in, so that no words stand over others.
+const ONE_AFTER_THE_OTHER: Slide = Slide {
+    fade: Some(COMES),
+    under_fades: Some(GOES),
+    ..CROSS_FADE
+};
+
+/// [`ONE_AFTER_THE_OTHER`], on a pop: the top screen is the one left.
+const ONE_AFTER_THE_OTHER_BACK: Slide = Slide {
+    fade: Some(GOES),
+    under_fades: Some(COMES),
+    ..CROSS_FADE
 };
 
 #[cfg(feature = "ui")]
@@ -392,12 +422,16 @@ pub fn stack(pop: bool, cx: &App) -> (Motion, Slide) {
     (motion, slide)
 }
 
-pub fn fades_while_a_name_flies(flight: Duration) -> (Motion, Slide) {
+pub fn fades_while_a_name_flies(flight: Duration, pop: bool) -> (Motion, Slide) {
     let motion = Motion {
         duration: flight,
         ..FADE
     };
-    (motion, CROSS_FADE)
+    let slide = match pop {
+        true => ONE_AFTER_THE_OTHER_BACK,
+        false => ONE_AFTER_THE_OTHER,
+    };
+    (motion, slide)
 }
 
 /// One part of a motion made of several: when it begins once the motion did, how long it takes and on what curve.
@@ -720,6 +754,27 @@ mod tests {
         }
         let gone = CROSS_FADE.at(1., 1., true);
         assert_eq!((gone.top, gone.under, gone.opacity), (0., 0., 0.));
+    }
+
+    #[test]
+    fn while_a_name_flies_the_two_pages_are_never_seen_through_one_another() {
+        for pop in [false, true] {
+            let (_, slide) = fades_while_a_name_flies(ms(200), pop);
+            let at = |time: f32| {
+                let placed = slide.at(time, time, pop);
+                let (left, entered) = match pop {
+                    true => (placed.opacity, placed.under_opacity),
+                    false => (placed.under_opacity, placed.opacity),
+                };
+                assert_eq!(left.min(entered), 0., "both show at {time}, pop: {pop}");
+                (left, entered)
+            };
+            for step in 1..20 {
+                at(step as f32 / 20.);
+            }
+            assert_eq!(at(0.), (1., 0.), "pop: {pop}");
+            assert_eq!(at(1.), (0., 1.), "pop: {pop}");
+        }
     }
 
     #[test]

@@ -231,6 +231,40 @@ fn a_view_opened_at_a_place_is_first_drawn_there(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_view_sent_to_another_place_shows_nothing_of_the_one_it_left(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
+    const PROGRAM: &str = "first-frame-sent-elsewhere-test";
+    let mut home = boxed("home");
+    if let wire::Node::Container(node) = &mut home {
+        node.interactivity = Some(Box::new(wire::Interactivity {
+            on_back: Some(3),
+            ..Default::default()
+        }));
+    }
+    let home = hearing_routes(full(home));
+    frames_in_order(&network, PROGRAM, 320, &[home, full(boxed("room"))]);
+    crate::runtime::declare_for_test(&network, PROGRAM, &[wire::methods::Capability::Host]);
+    let (seat, drawn, _mounted, opened) = open(&network, cx, PROGRAM);
+    let mut native = opened.native;
+    native.run_until_parked();
+    let hears_back = |cx: &gpui_kit::App| Seat::back_goes_to(&seat, cx).is_some();
+    assert!(native.read(hears_back));
+
+    seat.update(&mut native, |seat, cx| {
+        let place = "room/one".to_owned();
+        crate::runtime::route_to(&network, PROGRAM, seat.instance(), place);
+        seat.goes_elsewhere(cx);
+        assert!(seat.standin().is_some_and(|standin| standin.loading));
+    });
+    assert!(!native.read(hears_back), "the place it left hears no Back");
+    native.run_until_parked();
+    assert!(seat.read_with(&native, |seat, _| seat.standin().is_none()));
+    let mut shown = drawn.borrow().clone();
+    shown.dedup();
+    assert_eq!(shown, [(1, 1), (2, 2)], "its home, and then the place");
+}
+
+#[gpui_kit::test]
 fn a_view_that_hears_no_route_is_drawn_though_one_waits(cx: &mut TestAppContext) {
     let network = crate::runtime::Network::new();
     const PROGRAM: &str = "first-frame-hears-no-route-test";

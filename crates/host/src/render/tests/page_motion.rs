@@ -376,6 +376,55 @@ fn the_pages_fade_for_as_long_as_the_slowest_name_between_them_flies(
 }
 
 #[gpui_kit::test]
+fn a_page_that_comes_while_the_one_before_it_is_out_of_sight_is_put_in_place(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    crate::contract::testing::touch_first_for_test(true);
+    let people = || held_at("people", 0, "row", 300., 40.);
+    let (tree, mut native) = open(cx, people());
+    tree.update(&mut native, |tree, _| tree.goes_out_of_sight());
+    show(&tree, &mut native, held_at("person", 1, "head", 60., 80.));
+    assert!(!moving(&tree, &native), "it moves once more by itself");
+    assert_eq!(left(&mut native, "person"), 0.);
+    let head = f32::from(bounds(&mut native, "head").center().y);
+    near(head, 100., "what it shares with the last page stands still");
+    assert!(!drawn(&mut native, "people"));
+
+    show(&tree, &mut native, people());
+    assert!(moving(&tree, &native), "a page seen since moves again");
+    crate::contract::testing::touch_first_for_test(false);
+}
+
+#[gpui_kit::test]
+fn a_page_that_comes_as_its_sheet_goes_down_is_put_in_place(cx: &mut gpui_kit::TestAppContext) {
+    crate::contract::testing::touch_first_for_test(true);
+    let whole = div().size_full().style().clone();
+    let menu = wire::Node::Sheet {
+        id: named_id("menu"),
+        label: Some("Menu".into()),
+        style: crate::render::plain_style(),
+        detents: vec![0.5],
+        on_dismiss: None,
+        docks_below: None,
+        child: Box::new(container_with_style("menu-rows", whole, [])),
+    };
+    let (tree, mut native) = open(cx, page_of("rooms", 0, vec![menu]));
+    let sheet = crate::motion::idiom().sheet.duration;
+    later(&tree, &mut native, sheet);
+    show(&tree, &mut native, page("room", 1));
+    assert!(!moving(&tree, &native), "the page moves as the sheet does");
+    assert_eq!(left(&mut native, "room"), 0.);
+    assert!(!drawn(&mut native, "rooms"));
+    assert!(drawn(&mut native, "menu-rows"), "the sheet goes down");
+    later(&tree, &mut native, sheet);
+    assert!(!drawn(&mut native, "menu-rows"));
+
+    assert!(drag(&tree, &mut native, 0.5));
+    assert!(drawn(&mut native, "rooms"), "a swipe back uncovers it");
+    crate::contract::testing::touch_first_for_test(false);
+}
+
+#[gpui_kit::test]
 fn under_a_finger_the_page_slides_with_what_it_holds(cx: &mut gpui_kit::TestAppContext) {
     let people = || held_at("people", 0, "row", 300., 40.);
     crate::contract::testing::touch_first_for_test(true);

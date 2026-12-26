@@ -1,7 +1,8 @@
 //! The Sheet node: a panel over a scrim that covers its view's whole body, docked to the bottom
 //! and dragged between its detents under a body narrower than `docks_below`, a centred modal at a
 //! wider one. The view owns whether it is open: a drag down, a press on the handle or the scrim, and
-//! Escape only ask it.
+//! Escape only ask it. One that comes as another goes takes its place: it goes on from where that one
+//! was, and what is behind the two stays as dark as it is.
 use super::sensors::Hand;
 use super::*;
 use crate::haptics::Pressed as _;
@@ -39,22 +40,24 @@ impl Up {
 pub(super) struct Stance {
     up: Up,
     tall: Pixels,
+    /// How much of the scrim's black lies over what is behind it.
+    shade: f32,
 }
 
 impl Stance {
     /// Under its lowest detent it goes down whole, and is squeezed no further.
     fn standing(up: Up, lowest: Pixels) -> Self {
         let tall = up.by.max(lowest);
-        Self { up, tall }
+        let share = f32::from(up.by) / f32::from(tall).max(1.);
+        Self {
+            up,
+            tall,
+            shade: up.opacity * share.min(1.),
+        }
     }
 
     fn sunk(&self) -> Pixels {
         self.tall - self.up.by
-    }
-
-    fn shade(&self) -> f32 {
-        let share = f32::from(self.up.by) / f32::from(self.tall).max(1.);
-        self.up.opacity * share.min(1.)
     }
 }
 
@@ -70,12 +73,13 @@ enum Toward {
 #[derive(Clone, Copy)]
 struct Moving {
     from: Up,
+    shade: f32,
     toward: Toward,
     tween: Tween,
 }
 
 impl Moving {
-    fn coming(from: Option<Up>, window: &Window, cx: &App) -> Self {
+    fn coming(from: Option<Stance>, window: &Window, cx: &App) -> Self {
         let tween = Tween::start(motion::idiom().sheet, cx).as_asked(window, cx);
         let opacity = match tween.motion.slides {
             true => 1.,
@@ -86,7 +90,8 @@ impl Moving {
             opacity,
         };
         Self {
-            from: from.unwrap_or(hidden),
+            from: from.map_or(hidden, |from| from.up),
+            shade: from.map_or(0., |from| from.shade),
             toward: Toward::Rest,
             tween,
         }
@@ -95,6 +100,7 @@ impl Moving {
     fn going(from: Stance, cx: &App) -> Self {
         Self {
             from: from.up,
+            shade: from.shade,
             toward: Toward::Gone { tall: from.tall },
             tween: Tween::start(motion::idiom().sheet, cx),
         }
@@ -129,9 +135,15 @@ impl Moving {
 
     fn drawn(&self, progress: f32, rest: Pixels, lowest: Pixels) -> Stance {
         let up = self.at(progress, rest);
-        match self.toward {
-            Toward::Rest => Stance::standing(up, lowest),
-            Toward::Gone { tall } => Stance { up, tall },
+        let (tall, settled) = match self.toward {
+            Toward::Rest => (up.by.max(lowest), 1.),
+            Toward::Gone { tall } => (tall, 0.),
+        };
+        let shade = self.shade + (settled - self.shade) * progress;
+        Stance {
+            up,
+            tall,
+            shade: shade.clamp(0., 1.),
         }
     }
 }
@@ -206,8 +218,21 @@ impl SheetState {
         self.rest
     }
 
+    #[cfg(test)]
+    pub(super) fn shade(&self) -> Option<f32> {
+        self.drawn.map(|drawn| drawn.shade)
+    }
+
     fn goes(&self) -> bool {
         self.moving.as_ref().is_some_and(Moving::goes)
+    }
+
+    fn is_up(&self) -> bool {
+        self.moves && self.drawn.is_some()
+    }
+
+    fn awaits_its_height(&self) -> bool {
+        self.moves && self.rests.is_empty()
     }
 
     fn grows(&self) -> bool {
@@ -230,7 +255,7 @@ impl SheetState {
         }
     }
 
-    fn draw(&mut self, comes_from: Option<Up>, window: &Window, cx: &App) -> Option<Stance> {
+    fn draw(&mut self, comes_from: Option<Stance>, window: &Window, cx: &App) -> Option<Stance> {
         let is_new = self.drawn.is_none() && self.moving.is_none();
         let has_ended = |moving: &Moving| moving.tween.done(motion::now(cx));
         self.moving = match self.moving.filter(|_| self.moves) {
@@ -326,8 +351,10 @@ impl SheetState {
             true => 0.,
             false => speed / way,
         };
+        let lowest = self.rests.first().copied().unwrap_or_default();
         self.moving = (self.moves && !stands).then(|| Moving {
             from: Up::whole(from),
+            shade: Stance::standing(Up::whole(from), lowest).shade,
             toward,
             tween: Tween::thrown(0., 1., speed, motion::idiom().sheet, cx),
         });
@@ -587,9 +614,10 @@ impl ViewTree {
         let palette = crate::theme::palette(cx);
         let moves = compact && crate::contract::os().facts().touch_first;
         let leaving = self.leaving_at;
-        let left = self.leaving.take_if(|_| leaving.is_none());
-        let comes_from = (left.filter(|left| left.path == path))
-            .map(|left| left.drawn(left.moving.tween.at(window.asked_at(cx))).up);
+        let gives_way = self.leaving.as_ref().filter(|_| leaving.is_none());
+        let comes_from =
+            gives_way.map(|left| left.drawn(left.moving.tween.at(window.asked_at(cx))));
+        let turns_back = gives_way.is_some_and(|left| left.path == path);
         let fitted = detents.is_empty();
         let (drawn, goes, grows) = match leaving {
             Some(drawn) => (Some(drawn), true, false),
@@ -600,11 +628,15 @@ impl ViewTree {
                     state.rests = detents.iter().map(|share| body.height * *share).collect();
                 }
                 let drawn = state.draw(comes_from, window, cx);
-                (drawn, state.goes(), state.grows())
+                let answer = (drawn, state.goes(), state.grows());
+                if turns_back || drawn.is_some() {
+                    self.leaving = None;
+                }
+                answer
             }
         };
         let (sunk, shade) = match (drawn, moves) {
-            (Some(drawn), _) => (drawn.sunk(), drawn.shade()),
+            (Some(drawn), _) => (drawn.sunk(), drawn.shade),
             (None, true) => (body.height, 0.),
             (None, false) => (px(0.), 1.),
         };
@@ -776,9 +808,20 @@ impl ViewTree {
         deferred::over_tree(super::pointer::lifted(tree, layer), tree, portal).into_any_element()
     }
 
+    /// Whether the frame that came shut the sheet that was up, which now goes down.
+    pub(super) fn shuts_a_sheet(&self) -> bool {
+        !self.index.has_a_sheet() && self.sheets.values().any(SheetState::is_up)
+    }
+
+    /// Whether another sheet stands where the last one did: one as tall as what it holds does once
+    /// that is measured, in its first drawing.
+    fn its_place_is_taken(&self) -> bool {
+        self.index.has_a_sheet() && !self.sheets.values().any(SheetState::awaits_its_height)
+    }
+
     pub(super) fn sheet_leaves(&self, cx: &App) -> bool {
         let still_leaves = |leaving: &Leaving| !leaving.moving.tween.done(motion::now(cx));
-        !self.index.has_a_sheet() && self.leaving.as_ref().is_some_and(still_leaves)
+        !self.its_place_is_taken() && self.leaving.as_ref().is_some_and(still_leaves)
     }
 
     pub(super) fn leaving_sheet(
@@ -786,7 +829,7 @@ impl ViewTree {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if self.index.has_a_sheet() {
+        if self.its_place_is_taken() {
             return None;
         }
         let leaves = self.sheet_leaves(cx);

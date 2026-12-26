@@ -1,7 +1,7 @@
 //! One of the shell's pages leaves the stack with what it is of, so what is drawn and what Back pops are one.
 use super::*;
 
-fn lists(shared: &Shared, programs: &[&str], cx: &mut VisualTestContext) {
+pub(super) fn lists(shared: &Shared, programs: &[&str], cx: &mut VisualTestContext) {
     shared
         .rail
         .update(cx, |rail, cx| rail.read_off(Roster::listing(programs), cx));

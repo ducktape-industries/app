@@ -510,4 +510,90 @@ fn under_touch_a_sheet_turns_back_from_where_it_is(cx: &mut gpui_kit::TestAppCon
     );
 }
 
+fn holding(id: &str, detents: &[f32], tall: f32) -> wire::Node {
+    let rows = sized(
+        &format!("{id}-rows"),
+        button(&format!("{id}-press"), "Press"),
+        Some(fill()),
+        Some(fixed(tall)),
+    );
+    let sheet = wire::Node::Sheet {
+        id: named_id(id),
+        label: Some(id.into()),
+        style: crate::render::plain_style(),
+        detents: detents.to_vec(),
+        on_dismiss: Some(DISMISS),
+        docks_below: None,
+        child: Box::new(rows),
+    };
+    let base = container("base", [button("open", "Open")]);
+    let page = container("page", [base, sheet]);
+    sized("root", page, Some(fill()), Some(fill()))
+}
+
+#[gpui_kit::test]
+fn under_touch_a_sheet_that_takes_anothers_place_goes_on_from_it_under_one_scrim(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    crate::contract::testing::touch_first_for_test(true);
+    cx.update(gpui_kit::init);
+    let half: &[f32] = &[0.5];
+    for (case, was, now) in [
+        ("both at half the screen", (half, 200.), (half, 300.)),
+        (
+            "each as tall as what it holds",
+            (&[][..], 200.),
+            (&[][..], 400.),
+        ),
+    ] {
+        let window = cx.open_window(size(px(390.), px(844.)), |_, _| {
+            ViewTree::new(holding("menu", was.0, was.1))
+        });
+        let tree = window.root(cx).unwrap();
+        let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        let next = |after: std::time::Duration, native: &mut gpui_kit::VisualTestContext| {
+            native.executor().advance_clock(after);
+            native.update(|window, cx| {
+                window.simulate_next_frame(cx);
+            });
+            native.run_until_parked();
+            native.update(crate::render::draw_frame);
+        };
+        let top = |rows: &str, native: &mut gpui_kit::VisualTestContext| {
+            native.update(|window, _| {
+                let rows = window.try_find(crate::render::view_id(rows))?;
+                Some(f32::from(rows.bounds().top()))
+            })
+        };
+        let comes = crate::motion::idiom().sheet.duration;
+        native.update(crate::render::draw_frame);
+        next(std::time::Duration::ZERO, &mut native);
+        next(comes, &mut native);
+        let stood = top("menu-rows", &mut native).expect("the menu is up");
+
+        tree.update(&mut native, |tree, cx| {
+            tree.replace(holding("panel", now.0, now.1), &[], cx)
+        });
+        native.update(crate::render::draw_frame);
+        for drawing in 0..3 {
+            let up = ["menu-rows", "panel-rows"].map(|rows| top(rows, &mut native));
+            let up = up.into_iter().flatten().fold(f32::MAX, f32::min);
+            assert!(
+                (up - stood).abs() < 1.,
+                "{case}, {drawing}: {stood} -> {up}"
+            );
+            next(std::time::Duration::ZERO, &mut native);
+        }
+        assert_eq!(top("menu-rows", &mut native), None, "{case}: both are up");
+        let shade = tree.read_with(&native, |tree, _| {
+            tree.sheets.values().next().and_then(|state| state.shade())
+        });
+        assert_eq!(shade, Some(1.), "{case}: the page behind flashed");
+        next(comes, &mut native);
+        let rests = top("panel-rows", &mut native).expect("the panel is up");
+        assert!(rests <= stood, "{case}: {stood} -> {rests}");
+    }
+    crate::contract::testing::touch_first_for_test(false);
+}
+
 mod touch;

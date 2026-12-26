@@ -1,6 +1,9 @@
 //! A view's page change, moved as the phone moves a screen: a frame whose first marked container
 //! (`wire::Interactivity::page`) is at another depth slides over the page before it, or off it.
 //! iOS's swipe back, routed here by the shell, drags the page on top off the one Back shows.
+//! A press moves the screen once: a page is put in place, and does not slide, where nothing of the
+//! one before it is on the screen (the shell brings the whole view in, or has a stand-in over it)
+//! and where the sheet the press was made in goes down off it.
 use super::moving::Flight;
 use super::*;
 use crate::motion::{self, Motion, Slide, Tween};
@@ -165,7 +168,11 @@ impl ViewTree {
         let tree = Tree::of(root, styled.wire().clone());
         let (ends, bar) = (self.title_row.ends.clone(), self.title_row.bar);
         let home_bar = self.own_home_bar();
-        let still = led || motion::reduced(cx);
+        let is_put_in_place = !led && (!self.motions.has_drawn() || self.shuts_a_sheet());
+        if is_put_in_place {
+            self.motions.starts_anew();
+        }
+        let still = led || is_put_in_place || motion::reduced(cx);
         let flight = match still {
             true => Flight::default(),
             false => Flight::between(tree.held.root(), self.tree.root()),
@@ -189,13 +196,13 @@ impl ViewTree {
         }
         let (motion, slide) = match carries.is_empty() {
             true => motion::stack(pop, cx),
-            false => motion::fades_while_a_name_flies(flight.lasts),
+            false => motion::fades_while_a_name_flies(flight.lasts, pop),
         };
         let pressed_at = pressed_at.filter(|_| !pop);
         if let Some(at) = pressed_at {
             draws::since(at, "page.came");
         }
-        self.page_motion = Some(PageMotion {
+        self.page_motion = (!is_put_in_place).then(|| PageMotion {
             pressed_at,
             leaving,
             pop,
@@ -446,7 +453,8 @@ impl ViewTree {
         let both = div()
             .relative()
             .size_full()
-            .child(screen(placed.under, under))
+            .bg(ground)
+            .child(screen(placed.under, under).opacity(placed.under_opacity))
             .child(
                 div()
                     .absolute()
@@ -472,6 +480,19 @@ impl ViewTree {
             self.touch_down_to(path, cx);
             cx.notify();
         }
+    }
+
+    /// Nothing of its last drawing is on the screen any more: what comes to it next is put in place,
+    /// as what a tree draws first is, and no part of it goes there from where that drawing had it.
+    pub(crate) fn goes_out_of_sight(&mut self) {
+        self.motions.starts_anew();
+        for owned in self.holds() {
+            owned.borrow_mut().played = Default::default();
+        }
+        self.sheets = Default::default();
+        self.leaving = None;
+        self.page_motion = None;
+        self.finger = None;
     }
 
     pub(super) fn carries(&self, name: &str) -> bool {
