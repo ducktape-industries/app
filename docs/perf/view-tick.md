@@ -22,7 +22,6 @@ view's own thread. Every stage lands under the seat's key. Times are µs.
 | `frame.full`, `frame.patch`, `frame.unchanged` | counter | what the frame was |
 | `requests`, `cancels` | samples | requests and cancels in one frame |
 | `merge` | samples | a frame taken into the tree the host holds: for patches, by what they moved |
-| `nodes` | gauge | the tree's node count, read only when it changed |
 | `picture_bytes` | gauge | the bytes of the pictures the view holds |
 | `memory` | gauge | the view's linear memory after a tick |
 | `truncations` | counter | frames the sanitizer cut |
@@ -32,6 +31,10 @@ All of these are hooked in `crates/host/src/runtime/view/requests.rs`. The
 view settles, diffs and encodes inside its one `tick` call, so `tick.call`
 is also the upper bound of its encode time, and `frame_bytes` beside it
 says how much it encoded.
+
+Each stage is taken from what the tick has at hand. None walks the tree: one
+that did would cost each frame as much as the tree is large, and whoever reads
+these would then read a slower app than the one people use.
 
 ## Calls to the node and live sessions
 

@@ -594,11 +594,6 @@ impl View {
                 }
                 self.frame = frame;
                 if perf::on() {
-                    let mut nodes = 0;
-                    if let Some(tree) = self.tree.now() {
-                        tree.each(&mut |_, _| nodes += 1);
-                    }
-                    perf::gauge(key, "nodes", nodes);
                     perf::gauge(key, "picture_bytes", self.pictures.bytes());
                     perf::gauge(key, "memory", self.running.memory_bytes() as u64);
                 }
