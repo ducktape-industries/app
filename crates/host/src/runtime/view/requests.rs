@@ -392,9 +392,17 @@ impl View {
     /// that, never performed.
     pub fn execute_widget_commands(
         &mut self,
+        execute: impl FnMut(wire::WidgetCommand) -> Result<Vec<u8>, String>,
+    ) {
+        self.execute_first_widget_commands(self.widget_commands.len(), execute);
+    }
+
+    pub fn execute_first_widget_commands(
+        &mut self,
+        count: usize,
         mut execute: impl FnMut(wire::WidgetCommand) -> Result<Vec<u8>, String>,
     ) {
-        let commands: Vec<_> = self.widget_commands.drain(..).collect();
+        let commands: Vec<_> = self.widget_commands.drain(..count).collect();
         for (id, command) in commands {
             let result = match self.target_is_mounted(&command) {
                 true => execute(command)

@@ -1190,6 +1190,11 @@ impl Field {
             .collect()
     }
 
+    pub(super) fn holds_the_text_of(&self, command: &wire::WidgetCommand) -> bool {
+        let asked_of = command.read_at().map(|(generation, _)| generation);
+        asked_of == Some(self.generation)
+    }
+
     pub(super) fn ask(
         &mut self,
         command: wire::WidgetCommand,

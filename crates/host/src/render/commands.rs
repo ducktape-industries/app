@@ -257,6 +257,15 @@ impl ViewTree {
             .is_some_and(|field| field.is_focused(window, cx))
     }
 
+    pub fn edits_a_text_drawn(&self, command: &wire::WidgetCommand) -> bool {
+        use wire::WidgetCommand as C;
+        let (C::Replace { target, .. } | C::TakeIn { target, .. }) = command else {
+            return false;
+        };
+        let field = self.fields.get(target);
+        field.is_some_and(|field| field.holds_the_text_of(command))
+    }
+
     pub(super) fn input_command(
         &mut self,
         target: &[wire::ElementIdWire],

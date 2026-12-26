@@ -897,6 +897,164 @@ fn widget_commands_run_after_the_tree_mounted(cx: &mut TestAppContext) {
     );
 }
 
+const SENT: &str = "On my way.";
+
+fn message_box(generation: u64, value: &str) -> wire::Node {
+    wire::Node::Field {
+        options: Default::default(),
+        id: wire::ElementIdWire::Name("message".into()),
+        multiline: false,
+        cursor: Default::default(),
+        generation,
+        revision: 0,
+        tokens: Default::default(),
+        claims: Default::default(),
+        marks: Default::default(),
+        edge_claims: Default::default(),
+        conceal: Default::default(),
+        placeholder: String::new(),
+        value: value.into(),
+        on_change: None,
+        on_key: None,
+        on_submit: None,
+        secure: false,
+        style: crate::render::test_style(div().w(px(200.)).h(px(24.)).style().clone()),
+        language: None,
+        drawn_tokens: Default::default(),
+        children: Vec::new(),
+    }
+}
+
+fn message_box_target() -> wire::WidgetTarget {
+    vec![wire::ElementIdWire::Name("message".into())]
+}
+
+fn emptied(generation: u64, text: &str) -> wire::WidgetCommand {
+    wire::WidgetCommand::Replace {
+        target: message_box_target(),
+        generation,
+        revision: 0,
+        range: (0..text.len()).into(),
+        text: String::new(),
+        token: None,
+        cursor: wire::TextRange::caret(0),
+    }
+}
+
+fn message_line(seat: &Seat, cx: &gpui_kit::App) -> Entity<gpui_kit::component::input::InputState> {
+    let tree = seat.tree().expect("mounted");
+    tree.read(cx).first_input_for_test().expect("a field")
+}
+
+fn message_box_says(seat: &Seat, cx: &gpui_kit::App) -> String {
+    message_line(seat, cx).read(cx).value().to_string()
+}
+
+fn says_in_the_turn_that_asks(
+    seat: &Entity<Seat>,
+    native: &mut VisualTestContext,
+    asked: Vec<wire::WidgetCommand>,
+) -> String {
+    let mounted = mounted_of(seat, native);
+    {
+        let mut locked = mounted.lock().unwrap();
+        let Slot::Ready(view) = &mut locked.slot else {
+            panic!("seated")
+        };
+        for (id, command) in (7..).zip(asked) {
+            view.widget_commands.push((id, command));
+        }
+    }
+    seat.update(native, |seat, cx| {
+        seat.turn(cx);
+        message_box_says(seat, cx)
+    })
+}
+
+fn three_frames(native: &mut VisualTestContext) {
+    for _ in 0..3 {
+        native.update(|window, cx| window.simulate_next_frame(cx));
+        draw_now(native);
+    }
+}
+
+#[gpui_kit::test]
+fn a_drawn_field_is_edited_with_the_tree_the_edit_came_with(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
+    const PROGRAM: &str = "field-edit-test";
+    crate::runtime::seat_drawing_for_test(&network, PROGRAM, 320, message_box(1, SENT));
+    let (seat, _, mut native) = open(&network, cx, PROGRAM, false);
+    draw_now(&mut native);
+    let before = seat.read_with(&native, message_box_says);
+    assert_eq!(before, SENT);
+    let says = says_in_the_turn_that_asks(&seat, &mut native, vec![emptied(1, SENT)]);
+    assert_eq!(
+        says, "",
+        "the sent words stand below the message they became"
+    );
+}
+
+#[gpui_kit::test]
+fn an_edit_behind_a_focus_waits_for_it(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
+    const PROGRAM: &str = "field-edit-order-test";
+    crate::runtime::seat_drawing_for_test(&network, PROGRAM, 320, message_box(1, SENT));
+    let (seat, _, mut native) = open(&network, cx, PROGRAM, false);
+    draw_now(&mut native);
+    let focus = wire::WidgetCommand::Focus {
+        target: message_box_target(),
+    };
+    let says = says_in_the_turn_that_asks(&seat, &mut native, vec![focus, emptied(1, SENT)]);
+    assert_eq!(
+        says, SENT,
+        "the edit went before the focus asked ahead of it"
+    );
+    three_frames(&mut native);
+    let at_last = seat.read_with(&native, message_box_says);
+    assert_eq!(at_last, "", "the edit behind the focus was never made");
+}
+
+#[gpui_kit::test]
+fn an_edit_of_a_text_its_tree_brings_is_made_once_the_person_has_composed(cx: &mut TestAppContext) {
+    use gpui_kit::EntityInputHandler as _;
+    let network = crate::runtime::Network::new();
+    const PROGRAM: &str = "field-edit-compose-test";
+    const NEXT: &str = "See you there.";
+    let shows = |generation, value| wire::Frame {
+        root: Some(message_box(generation, value)),
+        ..Default::default()
+    };
+    let code = crate::runtime::frames_code(&shows(1, SENT), 1, &shows(2, NEXT));
+    crate::runtime::seat_code_for_test(&network, PROGRAM, 320, code);
+    let (seat, _, mut native) = open(&network, cx, PROGRAM, false);
+    draw_now(&mut native);
+    let composes = |native: &mut VisualTestContext, committed: bool| {
+        native.update(|window, cx| {
+            let line = message_line(seat.read(cx), cx);
+            line.update(cx, |line, cx| match committed {
+                true => line.replace_text_in_range(None, "か", window, cx),
+                false => {
+                    line.set_selected_range(0..0, cx);
+                    line.replace_and_mark_text_in_range(None, "k", None, window, cx);
+                }
+            });
+        });
+        native.run_until_parked();
+    };
+    composes(&mut native, false);
+    seat.read_with(&native, |seat, _| {
+        seat.with_view_for_test(|view| view.pending.push(wire::Event::Message(1)))
+    });
+    let asked = vec![emptied(2, NEXT)];
+    let says = says_in_the_turn_that_asks(&seat, &mut native, asked);
+    assert_eq!(says, format!("k{SENT}"));
+    three_frames(&mut native);
+    composes(&mut native, true);
+    three_frames(&mut native);
+    let at_last = seat.read_with(&native, message_box_says);
+    assert_eq!(at_last, "", "the edit waits for a text that came before it");
+}
+
 /// A view moves the keys only while its keys are free (`Seat::keys_free`,
 /// as `PaneLayer` says it: its pane in front, nothing open over the desk,
 /// no hold), on the real command path, and is judged as the command RUNS:

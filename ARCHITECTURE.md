@@ -459,6 +459,15 @@ pane or a frame in it, or a voice call in that frame, from the tree that places
 it until the one that ends it. What is heard or sent opens as that tree arrives
 (`ViewTree::run_placed`), not as it is drawn.
 
+What a widget command asks is done a frame after the tree it came with is drawn
+(`Seat::run_widget_commands`): an input or a menu that tree brings is made in that
+draw, and a focus before it has nothing to go to. An edit of the text a field holds
+already (its generation) needs no such wait, so it is made with the tree itself, in
+the same frame (`Seat::edit_texts_drawn`): a message box empties as the message it
+sent comes to stand above it. An edit of a text that tree brings waits, since the
+draw is what gives it to the field. Commands keep the order they were asked in, so an
+edit behind one that waits is made after it.
+
 A notice is of one network, from the program that posts it to the row a person
 reads, and carries that network's chain (`Notice::chain`). Whatever raises, files,
 counts, withdraws or opens one asks the notice, never which network is on screen:

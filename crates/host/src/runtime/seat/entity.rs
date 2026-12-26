@@ -1769,9 +1769,7 @@ impl Seat {
             pressed: view.pressed(),
         });
         let commands = view.widget_commands.len();
-        // the field edits still queued, which run frames from now against
-        // the text they read: the tree keeps the edits since for them
-        let asked: Vec<(wire::WidgetTarget, u64)> = view
+        let queued_edits: Vec<(wire::WidgetTarget, u64)> = view
             .widget_commands
             .iter()
             .filter_map(|(_, command)| {
@@ -1842,7 +1840,7 @@ impl Seat {
                     tree.set_answers_press(pressed_at);
                     tree.set_trace_frame(rev);
                     tree.set_back_queued(back_queued);
-                    tree.replace_moved(drawn, &asked, &moved, cx)
+                    tree.replace_moved(drawn, &queued_edits, &moved, cx)
                 }),
                 (_, adopt) => {
                     self.mount(drawn, pictures, generation, key, adopt, cx);
@@ -1879,14 +1877,19 @@ impl Seat {
         {
             tree.update(cx, |tree, cx| tree.tooltip_responses(tooltips, cx));
         }
-        if commands > 0 {
+        let edits_made = match commands {
+            0 => 0,
+            _ => self.edit_texts_drawn(generation, cx),
+        };
+        if commands > edits_made {
             self.run_widget_commands(generation, answered, cx);
         } else if self.holding {
             self.keys_wait.end_with_the_draw(answered);
         }
         self.hand_on(intents, &heard, cx);
         self.arm_clock(next_tick, cx);
-        if again {
+        let has_more_to_hear = again || edits_made > 0;
+        if has_more_to_hear {
             self.turn_after_the_frame(cx);
         }
         self.ask_animation_frame(wants_animation_frame, shown, generation, cx);
@@ -2212,11 +2215,40 @@ impl Seat {
         });
     }
 
-    /// The view's runnable `host.widget` commands, run in the pane's window
-    /// one frame after the tree they target has drawn (the #110 rule: an
-    /// input or menu the new tree mounts is created in that draw, so a
-    /// `Focus` before it has no handle). A next-frame callback runs before
-    /// the draw, hence the callback inside the callback.
+    fn has_seated(&self, view: &View, generation: u64) -> bool {
+        let is_the_one_mounted =
+            (self.alive.as_ref()).is_some_and(|alive| Arc::ptr_eq(alive, &view.alive));
+        is_the_one_mounted && view.seated_generation() == generation
+    }
+
+    fn edit_texts_drawn(&self, generation: u64, cx: &mut Context<Self>) -> usize {
+        let (Some(window), Some(tree)) = (self.window, &self.tree) else {
+            return 0;
+        };
+        let mut locked = lock(&self.mounted);
+        let Slot::Ready(view) = &mut locked.slot else {
+            return 0;
+        };
+        if !self.has_seated(view, generation) {
+            return 0;
+        }
+        let drawn = tree.read(cx);
+        let edits = (view.widget_commands.iter())
+            .take_while(|(_, command)| drawn.edits_a_text_drawn(command))
+            .count();
+        if edits == 0 {
+            return 0;
+        }
+        let made = window.update(cx, |_, window, cx| {
+            view.execute_first_widget_commands(edits, |command| {
+                tree.update(cx, |tree, cx| {
+                    tree.execute_widget_command(command, window, cx)
+                })
+            });
+        });
+        made.map_or(0, |()| edits)
+    }
+
     fn run_widget_commands(
         &self,
         generation: u64,
@@ -2241,12 +2273,7 @@ impl Seat {
                         // replacement or a reseat takes its queue with it.
                         // The FRAME does not: each command is judged
                         // against the tree standing now.
-                        let same = view.seated_generation() == generation
-                            && this
-                                .alive
-                                .as_ref()
-                                .is_some_and(|alive| Arc::ptr_eq(alive, &view.alive));
-                        if !same {
+                        if !this.has_seated(view, generation) {
                             return;
                         }
                         let Some(tree) = &this.tree else {
