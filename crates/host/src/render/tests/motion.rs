@@ -2060,6 +2060,160 @@ fn a_named_node_that_goes_out_of_sight_as_its_row_leaves_is_drawn_leaving_once(
     assert!(cards(&mut rows.native).is_empty());
 }
 
+/// A plot that holds `held`, as far down its page as `above`.
+fn plot(above: f32, held: Option<wire::Node>) -> wire::Node {
+    let above = div().h(px(above)).flex_none().style().clone();
+    let plot = div().relative().w(px(80.)).h(px(50.)).style().clone();
+    let above = container_with_style("above", above, []);
+    container("page", [above, container_with_style("plot", plot, held)])
+}
+
+fn in_a_dialog(page: wire::Node) -> wire::Node {
+    let whole = || div().size_full().style().clone();
+    wire::Node::Overlay {
+        id: named_id("form"),
+        label: Some("Form".into()),
+        on_dismiss: None,
+        children: vec![
+            container("base", []),
+            container_with_style("modal", whole(), [page]),
+        ],
+        style: crate::render::test_style(whole()),
+    }
+}
+
+#[gpui_kit::test]
+fn what_leaves_goes_where_what_held_it_goes(cx: &mut gpui_kit::TestAppContext) {
+    for over_the_page in [false, true] {
+        let page = |above, held| match over_the_page {
+            true => in_a_dialog(plot(above, held)),
+            false => plot(above, held),
+        };
+        let mut drawn = Rows::draw(page(0., Some(card(red()))), cx);
+        assert_eq!(drawn.card(), [0., 0., 40., 40.]);
+        for above in [100., 60.] {
+            drawn.takes(page(above, None), cx);
+            assert_eq!(drawn.card(), [0., above, 40., 40.]);
+        }
+        frames(&mut drawn.native, 30);
+        assert!(cards(&mut drawn.native).is_empty(), "and is gone");
+    }
+}
+
+#[gpui_kit::test]
+fn what_leaves_goes_with_its_container_whatever_stands_between(cx: &mut gpui_kit::TestAppContext) {
+    let breathes = || wire::Interactivity {
+        motion: Some(Box::new(wire::Motion {
+            repeat: Some(wire::Repeat {
+                timing: moves().change.unwrap(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        })),
+        ..Default::default()
+    };
+    for under_a_layer in [false, true] {
+        let whole = || crate::render::test_style(div().size_full().style().clone());
+        let page = |above, held: Option<wire::Node>| {
+            let unnamed = wire::Node::Container(view_wire::ContainerNode {
+                id: None,
+                style: whole(),
+                interactivity: (!under_a_layer).then(|| Box::new(breathes())),
+                children: held.into_iter().collect(),
+            });
+            let between = match under_a_layer {
+                true => wire::Node::Overlay {
+                    id: named_id("form"),
+                    label: None,
+                    on_dismiss: None,
+                    children: vec![unnamed],
+                    style: whole(),
+                },
+                false => unnamed,
+            };
+            plot(above, Some(between))
+        };
+        let mut drawn = Rows::draw(page(0., Some(card(red()))), cx);
+        assert_eq!(drawn.card(), [0., 0., 40., 40.]);
+        drawn.takes(page(100., None), cx);
+        assert_eq!(drawn.card(), [0., 100., 40., 40.]);
+    }
+}
+
+#[gpui_kit::test]
+fn what_leaves_is_gone_with_what_holds_it(cx: &mut gpui_kit::TestAppContext) {
+    let mut drawn = Rows::draw(plot(20., Some(card(red()))), cx);
+    drawn.takes(plot(20., None), cx);
+    assert_eq!(drawn.card(), [0., 20., 40., 40.]);
+    drawn.takes(container("page", []), cx);
+    assert!(cards(&mut drawn.native).is_empty());
+}
+
+#[gpui_kit::test]
+fn what_leaves_with_what_held_it_goes_with_what_held_both(cx: &mut gpui_kit::TestAppContext) {
+    let under = |above: f32, page: wire::Node| {
+        let above = div().h(px(above)).flex_none().style().clone();
+        container("root", [container_with_style("over", above, []), page])
+    };
+    let mut drawn = Rows::draw(under(0., plot(20., None)), cx);
+    drawn.takes(under(0., plot(20., Some(card(red())))), cx);
+    assert_eq!(drawn.card(), [0., 20., 40., 40.]);
+    drawn.takes(under(50., container("page", [])), cx);
+    assert_eq!(drawn.card(), [0., 70., 40., 40.]);
+}
+
+#[gpui_kit::test]
+fn what_leaves_with_all_that_held_it_goes_out_where_it_stood(cx: &mut gpui_kit::TestAppContext) {
+    let mut drawn = Rows::draw(plot(20., Some(card(red()))), cx);
+    assert_eq!(drawn.card(), [0., 20., 40., 40.]);
+    drawn.takes(container("another", []), cx);
+    assert_eq!(drawn.card(), [0., 20., 40., 40.]);
+}
+
+#[gpui_kit::test]
+fn what_leaves_goes_where_a_name_takes_what_held_it(cx: &mut gpui_kit::TestAppContext) {
+    let holder = |held: Option<wire::Node>| {
+        let motion = wire::Motion {
+            moves: slides(Some("face")),
+            ..Default::default()
+        };
+        let look = div().w(px(50.)).h(px(50.)).bg(green());
+        moving("holder", look, motion, held.into_iter().collect())
+    };
+    let mut rows = Rows::open([Some(holder(Some(card(red())))), None], cx);
+    let began = rows.card();
+    rows.holds([None, Some(holder(None))], cx);
+    assert_eq!(rows.card(), began, "it sets off where it stood");
+    frames(&mut rows.native, 12);
+    let [_, at, ..] = rows.card();
+    let [_, held_at, ..] = seen(&mut rows.native, green())[0];
+    assert!(began[1] + 5. < at && at < began[1] + 55., "{at}");
+    assert!((at - held_at).abs() < 0.1, "{at} is not {held_at}");
+}
+
+#[gpui_kit::test]
+fn a_row_that_leaves_goes_with_its_list(cx: &mut gpui_kit::TestAppContext) {
+    let page = |above: f32, has_it: bool| {
+        let mut page = paper(0, 12, container("other", None), None);
+        if has_it {
+            let look = div().w(px(40.)).h(px(40.)).flex_none().bg(red());
+            let list = &mut page.children_mut()[0].children_mut()[0];
+            list.children_mut()[0] = moving("removed", look, moves(), Vec::new());
+        }
+        let wire::Node::Container(held) = &mut page else {
+            unreachable!("it is a container");
+        };
+        let above = div().h(px(above)).flex_none().style().clone();
+        let above = container_with_style("above", above, []);
+        held.children.insert(0, above);
+        page
+    };
+    let mut rows = Rows::draw(page(0., true), cx);
+    assert_eq!(rows.card(), [0., 0., 40., 40.]);
+    rows.takes(page(50., false), cx);
+    assert_eq!(rows.card(), [0., 50., 40., 40.]);
+}
+
 #[gpui_kit::test]
 fn under_reduce_motion_a_named_node_is_out_of_sight_and_back_at_once(
     cx: &mut gpui_kit::TestAppContext,

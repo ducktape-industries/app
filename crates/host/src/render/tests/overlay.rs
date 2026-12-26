@@ -159,7 +159,8 @@ fn opened_beside_a_pane(
 
 const MENU: u32 = 0xff00ff;
 
-/// A menu of a pane 200 wide, half of it past the pane, in the pane or in a dialog there.
+/// A menu of a pane 200 wide, half of it past the pane, in the pane or in a dialog there. What holds
+/// it goes down as it closes.
 fn leaves(open: bool, in_a_dialog: bool) -> wire::Node {
     let drawn = div().w(px(100.)).h(px(50.));
     let menu = wire::Node::Container(view_wire::ContainerNode {
@@ -191,7 +192,8 @@ fn leaves(open: bool, in_a_dialog: bool) -> wire::Node {
             children: vec![menu],
         }),
     };
-    let page = container("page", open.then_some(menu));
+    let down = div().mt(px(if open { 0. } else { 40. })).style().clone();
+    let page = container_with_style("page", down, open.then_some(menu));
     let page = match in_a_dialog {
         true => wire::Node::Overlay {
             id: named_id("form"),
@@ -205,8 +207,8 @@ fn leaves(open: bool, in_a_dialog: bool) -> wire::Node {
     sized("root", page, Some(fill()), Some(fill()))
 }
 
-/// How far right the menu is painted.
-fn painted_to(native: &mut gpui_kit::VisualTestContext) -> Option<f32> {
+/// How far right the menu is painted, and from how far down.
+fn painted_to(native: &mut gpui_kit::VisualTestContext) -> Option<[f32; 2]> {
     native.update(|window, _| {
         let scale = window.scale_factor();
         let quads = window.painted_quads();
@@ -214,7 +216,8 @@ fn painted_to(native: &mut gpui_kit::VisualTestContext) -> Option<f32> {
             .iter()
             .find(|quad| quad.background.as_solid() == Some(rgb(MENU).into()))?;
         let shown = menu.bounds.intersect(&menu.content_mask.bounds);
-        Some((shown.origin.x.0 + shown.size.width.0) / scale)
+        let right = shown.origin.x.0 + shown.size.width.0;
+        Some([right, shown.origin.y.0].map(|side| side / scale))
     })
 }
 
@@ -226,12 +229,13 @@ fn a_menu_past_its_pane_leaves_whole(cx: &mut gpui_kit::TestAppContext) {
             false => |open| leaves(open, false),
         };
         let (tree, _, mut native) = opened_beside_a_pane(page, cx);
-        assert_eq!(painted_to(&mut native), Some(250.), "open, past its pane");
+        let stood = Some([250., 20.]);
+        assert_eq!(painted_to(&mut native), stood, "open, past its pane");
         tree.update(&mut native, |tree, cx| tree.replace(page(false), &[], cx));
         native.update(crate::render::draw_frame);
         assert_eq!(
             painted_to(&mut native),
-            Some(250.),
+            stood,
             "in a dialog: {in_a_dialog}; it leaves where it stood"
         );
         native

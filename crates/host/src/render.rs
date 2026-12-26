@@ -1018,7 +1018,7 @@ impl Render for ViewTree {
             }
             false => self.node(tree.root(), window, cx),
         };
-        let ghosts = self.ghosts(window, cx);
+        let ghosts = self.ghosts(None, cx);
         let left_sheet = self.leaving_sheet(window, cx);
         let carried_over =
             self.presentation.focused_container.is_some() || !self.presentation.inputs.is_empty();
@@ -1083,7 +1083,7 @@ impl Render for ViewTree {
                 cx.entity_id(),
                 deferred::Layer(node, self.supplies.perf_key).into_any_element(),
             ))
-            // over the whole body, or in the view's layer where it stood there
+            // what nothing holds that stands, over the body or in the view's layer
             .children(ghosts)
             .children(lifted)
             .children(in_pane)

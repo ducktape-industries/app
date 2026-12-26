@@ -68,12 +68,25 @@ line costs its row, and one that takes another line costs the list around it
 - What is drawn again with no node of the tree moved is a part (`ViewTree::part`)
   and an owner too: what its drawing holds is its own (`Owned`) and goes with it,
   and nothing of it is left to the owner around it, which is not drawn again. The
-  pixels of a field are one ([Fields](#fields)). What leaves the tree is another:
-  it is drawn over the tree by the root (`ViewTree::ghosts`), in the layer over the
-  tree where it stood in that layer, so a menu that lies past its pane leaves whole,
-  and each step of its way draws it and nothing else. A line that rolls through a list on every act of a
-  network is on its way much of the time, and whatever is drawn in the same frame
-  waits for it.
+  pixels of a field are one ([Fields](#fields)). What leaves the tree is another,
+  and each step of its way draws it and nothing else: a line that rolls through a
+  list on every act of a network is on its way much of the time, and whatever is
+  drawn in the same frame waits for it.
+- What leaves is drawn by the nearest container with an id that held it and stands
+  on, over all that holds (`ViewTree::stage`), at the place it had there, so it goes
+  where a layout, a scroll or a motion takes the container, is cut as the container
+  cuts, and is gone when the container is. Only a height on its way does not cut it
+  (`Fold::over`): dust rises past the place that closes behind it. A list draws its
+  rows as it lays them out and a row with no id is no one row, so neither holds what
+  leaves and the container around them does. Each container that may have to, which
+  the tree says and no drawing (`Index::holds_an_exit`), marks where it stands, and
+  one that a frame brings a first exit below is drawn again for its mark. The root
+  draws the rest where it stood in the window: what nothing holds that stands on,
+  what lay in a layer, which stands by the window and not by what holds it, and what
+  a name took out of a list's sight. A menu leaves in the layer it stood in, so one
+  that lies past its pane leaves whole. All of them set off in the first drawing
+  after they left (`Moving::begin`), since where the frame before had them is known
+  only then.
 - What is drawn over the window (`gpui::deferred`) is drawn with all of the
   window, and no view around it is drawn alone for as long as it is there. A tree
   whose layer lies over the window (`set_over_window`, the sidebar's) puts it

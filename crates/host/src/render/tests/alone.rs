@@ -502,8 +502,8 @@ fn a_line_that_rolls_in_beside_the_panes_draws_nothing_but_the_lines(
         assert_eq!(whole, [], "the window was drawn");
         assert_eq!(
             renders(&tree, native),
-            before + 1,
-            "the tree is drawn for the line that leaves, and not again on its way"
+            before,
+            "what holds the line that leaves is drawn for it, and never the tree"
         );
     };
     let unlike =
@@ -558,7 +558,7 @@ fn a_line_that_left_takes_no_drag_and_no_drawing_of_the_tree_to_let_go(
         3,
         "a drag over what nobody sees is a swipe"
     );
-    assert_eq!(renders(&tree, &native), before + 1);
+    assert_eq!(renders(&tree, &native), before);
     crate::contract::testing::touch_first_for_test(false);
 }
 

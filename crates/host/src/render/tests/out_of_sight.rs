@@ -754,6 +754,42 @@ fn what_leaves_a_row_sets_off_from_where_a_scroll_had_it(cx: &mut gpui_kit::Test
 }
 
 #[gpui_kit::test]
+fn what_is_on_its_way_out_of_the_rows_goes_with_a_scroll(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(gpui_kit::init);
+    let leaves = |key: &str| {
+        let mut leaves = row(key, BLUE, 1);
+        interactive(&mut leaves).motion = Some(Box::new(wire::Motion {
+            exit: Some(wire::Exit {
+                timing: wire::Timing {
+                    duration_ms: 200,
+                    ..Default::default()
+                },
+                ..Default::default()
+            }),
+            ..Default::default()
+        }));
+        leaves
+    };
+    let mut without_it = all_rows();
+    without_it.remove(7);
+    let emptied = container_with_style(&key(7), div().h(px(40.)).style().clone(), []);
+    for (held, next) in [
+        (leaves(&key(7)), without_it),
+        (holding(7, leaves("held")), rows_with(7, emptied)),
+    ] {
+        let (tree, mut native) = seated(pane(rows_with(7, held), Vec::new()), cx);
+        let before = tops(BLUE, &mut native);
+        assert_eq!(before.len(), 1);
+        arrives_with_no_input(&tree, &pane(next, Vec::new()), &mut native);
+        assert_eq!(tops(BLUE, &mut native), before);
+        wheel(&mut native, over_the_rows(), -10.);
+        let scale = native.update(|window, _| window.scale_factor());
+        let gone_up = [before[0] - px(10.).scale(scale)];
+        assert_eq!(tops(BLUE, &mut native), gone_up);
+    }
+}
+
+#[gpui_kit::test]
 fn a_reader_is_told_where_each_row_is_after_a_scroll(cx: &mut gpui_kit::TestAppContext) {
     cx.update(gpui_kit::init);
     let named = |at: usize| {

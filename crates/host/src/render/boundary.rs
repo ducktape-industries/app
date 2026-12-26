@@ -577,7 +577,7 @@ impl ViewTree {
         cx.defer(move |cx| {
             let _ = tree.update(cx, |tree, cx| tree.passed(cx));
         });
-        self.motions.begin();
+        self.motions.begin(window, cx);
         cx.emit(super::Drawn);
         for list in self.variable_lists.values_mut() {
             list.stands();

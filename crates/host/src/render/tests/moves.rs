@@ -91,6 +91,21 @@ impl Pane {
             window.painted_quads().len()
         })
     }
+
+    /// How many dots are seen above `top`.
+    fn dots_over(&mut self, top: f32) -> usize {
+        self.native.update(|window, cx| {
+            crate::render::refresh_and_draw(window, cx);
+            let scale = window.scale_factor();
+            let quads = window.painted_quads().into_iter();
+            let shown = quads.map(|quad| quad.bounds.intersect(&quad.content_mask.bounds));
+            let is_a_dot = |tall: f32| 0. < tall && tall < 4.;
+            shown
+                .filter(|shown| is_a_dot(shown.size.height.0 / scale))
+                .filter(|shown| shown.bottom().0 / scale <= top)
+                .count()
+        })
+    }
 }
 
 #[gpui_kit::test]
@@ -643,6 +658,42 @@ fn a_node_that_leaves_as_dust_is_gone_once_its_dots_are(cx: &mut gpui_kit::TestA
     later(&mut pane.native);
     frames(&mut pane.native, 2);
     assert_eq!(pane.quads(), at_rest);
+}
+
+#[gpui_kit::test]
+fn dust_rises_past_the_place_that_closes_behind_it_and_goes_where_that_goes(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let page = |above: f32, held: wire::Node| {
+        let closes = wire::Motion {
+            height: Some(wire::Timing {
+                delay_ms: 1000,
+                ..timing()
+            }),
+            ..Default::default()
+        };
+        let place = moving("place", div().w(px(200.)), closes, vec![held]);
+        container("root", [still("above", div().h(px(above))), place])
+    };
+    let motion = wire::Motion {
+        exit: Some(wire::Exit {
+            timing: timing(),
+            dust: true,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let words = vec![text("words", "this was posted by mistake")];
+    let said = moving("said", div().w(px(200.)).h(px(20.)), motion, words);
+    let mut pane = Pane::of(page(100., said), cx);
+    assert_eq!(pane.dots_over(100.), 0);
+    pane.turns(page(100., container("gone", [])), cx);
+    frames(&mut pane.native, 18);
+    let risen = pane.dots_over(100.);
+    assert!(risen > 20, "{risen} rose past it");
+    pane.turns(page(200., container("gone", [])), cx);
+    assert_eq!(pane.dots_over(200.), risen);
+    assert_eq!(pane.dots_over(120.), 0, "none stays where it was");
 }
 
 #[gpui_kit::test]

@@ -20,6 +20,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 type Places = Rc<RefCell<HashMap<AuthoredPath, Placed>>>;
+type Stages = Rc<RefCell<HashMap<AuthoredPath, Stage>>>;
 type Pane = Rc<Cell<Option<Point<Pixels>>>>;
 type Ground = Rc<Cell<Bounds<Pixels>>>;
 
@@ -146,6 +147,8 @@ pub(super) struct Moving {
     waiting: Brought,
     brought: Brought,
     places: Places,
+    stages: Stages,
+    over_its_fold: Option<AnyElement>,
     ghosts: Vec<Ghost>,
     pane: Pane,
     ground: Ground,
@@ -242,6 +245,20 @@ struct Placed {
     painted: Painted,
 }
 
+/// Where a container that draws what leaves it has its own corner, and the view it was drawn in
+/// there. None once it is told where the last frame had it.
+#[derive(Clone, Copy)]
+struct Stage {
+    view: Option<EntityId>,
+    at: Point<Pixels>,
+}
+
+/// The container a ghost is drawn in, by where it stands now and where it stood as the node left.
+struct Holder {
+    path: AuthoredPath,
+    stage: Stage,
+}
+
 /// Where a frame painted a node: over the whole window, or in what holds it.
 #[derive(Clone, Copy)]
 enum Painted {
@@ -250,13 +267,15 @@ enum Painted {
     In(DrawnBounds),
 }
 
-/// A node drawn leaving. One a name took to a row its list may not draw (`to`) gives way as soon as
-/// it is drawn there.
+/// A node drawn leaving, in the container that held it (`holder`), or over the tree where none that
+/// stands did. One a name took to a row its list may not draw (`to`) gives way as soon as it is drawn
+/// there.
 struct Ghost {
     copied: super::copies::Copied,
     styles: super::DrawnStyles,
     path: AuthoredPath,
     placed: Placed,
+    holder: Option<Holder>,
     to: Option<AuthoredPath>,
     leaves: Leaves,
     reached: Rc<Cell<f32>>,
@@ -309,6 +328,7 @@ struct Shifted<E> {
 /// A laid out element drawn off its place, in what holds it or over the whole window.
 struct Posed {
     drawn: AnyElement,
+    over: Option<AnyElement>,
     laid: LayoutId,
     at: Point<Pixels>,
     turned: TransformationMatrix,
@@ -543,11 +563,51 @@ fn side(tree: &wire::Held, here: &AuthoredPath, there: &AuthoredPath) -> Option<
     })
 }
 
+/// The nearest container that held the node at `path` and stands on, by where it stood and where it
+/// stands now. None where a layer lies between the two.
+fn still_holding<'a>(
+    was: &wire::Held,
+    path: &'a [wire::ElementIdWire],
+    stands_on_at: impl Fn(&[wire::ElementIdWire]) -> Option<AuthoredPath>,
+) -> Option<(&'a [wire::ElementIdWire], AuthoredPath)> {
+    let held = (1..path.len()).rev().map(|len| &path[..len]);
+    let mut held = held.filter(|path| holds(was, path));
+    let (holder, now) = held.find_map(|path| Some((path, stands_on_at(path)?)))?;
+    let (there, at) = (was.at(holder)?, was.at(path)?);
+    let below = &at[there.len()..];
+    let lies_over_it = super::index::is_over(was.node_at(&there)?, below);
+    (!lies_over_it).then_some((holder, now))
+}
+
+pub(super) fn holds(tree: &wire::Held, path: &[wire::ElementIdWire]) -> bool {
+    let node = tree.find(path);
+    matches!(node, Some(wire::Node::Container(_))) && stands(tree, path)
+}
+
+pub(super) fn exits(node: &wire::Node) -> bool {
+    let motion = (node.interactivity()).and_then(|held| held.motion.as_deref());
+    let exits = motion.is_some_and(|motion| motion.exit.is_some());
+    exits & node.identity().is_some()
+}
+
+fn scrolled_since(view: Option<EntityId>, window: &Window) -> Point<Pixels> {
+    let scrolled = view.map(|view| window.was_scrolled(view));
+    scrolled.unwrap_or_default()
+}
+
+impl Stage {
+    fn stood(self, window: &Window) -> Self {
+        Self {
+            view: None,
+            at: self.at + scrolled_since(self.view, window),
+        }
+    }
+}
+
 impl Placed {
     /// Where the last frame had it, as a scroll may have taken it on since it was drawn.
     fn stood(self, window: &Window) -> Self {
-        let scrolled = self.view.map(|view| window.was_scrolled(view));
-        let scrolled = scrolled.unwrap_or_default();
+        let scrolled = scrolled_since(self.view, window);
         Self {
             view: None,
             seen: self.seen + scrolled,
@@ -568,14 +628,25 @@ impl Painted {
 }
 
 impl Ghost {
-    /// Has it leave from where the last frame had it, as it is first drawn leaving. Answers false
-    /// where that frame had none of it in sight, so there is nothing to see leave.
-    fn sets_off(&mut self, window: &Window) -> bool {
+    fn has_set_off(&self) -> bool {
+        self.placed.view.is_none()
+    }
+
+    /// Has it leave from where the last frame had it, as the first is drawn since the node left.
+    /// Answers false where that frame had none of it in sight, so there is nothing to see leave.
+    fn sets_off(&mut self, window: &Window, cx: &App) -> bool {
+        if self.has_set_off() {
+            return true;
+        }
         let was_in_sight = self.placed.painted.was_in_sight(window);
         self.placed = Placed {
             painted: Painted::Over,
             ..self.placed.stood(window)
         };
+        if let Some(holder) = &mut self.holder {
+            holder.stage = holder.stage.stood(window);
+        }
+        self.clock = AnimationClock::begun(window.asked_at(cx));
         if let Some(side) = self.leaves.past.take() {
             let by = side.past(self.placed.within, self.placed.drawn);
             self.leaves.by = [by.x, by.y].map(f32::from);
@@ -820,6 +891,7 @@ impl Moving {
     /// Lets go of what was known of a node that stands at `path` no more.
     pub(super) fn forgets(&mut self, path: &AuthoredPath) {
         self.places.borrow_mut().remove(path);
+        self.stages.borrow_mut().remove(path);
         self.folds.heights.borrow_mut().remove(path);
     }
 
@@ -827,6 +899,7 @@ impl Moving {
     pub(super) fn forgets_within(&mut self, path: &AuthoredPath, tree: &wire::Held) {
         let stays = |at: &AuthoredPath| !at.starts_with(path) || stands(tree, at);
         self.places.borrow_mut().retain(|at, _| stays(at));
+        self.stages.borrow_mut().retain(|at, _| stays(at));
         self.folds.heights.borrow_mut().retain(|at, _| stays(at));
     }
 
@@ -895,9 +968,9 @@ impl Moving {
         heights.extend(led.filter(|(to, _)| stands(tree, to)));
     }
 
-    pub(super) fn begin(&mut self) {
+    pub(super) fn begin(&mut self, window: &Window, cx: &App) {
         self.brought = std::mem::take(&mut self.waiting);
-        self.ghosts.retain(|ghost| !ghost.done.get());
+        (self.ghosts).retain_mut(|ghost| !ghost.done.get() && ghost.sets_off(window, cx));
         self.formers.retain(|_, former| !former.has_closed());
         self.presses.begin();
         self.drawn_before = std::mem::replace(&mut self.drawn, true);
@@ -913,6 +986,7 @@ impl Moving {
     pub(super) fn starts_anew(&mut self) {
         self.drawn = false;
         self.places.borrow_mut().clear();
+        self.stages.borrow_mut().clear();
         self.waiting.clear();
         self.ghosts.clear();
         self.formers.clear();
@@ -921,7 +995,13 @@ impl Moving {
     }
 
     pub(super) fn go_over_it(&self) -> bool {
-        !self.ghosts.is_empty() || !self.waiting.is_empty()
+        let lies_over_it = |ghost: &Ghost| ghost.holder.is_none();
+        self.ghosts.iter().any(lies_over_it) || !self.waiting.is_empty()
+    }
+
+    pub(super) fn just_left(&self) -> impl Iterator<Item = AuthoredPath> {
+        let leaving = self.ghosts.iter().filter(|ghost| !ghost.has_set_off());
+        leaving.filter_map(|ghost| Some(ghost.holder.as_ref()?.path.clone()))
     }
 
     pub(super) fn stands_at(&self, name: &str) -> Option<&AuthoredPath> {
@@ -1010,12 +1090,24 @@ impl Moving {
             true => Vec::new(),
             false => owners(),
         };
+        let stands_on_at = |path: &[wire::ElementIdWire]| {
+            let across = were.across(path, now).map(|(to, _)| to);
+            let there = across.unwrap_or_else(|| path.to_vec());
+            holds(tree, &there).then_some(there)
+        };
         let ghosts = &mut self.ghosts;
-        for ghost in ghosts.iter_mut() {
+        ghosts.retain_mut(|ghost| {
             let to = ghost.to.take();
             ghost.to = to.map(|to| moved.get(&to).cloned().unwrap_or(to));
-        }
-        let places = self.places.borrow();
+            let Some(holder) = &mut ghost.holder else {
+                return true;
+            };
+            let there = stands_on_at(&holder.path);
+            let stands = there.is_some();
+            holder.path = there.unwrap_or_default();
+            stands
+        });
+        let (places, stages) = (self.places.borrow(), self.stages.borrow());
         let mut gone: Vec<AuthoredPath> = Vec::new();
         let made = &mut self.ghosts_made;
         let (empty, formers) = (&self.empty, &mut self.formers);
@@ -1074,6 +1166,13 @@ impl Moving {
             let Some(placed) = placed.filter(|placed| leaves && was_painted(placed)) else {
                 return;
             };
+            let held_by = still_holding(was, path, stands_on_at).filter(|_| to.is_none());
+            let held_by = held_by.and_then(|(stood, path)| {
+                Some(Holder {
+                    stage: *stages.get(stood)?,
+                    path,
+                })
+            });
             let still = wire::Exit::default();
             let exit = exit.unwrap_or(&still);
             let leaves = match past {
@@ -1109,6 +1208,7 @@ impl Moving {
                 styles: was_styled.clone(),
                 path: path.clone(),
                 placed,
+                holder: held_by,
                 to: to.cloned(),
                 leaves,
                 reached: Rc::default(),
@@ -1126,7 +1226,7 @@ impl Moving {
                 false => was.each_own(path, leave),
             }
         }
-        drop(places);
+        drop((places, stages));
         self.follow(&were, &moved, tree, &owners);
         drop(were);
         self.names = names;
@@ -1376,6 +1476,7 @@ impl ViewTree {
             folds: self.motions.folds.clone(),
         });
         self.owned().slides |= place.as_ref().is_some_and(|place| place.slides.is_some());
+        let over_its_fold = self.motions.over_its_fold.take();
         let fold = motion.height.clone().filter(|_| identified).map(|timing| {
             let motions = &self.motions;
             let folds = motions.folds.clone();
@@ -1383,6 +1484,7 @@ impl ViewTree {
             fold.opens = motion.enter.is_some() && enters;
             fold.empty = motions.empty.contains(&path);
             fold.closes = (motions.formers.get(&path)).map(|former| former.closing());
+            fold.over = over_its_fold;
             fold
         });
         if let Some(round) = &round {
@@ -1478,26 +1580,72 @@ impl ViewTree {
         }
     }
 
-    /// What leaves, each in a part of its own: a drawing of one on its way draws nothing else. One
-    /// that stood in the layer over the tree, as a menu does, leaves in that layer.
+    /// What the container being lowered draws over all it holds: what left it, and a mark of where
+    /// the container stands, by which the next to leave is placed.
+    pub(super) fn stage(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let may_leave = self.index.holds_an_exit(&self.authored_path);
+        let nothing_leaves = !may_leave && self.motions.ghosts.is_empty();
+        if nothing_leaves | (self.lowering != Lowering::ToOwners) {
+            return None;
+        }
+        let path = self.authored_path.clone();
+        let leaving = self.ghosts(Some(&path), cx);
+        let nothing_left = !may_leave && leaving.is_empty();
+        if nothing_left {
+            return None;
+        }
+        let stages = self.motions.stages.clone();
+        let stands = mark(move |bounds, window, _| {
+            let stage = Stage {
+                view: Some(window.current_view()),
+                at: bounds.origin,
+            };
+            stages.borrow_mut().insert(path, stage);
+        });
+        let stage = div().absolute().inset_0().child(stands.moving_along());
+        Some(stage.children(leaving).into_any_element())
+    }
+
+    /// Has a `stage` drawn over the frame of a height that eases by `motion`, which would cut what
+    /// left as it closes behind it, and answers any other's.
+    pub(super) fn past_its_fold(
+        &mut self,
+        stage: Option<AnyElement>,
+        motion: Option<&wire::Motion>,
+        cx: &App,
+    ) -> Option<AnyElement> {
+        let eases = motion.is_some_and(|motion| motion.height.is_some());
+        if !eases | crate::motion::reduced(cx) {
+            return stage;
+        }
+        self.motions.over_its_fold = stage;
+        None
+    }
+
+    /// What leaves and is drawn in `holder`, or over the tree, each in a part of its own: a drawing of
+    /// one on its way draws nothing else. One that stood in the layer over the tree, as a menu does,
+    /// leaves in that layer.
     pub(super) fn ghosts(
         &mut self,
-        window: &mut Window,
+        holder: Option<&AuthoredPath>,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let Some(pane) = self.motions.pane.get() else {
-            return Vec::new();
-        };
+        let pane = self.motions.pane.get();
         let mut ghosts = std::mem::take(&mut self.motions.ghosts);
-        ghosts.retain_mut(|ghost| ghost.sets_off(window));
-        let leaving = ghosts.iter_mut().map(|ghost| {
+        let leaving = ghosts.iter_mut().filter_map(|ghost| {
+            let held_by = ghost.holder.as_ref();
+            if held_by.map(|holder| &holder.path) != holder {
+                return None;
+            }
+            let ground = held_by.map(|holder| holder.stage.at).or(pane)?;
+            let layer = self.over_the_tree().filter(|_| holder.is_none());
             let number = ghost.id;
             let leaving = self.part(
                 &mut ghost.owned,
                 move |tree, window, cx| tree.ghost(number, window, cx),
                 cx,
             );
-            let at = ghost.at() - pane;
+            let at = ghost.at() - ground;
             let leaving = div()
                 .absolute()
                 .left(at.left())
@@ -1506,10 +1654,10 @@ impl ViewTree {
                 .h(at.size.height)
                 .child(leaving)
                 .into_any_element();
-            match self.over_the_tree().zip(ghost.placed.over) {
+            Some(match layer.zip(ghost.placed.over) {
                 Some((layer, priority)) => self.put_in(&layer, leaving, priority, cx),
                 None => leaving,
-            }
+            })
         });
         let leaving = leaving.collect();
         self.motions.ghosts = ghosts;
@@ -2003,13 +2151,14 @@ impl<E: IntoElement + Styled + 'static> Shifted<E> {
 }
 
 impl Posed {
-    fn shows(&mut self, window: &mut Window, pass: impl FnOnce(&mut AnyElement, &mut Window)) {
+    fn shows(&mut self, window: &mut Window, mut pass: impl FnMut(&mut AnyElement, &mut Window)) {
         let cut = self.cut.map(|bounds| ContentMask { bounds });
         let folded = self.folded.map(|bounds| ContentMask { bounds });
-        let (drawn, turned) = (&mut self.drawn, self.turned);
+        let (drawn, over, turned) = (&mut self.drawn, &mut self.over, self.turned);
         window.with_content_mask(cut, |window| {
             window.with_element_transform(turned, |window| {
-                window.with_content_mask(folded, |window| pass(drawn, window))
+                window.with_content_mask(folded, |window| pass(drawn, window));
+                over.iter_mut().for_each(|over| pass(over, window));
             })
         });
     }
@@ -2103,7 +2252,10 @@ impl<E: IntoElement + Styled + 'static> Element for Shifted<E> {
             return (layout, ());
         };
         let frame = fold.holds(layout, window, cx);
-        (window.request_layout(frame, [layout], cx), ())
+        let over = fold.over.as_mut();
+        let over = over.map(|over| over.request_layout(window, cx));
+        let held = std::iter::once(layout).chain(over);
+        (window.request_layout(frame, held, cx), ())
     }
 
     fn prepaint(
@@ -2141,6 +2293,7 @@ impl<E: IntoElement + Styled + 'static> Element for Shifted<E> {
         let resized = (drawn_in.size != bounds.size).then(|| drawn_in + posed);
         let mut posed = Posed {
             drawn,
+            over: self.fold.as_mut().and_then(|fold| fold.over.take()),
             laid,
             at,
             turned,

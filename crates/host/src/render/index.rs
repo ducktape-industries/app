@@ -63,6 +63,8 @@ pub(super) struct Index {
     containers: HashMap<wire::ElementIdWire, usize>,
     /// The fields whose arrows walk a list, by the list.
     walkers: HashMap<wire::ElementIdWire, HashSet<AuthoredPath>>,
+    /// How many nodes with an exit stand below each path.
+    exits: HashMap<AuthoredPath, usize>,
     covers: usize,
 }
 
@@ -76,15 +78,19 @@ pub(super) struct Turning {
     /// The lists that lost the last field that walked them. Each keeps its entry until the frame is
     /// through, since the list itself may move after its field.
     unwalked: Vec<wire::ElementIdWire>,
+    /// Each path an exit came or went below, with whether it had one before.
+    exits: HashMap<AuthoredPath, bool>,
 }
 
 /// The routes and the view's handles a frame took the last of out of the tree, where each handle
-/// stood that it moved, and the lists a field walks that it brought or took.
+/// stood that it moved, the lists a field walks that it brought or took, and the paths it brought a
+/// first exit below.
 pub(super) struct Turn {
     pub(super) routes: Vec<u32>,
     pub(super) focus_ids: Vec<u64>,
     pub(super) stood: HashMap<u64, AuthoredPath>,
     pub(super) walked: Vec<wire::ElementIdWire>,
+    pub(super) exits: Vec<AuthoredPath>,
 }
 
 fn one_more<K: Eq + Hash>(counts: &mut HashMap<K, usize>, of: K) {
@@ -123,6 +129,13 @@ fn container_id(node: &wire::Node) -> Option<&wire::ElementIdWire> {
     node.identity().filter(|_| is_one)
 }
 
+fn above_an_exit(node: &wire::Node, path: &AuthoredPath) -> Vec<AuthoredPath> {
+    if !moving::exits(node) {
+        return Vec::new();
+    }
+    (1..path.len()).map(|len| path[..len].to_vec()).collect()
+}
+
 fn covers_made(node: &wire::Node) -> usize {
     let layers = 0..node.children().len();
     let covering = layers.filter(|at| boundary::floats(node, *at));
@@ -134,7 +147,11 @@ fn covers_made(node: &wire::Node) -> usize {
 
 /// Whether the node at `at` lies in a layer over the rest, not in the pane itself.
 pub(super) fn is_over_the_rest(tree: &wire::Held, at: &[u32]) -> bool {
-    let mut node = tree.root();
+    is_over(tree.root(), at)
+}
+
+pub(super) fn is_over(holder: &wire::Node, at: &[u32]) -> bool {
+    let mut node = holder;
     for step in at {
         let step = *step as usize;
         if boundary::floats(node, step) {
@@ -185,6 +202,11 @@ impl Index {
             let fields = self.walkers.entry(list.clone()).or_default();
             fields.insert(place.path.clone());
         }
+        for path in above_an_exit(node, &place.path) {
+            let had_one = self.holds_an_exit(&path);
+            turning.exits.entry(path.clone()).or_insert(had_one);
+            one_more(&mut self.exits, path);
+        }
         self.covers += covers_made(node);
     }
 
@@ -220,6 +242,10 @@ impl Index {
                 turning.unwalked.push(list.clone());
             }
         }
+        for path in above_an_exit(node, &place.path) {
+            one_fewer(&mut self.exits, &path);
+            turning.exits.entry(path).or_insert(true);
+        }
         self.covers -= covers_made(node);
     }
 
@@ -238,11 +264,13 @@ impl Index {
             stood,
             mut walked,
             unwalked,
+            mut exits,
         } = turning;
         routes.retain(|route| !self.routes.contains_key(route));
         let is_gone = |id: &&u64| !self.has_focus_id(**id);
         let focus_ids = stood.keys().filter(is_gone).copied().collect();
         walked.retain(|id, stood| self.has_container(id) != *stood);
+        exits.retain(|path, had_one| !*had_one && self.holds_an_exit(path));
         for list in &unwalked {
             if self.walkers(list).is_some_and(HashSet::is_empty) {
                 self.walkers.remove(list);
@@ -253,6 +281,7 @@ impl Index {
             focus_ids,
             stood,
             walked: walked.into_keys().collect(),
+            exits: exits.into_keys().collect(),
         }
     }
 
@@ -310,6 +339,10 @@ impl Index {
 
     pub(super) fn has_container(&self, id: &wire::ElementIdWire) -> bool {
         self.containers.contains_key(id)
+    }
+
+    pub(super) fn holds_an_exit(&self, path: &AuthoredPath) -> bool {
+        self.exits.contains_key(path)
     }
 
     /// The fields whose arrows walk `list`.

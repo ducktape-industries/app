@@ -175,6 +175,9 @@ impl ViewTree {
 
         let mut touched = self.arrived(&was, &was_styled, moved);
         touched.extend(self.owners_below(&brought));
+        touched.extend(self.motions.just_left());
+        let stays = |path: &AuthoredPath| moving::holds(&was, path) && moving::holds(&now, path);
+        touched.extend(turn.exits.into_iter().filter(stays));
         touched.extend(self.openers_of(&turn.walked));
         touched.extend(let_go.map(super::sensors::Holding::into_path));
         touched.extend(self.page_yet_to_move());

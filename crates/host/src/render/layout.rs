@@ -232,6 +232,11 @@ impl ViewTree {
         }
         self.recoloured = colours_around;
         self.within = around;
+        let stage = id.as_ref().and_then(|_| self.stage(cx));
+        element = match scrolls {
+            true => element.children(stage.map(|stage| over_padding(&style.padding, stage))),
+            false => element.children(self.past_its_fold(stage, motion, cx)),
+        };
         element = element.children(more);
         self.sizing = None;
         if let Some(Scroller { handle, axis, .. }) = scroller {
