@@ -1,13 +1,12 @@
-//! A video file through AVFoundation: an image generator draws its first picture as its poster and
-//! a player, made at each play from the start, decodes it, plays its sound and keeps its time; both
-//! read each range they ask for through a resource loader of ours from the file's `MovieBytes`, which keeps why the
-//! last read failed, since an `NSError` hands back one language.
+//! A video file through AVFoundation, which reads the ranges it wants through a resource loader over its `MovieBytes`; the
+//! loader keeps why the last read failed, since an `NSError` hands back one language. The system's VP9 decoder is asked for
+//! by a function looked up as the app runs: iOS has it from 26.2 on, and an app linked to it starts on none before.
 use ducktape_locale::{Both, Phrase, phrase};
 use std::collections::HashMap;
-use std::ffi::c_void;
+use std::ffi::{c_char, c_void};
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Once};
 
 use block2::RcBlock;
 use dispatch2::{DispatchQueue, DispatchRetained};
@@ -20,7 +19,8 @@ use objc2_core_video::{
     CVPixelBuffer, kCVPixelBufferPixelFormatTypeKey, kCVPixelFormatType_32BGRA,
 };
 use objc2_foundation::{
-    NSDictionary, NSError, NSNotification, NSNotificationCenter, NSNumber, NSObject, NSString,
+    NSArray, NSDictionary, NSError, NSNotification, NSNotificationCenter, NSNumber, NSObject,
+    NSSize, NSString,
 };
 
 use super::{MovieBytes, unread};
@@ -49,6 +49,46 @@ unsafe extern "C" {
     ) -> *mut c_void;
     fn CGContextDrawImage(context: *mut c_void, rect: Rect, image: *const c_void);
     fn CGContextRelease(context: *mut c_void);
+}
+
+#[link(name = "CoreMedia", kind = "framework")]
+unsafe extern "C" {
+    fn CMFormatDescriptionGetMediaSubType(description: *const c_void) -> u32;
+}
+
+#[link(name = "AVFoundation", kind = "framework")]
+unsafe extern "C" {
+    static AVPlayerItemFailedToPlayToEndTimeErrorKey: *const NSString;
+}
+
+unsafe extern "C" {
+    fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+}
+
+const IN_ANY_LOADED_LIBRARY: *mut c_void = -2isize as *mut c_void;
+const VP9: u32 = u32::from_be_bytes(*b"vp09");
+const AV1: u32 = u32::from_be_bytes(*b"av01");
+const VIDEO: &str = "vide";
+
+type AskForDecoder = unsafe extern "C" fn(u32);
+
+fn ask_for_decoder() -> Option<AskForDecoder> {
+    let name = c"VTRegisterSupplementalVideoDecoderIfAvailable";
+    // SAFETY: a lookup by name; VideoToolbox's header declares the function with this signature
+    unsafe {
+        let found = dlsym(IN_ANY_LOADED_LIBRARY, name.as_ptr());
+        std::mem::transmute::<*mut c_void, Option<AskForDecoder>>(found)
+    }
+}
+
+fn ask_for_vp9_once() {
+    static ASKED: Once = Once::new();
+    ASKED.call_once(|| {
+        if let Some(ask) = ask_for_decoder() {
+            // SAFETY: VideoToolbox's documented request, which changes nothing where it has no such decoder
+            unsafe { ask(VP9) }
+        }
+    });
 }
 
 #[repr(C)]
@@ -82,6 +122,7 @@ struct Playing {
     item: Retained<AnyObject>,
     output: Retained<AnyObject>,
     observers: Vec<Retained<ProtocolObject<dyn NSObjectProtocol>>>,
+    stopped: Arc<Mutex<Option<Phrase>>>,
     #[cfg(target_os = "ios")]
     _sound: crate::ios::Active,
 }
@@ -96,6 +137,40 @@ const UNPLAYED: Both<&str> = Both::new(
     "시스템이 이 동영상을 재생하지 못합니다.",
 );
 
+fn refused_by_the_system(why: &NSError) -> Phrase {
+    let why = crate::feed::theirs(why);
+    Phrase::each(|t| {
+        let why = why.of(t);
+        t.says(
+            format!("The system can't play this video: {why}"),
+            format!("시스템이 이 동영상을 재생하지 못합니다: {why}"),
+        )
+    })
+}
+
+fn undecoded(format: u32) -> Phrase {
+    #[cfg(target_os = "ios")]
+    let before_the_vp9_decoder = format == VP9 && ask_for_decoder().is_none();
+    #[cfg(target_os = "ios")]
+    if before_the_vp9_decoder {
+        return phrase(
+            "VP9 videos play on iOS 26.2 or later.",
+            "VP9 형식의 동영상은 iOS 26.2 이상에서 재생됩니다.",
+        );
+    }
+    let format = match format {
+        VP9 => "VP9".to_owned(),
+        AV1 => "AV1".to_owned(),
+        other => String::from_utf8_lossy(&other.to_be_bytes())
+            .trim()
+            .to_owned(),
+    };
+    phrase(
+        format!("This device can't play {format} videos."),
+        format!("이 기기에서는 {format} 형식의 동영상을 재생할 수 없습니다."),
+    )
+}
+
 impl Player {
     pub(super) fn open(
         bytes: Arc<dyn MovieBytes>,
@@ -109,6 +184,7 @@ impl Player {
                 "시스템이 이 동영상을 열지 못합니다.",
             )
         };
+        ask_for_vp9_once();
         let queue = DispatchQueue::new("industries.ducktape.movie", None);
         let loader = Loader::new(Loading {
             bytes,
@@ -203,22 +279,12 @@ impl Player {
 
     pub(super) fn failure(&self) -> Option<Phrase> {
         let playing = self.playing.as_ref()?;
-        // SAFETY: AVPlayerItem's documented `status` and `error`
-        unsafe {
-            let status: isize = msg_send![&*playing.item, status];
-            if status != ITEM_FAILED {
-                return None;
-            }
-            let refused = self.loader.ivars().refused.lock().expect("a movie's reads");
-            if let Some(why) = refused.as_ref() {
-                return Some(unread(why));
-            }
-            let error: Option<Retained<NSError>> = msg_send![&*playing.item, error];
-            Some(match error {
-                Some(error) => crate::feed::theirs(&*error),
-                None => UNPLAYED.into(),
-            })
-        }
+        let why = playing.refused().or_else(|| playing.stopped())?;
+        let refused = self.loader.ivars().refused.lock().expect("a movie's reads");
+        let read = refused.as_ref().map(unread);
+        drop(refused);
+        let known = read.or_else(|| undecodable(&self.asset).map(undecoded));
+        Some(known.unwrap_or(why))
     }
 
     pub(super) fn ended(&self) -> bool {
@@ -247,7 +313,11 @@ impl Player {
                 videoCompositionWithPropertiesOfAsset: asset
             ];
             if let Some(upright) = upright {
-                let _: () = msg_send![&*item, setVideoComposition: &*upright];
+                let size: NSSize = msg_send![&*upright, renderSize];
+                let holds_a_picture = size.width > 0. && size.height > 0.;
+                if holds_a_picture {
+                    let _: () = msg_send![&*item, setVideoComposition: &*upright];
+                }
             }
             let allocated: Allocated<AnyObject> = msg_send![class!(AVPlayerItemVideoOutput), alloc];
             let output: Option<Retained<AnyObject>> =
@@ -259,13 +329,20 @@ impl Player {
             (player.ok_or_else(unplayed)?, item, output)
         };
         let center = NSNotificationCenter::defaultCenter();
+        let stopped = Arc::new(Mutex::new(None));
         let observers = [(ENDED, true), (FAILED, false)]
             .into_iter()
             .map(|(name, ends)| {
                 let (ended, heard) = (self.ended.clone(), self.heard.clone());
-                let told = RcBlock::new(move |_: NonNull<NSNotification>| {
-                    if ends {
-                        ended.store(true, Ordering::Relaxed);
+                let stopped = stopped.clone();
+                let told = RcBlock::new(move |note: NonNull<NSNotification>| {
+                    match ends {
+                        true => ended.store(true, Ordering::Relaxed),
+                        // SAFETY: the notification the center lends for this call
+                        false => {
+                            let why = why_stopped(unsafe { note.as_ref() });
+                            *stopped.lock().expect("why a movie stopped") = Some(why);
+                        }
                     }
                     heard();
                 });
@@ -286,6 +363,7 @@ impl Player {
             item,
             output,
             observers,
+            stopped,
             #[cfg(target_os = "ios")]
             _sound,
         })
@@ -304,6 +382,24 @@ impl Drop for Player {
     }
 }
 
+impl Playing {
+    fn refused(&self) -> Option<Phrase> {
+        // SAFETY: AVPlayerItem's documented `status` and `error`
+        unsafe {
+            let status: isize = msg_send![&*self.item, status];
+            if status != ITEM_FAILED {
+                return None;
+            }
+            let error: Option<Retained<NSError>> = msg_send![&*self.item, error];
+            Some(error.map_or_else(|| UNPLAYED.into(), |error| refused_by_the_system(&error)))
+        }
+    }
+
+    fn stopped(&self) -> Option<Phrase> {
+        self.stopped.lock().expect("why a movie stopped").clone()
+    }
+}
+
 impl Drop for Playing {
     fn drop(&mut self) {
         let center = NSNotificationCenter::defaultCenter();
@@ -317,6 +413,40 @@ impl Drop for Playing {
             let _: () =
                 msg_send![&*self.player, replaceCurrentItemWithPlayerItem: None::<&AnyObject>];
         }
+    }
+}
+
+fn why_stopped(note: &NSNotification) -> Phrase {
+    // SAFETY: AVFoundation's documented key, a constant it exports
+    let key = unsafe { &*AVPlayerItemFailedToPlayToEndTimeErrorKey };
+    let error = note.userInfo().and_then(|about| about.objectForKey(key));
+    match error
+        .as_deref()
+        .and_then(AnyObject::downcast_ref::<NSError>)
+    {
+        Some(error) => refused_by_the_system(error),
+        None => UNPLAYED.into(),
+    }
+}
+
+fn undecodable(asset: &AnyObject) -> Option<u32> {
+    // SAFETY: AVAsset's documented tracks and each track's documented facts; `formats` keeps the CMFormatDescription read
+    unsafe {
+        let tracks: Retained<NSArray<AnyObject>> =
+            msg_send![asset, tracksWithMediaType: &*NSString::from_str(VIDEO)];
+        let decodable = |track: &Retained<AnyObject>| -> bool {
+            let decodable: Bool = msg_send![&**track, isDecodable];
+            decodable.as_bool()
+        };
+        if tracks.iter().any(|track| decodable(&track)) {
+            return None;
+        }
+        let track = tracks.firstObject()?;
+        let formats: Retained<NSArray<AnyObject>> = msg_send![&*track, formatDescriptions];
+        let format = formats.firstObject()?;
+        Some(CMFormatDescriptionGetMediaSubType(
+            Retained::as_ptr(&format).cast(),
+        ))
     }
 }
 
@@ -615,5 +745,71 @@ impl Asked {
             ];
             let _: () = msg_send![&*self.0, finishLoadingWithError: error.as_deref()];
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ducktape_locale::Tongue;
+
+    #[link(name = "VideoToolbox", kind = "framework")]
+    unsafe extern "C" {
+        fn VTIsHardwareDecodeSupported(format: u32) -> u8;
+    }
+
+    struct Kept(&'static [u8]);
+
+    impl MovieBytes for Kept {
+        fn length(&self, answer: Box<dyn FnOnce(Result<u64, Phrase>) + Send>) {
+            answer(Ok(self.0.len() as u64));
+        }
+
+        fn read(
+            &self,
+            offset: u64,
+            len: u64,
+            mut piece: crate::MoviePiece,
+            end: crate::MovieEnd,
+        ) -> Box<dyn Send> {
+            piece(&self.0[offset as usize..(offset + len) as usize]);
+            end(Ok(()));
+            Box::new(())
+        }
+    }
+
+    #[test]
+    fn a_file_that_holds_no_video_is_played_without_bringing_the_app_down() {
+        let file = Arc::new(Kept(&[7; 4096]));
+        let mut player = Player::open(file, "holiday.mp4", false, Box::new(|| {})).unwrap();
+        assert_eq!(player.play(), Ok(()));
+        assert!(player.picture().is_none());
+    }
+
+    #[test]
+    fn a_vp9_video_is_undecodable_only_where_the_system_has_no_decoder_for_it() {
+        assert!(ask_for_decoder().is_some(), "this macOS has the function");
+        ask_for_vp9_once();
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/src/movie/golden/vp9.mp4");
+        let asset: Retained<AnyObject> = unsafe {
+            let url: Retained<AnyObject> =
+                msg_send![class!(NSURL), fileURLWithPath: &*NSString::from_str(path)];
+            msg_send![class!(AVURLAsset), URLAssetWithURL: &*url, options: None::<&AnyObject>]
+        };
+        let decoded_here = unsafe { VTIsHardwareDecodeSupported(VP9) } != 0;
+        assert_eq!(undecodable(&asset), (!decoded_here).then_some(VP9));
+    }
+
+    #[test]
+    fn a_video_in_a_format_with_no_decoder_says_the_format_in_both_languages() {
+        let said = |format: &[u8; 4], t| undecoded(u32::from_be_bytes(*format)).of(t).to_string();
+        let english = said(b"vp09", Tongue::English);
+        assert_eq!(english, "This device can't play VP9 videos.");
+        let korean = said(b"av01", Tongue::Korean);
+        assert_eq!(
+            korean,
+            "이 기기에서는 AV1 형식의 동영상을 재생할 수 없습니다."
+        );
+        assert!(said(b"rle ", Tongue::English).contains("play rle videos"));
     }
 }
