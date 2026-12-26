@@ -219,8 +219,8 @@ pub enum Intent {
     Item(u64, String),
     /// `slot.close`: the slot's view closes every pane of its network showing this item.
     CloseItem(view_wire::methods::SlotItem),
-    /// `slot.trails`: what each item the panes of the slot's network show sits within, for their
-    /// title strips.
+    /// `slot.trails`: what the items the panes of the slot's network show, or may turn to, sit within,
+    /// for their title strips.
     Trails(Vec<view_wire::methods::Trail>),
     Chosen(Vec<view_wire::methods::Choice>),
     FrameAsk(Option<u64>, String, Vec<u8>),

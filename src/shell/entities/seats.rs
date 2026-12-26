@@ -216,7 +216,7 @@ impl DeskSeats {
             SeatsEvent::Title(instance, title) => {
                 if let Some(desk) = holding(&windows, *instance, cx) {
                     self.turning_from(&windows, *instance, cx);
-                    desk.update(cx, |desk, cx| desk.set_title(*instance, title.clone(), cx));
+                    desk.update(cx, |desk, cx| desk.say_title(*instance, title.clone(), cx));
                 }
             }
             SeatsEvent::Showing(instance, route) => {
@@ -252,6 +252,9 @@ impl DeskSeats {
                 }
             }
             SeatsEvent::Turned(instance) => {
+                if let Some(desk) = holding(&windows, *instance, cx) {
+                    desk.update(cx, |desk, cx| desk.turned(*instance, cx));
+                }
                 if let Some(before) = self.turning.remove(instance) {
                     tell_opened(&windows, *instance, before, cx);
                 }
@@ -359,7 +362,7 @@ fn named(windows: &Entity<Windows>, instance: u64, cx: &App) -> Option<Pane> {
         let chain = seating.net.session.read(cx).get().chain.clone();
         let window = u32::try_from(seating.key.0).unwrap_or(u32::MAX);
         let named = Named {
-            item: pane.item.clone(),
+            item: pane.item_here().map(str::to_owned),
             title: pane.title.clone(),
         };
         Some((window, chain, pane.program()?, named))

@@ -164,6 +164,35 @@ mod tests {
     }
 
     #[test]
+    fn a_pane_is_listed_at_the_place_it_left_until_the_item_of_its_new_one_is_named() {
+        let mut layout = Layout::default();
+        layout.another("chat");
+        let instance = layout.panes[0].instance;
+        let turns = |layout: &mut Layout, room: &str| {
+            layout.say_title(instance, format!("#{room}"));
+            layout.set_showing(instance, Some(room.to_owned()));
+            layout.turned(instance);
+        };
+        let named = |layout: &mut Layout, room: &str| {
+            layout.set_item(instance, Some(room.to_owned()));
+            layout.turned(instance);
+        };
+        let listed = |layout: &Layout| {
+            let pane = window_of(WindowKey(1), layout).panes.remove(0);
+            (pane.item, pane.title)
+        };
+        let room = |room: &str| (room.to_owned(), format!("#{room}"));
+        turns(&mut layout, "general");
+        assert_eq!(listed(&layout), (String::new(), String::new()));
+        named(&mut layout, "general");
+        assert_eq!(listed(&layout), room("general"));
+        turns(&mut layout, "random");
+        assert_eq!(listed(&layout), room("general"));
+        named(&mut layout, "random");
+        assert_eq!(listed(&layout), room("random"));
+    }
+
+    #[test]
     fn a_focused_pane_that_is_no_view_leaves_no_pane_in_front() {
         let mut layout = Layout::default();
         layout.panes = vec![

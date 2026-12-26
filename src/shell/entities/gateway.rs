@@ -171,7 +171,7 @@ fn listed(app: &Entities, cx: &App) -> Vec<WindowRow> {
             let panes = (own.desk.read(cx).get().panes.iter())
                 .map(|pane| Shown {
                     program: pane.content.word().to_owned(),
-                    item: pane.item.clone(),
+                    item: pane.item_here().map(str::to_owned),
                 })
                 .collect();
             WindowRow {

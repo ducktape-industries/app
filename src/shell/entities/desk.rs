@@ -401,9 +401,14 @@ impl Desk {
         self.layout.edit(|layout| layout.settle(network), cx);
     }
 
-    pub(crate) fn set_title(&mut self, instance: u64, title: String, cx: &mut Context<Self>) {
+    pub(crate) fn say_title(&mut self, instance: u64, title: String, cx: &mut Context<Self>) {
         let _timed = timed();
-        self.edit(|layout| _ = layout.set_title(instance, Some(title)), cx);
+        self.edit(|layout| layout.say_title(instance, title), cx);
+    }
+
+    pub(crate) fn turned(&mut self, instance: u64, cx: &mut Context<Self>) {
+        let _timed = timed();
+        self.edit(|layout| layout.turned(instance), cx);
     }
 
     pub(crate) fn set_text_size(

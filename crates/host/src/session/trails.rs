@@ -1,4 +1,4 @@
-//! What each item a pane of one network shows sits within, as that network's slot views hand it
+//! What the items its panes show, or may turn to, sit within on one network, as its slot views hand it
 //! (`slot.trails`): one set of rows per slot view, written by `Seats` from those views' intents and
 //! let go with their seats, read by each pane's title strip.
 use gpui_kit::Context;

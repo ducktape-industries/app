@@ -599,7 +599,8 @@ fn a_pane_titled_as_its_program_is_named_once(cx: &mut TestAppContext) {
     let slices = panes.update(&mut native, |panes, cx| panes.of(instance, cx));
     let mut named = |title: &str| {
         desk.update(&mut native, |desk, cx| {
-            desk.set_title(instance, title.into(), cx);
+            desk.say_title(instance, title.into(), cx);
+            desk.turned(instance, cx);
         });
         native.run_until_parked();
         let strip = (slices.strip).read_with(&native, |strip, _| strip.get().title.clone());

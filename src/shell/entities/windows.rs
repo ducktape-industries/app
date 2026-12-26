@@ -1777,7 +1777,7 @@ impl Windows {
         let layout = own.desk.read(cx).get();
         let pane = layout.front_pane();
         let focused = pane.and_then(Pane::program).unwrap_or_default();
-        let item = pane.and_then(|pane| pane.item.clone());
+        let item = pane.and_then(Pane::item_here).map(str::to_owned);
         let chain = own.net.session.read(cx).get().chain.clone();
         let front = self.front == Some(key);
         let read = (self.center.lock()).set_front(key, front, &chain, focused, item);

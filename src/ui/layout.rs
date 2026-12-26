@@ -132,13 +132,17 @@ impl Seat {
     }
 }
 
+/// A window on the desk. Its `item` and `title` are of one place and change together: while it `awaits_item`,
+/// its view is at a place whose item it has not named, they are the last place's, and `title_said` waits.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Pane {
     pub(crate) content: Content,
     pub(crate) instance: u64,
     pub(crate) title: Option<String>,
+    title_said: Option<String>,
     pub(crate) showing: Option<String>,
     pub(crate) item: Option<String>,
+    awaits_item: bool,
     pub(crate) opened_for: Option<String>,
     pub(crate) text_size: Option<TextSize>,
     /// How narrow it may be; `Layout::settle` keeps it what its view says.
@@ -151,8 +155,10 @@ impl Pane {
             content: content.into(),
             instance: fresh_instance(),
             title: None,
+            title_said: None,
             showing: None,
             item: None,
+            awaits_item: false,
             opened_for: None,
             text_size: None,
             least: MIN_WIDTH,
@@ -168,8 +174,12 @@ impl Pane {
         self.content.program()
     }
 
+    pub(crate) fn item_here(&self) -> Option<&str> {
+        self.item.as_deref().filter(|_| !self.awaits_item)
+    }
+
     pub(crate) fn item(&self) -> Option<&str> {
-        self.item.as_deref().or(self.opened_for.as_deref())
+        self.item_here().or(self.opened_for.as_deref())
     }
 
     pub(crate) fn holds(&self, program: &str, item: &str) -> bool {
@@ -1037,6 +1047,22 @@ impl Layout {
         self.insert(pane, self.panes.len());
     }
 
+    pub(crate) fn say_title(&mut self, instance: u64, title: String) {
+        let pane = self.panes.iter_mut().find(|pane| pane.instance == instance);
+        if let Some(pane) = pane {
+            let held = pane.title.as_deref().unwrap_or_default();
+            pane.title_said = (title != held).then_some(title);
+        }
+    }
+
+    pub(crate) fn turned(&mut self, instance: u64) {
+        let pane = self.panes.iter_mut().find(|pane| pane.instance == instance);
+        let settled = pane.filter(|pane| !pane.awaits_item);
+        if let Some(title) = settled.and_then(|pane| pane.title_said.take()) {
+            self.set_title(instance, Some(title));
+        }
+    }
+
     pub(crate) fn set_title(&mut self, instance: u64, title: Option<String>) -> bool {
         let title = title.filter(|title| !title.is_empty());
         match self.panes.iter_mut().find(|pane| pane.instance == instance) {
@@ -1067,7 +1093,7 @@ impl Layout {
                     pane.opened_for = None;
                 }
                 pane.showing = showing;
-                pane.item = None;
+                pane.awaits_item = true;
                 true
             }
             _ => false,
@@ -1077,8 +1103,9 @@ impl Layout {
     pub(crate) fn set_item(&mut self, instance: u64, item: Option<String>) -> bool {
         let item = item.filter(|item| !item.is_empty());
         match self.panes.iter_mut().find(|pane| pane.instance == instance) {
-            Some(pane) if pane.item != item => {
+            Some(pane) if pane.awaits_item | (pane.item != item) => {
                 pane.item = item;
+                pane.awaits_item = false;
                 true
             }
             _ => false,

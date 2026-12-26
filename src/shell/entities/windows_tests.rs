@@ -3254,7 +3254,9 @@ fn a_new_window_opens_on_the_network_of_the_window_that_asked(cx: &mut TestAppCo
 }
 
 #[gpui_kit::test]
-fn a_pane_that_moves_names_no_item_until_its_new_place_is_answered(cx: &mut TestAppContext) {
+fn a_pane_that_moves_keeps_its_item_and_title_yet_holds_it_no_more_until_its_new_place_is_answered(
+    cx: &mut TestAppContext,
+) {
     const PROGRAM: &str = "item-moves";
     let (app, console) = console(cx);
     listed(&app, &[PROGRAM], cx);
@@ -3273,24 +3275,117 @@ fn a_pane_that_moves_names_no_item_until_its_new_place_is_answered(cx: &mut Test
             let shown = (layout.panes.iter())
                 .find(|shown| shown.instance == pane)
                 .expect("its pane");
-            (shown.item.clone(), shown.title.clone())
+            let item = shown.item.clone().unwrap_or_default();
+            let title = shown.title.clone().unwrap_or_default();
+            let held = ["general", "random"].map(|item| shown.holds(PROGRAM, item));
+            (item, title, held)
         })
     };
+    let told = |item: &str, title: &str, held| (item.to_owned(), title.to_owned(), held);
     desk.update(cx, |desk, cx| {
         desk.set_showing(pane, "general".into(), cx);
         desk.set_item(pane, "general".into(), cx);
-        desk.set_title(pane, "#general".into(), cx);
+        desk.say_title(pane, "#general".into(), cx);
+        desk.turned(pane, cx);
     });
-    assert_eq!(named(cx), (Some("general".into()), Some("#general".into())));
+    let at_general = told("general", "#general", [true, false]);
+    assert_eq!(named(cx), at_general);
     desk.update(cx, |desk, cx| {
-        desk.set_title(pane, "#random".into(), cx);
-        desk.set_showing(pane, "random".into(), cx);
+        desk.say_title(pane, "#random".into(), cx);
+        desk.say_title(pane, "#general".into(), cx);
+        desk.turned(pane, cx);
     });
-    assert_eq!(named(cx), (None, Some("#random".into())));
-    desk.update(cx, |desk, cx| desk.set_item(pane, "random".into(), cx));
-    assert_eq!(named(cx), (Some("random".into()), Some("#random".into())));
+    assert_eq!(named(cx), at_general);
+    desk.update(cx, |desk, cx| {
+        desk.say_title(pane, "#random".into(), cx);
+        desk.set_showing(pane, "random".into(), cx);
+        desk.turned(pane, cx);
+    });
+    assert_eq!(named(cx), told("general", "#general", [false, false]));
+    desk.update(cx, |desk, cx| {
+        desk.set_item(pane, "random".into(), cx);
+        desk.turned(pane, cx);
+    });
+    let at_random = told("random", "#random", [false, true]);
+    assert_eq!(named(cx), at_random);
     desk.update(cx, |desk, cx| desk.set_showing(pane, "random".into(), cx));
-    assert_eq!(named(cx), (Some("random".into()), Some("#random".into())));
+    assert_eq!(named(cx), at_random);
+}
+
+#[gpui_kit::test]
+fn a_panes_strip_stays_for_a_thread_of_its_room_and_changes_once_for_another_room(
+    cx: &mut TestAppContext,
+) {
+    use crate::runtime::{Intent, follow_items_for_test, intent_for_test, item_asks_for_test};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    const CHAT: &str = "strip-rooms";
+    let (app, console, _, mut native, chat) = floating_console(CHAT, cx);
+    follow_items_for_test(&app.net.network, CHAT, chat);
+    let strip = app.windows.read_with(&native, |windows, _| {
+        windows.own(console).expect("the console").panes.clone()
+    });
+    let strip = strip.update(&mut native, |panes, cx| panes.of(chat, cx).strip);
+    let unnamed = (Vec::new(), None);
+    let lines = Rc::new(RefCell::new(vec![unnamed.clone()]));
+    let _seen = native.update(|_, cx| {
+        let lines = lines.clone();
+        cx.observe(&strip, move |strip, cx| {
+            let strip = strip.read(cx).get();
+            let line = (strip.within.clone(), strip.title.clone());
+            let mut lines = lines.borrow_mut();
+            if lines.last() != Some(&line) {
+                lines.push(line);
+            }
+        })
+    });
+    let says = |said: Vec<Intent>, native: &mut VisualTestContext| {
+        for intent in said {
+            intent_for_test(&app.net.network, CHAT, chat, intent);
+        }
+        turn(&app, native);
+    };
+    let names = |route: &str, item: &str, native: &mut VisualTestContext| {
+        let asks = item_asks_for_test(&app.net.network, CHAT, chat).into_iter();
+        let newest = asks.filter(|(_, asked)| asked == route).max();
+        let (ask, _) = newest.expect("the host asks which room it is");
+        says(vec![Intent::Item(ask, item.into())], native);
+    };
+    let filed = |room: &str, folder: &str| view_wire::methods::Trail {
+        program: CHAT.into(),
+        item: room.into(),
+        within: vec![folder.into()],
+    };
+    let line = |folder: &str, title: &str| (vec![folder.to_owned()], Some(title.to_owned()));
+    says(
+        vec![
+            Intent::Trails(vec![
+                filed("help", "engineering"),
+                filed("random", "design"),
+            ]),
+            Intent::Title("#help".into()),
+            Intent::Showing("help".into()),
+        ],
+        &mut native,
+    );
+    names("help", "help", &mut native);
+    let in_help = [unnamed, line("engineering", "#help")];
+    assert_eq!(*lines.borrow(), in_help);
+    for place in ["help/4", "help"] {
+        says(vec![Intent::Showing(place.into())], &mut native);
+        names(place, "help", &mut native);
+        assert_eq!(*lines.borrow(), in_help, "it went to {place}");
+    }
+    says(
+        vec![
+            Intent::Title("#random".into()),
+            Intent::Showing("random".into()),
+        ],
+        &mut native,
+    );
+    assert_eq!(*lines.borrow(), in_help, "which room it is, is asked");
+    names("random", "random", &mut native);
+    assert_eq!(lines.borrow()[2..], [line("design", "#random")]);
 }
 
 #[gpui_kit::test]

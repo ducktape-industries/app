@@ -1319,7 +1319,8 @@ fn a_network_left_in_its_window_keeps_its_views_open_and_comes_back_as_it_was(
     let slotted = slot::seated_instances().contains(&(LEFT_SIDEBAR, left.slotted));
     assert!(slotted, "A's sidebar left its slot");
     left.a.seats.update(cx, |_, cx| {
-        cx.emit(SeatsEvent::Title(left.pane, "Renamed meanwhile".into()))
+        cx.emit(SeatsEvent::Title(left.pane, "Renamed meanwhile".into()));
+        cx.emit(SeatsEvent::Turned(left.pane));
     });
     cx.run_until_parked();
 
