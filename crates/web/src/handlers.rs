@@ -163,7 +163,6 @@ pub(crate) fn compose(host: &BrowserHost, text: &str, selected: std::ops::Range<
             from: 0,
             to: length,
         },
-        color: 0xFF00_0000,
         ..Default::default()
     };
     host.ime_set_composition(

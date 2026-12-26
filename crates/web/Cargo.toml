@@ -85,7 +85,7 @@ accesskit = { version = "0.24", features = ["serde"], optional = true }
 # no `build-util` (clap, cargo_metadata, plist), no `accelerated_osr` (its
 # wgpu would fight gpui's); on Linux `sandbox` is a runtime matter
 # (`Settings::no_sandbox`), the build does nothing with it
-cef = { version = "=154.5.0", default-features = false, features = ["sandbox"], optional = true }
+cef = { version = "=158.1.1", default-features = false, features = ["sandbox"], optional = true }
 
 # Linux: gpui's X11 and Wayland clipboard reads turn glib while they wait
 # (`engine/linux.rs`), through our platform crate's hook
@@ -101,7 +101,7 @@ libc = { workspace = true, optional = true }
 # macOS: CEF is a framework loaded at run time, not linked; `build.rs` reads
 # where cef-dll-sys unpacked it (only a direct dependent sees that)
 [target.'cfg(target_os = "macos")'.dependencies]
-cef-dll-sys = { version = "=154.5.0", default-features = false, optional = true }
+cef-dll-sys = { version = "=158.1.1", default-features = false, optional = true }
 # frames as IOSurface-backed pixel buffers from a CoreVideo pool (`src/frame/surface.rs`), in the
 # versions gpui's renderer draws surfaces with
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFDictionary", "CFNumber", "CFRunLoop"], optional = true }
