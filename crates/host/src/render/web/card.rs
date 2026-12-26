@@ -43,7 +43,7 @@ fn said_source(program: &str, t: Tongue) -> Words {
     Words::joined(
         [
             t.says("Artifact", "아티팩트"),
-            Words::as_is(program.to_owned()),
+            Words::as_is(crate::runtime::name_as_read(program)),
         ],
         " · ",
     )
@@ -53,12 +53,10 @@ fn link_label(link: &str) -> (Words, Words) {
     let address = link.split(['?', '#']).next().unwrap_or(link);
     let address = address.trim_end_matches('/');
     if let Ok(parsed) = ducklink::Link::parse(address) {
-        let name = parsed
-            .tail
-            .last()
-            .cloned()
-            .unwrap_or(parsed.program.clone());
-        return (Words::as_is(name), Words::as_is(parsed.program));
+        let program = crate::runtime::name_as_read(&parsed.program);
+        let name = parsed.tail.last().cloned();
+        let name = name.unwrap_or_else(|| program.clone());
+        return (Words::as_is(name), Words::as_is(program));
     }
     let bare = address.split_once("://").map_or(address, |(_, rest)| rest);
     let host = bare.split('/').next().unwrap_or(bare);

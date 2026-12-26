@@ -1166,6 +1166,12 @@ pub fn named(program: &str) -> &str {
     program.rsplit_once('/').map_or(program, |(_, name)| name)
 }
 
+pub fn name_as_read(program: &str) -> String {
+    let mut letters = named(program).chars();
+    let first = letters.next().map(|first| first.to_uppercase());
+    first.into_iter().flatten().chain(letters).collect()
+}
+
 type Changes = futures::channel::mpsc::UnboundedSender<()>;
 
 fn changes() -> &'static Mutex<Option<Changes>> {

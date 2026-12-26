@@ -62,10 +62,7 @@ pub struct Grantee {
 impl Grantee {
     /// The view as a person reads its program's name.
     pub fn screen(&self) -> String {
-        let name = super::roster::named(&self.program);
-        let mut letters = name.chars();
-        let first = letters.next().map(|first| first.to_uppercase());
-        first.into_iter().flatten().chain(letters).collect()
+        super::name_as_read(&self.program)
     }
 
     /// Its network's name, without the salt that tells it from a namesake.
