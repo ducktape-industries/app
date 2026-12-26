@@ -39,7 +39,7 @@ const fn rule(id: &'static str, severity: Severity, predicate: &'static str) -> 
 
 use Severity::{Error, Warn};
 
-pub const RULES: [Rule; 45] = [
+pub const RULES: [Rule; 46] = [
     rule(
         "AX-001",
         Error,
@@ -99,7 +99,7 @@ pub const RULES: [Rule; 45] = [
     rule(
         "AX-017",
         Warn,
-        "A press node's bounds are at least 24 by 24 logical px.",
+        "A press node's bounds are at least 24 by 24 logical px, a link among words aside.",
     ),
     rule(
         "AX-018",
@@ -229,6 +229,7 @@ pub const RULES: [Rule; 45] = [
         Error,
         "A press target of a phone's shell is at least 44x44 px.",
     ),
+    rule("AX-139", Error, "A press node has bounds."),
 ];
 
 fn severity(rule: &str) -> Severity {
@@ -715,7 +716,11 @@ fn node_rules(
         tally.check("AX-016", node, twin.is_none(), || {
             format!("same role and name as {}", twin.map_or("", |twin| &twin.id))
         });
-        if let Some([x0, y0, x1, y1]) = node.bounds {
+        tally.check("AX-139", node, node.bounds.is_some(), || {
+            "pressable, and nothing says where it stands".to_owned()
+        });
+        let is_a_link_among_words = role == "Link" && node.synthetic;
+        if let Some([x0, y0, x1, y1]) = node.bounds.filter(|_| !is_a_link_among_words) {
             let (w, h) = (x1 - x0, y1 - y0);
             tally.check("AX-017", node, w >= 24 && h >= 24, || {
                 format!("press target is {w}x{h} px")

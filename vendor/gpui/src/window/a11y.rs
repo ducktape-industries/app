@@ -77,7 +77,8 @@
 //!
 //! The user is provided a builder-style API using [`A11ySubtreeBuilder`], which
 //! allows them to create push nodes that are children of the current node, as
-//! well as modify the current node itself.
+//! well as modify the current node itself. A child that stands somewhere of its
+//! own is pushed with its bounds, and is then held as an element's node is.
 //!
 //! GPUI calls this callback *after* prepainting (and just before popping the
 //! corresponding element), since this step may need prepaint information to be
@@ -677,6 +678,10 @@ impl A11y {
 pub struct A11ySubtreeBuilder<'a> {
     parent_id: NodeId,
     nodes: &'a mut A11yNodeBuilder,
+    node_bounds: &'a mut FxHashMap<NodeId, Placed>,
+    /// What a child stands in, at the parent's own bounds.
+    placed: Placed,
+    scale_factor: f32,
     /// Provenance of the real element whose `a11y_synthetic_children` is
     /// running.
     #[cfg(debug_assertions)]
@@ -684,10 +689,18 @@ pub struct A11ySubtreeBuilder<'a> {
 }
 
 impl<'a> A11ySubtreeBuilder<'a> {
-    pub(crate) fn new(parent_id: NodeId, nodes: &'a mut A11yNodeBuilder) -> Self {
+    pub(crate) fn new(
+        parent_id: NodeId,
+        a11y: &'a mut A11y,
+        placed: Placed,
+        scale_factor: f32,
+    ) -> Self {
         Self {
             parent_id,
-            nodes,
+            nodes: &mut a11y.nodes,
+            node_bounds: &mut a11y.node_bounds,
+            placed,
+            scale_factor,
             #[cfg(debug_assertions)]
             creator: debug::NodeCreator::default(),
         }
@@ -731,6 +744,39 @@ impl<'a> A11ySubtreeBuilder<'a> {
             );
         }
         pushed
+    }
+
+    /// Append a synthetic leaf node that stands at `bounds` in the window, as an
+    /// element's own node does: it is moved with what is scrolled, and
+    /// [`Action::ScrollIntoView`] shows it.
+    ///
+    /// Returns `false` where [`Self::push_child`] does.
+    pub fn push_child_at(
+        &mut self,
+        id: NodeId,
+        mut node: accesskit::Node,
+        bounds: Bounds<Pixels>,
+    ) -> bool {
+        let placed = Placed {
+            bounds,
+            ..self.placed
+        };
+        node.set_bounds(placed.rect(self.scale_factor));
+        let pushed = self.push_child(id, node);
+        if pushed {
+            self.node_bounds.insert(id, placed);
+        }
+        pushed
+    }
+
+    /// Report a synthetic child as the focused one while this element, or one
+    /// around it, has the focus, as
+    /// [`StatefulInteractiveElement::aria_active_descendant`] reports an element.
+    pub fn set_active_descendant(&mut self, id: NodeId) {
+        let has_the_focus = |focus: NodeId| self.nodes.ids_stack.contains(&focus);
+        if self.nodes.has_node(id) && self.nodes.focus.is_some_and(has_the_focus) {
+            self.nodes.set_active_descendant(id);
+        }
     }
 
     /// A mutable reference to the parent node.
@@ -1097,8 +1143,8 @@ impl A11yNodeBuilder {
 mod tests {
     // Import specific items rather than glob-importing `super`, which would pull
     // in gpui's own `test` attribute macro and shadow the standard one.
-    use super::{A11y, A11yNodeBuilder, ROOT_NODE_ID};
-    use crate::FocusId;
+    use super::{A11y, A11yNodeBuilder, A11ySubtreeBuilder, Placed, ROOT_NODE_ID};
+    use crate::{Bounds, FocusId, Pixels, point, px, size};
     use accesskit::{NodeId, Role};
     use std::sync::{Arc, atomic::AtomicBool};
 
@@ -1361,5 +1407,60 @@ mod tests {
 
         let update = a11y.end_frame(Default::default());
         assert_eq!(update.focus, a);
+    }
+
+    fn placed(bounds: Bounds<Pixels>, within: NodeId) -> Placed {
+        Placed {
+            bounds,
+            scroller: None,
+            within: Some(within),
+            hitbox: None,
+        }
+    }
+
+    #[test]
+    fn a_synthetic_child_is_held_as_an_elements_node_is() {
+        let mut a11y = new_a11y();
+        let parent = NodeId(1);
+        let child = NodeId(2);
+        let around = Bounds::new(point(px(0.), px(0.)), size(px(100.), px(40.)));
+        let its_own = Bounds::new(point(px(10.), px(20.)), size(px(30.), px(10.)));
+
+        assert!(a11y.nodes.push(parent, test_node()));
+        let mut builder = A11ySubtreeBuilder::new(parent, &mut a11y, placed(around, parent), 2.);
+        assert!(builder.push_child_at(child, test_node(), its_own));
+        a11y.nodes.pop();
+
+        let held = a11y.node_bounds[&child];
+        assert_eq!(held.bounds, its_own);
+        assert_eq!(held.within, Some(parent));
+        let update = a11y.end_frame(Default::default());
+        let told = update.nodes.iter().find(|(id, _)| *id == child);
+        let told = told.and_then(|(_, node)| node.bounds());
+        assert_eq!(told, Some(accesskit::Rect::new(20., 40., 80., 60.)));
+    }
+
+    #[test]
+    fn a_synthetic_child_has_the_focus_only_while_its_element_does() {
+        for is_focused in [true, false] {
+            let mut a11y = new_a11y();
+            let parent = NodeId(1);
+            let child = NodeId(2);
+
+            assert!(a11y.nodes.push(parent, test_node()));
+            if is_focused {
+                a11y.set_focusable(parent, FocusId::default());
+                a11y.set_focus(parent);
+            }
+            let around = placed(Bounds::default(), parent);
+            let mut builder = A11ySubtreeBuilder::new(parent, &mut a11y, around, 1.);
+            assert!(builder.push_child(child, test_node()));
+            builder.set_active_descendant(child);
+            a11y.nodes.pop();
+
+            let update = a11y.end_frame(Default::default());
+            let expected = if is_focused { child } else { ROOT_NODE_ID };
+            assert_eq!(update.focus, expected);
+        }
     }
 }

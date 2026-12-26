@@ -509,9 +509,13 @@ impl<E: Element> Drawable<E> {
                             element_id: global_id.last().map(|id| format!("{id:?}")),
                             source_location: self.element.source_location(),
                         };
+                        let placed = window.placed(bounds);
+                        let scale_factor = window.scale_factor();
                         let mut builder = A11ySubtreeBuilder::new(
                             global_id.accesskit_node_id(),
-                            &mut window.a11y.nodes,
+                            &mut window.a11y,
+                            placed,
+                            scale_factor,
                         );
                         #[cfg(debug_assertions)]
                         {

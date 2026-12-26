@@ -1,6 +1,7 @@
 //! What a text draws in place of some of its words stands on the line, and the words are still the
 //! text's: for a press, a selection, a copy and a reader.
 use super::heard::told_to_a_reader;
+use super::links::links_told;
 use super::selection::{Window2, paragraph};
 use super::*;
 use gpui_kit::VisualTestContext;
@@ -169,4 +170,21 @@ fn a_reader_hears_the_words_and_nothing_of_what_is_drawn(cx: &mut gpui_kit::Test
     let read = told_to_a_reader(&mut native).read_aloud();
     let names: Vec<_> = read.iter().filter(|line| line.contains("ada")).collect();
     assert_eq!(names, ["Group hi @ada and @eddy!", "Link @ada"]);
+}
+
+#[gpui_kit::test]
+fn a_reader_is_told_that_a_name_stands_where_it_is_drawn(cx: &mut gpui_kit::TestAppContext) {
+    let (_tree, mut native) = shown(said([64., 40.]), 400., cx);
+    native.update(|window, _| window.simulate_a11y());
+    let drawn = pills(&mut native);
+    let links = links_told(&mut native);
+    assert_eq!(links.len(), drawn.len());
+    for (link, pill) in links.iter().zip(drawn) {
+        for apart in [
+            link.stands.left() - pill.left(),
+            link.stands.right() - pill.right(),
+        ] {
+            assert!(apart.abs() < px(1.), "{link:?} {pill:?}");
+        }
+    }
 }

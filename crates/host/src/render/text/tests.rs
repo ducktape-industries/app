@@ -79,3 +79,27 @@ fn each_code_fragment_stops_at_its_last_glyph() {
     let second = fills("run launchctl\nkickstart foo", "kickstart", 150.);
     assert_eq!(wrapped[1], second[0]);
 }
+
+#[test]
+fn a_link_over_two_lines_is_pressed_on_a_line_of_it() {
+    let line = |row: f32, left: f32, right: f32| {
+        Bounds::from_corners(
+            point(px(left), px(row * 20.)),
+            point(px(right), px((row + 1.) * 20.)),
+        )
+    };
+    let stands = links::box_whose_middle_is_on_the_link;
+    let [long, short] = [line(0., 120., 300.), line(1., 0., 90.)];
+    assert_eq!(stands(&[]), None);
+    assert_eq!(stands(&[short]), Some(short));
+    assert_eq!(
+        stands(&[long, short]),
+        Some(long),
+        "nothing of it in the middle"
+    );
+    let meeting = [line(0., 120., 300.), line(1., 0., 200.)];
+    assert_eq!(stands(&meeting), Some(long.union(&line(1., 0., 200.))));
+    let three = [line(0., 280., 300.), line(1., 0., 300.), line(2., 0., 20.)];
+    let all = Bounds::from_corners(point(px(0.), px(0.)), point(px(300.), px(60.)));
+    assert_eq!(stands(&three), Some(all));
+}

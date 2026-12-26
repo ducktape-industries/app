@@ -894,6 +894,17 @@ Published sources and the Apache-2.0 license retained.
   Files: `src/elements/div.rs`.
   Tests: `crates/host/src/render/tests/heard.rs`:
   `a_reader_hears_what_is_typed_in_the_field_that_has_the_keys`.
+- **What no element draws has a place all the same.** The published `A11ySubtreeBuilder` pushes a synthetic
+  child with no bounds that gpui knows of, so a link among a text's words stood nowhere: a reader's cursor
+  had nothing to go around, a scroll into view did nothing, and a press at its place missed.
+  `push_child_at` takes the child's box in the window and holds it as an element's node is held, scaled,
+  in its scroller and moved with a view that is kept. `set_active_descendant` lets such a child be the one
+  the keys are on, which the published crate takes from an element alone.
+  Files: `src/element.rs`, `src/window/a11y.rs`.
+  Tests: `a_synthetic_child_is_held_as_an_elements_node_is`,
+  `a_synthetic_child_has_the_focus_only_while_its_element_does`; `crates/host/src/render/tests/links.rs`:
+  `a_reader_brings_a_link_out_of_sight_to_where_it_is_pressed`,
+  `the_link_the_arrows_picked_is_the_one_a_reader_is_on`.
 - **A list beside its field shows a reader where the arrows are.** The published `aria_active_descendant`
   counts only inside the focused element. A combo box's list is no child of its field, so the picked row
   was never told. `aria_active_descendant_of` names the handle whose keys walk the row, wherever the row

@@ -224,6 +224,59 @@ fn the_dots_of_a_step_to_come_are_not_asked_of_a_name(cx: &mut TestAppContext) {
     assert_eq!(broken, Vec::<&str>::new());
 }
 
+struct PlanLinked {
+    says_where: bool,
+}
+
+impl gpui_kit::Render for PlanLinked {
+    fn render(
+        &mut self,
+        _: &mut gpui_kit::Window,
+        _: &mut gpui_kit::Context<Self>,
+    ) -> impl gpui_kit::IntoElement {
+        use gpui_kit::{InteractiveElement as _, Styled as _};
+        use gpui_kit::{Role, StatefulInteractiveElement as _, accesskit, div, px, size};
+        let says_where = self.says_where;
+        (div().id("text").size_full().role(Role::Group))
+            .aria_label("Read the plan")
+            .a11y_synthetic_children(move |tree| {
+                let mut link = accesskit::Node::new(Role::Link);
+                link.set_label("the plan");
+                link.add_action(accesskit::Action::Click);
+                let id = tree.synthetic_node_id("the plan");
+                let its_line = gpui_kit::Bounds::new(Default::default(), size(px(60.), px(20.)));
+                match says_where {
+                    true => tree.push_child_at(id, link, its_line),
+                    false => tree.push_child(id, link),
+                };
+            })
+    }
+}
+
+#[gpui_kit::test]
+fn a_pressable_node_that_stands_nowhere_breaks_a_rule(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    for (says_where, broken) in [(false, true), (true, false)] {
+        let (_, cx) = cx.add_window_view(|_, _| PlanLinked { says_where });
+        cx.update(|window, _| window.simulate_a11y());
+        cx.run_until_parked();
+        let report = cx.update(|window, _| {
+            let tree = window.sent_a11y_tree();
+            let reading = audit::Reading {
+                snapshots: vec![snapshot("app", tree.as_ref(), window, true)],
+                ..Default::default()
+            };
+            audit::audit(&reading, false)
+        });
+        let breaks = |rule| report.violations.iter().any(|broken| broken.rule == rule);
+        assert_eq!(breaks("AX-139"), broken);
+        assert!(
+            !breaks("AX-017"),
+            "a link among words is as high as its line"
+        );
+    }
+}
+
 struct Panes(usize);
 
 impl gpui_kit::Render for Panes {

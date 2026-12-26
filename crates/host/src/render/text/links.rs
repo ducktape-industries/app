@@ -1,19 +1,16 @@
 //! A RichText's clickable ranges as the keyboard and assistive technology
 //! meet them. The text is one Tab stop, a box the host holds the focus
 //! handle of; while it has the keys the arrows pick a link and Enter is
-//! the picked range's click. Each range is a `Link` child of the box,
-//! named by its words, whose press is the range's click (AX-117): the
-//! picked one, while the box has the keys, is a real element that claims to
-//! be the active descendant (gpui takes the claim only from an element,
-//! and only under the focused node); the rest are synthetic children,
-//! which [`Linked`] presses for assistive technology, registering them
-//! with the window at paint, the first moment their ids and the window
-//! meet.
+//! the picked range's click. Each range is a `Link` child of the box, named
+//! by its words, standing where they are drawn, whose press is the range's
+//! click (AX-117); the picked one, while the box has the keys, is its
+//! active descendant. No element draws a link of its own: [`Linked`] lays
+//! the words out, says where each link stands and registers its press with
+//! the window at paint, the first moment the nodes' ids and the window meet.
 use super::*;
+use gpui_base::text::TextRangeGeometry;
 use gpui_kit::accesskit::{Action, Node, NodeId, Role};
-use gpui_kit::{
-    A11ySubtreeBuilder, AccessibleAction, CursorStyle, DispatchPhase, Hitbox, WeakEntity,
-};
+use gpui_kit::{A11ySubtreeBuilder, CursorStyle, DispatchPhase, Hitbox, WeakEntity};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -34,6 +31,7 @@ pub(super) struct Linking {
     press: Press,
     ranges: Vec<std::ops::Range<usize>>,
     down: Down,
+    stand_at: Rc<RefCell<Vec<Bounds<Pixels>>>>,
     ids: Rc<RefCell<Vec<(u32, NodeId)>>>,
     pub(super) picked: Option<usize>,
 }
@@ -72,6 +70,7 @@ impl ViewTree {
                 });
             })
         };
+        let stand_at: Rc<RefCell<Vec<Bounds<Pixels>>>> = Rc::default();
         let ids: Rc<RefCell<Vec<(u32, NodeId)>>> = Rc::default();
         self.owned().links.insert(key.clone());
         let picked_at = key.clone();
@@ -98,24 +97,26 @@ impl ViewTree {
                 .role(Role::Group)
                 .aria_label(text.to_owned())
                 .a11y_synthetic_children({
-                    let (words, ids) = (words.clone(), ids.clone());
+                    let (stand_at, ids) = (stand_at.clone(), ids.clone());
                     move |tree: &mut A11ySubtreeBuilder| {
-                        for (index, words) in words.iter().enumerate() {
-                            if focused && index == picked {
-                                continue;
-                            }
+                        for (index, (words, at)) in
+                            words.into_iter().zip(stand_at.take()).enumerate()
+                        {
                             let id = tree.synthetic_node_id(("link", index));
                             let mut link = Node::new(Role::Link);
-                            link.set_label(words.clone());
+                            link.set_label(words);
                             link.add_action(Action::Click);
-                            if tree.push_child(id, link) {
+                            if tree.push_child_at(id, link, at) {
                                 ids.borrow_mut().push((index as u32, id));
+                            }
+                            if focused && index == picked {
+                                tree.set_active_descendant(id);
                             }
                         }
                     }
                 })
                 .on_key_down({
-                    let (view, press) = (view.clone(), press.clone());
+                    let press = press.clone();
                     move |event: &KeyDownEvent, window, cx| {
                         let at = pick.get();
                         let to = match event.keystroke.key.as_str() {
@@ -143,28 +144,6 @@ impl ViewTree {
             crate::a11y::ink(cx),
         );
         element = self.named(element).children(shows);
-        if focused {
-            element = element.child(
-                self.named(
-                    div()
-                        .id(("link", picked as u64))
-                        .absolute()
-                        .size_full()
-                        .role(Role::Link)
-                        .aria_label(words[picked].clone())
-                        .aria_active_descendant()
-                        .on_a11y_action(AccessibleAction::Click, move |_, _, cx| {
-                            let _ = view.update(cx, |this, cx| {
-                                this.activate();
-                                cx.emit(wire::Event::Select {
-                                    handler,
-                                    index: picked as u32,
-                                })
-                            });
-                        }),
-                ),
-            );
-        }
         (
             element,
             Linking {
@@ -172,6 +151,7 @@ impl ViewTree {
                 press,
                 ranges: ranges.to_vec(),
                 down,
+                stand_at,
                 ids,
                 picked: focused.then_some(picked),
             },
@@ -187,6 +167,7 @@ pub(super) struct Linked {
     press: Press,
     handler: u32,
     view: WeakEntity<ViewTree>,
+    stand_at: Rc<RefCell<Vec<Bounds<Pixels>>>>,
     links: Rc<RefCell<Vec<(u32, NodeId)>>>,
 }
 
@@ -205,15 +186,16 @@ impl Linked {
             press: linking.press,
             handler: linking.handler,
             view,
+            stand_at: linking.stand_at,
             links: linking.ids,
         }
     }
 
     fn listen(&self, hitbox: &Hitbox, window: &mut Window) {
-        if !self.ranges.is_empty()
-            && hitbox.is_hovered(window)
-            && range_at(&self.layout, &self.ranges, window.mouse_position()).is_some()
-        {
+        let align = window.text_style().text_align;
+        let is_over_a_link = hitbox.is_hovered(window)
+            && link_at(&self.layout, align, &self.ranges, window.mouse_position()).is_some();
+        if is_over_a_link {
             window.set_cursor_style(CursorStyle::PointingHand, hitbox);
         }
         let (layout, ranges, down) = (self.layout.clone(), self.ranges.clone(), self.down.clone());
@@ -223,7 +205,7 @@ impl Linked {
                 return;
             }
             if held.is_hovered(window) {
-                let at = range_at(&layout, &ranges, event.position);
+                let at = link_at(&layout, align, &ranges, event.position);
                 down.set(at.map(|index| (index, event.position)));
                 if at.is_some() {
                     let _ = view.update(cx, |tree, _| {
@@ -243,7 +225,7 @@ impl Linked {
             };
             let released = held
                 .is_hovered(window)
-                .then(|| range_at(&layout, &ranges, event.position))
+                .then(|| link_at(&layout, align, &ranges, event.position))
                 .flatten();
             if released != Some(index) {
                 return;
@@ -255,13 +237,33 @@ impl Linked {
     }
 }
 
-fn range_at(
+fn link_at(
     layout: &TextLayout,
+    align: gpui_kit::TextAlign,
     ranges: &[std::ops::Range<usize>],
     position: Point<Pixels>,
 ) -> Option<usize> {
-    let index = layout.index_for_position(position).ok()?;
-    ranges.iter().position(|range| range.contains(&index))
+    let drawn = TextRangeGeometry::new(layout, align);
+    let is_there = |range: &std::ops::Range<usize>| {
+        let mut lines = drawn.bounds(range.clone());
+        lines.any(|line| line.contains(&position))
+    };
+    ranges.iter().position(is_there)
+}
+
+pub(super) fn box_whose_middle_is_on_the_link(lines: &[Bounds<Pixels>]) -> Option<Bounds<Pixels>> {
+    let around_all = (lines.iter().copied()).reduce(|around, line| around.union(&line))?;
+    let pressed = Bounds::centered_at(around_all.center(), size(px(2.), px(2.)));
+    let is_as_high =
+        |line: &&Bounds<Pixels>| line.top() < pressed.bottom() && pressed.top() < line.bottom();
+    let is_all_over_it =
+        |line: &&Bounds<Pixels>| line.left() <= pressed.left() && pressed.right() <= line.right();
+    let lines_as_high: Vec<_> = lines.iter().filter(is_as_high).collect();
+    let is_on_the_link = !lines_as_high.is_empty() && lines_as_high.iter().all(is_all_over_it);
+    match is_on_the_link {
+        true => Some(around_all),
+        false => (lines.iter().copied()).max_by_key(|line| line.size.width),
+    }
 }
 
 impl Element for Linked {
@@ -303,8 +305,20 @@ impl Element for Linked {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
-        self.text
-            .prepaint(id, inspector_id, bounds, state, window, cx)
+        let hitbox = self
+            .text
+            .prepaint(id, inspector_id, bounds, state, window, cx);
+        if window.is_a11y_active() {
+            let drawn = TextRangeGeometry::new(&self.layout, window.text_style().text_align);
+            let past_a_text_cut_short =
+                Bounds::new(self.layout.bounds().bottom_right(), Size::default());
+            let stands = |range: &std::ops::Range<usize>| {
+                let lines: Vec<_> = drawn.bounds(range.clone()).collect();
+                box_whose_middle_is_on_the_link(&lines).unwrap_or(past_a_text_cut_short)
+            };
+            *self.stand_at.borrow_mut() = self.ranges.iter().map(stands).collect();
+        }
+        hitbox
     }
 
     fn paint(

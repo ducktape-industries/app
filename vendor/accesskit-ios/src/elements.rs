@@ -208,7 +208,7 @@ impl Elements {
     }
 
     /// The element in front at `point`. One a scroller's edge hides is met there by no finger, nor one
-    /// that says nothing of where it is, as a link in a text, which would stand before the text.
+    /// that says nothing of where it is, which would stand before what it is in.
     pub(crate) fn at(&self, point: Point) -> Option<ElementId> {
         let there = |(_, in_view): &&(ElementId, Option<Rect>)| {
             in_view.is_some_and(|in_view| in_view.contains(point))

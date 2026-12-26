@@ -34,7 +34,7 @@ listens. In the order the tree draws them:
 - A node that is both an element and a place for others is a container whose first element carries its words and
   its press.
 - A node that says nothing of where it is takes the place of what it is in, and a finger there finds what it is
-  in, as a message and not the last link in it.
+  in. A message's links say where they are, so a finger on one finds the link.
 - When a modal node shows, only what is in the last one is met.
 - A native view over the Metal view, as a web page is, stands at its place among ours and answers for itself.
 - A new screen is announced when a modal opens or closes, or when the first heading gives way to one that was not
