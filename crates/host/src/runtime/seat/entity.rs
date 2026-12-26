@@ -241,6 +241,8 @@ pub struct Seat {
     holding: bool,
     /// It was opened at a place, or its embedder sent it to another, and its view has not drawn that yet.
     on_its_way: bool,
+    /// The title and the place its view said of itself on the way.
+    said_on_its_way: Vec<Intent>,
     keys_wait: super::keys_wait::KeysWait,
     /// A turn asked for while holding or while a tick is in flight; it runs
     /// once the tree has drawn, or the frame has landed.
@@ -396,6 +398,7 @@ impl Seat {
             _tree_revealed: None,
             holding: false,
             on_its_way: false,
+            said_on_its_way: Vec::new(),
             keys_wait: Default::default(),
             owed: false,
             in_flight: None,
@@ -859,6 +862,23 @@ impl Seat {
         if let Some(tree) = &self.tree {
             tree.update(cx, |tree, cx| tree.reveal_around(path, 0, reveal, cx));
         }
+    }
+
+    /// `intents` without the title and the place a view says of itself while it is on its way: those are of where it comes
+    /// from. A view says each only as it changes, so what it has not said otherwise by then goes with the turn it arrives in.
+    fn says_where_it_is(&mut self, intents: Vec<Intent>) -> Vec<Intent> {
+        let kind = std::mem::discriminant::<Intent>;
+        let mut said = std::mem::take(&mut self.said_on_its_way);
+        said.retain(|held| !intents.iter().any(|now| kind(now) == kind(held)));
+        if !self.on_its_way {
+            said.extend(intents);
+            return said;
+        }
+        let (of_a_place, others): (Vec<Intent>, Vec<Intent>) = (intents.into_iter())
+            .partition(|intent| matches!(intent, Intent::Title(_) | Intent::Showing(_)));
+        said.extend(of_a_place);
+        self.said_on_its_way = said;
+        others
     }
 
     fn hand_on(
@@ -2122,6 +2142,9 @@ impl Seat {
         self.laid_out = laid_out;
         intents.extend(laid_out.filter(|_| lays_out_anew).map(Intent::LaidOut));
 
+        if !same {
+            self.said_on_its_way.clear();
+        }
         let shows_nothing_yet = self.tree.is_none() || self.standin.is_some();
         if is_awaited && shows_nothing_yet {
             self.on_its_way = true;
@@ -2210,6 +2233,7 @@ impl Seat {
         } else if self.holding {
             self.keys_wait.end_with_the_draw(answered);
         }
+        let intents = self.says_where_it_is(intents);
         self.hand_on(intents, &heard, cx);
         self.arm_clock(next_tick, cx);
         let has_more_to_hear = again || edits_made > 0;

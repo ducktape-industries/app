@@ -25,6 +25,7 @@ struct Root {
     mounted: Arc<Mutex<Mounted>>,
     drawn: DrawnLog,
     _watch: Subscription,
+    _hears: Subscription,
 }
 
 impl Render for Root {
@@ -69,6 +70,8 @@ fn open_in(
     cx.update(gpui_kit::init);
     let drawn: DrawnLog = Default::default();
     let log = drawn.clone();
+    let told: Rc<RefCell<Vec<Intent>>> = Default::default();
+    let tells = told.clone();
     let window = cx.open_window(size(px(WINDOW.0), px(WINDOW.1)), |window, cx| {
         let seat = cx.new(|cx| Seat::on(network.clone(), program, instance(), cx));
         let key = seat.read(cx);
@@ -84,6 +87,9 @@ fn open_in(
             mounted,
             drawn: log,
             _watch: cx.observe(&seat, |_, _, cx| cx.notify()),
+            _hears: cx.subscribe(&seat, move |_, _, turn: &crate::runtime::Turn, _| {
+                tells.borrow_mut().extend(turn.0.iter().cloned())
+            }),
         }
     });
     let root = window.root(cx).unwrap();
@@ -91,12 +97,18 @@ fn open_in(
     let handle: gpui_kit::AnyWindowHandle = window.into();
     let native = VisualTestContext::from_window(handle, cx);
     native.run_until_parked();
-    (seat, drawn, mounted, Opened { native, handle })
+    let opened = Opened {
+        native,
+        handle,
+        told,
+    };
+    (seat, drawn, mounted, opened)
 }
 
 pub(super) struct Opened {
     pub(super) native: VisualTestContext,
     handle: gpui_kit::AnyWindowHandle,
+    told: Rc<RefCell<Vec<Intent>>>,
 }
 
 pub(super) fn ticks_of(mounted: &Mutex<Mounted>) -> u64 {
@@ -161,7 +173,9 @@ fn a_views_first_tick_carries_the_hosts_facts(cx: &mut TestAppContext) {
     const PROGRAM: &str = "first-frame-facts-test";
     frames_in_order(&network, PROGRAM, 320, &[full(boxed("card"))]);
     let (seat, drawn, mounted, opened) = open(&network, cx, PROGRAM);
-    let Opened { mut native, handle } = opened;
+    let Opened {
+        mut native, handle, ..
+    } = opened;
     native.run_until_parked();
     assert_eq!(*drawn.borrow(), vec![(1, 1)]);
     let ticks = ticked_with(&mounted);
@@ -230,6 +244,40 @@ fn a_view_opened_at_a_place_is_first_drawn_there(cx: &mut TestAppContext) {
     );
 }
 
+fn saying(mut frame: wire::Frame, id: u64, kind: &str, says: &str) -> wire::Frame {
+    frame.requests.push(wire::Request {
+        id,
+        kind: kind.into(),
+        payload: wire::encode(&says.to_owned()),
+    });
+    frame
+}
+
+#[gpui_kit::test]
+fn a_view_opened_at_a_place_tells_the_shell_nothing_of_its_home(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
+    const PROGRAM: &str = "first-frame-says-where-it-is-test";
+    let home = hearing_routes(full(boxed("home")));
+    let home = saying(home, 2, "host.title", "Rooms");
+    let home = saying(home, 3, "host.showing", "home");
+    let room = saying(full(boxed("room")), 4, "host.showing", "room/one");
+    let at_rest = full(boxed("room"));
+    frames_in_order(&network, PROGRAM, 320, &[home, room, at_rest]);
+    crate::runtime::declare_for_test(&network, PROGRAM, &[wire::methods::Capability::Host]);
+    let (.., opened) = open_in(&network, cx, PROGRAM, Some(WINDOW), Some("room/one"));
+    opened.native.run_until_parked();
+    let mut told = opened.told.borrow().clone();
+    told.retain(|intent| matches!(intent, Intent::Title(_) | Intent::Showing(_)));
+    assert_eq!(
+        told,
+        [
+            Intent::Title("Rooms".into()),
+            Intent::Showing("room/one".into())
+        ],
+        "the title it kept, and the place it went to alone"
+    );
+}
+
 #[gpui_kit::test]
 fn a_view_sent_to_another_place_shows_nothing_of_the_one_it_left(cx: &mut TestAppContext) {
     let network = crate::runtime::Network::new();
@@ -295,7 +343,9 @@ fn a_view_is_not_ticked_before_its_pane_has_a_body(cx: &mut TestAppContext) {
     const PROGRAM: &str = "first-frame-no-body-test";
     frames_in_order(&network, PROGRAM, 320, &[full(boxed("card"))]);
     let (seat, drawn, mounted, opened) = open_in(&network, cx, PROGRAM, None, None);
-    let Opened { mut native, handle } = opened;
+    let Opened {
+        mut native, handle, ..
+    } = opened;
     native.run_until_parked();
     assert_eq!(
         ticked_with(&mounted),

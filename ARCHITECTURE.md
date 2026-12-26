@@ -166,7 +166,9 @@ programs and then moves the pin here.
 - **Opening.** A view hears where it was opened once it has asked for its routes,
   a tick after its first tree, which is of its home. A seat that shows nothing yet
   draws none of it until the view has gone where it was sent, and says it loads
-  only once that is a wait (`Seat::on_its_way`). A frame sent to another place, and
+  only once that is a wait (`Seat::on_its_way`). Nor does it tell the shell the
+  title and the place the view says of its home, so no row of the sidebar comes for
+  a place nobody opened (`Seat::says_where_it_is`). A frame sent to another place, and
   a program the phone opens at one from another screen, draw nothing of the last
   one meanwhile (`Seat::goes_elsewhere`).
 - **One press, one movement.** What brings a screen moves it, and nothing else
