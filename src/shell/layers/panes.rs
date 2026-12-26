@@ -86,47 +86,34 @@ fn strip_height(on_desk: bool) -> f32 {
 
 pub(in crate::shell) fn strip_name(
     label: &str,
-    within: &[String],
     title: Option<&str>,
-    on_desk: bool,
+    within: &[String],
     ink: &super::super::ink::Ink,
 ) -> AnyElement {
     use super::super::ink::sans;
-    let place = (!within.is_empty()).then(|| {
+    let name = || sans(500, 13.).text_color(ink.ink);
+    let label_drawn = match title {
+        Some(_) => sans(400, 13.).text_color(ink.muted),
+        None => name(),
+    };
+    let title = title.map(|title| name().min_w_0().truncate().child(title.to_owned()));
+    let folders_in_the_room_left = (!within.is_empty()).then(|| {
         crate::a11y::said_otherwise(sans(400, 12.5))
             .text_color(ink.muted)
+            .flex_1()
             .min_w_0()
             .truncate()
-            .child(format!("{} /", within.join(" / ")))
+            .child(within.join(" / "))
     });
-    let name = |first: Div, title: &str, second: Div| {
-        div()
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .min_w_0()
-            .child(first.flex_shrink_0().child(label.to_owned()))
-            .children(place)
-            .child(second.min_w_0().truncate().child(title.to_owned()))
-            .into_any_element()
-    };
-    match (on_desk, title) {
-        (false, Some(title)) => name(
-            sans(500, 13.).text_color(ink.ink),
-            title,
-            sans(400, 12.5).text_color(ink.muted),
-        ),
-        (_, None) => sans(500, 13.)
-            .flex_shrink_0()
-            .text_color(ink.ink)
-            .child(label.to_owned())
-            .into_any_element(),
-        (true, Some(title)) => name(
-            sans(400, 13.).text_color(ink.muted),
-            title,
-            sans(500, 13.).text_color(ink.ink),
-        ),
-    }
+    div()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .min_w_0()
+        .child(label_drawn.flex_shrink_0().child(label.to_owned()))
+        .children(title)
+        .children(folders_in_the_room_left)
+        .into_any_element()
 }
 
 struct Drawn {
@@ -1103,19 +1090,17 @@ impl Strip {
     fn named(shown: &StripDrawn, says_it: bool, ink: &Ink) -> AnyElement {
         let title = div().flex().items_center().flex_1().min_w_0().h_full();
         let title = title.when(says_it, |title| {
-            let title_said = shown.title.as_deref().unwrap_or_default();
             let said = std::iter::once(&*shown.label)
-                .chain(shown.within.iter().map(String::as_str))
-                .chain(Some(title_said).filter(|said| !said.is_empty()));
+                .chain(shown.title.as_deref())
+                .chain(shown.within.iter().map(String::as_str));
             let said = Words::as_is(said.collect::<Vec<_>>().join(", "));
             let known_as = format!("pane/{}/title", shown.index);
-            let named = div().id("title").min_w_0();
+            let named = div().id("title").flex_1().min_w_0();
             title.child(
                 crate::a11y::read_as_known(named, known_as.into(), said).child(strip_name(
                     &shown.label,
-                    &shown.within,
                     shown.title.as_deref(),
-                    shown.on_desk,
+                    &shown.within,
                     ink,
                 )),
             )

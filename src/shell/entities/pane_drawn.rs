@@ -49,9 +49,10 @@ impl TabDrawn {
 }
 
 /// What a pane's title strip shows: never its frame, so a line dragged leaves it still until another tab
-/// fits. `alone` is the pane shown alone on a desk that is split, none where nothing else would show; `tabs`
-/// are the windows it can turn to, itself among them, none where it is the only one, `fits` how many of them
-/// stand at once, and `open` which of its menus is.
+/// fits. `within` is the folders its item sits in, none until the view has said the item's name, which would
+/// push them aside. `alone` is the pane shown alone on a desk that is split, none where nothing else would
+/// show; `tabs` are the windows it can turn to, itself among them, none where it is the only one, `fits` how
+/// many of them stand at once, and `open` which of its menus is.
 #[derive(Clone, Default, PartialEq)]
 pub(crate) struct StripDrawn {
     pub(crate) here: bool,
@@ -144,9 +145,8 @@ impl Panes {
     }
 }
 
-fn beside(label: &Words, within: &[String], title: Option<&String>) -> Option<String> {
-    let says_more = |title: &&String| !within.is_empty() || *label != title.as_str();
-    title.filter(says_more).cloned()
+fn beside(label: &Words, title: Option<&String>) -> Option<String> {
+    title.filter(|title| *label != title.as_str()).cloned()
 }
 
 impl PaneSources {
@@ -175,7 +175,7 @@ impl PaneSources {
             index,
             nth: layout.nth(index),
             content: pane.content,
-            title: beside(&label, &[], pane.title.as_ref()),
+            title: beside(&label, pane.title.as_ref()),
             label,
             frame: layout.frame(index),
             on_desk: self.kind == WindowKind::Console,
@@ -196,12 +196,10 @@ impl PaneSources {
         let pane = &layout.panes[index];
         let prefs = reads.read(&self.prefs).get();
         let on_desk = self.kind == WindowKind::Console;
-        let within = (reads.read(&self.trails))
-            .within(
-                pane.content.word(),
-                pane.item.as_deref().unwrap_or_default(),
-            )
-            .to_vec();
+        let within = reads.read(&self.trails).within(
+            pane.content.word(),
+            pane.item.as_deref().unwrap_or_default(),
+        );
         let label = |content| {
             let rows = reads.read(&self.rail).rows();
             panes::label(rows, content, ducktape_host::locale::read(reads))
@@ -214,7 +212,7 @@ impl PaneSources {
                 instance: pane.instance,
                 content: pane.content,
                 icon: panes::icon(reads.read(&self.rail).rows(), pane.content),
-                title: beside(&label, &[], pane.title.as_ref()),
+                title: beside(&label, pane.title.as_ref()),
                 label,
             }
         };
@@ -236,8 +234,11 @@ impl PaneSources {
             tabs,
             fits: 0,
             open,
-            title: beside(&label, &within, pane.title.as_ref()),
-            within,
+            title: beside(&label, pane.title.as_ref()),
+            within: match pane.title {
+                Some(_) => within.to_vec(),
+                None => Vec::new(),
+            },
             content: pane.content,
             label,
             is_view: pane.is_view(),
@@ -289,12 +290,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_title_that_is_the_programs_name_again_is_drawn_only_past_its_folders() {
+    fn a_title_that_is_the_programs_name_again_is_not_drawn() {
         let label = Words::as_is("Now");
-        let drawn = |within: &[String], title: &str| beside(&label, within, Some(&title.into()));
-        assert_eq!(drawn(&[], "Now"), None);
-        assert_eq!(drawn(&[], "Now and then"), Some("Now and then".into()));
-        assert_eq!(drawn(&["Design".into()], "Now"), Some("Now".into()));
-        assert_eq!(beside(&label, &[], None), None);
+        let drawn = |title: &str| beside(&label, Some(&title.into()));
+        assert_eq!(drawn("Now"), None);
+        assert_eq!(drawn("Now and then"), Some("Now and then".into()));
+        assert_eq!(beside(&label, None), None);
     }
 }

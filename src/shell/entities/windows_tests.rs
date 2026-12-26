@@ -3389,6 +3389,76 @@ fn a_panes_strip_stays_for_a_thread_of_its_room_and_changes_once_for_another_roo
 }
 
 #[gpui_kit::test]
+fn folders_that_come_after_a_windows_title_do_not_move_it_and_are_cut_before_it(
+    cx: &mut TestAppContext,
+) {
+    use crate::runtime::{Intent, follow_items_for_test, intent_for_test, item_asks_for_test};
+    const PAGES: &str = "strip-folders";
+    const TITLE: &str = "Fix the search page on a phone";
+    const FOLDERS: &str = "design / launch";
+    let (app, _, _, mut native, pages) = floating_console(PAGES, cx);
+    follow_items_for_test(&app.net.network, PAGES, pages);
+    let says = |intent: Intent, native: &mut VisualTestContext| {
+        intent_for_test(&app.net.network, PAGES, pages, intent);
+        turn(&app, native);
+    };
+    let drawn = |said: &str, native: &mut VisualTestContext| {
+        native.update(|window, _| {
+            let painted = window.painted_words();
+            let mut painted = painted.map(|(words, at)| (words.to_string(), at));
+            let found = painted.find(|(words, _)| words == said);
+            found.map(|(_, at)| at)
+        })
+    };
+    let filed = view_wire::methods::Trail {
+        program: PAGES.into(),
+        item: "fix".into(),
+        within: vec!["design".into(), "launch".into()],
+    };
+
+    says(Intent::Showing("fix".into()), &mut native);
+    let asked = item_asks_for_test(&app.net.network, PAGES, pages);
+    let (ask, _) = asked
+        .into_iter()
+        .max()
+        .expect("the host asks which item it is");
+    says(Intent::Item(ask, "fix".into()), &mut native);
+    says(Intent::Trails(vec![filed.clone()]), &mut native);
+    assert_eq!(
+        drawn(FOLDERS, &mut native),
+        None,
+        "its title is not said yet"
+    );
+    says(Intent::Trails(Vec::new()), &mut native);
+    says(Intent::Title(TITLE.into()), &mut native);
+    let title = drawn(TITLE, &mut native).expect("the title");
+    says(Intent::Trails(vec![filed.clone()]), &mut native);
+    let after = drawn(TITLE, &mut native);
+    assert_eq!(after, Some(title), "the folders moved the title");
+    let folders = drawn(FOLDERS, &mut native).expect("the folders");
+    assert!(folders.left() > title.right(), "{folders:?} {title:?}");
+
+    let letter = title.size.width / TITLE.len() as f32;
+    let room = folders.right() - title.left();
+    let leaves = |left: f32| "x".repeat(((room - px(left)) / letter) as usize);
+    let long = leaves(50.);
+    says(Intent::Trails(Vec::new()), &mut native);
+    says(Intent::Title(long.clone()), &mut native);
+    let whole = drawn(&long, &mut native).expect("the title");
+    says(Intent::Trails(vec![filed]), &mut native);
+    let after = drawn(&long, &mut native);
+    assert_eq!(after, Some(whole), "the folders took room from the title");
+    let cut = drawn(FOLDERS, &mut native).expect("the folders");
+    assert!(cut.size.width < px(60.), "{cut:?}");
+
+    let longer = leaves(-60.);
+    says(Intent::Title(longer.clone()), &mut native);
+    let title = drawn(&longer, &mut native).expect("the title");
+    assert!(title.right() <= folders.right(), "{title:?}");
+    assert_eq!(drawn(FOLDERS, &mut native), None, "the names left no room");
+}
+
+#[gpui_kit::test]
 fn a_title_sent_before_its_showing_in_one_turn_names_the_new_item_not_the_old(
     cx: &mut TestAppContext,
 ) {
