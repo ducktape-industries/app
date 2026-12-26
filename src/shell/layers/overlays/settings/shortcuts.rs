@@ -641,7 +641,10 @@ mod tests {
     }
 
     fn presses(strokes: &str, native: &mut VisualTestContext) {
-        native.simulate_keystrokes(strokes);
+        for stroke in strokes.split(' ') {
+            panes_tests::key(native, stroke);
+        }
+        native.run_until_parked();
         frame(native);
     }
 

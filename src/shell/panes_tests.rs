@@ -1224,6 +1224,7 @@ fn a_narrow_help_window_is_read_without_scrolling_sideways(cx: &mut TestAppConte
     settle(&mut native);
     open_help(&app, &mut native);
     settle(&mut native);
+    let mut rows = 0;
     for letters in [1., 2.] {
         native.simulate_text_scale_factor(letters);
         settle(&mut native);
@@ -1246,7 +1247,18 @@ fn a_narrow_help_window_is_read_without_scrolling_sideways(cx: &mut TestAppConte
                 "{node}, the letters {letters} times the usual"
             );
         }
+        for key in nodes {
+            let id = key["id"].as_str().unwrap_or_default();
+            let Some(row) = id.strip_suffix("/chord") else {
+                continue;
+            };
+            let what = nodes.iter().find(|node| node["id"] == row);
+            let what = what.expect("what the key does");
+            assert_eq!(what["bounds"][1], key["bounds"][1], "{what}");
+            rows += 1;
+        }
     }
+    assert!(rows > 0, "no key was seen");
 }
 
 /// A window opened before its view came says so once the view draws (`Intent::Seated`).

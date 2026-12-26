@@ -237,7 +237,8 @@ pub(super) fn help_view(
     let keys = keys.map(|(n, (chord, what))| {
         div()
             .flex()
-            .items_baseline()
+            .items_start()
+            .line_height(px(13. * 1.55))
             .gap(px(16.))
             .py(px(6.))
             .border_b_1()
