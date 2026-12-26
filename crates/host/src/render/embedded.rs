@@ -1,7 +1,8 @@
 //! A frame (`wire::Node::Embed`): the seat its tree's seat holds for it, drawn in its box and
 //! told the body it lays out in and whether it shows; a line that says how far its view's load has
-//! come, once that is a wait; a card where no view opens its link; and, its box styled by the view
-//! alone, always holding a body of the least height that can show.
+//! come, once that is a wait and where the frame is part of a screen
+//! (`Seat::loads_in_its_frame`); a card where no view opens its link; and, its box styled by the
+//! view alone, always holding a body of the least height that can show.
 use super::*;
 use crate::runtime::{Framed, Standin};
 use gpui_kit::prelude::FluentBuilder as _;

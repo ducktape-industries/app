@@ -512,11 +512,11 @@ impl Seat {
     }
 
     /// The load a frame of this seat says: none once there is a view to draw, and none where the
-    /// load failed, which its embedder is told.
+    /// load failed, which its embedder is told. In content it says none either: a line there comes
+    /// and goes over what the person is about to press, where a view that draws moves it once.
     pub(crate) fn loads_in_its_frame(&self) -> Option<&Standin> {
-        let has_no_view = self.tree.is_none();
-        self.standin()
-            .filter(|standin| has_no_view & standin.loading)
+        let says_it = self.tree.is_none() & !self.nesting.is_in_content();
+        self.standin().filter(|standin| says_it & standin.loading)
     }
 
     /// Whoever draws this seat has just sent it to another place, away from the one it shows: nothing

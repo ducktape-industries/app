@@ -454,6 +454,19 @@ fn filled_by(link: &str) -> wire::Node {
     root
 }
 
+/// `framing` with its frames parts of its own screen, not links in its content.
+fn composed_of(mut framing: wire::Node) -> wire::Node {
+    let wire::Node::Container(view_wire::ContainerNode { children, .. }) = &mut framing else {
+        unreachable!()
+    };
+    for child in children {
+        if let wire::Node::Embed { body, .. } = child {
+            *body = true;
+        }
+    }
+    framing
+}
+
 fn hears_a_press(child: &Entity<Seat>, native: &mut VisualTestContext) -> bool {
     let presses = |native: &mut VisualTestContext| {
         child.update(native, |seat, _| {
@@ -1341,7 +1354,7 @@ fn a_frame_says_how_far_its_views_load_has_come(cx: &mut TestAppContext) {
     const PARENT: &str = "frames-loads-parent";
     let network = crate::runtime::Network::new();
     cx.update(gpui_kit::init);
-    let framing = filled_by("test:frames-loads-child");
+    let framing = composed_of(filled_by("test:frames-loads-child"));
     crate::runtime::seat_drawing_for_test(&network, PARENT, 320, framing);
     let (parent, mut native) = opened(cx, &network, PARENT);
     assert_eq!(
@@ -1368,13 +1381,65 @@ fn a_frame_says_how_far_its_views_load_has_come(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_link_in_the_content_takes_no_height_while_its_view_loads(cx: &mut TestAppContext) {
+    use gpui_kit::test::TestWindowExt as _;
+    const PARENT: &str = "frames-unfolds-parent";
+    let network = crate::runtime::Network::new();
+    cx.update(gpui_kit::init);
+    let mut page = page_framing("frames-unfolds-child", false);
+    let wire::Node::Container(view_wire::ContainerNode { children, .. }) = &mut page else {
+        unreachable!()
+    };
+    children.push(wire::Node::Container(view_wire::ContainerNode {
+        id: Some(wire::ElementIdWire::Name("under".into())),
+        style: crate::render::test_style(div().w_full().flex_none().h(px(20.)).style().clone()),
+        interactivity: Default::default(),
+        children: vec![],
+    }));
+    crate::runtime::seat_drawing_for_test(&network, PARENT, 320, page);
+    let (_parent, mut native) = opened(cx, &network, PARENT);
+    draw_now(&mut native);
+    assert_eq!(load_said(&mut native), None);
+    let bounds = |native: &mut VisualTestContext, name: &str| {
+        native.update(|window, _| window.find(crate::render::view_id(name)).bounds())
+    };
+    let above = bounds(&mut native, "above");
+    let under = bounds(&mut native, "under");
+    assert!(
+        under.top() - above.bottom() <= px(1.),
+        "{above:?} {under:?}"
+    );
+}
+
+/// A chat message a request links is a preview of the chat, whose own screen the messages are.
+#[gpui_kit::test]
+fn a_frame_within_a_link_in_the_content_says_no_load(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let within = |cx: &mut TestAppContext, framing: wire::Node| {
+        const PARENT: &str = "frames-links-parent";
+        const CHILD: &str = "frames-links-child";
+        let network = crate::runtime::Network::new();
+        let its_screen = composed_of(filled_by("test:frames-links-body"));
+        crate::runtime::seat_drawing_for_test(&network, CHILD, 320, its_screen);
+        crate::runtime::seat_drawing_for_test(&network, PARENT, 320, framing);
+        let (_parent, mut native) = opened(cx, &network, PARENT);
+        (0..4).for_each(|_| draw_now(&mut native));
+        load_said(&mut native)
+    };
+    let links = || filled_by("test:frames-links-child");
+    let said = within(cx, composed_of(links()));
+    assert_eq!(said.as_deref(), Some("Loading the screen…"));
+    assert_eq!(within(cx, links()), None);
+}
+
+#[gpui_kit::test]
 fn a_frame_with_a_view_to_draw_says_no_load(cx: &mut TestAppContext) {
     const PARENT: &str = "frames-loaded-parent";
     const CHILD: &str = "frames-loaded-child";
     let network = crate::runtime::Network::new();
     cx.update(gpui_kit::init);
     crate::runtime::seat_drawing_for_test(&network, CHILD, 320, takes_presses());
-    let framing = filled_by("test:frames-loaded-child");
+    let framing = composed_of(filled_by("test:frames-loaded-child"));
     crate::runtime::seat_drawing_for_test(&network, PARENT, 320, framing);
     let (_parent, mut native) = opened(cx, &network, PARENT);
     draw_now(&mut native);

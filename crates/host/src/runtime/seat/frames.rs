@@ -45,6 +45,11 @@ impl Nesting {
             composing,
         }
     }
+
+    /// Whether the frame, or one around it, is a link placed in content and no part of a screen.
+    pub(super) fn is_in_content(&self) -> bool {
+        self.composing.len() < self.depth as usize
+    }
 }
 
 pub(super) struct Parent {
