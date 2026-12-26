@@ -3238,12 +3238,15 @@ impl ContentMask<ScaledPixels> {
 
 impl Window {
     /// A view changed after this draw had drawn it stands as it was: nobody is told and no frame
-    /// comes for it. What a published crate (`vendor/`, cargo's registry) leaves so is let be.
+    /// comes for it. What a published crate (`vendor/`, cargo's registry) leaves so is let be, this one
+    /// where its own workspace builds it among them.
     #[cfg(any(test, feature = "test-support"))]
     fn refuse_what_is_left(&self) {
+        let own = std::path::Path::new(file!()).with_file_name("");
         for (view, by) in self.invalidator.take_left() {
             let path = std::path::Path::new(by.file());
-            let is_published = path.is_absolute() || path.starts_with("vendor");
+            let is_published =
+                path.is_absolute() || path.starts_with("vendor") || path.starts_with(&own);
             let is_shown = self.rendered_frame.dispatch_tree.draws(view);
             assert!(
                 is_published || !is_shown,

@@ -11,4 +11,6 @@ SNAP_FRAME=$(realpath "$1")
 SNAP_OUT=$(realpath -m "$2")
 export SNAP_FRAME SNAP_OUT SNAP_SIZE=${3:-1100x760} SNAP_THEME=${4:-light}
 cd "$ROOT"
+rm -f "$SNAP_OUT"
 cargo test --locked -p ducktape-host --lib render::tests::snap::snap -- --ignored --exact
+[ -s "$SNAP_OUT" ] || { echo "nothing was drawn: is the host's test render::tests::snap::snap still there?" >&2; exit 1; }

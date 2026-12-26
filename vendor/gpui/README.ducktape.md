@@ -1,13 +1,23 @@
 # gpui, ours
 
 The GPUI core is outside the app's workspace: as a member, every optional feature it has would
-resolve, and its hot reload's and stacker's crates would enter `Cargo.lock`. So its own tests do not
-run in the app's gates, and the tests named below are the host's and the shell's.
+resolve, and its hot reload's and stacker's crates would enter `Cargo.lock`. It is a workspace of its
+own, with a lock of its own, and `.forge/workflows/vendored.toml` runs its own tests on each head of a
+change that touches it. The tests named below are the host's and the shell's, but where a line says
+otherwise.
 
 Published sources and the Apache-2.0 license retained.
 
 ## Changes
 
+- **Its own tests build and hold here.** The published archive leaves out the workspace its tests are
+  built in and two fonts they read: IBM Plex Sans is the app's own, Lilex stands in `test_fonts/` with
+  its license. Two of them held what ours does otherwise: `test_cached_reuse_keeps_entity_subscriptions`
+  waited for the window to be drawn as a leaf changes that only a kept view read, which draws nothing
+  here, and the randomized tree's model kept state for what a hidden box holds, which is not built here.
+  Files: `Cargo.toml`, `src/app/test_context.rs`, `src/elements/deferred.rs`, `src/elements/div.rs`,
+  `src/randomized_element_tree.rs`, `src/svg_renderer.rs`, `src/window.rs`, `test_fonts/`.
+  Tests: `test_cached_reuse_keeps_entity_subscriptions`, `fix_generic_font_families_monospace_resolves_to_lilex`.
 - **Assistive technology scrolls, and presses what is out of sight.** The published crate answers a
   `Click` it has no listener for with a press at the middle of the node, wherever that is, so one on a
   row scrolled away lands on what stands there, or nowhere; it answers no scroll at all, and its lists

@@ -2,14 +2,8 @@ use super::*;
 
 #[test]
 fn platform_failure_releases_the_cached_store_but_denial_keeps_it() {
-    const CHILD: &str = "DUCKTAPE_KEYRING_FAILURE_CHILD";
-    if std::env::var_os(CHILD).is_none() {
-        let status = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "backend::secrets::tests::failed_store::platform_failure_releases_the_cached_store_but_denial_keeps_it"])
-            .env(CHILD, "1")
-            .status()
-            .unwrap();
-        assert!(status.success());
+    let test = "platform_failure_releases_the_cached_store_but_denial_keeps_it";
+    if !crate::alone(module_path!(), test) {
         return;
     }
     keyring::set_default_store(keyring::mock::Store::new().unwrap());

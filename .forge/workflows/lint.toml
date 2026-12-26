@@ -6,7 +6,8 @@ change = ["opened", "updated"]
 # The checks a change most often fails: no test file names the live node, the dependency-direction gate
 # the TestFlight archive runs (tools/dep-gate.sh) after its own test (tools/dep-gate-test.sh), the clock
 # gate (tools/clock-gate.sh, ARCHITECTURE.md Time) after its own, the license every crate states
-# (tools/check-licenses.py), that each fork under vendor/ the change touches states what it changes
+# (tools/check-licenses.py), that gpui's own lock holds the versions the app ships
+# (tools/check-vendored-lock.py), that each fork under vendor/ the change touches states what it changes
 # (tools/upstream-check --stated, README Keeping a fork) after its own test, the release jobs and the
 # signer's tools over stubs (ops/signer/signer-tools-test.py), a stable release's notes
 # (ops/release-notes-test.py), then format and lint. forge runs them on each change opened or given a new
@@ -30,6 +31,7 @@ if [ -n "$hits" ]; then printf '%s\\n' "$hits"; echo 'a test names the live node
     "tools/clock-gate-test.sh",
     "tools/clock-gate.sh",
     "python3 tools/check-licenses.py",
+    "python3 tools/check-vendored-lock.py",
     "python3 tools/upstream-check-test.py",
     "tools/upstream-check --stated",
     "python3 ops/signer/signer-tools-test.py",

@@ -391,7 +391,8 @@ impl RandomizedElementTreeSnapshot {
     }
 
     /// Returns element IDs for keyed nodes, matching the `"randomized-element"` entries
-    /// whose element state is recorded during `request_layout`.
+    /// whose element state is recorded during `request_layout`. What a hidden node leaves out
+    /// is not laid out, so it records none.
     #[cfg(test)]
     fn keyed_element_ids(&self) -> Vec<u64> {
         let mut ids = Vec::new();
@@ -400,7 +401,9 @@ impl RandomizedElementTreeSnapshot {
             if node.is_keyed() {
                 ids.push(node.id);
             }
-            stack.extend(node.children.iter());
+            if !node.leaves_out_its_children() {
+                stack.extend(node.children.iter());
+            }
         }
         ids
     }
@@ -1447,6 +1450,14 @@ impl RandomizedElementNode {
 
     fn is_keyed(&self) -> bool {
         !self.style.rich.unkeyed || self.id.is_multiple_of(3) || self.is_entity
+    }
+
+    /// Whether this is a hidden box with a size and a place of its own, whose children no layout holds.
+    #[cfg(test)]
+    fn leaves_out_its_children(&self) -> bool {
+        let rich = &self.style.rich;
+        let has_its_own_size = !rich.auto_width && !rich.auto_height;
+        self.is_keyed() && !self.style.visible && rich.absolute_inset.is_some() && has_its_own_size
     }
 }
 

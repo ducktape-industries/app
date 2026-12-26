@@ -20,6 +20,26 @@ mod update;
 
 pub use shell::address::{ADDRESS_SCHEME, open_web_window};
 
+/// Whether this is the process `test` of `module` has to itself: where it is not, the test runs again in one
+/// that is, and fails here if it failed there or no test there has that name.
+#[cfg(test)]
+fn alone(module: &str, test: &str) -> bool {
+    const ALONE: &str = "DUCKTAPE_TEST_ALONE";
+    if std::env::var_os(ALONE).is_some() {
+        return true;
+    }
+    let (_, module) = module.split_once("::").expect("a module of this crate");
+    let there = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", &format!("{module}::{test}")])
+        .env(ALONE, "1")
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&there.stdout);
+    let passed = there.status.success() && said.contains("1 passed");
+    assert!(passed, "{}: {said}", there.status);
+    false
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 pub fn main() {
     profile::take_ready_pipe();

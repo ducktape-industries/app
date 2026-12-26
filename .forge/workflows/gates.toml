@@ -11,12 +11,10 @@ name = "gates"
 # by the stable release's macOS build and the TestFlight archive. The unit job runs every test cargo finds in the
 # workspace, a crate's tests/ folder included, so a new test file runs without being named here; a target its manifest
 # says `test = false` of is run by hand (ducktape-web's `live`, which opens a real browser).
-# A test against an in-process fake on loopback is a unit test (orthory, dm-15-17/1105). Its second step
-# replays the view-wire scenarios in a process of their own from the first step's binaries: it names the
-# same packages, since -p ducktape-app alone builds the app and all under it again with other features. A test the
+# A test against an in-process fake on loopback is a unit test (orthory, dm-15-17/1105). A test the
 # pods sandbox cannot run (it allows no UDP and no unix socket) is #[ignore]d with that reason, and
 # integration.toml runs those on dispatch. `--workspace` covers the forks under vendor/ as well: the root
-# Cargo.toml's members line names those left out and why. ducktape-web's cef lib is linted under
+# Cargo.toml's members line names those left out and why, and vendored.toml runs gpui's own tests. ducktape-web's cef lib is linted under
 # ducktape-host's web feature, which turns on the same features of it, and its unit tests run beside that.
 # ducktape-host's tests are linted with its default features too, without the AX door, as integration.toml builds
 # them: every other step that builds those tests turns the door on. Every
@@ -28,7 +26,6 @@ runs-on = ["merge"]
 image = "rust-1.96.1"
 steps = [
     "target-used cargo test --locked --workspace --tests --no-fail-fast",
-    "target-used cargo test --locked --workspace --lib --bins every_view_wire_scenario -- --ignored",
     "target-used sweep",
 ]
 

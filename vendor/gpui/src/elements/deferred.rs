@@ -194,9 +194,10 @@ mod tests {
                 cx.run_until_parked();
                 let context =
                     format!("deferred child {deferred_child}, deferred panel {deferred_panel}");
-                assert!(
-                    root_renders.get() > renders_before_notify,
-                    "leaf notification should redraw: {context}"
+                assert_eq!(
+                    root_renders.get(),
+                    renders_before_notify,
+                    "nothing is drawn for what only a kept view read: {context}"
                 );
                 // A plain entity read has no dispatch-tree path to invalidate the
                 // cached panel, so refresh to run the paint callback again.

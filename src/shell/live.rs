@@ -1,7 +1,7 @@
 //! Debug builds only: `ducktape-app --live <endpoint> <entry> <seed>`
 //! opens one view in a window of its own on the node at `endpoint`, with
 //! no launcher, desk or rail around it: a view developer's loop, driven
-//! from the programs repository (`cargo run -p <view> --example live`,
+//! from the programs repository (`cargo run -p <view> --example <view>-live`,
 //! which serves a fake node of the real programs and starts this).
 //!
 //! What the launcher does on a sign-in, done straight: the key seated is

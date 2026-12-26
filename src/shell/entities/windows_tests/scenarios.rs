@@ -30,9 +30,13 @@ fn number(key: WindowKey) -> u32 {
     u32::try_from(key.0).unwrap_or(u32::MAX)
 }
 
+/// In a process of its own, since the kernel's slot feeds are one per process.
 #[gpui_kit::test]
-#[ignore = "the kernel's slot feeds are one per process: gates' unit job replays it in its own"]
 fn every_view_wire_scenario_holding_at_this_hosts_level_plays_on_the_host(cx: &mut TestAppContext) {
+    let test = "every_view_wire_scenario_holding_at_this_hosts_level_plays_on_the_host";
+    if !crate::alone(module_path!(), test) {
+        return;
+    }
     let scenarios = scenario::all().expect("the pinned scenarios read");
     let played: Vec<&Scenario> = (scenarios.iter())
         .filter(|scenario| scenario.holds_at(view_wire::WIRE_LEVEL))

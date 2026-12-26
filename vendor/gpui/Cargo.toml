@@ -742,3 +742,10 @@ priority = -1
 [lints.rust.unexpected_cfgs]
 level = "allow"
 priority = 0
+
+# A workspace of its own, so that its tests run (.forge/workflows/vendored.toml) and the crates of the features the
+# app leaves off stay in this lock.
+[workspace]
+
+[patch.crates-io]
+gpui-macros = { path = "../gpui-macros" }
