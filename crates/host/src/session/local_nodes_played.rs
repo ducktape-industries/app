@@ -333,6 +333,22 @@ fn workspaces_that_do_not_list_are_shown_as_why_until_they_do(cx: &mut TestAppCo
 }
 
 #[gpui_kit::test]
+fn a_founding_in_a_folder_new_to_the_app_hears_its_node_start(cx: &mut TestAppContext) {
+    let (played, nodes) = launched(cx);
+    played.found(Ok(Vec::new()));
+    cx.run_until_parked();
+    played.asked();
+    let workspace = PathBuf::from("/a");
+    let mut placed = nodes.update(cx, |nodes, cx| nodes.run(workspace, Release::Placed, cx));
+    cx.run_until_parked();
+    assert_eq!(played.asked(), ["keep /a false", "start /a"]);
+    assert_eq!(placed.try_recv(), Ok(None));
+    played.started("/a");
+    cx.run_until_parked();
+    assert_eq!(placed.try_recv(), Ok(Some(Ok(started("/a")))));
+}
+
+#[gpui_kit::test]
 fn a_founding_on_a_newer_ducktape_restarts_the_node_waiting_there_and_hears_the_new_one(
     cx: &mut TestAppContext,
 ) {

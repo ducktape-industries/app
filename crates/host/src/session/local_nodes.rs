@@ -721,14 +721,14 @@ impl LocalNodes {
         cx: &mut Context<Self>,
     ) -> oneshot::Receiver<Result<Started, Phrase>> {
         let (told, hearing) = oneshot::channel();
-        self.telling
-            .entry(workspace.clone())
-            .or_default()
-            .push(told);
         match release {
             Release::Placed => self.heard(workspace.clone(), Event::Restart, cx),
             Release::Held => {}
         }
+        self.telling
+            .entry(workspace.clone())
+            .or_default()
+            .push(told);
         self.heard(workspace, Event::Run, cx);
         hearing
     }
