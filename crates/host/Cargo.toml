@@ -145,13 +145,11 @@ quickchat.workspace = true
 pages.workspace = true
 store.workspace = true
 attribution.workspace = true
-model.workspace = true
 crosspond-contract.workspace = true
 sessions-contract.workspace = true
 rand.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-toml = "0.9"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"], optional = true }
 usvg = { version = "0.46.0", default-features = false, features = ["text", "system-fonts"], optional = true }
 resvg = { version = "0.46.0", default-features = false, features = ["text", "raster-images"], optional = true }
