@@ -390,7 +390,9 @@ be used (its `MIN_WINDOW_WIDTH`), and its pane is never narrower (`Pane::least`)
 the ones beside it make room, and a side is taken only where all of them still
 have what they need. A desk too small for its places, or
 one pane of it shown alone, shows the one with the keys, and the others are tabs
-in its strip (`Layout::one_at_a_time`) until it shows them all again.
+in its strip (`Layout::one_at_a_time`) until it shows them all again. Where even
+the whole desk is narrower than the view needs, the view keeps its width and is
+scrolled sideways (`seat_element`).
 
 Whatever the network names is carried to a side of the desk the same way, wherever it
 is shown. A node of a view says the address it stands for

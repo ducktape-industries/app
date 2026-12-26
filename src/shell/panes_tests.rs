@@ -1101,6 +1101,58 @@ fn a_view_that_needs_more_than_its_half_has_it_as_it_comes(cx: &mut TestAppConte
     assert_eq!(pane_box(&mut native, 1)[0], x0 + 701);
 }
 
+/// A window narrower than its view can be used shows the rest of the view when it is scrolled sideways,
+/// as far as the view goes and never by a wheel turned down; wide again, it shows the view whole.
+#[gpui_kit::test]
+fn a_view_wider_than_the_window_is_reached_by_scrolling_sideways(cx: &mut TestAppContext) {
+    const PROGRAM: &str = "pane-wider-than-the-window";
+    const NEEDS: f32 = 560.;
+    const NARROW: f32 = layers::NETWORK_RAIL + 400.;
+    let (app, _, view, mut native) = console(cx);
+    let words = line("a line");
+    crate::runtime::seat_drawing_for_test(&app.net.network, PROGRAM, NEEDS as u32, words);
+    pane(&view, PaneMessage::Select(PROGRAM), &mut native);
+    let (wide, height) = layers::tests::WINDOW;
+    let resized = |width: f32, native: &mut VisualTestContext| {
+        native.simulate_resize(size(px(width), px(height)));
+        settle(native);
+    };
+    let sides = |native: &mut VisualTestContext| {
+        let [left, _, right, _] = layers::tests::edges(native, "seat/pane-wider-than-the-window");
+        (left as f32, right as f32)
+    };
+    let scrolled = |x: f32, y: f32, native: &mut VisualTestContext| {
+        let position = gpui_kit::point(px(NARROW / 2.), px(height / 2.));
+        native.simulate_event(gpui_kit::MouseMoveEvent {
+            position,
+            pressed_button: None,
+            modifiers: Default::default(),
+        });
+        frame(native);
+        native.simulate_event(gpui_kit::ScrollEvent {
+            position,
+            delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(x), px(y))),
+            ..Default::default()
+        });
+        settle(native);
+    };
+    let start = (layers::NETWORK_RAIL, layers::NETWORK_RAIL + NEEDS);
+    resized(NARROW, &mut native);
+    assert_eq!(sides(&mut native), start);
+    scrolled(0., -60., &mut native);
+    assert_eq!(sides(&mut native), start, "a wheel turned down");
+    scrolled(-60., 0., &mut native);
+    assert_eq!(sides(&mut native), (start.0 - 60., start.1 - 60.));
+    scrolled(-1000., 0., &mut native);
+    assert_eq!(
+        sides(&mut native),
+        (NARROW - NEEDS, NARROW),
+        "its right end"
+    );
+    resized(wide, &mut native);
+    assert_eq!(sides(&mut native), (start.0, wide));
+}
+
 /// What came to nothing in a pane, where its view hears nothing of it (a folder dropped on it), stands
 /// in the app's own notice.
 #[gpui_kit::test]
