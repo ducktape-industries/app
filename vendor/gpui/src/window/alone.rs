@@ -9,9 +9,9 @@ use super::{
     reuse::{Answer, Around, ClippedView, LaidAside, Painted, Prepainted, Reach},
 };
 use crate::{
-    AnyView, App, Bounds, EntityId, GlobalElementId, GroupHitboxes, Pixels, Point, ScaledPixels,
-    Size, add_apart,
-    key_dispatch::GraftedNodes,
+    AnyView, App, Bounds, EntityId, GlobalElementId, GroupHitboxes, IsZero, Pixels, Point,
+    ScaledPixels, Size, add_apart,
+    key_dispatch::{Clip, GraftedNodes},
     numbered::Number,
     text_system::Graft,
     view::{PrepaintedView, ViewElementState, paint_view, prepaint_again},
@@ -115,8 +115,12 @@ struct Place {
     paint: Range<PaintIndex>,
     prepainted: Prepainted,
     painted: Painted,
+    /// What clips what it paints.
+    clip: Clip,
     /// What it read as it was drawn last, which the views around it read too.
     accessed: FxHashSet<EntityId>,
+    /// How far scrolls took what is around it, and it along, since it was drawn.
+    taken: Point<Pixels>,
 }
 
 /// A view around a part that keeps its drawing.
@@ -125,6 +129,8 @@ struct Outer {
     id: GlobalElementId,
     /// The nodes a reader is told of in it, by their places in the last frame.
     nodes: Range<usize>,
+    /// How far from where it was drawn the last frame had it.
+    taken: Point<Pixels>,
 }
 
 /// What came of drawing a part alone.
@@ -181,7 +187,7 @@ impl Resized {
 
 impl Place {
     fn bounds(&self) -> Bounds<Pixels> {
-        let at = self.prepainted.inputs.at + self.prepainted.scrolled;
+        let at = self.prepainted.inputs.at + self.prepainted.scrolled + self.taken;
         Bounds::new(at, self.prepainted.inputs.around.size)
     }
 
@@ -464,6 +470,7 @@ impl Window {
             return self.take_back(place, why);
         }
         self.reuse.alone = None;
+        self.next_frame.tell_hovers();
         self.graft(place, around.start, paint_start, around.reach, cx);
         DrawnAlone::Drawn { pointed }
     }
@@ -532,16 +539,17 @@ impl Window {
             })
     }
 
-    /// Where `view` stands in the last frame, if what is around it stands where it was drawn.
+    /// Where `view` stands in the last frame, if a scroll that took it from where it was drawn has
+    /// all it is drawn by where it is now.
     fn place_of(&mut self, view: EntityId) -> Option<Place> {
         let id = self.rendered_frame.dispatch_tree.kept_as(view)?;
+        let clipped_now = self.rendered_frame.dispatch_tree.clip(view);
         let state = self.kept_view(&id)?;
         let view = state.view()?;
         let prepainted = state.prepainted.clone()?;
         let painted = state.painted.clone()?;
         let accessed = state.accessed.clone();
 
-        let mut unscrolled = true;
         let mut within = prepainted.within;
         let mut around = Vec::new();
         let mut records = Vec::new();
@@ -549,13 +557,14 @@ impl Window {
             let id = self.rendered_frame.dispatch_tree.kept_as(outer)?;
             let state = self.kept_view(&id)?;
             let (prepainted, painted) = (state.prepainted.as_ref()?, state.painted.as_ref()?);
-            unscrolled &= prepainted.scrolled == Point::default();
+            let taken = prepainted.scrolled;
             within = prepainted.within;
             records.push((prepainted.range.clone(), painted.range.start.clone()));
             around.push(Outer {
                 view: outer,
                 id,
                 nodes: 0..0,
+                taken,
             });
         }
         let from = match within {
@@ -566,13 +575,24 @@ impl Window {
             Around::Window | Around::View(_) => Default::default(),
         };
         let mut began = from;
+        let mut taken = Point::default();
         for (outer, (prepaint, paint)) in around.iter_mut().zip(records).rev() {
+            taken += outer.taken;
+            outer.taken = taken;
             let end = prepaint.end.after(&began.0);
             began = (prepaint.start.after(&began.0), paint.after(&began.1));
             outer.nodes = began.0.a11y_nodes_index..end.a11y_nodes_index;
         }
         let (prepaint, paint) = began;
-        unscrolled.then(|| Place {
+        let clip = match taken.is_zero() {
+            true => painted.clip,
+            false => {
+                let laid_in = prepainted.inputs.clip;
+                let moves_with_its_clip = painted.clip == laid_in && painted.through.is_none();
+                clipped_now.filter(|_| moves_with_its_clip)?
+            }
+        };
+        Some(Place {
             view,
             id,
             around,
@@ -583,7 +603,9 @@ impl Window {
             began: (prepaint, paint),
             prepainted,
             painted,
+            clip,
             accessed,
+            taken,
         })
     }
 
@@ -607,7 +629,7 @@ impl Window {
             self.step_where(&outer.id);
         }
         let (prepaint, paint) = place.began.clone();
-        let last = Some((prepaint, paint, Point::default()));
+        let last = Some((prepaint, paint, place.taken));
         let reach = Reach::of(place.bounds());
         self.begin(place.prepainted.within, last, reach);
         self.step_where(&place.id);
@@ -626,7 +648,9 @@ impl Window {
         let stands = self
             .kept_view(&place.id)
             .and_then(|state| state.stands.as_ref());
-        let (offset, through) = stands.map(|stands| (stands.offset, stands.through)).unzip();
+        let (offset, through) = stands
+            .map(|stands| (stands.offset + place.bounds().origin, stands.through))
+            .unzip();
         self.element_offset_stack.extend(offset);
         self.element_transform_stack.extend(through.flatten());
     }
@@ -650,9 +674,9 @@ impl Window {
     fn paint_part(&mut self, place: &Place, prepainted: &mut PrepaintedView, cx: &mut App) {
         let painted = &place.painted;
         let view = place.view.entity_id();
-        let by = painted.clip.within;
+        let by = place.clip.within;
         self.content_mask_stack.clear();
-        self.content_mask_stack.push(painted.clip.own);
+        self.content_mask_stack.push(place.clip.own);
         self.reuse.clips.clear();
         self.reuse.clips.push(ClippedView { view, by });
         let around = (self.rendered_frame.scene).clipped_from(place.paint.start.scene_index);
@@ -737,9 +761,9 @@ impl Window {
         }
     }
 
-    /// The hit test with the part where the last one of it was, and the views with something in them
-    /// that the pointer comes to or leaves by it, outside the part or in a view of it whose last drawing
-    /// was taken: those were painted by the test before. None where the window alone holds such a thing.
+    /// The hit test with the part where the last one of it was, and the views painted by the test
+    /// before that would look otherwise by it, outside the part or in a view of it whose last drawing
+    /// was taken. None where the pointer comes to what the window alone holds, or leaves it.
     fn hit_test_around(&self, place: &Place) -> Option<(HitTest, Vec<EntityId>)> {
         let was = place.prepaint.start.hitboxes_index..place.prepaint.end.hitboxes_index;
         let before = &self.rendered_frame.hitboxes[..was.start];
@@ -749,10 +773,16 @@ impl Window {
         let moved = self.hover_moved(&hit_test);
         let taken = (self.reuse.replayed.iter())
             .flat_map(|(_, hitboxes)| &self.next_frame.hitboxes[hitboxes.clone()]);
-        let pointed = (before.iter().chain(after).chain(taken))
-            .filter(|hitbox| moved.contains(&hitbox.id))
-            .map(|hitbox| hitbox.view)
-            .collect::<Option<Vec<_>>>()?;
+        let is_of_the_window = (before.iter().chain(after).chain(taken))
+            .any(|hitbox| hitbox.view.is_none() && moved.contains(&hitbox.id));
+        if is_of_the_window {
+            return None;
+        }
+        let tree = &self.rendered_frame.dispatch_tree;
+        let part = place.view.entity_id();
+        let mut pointed = self.rendered_frame.painted_by(&moved);
+        pointed.retain(|view| *view != part && !tree.is_within(*view, part));
+        pointed.extend(self.taken_painted_by(&moved));
         Some((hit_test, pointed))
     }
 
@@ -783,6 +813,7 @@ impl Window {
                 paint.end.since(&paint.start),
             ),
         };
+        prepainted.scrolled -= place.taken;
         prepainted.range = place.prepainted.range.clone();
         resized.prepaint(&mut prepainted.range.end);
         painted.range = place.painted.range.clone();
@@ -1001,16 +1032,16 @@ impl Window {
         let Some(part) = state.painted.clone() else {
             return;
         };
-        for Outer { id, .. } in &place.around {
+        for Outer { id, taken, .. } in &place.around {
             let Some(state) = self.kept_view(id) else {
                 return;
             };
             state.accessed.extend(read_anew.iter().copied());
             if let Some(prepainted) = &mut state.prepainted {
-                prepainted.reach.takes_in(reach);
+                prepainted.reach.takes_in(reach.before(*taken));
             }
             if let Some(painted) = &mut state.painted {
-                painted.reach = painted.reach.join(&part.reach);
+                painted.reach = painted.reach.join(&(part.reach - *taken));
                 painted.asks_sight |= part.asks_sight;
                 painted.hears = painted.hears.and(part.hears);
                 for (name, hitbox) in &part.groups {

@@ -91,9 +91,10 @@ line costs its row, and one that takes another line costs the list around it
   began there. A list builds no row it does not show. Those within its overdraw are
   only got ready (`ViewTree::readied`): the view is asked for the ones it did not
   send, and the pictures in the others are read.
-  A row draws again when it changes or claims the scroll, when the
-  pointer comes to something in it or leaves it, and before it is told of a press
-  or a move there. One larger than what shows it draws as an edge cuts it, and so
+  A row draws again when it changes or claims the scroll, and before it is told of a
+  press or a move there. What looks otherwise as the pointer comes to it or leaves it
+  is drawn alone, and so is what changes in a row that scrolls took along. A row
+  larger than what shows it draws as an edge cuts it, and so
   does one in which something asks how much of it is in sight
   (`Window::content_mask`), as a sensor does. Three things draw a row
   in sight on each scroll: the field that is typed into, since the platform, and
@@ -127,6 +128,12 @@ line costs its row, and one that takes another line costs the list around it
   box that
   clips (`overflow_hidden()`) around the rows, inside the scroller, is a cut that
   moves while an end of it is in view.
+- What shows only under the pointer says its own size. A box that is `invisible()`
+  until a `hover` or a `group_hover` makes it visible is drawn with every row that
+  holds it. Where it is `absolute` and has a width and a height of its own, what
+  it holds is built once the pointer shows it and not before; without those it is
+  laid out by what it holds, for every row
+  (`a_hidden_box_of_its_own_size_builds_what_it_holds_as_the_pointer_shows_it`).
 - What keeps the place of something drawn, to use it after that frame, asks gpui
   where it stands now: a scroll may have taken it on without a drawing.
   `Window::drawn_bounds` keeps it and `DrawnBounds::now` answers, as the door

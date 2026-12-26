@@ -210,7 +210,10 @@ impl Linked {
     }
 
     fn listen(&self, hitbox: &Hitbox, window: &mut Window) {
-        if range_at(&self.layout, &self.ranges, window.mouse_position()).is_some() {
+        if !self.ranges.is_empty()
+            && hitbox.is_hovered(window)
+            && range_at(&self.layout, &self.ranges, window.mouse_position()).is_some()
+        {
             window.set_cursor_style(CursorStyle::PointingHand, hitbox);
         }
         let (layout, ranges, down) = (self.layout.clone(), self.ranges.clone(), self.down.clone());

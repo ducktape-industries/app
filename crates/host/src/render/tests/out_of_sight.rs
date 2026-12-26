@@ -354,10 +354,50 @@ fn a_change_out_of_sight_is_drawn_and_its_neighbours_are_not(cx: &mut gpui_kit::
     let (tree, mut native) = seated(pane(all_rows(), Vec::new()), cx);
     wheel(&mut native, over_the_rows(), -9.);
     let next = pane(rows_with(120, row(&key(120), GREEN, 1)), Vec::new());
-    let drawn = rows_drawn_by(&tree, &mut native, |native| {
-        arrives_with_no_input(&tree, &next, native)
-    });
-    assert_eq!(drawn, BTreeSet::from([key(120)]));
+    let before = renders(&tree, &native);
+    arrives_with_no_input(&tree, &next, &mut native);
+    let changed = format!("{}-bar", key(120));
+    assert_eq!(owners_drawn_since(&before, &tree, &native), [changed]);
+}
+
+#[gpui_kit::test]
+fn words_a_scroll_brings_the_pointer_to_are_drawn_where_they_hold_a_link(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    let holds_a_link = |at: &usize| at.is_multiple_of(2);
+    let words = |at: usize| {
+        let mut words = rich();
+        if !holds_a_link(&at)
+            && let wire::Node::RichText {
+                clickable_ranges, ..
+            } = &mut words
+        {
+            clickable_ranges.clear();
+        }
+        holding(at, words)
+    };
+    let rows = (0..ROWS).map(words).collect();
+    let (tree, mut native) = seated(pane(rows, Vec::new()), cx);
+    let handle = scroller(&tree, &native);
+    let row = |at: usize| handle.bounds_for_item(at).expect("a row") + handle.offset();
+    let pointed_at = || {
+        let mut rows = 0..ROWS;
+        let at = rows.find(|at| row(*at).contains(&over_the_rows()));
+        at.expect("a row under the pointer")
+    };
+    native.simulate_mouse_move(over_the_rows(), None, Default::default());
+    native.run_until_parked();
+    let height = f32::from(row(0).size.height);
+    for by in [-1., -1., -2., -1., 2., 3.] {
+        let was = pointed_at();
+        let drawn = rows_drawn_by(&tree, &mut native, |native| {
+            wheel(native, over_the_rows(), by * height)
+        });
+        let met = BTreeSet::from([was, pointed_at()]);
+        let looks_otherwise = met.into_iter().filter(holds_a_link).map(key).collect();
+        assert_eq!(drawn, looks_otherwise, "by {by} rows");
+    }
 }
 
 /// A row that shows outside its own box: a mark above it, and a mark a motion takes further up.

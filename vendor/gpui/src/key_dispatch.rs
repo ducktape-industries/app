@@ -110,6 +110,14 @@ pub(crate) struct Clip {
     pub(crate) within: ContentMask<Pixels>,
 }
 
+impl Clip {
+    /// Whether a view drawn in this clip is drawn the same in `now`. What clips it past the view
+    /// around it clips its drawing wherever that is taken, so it tells only a view that `goes_by_it`.
+    pub(crate) fn draws_as(&self, now: &Self, goes_by_it: bool) -> bool {
+        self.own == now.own && (!goes_by_it || self.within == now.within)
+    }
+}
+
 pub(crate) struct ReusedSubtree {
     old_range: Range<usize>,
     new_range: Range<usize>,
@@ -339,6 +347,13 @@ impl DispatchTree {
     /// Whether the element that `focus` is of is among `nodes`.
     pub fn holds_focus(&self, focus: FocusId, nodes: Range<usize>) -> bool {
         (self.focusable_node_ids.get(&focus)).is_some_and(|node| nodes.contains(&node.0))
+    }
+
+    /// Whether the element that `focus` is of is drawn in `view`.
+    pub fn has_focus_in(&self, focus: FocusId, view: EntityId) -> bool {
+        let node = self.focusable_node_ids.get(&focus).copied();
+        let mut path = successors(node, |node| self.nodes[node.0].parent);
+        path.any(|node| self.nodes[node.0].view_id == Some(view))
     }
 
     /// The number of the state of every view that keeps its drawing.

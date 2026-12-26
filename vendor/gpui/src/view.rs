@@ -803,7 +803,8 @@ fn prepaint_view(
             state.kept = kept;
             let layout = laid_out.fresh.as_ref().map(|fresh| &fresh.layout);
             let layout = layout.or(state.layout.as_ref());
-            let stands = window.stands(layout.map(|layout| &*layout.kept), state.stands.take());
+            let layout = layout.map(|layout| &*layout.kept);
+            let stands = window.stands(bounds.origin, layout, state.stands.take());
             state.stands = Some(stands);
             let inputs = window.prepaint_inputs(bounds);
             let fresh = laid_out.fresh.is_some();

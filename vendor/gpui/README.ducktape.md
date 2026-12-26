@@ -229,7 +229,10 @@ Published sources and the Apache-2.0 license retained.
     - Its drawing holds all of it (`LastDrawing::holds_all`), so what clips it from outside can clip
       it where it is now as it would one drawn there, wherever an edge cuts it. What it painted, with
       the clips in it, and its hitboxes are moved by the distance (`Primitive::moved`,
-      `Hitbox::moved`), and what clips the view from around it stands.
+      `Hitbox::moved`), and what clips the view from around it stands. What clips the view around it
+      in turn may have moved, as it does for a view in a row that scrolls took along: the drawing is
+      clipped by that where it is taken (`Clip::draws_as`). Only a view that goes by what is in sight,
+      or holds something that stays, needs that to have stood too.
   - What clips a view from around it is kept apart from what clips things in it, and the two meet only
     where something is shown or met. A view that keeps its drawing starts a clip of its own: in the
     scene that is `PaintOperation::StartClip` around what it paints, on its node in the dispatch tree
@@ -251,12 +254,17 @@ Published sources and the Apache-2.0 license retained.
     has now, is drawn where it stands (`Window::draw_moved_at_pointer`), with those in it, if
     something in it listens for such an event (`Hears`). A scroll and a finger's own events are told
     from the others there, since they come once a frame while a list goes by, and few rows listen for
-    them. What hears every mouse event (`Window::on_any_mouse_event`) goes by hitboxes, which moved. A
-    view in which the pointer comes to something or leaves it, as a scroll takes the view along, is not
-    taken but drawn (`Window::moves_at_pointer`). Where the pointer is on something else for another
-    reason, the hit test finds it once all is prepainted (`Window::settle_hit_test`), and in a part drawn
-    alone everything prepainted by then is drawn again with it. What a view holds (element state, focus,
-    tab stops) stays in both cases.
+    them. What hears every mouse event (`Window::on_any_mouse_event`) goes by hitboxes, which moved.
+  - A view painted by whether the pointer is on a hitbox says which (`Answer::IsOver`, from
+    `Hitbox::is_hovered`), its own or that of a group around it. What is painted by where the pointer
+    is asks that first, as a text with links does for its cursor. The published `Interactivity` asks it
+    of every hitbox for a `hovered` that nobody reads, so it is gone. Where a scroll brings the pointer to
+    that one or away, the view is drawn and no other: its row, the listeners in it and what lies beside
+    it look the same. In a part drawn alone it goes along with the scroll like the rest and is drawn
+    alone once every other part is. Where the window is drawn whole it is drawn as that comes to it
+    (`Window::moves_at_pointer`), and one the pointer comes to or leaves for another reason is found by
+    the hit test once all is prepainted (`Window::settle_hit_test`). What a view holds (element state,
+    focus, tab stops) stays in each case.
   - Each element says whether it may be moved so (`Element::moves_along`). `false` is the default,
     since a wrong `true` shows a thing where it is not and a wrong `false` costs a drawing: an element
     that hands a place it was given to something that uses it after that frame stays, and the view
@@ -353,6 +361,8 @@ Published sources and the Apache-2.0 license retained.
   `crates/host/src/render/tests/gpui_reuse.rs`:
   `a_cached_view_that_draws_keeps_the_unchanged_ones_in_it`,
   `a_scroll_that_takes_the_pointer_from_row_to_row_draws_those_two`,
+  `what_a_scroll_brings_the_pointer_to_is_drawn_alone_where_it_looks_otherwise`,
+  `what_changes_in_a_view_that_scrolls_took_along_is_drawn_alone_where_they_have_it`,
   `a_view_taken_with_the_one_around_it_is_found_where_it_went`,
   `a_view_in_a_deferred_element_is_kept_as_the_one_beside_it_draws`,
   `a_change_reaches_a_deferred_element_that_was_taken_whole`,
@@ -466,6 +476,11 @@ Published sources and the Apache-2.0 license retained.
     that holds all of what moved is drawn in its stead, and in the end the window. That needs the tree
     whole around every part, up to what was laid out in a size it was given: where a node was let go of
     there, the nearest view around the part that can be laid out in its place is drawn.
+  - Scrolls take a view along without drawing it, and a part in one is drawn alone where they have it
+    now (`Place::taken`, `Window::place_of`). It was then taken that much less far than the view around
+    it since it was drawn (`Prepainted::scrolled`), so the next scroll takes both on together. Only one
+    that a transformation paints, or something that clips it at its paint alone, is drawn with what is
+    around it.
   - A view laid out again takes the place its root had, and that place is read before its elements are laid
     out (`Seat`): they may take that root along, into a box around it or out of the one it was, and then
     the tree says where it lies now and no longer where the view does. A view that draws nothing but
@@ -749,6 +764,29 @@ Published sources and the Apache-2.0 license retained.
   `crates/host/src/render/tests/reached.rs`: `a_list_is_read_by_keys_past_the_rows_it_has_measured`,
   `home_and_end_go_over_rows_nobody_measured_and_a_page_is_a_page_between_them`;
   `crates/host/src/a11y/tests.rs`: `text_that_fits_its_page_is_no_stop`.
+- **What a hidden box holds is not built.** The published crate lays out and prepaints everything in a
+  box whose visibility is hidden and paints none of it, so a row whose buttons show under the pointer
+  builds them each time it is drawn. A `div` with an id that is hidden, `absolute` and of a width and a
+  height it says itself leaves them out: nothing around it goes by them. One that has the keys in it
+  keeps them. Its hitbox stands as ever, so the pointer finds the same boxes either way.
+  - The layout has to know what the paint will say, so an element keeps the hitboxes whose hover it was
+    last painted by (`ElementHoverState`) and its next layout asks those where the pointer is now
+    (`HitboxId::was_hovered`). The published one keeps the two answers, which only a mouse event brings
+    up to date: not a scroll. An element that was not there before is laid out as one the pointer is not
+    on, and the first move of a pointer that is on it draws it again.
+  - What an element was painted by is its own once that frame stands (`Frame::hovers`). A part whose
+    drawing is given up leaves it what the frame before showed, as the pointer's own hit test is that
+    frame's again.
+  - Where the paint knew better, as with a box first drawn under the pointer, what it holds is drawn
+    with the next frame, and the box is not shown before that.
+  Files: `src/elements/div.rs`, `src/key_dispatch.rs`, `src/window.rs`.
+  Tests: `crates/host/src/render/tests/gpui_reuse.rs`:
+  `a_hidden_box_of_its_own_size_builds_what_it_holds_as_the_pointer_shows_it`,
+  `a_hidden_box_first_drawn_under_the_pointer_is_shown_by_the_next_frame`,
+  `a_hidden_box_that_holds_the_only_stop_of_a_scroller_is_shown_with_it`,
+  `words_first_drawn_under_the_pointer_take_its_color_as_it_moves`,
+  `a_hidden_box_is_laid_out_by_what_it_holds_where_it_has_no_size_or_takes_room`,
+  `a_hidden_box_keeps_what_has_the_keys`.
 - **What the keys come to is brought into sight.** In the published window a Tab onto a control below
   the fold of a scroller leaves it there. A control says `seen_by_keys`, and a scroller around it
   `shows_what_keys_reach`: as a key brings the keys to the control, each such scroller moves by the

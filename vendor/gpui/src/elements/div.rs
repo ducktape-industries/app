@@ -20,12 +20,12 @@ use crate::{
     ClickEvent, DispatchPhase, Display, Element, ElementId, Entity, EntityId, ExternalDragPayload,
     ExternalDragPayloadSource, FileDropEvent, FocusHandle, Global, GlobalElementId, Hitbox,
     HitboxBehavior, HitboxId, InspectorElementId, KeyContext, KeyDownEvent, KeyUpEvent,
-    KeyboardButton, KeyboardClickEvent, Keystroke, LayoutId, LongPressEvent, Modifiers,
+    KeyboardButton, KeyboardClickEvent, Keystroke, LayoutId, Length, LongPressEvent, Modifiers,
     ModifiersChangedEvent, MouseButton, MouseClickEvent, MouseDownEvent, MouseExitEvent,
     MouseMoveEvent, MousePressureEvent, MouseUpEvent, Overflow, PanWay, ParentElement, PinchEvent,
-    Pixels, Point, Render, ScrollEvent, ScrollOffer, ScrollTargetId, SharedString, Size, Style,
-    StyleRefinement, Styled, Task, TooltipId, TouchPhase, Visibility, Window, WindowControlArea,
-    point, px, size,
+    Pixels, Point, Position, Render, ScrollEvent, ScrollOffer, ScrollTargetId, SharedString, Size,
+    Style, StyleRefinement, Styled, Task, TooltipId, TouchPhase, Visibility, Window,
+    WindowControlArea, point, px, size,
 };
 use gpui_util::{ResultExt, collections::FxHashMap};
 use refineable::Refineable;
@@ -2133,16 +2133,20 @@ impl Element for Div {
             .as_mut()
             .map(|provider| provider.provide(window, cx));
 
+        self.interactivity.may_leave_out = self.prepaint_listener.is_none();
         let layout_id = window.with_image_cache(image_cache, |window| {
-            self.interactivity.request_layout(
+            self.interactivity.lay_out(
                 global_id,
                 inspector_id,
                 window,
                 cx,
-                |style, window, cx| {
+                |style, leaves_out, window, cx| {
+                    let children = match leaves_out {
+                        true => Default::default(),
+                        false => &mut self.children[..],
+                    };
                     window.with_text_style(style.text_style().cloned(), |window| {
-                        child_layout_ids = self
-                            .children
+                        child_layout_ids = children
                             .iter_mut()
                             .map(|child| child.request_layout(window, cx))
                             .collect::<SmallVec<_>>();
@@ -2208,6 +2212,7 @@ impl Element for Div {
         };
 
         let scroller = self.interactivity.scroll_target;
+        let leaves_out = self.interactivity.leaves_out;
         self.interactivity.prepaint(
             global_id,
             inspector_id,
@@ -2217,7 +2222,7 @@ impl Element for Div {
             cx,
             |style, scroll_offset, hitbox, window, cx| {
                 // skip children
-                if style.display == Display::None {
+                if style.display == Display::None || leaves_out {
                     return hitbox;
                 }
 
@@ -2321,9 +2326,14 @@ pub struct Interactivity {
     pub element_id: Option<ElementId>,
     /// Whether the element was clicked. This will only be present after layout.
     pub active: Option<bool>,
-    /// Whether the element was hovered. This will only be present after paint if an hitbox
-    /// was created for the interactive element.
-    pub hovered: Option<bool>,
+    /// Whether nobody asks where what it holds lies, so that it may be left out where it is hidden.
+    pub(crate) may_leave_out: bool,
+    /// Whether what it holds is left out of this drawing ([`Self::hides_what_it_holds`]).
+    pub(crate) leaves_out: bool,
+    /// Whether it was laid out as hidden.
+    pub(crate) laid_out_hidden: bool,
+    /// What the pointer was on as it was laid out, where it goes by that.
+    pub(crate) laid_out_over: Option<Over>,
     pub(crate) tooltip_id: Option<TooltipId>,
     pub(crate) content_size: Size<Pixels>,
     pub(crate) key_context: Option<KeyContext>,
@@ -2405,10 +2415,28 @@ impl Interactivity {
     pub fn request_layout(
         &mut self,
         global_id: Option<&GlobalElementId>,
-        _inspector_id: Option<&InspectorElementId>,
+        inspector_id: Option<&InspectorElementId>,
         window: &mut Window,
         cx: &mut App,
         f: impl FnOnce(Style, &mut Window, &mut App) -> LayoutId,
+    ) -> LayoutId {
+        self.lay_out(
+            global_id,
+            inspector_id,
+            window,
+            cx,
+            |style, _, window, cx| f(style, window, cx),
+        )
+    }
+
+    /// [`Self::request_layout`], where `f` is told too whether to leave out what the element holds.
+    fn lay_out(
+        &mut self,
+        global_id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+        f: impl FnOnce(Style, bool, &mut Window, &mut App) -> LayoutId,
     ) -> LayoutId {
         #[cfg(any(feature = "inspector", debug_assertions))]
         window.with_inspector_state(
@@ -2496,8 +2524,12 @@ impl Interactivity {
                     );
                 }
 
+                self.laid_out_over = element_state.as_ref().map(|state| state.over(window));
                 let style = self.compute_style_internal(None, element_state.as_mut(), window, cx);
-                let layout_id = f(style, window, cx);
+                self.laid_out_hidden = style.visibility == Visibility::Hidden;
+                self.leaves_out = (element_state.as_ref())
+                    .is_some_and(|state| self.hides_what_it_holds(&style, state, window));
+                let layout_id = f(style, self.leaves_out, window, cx);
                 (layout_id, element_state)
             },
         )
@@ -2579,7 +2611,10 @@ impl Interactivity {
                         let clicked_state = clicked_state.borrow();
                         self.active = Some(clicked_state.element);
                     }
-                    if self.hover_style.is_some() || self.group_hover_style.is_some() {
+                    if self.hover_style.is_some()
+                        || self.group_hover_style.is_some()
+                        || self.laid_out_hidden
+                    {
                         element_state
                             .hover_state
                             .get_or_insert_with(Default::default);
@@ -2645,6 +2680,24 @@ impl Interactivity {
                 })
             },
         )
+    }
+
+    /// Whether what this holds is left out of the drawing, as it is hidden with this and nothing
+    /// around it goes by it: this has a size of its own and a place that takes no room.
+    fn hides_what_it_holds(
+        &self,
+        style: &Style,
+        state: &InteractiveElementState,
+        window: &Window,
+    ) -> bool {
+        let is_its_own = |length: Length| matches!(length, Length::Definite(_));
+        self.may_leave_out
+            && self.laid_out_hidden
+            && style.position == Position::Absolute
+            && is_its_own(style.size.width)
+            && is_its_own(style.size.height)
+            && !state.shows_past_layout()
+            && !window.has_the_keys_in(window.current_view())
     }
 
     fn should_insert_hitbox(&self, style: &Style, window: &Window, cx: &App) -> bool {
@@ -2776,7 +2829,6 @@ impl Interactivity {
         cx: &mut App,
         f: impl FnOnce(&Style, &mut Window, &mut App),
     ) {
-        self.hovered = hitbox.map(|hitbox| hitbox.is_hovered(window));
         window.with_optional_element_state::<InteractiveElementState, _>(
             global_id,
             |element_state, window| {
@@ -2795,7 +2847,21 @@ impl Interactivity {
 
                 self.paint_hover_group_handler(window, cx);
 
-                if style.visibility == Visibility::Hidden {
+                let is_shown = style.visibility != Visibility::Hidden;
+                if let Some(kept) = element_state
+                    .as_ref()
+                    .and_then(|it| it.hover_state.as_ref())
+                {
+                    let painted_by = ElementHoverState {
+                        shows_past_layout: is_shown && self.laid_out_hidden,
+                        ..self.goes_by(hitbox, cx)
+                    };
+                    (window.next_frame.hovers).push((kept.clone(), painted_by));
+                }
+                if is_shown && self.leaves_out {
+                    window.request_animation_frame();
+                }
+                if !is_shown || self.leaves_out {
                     return ((), element_state);
                 }
 
@@ -3168,19 +3234,16 @@ impl Interactivity {
             })
         }
 
-        let hover_state = element_state
-            .as_ref()
-            .and_then(|state| state.hover_state.clone());
         if self.hover_style.is_some() {
-            let element: fn(&mut ElementHoverState) -> &mut bool = |state| &mut state.element;
-            draw_again_as_hover_moves(hitbox.id, hover_state.clone().zip(Some(element)), window);
+            let laid_out = self.laid_out_over.map(|over| over.element);
+            draw_again_as_hover_moves(hitbox.id, laid_out, window);
         }
 
         if let Some(group_hover) = self.group_hover_style.as_ref()
             && let Some(group_hitbox_id) = GroupHitboxes::get(&group_hover.group, cx)
         {
-            let group: fn(&mut ElementHoverState) -> &mut bool = |state| &mut state.group;
-            draw_again_as_hover_moves(group_hitbox_id, hover_state.zip(Some(group)), window);
+            let laid_out = self.laid_out_over.map(|over| over.group);
+            draw_again_as_hover_moves(group_hitbox_id, laid_out, window);
         }
 
         let drag_cursor_style = self.base_style.as_ref().mouse_cursor;
@@ -3706,6 +3769,15 @@ impl Interactivity {
         }
     }
 
+    fn goes_by(&self, hitbox: Option<&Hitbox>, cx: &mut App) -> ElementHoverState {
+        let group = self.group_hover_style.as_ref();
+        ElementHoverState {
+            group: group.and_then(|group_hover| GroupHitboxes::get(&group_hover.group, cx)),
+            element: hitbox.map(|hitbox| hitbox.id),
+            shows_past_layout: false,
+        }
+    }
+
     fn paint_hover_group_handler(&self, window: &mut Window, cx: &mut App) {
         let group_hitbox = self
             .group_hover_style
@@ -3830,11 +3902,7 @@ impl Interactivity {
                     if let Some(group_hitbox_id) = GroupHitboxes::get(&group_hover.group, cx) {
                         group_hitbox_id.is_hovered(window) && !window.last_input_was_touch()
                     } else if let Some(element_state) = element_state.as_ref() {
-                        element_state
-                            .hover_state
-                            .as_ref()
-                            .is_some_and(|state| state.borrow().group)
-                            && !window.last_input_was_touch()
+                        element_state.over(window).group && !window.last_input_was_touch()
                     } else {
                         false
                     };
@@ -3848,11 +3916,7 @@ impl Interactivity {
                 let is_hovered = if let Some(hitbox) = hitbox {
                     hitbox.is_hovered(window) && !window.last_input_was_touch()
                 } else if let Some(element_state) = element_state.as_ref() {
-                    element_state
-                        .hover_state
-                        .as_ref()
-                        .is_some_and(|state| state.borrow().element)
-                        && !window.last_input_was_touch()
+                    element_state.over(window).element && !window.last_input_was_touch()
                 } else {
                     false
                 };
@@ -4091,7 +4155,8 @@ fn scrolled_by_key(
 pub struct InteractiveElementState {
     pub(crate) focus_handle: Option<FocusHandle>,
     pub(crate) clicked_state: Option<Rc<RefCell<ElementClickedState>>>,
-    pub(crate) hover_state: Option<Rc<RefCell<ElementHoverState>>>,
+    /// Set as the frame it was painted in comes to stand (`Frame::hovers`).
+    pub(crate) hover_state: Option<Rc<Cell<ElementHoverState>>>,
     pub(crate) hover_listener_state: Option<Rc<RefCell<bool>>>,
     pub(crate) pending_mouse_down: Option<Rc<RefCell<Option<MouseDownEvent>>>>,
     /// Set to the window's [`focus_generation`](crate::Window::focus_generation)
@@ -4112,6 +4177,19 @@ pub struct InteractiveElementState {
     long_press_tooltip_active: Option<Rc<Cell<bool>>>,
 }
 
+impl InteractiveElementState {
+    /// Whether the pointer is on the element and on its group, by where they stand in the last frame.
+    /// One that was not in it is as one the pointer is not on.
+    fn over(&self, window: &Window) -> Over {
+        let painted_by = self.hover_state.as_ref().map(|state| state.get());
+        painted_by.unwrap_or_default().pointed(window)
+    }
+
+    fn shows_past_layout(&self) -> bool {
+        (self.hover_state.as_ref()).is_some_and(|state| state.get().shows_past_layout)
+    }
+}
+
 /// Whether or not the element or a group that contains it is clicked by the mouse.
 #[derive(Copy, Clone, Default, Eq, PartialEq)]
 pub struct ElementClickedState {
@@ -4128,26 +4206,40 @@ impl ElementClickedState {
     }
 }
 
-/// Whether or not the element or a group that contains it is hovered.
-#[derive(Copy, Clone, Default, Eq, PartialEq)]
+/// What an element was painted by in the frame that stands. Its next layout goes by it, as its new
+/// hitboxes come after that.
+#[derive(Copy, Clone, Default)]
 pub struct ElementHoverState {
-    /// True if this element's group is hovered, false otherwise
-    pub group: bool,
+    /// That of the element's group.
+    pub group: Option<HitboxId>,
 
-    /// True if this element is hovered, false otherwise
-    pub element: bool,
+    /// The element's own.
+    pub element: Option<HitboxId>,
+
+    /// Whether it was shown as it was painted though hidden as it was laid out.
+    shows_past_layout: bool,
 }
 
-/// Draws the view again once the pointer is no longer where it was as the view was painted, or as
-/// its layout read the state.
-fn draw_again_as_hover_moves(
-    hitbox: HitboxId,
-    state: Option<(
-        Rc<RefCell<ElementHoverState>>,
-        fn(&mut ElementHoverState) -> &mut bool,
-    )>,
-    window: &mut Window,
-) {
+impl ElementHoverState {
+    fn pointed(self, window: &Window) -> Over {
+        let is_over = |hitbox: Option<HitboxId>| hitbox.is_some_and(|it| it.was_hovered(window));
+        Over {
+            group: is_over(self.group),
+            element: is_over(self.element),
+        }
+    }
+}
+
+/// Whether the pointer is on an element and on its group.
+#[derive(Copy, Clone, Debug)]
+pub(crate) struct Over {
+    group: bool,
+    element: bool,
+}
+
+/// Draws the view again once the pointer is no longer where it was as the view was painted, or as it
+/// was laid out where its layout went by that.
+fn draw_again_as_hover_moves(hitbox: HitboxId, laid_out: Option<bool>, window: &mut Window) {
     let view = window.current_view();
     let painted = hitbox.is_hovered(window);
     window.on_any_mouse_event(move |phase, window, cx| {
@@ -4155,10 +4247,7 @@ fn draw_again_as_hover_moves(
             return;
         }
         let hovered = hitbox.is_hovered(window);
-        let laid_out = state.as_ref().map_or(hovered, |(state, of)| {
-            mem::replace(of(&mut state.borrow_mut()), hovered)
-        });
-        if painted != hovered || laid_out != hovered {
+        if painted != hovered || laid_out.is_some_and(|laid_out| laid_out != hovered) {
             cx.notify(view);
         }
     });

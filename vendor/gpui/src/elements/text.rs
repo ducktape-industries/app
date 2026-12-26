@@ -1270,8 +1270,9 @@ impl Element for InteractiveText {
             |interactive_state, window| {
                 let interactive_state = interactive_state.unwrap_or_default();
                 if let Some(click_listener) = self.click_listener.take() {
-                    let mouse_position = window.mouse_position();
-                    if let Ok(ix) = text_layout.index_for_position(mouse_position)
+                    if !self.clickable_ranges.is_empty()
+                        && hitbox.is_hovered(window)
+                        && let Ok(ix) = text_layout.index_for_position(window.mouse_position())
                         && self
                             .clickable_ranges
                             .iter()

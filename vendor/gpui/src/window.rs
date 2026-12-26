@@ -11,8 +11,8 @@ use crate::{
     AsyncWindowContext, AtlasKey, AtlasTextureId, AtlasTile, AvailableSpace, Background,
     BackgroundExecutor, BorderStyle, Bounds, BoxShadow, Capslock, Context, Corners, CursorHideMode,
     CursorStyle, Decorations, DevicePixels, DispatchActionListener, DispatchNodeId, DispatchTree,
-    DisplayId, Edges, Effect, Entity, EntityId, EventEmitter, FileDropEvent, FontId, Global,
-    GlobalElementId, GlyphId, GpuSpecs, GroupHitboxes, Hsla, ImageId, InputHandler,
+    DisplayId, Edges, Effect, ElementHoverState, Entity, EntityId, EventEmitter, FileDropEvent,
+    FontId, Global, GlobalElementId, GlyphId, GpuSpecs, GroupHitboxes, Hsla, ImageId, InputHandler,
     InputPreference, IsZero, KeyBinding, KeyContext, KeyDownEvent, KeyEvent, Keystroke,
     KeystrokeEvent, LayoutId, LineLayoutIndex, Modifiers, ModifiersChangedEvent, MonochromeSprite,
     MouseButton, MouseEvent, MouseMoveEvent, MouseUpEvent, PaintedPath, Path, PathHash, Pixels,
@@ -911,7 +911,15 @@ impl HitboxId {
             window.answer(Answer::HoldsPointer(self));
             return true;
         }
-        self.hit_test(window) && !window.last_input_was_keyboard()
+        window.answer(Answer::IsOver(self));
+        self.was_hovered(window)
+    }
+
+    /// `is_hovered` of a hitbox of the frame before the one being drawn, by which a layout goes. It
+    /// is no answer the view was painted by, as the view's hitboxes are others now.
+    pub(crate) fn was_hovered(self, window: &Window) -> bool {
+        window.captured_hitbox == Some(self)
+            || self.hit_test(window) && !window.last_input_was_keyboard()
     }
 
     /// Checks if the hitbox with this ID is currently hovered, regardless of the last
@@ -1192,6 +1200,9 @@ pub(crate) struct Frame {
     pub(crate) focus: Option<FocusId>,
     pub(crate) window_active: bool,
     accessed_element_states: Vec<Number>,
+    /// What the elements painted in it were painted by, which is theirs once it stands: a drawing
+    /// that is given up leaves them what the frame before it showed.
+    pub(crate) hovers: Vec<(Rc<Cell<ElementHoverState>>, ElementHoverState)>,
     pub(crate) mouse_listeners: Vec<Option<AnyMouseListener>>,
     pub(crate) dispatch_tree: DispatchTree,
     pub(crate) scene: Scene,
@@ -1302,6 +1313,7 @@ impl Frame {
             scene: Scene::default(),
             hitboxes: Vec::new(),
             window_control_hitboxes: Vec::new(),
+            hovers: Vec::new(),
             deferred_draws: Vec::new(),
             input_handlers: Vec::new(),
             tooltip_requests: Vec::new(),
@@ -1326,8 +1338,16 @@ impl Frame {
         }
     }
 
+    /// Tells the elements painted in it what they were painted by, as it comes to stand.
+    pub(crate) fn tell_hovers(&mut self) {
+        for (kept, painted_by) in self.hovers.drain(..) {
+            kept.set(painted_by);
+        }
+    }
+
     pub(crate) fn clear(&mut self, element_states: &mut ElementStates) {
         element_states.cut(&mut self.accessed_element_states, 0);
+        self.hovers.clear();
         self.mouse_listeners.clear();
         self.dispatch_tree.clear();
         self.scene.clear();
@@ -4826,6 +4846,7 @@ impl Window {
         self.text_system().finish_frame();
         GroupHitboxes::forget_reads(cx);
         self.next_frame.scene.finish();
+        self.next_frame.tell_hovers();
         mem::swap(&mut self.rendered_frame, &mut self.next_frame);
         self.next_frame.clear(&mut self.element_states);
         self.image_atlas_cache.finish_frame(
@@ -6898,6 +6919,13 @@ impl Window {
     pub fn set_key_context(&mut self, context: KeyContext) {
         self.invalidator.debug_assert_paint();
         self.next_frame.dispatch_tree.set_key_context(context);
+    }
+
+    /// Whether the keys go to something `view` holds, as it was last drawn.
+    pub(crate) fn has_the_keys_in(&self, view: EntityId) -> bool {
+        let tree = &self.rendered_frame.dispatch_tree;
+        self.focus
+            .is_some_and(|focus| tree.has_focus_in(focus, view))
     }
 
     /// Sets the focus handle for the current element. This handle will be used to manage focus state

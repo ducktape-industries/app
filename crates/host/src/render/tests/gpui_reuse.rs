@@ -1943,7 +1943,7 @@ fn a_scroll_that_takes_the_pointer_from_row_to_row_draws_those_two(cx: &mut Test
                 .collect();
             let mut met = vec![was_on, is_on];
             met.sort();
-            met.retain(|_| was_on != is_on);
+            met.retain(|_| lights && was_on != is_on);
             assert_eq!(drawn, met, "to {to}, {lights}");
             let unlike = native.update(|window, cx| window.unlike_drawn_whole(cx));
             assert_eq!(unlike, [""; 0], "to {to}, {lights}");
@@ -1970,6 +1970,307 @@ fn a_view_goes_along_with_a_scroll_after_what_it_holds_was_drawn_alone(cx: &mut 
         let unlike = native.update(|window, cx| window.unlike_drawn_whole(cx));
         assert_eq!(unlike, [""; 0], "{to}");
     }
+}
+
+/// `Scrolls::over` a column of `rows`, in a view that keeps its drawing.
+fn scrolls_beside(rows: &[Entity<Piece>], cx: &mut TestAppContext) -> (Scrolls, VisualTestContext) {
+    let held = rows.to_vec();
+    let list = piece(cx, move |_, _| {
+        column().children(held.iter().map(|row| row.clone().retained()))
+    });
+    let scrolls = Scrolls::over(&list, cx);
+    let scroller = scrolls.root.clone();
+    let window = piece(cx, move |_, _| {
+        div().size_full().child(scroller.clone().retained())
+    });
+    let native = open(&window, cx);
+    (scrolls, native)
+}
+
+#[gpui_kit::test]
+fn what_a_scroll_brings_the_pointer_to_is_drawn_alone_where_it_looks_otherwise(
+    cx: &mut TestAppContext,
+) {
+    let looks: [_; 5] = std::array::from_fn(|_| {
+        piece(cx, |_, _| {
+            let look = boxed(60., 20.).id("look").bg(blue());
+            look.group_hover("row", |style| style.bg(red()))
+        })
+    });
+    let rows: [_; 5] = std::array::from_fn(|at| {
+        let look = looks[at].clone();
+        piece(cx, move |_, _| {
+            boxed(100., 30.)
+                .id("row")
+                .group("row")
+                .overflow_hidden()
+                .on_mouse_down(MouseButton::Left, |_, _, _| {})
+                .child(look.clone().retained())
+        })
+    });
+    let (scrolls, mut native) = scrolls_beside(&rows, cx);
+    scrolls.to(300., &mut native);
+    native.simulate_mouse_move(point(px(5.), px(215.)), None, Default::default());
+    let mut was_on = 0;
+    for (to, is_on) in [
+        (309., 0),
+        (330., 1),
+        (300., 0),
+        (365., 2),
+        (420., 4),
+        (420., 4),
+        (300., 0),
+        (330.5, 1),
+    ] {
+        let rows_before = renders(rows.each_ref(), &native);
+        let before = renders(looks.each_ref(), &native);
+        let [scrolled] = renders([&scrolls.root], &native);
+        scrolls.to(to, &mut native);
+        assert_eq!(renders(rows.each_ref(), &native), rows_before, "to {to}");
+        assert_eq!(renders([&scrolls.root], &native), [scrolled + 1], "to {to}");
+        let after = renders(looks.each_ref(), &native);
+        let drawn: Vec<_> = (0..looks.len())
+            .filter(|look| after[*look] != before[*look])
+            .collect();
+        let mut met = vec![was_on, is_on];
+        met.sort();
+        met.retain(|_| was_on != is_on);
+        assert_eq!(drawn, met, "to {to}");
+        assert_eq!(tops_and_opacities_painted_in(red(), &mut native).len(), 1);
+        let unlike = native.update(|window, cx| window.unlike_drawn_whole(cx));
+        assert_eq!(unlike, [""; 0], "to {to}");
+        was_on = is_on;
+    }
+}
+
+#[gpui_kit::test]
+fn words_first_drawn_under_the_pointer_take_its_color_as_it_moves(cx: &mut TestAppContext) {
+    let words = piece(cx, |_, _| {
+        let words = boxed(60., 20.).id("words").text_color(blue());
+        words.hover(|style| style.text_color(red())).child("words")
+    });
+    let mut native = open(&words, cx);
+    let [first] = renders([&words], &native);
+    for by in 1..4 {
+        let within = point(px(5. + by as f32), px(5.));
+        native.simulate_mouse_move(within, None, Default::default());
+        native.run_until_parked();
+        assert_eq!(renders([&words], &native), [first + 1], "moved {by} times");
+    }
+    let unlike = native.update(|window, cx| window.unlike_drawn_whole(cx));
+    assert_eq!(unlike, [""; 0]);
+}
+
+#[gpui_kit::test]
+fn what_changes_in_a_view_that_scrolls_took_along_is_drawn_alone_where_they_have_it(
+    cx: &mut TestAppContext,
+) {
+    let color = Rc::new(Cell::new(green()));
+    let paints = color.clone();
+    let deep = piece(cx, |_, _| boxed(10., 10.).bg(blue()));
+    let held = deep.clone();
+    let within = piece(cx, move |_, _| {
+        let within = boxed(40., 24.).id("within").bg(paints.get());
+        let within = within.hover(|style| style.bg(red()));
+        within.child(held.clone().retained())
+    });
+    let held = within.clone();
+    let row = piece(cx, move |_, _| {
+        let row = boxed(100., 30.).id("row").overflow_hidden().pt(px(12.));
+        row.child(held.clone().retained())
+    });
+    let (scrolls, mut native) = scrolls_beside(std::slice::from_ref(&row), cx);
+    let away = point(px(390.), px(390.));
+    native.simulate_mouse_move(away, None, Default::default());
+    scrolls.to(200., &mut native);
+    let mut shades = (1..).map(|shade| shade as f32 / 40.);
+    for to in [250., 220., 220.5, 505., 490., 120., 300.] {
+        let [scroller, row_before, within_before, deep_before] =
+            renders([&scrolls.root, &row, &within, &deep], &native);
+        for to in [to, to + 7.] {
+            scrolls.to(to, &mut native);
+            let l = shades.next().expect("one more shade");
+            color.set(Hsla { l, ..green() });
+            change(&within, &mut native);
+        }
+        assert_eq!(
+            renders([&scrolls.root, &row, &within, &deep], &native),
+            [scroller + 2, row_before, within_before + 2, deep_before],
+            "after {to}"
+        );
+        for changed in [None, Some(&deep)] {
+            if let Some(changed) = changed {
+                scrolls.to(to, &mut native);
+                change(changed, &mut native);
+            }
+            let unlike = native.update(|window, cx| window.unlike_drawn_whole(cx));
+            assert_eq!(unlike, [""; 0], "after {to}");
+        }
+        scrolls.to(to + 3., &mut native);
+        let over_it = point(px(5.), px(517. - to));
+        native.simulate_mouse_move(over_it, None, Default::default());
+        assert_eq!(tops_and_opacities_painted_in(red(), &mut native).len(), 1);
+        let unlike = native.update(|window, cx| window.unlike_drawn_whole(cx));
+        assert_eq!(unlike, [""; 0], "pointed at after {to}");
+        native.simulate_mouse_move(away, None, Default::default());
+    }
+}
+
+/// A row that hears the keys, with `strip` over it, hidden until the pointer is on either.
+fn with_a_strip(
+    strip: impl Fn() -> gpui_kit::Div + 'static,
+    holds: &Entity<Piece>,
+    keys: &Rc<Cell<usize>>,
+    cx: &mut TestAppContext,
+) -> Entity<Piece> {
+    let holds = holds.clone();
+    let strip = piece(cx, move |_, _| {
+        let strip = strip().id("strip").bg(green()).invisible();
+        let strip = strip.group_hover("row", |style| style.visible());
+        let strip = strip.hover(|style| style.visible());
+        strip.child(holds.clone().retained())
+    });
+    let keys = keys.clone();
+    piece(cx, move |_, _| {
+        let keys = keys.clone();
+        let row = boxed(100., 50.).id("row").group("row");
+        let row = row.on_key_down(move |_, _, _| keys.set(keys.get() + 1));
+        row.child(strip.clone().retained())
+    })
+}
+
+const ON_THE_ROW: Point<Pixels> = Point {
+    x: px(5.),
+    y: px(5.),
+};
+const AWAY: Point<Pixels> = Point {
+    x: px(390.),
+    y: px(390.),
+};
+
+#[gpui_kit::test]
+fn a_hidden_box_of_its_own_size_builds_what_it_holds_as_the_pointer_shows_it(
+    cx: &mut TestAppContext,
+) {
+    let holds = piece(cx, |_, _| boxed(10., 10.).bg(red()));
+    let strip = || boxed(40., 20.).absolute().top_0().right_0();
+    let row = with_a_strip(strip, &holds, &Rc::default(), cx);
+    let shown = Rc::new(Cell::new(false));
+    let (held, shows) = (row.clone(), shown.clone());
+    let root = piece(cx, move |_, _| {
+        div().children(shows.get().then(|| held.clone().retained()))
+    });
+    let mut native = open(&root, cx);
+    native.simulate_mouse_move(AWAY, None, Default::default());
+    shown.set(true);
+    change(&root, &mut native);
+    assert_eq!(renders([&holds], &native), [0]);
+    for times in 1..4 {
+        native.simulate_mouse_move(ON_THE_ROW, None, Default::default());
+        native.run_until_parked();
+        assert_eq!(tops_and_opacities_painted_in(red(), &mut native).len(), 1);
+        let unlike = native.update(|window, cx| window.unlike_drawn_whole(cx));
+        assert_eq!(unlike, [""; 0], "shown {times} times");
+        native.simulate_mouse_move(AWAY, None, Default::default());
+        native.run_until_parked();
+        assert_eq!(tops_and_opacities_painted_in(red(), &mut native).len(), 0);
+        let built = renders([&holds], &native);
+        change(&row, &mut native);
+        change(&root, &mut native);
+        assert_eq!(renders([&holds], &native), built, "hidden {times} times");
+        let unlike = native.update(|window, cx| window.unlike_drawn_whole(cx));
+        assert_eq!(unlike, [""; 0], "hidden {times} times");
+    }
+}
+
+#[gpui_kit::test]
+fn a_hidden_box_first_drawn_under_the_pointer_is_shown_by_the_next_frame(cx: &mut TestAppContext) {
+    let holds = piece(cx, |_, _| boxed(10., 10.).bg(red()));
+    let strip = || boxed(40., 20.).absolute().top_0().right_0();
+    let row = with_a_strip(strip, &holds, &Rc::default(), cx);
+    let mut native = open(&row, cx);
+    native.update(|window, cx| window.simulate_next_frame(cx));
+    native.run_until_parked();
+    for color in [green(), red()] {
+        assert_eq!(tops_and_opacities_painted_in(color, &mut native).len(), 1);
+    }
+    let asked = native.update(|window, cx| window.simulate_next_frame(cx));
+    assert_eq!(asked, 0);
+}
+
+#[gpui_kit::test]
+fn a_hidden_box_that_holds_the_only_stop_of_a_scroller_is_shown_with_it(cx: &mut TestAppContext) {
+    let [button] = handles(cx);
+    let button = button.tab_stop(true);
+    let holds = piece(cx, move |_, _| {
+        boxed(10., 10.).bg(red()).track_focus(&button)
+    });
+    let strip = || boxed(40., 20.).absolute().top_0().right_0();
+    let row = with_a_strip(strip, &holds, &Rc::default(), cx);
+    let handle = ScrollHandle::new();
+    let (held, tracks) = (row.clone(), handle.clone());
+    let page = piece(cx, move |_, _| {
+        let page = div().id("page").size_full().overflow_y_scroll();
+        let page = page.track_scroll(&tracks).scroll_by_keys();
+        let rows = column().child(boxed(10., 500.));
+        page.child(rows.child(held.clone().retained()).child(boxed(10., 3000.)))
+    });
+    let held = page.clone();
+    let root = piece(cx, move |_, _| {
+        div().size_full().child(held.clone().retained())
+    });
+    let mut native = open(&root, cx);
+    native.simulate_mouse_move(point(px(5.), px(45.)), None, Default::default());
+    for (to, shown) in [(500., true), (450., false), (460., true), (300., false)] {
+        handle.set_offset(point(px(0.), px(-to)));
+        change(&page, &mut native);
+        native.update(|window, cx| window.simulate_next_frame(cx));
+        native.run_until_parked();
+        let painted = tops_and_opacities_painted_in(red(), &mut native);
+        assert_eq!(painted.len(), usize::from(shown), "at {to}");
+        let asked = native.update(|window, cx| window.simulate_next_frame(cx));
+        assert_eq!(asked, 0, "at {to}");
+        let unlike = native.update(|window, cx| window.unlike_drawn_whole(cx));
+        assert_eq!(unlike, [""; 0], "at {to}");
+    }
+}
+
+#[gpui_kit::test]
+fn a_hidden_box_is_laid_out_by_what_it_holds_where_it_has_no_size_or_takes_room(
+    cx: &mut TestAppContext,
+) {
+    let strips: [fn() -> gpui_kit::Div; 3] = [
+        || div().absolute().top_0().right_0(),
+        || div().absolute().top_0().right_0().w(px(40.)),
+        || boxed(40., 20.),
+    ];
+    for strip in strips {
+        let holds = piece(cx, |_, _| boxed(10., 10.).bg(red()));
+        let row = with_a_strip(strip, &holds, &Rc::default(), cx);
+        let mut native = open(&row, cx);
+        native.simulate_mouse_move(AWAY, None, Default::default());
+        change(&row, &mut native);
+        assert_ne!(renders([&holds], &native), [0]);
+    }
+}
+
+#[gpui_kit::test]
+fn a_hidden_box_keeps_what_has_the_keys(cx: &mut TestAppContext) {
+    let [handle] = handles(cx);
+    let holds = keyed(&handle, cx);
+    let keys: Rc<Cell<usize>> = Rc::default();
+    let strip = || boxed(40., 20.).absolute().top_0().right_0();
+    let row = with_a_strip(strip, &holds, &keys, cx);
+    let mut native = open(&row, cx);
+    native.update(|window, _| window.activate_window());
+    native.simulate_mouse_move(AWAY, None, Default::default());
+    native.simulate_mouse_move(ON_THE_ROW, None, Default::default());
+    give_the_keys_to(&handle, &mut native);
+    native.simulate_mouse_move(AWAY, None, Default::default());
+    change(&row, &mut native);
+    assert_eq!(tops_and_opacities_painted_in(red(), &mut native).len(), 0);
+    native.simulate_keystrokes("a");
+    assert_eq!(keys.get(), 1);
 }
 
 #[gpui_kit::test]
