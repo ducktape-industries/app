@@ -12,7 +12,7 @@ pub(super) fn told(cx: &mut VisualTestContext) -> Vec<Value> {
     told.collect()
 }
 
-fn said(node: &Value) -> String {
+pub(super) fn said(node: &Value) -> String {
     let word = |key: &str| node[key].as_str().unwrap_or_default().to_owned();
     format!("{} {}", word("role"), word("name"))
 }

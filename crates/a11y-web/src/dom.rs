@@ -85,7 +85,7 @@ pub fn overlay(canvas: &Element) -> Result<HtmlElement, JsValue> {
 enum Whose {
     #[default]
     Nobody,
-    /// A mouse or a pen, which the canvas hears.
+    /// A mouse, a pen or a finger, which the canvas hears.
     Pointer,
     Reader,
 }
@@ -139,7 +139,7 @@ impl Adapter {
         let heard: [(&'static str, Hear); 8] = [
             ("pointerdown", Held::pointed),
             ("pointerup", Held::lifted),
-            ("touchend", Held::lifted),
+            ("touchend", Held::ended),
             ("pointercancel", Held::cancelled),
             ("mousedown", Held::pressed),
             ("click", Held::clicked),
@@ -423,7 +423,6 @@ impl Held {
         self.next_click.set(match pointer.pointer_type().as_str() {
             "mouse" if pointer.pressure() == 0. => Whose::Reader,
             "touch" if is_a_readers_alone => Whose::Reader,
-            "touch" => Whose::Nobody,
             _ if pointer.button() == 0 => Whose::Pointer,
             _ => Whose::Nobody,
         });
@@ -433,6 +432,13 @@ impl Held {
     fn lifted(&self, event: Event) {
         if self.next_click.get() == Whose::Reader {
             event.stop_propagation();
+        }
+    }
+
+    fn ended(&self, event: Event) {
+        self.lifted(event);
+        if self.next_click.get() == Whose::Pointer {
+            self.next_click.take();
         }
     }
 

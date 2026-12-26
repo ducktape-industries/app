@@ -154,6 +154,9 @@ pub(super) struct Field {
     colouring: Option<gpui_kit::Task<()>>,
     drawn: Vec<(String, std::rc::Rc<wire::Node>)>,
     owned: std::rc::Weak<std::cell::RefCell<super::boundary::Owned>>,
+    pub(super) stood: Option<typed::Stood>,
+    /// Where it stands once its scroller has gone where its last drawing says.
+    pub(super) goes_to: Option<typed::Stood>,
     _observation: Subscription,
     _events: Subscription,
     _keyboard: Option<[Subscription; 2]>,
@@ -297,6 +300,8 @@ impl ViewTree {
                 colouring: None,
                 drawn: Vec::new(),
                 owned: Default::default(),
+                stood: None,
+                goes_to: None,
                 _observation: observation,
                 _events: events,
                 _keyboard: keyboard,

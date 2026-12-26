@@ -1,33 +1,35 @@
 //! A program's page (the shell boards' 21, wasm-mobile SPEC §7.2): what it
 //! does and what it may do, before or while it runs. Its glyph, name and
 //! the description its manifest gives, Open, then each capability its
-//! manifest declares, in the contract's words for it (`Capability::allows`), the
-//! narrowest pointer window it takes and the programs it talks to. A page
-//! pushed over the stack: the header's back arrow (or Back) leaves it, its
-//! link icon copies the program's link.
+//! manifest declares, in the contract's words for it (`Capability::allows`),
+//! and the narrowest pointer window it takes. A program without a view has no
+//! manifest: its page says so, and has no Open. A page pushed over the stack:
+//! the header's back arrow (or Back) leaves it, its link icon copies the
+//! program's link, and both stand whatever the network lists.
 
 use super::look::{self, Labelled as _, Palette, Spoken as _};
 use super::{Root, home, join};
 use ducktape_host::haptics::Pressed as _;
 use ducktape_host::locale::{Tongue, Words};
-use ducktape_host::runtime::{Listing, RailRow};
+use ducktape_host::runtime::{Listing, RailRow, Ships};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Context, Div, FontWeight, InteractiveElement as _, ParentElement as _, SharedString, Stateful,
     Styled as _, div, px,
 };
 
-/// The page of `row`'s program, its manifest `listing` once its seat has
-/// read it.
+/// `program`'s page, by its `row` while the network lists it, its manifest `listing` once its seat
+/// has read it.
 pub fn page(
-    row: &RailRow,
+    (program, row): (&'static str, Option<RailRow>),
     listing: Option<Listing>,
     ends_above: gpui_kit::Pixels,
     palette: Palette,
     cx: &mut Context<Root>,
 ) -> Div {
     let t = Tongue::of(cx);
-    let program = row.program;
+    let name = home::name_in(row.as_ref(), program);
+    let opens = row.as_ref().is_some_and(|row| row.ships != Ships::Nothing);
     let back = cx.listener(|root, _, _, cx| root.pop_page(cx));
     let header = look::header("about/back", back, palette, t)
         .justify_between()
@@ -38,10 +40,15 @@ pub fn page(
             cx.listener(move |root, _, _, cx| root.copy_link(program, cx)),
             palette,
         ));
-    let description = listing
-        .as_ref()
-        .map(|listing| listing.description.clone())
-        .unwrap_or_else(|| row.description.clone());
+    let description = match (&listing, &row) {
+        (Some(listing), _) => Words::as_is(listing.description.clone()),
+        (None, Some(_)) if !opens => t.says(
+            "A program with no screen of its own.",
+            "자기 화면이 없는 프로그램입니다.",
+        ),
+        (None, Some(row)) => Words::as_is(row.description.clone()),
+        (None, None) => Words::as_is(""),
+    };
     let mut words = div()
         .flex_1()
         .min_w_0()
@@ -51,13 +58,13 @@ pub fn page(
         .child(
             palette
                 .text(look::HEADING, FontWeight::MEDIUM, palette.foreground())
-                .heads("about/title", 1, Words::as_is(home::name_of(row))),
+                .heads("about/title", 1, Words::as_is(name.clone())),
         );
-    if !description.is_empty() {
+    if !description.as_str().is_empty() {
         words = words.child(
             palette
                 .text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
-                .says("about/description", Words::as_is(description)),
+                .says("about/description", description),
         );
     }
     let hero = div()
@@ -65,27 +72,29 @@ pub fn page(
         .items_center()
         .gap(px(look::gap::LG))
         .p(px(look::GUTTER))
-        .child(home::glyph(row, 56., 28., palette))
+        .children(row.map(|row| home::glyph(&row, 56., 28., palette)))
         .child(words);
-    let open = join::button(
-        "about/open",
-        t.says("Open", "열기"),
-        join::Kind::Primary,
-        None,
-        join::Stands::Ready,
-        palette,
-    )
-    .mx(px(look::GUTTER))
-    .mb(px(look::GUTTER))
-    .on_press(cx.listener(move |root, _, _, cx| {
-        root.pop_page(cx);
-        root.open(program, cx);
-    }));
-    let mut body = look::scrolls("about", Words::as_is(home::name_of(row)), palette)
+    let open = opens.then(|| {
+        join::button(
+            "about/open",
+            t.says("Open", "열기"),
+            join::Kind::Primary,
+            None,
+            join::Stands::Ready,
+            palette,
+        )
+        .mx(px(look::GUTTER))
+        .mb(px(look::GUTTER))
+        .on_press(cx.listener(move |root, _, _, cx| {
+            root.pop_page(cx);
+            root.open(program, cx);
+        }))
+    });
+    let mut body = look::scrolls("about", Words::as_is(name), palette)
         .flex_1()
         .pb(ends_above)
         .child(hero)
-        .child(open)
+        .children(open)
         .child(div().h(px(1.)).bg(palette.border()));
     if let Some(listing) = listing {
         let count = listing.capabilities.len();

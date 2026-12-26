@@ -17,7 +17,15 @@ pub(super) fn seated(
 ) -> (Entity<ViewTree>, gpui_kit::VisualTestContext) {
     cx.update(gpui_kit::init);
     let window = cx.open_window(size(px(400.), px(300.)), |window, cx| {
-        let pane = cx.new(|cx| Pane(cx.new(|_| ViewTree::new(root))));
+        let pane = cx.new(|cx| {
+            let mut draws = 0;
+            cx.observe_window_draws(window, move |_, _, _| {
+                draws += 1;
+                assert!(draws < 200, "the window goes on drawing");
+            })
+            .detach();
+            Pane(cx.new(|_| ViewTree::new(root)))
+        });
         gpui_kit::component::Root::new(pane, window, cx)
     });
     let pane = window
@@ -177,4 +185,86 @@ fn a_field_goes_with_its_row_out_of_sight_and_takes_what_is_typed_there(
     drawn(&mut native);
     assert_eq!(value(&state, &mut native), "hunter2 typed");
     assert_eq!(handle.offset(), away, "a scroll by hand is left alone");
+}
+
+fn a_list_around_a_field(above: usize, below: usize) -> wire::Node {
+    let row = |name: String, held: Option<wire::Node>| {
+        let mut style = div().w_full().h(px(40.)).flex_none().flex().flex_col();
+        container_with_style(&name, style.style().clone(), held)
+    };
+    let mut list = div().size_full().flex().flex_col();
+    list.style().overflow.y = Some(gpui_kit::Overflow::Scroll);
+    let rows = (0..above)
+        .map(|at| row(format!("above-{at}"), None))
+        .chain([row("named".into(), Some(input("Name", false, false)))])
+        .chain((0..below).map(|at| row(format!("below-{at}"), None)));
+    container_with_style("list", list.style().clone(), rows)
+}
+
+#[gpui_kit::test]
+fn a_field_with_the_keys_stays_where_it_is_as_rows_come_and_go_above_it(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let (tree, mut native) = seated(a_list_around_a_field(1, 30), cx);
+    let state = focused(&tree, &mut native);
+    let stands = |native: &mut gpui_kit::VisualTestContext| {
+        let field = state.read_with(native, |state, _| state.input_bounds());
+        (field.top(), field.bottom())
+    };
+    let comes = |above: usize, below: usize, native: &mut gpui_kit::VisualTestContext| {
+        let list = a_list_around_a_field(above, below);
+        native.update(|_, cx| tree.update(cx, |tree, cx| tree.replace(list, &[], cx)));
+        drawn(native);
+        drawn(native);
+    };
+    let at_first = stands(&mut native);
+    comes(12, 30, &mut native);
+    assert_eq!(stands(&mut native), at_first, "rows came above it");
+    comes(5, 30, &mut native);
+    assert_eq!(stands(&mut native), at_first, "some went again");
+
+    let is_shown = "less of the window is seen in the drawing the rows come in";
+    native.update(|window, cx| {
+        let list = a_list_around_a_field(12, 30);
+        tree.update(cx, |tree, cx| tree.replace(list, &[], cx));
+        window.resize(size(px(400.), px(290.)));
+    });
+    drawn(&mut native);
+    let (top, bottom) = stands(&mut native);
+    assert!(top >= px(0.) && bottom <= px(300.), "{is_shown}: {top:?}");
+
+    comes(40, 0, &mut native);
+    let (top, bottom) = stands(&mut native);
+    assert!(top > at_first.0, "its list ends there: {top:?}");
+    assert!(bottom <= px(300.), "out of sight: {bottom:?}");
+
+    let handle = tree.read_with(&native, |tree, _| {
+        tree.scrolls[&[named_id("list")][..]].handle.clone()
+    });
+    super::embedded::wheel(&mut native, handle.bounds().center(), 900.);
+    let away = handle.offset();
+    comes(50, 0, &mut native);
+    assert_eq!(handle.offset(), away, "the reader had gone elsewhere");
+}
+
+#[gpui_kit::test]
+fn a_head_as_tall_as_the_list_is_scrolled_sends_no_field_to_and_fro(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let under_a_head = |above: usize| {
+        let wire::Node::Container(mut list) = a_list_around_a_field(above, 30) else {
+            unreachable!()
+        };
+        let follows = super::moves::following("list", Some(40.), false);
+        let head = div().w_full().h(px(120.)).flex_none();
+        (list.children).insert(0, super::moves::moving("head", head, follows, Vec::new()));
+        wire::Node::Container(list)
+    };
+    let (tree, mut native) = seated(under_a_head(1), cx);
+    let state = focused(&tree, &mut native);
+    let list = under_a_head(2);
+    native.update(|_, cx| tree.update(cx, |tree, cx| tree.replace(list, &[], cx)));
+    drawn(&mut native);
+    let field = state.read_with(&native, |state, _| state.input_bounds());
+    assert!(field.top() >= px(0.) && field.bottom() <= px(300.));
 }

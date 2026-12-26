@@ -83,6 +83,11 @@ pub fn name_of(row: &RailRow) -> String {
     }
 }
 
+/// `program` by its `row`'s name, or by its own while the network lists none.
+pub fn name_in(row: Option<&RailRow>, program: &str) -> String {
+    row.map_or_else(|| program.to_owned(), name_of)
+}
+
 /// Every program the network lists with a view, or still on its way, in
 /// the roster's order (the desktop rail's), none privileged: what opens
 /// (Home's grid leaves out the ones still on their way).
@@ -94,11 +99,9 @@ fn has_a_tile(row: &RailRow) -> bool {
     row.ships == Ships::View && row.door == Door::Rail
 }
 
-/// `program`'s row, while the network lists it.
+/// `program`'s row, while the network lists it, whether or not it has a view.
 pub fn row_of(rows: &[RailRow], program: &str) -> Option<RailRow> {
-    rows.iter()
-        .find(|row| row.ships == Ships::View && row.program == program)
-        .cloned()
+    rows.iter().find(|row| row.program == program).cloned()
 }
 
 /// A name's initial, as the Expo `Avatar` draws it.
@@ -937,7 +940,14 @@ fn quiet(
                 let row = root
                     .read_with(cx, |root, cx| row_of(root.drawn.rows(cx), &entry.program))
                     .unwrap_or_default();
-                notice_face(&name_in(&row, entry), &row, entry, now, palette, t)
+                notice_face(
+                    &name_in(row.as_ref(), &entry.program),
+                    &row,
+                    entry,
+                    now,
+                    palette,
+                    t,
+                )
             }
             None => clear_read_face(clear_read_words(t), palette),
         })
@@ -1180,10 +1190,6 @@ fn runs_without(marked: &[bool]) -> Vec<Range<usize>> {
     runs
 }
 
-fn name_in(row: &Option<RailRow>, entry: &Entry) -> String {
-    row.as_ref().map_or_else(|| entry.program.clone(), name_of)
-}
-
 fn notice(
     row: Option<RailRow>,
     entry: &Entry,
@@ -1192,7 +1198,7 @@ fn notice(
     cx: &mut Context<Root>,
 ) -> Stateful<Div> {
     let t = Tongue::of(cx);
-    let name = name_in(&row, entry);
+    let name = name_in(row.as_ref(), &entry.program);
     let (title, body) = entry.said(t);
     let came = [ago_aloud(since(entry, now), t), Words::as_is(body)];
     let came = came.into_iter().filter(|said| !said.is_empty());

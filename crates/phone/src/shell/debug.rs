@@ -231,9 +231,7 @@ pub fn costs(
         .filter(|opened| opened.seated)
         .map(|opened| {
             let program = opened.program;
-            let name = home::row_of(rows, program)
-                .as_ref()
-                .map_or_else(|| program.to_owned(), home::name_of);
+            let name = home::name_in(home::row_of(rows, program).as_ref(), program);
             let seat = seats.read(cx).seat(opened.instance);
             let memory = seat.and_then(|seat| seat.read(cx).memory_bytes());
             let id = format!("debug/{}", ducktape_host::runtime::slug(program));

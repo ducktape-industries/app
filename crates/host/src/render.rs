@@ -530,6 +530,8 @@ pub struct ViewTree {
     passing: bool,
     catches_up: bool,
     took_a_frame: bool,
+    /// Which way a scroller went along with its field ([`typed`]) since the view's last frame.
+    went_down: Option<bool>,
     motions: moving::Moving,
     #[cfg(test)]
     renders: u64,
@@ -605,6 +607,7 @@ impl ViewTree {
             passing: false,
             catches_up: false,
             took_a_frame: false,
+            went_down: None,
             hears_keys: false,
             links: HashMap::new(),
             authored_path: Vec::new(),

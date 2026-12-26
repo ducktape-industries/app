@@ -4,7 +4,7 @@
 use super::{Root, home, join};
 use ducktape_host::locale::Phrase;
 use ducktape_host::runtime::devices::{Allowed, allowed_on};
-use ducktape_host::runtime::{ProgramList, RailRow};
+use ducktape_host::runtime::{ProgramList, RailRow, Ships};
 use ducktape_host::session::{Derived, KnownState, Link, Reads, SessionState, Shared, Standing};
 use gpui_kit::{App, AppContext as _, Context, Entity, Subscription};
 use std::collections::BTreeMap;
@@ -55,7 +55,9 @@ impl AccountDrawn {
     /// The program that fills `role`, once the rail lists its view.
     pub(super) fn view_of(&self, role: &str, rows: &[RailRow]) -> Option<&'static str> {
         let program = self.roles.as_ref()?.bound(role).ok()?;
-        home::row_of(rows, program).map(|row| row.program)
+        let has_a_view = |row: &RailRow| row.ships == Ships::View;
+        let row = home::row_of(rows, program).filter(has_a_view);
+        row.map(|row| row.program)
     }
 }
 

@@ -3,7 +3,7 @@ use accesskit::{
     Action, ActionData, CustomAction, Live, Node, NodeId, Point, Rect, Role, Tree, TreeId,
 };
 use wasm_bindgen_test::*;
-use web_sys::{HtmlTextAreaElement, MouseEventInit, PointerEventInit};
+use web_sys::{EventInit, HtmlTextAreaElement, MouseEventInit, PointerEventInit};
 
 use super::*;
 
@@ -176,6 +176,11 @@ async fn next_frame() {
 }
 
 fn press(element: &HtmlElement, by: &str, pressure: f32) {
+    point(element, by, pressure);
+    click(element);
+}
+
+fn point(element: &HtmlElement, by: &str, pressure: f32) {
     for (kind, pressure) in [("pointerdown", pressure), ("pointerup", 0.)] {
         let says = PointerEventInit::new();
         says.set_bubbles(true);
@@ -184,6 +189,9 @@ fn press(element: &HtmlElement, by: &str, pressure: f32) {
         let event = PointerEvent::new_with_event_init_dict(kind, &says).unwrap();
         element.dispatch_event(&event).unwrap();
     }
+}
+
+fn click(element: &HtmlElement) {
     let says = MouseEventInit::new();
     says.set_bubbles(true);
     says.set_detail(1);
@@ -218,6 +226,10 @@ fn a_press_is_the_readers_or_the_canvass_and_never_both() {
     assert_eq!(desk.asked(), []);
     assert_eq!(heard.take(), ["pointerdown", "pointerup"]);
 
+    press(&send, "touch", 0.5);
+    assert_eq!(desk.asked(), [], "a sighted person's finger");
+    assert_eq!(heard.take(), ["pointerdown", "pointerup"]);
+
     press(&send, "mouse", 0.);
     assert_eq!(desk.asked(), [(Action::Click, 2)], "Chromium's");
     assert_eq!(heard.take(), Vec::<String>::new());
@@ -240,6 +252,29 @@ fn a_press_is_the_readers_or_the_canvass_and_never_both() {
         asked.iter().map(action).collect::<Vec<_>>(),
         [(Action::CustomAction, NodeId(4), data)],
         "a finger that comes down there is an iPhone's reader's"
+    );
+}
+
+#[wasm_bindgen_test]
+fn a_fingers_click_presses_nothing_that_came_where_it_was_lifted() {
+    let desk = Desk::new();
+    desk.tell(vec![(2, button("Back"))], 1);
+    point(&desk.element("ax-2"), "touch", 0.5);
+    desk.tell(vec![(3, button("Networks"))], 1);
+    let networks = desk.element("ax-3");
+    click(&networks);
+    assert_eq!(desk.asked(), [], "the canvas heard it on Back");
+
+    point(&networks, "touch", 0.5);
+    let bubbles = EventInit::new();
+    bubbles.set_bubbles(true);
+    let end = Event::new_with_event_init_dict("touchend", &bubbles).unwrap();
+    networks.dispatch_event(&end).unwrap();
+    click(&networks);
+    assert_eq!(
+        desk.asked(),
+        [(Action::Click, 3)],
+        "a finger whose end was heard brings no click: this one is a reader's"
     );
 }
 

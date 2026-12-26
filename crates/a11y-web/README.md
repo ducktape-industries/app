@@ -49,7 +49,9 @@ The elements lie over the canvas, so a sighted person's mouse and finger come do
 |---|---|---|
 | Chromium, for any reader | a mouse's press and click, with no pressure, which a mouse always has | the press is kept from the canvas; the click is the element's |
 | Safari and Firefox on a computer | a click alone | the click is the element's |
-| VoiceOver on an iPhone | a touch at the element's middle, and then a click | the canvas hears a finger there, and there is no click |
+| VoiceOver on an iPhone | a touch at the element's middle, and then a click | the canvas hears a finger there, and the click is dropped |
+
+Whoever draws the canvas cancels the end of a touch, and then no click follows it. But a browser sends the end of a touch to the element it began on, and when the press took that element off the page (Back, a tab), nobody hears the end and the click comes to whatever stands there now. So a click after a finger whose end was not heard here is dropped, as the one after a mouse is; once the end was heard, the next click is a reader's.
 
 The button of a custom action is where nothing is drawn, so a touch that comes down on it is a reader's: it is kept from the canvas, and the click is the button's.
 

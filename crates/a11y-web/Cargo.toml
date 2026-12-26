@@ -21,4 +21,4 @@ web-sys = { version = "0.3", features = ["CssStyleDeclaration", "Document", "Dom
 js-sys = "0.3"
 wasm-bindgen-futures = "0.4"
 wasm-bindgen-test = "=0.3.78"
-web-sys = { version = "0.3", features = ["HtmlCollection", "HtmlTextAreaElement", "MouseEventInit", "PointerEventInit"] }
+web-sys = { version = "0.3", features = ["EventInit", "HtmlCollection", "HtmlTextAreaElement", "MouseEventInit", "PointerEventInit"] }

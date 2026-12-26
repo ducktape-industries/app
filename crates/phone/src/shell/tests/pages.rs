@@ -49,3 +49,82 @@ fn the_page_of_a_program_listed_no_more_leaves_and_one_back_leaves_what_stands(
     run_out(cx);
     assert_eq!(shown(&root, cx), (Page::Root(Tab::Home), 0));
 }
+
+fn heard(cx: &mut VisualTestContext) -> Vec<String> {
+    told::told(cx).iter().map(told::said).collect()
+}
+
+#[gpui_kit::test]
+fn the_page_of_a_program_without_a_view_names_it_and_goes_back(cx: &mut TestAppContext) {
+    use ducktape_host::runtime::{seat_empty_for_test, seat_listed_for_test};
+    const VIEWLESS: &str = "phone-pages-viewless";
+    const VIEWED: &str = "phone-pages-viewed";
+    let (root, _, cx) = phone(cx);
+    let shared = root.read_with(cx, |root, _| root.shared.clone());
+    seat_empty_for_test(&shared.net.network, VIEWLESS);
+    seat_listed_for_test(&shared.net.network, VIEWED, "Viewed", false);
+    lists(&shared, &[VIEWLESS, VIEWED], cx);
+    root.update(cx, |root, cx| root.open(VIEWLESS, cx));
+    run_out(cx);
+    let titled = heard(cx);
+    let title = "Heading Phone pages viewless";
+    assert!(titled.iter().any(|said| said == title), "{titled:?}");
+
+    click("title-row/more", cx);
+    lists(&shared, &[VIEWLESS], cx);
+    assert_eq!(sheet_up(&root, cx), (Some(Sheet::Program(VIEWLESS)), false));
+    click("sheet/about", cx);
+    lists(&shared, &[VIEWLESS, VIEWED], cx);
+    assert_eq!(shown(&root, cx), (Page::About(VIEWLESS), 1));
+    let page = heard(cx);
+    for said in [title, "Button Back", "A program with no screen of its own."] {
+        assert!(page.iter().any(|heard| heard.ends_with(said)), "{page:?}");
+    }
+    assert!(cx.debug_bounds("about/open").is_none(), "it opens nothing");
+    click("about/back", cx);
+    assert_eq!(shown(&root, cx), (Page::Program(VIEWLESS, 0), 0));
+
+    root.update(cx, |root, cx| root.show_about(VIEWED, cx));
+    run_out(cx);
+    assert!(cx.debug_bounds("about/open").is_some());
+}
+
+#[gpui_kit::test]
+fn a_programs_page_keeps_its_way_back_while_the_network_lists_it_no_longer(
+    cx: &mut TestAppContext,
+) {
+    const GONE: &str = "phone-pages-unlisted";
+    let (root, _, cx) = phone(cx);
+    root.update(cx, |root, cx| root.show_about(GONE, cx));
+    run_out(cx);
+    assert_eq!(shown(&root, cx), (Page::About(GONE), 1));
+    let page = heard(cx);
+    assert!(page.iter().any(|said| said.ends_with(GONE)), "{page:?}");
+    click("about/back", cx);
+    assert_eq!(shown(&root, cx), (Page::Root(Tab::Home), 0));
+}
+
+#[gpui_kit::test]
+fn a_role_opens_the_view_of_the_program_that_fills_it_and_nothing_where_that_has_none(
+    cx: &mut TestAppContext,
+) {
+    use ducktape_host::runtime::{seat_empty_for_test, seat_listed_for_test};
+    const VIEWLESS: &str = "phone-pages-role-viewless";
+    const VIEWED: &str = "phone-pages-role-viewed";
+    let (root, _, cx) = phone(cx);
+    let shared = root.read_with(cx, |root, _| root.shared.clone());
+    seat_empty_for_test(&shared.net.network, VIEWLESS);
+    seat_listed_for_test(&shared.net.network, VIEWED, "Viewed", false);
+    lists(&shared, &[VIEWLESS, VIEWED], cx);
+    let drawn = drawn::AccountDrawn {
+        roles: Some(abi::Roles::from_iter([
+            ("bare", VIEWLESS),
+            ("shown", VIEWED),
+        ])),
+        ..Default::default()
+    };
+    let views = shared.rail.read_with(cx, |rail, _| {
+        ["bare", "shown", "unfilled"].map(|role| drawn.view_of(role, rail.rows()))
+    });
+    assert_eq!(views, [None, Some(VIEWED), None]);
+}

@@ -182,6 +182,7 @@ impl ViewTree {
         touched.extend(self.find_title_row());
         touched.extend(self.run_placed(cx));
         self.took_a_frame = true;
+        self.went_down = None;
         self.touch_all(&touched, cx);
         let lies_over_it =
             self.leaving.is_some() || self.tip.is_some() || self.motions.go_over_it();

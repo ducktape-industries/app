@@ -531,7 +531,7 @@ impl ViewTree {
         true
     }
 
-    fn down_handle(&self, scroller: &[wire::ElementIdWire]) -> Option<ScrollHandle> {
+    pub(super) fn down_handle(&self, scroller: &[wire::ElementIdWire]) -> Option<ScrollHandle> {
         let scroller = self.scrolls.get(scroller)?;
         scroller.scrolls_down().then(|| scroller.handle.clone())
     }

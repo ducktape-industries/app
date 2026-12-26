@@ -69,7 +69,7 @@ use ducktape_host::locale::{Both, Phrase, Tongue, Words, phrase};
 use ducktape_host::motion::{self, Shown, Slide, Tween};
 use ducktape_host::render::{Landing, MarkStands, OpeningMark, RowEnds, Uncovers, ViewTree};
 use ducktape_host::runtime::notify::{self, Entry, Opened as Banner, Permission};
-use ducktape_host::runtime::{self, Back, ItemAsked, Placed, consent, create};
+use ducktape_host::runtime::{self, Back, ItemAsked, Placed, Ships, consent, create};
 use ducktape_host::session::{
     AccountEvent, AccountState, Derived, Elsewhere, KnownNetwork, Opening, Place, Seats,
     SeatsEvent, Session, SessionEvent, Shared, slot_feed,
@@ -2792,9 +2792,8 @@ impl Root {
     ) -> AnyElement {
         let t = Tongue::of(cx);
         let row = home::row_of(self.drawn.rows(cx), program);
-        let name = row
-            .as_ref()
-            .map_or_else(|| program.to_owned(), home::name_of);
+        let name = home::name_in(row.as_ref(), program);
+        let has_a_view = row.as_ref().is_some_and(|row| row.ships == Ships::View);
         let glyph = row.map(|row| home::glyph(&row, 40., look::ICON_SHEET, palette));
         let heading = self.drawn.heading(cx);
         let network = heading.network.clone();
@@ -2842,7 +2841,7 @@ impl Root {
             "sheet/about",
             Some("icons/info.svg"),
             t.says("About", "정보"),
-            Some(t.says("capabilities", "권한")),
+            has_a_view.then(|| t.says("capabilities", "권한")),
             palette,
         )
         .on_press(cx.listener(move |root, _, _, cx| root.show_about(program, cx)));
@@ -2891,8 +2890,8 @@ impl Root {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = Tongue::of(cx);
-        let name = home::row_of(self.drawn.rows(cx), program)
-            .map_or_else(|| program.to_owned(), |row| home::name_of(&row));
+        let row = home::row_of(self.drawn.rows(cx), program);
+        let name = home::name_in(row.as_ref(), program);
         let notify = &self.shared.prefs.read(cx).get().notify;
         let now = notify.word(self.shared.notifications.read(cx).chain(), program);
         let from = t.says(format!("Notifications from {name}"), format!("{name} 알림"));
@@ -2978,12 +2977,10 @@ impl Root {
         };
         match page {
             Page::About(program) => {
-                let page = home::row_of(self.drawn.rows(cx), program).map(|row| {
-                    let listing =
-                        ducktape_host::runtime::listing(&self.shared.net.network, row.program);
-                    about::page(&row, listing, edges.bottom, palette, cx)
-                });
-                let body = safe().flex().flex_col().children(page);
+                let row = home::row_of(self.drawn.rows(cx), program);
+                let listing = ducktape_host::runtime::listing(&self.shared.net.network, program);
+                let page = about::page((program, row), listing, edges.bottom, palette, cx);
+                let body = safe().flex().flex_col().child(page);
                 layer.child(body)
             }
             Page::Group(group) => {
@@ -3009,7 +3006,7 @@ impl Root {
                 let drawn = seat.filter(|seat| seat.read(cx).standin().is_none());
                 let held = drawn.is_some_and(|seat| running::holds_the_controls(&seat, cx));
                 let title = (!held).then(|| {
-                    let name = row.map_or_else(|| program.to_owned(), |row| home::name_of(&row));
+                    let name = home::name_in(row.as_ref(), program);
                     running::title_row(Words::as_is(name), &self.controls, palette, cx)
                 });
                 let body = safe()
