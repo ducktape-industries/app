@@ -53,3 +53,38 @@ fn a_click_leaves_no_press_for_the_pointer_to_drag(cx: &mut gpui_kit::TestAppCon
         assert_eq!(selected, "", "consumed: {consumes}");
     }
 }
+
+#[gpui_kit::test]
+fn a_drag_on_what_consumes_its_click_is_told_its_release_before_the_click_alone(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    let mut root = message(true);
+    let wire::Node::Container(view_wire::ContainerNode { children, .. }) = &mut root else {
+        unreachable!()
+    };
+    let Some(wire::Node::Container(view_wire::ContainerNode { interactivity, .. })) =
+        children.last_mut()
+    else {
+        unreachable!()
+    };
+    let interactivity = interactivity.get_or_insert_default();
+    interactivity.on_mouse_up = Some(32);
+    interactivity.capture_mouse_up = Some(33);
+    let window = cx.open_window(size(px(300.), px(100.)), |_, _| ViewTree::new(root));
+    let tree = window.root(cx).unwrap();
+    let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+    let (events, _subscription) = emitted(&tree, &mut native);
+    native.update(crate::render::draw_frame);
+    let (from, to) = (point(px(10.), px(30.)), point(px(30.), px(30.)));
+    native.simulate_mouse_down(from, MouseButton::Left, Default::default());
+    native.simulate_mouse_move(to, Some(MouseButton::Left), Default::default());
+    native.simulate_mouse_up(to, MouseButton::Left, Default::default());
+    let events = events.borrow();
+    let told = events.iter().filter_map(|event| match event {
+        wire::Event::MouseUp { handler, .. } => Some(("up", *handler)),
+        wire::Event::Click { handler, .. } => Some(("click", *handler)),
+        _ => None,
+    });
+    assert_eq!(told.collect::<Vec<_>>(), [("up", 33), ("click", 31)]);
+}
