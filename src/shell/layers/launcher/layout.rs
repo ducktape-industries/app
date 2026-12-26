@@ -245,8 +245,10 @@ fn thumbnail(layout: Layout, ink: &Ink) -> Div {
             .child(window_at(28., 32., 110., 78., ink.ink, ink))
             .child(window_at(110., 52., 104., 72., ink.strong, ink)),
         Layout::Headless => frame
-            .child(window_at(18., 18., 110., 78., ink.ink, ink))
-            .child(window_at(104., 48., 110., 76., ink.strong, ink)),
+            .child(window_at(14., 18., 36., 104., ink.strong, ink))
+            .children([36., 46., 56., 70., 80.].map(|y| bar(20., y, 24., ink.faint)))
+            .child(window_at(62., 18., 100., 74., ink.ink, ink))
+            .child(window_at(122., 50., 100., 72., ink.strong, ink)),
         Layout::Sidebar => frame
             .child(
                 at(0., 0., 62., 140.)

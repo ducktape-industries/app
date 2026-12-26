@@ -33,8 +33,8 @@ pub(crate) fn shows(layout: Layout, t: Tongue) -> Words {
             "옆쪽 열에 데스크(별표한 것이 연 것과 알림받은 것 위에 옵니다)가 있고, 그 아래에 네트워크의 작업 공간이나 모든 프로그램이 있는 리소스가 있습니다. 창은 한 데스크에 열립니다.",
         ),
         Layout::Headless => t.says(
-            "No main window. Each program opens a window of its own; the tray icon or a shortcut finds the rest.",
-            "기본 창이 없습니다. 프로그램마다 제 창이 열리고, 나머지는 트레이 아이콘이나 단축키로 찾습니다.",
+            "Each program opens a window of its own. One small window beside them, the control center, has the sidebar and what is happening now.",
+            "프로그램마다 제 창이 열립니다. 그 옆의 작은 창 하나, 컨트롤 센터에 사이드바와 지금 일어나는 일이 있습니다.",
         ),
     }
 }

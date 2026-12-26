@@ -32,20 +32,11 @@ impl Overlay {
         !matches!(self, Self::Network | Self::Menu(_))
     }
 
-    pub(crate) fn alone(self) -> bool {
-        !matches!(
-            self,
-            Self::Network | Self::Menu(Popover::Node | Popover::Group(_) | Popover::NetworkTile(_))
-        )
-    }
-
     pub(crate) fn title(self, t: ducktape_host::locale::Tongue) -> ducktape_host::locale::Words {
         match self {
             Self::Settings(_) => t.says("Settings", "설정"),
             Self::Approve => t.says("Add a device", "기기 추가"),
             Self::Consent(_) => t.says("Confirm", "확인"),
-            Self::Menu(Popover::Account) => t.says("Account", "계정"),
-            Self::Menu(Popover::Notifications) => t.says("Notifications", "알림"),
             Self::Network => t.says("Networks", "네트워크"),
             _ => ducktape_host::locale::Words::as_is("Ducktape"),
         }

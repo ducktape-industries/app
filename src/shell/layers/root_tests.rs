@@ -282,7 +282,7 @@ fn a_headless_pop_out_carries_the_bell_status_and_account_in_its_header(cx: &mut
     })
     .unwrap();
     let ids = ids(&nodes);
-    for tool in ["rail-notifications", "rail-connection"] {
+    for tool in ["network-switcher", "rail-notifications", "rail-connection"] {
         assert!(
             ids.iter().any(|id| id.ends_with(tool)),
             "no {tool} in the pop-out's header: {nodes}"

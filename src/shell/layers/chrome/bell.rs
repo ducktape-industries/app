@@ -187,12 +187,17 @@ impl Chrome {
                 ink.ink,
             )
         };
+        let counted = match (self.is_the_control_center(cx), unread) {
+            (true, 1..) => Words::as_is(unread.to_string()),
+            _ => t.says(format!("{unread} unread"), format!("읽지 않음 {unread}개")),
+        };
         let header = div()
             .flex()
+            .flex_wrap()
             .items_center()
-            .gap(px(10.))
+            .gap_x(px(10.))
             .px(px(16.))
-            .h(px(tall(46.)))
+            .min_h(px(tall(46.)))
             .flex_shrink_0()
             .border_b_1()
             .border_color(ink.line)
@@ -201,10 +206,12 @@ impl Chrome {
                 2,
                 t.says("Notifications", "알림"),
             ))
-            .child(mono(400, 12.).flex_1().text_color(ink.muted).child(words(
-                "notif-unread",
-                t.says(format!("{unread} unread"), format!("읽지 않음 {unread}개")),
-            )))
+            .child(
+                mono(400, 12.)
+                    .flex_1()
+                    .text_color(ink.muted)
+                    .child(words("notif-unread", counted)),
+            )
             .when(unread > 0, |header| {
                 header.child(
                     small_link(
@@ -226,7 +233,7 @@ impl Chrome {
             programs: programs.iter().map(Program::of).collect(),
             now,
             midnight: local_midnight(now),
-            stays: self.alone(cx),
+            stays: self.is_the_control_center(cx),
             windows: self.windows.clone(),
             notifications: self.notifications.clone(),
             overlays: self.overlays.clone(),

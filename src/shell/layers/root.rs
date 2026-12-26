@@ -109,12 +109,7 @@ impl WindowRoot {
         let drawn = Observed::new(&own.root, cx);
         let console = kind == WindowKind::Console;
         let view = matches!(kind, WindowKind::View(_));
-        let menus = console
-            || view
-            || matches!(
-                kind,
-                WindowKind::Dialog(Overlay::Menu(_) | Overlay::Network)
-            );
+        let menus = console || view || kind == WindowKind::Dialog(Overlay::Network);
         let chrome = menus.then(|| {
             let (app, this) = (app.clone(), cx.weak_entity());
             cx.new(|cx| Chrome::new(app, key, &own, this, window, cx))
@@ -242,8 +237,14 @@ impl WindowRoot {
             WindowKind::Console if launcher => Some(super::LAUNCHER_SIZE),
             _ => None,
         };
+        let headless = self.drawn.read(cx).get().layout == crate::backend::Layout::Headless;
+        let control_center = kind == WindowKind::Console && !launcher && headless;
         window.defer(cx, move |window, cx| {
-            super::super::windows::zoom(window, zoom, kind, laid_out, cx)
+            let by = zoom / window.zoom();
+            super::super::windows::zoom(window, zoom, kind, laid_out, cx);
+            if control_center {
+                super::super::windows::control_center_zoomed(window, by, cx);
+            }
         });
     }
 
@@ -374,6 +375,14 @@ impl WindowRoot {
         self.overlays.clone()
     }
 
+    fn opens_the_key(&self, ink: &ink::Ink, cx: &gpui_kit::App) -> gpui_kit::AnyElement {
+        key_opening(
+            ink,
+            self.account.clone(),
+            ducktape_host::locale::Tongue::of(cx),
+        )
+    }
+
     /// This window's panes (the `Desk` slice).
     pub(in crate::shell) fn layout(&self, cx: &gpui_kit::App) -> layout::Layout {
         self.desk.read(cx).get().clone()
@@ -409,6 +418,7 @@ impl Render for WindowRoot {
         );
         let wide = sidebar_width_of(drawn.sidebar_width, window);
         let desk = self.kind == WindowKind::Console && !launcher;
+        let control_center = desk && drawn.layout == crate::backend::Layout::Headless;
         let left = match (desk, drawn.layout) {
             (false, _) | (_, crate::backend::Layout::Headless) => 0.,
             (_, crate::backend::Layout::MenuBar) => NETWORK_RAIL,
@@ -416,7 +426,7 @@ impl Render for WindowRoot {
         };
         let column = Column {
             wide: (window.viewport_size().width - px(left)).max(px(0.)),
-            lights: theme::traffic_lights(window).filter(|_| !desk),
+            lights: theme::traffic_lights(window).filter(|_| !desk || control_center),
         };
         let (stands, tall) = self.notices.standing(column, window, cx).unzip();
         let tall = tall.unwrap_or(0.);
@@ -457,6 +467,24 @@ impl Render for WindowRoot {
                 ))
                 .children(overlays)
                 .into_any_element(),
+            _ if control_center => {
+                let column = match drawn.waits_on_key {
+                    true => Some(self.opens_the_key(&ink, cx)),
+                    false => self.chrome.clone().map(IntoElement::into_any_element),
+                };
+                div()
+                    .id("control-center")
+                    .debug_selector(|| "control-center".to_owned())
+                    .size_full()
+                    .child(crate::render::pointer::Layer)
+                    .child(under(below().children(column).into_any_element()))
+                    .children(overlays)
+                    .children(
+                        (self.dot.clone()).map(|dot| deferred(dot).with_priority(HOST_BAND - 1)),
+                    )
+                    .children(opening.map(|opening| deferred(opening).with_priority(HOST_BAND - 1)))
+                    .into_any_element()
+            }
             _ => {
                 // the chrome: thin, its parts cached views of their own, its menus
                 // hanging from them; across the top, or down the left beside the desk
@@ -478,12 +506,7 @@ impl Render for WindowRoot {
                         room.child(chrome)
                     });
                 let desk = match drawn.waits_on_key {
-                    true => (below().child(key_opening(
-                        &ink,
-                        self.account.clone(),
-                        ducktape_host::locale::Tongue::of(cx),
-                    )))
-                    .into_any_element(),
+                    true => (below().child(self.opens_the_key(&ink, cx))).into_any_element(),
                     false => self.panes.clone().into_any_element(),
                 };
                 let console = div().id("console").size_full().flex();

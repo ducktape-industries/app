@@ -5,7 +5,7 @@
 //! open, until the console comes back to it, that window closes, the network is left or forgotten, or
 //! every view gets a window of its own.
 use super::arrangement::{self, Arrangement, Placement, Seen};
-use super::consoles::{Console, Consoles, Form, Trying};
+use super::consoles::{Console, Consoles, Form, Trying, signed_in};
 use super::spotlight::{ASK, Mode as SpotlightMode};
 use super::{
     AccountEvent, Common, Desk, DeskSeats, Entities, Front, Listed, Net, Nets, NetsEvent, Overlay,
@@ -118,9 +118,8 @@ pub(crate) struct Windows {
     on_top: BTreeSet<WindowKey>,
     /// Keep on Top asked of a window still opening: told once it has.
     pending_on_top: BTreeMap<WindowKey, bool>,
-    /// The consoles told to stand as the launcher or the desk while still
-    /// opening (`swap_console`): told once they have.
     pending_swap: BTreeSet<WindowKey>,
+    moved_out: BTreeSet<WindowKey>,
     /// The windows a view floated its pane into (`float`).
     floats: BTreeMap<WindowKey, Floated>,
     /// Where each program's float was last, for its next float in this
@@ -245,13 +244,13 @@ struct Covered {
 fn ready(net: &Net, cx: &App) -> bool {
     let session = net.session.read(cx).get();
     let settled = session.connected && !session.connecting;
-    settled && Form::of(net, cx) == Form::Desk
+    settled && signed_in(net, cx)
 }
 
 fn welcomes_now(net: &Net, cx: &App) -> bool {
     let rail = net.rail.read(cx);
     let listed = !rail.rows().is_empty() || rail.list() == ProgramList::Read;
-    listed && Form::of(net, cx) == Form::Desk
+    listed && signed_in(net, cx)
 }
 
 fn rooms_of(net: &Net, cx: &App) -> Option<&'static str> {
@@ -320,7 +319,7 @@ impl Windows {
         ];
         let mut this = Self {
             common,
-            consoles: Consoles::new(Console::of(launch, cx)),
+            consoles: Consoles::new(Console::of(launch, Form::of(launch, layout, cx))),
             nets: nets.clone(),
             heard: BTreeMap::new(),
             center,
@@ -337,6 +336,7 @@ impl Windows {
             on_top: BTreeSet::new(),
             pending_on_top: BTreeMap::new(),
             pending_swap: BTreeSet::new(),
+            moved_out: BTreeSet::new(),
             opening: BTreeMap::new(),
             leaving: BTreeSet::new(),
             floats: BTreeMap::new(),
@@ -493,14 +493,14 @@ impl Windows {
     }
 
     fn console_connected(&mut self, home: &Net, cx: &mut Context<Self>) {
-        let on_its_desk = Form::of(home, cx) == Form::Desk;
-        let console_placed = on_its_desk && self.take_up(cx);
+        self.take_up_in_place(home, cx);
+        self.console_comes_up(cx);
+    }
+
+    fn take_up_in_place(&mut self, home: &Net, cx: &mut Context<Self>) {
+        let console_placed = signed_in(home, cx) && self.take_up(cx);
         if console_placed {
-            self.swap_console(home, cx);
-        }
-        match self.headless_desk(home, cx) {
-            true => self.settle_console(home, cx),
-            false => self.console_comes_up(cx),
+            self.swap_console(home, self.form_of(home, cx), cx);
         }
     }
 
@@ -587,23 +587,20 @@ impl Windows {
         let Some(net) = self.heard_net(id, cx) else {
             return;
         };
-        let form = Form::of(&net, cx);
-        let crossed = (self.consoles.of_mut(&net))
-            .is_some_and(|console| std::mem::replace(&mut console.form, form) != form);
-        if !crossed {
+        let Some(from) = self.crossed(&net, cx) else {
             return;
-        }
-        let home = net == *self.home();
-        match (home, form) {
-            (true, Form::Desk) => {
+        };
+        let (home, signed_in) = (net == *self.home(), signed_in(&net, cx));
+        match (home, signed_in) {
+            (true, true) => {
                 crate::perf::mark("desk");
                 self.take_up(cx);
             }
-            (false, Form::Desk) => self.place_desk(&net, cx),
-            (_, Form::Launcher) => {}
+            (false, true) => self.place_console(&net, cx),
+            (_, false) => {}
         }
-        self.swap_console(&net, cx);
-        let locked_in_front = home && form == Form::Launcher;
+        self.swap_console(&net, from, cx);
+        let locked_in_front = home && !signed_in;
         if locked_in_front {
             self.console_comes_up(cx);
         }
@@ -613,28 +610,40 @@ impl Windows {
         cx.notify();
     }
 
-    fn place_desk(&mut self, net: &Net, cx: &App) {
-        let place = self.kept_place(net, cx);
+    fn crossed(&mut self, net: &Net, cx: &App) -> Option<Form> {
+        let form = self.form_of(net, cx);
+        let console = self.consoles.of_mut(net)?;
+        let from = std::mem::replace(&mut console.form, form);
+        (from != form).then_some(from)
+    }
+
+    fn place_console(&mut self, net: &Net, cx: &App) {
+        let form = self.form_of(net, cx);
+        let kept = self.kept_place(net, form, cx);
         if let Some(console) = self.consoles.of_mut(net) {
-            console.desk_bounds = console.desk_bounds.or(place);
+            console.set_place(form, console.place(form).or(kept));
         }
     }
 
     fn layout_moved(&mut self, cx: &mut Context<Self>) {
         let home = self.home().clone();
-        let at_its_desk = Form::of(&home, cx) == Form::Desk;
-        let consoleless = !self.headless() && at_its_desk && self.console().is_none();
+        let shown: Vec<Net> = (self.consoles.all())
+            .map(|console| console.net.clone())
+            .collect();
+        for net in shown {
+            let crossed = self.crossed(&net, cx);
+            self.settle_console(&net, cx);
+            if let Some(from) = crossed {
+                self.place_console(&net, cx);
+                self.swap_console(&net, from, cx);
+            }
+        }
+        let consoleless = signed_in(&home, cx) && self.console().is_none();
         if consoleless {
             self.raise_console(cx);
         }
         if self.headless() {
             self.covered.clear();
-        }
-        let shown: Vec<Net> = (self.consoles.all())
-            .map(|console| console.net.clone())
-            .collect();
-        for net in shown {
-            self.settle_console(&net, cx);
         }
         cx.notify();
     }
@@ -643,8 +652,12 @@ impl Windows {
         self.layout == crate::backend::Layout::Headless
     }
 
-    fn headless_desk(&self, net: &Net, cx: &App) -> bool {
-        self.headless() && Form::of(net, cx) == Form::Desk
+    fn form_of(&self, net: &Net, cx: &App) -> Form {
+        Form::of(net, self.layout, cx)
+    }
+
+    fn has_a_control_center(&self, net: &Net, cx: &App) -> bool {
+        self.form_of(net, cx) == Form::ControlCenter
     }
 
     fn in_dialog(&mut self, overlay: Overlay, cx: &mut Context<Self>) -> WindowKey {
@@ -700,43 +713,79 @@ impl Windows {
     }
 
     fn settle_console(&mut self, net: &Net, cx: &mut Context<Self>) {
-        if !self.headless_desk(net, cx) {
+        if !self.has_a_control_center(net, cx) {
             return;
         }
         let Some(console) = self.console_showing(net) else {
             return;
         };
-        let empty: Vec<bool> = self.by_window.get(&console).map_or(Vec::new(), |own| {
-            let layout = own.desk.read(cx).get();
-            layout.panes.iter().map(Pane::is_empty).collect()
-        });
+        let own = self.by_window.get(&console);
+        let Some(own) = own.filter(|own| own.kind == WindowKind::Console) else {
+            return;
+        };
+        let (desk, open) = (own.desk.clone(), *own.overlays.read(cx).get());
+        let empty: Vec<bool> = (desk.read(cx).get().panes.iter())
+            .map(Pane::is_empty)
+            .collect();
         for (index, is_empty) in empty.into_iter().enumerate().rev() {
             match is_empty {
-                true => {
-                    let desk = self.by_window[&console].desk.clone();
-                    desk.update(cx, |desk, cx| drop(desk.close(index, cx)));
-                }
+                true => desk.update(cx, |desk, cx| drop(desk.close(index, cx))),
                 false => drop(self.move_out(console, index, None, None, cx)),
             }
         }
-        let Some(own) = self.by_window.get(&console) else {
+        if let Some(open) = open {
+            self.overlay_moves_out(console, net, open, cx);
+        }
+        self.leave_one_control_center(cx);
+    }
+
+    fn leave_one_control_center(&mut self, cx: &mut Context<Self>) {
+        let open: Vec<WindowKey> = (self.consoles.nearest_first())
+            .filter(|console| console.form == Form::ControlCenter)
+            .filter_map(|console| console.key)
+            .collect();
+        for key in open.into_iter().skip(1) {
+            self.remove(key, cx);
+        }
+    }
+
+    fn overlay_moves_out(
+        &mut self,
+        key: WindowKey,
+        on: &Net,
+        open: Overlay,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(own) = self.by_window.get(&key) else {
             return;
         };
-        if !own.desk.read(cx).get().panes.is_empty() {
-            return;
-        }
-        let showing = (*own.overlays.read(cx).get()).filter(|open| open.alone());
-        if let Some(Overlay::Settings(page)) = showing {
-            if self.move_settings_from(console, page, cx) {
-                self.remove(console, cx);
+        let (kind, overlays) = (own.kind, own.overlays.clone());
+        let dialog = matches!(kind, WindowKind::Dialog(_));
+        let the_live_program = matches!(kind, WindowKind::View(_)) && self.is_console(key);
+        let stays = match dialog {
+            true => WindowKind::Dialog(open.sort()) == kind,
+            false => {
+                let menu = matches!(open, Overlay::Menu(_));
+                menu || the_live_program || !self.has_a_control_center(on, cx)
             }
+        };
+        if stays {
             return;
         }
-        self.remove(console, cx);
-        match showing {
-            Some(Overlay::Consent(_)) => self.sync_consent(cx),
-            Some(open) => drop(self.in_dialog_on(net, open, cx)),
-            None => {}
+        match open {
+            Overlay::Settings(page) => {
+                if !self.move_settings_from(key, page, cx) {
+                    return;
+                }
+            }
+            open => drop(self.in_dialog_on(on, open, cx)),
+        }
+        match dialog {
+            true => self.remove(key, cx),
+            false => {
+                self.moved_out.insert(key);
+                overlays.update(cx, |overlays, cx| overlays.close(open, cx))
+            }
         }
     }
 
@@ -764,7 +813,11 @@ impl Windows {
 
     fn console_behind(&mut self, net: &Net, cx: &mut Context<Self>) {
         let in_front = self.home().clone();
-        let stays_in_front = self.console().is_some() || self.headless_desk(&in_front, cx);
+        if self.has_a_control_center(net, cx) {
+            self.front_without_console(net, cx);
+            return self.front_without_console(&in_front, cx);
+        }
+        let stays_in_front = self.console().is_some() || self.has_a_control_center(&in_front, cx);
         self.front_console(net, cx);
         if stays_in_front {
             self.front_console(&in_front, cx);
@@ -777,23 +830,41 @@ impl Windows {
     }
 
     fn front_console(&mut self, net: &Net, cx: &mut Context<Self>) {
-        if net != self.home() {
-            let stays = self.console().is_some() || self.headless_desk(self.home(), cx);
-            self.consoles.bring(net, stays, cx);
-            self.fronted(net, cx);
+        match self.takes_the_control_center(net, cx) {
+            true => self.move_control_center(net, cx),
+            false => self.bring_in_front(net, cx),
         }
-        match self.headless_desk(net, cx) {
-            true => {
-                self.opened_up(cx);
-                self.settle_console(net, cx)
-            }
-            false => self.raise_console(cx),
-        }
-        let console_placed = Form::of(net, cx) == Form::Desk && self.take_up(cx);
-        if console_placed {
-            self.swap_console(net, cx);
-        }
+        self.raise_console(cx);
+        self.take_up_in_place(net, cx);
         cx.notify();
+    }
+
+    fn bring_in_front(&mut self, net: &Net, cx: &mut Context<Self>) {
+        if net == self.home() {
+            return;
+        }
+        let stays = self.console().is_some() || self.has_a_control_center(self.home(), cx);
+        self.consoles.bring(net, self.form_of(net, cx), stays);
+        self.fronted(net, cx);
+    }
+
+    fn front_without_console(&mut self, net: &Net, cx: &mut Context<Self>) {
+        self.bring_in_front(net, cx);
+        self.opened_up(cx);
+        self.take_up_in_place(net, cx);
+        cx.notify();
+    }
+
+    fn takes_the_control_center(&self, net: &Net, cx: &App) -> bool {
+        let another = net != self.home() && !self.consoles.has_open_behind(net);
+        let from_one_to_the_other =
+            self.has_a_control_center(self.home(), cx) && self.has_a_control_center(net, cx);
+        another && from_one_to_the_other && self.console().is_some()
+    }
+
+    fn move_control_center(&mut self, net: &Net, cx: &mut Context<Self>) {
+        self.consoles.forget_behind(net);
+        self.move_console(net.clone(), cx);
     }
 
     fn front_console_of(&mut self, id: EntityId, cx: &mut Context<Self>) -> bool {
@@ -814,9 +885,6 @@ impl Windows {
         self.settings_follow_the_console(net, cx);
     }
 
-    /// A link a banner named, on its chain's network: where it already has a window of its own, else
-    /// in `opens_in`, else where the person's setting says; with no console to switch, in one opened
-    /// for it. Answers the window beside the consoles that took it, if one did.
     fn open_in(
         &mut self,
         chain: Option<String>,
@@ -829,8 +897,9 @@ impl Windows {
         let Some(chain) = chain.filter(|chain| *chain != here) else {
             home.notifications
                 .update(cx, |notifications, cx| _ = notifications.refresh(cx));
+            let took = self.took_apart(&home, link, cx);
             self.open_link_into(&home, link, Opens::Desk(None), cx);
-            return None;
+            return took;
         };
         let net = (self.nets).update(cx, |nets, cx| nets.known_by_chain(&chain, cx));
         let Some(net) = net else {
@@ -846,18 +915,30 @@ impl Windows {
             return beside;
         }
         self.show_for_a_notice(&net, opens_in, cx);
+        let took = self.took_apart(&net, link, cx);
         self.held.push(HeldLink {
             on: Some(net),
             link: link.to_owned(),
             opens: Opens::Desk(None),
         });
         self.open_held(cx);
-        None
+        took
     }
 
-    /// `net` shown for a notice of it pressed: where `opens_in` names, else where the person's
-    /// setting says; with no console to switch, in one opened for it.
+    fn took_apart(&self, net: &Net, link: &str, cx: &App) -> Option<WindowKey> {
+        let apart = self.has_a_control_center(net, cx);
+        apart
+            .then(|| self.beside_its_console(net, link, cx))
+            .flatten()
+    }
+
     fn show_for_a_notice(&mut self, net: &Net, opens_in: Option<OpensIn>, cx: &mut Context<Self>) {
+        if self.has_a_control_center(net, cx) {
+            return match self.takes_the_control_center(net, cx) {
+                true => self.move_control_center(net, cx),
+                false => self.front_without_console(net, cx),
+            };
+        }
         let nothing_to_switch = self.headless() | self.console().is_none();
         let opens_in = match nothing_to_switch {
             true => OpensIn::NewWindow,
@@ -1081,7 +1162,7 @@ impl Windows {
         let back = match kind {
             WindowKind::Console => {
                 self.consoles.front.key = Some(key);
-                self.consoles.front.form = Form::of(net, cx);
+                self.consoles.front.form = self.form_of(net, cx);
                 self.uncover(net)
             }
             _ => None,
@@ -1269,8 +1350,9 @@ impl Windows {
                     }
                 }
                 this.set_front(key, cx);
-                if !this.is_console(key) {
-                    this.popped_moved(cx);
+                match this.is_console(key) {
+                    true => this.settle_console(&net, cx),
+                    false => this.popped_moved(cx),
                 }
                 this.keep(key, cx);
             })
@@ -1284,7 +1366,8 @@ impl Windows {
             let before = std::mem::replace(&mut was, open);
             let console = this.is_console(key);
             let draws = dialog || console;
-            let closed = before.filter(|before| draws && open != Some(*before));
+            let moved_out = this.moved_out.remove(&key);
+            let closed = before.filter(|before| draws && !moved_out && open != Some(*before));
             match closed {
                 Some(Overlay::Approve) => {
                     account.update(cx, |account, cx| account.approve_closed(cx));
@@ -1294,33 +1377,14 @@ impl Windows {
                 }
                 _ => {}
             }
-            let console_cleared = console && open.is_none();
+            let asks_over_the_desk = console && !this.has_a_control_center(&on, cx);
+            let console_cleared = asks_over_the_desk && open.is_none();
             if console_cleared {
                 let front = crate::runtime::consent::front_asker();
                 overlays.update(cx, |overlays, cx| overlays.follow_consent(front, cx));
-                this.settle_console(&on, cx);
             }
-            let foreign = open.filter(|open| match kind {
-                WindowKind::Dialog(_) => WindowKind::Dialog(open.sort()) != kind,
-                WindowKind::View(_) => {
-                    let headless = this.headless_desk(&on, cx) && !console;
-                    headless && !matches!(open, Overlay::Menu(_))
-                }
-                WindowKind::Console => false,
-            });
-            if let Some(foreign) = foreign {
-                match foreign {
-                    Overlay::Settings(page) => {
-                        if !this.move_settings_from(key, page, cx) {
-                            return;
-                        }
-                    }
-                    foreign => drop(this.in_dialog_on(&on, foreign, cx)),
-                }
-                match dialog {
-                    true => this.remove(key, cx),
-                    false => overlays.update(cx, |overlays, cx| overlays.close(foreign, cx)),
-                }
+            if let Some(open) = open {
+                this.overlay_moves_out(key, &on, open, cx);
             }
             let dialog_closed = open.is_none() && dialog;
             if dialog_closed {
@@ -1361,13 +1425,13 @@ impl Windows {
             }
         };
         // the launcher is a small window of a fixed size; the desk grows
-        let launcher = kind == WindowKind::Console && Form::of(&net, cx) == Form::Launcher;
+        let form = (kind == WindowKind::Console).then(|| self.form_of(&net, cx));
         let screen = (cx.primary_display())
             .or_else(|| cx.displays().into_iter().next())
             .map(|display| display.visible_bounds());
         let whole = |(wide, tall)| windows::drawn_whole(size(px(wide), px(tall)), screen, cx);
         let extent = match kind {
-            WindowKind::Console if launcher => whole(layers::LAUNCHER_SIZE),
+            WindowKind::Console if form == Some(Form::Launcher) => whole(layers::LAUNCHER_SIZE),
             WindowKind::Console => whole(windows::WINDOW_SIZE),
             WindowKind::View(content) => match self.last_size(&net, content, cx) {
                 Some(last) => last.max(&windows::min_size(&net.network, kind)),
@@ -1380,17 +1444,19 @@ impl Windows {
         };
         let spotlight = kind == WindowKind::Dialog(Overlay::Spotlight);
         let dialog = matches!(kind, WindowKind::Dialog(_));
-        let desk = kind == WindowKind::Console && !launcher;
-        let desk_place = desk.then_some(self.consoles.front.desk_bounds).flatten();
-        let filled = desk
-            .then(|| cx.primary_display())
-            .flatten()
-            .map(|display| WindowBounds::Windowed(display.visible_bounds()));
+        let console_place = form.and_then(|form| {
+            let primary = || Some(cx.primary_display()?.visible_bounds());
+            let first = || first_place(form, primary()?, cx).map(WindowBounds::Windowed);
+            self.consoles.front.place(form).or_else(first)
+        });
+        let least = match kind {
+            WindowKind::Console => Form::signed_in_to(self.layout).least(&net, screen, cx),
+            _ => windows::min_size(&net.network, kind),
+        };
         let options = WindowOptions {
             window_bounds: Some(
                 at.map(|at| at.bounds)
-                    .or(desk_place)
-                    .or(filled)
+                    .or(console_place)
                     .unwrap_or_else(|| WindowBounds::Windowed(Bounds::centered(None, extent, cx))),
             ),
             display_id: at.and_then(|at| at.display),
@@ -1403,7 +1469,7 @@ impl Windows {
             // a pop-out goes down to its view's minimum, as it stands when
             // the window opens (there is no setting it later), a float to
             // its own
-            window_min_size: Some(min.unwrap_or_else(|| windows::min_size(&net.network, kind))),
+            window_min_size: Some(min.unwrap_or(least)),
             app_id: Some("dev.ducktape.app".into()),
             kind: match (spotlight, cfg!(target_os = "macos")) {
                 (true, true) => gpui_kit::WindowKind::PopUp,
@@ -1456,15 +1522,15 @@ impl Windows {
                     lets_close(&closing, key, window, cx)
                 });
                 window.on_next_frame(|_, _| crate::shell::boot::came_up());
-                if launcher
-                    && let Err(error) =
-                        windows::set_resizable(window, false, Some(windows::traffic_lights(kind, cx)))
-                {
+                let fixed = (form == Some(Form::Launcher)).then(|| {
+                    windows::set_resizable(window, false, Some(windows::traffic_lights(kind, cx)))
+                });
+                if let Some(Err(error)) = fixed {
                     tracing::warn!(target: "ducktape::app", reason = "set_resizable_failed", %error, "the launcher's size was not fixed");
                 }
                 let handle = window.window_handle();
                 cx.defer(move |cx| {
-                    windows.update(cx, |this, cx| this.opened(key, handle, launcher, cx));
+                    windows.update(cx, |this, cx| this.opened(key, handle, form, cx));
                 });
                 cx.new(|cx| gpui_kit::component::Root::new(view, window, cx))
             });
@@ -1497,7 +1563,7 @@ impl Windows {
         &mut self,
         key: WindowKey,
         handle: AnyWindowHandle,
-        launcher: bool,
+        opened_as: Option<Form>,
         cx: &mut Context<Self>,
     ) {
         if self.opening.remove(&key).is_none() {
@@ -1510,13 +1576,13 @@ impl Windows {
             .remove(&key)
             .then(|| self.net_of(key))
             .flatten();
-        if let Some(net) = swapped {
+        if let Some((net, from)) = swapped.zip(opened_as) {
             let console = self.consoles.of(&net);
             let ends_as_the_launcher =
                 console.is_some_and(|console| console.form == Form::Launcher);
-            let never_left_it = launcher && ends_as_the_launcher;
+            let never_left_it = from == Form::Launcher && ends_as_the_launcher;
             if !never_left_it {
-                self.swap_console(&net, cx);
+                self.swap_console(&net, from, cx);
             }
         }
         if let Some(on) = self.pending_on_top.remove(&key) {
@@ -1533,9 +1599,7 @@ impl Windows {
         self.let_leaving_go(cx);
     }
 
-    /// The platform made no window for `key`: a pane on its way there goes
-    /// back to the desk and the window is forgotten.
-    fn did_not_open(
+    pub(super) fn did_not_open(
         &mut self,
         key: WindowKey,
         session: &Entity<Session>,
@@ -1966,10 +2030,6 @@ impl Windows {
         if no_key_signs {
             return self.sign_in(net, cx);
         }
-        if self.headless_desk(net, cx) {
-            self.in_dialog_on(net, Overlay::Menu(super::Popover::Account), cx);
-            return;
-        }
         self.bring_forward(net, cx);
         if let Some(own) = self.console_own() {
             own.overlays.update(cx, |overlays, cx| {
@@ -1994,7 +2054,7 @@ impl Windows {
     }
 
     pub(crate) fn show_add_device(&mut self, on: &Net, cx: &mut Context<Self>) {
-        if self.headless_desk(on, cx) {
+        if self.has_a_control_center(on, cx) {
             self.in_dialog_on(on, Overlay::Approve, cx);
         } else {
             self.bring_forward(on, cx);
@@ -2244,10 +2304,6 @@ impl Windows {
     }
 
     pub(crate) fn show_notifications(&mut self, cx: &mut Context<Self>) {
-        if self.headless_desk(self.home(), cx) {
-            self.in_dialog(Overlay::Menu(super::Popover::Notifications), cx);
-            return;
-        }
         self.raise_console(cx);
         if let Some(own) = self.console_own() {
             own.overlays.update(cx, |overlays, cx| {
@@ -2261,6 +2317,7 @@ impl Windows {
             Some(key) => self.raise(key, cx),
             None => self.open_console(cx),
         }
+        self.leave_one_control_center(cx);
     }
 
     /// The console where no person asked for it: not while the app waits to be opened.
@@ -2282,37 +2339,24 @@ impl Windows {
         }
         self.launch_front = None;
         cx.emit(OpenedUp);
-        let home = self.home().clone();
-        if self.headless_desk(&home, cx) {
-            self.take_up(cx);
-        }
-    }
-
-    /// What opening the app shows: its console, or, where each program has a window of its own, the
-    /// windows it had.
-    fn open_up(&mut self, cx: &mut Context<Self>) {
-        match self.headless_desk(self.home(), cx) {
-            true => self.opened_up(cx),
-            false => self.raise_console(cx),
-        }
     }
 
     /// A person asked for a window of its own: where every program has one, that opens the app.
     fn own_window_asked(&mut self, cx: &mut Context<Self>) {
         if self.headless() & self.waits_to_be_opened {
-            self.open_up(cx);
+            self.raise_console(cx);
         }
     }
 
     fn open_console(&mut self, cx: &mut Context<Self>) {
         self.opened_up(cx);
         let home = self.home().clone();
-        let at_its_desk = Form::of(&home, cx) == Form::Desk;
-        if at_its_desk {
-            self.place_desk(&home, cx);
+        let signed_in = signed_in(&home, cx);
+        if signed_in {
+            self.place_console(&home, cx);
         }
         self.open(WindowKind::Console, None, None, cx);
-        if at_its_desk {
+        if signed_in {
             self.take_up(cx);
         }
     }
@@ -2341,7 +2385,7 @@ impl Windows {
     /// the open dialog closes (`make_own`'s observer).
     pub(crate) fn sync_consent(&mut self, cx: &mut Context<Self>) {
         let front = crate::runtime::consent::front_asker();
-        let host = match self.headless_desk(self.home(), cx) {
+        let host = match self.has_a_control_center(self.home(), cx) {
             true => self.consent_window(front.map(|(ask, _)| ask), cx),
             false => self.console(),
         };
@@ -2457,14 +2501,17 @@ impl Windows {
         self.pending_swap.remove(&key);
         self.floats.remove(&key);
         self.placed.remove(&key);
+        self.moved_out.remove(&key);
         self.watched.remove(&key);
         self.hidden.remove(&key);
-        let stays = net.as_ref().is_some_and(|net| self.headless_desk(net, cx));
+        let stays = net
+            .as_ref()
+            .is_some_and(|net| self.has_a_control_center(net, cx));
         self.consoles.closed(key, stays);
-        let front_is_gone = self.console().is_none() && !self.headless_desk(self.home(), cx);
+        let front_is_gone = self.console().is_none() && !self.has_a_control_center(self.home(), cx);
         let next = self.consoles.next_behind().cloned();
         if let Some(next) = next.filter(|_| front_is_gone) {
-            self.consoles.bring(&next, false, cx);
+            self.consoles.bring(&next, self.form_of(&next, cx), false);
             self.fronted(&next, cx);
         }
         if self.front == Some(key) {
@@ -2682,7 +2729,7 @@ impl Windows {
         let Some((key, _, _)) = self.pane_of(instance, cx) else {
             return;
         };
-        match (self.floats.contains_key(&key), self.across(key)) {
+        match (self.floats.contains_key(&key), self.across(key, cx)) {
             (true, true) => self.stays_out(key, cx),
             (true, false) => self.pop_in(key, cx),
             (false, _) => {}
@@ -2703,7 +2750,7 @@ impl Windows {
             return true;
         };
         self.left.insert(program, window.bounds());
-        if self.across(key) {
+        if self.across(key, cx) {
             self.stays_out(key, cx);
             return false;
         }
@@ -2711,9 +2758,11 @@ impl Windows {
         true
     }
 
-    fn across(&self, key: WindowKey) -> bool {
-        let its_console = self.net_of(key).and_then(|net| self.console_showing(&net));
-        its_console.is_none() && self.console().is_some()
+    fn across(&self, key: WindowKey, cx: &App) -> bool {
+        let net = self.net_of(key);
+        let goes_to_no_desk = (net.as_ref()).is_some_and(|net| self.has_a_control_center(net, cx));
+        let its_console = net.and_then(|net| self.console_showing(&net));
+        !goes_to_no_desk && its_console.is_none() && self.console().is_some()
     }
 
     fn stays_out(&mut self, key: WindowKey, cx: &mut Context<Self>) {
@@ -2840,7 +2889,7 @@ impl Windows {
     /// Pop-out `key`'s pane back onto the console's desk; its window goes.
     pub(crate) fn pop_in(&mut self, key: WindowKey, cx: &mut Context<Self>) {
         let _timed = timed();
-        if self.across(key) {
+        if self.across(key, cx) {
             let network = self
                 .by_window
                 .get(&key)
@@ -2861,7 +2910,9 @@ impl Windows {
     /// no console to go back to (or `key` is it).
     fn send_home(&mut self, key: WindowKey, cx: &mut Context<Self>) -> bool {
         let net = self.by_window.get(&key).map(|own| own.net.clone());
-        let console = net.and_then(|net| self.console_showing(&net));
+        let console = net
+            .filter(|net| !self.has_a_control_center(net, cx))
+            .and_then(|net| self.console_showing(&net));
         let Some(console) = console.filter(|console| *console != key) else {
             return false;
         };
@@ -2956,7 +3007,7 @@ impl Windows {
     /// new account is `Account.welcome`.)
     pub(crate) fn open_help(&mut self, cx: &mut Context<Self>) {
         let _timed = timed();
-        if self.headless_desk(self.home(), cx) {
+        if self.has_a_control_center(self.home(), cx) {
             let net = self.net_showing(Content::Help, cx);
             return self.own_window_seat(&net, Content::Help, None, false, None, cx);
         }
@@ -2980,6 +3031,10 @@ impl Windows {
 
     pub(crate) fn open_memory(&mut self, cx: &mut Context<Self>) {
         let _timed = timed();
+        if self.has_a_control_center(self.home(), cx) {
+            let net = self.net_showing(Content::Memory, cx);
+            return self.own_window_seat(&net, Content::Memory, None, false, None, cx);
+        }
         let home = self.home().clone();
         if let Some(desk) = self.console_desk(&home, cx) {
             desk.update(cx, |desk, cx| {
@@ -3003,7 +3058,7 @@ impl Windows {
         cx: &mut Context<Self>,
     ) {
         let _timed = timed();
-        if self.headless_desk(on, cx) {
+        if self.has_a_control_center(on, cx) {
             return self.artifact_window(on, link, cx);
         }
         if let Some(desk) = beside.or_else(|| self.console_desk(on, cx)) {
@@ -3194,7 +3249,7 @@ impl Windows {
         }));
         let nothing_asked = self.held.is_empty() & self.held_addresses.is_empty();
         if self.waits_to_be_opened & !nothing_asked {
-            self.open_up(cx);
+            self.raise_console(cx);
         }
         self.open_held(cx);
     }
@@ -3233,67 +3288,93 @@ impl Windows {
 
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn launched(&mut self, launch: crate::shell::Launch, cx: &mut Context<Self>) {
-        let open_before = self.by_window.len();
-        self.come_forward(None, launch.activation, cx);
-        let brought_windows_back = self.by_window.len() > open_before;
+        let open_before = self.programs_windows();
         let linked = launch
             .args
             .iter()
             .any(|arg| a_link(arg) | (arg == "--node"));
         let opens_nothing = !linked && launch.notice.is_none();
+        match opens_nothing {
+            true => self.console_forward(launch.activation.clone(), cx),
+            false => self.come_forward(None, launch.activation.clone(), cx),
+        }
+        let brought_windows_back = self.programs_windows() > open_before;
         let shows_spotlight =
-            self.headless_desk(self.home(), cx) && opens_nothing && !brought_windows_back;
+            self.has_a_control_center(self.home(), cx) && opens_nothing && !brought_windows_back;
         if shows_spotlight {
             self.show_spotlight(None, cx);
         }
         if let Some(notice) = launch.notice {
-            self.open_notice_row(notice, cx);
+            let took = self.open_notice_row(notice, cx);
+            if let Some(key) = took {
+                self.activate(key, launch.activation, cx);
+            }
         }
         self.open_node_of(&launch.args, cx);
         self.hold_links(launch.args, cx);
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    fn open_notice_row(&mut self, notice: crate::shell::NoticeRow, cx: &mut Context<Self>) {
+    fn programs_windows(&self) -> usize {
+        let open = self.by_window.keys();
+        open.filter(|key| !self.is_console(**key)).count()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn open_notice_row(
+        &mut self,
+        notice: crate::shell::NoticeRow,
+        cx: &mut Context<Self>,
+    ) -> Option<WindowKey> {
         let Some(net) = self.net_of_chain(&notice.chain, cx) else {
             tracing::info!(target: "ducktape::app", chain = notice.chain, "a launch's notice is of no network held here");
-            return;
+            return None;
         };
         let entry = net
             .notifications
             .update(cx, |notifications, cx| notifications.open(notice.row, cx));
         let opened =
             entry.and_then(|entry| crate::runtime::notify::row_opens(notice.chain, entry, None));
-        if let Some(opened) = opened {
-            self.open_opened(opened, cx);
-        }
+        self.open_opened(opened?, cx)
     }
 
-    /// The app in front, in window `beside` when that one took what was opened, else in the console.
     fn come_forward(
         &mut self,
         beside: Option<WindowKey>,
         token: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        if cfg!(target_os = "macos") {
-            cx.activate(true);
+        match beside {
+            Some(key) => {
+                app_in_front(cx);
+                self.activate(key, token, cx);
+            }
+            None if self.has_a_control_center(self.home(), cx) => {
+                app_in_front(cx);
+                self.own_window_asked(cx);
+            }
+            None => self.console_forward(token, cx),
         }
-        let in_the_console = beside.is_none();
-        if in_the_console {
-            self.open_up(cx);
+    }
+
+    fn console_forward(&mut self, token: Option<String>, cx: &mut Context<Self>) {
+        app_in_front(cx);
+        self.raise_console(cx);
+        if let Some(key) = self.console() {
+            self.activate(key, token, cx);
         }
-        if let Some(handle) = beside
-            .or_else(|| self.console())
-            .and_then(|key| self.handles.get(&key).copied())
-        {
-            cx.defer(move |cx| {
-                let told = handle.update(cx, |_, window, _| windows::activate(window, token.as_deref()));
-                if let Ok(Err(error)) = told {
-                    tracing::warn!(target: "ducktape::app", reason = "activate_failed", %error, "the window was not brought to the front");
-                }
-            });
-        }
+    }
+
+    fn activate(&self, key: WindowKey, token: Option<String>, cx: &mut Context<Self>) {
+        let Some(handle) = self.handles.get(&key).copied() else {
+            return;
+        };
+        cx.defer(move |cx| {
+            let told = handle.update(cx, |_, window, _| windows::activate(window, token.as_deref()));
+            if let Ok(Err(error)) = told {
+                tracing::warn!(target: "ducktape::app", reason = "activate_failed", %error, "the window was not brought to the front");
+            }
+        });
     }
 
     fn open_link_into(&mut self, on: &Net, link: &str, opens: Opens, cx: &mut Context<Self>) {
@@ -4048,9 +4129,9 @@ impl Windows {
         match opens_in {
             OpensIn::NewWindow => self.front_console(net, cx),
             OpensIn::ThisWindow if net == self.home() => {}
-            OpensIn::ThisWindow if self.consoles.has_behind(net) => {
+            OpensIn::ThisWindow if self.consoles.has_open_behind(net) => {
                 let unbound = super::nets::chain_bound_to(self.home(), cx).is_none();
-                let at_the_launcher = Form::of(self.home(), cx) == Form::Launcher;
+                let at_the_launcher = !signed_in(self.home(), cx);
                 let spent = self.console().filter(|_| at_the_launcher && unbound);
                 self.front_console(net, cx);
                 if let Some((key, front)) = spent.zip(self.console()) {
@@ -4063,7 +4144,10 @@ impl Windows {
                 }
             }
             OpensIn::ThisWindow if comes_back => self.front_console(net, cx),
-            OpensIn::ThisWindow => self.move_console(net.clone(), cx),
+            OpensIn::ThisWindow => {
+                self.consoles.forget_behind(net);
+                self.move_console(net.clone(), cx)
+            }
         }
     }
 
@@ -4168,7 +4252,7 @@ impl Windows {
             let app: &App = cx;
             let waits = |net: &&Net| {
                 let unbound = super::nets::chain_bound_to(net, app).is_none();
-                unbound && Form::of(net, app) == Form::Launcher
+                unbound && !signed_in(net, app)
             };
             let shown = self.consoles.all().map(|console| &console.net);
             shown.into_iter().find(waits).cloned()
@@ -4201,12 +4285,12 @@ impl Windows {
     fn move_console(&mut self, net: Net, cx: &mut Context<Self>) {
         let _timed = timed();
         self.cover_console(&net, cx);
-        let form = Form::of(&net, cx);
+        let form = self.form_of(&net, cx);
         let front = &mut self.consoles.front;
         let left = std::mem::replace(&mut front.net, net.clone());
         front.taken_up = None;
         front.last_shown = None;
-        let crossed = std::mem::replace(&mut front.form, form) != form;
+        let from = std::mem::replace(&mut front.form, form);
         self.moved_on_from(&left, cx);
         self.fronted(&net, cx);
         if let Some(console) = self.console() {
@@ -4217,10 +4301,10 @@ impl Windows {
                 .map_or(WindowKind::Console, |own| own.kind);
             self.make_own(console, kind, &net, back, cx);
         }
-        let console_placed = form == Form::Desk && self.take_up(cx);
-        let console_moves = crossed || console_placed;
+        let console_placed = signed_in(&net, cx) && self.take_up(cx);
+        let console_moves = from != form || console_placed;
         if console_moves {
-            self.swap_console(&net, cx);
+            self.swap_console(&net, from, cx);
         }
         self.open_held(cx);
         cx.notify();
@@ -4334,20 +4418,15 @@ impl Windows {
         theme::configure_native_theme(cx);
     }
 
-    /// The launcher and the desk are one window: crossing from one to
-    /// the other resizes it in place rather than closing it and opening
-    /// another. The launcher comes up centred on the window's display, at
-    /// its fixed size; the desk comes back where it was, at its size,
-    /// maximized or fullscreen again if it had been, and resizes again.
-    /// The first desk fills its display's work area.
-    fn swap_console(&mut self, net: &Net, cx: &mut Context<Self>) {
+    fn swap_console(&mut self, net: &Net, from: Form, cx: &mut Context<Self>) {
         let Some(console) = self.consoles.of(net) else {
             return;
         };
         let Some(key) = console.key else {
             return;
         };
-        let (launcher, desk) = (console.form == Form::Launcher, console.desk_bounds);
+        let (form, place) = (console.form, console.place(console.form));
+        let (launcher, on) = (form == Form::Launcher, net.clone());
         let (asked, compositor_sizes) = (console.asked, self.compositor_sizes);
         let Some(handle) = self.handles.get(&key).copied() else {
             if self.opening.contains_key(&key) {
@@ -4423,17 +4502,17 @@ impl Windows {
                     Some(display) => windows::centered(extent, display),
                     None => Bounds::new(window.bounds().origin, extent),
                 };
-                let to = match (launcher, desk) {
-                    (true, _) => {
-                        let (wide, tall) = layers::LAUNCHER_SIZE;
-                        centred(windows::drawn_whole(size(px(wide), px(tall)), display, cx))
-                    }
-                    (false, Some(desk)) => desk.get_bounds(),
-                    (false, None) => display.unwrap_or_else(|| {
-                        let (wide, tall) = windows::WINDOW_SIZE;
-                        centred(windows::drawn_whole(size(px(wide), px(tall)), None, cx))
-                    }),
-                };
+                let first = || display.and_then(|display| first_place(form, display, cx));
+                let to = (place.map(|place| place.get_bounds())).or_else(first);
+                let to = to.unwrap_or_else(|| {
+                    let laid_out = match form {
+                        Form::Launcher => size(px(layers::LAUNCHER_SIZE.0), px(layers::LAUNCHER_SIZE.1)),
+                        Form::Desk => size(px(windows::WINDOW_SIZE.0), px(windows::WINDOW_SIZE.1)),
+                        Form::ControlCenter => windows::CONTROL_CENTER,
+                    };
+                    centred(windows::drawn_whole(laid_out, display, cx))
+                });
+                let least = form.least(&on, display, cx);
                 // the launcher is fixed at its size, the desk resizes; set
                 // first: a fixed window still takes the new size, and the
                 // desk's zoom or full screen needs a resizable one
@@ -4441,12 +4520,15 @@ impl Windows {
                 if let Err(error) = windows::set_resizable(window, !launcher, lights) {
                     tracing::warn!(target: "ducktape::app", reason = "set_resizable_failed", %error, launcher, "the console's resizing was not switched");
                 }
+                if let Err(error) = windows::set_least(window, least) {
+                    tracing::warn!(target: "ducktape::app", reason = "set_least_failed", %error, "the console kept the least size it had");
+                }
                 if !given && let Err(error) = windows::set_bounds(window, to, cx) {
                     tracing::warn!(target: "ducktape::app", reason = "set_bounds_failed", %error, launcher, "the console was not moved");
                 }
-                match (launcher, desk) {
-                    (false, Some(WindowBounds::Fullscreen(_))) => window.toggle_fullscreen(),
-                    (false, Some(WindowBounds::Maximized(_))) if !cfg!(target_os = "macos") => {
+                match place {
+                    Some(WindowBounds::Fullscreen(_)) => window.toggle_fullscreen(),
+                    Some(WindowBounds::Maximized(_)) if !cfg!(target_os = "macos") => {
                         window.zoom_window()
                     }
                     _ => {}
@@ -4461,25 +4543,29 @@ impl Windows {
                 if let Ok(Some(size)) = resized {
                     console.asked = Some(size);
                 }
-                if launcher {
-                    console.desk_bounds = left;
+                if from != form {
+                    console.set_place(from, left);
                 }
             });
         })
         .detach();
     }
 
-    fn kept_place(&self, net: &Net, cx: &App) -> Option<WindowBounds> {
+    fn kept_place(&self, net: &Net, form: Form, cx: &App) -> Option<WindowBounds> {
         let kept = self.kept.of(&net.session.read(cx).get().chain)?;
-        let console = kept.windows.iter().find(|window| window.console)?;
+        let console = match form {
+            Form::ControlCenter => kept.control_center.as_ref()?,
+            Form::Desk | Form::Launcher => kept.windows.iter().find(|window| window.console)?,
+        };
         let displays: Vec<arrangement::Display> = (cx.displays().iter())
             .map(|display| arrangement::Display::of(display.as_ref()))
             .collect();
-        let primary =
-            (cx.primary_display()).map(|display| arrangement::Display::of(display.as_ref()));
+        let primary = cx.primary_display();
+        let screen = primary.as_ref().map(|display| display.visible_bounds());
+        let primary = primary.map(|display| arrangement::Display::of(display.as_ref()));
         let placement = console.placement(&displays, primary.as_ref());
-        let min = windows::min_size(&net.network, WindowKind::Console);
-        Some(arrangement::at_least(placement.bounds, min))
+        let least = form.least(net, screen, cx);
+        Some(arrangement::at_least(placement.bounds, least))
     }
 
     fn without_open_floats(&self, net: &Net, mut layout: Layout) -> Layout {
@@ -4548,16 +4634,27 @@ impl Windows {
             .collect();
         let primary =
             (cx.primary_display()).map(|display| arrangement::Display::of(display.as_ref()));
-        let mut console_placed = false;
+        let form = self.form_of(&home, cx);
+        let place = self.kept_place(&home, form, cx);
+        let front = &mut self.consoles.front;
+        let console_placed = place.is_some() && front.place(form).is_none() && front.key.is_some();
+        front.set_place(form, front.place(form).or(place));
+        let control_center = (arrangement.control_center.as_ref())
+            .filter(|_| form == Form::ControlCenter)
+            .and_then(|kept| Some((self.console()?, kept.on_top && windows::can_keep_above(cx))));
+        if let Some((key, true)) = control_center {
+            self.set_on_top(key, true, cx);
+        }
+        let mut programs_of_the_desk = Vec::new();
         for window in arrangement.windows {
             let placement = window.placement(&displays, primary.as_ref());
             let mut layout = window.desk.layout();
             let key = match window.console {
+                true if form == Form::ControlCenter => {
+                    programs_of_the_desk = self.without_open_floats(&home, layout).panes;
+                    continue;
+                }
                 true => {
-                    if self.consoles.front.desk_bounds.is_none() {
-                        self.consoles.front.desk_bounds = self.kept_place(&home, cx);
-                        console_placed = self.console().is_some();
-                    }
                     layout = self.without_open_floats(&home, layout);
                     self.console()
                 }
@@ -4581,6 +4678,16 @@ impl Windows {
             if let Some(key) = key {
                 self.take_up_window(key, layout, window.on_top, cx);
             }
+        }
+        for pane in programs_of_the_desk {
+            let stands = pane.is_empty() || self.shows_apart(&pane, cx);
+            if stands {
+                continue;
+            }
+            let kind = WindowKind::View(pane.content);
+            let key = self.open_at(&home, kind, None, None, cx);
+            let alone = Layout::restored(vec![pane], layout::Split::default(), 0, false, None);
+            self.take_up_window(key, alone, false, cx);
         }
         console_placed
     }
@@ -4606,37 +4713,42 @@ impl Windows {
         kept.map(|(_, chain)| chain.clone()).filter(|_| !launcher)
     }
 
-    /// `net`'s windows kept under `chain`, with the node it is on; with none
-    /// shown, what was kept stays, and with no console shown, its kept
-    /// console stays.
     fn keep_net(&mut self, net: &Net, chain: &str, cx: &mut Context<Self>) {
         let shown: Vec<(WindowKey, &WindowEntities)> = (self.by_window.iter())
             .filter(|(_, own)| (own.net == *net) & !matches!(own.kind, WindowKind::Dialog(_)))
             .map(|(key, own)| (*key, own))
             .collect();
-        let consoleless = !shown.is_empty() & !shown.iter().any(|(key, _)| self.is_console(*key));
-        let carried = (self.kept.of(chain).filter(|_| consoleless))
+        let control_center = self.has_a_control_center(net, cx);
+        let console_shown = shown.iter().any(|(key, _)| self.is_console(*key));
+        let desk_unseen = !shown.is_empty() & (control_center | !console_shown);
+        let carried = (self.kept.of(chain).filter(|_| desk_unseen))
             .and_then(|before| before.windows.iter().find(|window| window.console))
             .map(|window| {
                 let seen = Seen {
                     display: window.display.clone(),
                     bounds: window.bounds(),
                 };
-                let layout = self.without_open_floats(net, window.desk.layout());
+                let layout = match control_center {
+                    true => Layout::default(),
+                    false => self.without_open_floats(net, window.desk.layout()),
+                };
                 (seen, layout, window.on_top)
             });
         let carried = carried
             .as_ref()
             .map(|(seen, layout, on_top)| arrangement::Open {
                 console: true,
+                control_center: false,
                 floated: false,
                 on_top: *on_top,
                 seen,
                 layout,
             });
         let open = shown.iter().filter_map(|(key, own)| {
+            let console = self.is_console(*key);
             Some(arrangement::Open {
-                console: self.is_console(*key),
+                console,
+                control_center: console & control_center,
                 floated: self.floats.contains_key(key),
                 on_top: self.on_top.contains(key),
                 seen: self.placed.get(key)?,
@@ -4644,7 +4756,8 @@ impl Windows {
             })
         });
         let mut arrangement = Arrangement::of(carried.into_iter().chain(open));
-        if arrangement.windows.is_empty() {
+        let nothing_shown = arrangement.windows.is_empty() && arrangement.control_center.is_none();
+        if nothing_shown {
             return;
         }
         arrangement.keep_lasting_of(self.kept.of(chain));
@@ -4702,6 +4815,23 @@ impl Windows {
     #[cfg(test)]
     pub(in crate::shell) fn menu_on_top(&self) -> bool {
         self.menu_on_top
+    }
+}
+
+fn app_in_front(cx: &App) {
+    if cfg!(target_os = "macos") {
+        cx.activate(true);
+    }
+}
+
+fn first_place(form: Form, display: Bounds<Pixels>, cx: &App) -> Option<Bounds<Pixels>> {
+    match form {
+        Form::Launcher => None,
+        Form::Desk => Some(display),
+        Form::ControlCenter => {
+            let extent = windows::drawn_whole(windows::CONTROL_CENTER, Some(display), cx);
+            Some(windows::down_the_left(extent, display))
+        }
     }
 }
 

@@ -12,6 +12,16 @@ use gpui_kit::{Bounds, Pixels, Point, Size, point, px, size};
 /// display answers for it to fill.
 pub(in crate::shell) const WINDOW_SIZE: (f32, f32) = (1280., 800.);
 
+pub(in crate::shell) const CONTROL_CENTER: Size<Pixels> = control_center(688.);
+pub(in crate::shell) const CONTROL_CENTER_LEAST: Size<Pixels> = control_center(480.);
+
+const fn control_center(tall: f32) -> Size<Pixels> {
+    Size {
+        width: px(super::layers::NETWORK_RAIL + super::layers::SIDEBAR),
+        height: px(tall),
+    }
+}
+
 /// How far a pop-out steps down and right of the window it left.
 const CASCADE: f32 = 32.;
 
@@ -96,6 +106,17 @@ pub(in crate::shell) fn corner(extent: Size<Pixels>, display: Bounds<Pixels>) ->
     inside(origin, extent, Some(display))
 }
 
+pub(in crate::shell) fn down_the_left(
+    extent: Size<Pixels>,
+    display: Bounds<Pixels>,
+) -> Bounds<Pixels> {
+    let origin = point(
+        display.origin.x + px(FLOAT_INSET),
+        display.origin.y + (display.size.height - extent.height) / 2.,
+    );
+    inside(origin, extent, Some(display))
+}
+
 /// Where the launcher sits when the desk shrinks to it: centred in
 /// `display`, and never past its top-left corner when it doesn't fit.
 pub(in crate::shell) fn centered(extent: Size<Pixels>, display: Bounds<Pixels>) -> Bounds<Pixels> {
@@ -141,6 +162,28 @@ pub(in crate::shell) fn zoom(
     };
     if let Err(error) = set_bounds(window, at, cx) {
         tracing::warn!(target: "ducktape::app", reason = "set_bounds_failed", %error, "a window was not sized to its text");
+    }
+}
+
+pub(in crate::shell) fn control_center_zoomed(
+    window: &mut gpui_kit::Window,
+    by: f32,
+    cx: &mut gpui_kit::App,
+) {
+    let display = window.display(cx).map(|display| display.visible_bounds());
+    let least = drawn_whole(CONTROL_CENTER_LEAST, display, cx);
+    if let Err(error) = set_least(window, least) {
+        tracing::warn!(target: "ducktape::app", reason = "set_least_failed", %error, "the control center kept the least size it had");
+    }
+    let fills_the_screen = window.is_fullscreen() || window.is_maximized();
+    if fills_the_screen {
+        return;
+    }
+    let was = window.bounds();
+    let grown = was.size.map(|side| side * by).max(&least);
+    let extent = display.map_or(grown, |display| grown.min(&display.size));
+    if let Err(error) = set_bounds(window, inside(was.origin, extent, display), cx) {
+        tracing::warn!(target: "ducktape::app", reason = "set_bounds_failed", %error, "the control center was not sized to its text");
     }
 }
 
@@ -337,6 +380,35 @@ pub(in crate::shell) fn set_resizable(
     }
 }
 
+pub(in crate::shell) fn set_least(
+    window: &gpui_kit::Window,
+    least: Size<Pixels>,
+) -> Result<(), String> {
+    use raw_window_handle::HasWindowHandle;
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    use raw_window_handle::RawWindowHandle;
+    let raw = match HasWindowHandle::window_handle(window) {
+        Ok(handle) => handle.as_raw(),
+        #[cfg(test)]
+        Err(raw_window_handle::HandleError::NotSupported) => {
+            let id = window.window_handle().window_id();
+            LEAST.with_borrow_mut(|told| told.push((id, least)));
+            return Ok(());
+        }
+        Err(error) => return Err(format!("no native window: {error}")),
+    };
+    match raw {
+        #[cfg(target_os = "macos")]
+        RawWindowHandle::AppKit(handle) => mac_set_least(handle.ns_view, least),
+        #[cfg(target_os = "linux")]
+        RawWindowHandle::Xcb(handle) => x11_set_least(window, handle.window.get(), least),
+        _ => {
+            let _ = least;
+            Ok(())
+        }
+    }
+}
+
 pub(in crate::shell) fn set_bounds(
     window: &mut gpui_kit::Window,
     bounds: Bounds<Pixels>,
@@ -470,6 +542,12 @@ thread_local! {
 
 #[cfg(test)]
 thread_local! {
+    pub(in crate::shell) static LEAST: std::cell::RefCell<Vec<(gpui_kit::WindowId, gpui_kit::Size<Pixels>)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+#[cfg(test)]
+thread_local! {
     pub(in crate::shell) static RESIZABLE: std::cell::RefCell<Vec<(gpui_kit::WindowId, bool)>> =
         const { std::cell::RefCell::new(Vec::new()) };
 }
@@ -533,6 +611,25 @@ fn mac_set_resizable(
             mask & !NS_WINDOW_STYLE_MASK_RESIZABLE
         };
         let _: () = msg_send![ns_window, setStyleMask: mask];
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn mac_set_least(
+    ns_view: std::ptr::NonNull<std::ffi::c_void>,
+    least: Size<Pixels>,
+) -> Result<(), String> {
+    use objc2::msg_send;
+    use objc2_foundation::NSSize;
+    let ns_window = mac_window(ns_view)?;
+    let least = NSSize::new(
+        f64::from(f32::from(least.width)),
+        f64::from(f32::from(least.height)),
+    );
+    // SAFETY: `ns_window` is the view's own window, not null, and this runs on the main thread.
+    unsafe {
+        let _: () = msg_send![ns_window, setContentMinSize: least];
     }
     Ok(())
 }
@@ -691,6 +788,24 @@ fn x11_set_resizable(window: &gpui_kit::Window, id: u32, resizable: bool) -> Res
         }
     });
     Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn x11_set_least(window: &gpui_kit::Window, id: u32, least: Size<Pixels>) -> Result<(), String> {
+    let least = least.to_device_pixels(window.scale_factor() / window.zoom());
+    let least = Some((least.width.0, least.height.0));
+    let key = window.window_handle().window_id();
+    let fixed = UNFIXED.with_borrow_mut(|unfixed| {
+        let range = unfixed.get_mut(&key);
+        range.map(|(min, _)| *min = least).is_some()
+    });
+    if fixed {
+        return Ok(());
+    }
+    let (xcb, _) = x11_connection(window)?;
+    let hints = x11_hints(&xcb, id)?;
+    let range = (least, hints.max_size);
+    x11_write_hints(&xcb, id, held(hints, range))
 }
 
 #[cfg(target_os = "linux")]

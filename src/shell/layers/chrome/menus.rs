@@ -150,6 +150,7 @@ impl Chrome {
                     .child(
                         div()
                             .flex_1()
+                            .min_w_0()
                             .flex()
                             .flex_col()
                             .gap(px(2.))
@@ -506,6 +507,7 @@ impl Chrome {
                 t.says("Networks", "네트워크"),
                 body,
                 ink,
+                cx,
             );
         }
         let body = self.menu_rows("network-menu", [body], window, cx);

@@ -1425,6 +1425,15 @@ impl<K: Fn(&str) -> bool, S: FnMut(&mut Window, &mut App) -> Vec<AxNode>> Observ
     pub fn read(&mut self, window: &mut Window, cx: &mut App) -> bool {
         let now = window.focused(cx);
         let (nodes, outside, seen) = self.look(window, cx);
+        let is_gone = |composite: &AxNode| !nodes.iter().any(|node| node.id == composite.id);
+        let its_pick_took_it_away = self.probe.as_ref().is_some_and(|probe| {
+            let picks = probe.arrows.composite.role == "RadioGroup";
+            picks && probe.pressed == 1 && is_gone(&probe.arrows.composite)
+        });
+        if its_pick_took_it_away {
+            self.probe = None;
+            return true;
+        }
         if let Some(probe) = self.probe.as_mut().filter(|probe| probe.pressed > 0) {
             let n = probe.pressed;
             [probe.arrows.focused[n], probe.arrows.rows[n]] = spot(&nodes, &probe.arrows.composite);

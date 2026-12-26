@@ -431,22 +431,37 @@ fn chrome_words(layout: crate::backend::Layout, t: Tongue) -> ChromeWords {
         "제목 막대의 +는 같은 프로그램의 창을 하나 더 열고, 화살표는 창을 따로 떼어 내며 \
          (떼어 낸 창의 화살표로 되돌립니다), ×는 창을 닫습니다.",
     );
+    let column = t.says(
+        format!(
+            "Top to bottom: the network's name; Search; Now, what others just did; Desk; then \
+             Workspace, the network's folders and your direct rooms, or Resources, every \
+             program the network runs. Along the foot: {tail} {rail}"
+        ),
+        format!(
+            "위부터: 네트워크 이름; 검색; 다른 사람들이 방금 한 일을 보여 주는 지금; 데스크; 그다음 \
+             작업 공간(네트워크의 폴더와 내 개인 방) 또는 리소스(네트워크가 돌리는 모든 프로그램). \
+             아래쪽: {tail} {rail}"
+        ),
+    );
     match layout {
         Layout::Headless => ChromeWords {
             names_in: None,
-            title: t.says("Each window's top", "각 창의 위쪽"),
+            title: t.says("The control center", "컨트롤 센터"),
             buttons: t.says(
                 "In a title bar, × closes the window.",
                 "제목 막대의 ×는 창을 닫습니다.",
             ),
             line: t.says(
                 format!(
-                    "At the top of each window: the network's name, to switch networks; \
-                     {marks} and your name, for the account menu."
+                    "The control center is one small window with the sidebar, and what you open \
+                     from it comes up in a window of its own. {column} Closed, it comes back \
+                     with Open Ducktape in the tray icon's menu. At the top of every other \
+                     window: the network's name, to switch networks; {marks} and your name."
                 ),
                 format!(
-                    "각 창 위쪽에: 네트워크를 전환하는 네트워크 이름; {marks} \
-                     계정 메뉴를 여는 내 이름."
+                    "컨트롤 센터는 사이드바가 든 작은 창 하나이고, 거기서 연 것은 제 창으로 뜹니다. \
+                     {column} 닫아도 트레이 아이콘 메뉴의 Ducktape 열기로 다시 나옵니다. \
+                     다른 창마다 위쪽에: 네트워크를 전환하는 네트워크 이름; {marks} 내 이름."
                 ),
             ),
         },
@@ -463,17 +478,7 @@ fn chrome_words(layout: crate::backend::Layout, t: Tongue) -> ChromeWords {
             names_in: Some(t.says("the column", "옆 목록")),
             title: t.says("The sidebar", "사이드바"),
             buttons: desk_buttons,
-            line: t.says(
-                format!(
-                    "Top to bottom: the network's name; Search; Desk; then Workspace, \
-                     the network's folders and your direct rooms, or Resources, every \
-                     program the network runs. Along the foot: {tail} {rail}"
-                ),
-                format!(
-                    "위부터: 네트워크 이름; 검색; 데스크; 그다음 작업 공간(네트워크의 폴더와 내 개인 방) \
-                     또는 리소스(네트워크가 돌리는 모든 프로그램). 아래쪽: {tail} {rail}"
-                ),
-            ),
+            line: column,
         },
     }
 }
@@ -485,13 +490,13 @@ mod tests {
     use ducktape_host::locale::Tongue;
 
     #[test]
-    fn only_window_tops_switch_networks_by_name_and_list_no_programs() {
+    fn only_separate_windows_switch_networks_by_name_and_list_their_programs_in_the_column() {
         let headless = chrome_words(Layout::Headless, Tongue::English);
         let menu_bar = chrome_words(Layout::MenuBar, Tongue::English);
         let sidebar = chrome_words(Layout::Sidebar, Tongue::English);
         assert!(headless.line.contains("name, to switch networks"));
-        assert!(!headless.line.contains("Search"));
-        assert!(!headless.line.contains("the programs"));
+        assert!(headless.line.contains(sidebar.line.as_str()));
+        assert!(headless.line.contains("Open Ducktape"));
         assert_eq!(headless.names_in, None);
         assert!(!headless.buttons.contains('+'));
         assert!(menu_bar.buttons.contains("+ opens another window"));

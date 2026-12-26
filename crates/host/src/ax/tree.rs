@@ -307,6 +307,11 @@ pub fn snapshot(
                 && r.x0 < width
                 && r.y0 < height
         });
+        let is_off_the_window = rect.is_some_and(|r| r.y1 <= 0. || r.y0 >= height);
+        let takes_its_buttons = node.role() == Role::RadioGroup && is_off_the_window;
+        if takes_its_buttons {
+            continue;
+        }
         let ancestor = if shown { Some(out.len()) } else { parent };
         push_children(&mut stack, id, &prefix, &scope, &path, ancestor, transform);
         if !shown {

@@ -307,7 +307,7 @@ fn the_first_row_is_you_on_your_network_and_holds_the_account() {
 }
 
 #[test]
-fn headless_offers_open_and_the_open_windows_in_place_of_open_ducktape() {
+fn headless_offers_open_and_the_open_windows_beside_open_ducktape() {
     let session = SessionState {
         network: "dognet".into(),
         ..SessionState::default()
@@ -325,7 +325,7 @@ fn headless_offers_open_and_the_open_windows_in_place_of_open_ducktape() {
         windows: &windows,
         tongue: ducktape_host::locale::Tongue::English,
     });
-    assert!(!labels(&menu.items).contains(&"Open Ducktape"));
+    assert_eq!(row_of(&menu.items, "Open Ducktape").pick, Some(Pick::Open));
     assert_eq!(row_of(&menu.items, "Open…").pick, Some(Pick::Spotlight));
     let Item::Menu(_, open) = picked(&menu.items, "Windows") else {
         panic!("a menu")

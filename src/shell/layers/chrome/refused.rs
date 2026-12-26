@@ -336,7 +336,7 @@ impl Chrome {
     pub(super) fn mark_follows(&mut self, cx: &mut Context<Self>) {
         let frame = self.frame.read(cx).get();
         let (refused, away) = (frame.refused.clone(), frame.away.is_some());
-        let has_rows = frame.layout == Layout::Sidebar;
+        let has_rows = frame.layout != Layout::MenuBar;
         let moves = self.prefs.read(cx).get().motion && !cx.reduce_motion();
         let is_back = std::mem::replace(&mut self.was_away, away) && !away;
         let hops = is_back && moves && self.session.read(cx).get().link == Link::Connected;

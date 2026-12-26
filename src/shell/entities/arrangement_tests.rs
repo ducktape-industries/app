@@ -266,6 +266,7 @@ fn full_size_and_a_float_read_back_as_they_were_kept() {
     ];
     let open = |console, floated, seen, layout| Open {
         console,
+        control_center: false,
         floated,
         on_top: console,
         seen,
@@ -658,8 +659,8 @@ fn came_back(node_first: bool, kept: [(&str, Bounds<Pixels>); 2], cx: &mut TestA
     );
     assert_eq!(
         keys(&after, cx).len(),
-        2,
-        "node first: {node_first}: each kept window came back, and no other"
+        3,
+        "node first: {node_first}: each kept window came back beside the control center"
     );
     for (program, kept) in kept {
         let window = window_of(&after, program, cx);
@@ -691,6 +692,45 @@ fn window_mode_windows_come_back_at_their_sizes_whichever_of_desk_and_node_comes
     let kept = [("files", files), ("calendar", calendar)];
     came_back(true, kept, cx_b);
     came_back(false, kept, cx_c);
+}
+
+const CONTROL_CENTER: &str = "control-center#1c1c1c1c";
+
+#[gpui_kit::test]
+fn the_control_center_and_the_desk_each_come_back_where_they_were(
+    cx_a: &mut TestAppContext,
+    cx_b: &mut TestAppContext,
+) {
+    use crate::backend::Layout::{Headless, MenuBar};
+    let console = |app: &Entities, cx: &TestAppContext| {
+        (app.windows)
+            .read_with(cx, |windows, _| windows.console())
+            .expect("a console")
+    };
+    let lay = |app: &Entities, layout, cx: &mut TestAppContext| {
+        (app.prefs).update(cx, |prefs, cx| prefs.set_layout(layout, cx));
+        cx.run_until_parked();
+    };
+    let before = started(CONTROL_CENTER, MenuBar, true, cx_a);
+    pick(&before, "files", cx_a);
+    let at = console(&before, cx_a);
+    let desk = place(&before, at, size(px(1100.), px(700.)), cx_a);
+    lay(&before, Headless, cx_a);
+    let control_center = place(&before, at, size(px(300.), px(620.)), cx_a);
+    before.windows.update(cx_a, |windows, cx| windows.quit(cx));
+    for key in keys(&before, cx_a) {
+        close(&before, key, cx_a);
+    }
+
+    let after = started(CONTROL_CENTER, Headless, true, cx_b);
+    let at = console(&after, cx_b);
+    assert_eq!(bounds_of(&after, at, cx_b).size, control_center.size);
+    let files = window_of(&after, "files", cx_b);
+    assert_ne!(files, at, "it opened on the control center's desk");
+    assert_eq!(keys(&after, cx_b).len(), 2, "files opened twice");
+    lay(&after, MenuBar, cx_b);
+    assert_eq!(console(&after, cx_b), at, "its desk is another window");
+    assert_eq!(bounds_of(&after, at, cx_b).size, desk.size);
 }
 
 const LAST_SIZE: &str = "last-size#0e0e0e0e";
@@ -1044,14 +1084,18 @@ fn window_mode_windows_wait_for_the_app_to_be_opened_after_a_start_at_login(
         windows.launched(crate::shell::Launch::default(), cx)
     });
     cx_b.run_until_parked();
-    assert_eq!(keys(&after, cx_b).len(), 2, "its windows, and no Spotlight");
+    assert_eq!(
+        keys(&after, cx_b).len(),
+        3,
+        "its windows and the control center, and no Spotlight"
+    );
     window_of(&after, "files", cx_b);
     window_of(&after, "calendar", cx_b);
     assert!(home(&after, cx_b) == after.net, "the one in front stays so");
 
     let (after, _) = started_at_login(headless, cx_c);
     pick(&after, "files", cx_c);
-    assert_eq!(keys(&after, cx_c).len(), 2, "one picked opened twice");
+    assert_eq!(keys(&after, cx_c).len(), 3, "one picked opened twice");
 }
 
 fn asked_for_over_a_locked_seat(

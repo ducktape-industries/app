@@ -1,6 +1,6 @@
-//! The Sidebar layout's column down the console's left, `SIDEBAR` wide or as dragged: the network's name with whether
-//! its node is reached for again, why it refused the app (`refused.rs`), Search, the `sidebar` program's view in its
-//! slot, and a footer. Every one but the slot is a cached part, so the program's view waking draws none of them.
+//! The sidebar's column: down the left of the Sidebar layout's console, and the whole of the control center. The
+//! network's name, why its node refused the app (`refused.rs`), Search, the `sidebar` program's view in its slot, and a
+//! footer: each but the slot a cached part, so the program's view waking draws none of them.
 
 use super::{
     Bar, Chrome, ChromeFrame, HeadDrawn, NETWORK_RAIL, Observed, SIDEBAR_FOOTER_HEIGHT,
@@ -12,6 +12,7 @@ use crate::shell::ink::{Ink, sans, words};
 use crate::shell::{layout, theme};
 use ducktape_host::locale::Words;
 use ducktape_host::motion::loading_circle;
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 const TURNING: f32 = 12.;
@@ -24,6 +25,7 @@ impl Chrome {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let ink = &Ink::of(ducktape_host::theme::chosen(cx), frame.dark);
+        let beside_a_desk = frame.layout == crate::backend::Layout::Sidebar;
         let room = self.refused_room(ink, window, cx);
         let (down, taken) = room
             .as_ref()
@@ -44,8 +46,9 @@ impl Chrome {
             .size_full()
             .flex()
             .flex_col()
-            .border_r_1()
-            .border_color(ink.line)
+            .when(beside_a_desk, |column| {
+                column.border_r_1().border_color(ink.line)
+            })
             .bg(ink.bg)
             .child(AnyView::from(self.head.clone()).cached(row(super::BAR)))
             .child(
@@ -92,7 +95,7 @@ impl Chrome {
                     ),
             )
             .children(room.map(|room| room.card))
-            .child(self.sidebar_grip(cx))
+            .children(beside_a_desk.then(|| self.sidebar_grip(cx)))
             .into_any_element()
     }
 

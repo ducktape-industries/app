@@ -112,9 +112,9 @@ pub(in crate::shell) fn chrome_inset(layout: crate::backend::Layout, sidebar: f3
             alone: false,
         },
         crate::backend::Layout::Headless => Inset {
-            top: BAR,
+            top: 0.,
             left: 0.,
-            menus: BAR,
+            menus: SIDEBAR_FOOTER_HEIGHT,
             alone: false,
         },
         crate::backend::Layout::Sidebar => Inset {
@@ -393,6 +393,11 @@ impl Chrome {
         chrome_inset(bar.layout, sidebar_width_of(bar.sidebar_width, window))
     }
 
+    fn is_the_control_center(&self, cx: &App) -> bool {
+        let layout = self.drawn.read(cx).get().bar.layout;
+        self.kind == crate::shell::WindowKind::Console && layout == crate::backend::Layout::Headless
+    }
+
     fn alone(&self, _: &App) -> bool {
         matches!(self.kind, crate::shell::WindowKind::Dialog(_))
     }
@@ -404,6 +409,7 @@ impl Chrome {
         name: Words,
         body: impl IntoElement,
         ink: &Ink,
+        cx: &mut Context<Self>,
     ) -> AnyElement {
         let reads = div()
             .id(SharedString::from(format!("{id}-body")))
@@ -417,6 +423,7 @@ impl Chrome {
             .debug_selector(move || id.to_owned())
             .control(role, name)
             .track_focus(&self.menu)
+            .capture_key_down(cx.listener(Self::arrows_walk_the_menu))
             .size_full()
             .flex()
             .flex_col()
@@ -430,10 +437,18 @@ impl Chrome {
         matches!(self.kind, crate::shell::WindowKind::View(_))
     }
 
+    fn menus_rise(&self, cx: &App) -> bool {
+        match self.drawn.read(cx).get().bar.layout {
+            crate::backend::Layout::MenuBar => false,
+            crate::backend::Layout::Sidebar => true,
+            crate::backend::Layout::Headless => self.is_the_control_center(cx),
+        }
+    }
+
     fn menu_room(&self, window: &Window, cx: &App) -> f32 {
-        let clear = match self.drawn.read(cx).get().bar.layout {
-            crate::backend::Layout::MenuBar | crate::backend::Layout::Headless => 8.,
-            crate::backend::Layout::Sidebar => 4. + BAR + 4.,
+        let clear = match self.menus_rise(cx) {
+            true => 4. + BAR + 4.,
+            false => 8.,
         };
         f32::from(window.viewport_size().height)
             - self.inset(window, cx).menus
@@ -457,6 +472,31 @@ impl Chrome {
         deferred(placed)
             .with_priority(crate::render::deferred::HOST_BAND + 1)
             .into_any_element()
+    }
+
+    fn arrows_walk_the_menu(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let down = match event.keystroke.key.as_str() {
+            "down" => true,
+            "up" => false,
+            _ => return,
+        };
+        if self.bell_rows_take(event, down, window) {
+            return;
+        }
+        let step = |window: &mut Window, cx: &mut App, down| match down {
+            true => window.focus_next(cx),
+            false => window.focus_prev(cx),
+        };
+        cx.stop_propagation();
+        step(window, cx, down);
+        if !self.menu.contains_focused(window, cx) {
+            step(window, cx, !down);
+        }
     }
 
     #[allow(clippy::too_many_arguments, reason = "one shape, four menus")]
@@ -491,25 +531,7 @@ impl Chrome {
             .absolute()
             .size_0()
             .track_focus(&self.menu)
-            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                let down = match event.keystroke.key.as_str() {
-                    "down" => true,
-                    "up" => false,
-                    _ => return,
-                };
-                if this.bell_rows_take(event, down, window) {
-                    return;
-                }
-                let step = |window: &mut Window, cx: &mut App, down| match down {
-                    true => window.focus_next(cx),
-                    false => window.focus_prev(cx),
-                };
-                cx.stop_propagation();
-                step(window, cx, down);
-                if !this.menu.contains_focused(window, cx) {
-                    step(window, cx, !down);
-                }
-            }))
+            .capture_key_down(cx.listener(Self::arrows_walk_the_menu))
             .key_context(keys::MENU)
             .on_action(cx.listener(|this, _: &keys::MenuTab, window, cx| {
                 window.focus_next(cx);
@@ -519,19 +541,14 @@ impl Chrome {
                 window.focus_prev(cx);
                 this.keys_left(window, cx);
             }));
-        use crate::backend::Layout;
-        let (anchor, corner) = match (self.drawn.read(cx).get().bar.layout, hang) {
+        let (anchor, corner) = match (self.menus_rise(cx), hang) {
             (_, Hang::Beside) => (Anchor::TopLeft, corner.top_0().right(px(-5.))),
-            (Layout::MenuBar | Layout::Headless, Hang::From(Anchor::TopLeft)) => {
+            (false, Hang::From(Anchor::TopLeft)) => {
                 (Anchor::TopLeft, corner.bottom(px(-5.)).left_0())
             }
-            (Layout::MenuBar | Layout::Headless, Hang::From(anchor)) => {
-                (anchor, corner.bottom(px(-5.)).right_0())
-            }
-            (Layout::Sidebar, Hang::From(Anchor::TopLeft)) => {
-                (Anchor::TopLeft, corner.top_0().right(px(-5.)))
-            }
-            (Layout::Sidebar, Hang::From(_)) => (Anchor::BottomLeft, corner.top(px(-5.)).left_0()),
+            (false, Hang::From(anchor)) => (anchor, corner.bottom(px(-5.)).right_0()),
+            (true, Hang::From(Anchor::TopLeft)) => (Anchor::TopLeft, corner.top_0().right(px(-5.))),
+            (true, Hang::From(_)) => (Anchor::BottomLeft, corner.top(px(-5.)).left_0()),
         };
         deferred(
             corner.child(
@@ -580,9 +597,6 @@ impl Chrome {
             Popover::Group(group) => ("group-menu", Words::as_is(group)),
             Popover::NetworkTile(_) => ("network-tile-menu", t.says("Network", "네트워크")),
         };
-        if self.alone(cx) {
-            return self.alone_card(id, Role::Dialog, name, body, ink);
-        }
         let room = self.menu_room(window, cx);
         let body = div()
             .id(SharedString::from(format!("{id}-body")))
@@ -631,18 +645,18 @@ fn row_of(
         sans(400, 14.)
             .id(id)
             .control(Role::MenuItem, name)
-            .h(px(36.))
+            .min_h(px(36.))
             .px(px(16.))
+            .py(px(6.))
             .flex()
             .items_center()
-            .justify_between()
             .cursor_pointer()
             .hover(move |style| style.bg(surface))
             .on_click(move |_, _, cx| {
                 cx.stop_propagation();
                 run(cx)
             })
-            .child(shown),
+            .child(div().min_w_0().child(shown)),
         ink.ink,
     )
 }
@@ -1125,9 +1139,6 @@ impl Render for Chrome {
         }
         let frame = self.frame.read(cx).get().clone();
         match frame.layout {
-            crate::backend::Layout::Headless => {
-                tools.cached(style().size_full()).into_any_element()
-            }
             crate::backend::Layout::MenuBar => div()
                 .size_full()
                 .flex()
@@ -1138,7 +1149,9 @@ impl Render for Chrome {
                         .cached(style().w(px(NETWORK_RAIL)).flex_1().min_h_0()),
                 )
                 .into_any_element(),
-            crate::backend::Layout::Sidebar => self.sidebar(frame, window, cx),
+            crate::backend::Layout::Sidebar | crate::backend::Layout::Headless => {
+                self.sidebar(frame, window, cx)
+            }
         }
     }
 }
@@ -1155,11 +1168,6 @@ impl Chrome {
         let ink = Ink::of(ducktape_host::theme::chosen(cx), bar.dark);
         if self.alone(cx) {
             return match bar.open {
-                Some(Overlay::Menu(Popover::Account)) => self.account_menu(&ink, window, cx),
-                Some(Overlay::Menu(Popover::Notifications)) => match &self.bell_rows {
-                    Some(rows) => self.bell_menu(rows, &ink, window, cx),
-                    None => div().into_any_element(),
-                },
                 Some(Overlay::Network) => self.network_menu(false, &ink, window, cx),
                 _ => div().into_any_element(),
             };
@@ -1168,8 +1176,12 @@ impl Chrome {
             return self.header(bar, &ink, window, cx);
         }
         match bar.layout {
-            crate::backend::Layout::Sidebar => self.sidebar_foot(bar, &ink, window, cx),
-            _ => Fitted::new(cx.weak_entity(), bar).into_any_element(),
+            crate::backend::Layout::Sidebar | crate::backend::Layout::Headless => {
+                self.sidebar_foot(bar, &ink, window, cx)
+            }
+            crate::backend::Layout::MenuBar => {
+                Fitted::new(cx.weak_entity(), bar).into_any_element()
+            }
         }
     }
 
@@ -1298,18 +1310,6 @@ impl Chrome {
             .collect();
         let titlebar = theme::traffic_lights(window);
         let moved = cx.entity().downgrade();
-        let network: Vec<AnyElement> = match bar.layout {
-            crate::backend::Layout::Headless => vec![
-                Self::hung(self.network(bar, narrow, ink, window, cx)),
-                div()
-                    .w(px(1.))
-                    .h(px(16.))
-                    .mx(px(6.))
-                    .bg(ink.line)
-                    .into_any_element(),
-            ],
-            _ => Vec::new(),
-        };
         let away = away_in_words(bar.away == Some(Away::ReachedFor), ink, t);
         let refused = (bar.away == Some(Away::Refused)).then(|| self.refused_in_words(bar, ink, t));
         let search = match (narrow, width < px(crate::ui::layout::MIN_WIDTH)) {
@@ -1378,7 +1378,6 @@ impl Chrome {
             .border_color(ink.line)
             .bg(ink.bg)
             .children(self.menu_backdrop(bar, window, cx))
-            .children(network)
             .child(programs)
             .child(drag_handle("menubar-handle", titlebar).min_w(px(8.)))
             .child(self.search(search, ink, t))

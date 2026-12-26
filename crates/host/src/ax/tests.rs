@@ -595,6 +595,98 @@ fn a_tab_lists_arrows_are_tried_once_the_walk_has_reached_what_they_take_away(
     assert_eq!(broken_by(&reading, "AX-107"), Vec::<String>::new());
 }
 
+struct PickTakesItAway {
+    stop: gpui_kit::FocusHandle,
+    is_gone: bool,
+}
+
+impl gpui_kit::Render for PickTakesItAway {
+    fn render(
+        &mut self,
+        _: &mut gpui_kit::Window,
+        cx: &mut gpui_kit::Context<Self>,
+    ) -> impl gpui_kit::IntoElement {
+        use gpui_kit::{InteractiveElement as _, ParentElement as _, Styled as _};
+        use gpui_kit::{Role, StatefulInteractiveElement as _, div, px};
+        let ink = crate::a11y::ink(cx);
+        let row = |nth: usize| {
+            let id = ["Together", "Apart"][nth];
+            let element = div().id(id).role(Role::RadioButton).aria_label(id);
+            let element = element.aria_toggled((nth == 0).into()).size(px(24.));
+            let stop = (nth == 0).then_some(&self.stop);
+            crate::a11y::roving_item(element.on_click(|_, _, _| {}), stop, ink)
+        };
+        let moved = cx.weak_entity();
+        let group = || {
+            crate::a11y::roving(
+                div()
+                    .id("windows")
+                    .role(Role::RadioGroup)
+                    .aria_label("Windows"),
+                &self.stop,
+                gpui_kit::accesskit::Orientation::Horizontal,
+                [0, 2],
+                move |_, _, cx| {
+                    let _ = moved.update(cx, |this: &mut Self, cx| {
+                        this.is_gone = true;
+                        cx.notify();
+                    });
+                },
+            )
+            .children([0, 1].map(row))
+        };
+        div().children((!self.is_gone).then(group))
+    }
+}
+
+#[gpui_kit::test]
+fn a_radio_group_its_own_pick_takes_from_the_window_is_not_judged(cx: &mut TestAppContext) {
+    let view = |cx: &mut gpui_kit::Context<PickTakesItAway>| PickTakesItAway {
+        stop: cx.focus_handle().tab_stop(true),
+        is_gone: false,
+    };
+    let (nodes, reading) = walked(view, cx);
+    let left = nodes.iter().any(|node| node.name == "Windows");
+    assert!(!left, "no arrow picked in it");
+    assert_eq!(broken_by(&reading, "AX-107"), Vec::<String>::new());
+}
+
+struct ReachesBackIn;
+
+impl gpui_kit::Render for ReachesBackIn {
+    fn render(
+        &mut self,
+        _: &mut gpui_kit::Window,
+        _: &mut gpui_kit::Context<Self>,
+    ) -> impl gpui_kit::IntoElement {
+        use gpui_kit::{InteractiveElement as _, ParentElement as _, Styled as _};
+        use gpui_kit::{Role, StatefulInteractiveElement as _, div, px};
+        let button = div()
+            .id("blue")
+            .role(Role::RadioButton)
+            .aria_label("Blue")
+            .aria_toggled(true.into())
+            .flex_shrink_0()
+            .size(px(32.))
+            .on_click(|_, _, _| {});
+        let group = div()
+            .id("accent")
+            .role(Role::RadioGroup)
+            .aria_label("Accent")
+            .absolute()
+            .top(px(-30.))
+            .h(px(28.));
+        div().size_full().relative().child(group.child(button))
+    }
+}
+
+#[gpui_kit::test]
+fn a_radio_group_scrolled_out_of_the_window_takes_its_buttons_with_it(cx: &mut TestAppContext) {
+    let (nodes, _) = walked(|_| ReachesBackIn, cx);
+    let names: Vec<&str> = nodes.iter().map(|node| node.name.as_str()).collect();
+    assert!(!names.contains(&"Blue"), "{names:?}");
+}
+
 struct FieldBesideItsList {
     field: gpui_kit::FocusHandle,
 }

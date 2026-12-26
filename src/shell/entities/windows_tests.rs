@@ -44,6 +44,16 @@ fn window_count(app: &Entities, cx: &TestAppContext) -> usize {
         .read_with(cx, |windows, _| windows.handles().len())
 }
 
+fn size_of(
+    app: &Entities,
+    key: WindowKey,
+    cx: &mut TestAppContext,
+) -> gpui_kit::Size<gpui_kit::Pixels> {
+    let handle = (app.windows).read_with(cx, |windows, _| windows.handles()[&key]);
+    cx.update(|cx| handle.update(cx, |_, window, _| window.bounds().size))
+        .expect("an open window")
+}
+
 /// The one window that is not the console.
 fn popped(app: &Entities, console: WindowKey, cx: &TestAppContext) -> WindowKey {
     app.windows.read_with(cx, |windows, _| {
@@ -1959,22 +1969,28 @@ fn a_first_launch_ends_its_startup_as_its_console_maps(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
-fn headless_puts_each_program_in_a_window_of_its_own_and_closes_the_empty_console(
+fn headless_puts_each_program_in_a_window_of_its_own_beside_the_control_center(
     cx: &mut TestAppContext,
 ) {
-    let (app, _) = console(cx);
+    let (app, console) = console(cx);
     app.screen
         .update(cx, |screen, cx| screen.set(super::Screen::Desk, cx));
     cx.run_until_parked();
-    app.prefs.update(cx, |prefs, cx| {
-        prefs.set_layout(crate::backend::Layout::Headless, cx)
-    });
-    cx.run_until_parked();
-    let console_left = app.windows.read_with(cx, |windows, _| windows.console());
-    assert_eq!(console_left, None, "the emptied console stayed open");
+    let desk = size_of(&app, console, cx);
+    separate(&app, cx);
+    let control_center = app.windows.read_with(cx, |windows, _| windows.console());
+    assert_eq!(control_center, Some(console), "the console opened anew");
+    assert_eq!(
+        size_of(&app, console, cx),
+        crate::shell::windows::CONTROL_CENTER
+    );
+    let holds_no_program = |cx: &mut TestAppContext| {
+        assert!(programs(&app, console, cx).is_empty());
+    };
+    holds_no_program(cx);
     assert_eq!(
         window_count(&app, cx),
-        1,
+        2,
         "chat left for a window of its own"
     );
     let pick = |program, cx: &mut TestAppContext| {
@@ -1984,28 +2000,134 @@ fn headless_puts_each_program_in_a_window_of_its_own_and_closes_the_empty_consol
         cx.run_until_parked();
     };
     pick("files", cx);
-    assert_eq!(window_count(&app, cx), 2);
+    assert_eq!(window_count(&app, cx), 3);
     pick("files", cx);
     assert_eq!(
         window_count(&app, cx),
-        2,
+        3,
         "a program that has a window comes forward, not a second"
     );
-    assert_eq!(active(&app, cx), Some("files"));
+    holds_no_program(cx);
     app.windows.update(cx, |windows, cx| {
         windows.open_another("files", &windows.home().clone(), None, cx)
     });
     cx.run_until_parked();
-    assert_eq!(window_count(&app, cx), 3, "⌘↵ opened no second files");
+    assert_eq!(window_count(&app, cx), 4, "⌘↵ opened no second files");
     app.windows.update(cx, |windows, cx| windows.help_asked(cx));
     cx.run_until_parked();
-    assert_eq!(window_count(&app, cx), 4, "Help found no window");
+    assert_eq!(window_count(&app, cx), 5, "Help found no window");
+    app.windows
+        .update(cx, |windows, cx| windows.open_memory(cx));
+    cx.run_until_parked();
+    assert_eq!(window_count(&app, cx), 6, "Memory found no window");
+    holds_no_program(cx);
     app.prefs.update(cx, |prefs, cx| {
         prefs.set_layout(crate::backend::Layout::MenuBar, cx)
     });
     cx.run_until_parked();
     let console_back = app.windows.read_with(cx, |windows, _| windows.console());
-    assert!(console_back.is_some(), "leaving headless left no console");
+    assert_eq!(console_back, Some(console), "its desk is another window");
+    assert_eq!(size_of(&app, console, cx), desk, "the desk lost its size");
+}
+
+#[gpui_kit::test]
+fn what_lands_on_the_control_centers_desk_goes_to_a_window_of_its_own(cx: &mut TestAppContext) {
+    let (app, console) = console(cx);
+    ready(&app, cx);
+    separate(&app, cx);
+    let before = window_count(&app, cx);
+    desk_of(&app, console, cx).update(cx, |desk, cx| desk.another("files", cx));
+    cx.run_until_parked();
+    assert!(programs(&app, console, cx).is_empty());
+    assert_eq!(window_count(&app, cx), before + 1);
+}
+
+#[gpui_kit::test]
+fn a_window_refused_beside_the_control_center_goes_with_its_program_and_is_said_once(
+    cx: &mut TestAppContext,
+) {
+    let (app, console) = console(cx);
+    ready(&app, cx);
+    separate(&app, cx);
+    let refused = popped(&app, console, cx);
+    app.windows.update(cx, |windows, cx| {
+        windows.did_not_open(refused, &app.session, &"no display", cx)
+    });
+    cx.run_until_parked();
+    let left: Vec<WindowKey> = (app.windows).read_with(cx, |windows, _| {
+        windows.by_window().keys().copied().collect()
+    });
+    assert_eq!(left, [console], "it was tried again");
+    assert!(programs(&app, console, cx).is_empty());
+}
+
+#[gpui_kit::test]
+fn the_control_center_closed_comes_back_with_open_ducktape_and_moves_no_program(
+    cx: &mut TestAppContext,
+) {
+    let (app, console) = console(cx);
+    ready(&app, cx);
+    separate(&app, cx);
+    let programs = window_count(&app, cx) - 1;
+    cx.update(|cx| super::windows::close(&app.windows, console, cx));
+    cx.run_until_parked();
+    let closed = app.windows.read_with(cx, |windows, _| windows.console());
+    assert_eq!(closed, None);
+    assert_eq!(window_count(&app, cx), programs, "a program's window went");
+    app.windows
+        .update(cx, |windows, cx| windows.raise_console(cx));
+    cx.run_until_parked();
+    let back = (app.windows)
+        .read_with(cx, |windows, _| windows.console())
+        .expect("the control center");
+    assert_eq!(
+        size_of(&app, back, cx),
+        crate::shell::windows::CONTROL_CENTER
+    );
+    assert_eq!(window_count(&app, cx), programs + 1);
+}
+
+#[gpui_kit::test]
+fn the_control_center_is_dragged_no_narrower_than_the_column_and_the_desk_no_narrower_than_itself(
+    cx: &mut TestAppContext,
+) {
+    use crate::shell::windows::{CONTROL_CENTER_LEAST, LEAST, min_size};
+    let (app, console) = console(cx);
+    ready(&app, cx);
+    let least = |cx: &mut TestAppContext| {
+        let id = (app.windows).read_with(cx, |windows, _| windows.handles()[&console].window_id());
+        LEAST.with_borrow(|told| {
+            let last = told.iter().rev().find(|(at, _)| *at == id);
+            last.map(|(_, least)| *least)
+        })
+    };
+    separate(&app, cx);
+    assert_eq!(least(cx), Some(CONTROL_CENTER_LEAST));
+    app.prefs.update(cx, |prefs, cx| {
+        prefs.set_layout(crate::backend::Layout::Sidebar, cx)
+    });
+    cx.run_until_parked();
+    let desk = min_size(&app.net.network, WindowKind::Console);
+    assert_eq!(least(cx), Some(desk));
+}
+
+#[gpui_kit::test]
+fn the_control_center_is_as_large_as_its_text_and_goes_back_with_it(cx: &mut TestAppContext) {
+    use crate::shell::windows::CONTROL_CENTER;
+    use ducktape_host::session::TextSize;
+    let (app, console) = console(cx);
+    ready(&app, cx);
+    separate(&app, cx);
+    for points in [Some(19), None] {
+        let text_size = TextSize::of_points(points);
+        cx.update(|cx| cx.set_global(text_size));
+        cx.run_until_parked();
+        let (is, laid_out) = (size_of(&app, console, cx), CONTROL_CENTER);
+        for (is, laid_out) in [(is.width, laid_out.width), (is.height, laid_out.height)] {
+            let off = f32::from(is) - f32::from(laid_out) * text_size.scale();
+            assert!(off.abs() < 1., "{is:?} for {laid_out:?} at {points:?}");
+        }
+    }
 }
 
 #[gpui_kit::test]
@@ -2024,8 +2146,11 @@ fn headless_brings_up_the_key_step_in_a_console_once_the_seat_locks(cx: &mut Tes
         prefs.set_layout(crate::backend::Layout::Headless, cx)
     });
     cx.run_until_parked();
-    let emptied = app.windows.read_with(cx, |windows, _| windows.console());
-    assert_eq!(emptied, None);
+    let control_center = (app.windows)
+        .read_with(cx, |windows, _| windows.console())
+        .expect("the control center");
+    cx.update(|cx| super::windows::close(&app.windows, control_center, cx));
+    cx.run_until_parked();
     app.account.update(cx, |account, cx| account.lock(cx));
     cx.run_until_parked();
     let console = app.windows.read_with(cx, |windows, _| windows.console());
@@ -2036,7 +2161,7 @@ fn headless_brings_up_the_key_step_in_a_console_once_the_seat_locks(cx: &mut Tes
 fn headless_adding_a_network_shows_its_launcher_in_a_console_and_closing_it_gives_it_back(
     cx: &mut TestAppContext,
 ) {
-    let (app, _) = console(cx);
+    let (app, control_center) = console(cx);
     app.screen
         .update(cx, |screen, cx| screen.set(super::Screen::Desk, cx));
     cx.run_until_parked();
@@ -2044,10 +2169,7 @@ fn headless_adding_a_network_shows_its_launcher_in_a_console_and_closing_it_give
         prefs.set_layout(crate::backend::Layout::Headless, cx)
     });
     cx.run_until_parked();
-    let (emptied, left) = app
-        .windows
-        .read_with(cx, |windows, _| (windows.console(), windows.home().clone()));
-    assert_eq!(emptied, None);
+    let left = (app.windows).read_with(cx, |windows, _| windows.home().clone());
     let add = ducktape_host::session::NetworkAction::Add;
     (app.windows).update(cx, |windows, cx| windows.act(add, &app.session, cx));
     cx.run_until_parked();
@@ -2074,8 +2196,9 @@ fn headless_adding_a_network_shows_its_launcher_in_a_console_and_closing_it_give
     let (console, home) =
         (app.windows).read_with(cx, |windows, _| (windows.console(), windows.home().clone()));
     assert_eq!(
-        console, None,
-        "closing the added console left a console on the desk"
+        console,
+        Some(control_center),
+        "closing the added console took the control center with it"
     );
     assert!(
         home == left,
@@ -2721,11 +2844,11 @@ fn headless_opens_a_views_link_pane_in_a_window_of_its_own(cx: &mut TestAppConte
 }
 
 #[gpui_kit::test]
-fn headless_opens_each_dialog_in_a_window_of_its_own_and_never_the_console(
+fn headless_opens_each_dialog_in_a_window_of_its_own_and_each_menu_in_the_control_center(
     cx: &mut TestAppContext,
 ) {
     use super::{Popover, SettingsPage};
-    let (app, _) = console(cx);
+    let (app, control_center) = console(cx);
     app.account.update(cx, |account, cx| {
         let key: std::sync::Arc<dyn noded_client::Signer> =
             std::sync::Arc::new(ducktape_host::contract::testing::FakeKey([0xab; 32]));
@@ -2756,8 +2879,11 @@ fn headless_opens_each_dialog_in_a_window_of_its_own_and_never_the_console(
             .map(|(_, overlay)| overlay)
             .collect()
     };
-    let console_left =
-        |cx: &TestAppContext| app.windows.read_with(cx, |windows, _| windows.console());
+    let menus = app.windows.read_with(cx, |windows, _| {
+        assert_eq!(windows.console(), Some(control_center));
+        windows.own(control_center).unwrap().overlays.clone()
+    });
+    let menu = |cx: &TestAppContext| menus.read_with(cx, |it, _| *it.get());
     let settings = |cx: &TestAppContext| -> Vec<(WindowKey, Option<Overlay>)> {
         app.windows.read_with(cx, |windows, cx| {
             windows
@@ -2778,17 +2904,14 @@ fn headless_opens_each_dialog_in_a_window_of_its_own_and_never_the_console(
     app.windows.update(cx, |windows, cx| {
         windows.open_settings(Some(SettingsPage::Updates), cx);
         windows.show_account(cx);
-        windows.show_notifications(cx);
     });
     cx.run_until_parked();
-    assert_eq!(console_left(cx), None, "a dialog brought the console back");
-    assert_eq!(
-        shown(cx),
-        [
-            Some(Overlay::Menu(Popover::Account)),
-            Some(Overlay::Menu(Popover::Notifications)),
-        ]
-    );
+    assert_eq!(menu(cx), Some(Overlay::Menu(Popover::Account)));
+    app.windows
+        .update(cx, |windows, cx| windows.show_notifications(cx));
+    cx.run_until_parked();
+    assert_eq!(menu(cx), Some(Overlay::Menu(Popover::Notifications)));
+    assert!(shown(cx).is_empty(), "a menu opened a window of its own");
     let opened = settings(cx);
     assert_eq!(
         opened.iter().map(|(_, page)| *page).collect::<Vec<_>>(),
@@ -2801,23 +2924,15 @@ fn headless_opens_each_dialog_in_a_window_of_its_own_and_never_the_console(
             .read_with(cx, |windows, _| windows.cycled().contains(&window)),
         "the window cycle skips Settings"
     );
-    let bell = dialogs(cx)[1].0;
-    let bell_overlays = app
-        .windows
-        .read_with(cx, |windows, _| windows.own(bell).unwrap().overlays.clone());
-    bell_overlays.update(cx, |it, cx| {
+    menus.update(cx, |it, cx| {
         it.open(Overlay::Settings(SettingsPage::Notifications), cx)
     });
     cx.run_until_parked();
-    assert_eq!(
-        shown(cx),
-        [Some(Overlay::Menu(Popover::Account))],
-        "the bell's window stayed as Settings opened from it"
-    );
+    assert_eq!(menu(cx), None, "Settings opened over the column");
     assert_eq!(
         settings(cx),
         [(window, Some(Overlay::Settings(SettingsPage::Notifications)))],
-        "Settings opened from the bell's window did not move to the Settings window"
+        "Settings opened from the bell did not move to the Settings window"
     );
     let settings_overlays = app.windows.read_with(cx, |windows, _| {
         windows.settings_over(window).unwrap().clone()
@@ -2838,7 +2953,7 @@ fn headless_opens_each_dialog_in_a_window_of_its_own_and_never_the_console(
         [Some(Overlay::Settings(SettingsPage::Notifications))],
         "Settings forgot the page it was left on"
     );
-    assert_eq!(shown(cx), [Some(Overlay::Menu(Popover::Account))]);
+    assert!(shown(cx).is_empty());
     app.windows.update(cx, |windows, cx| {
         windows.show_add_device(&windows.home().clone(), cx)
     });
@@ -2851,7 +2966,7 @@ fn headless_opens_each_dialog_in_a_window_of_its_own_and_never_the_console(
         !shown(cx).contains(&Some(Overlay::Approve)),
         "the approved device's window stayed"
     );
-    assert_eq!(console_left(cx), None, "a dialog brought the console back");
+    assert_eq!(menu(cx), None, "a dialog opened over the column too");
     app.prefs.update(cx, |prefs, cx| {
         prefs.set_layout(crate::backend::Layout::MenuBar, cx)
     });
@@ -3995,7 +4110,7 @@ fn switching_to_separate_windows_keeps_the_settings_surface_until_closed(cx: &mu
     overlays.update(cx, |it, cx| it.close(settings, cx));
     cx.run_until_parked();
     let left = app.windows.read_with(cx, |windows, _| windows.console());
-    assert_eq!(left, None);
+    assert_eq!(left, Some(console), "the control center went with Settings");
 }
 
 #[gpui_kit::test]
@@ -4005,6 +4120,8 @@ fn settings_draws_on_a_program_and_a_bell_without_a_console(cx: &mut TestAppCont
     ready(&app, cx);
     separate(&app, cx);
     let program = popped(&app, console, cx);
+    cx.update(|cx| super::windows::close(&app.windows, console, cx));
+    cx.run_until_parked();
     host_for_test(TestHost::OverCurrent);
     app.windows
         .update(cx, |windows, cx| windows.open_settings(None, cx));
@@ -4029,14 +4146,8 @@ fn settings_draws_on_a_program_and_a_bell_without_a_console(cx: &mut TestAppCont
         .update(cx, |windows, cx| windows.show_notifications(cx));
     cx.run_until_parked();
     let bell = app.windows.read_with(cx, |windows, _| {
-        let menu = Overlay::Menu(super::Popover::Notifications);
-        windows
-            .by_window()
-            .values()
-            .find(|own| own.kind == WindowKind::Dialog(menu))
-            .unwrap()
-            .overlays
-            .clone()
+        let control_center = windows.console().expect("it came back for the bell");
+        windows.own(control_center).unwrap().overlays.clone()
     });
     host_for_test(TestHost::OverCurrent);
     let notifications = Overlay::Settings(super::SettingsPage::Notifications);

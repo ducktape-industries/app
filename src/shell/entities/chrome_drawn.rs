@@ -170,10 +170,7 @@ impl ChromeSources {
         );
         let layout = *reads.read(&self.layout).get();
         let open = *reads.read(&self.overlays).get();
-        let tabbed = match (self.kind, layout) {
-            (_, crate::backend::Layout::Sidebar) => false,
-            (kind, _) => kind == WindowKind::Console,
-        };
+        let tabbed = self.kind == WindowKind::Console && layout == crate::backend::Layout::MenuBar;
         ChromeDrawn {
             bar: Bar {
                 layout,
@@ -215,8 +212,8 @@ impl ChromeSources {
 
     fn refused(&self, reads: &Reads) -> Option<Refused> {
         let layout = *reads.read(&self.layout).get();
-        let sidebar = self.kind == WindowKind::Console && layout == crate::backend::Layout::Sidebar;
-        let refused = sidebar && self.away(reads) == Some(Away::Refused);
+        let column = self.kind == WindowKind::Console && layout != crate::backend::Layout::MenuBar;
+        let refused = column && self.away(reads) == Some(Away::Refused);
         refused.then(|| {
             let session = reads.read(&self.session).get();
             let networks = networks_of(reads.read(&self.known).get(), session);
@@ -296,10 +293,6 @@ impl ChromeSources {
 
     fn networks_drawn(&self, reads: &Reads) -> NetworksDrawn {
         let prefs = reads.read(&self.prefs).get();
-        let railed = match (self.kind, *reads.read(&self.layout).get()) {
-            (_, crate::backend::Layout::Headless) => false,
-            (kind, _) => kind == WindowKind::Console,
-        };
         NetworksDrawn {
             dark: prefs.dark(),
             motion: prefs.motion,
@@ -307,7 +300,7 @@ impl ChromeSources {
                 Some(Overlay::Menu(Popover::NetworkTile(at))) => Some(at),
                 _ => None,
             },
-            tiles: match railed {
+            tiles: match self.kind == WindowKind::Console {
                 true => self.network_tiles(
                     reads.read(&self.known).get(),
                     reads.read(&self.session).get(),

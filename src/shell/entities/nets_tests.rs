@@ -696,7 +696,11 @@ fn in_separate_windows_a_notice_opens_its_program_alone(cx: &mut TestAppContext)
         panic!("it opened in {} windows", shown.len());
     };
     assert!((*on == two.a) & !before.contains(key));
-    assert_eq!(in_front(&two.app, cx).0, None, "a console opened");
+    assert_eq!(
+        in_front(&two.app, cx).0,
+        Some(two.console),
+        "the control center is not the one that stood"
+    );
 }
 
 #[gpui_kit::test]
@@ -1977,15 +1981,39 @@ fn in_separate_windows_a_network_signed_in_behind_leaves_no_desk_window(cx: &mut
 }
 
 #[gpui_kit::test]
-fn separate_windows_leave_no_networks_desk_window(cx: &mut TestAppContext) {
+fn separate_windows_have_one_control_center_for_every_network(cx: &mut TestAppContext) {
     let two = two("nets-settled-each", cx);
     sign_in_done(&two.b, cx);
     let on_a = in_a_console_of_its_own(&two, A, cx);
     in_a_console_of_its_own(&two, B, cx);
     separate_windows(&two, cx);
     let left = keys(&two.app, cx);
-    assert!(!left.contains(&two.console), "the front desk window stayed");
-    assert!(!left.contains(&on_a), "the desk window behind stayed");
+    let front = (two.app.windows).read_with(cx, |windows, _| windows.console());
+    assert_eq!(front, Some(two.console), "the front network's went");
+    assert!(!left.contains(&on_a), "a second control center stayed");
+}
+
+#[gpui_kit::test]
+fn in_separate_windows_the_one_control_center_goes_to_the_network_asked_for(
+    cx: &mut TestAppContext,
+) {
+    let two = two("nets-one-center", cx);
+    sign_in_done(&two.a, cx);
+    sign_in_done(&two.b, cx);
+    separate_windows(&two, cx);
+    let before = keys(&two.app, cx);
+    let on_a = in_a_console_of_its_own(&two, A, cx);
+    assert_eq!(on_a, two.console, "a second control center opened");
+    assert!(net_of(&two.app, on_a, cx) == two.a);
+    assert_eq!(
+        keys(&two.app, cx),
+        before,
+        "a program's window came or went"
+    );
+    (two.app.windows).update(cx, |windows, cx| windows.bring(&two.b, cx));
+    cx.run_until_parked();
+    let still_on_a = net_of(&two.app, on_a, cx) == two.a;
+    assert!(still_on_a, "a program picked on B moved it");
 }
 
 #[gpui_kit::test]
@@ -2097,4 +2125,97 @@ fn each_network_held_hears_the_app_go_behind_and_come_back(cx: &mut TestAppConte
     }
     cx.run_until_parked();
     assert_eq!(asked.map(|asked| asked.get()), [1, 1]);
+}
+
+fn activated(app: &Entities, cx: &TestAppContext) -> Vec<WindowKey> {
+    let told = crate::shell::windows::ACTIVATED.with_borrow_mut(std::mem::take);
+    (app.windows).read_with(cx, |windows, _| {
+        let key_of = |id| {
+            let mut handles = windows.handles().iter();
+            handles.find_map(|(key, handle)| (handle.window_id() == id).then_some(*key))
+        };
+        told.into_iter().filter_map(|(id, _)| key_of(id)).collect()
+    })
+}
+
+#[gpui_kit::test]
+fn in_separate_windows_a_notice_comes_up_in_its_own_window_and_the_control_center_stays(
+    cx: &mut TestAppContext,
+) {
+    let two = noticed("nets-notice-window", cx);
+    sign_in_done(&two.a, cx);
+    separate_windows(&two, cx);
+    for open in [true, false] {
+        if !open {
+            close(&two.app, two.console, cx);
+        }
+        for net in [&two.b, &two.a] {
+            for _ in ["its window opens", "its window stands"] {
+                activated(&two.app, cx);
+                banner(&two.app, &chain_of(net, cx), "default", cx);
+                let (console, _) = in_front(&two.app, cx);
+                assert_eq!(console.is_some(), open, "the control center came or went");
+                let took = activated(&two.app, cx);
+                assert!(
+                    took.iter().all(|key| Some(*key) != console),
+                    "the control center covered the notice's window"
+                );
+                let shown = showing(&two.app, LINKED, cx);
+                assert!(
+                    shown.iter().any(|(_, on, _)| on == net),
+                    "no window shows it"
+                );
+            }
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn in_separate_windows_a_network_noticed_from_a_launcher_leaves_one_control_center(
+    cx: &mut TestAppContext,
+) {
+    let two = noticed("nets-notice-launcher", cx);
+    sign_in_done(&two.a, cx);
+    separate_windows(&two, cx);
+    let launcher = added(&two, cx);
+    banner(&two.app, &chain_of(&two.a, cx), "default", cx);
+    (two.app.windows).update(cx, |windows, cx| windows.raise_console(cx));
+    cx.run_until_parked();
+    let left = keys(&two.app, cx);
+    let (console, on) = in_front(&two.app, cx);
+    assert!(on == two.a, "Open Ducktape showed another network");
+    assert_ne!(console, Some(launcher), "the launcher was taken");
+    assert!(console.is_some_and(|console| left.contains(&console)));
+    let second = console != Some(two.console) && left.contains(&two.console);
+    assert!(!second, "two control centers stand");
+}
+
+#[gpui_kit::test]
+fn add_a_device_closed_on_one_network_is_closed_while_another_has_it_open(cx: &mut TestAppContext) {
+    use super::Overlay;
+    use ducktape_host::session::Approving;
+    let two = two("nets-approve-both", cx);
+    sign_in_done(&two.b, cx);
+    let on_a = in_a_console_of_its_own(&two, A, cx);
+    let overlays = |key: WindowKey, cx: &TestAppContext| {
+        (two.app.windows).read_with(cx, |windows, _| windows.own(key).unwrap().overlays.clone())
+    };
+    for key in [on_a, two.console] {
+        overlays(key, cx).update(cx, |it, cx| it.open(Overlay::Approve, cx));
+    }
+    cx.run_until_parked();
+    (two.a.account).update(cx, |account, cx| {
+        let found = ducktape_host::session::tests::join_request(vec![7; 32]);
+        let mut state = account.get().clone();
+        state.approve = Approving::Sent(found.fingerprint());
+        account.seed(state, None, Some(found), cx);
+    });
+    overlays(on_a, cx).update(cx, |it, cx| it.close(Overlay::Approve, cx));
+    cx.run_until_parked();
+    let left = (two.a.account).read_with(cx, |account, _| account.get().approve.clone());
+    assert_eq!(
+        left,
+        Approving::default(),
+        "its approval outlived the close"
+    );
 }

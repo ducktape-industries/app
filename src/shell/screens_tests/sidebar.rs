@@ -517,3 +517,92 @@ fn the_sidebars_menus_hang_beside_it(cx: &mut TestAppContext) {
         native.simulate_keystrokes("tab shift-tab");
     }
 }
+
+#[gpui_kit::test]
+fn the_control_center_is_the_column_alone_and_every_menu_fits_it(cx: &mut TestAppContext) {
+    let mut seed = seeds::with_another(sidebar(&[], &[]));
+    seed.prefs.layout = Some(crate::backend::Layout::Headless);
+    let (view, mut native) = open(seed, cx);
+    let control_center = crate::shell::windows::CONTROL_CENTER;
+    native.simulate_resize(control_center);
+    let nodes = native.update(drawn);
+    let (wide, tall) = (
+        f32::from(control_center.width),
+        f32::from(control_center.height),
+    );
+    let [_, _, right, _] = bounds(&nodes, "shell:rail-search");
+    assert_eq!(right, wide, "Search reaches the window's edge");
+    for button in ["rail-notifications", "rail-connection", "settings"] {
+        let [_, _, _, bottom] = bounds(&nodes, &format!("shell:{button}"));
+        assert_eq!(bottom, tall, "{button} at the foot");
+    }
+    node(&nodes, &format!("shell:network-rail/{}", seeds::ANOTHER));
+    let drawn_ids = ids(&nodes);
+    for of_a_desk in ["menubar", "sidebar-grip", "seat", "network-switcher"] {
+        let name = format!("shell:{of_a_desk}");
+        assert!(!drawn_ids.contains(&name), "{name} in {drawn_ids:?}");
+    }
+    for (menu, card) in [
+        (Popover::Notifications, "notifications"),
+        (Popover::Node, "node-status"),
+        (Popover::Account, "account-menu"),
+        (Popover::NetworkTile(1), "network-tile-menu"),
+    ] {
+        crate::shell::layers::tests::show(&view, Some(Overlay::Menu(menu)), &mut native);
+        native.update(drawn);
+        let [x0, y0, x1, y1] =
+            crate::shell::layers::tests::edges(&mut native, card).map(|at| at as f32);
+        assert!(
+            x0 >= 0. && y0 >= 0. && x1 <= wide && y1 <= tall,
+            "{card} is cut: {x0},{y0} to {x1},{y1} in {wide} by {tall}"
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn the_control_centers_bell_keeps_its_links_inside_its_card(cx: &mut TestAppContext) {
+    use crate::runtime::notify::{CenterHandle, Permission, Settings};
+    let mut seed = sidebar(&[], &[]);
+    seed.prefs.layout = Some(crate::backend::Layout::Headless);
+    let center = CenterHandle::default();
+    seed.center = center.clone();
+    let silent = Settings {
+        banners: true,
+        in_front: false,
+        views: [(
+            String::new(),
+            [("chat".to_owned(), Permission::Silent)].into(),
+        )]
+        .into(),
+        other_network: Default::default(),
+        unasked: None,
+    };
+    for tag in 0..12 {
+        let notice = view_wire::methods::Notification {
+            title: "Ada mentioned you".into(),
+            body: "@grace look".into(),
+            tag: tag.to_string(),
+            link: "duck://chat/design".into(),
+            ..Default::default()
+        };
+        let now = crate::runtime::notify::wall();
+        center.lock().post("", &silent, "chat", "Chat", notice, now);
+    }
+    let bell = Overlay::Menu(Popover::Notifications);
+    let (view, mut native) = open((seed, bell), cx);
+    native.simulate_resize(crate::shell::windows::CONTROL_CENTER);
+    let app = entities(&view, &mut native);
+    app.notifications.update(&mut native, |it, cx| {
+        it.refresh(cx);
+    });
+    native.update(drawn);
+    let nodes = native.update(drawn);
+    let [_, _, edge, _] = crate::shell::layers::tests::edges(&mut native, "notifications");
+    for link in ["notif-mark-all", "notif-settings"] {
+        let [_, _, right, _] = bounds(&nodes, &format!("shell:{link}"));
+        assert!(
+            right <= edge as f32 - 16.,
+            "{link} ends at {right}, past {edge}"
+        );
+    }
+}

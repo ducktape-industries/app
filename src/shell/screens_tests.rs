@@ -634,15 +634,23 @@ fn an_approved_device_is_waited_for_and_its_code_may_be_typed_again(cx: &mut Tes
 }
 
 #[gpui_kit::test]
-fn the_network_switcher_names_the_network_and_its_menu_marks_the_current_one(
-    cx: &mut TestAppContext,
-) {
+fn a_separate_windows_network_menu_marks_the_current_one(cx: &mut TestAppContext) {
     let mut seed = two_testkits();
     seed.prefs.layout = Some(crate::backend::Layout::Headless);
-    let (_view, mut native) = open((seed, Overlay::Network), cx);
+    let (view, mut native) = open((seed, Overlay::Network), cx);
+    native.run_until_parked();
+    let menu = entities(&view, &mut native)
+        .windows
+        .read_with(&native, |windows, _| {
+            let network = crate::shell::WindowKind::Dialog(Overlay::Network);
+            let open = windows.by_window().iter();
+            let (key, _) = { open }
+                .find(|(_, own)| own.kind == network)
+                .expect("the menu's window");
+            windows.handles()[key]
+        });
+    let mut native = VisualTestContext::from_window(menu, &native);
     let nodes = native.update(draw);
-    let switcher = find(&nodes, "Button", "Network: testkit");
-    assert_eq!(switcher["id"], "shell:network-switcher");
     find(&nodes, "Menu", "Networks");
     find(&nodes, "MenuItemRadio", "testkit#01010101 (current)");
     find(&nodes, "MenuItemRadio", "testkit#02020202");

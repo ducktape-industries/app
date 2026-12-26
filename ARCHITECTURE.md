@@ -348,6 +348,20 @@ desk. Which network is in front, which ones show, and which one is being
 tried for a window are `Windows`' (`src/shell/entities/consoles.rs`) and are
 read there: `Nets` keeps no copy. A network is signed in when its `Screen`
 says so, and a console keeps only the shape its own window was last given.
+
+A console's window has one of three shapes, and `Form` (`consoles.rs`) alone
+says which: the launcher until the network is signed in, then its desk, or,
+in the Headless layout, the control center, the sidebar's column in a small
+window. Crossing from one to another resizes the window in place
+(`Windows::swap_console`). The control center holds no program: whatever lands
+on its desk goes to a window of its own (`Windows::settle_console`), and so
+does a dialog opened over it, while its menus rise from its foot. One serves
+every network, since its tiles switch it
+(`Windows::leave_one_control_center`), and closing it leaves the programs'
+windows as they stand: the status item's Open Ducktape brings it back. Its
+place is kept apart from the desk's (`Arrangement::control_center`), and it
+grows and shrinks with the text size (`control_center_zoomed`, `windows.rs`).
+
 A visit owns the link it was started for, and both end together.
 
 A network asked for by name, from the switcher, Spotlight, a menu or a notice,
@@ -358,8 +372,9 @@ carries. A notice's press carries one only from the button that names it; the
 notice itself follows the person's setting (`Settings::other_network`), read as
 they click. `Center::offers` gives a banner that button for the place the
 setting is not, from the one fact the windows tell it, which network the console
-shows (`Center::console`). In separate windows there is no console to take over,
-so there is no button, and the setting is not listed.
+shows (`Center::console`). In separate windows a notice opens a window of its own
+whatever the setting, and an open control center follows it, so there is no
+button, and the setting is not listed.
 
 What a notice says it came from is decided once, beside the name every list gives
 a network (`names_beside_notices`, `session/networks.rs`): that name, and nothing
@@ -484,7 +499,7 @@ open.json). The first press that opens the app ends it, wherever it is made: a
 later launch, the status item, a link, a notice or, in separate windows, any
 window asked for. Every window of the last run comes back then, with the network
 pressed in front, and a locked seat shows its key step. Spotlight, or Settings
-where the layout has a console, opens alone and leaves the rest waiting. The
+where programs share a desk, opens alone and leaves the rest waiting. The
 status item says meanwhile whether the network in front is reached.
 
 The reader's languages are one global, `ducktape_host::locale::Languages`,

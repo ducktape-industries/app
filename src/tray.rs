@@ -238,15 +238,13 @@ impl Snapshot {
         let mut items = vec![you(seen, &place), Item::Line];
         items.extend(needs_you(seen));
         items.extend(unread(seen));
-        match seen.headless {
-            true => {
-                items.push(Item::Row(row(t.says("Open…", "열기…"), Pick::Spotlight)));
-                items.push(open_windows(seen.windows, t));
-            }
-            false => items.push(Item::Row(Row {
-                key: "o",
-                ..row(t.says("Open Ducktape", "Ducktape 열기"), Pick::Open)
-            })),
+        items.push(Item::Row(Row {
+            key: "o",
+            ..row(t.says("Open Ducktape", "Ducktape 열기"), Pick::Open)
+        }));
+        if seen.headless {
+            items.push(Item::Row(row(t.says("Open…", "열기…"), Pick::Spotlight)));
+            items.push(open_windows(seen.windows, t));
         }
         items.push(do_not_disturb(seen.paused_until, now, t));
         items.push(Item::Line);

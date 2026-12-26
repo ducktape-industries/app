@@ -411,9 +411,6 @@ impl Nets {
         self.open.close_all_but(&shown_chains);
     }
 
-    /// The notification centre hears which network the console shows: a banner of another one has
-    /// a button for the other place it may open in. In separate windows nothing opens in a console,
-    /// and a browser's tab has no other place.
     fn tell_the_center(&self, front: &Net, cx: &App) {
         let windows = (self.windows.as_ref()).and_then(|(windows, _)| windows.upgrade());
         let has_windows = cfg!(not(target_arch = "wasm32"));

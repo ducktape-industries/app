@@ -1,6 +1,6 @@
-//! The windows each network last had, as `windows.json` beside the prefs keeps them: every window's
-//! display, bounds, panes, routes and text size, and each program's last window size. Which
-//! networks a launch opens is `OpenNetworks`'. `Windows` keeps it and takes it up on a desk.
+//! The windows each network last had, as `windows.json` beside the prefs keeps them: each one's display, bounds, panes,
+//! routes and text size, where the control center was, and each program's last window size. `Windows` keeps it and
+//! takes it up on a desk; which networks a launch opens is `OpenNetworks`'.
 use crate::ui::layout::{Content, Frame, Layout, Pane, Split};
 use ducktape_host::session::TextSize;
 use gpui_kit::{
@@ -12,6 +12,8 @@ use std::collections::BTreeMap;
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Arrangement {
     pub(crate) windows: Vec<KeptWindow>,
+    #[serde(default)]
+    pub(crate) control_center: Option<KeptWindow>,
     #[serde(default)]
     pub(crate) sizes: BTreeMap<String, (f32, f32)>,
 }
@@ -86,6 +88,7 @@ pub(crate) struct Placement {
 
 pub(crate) struct Open<'a> {
     pub(crate) console: bool,
+    pub(crate) control_center: bool,
     pub(crate) floated: bool,
     pub(crate) on_top: bool,
     pub(crate) seen: &'a Seen,
@@ -95,23 +98,24 @@ pub(crate) struct Open<'a> {
 impl Arrangement {
     pub(crate) fn of<'a>(open: impl IntoIterator<Item = Open<'a>>) -> Self {
         let mut windows = Vec::new();
+        let mut control_center = None;
         let mut floated = Vec::new();
         for open in open {
             let desk = KeptDesk::of(open.layout);
+            let (state, frame) = kept_bounds(open.seen.bounds);
+            let kept = |desk| KeptWindow {
+                console: open.console,
+                state,
+                frame,
+                display: open.seen.display.clone(),
+                desk,
+                on_top: open.on_top,
+            };
             match (open.console, open.floated) {
+                _ if open.control_center => control_center = Some(kept(KeptDesk::default())),
                 (_, true) => floated.extend(desk.panes),
                 (false, false) if desk.panes.len() != 1 => {}
-                (console, false) => {
-                    let (state, frame) = kept_bounds(open.seen.bounds);
-                    windows.push(KeptWindow {
-                        console,
-                        state,
-                        frame,
-                        display: open.seen.display.clone(),
-                        desk,
-                        on_top: open.on_top,
-                    });
-                }
+                (_, false) => windows.push(kept(desk)),
             }
         }
         if let Some(console) = windows.iter_mut().find(|window| window.console) {
@@ -130,13 +134,19 @@ impl Arrangement {
                 Some((pane.program.clone(), (window.frame.w, window.frame.h)))
             })
             .collect();
-        Self { windows, sizes }
+        Self {
+            windows,
+            control_center,
+            sizes,
+        }
     }
 
     pub(crate) fn keep_lasting_of(&mut self, before: Option<&Self>) {
         let mut sizes = before.map_or_else(BTreeMap::new, |before| before.sizes.clone());
         sizes.append(&mut self.sizes);
         self.sizes = sizes;
+        let kept_before = before.and_then(|before| before.control_center.clone());
+        self.control_center = self.control_center.take().or(kept_before);
     }
 
     /// `word` is what the window held, as [`Content::word`] says it.
@@ -545,6 +555,7 @@ mod tests {
         };
         let open = |layout| Open {
             console: false,
+            control_center: false,
             floated: false,
             on_top: false,
             seen: &seen,
@@ -564,6 +575,29 @@ mod tests {
         );
         let before: Arrangement = serde_json::from_str(r#"{"windows":[]}"#).unwrap();
         assert_eq!(before.last_size("files"), None);
+    }
+
+    #[test]
+    fn the_control_centers_place_outlasts_its_window_and_a_record_from_before_has_none() {
+        let seen = Seen {
+            display: None,
+            bounds: WindowBounds::Windowed(at(10., 20., 272., 688.)),
+        };
+        let open = Arrangement::of([Open {
+            console: true,
+            control_center: true,
+            floated: false,
+            on_top: true,
+            seen: &seen,
+            layout: &Layout::default(),
+        }]);
+        assert!(open.windows.is_empty(), "it was kept as the desk");
+        let mut closed = Arrangement::default();
+        closed.keep_lasting_of(Some(&open));
+        let kept = closed.control_center.expect("its window closed");
+        assert_eq!((kept.bounds(), kept.on_top), (seen.bounds, true));
+        let before: Arrangement = serde_json::from_str(r#"{"windows":[]}"#).unwrap();
+        assert_eq!(before.control_center, None);
     }
 
     #[test]
