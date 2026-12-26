@@ -4,7 +4,7 @@
 use crate::App;
 use gpui_scheduler::Instant;
 use smallvec::SmallVec;
-use std::{cell::Cell, marker::PhantomData, time::Duration};
+use std::{cell::Cell, marker::PhantomData, panic::Location, time::Duration};
 
 thread_local! {
     static ASKS: Cell<&'static str> = const { Cell::new("app") };
@@ -55,8 +55,8 @@ impl AskedBy {
 /// Why a draw was of the whole window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Whole {
-    /// `Window::refresh` asked for it.
-    Refreshed,
+    /// `Window::refresh` or `App::refresh_windows` asked for it, from here.
+    Refreshed(&'static Location<'static>),
     /// The window was not drawn before.
     First,
     /// Other keys than those of the last draw.

@@ -902,6 +902,27 @@ fn a_window_coming_to_the_front_draws_the_views_that_show_it(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
+fn a_window_that_fills_the_screen_draws_the_views_that_show_it(cx: &mut TestAppContext) {
+    let shows = piece(cx, |window, _| {
+        let color = if window.is_fullscreen() {
+            red()
+        } else {
+            blue()
+        };
+        boxed(10., 10.).bg(color)
+    });
+    let plain = piece(cx, |_, _| boxed(10., 10.));
+    let mut native = stacked(&[shows.clone(), plain.clone()], cx);
+    let [showed, _] = renders([&shows, &plain], &native);
+    for (shown, drawn) in [(vec![(0., 1.)], 1), (vec![], 2)] {
+        native.update(|window, _| window.toggle_fullscreen());
+        native.run_until_parked();
+        assert_eq!(tops_and_opacities_painted_in(red(), &mut native), shown);
+        assert_eq!(renders([&shows, &plain], &native), [showed + drawn, 1]);
+    }
+}
+
+#[gpui_kit::test]
 fn a_press_and_its_release_draw_the_view_they_land_in(cx: &mut TestAppContext) {
     let rows = [(); 2].map(|()| {
         piece(cx, |_, _| {

@@ -64,6 +64,7 @@ use std::{
     marker::PhantomData,
     mem,
     ops::Range,
+    panic::Location,
     rc::Rc,
     sync::{
         Arc, Weak,
@@ -2869,7 +2870,7 @@ impl Window {
                             .clone()
                             .retain(|callback| callback(window, cx));
 
-                        window.read_bounds(cx);
+                        window.bounds_changed(cx);
                         window.ask_again();
 
                         SystemWindowTabController::update_last_active(cx, window.handle.id);
@@ -3436,9 +3437,10 @@ impl Window {
     }
 
     /// Mark the window as dirty, scheduling it to be redrawn on the next frame.
+    #[track_caller]
     pub fn refresh(&mut self) {
         if self.invalidator.not_drawing() {
-            self.refreshing = Some(Whole::Refreshed);
+            self.refreshing = Some(Whole::Refreshed(Location::caller()));
             self.invalidator.set_dirty(true);
         }
     }
@@ -3547,7 +3549,9 @@ impl Window {
     ///
     /// On some platforms (namely Windows) this is different than the bounds being the size of the display
     pub fn is_maximized(&self) -> bool {
-        self.platform_window.is_maximized()
+        let maximized = self.platform_window.is_maximized();
+        self.answer(Answer::Maximized(maximized));
+        maximized
     }
 
     /// request a certain window decoration (Wayland)
@@ -3859,19 +3863,13 @@ impl Window {
         })
     }
 
-    /// Notify the window that its bounds have changed.
+    /// Takes the window's size, scale and pointer from the platform, then tells who observes its
+    /// bounds. Only another size or scale has the window drawn anew: in one that moved, or came to the
+    /// front or filled the screen as large as it was, only the views that asked for what changed are.
     ///
-    /// This updates internal state like `viewport_size` and `scale_factor` from
-    /// the platform window, then notifies observers. Normally called automatically
-    /// by the platform's resize callback, but exposed publicly for test infrastructure.
+    /// The platform's callbacks call it; it is public for test infrastructure.
+    #[track_caller]
     pub fn bounds_changed(&mut self, cx: &mut App) {
-        self.refresh();
-        self.read_bounds(cx);
-    }
-
-    /// Takes the window's size, scale and pointer from the platform. One that came to the front as
-    /// large as it was is not drawn whole.
-    fn read_bounds(&mut self, cx: &mut App) {
         let was = (self.scale_factor, self.viewport_size);
         self.scale_factor = self.platform_window.scale_factor() * self.zoom;
         if was.0 != self.scale_factor
@@ -3886,6 +3884,7 @@ impl Window {
         if was != (self.scale_factor, self.viewport_size) {
             self.refresh();
         }
+        self.ask_again_where_otherwise(cx);
 
         self.bounds_observers
             .clone()
@@ -4046,7 +4045,9 @@ impl Window {
 
     /// Returns whether or not the window is currently fullscreen
     pub fn is_fullscreen(&self) -> bool {
-        self.platform_window.is_fullscreen()
+        let fullscreen = self.platform_window.is_fullscreen();
+        self.answer(Answer::Fullscreen(fullscreen));
+        fullscreen
     }
 
     /// Returns whether the window is currently in simple (borderless) fullscreen,
@@ -4058,6 +4059,7 @@ impl Window {
 
     pub(crate) fn appearance_changed(&mut self, cx: &mut App) {
         self.appearance = self.platform_window.appearance();
+        self.ask_again_where_otherwise(cx);
 
         self.appearance_observers
             .clone()
@@ -4181,7 +4183,9 @@ impl Window {
 
     /// Returns whether the title bar window controls need to be rendered by the application (Wayland and X11)
     pub fn window_decorations(&self) -> Decorations {
-        self.platform_window.window_decorations()
+        let decorations = self.platform_window.window_decorations();
+        self.answer(Answer::Decorations(decorations));
+        decorations
     }
 
     /// Returns whether this window is resizable.
@@ -4196,7 +4200,9 @@ impl Window {
 
     /// Returns the controls supported by the platform.
     pub fn window_controls(&self) -> WindowControls {
-        self.platform_window.window_controls()
+        let controls = self.platform_window.window_controls();
+        self.answer(Answer::Controls(controls));
+        controls
     }
 
     /// Updates the window's title at the platform level.

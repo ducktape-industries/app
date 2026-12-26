@@ -64,7 +64,26 @@ fn a_draw_is_for_the_pointer_the_wheel_or_the_program_that_asked(
     display_frames(2, &native);
     let refreshed = drawn_for("app");
     assert!(
-        refreshed.contains(&Some(gpui_kit::Whole::Refreshed)),
+        (refreshed.iter()).any(|whole| matches!(whole, Some(gpui_kit::Whole::Refreshed(_)))),
         "{refreshed:?}"
     );
+}
+
+#[gpui_kit::test]
+fn a_window_told_of_its_bounds_is_drawn_whole_only_at_another_size(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let (_tree, mut native) = seated(page_with_a_button("why"), cx);
+    native.update(|_, cx| listen(cx));
+    let as_large = native.update(|window, _| window.viewport_size());
+
+    native.simulate_resize(as_large);
+    display_frames(2, &native);
+    let drawn = drawn_for("window");
+    assert!(drawn.is_empty(), "{drawn:?}");
+
+    native.simulate_resize(size(as_large.width + px(40.), as_large.height));
+    display_frames(2, &native);
+    let drawn = drawn_for("window");
+    assert!(drawn.iter().any(Option::is_some), "{drawn:?}");
 }

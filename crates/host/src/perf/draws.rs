@@ -3,7 +3,7 @@
 
 use super::{Key, count, json_of, on, record, registry, rows_of, spread};
 use crate::runtime::intern;
-use gpui_kit::{App, DrawTeller, Drew, Showed};
+use gpui_kit::{App, DrawTeller, Drew, Showed, Whole};
 use rt::time::Instant;
 
 pub fn keep(cx: &mut App) {
@@ -40,13 +40,27 @@ fn extent(is_whole: bool) -> &'static str {
     }
 }
 
+fn named(why: Whole) -> String {
+    match why {
+        Whole::Refreshed(_) => "refreshed".to_owned(),
+        why => format!("{why:?}").to_lowercase(),
+    }
+}
+
 fn drew(drew: Drew) {
     let took = drew.took.as_micros() as u64;
     let extent = extent(drew.whole.is_some());
     spread(Key::Shell, intern(&format!("draws.{extent}")), took);
     if let Some(why) = drew.whole {
-        let why = format!("draws.whole.{why:?}").to_lowercase();
-        count(Key::Shell, intern(&why), 1);
+        count(
+            Key::Shell,
+            intern(&format!("draws.whole.{}", named(why))),
+            1,
+        );
+        if let Whole::Refreshed(by) = why {
+            let by = format!("draws.whole.refreshed.{}:{}", by.file(), by.line());
+            count(Key::Shell, intern(&by), 1);
+        }
     }
     for tried in drew.given_up {
         let why = format!("draws.given_up.{:?}", tried.why).to_lowercase();

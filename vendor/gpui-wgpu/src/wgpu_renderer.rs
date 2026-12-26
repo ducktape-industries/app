@@ -1043,11 +1043,14 @@ impl WgpuRenderer {
         }
     }
 
-    pub fn set_subpixel_layout(&mut self, is_bgr: bool) {
+    /// Takes the order the display's subpixels stand in, and answers whether it was another.
+    pub fn set_subpixel_layout(&mut self, is_bgr: bool) -> bool {
+        let was_other = self.is_bgr != is_bgr;
         self.is_bgr = is_bgr;
         if let Some(core) = self.core_mut() {
             core.is_bgr = is_bgr;
         }
+        was_other
     }
 
     pub fn update_transparency(&mut self, transparent: bool) {

@@ -10,9 +10,9 @@ use super::{
     PrepaintStateIndex, Window, a11y::A11yMark, moves::NextMoves,
 };
 use crate::{
-    App, Bounds, ElementId, EntityId, FocusId, GlobalElementId, GroupHitboxes, IsZero, LayoutId,
-    Point, ScaledPixels, ScrollEvent, ScrollTargetId, SharedString, Size, TextStyle, TouchEvent,
-    TransformationMatrix,
+    App, Bounds, Decorations, ElementId, EntityId, FocusId, GlobalElementId, GroupHitboxes, IsZero,
+    LayoutId, Point, ScaledPixels, ScrollEvent, ScrollTargetId, SharedString, Size, TextStyle,
+    TouchEvent, TransformationMatrix, WindowControls,
     key_dispatch::Clip,
     numbered::Number,
     px,
@@ -76,6 +76,10 @@ pub(super) enum Answer {
     Hovered(bool),
     Keyboard(bool),
     Touch(bool),
+    Fullscreen(bool),
+    Maximized(bool),
+    Decorations(Decorations),
+    Controls(WindowControls),
     HoldsPointer(HitboxId),
     /// Whether the pointer is on the hitbox. The hit test of each draw tells who was answered
     /// otherwise by the one before ([`Frame::painted_by`]).
@@ -714,6 +718,16 @@ impl Window {
         }
     }
 
+    /// The platform said how the window is, which may be as it was: it draws only where that has a
+    /// view answered otherwise.
+    pub(super) fn ask_again_where_otherwise(&mut self, cx: &App) {
+        let is_otherwise = (self.rendered_frame.answers.borrow().values().flatten())
+            .any(|answer| !self.still_answers(answer, cx));
+        if is_otherwise {
+            self.ask_again();
+        }
+    }
+
     fn mark_answered_otherwise(&mut self, cx: &App) {
         let answers = std::mem::take(self.rendered_frame.answers.get_mut());
         for (view, answers) in &answers {
@@ -735,6 +749,10 @@ impl Window {
             Answer::Hovered(was) => self.is_window_hovered() == was,
             Answer::Keyboard(was) => self.last_input_was_keyboard() == was,
             Answer::Touch(was) => self.last_input_was_touch() == was,
+            Answer::Fullscreen(was) => self.is_fullscreen() == was,
+            Answer::Maximized(was) => self.is_maximized() == was,
+            Answer::Decorations(was) => self.window_decorations() == was,
+            Answer::Controls(was) => self.window_controls() == was,
             Answer::HoldsPointer(hitbox) => self.captured_hitbox == Some(hitbox),
             Answer::IsOver(_)
             | Answer::DrawnIn(_)

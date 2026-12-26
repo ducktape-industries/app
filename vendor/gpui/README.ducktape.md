@@ -344,12 +344,15 @@ Published sources and the Apache-2.0 license retained.
     tell which lies in front whatever frame each was drawn in.
   - What a view asks the window as it draws is an input to its drawing, as its bounds are: who has the
     keys (`FocusHandle::is_focused`, `contains_focused`, `within_focused`, `Window::focused`), whether
-    the window is in front or under the pointer, and which kind of input came last. Its drawing keeps
-    the answers (`Answer`), and a frame draws again the views that would be answered otherwise. The
-    published crate refreshes the window when any of these moves, so a press in another pane drew every
-    pane twice, and one in another window three times. What moves an answer asks for a frame
-    (`Window::ask_again`) and never refreshes, and a new thing to ask the window that no notify tells
-    of is a new `Answer`.
+    the window is in front or under the pointer, whether it fills the screen, what frame and controls it
+    has, and which kind of input came last. Its drawing keeps the answers (`Answer`), and a frame draws
+    again the views that would be answered otherwise. The published crate refreshes the window when any
+    of these moves, so a press in another pane drew every pane twice, and one in another window three
+    times; and each time the platform tells of the window's bounds (`Window::bounds_changed`), where here
+    only another size or scale does. What moves an answer asks for a frame (`Window::ask_again`) and
+    never refreshes, and a new thing to ask the window that no notify tells of is a new `Answer`. The
+    platform also tells of what is as it was, and then no frame is asked for
+    (`Window::ask_again_where_otherwise`).
   - A press, a release and a tooltip mark the view they are in and refresh nothing. So a handler that
     changes what another view shows notifies that view: no redraw hides one that does not. A drag still
     refreshes, since every place it may be dropped on draws by it.
@@ -432,6 +435,7 @@ Published sources and the Apache-2.0 license retained.
   `the_keys_moving_draw_the_view_they_left_and_the_one_they_reached`,
   `a_view_taken_with_the_one_around_it_draws_as_the_keys_reach_it`,
   `a_window_coming_to_the_front_draws_the_views_that_show_it`,
+  `a_window_that_fills_the_screen_draws_the_views_that_show_it`,
   `a_press_and_its_release_draw_the_view_they_land_in`,
   `a_key_takes_the_hover_from_the_view_under_the_pointer_and_draws_no_other`,
   `a_view_drawn_under_the_pointer_gives_the_hover_up_as_the_pointer_leaves`,
@@ -593,9 +597,10 @@ Published sources and the Apache-2.0 license retained.
     press. Whoever hands these on keeps the whole tree for a reader that comes on later, as
     `crates/a11y-platform` does.
   - `App::tell_of_draws` has the app told of each draw: what it was for, why it was of the whole window if
-    it was (`Whole`, one for each reason above), how many views rendered and the time it took, what was
-    drawn in it and given up, each with why (`GivenUp`), and the time showing it took (`window/asks.rs`). What a draw is for is said by `asking` around the code that
-    marks: gpui says it for an input, for text, for `Window::moves`, for the callbacks of the next frame and
+    it was (`Whole`, one for each reason above; that of a `refresh` names the line that called it), how
+    many views rendered and the time it took, what was drawn in it and given up, each with why
+    (`GivenUp`), and the time showing it took (`window/asks.rs`). What a draw is for is said by `asking`
+    around the code that marks: gpui says it for an input, for text, for `Window::moves`, for the callbacks of the next frame and
     for what the platform tells of the window, and the app for its own. One that wants no draw told
     has no clock read for it. A draw is everything from what was asked until a frame stands ready: a view
     drawn once more before anything is shown is of the same one.
@@ -643,9 +648,11 @@ Published sources and the Apache-2.0 license retained.
   `a_repeat_rests_under_reduce_motion`, `a_repeat_inside_a_repeat_moves_with_both`;
   `crates/host/src/render/tests/inputs.rs`: `a_caret_blinks_and_its_view_renders_nothing`;
   `crates/host/src/render/tests/asks.rs`:
-  `a_draw_is_for_the_pointer_the_wheel_or_the_program_that_asked`;
+  `a_draw_is_for_the_pointer_the_wheel_or_the_program_that_asked`,
+  `a_window_told_of_its_bounds_is_drawn_whole_only_at_another_size`;
   `crates/host/src/render/tests/gpui_reuse.rs`: `a_view_found_wrong_is_drawn_once_more_alone_in_the_same_draw`;
-  `crates/host/src/perf/draws/tests.rs`: `one_that_wants_no_draw_told_is_told_of_none`.
+  `crates/host/src/perf/draws/tests.rs`: `one_that_wants_no_draw_told_is_told_of_none`,
+  `a_draw_of_the_whole_window_that_was_asked_for_names_the_line_that_asked`.
 - **A moving picture shows its frames as a part.** The published animated `img` asks for a frame on
   every frame it draws, so a GIF on screen re-renders its whole view at the display's refresh rate
   whatever its frames' delays, and `RenderImage` holds every frame decoded, so what a picture costs in

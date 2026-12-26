@@ -8,6 +8,7 @@ use std::{
     marker::PhantomData,
     mem,
     ops::{Deref, DerefMut},
+    panic::Location,
     path::{Path, PathBuf},
     rc::{Rc, Weak},
     sync::Arc,
@@ -1565,8 +1566,11 @@ impl App {
 
     /// Schedules all windows in the application to be redrawn. This can be called
     /// multiple times in an update cycle and still result in a single redraw.
+    #[track_caller]
     pub fn refresh_windows(&mut self) {
-        self.pending_effects.push_back(Effect::RefreshWindows);
+        self.pending_effects.push_back(Effect::RefreshWindows {
+            by: Location::caller(),
+        });
     }
 
     /// Returns whether a window's last frame read this entity without drawing it as a view.
@@ -2466,8 +2470,8 @@ impl App {
                         event,
                     } => self.apply_emit_effect(emitter, event_type, &*event),
 
-                    Effect::RefreshWindows => {
-                        self.apply_refresh_effect();
+                    Effect::RefreshWindows { by } => {
+                        self.apply_refresh_effect(by);
                     }
 
                     Effect::NotifyGlobalObservers { global_type } => {
@@ -2596,10 +2600,10 @@ impl App {
             });
     }
 
-    fn apply_refresh_effect(&mut self) {
+    fn apply_refresh_effect(&mut self, by: &'static Location<'static>) {
         for window in self.windows.values_mut() {
             if let Some(window) = window.as_deref_mut() {
-                window.refreshing = Some(Whole::Refreshed);
+                window.refreshing = Some(Whole::Refreshed(by));
                 window.invalidator.set_dirty(true);
             }
         }
@@ -3045,15 +3049,17 @@ impl App {
     }
 
     /// Register key bindings.
+    #[track_caller]
     pub fn bind_keys(&mut self, bindings: impl IntoIterator<Item = KeyBinding>) {
         self.keymap.borrow_mut().add_bindings(bindings);
-        self.pending_effects.push_back(Effect::RefreshWindows);
+        self.refresh_windows();
     }
 
     /// Clear all key bindings in the app.
+    #[track_caller]
     pub fn clear_key_bindings(&mut self) {
         self.keymap.borrow_mut().clear();
-        self.pending_effects.push_back(Effect::RefreshWindows);
+        self.refresh_windows();
     }
 
     /// Get all key bindings in the app.
@@ -3816,7 +3822,9 @@ pub(crate) enum Effect {
         event_type: TypeId,
         event: ArenaBox<dyn Any>,
     },
-    RefreshWindows,
+    RefreshWindows {
+        by: &'static Location<'static>,
+    },
     NotifyGlobalObservers {
         global_type: TypeId,
     },
@@ -3835,7 +3843,7 @@ impl std::fmt::Debug for Effect {
         match self {
             Effect::Notify { emitter } => write!(f, "Notify({})", emitter),
             Effect::Emit { emitter, .. } => write!(f, "Emit({:?})", emitter),
-            Effect::RefreshWindows => write!(f, "RefreshWindows"),
+            Effect::RefreshWindows { by } => write!(f, "RefreshWindows({by})"),
             Effect::NotifyGlobalObservers { global_type } => {
                 write!(f, "NotifyGlobalObservers({:?})", global_type)
             }

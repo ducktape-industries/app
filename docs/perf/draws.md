@@ -14,6 +14,7 @@ of the main thread's clock.
 | `draw.<what>.part`, `draw.<what>.whole` | spread | the same draws, by what they were for |
 | `draw.<what>.views` | samples | how many views rendered in such a draw |
 | `draws.whole.<why>` | counter | why the whole window was drawn (`Whole` in `asks.rs`) |
+| `draws.whole.refreshed.<file>:<line>` | counter | those of them that `Window::refresh` or `App::refresh_windows` asked for, by the line that called it last before the draw |
 | `draws.given_up.<why>` | spread | what was drawn within a draw and given up, a part or the window, by why (`GaveUp` in `asks.rs`): the draw holds this time too |
 | `draws.given_up.<why>.views` | samples | how many views rendered in what was given up |
 | `shows.part`, `shows.whole` | spread | handing what was drawn to the graphics chip: the boxes that changed, or the window |

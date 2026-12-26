@@ -661,16 +661,15 @@ impl WaylandWindowState {
             || self.background_appearance != WindowBackgroundAppearance::Opaque
     }
 
-    fn update_subpixel_layout(&mut self) {
+    /// Whether letters are drawn otherwise on the display the window is on now.
+    fn update_subpixel_layout(&mut self) -> bool {
         use wayland_client::protocol::wl_output::Subpixel;
         let is_bgr = self
             .display
             .as_ref()
             .and_then(|(_, output)| output.subpixel)
             .is_some_and(|s| s == Subpixel::HorizontalBgr);
-        if let Some(renderer) = &mut self.renderer {
-            renderer.set_subpixel_layout(is_bgr);
-        }
+        (self.renderer.as_mut()).is_some_and(|renderer| renderer.set_subpixel_layout(is_bgr))
     }
 
     pub fn primary_output_scale(&mut self) -> i32 {
@@ -1073,9 +1072,19 @@ impl WaylandWindowStatePtr {
         }
     }
 
+    /// Has every view drawn anew at the next frame. It is for what the platform draws by alone: what
+    /// a view goes by, the window hears through its callbacks.
     fn request_redraw(&self) {
         self.state.borrow_mut().redraw_requested = true;
         self.schedule_frame();
+    }
+
+    /// Has the compositor take what was last said of the surface, which shows what it showed. A
+    /// configure is answered so where no draw is owed, and one comes each time the window gets the
+    /// keys or loses them. Where one is owed, what was said may be of its buffer alone, as another
+    /// size or scale is, and goes with it.
+    fn commit(&self) {
+        self.state.borrow().surface.commit();
     }
 
     fn update_ime_enabled(&self) {
@@ -1108,7 +1117,9 @@ impl WaylandWindowStatePtr {
         if let xdg_surface::Event::Configure { serial } = event {
             {
                 let mut state = self.state.borrow_mut();
-                if let Some(window_controls) = state.in_progress_window_controls.take() {
+                if let Some(window_controls) = state.in_progress_window_controls.take()
+                    && state.window_controls != window_controls
+                {
                     state.window_controls = window_controls;
 
                     drop(state);
@@ -1124,7 +1135,9 @@ impl WaylandWindowStatePtr {
                 if let Some(mut configure) = state.in_progress_configure.take() {
                     let got_unmaximized = state.maximized && !configure.maximized;
                     let fullscreen_changed = state.fullscreen != configure.fullscreen;
-                    let mode_changed = fullscreen_changed || state.maximized != configure.maximized;
+                    let mode_changed = fullscreen_changed
+                        || state.maximized != configure.maximized
+                        || state.tiling != configure.tiling;
                     state.fullscreen = configure.fullscreen;
                     state.maximized = configure.maximized;
                     state.tiling = configure.tiling;
@@ -1134,25 +1147,23 @@ impl WaylandWindowStatePtr {
                     let throttled = configure.resizing && state.resize_throttle;
                     if throttled {
                         state.surface_state.ack_configure(serial);
-                    } else {
-                        if configure.resizing {
-                            state.resize_throttle = true;
-                        }
-                        if !configure.fullscreen && !configure.maximized {
-                            configure.size = if got_unmaximized {
-                                Some(state.window_bounds.size)
-                            } else {
-                                compute_outer_size(state.inset(), configure.size, state.tiling)
+                    } else if !configure.fullscreen && !configure.maximized {
+                        configure.size = if got_unmaximized {
+                            Some(state.window_bounds.size)
+                        } else {
+                            compute_outer_size(state.inset(), configure.size, state.tiling)
+                        };
+                        if let Some(size) = configure.size {
+                            state.window_bounds = Bounds {
+                                origin: Point::default(),
+                                size,
                             };
-                            if let Some(size) = configure.size {
-                                state.window_bounds = Bounds {
-                                    origin: Point::default(),
-                                    size,
-                                };
-                            }
                         }
                     }
-                    let resized = configure.size.is_some_and(|size| size != state.bounds.size);
+                    let resized =
+                        !throttled && configure.size.is_some_and(|size| size != state.bounds.size);
+                    // The frame that shows the size ends it, and one that is no other draws none.
+                    state.resize_throttle |= configure.resizing && resized;
                     drop(state);
                     if visibility_changed {
                         self.report_visibility(configure.visibility);
@@ -1163,9 +1174,6 @@ impl WaylandWindowStatePtr {
                     if fullscreen_changed {
                         self.notify_resize();
                     }
-                    if throttled {
-                        return;
-                    }
                     // Same-size mode changes skip the resize callback, so report them as a move.
                     if mode_changed && !resized && !fullscreen_changed {
                         let callback = self.callbacks.borrow_mut().moved.take();
@@ -1173,6 +1181,9 @@ impl WaylandWindowStatePtr {
                             fun();
                             self.callbacks.borrow_mut().moved = Some(fun);
                         }
+                    }
+                    if throttled {
+                        return;
                     }
                 }
             }
@@ -1195,11 +1206,14 @@ impl WaylandWindowStatePtr {
             );
 
             let initial_configure = self.frame_loop.get() == FrameLoop::Unconfigured;
+            let is_draw_owed = state.redraw_requested;
             update_window(state);
             if initial_configure {
                 self.frame(None, FrameRequestSource::NativeCallback);
+            } else if is_draw_owed {
+                self.schedule_frame();
             } else {
-                self.request_redraw();
+                self.commit();
             }
         }
     }
@@ -1241,7 +1255,6 @@ impl WaylandWindowStatePtr {
     pub fn handle_fractional_scale_event(&self, event: wp_fractional_scale_v1::Event) {
         if let wp_fractional_scale_v1::Event::PreferredScale { scale } = event {
             self.rescale(scale as f32 / 120.0);
-            self.request_redraw();
         }
     }
 
@@ -1449,7 +1462,7 @@ impl WaylandWindowStatePtr {
                 let scale = state.primary_output_scale();
                 let display_changed =
                     state.display.as_ref().map(|(id, _)| id) != previous_display.as_ref();
-                state.update_subpixel_layout();
+                let is_drawn_anew = state.update_subpixel_layout();
 
                 // We use `PreferredBufferScale` instead to set the scale if it's available
                 if state.surface.version() < wl_surface::EVT_PREFERRED_BUFFER_SCALE_SINCE {
@@ -1462,7 +1475,9 @@ impl WaylandWindowStatePtr {
                 if display_changed {
                     self.report_display_changed();
                 }
-                self.request_redraw();
+                if is_drawn_anew {
+                    self.request_redraw();
+                }
             }
             wl_surface::Event::Leave { output } => {
                 state.outputs.remove(&output.id());
@@ -1471,7 +1486,7 @@ impl WaylandWindowStatePtr {
                 let scale = state.primary_output_scale();
                 let display_changed =
                     state.display.as_ref().map(|(id, _)| id) != previous_display.as_ref();
-                state.update_subpixel_layout();
+                let is_drawn_anew = state.update_subpixel_layout();
 
                 // We use `PreferredBufferScale` instead to set the scale if it's available
                 if state.surface.version() < wl_surface::EVT_PREFERRED_BUFFER_SCALE_SINCE {
@@ -1484,7 +1499,9 @@ impl WaylandWindowStatePtr {
                 if display_changed {
                     self.report_display_changed();
                 }
-                self.request_redraw();
+                if is_drawn_anew {
+                    self.request_redraw();
+                }
             }
             wl_surface::Event::PreferredBufferScale { factor } => {
                 // We use `WpFractionalScale` instead to set the scale if it's available
@@ -1492,7 +1509,6 @@ impl WaylandWindowStatePtr {
                     state.surface.set_buffer_scale(factor);
                     drop(state);
                     self.rescale(factor as f32);
-                    self.request_redraw();
                 }
             }
             _ => {}
@@ -1537,6 +1553,7 @@ impl WaylandWindowStatePtr {
         bounds
     }
 
+    /// Takes another size or scale, which the surface is told of with the buffer drawn at it.
     pub fn set_size_and_scale(&self, size: Option<Size<Pixels>>, scale: Option<f32>) {
         let (size, scale) = {
             let mut state = self.state.borrow_mut();
@@ -1551,6 +1568,7 @@ impl WaylandWindowStatePtr {
             if let Some(scale) = scale {
                 state.scale = scale;
             }
+            state.redraw_requested = true;
             let device_bounds = state.bounds.to_device_pixels(state.scale);
             if let Some(renderer) = &mut state.renderer {
                 renderer.update_drawable_size(device_bounds.size);

@@ -66,3 +66,8 @@ Published sources and the Apache-2.0 license retained.
   Files: `src/wgpu_renderer.rs`.
   Tests: `crates/host/src/render/tests/picture_pixels.rs`:
   `a_window_of_which_parts_are_drawn_is_as_one_drawn_whole`, through the headless renderer.
+- **The renderer says whether the order of subpixels is another.** `WgpuRenderer::set_subpixel_layout` answers
+  it, so a window has itself drawn anew only then (`vendor/gpui-linux` README, A window told again of what it
+  knows stands as drawn).
+  Files: `src/wgpu_renderer.rs`.
+  Tests: none, the renderer is made on a graphics device.

@@ -3,7 +3,7 @@ use crate::perf::{on_for_test, snapshot};
 use gpui_kit::{
     GaveUp, GivenUp, Styled as _, TestAppContext, VisualTestContext, Whole, div, px, size,
 };
-use std::time::Duration;
+use std::{panic::Location, time::Duration};
 
 struct Bare;
 
@@ -52,6 +52,18 @@ fn a_draw_is_counted_by_what_it_was_for_and_its_percentiles_are_of_all_of_them()
 
     let kept = so_far().expect("the counters are on");
     assert_eq!(kept[format!("draw.{WHAT}.part")], *part);
+}
+
+#[test]
+fn a_draw_of_the_whole_window_that_was_asked_for_names_the_line_that_asked() {
+    let _on = on_for_test();
+    let by = Location::caller();
+    draw("refreshed-test", Some(Whole::Refreshed(by)), 200);
+
+    let shell = &snapshot(false)["shell"];
+    let named = format!("draws.whole.refreshed.{}:{}", by.file(), by.line());
+    assert_eq!(shell["draws.whole.refreshed"], 1);
+    assert_eq!(shell[named], 1);
 }
 
 #[test]

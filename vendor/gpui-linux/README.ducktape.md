@@ -70,6 +70,18 @@ Published sources and the Apache-2.0 license retained.
   On Wayland it asks for the next frame callback as `draw` does.
   Files: `src/linux/wayland/window.rs`, `src/linux/x11/window.rs`.
   Tests: none, it needs a screen.
+- **A window told again of what it knows stands as drawn (Wayland).** A compositor sends a configure for more
+  than a new size: Hyprland does each time a window comes to the front or leaves it, and wants only a commit
+  after the `ack_configure`. The published crate has the whole window drawn anew for each, and for a scale it
+  had, a display it enters or leaves, and the order of subpixels it had. Here only what became other owes a
+  draw (`redraw_requested`): a size or scale (`set_size_and_scale`), and the order of subpixels. A configure is
+  answered with that draw's commit where one is owed, so no size or scale is shown with the buffer drawn at the
+  one before, and else with a commit of its own (`WaylandWindowStatePtr::commit`). A window filled, restored or
+  tiled at the same size hears of it as of a move, and one that got other controls as of another appearance, on
+  which gpui draws the views that asked for it (`Answer`, `vendor/gpui` README, A view that draws again keeps
+  the cached views in it that did not change).
+  Files: `src/linux/wayland/window.rs`.
+  Tests: none, it needs a Wayland compositor.
 - **The desktop's wish for less motion or more contrast is heard.** Both come from the settings portal, as it
   stands and each time it changes: `reduced-motion` and `contrast` of `org.freedesktop.appearance`. A portal
   from before `reduced-motion` still hands on GNOME's Animation Effects switch, which stands in for it.
