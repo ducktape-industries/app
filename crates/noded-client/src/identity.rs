@@ -337,16 +337,12 @@ pub async fn by_invite_alone(
     network: &str,
     signer: &dyn Signer,
 ) -> Result<bool, Phrase> {
-    use abi::carrier::valset::{Answer, Read};
+    use abi::carrier::{self, valset};
     use abi::kernel::validators::QueryPolicy;
+    let read = abi::encode(&carrier::Read::Valset(valset::Read::QueryPolicy));
+    let (layer, on) = (Layer::Confirmed, network.as_bytes());
     let asked = client
-        .role_query(
-            Layer::Confirmed,
-            signer,
-            network.as_bytes(),
-            abi::role::VALIDATORS,
-            abi::encode(&Read::QueryPolicy),
-        )
+        .query(layer, signer, on, carrier::PROGRAM, read)
         .await;
     let reply = match asked {
         Err(Asked::Node(Error::Refused(refusal))) if refusal.reason == abi::reason::UNSUPPORTED => {
@@ -355,7 +351,9 @@ pub async fn by_invite_alone(
         reply => reply.map_err(Asked::said)?,
     };
     match abi::decode(&reply).map_err(|refusal| words::unread(&refusal.sentence))? {
-        Answer::QueryPolicy(policy) => Ok(policy == QueryPolicy::Closed),
+        carrier::Answer::Valset(valset::Answer::QueryPolicy(policy)) => {
+            Ok(policy == QueryPolicy::Closed)
+        }
         _ => Err(words::misanswered("valset", network)),
     }
 }
@@ -653,14 +651,18 @@ mod tests {
         binds: &'static str,
         serves: &'static str,
     ) -> (Client, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
-        node_whose_identity(binds, serves, |_| Ok(Reply::Generation(3))).await
+        node_serving(binds, serves, |_: Query| Ok(Reply::Generation(3))).await
     }
 
-    async fn node_whose_identity(
+    async fn node_serving<Q, R>(
         binds: &'static str,
         serves: &'static str,
-        answers: impl Fn(Query) -> Result<Reply, abi::Refusal> + Send + 'static,
-    ) -> (Client, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+        answers: impl Fn(Q) -> Result<R, abi::Refusal> + Send + 'static,
+    ) -> (Client, std::sync::Arc<std::sync::Mutex<Vec<String>>>)
+    where
+        Q: borsh::BorshDeserialize + 'static,
+        R: borsh::BorshSerialize + 'static,
+    {
         use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _};
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
@@ -791,7 +793,7 @@ mod tests {
             Query::Get { number: 9 } => Ok(Reply::Account(Some(account(9, vec![vec![9]])))),
             query => panic!("{query:?}"),
         };
-        let (client, _) = node_whose_identity(identity::PROGRAM, identity::PROGRAM, answers).await;
+        let (client, _) = node_serving(identity::PROGRAM, identity::PROGRAM, answers).await;
         let holds =
             async |key, last| holds(&client, "testkit", vec![key], last, &FixedSigner).await;
         assert_eq!(holds(9, Some(4)).await, Ok(Holds::Account(9, shown)));
@@ -807,29 +809,22 @@ mod tests {
 
     #[tokio::test]
     async fn an_account_takes_an_invite_where_the_validators_let_its_own_people_alone_read() {
+        use abi::carrier::{self, valset};
         use abi::kernel::validators::QueryPolicy;
-        let told = async |status, body: Vec<u8>| {
-            let client = node_answering_with_status_and_content_type(status, BYTES, body).await;
-            client.heard_roles(&abi::Roles::from_iter([(abi::role::VALIDATORS, "valset")]));
+        let told = async |said: Result<QueryPolicy, &'static str>| {
+            let answers = move |read: carrier::Read| {
+                assert_eq!(read, carrier::Read::Valset(valset::Read::QueryPolicy));
+                said.map(|policy| carrier::Answer::Valset(valset::Answer::QueryPolicy(policy)))
+                    .map_err(|reason| abi::Refusal::new(reason, "no such read"))
+            };
+            let (client, _) = node_serving(identity::PROGRAM, carrier::PROGRAM, answers).await;
             by_invite_alone(&client, "testkit", &FixedSigner).await
         };
-        let answers = |policy| {
-            let answer = abi::carrier::valset::Answer::QueryPolicy(policy);
-            abi::encode(&abi::encode(&answer))
-        };
-        assert_eq!(told("200 OK", answers(QueryPolicy::Closed)).await, Ok(true));
-        assert_eq!(
-            told("200 OK", answers(QueryPolicy::Signed)).await,
-            Ok(false)
-        );
-        let refused = |reason| abi::encode(&abi::Refusal::new(reason, "no such query"));
-        let keeps_none = told("400 Bad Request", refused(abi::reason::UNSUPPORTED)).await;
-        assert_eq!(keeps_none, Ok(false));
-        assert!(
-            told("400 Bad Request", refused(abi::reason::PROTOCOL))
-                .await
-                .is_err()
-        );
+        assert_eq!(told(Ok(QueryPolicy::Closed)).await, Ok(true));
+        assert_eq!(told(Ok(QueryPolicy::Signed)).await, Ok(false));
+        assert_eq!(told(Ok(QueryPolicy::Open)).await, Ok(false));
+        assert_eq!(told(Err(abi::reason::UNSUPPORTED)).await, Ok(false));
+        assert!(told(Err(abi::reason::PROTOCOL)).await.is_err());
     }
 
     #[tokio::test]
