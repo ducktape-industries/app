@@ -440,8 +440,8 @@ crosses. The window's hand (`crates/host/src/render/pointer/carry.rs`) lifts it,
 `Layout::offer` says where it may land, `CarriedLayer`
 (`src/shell/layers/carried.rs`) draws that from the moment it is lifted, and
 letting it go opens it there (`Layout::open_at`). The place shown is the place it
-takes, whatever is open already: a pane of it in sight stays and a second opens, and
-one that lay under another is brought out. No view learns that a desk
+takes, drawn a little within its edges, whatever is open already: a pane of it in sight
+stays and a second opens, and one that lay under another is brought out. No view learns that a desk
 is shared and the app never learns which program a row is of, so a program
 written later is carried with nothing added here. Only a window that takes what is carried
 has a hand: a phone, a pop-out and a window of its own have none.

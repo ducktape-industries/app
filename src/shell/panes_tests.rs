@@ -1543,6 +1543,18 @@ fn let_go(native: &mut VisualTestContext, at: (f32, f32)) {
     settle(native);
 }
 
+/// That `place` was shown as far in from each edge of the room `taken` since, and never at one.
+fn assert_stood_within(place: [i64; 4], taken: [i64; 4]) {
+    let [left, top, right, bottom] = std::array::from_fn(|edge| match edge < 2 {
+        true => place[edge] - taken[edge],
+        false => taken[edge] - place[edge],
+    });
+    assert!(
+        left > 0 && [top, right, bottom] == [left; 3],
+        "{place:?} was shown for {taken:?}"
+    );
+}
+
 /// The place shown for what is carried, once it stands still.
 fn place(native: &mut VisualTestContext) -> Option<[i64; 4]> {
     ducktape_host::frames::deliver(native, std::time::Duration::from_secs(1));
@@ -1558,6 +1570,46 @@ fn programs(native: &mut VisualTestContext, view: &Entity<WindowRoot>) -> Vec<&'
             .map(|index| layout.panes[index].content.word())
             .collect()
     })
+}
+
+/// On each side of a window, over its middle and on an empty desk, the place is shown a little in from
+/// every edge of the room it stands for, and what is let go there takes that room whole.
+#[gpui_kit::test]
+fn the_place_shown_stands_in_from_the_edges_of_the_room_taken(cx: &mut TestAppContext) {
+    const CARRIED: &str = "tests/carried-all-round";
+    const STAYS: &str = "tests/stays-all-round";
+    let (app, _, view, mut native) = console_listing(&[STAYS, CARRIED], cx);
+    draw_as(&app, DrawnLayout::Bar, &mut native);
+    settle(&mut native);
+    let slug = crate::runtime::slug(CARRIED);
+    let [x0, y0, x1, y1] = bounds(&mut native, &format!("rail/{slug}"));
+    let tab = ((x0 + x1) as f32 / 2., (y0 + y1) as f32 / 2.);
+    let opened_as_shown = |to: (f32, f32), index: usize, native: &mut VisualTestContext| {
+        carried(native, tab, to);
+        let shown = place(native).expect("a place is shown for it");
+        let_go(native, to);
+        let taken = pane_box(native, index);
+        assert_stood_within(shown, taken);
+        pane(&view, PaneMessage::Close(index), native);
+        settle(native);
+        taken
+    };
+    let middle = (layers::tests::WINDOW.0 / 2., layers::tests::WINDOW.1 / 2.);
+    let desk = opened_as_shown(middle, 0, &mut native);
+    pane(&view, PaneMessage::Select(STAYS), &mut native);
+    settle(&mut native);
+    assert_eq!(pane_box(&mut native, 0), desk);
+    assert_eq!(opened_as_shown(middle, 1, &mut native), desk);
+    let [x0, y0, x1, y1] = desk.map(|edge| edge as f32);
+    let sides = [
+        (x0 + 20., middle.1),
+        (middle.0, y0 + 20.),
+        (x1 - 20., middle.1),
+        (middle.0, y1 - 20.),
+    ];
+    for side in sides {
+        assert_ne!(opened_as_shown(side, 1, &mut native), desk, "{side:?}");
+    }
 }
 
 /// A program's name taken from the bar shows where it would open from the moment it is taken, stands
@@ -1585,7 +1637,7 @@ fn a_name_carried_from_the_bar_opens_where_it_is_let_go(cx: &mut TestAppContext)
     let shown = place(&mut native).unwrap();
     let_go(&mut native, right);
     assert_eq!(programs(&mut native, &view), ["tests/stays", CARRIED]);
-    assert_eq!(pane_box(&mut native, 1), shown, "where it was shown");
+    assert_stood_within(shown, pane_box(&mut native, 1));
     assert_eq!(place(&mut native), None);
 }
 
@@ -1640,11 +1692,7 @@ fn a_row_and_a_link_carried_out_of_a_view_open_where_they_are_let_go(cx: &mut Te
         carried(&mut native, from, to);
         let shown = place(&mut native).expect("a place is shown for it");
         let_go(&mut native, to);
-        assert_eq!(
-            pane_box(&mut native, opened + 1),
-            shown,
-            "where it was shown"
-        );
+        assert_stood_within(shown, pane_box(&mut native, opened + 1));
     }
     let opened_for = native.update(|_, cx| {
         let layout = view.read(cx).layout(cx);

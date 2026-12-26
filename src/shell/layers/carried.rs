@@ -2,7 +2,7 @@
 //! pointer, and over the desk the place it would open in. From the moment it is picked up that
 //! place rests at the side of a pane nearest the pointer and the other sides that would take it are
 //! marked, so where it can go shows before the pointer is anywhere near. Over the desk the place
-//! stands on what a letting go there would take, and goes from side to side with the
+//! stands a little within what a letting go there would take, and goes from side to side with the
 //! pointer. Let go there it opens there; let go anywhere else, or with Escape, it goes back.
 //!
 //! What can be carried says so itself: a node of a view by its address, a pane by its strip. Where
@@ -25,11 +25,11 @@ const GOES: Motion = Motion {
     curve: Curve::Bezier([0.05, 0.7, 0.1, 1.]),
     slides: true,
 };
-const REST_MARGIN: f32 = 10.;
+/// How far in from the edges it is shown over the place stands, and the marks with it.
+const MARGIN: f32 = 10.;
 const REST_DEEP: f32 = 0.32;
 const MARK_LONG: f32 = 44.;
 const MARK_THICK: f32 = 4.;
-const MARK_MARGIN: f32 = 8.;
 const CHIP_WIDE: f32 = 250.;
 const CHIP_TALL: f32 = 30.;
 const CHIP_AWAY: f32 = 10.;
@@ -233,15 +233,15 @@ impl CarriedLayer {
     }
 
     fn place(offer: &layout::Offer, moves: bool) -> Option<Place> {
-        if let Some((_, at)) = offer.landing {
-            return Some(Place { at, lit: 1., moves });
-        }
-        let (landing, pane) = offer.nearest?;
-        Some(Place {
-            at: pane.inset(landing.side, REST_MARGIN, REST_DEEP),
-            lit: 0.,
-            moves,
-        })
+        let over = offer
+            .landing
+            .map(|(_, room)| (room.inset(None, MARGIN, 1.), 1.));
+        let at_rest = || {
+            let (landing, pane) = offer.nearest?;
+            Some((pane.inset(landing.side, MARGIN, REST_DEEP), 0.))
+        };
+        let (at, lit) = over.or_else(at_rest)?;
+        Some(Place { at, lit, moves })
     }
 
     fn cover_goes_to(&mut self, wanted: Option<Place>, cx: &App) {
@@ -318,7 +318,7 @@ fn drawn_place(place: Place, t: Tongue, ink: &Ink) -> Div {
 /// A bar at the side of a pane that would take it.
 fn mark(landing: Landing, pane: Frame, ink: &Ink) -> Option<Div> {
     let side = landing.side?;
-    let edge = pane.inset(Some(side), MARK_MARGIN, 0.);
+    let edge = pane.inset(Some(side), MARGIN, 0.);
     let (across, down) = (edge.x + edge.w / 2., edge.y + edge.h / 2.);
     let half = MARK_LONG / 2.;
     let at = match (side, side.axis()) {
