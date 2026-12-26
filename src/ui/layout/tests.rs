@@ -617,7 +617,7 @@ fn popout_and_popin_transfer_instance_and_add_a_window() {
 }
 
 #[test]
-fn the_menu_bar_fills_an_empty_window_focuses_an_open_one_else_opens_another() {
+fn the_bar_fills_an_empty_window_focuses_an_open_one_else_opens_another() {
     let mut layout = Layout::default();
     layout.another(Content::Empty);
     let empty = layout.panes[0].instance;

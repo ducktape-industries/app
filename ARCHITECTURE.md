@@ -121,9 +121,13 @@ programs and then moves the pin here.
   is the place the view names in `host.showing`. With no such view, or one that
   names no places, the phone shows its own Home. Whichever of the two is the
   dock's first root carries the network drawer. The view hears the phone's Back
-  before the phone does. Until a node answers, the role is read off the program
-  list this device kept (`Rail::slotted`), so the app opens on that view with no
-  node in reach, on the phone at the place it was left at (`Kept::main`).
+  before the phone does. On a network known to name no such program
+  (`has_no_sidebar`) the desktop lists the programs itself, in a bar across the
+  window's top, which also stands in for the sidebar in a window too narrow for
+  it (`src/shell/layouts.rs`, `drawn`); nobody chooses the bar. Until a node
+  answers, the role is read off the program list this device kept
+  (`Rail::slotted`), so the app opens on that view with no node in reach, on the
+  phone at the place it was left at (`Kept::main`).
   That view also carries what the person chose about the app itself, its language
   and its colours, between their devices (`slot.choices`, `slot.choices_taken`).
   The app owns those choices (`crates/host/src/backend/choices.rs`): it counts

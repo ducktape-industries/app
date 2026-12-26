@@ -15,6 +15,16 @@ pub fn sidebar_of(chain: &Chain, rail: &Rail) -> Option<&'static str> {
     Some(intern(program))
 }
 
+/// Whether the network is known to name no program in the role: its node's roles say so, or the kept
+/// ones until it answers, whatever the program list holds by then. Before either is read this is false.
+pub fn has_no_sidebar(chain: &Chain, rail: &Rail) -> bool {
+    let names_none = |roles: &abi::Roles| roles.bound(slot::ROLE).is_err();
+    match &chain.node {
+        Some(node) => names_none(&node.roles),
+        None => rail.kept_roles().is_some_and(|roles| names_none(&roles)),
+    }
+}
+
 pub fn publish_rail(chain: &str, rail: &Rail) {
     let views = || (rail.rows().iter()).filter(|row| row.ships == Ships::View);
     slot::publish_doorless(chain, doorless_of(views()));

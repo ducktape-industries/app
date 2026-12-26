@@ -19,7 +19,7 @@ fn drawn_ids(window: &mut Window, cx: &mut gpui_kit::App) -> std::collections::B
                 .collect();
             match names.iter().position(|name| name == "launcher") {
                 Some(at) => names.get(at + 1).cloned(),
-                None => names.into_iter().find(|name| name == "menubar"),
+                None => names.into_iter().find(|name| name == "sidebar"),
             }
         })
         .collect()
@@ -53,7 +53,7 @@ fn the_launcher_size_agrees_with_the_screen_drawn(cx: &mut TestAppContext) {
             "link-waiting",
         ),
         (Screen::Layout, "layout-step"),
-        (Screen::Desk, "menubar"),
+        (Screen::Desk, "sidebar"),
     ];
     let names: std::collections::BTreeSet<&str> = screens.iter().map(|(_, id)| *id).collect();
     for (screen, id) in &screens {
@@ -87,7 +87,7 @@ fn the_launcher_size_agrees_with_the_screen_drawn(cx: &mut TestAppContext) {
                 .filter(|screen| ids.contains(**screen))
                 .collect();
             assert_eq!(drawn, vec![id], "{id} with bits {bits:03b}");
-            assert_eq!(launcher, *id != "menubar", "{id} with bits {bits:03b}");
+            assert_eq!(launcher, *id != "sidebar", "{id} with bits {bits:03b}");
         }
     }
 }

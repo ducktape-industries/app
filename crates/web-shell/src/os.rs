@@ -274,7 +274,6 @@ impl OsServices for WebOs {
             device_label: "Browser",
             device_noun: Both::new("browser", "브라우저"),
             local_network_page: None,
-            one_layout: self.shell == Shell::Phone,
             floats: false,
             motion: ducktape_host::motion::IOS,
             os_asks_notices: true,

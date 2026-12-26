@@ -6,8 +6,8 @@
 //! each written by its own methods. Each OS window's root is a
 //! `layers::WindowRoot`, a thin gpui view laying the window's layers out
 //! as siblings: the launcher (connect, key, account, recovery screens;
-//! `layers::LauncherLayer`) until sign-in, then the desk: the menu bar
-//! (`layers::Chrome`), the panes floating under it (`layers::PaneLayer`),
+//! `layers::LauncherLayer`) until sign-in, then the desk: the sidebar
+//! (`layers::Chrome`), the panes beside it (`layers::PaneLayer`),
 //! the open dialog (⌘K, Settings, "Add a device…": `layers::OverlayLayer`),
 //! the node's breath (`layers::StatusDot`) and what the window says
 //! (`layers::Notices`). `launch::run` makes the entities and opens the

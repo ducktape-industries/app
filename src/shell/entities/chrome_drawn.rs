@@ -10,6 +10,7 @@ use crate::backend::Retype;
 use crate::runtime::notify::EntriesRev;
 use crate::runtime::{Door, RailRow, Seat, Ships};
 use crate::shell::WindowKind;
+use crate::shell::layouts::DrawnLayout;
 use ducktape_host::session::{
     Derived, Down, KnownNetwork, KnownState, Link, Reads, SessionState, Standing, networks_of,
 };
@@ -63,7 +64,7 @@ impl Tabs {
 /// The bar's buttons and tabs, and the prefs the chrome lays itself out and breathes by.
 #[derive(Clone, PartialEq)]
 pub(crate) struct Bar {
-    pub(crate) layout: crate::backend::Layout,
+    pub(crate) layout: DrawnLayout,
     pub(crate) dark: bool,
     pub(crate) motion: bool,
     pub(crate) debug: bool,
@@ -135,7 +136,7 @@ pub(crate) struct HeadDrawn {
 /// could be read, and how the node in use is away, with the refusal the sidebar says over its rows.
 #[derive(Clone, PartialEq)]
 pub(crate) struct ChromeFrame {
-    pub(crate) layout: crate::backend::Layout,
+    pub(crate) layout: DrawnLayout,
     pub(crate) dark: bool,
     pub(crate) hosted: Option<(u64, Option<Entity<Seat>>)>,
     pub(crate) away: Option<Away>,
@@ -152,7 +153,7 @@ pub(crate) struct ChromeSources {
     pub(crate) rail: Entity<Rail>,
     pub(crate) notifications: Entity<Notifications>,
     pub(crate) prefs: Entity<Slice<Prefs>>,
-    pub(crate) layout: Entity<Derived<crate::backend::Layout>>,
+    pub(crate) layout: Entity<Derived<DrawnLayout>>,
     pub(crate) overlays: Entity<Overlays>,
     pub(crate) front: Entity<Slice<Front>>,
     pub(crate) popped: Entity<Slice<Popped>>,
@@ -170,7 +171,7 @@ impl ChromeSources {
         );
         let layout = *reads.read(&self.layout).get();
         let open = *reads.read(&self.overlays).get();
-        let tabbed = self.kind == WindowKind::Console && layout == crate::backend::Layout::MenuBar;
+        let tabbed = self.kind == WindowKind::Console && layout == DrawnLayout::Bar;
         ChromeDrawn {
             bar: Bar {
                 layout,
@@ -212,7 +213,7 @@ impl ChromeSources {
 
     fn refused(&self, reads: &Reads) -> Option<Refused> {
         let layout = *reads.read(&self.layout).get();
-        let column = self.kind == WindowKind::Console && layout != crate::backend::Layout::MenuBar;
+        let column = self.kind == WindowKind::Console && layout != DrawnLayout::Bar;
         let refused = column && self.away(reads) == Some(Away::Refused);
         refused.then(|| {
             let session = reads.read(&self.session).get();

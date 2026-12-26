@@ -16,6 +16,7 @@ use crate::runtime::notify::{CenterHandle, Entry, OpensIn};
 use crate::runtime::{ItemAsked, WindowKey};
 use crate::shell::address::Address;
 use crate::shell::layers::{self, WindowRoot};
+use crate::shell::layouts::{self, DrawnLayout};
 use crate::shell::windows::{release_window_input, remove};
 use crate::shell::{WindowKind, theme, windows};
 use crate::ui::layout::{self, Content, Layout, Pane};
@@ -26,6 +27,7 @@ use ducktape_host::history::Arrival;
 use ducktape_host::locale::{Phrase, phrase};
 use ducktape_host::runtime::devices::allowed_on;
 use ducktape_host::runtime::{Link, ProgramList};
+use ducktape_host::session::slot_feed::has_no_sidebar;
 use ducktape_host::session::{Elsewhere, Identified, NetworkPage, Opening, StatusSource};
 use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use futures::{FutureExt as _, StreamExt as _};
@@ -1218,15 +1220,17 @@ impl Windows {
         let window_width = cx.new(|_| Slice::new(f32::INFINITY));
         let layout = {
             let (prefs, window_width) = (self.common.prefs.clone(), window_width.clone());
+            let (chain, rail) = (net.chain.clone(), net.rail.clone());
             cx.new(|cx| {
                 super::Derived::new(
                     move |reads| {
                         let chosen = reads.read(&prefs).get().layout_or_default();
-                        let width = *reads.read(&window_width).get();
-                        match kind {
-                            WindowKind::Console => crate::shell::layouts::standing(chosen, width),
-                            _ => chosen,
-                        }
+                        let width = match kind {
+                            WindowKind::Console => *reads.read(&window_width).get(),
+                            _ => f32::INFINITY,
+                        };
+                        let no_sidebar = has_no_sidebar(reads.read(&chain), reads.read(&rail));
+                        layouts::drawn(chosen, width, no_sidebar)
                     },
                     cx,
                 )
@@ -1968,7 +1972,7 @@ impl Windows {
         net: &Net,
         desk: &Entity<Desk>,
         overlays: &Entity<Overlays>,
-        layout: &Entity<super::Derived<crate::backend::Layout>>,
+        layout: &Entity<super::Derived<DrawnLayout>>,
         cx: &mut Context<Self>,
     ) -> Entity<super::Derived<super::OverlayDrawn>> {
         super::OverlaySources {

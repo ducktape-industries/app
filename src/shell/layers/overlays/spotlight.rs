@@ -118,7 +118,7 @@ impl OverlayLayer {
             .pick
             .min(count.saturating_sub(1));
         let headless = (self.drawn.read(cx).get().framing.as_ref())
-            .is_some_and(|framing| framing.layout == crate::backend::Layout::Headless);
+            .is_some_and(|framing| framing.layout == crate::shell::layouts::DrawnLayout::Headless);
         let another = rows
             .get(pick)
             .and_then(|row| match row.spot {

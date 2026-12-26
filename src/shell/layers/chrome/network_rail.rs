@@ -1,4 +1,4 @@
-//! The network rail of the Sidebar and MenuBar layouts: a tile for each network this device knows, in the person's
+//! The network rail beside the sidebar and under the bar: a tile for each network this device knows, in the person's
 //! order, then Add a network… and Manage networks…. A tile switches, its menu opens a new window on it, and one dropped
 //! on another takes its place. The mark in use breathes while reached for, hops as it is back, and may stand elsewhere.
 

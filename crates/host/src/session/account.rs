@@ -365,8 +365,7 @@ impl Account {
     }
 
     fn show(&self, screen: Screen, cx: &mut Context<Self>) {
-        let asked =
-            !contract::os().facts().one_layout && self.prefs.read(cx).get().layout.is_none();
+        let asks_layout = self.prefs.read(cx).get().asks_layout();
         let key_shut = !matches!(
             self.state.key,
             backend::KeySeat::Open(_) | backend::KeySeat::Opening
@@ -375,7 +374,7 @@ impl Account {
             Screen::Desk if self.state.presumed_signed_in && key_shut => {
                 Screen::Unlock { awaiting: false }
             }
-            Screen::Desk if asked => Screen::Layout,
+            Screen::Desk if asks_layout => Screen::Layout,
             screen => screen,
         };
         self.screen.update(cx, |current, cx| {
@@ -826,7 +825,7 @@ impl Account {
     }
 
     /// Asks the node which account the seated key belongs to; the answer
-    /// lands in [`Self::resolved`]. A failed ask keeps what the menu bar
+    /// lands in [`Self::resolved`]. A failed ask keeps what the window
     /// already shows: the next block asks again.
     /// `--live`: the key the process seated, on `network` at `client`;
     /// its account is resolved as after any sign-in.

@@ -701,7 +701,7 @@ fn the_control_center_and_the_desk_each_come_back_where_they_were(
     cx_a: &mut TestAppContext,
     cx_b: &mut TestAppContext,
 ) {
-    use crate::backend::Layout::{Headless, MenuBar};
+    use crate::backend::Layout::{Headless, Sidebar};
     let console = |app: &Entities, cx: &TestAppContext| {
         (app.windows)
             .read_with(cx, |windows, _| windows.console())
@@ -711,7 +711,7 @@ fn the_control_center_and_the_desk_each_come_back_where_they_were(
         (app.prefs).update(cx, |prefs, cx| prefs.set_layout(layout, cx));
         cx.run_until_parked();
     };
-    let before = started(CONTROL_CENTER, MenuBar, true, cx_a);
+    let before = started(CONTROL_CENTER, Sidebar, true, cx_a);
     pick(&before, "files", cx_a);
     let at = console(&before, cx_a);
     let desk = place(&before, at, size(px(1100.), px(700.)), cx_a);
@@ -728,7 +728,7 @@ fn the_control_center_and_the_desk_each_come_back_where_they_were(
     let files = window_of(&after, "files", cx_b);
     assert_ne!(files, at, "it opened on the control center's desk");
     assert_eq!(keys(&after, cx_b).len(), 2, "files opened twice");
-    lay(&after, MenuBar, cx_b);
+    lay(&after, Sidebar, cx_b);
     assert_eq!(console(&after, cx_b), at, "its desk is another window");
     assert_eq!(bounds_of(&after, at, cx_b).size, desk.size);
 }
@@ -778,7 +778,7 @@ fn the_desk_takes_its_kept_place_when_the_node_answers_after_it_shows(
     before.windows.update(cx_a, |windows, cx| windows.quit(cx));
     close(&before, console, cx_a);
 
-    let after = started(LATE, crate::backend::Layout::MenuBar, false, cx_b);
+    let after = started(LATE, crate::backend::Layout::Sidebar, false, cx_b);
     let console = after
         .windows
         .read_with(cx_b, |windows, _| windows.console())
@@ -977,7 +977,7 @@ fn opened_after_a_start_at_login_the_app_has_every_window_it_quit_with(
     close(&before, popped, cx_a);
     close(&before, console, cx_a);
 
-    let (after, behind) = started_at_login(crate::backend::Layout::MenuBar, cx_b);
+    let (after, behind) = started_at_login(crate::backend::Layout::Sidebar, cx_b);
     let console = launched_again(&after, cx_b);
     let opened = keys(&after, cx_b);
     let nets: Vec<super::Net> = after.windows.read_with(cx_b, |windows, _| {
@@ -1004,7 +1004,7 @@ fn pressed_after_login(
     press: impl FnOnce(&mut Windows, &mut gpui_kit::Context<Windows>),
     cx: &mut TestAppContext,
 ) {
-    let (app, behind) = started_at_login(crate::backend::Layout::MenuBar, cx);
+    let (app, behind) = started_at_login(crate::backend::Layout::Sidebar, cx);
     app.windows.update(cx, press);
     cx.run_until_parked();
     let opened = keys(&app, cx);
@@ -1043,7 +1043,7 @@ fn a_network_pressed_after_a_start_at_login_opens_in_front_of_the_others(
 fn a_row_picked_in_spotlight_after_a_start_at_login_opens_its_network_in_front(
     cx: &mut TestAppContext,
 ) {
-    let (app, behind) = started_at_login(crate::backend::Layout::MenuBar, cx);
+    let (app, behind) = started_at_login(crate::backend::Layout::Sidebar, cx);
     app.windows
         .update(cx, |windows, cx| windows.show_spotlight(None, cx));
     cx.run_until_parked();

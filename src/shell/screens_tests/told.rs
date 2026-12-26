@@ -137,7 +137,7 @@ fn a_networks_tile_moves_by_the_keys_and_says_its_place(cx: &mut TestAppContext)
         crate::backend::note_endpoint(testkit(node, network), None);
     }
     let mut seed = two_testkits();
-    seed.prefs.layout = Some(crate::backend::Layout::MenuBar);
+    seed.prefs.layout = Some(crate::backend::Layout::Sidebar);
     let (_, mut native) = open(seed, cx);
     activate(&mut native);
     let tiles = |native: &mut VisualTestContext| -> Vec<String> {

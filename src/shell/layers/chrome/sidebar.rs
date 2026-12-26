@@ -25,7 +25,7 @@ impl Chrome {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let ink = &Ink::of(ducktape_host::theme::chosen(cx), frame.dark);
-        let beside_a_desk = frame.layout == crate::backend::Layout::Sidebar;
+        let beside_a_desk = frame.layout == crate::shell::layouts::DrawnLayout::Sidebar;
         let room = self.refused_room(ink, window, cx);
         let (down, taken) = room
             .as_ref()

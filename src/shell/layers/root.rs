@@ -21,6 +21,7 @@
 use super::super::entities::{
     Account, Derived, Desk, Entities, Observed, Overlay, Overlays, Raised, RootDrawn, Slice, Stands,
 };
+use super::super::layouts::DrawnLayout;
 use super::super::spoken::Voice;
 use super::super::{WindowKey, WindowKind, ink, layout, theme};
 use super::{
@@ -50,7 +51,7 @@ pub(in crate::shell) struct WindowRoot {
     /// What is open over the desk, for the keys to open and close.
     pub(in crate::shell) overlays: Entity<Overlays>,
     account: Entity<Account>,
-    /// The menu bar or the sidebar, and its menus (the console only).
+    /// The sidebar or the bar, and its menus (the console only).
     pub(in crate::shell) chrome: Option<Entity<Chrome>>,
     /// The panes, drawn: one `PaneView` per pane, the keys' handoff between
     /// them, the lines between their places.
@@ -237,7 +238,7 @@ impl WindowRoot {
             WindowKind::Console if launcher => Some(super::LAUNCHER_SIZE),
             _ => None,
         };
-        let headless = self.drawn.read(cx).get().layout == crate::backend::Layout::Headless;
+        let headless = self.drawn.read(cx).get().layout == DrawnLayout::Headless;
         let control_center = kind == WindowKind::Console && !launcher && headless;
         window.defer(cx, move |window, cx| {
             let by = zoom / window.zoom();
@@ -418,11 +419,11 @@ impl Render for WindowRoot {
         );
         let wide = sidebar_width_of(drawn.sidebar_width, window);
         let desk = self.kind == WindowKind::Console && !launcher;
-        let control_center = desk && drawn.layout == crate::backend::Layout::Headless;
+        let control_center = desk && drawn.layout == DrawnLayout::Headless;
         let left = match (desk, drawn.layout) {
-            (false, _) | (_, crate::backend::Layout::Headless) => 0.,
-            (_, crate::backend::Layout::MenuBar) => NETWORK_RAIL,
-            (_, crate::backend::Layout::Sidebar) => NETWORK_RAIL + wide,
+            (false, _) | (_, DrawnLayout::Headless) => 0.,
+            (_, DrawnLayout::Bar) => NETWORK_RAIL,
+            (_, DrawnLayout::Sidebar) => NETWORK_RAIL + wide,
         };
         let column = Column {
             wide: (window.viewport_size().width - px(left)).max(px(0.)),
@@ -488,10 +489,10 @@ impl Render for WindowRoot {
             _ => {
                 // the chrome: thin, its parts cached views of their own, its menus
                 // hanging from them; across the top, or down the left beside the desk
-                let side = drawn.layout == crate::backend::Layout::Sidebar;
-                let headless = drawn.layout == crate::backend::Layout::Headless;
+                let side = drawn.layout == DrawnLayout::Sidebar;
+                let headless = drawn.layout == DrawnLayout::Headless;
                 let console_chrome = self.kind == WindowKind::Console;
-                let railed = console_chrome && drawn.layout == crate::backend::Layout::MenuBar;
+                let railed = console_chrome && drawn.layout == DrawnLayout::Bar;
                 let chrome = self
                     .chrome
                     .clone()

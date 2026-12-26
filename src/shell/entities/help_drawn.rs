@@ -3,6 +3,7 @@
 //! network the app holds takes an ask.
 use super::nets::AskedNets;
 use super::{Account, Prefs, Slice};
+use crate::shell::layouts::DrawnLayout;
 use ducktape_host::session::{Derived, Reads};
 use gpui_kit::{App, AppContext as _, Entity};
 
@@ -12,7 +13,7 @@ pub(crate) struct HelpDrawn {
     pub(crate) welcome: bool,
     pub(crate) words_open_messages: bool,
     pub(crate) dark: bool,
-    pub(crate) layout: crate::backend::Layout,
+    pub(crate) layout: DrawnLayout,
     pub(crate) asks: bool,
 }
 
@@ -21,7 +22,7 @@ pub(crate) struct HelpDrawn {
 pub(crate) struct HelpSources {
     pub(crate) account: Entity<Account>,
     pub(crate) prefs: Entity<Slice<Prefs>>,
-    pub(crate) layout: Entity<Derived<crate::backend::Layout>>,
+    pub(crate) layout: Entity<Derived<DrawnLayout>>,
     pub(crate) asked_nets: Entity<AskedNets>,
 }
 

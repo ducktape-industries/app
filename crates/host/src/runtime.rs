@@ -170,7 +170,7 @@ impl WindowKey {
 /// waiting on the person's yes wakes the shell itself (`consent`).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Intent {
-    /// `host.badge`: its unread count on the menu bar; 0 or less clears it.
+    /// `host.badge`: its unread count beside its name; 0 or less clears it.
     Badge(i64),
     /// `host.haptic`: what the reader feels now, asked by a view they see.
     Haptic(view_wire::methods::Haptic),

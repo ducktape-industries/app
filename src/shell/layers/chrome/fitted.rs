@@ -1,4 +1,4 @@
-//! The menu bar, whole where everything in it fits side by side and folded where it does not. Which
+//! The bar across the top, whole where everything in it fits side by side and folded where it does not. Which
 //! of the two is settled as the bar is laid out, from what the whole one asks there and then: nothing
 //! of the last frame is kept for it, and no frame is drawn again after it.
 

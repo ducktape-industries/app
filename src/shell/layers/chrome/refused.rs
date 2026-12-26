@@ -4,9 +4,9 @@
 
 use super::network_rail::{TILE, tile_at, worn};
 use super::{BAR, Chrome, NETWORK_RAIL};
-use crate::backend::Layout;
 use crate::shell::entities::{Bar, Refused, Session};
 use crate::shell::ink::{Ink, Kind, Press, button, sans, tall};
+use crate::shell::layouts::DrawnLayout;
 use ducktape_host::locale::{Tongue, Words};
 use ducktape_host::motion::{self, Part};
 use ducktape_host::session::{KnownNetwork, Link};
@@ -336,7 +336,7 @@ impl Chrome {
     pub(super) fn mark_follows(&mut self, cx: &mut Context<Self>) {
         let frame = self.frame.read(cx).get();
         let (refused, away) = (frame.refused.clone(), frame.away.is_some());
-        let has_rows = frame.layout != Layout::MenuBar;
+        let has_rows = frame.layout != DrawnLayout::Bar;
         let moves = self.prefs.read(cx).get().motion && !cx.reduce_motion();
         let is_back = std::mem::replace(&mut self.was_away, away) && !away;
         let hops = is_back && moves && self.session.read(cx).get().link == Link::Connected;

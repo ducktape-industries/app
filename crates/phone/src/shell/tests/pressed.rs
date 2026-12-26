@@ -329,7 +329,7 @@ fn a_key_left_with_no_account_finds_the_way_to_one_and_back(cx: &mut TestAppCont
     let shows = |cx: &mut VisualTestContext| {
         (shared.screen).read_with(cx, |screen, _| join::step(*screen.get()))
     };
-    (shared.prefs).update(cx, |prefs, cx| prefs.set_layout(Layout::MenuBar, cx));
+    (shared.prefs).update(cx, |prefs, cx| prefs.set_layout(Layout::Sidebar, cx));
     (shared.screen).update(cx, |screen, cx| screen.set(Screen::Desk, cx));
     whole(cx);
     click("tab/account", cx);

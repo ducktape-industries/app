@@ -295,6 +295,10 @@ impl Rail {
         self.roster.slotted()
     }
 
+    pub(super) fn kept_roles(&self) -> Option<abi::Roles> {
+        self.roster.roles()
+    }
+
     pub fn rows(&self) -> &[RailRow] {
         &self.rows
     }

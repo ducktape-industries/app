@@ -1,14 +1,15 @@
 //! What draws the bar and the pane strips, counted: the chrome re-renders for what its slice
 //! draws (the rail, an open menu's clock) and stays cached under everything else (a block, a
 //! keystroke in Spotlight, a drag), and its dot slot is committed after the frame (docs/perf/shell.md).
-use crate::backend::Layout;
 use crate::runtime::Roster;
 use crate::shell::PaneMessage;
 use crate::shell::entities::Entities;
 use crate::shell::entities::tests::status;
 use crate::shell::layers::tests::{
-    drawn, frame, line, named, open_help, pane, polled, pop_out, press, set_motion, tree_renders,
+    draw_as, drawn, frame, line, named, open_help, pane, polled, pop_out, press, set_motion,
+    tree_renders,
 };
+use crate::shell::layouts::DrawnLayout;
 use crate::shell::panes_tests::{console, draw, ids, window_count};
 use ducktape_host::locale::Phrase;
 use ducktape_host::session::{Down, Link, SessionState};
@@ -54,7 +55,7 @@ fn a_block_draws_nothing(cx: &mut TestAppContext) {
 fn a_roster_change_re_renders_the_chrome_without_a_beat(cx: &mut TestAppContext) {
     let _on = crate::perf::on_for_test();
     let (app, key, _, mut native) = console(cx);
-    native.run_until_parked();
+    draw_as(&app, DrawnLayout::Bar, &mut native);
     let chrome = window_count(key, "renders.chrome");
     assert!(chrome > 0, "the bar never drew");
     // the rail is refreshed by hand: no loader thread reaches a test's
@@ -253,9 +254,8 @@ fn a_refusal_is_said_on_the_desk_or_in_the_chrome_and_never_on_both(cx: &mut Tes
         assert_eq!(times_away_is_said(&mut native), 1);
     }
     listed(&app, Roster::listing(&["chrome-lost"]), &mut native);
-    for layout in [Layout::MenuBar, Layout::Sidebar] {
-        (app.prefs).update(&mut native, |prefs, cx| prefs.set_layout(layout, cx));
-        native.run_until_parked();
+    for layout in [DrawnLayout::Bar, DrawnLayout::Sidebar] {
+        draw_as(&app, layout, &mut native);
         let shown = drawn(&mut native);
         assert!(named(&shown, "Try again"), "{layout:?}: {shown:?}");
         assert!(!row_over_the_page(&mut native), "{layout:?}: windows move");
@@ -304,34 +304,28 @@ fn what_the_app_leaves_by_itself_moves_no_window_and_is_said_beside_the_dot(
 }
 
 #[gpui_kit::test]
-fn a_node_away_is_said_beside_its_dot_and_only_where_the_desk_does_not_say_it(
-    cx: &mut TestAppContext,
-) {
+fn a_node_away_is_said_in_words_and_only_where_the_desk_does_not_say_it(cx: &mut TestAppContext) {
     let (app, _, _, mut native) = console(cx);
-    let width_of = |name: &str, native: &mut VisualTestContext| {
-        let shown = drawn(native);
-        let button = shown.iter().find(|(_, shown, _)| shown == name);
-        let Some((_, _, [left, _, right, _])) = button else {
-            panic!("no {name} in {shown:?}");
-        };
-        right - left
+    let in_words = |native: &mut VisualTestContext| {
+        let shown = ids(&native.update(draw));
+        shown.iter().any(|id| id.ends_with("rail-away"))
     };
-    listed(&app, Roster::listing(&["chrome-away"]), &mut native);
-    let dot_alone = width_of("Node: in sync", &mut native);
-    for away in [Link::Offline, Link::Reconnecting] {
-        linked(&app, away.clone(), &mut native);
-        assert!(
-            width_of("Node: reconnecting", &mut native) > dot_alone,
-            "only the dot's colour says that the node is away: {away:?}"
-        );
+    for layout in [DrawnLayout::Bar, DrawnLayout::Sidebar] {
+        draw_as(&app, layout, &mut native);
+        listed(&app, Roster::listing(&["chrome-away"]), &mut native);
+        linked(&app, Link::Connected, &mut native);
+        assert!(!in_words(&mut native), "{layout:?}");
+        for away in [Link::Offline, Link::Reconnecting] {
+            linked(&app, away.clone(), &mut native);
+            assert!(
+                in_words(&mut native),
+                "{layout:?}: only the dot's colour says that the node is away: {away:?}"
+            );
+        }
+        listed(&app, Roster::unlisted("no route"), &mut native);
+        assert_eq!(times_away_is_said(&mut native), 1, "{layout:?}");
+        assert!(!in_words(&mut native), "{layout:?} says it twice");
     }
-    listed(&app, Roster::unlisted("no route"), &mut native);
-    assert_eq!(times_away_is_said(&mut native), 1);
-    assert_eq!(
-        width_of("Node: disconnected", &mut native),
-        dot_alone,
-        "the bar says twice that its network is away"
-    );
 }
 
 /// The line between two panes moves the desk (`Desk::move_line`, one notify)
@@ -363,8 +357,8 @@ fn a_line_pulled_moves_the_desk_once_and_leaves_the_chrome_cached(cx: &mut TestA
     };
     let stood = line(&mut native);
     let taken = gpui_kit::point(
-        px(layers::NETWORK_RAIL + stood.x),
-        px(layers::BAR + stood.h / 2.),
+        px(layers::tests::DESK_AT.0 + stood.x),
+        px(layers::tests::DESK_AT.1 + stood.h / 2.),
     );
     let to = gpui_kit::point(taken.x + px(40.), taken.y + px(30.));
     let desk = native.update(|_, cx| view.read(cx).desk.clone());
@@ -409,9 +403,9 @@ fn a_line_pulled_moves_the_desk_once_and_leaves_the_chrome_cached(cx: &mut TestA
     );
 }
 
-/// The dot's slot (where the bar laid its 12px well out) reaches `DotSlot`
-/// from the frame's callback, after the frame that placed it, never from
-/// the draw; and a bar that has not moved commits nothing.
+/// The dot's slot (where the sidebar's foot laid its 12px well out) reaches
+/// `DotSlot` from the frame's callback, after the frame that placed it, never
+/// from the draw; and a foot that has not moved commits nothing.
 #[gpui_kit::test]
 fn the_dot_slot_is_committed_after_the_frame(cx: &mut TestAppContext) {
     let (app, key, _, mut native) = console(cx);
@@ -425,21 +419,21 @@ fn the_dot_slot_is_committed_after_the_frame(cx: &mut TestAppContext) {
     let first = slot(&mut native).expect("the first frame committed no slot");
     assert_eq!(first.size, size(px(12.), px(12.)));
     assert!(
-        first.origin.x > px(1000.),
-        "the well is at the bar's right end"
+        first.origin.y > px(760.),
+        "the well is at the sidebar's foot"
     );
-    // the same bar again: nothing to commit, no callback asked for
+    // the same foot again: nothing to commit, no callback asked for
     native.update(|window, cx| {
         ducktape_host::render::draw_frame(window, cx);
     });
     assert_eq!(
         native.update(|window, cx| window.simulate_next_frame(cx)),
         0,
-        "a frame with the bar still asked for a callback"
+        "a frame with the foot still asked for a callback"
     );
-    // a narrower window moves the well left: the draw shows it, the slot
+    // a shorter window moves the well up: the draw shows it, the slot
     // follows from the callback
-    native.simulate_resize(size(px(1000.), px(800.)));
+    native.simulate_resize(size(px(1280.), px(600.)));
     native.run_until_parked();
     native.update(|window, cx| {
         ducktape_host::render::draw_frame(window, cx);
@@ -456,7 +450,7 @@ fn the_dot_slot_is_committed_after_the_frame(cx: &mut TestAppContext) {
     let moved = slot(&mut native).unwrap();
     assert_eq!(moved.size, first.size);
     assert!(
-        moved.origin.x < first.origin.x - px(200.),
+        moved.origin.y == first.origin.y - px(200.),
         "{moved:?} did not follow"
     );
 }
@@ -627,6 +621,7 @@ fn a_folded_tab_with_no_icon_to_draw_is_its_initial(cx: &mut TestAppContext) {
     const DECLARED: &str = "chrome-fold-declared";
     const PLAIN: &str = "chrome-fold-plain";
     let (app, _, _, mut native) = console(cx);
+    draw_as(&app, DrawnLayout::Bar, &mut native);
     crate::runtime::seat_compiled_for_test(
         &app.net.network,
         DECLARED,

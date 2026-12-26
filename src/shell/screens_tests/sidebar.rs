@@ -4,7 +4,8 @@
 use super::*;
 use crate::shell::PaneMessage;
 use crate::shell::entities::Entities;
-use crate::shell::layers::tests::pane;
+use crate::shell::entities::tests::status;
+use crate::shell::layers::tests::{draw_as, pane, polled};
 use crate::ui::layout::{Content, Side};
 use ducktape_host::session::Link;
 
@@ -81,6 +82,48 @@ fn the_column_draws_no_rows_of_its_own(cx: &mut TestAppContext) {
     for id in ["rail-notifications", "rail-connection", "rail-account"] {
         node(&nodes, &format!("shell:{id}"));
     }
+}
+
+/// Such a network has nothing to fill the column with, so the app lists its programs itself.
+#[gpui_kit::test]
+fn a_network_that_names_no_sidebar_has_its_programs_in_a_bar_until_it_names_one(
+    cx: &mut TestAppContext,
+) {
+    let (view, mut native) = open(sidebar(&["side-chat"], &[]), cx);
+    let app = entities(&view, &mut native);
+    let bar_lists = |native: &mut VisualTestContext| {
+        let shown = ids(&native.update(drawn));
+        shown.iter().any(|id| id == "shell:rail/side-chat")
+    };
+    assert!(!bar_lists(&mut native), "a bar before its roles were read");
+    polled(&app, status(7), &mut native);
+    assert!(bar_lists(&mut native), "nothing lists its programs");
+    let names_one = crate::backend::NodeStatus {
+        roles: abi::Roles::from_iter([(crate::runtime::slot::ROLE, "side-slot")]),
+        ..status(8)
+    };
+    polled(&app, names_one, &mut native);
+    assert!(!bar_lists(&mut native), "the bar stayed over its sidebar");
+}
+
+#[gpui_kit::test]
+fn a_kept_list_that_names_no_sidebar_opens_with_the_bar(cx: &mut TestAppContext) {
+    let seed = sidebar(&["side-chat"], &[]);
+    seed.roster.bind(Some(crate::backend::test_roles()));
+    let (_view, mut native) = open(seed, cx);
+    let nodes = native.update(drawn);
+    node(&nodes, "shell:rail/side-chat");
+}
+
+/// Leaving a network empties its program list and keeps its roles.
+#[gpui_kit::test]
+fn a_kept_role_draws_the_column_before_its_program_is_listed(cx: &mut TestAppContext) {
+    let seed = sidebar(&["side-chat"], &[]);
+    let names_one = abi::Roles::from_iter([(crate::runtime::slot::ROLE, "side-slot")]);
+    seed.roster.bind(Some(names_one));
+    let (_view, mut native) = open(seed, cx);
+    let shown = ids(&native.update(drawn));
+    assert!(shown.iter().all(|id| id != "shell:rail/side-chat"));
 }
 
 #[gpui_kit::test]
@@ -179,19 +222,18 @@ fn the_mark_steps_out_of_its_tile_and_the_rows_are_sized_once(cx: &mut TestAppCo
 
 #[gpui_kit::test]
 fn a_mark_out_of_its_tile_is_home_at_once_where_no_rows_are(cx: &mut TestAppContext) {
-    use crate::backend::Layout;
     let (view, mut native) = open(sidebar(&["side-chat"], &[]), cx);
     let app = entities(&view, &mut native);
     animated(&app, &mut native);
     linked(&app, refused(), &mut native);
     let place = |native: &mut VisualTestContext| native.debug_bounds("app-mark/place").is_some();
     assert!(place(&mut native));
-    app.prefs.update(&mut native, |prefs, cx| {
-        prefs.set_layout(Layout::MenuBar, cx)
-    });
-    native.run_until_parked();
+    draw_as(&app, DrawnLayout::Bar, &mut native);
     native.update(drawn);
-    assert!(!place(&mut native), "the menu bar's rail has an empty tile");
+    assert!(
+        !place(&mut native),
+        "the rail under the bar has an empty tile"
+    );
 }
 
 #[gpui_kit::test]
@@ -331,7 +373,6 @@ fn the_app_opens_with_the_logo_it_kept_of_its_network_and_asks_no_node_for_it(
 
 #[gpui_kit::test]
 fn the_desk_and_the_dot_follow_the_sidebar(cx: &mut TestAppContext) {
-    use crate::backend::Layout;
     let (view, mut native) = open(sidebar(&[], &[]), cx);
     let placed = |native: &mut VisualTestContext| {
         native.update(drawn);
@@ -352,9 +393,7 @@ fn the_desk_and_the_dot_follow_the_sidebar(cx: &mut TestAppContext) {
     let (x, y) = (f32::from(dot.origin.x), f32::from(dot.origin.y));
     assert!(x < RAIL + 220. && y > 800. - 40., "the dot at {dot:?}");
     let app = entities(&view, &mut native);
-    app.prefs.update(&mut native, |prefs, cx| {
-        prefs.set_layout(Layout::MenuBar, cx)
-    });
+    draw_as(&app, DrawnLayout::Bar, &mut native);
     let (desk, dot) = placed(&mut native);
     assert_eq!(
         desk,
@@ -538,7 +577,7 @@ fn the_control_center_is_the_column_alone_and_every_menu_fits_it(cx: &mut TestAp
     }
     node(&nodes, &format!("shell:network-rail/{}", seeds::ANOTHER));
     let drawn_ids = ids(&nodes);
-    for of_a_desk in ["menubar", "sidebar-grip", "seat", "network-switcher"] {
+    for of_a_desk in ["bar", "sidebar-grip", "seat", "network-switcher"] {
         let name = format!("shell:{of_a_desk}");
         assert!(!drawn_ids.contains(&name), "{name} in {drawn_ids:?}");
     }

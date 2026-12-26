@@ -92,13 +92,12 @@ pub fn save_appearance(mode: Appearance) -> Landing {
     })
 }
 
-/// How the app sits on screen: a bar across the top, a column down the side,
-/// or no main window at all, each program in a window of its own. Per device,
-/// like the theme.
+/// How the app sits on screen, as a person chooses it: a column down the side
+/// of one window, or no main window at all, each program in a window of its
+/// own. Per device, like the theme.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Layout {
     #[default]
-    MenuBar,
     Sidebar,
     Headless,
 }
@@ -107,17 +106,17 @@ pub enum Layout {
 /// whose panes leave for windows of their own (`OsFacts::floats`).
 pub fn layouts() -> &'static [Layout] {
     match crate::contract::os().facts().floats {
-        true => &[Layout::MenuBar, Layout::Sidebar, Layout::Headless],
-        false => &[Layout::MenuBar, Layout::Sidebar],
+        true => &[Layout::Sidebar, Layout::Headless],
+        false => &[Layout::Sidebar],
     }
 }
 
 /// The layout this device picked; none until the launcher's last step
-/// asked (`Screen::Layout`), or where it kept one it does not offer.
+/// asked (`Screen::Layout`), or where it kept one it does not offer. The menu
+/// bar an earlier build kept is read as the sidebar (docs/moves.md).
 pub fn load_layout() -> Option<Layout> {
     let kept = match read_prefs().unwrap_or_default()["layout"].as_str() {
-        Some("menu_bar") => Some(Layout::MenuBar),
-        Some("sidebar") => Some(Layout::Sidebar),
+        Some("sidebar" | "menu_bar") => Some(Layout::Sidebar),
         Some("headless") => Some(Layout::Headless),
         _ => None,
     };
@@ -126,7 +125,6 @@ pub fn load_layout() -> Option<Layout> {
 
 pub fn save_layout(layout: Layout) -> Landing {
     let word = match layout {
-        Layout::MenuBar => "menu_bar",
         Layout::Sidebar => "sidebar",
         Layout::Headless => "headless",
     };
@@ -442,18 +440,25 @@ mod tests {
         assert!(save_layout(Layout::Sidebar).stands());
         assert_eq!(load_layout(), Some(Layout::Sidebar));
         assert_eq!(read_prefs().unwrap()["layout"], "sidebar");
-        assert!(save_layout(Layout::MenuBar).stands());
-        assert_eq!(load_layout(), Some(Layout::MenuBar));
-        assert_eq!(read_prefs().unwrap()["layout"], "menu_bar");
+        assert!(save_layout(Layout::Headless).stands());
+        assert_eq!(load_layout(), Some(Layout::Headless));
+        assert_eq!(read_prefs().unwrap()["layout"], "headless");
     }
 
     #[test]
-    fn a_device_of_one_window_offers_no_separate_windows_and_asks_again_where_it_kept_them() {
+    fn a_menu_bar_an_earlier_build_kept_opens_as_the_sidebar_with_nothing_asked() {
+        let kept = edit_prefs(|prefs| prefs["layout"] = serde_json::json!("menu_bar"));
+        assert!(kept.stands());
+        assert_eq!(load_layout(), Some(Layout::Sidebar));
+    }
+
+    #[test]
+    fn a_device_of_one_window_has_the_sidebar_alone_whatever_it_kept() {
         assert!(layouts().contains(&Layout::Headless));
         assert!(save_layout(Layout::Headless).stands());
         assert_eq!(load_layout(), Some(Layout::Headless));
         crate::contract::testing::floats_for_test(false);
-        assert_eq!(layouts(), [Layout::MenuBar, Layout::Sidebar]);
+        assert_eq!(layouts(), [Layout::Sidebar]);
         assert_eq!(load_layout(), None);
         assert!(save_layout(Layout::Sidebar).stands());
         assert_eq!(load_layout(), Some(Layout::Sidebar));

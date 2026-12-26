@@ -1,12 +1,12 @@
 //! What one part's change leaves alone, counted: a view waking, a badge, a notice, the updater's
 //! word and a block each draw the part that shows them, and no other (docs/perf/shell.md).
-use crate::backend::Layout;
 use crate::runtime::slot;
 use crate::shell::entities::tests::status;
 use crate::shell::entities::{Entities, Overlay, Posted, Screen, SettingsPage};
 use crate::shell::layers::tests::{
     Seed, frame, line, open_console, pane, polled, show, tree_renders,
 };
+use crate::shell::layouts::DrawnLayout;
 use crate::shell::panes_tests::window_count;
 use crate::shell::{PaneMessage, WindowKey, WindowRoot};
 use crate::ui::layout;
@@ -48,7 +48,7 @@ fn block(app: &Entities, height: u64, native: &mut VisualTestContext) {
     polled(app, status, native);
 }
 
-fn desk(layout: Layout, cx: &mut TestAppContext) -> Opened {
+fn desk(layout: DrawnLayout, cx: &mut TestAppContext) -> Opened {
     let mut seed = Seed::boot();
     seed.known.networks.clear();
     seed.roster = crate::runtime::Roster::listing(&[VIEW, OTHER, THIRD, SLOT]);
@@ -57,9 +57,8 @@ fn desk(layout: Layout, cx: &mut TestAppContext) -> Opened {
     seed.active = Some(VIEW);
     seed.account.key = ducktape_host::backend::KeySeat::Open("ab".into());
     seed.account.account = Some(Some((7, "ada".into())));
-    seed.prefs.layout = Some(layout);
     seed.prefs.motion = false;
-    let (app, key, view, mut native) = open_console(seed, cx);
+    let (app, key, view, mut native) = open_console(seed.drawn_as(layout), cx);
     native.update(|window, _| window.activate_window());
     let network = &app.net.network;
     crate::runtime::seat_drawing_for_test(network, SLOT, 200, line("the slot"));
@@ -76,7 +75,10 @@ fn desk(layout: Layout, cx: &mut TestAppContext) -> Opened {
     pane(&view, PaneMessage::Select(VIEW), &mut native);
     pane(&view, PaneMessage::Another(OTHER.into()), &mut native);
     pane(&view, PaneMessage::Side(layout::Side::Right), &mut native);
-    block(&app, 7, &mut native);
+    match layout {
+        DrawnLayout::Bar => polled(&app, status(7), &mut native),
+        _ => block(&app, 7, &mut native),
+    }
     settle(&mut native);
     (app, key, view, native)
 }
@@ -132,7 +134,7 @@ fn updater_says(app: &Entities, native: &mut VisualTestContext) {
 #[gpui_kit::test]
 fn the_sidebars_view_waking_draws_none_of_the_sidebar(cx: &mut TestAppContext) {
     let _on = crate::perf::on_for_test();
-    let (app, key, _, mut native) = desk(Layout::Sidebar, cx);
+    let (app, key, _, mut native) = desk(DrawnLayout::Sidebar, cx);
     crate::runtime::seat_drawing_for_test(&app.net.network, SLOT, 200, line("the slot"));
     app.net.seats.update(&mut native, |_, cx| cx.notify());
     block(&app, 8, &mut native);
@@ -161,7 +163,7 @@ fn the_sidebars_view_waking_draws_none_of_the_sidebar(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_badge_or_a_notice_draws_the_tools_alone(cx: &mut TestAppContext) {
     let _on = crate::perf::on_for_test();
-    let (app, key, view, mut native) = desk(Layout::MenuBar, cx);
+    let (app, key, view, mut native) = desk(DrawnLayout::Bar, cx);
     let appearance = Overlay::Settings(SettingsPage::Appearance);
     for open in [None, Some(appearance)] {
         show(&view, open, &mut native);
@@ -192,7 +194,7 @@ fn a_badge_or_a_notice_draws_the_tools_alone(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_view_waking_under_a_standing_failure_leaves_it_alone(cx: &mut TestAppContext) {
     let _on = crate::perf::on_for_test();
-    let (app, key, view, mut native) = desk(Layout::MenuBar, cx);
+    let (app, key, view, mut native) = desk(DrawnLayout::Sidebar, cx);
     app.toast.update(&mut native, |toast, cx| {
         toast.failed(Phrase::as_is("Not saved"), cx)
     });
@@ -220,7 +222,7 @@ fn a_view_waking_under_a_standing_failure_leaves_it_alone(cx: &mut TestAppContex
 #[gpui_kit::test]
 fn the_updaters_word_draws_the_updates_page_alone(cx: &mut TestAppContext) {
     let _on = crate::perf::on_for_test();
-    let (app, key, view, mut native) = desk(Layout::MenuBar, cx);
+    let (app, key, view, mut native) = desk(DrawnLayout::Sidebar, cx);
     let rest = || {
         (
             counts(key, &["renders.chrome", "renders.strip.0"]),
@@ -259,7 +261,7 @@ fn the_updaters_word_draws_the_updates_page_alone(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_view_waking_draws_no_artifact_and_no_settings_beside_it(cx: &mut TestAppContext) {
     let _on = crate::perf::on_for_test();
-    let (app, key, view, mut native) = desk(Layout::MenuBar, cx);
+    let (app, key, view, mut native) = desk(DrawnLayout::Sidebar, cx);
     let other = instance_of(&view, OTHER, &mut native);
     for (beside, over) in [
         (layout::Content::Artifact, VIEW),
@@ -289,7 +291,7 @@ fn a_view_waking_draws_no_artifact_and_no_settings_beside_it(cx: &mut TestAppCon
 fn a_block_builds_no_status_menu_and_opening_it_does(cx: &mut TestAppContext) {
     use crate::tray::{Machine, Pick, Tray, picked};
     let _on = crate::perf::on_for_test();
-    let (app, _, _, mut native) = desk(Layout::MenuBar, cx);
+    let (app, _, _, mut native) = desk(DrawnLayout::Sidebar, cx);
     let tray = native.update(|_, cx| cx.new(|cx| Tray::new(&app, Machine::default(), cx)));
     let builds = || {
         crate::perf::snapshot(false)["shell"]["tray.builds"]
@@ -311,7 +313,7 @@ fn a_block_builds_no_status_menu_and_opening_it_does(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn do_not_disturb_reads_off_in_a_menu_opened_after_it_ended(cx: &mut TestAppContext) {
     use crate::tray::{Item, Machine, Pausing, Pick, Tray, picked};
-    let (app, _, _, mut native) = desk(Layout::MenuBar, cx);
+    let (app, _, _, mut native) = desk(DrawnLayout::Sidebar, cx);
     let tray = native.update(|_, cx| cx.new(|cx| Tray::new(&app, Machine::default(), cx)));
     let ends = |at: i64, native: &mut VisualTestContext| {
         native.update(|_, cx| {

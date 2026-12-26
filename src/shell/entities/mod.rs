@@ -89,6 +89,7 @@ mod nets_tests;
 #[cfg(test)]
 mod windows_tests;
 
+use crate::shell::layouts::DrawnLayout;
 use gpui_kit::{App, AppContext as _, Entity};
 
 #[derive(Clone)]
@@ -115,7 +116,7 @@ impl Entities {
             cx.new(|cx| Windows::new(shared.common.clone(), &shared.net, nets.clone(), cx));
         let desk_seats = cx.new(|cx| DeskSeats::new(&windows, &nets, cx));
         windows.update(cx, |windows, _| windows.followed_by(desk_seats));
-        let slot_feed = cx.new(|cx| SlotFeed::new(&windows, &nets, &shared.prefs, cx));
+        let slot_feed = cx.new(|cx| SlotFeed::new(&windows, &nets, cx));
         windows.update(cx, |windows, _| windows.fed_by(slot_feed));
         Self {
             #[cfg(not(target_arch = "wasm32"))]
@@ -153,7 +154,7 @@ pub(crate) struct WindowEntities {
     pub(crate) sidebar: Entity<SidebarSlot>,
     pub(crate) window_width: Entity<Slice<f32>>,
     pub(crate) text_size_hovered: Entity<Slice<bool>>,
-    pub(crate) layout: Entity<Derived<crate::backend::Layout>>,
+    pub(crate) layout: Entity<Derived<DrawnLayout>>,
     pub(crate) chrome: Entity<Derived<ChromeDrawn>>,
     pub(crate) networks: Entity<Derived<NetworksDrawn>>,
     pub(crate) head: Entity<Derived<HeadDrawn>>,

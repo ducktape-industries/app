@@ -4,6 +4,7 @@
 use super::nets::AskedNets;
 use super::{Account, Desk, Known, Overlay, Overlays, Prefs, Rail, Screen, Session, Slice};
 use crate::runtime::ProgramList;
+use crate::shell::layouts::DrawnLayout;
 use ducktape_host::render::{MarkStands, Worn};
 use ducktape_host::session::{Derived, Reads};
 use gpui_kit::{App, AppContext as _, Entity};
@@ -14,7 +15,7 @@ pub(crate) struct RootDrawn {
     pub(crate) on_desk: bool,
     pub(crate) overlaid: bool,
     pub(crate) dialog: bool,
-    pub(crate) layout: crate::backend::Layout,
+    pub(crate) layout: DrawnLayout,
     pub(crate) dark: bool,
     pub(crate) motion: bool,
     pub(crate) mark: MarkStands,
@@ -32,7 +33,7 @@ pub(crate) struct RootSources {
     pub(crate) rail: Entity<Rail>,
     pub(crate) overlays: Entity<Overlays>,
     pub(crate) prefs: Entity<Slice<Prefs>>,
-    pub(crate) layout: Entity<Derived<crate::backend::Layout>>,
+    pub(crate) layout: Entity<Derived<DrawnLayout>>,
     pub(crate) account: Entity<Account>,
     pub(crate) session: Entity<Session>,
     pub(crate) known: Entity<Known>,

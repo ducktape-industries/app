@@ -8,6 +8,7 @@ use super::{
 };
 use crate::runtime::notify::Permission;
 use crate::runtime::{RailRow, Ships};
+use crate::shell::layouts::DrawnLayout;
 use ducktape_host::locale::{Phrase, Words};
 use ducktape_host::runtime::devices::{Allowed, allowed_on};
 use ducktape_host::session::{
@@ -65,7 +66,7 @@ pub(crate) struct NetworksShown {
 #[derive(Clone, PartialEq)]
 pub(crate) struct Framing {
     pub(crate) on_desk: bool,
-    pub(crate) layout: crate::backend::Layout,
+    pub(crate) layout: DrawnLayout,
     pub(crate) sidebar_width: Option<f32>,
     pub(crate) dark: bool,
 }
@@ -93,7 +94,7 @@ pub(crate) struct OverlaySources {
     pub(crate) session: Entity<Session>,
     pub(crate) account: Entity<Account>,
     pub(crate) prefs: Entity<Slice<Prefs>>,
-    pub(crate) layout: Entity<Derived<crate::backend::Layout>>,
+    pub(crate) layout: Entity<Derived<DrawnLayout>>,
     pub(crate) screen: Entity<Slice<Screen>>,
     pub(crate) teardown: Entity<Teardown>,
     pub(crate) halo: Entity<ducktape_host::session::Halo>,

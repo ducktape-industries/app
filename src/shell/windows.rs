@@ -1093,9 +1093,9 @@ mod tests {
 
     #[test]
     fn a_window_leaving_the_desk_opens_where_it_sat_under_the_bar() {
-        use crate::backend::Layout;
         use crate::shell::layers::{SIDEBAR, chrome_inset};
-        let bar = chrome_inset(Layout::MenuBar, SIDEBAR);
+        use crate::shell::layouts::DrawnLayout;
+        let bar = chrome_inset(DrawnLayout::Bar, SIDEBAR);
         let seat = layout::Frame {
             x: 100.,
             y: 50.,
@@ -1121,7 +1121,7 @@ mod tests {
             "the console's bar stays uncovered"
         );
         // the sidebar's layout: right of the column, at the window's top
-        let side = chrome_inset(Layout::Sidebar, SIDEBAR);
+        let side = chrome_inset(DrawnLayout::Sidebar, SIDEBAR);
         let at = unseated(
             frame(200., 100., 1280., 800.),
             1.,

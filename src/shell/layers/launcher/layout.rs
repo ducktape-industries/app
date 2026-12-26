@@ -1,6 +1,6 @@
-//! How Ducktape sits on this device's screen, programs across the top, down the side or each in a window of its
-//! own: picked while a founding's last wait lasts, where a press saves it, or asked once before the desk
-//! (`Screen::Layout`), where the pick stays on the layer until Continue saves it (`Account::layout_chosen`).
+//! How Ducktape sits on this device's screen, programs down the side or each in a window of its own: picked while
+//! a founding's last wait lasts, where a press saves it, or asked once before the desk (`Screen::Layout`), where the
+//! pick stays on the layer until Continue saves it (`Account::layout_chosen`).
 
 use super::super::super::ink::{self, *};
 use super::{Footer, LauncherLayer, LauncherScreen};
@@ -127,7 +127,7 @@ impl LauncherLayer {
             .unwrap_or_default();
         let cards = offered.iter().map(|&layout| {
             let key = layouts::name(layout, ducktape_host::locale::Tongue::English);
-            let (name, line) = (layouts::name(layout, t), layouts::shows(layout, t));
+            let (name, line) = (layouts::name(layout, t), layouts::shows(layout.into(), t));
             let on = Some(layout) == picked;
             let stop = (offered[at] == layout).then_some(&self.layout_stop);
             let pick = pick.clone();
@@ -238,12 +238,6 @@ fn thumbnail(layout: Layout, ink: &Ink) -> Div {
         .border_1()
         .border_color(ink.strong);
     match layout {
-        Layout::MenuBar => frame
-            .child(at(0., 16., 240., 0.).h(px(1.)).bg(ink.strong))
-            .child(at(10., 5., 22., 6.).bg(ink.ink))
-            .children([40., 62., 84.].map(|x| at(x, 5., 16., 6.).bg(ink.faint)))
-            .child(window_at(28., 32., 110., 78., ink.ink, ink))
-            .child(window_at(110., 52., 104., 72., ink.strong, ink)),
         Layout::Headless => frame
             .child(window_at(14., 18., 36., 104., ink.strong, ink))
             .children([36., 46., 56., 70., 80.].map(|y| bar(20., y, 24., ink.faint)))

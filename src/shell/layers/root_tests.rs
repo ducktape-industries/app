@@ -2,14 +2,15 @@
 //! nothing else (P1, P6 in the app), and the root lays them out as the
 //! window's kind and screen say (docs/perf/shell.md).
 use super::tests::{
-    Seed, edges, frame, line, open_console, pane, polled, pop_out, popped, reconnecting, run_spot,
-    set_motion, set_screen, toast, tree_renders, waits_on,
+    DESK_AT, Seed, draw_as, edges, frame, line, open_console, pane, polled, pop_out, popped,
+    reconnecting, run_spot, set_motion, set_screen, toast, tree_renders, waits_on,
 };
 use super::{BAR, NETWORK_RAIL as RAIL, TITLE};
 use crate::runtime::WindowKey;
 use crate::shell::PaneMessage;
 use crate::shell::entities::tests::{source, status};
 use crate::shell::entities::{Entities, Overlay, Popover, Screen, Spot, SpotlightMode};
+use crate::shell::layouts::DrawnLayout;
 use crate::shell::panes_tests::{console, draw, ids, key, settle, window_count};
 use ducktape_host::locale::{Phrase, Words};
 use gpui_kit::{TestAppContext, VisualTestContext, px, size};
@@ -221,7 +222,7 @@ fn typing_in_spotlight_renders_the_overlay_layer_only(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_pop_out_draws_panes_and_a_notice_and_no_bar(cx: &mut TestAppContext) {
+fn a_pop_out_draws_panes_and_a_notice_and_no_sidebar(cx: &mut TestAppContext) {
     let _on = crate::perf::on_for_test();
     let (app, key, view, mut native) = console(cx);
     settle(&mut native);
@@ -241,8 +242,8 @@ fn a_pop_out_draws_panes_and_a_notice_and_no_bar(cx: &mut TestAppContext) {
         "no pane in the pop-out: {nodes}"
     );
     assert!(
-        !ids.iter().any(|id| id == "console:menubar"),
-        "a bar in the pop-out: {nodes}"
+        !ids.iter().any(|id| id == "console:sidebar"),
+        "a sidebar in the pop-out: {nodes}"
     );
     assert!(
         window_count(popped_key, "renders.panes") > 0,
@@ -255,7 +256,7 @@ fn a_pop_out_draws_panes_and_a_notice_and_no_bar(cx: &mut TestAppContext) {
     assert_eq!(
         window_count(popped_key, "renders.chrome"),
         0,
-        "the pop-out drew a bar"
+        "the pop-out drew a sidebar"
     );
     assert_eq!(
         window_count(popped_key, "renders.dot"),
@@ -294,7 +295,7 @@ fn a_headless_pop_out_carries_the_bell_status_and_account_in_its_header(cx: &mut
     );
     TestAppContext::update(&native, |cx| {
         app.prefs.update(cx, |prefs, cx| {
-            prefs.set_layout(crate::backend::Layout::MenuBar, cx)
+            prefs.set_layout(crate::backend::Layout::Sidebar, cx)
         })
     });
 }
@@ -342,24 +343,11 @@ fn a_full_badge_clears_bell_and_status_in_every_layout_and_the_headless_dot_keep
     app.notifications.update(&mut native, |notifications, cx| {
         _ = notifications.refresh(cx)
     });
-    for (layout, named) in [
-        (crate::backend::Layout::MenuBar, "menu bar"),
-        (crate::backend::Layout::Sidebar, "sidebar"),
-    ] {
-        TestAppContext::update(&native, |cx| {
-            app.prefs
-                .update(cx, |prefs, cx| prefs.set_layout(layout, cx))
-        });
-        native.run_until_parked();
+    for (layout, named) in [(DrawnLayout::Bar, "bar"), (DrawnLayout::Sidebar, "sidebar")] {
+        draw_as(&app, layout, &mut native);
         let nodes = native.update(draw);
         badge_beside_the_bell(&nodes, named);
     }
-    TestAppContext::update(&native, |cx| {
-        app.prefs.update(cx, |prefs, cx| {
-            prefs.set_layout(crate::backend::Layout::MenuBar, cx)
-        })
-    });
-    native.run_until_parked();
     let (popped_key, popped_handle, _) = pop_out(&app, key, &view, &mut native);
     TestAppContext::update(&native, |cx| {
         app.prefs.update(cx, |prefs, cx| {
@@ -403,7 +391,7 @@ fn a_full_badge_clears_bell_and_status_in_every_layout_and_the_headless_dot_keep
     );
     TestAppContext::update(&native, |cx| {
         app.prefs.update(cx, |prefs, cx| {
-            prefs.set_layout(crate::backend::Layout::MenuBar, cx)
+            prefs.set_layout(crate::backend::Layout::Sidebar, cx)
         })
     });
 }
@@ -631,15 +619,15 @@ fn the_launcher_is_the_console_root_before_the_desk(cx: &mut TestAppContext) {
         "no connect screen: {nodes}"
     );
     assert!(
-        !shown.iter().any(|id| id == "console:menubar"),
-        "a bar before the desk: {nodes}"
+        !shown.iter().any(|id| id == "console:sidebar"),
+        "a sidebar before the desk: {nodes}"
     );
     let launcher = window_count(key, "renders.launcher");
     assert!(launcher > 0, "the launcher never drew");
     assert_eq!(
         window_count(key, "renders.chrome"),
         0,
-        "the bar drew before the desk"
+        "the sidebar drew before the desk"
     );
     set_screen(&view, Screen::Unlock { awaiting: false }, &mut native);
     frame(&mut native);
@@ -656,18 +644,18 @@ fn the_launcher_is_the_console_root_before_the_desk(cx: &mut TestAppContext) {
     assert_eq!(
         window_count(key, "renders.chrome"),
         0,
-        "the bar drew before the desk"
+        "the sidebar drew before the desk"
     );
     set_screen(&view, Screen::Desk, &mut native);
     frame(&mut native);
     let nodes = native.update(draw);
     assert!(
-        ids(&nodes).iter().any(|id| id == "console:menubar"),
-        "no bar on the desk: {nodes}"
+        ids(&nodes).iter().any(|id| id == "console:sidebar"),
+        "no sidebar on the desk: {nodes}"
     );
     assert!(
         window_count(key, "renders.chrome") > 0,
-        "the desk drew no bar"
+        "the desk drew no sidebar"
     );
 }
 
@@ -774,7 +762,6 @@ fn a_figure_back_from_the_desk_comes_with_its_screen(cx: &mut TestAppContext) {
 /// is, stays where it was.
 #[gpui_kit::test]
 fn a_failure_meets_nothing_and_leaves_a_panes_foot_in_place(cx: &mut TestAppContext) {
-    use crate::backend::Layout;
     use gpui_kit::{px, size};
     const PROGRAM: &str = "root-notice-view";
     const SAID: &str = "Nothing answered at Dachshund (dachspond.byeongsu.dev). Check the address, \
@@ -803,11 +790,10 @@ fn a_failure_meets_nothing_and_leaves_a_panes_foot_in_place(cx: &mut TestAppCont
         })
     };
     for (layout, top, left) in [
-        (Layout::MenuBar, BAR as i64, RAIL as i64),
-        (Layout::Sidebar, 0, (RAIL + super::SIDEBAR) as i64),
+        (DrawnLayout::Bar, BAR as i64, RAIL as i64),
+        (DrawnLayout::Sidebar, 0, (RAIL + super::SIDEBAR) as i64),
     ] {
-        app.prefs
-            .update(&mut native, |prefs, cx| prefs.set_layout(layout, cx));
+        draw_as(&app, layout, &mut native);
         for (wide, high) in [(1280., 800.), (720., 480.)] {
             native.simulate_resize(size(px(wide), px(high)));
             super::tests::show(&view, None, &mut native);
@@ -881,7 +867,7 @@ fn what_was_done_moves_nothing(cx: &mut TestAppContext) {
     assert_eq!(rest, before.iter().collect::<Vec<_>>());
     let up = after.iter().find(passing).unwrap();
     let top = up["bounds"][1].as_i64().unwrap();
-    assert!(top >= (BAR + super::TITLE) as i64, "{up} is over a title");
+    assert!(top >= super::TITLE as i64, "{up} is over a title");
 }
 
 /// A press on what was done reaches what is under it.
@@ -1108,12 +1094,12 @@ fn a_cached_dialog_dims_the_panes(cx: &mut TestAppContext) {
                 .unwrap_or_else(|| panic!("{overlay:?}'s scrim paints"));
             assert_eq!(
                 (
-                    scrim.bounds.origin.y.0,
+                    scrim.bounds.origin.x.0,
                     scrim.bounds.size.width.0,
                     scrim.bounds.size.height.0,
                 ),
-                (BAR * scale, (1280. - RAIL) * scale, (800. - BAR) * scale),
-                "{overlay:?}'s scrim fills the window under the bar, beside the rail"
+                (DESK_AT.0 * scale, (1280. - DESK_AT.0) * scale, 800. * scale),
+                "{overlay:?}'s scrim fills the window beside the sidebar"
             );
             let pane = quads
                 .iter()
@@ -1131,7 +1117,6 @@ fn a_cached_dialog_dims_the_panes(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_dialog_follows_the_chrome_when_the_layout_switches(cx: &mut TestAppContext) {
-    use crate::backend::Layout;
     let (app, _, view, mut native) = console(cx);
     set_motion(&app, false, &mut native);
     let settings = Overlay::Settings(Default::default());
@@ -1161,10 +1146,8 @@ fn a_dialog_follows_the_chrome_when_the_layout_switches(cx: &mut TestAppContext)
         let [x, y, ..] = super::tests::edges(native, "settings-window");
         (scrim, [x as f32, y as f32])
     };
-    let switch = |layout, native: &mut VisualTestContext| {
-        app.prefs
-            .update(native, |prefs, cx| prefs.set_layout(layout, cx))
-    };
+    let switch = |layout, native: &mut VisualTestContext| draw_as(&app, layout, native);
+    switch(DrawnLayout::Bar, &mut native);
     assert_eq!(
         placed(&mut native),
         (
@@ -1173,7 +1156,7 @@ fn a_dialog_follows_the_chrome_when_the_layout_switches(cx: &mut TestAppContext)
         ),
         "under the bar, beside the rail"
     );
-    switch(Layout::Sidebar, &mut native);
+    switch(DrawnLayout::Sidebar, &mut native);
     assert_eq!(
         placed(&mut native),
         (
@@ -1182,7 +1165,7 @@ fn a_dialog_follows_the_chrome_when_the_layout_switches(cx: &mut TestAppContext)
         ),
         "right of the sidebar"
     );
-    switch(Layout::MenuBar, &mut native);
+    switch(DrawnLayout::Bar, &mut native);
     assert_eq!(
         placed(&mut native),
         (

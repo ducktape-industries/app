@@ -1,9 +1,10 @@
 //! The app's help, in a window on the desk: how to open a program, how the
-//! windows and the layout's bar, sidebar or window tops work, the account, and the keys,
-//! in the words of the layout the prefs pick. A new account, or a founder
+//! windows and the sidebar, the bar or the window tops work, the account, and the keys,
+//! in the words of the layout this window is drawn in. A new account, or a founder
 //! once the team started, opens on it, greeted, in front; ⌘/, ⌘K's Help
 //! and the empty desk's Help bring it back.
 
+use super::layouts::DrawnLayout;
 use super::*;
 use crate::a11y::Control as _;
 use ducktape_host::locale::{Both, Tongue, Words};
@@ -37,7 +38,7 @@ pub(super) fn help_view(
 ) -> gpui_kit::AnyElement {
     use super::ink::*;
     use gpui_kit::*;
-    let side = layout == crate::backend::Layout::Sidebar;
+    let side = layout == DrawnLayout::Sidebar;
     let ink = Ink::of(look, dark);
     let chord = |key| Words::as_is(chord_label(key));
     let section = |id: &'static str, title: Words| {
@@ -103,7 +104,15 @@ pub(super) fn help_view(
         ),
         spotlight_words(&k, asks, t),
     ];
-    let open: Vec<Words> = click.into_iter().chain(open).collect();
+    let unfolds = (layout != DrawnLayout::Bar).then(|| {
+        t.says(
+            "Under Resources, a program with a list of its own unfolds it when clicked; the \
+             arrow at the end of its row opens the program.",
+            "리소스에서 목록이 있는 프로그램은 누르면 목록이 펼쳐지고, 줄 끝의 화살표를 누르면 \
+             프로그램이 열립니다.",
+        )
+    });
+    let open: Vec<Words> = click.into_iter().chain(unfolds).chain(open).collect();
     let windows = [
         t.says(
             "Drag a program's name, a row or a link onto a side of a window: it opens there, \
@@ -144,7 +153,7 @@ pub(super) fn help_view(
             ),
         ),
     ];
-    let shift_click = chrome.names_in.is_some().then(|| {
+    let shift_click = (layout == DrawnLayout::Bar).then(|| {
         t.says(
             format!(
                 "Shift-click a program's name, or press Shift+{} on it, to show it \
@@ -401,8 +410,7 @@ struct ChromeWords {
     line: Words,
 }
 
-fn chrome_words(layout: crate::backend::Layout, t: Tongue) -> ChromeWords {
-    use crate::backend::Layout;
+fn chrome_words(layout: DrawnLayout, t: Tongue) -> ChromeWords {
     let marks = t.says(
         "the bell, for notifications; the dot, for how your node is doing;",
         "알림을 보는 종; 노드 상태를 보는 점;",
@@ -444,7 +452,7 @@ fn chrome_words(layout: crate::backend::Layout, t: Tongue) -> ChromeWords {
         ),
     );
     match layout {
-        Layout::Headless => ChromeWords {
+        DrawnLayout::Headless => ChromeWords {
             names_in: None,
             title: t.says("The control center", "컨트롤 센터"),
             buttons: t.says(
@@ -465,7 +473,7 @@ fn chrome_words(layout: crate::backend::Layout, t: Tongue) -> ChromeWords {
                 ),
             ),
         },
-        Layout::MenuBar => ChromeWords {
+        DrawnLayout::Bar => ChromeWords {
             names_in: Some(t.says("the bar", "막대")),
             title: t.says("The bar", "막대"),
             buttons: desk_buttons,
@@ -474,7 +482,7 @@ fn chrome_words(layout: crate::backend::Layout, t: Tongue) -> ChromeWords {
                 format!("왼쪽부터: 프로그램; 검색; {tail} {rail}"),
             ),
         },
-        Layout::Sidebar => ChromeWords {
+        DrawnLayout::Sidebar => ChromeWords {
             names_in: Some(t.says("the column", "옆 목록")),
             title: t.says("The sidebar", "사이드바"),
             buttons: desk_buttons,
@@ -486,23 +494,23 @@ fn chrome_words(layout: crate::backend::Layout, t: Tongue) -> ChromeWords {
 #[cfg(test)]
 mod tests {
     use super::{chrome_words, spotlight_words};
-    use crate::backend::Layout;
+    use crate::shell::layouts::DrawnLayout;
     use ducktape_host::locale::Tongue;
 
     #[test]
     fn only_separate_windows_switch_networks_by_name_and_list_their_programs_in_the_column() {
-        let headless = chrome_words(Layout::Headless, Tongue::English);
-        let menu_bar = chrome_words(Layout::MenuBar, Tongue::English);
-        let sidebar = chrome_words(Layout::Sidebar, Tongue::English);
+        let headless = chrome_words(DrawnLayout::Headless, Tongue::English);
+        let bar = chrome_words(DrawnLayout::Bar, Tongue::English);
+        let sidebar = chrome_words(DrawnLayout::Sidebar, Tongue::English);
         assert!(headless.line.contains("name, to switch networks"));
         assert!(headless.line.contains(sidebar.line.as_str()));
         assert!(headless.line.contains("Open Ducktape"));
         assert_eq!(headless.names_in, None);
         assert!(!headless.buttons.contains('+'));
-        assert!(menu_bar.buttons.contains("+ opens another window"));
-        assert!(!menu_bar.line.contains("network's name"));
+        assert!(bar.buttons.contains("+ opens another window"));
+        assert!(!bar.line.contains("network's name"));
         assert!(!sidebar.line.contains("to switch networks;"));
-        assert!(menu_bar.line.contains("Manage networks…"));
+        assert!(bar.line.contains("Manage networks…"));
         assert!(sidebar.line.contains("Manage networks…"));
     }
 
@@ -516,8 +524,8 @@ mod tests {
 
     #[test]
     fn the_sidebar_is_told_by_the_sidebar_programs_sections() {
-        let lists = crate::shell::layouts::shows(Layout::Sidebar, Tongue::English);
-        let line = chrome_words(Layout::Sidebar, Tongue::English).line;
+        let lists = crate::shell::layouts::shows(DrawnLayout::Sidebar, Tongue::English);
+        let line = chrome_words(DrawnLayout::Sidebar, Tongue::English).line;
         for section in ["Desk", "Workspace", "Resources"] {
             assert!(lists.contains(section));
             assert!(line.contains(section));

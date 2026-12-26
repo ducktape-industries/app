@@ -1,8 +1,8 @@
-//! The console's chrome, in the layout the prefs pick: the menu bar across
-//! the window's top (the programs as tabs, then Search (⌘K),
-//! the bell, the node's breath, who is signed in, and Settings), or the
-//! sidebar down its left (`sidebar.rs`: the network's name, Search,
-//! the `sidebar` program's view, then the same buttons along its foot); and the menus
+//! The console's chrome: the sidebar down the window's left (`sidebar.rs`: the network's
+//! name, Search, the `sidebar` program's view, then the bell, the node's breath, who is
+//! signed in, and Settings along its foot), or, where that has no room or no program to
+//! show (`layouts::drawn`), a bar across the top (the programs as tabs, Search (⌘K), then
+//! the same buttons); and the menus
 //! hanging from its buttons (`menus.rs`, `bell.rs`). In the Headless layout a
 //! pop-out's header carries the bell, the node's status and the account
 //! (`header`), their menus hanging in that window. `Chrome` itself is thin
@@ -11,7 +11,7 @@
 //! the sidebar program's view wakes its slot alone. The tools (the bar, or
 //! the sidebar's foot) write one thing, `DotSlot`: where the node button's 12px well was laid out, read at
 //! prepaint and committed after the frame when it moved. What is placed
-//! against the chrome reads where it sits off `chrome_inset`. In both layouts the network rail
+//! against the chrome reads where it sits off `chrome_inset`. Beside either the network rail
 //! (`network_rail.rs`) stands down the window's left edge; Headless keeps the network button.
 //!
 //! Each open menu hangs beside its button (`footed`), deferred and
@@ -30,6 +30,7 @@ use super::super::entities::{
     Session, SidebarSlot, Slice, Stands, WindowEntities, Windows,
 };
 use super::super::ink::{self, Copies, Ink, done_for_a_moment, mono, sans, words};
+use super::super::layouts::DrawnLayout;
 use super::super::{PaneMessage, WindowKey, WindowRoot, chord_label, keys, panes, screens, theme};
 use crate::a11y::Control as _;
 use crate::render::pointer::{Load, lifts};
@@ -103,21 +104,21 @@ pub(in crate::shell) fn view_inset() -> Inset {
     }
 }
 
-pub(in crate::shell) fn chrome_inset(layout: crate::backend::Layout, sidebar: f32) -> Inset {
+pub(in crate::shell) fn chrome_inset(layout: DrawnLayout, sidebar: f32) -> Inset {
     match layout {
-        crate::backend::Layout::MenuBar => Inset {
+        DrawnLayout::Bar => Inset {
             top: BAR,
             left: NETWORK_RAIL,
             menus: BAR,
             alone: false,
         },
-        crate::backend::Layout::Headless => Inset {
+        DrawnLayout::Headless => Inset {
             top: 0.,
             left: 0.,
             menus: SIDEBAR_FOOTER_HEIGHT,
             alone: false,
         },
-        crate::backend::Layout::Sidebar => Inset {
+        DrawnLayout::Sidebar => Inset {
             top: 0.,
             left: NETWORK_RAIL + sidebar,
             menus: SIDEBAR_FOOTER_HEIGHT,
@@ -395,7 +396,7 @@ impl Chrome {
 
     fn is_the_control_center(&self, cx: &App) -> bool {
         let layout = self.drawn.read(cx).get().bar.layout;
-        self.kind == crate::shell::WindowKind::Console && layout == crate::backend::Layout::Headless
+        self.kind == crate::shell::WindowKind::Console && layout == DrawnLayout::Headless
     }
 
     fn alone(&self, _: &App) -> bool {
@@ -439,9 +440,9 @@ impl Chrome {
 
     fn menus_rise(&self, cx: &App) -> bool {
         match self.drawn.read(cx).get().bar.layout {
-            crate::backend::Layout::MenuBar => false,
-            crate::backend::Layout::Sidebar => true,
-            crate::backend::Layout::Headless => self.is_the_control_center(cx),
+            DrawnLayout::Bar => false,
+            DrawnLayout::Sidebar => true,
+            DrawnLayout::Headless => self.is_the_control_center(cx),
         }
     }
 
@@ -1139,7 +1140,7 @@ impl Render for Chrome {
         }
         let frame = self.frame.read(cx).get().clone();
         match frame.layout {
-            crate::backend::Layout::MenuBar => div()
+            DrawnLayout::Bar => div()
                 .size_full()
                 .flex()
                 .flex_col()
@@ -1149,9 +1150,7 @@ impl Render for Chrome {
                         .cached(style().w(px(NETWORK_RAIL)).flex_1().min_h_0()),
                 )
                 .into_any_element(),
-            crate::backend::Layout::Sidebar | crate::backend::Layout::Headless => {
-                self.sidebar(frame, window, cx)
-            }
+            DrawnLayout::Sidebar | DrawnLayout::Headless => self.sidebar(frame, window, cx),
         }
     }
 }
@@ -1176,12 +1175,10 @@ impl Chrome {
             return self.header(bar, &ink, window, cx);
         }
         match bar.layout {
-            crate::backend::Layout::Sidebar | crate::backend::Layout::Headless => {
+            DrawnLayout::Sidebar | DrawnLayout::Headless => {
                 self.sidebar_foot(bar, &ink, window, cx)
             }
-            crate::backend::Layout::MenuBar => {
-                Fitted::new(cx.weak_entity(), bar).into_any_element()
-            }
+            DrawnLayout::Bar => Fitted::new(cx.weak_entity(), bar).into_any_element(),
         }
     }
 
@@ -1362,7 +1359,7 @@ impl Chrome {
             .into_any_element(),
         };
         div()
-            .id("menubar")
+            .id("bar")
             .control(
                 Role::Navigation,
                 t.says("Networks and programs", "네트워크와 프로그램"),
@@ -1379,7 +1376,7 @@ impl Chrome {
             .bg(ink.bg)
             .children(self.menu_backdrop(bar, window, cx))
             .child(programs)
-            .child(drag_handle("menubar-handle", titlebar).min_w(px(8.)))
+            .child(drag_handle("bar-handle", titlebar).min_w(px(8.)))
             .child(self.search(search, ink, t))
             .child(Self::hung(self.bell(bar, ink, window, cx)))
             .child(Self::hung(self.node(bar, away, ink, window, cx)))

@@ -27,7 +27,7 @@ impl Form {
     pub(super) fn signed_in_to(layout: Layout) -> Self {
         match layout {
             Layout::Headless => Self::ControlCenter,
-            Layout::MenuBar | Layout::Sidebar => Self::Desk,
+            Layout::Sidebar => Self::Desk,
         }
     }
 

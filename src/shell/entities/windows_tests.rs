@@ -1090,8 +1090,10 @@ fn an_appearance_change_syncs_the_theme(cx: &mut TestAppContext) {
 /// A line dragged between two windows moves the desk and leaves the chrome's
 /// slice still; a focus that brings another program forward moves it once.
 #[gpui_kit::test]
-fn the_chrome_follows_focus_and_not_the_line_between_windows(cx: &mut TestAppContext) {
+fn the_bar_follows_focus_and_not_the_line_between_windows(cx: &mut TestAppContext) {
+    use crate::shell::{layers::tests::draw_as, layouts::DrawnLayout};
     let (app, key) = console(cx);
+    draw_as(&app, DrawnLayout::Bar, cx);
     let desk = desk_of(&app, key, cx);
     desk.update(cx, |desk, cx| {
         desk.resize((1200., 700.), cx);
@@ -2022,7 +2024,7 @@ fn headless_puts_each_program_in_a_window_of_its_own_beside_the_control_center(
     assert_eq!(window_count(&app, cx), 6, "Memory found no window");
     holds_no_program(cx);
     app.prefs.update(cx, |prefs, cx| {
-        prefs.set_layout(crate::backend::Layout::MenuBar, cx)
+        prefs.set_layout(crate::backend::Layout::Sidebar, cx)
     });
     cx.run_until_parked();
     let console_back = app.windows.read_with(cx, |windows, _| windows.console());
@@ -2260,7 +2262,7 @@ fn headless_spotlight_called_over_another_app_hands_it_back_unless_ours_came_for
         "a window of ours came forward and kept the app"
     );
     app.prefs.update(cx, |prefs, cx| {
-        prefs.set_layout(crate::backend::Layout::MenuBar, cx)
+        prefs.set_layout(crate::backend::Layout::Sidebar, cx)
     });
 }
 
@@ -2359,7 +2361,7 @@ fn search_twice_in_headless_opens_the_spotlight_dialog_then_closes_it(cx: &mut T
     cx.run_until_parked();
     assert_eq!(overlays.read_with(cx, |it, _| *it.get()), None);
     app.prefs.update(cx, |prefs, cx| {
-        prefs.set_layout(crate::backend::Layout::MenuBar, cx)
+        prefs.set_layout(crate::backend::Layout::Sidebar, cx)
     });
 }
 
@@ -2395,7 +2397,7 @@ fn spotlight_is_one_dialog_however_often_it_is_asked(cx: &mut TestAppContext) {
         "asked again, the same dialog comes forward"
     );
     app.prefs.update(cx, |prefs, cx| {
-        prefs.set_layout(crate::backend::Layout::MenuBar, cx)
+        prefs.set_layout(crate::backend::Layout::Sidebar, cx)
     });
 }
 
@@ -2449,7 +2451,7 @@ fn headless_spotlight_still_hands_back_after_a_window_of_ours_turned_key_under_i
         "the window that turned key under Spotlight kept the other app from its turn back"
     );
     app.prefs.update(cx, |prefs, cx| {
-        prefs.set_layout(crate::backend::Layout::MenuBar, cx)
+        prefs.set_layout(crate::backend::Layout::Sidebar, cx)
     });
 }
 
@@ -2496,7 +2498,7 @@ fn headless_spotlight_is_a_window_of_its_own_that_goes_once_closed(cx: &mut Test
     cx.run_until_parked();
     assert_eq!(keys(cx), before, "the closed Spotlight's window stayed");
     app.prefs.update(cx, |prefs, cx| {
-        prefs.set_layout(crate::backend::Layout::MenuBar, cx)
+        prefs.set_layout(crate::backend::Layout::Sidebar, cx)
     });
 }
 
@@ -2622,7 +2624,7 @@ fn headless_spotlight_lists_a_held_program_once_and_is_as_tall_as_its_rows(
         "fewer rows, a shorter window: {shorter:?} of {tall:?}"
     );
     app.prefs.update(cx, |prefs, cx| {
-        prefs.set_layout(crate::backend::Layout::MenuBar, cx)
+        prefs.set_layout(crate::backend::Layout::Sidebar, cx)
     });
 }
 
@@ -2646,7 +2648,8 @@ fn settings_shown(app: &Entities, cx: &TestAppContext) -> Option<Overlay> {
 #[gpui_kit::test]
 fn settings_opens_in_a_window_of_its_own_on_every_layouts_desk(cx: &mut TestAppContext) {
     use super::SettingsPage;
-    use crate::backend::Layout;
+    use crate::shell::layers::tests::draw_as;
+    use crate::shell::layouts::DrawnLayout;
     let (app, key) = console(cx);
     app.screen
         .update(cx, |screen, cx| screen.set(super::Screen::Desk, cx));
@@ -2660,10 +2663,8 @@ fn settings_opens_in_a_window_of_its_own_on_every_layouts_desk(cx: &mut TestAppC
         })
     };
     let updates = Some(Overlay::Settings(SettingsPage::Updates));
-    for (layout, named) in [(Layout::MenuBar, "menu bar"), (Layout::Sidebar, "sidebar")] {
-        app.prefs
-            .update(cx, |prefs, cx| prefs.set_layout(layout, cx));
-        cx.run_until_parked();
+    for layout in [DrawnLayout::Bar, DrawnLayout::Sidebar] {
+        draw_as(&app, layout, cx);
         app.windows.update(cx, |windows, cx| {
             windows.open_settings(Some(SettingsPage::Updates), cx)
         });
@@ -2671,7 +2672,7 @@ fn settings_opens_in_a_window_of_its_own_on_every_layouts_desk(cx: &mut TestAppC
         assert_eq!(
             shown(cx),
             Some((None, updates)),
-            "{named}: Settings did not open in a window of its own"
+            "{layout:?}: Settings did not open in a window of its own"
         );
         let overlays = app.windows.read_with(cx, |windows, _| {
             let at = settings_window(windows).expect("a Settings window");
@@ -2685,11 +2686,9 @@ fn settings_opens_in_a_window_of_its_own_on_every_layouts_desk(cx: &mut TestAppC
             app.windows
                 .read_with(cx, |windows, _| settings_window(windows)),
             None,
-            "{named}: a closed Settings' window stayed"
+            "{layout:?}: a closed Settings' window stayed"
         );
     }
-    app.prefs
-        .update(cx, |prefs, cx| prefs.set_layout(Layout::MenuBar, cx));
 }
 
 #[gpui_kit::test]
@@ -2839,7 +2838,7 @@ fn headless_opens_a_views_link_pane_in_a_window_of_its_own(cx: &mut TestAppConte
         "a new pane joined the asking window: {opened:?}"
     );
     app.prefs.update(cx, |prefs, cx| {
-        prefs.set_layout(crate::backend::Layout::MenuBar, cx)
+        prefs.set_layout(crate::backend::Layout::Sidebar, cx)
     });
 }
 
@@ -2968,7 +2967,7 @@ fn headless_opens_each_dialog_in_a_window_of_its_own_and_each_menu_in_the_contro
     );
     assert_eq!(menu(cx), None, "a dialog opened over the column too");
     app.prefs.update(cx, |prefs, cx| {
-        prefs.set_layout(crate::backend::Layout::MenuBar, cx)
+        prefs.set_layout(crate::backend::Layout::Sidebar, cx)
     });
 }
 
@@ -3002,7 +3001,7 @@ fn help_left_in_a_narrow_window_of_its_own_tells_of_the_sidebar_chosen(cx: &mut 
     let heard = own.window_width.read_with(cx, |width, _| *width.get());
     assert_eq!(heard, NARROW, "the window's width was not heard");
     let told = own.help.read_with(cx, |help, _| help.get().layout);
-    assert_eq!(told, Layout::Sidebar);
+    assert_eq!(told, crate::shell::layouts::DrawnLayout::Sidebar);
 }
 
 #[gpui_kit::test]
@@ -3051,7 +3050,7 @@ fn headless_moves_what_a_pop_out_header_opens_to_a_dialog_of_its_own(cx: &mut Te
     let left = overlays.read_with(cx, |it, _| *it.get());
     assert_eq!(left, Some(menu), "the header's own menu left its window");
     app.prefs.update(cx, |prefs, cx| {
-        prefs.set_layout(crate::backend::Layout::MenuBar, cx)
+        prefs.set_layout(crate::backend::Layout::Sidebar, cx)
     });
 }
 

@@ -286,7 +286,7 @@ fn a_typed_app_comes_first_on_the_network_of_the_window_spotlight_opens_over(
         Some(on_a),
         "Spotlight's own window is on B, the one it opened over on A"
     );
-    on_the_menu_bar(&two, cx);
+    on_one_desk(&two, cx);
 }
 
 #[gpui_kit::test]
@@ -733,9 +733,9 @@ fn names_on_rail(two: &Two, cx: &TestAppContext) -> Vec<String> {
         .collect()
 }
 
-fn on_the_menu_bar(two: &Two, cx: &mut TestAppContext) {
+fn on_one_desk(two: &Two, cx: &mut TestAppContext) {
     two.app.prefs.update(cx, |prefs, cx| {
-        prefs.set_layout(crate::backend::Layout::MenuBar, cx)
+        prefs.set_layout(crate::backend::Layout::Sidebar, cx)
     });
     cx.run_until_parked();
 }
@@ -769,7 +769,7 @@ fn the_rail_tiles_each_network_with_its_own_unread_and_a_dropped_tile_takes_its_
 ) {
     use ducktape_host::session::NetworkAction::Move;
     let two = two("nets-rail-seed", cx);
-    on_the_menu_bar(&two, cx);
+    on_one_desk(&two, cx);
     let settings = ducktape_host::runtime::notify::Settings {
         banners: false,
         in_front: false,
@@ -821,7 +821,7 @@ fn a_network_key_switches_to_the_network_at_its_place_never_to_the_windows_own(
 ) {
     use ducktape_host::session::NetworkAction::Switch;
     let two = two("nets-network-keys", cx);
-    on_the_menu_bar(&two, cx);
+    on_one_desk(&two, cx);
     let names = names_on_rail(&two, cx);
     let place_of = |name: &str| names.iter().position(|it| it == name).expect("on the rail");
     let switch_at = |key: WindowKey, place: usize, cx: &TestAppContext| {
@@ -937,7 +937,7 @@ fn a_parked_networks_console_keeps_its_place_as_it_moves(cx: &mut TestAppContext
 fn a_network_forgotten_from_another_net_leaves_the_consoles_rail(cx: &mut TestAppContext) {
     use ducktape_host::session::NetworkAction::Forget;
     let two = two("nets-forget-seed", cx);
-    on_the_menu_bar(&two, cx);
+    on_one_desk(&two, cx);
     assert_eq!(names_on_rail(&two, cx), ["nets-a", "nets-b"]);
     act(&two, Forget(A.into()), &two.a, cx);
     assert_eq!(

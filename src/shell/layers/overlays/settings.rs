@@ -755,7 +755,7 @@ impl OverlayLayer {
             cx,
         );
         let headless = layout == Layout::Headless;
-        let layout_hint = crate::shell::layouts::shows(layout, Tongue::of(cx));
+        let layout_hint = crate::shell::layouts::shows(layout.into(), Tongue::of(cx));
         let theme = self.segmented(
             "theme",
             says("Theme", "테마"),
@@ -774,22 +774,19 @@ impl OverlayLayer {
             ink,
             cx,
         );
-        let layout = self.segmented(
-            "layout",
-            says("Layout", "배치"),
-            crate::backend::layouts()
-                .iter()
-                .map(|&pick| {
-                    (
-                        crate::shell::layouts::name(pick, Tongue::of(cx)),
-                        layout == pick,
-                        self.on_prefs(move |prefs, cx| prefs.set_layout(pick, cx)),
-                    )
-                })
-                .collect::<Vec<_>>(),
-            ink,
-            cx,
-        );
+        let offered = crate::backend::layouts();
+        let layout = (offered.len() > 1).then(|| {
+            let picks = offered.iter().map(|&pick| {
+                (
+                    crate::shell::layouts::name(pick, Tongue::of(cx)),
+                    layout == pick,
+                    self.on_prefs(move |prefs, cx| prefs.set_layout(pick, cx)),
+                )
+            });
+            let picks: Vec<_> = picks.collect();
+            let picker = self.segmented("layout", says("Layout", "배치"), picks, ink, cx);
+            setting(says("Layout", "배치"), layout_hint, picker, ink)
+        });
         let motion = self.switch(
             "motion",
             says("Animations", "애니메이션"),
@@ -823,7 +820,7 @@ impl OverlayLayer {
         ));
         page.push(self.text_size_row(ink, window, cx));
         page.extend(tune);
-        page.push(setting(says("Layout", "배치"), layout_hint, layout, ink));
+        page.extend(layout);
         if headless {
             let hint = says(
                 "A key combination that opens the launcher, even while another app is in front. Type one, like Ctrl+Alt+Space. Leave it empty for none.",

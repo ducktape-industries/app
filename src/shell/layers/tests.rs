@@ -6,8 +6,9 @@
 use super::super::entities::{
     self, AccountState, Chain, Entities, KnownState, Overlay, Prefs, Screen, Secret, SessionState,
 };
+use super::super::layouts::DrawnLayout;
 use super::super::{PaneMessage, WindowKey, WindowKind, keys};
-use super::WindowRoot;
+use super::{NETWORK_RAIL, SIDEBAR, WindowRoot};
 use crate::runtime::Roster;
 use crate::runtime::notify::CenterHandle;
 use crate::ui::layout::Layout;
@@ -53,9 +54,44 @@ impl Seed {
             toast: ducktape_host::locale::Phrase::default(),
         }
     }
+
+    pub(in crate::shell) fn drawn_as(mut self, layout: DrawnLayout) -> Self {
+        let (chosen, node) = drawn_for(layout);
+        self.prefs.layout = Some(chosen);
+        self.chain.node = node;
+        self
+    }
+}
+
+/// What has a console drawn as `layout`: the layout chosen, and what its node told. The bar stands
+/// where the node names no program in the `sidebar` role.
+fn drawn_for(layout: DrawnLayout) -> (crate::backend::Layout, Option<crate::backend::NodeStatus>) {
+    use crate::backend::Layout;
+    match layout {
+        DrawnLayout::Bar => (Layout::Sidebar, Some(entities::tests::status(1))),
+        DrawnLayout::Sidebar => (Layout::Sidebar, None),
+        DrawnLayout::Headless => (Layout::Headless, None),
+    }
+}
+
+pub(in crate::shell) fn draw_as(app: &Entities, layout: DrawnLayout, cx: &mut TestAppContext) {
+    let (chosen, node) = drawn_for(layout);
+    app.chain.update(cx, |chain, cx| {
+        let told = Chain {
+            node,
+            ..chain.clone()
+        };
+        chain.set(told, cx);
+    });
+    app.prefs
+        .update(cx, |prefs, cx| prefs.set_layout(chosen, cx));
+    cx.run_until_parked();
 }
 
 pub(in crate::shell) const WINDOW: (f32, f32) = (1280., 800.);
+
+/// Where a console's desk starts: beside the networks and the column, at the window's top.
+pub(in crate::shell) const DESK_AT: (f32, f32) = (NETWORK_RAIL + SIDEBAR, 0.);
 
 pub(in crate::shell) fn open_console(
     seed: impl Into<Seed>,

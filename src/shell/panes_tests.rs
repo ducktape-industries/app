@@ -3,9 +3,10 @@
 use super::entities::tests::{active, notifies, status};
 use super::entities::{Entities, Overlay, Popover, SettingsPage, Spot};
 use super::layers::tests::{
-    frame, line, open_help, open_now, pane, polled, pop_out, popped, reconnecting, run_spot,
-    select_view, set_motion, show, toast, tree_renders, waits_on,
+    DESK_AT, draw_as, frame, line, open_help, open_now, pane, polled, pop_out, popped,
+    reconnecting, run_spot, select_view, set_motion, show, toast, tree_renders, waits_on,
 };
+use super::layouts::DrawnLayout;
 use super::screens_tests::told::{told, word};
 use super::*;
 use ducktape_host::locale::Phrase;
@@ -132,7 +133,7 @@ fn side_by_side(view: &Entity<WindowRoot>, native: &mut VisualTestContext) {
 fn a_press_on_the_other_window_of_a_split_gives_it_the_keys(cx: &mut TestAppContext) {
     let (_, _, view, mut native) = console(cx);
     side_by_side(&view, &mut native);
-    let title = gpui_kit::point(px(layers::NETWORK_RAIL + 100.), px(layers::BAR + 14.));
+    let title = gpui_kit::point(px(DESK_AT.0 + 100.), px(DESK_AT.1 + 14.));
     // over a menu's backdrop the press closes the menu, and raises nothing
     show(&view, Some(Overlay::Menu(Popover::Account)), &mut native);
     native.update(|window, cx| {
@@ -252,8 +253,8 @@ fn a_window_shown_alone_covers_the_desk_and_its_button_brings_the_split_back(
     side_by_side(&view, &mut native);
     let split = [pane_box(&mut native, 0), pane_box(&mut native, 1)];
     let (width, height) = layers::tests::WINDOW;
-    let (bar, rail) = (layers::BAR, layers::NETWORK_RAIL);
-    let whole = [rail as i64, bar as i64, width as i64, height as i64];
+    let (left, top) = DESK_AT;
+    let whole = [left as i64, top as i64, width as i64, height as i64];
     assert_eq!([split[0][0], split[1][2]], [whole[0], whole[2]]);
     assert_eq!(split[1][0] - split[0][2], 1, "a line between them");
     press_front("alone", &view, &mut native);
@@ -262,8 +263,8 @@ fn a_window_shown_alone_covers_the_desk_and_its_button_brings_the_split_back(
     assert_eq!(
         bounds(&mut native, "pane/1/view"),
         [
-            rail as i64,
-            (bar + layers::STRIP) as i64,
+            left as i64,
+            (top + layers::STRIP) as i64,
             width as i64,
             height as i64
         ],
@@ -273,11 +274,11 @@ fn a_window_shown_alone_covers_the_desk_and_its_button_brings_the_split_back(
     let seat = native.update(|_, cx| app.seats.read(cx).seat(instance).unwrap());
     assert_eq!(
         native.update(|_, cx| seat.read(cx).body()),
-        Some((width - rail, height - bar - layers::STRIP)),
+        Some((width - left, height - top - layers::STRIP)),
         "its view is laid out at the desk's size"
     );
-    let strip = (width / 2., bar + 18.);
-    drag(&mut native, strip, (strip.0 + 80., bar + 120.));
+    let strip = (width / 2., top + 18.);
+    drag(&mut native, strip, (strip.0 + 80., top + 120.));
     assert_eq!(pane_box(&mut native, 1), whole);
     press_front("split", &view, &mut native);
     settle(&mut native);
@@ -821,11 +822,11 @@ fn settings_moves_by_its_title_strip_and_stays_inside(cx: &mut TestAppContext) {
     let centre = |[x0, y0, x1, y1]: [i64; 4]| (((x0 + x1) / 2) as f32, ((y0 + y1) / 2) as f32);
     let [x0, y0, x1, y1] = card(&mut native);
     let from = strip([x0, y0, x1, y1]);
-    drag(&mut native, from, (from.0 - 150., from.1 - 40.));
+    drag(&mut native, from, (from.0 - 100., from.1 - 40.));
     let moved = card(&mut native);
     assert_eq!(
         moved,
-        [x0 - 150, y0 - 40, x1 - 150, y1 - 40],
+        [x0 - 100, y0 - 40, x1 - 100, y1 - 40],
         "moved by the drag"
     );
     for handle in ["settings-close", "settings/notifications"] {
@@ -844,10 +845,7 @@ fn settings_moves_by_its_title_strip_and_stays_inside(cx: &mut TestAppContext) {
     // past the top left: 12px inside the scrim's corner, as far as it goes
     drag(&mut native, strip(moved), (-5000., -5000.));
     let [x0, y0, ..] = card(&mut native);
-    assert_eq!(
-        [x0, y0],
-        [layers::NETWORK_RAIL as i64 + 12, layers::BAR as i64 + 12]
-    );
+    assert_eq!([x0, y0], [DESK_AT.0 as i64 + 12, DESK_AT.1 as i64 + 12]);
     // a taller window, past the bottom right: the whole dialog 12px
     // inside that corner, its body too
     let (width, height) = layers::tests::WINDOW;
@@ -858,10 +856,10 @@ fn settings_moves_by_its_title_strip_and_stays_inside(cx: &mut TestAppContext) {
     let [.., x1, y1] = card(&mut native);
     assert_eq!([x1, y1], [width as i64 - 12, (height + 100.) as i64 - 12]);
     // the window shrunk under it: still whole inside
-    native.simulate_resize(size(px(width - 280.), px(height)));
+    native.simulate_resize(size(px(width - 100.), px(height)));
     settle(&mut native);
     let [x0, _, x1, y1] = card(&mut native);
-    assert_eq!([x1, y1], [(width - 280.) as i64 - 12, height as i64 - 12]);
+    assert_eq!([x1, y1], [(width - 100.) as i64 - 12, height as i64 - 12]);
     let from = strip(card(&mut native));
     drag(&mut native, from, (from.0 - 100., from.1));
     assert_eq!(
@@ -1102,11 +1100,11 @@ fn a_view_that_needs_more_than_its_half_has_it_as_it_comes(cx: &mut TestAppConte
     pane(&view, PaneMessage::Side(layout::Side::Left), &mut native);
     settle(&mut native);
     let [x0, y0, x1, y1] = pane_box(&mut native, 0);
-    assert!(x1 - x0 < 700, "half the desk is less than it needs");
-    crate::runtime::seat_for_test(&app.net.network, PROGRAM, 700);
+    assert!(x1 - x0 < 600, "half the desk is less than it needs");
+    crate::runtime::seat_for_test(&app.net.network, PROGRAM, 600);
     settle(&mut native);
-    assert_eq!(pane_box(&mut native, 0), [x0, y0, x0 + 700, y1]);
-    assert_eq!(pane_box(&mut native, 1)[0], x0 + 701);
+    assert_eq!(pane_box(&mut native, 0), [x0, y0, x0 + 600, y1]);
+    assert_eq!(pane_box(&mut native, 1)[0], x0 + 601);
 }
 
 /// A window narrower than its view can be used shows the rest of the view when it is scrolled sideways,
@@ -1158,7 +1156,7 @@ fn a_view_wider_than_the_window_is_reached_by_scrolling_sideways(cx: &mut TestAp
         "its right end"
     );
     resized(wide, &mut native);
-    assert_eq!(sides(&mut native), (start.0, wide));
+    assert_eq!(sides(&mut native), (DESK_AT.0, wide));
 }
 
 /// What came to nothing in a pane, where its view hears nothing of it (a folder dropped on it), stands
@@ -1418,7 +1416,8 @@ fn programs(native: &mut VisualTestContext, view: &Entity<WindowRoot>) -> Vec<&'
 #[gpui_kit::test]
 fn a_name_carried_from_the_bar_opens_where_it_is_let_go(cx: &mut TestAppContext) {
     const CARRIED: &str = "tests/carried-from-the-bar";
-    let (_, _, view, mut native) = console_listing(&["tests/stays", CARRIED], cx);
+    let (app, _, view, mut native) = console_listing(&["tests/stays", CARRIED], cx);
+    draw_as(&app, DrawnLayout::Bar, &mut native);
     pane(&view, PaneMessage::Select("tests/stays"), &mut native);
     settle(&mut native);
     let slug = crate::runtime::slug(CARRIED);
@@ -1516,7 +1515,8 @@ fn a_row_and_a_link_carried_out_of_a_view_open_where_they_are_let_go(cx: &mut Te
 #[gpui_kit::test]
 fn what_is_carried_goes_back_with_escape_or_off_the_desk(cx: &mut TestAppContext) {
     const CARRIED: &str = "tests/goes-back";
-    let (_, _, view, mut native) = console_listing(&["tests/stays-put", CARRIED], cx);
+    let (app, _, view, mut native) = console_listing(&["tests/stays-put", CARRIED], cx);
+    draw_as(&app, DrawnLayout::Bar, &mut native);
     pane(&view, PaneMessage::Select("tests/stays-put"), &mut native);
     settle(&mut native);
     let slug = crate::runtime::slug(CARRIED);
@@ -1547,8 +1547,8 @@ fn a_window_carried_by_its_strip_changes_sides(cx: &mut TestAppContext) {
     let (_, _, view, mut native) = console(cx);
     side_by_side(&view, &mut native);
     let before = [pane_box(&mut native, 0), pane_box(&mut native, 1)];
-    let strip = (before[1][0] as f32 + 100., layers::BAR + 14.);
-    let left = (layers::NETWORK_RAIL + 20., 400.);
+    let strip = (before[1][0] as f32 + 100., DESK_AT.1 + 14.);
+    let left = (DESK_AT.0 + 20., 400.);
     drag(&mut native, strip, left);
     assert_eq!(pane_box(&mut native, 1), before[0]);
     assert_eq!(pane_box(&mut native, 0), before[1]);
@@ -3295,8 +3295,8 @@ fn the_desk_size_is_committed_after_the_frame_not_during_it(cx: &mut TestAppCont
     let desk =
         |native: &mut VisualTestContext| native.update(|_, cx| view.read(cx).layout(cx).desk);
     // the fixture delivered the first frame's callback
-    let rail = layers::NETWORK_RAIL;
-    assert_eq!(desk(&mut native), Some((1280. - rail, 800. - layers::BAR)));
+    let column = DESK_AT.0;
+    assert_eq!(desk(&mut native), Some((1280. - column, 800.)));
     native.simulate_resize(size(px(1000.), px(700.)));
     native.run_until_parked();
     // the window drew at its new size; the model still has the old one
@@ -3305,12 +3305,12 @@ fn the_desk_size_is_committed_after_the_frame_not_during_it(cx: &mut TestAppCont
     });
     assert_eq!(
         desk(&mut native),
-        Some((1280. - rail, 800. - layers::BAR)),
+        Some((1280. - column, 800.)),
         "the draw itself moved the desk"
     );
     let ran = native.update(|window, cx| window.simulate_next_frame(cx));
     assert!(ran > 0, "the frame asked for no callback");
-    assert_eq!(desk(&mut native), Some((1000. - rail, 700. - layers::BAR)));
+    assert_eq!(desk(&mut native), Some((1000. - column, 700.)));
     // the same size again: nothing to commit, no callback asked for
     native.update(|window, cx| {
         ducktape_host::render::draw_frame(window, cx);
@@ -3320,7 +3320,7 @@ fn the_desk_size_is_committed_after_the_frame_not_during_it(cx: &mut TestAppCont
         0,
         "a frame at the same size asked for a callback"
     );
-    assert_eq!(desk(&mut native), Some((1000. - rail, 700. - layers::BAR)));
+    assert_eq!(desk(&mut native), Some((1000. - column, 700.)));
 }
 
 /// What opens or closes over the desk reaches the panes by their window's
@@ -3632,10 +3632,10 @@ fn settings_pages_lie_over_the_page_where_no_room_is_left_beside_them(cx: &mut T
     for (letters, wide, over) in [
         (1., 1280., false),
         (1., 500., true),
-        (1., 720., false),
-        (2., 1280., false),
+        (1., 940., false),
+        (2., 1880., false),
         (2., 900., true),
-        (2., 1280., false),
+        (2., 1880., false),
     ] {
         native.simulate_text_scale_factor(letters);
         native.simulate_resize(gpui_kit::size(gpui_kit::px(wide), gpui_kit::px(1600.)));

@@ -155,21 +155,22 @@ fn a_click_on_the_settings_layout_row_saves_it(cx: &mut TestAppContext) {
         crate::shell::layers::tests::natives("shell", window, cx)
     });
     let app = entities(&view, &mut native);
-    let before = native.update(|_, cx| app.prefs.read(cx).get().layout);
-    assert_ne!(before, Some(Layout::Sidebar));
-    let sidebar = find(&nodes, "RadioButton", "Sidebar");
-    let at = |n: usize| sidebar["bounds"][n].as_f64().unwrap() as f32;
+    let separate = find(&nodes, "RadioButton", "Separate windows");
+    let at = |n: usize| separate["bounds"][n].as_f64().unwrap() as f32;
     native.simulate_click(
         gpui_kit::point(px((at(0) + at(2)) / 2.), px((at(1) + at(3)) / 2.)),
         gpui_kit::Modifiers::none(),
     );
-    let layout = native.update(|_, cx| app.prefs.read(cx).get().layout);
-    assert_eq!(layout, Some(Layout::Sidebar));
+    let layout = (app.prefs).read_with(&native, |prefs, _| prefs.get().layout);
+    assert_eq!(layout, Some(Layout::Headless));
     assert_eq!(
         load_layout(),
-        Some(Layout::Sidebar),
+        Some(Layout::Headless),
         "never reached the file"
     );
+    (app.prefs).update(&mut native, |prefs, cx| {
+        prefs.set_layout(Layout::Sidebar, cx)
+    });
 }
 
 #[gpui_kit::test]
@@ -182,57 +183,51 @@ fn the_layout_cards_are_one_tab_stop_whose_arrows_pick_and_enter_continues(
     let stops = tab_round(&mut native);
     assert_eq!(
         under(&stops, "layout-cards/"),
-        ["shell:layout-cards/Menu bar"],
+        ["shell:layout-cards/Sidebar"],
         "{stops:?}"
     );
-    tab_to(&mut native, "shell:layout-cards/Menu bar");
+    tab_to(&mut native, "shell:layout-cards/Sidebar");
     arrows(
         &mut native,
         &[
-            ("right", "shell:layout-cards/Sidebar"),
             ("right", "shell:layout-cards/Separate windows"),
-            ("right", "shell:layout-cards/Menu bar"),
+            ("right", "shell:layout-cards/Sidebar"),
             ("left", "shell:layout-cards/Separate windows"),
-            ("home", "shell:layout-cards/Menu bar"),
+            ("home", "shell:layout-cards/Sidebar"),
             ("end", "shell:layout-cards/Separate windows"),
-            ("left", "shell:layout-cards/Sidebar"),
         ],
     );
     assert_eq!(load_layout(), None, "an arrow saved the pick");
-    native.simulate_keystrokes("enter");
     let app = entities(&view, &mut native);
-    let now = native.update(|_, cx| (*app.screen.read(cx).get(), app.prefs.read(cx).get().layout));
-    assert_eq!(now, (Screen::Desk, Some(Layout::Sidebar)));
-    assert_eq!(load_layout(), Some(Layout::Sidebar));
+    native.simulate_keystrokes("enter");
+    let screen = app.screen.read_with(&native, |screen, _| *screen.get());
+    let layout = (app.prefs).read_with(&native, |prefs, _| prefs.get().layout);
+    assert_eq!((screen, layout), (Screen::Desk, Some(Layout::Headless)));
+    assert_eq!(load_layout(), Some(Layout::Headless));
+    (app.prefs).update(&mut native, |prefs, cx| {
+        prefs.set_layout(Layout::Sidebar, cx)
+    });
 }
 
-/// A browser's tab: its app is the page's one window.
+/// A browser's tab: its app is the page's one window, so there is no layout to choose.
 #[gpui_kit::test]
-fn a_device_of_one_window_is_offered_no_separate_windows(cx: &mut TestAppContext) {
+fn a_device_of_one_window_has_no_layout_row_in_settings(cx: &mut TestAppContext) {
+    let layout_rows = |cx: &mut TestAppContext| {
+        let settings = Overlay::Settings(SettingsPage::Appearance);
+        let (_view, mut native) = open((seeds::desk(), settings), cx);
+        let nodes = native.update(draw);
+        find(&nodes, "RadioGroup", "Theme");
+        let nodes = nodes.as_array().unwrap().iter();
+        nodes.filter(|node| node["name"] == "Layout").count()
+    };
+    assert!(layout_rows(cx) > 0);
     ducktape_host::contract::testing::floats_for_test(false);
-    let (_step, mut native) = open(seeds::layout_step(), cx);
-    native.update(draw);
-    tab_to(&mut native, "shell:layout-cards/Menu bar");
-    arrows(
-        &mut native,
-        &[
-            ("end", "shell:layout-cards/Sidebar"),
-            ("right", "shell:layout-cards/Menu bar"),
-        ],
-    );
-    let settings = Overlay::Settings(SettingsPage::Appearance);
-    let (_settings, mut native) = open((seeds::desk(), settings), cx);
-    native.update(draw);
-    tab_to(&mut native, "shell:layout/0");
-    arrows(
-        &mut native,
-        &[("end", "shell:layout/1"), ("right", "shell:layout/0")],
-    );
+    assert_eq!(layout_rows(cx), 0);
 }
 
 #[gpui_kit::test]
 fn the_programs_rail_is_one_tab_stop_whose_arrows_move_the_keys(cx: &mut TestAppContext) {
-    let mut seed = seeds::desk();
+    let mut seed = seeds::desk().drawn_as(DrawnLayout::Bar);
     seed.roster = crate::runtime::Roster::listing(&["gate-a", "gate-b", "gate-c"]);
     let (view, mut native) = open(seed, cx);
     super::activate(&mut native);

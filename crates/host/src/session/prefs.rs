@@ -237,10 +237,16 @@ impl Prefs {
         drawn
     }
 
-    /// The layout to draw: not chosen yet draws the menu bar (the desk
+    /// The layout in force: the sidebar until one is chosen (the desk
     /// never waits on the choice).
     pub fn layout_or_default(&self) -> Layout {
         self.layout.unwrap_or_default()
+    }
+
+    /// Whether the layout is still to be asked: none is chosen, and this
+    /// device offers more than one (`backend::layouts`).
+    pub fn asks_layout(&self) -> bool {
+        self.layout.is_none() && backend::layouts().len() > 1
     }
 }
 

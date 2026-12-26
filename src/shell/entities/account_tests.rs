@@ -134,8 +134,16 @@ fn desk(cx: &mut TestAppContext) -> (Entity<Account>, Entity<Slice<Screen>>) {
     (account, screen)
 }
 
+/// A browser's page is one window, which leaves it the sidebar alone.
+#[gpui_kit::test]
+fn a_device_with_one_layout_goes_to_the_desk_with_nothing_asked(cx: &mut TestAppContext) {
+    ducktape_host::contract::testing::floats_for_test(false);
+    let (_account, screen) = desk(cx);
+    assert_eq!(shown(&screen, cx), "Desk");
+}
+
 fn layout_picked() {
-    backend::save_layout(backend::Layout::MenuBar);
+    backend::save_layout(backend::Layout::Sidebar);
 }
 
 #[gpui_kit::test]
@@ -1212,7 +1220,7 @@ fn a_new_account_opens_on_help(cx: &mut TestAppContext) {
     });
     assert_eq!(shown(&entities.screen, cx), "Layout");
     account.update(cx, |account, cx| {
-        account.layout_chosen(backend::Layout::MenuBar, cx)
+        account.layout_chosen(backend::Layout::Sidebar, cx)
     });
     assert_eq!(shown(&entities.screen, cx), "Desk");
     let open = programs(&entities, key, cx);

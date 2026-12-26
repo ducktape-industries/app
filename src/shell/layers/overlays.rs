@@ -539,14 +539,14 @@ mod tests {
 
     #[test]
     fn a_dialog_rises_then_shrinks_to_stay_inside_a_short_window() {
-        use crate::backend::Layout;
-        let bar = chrome_inset(Layout::MenuBar, crate::shell::layers::SIDEBAR);
+        use crate::shell::layouts::DrawnLayout;
+        let bar = chrome_inset(DrawnLayout::Bar, crate::shell::layers::SIDEBAR);
         assert_eq!(dialog_fit(800., bar, 680., 74.), (72., 680.));
         assert_eq!(dialog_fit(1000., bar, 680., 74.), (74., 878.));
         let (top, tall) = dialog_fit(480., bar, 680., 74.);
         assert_eq!(top, 12.);
         assert_eq!(bar.top + top + tall + 12., 480.);
-        let side = chrome_inset(Layout::Sidebar, crate::shell::layers::SIDEBAR);
+        let side = chrome_inset(DrawnLayout::Sidebar, crate::shell::layers::SIDEBAR);
         assert_eq!(dialog_fit(800., side, 680., 74.), (74., 714.));
         let (top, tall) = dialog_fit(480., side, 680., 74.);
         assert_eq!(top + tall + 12., 480.);

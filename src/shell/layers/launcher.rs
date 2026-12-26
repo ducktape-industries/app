@@ -717,9 +717,8 @@ impl LauncherLayer {
         let state = founding.read(cx).get();
         let waits = walk::in_the_last_stage(state);
         let stage = state.stage.clone();
-        let asks_layout = !ducktape_host::contract::os().facts().one_layout;
-        let unset = self.prefs.read(cx).get().layout.is_none();
-        self.arranging = waits & (self.arranging | (asks_layout & unset));
+        let asks_layout = self.prefs.read(cx).get().asks_layout();
+        self.arranging = waits & (self.arranging | asks_layout);
         if stage == Stage::Closed {
             let fields = &self.fields;
             for field in [

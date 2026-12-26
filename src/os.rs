@@ -317,7 +317,6 @@ impl OsServices for DesktopOs {
                 "System Settings \u{2192} Privacy & Security \u{2192} Local Network",
                 "시스템 설정 \u{2192} 개인정보 보호 및 보안 \u{2192} 로컬 네트워크",
             )),
-            one_layout: false,
             floats: true,
             motion: ducktape_host::motion::POINTER,
             os_asks_notices: false,

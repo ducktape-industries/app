@@ -1,8 +1,8 @@
 //! What the sidebar slots hear from the shell: each window's panes' items and titles, each network's
 //! rail, which of its programs have no door of their own, and its notification centre's unread items, published to `runtime::slot` as their slices
-//! move (never a block); and what each console's slot seats: the `sidebar` role, where the layout has its column.
+//! move (never a block); and what each console's slot seats: the `sidebar` role.
 //! A network covered in its console keeps its slot's view, which hears of no window of its own.
-use super::{Derived, Nets, Prefs, Reads, Slice, Windows};
+use super::{Derived, Nets, Reads, Windows};
 use crate::runtime::{WindowKey, slot};
 use crate::shell::WindowKind;
 use crate::ui::layout::Layout;
@@ -13,29 +13,25 @@ use view_wire::methods::{SlotPane, SlotWindow};
 pub(crate) struct SlotFeed {
     windows: WeakEntity<Windows>,
     nets: Entity<Nets>,
-    prefs: Entity<Slice<Prefs>>,
     heard: Vec<Subscription>,
     slices: Vec<AnyEntity>,
-    _observing: [Subscription; 3],
+    _observing: [Subscription; 2],
 }
 
 impl SlotFeed {
     pub(crate) fn new(
         windows: &Entity<Windows>,
         nets: &Entity<Nets>,
-        prefs: &Entity<Slice<Prefs>>,
         cx: &mut Context<Self>,
     ) -> Self {
         let mut this = Self {
             windows: windows.downgrade(),
             nets: nets.clone(),
-            prefs: prefs.clone(),
             heard: Vec::new(),
             slices: Vec::new(),
             _observing: [
                 cx.observe(windows, |this, _, cx| this.rewire(cx)),
                 cx.observe(nets, |this, _, cx| this.rewire(cx)),
-                cx.observe(prefs, |this, _, cx| this.publish(cx)),
             ],
         };
         this.rewire(cx);
@@ -83,8 +79,6 @@ impl SlotFeed {
         let Some(windows) = self.windows.upgrade() else {
             return;
         };
-        let layout = self.prefs.read(cx).get().layout_or_default();
-        let has_the_column = layout != crate::backend::Layout::MenuBar;
         let (front, owned, nets) = {
             let windows = windows.read(cx);
             let owned = windows.seatings();
@@ -96,7 +90,7 @@ impl SlotFeed {
             let mut shown = Vec::new();
             for own in owned.iter().filter(|own| own.net == net) {
                 let console = own.kind == WindowKind::Console;
-                let seated = sidebar.filter(|_| console & has_the_column);
+                let seated = sidebar.filter(|_| console);
                 own.sidebar.update(cx, |slot, cx| slot.seat(seated, cx));
                 if !own.covered {
                     shown.push(window_of(own.key, own.desk.read(cx).get()));

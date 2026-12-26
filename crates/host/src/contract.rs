@@ -1026,9 +1026,6 @@ pub struct OsFacts {
     /// Where the person lets this app reach their own network, where the
     /// system asks for that (iOS, macOS): its settings page, by its path.
     pub local_network_page: Option<Both<&'static str>>,
-    /// The device has one layout: the desk comes without the layout
-    /// question (`Account::show`). A phone.
-    pub one_layout: bool,
     /// A view's pane can leave for a window of its own (`host.float`):
     /// the desktop's. A phone shows one full-screen window, and its views
     /// are refused `host.float`, `host.unfloat` and `host.placement` as
@@ -2123,7 +2120,6 @@ pub mod testing {
                     "Settings > Local Network",
                     "설정 > 로컬 네트워크",
                 )),
-                one_layout: false,
                 floats: FLOATS.get(),
                 motion: MOTION.get(),
                 os_asks_notices: false,

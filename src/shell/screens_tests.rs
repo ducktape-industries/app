@@ -13,6 +13,7 @@ mod sidebar;
 pub(in crate::shell) mod told;
 use super::entities::{Account, AccountStep, Overlay, Popover, Screen, SettingsPage};
 use super::layers::tests::{Seed, entities, set_screen};
+use super::layouts::DrawnLayout;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext, Window, px, size};
 
 fn draw(window: &mut Window, cx: &mut gpui_kit::App) -> serde_json::Value {
@@ -668,7 +669,7 @@ fn a_separate_windows_network_menu_marks_the_current_one(cx: &mut TestAppContext
 #[gpui_kit::test]
 fn the_rail_has_a_tile_per_network_in_place_of_the_switcher(cx: &mut TestAppContext) {
     let mut seed = two_testkits();
-    seed.prefs.layout = Some(crate::backend::Layout::MenuBar);
+    seed.prefs.layout = Some(crate::backend::Layout::Sidebar);
     let (_view, mut native) = open(seed, cx);
     let nodes = native.update(draw);
     let named = |role: &str| -> Vec<String> {
@@ -1145,14 +1146,10 @@ fn the_unread_badge_has_one_shape_wherever_the_bell_hangs(cx: &mut TestAppContex
         unasked: None,
     };
     let mut shapes = Vec::new();
-    for layout in [
-        crate::backend::Layout::MenuBar,
-        crate::backend::Layout::Sidebar,
-    ] {
-        let mut seed = seeds::desk();
+    for layout in [DrawnLayout::Bar, DrawnLayout::Sidebar] {
+        let mut seed = seeds::desk().drawn_as(layout);
         let center = CenterHandle::default();
         seed.center = center.clone();
-        seed.prefs.layout = Some(layout);
         let (view, mut native) = open(seed, cx);
         {
             let mut center = center.lock();
@@ -1210,13 +1207,9 @@ fn the_account_button_waits_until_the_account_is_known(cx: &mut TestAppContext) 
         ),
         (opened(), ada, Some(("shell:rail-account", "Account: ada"))),
     ];
-    for layout in [
-        crate::backend::Layout::MenuBar,
-        crate::backend::Layout::Sidebar,
-    ] {
+    for layout in [DrawnLayout::Bar, DrawnLayout::Sidebar] {
         for (key, account, expected) in cases.clone() {
-            let mut seed = seeds::desk();
-            seed.prefs.layout = Some(layout);
+            let mut seed = seeds::desk().drawn_as(layout);
             seed.account.key = key.clone();
             seed.account.account = account.clone();
             let (_view, mut native) = open(seed, cx);

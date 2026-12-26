@@ -193,7 +193,7 @@ fn a_menu_keeps_the_keys_that_move_inside_it(cx: &mut TestAppContext) {
     let (view, mut native) = open(seeds::desk(), cx);
     native.update(draw);
     show(&view, &mut native, Some(Overlay::Menu(Popover::Account)));
-    native.update(|window, cx| press("menubar", "rail-notifications", window, cx));
+    native.update(|window, cx| press("sidebar", "rail-notifications", window, cx));
     native.update(draw);
     native.update(draw);
     let bell = Overlay::Menu(Popover::Notifications);
@@ -519,7 +519,8 @@ fn a_menu_hangs_four_pixels_under_the_bar_at_every_scale(cx: &mut TestAppContext
         (Overlay::Menu(Popover::Node), "node-status"),
         (Overlay::Menu(Popover::Notifications), "notifications"),
     ] {
-        let (_view, mut native) = open((seeds::desk(), overlay), cx);
+        let bar = seeds::desk().drawn_as(DrawnLayout::Bar);
+        let (_view, mut native) = open((bar, overlay), cx);
         for scale in [1., 2.] {
             let window = native.update(|window, _| window.window_handle());
             native.simulate_window_scale_factor_change(window, scale);
@@ -688,7 +689,7 @@ fn headless_approve_in_the_cards_own_window_answers_it(cx: &mut TestAppContext) 
         .read_with(&native, |windows, _| windows.by_window().contains_key(&key));
     assert!(!left, "the card's window stayed");
     app.prefs.update(&mut native, |prefs, cx| {
-        prefs.set_layout(crate::backend::Layout::MenuBar, cx)
+        prefs.set_layout(crate::backend::Layout::Sidebar, cx)
     });
 }
 
