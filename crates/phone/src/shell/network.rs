@@ -5,7 +5,7 @@ use super::drawn::AccountDrawn;
 use super::look::{self, Labelled as _, Palette, Spoken as _};
 use super::row::{self, Line, Row};
 use super::sheet::{self, Sheet};
-use super::{Page, Root, about, account, direct, join, networks, notifications};
+use super::{Page, Root, about, account, direct, home, join, networks, notifications};
 use ducktape_host::a11y;
 use ducktape_host::backend::has_address;
 use ducktape_host::haptics::Pressed as _;
@@ -171,10 +171,12 @@ impl Root {
         let settings = settings
             .filter(|_| network.current())
             .map(|page| settings_row(page, palette, cx));
+        let refused = network.current() && self.drawn.heading(cx).refused();
         let body = look::scrolls("network", t.says("Network", "네트워크"), palette)
             .flex_1()
             .pb(ends_above)
             .child(hero(&network, &drawn.networks, palette, t))
+            .children(refused.then(|| ask_again(palette, cx)))
             .children(switch(&network, &going, palette, cx))
             .child(div().h(px(1.)).bg(palette.border()))
             .children(notifications::whole(&network, palette, cx))
@@ -214,7 +216,8 @@ impl Root {
             if !in_use {
                 return vec![other_node(url, network, going, palette, cx)];
             }
-            let mut rows = vec![node_in_use(url, view, palette, cx)];
+            let mut rows = vec![node_in_use(url, palette, cx)];
+            rows.extend(view.map(|view| storage_and_traffic(view, palette, cx)));
             rows.extend(reached_by(url, drawn, palette, Tongue::of(cx)));
             rows
         };
@@ -334,6 +337,15 @@ fn hero(network: &KnownNetwork, session: &SessionState, palette: Palette, t: Ton
         })
 }
 
+/// Try again, once the node refused the app and only a person asks it again.
+fn ask_again(palette: Palette, cx: &Context<Root>) -> Div {
+    div()
+        .flex()
+        .px(px(look::GUTTER))
+        .pb(px(look::GUTTER))
+        .child(home::try_again("network/again", palette, cx))
+}
+
 fn switch(
     network: &KnownNetwork,
     going: &Going,
@@ -424,22 +436,27 @@ fn node_id(url: &str) -> &'static str {
     intern(&format!("network/node/{url}"))
 }
 
-fn node_in_use(
-    url: &'static str,
-    view: Option<&'static str>,
-    palette: Palette,
-    cx: &Context<Root>,
-) -> Stateful<Div> {
+/// The row of the node at `url`, which a press copies the address of, where it has one.
+fn copies_its_address(row: Row, url: &'static str, cx: &Context<Root>) -> Stateful<Div> {
+    match has_address(url) {
+        true => row
+            .copies(Tongue::of(cx))
+            .on_press(cx.listener(move |root, _, _, cx| root.copy(url, cx))),
+        false => row.words(),
+    }
+}
+
+fn node_in_use(url: &'static str, palette: Palette, cx: &Context<Root>) -> Stateful<Div> {
     let t = Tongue::of(cx);
-    let name = node_name(url, t);
-    let said = t.says("Its storage and traffic", "저장 공간과 통신량");
-    let row = Row::new(node_id(url), "icons/server.svg", name, palette)
-        .under(view.map(|_| said))
+    let row = Row::new(node_id(url), "icons/server.svg", node_name(url, t), palette)
         .badge(t.says("In use", "사용 중"));
-    let Some(view) = view else {
-        return row.words();
-    };
-    row.opens()
+    copies_its_address(row, url, cx)
+}
+
+fn storage_and_traffic(view: &'static str, palette: Palette, cx: &Context<Root>) -> Stateful<Div> {
+    let title = Tongue::of(cx).says("Its storage and traffic", "저장 공간과 통신량");
+    Row::new("network/storage", "icons/activity.svg", title, palette)
+        .opens()
         .on_press(cx.listener(move |root, _, _, cx| root.open_at(view, "here", cx)))
 }
 
@@ -471,7 +488,7 @@ fn other_node(
         .lines(told.filter(|_| network.current()));
     let goes_with_its_network = network.nodes.len() == 1;
     if goes_with_its_network {
-        return row.words();
+        return copies_its_address(row, url, cx);
     }
     row.menu()
         .on_press(cx.listener(move |root, _, _, cx| root.show(Sheet::Node(url), cx)))
@@ -502,6 +519,15 @@ pub(super) fn node_sheet(
 ) -> (Words, AnyElement) {
     let t = Tongue::of(cx);
     let name = node_name(url, t);
+    let copy = has_address(url).then(|| {
+        let copy = t.says("Copy address", "주소 복사");
+        sheet::row("node/copy", Some("icons/copy.svg"), copy, None, palette).on_press(cx.listener(
+            move |root, _, _, cx| {
+                root.close_sheet(cx);
+                root.copy(url, cx);
+            },
+        ))
+    });
     let switch = t.says("Switch to this node", "이 노드로 전환");
     let icon = Some("icons/arrow-left-right.svg");
     let switch = sheet::row("node/switch", icon, switch, None, palette).on_press(cx.listener(
@@ -519,6 +545,7 @@ pub(super) fn node_sheet(
     );
     let content = div()
         .child(sheet::title(name.clone(), palette))
+        .children(copy)
         .child(switch)
         .child(forget);
     (name, content.into_any_element())

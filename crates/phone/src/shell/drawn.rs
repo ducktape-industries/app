@@ -5,7 +5,7 @@ use super::{Root, home, join};
 use ducktape_host::locale::Phrase;
 use ducktape_host::runtime::devices::{Allowed, allowed_on};
 use ducktape_host::runtime::{ProgramList, RailRow};
-use ducktape_host::session::{Derived, KnownState, Link, Reads, SessionState, Shared};
+use ducktape_host::session::{Derived, KnownState, Link, Reads, SessionState, Shared, Standing};
 use gpui_kit::{App, AppContext as _, Context, Entity, Subscription};
 use std::collections::BTreeMap;
 
@@ -43,6 +43,8 @@ pub(super) struct AccountDrawn {
     /// The device's known networks and their order.
     pub(super) known: KnownState,
     pub(super) signer_key: String,
+    /// The node says this phone's key holds no account.
+    pub(super) without_an_account: bool,
     pub(super) keyring: String,
     pub(super) roles: Option<abi::Roles>,
     /// The network's views allowed the camera or microphone.
@@ -191,6 +193,7 @@ fn account(shared: &Shared, reads: &Reads) -> AccountDrawn {
         },
         known: reads.read(&shared.known).get().clone(),
         signer_key: account.get().signer_key().to_owned(),
+        without_an_account: account.get().standing() == Standing::NoAccount,
         keyring: account.keyring().to_owned(),
         roles: node.map(|node| node.roles.clone()),
         allowed: allowed_on(reads.read(&shared.common.allowed).get(), &session.chain),

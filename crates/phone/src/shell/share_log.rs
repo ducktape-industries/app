@@ -15,6 +15,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 static SHARES: AtomicU64 = AtomicU64::new(0);
 
 impl Root {
+    /// The log on its way to the OS, one at a time: the row takes no press until this one is answered.
     pub(super) fn share_log(&mut self, cx: &mut Context<Self>) {
         let os = ducktape_host::contract::os();
         let (Some(log), true) = (crate::os::app_log(), os.files().is_some()) else {
@@ -35,8 +36,9 @@ impl Root {
             .chain([log.clone()])
             .collect();
         let cache = os.dirs().cache.clone();
-        let toast = self.shared.toast.clone();
-        cx.spawn(async move |_, cx| {
+        self.shares_log = true;
+        cx.notify();
+        cx.spawn(async move |root, cx| {
             let prepared = cx
                 .background_executor()
                 .spawn(async move { prepare(&logs, &cache, &name) })
@@ -54,15 +56,22 @@ impl Root {
                 }
                 Err(error) => Err(error.to_string()),
             };
-            if let Err(error) = answer {
-                let said = phrase(
-                    format!("The log was not shared: {error}"),
-                    format!("로그를 공유하지 못했습니다: {error}"),
-                );
-                cx.update(|cx| toast.update(cx, |toast, cx| toast.failed(said, cx)));
-            }
+            root.update(cx, |root, cx| root.log_answered(answer.err(), cx))
+                .unwrap_or_default();
         })
         .detach();
+    }
+
+    pub(super) fn log_answered(&mut self, wrong: Option<String>, cx: &mut Context<Self>) {
+        self.shares_log = false;
+        cx.notify();
+        if let Some(error) = wrong {
+            let said = phrase(
+                format!("The log was not shared: {error}"),
+                format!("로그를 공유하지 못했습니다: {error}"),
+            );
+            self.refused(said, cx);
+        }
     }
 }
 

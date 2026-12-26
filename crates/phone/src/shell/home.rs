@@ -22,7 +22,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight, Hsla, InteractiveElement as _,
     IntoElement, ListAlignment, ListOffset, ListSizingBehavior, ListState, PaintPose,
-    ParentElement as _, Pixels, PosedExt as _, Rgba, Role, SharedString, Stateful,
+    ParentElement as _, Pixels, PosedExt as _, Rgba, Role, ScrollHandle, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, Subscription, Window, accesskit, div, list, part,
     px, relative, svg,
 };
@@ -46,6 +46,7 @@ pub(super) struct Shown {
     pub(super) rows: Vec<RailRow>,
     pub(super) badges: BTreeMap<&'static str, i64>,
     pub(super) list: ProgramList,
+    pub(super) scroll: ScrollHandle,
 }
 
 #[derive(Default)]
@@ -554,9 +555,9 @@ pub(super) fn tile(
     }
 }
 
-fn try_again(palette: Palette, cx: &mut Context<Root>) -> Stateful<Div> {
+pub(super) fn try_again(id: &'static str, palette: Palette, cx: &Context<Root>) -> Stateful<Div> {
     super::join::button(
-        "home/again",
+        id,
         Tongue::of(cx).says("Try again", "다시 시도"),
         super::join::Kind::Small,
         None,
@@ -570,7 +571,7 @@ fn try_again(palette: Palette, cx: &mut Context<Root>) -> Stateful<Div> {
 }
 
 /// Under the network's still mark, once its node refused the app: that it did, and Try again.
-fn refusal(link: &Link, palette: Palette, cx: &mut Context<Root>) -> Stateful<Div> {
+pub(super) fn refusal(link: &Link, palette: Palette, cx: &Context<Root>) -> Stateful<Div> {
     let t = Tongue::of(cx);
     let (_, refuses) = link.away("", t);
     let stays = Link::stays_here(t);
@@ -593,10 +594,9 @@ fn refusal(link: &Link, palette: Palette, cx: &mut Context<Root>) -> Stateful<Di
         .flex_none()
         .px(px(look::GUTTER))
         .py(px(look::gap::SM))
-        .border_b_1()
         .border_color(palette.border())
         .child(words)
-        .child(div().flex().child(try_again(palette, cx)))
+        .child(div().flex().child(try_again("home/again", palette, cx)))
 }
 
 fn why_not_listed(
@@ -620,7 +620,11 @@ fn why_not_listed(
                 .text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
                 .child(next),
         )
-        .child(div().pt(px(look::gap::SM)).child(try_again(palette, cx)))
+        .child(
+            div()
+                .pt(px(look::gap::SM))
+                .child(try_again("home/again", palette, cx)),
+        )
         .into_any_element()
 }
 
@@ -650,6 +654,21 @@ fn who_and_how_many(
     Words::joined(me.into_iter().chain(programs), " · ")
 }
 
+fn no_match(sought: &str, palette: Palette, t: Tongue) -> Stateful<Div> {
+    let said = t.says(
+        format!("No program matches “{sought}”"),
+        format!("“{sought}”에 맞는 프로그램이 없습니다"),
+    );
+    let line = palette
+        .text(look::BODY, FontWeight::NORMAL, palette.muted())
+        .id("home/no-match")
+        .debug_selector(|| "home/no-match".to_owned())
+        .py(px(look::gap::XL))
+        .px(px(look::GUTTER))
+        .text_center();
+    a11y::live(line, Role::Status, accesskit::Live::Polite, said.clone()).child(said)
+}
+
 pub fn home(
     shown: Shown,
     run: &Run,
@@ -661,7 +680,8 @@ pub fn home(
 ) -> Div {
     let t = Tongue::of(cx);
     let searching = gpui_kit::Focusable::focus_handle(field.read(cx), cx).is_focused(window);
-    let query = field.read(cx).value().trim().to_lowercase();
+    let sought = field.read(cx).value().trim().to_owned();
+    let query = sought.to_lowercase();
     let counting = run.caption(&shown.rows, t);
     let all = listed(&shown.rows);
     let (loading, connected) = (waits(&shown.rows), shown.heading.connected);
@@ -699,7 +719,9 @@ pub fn home(
                 .children(tiles)
         };
     let (new, every) = sections(&rows, &badges);
-    let mut body = look::scrolls("home", t.says("Home", "홈"), palette).flex_1();
+    let mut body = look::scrolls("home", t.says("Home", "홈"), palette)
+        .track_scroll(&shown.scroll)
+        .flex_1();
     if filtering {
         body = body.child(search(field, searching, palette, cx));
     }
@@ -709,8 +731,10 @@ pub fn home(
             .child(grid(&new, "new", false, cx));
     }
     let nothing_to_show = rows.is_empty() && loading;
+    let nothing_answers = rows.is_empty() && !query.is_empty();
     let heading = &shown.heading;
     let body = match nothing_to_show {
+        false if nothing_answers => body.child(no_match(&sought, palette, t)),
         false => body
             .child(section_head(
                 "home/programs",
@@ -736,7 +760,7 @@ pub fn home(
     let away = shown.list.says_away(&shown.heading.link) && !shown.heading.connecting;
     let body_says_away = nothing_to_show && away;
     let refused = shown.heading.refused() && !body_says_away;
-    let refusal = refused.then(|| refusal(&shown.heading.link, palette, cx));
+    let refusal = refused.then(|| refusal(&shown.heading.link, palette, cx).border_b_1());
     let caption = caption_over(&shown.heading, on, body_says_away || refused, t);
     let awaits_the_mark = nothing_to_show && shown.list.unread();
     let (icon, label) = match filtering {

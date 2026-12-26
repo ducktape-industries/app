@@ -192,13 +192,13 @@ impl Pane {
     }
 
     pub(crate) fn link(&self, chain: &str) -> Option<String> {
-        let showing = self.showing.as_deref().filter(|route| !route.is_empty());
+        let showing = self.showing.as_deref();
         if self.content == Content::Artifact {
-            return showing.map(str::to_owned);
+            return showing
+                .filter(|address| !address.is_empty())
+                .map(str::to_owned);
         }
-        let program = self.program()?;
-        let route: Vec<&str> = showing.map_or_else(Vec::new, |route| route.split('/').collect());
-        ducklink::mint(chain, program, &route).or_else(|| ducklink::mint(chain, program, &[]))
+        ducktape_host::runtime::link_to(chain, self.program()?, showing)
     }
 }
 

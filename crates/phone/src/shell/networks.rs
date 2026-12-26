@@ -446,7 +446,11 @@ impl Root {
         match action {
             NetworkAction::Switch(node) => self.switch_network(node, cx),
             NetworkAction::Add => self.show_switch(window, cx),
-            NetworkAction::Manage => self.go_to(Tab::Account, cx),
+            NetworkAction::Manage => {
+                self.go_to(Tab::Account, cx);
+                self.settings_scroll
+                    .scroll_to_top_of_item(super::account::NETWORKS);
+            }
             NetworkAction::Forget(node) => {
                 session.update(cx, |session, cx| session.forget(&node, cx))
             }

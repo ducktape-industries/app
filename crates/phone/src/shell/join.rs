@@ -111,6 +111,8 @@ pub struct Join {
     node_keys: Entity<TextInput<InputMode>>,
     name_keys: Entity<TextInput<InputMode>>,
     pub(super) scroll: ScrollHandle,
+    /// The name step was opened from Settings, and its Back goes there.
+    from_settings: bool,
     #[cfg(feature = "recovery")]
     recovery: recovery::Fields,
     _subscriptions: Vec<Subscription>,
@@ -183,6 +185,7 @@ impl Join {
             node_keys,
             name_keys,
             scroll: ScrollHandle::new(),
+            from_settings: false,
             #[cfg(feature = "recovery")]
             recovery: recovery::Fields::new(window, cx),
             _subscriptions: subscriptions,
@@ -266,20 +269,30 @@ impl Join {
     }
 
     /// Back on the account step: the code goes back to the name step, its
-    /// wait and any failure with it; the name step leaves the network
-    /// ([`Join::leave`]).
+    /// wait and any failure with it; the name step goes back to Settings
+    /// where it was opened there ([`Join::open_from_settings`]), else it
+    /// leaves the network ([`Join::leave`]).
     pub fn back(&mut self, cx: &mut Context<Self>) {
         #[cfg(feature = "recovery")]
         if self.recovery_back(cx) {
             return;
         }
         if self.shown(cx) != Some(Step::Code) {
-            return self.leave(cx);
+            return match self.from_settings {
+                true => (self.shared.account).update(cx, |account, cx| account.create_later(cx)),
+                false => self.leave(cx),
+            };
         }
         self.shared
             .account
             .update(cx, |account, cx| account.link_cancel(cx));
         cx.notify();
+    }
+
+    /// The ways to an account, for a key that has none on the network in hand.
+    pub fn open_from_settings(&mut self, cx: &mut Context<Self>) {
+        self.from_settings = true;
+        (self.shared.account).update(cx, |account, cx| account.create_account(cx));
     }
 
     /// The network is left (the name step's Back, a reach's Cancel), and
@@ -348,6 +361,9 @@ impl Join {
                 .update(cx, |name, cx| name.set_value("", window, cx));
         }
         let shown = self.shown(cx);
+        if matches!(shown, None | Some(Step::Node)) {
+            self.from_settings = false;
+        }
         for (field, on) in [(&self.node, Step::Node), (&self.name, Step::Name)] {
             if shown != Some(on) && field.read(cx).focus_handle(cx).is_focused(window) {
                 window.blur(cx);

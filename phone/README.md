@@ -27,7 +27,9 @@ test opens it. What the rules need is drawn by a few pieces, so a screen is made
 
 - **Words** go through `look::Spoken`: `says` for a line read by itself, `heads` for a heading, one of level 1 on each page,
   sheet, alert and scan. A string drawn as a bare child says nothing, and is right only inside a control that says it.
-- **A row** is `row::Row`: its title is its name, and what stands under or beside the title its description.
+- **A row** is `row::Row`: its title is its name, and what stands under or beside the title its description. One whose
+  press copies what it shows (a node's address, this phone's key, the version) is `Row::copies` with `Root::copy`, which
+  says Copied.
 - **A field** is `field::Field`: its label, and the hint or the refusal under it, are the field's to say, once.
 - **A control** is a button by `Control::control` and `a11y::keyboard`, and takes a finger in 44 (`look::HIT`) however low it
   is drawn. A choice of one among several is `a11y::roving`: one Tab stop, the arrows inside it.
@@ -169,7 +171,8 @@ The phone writes the desktop's log format (`ducktape_host::backend::app_log`: tr
 would pass 64 MiB turns it over the same way, so the two files hold at most 128 MiB.
 It goes to stderr too (Xcode's console). Account › This phone › **Share the app's log**
 copies what the app took of the phone (below) and then both, the older first, to `ducktape-<phone>-<day>-<hhmm>Z.log` and hands the copy to the OS (the share
-sheet). The shell removes the copy once the person is through.
+sheet). Until the OS answers, the row says the log is being made ready and takes no
+second press. The shell removes the copy once the person is through.
 
 ## What the app takes of the phone
 
@@ -331,6 +334,9 @@ The header takes every press from the network's mark to where the row's own cont
 (`Risen::room_as_last_drawn`, which the host measures as it draws the row), and a view hears none of them. What the
 row keeps before its title, a way back, stays the view's. A screen reader has one button for all of it, the mark's,
 which says both names.
+
+A node that refused the app is not asked again until a person asks (`Heading::refused`). Every place that person may be
+standing says so with Try again: Home, the network's page, and a strip under the main view.
 
 gpui hears one finger, so the launcher reads two with the platform's own recognizer (`App.swift`
 `Pinch`, `MainActivity.pinched`), only where the last draw showed a node that hears a pinch

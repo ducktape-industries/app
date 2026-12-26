@@ -62,7 +62,9 @@ pub use kernel::shown_title;
 pub use kernel::slot;
 #[cfg(feature = "av")]
 pub use kernel::wire_line;
-pub use roster::{Door, Link, Note, Prep, Props, RailRow, Ships, key_props, props, valid_route};
+pub use roster::{
+    Door, Link, Note, Prep, Props, RailRow, Ships, key_props, link_to, props, valid_route,
+};
 pub use roster::{
     Guest, Network, OpenNetwork, OtherChain, ProgramList, Roster, chain_named, chain_of,
     changes_channel, name_as_read, named, open_network, slug, visit,

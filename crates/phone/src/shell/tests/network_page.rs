@@ -14,6 +14,7 @@ const OTHER_NORTH: &str = "http://127.0.0.1:2";
 const SOUTH: &str = "http://127.0.0.1:3";
 const NORTH_ROW: &str = "network/node/http://127.0.0.1:1";
 const OTHER_NORTH_ROW: &str = "network/node/http://127.0.0.1:2";
+const COMPUTERS: &str = "network/storage";
 const SOUTHS: &str = "account/network/0";
 const NORTHS: &str = "account/network/1";
 const NODES: &str = "phone-network-page-nodes";
@@ -307,23 +308,23 @@ fn runs(roles: &[(&str, &'static str)], shared: &Shared, cx: &mut VisualTestCont
 }
 
 #[gpui_kit::test]
-fn the_node_in_use_opens_the_view_about_its_computers(cx: &mut TestAppContext) {
+fn the_networks_computers_open_the_view_about_them(cx: &mut TestAppContext) {
     let (root, shared, cx) = on_north(cx);
     let halo = [(abi::role::VALIDATORS, VOTES), (abi::role::HALO, NODES)];
     runs(&halo, &shared, cx);
     click(NORTHS, cx);
-    click(NORTH_ROW, cx);
+    click(COMPUTERS, cx);
     assert!(matches!(page(&root, cx), Page::Program(NODES, _)));
 }
 
 #[gpui_kit::test]
-fn the_node_in_use_opens_the_validators_view_where_no_other_is_about_its_computers(
+fn the_networks_computers_open_the_validators_view_where_no_other_is_about_them(
     cx: &mut TestAppContext,
 ) {
     let (root, shared, cx) = on_north(cx);
     runs(&[(abi::role::VALIDATORS, VOTES)], &shared, cx);
     click(NORTHS, cx);
-    click(NORTH_ROW, cx);
+    click(COMPUTERS, cx);
     assert!(matches!(page(&root, cx), Page::Program(VOTES, _)));
 }
 

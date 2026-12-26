@@ -58,6 +58,10 @@ impl Panes {
         }
     }
 
+    pub fn route(&self, instance: u64) -> Option<&str> {
+        self.0.get(&instance).map(|pane| pane.route.as_str())
+    }
+
     pub fn opened_by(&mut self, instance: u64, route: Option<&str>, origin: Option<u64>) {
         let pane = self.0.entry(instance).or_default();
         let shows_it = route.is_some_and(|route| {

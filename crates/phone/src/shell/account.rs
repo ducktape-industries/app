@@ -1,6 +1,7 @@
 //! The Settings tab, one scrolled page under the account's name: Account, This phone, Networks, Appearance, Memory,
-//! Camera and microphone (the network's views allowed them, each with Remove, while there is one) and About, the version
-//! at its foot. A network's row opens its page, a view's row the view; Add a device and Add a network… open sheets.
+//! Camera and microphone (the network's views allowed them, each with Remove, while there is one) and About. A network's
+//! row opens its page, a view's row the view; Add a device and Add a network… open sheets; this phone's key and the
+//! version are copied by a press on their row.
 
 use super::drawn::{AccountDrawn, Heading};
 use super::field::{Field, Under};
@@ -11,7 +12,7 @@ use ducktape_host::a11y::{self, Control as _, Patch};
 use ducktape_host::backend::{Appearance, RecoveryWords, Retype, has_address};
 use ducktape_host::contract::{self, KeyLevel, KeyStorage};
 use ducktape_host::haptics::{Haptics, Pressed as _};
-use ducktape_host::locale::{Both, Phrase, Tongue, Words};
+use ducktape_host::locale::{Both, Phrase, Tongue, Words, phrase};
 use ducktape_host::ruler::{Marks, Ruler};
 use ducktape_host::runtime::devices::{self, Allowed};
 use ducktape_host::runtime::{RailRow, intern};
@@ -24,8 +25,8 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AppContext as _, Context, Div, Entity, FocusHandle, FontWeight, InteractiveElement as _,
-    ParentElement as _, Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Window, div, px,
+    ParentElement as _, Role, ScrollHandle, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
 };
 use view_wire::methods::Haptic;
 
@@ -36,6 +37,8 @@ pub(super) struct Shown {
     pub(super) rows: Vec<RailRow>,
     pub(super) drawn: AccountDrawn,
     pub(super) device_removed: bool,
+    pub(super) shares_log: bool,
+    pub(super) scroll: ScrollHandle,
     pub(super) ruler: Ruler,
     pub(super) stops: Stops,
 }
@@ -64,6 +67,9 @@ impl Stops {
         }
     }
 }
+
+/// Where Networks stands among the parts the tab scrolls.
+pub(super) const NETWORKS: usize = 1;
 
 const THE_MOST: Both<&'static str> = Both::new("This phone's most", "이 휴대폰의 최대치");
 
@@ -99,23 +105,47 @@ pub(super) fn view_memory_field(
                 cx.notify();
             }
             InputEvent::PressEnter { .. } => {
-                let typed = input.read(cx).value().to_string();
-                match view_bytes_typed(&typed) {
-                    Ok(bytes) => {
-                        root.view_memory_refused = None;
-                        root.shared
-                            .prefs
-                            .update(cx, |prefs, cx| prefs.set_view_bytes(bytes, cx));
-                    }
-                    Err(refused) => root.view_memory_refused = Some(refused),
+                root.keep_view_memory(input, cx);
+                if root.view_memory_refused.is_none() {
+                    window.blur(cx);
                 }
-                cx.notify();
             }
             InputEvent::Focus => join::keyboard(window, Some(Default::default())),
-            InputEvent::Blur => join::keyboard(window, None),
+            InputEvent::Blur => {
+                join::keyboard(window, None);
+                root.keep_view_memory(input, cx);
+            }
         },
     );
     (input, keys, heard)
+}
+
+impl Root {
+    /// What the Program memory field holds as it is left or Return is pressed: kept and said so, or
+    /// why it is not.
+    fn keep_view_memory(&mut self, input: &Entity<InputState>, cx: &mut Context<Self>) {
+        let typed = view_bytes_typed(&input.read(cx).value());
+        self.view_memory_refused = typed.err();
+        cx.notify();
+        let Ok(bytes) = typed else {
+            return;
+        };
+        let prefs = self.shared.prefs.clone();
+        let changes = prefs.read(cx).get().view_bytes != bytes;
+        if changes {
+            prefs.update(cx, |prefs, cx| prefs.set_view_bytes(bytes, cx));
+            let saved = phrase("Saved", "저장됨");
+            (self.shared.toast).update(cx, |toast, cx| toast.done(saved, cx));
+        }
+    }
+}
+
+pub(super) fn version() -> String {
+    let version = env!("CARGO_PKG_VERSION");
+    match option_env!("DUCKTAPE_APP_COMMIT_TIME") {
+        Some(build) => format!("{version} ({build})"),
+        None => version.into(),
+    }
 }
 
 fn allowed_about(network: &str, allowed: &[Allowed], palette: Palette, t: Tongue) -> Div {
@@ -223,6 +253,21 @@ fn view_memory(memory: ViewMemory<'_>, palette: Palette, cx: &Context<Root>) -> 
         .child(field.drawn(palette, cx))
 }
 
+fn set_up_an_account(network: &str, palette: Palette, cx: &Context<Root>) -> Stateful<Div> {
+    let t = Tongue::of(cx);
+    let title = t.says("Create or link an account", "계정 만들기 또는 연결");
+    let said = t.says(
+        format!("This phone's key has no account on {network}."),
+        format!("이 휴대폰의 키에는 {network} 계정이 없습니다."),
+    );
+    Row::new("account/set-up", "icons/circle-user.svg", title, palette)
+        .under(said)
+        .opens()
+        .on_press(cx.listener(|root, _, _, cx| {
+            root.join.update(cx, |join, cx| join.open_from_settings(cx))
+        }))
+}
+
 /// The tab, `storage` what the key store said for the keyring in hand: its
 /// big title, then the rows and sections, scrolled.
 pub fn tab(
@@ -240,6 +285,8 @@ pub fn tab(
         rows,
         drawn,
         device_removed,
+        shares_log,
+        scroll,
         ruler,
         stops,
     } = shown;
@@ -356,6 +403,10 @@ pub fn tab(
             .opens()
             .on_press(cx.listener(|root, _, window, cx| root.show_approve(window, cx)))
     });
+    let add = match drawn.without_an_account {
+        true => Some(set_up_an_account(&heading.network, palette, cx)),
+        false => add,
+    };
     let key = noded_client::hex::hex_decode(&drawn.signer_key)
         .ok()
         .filter(|key| !key.is_empty())
@@ -368,9 +419,14 @@ pub fn tab(
             )
         });
     let phone = Words::as_is(crate::os::phone());
-    let phone = Row::new("account/phone", "icons/smartphone.svg", phone, palette)
-        .under(key)
-        .words();
+    let phone =
+        Row::new("account/phone", "icons/smartphone.svg", phone, palette).under(key.clone());
+    let phone = match key {
+        Some(key) => phone
+            .copies(t)
+            .on_press(cx.listener(move |root, _, _, cx| root.copy(key.to_string(), cx))),
+        None => phone.words(),
+    };
     let (kept, ok) = match storage {
         Some(Ok(storage)) => (
             t.says(
@@ -402,13 +458,23 @@ pub fn tab(
         .badge(ok.then(|| t.says("OK", "안전")))
         .words();
     let share = t.says("Share the app's log", "앱 로그 공유");
-    let share_log = Row::new("account/share-log", "icons/file-text.svg", share, palette)
-        .under(t.says(
-            "The app's log and a record of how much each screen used this phone. Send it with a bug.",
-            "앱 로그와, 화면마다 이 휴대폰을 얼마나 썼는지 적은 기록입니다. 버그를 알릴 때 함께 보내세요.",
-        ))
-        .button()
-        .on_press(cx.listener(|root, _, _, cx| root.share_log(cx)));
+    let share_log = Row::new("account/share-log", "icons/file-text.svg", share, palette);
+    let share_log = match shares_log {
+        true => {
+            let said = t.says("Getting the log ready…", "로그를 준비하는 중…");
+            Patch::default()
+                .busy()
+                .disabled()
+                .on(share_log.under(said).button())
+        }
+        false => share_log
+            .under(t.says(
+                "The app's log and a record of how much each screen used this phone. Send it with a bug.",
+                "앱 로그와, 화면마다 이 휴대폰을 얼마나 썼는지 적은 기록입니다. 버그를 알릴 때 함께 보내세요.",
+            ))
+            .button()
+            .on_press(cx.listener(|root, _, _, cx| root.share_log(cx))),
+    };
     let another = t.says("Add a network…", "네트워크 추가…");
     let plus = row::lead("icons/plus.svg", look::SMALL_BUTTON, palette.muted());
     let add_network = Row::led("account/add-network", plus, another, palette)
@@ -431,17 +497,89 @@ pub fn tab(
     let privacy = Row::new("account/privacy", "icons/file-text.svg", policy, palette)
         .opens()
         .on_press(|_, _, cx| contract::open_web_page(contract::PRIVACY_POLICY, cx));
-    let version = Words::as_is(format!("ducktape mobile {}", env!("CARGO_PKG_VERSION")));
-    let version = palette
-        .text(look::CAPTION, FontWeight::NORMAL, palette.muted())
-        .id("account/version")
-        .label(version.clone())
-        .debug_selector(|| "account/version".to_owned())
-        .font_family(ducktape_host::fonts::FAMILY_MONO)
-        .text_center()
-        .pt(px(20.))
-        .pb(px(look::gap::XL))
-        .px(px(look::GUTTER))
+    let titled = t.says("Version", "버전");
+    let version = Row::new("account/version", "icons/info.svg", titled, palette)
+        .under(Words::as_is(version()))
+        .copies(t)
+        .on_press(cx.listener(|root, _, _, cx| root.copy(version(), cx)));
+    let above = div()
+        .when(!program.is_empty(), |page| {
+            page.child(about::section(
+                "account/section/account",
+                t.says("Account", "계정"),
+                None,
+                palette,
+            ))
+        })
+        .children(program)
+        .children(add)
+        .children(make_a_recovery_key(
+            on_an_account.then_some(recovery),
+            palette,
+            cx,
+        ))
+        .children(type_the_recovery_key(retype, palette, cx))
+        .child(about::section(
+            "account/section/phone",
+            t.says("This phone", "이 휴대폰"),
+            None,
+            palette,
+        ))
+        .children(notifications::refused(palette, cx))
+        .child(phone)
+        .child(storage)
+        .child(share_log);
+    let networks = div()
+        .child(about::section(
+            "account/section/networks",
+            t.says("Networks", "네트워크"),
+            None,
+            palette,
+        ))
+        .children(network_rows(&drawn, palette, cx))
+        .child(add_network);
+    let below = div()
+        .child(about::section(
+            "account/section/appearance",
+            t.says("Appearance", "모양"),
+            None,
+            palette,
+        ))
+        .child(appearance(shared, &stops, palette, cx))
+        .child(text_size(shared, &ruler, palette, window, cx))
+        .child(look_rows(shared, &stops, palette, cx))
+        .children(haptics_rows(shared, palette, cx))
+        .child(debug)
+        .child(about::section(
+            "account/section/memory",
+            t.says("Memory", "메모리"),
+            None,
+            palette,
+        ))
+        .child(view_memory(memory, palette, cx))
+        .children(costs)
+        .when(lists_devices, |page| {
+            page.child(about::section(
+                "account/section/devices",
+                t.says("Camera and microphone", "카메라와 마이크"),
+                None,
+                palette,
+            ))
+            .child(allowed_about(
+                &drawn.networks.network,
+                &drawn.allowed,
+                palette,
+                t,
+            ))
+            .children((drawn.allowed.iter()).map(|allowed| allowed_view(allowed, palette, cx)))
+        })
+        .child(about::section(
+            "account/section/about",
+            t.says("About", "정보"),
+            None,
+            palette,
+        ))
+        .child(privacy)
         .child(version);
     div()
         .flex_1()
@@ -451,85 +589,11 @@ pub fn tab(
         .child(header)
         .child(
             look::scrolls("account", t.says("Account", "계정"), palette)
+                .track_scroll(&scroll)
                 .flex_1()
-                .when(!program.is_empty(), |page| {
-                    page.child(about::section(
-                        "account/section/account",
-                        t.says("Account", "계정"),
-                        None,
-                        palette,
-                    ))
-                })
-                .children(program)
-                .children(add)
-                .children(make_a_recovery_key(
-                    on_an_account.then_some(recovery),
-                    palette,
-                    cx,
-                ))
-                .children(type_the_recovery_key(retype, palette, cx))
-                .child(about::section(
-                    "account/section/phone",
-                    t.says("This phone", "이 휴대폰"),
-                    None,
-                    palette,
-                ))
-                .children(notifications::refused(palette, cx))
-                .child(phone)
-                .child(storage)
-                .child(share_log)
-                .child(about::section(
-                    "account/section/networks",
-                    t.says("Networks", "네트워크"),
-                    None,
-                    palette,
-                ))
-                .children(network_rows(&drawn, palette, cx))
-                .child(add_network)
-                .child(about::section(
-                    "account/section/appearance",
-                    t.says("Appearance", "모양"),
-                    None,
-                    palette,
-                ))
-                .child(appearance(shared, &stops, palette, cx))
-                .child(text_size(shared, &ruler, palette, window, cx))
-                .child(look_rows(shared, &stops, palette, cx))
-                .children(haptics_rows(shared, palette, cx))
-                .child(debug)
-                .child(about::section(
-                    "account/section/memory",
-                    t.says("Memory", "메모리"),
-                    None,
-                    palette,
-                ))
-                .child(view_memory(memory, palette, cx))
-                .children(costs)
-                .when(lists_devices, |page| {
-                    page.child(about::section(
-                        "account/section/devices",
-                        t.says("Camera and microphone", "카메라와 마이크"),
-                        None,
-                        palette,
-                    ))
-                    .child(allowed_about(
-                        &drawn.networks.network,
-                        &drawn.allowed,
-                        palette,
-                        t,
-                    ))
-                    .children(
-                        (drawn.allowed.iter()).map(|allowed| allowed_view(allowed, palette, cx)),
-                    )
-                })
-                .child(about::section(
-                    "account/section/about",
-                    t.says("About", "정보"),
-                    None,
-                    palette,
-                ))
-                .child(privacy)
-                .child(version),
+                .child(above)
+                .child(networks)
+                .child(below),
         )
 }
 

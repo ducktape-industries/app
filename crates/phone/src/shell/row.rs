@@ -4,7 +4,7 @@
 
 use super::look::{self, Labelled as _, Palette};
 use ducktape_host::a11y::{self, Control as _, Patch};
-use ducktape_host::locale::Words;
+use ducktape_host::locale::{Tongue, Words};
 use gpui_kit::accesskit::{HasPopup, Live};
 use gpui_kit::{
     Div, FontWeight, Hsla, InteractiveElement as _, ParentElement as _, Role, SharedString,
@@ -156,13 +156,17 @@ impl Row {
 
     /// A button that opens a menu.
     pub fn menu(self) -> Stateful<Div> {
-        let more = svg()
-            .path("icons/ellipsis.svg")
-            .size(px(look::ICON_ROW))
-            .flex_none()
-            .text_color(self.palette.muted());
+        let more = at_the_end("icons/ellipsis.svg", self.palette);
         let button = self.button().child(more);
         Patch::default().has_popup(HasPopup::Menu).on(button)
+    }
+
+    /// A button that copies what the row shows ([`super::Root::copy`]).
+    pub fn copies(self, t: Tongue) -> Stateful<Div> {
+        let title = &self.title;
+        let name = t.says(format!("Copy {title}"), format!("{title} 복사"));
+        let copy = at_the_end("icons/copy.svg", self.palette);
+        self.named(Role::Button, name).child(copy)
     }
 
     pub fn switch(self, on: bool) -> Stateful<Div> {
@@ -173,9 +177,14 @@ impl Row {
     }
 
     fn pressed(self, role: Role) -> Stateful<Div> {
-        let (title, ring) = (self.title.clone(), self.palette.foreground());
+        let title = self.title.clone();
+        self.named(role, title)
+    }
+
+    fn named(self, role: Role, name: Words) -> Stateful<Div> {
+        let ring = self.palette.foreground();
         let beside = self.beside_the_title();
-        let row = self.drawn().control(role, title);
+        let row = self.drawn().control(role, name);
         let row = match beside.is_empty() {
             true => row,
             false => row.aria_description(SharedString::from(Words::joined(beside, ". "))),
@@ -252,6 +261,14 @@ pub fn badge(label: Words, palette: Palette) -> Div {
                 .text(look::TINY, FontWeight::MEDIUM, palette.success())
                 .child(label),
         )
+}
+
+fn at_the_end(icon: &'static str, palette: Palette) -> Svg {
+    svg()
+        .path(icon)
+        .size(px(look::ICON_ROW))
+        .flex_none()
+        .text_color(palette.muted())
 }
 
 fn chevron(palette: Palette) -> Svg {

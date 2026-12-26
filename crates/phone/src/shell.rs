@@ -819,8 +819,8 @@ pub struct Root {
     /// The consent queue's front, shown over any sheet until it is
     /// answered.
     consent: Option<(u64, Both<consent::Card>)>,
-    /// An alert over everything but the consent sheet (Expo `Alert`): its
-    /// title and its sentence, dismissed by OK or Back.
+    /// The alert of another network's link over everything but the consent sheet (Expo `Alert`):
+    /// its title and its sentence, dismissed by OK, Back or the way to add that network.
     alert: Option<(Phrase, Phrase)>,
     /// The shell's own pages over the stack, the top last.
     pages: Vec<Page>,
@@ -868,6 +868,9 @@ pub struct Root {
     view_memory_keys: Entity<TextInput<InputMode>>,
     view_memory_refused: Option<Both<&'static str>>,
     device_removed: bool,
+    shares_log: bool,
+    home_scroll: gpui_kit::ScrollHandle,
+    settings_scroll: gpui_kit::ScrollHandle,
     text_ruler: ducktape_host::ruler::Ruler,
     /// The stack moving, until its motion ends.
     moving: Option<Move>,
@@ -1068,6 +1071,9 @@ impl Root {
             view_memory_keys,
             view_memory_refused: None,
             device_removed: false,
+            shares_log: false,
+            home_scroll: Default::default(),
+            settings_scroll: Default::default(),
             text_ruler: ducktape_host::ruler::Ruler::new(cx),
             moving: None,
             dragged: None,
@@ -1134,12 +1140,28 @@ impl Root {
         });
     }
 
-    /// The tab bar turned to `tab`, or to the main view's place at `route`.
+    /// The tab bar turned to `tab` from its top, on it already or not, or to the main view's place
+    /// at `route`.
     fn turn(&mut self, tab: Tab, route: Option<&str>, cx: &mut Context<Self>) {
         match route {
             Some(route) => self.pick_place(route, cx),
-            None => self.pick(tab, cx),
+            None => {
+                self.pick(tab, cx);
+                self.to_the_top(tab, cx);
+            }
         }
+    }
+
+    fn to_the_top(&self, tab: Tab, cx: &mut Context<Self>) {
+        match tab {
+            Tab::Home => self.home_scroll.set_offset(Default::default()),
+            Tab::Account => self.settings_scroll.set_offset(Default::default()),
+            Tab::Notifications => {
+                (self.notices.read(cx).state).scroll_to(Default::default());
+            }
+            Tab::Main => {}
+        }
+        cx.notify();
     }
 
     fn pick_place(&mut self, route: &str, cx: &mut Context<Self>) {
@@ -1715,16 +1737,27 @@ impl Root {
         });
     }
 
-    /// `program`'s own link (`duck://<chain>/<program>`) on the clipboard.
+    /// `said` on the clipboard, and that it is: how a press on the shell's rows that copies answers.
+    fn copy(&self, said: impl Into<String>, cx: &mut App) {
+        cx.write_to_clipboard(ClipboardItem::new_string(said.into()));
+        let copied = phrase("Copied", "복사됨");
+        (self.shared.toast).update(cx, |toast, cx| toast.done(copied, cx));
+    }
+
+    /// The link to `program` on the clipboard: to what its view on top shows, as the desktop's does.
     fn copy_link(&mut self, program: &'static str, cx: &mut Context<Self>) {
-        let chain = self.shared.session.read(cx).get().chain.clone();
-        if let Some(link) = ducklink::mint(&chain, program, &[]) {
-            cx.write_to_clipboard(ClipboardItem::new_string(link));
-            self.shared
-                .toast
-                .update(cx, |toast, cx| toast.done(phrase("Copied", "복사됨"), cx));
+        if let Some(link) = self.link_of(program, cx) {
+            self.copy(link, cx);
         }
         self.set_sheet(None, cx);
+    }
+
+    fn link_of(&self, program: &str, cx: &App) -> Option<String> {
+        let chain = &self.shared.session.read(cx).get().chain;
+        let on_top = self.stack.read(cx).top_seat();
+        let on_top = on_top.filter(|(top, _)| *top == program && self.pages.is_empty());
+        let showing = on_top.and_then(|(_, instance)| self.panes.route(instance));
+        runtime::link_to(chain, program, showing)
     }
 
     fn go_to(&mut self, tab: Tab, cx: &mut Context<Self>) {
@@ -1738,6 +1771,7 @@ impl Root {
             stack.pick(tab, now);
             cx.notify();
         });
+        self.to_the_top(tab, cx);
         self.moved(from, true, cx);
     }
 
@@ -2287,11 +2321,11 @@ impl Root {
             phrase("Another network", "다른 네트워크의 링크"),
             phrase(
                 format!(
-                    "This link is for {chain}, you're on {}.",
+                    "This link is for {chain}, you're on {}. Add {chain} to open it.",
                     here.of(Tongue::English)
                 ),
                 format!(
-                    "{chain}의 링크입니다. 지금 연결된 네트워크: {}",
+                    "{chain}의 링크입니다. 지금 연결된 네트워크: {}. 열려면 {chain} 네트워크를 추가하세요.",
                     here.of(Tongue::Korean)
                 ),
             ),
@@ -2645,9 +2679,9 @@ impl Root {
         sheet::frame(told, body, at, (&hold, refuse), palette, cx)
     }
 
-    /// The alert up (the shell boards' dialog, Expo `Alert` with one OK): a
-    /// centred card over the scrim, its title, its sentence, OK at the
-    /// right, `shown` as far as it has faded in. Going, it takes no press.
+    /// The alert up (the shell boards' dialog, Expo `Alert`): a centred card over the scrim, its
+    /// title, its sentence, OK and Add a network… at the right, `shown` as far as it has faded in.
+    /// Going, it takes no press.
     fn alert_card(
         &self,
         (title, said): (Phrase, Phrase),
@@ -2658,28 +2692,35 @@ impl Root {
     ) -> AnyElement {
         let t = Tongue::of(cx);
         let (title, said) = (title.of(t).clone(), said.of(t).clone());
-        let agreed = t.says("OK", "확인");
-        let ok = div()
-            .id("alert/ok")
-            .debug_selector(|| "alert/ok".to_owned())
-            .control(gpui_kit::Role::Button, agreed.clone())
-            .min_h(px(look::HIT))
-            .min_w(px(look::HIT))
-            .px(px(look::gap::LG))
-            .flex()
-            .justify_end()
-            .items_center()
-            .active(|style| style.opacity(look::PRESSED))
-            .child(
-                palette
-                    .text(look::BODY, FontWeight::MEDIUM, palette.foreground())
-                    .child(agreed),
-            )
-            .on_press(cx.listener(|root, _, _, cx| {
-                root.alert = None;
-                cx.notify();
-            }));
-        let ok = a11y::keyboard(ok, palette.foreground());
+        let button = |id: &'static str, says: Words| {
+            let button = div()
+                .id(id)
+                .debug_selector(move || id.to_owned())
+                .control(gpui_kit::Role::Button, says.clone())
+                .min_h(px(look::HIT))
+                .min_w(px(look::HIT))
+                .px(px(look::gap::LG))
+                .flex()
+                .justify_end()
+                .items_center()
+                .active(|style| style.opacity(look::PRESSED))
+                .child(
+                    palette
+                        .text(look::BODY, FontWeight::MEDIUM, palette.foreground())
+                        .child(says),
+                );
+            a11y::keyboard(button, palette.foreground())
+        };
+        let ok = button("alert/ok", t.says("OK", "확인"));
+        let ok = ok.on_press(cx.listener(|root, _, _, cx| {
+            root.alert = None;
+            cx.notify();
+        }));
+        let add = button("alert/add", t.says("Add a network…", "네트워크 추가…"));
+        let add = add.on_press(cx.listener(|root, _, window, cx| {
+            root.alert = None;
+            root.show_switch(window, cx);
+        }));
         let card = div()
             .id("alert")
             .control(gpui_kit::Role::AlertDialog, title.clone())
@@ -2714,9 +2755,11 @@ impl Root {
                     .flex_none()
                     .mt(px(look::gap::BLOCK))
                     .flex()
+                    .flex_wrap()
                     .justify_end()
                     .gap(px(look::gap::XXS))
-                    .child(ok),
+                    .child(ok)
+                    .child(add),
             );
         let scrim = div()
             .id("alert/scrim")
@@ -2754,7 +2797,7 @@ impl Root {
             .map_or_else(|| program.to_owned(), home::name_of);
         let glyph = row.map(|row| home::glyph(&row, 40., look::ICON_SHEET, palette));
         let heading = self.drawn.heading(cx);
-        let (chain, network) = (heading.chain.clone(), heading.network.clone());
+        let network = heading.network.clone();
         let head = sheet::head(palette).child(
             div()
                 .flex()
@@ -2815,7 +2858,7 @@ impl Root {
                 cx.listener(move |root, _, _, cx| root.show(Sheet::Notifications(program), cx)),
             ),
         );
-        if ducklink::mint(&chain, program, &[]).is_some() {
+        if self.link_of(program, cx).is_some() {
             menu = menu.child(
                 sheet::row(
                     "sheet/copy-link",
@@ -3036,6 +3079,7 @@ impl Root {
             rows: self.drawn.rows(cx).to_vec(),
             badges: self.drawn.badges(cx).clone(),
             list: self.drawn.list(cx),
+            scroll: self.home_scroll.clone(),
         };
         match tab {
             Tab::Main => {
@@ -3051,12 +3095,15 @@ impl Root {
                 let body = running::body(seat.as_ref(), None, palette, cx);
                 let body = div().flex_1().min_h_0().child(body);
                 let tab = div().flex_1().min_h_0().flex().flex_col();
+                let refusal = (shown.heading.refused())
+                    .then(|| home::refusal(&shown.heading.link, palette, cx).border_t_1());
                 match risen {
                     Some(_) => tab
                         .relative()
                         .child(body)
+                        .children(refusal)
                         .child(header.absolute().top_0().left_0().right_0()),
-                    None => tab.child(header.border_b_0()).child(body),
+                    None => tab.child(header.border_b_0()).child(body).children(refusal),
                 }
             }
             Tab::Home => home::home(
@@ -3099,6 +3146,8 @@ impl Root {
                     rows: shown.rows,
                     drawn: self.drawn.account(cx).clone(),
                     device_removed: self.device_removed,
+                    shares_log: self.shares_log,
+                    scroll: self.settings_scroll.clone(),
                     ruler: self.text_ruler.clone(),
                     stops: self.settings_stops.clone(),
                 };
@@ -3320,6 +3369,7 @@ mod tests {
     mod notice;
     mod notifications;
     mod pages;
+    mod pressed;
     mod rising_title;
     mod screens;
     mod told;
@@ -6058,7 +6108,7 @@ mod tests {
             alert.map(|(title, line)| (english(title), english(line))),
             Some((
                 "Another network".to_owned(),
-                "This link is for far, you're on testkit.".to_owned()
+                "This link is for far, you're on testkit. Add far to open it.".to_owned()
             ))
         );
         assert_eq!(

@@ -1800,6 +1800,13 @@ fn parse_link_among(link: &str, rows: &[RailRow]) -> Link {
     }
 }
 
+/// The link to the route `program`'s view shows, or to the program where it named none a link holds.
+pub fn link_to(chain: &str, program: &str, showing: Option<&str>) -> Option<String> {
+    let route = showing.filter(|route| !route.is_empty());
+    let route: Vec<&str> = route.map_or_else(Vec::new, |route| route.split('/').collect());
+    ducklink::mint(chain, program, &route).or_else(|| ducklink::mint(chain, program, &[]))
+}
+
 fn local_seat_route(link: &str, rows: &[RailRow]) -> Option<(&'static str, String)> {
     let (seat, route) = link.strip_prefix("duck://")?.split_once('/')?;
     let program = local_seat(&format!("duck://{seat}"), rows)?;
