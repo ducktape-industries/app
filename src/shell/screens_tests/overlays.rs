@@ -968,6 +968,49 @@ fn approve_stays_on_screen_under_a_long_description(cx: &mut TestAppContext) {
     assert!(at.y < px(400. - 22.), "Approve below the window: {at:?}");
 }
 
+fn colour_where_the_cards_scrollbar_rests(native: &mut VisualTestContext) -> gpui_kit::Hsla {
+    let nodes = native.update(|window, cx| {
+        draw(window, cx);
+        crate::shell::layers::tests::natives("shell", window, cx)
+    });
+    let nodes = nodes.as_array().unwrap().iter();
+    let card = { nodes }
+        .find(|node| node["role"] == "Dialog")
+        .expect("the card");
+    let edge = |n: usize| card["bounds"][n].as_f64().unwrap() as f32;
+    let (right, top) = (edge(2), edge(1));
+    let (quads, scale) = native.update(|window, _| (window.painted_quads(), window.scale_factor()));
+    let at = gpui_kit::point(px(right - 8.), px(top + 16.)).scale(scale);
+    let there = quads.iter().rev().filter(|quad| {
+        let seen = quad.bounds.intersect(&quad.content_mask.bounds);
+        seen.contains(&at)
+    });
+    let mut filled = there.filter_map(|quad| quad.background.as_solid());
+    filled
+        .find(|colour| colour.a > 0.)
+        .expect("the card's ground")
+}
+
+#[gpui_kit::test]
+fn words_longer_than_the_window_leaves_room_for_show_a_scrollbar(cx: &mut TestAppContext) {
+    let (view, mut native) = open(seeds::desk(), cx);
+    super::activate(&mut native);
+    let words = Both::each(|t| consent::Card {
+        head: Words::as_is("Let Huddle use your microphone?"),
+        body: Words::as_is("Allow it once and it can use the microphone. ".repeat(12)),
+        verb: t.says("Allow", "허용"),
+        ..Default::default()
+    });
+    let _told = consent::queue("huddle", 0, words).expect("queued");
+    sync(&view, &mut native);
+    let ground = colour_where_the_cards_scrollbar_rests(&mut native);
+
+    native.simulate_resize(size(px(1280.), px(240.)));
+    sync(&view, &mut native);
+    let edge = colour_where_the_cards_scrollbar_rests(&mut native);
+    assert_ne!(edge, ground, "nothing shows that the words go on");
+}
+
 #[gpui_kit::test]
 fn a_click_begun_before_the_card_opened_does_not_approve_it(cx: &mut TestAppContext) {
     let (view, mut native) = open(seeds::desk(), cx);

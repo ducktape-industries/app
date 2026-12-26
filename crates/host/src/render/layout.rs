@@ -671,7 +671,7 @@ fn bar_over_the_home_bar(
     (div().absolute().inset_0().bottom(under).child(bar)).into_any_element()
 }
 
-pub(super) fn bar(
+pub(crate) fn bar(
     handle: &(impl gpui_base::ScrollbarHandle + Clone),
     axis: gpui_base::ScrollbarAxis,
 ) -> gpui_base::Scrollbar {

@@ -1,6 +1,6 @@
 //! The consent card, the same on every device: what a yes does first, what follows from it, whose words those are,
 //! the facts, then the no (Cancel, unless the card words it) and the verb, in the danger fill where it takes something away. The words scroll when they
-//! outgrow the room; the two buttons stay. Each shell docks it in its own dialog or sheet.
+//! outgrow the room, with a bar that says so; the two buttons stay. Each shell docks it in its own dialog or sheet.
 use super::{Card, Fact};
 use crate::a11y::Control as _;
 use crate::fonts::{FAMILY_MONO, FAMILY_UI};
@@ -9,8 +9,9 @@ use crate::locale::{Tongue, Words};
 use crate::theme::hsla as color;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, ClickEvent, Div, FontWeight, InteractiveElement as _, ParentElement as _, Role, Stateful,
-    StatefulInteractiveElement as _, Styled as _, div, px, relative,
+    App, ClickEvent, Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    RenderOnce, Role, ScrollHandle, Stateful, StatefulInteractiveElement as _, Styled as _, Window,
+    div, px, relative,
 };
 
 /// A size and its line height.
@@ -90,6 +91,26 @@ impl Sizes {
             stacked: crate::session::stacked(letters),
             ..FINGER
         }
+    }
+}
+
+/// What is asked, as tall as its words or as the room left them, its scrollbar over its edge.
+#[derive(IntoElement)]
+struct Asked(Stateful<Div>);
+
+impl RenderOnce for Asked {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let scroll = window.use_keyed_state("consent-scroll", cx, |_, _| ScrollHandle::default());
+        let scroll = scroll.read(cx).clone();
+        let bar = crate::render::bar(&scroll, gpui_base::ScrollbarAxis::Vertical);
+        div()
+            .relative()
+            .flex_grow(1.)
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(self.0.track_scroll(&scroll))
+            .child(bar)
     }
 }
 
@@ -180,7 +201,7 @@ pub fn card(
         .min_h_0()
         .flex()
         .flex_col()
-        .child(
+        .child(Asked(
             said_in
                 .flex_grow(1.)
                 .min_h_0()
@@ -191,7 +212,7 @@ pub fn card(
                 .when(!sizes.spread, |said| said.pt(inset))
                 .child(words)
                 .child(div().flex().flex_col().children(facts)),
-        )
+        ))
         .child(buttons)
 }
 

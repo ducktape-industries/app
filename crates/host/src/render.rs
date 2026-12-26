@@ -68,6 +68,7 @@ mod interactivity;
 mod keys;
 pub use keys::on_the_way;
 mod layout;
+pub(crate) use layout::bar;
 mod measure;
 mod moving;
 pub use measure::measure_text;
