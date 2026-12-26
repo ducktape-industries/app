@@ -811,7 +811,7 @@ impl ViewTree {
                     panel.child(div().flex_none().h(px(HANDLE_BAND)))
                 });
         }
-        let [on_it, off_it] = self.motions.ground_marks();
+        let [on_it, off_it] = self.motions.ground_marks(fitted);
         let panel = panel
             .child(on_it)
             .child(content)

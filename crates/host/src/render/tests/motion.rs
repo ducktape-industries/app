@@ -2,7 +2,8 @@
 //! was drawn in on its way, and lands on the new one in its own time however its place moves, Reduce
 //! Motion draws it at once, a node that leaves is drawn going out, a box entering turned lands
 //! unturned, a press eases into its look, a repeat is drawn without its pane, and
-//! a node drawn under its own name in another row next slides and grows there, with what it holds.
+//! a node drawn under its own name in another row next slides and grows there, with what it holds,
+//! also where a sheet grew as it went.
 //! What leaves stands out its delay under Reduce Motion too, and so does the entrance of a node
 //! that says it is busy; any other entrance waits for none.
 use super::*;
@@ -1545,6 +1546,82 @@ fn a_named_node_drawn_in_another_row_slides_there(cx: &mut gpui_kit::TestAppCont
     frames(&mut rows.native, 20);
     let [_, at, ..] = rows.card();
     assert_eq!(at, began[1] + 60.);
+}
+
+/// A sheet as tall as what it holds: two choices with a mark under the one `picked`, and a field
+/// that only the second has.
+fn two_ways(picked: usize) -> wire::Node {
+    let choice = |at: usize| {
+        let mark = (at == picked).then(|| {
+            let motion = wire::Motion {
+                moves: Some(goes(Some("picked"))),
+                ..Default::default()
+            };
+            let look = div().absolute().inset_0().bg(red());
+            moving("mark", look, motion, Vec::new())
+        });
+        let look = div().relative().w(px(100.)).h(px(40.)).style().clone();
+        container_with_style(&format!("choice-{at}"), look, mark)
+    };
+    let row = div().flex().flex_row().style().clone();
+    let choices = container_with_style("choices", row, [choice(0), choice(1)]);
+    let field = (picked == 1).then(|| {
+        let look = div().w_full().h(px(80.)).flex_none().style().clone();
+        container_with_style("field", look, [])
+    });
+    let sheet = wire::Node::Sheet {
+        id: named_id("ways"),
+        label: Some("Add an account".into()),
+        style: crate::render::plain_style(),
+        detents: Vec::new(),
+        on_dismiss: None,
+        docks_below: None,
+        child: Box::new(container("rows", [choices].into_iter().chain(field))),
+    };
+    let page = container("page", [sheet]);
+    sized("root", page, Some(fill()), Some(fill()))
+}
+
+fn the_mark_of_a_choice_slides_as_its_sheet_grows(
+    window: [f32; 2],
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    let [wide, high] = window.map(px);
+    let window = cx.open_window(size(wide, high), |_, _| ViewTree::new(two_ways(0)));
+    let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+    frames(&mut native, 120);
+    let on_its_row = |native: &mut gpui_kit::VisualTestContext| {
+        let marks = cards(native);
+        assert_eq!(marks.len(), 1, "one mark is drawn: {marks:?}");
+        let row = native.update(|window, _| {
+            let choices = window.find(crate::render::view_id("choices"));
+            choices.bounds().origin.map(f32::from)
+        });
+        let [x, y, ..] = marks[0];
+        [x - row.x, y - row.y].map(f32::round)
+    };
+    assert_eq!(on_its_row(&mut native), [0., 0.]);
+    cx.update(|cx| window.update(cx, |tree, _, cx| tree.replace(two_ways(1), &[], cx)))
+        .unwrap();
+    assert_eq!(on_its_row(&mut native), [0., 0.], "it jumped");
+    frames(&mut native, 12);
+    let [x, y] = on_its_row(&mut native);
+    assert!(5. < x && x < 95., "{x}");
+    assert_eq!(y, 0., "it left its row");
+    frames(&mut native, 60);
+    assert_eq!(on_its_row(&mut native), [100., 0.]);
+}
+
+#[gpui_kit::test]
+fn a_mark_slides_in_a_dialog_that_grows_with_the_choice(cx: &mut gpui_kit::TestAppContext) {
+    the_mark_of_a_choice_slides_as_its_sheet_grows([1000., 900.], cx);
+}
+
+#[gpui_kit::test]
+fn a_mark_slides_in_a_docked_sheet_that_grows_with_the_choice(cx: &mut gpui_kit::TestAppContext) {
+    crate::contract::testing::touch_first_for_test(true);
+    the_mark_of_a_choice_slides_as_its_sheet_grows([390., 844.], cx);
 }
 
 #[gpui_kit::test]

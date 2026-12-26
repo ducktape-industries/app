@@ -1,6 +1,8 @@
 //! A node's declared motion (`wire::Motion`) on gpui's own animation: its look, scale and turn
 //! eased from the ones it had, its place from the one it had on the same ground (its tree, page or
 //! sheet, which carries it when the host moves that whole), and what leaves as an inert ghost.
+//! A ground whose box changes moves what it holds, so nothing slides on it then. A sheet as tall as
+//! what it holds changes because of what it holds, so there a name still goes from place to place.
 use super::boundary::{Holds, Lowering, Owned};
 use super::deferred::Mask;
 use super::*;
@@ -22,7 +24,6 @@ use std::time::Duration;
 type Places = Rc<RefCell<HashMap<AuthoredPath, Placed>>>;
 type Stages = Rc<RefCell<HashMap<AuthoredPath, Stage>>>;
 type Pane = Rc<Cell<Option<Point<Pixels>>>>;
-type Ground = Rc<Cell<Bounds<Pixels>>>;
 
 /// Colours that a node moves from, each with what it is now, for what stands in that node.
 pub(super) type Recoloured = Rc<[(Hsla, Hsla)]>;
@@ -67,11 +68,15 @@ enum Side {
     Below,
 }
 
-/// Where the next drawing of a named node starts from: the box it was drawn in, or the edge of its
-/// list where the row it stood in is out of sight.
+/// Where the next drawing of a named node starts from: the box it was drawn in, by the view and the
+/// ground it had there, or the edge of its list where the row it stood in is out of sight.
 #[derive(Clone, Copy)]
 enum Start {
-    Stood(Placed),
+    Stood {
+        view: Option<EntityId>,
+        drawn: Bounds<Pixels>,
+        on: Ground,
+    },
     Past(Side),
 }
 
@@ -152,7 +157,7 @@ pub(super) struct Moving {
     over_its_fold: Option<AnyElement>,
     ghosts: Vec<Ghost>,
     pane: Pane,
-    ground: Ground,
+    ground: Rc<Cell<Ground>>,
     mask: Mask,
     drawn: bool,
     drawn_before: bool,
@@ -236,7 +241,7 @@ struct Placed {
     seen: Bounds<Pixels>,
     drawn: Bounds<Pixels>,
     laid: Point<Pixels>,
-    ground: Bounds<Pixels>,
+    ground: Ground,
     within: Bounds<Pixels>,
     /// The priority in the layer over its tree, where it was drawn there.
     over: Option<usize>,
@@ -252,6 +257,14 @@ struct Placed {
 struct Stage {
     view: Option<EntityId>,
     at: Point<Pixels>,
+}
+
+/// The box a node is placed by, as it was laid out, and the corner of a sheet as tall as what it
+/// holds, as it was drawn.
+#[derive(Clone, Copy, Default)]
+struct Ground {
+    laid: Bounds<Pixels>,
+    fitted: Option<Stage>,
 }
 
 /// The container a ghost is drawn in, by where it stands now and where it stood as the node left.
@@ -301,7 +314,7 @@ struct Place {
     from: Option<Start>,
     goes: Option<wire::Timing>,
     slides: Option<wire::Timing>,
-    ground: Ground,
+    ground: Rc<Cell<Ground>>,
     layer: Option<super::deferred::Portal>,
     places: Places,
     folds: super::folding::Folds,
@@ -628,6 +641,18 @@ impl Stage {
     }
 }
 
+impl Ground {
+    /// How far what stands on it went with it since it was `was`. None where that is another ground.
+    fn gone_since(&self, was: &Self, window: &Window) -> Option<Point<Pixels>> {
+        let is_as_wide = self.laid.size.width == was.laid.size.width;
+        let fitted = self.fitted.zip(was.fitted).filter(|_| is_as_wide);
+        match fitted {
+            Some((now, was)) => Some(now.at - was.stood(window).at),
+            None => (self.laid == was.laid).then(Point::default),
+        }
+    }
+}
+
 impl Placed {
     /// Where the last frame had it, as a scroll may have taken it on since it was drawn.
     fn stood(self, window: &Window) -> Self {
@@ -637,6 +662,14 @@ impl Placed {
             seen: self.seen + scrolled,
             drawn: self.drawn + scrolled,
             ..self
+        }
+    }
+
+    fn start(&self) -> Start {
+        Start::Stood {
+            view: self.view,
+            drawn: self.drawn,
+            on: self.ground,
         }
     }
 }
@@ -955,7 +988,7 @@ impl Moving {
         };
         for owned in owners {
             for (of, seen) in owned.borrow().played.drawn() {
-                bring(of, Some(seen), places.get(&of.0).copied().map(Start::Stood));
+                bring(of, Some(seen), places.get(&of.0).map(Placed::start));
             }
         }
         for (of, came) in &undrawn {
@@ -971,7 +1004,7 @@ impl Moving {
             let leaving = |ghost: &&Ghost| ghost.to.as_ref() == Some(to);
             let leaving = self.ghosts.iter().find(leaving).map(Ghost::drawn);
             let past = || side(tree, to, from).map(Start::Past);
-            if let Some(start) = leaving.map(Start::Stood).or_else(past) {
+            if let Some(start) = leaving.as_ref().map(Placed::start).or_else(past) {
                 let came = self.waiting.entry((to.clone(), None)).or_default();
                 came.from.get_or_insert(start);
             }
@@ -1069,8 +1102,11 @@ impl Moving {
         let (pane, ground) = (self.pane.clone(), self.ground.clone());
         mark(move |bounds, window, cx| {
             let drawn_before = pane.replace(Some(bounds.origin)).is_some();
-            let now = laid_box(bounds, window);
-            let changed = ground.replace(now) != now && drawn_before;
+            let now = Ground {
+                laid: laid_box(bounds, window),
+                fitted: None,
+            };
+            let changed = ground.replace(now).laid != now.laid && drawn_before;
             if changed {
                 let _ = tree.update(cx, |tree, cx| tree.touch_what_slides(cx));
             }
@@ -1089,11 +1125,23 @@ impl Moving {
         .into_any_element()
     }
 
-    pub(super) fn ground_marks(&self) -> [AnyElement; 2] {
-        let (ground, around) = (self.ground.clone(), Ground::default());
+    /// Tell that what is drawn between them stands on the box they are in. One that is `fitted` is a
+    /// sheet as tall as what it holds.
+    pub(super) fn ground_marks(&self, fitted: bool) -> [AnyElement; 2] {
+        let (ground, around) = (self.ground.clone(), Rc::<Cell<Ground>>::default());
         let (left, kept) = (ground.clone(), around.clone());
         [
-            mark(move |bounds, window, _| around.set(ground.replace(laid_box(bounds, window)))),
+            mark(move |bounds, window, _| {
+                let corner = Stage {
+                    view: Some(window.current_view()),
+                    at: bounds.origin,
+                };
+                let now = Ground {
+                    laid: laid_box(bounds, window),
+                    fitted: fitted.then_some(corner),
+                };
+                around.set(ground.replace(now));
+            }),
             mark(move |_, _, _| left.set(kept.get())),
         ]
         .map(|mark| mark.moving_along().into_any_element())
@@ -2089,13 +2137,13 @@ impl<E: IntoElement + Styled + 'static> Shifted<E> {
         let mut places = place.places.borrow_mut();
         let was = places.get(&place.path).copied();
         let plays = !crate::motion::reduced(cx);
-        let on_this_ground = |stood: &Placed| plays && stood.ground == ground;
         let moved = match place.from {
-            Some(Start::Stood(from)) => {
-                let comes = place.goes.is_some() && on_this_ground(&from);
-                comes.then(|| Away {
+            Some(Start::Stood { view, drawn, on }) => {
+                let comes = place.goes.is_some() && plays;
+                let gone = ground.gone_since(&on, window).filter(|_| comes);
+                gone.map(|gone| Away {
                     brought: true,
-                    ..Away::from(from.stood(window).drawn, bounds)
+                    ..Away::from(drawn + scrolled_since(view, window) + gone, bounds)
                 })
             }
             Some(Start::Past(side)) => {
@@ -2108,7 +2156,8 @@ impl<E: IntoElement + Styled + 'static> Shifted<E> {
             }
             None => {
                 let was = was.filter(|_| place.slides.is_some() && !place.folds.step_in(window));
-                let was = was.filter(|was| on_this_ground(was) && was.laid != laid);
+                let was = was.filter(|was| plays && was.ground.laid == ground.laid);
+                let was = was.filter(|was| was.laid != laid);
                 was.map(|was| {
                     let on_its_way = Away::from(on_its_way, bounds);
                     Away {

@@ -444,7 +444,7 @@ impl ViewTree {
         };
         let ground = crate::theme::hsla(crate::theme::palette(cx).background);
         let screen = |left: f32, content: AnyElement| {
-            let [on_it, off_it] = self.motions.ground_marks();
+            let [on_it, off_it] = self.motions.ground_marks(false);
             div()
                 .absolute()
                 .top_0()
