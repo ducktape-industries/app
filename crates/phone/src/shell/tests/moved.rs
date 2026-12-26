@@ -1,5 +1,6 @@
 //! A phone that moves from one network to another: the one it left goes, and a notice is told, listed, counted
-//! and opened on the network it came from, whichever is on screen.
+//! and opened on the network it came from, whichever is on screen. That it goes is asked in a process of its own:
+//! another test's walk over every open network (`runtime::roster::networks`) holds each one while it reads it.
 use super::*;
 use crate::os::{BANNERED, OsNotice, PhoneBanners};
 use ducktape_host::contract::Banners as _;
@@ -269,6 +270,20 @@ fn the_network_in_hand_alone_hears_the_app_go_behind_and_come_back(cx: &mut Test
 
 #[gpui_kit::test]
 fn a_network_the_phone_left_is_let_go(cx: &mut TestAppContext) {
+    const ALONE: &str = "DUCKTAPE_TEST_LEFT_NETWORK";
+    if std::env::var_os(ALONE).is_none() {
+        let (_, module) = module_path!().split_once("::").expect("a module");
+        let test = format!("{module}::a_network_the_phone_left_is_let_go");
+        let alone = std::process::Command::new(std::env::current_exe().expect("these tests"))
+            .args(["--exact", &test])
+            .env(ALONE, "1")
+            .output()
+            .expect("these tests run");
+        let said = String::from_utf8_lossy(&alone.stdout);
+        let passed = alone.status.success() && said.contains("1 passed");
+        assert!(passed, "{}: {said}", alone.status);
+        return;
+    }
     let kept = tempfile::tempdir().expect("a folder");
     let (phone, window) = Moving::on_here(kept.path(), cx);
     let cx = &mut VisualTestContext::from_window(window, cx);
