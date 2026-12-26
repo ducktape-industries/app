@@ -1,6 +1,7 @@
 // The page's push worker, registered once for each relay key this browser subscribed with (crates/web-shell/src/push.rs):
-// shows each push as crates/wake-web says it, quietly while a page is in front, first by its letter alone and then in its
-// network's words, ends the ring its network called off, and opens a pressed one's link in the page or in a new one.
+// shows each push as crates/wake-web says it, quietly while a page is in front, by its letter alone and then, where that
+// had no words, in its network's, ends the ring its network called off, and opens a pressed one's link in the page or in
+// a new one.
 // `ops/web/build.sh` fills in the two files' names.
 
 importScripts("ducktape_wake_web.js");
@@ -52,15 +53,17 @@ function standing(id) {
   return self.registration.getNotifications({ tag: id });
 }
 
-// The letter alone stands first: its network may not answer in the time the browser gives this worker. A notice's words
-// then take that place without a sound, unless the person has dismissed it.
+// The letter alone stands first: its network may not answer in the time the browser gives this worker. A notice is then
+// noted as read here, and one whose letter had no words takes its network's in that place without a sound, unless the
+// person has dismissed it.
 async function pushed(carried) {
   const alone = await read("opened", carried);
   await told(alone, false);
-  if (alone.kind !== "unread" || !alone.chain) return;
+  if (!["notice", "unread"].includes(alone.kind) || !alone.chain) return;
   const worded = await read("woken", carried);
+  if (alone.kind === "notice" || worded.kind === "unread") return;
   const stands = (await standing(alone.id)).length > 0;
-  if (worded.kind !== "unread" && stands) await told(worded, true);
+  if (stands) await told(worded, true);
 }
 
 // A browser takes its subscription back when pushes show nothing while no page is in front, so there an end stands in

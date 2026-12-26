@@ -2,9 +2,9 @@ import Foundation
 import UserNotifications
 
 /// Words a push on its way to the screen (`crates/wake-extension`, which opens its letter with what the app kept in
-/// WakeStore and reads the notice from its own network). The words the letter alone gives stand first, then the notice's
-/// own, then who said it and its picture, whichever comes first, so a network that does not answer before the system's
-/// time runs out costs the notice only what it had not given.
+/// WakeStore). What the letter alone says stands first: the notice's words, but where it had none. Those then come from
+/// the notice's own network, as a face not seen here before and a picture do, whichever comes first, so a network that
+/// does not answer before the system's time runs out costs the notice only what it had not given.
 final class NotificationService: UNNotificationServiceExtension {
   private let lock = NSLock()
   private var handler: ((UNNotificationContent) -> Void)?

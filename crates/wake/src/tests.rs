@@ -19,7 +19,7 @@ use notifications_contract::{
     PanelRow, Picture, Query, ROLE, Reason, Reply, Said as Drawn, Sealed, Source, Strength,
     Told as Answered, Words, tables::ENDS,
 };
-use push_contract::Holder;
+use push_contract::{Holder, SaidBy};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_tungstenite::tungstenite::Message;
@@ -333,19 +333,26 @@ fn carried_to(letters: [u8; 32], plain: &[u8]) -> String {
     push_contract::carried(&delivery::seal(to, &random, plain).unwrap())
 }
 
-fn carried(change: u64, what: What) -> String {
+fn letter(change: u64, what: What) -> push_contract::Told {
     let holder = Holder {
         network: b"net".to_vec(),
         account: 18,
         key: vec![3; 32],
         generation: 7,
     };
-    let letter = Letter::Told(push_contract::Told {
-        holder,
-        change,
-        what,
-    });
-    carried_to([19; 32], &letter.written())
+    push_contract::Told::new(holder, change, what)
+}
+
+/// A letter that says nothing of its notice, as one from before letters did.
+fn carried(change: u64, what: What) -> String {
+    carried_to([19; 32], &Letter::Told(letter(change, what)).written())
+}
+
+/// Change 43's letter, that says what the notifications role answers of it and who said it.
+fn saying(told: &Open<Answered>, by: Option<SaidBy>) -> String {
+    let says = Says::of(told.read().unwrap()).unwrap();
+    let letter = letter(43, What::Notice).saying(Says { by, ..says });
+    carried_to([19; 32], &Letter::Told(letter).written())
 }
 
 fn told(stands: bool, words: Option<Words>) -> Open<Answered> {
@@ -831,6 +838,79 @@ async fn a_message_is_drawn_by_who_said_it_where_and_with_what() {
     assert_eq!(made, ["5", "", "", ""]);
 }
 
+fn said_by_ada(face: BlobId) -> (Open<Answered>, Option<SaidBy>) {
+    let said = Drawn {
+        by: Some(5),
+        room: Some("#design".into()),
+        text: "is this ready?".into(),
+        picture: None,
+        answer: Some(vec![7, 1]),
+        sealed: Grown(None),
+    };
+    let ada = SaidBy {
+        name: "ada".into(),
+        face: Some(face),
+        agent: false,
+    };
+    (message(true, Some(words()), Some(said)), Some(ada))
+}
+
+#[tokio::test]
+async fn a_notice_shows_the_words_its_letter_has_and_who_said_them_with_its_network_silent() {
+    let items = enrolled_at("http://127.0.0.1:1").await;
+    let (told, ada) = said_by_ada(BlobId::Sha256([4; 32]));
+    let push = saying(&told, ada);
+    let alone = opened(&items, &push, "en").await;
+    let seen = (alone.kind, alone.title.as_str(), alone.body.as_str());
+    assert_eq!(seen, (Kind::Notice, "ada in #design", "is this ready?"));
+    let made = [&alone.by, &alone.room, &alone.text, &alone.answers];
+    assert_eq!(made, ["5", "#design", "is this ready?", "yes"]);
+
+    let folder = tempfile::tempdir().unwrap();
+    let ada = Face {
+        name: "ada".into(),
+        ..Face::default()
+    };
+    for stands in stood(&items, &push, folder.path()).await {
+        assert_eq!(
+            (stands.said, stands.who),
+            (alone.clone(), Some(ada.clone()))
+        );
+    }
+    assert_eq!(received(&items, CHAIN).await, 43, "it was not read here");
+}
+
+#[tokio::test]
+async fn a_letter_that_says_who_said_it_asks_its_network_for_their_face_alone_and_once() {
+    let node = Node::started().await;
+    let items = enrolled_at(&node.url).await;
+    let (told, ada) = said_by_ada(node.holds(b"ada"));
+    let push = saying(&told, ada);
+    let folder = tempfile::tempdir().unwrap();
+    let drawn = stood(&items, &push, folder.path()).await.pop().unwrap();
+    let face = drawn.who.clone().unwrap().picture;
+    assert_eq!(std::fs::read(folder.path().join(face)).unwrap(), b"ada");
+    let none: [Vec<u8>; 0] = [];
+    assert_eq!(*node.readers.lock().unwrap(), none, "its letter had it");
+
+    node.goes_down();
+    let again = stood(&items, &push, folder.path()).await.pop().unwrap();
+    assert_eq!(again, drawn);
+}
+
+#[tokio::test]
+async fn a_letter_that_says_a_notice_in_a_shape_not_known_here_leaves_it_to_its_network() {
+    let node = Node::started().await;
+    let items = enrolled_at(&node.url).await;
+    node.says(43, told(true, Some(words())));
+    let mut unknown = letter(43, What::Notice);
+    unknown.says = Grown(Some(Open::carried(vec![0xff; 64])));
+    let push = carried_to([19; 32], &Letter::Told(unknown).written());
+    assert_eq!(opened(&items, &push, "en").await.kind, Kind::Unread);
+    let shown = woken(&items, &push, "en").await;
+    assert_eq!(shown.body, Spoken::as_is("is this ready?"));
+}
+
 #[tokio::test]
 async fn a_blob_that_is_not_what_its_name_says_is_no_picture() {
     let node = Node::started().await;
@@ -1014,6 +1094,9 @@ async fn what_was_said_sealed_shows_the_words_it_opens_to_with_what_the_app_lent
     let (body, text) = shown().await;
     assert_eq!(body, "ada: is this ready?");
     assert_eq!(text, "is this ready?\nI think so");
+    let sealed = node.told.lock().unwrap()[&43].clone();
+    let alone = opened(&items, &saying(&sealed, None), "en").await;
+    assert_eq!((alone.body.as_str(), alone.text), (&*body, text));
 
     lend(&items, CHAIN, 18, &room, None).await.unwrap();
     assert_eq!(shown().await, unopened, "it was taken back");

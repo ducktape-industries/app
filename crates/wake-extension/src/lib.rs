@@ -1,6 +1,6 @@
 //! The one Rust library of the iOS extensions, over the items `phone/ios/WakeStore.swift` keeps:
 //! `phone/ios/Wake` asks what a push says with who said it and its pictures, `phone/ios/Widgets` what stands at a
-//! glance, each read from its own network (`crates/wake`), and what a card of the lock screen draws.
+//! glance, read from its own network (`crates/wake`), and what a card of the lock screen draws.
 #[cfg(target_os = "ios")]
 use std::ffi::c_char;
 #[cfg(any(target_os = "ios", test))]

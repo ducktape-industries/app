@@ -1,7 +1,9 @@
 //! What a push says on this device, spelled for its shell: the notice, the ring or the end of either,
-//! its name in the OS's list, and its words. Where no network gives the words, these are the app's.
+//! its name in the OS's list, and its words. Where neither its letter nor its network gives the words, these
+//! are the app's.
 use ducktape_locale::{Tongue, Words};
-use notifications_contract::{Object, Said, Sealed, Source, Told};
+use notifications_contract::{Object, Said, Sealed, Source};
+use push_contract::Says;
 use serde::Serialize;
 
 use crate::{Network, pictures};
@@ -125,18 +127,16 @@ impl Woken {
     pub(crate) fn worded(
         network: &Network,
         change: u64,
-        told: Option<&Told>,
+        says: Option<&Says>,
         voice: &Voice,
     ) -> Self {
-        let standing = told.filter(|told| told.stands);
-        let said = standing.and_then(|told| Some((&told.notice, told.words.as_ref()?)));
-        let Some((notice, words)) = said else {
+        let Some(says) = says else {
             return Self::over(network, change, voice);
         };
-        let (Some(notice), Some(words)) = (notice.read(), words.read()) else {
+        let (Some(notice), Some(words)) = (says.notice.read(), says.words.read()) else {
             return Self::unread(network, Some(change), voice);
         };
-        let said = told.and_then(|told| told.said.0.as_ref()?.1.read());
+        let said = says.said.as_ref().and_then(|(_, said)| said.read());
         let plain = Woken {
             network: voice.called.clone().unwrap_or_default(),
             ..Self::at(network, change, Kind::Notice, voice)
@@ -197,10 +197,10 @@ impl Woken {
     }
 }
 
-/// What a notice carries sealed, who said it and as what; none of one that stands no more.
-pub(crate) fn sealed(told: &Told) -> Option<(Sealed, u64, String)> {
-    let notice = told.stands.then(|| told.notice.read())??;
-    let said = told.said.0.as_ref()?.1.read()?;
+/// What a notice carries sealed, who said it and as what.
+pub(crate) fn sealed(says: &Says) -> Option<(Sealed, u64, String)> {
+    let notice = says.notice.read()?;
+    let said = says.said.as_ref()?.1.read()?;
     let item = notice.change.source.object.id().to_owned();
     Some((said.sealed.0?, said.by?, item))
 }

@@ -1,7 +1,7 @@
 # ducktape-wake — what a device says of its networks where the app is not open: the networks it enrolled
-# with, a push's letter opened against them, its notice read from its own network, what was said sealed opened
-# with the readers the app lent, and the panels each network makes. It links no gpui and no host, so the phone,
-# its iOS extensions and a browser's service worker take it alike.
+# with, a push's letter opened against them, its notice as the letter says it or else its own network, what was
+# said sealed opened with the readers the app lent, and the panels each network makes. It links no gpui and no
+# host, so the phone, its iOS extensions and a browser's service worker take it alike.
 
 [package]
 name = "ducktape-wake"

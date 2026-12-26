@@ -201,16 +201,13 @@ mod tests {
     }
 
     fn letter(change: u64, what: push_contract::What) -> String {
-        let letter = push_contract::Letter::Told(push_contract::Told {
-            holder: push_contract::Holder {
-                network: b"net".to_vec(),
-                account: 18,
-                key: vec![3; 32],
-                generation: 7,
-            },
-            change,
-            what,
-        });
+        let holder = push_contract::Holder {
+            network: b"net".to_vec(),
+            account: 18,
+            key: vec![3; 32],
+            generation: 7,
+        };
+        let letter = push_contract::Letter::Told(push_contract::Told::new(holder, change, what));
         carried(&letter.written())
     }
 

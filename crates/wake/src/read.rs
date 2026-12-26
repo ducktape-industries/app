@@ -8,9 +8,10 @@ use futures::StreamExt as _;
 use noded_client::wire::Layer;
 use noded_client::{Asked, Client, SignError, Signer};
 use notifications_contract::{Panel, PanelsFor, Query, ROLE, Reply, Told, tables::ENDS};
+use push_contract::SaidBy;
 
 use crate::said::linked;
-use crate::{Network, pictures};
+use crate::{Face, Network, pictures};
 
 struct Reader(SigningKey);
 
@@ -109,17 +110,38 @@ pub(crate) struct Who {
     pub(crate) agent: bool,
 }
 
+impl Who {
+    /// As they are shown until their face is read.
+    pub(crate) fn unpictured(&self) -> Face {
+        Face {
+            name: self.name.clone(),
+            picture: String::new(),
+            agent: self.agent,
+        }
+    }
+}
+
+impl From<SaidBy> for Who {
+    fn from(by: SaidBy) -> Self {
+        let face = by.face.map(|blob| pictures::spelled(&[blob]));
+        Self {
+            name: by.name,
+            face: face.unwrap_or_default(),
+            agent: by.agent,
+        }
+    }
+}
+
 pub(crate) async fn who(client: &Client, network: &Network, account: u64) -> Option<Who> {
     let reader = Reader(SigningKey::from_bytes(&network.reader));
     let asked =
         noded_client::identity::account_by_number(client, &network.network, account, &reader);
     let found = asked.await.ok()?;
-    let face = found.card.avatar.map(|blob| pictures::spelled(&[blob]));
-    Some(Who {
+    Some(Who::from(SaidBy {
         name: found.card.name,
-        face: face.unwrap_or_default(),
+        face: found.card.avatar,
         agent: matches!(found.control, identity::Control::Program { .. }),
-    })
+    }))
 }
 
 pub(crate) async fn panels(

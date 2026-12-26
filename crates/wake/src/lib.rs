@@ -1,8 +1,8 @@
 //! What this device says of its networks where the app is not open, whichever shell shows it. A push's
-//! letter is opened with what the device keeps of each network it enrolled with (`kept`), and what it
-//! told of is read from that network alone (`read`), as what stands there at a glance is (`panels`). What was
-//! said sealed is opened here, with what the app lent (`lent`). A card of a lock screen is drawn from what
-//! the OS keeps with it (`card`).
+//! letter is opened with what the device keeps of each network it enrolled with (`kept`), and says what its
+//! notice does; what it leaves out is read from that network alone (`read`), as what stands there at a glance
+//! is (`panels`). What was said sealed is opened here, with what the app lent (`lent`). A card of a lock
+//! screen is drawn from what the OS keeps with it (`card`).
 //! No gpui and no host, so the phone, its iOS extensions and a browser's worker say one push alike.
 mod card;
 mod kept;
@@ -30,8 +30,8 @@ use std::path::Path;
 use ducktape_locale::Tongue;
 use kept::{arrived, called, read_later, words_read};
 use noded_client::Client;
-use notifications_contract::Told;
-use push_contract::{Letter, Opened, What};
+use push_contract::{Letter, Opened, Says, What};
+use read::Who;
 use said::Voice;
 use serde::Serialize;
 
@@ -39,6 +39,16 @@ struct Heard {
     network: Network,
     opened: Opened,
     voice: Voice,
+}
+
+impl Heard {
+    /// What the notice says as its letter tells it; none where it does not, or in a shape not known here.
+    fn says(&self) -> Option<Says> {
+        match &self.opened {
+            Opened::Told { says, .. } => says.as_ref()?.read(),
+            Opened::Unread => None,
+        }
+    }
 }
 
 async fn heard(items: &dyn Items, carried: &str, tongue: Tongue) -> Option<Heard> {
@@ -64,24 +74,27 @@ async fn voice(items: &dyn Items, network: &Network, tongue: Tongue) -> Voice {
     }
 }
 
-/// What a push says by itself, no network asked: a ring and an end whole, a notice as one to come and
-/// read. A handler shows this first, for a network may not answer in the time its system gives it. It is
-/// in the language the app speaks here (`speaks`), and until the app said one, in the first of
-/// `languages` (the reader's, as tags, comma apart, the first choice first) the app knows. The network it
-/// came from has the name the app gives it (`calls`).
+/// What a push says by itself, no network asked: a ring and an end whole, and a notice in the words its
+/// letter has, or as one to come and read where that has none. A handler shows this first, for a network may
+/// not answer in the time its system gives it. It is in the language the app speaks here (`speaks`), and
+/// until the app said one, in the first of `languages` (the reader's, as tags, comma apart, the first choice
+/// first) the app knows. The network it came from has the name the app gives it (`calls`).
 pub async fn opened(items: &dyn Items, carried: &str, languages: &str) -> Woken {
     let tongue = tongue(items, languages).await;
     match heard(items, carried, tongue).await {
-        Some(heard) => said_alone(&heard),
+        Some(heard) => said_alone(items, &heard).await,
         None => Woken::from_no_network(tongue),
     }
 }
 
-fn said_alone(heard: &Heard) -> Woken {
+async fn said_alone(items: &dyn Items, heard: &Heard) -> Woken {
     let (network, voice) = (&heard.network, &heard.voice);
     match &heard.opened {
-        Opened::Told { change, what } => match what {
-            What::Notice => Woken::unread(network, Some(*change), voice),
+        Opened::Told { change, what, .. } => match what {
+            What::Notice => match heard.says() {
+                Some(says) => worded(items, network, *change, Some(says), voice).await,
+                None => Woken::unread(network, Some(*change), voice),
+            },
             What::Ring { by } => Woken::ring(network, *change, by.as_deref(), voice),
             What::Over { added } => Woken::over(network, *added, voice),
         },
@@ -89,9 +102,9 @@ fn said_alone(heard: &Heard) -> Woken {
     }
 }
 
-/// What a push says, a notice's words read from its network. A notice counts as read here only once
-/// its words were: one that could not be read stands in `unread` until `read_again` reads it.
-/// `languages` as in `opened`.
+/// What a push says, a notice's words read from its network where its letter has none. A notice counts as
+/// read here only once its words were: one that could not be read stands in `unread` until `read_again`
+/// reads it. `languages` as in `opened`.
 pub async fn woken(items: &dyn Items, carried: &str, languages: &str) -> Woken {
     let tongue = tongue(items, languages).await;
     match heard(items, carried, tongue).await {
@@ -109,45 +122,49 @@ async fn words(items: &dyn Items, client: &Client, heard: &Heard) -> Woken {
         opened,
         voice,
     } = heard;
-    let alone = said_alone(heard);
+    let alone = said_alone(items, heard).await;
     let &Opened::Told {
         change,
         what: What::Notice,
+        ..
     } = opened
     else {
         return alone;
     };
     let noted = arrived(items, &network.chain, change).await;
-    match read::asked(client, network, change).await {
-        Ok(told) => {
-            let settled = match noted {
-                Ok(()) => words_read(items, &network.chain, change).await,
-                Err(error) => Err(error),
-            };
-            if let Err(error) = settled {
+    let said = match alone.kind {
+        Kind::Unread => match read::asked(client, network, change).await {
+            Ok(told) => worded(items, network, change, told.and_then(Says::of), voice).await,
+            Err(error) => {
                 let error = error.of(Tongue::English);
-                tracing::warn!(target: "ducktape::wake", %error, "a notice read here is not kept as read");
+                tracing::info!(target: "ducktape::wake", %error, "a notice not read from its network");
+                return alone;
             }
-            worded(items, network, change, told, voice).await
-        }
-        Err(error) => {
-            let error = error.of(Tongue::English);
-            tracing::info!(target: "ducktape::wake", %error, "a notice not read from its network");
-            alone
-        }
+        },
+        _ => alone,
+    };
+    let settled = match noted {
+        Ok(()) => words_read(items, &network.chain, change).await,
+        Err(error) => Err(error),
+    };
+    if let Err(error) = settled {
+        let error = error.of(Tongue::English);
+        tracing::warn!(target: "ducktape::wake", %error, "a notice read here is not kept as read");
     }
+    said
 }
 
-/// A notice in its network's words, or, of one said sealed, in those it opens to here.
+/// A notice in its network's words, or, of one said sealed, in those it opens to here; one its network has
+/// nothing left to say of is over.
 async fn worded(
     items: &dyn Items,
     network: &Network,
     change: u64,
-    told: Option<Told>,
+    says: Option<Says>,
     voice: &Voice,
 ) -> Woken {
-    let woken = Woken::worded(network, change, told.as_ref(), voice);
-    let Some((sealed, by, item)) = told.as_ref().and_then(said::sealed) else {
+    let woken = Woken::worded(network, change, says.as_ref(), voice);
+    let Some((sealed, by, item)) = says.as_ref().and_then(said::sealed) else {
         return woken;
     };
     match lent::opened(items, network, &sealed, by, &item).await {
@@ -160,7 +177,7 @@ async fn worded(
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Message {
     pub said: Woken,
-    /// Nobody until their network says who they are, and with no picture until it is read.
+    /// Nobody until the letter or their network says who they are, and with no picture until it is read.
     pub who: Option<Face>,
     /// The name of a file, empty until it is read.
     pub picture: String,
@@ -178,10 +195,10 @@ impl Standing<'_> {
     }
 }
 
-/// What a push says, as `woken` says it, then who said it with their face, and beside them the picture it
-/// came with, all over the connection its words came by; the pictures are files in `folder`. `stands` is told
-/// the message at its words and again each time more of it came, so a handler shows what there is when
-/// its system gives it no more time.
+/// What a push says, as `woken` says it, and who said it where its letter names them; then who said it where
+/// it does not, with their face, and beside them the picture it came with, each read over one connection and
+/// none that stands in `folder`, where the pictures are files. `stands` is told the message at its words and
+/// again each time more of it came, so a handler shows what there is when its system gives it no more time.
 pub async fn message(
     items: &dyn Items,
     carried: &str,
@@ -201,20 +218,25 @@ pub async fn message(
     let client = Client::new(heard.network.url.clone());
     let said = words(items, &client, &heard).await;
     let (by, spelled) = (said.by.parse::<u64>(), said.picture.clone());
-    let message = of(said);
+    let told = heard.says().and_then(|says| says.by).map(Who::from);
+    let message = Message {
+        who: told.as_ref().map(Who::unpictured),
+        ..of(said)
+    };
     stands(&message);
     let standing = Standing {
         message: RefCell::new(message),
         stands,
     };
     let sender = async {
-        let who = read::who(&client, &heard.network, by.ok()?).await?;
-        let named = Face {
-            name: who.name.clone(),
-            picture: String::new(),
-            agent: who.agent,
+        let who = match told {
+            Some(who) => who,
+            None => {
+                let who = read::who(&client, &heard.network, by.ok()?).await?;
+                standing.takes(|message| message.who = Some(who.unpictured()));
+                who
+            }
         };
-        standing.takes(|message| message.who = Some(named));
         let face = panels::face(&client, folder, who).await;
         standing.takes(|message| message.who = Some(face));
         Some(())
@@ -239,7 +261,7 @@ pub async fn read_again(items: &dyn Items, network: &Network, tongue: Tongue) ->
         if read_later(items, &network.chain, change).await.is_err() {
             break;
         }
-        said.push(worded(items, network, change, told, &voice).await);
+        said.push(worded(items, network, change, told.and_then(Says::of), &voice).await);
     }
     said
 }
