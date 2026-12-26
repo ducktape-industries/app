@@ -557,8 +557,9 @@ only in `~/.local/state/ducktape/app.log`. On macOS, the build needs Xcode, CMak
 `ops/cef-tools-macos.sh <dir>` fetches the pinned CMake and Ninja used by the
 release build from `https://dl.ducktape.industries/tools/` (CMake 3.31.6's
 `cmake-3.31.6-macos-universal.tar.gz` and Ninja 1.12.1's `ninja-mac.zip`, kept as
-`ninja-1.12.1-mac.zip`), checks each by sha256, skips a download `<dir>` already
-holds, and prints their binary directories for `PATH`.
+`ninja-1.12.1-mac.zip`), checks each by sha256, keeps the downloads in
+`CARGO_TARGET_DIR` (or `<dir>`) and skips one it already holds, unpacks them in
+`<dir>`, and prints their binary directories for `PATH`.
 
 CEF is included without extra feature flags. To build the desktop without CEF
 while retaining calls, use `--no-default-features --features av,call`; web and
