@@ -3146,19 +3146,25 @@ fn what_leaves_a_view_drawn_alone_leaves_no_state_behind(cx: &mut TestAppContext
 }
 
 /// A list keeps to its last row as one comes, while what stands under it takes less room. Drawn alone
-/// the list has its first row no longer, and in the room it then gets it has that one again. Which of
-/// the two is drawn first goes by their numbers.
+/// the list has its first row no longer, and in the room it then gets it has that one again. The row
+/// is drawn for the room, and the button in it only came back. Which of the two is drawn first goes
+/// by their numbers.
 #[gpui_kit::test]
 fn a_row_that_leaves_a_list_and_is_back_in_the_same_draw_is_drawn_anew(cx: &mut TestAppContext) {
-    let mut was_drawn_alone = false;
+    let mut left_and_was_back = false;
     for made_between in 0..8 {
         let pressed = Rc::<Cell<Option<usize>>>::default();
-        let rows: [_; 4] = std::array::from_fn(|nth| {
+        let buttons: [_; 4] = std::array::from_fn(|nth| {
             let pressed = pressed.clone();
             piece(cx, move |_, _| {
                 let pressed = pressed.clone();
-                let row = boxed(50., 20.).id("row").bg(red());
-                row.on_mouse_down(MouseButton::Left, move |_, _, _| pressed.set(Some(nth)))
+                let button = boxed(50., 20.).id("button").bg(red());
+                button.on_mouse_down(MouseButton::Left, move |_, _, _| pressed.set(Some(nth)))
+            })
+        });
+        let rows = buttons.clone().map(|button| {
+            piece(cx, move |_, _| {
+                boxed(50., 20.).child(button.clone().retained())
             })
         });
         let state = ListState::new(3, ListAlignment::Bottom, px(0.));
@@ -3186,14 +3192,24 @@ fn a_row_that_leaves_a_list_and_is_back_in_the_same_draw_is_drawn_anew(cx: &mut 
             div().child(AnyView::from(held.clone()).cached(sized(200., 100.)))
         });
         let mut native = open(&root, cx);
-        let before = renders([&root, &list], &native);
+        native.update(|_, cx| listen(cx));
+        let before = renders([&root, &page, &list], &native);
+        drawn();
         state.splice(3..3, 1);
         height.set(20.);
         change_at_once(&[&list, &under], &mut native);
-        let [root_drawn, list_drawn] = renders([&root, &list], &native);
-        assert_eq!(root_drawn, before[0], "the page is drawn alone");
-        was_drawn_alone |= list_drawn > before[1] + 1;
-        for nth in 0..rows.len() {
+        let after = renders([&root, &page, &list], &native);
+        let given_up = drawn().into_iter().flat_map(|told| told.given_up);
+        assert_eq!(
+            given_up.collect::<Vec<_>>(),
+            [GaveUp::Moved],
+            "what stands under the list does not fit where it stood, and nothing else"
+        );
+        let [root_drawn, page_drawn, list_drawn] =
+            std::array::from_fn(|view| after[view] - before[view]);
+        assert_eq!([root_drawn, page_drawn], [0, 1], "the page is drawn alone");
+        left_and_was_back |= list_drawn == 2;
+        for nth in 0..buttons.len() {
             let at = point(px(5.), px(nth as f32 * 20. + 10.));
             native.simulate_mouse_down(at, MouseButton::Left, Default::default());
             native.simulate_mouse_up(at, MouseButton::Left, Default::default());
@@ -3206,8 +3222,8 @@ fn a_row_that_leaves_a_list_and_is_back_in_the_same_draw_is_drawn_anew(cx: &mut 
         is_drawn_as_a_whole_window_is(&mut native);
     }
     assert!(
-        was_drawn_alone,
-        "the list was drawn before what is under it"
+        left_and_was_back,
+        "the list took its place before what is under it was drawn"
     );
 }
 
