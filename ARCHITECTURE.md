@@ -496,6 +496,32 @@ another network. What an OS hands back of its list goes in the log of the chain 
 says, and nowhere where its link is of another network (`Center::carried`). A list
 and its heading are read off one `Net`, whose chain never changes.
 
+A view asks for a notice and the host decides (`crates/host/src/runtime/notify.rs`).
+What a view hands over (`notify.post`) goes in the centre, its chain's log on this
+device, and reaches the screen as a banner only by the person's word on that view: with
+none yet, its newest few rows are kept and the view's window asks for one, though a
+call still rings; blocked, it is dropped; silent, it is filed alone. Then the device's
+banners switch has its say. A later notice under a tag takes the banner before it and
+folds into its row with a count. A notice with an `until` is never raised past it, and
+its banner comes down then. A view reads away only what it posted itself (`notify.seen`,
+`notify.seen_all`).
+
+A notice about a change to the reader's relations (`notify.told`, and `notify.change`
+from an older view) is no view's: the host takes it only once attribution answers that
+change as the reader's, and the view gives the text alone. Which program's list keeps it
+and what it opens is said by the program that reported the change, in the notice's words
+(attribution's `Told`), the ones a phone's push reads too, so a program whose notices
+have words needs nothing else for them to reach the bell. Only on a network from before
+`Told` does conversations label what the change names. Its tag is the change's own
+object, so the change that withdraws it reads its rows away under whichever program, and
+a message's keeps its thread. It is filed read where the person read it on any of their
+devices; one that another device only received stays unread and raises no banner.
+
+The app's own notices, an update ready or installed, are the device's and no view's: no
+word on a view is asked, each stands in the centre beside every network's rows under the
+program `HOST`, and opens Settings › Updates. An installed update, or a ready one that
+is dropped, takes the ready one's row out.
+
 How far a person read is one record for all of their devices, which the
 notifications role keeps and only those devices open. The notice centre
 (`crates/host/src/runtime/notify/`) holds this device's copy of it, and
