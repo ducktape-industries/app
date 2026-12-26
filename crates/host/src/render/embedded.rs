@@ -59,7 +59,7 @@ impl ViewTree {
                         crate::session::Derived::new(
                             move |reads| {
                                 let seat = reads.read(&read);
-                                (seat.tree(), seat.fills_its_body())
+                                (seat.tree_in_its_frame(), seat.fills_its_body())
                             },
                             cx,
                         )

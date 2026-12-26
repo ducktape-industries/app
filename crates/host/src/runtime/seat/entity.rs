@@ -216,6 +216,8 @@ pub struct Seat {
     _tree_revealed: Option<Subscription>,
     /// A tick the tree has not drawn yet: turns wait for that draw.
     holding: bool,
+    /// Its embedder sent it to another place, and its view has not drawn that yet.
+    on_its_way: bool,
     keys_wait: super::keys_wait::KeysWait,
     /// A turn asked for while holding or while a tick is in flight; it runs
     /// once the tree has drawn, or the frame has landed.
@@ -348,6 +350,7 @@ impl Seat {
             _tree_framed: None,
             _tree_revealed: None,
             holding: false,
+            on_its_way: false,
             keys_wait: Default::default(),
             owed: false,
             in_flight: None,
@@ -412,6 +415,17 @@ impl Seat {
 
     pub fn tree(&self) -> Option<Entity<crate::render::ViewTree>> {
         self.tree.clone()
+    }
+
+    /// What a frame draws of this seat: nothing of the place it left, while it is on its way to another.
+    pub(crate) fn tree_in_its_frame(&self) -> Option<Entity<crate::render::ViewTree>> {
+        self.tree().filter(|_| !self.on_its_way)
+    }
+
+    pub(super) fn goes_elsewhere(&mut self, cx: &mut Context<Self>) {
+        self.on_its_way = true;
+        self.let_go_of_the_draw();
+        cx.notify();
     }
 
     pub fn full_bleed(&self, cx: &App) -> Option<wire::FullBleed> {
@@ -1774,6 +1788,7 @@ impl Seat {
             .map(|body| crate::render::zoom::body_in_window_pixels(body, zoom));
         let first_tree = ticks == 0 && view.ticks == 1;
         let back_queued = view.back_queued();
+        let arrives = self.on_its_way && !view.route_queued();
         drop(locked);
         let opens = !same || super::visits::Visits::goes_elsewhere(handed.as_ref(), &intents);
         let _asking = gpui_kit::asking(match pressed {
@@ -1783,10 +1798,15 @@ impl Seat {
         });
         let intents = (self.visits).follow(handed, intents, self.tree.as_ref(), cx);
 
+        if arrives {
+            self.on_its_way = false;
+            cx.notify();
+        }
         // a pane draws a placed seat's tree; nothing draws an unplaced or
         // hidden one, and nothing redraws for a tick that gave the tree
         // nothing new
-        self.holding = fresh.is_some() && self.window.is_some() && self.in_sight();
+        let is_drawn = self.window.is_some() && self.in_sight() && !self.on_its_way;
+        self.holding = fresh.is_some() && is_drawn;
         if self.standin.take().is_some() {
             self.ticket = None;
             cx.notify();

@@ -1255,18 +1255,32 @@ impl View {
         self.stream_item(id, payload);
     }
 
+    /// A route the view has still to hear: it waits for this seat, or for the next tick.
+    pub(crate) fn route_queued(&self) -> bool {
+        let hears = self.subscribers.first(super::Topic::Route).is_some();
+        let network = self.connection.on.get().filter(|_| hears);
+        self.hears_next(super::Topic::Route)
+            || network.is_some_and(|network| {
+                crate::runtime::route_waiting(&network, self.program, self.instance).is_some()
+            })
+    }
+
+    fn hears_next(&self, topic: super::Topic) -> bool {
+        let ids = self.subscribers.of(topic);
+        (self.pending.iter()).any(|event| match event {
+            wire::Event::Response { id, .. } => ids.contains(id),
+            _ => false,
+        })
+    }
+
     pub(crate) fn hears_returns(&self) -> bool {
         self.subscribers.first(super::Topic::Return).is_some()
     }
 
     pub(crate) fn back_queued(&self) -> bool {
-        let returns = self.subscribers.of(super::Topic::Return);
-        let mut pending = self.pending.iter();
-        let is_pending = pending.any(|event| match event {
-            wire::Event::Back { .. } => true,
-            wire::Event::Response { id, .. } => returns.contains(id),
-            _ => false,
-        });
+        let goes_back = |event: &wire::Event| matches!(event, wire::Event::Back { .. });
+        let is_pending =
+            self.pending.iter().any(goes_back) || self.hears_next(super::Topic::Return);
         let network = self.connection.on.get().filter(|_| self.hears_returns());
         is_pending
             || network.is_some_and(|network| {

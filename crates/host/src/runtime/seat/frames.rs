@@ -1,6 +1,6 @@
 //! The frames a seat's view places (`wire::Node::Embed`): one seat each by the node's path, seated once
-//! its box first shows, running the view its link opens, handed its `given`, its asks carried to
-//! `on_ask` and its stop to `on_stopped` once; hidden out of sight, let go with its node or embedder.
+//! its box first shows, running the view its link opens, handed its `given`, its asks carried to `on_ask` and its
+//! stop to `on_stopped` once; undrawn on its way to another place, hidden out of sight, let go with its node.
 use super::Seat;
 use crate::runtime::{AuthoredPath, Intent, Network, Props, Turn};
 use crate::session::TextSize;
@@ -218,6 +218,9 @@ impl Frames {
             {
                 let network = &parent.network;
                 crate::runtime::route_to(network, program, frame.instance, route.clone());
+                if leaves(&frame.link, &wanted.link) {
+                    (frame.seat).update(cx, |seat, cx| seat.goes_elsewhere(cx));
+                }
                 frame.link = wanted.link.clone();
                 frame.reframe(&wanted, cx);
                 return;
@@ -405,6 +408,15 @@ impl Frames {
             .flat_map(|frame| let_go(frame, cx))
             .collect()
     }
+}
+
+/// Whether `to` is another place than `from`: neither lies within the other, as a message lies in its room.
+fn leaves(from: &str, to: &str) -> bool {
+    let is_within = |inner: &str, outer: &str| {
+        let rest = inner.strip_prefix(outer.trim_end_matches('/'));
+        rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    };
+    !is_within(to, from) && !is_within(from, to)
 }
 
 impl Frame {

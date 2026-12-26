@@ -402,6 +402,133 @@ fn a_frame_out_of_sight_is_hidden_keeps_its_seat_and_shows_it_again_until_its_em
     );
 }
 
+const PRESSED: u32 = 7;
+
+fn as_tall_as_the_window() -> wire::StyleId {
+    crate::render::test_style(div().w_full().h(px(300.)).style().clone())
+}
+
+fn takes_presses() -> wire::Node {
+    let mut root = framing(&[]);
+    let wire::Node::Container(view_wire::ContainerNode {
+        style,
+        interactivity,
+        ..
+    }) = &mut root
+    else {
+        unreachable!()
+    };
+    *style = as_tall_as_the_window();
+    interactivity.get_or_insert_default().on_mouse_down = Some(PRESSED);
+    root
+}
+
+fn filled_by(link: &str) -> wire::Node {
+    let mut root = framing(&[link]);
+    let wire::Node::Container(view_wire::ContainerNode { children, .. }) = &mut root else {
+        unreachable!()
+    };
+    let Some(wire::Node::Embed { style, .. }) = children.first_mut() else {
+        unreachable!()
+    };
+    *style = as_tall_as_the_window();
+    root
+}
+
+fn hears_a_press(child: &Entity<Seat>, native: &mut VisualTestContext) -> bool {
+    let presses = |native: &mut VisualTestContext| {
+        child.update(native, |seat, _| {
+            seat.with_view_for_test(|view| {
+                let told = view.ticked_with.iter().flatten().chain(&view.pending);
+                told.filter(|event| {
+                    matches!(
+                        event,
+                        wire::Event::MouseDown {
+                            handler: PRESSED,
+                            ..
+                        }
+                    )
+                })
+                .count()
+            })
+        })
+    };
+    let before = presses(native);
+    let middle = gpui_kit::point(px(200.), px(150.));
+    let held = gpui_kit::Modifiers::default();
+    native.simulate_mouse_down(middle, gpui_kit::MouseButton::Left, held);
+    native.simulate_mouse_up(middle, gpui_kit::MouseButton::Left, held);
+    draw_now(native);
+    presses(native) > before
+}
+
+#[gpui_kit::test]
+fn a_frame_sent_to_another_place_draws_nothing_of_the_last_until_its_view_has_gone_there(
+    cx: &mut TestAppContext,
+) {
+    const PARENT: &str = "frames-going-parent";
+    const CHILD: &str = "frames-going-child";
+    let network = crate::runtime::Network::new();
+    cx.update(gpui_kit::init);
+    crate::runtime::seat_drawing_for_test(&network, CHILD, 320, takes_presses());
+    let framing = filled_by("test:frames-going-child/room/one");
+    crate::runtime::seat_drawing_for_test(&network, PARENT, 320, framing);
+    let (parent, mut native) = opened(cx, &network, PARENT);
+    draw_now(&mut native);
+    draw_now(&mut native);
+    let path = vec![
+        wire::ElementIdWire::Name("root".into()),
+        wire::ElementIdWire::Name("frame-0".into()),
+    ];
+    let child = seated(&shown(&parent, &native), &path);
+    assert!(hears_a_press(&child, &mut native), "the room it opened at");
+    let sent_to = |place: &str, native: &mut VisualTestContext| {
+        let link = format!("test:{CHILD}/room/{place}");
+        parent.update(native, |seat, cx| {
+            seat.reconcile_frames(vec![(path.clone(), wanted_link(&link))], cx)
+        });
+        native.update(|window, cx| window.draw(cx).clear(cx));
+    };
+
+    sent_to("two", &mut native);
+    assert!(
+        !hears_a_press(&child, &mut native),
+        "a press before the view went there reaches nothing of the room left"
+    );
+    assert!(
+        hears_a_press(&child, &mut native),
+        "a view that hears no route is not waited for"
+    );
+
+    child.update(&mut native, |seat, _| {
+        seat.with_view_for_test(|view| {
+            view.subscribers.add(crate::runtime::Topic::Route, 99);
+        })
+    });
+    native.run_until_parked();
+    sent_to("three", &mut native);
+    assert!(!hears_a_press(&child, &mut native), "on its way again");
+    assert!(hears_a_press(&child, &mut native), "its view drew it there");
+
+    sent_to("three/5", &mut native);
+    assert!(
+        hears_a_press(&child, &mut native),
+        "a message of the room it shows leaves the room drawn"
+    );
+}
+
+#[test]
+fn a_place_within_the_one_shown_or_around_it_is_no_other_place() {
+    let room = "duck://net-1/@org/talk/room/1";
+    let message = "duck://net-1/@org/talk/room/1/9";
+    let next = "duck://net-1/@org/talk/room/12";
+    assert!(!leaves(room, room));
+    assert!(!leaves(room, message));
+    assert!(!leaves(message, room));
+    assert!(leaves(room, next));
+    assert!(leaves(next, message));
+}
+
 #[gpui_kit::test]
 fn what_a_framed_view_offers_search_goes_with_its_frame(cx: &mut TestAppContext) {
     use crate::runtime::acts;
