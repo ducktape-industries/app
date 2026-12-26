@@ -455,7 +455,8 @@ pub struct ViewTree {
     stands_again: HashMap<AuthoredPath, stood::Again>,
     settled: std::collections::HashSet<AuthoredPath>,
     acted: bool,
-    revealed: std::collections::HashSet<AuthoredPath>,
+    /// The row each list was last scrolled to or left alone at, as it came to claim.
+    revealed: HashMap<AuthoredPath, AuthoredPath>,
     pressed_at: Option<accessibility::PressedAt>,
     uniform_lists: HashMap<AuthoredPath, UniformListHostState>,
     variable_lists: HashMap<AuthoredPath, VariableList>,

@@ -237,6 +237,8 @@ struct Placed {
     /// The priority in the layer over its tree, where it was drawn there.
     over: Option<usize>,
     moved: Option<SetOff>,
+    /// How far from where it rests the last drawing had it.
+    off: Point<Pixels>,
     painted: Painted,
 }
 
@@ -1230,6 +1232,14 @@ impl Seen {
 }
 
 impl ViewTree {
+    /// How far from where it rests the last drawing had the node at `path`, by its own motion and by
+    /// that of what holds it, down from the holder `from` ids deep.
+    pub(super) fn off_its_place(&self, path: &[wire::ElementIdWire], from: usize) -> Point<Pixels> {
+        let places = self.motions.places.borrow();
+        let on_the_way = (from + 1..=path.len()).filter_map(|end| places.get(&path[..end]));
+        on_the_way.fold(Point::default(), |off, placed| off + placed.off)
+    }
+
     /// Where what this tree draws over all it holds is cut: its embedder's, for a frame lent a layer.
     pub(super) fn mask(&self) -> Mask {
         let lent = self.lent.as_ref();
@@ -1927,11 +1937,21 @@ impl<E: IntoElement + Styled + 'static> Shifted<E> {
                 over: (place.layer.as_ref())
                     .and_then(|layer| super::deferred::drawn_at(layer, window)),
                 moved,
+                off: Point::default(),
                 painted: Painted::Nowhere,
             },
         );
         let is_brought = moved.map_or(is_brought, |off| off.from.brought);
         (drawn, is_brought)
+    }
+
+    fn stands_off(&self, off: Point<Pixels>) {
+        let Some(place) = &self.place else {
+            return;
+        };
+        if let Some(placed) = place.places.borrow_mut().get_mut(&place.path) {
+            placed.off = off;
+        }
     }
 
     fn is_painted(&self, bounds: Bounds<Pixels>, window: &Window) {
@@ -2099,6 +2119,7 @@ impl<E: IntoElement + Styled + 'static> Element for Shifted<E> {
         };
         let at = posed + middle - bounds.center();
         self.at = at;
+        self.stands_off(at - point(px(scrolled[0]), px(scrolled[1])));
         let turned = self.turned(bounds, grown, window);
         let (drawn, laid) = self.laid.take().expect("an element is laid out first");
         let resized = (drawn_in.size != bounds.size).then(|| drawn_in + posed);

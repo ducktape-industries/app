@@ -250,6 +250,30 @@ pub enum Reveal {
     End,
 }
 
+impl Reveal {
+    /// The same ask for what stands `by` higher.
+    pub(crate) fn raised(self, by: f32) -> Self {
+        match self {
+            Self::Row { top, bottom } => Self::Row {
+                top: top - by,
+                bottom: bottom - by,
+            },
+            Self::Field {
+                top,
+                bottom,
+                line_top,
+                line_bottom,
+            } => Self::Field {
+                top: top - by,
+                bottom: bottom - by,
+                line_top: line_top - by,
+                line_bottom: line_bottom - by,
+            },
+            Self::End => Self::End,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Turn(pub Vec<Intent>);
 

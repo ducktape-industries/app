@@ -241,6 +241,13 @@ pub fn announce<E: gpui_kit::InteractiveElement>(element: E, accessible: Accessi
     })
 }
 
+/// Whether the row is the picked one of its list, not only the one the arrows begin at.
+pub(super) fn is_picked(aria: &wire::Aria) -> bool {
+    let current = aria.current;
+    let is_current = current.is_some_and(|it| it != gpui_kit::accesskit::AriaCurrent::False);
+    aria.selected == Some(true) || is_current
+}
+
 impl ViewTree {
     pub(super) fn composite(
         &mut self,
@@ -290,6 +297,13 @@ impl ViewTree {
             .max_by_key(|composite| composite.at.len())
     }
 
+    /// The list whose row the node being lowered claims to be, or the node itself where no list is
+    /// around it.
+    pub(super) fn list_of_the_claim(&self) -> AuthoredPath {
+        let list = self.composite_around().map(|list| list.at);
+        list.unwrap_or_else(|| self.authored_path.clone())
+    }
+
     pub(super) fn claim_is_shown(&self, aria: &wire::Aria, window: &Window, cx: &App) -> bool {
         if self.claim(window, cx).is_some() {
             return true;
@@ -297,12 +311,9 @@ impl ViewTree {
         let Some(list) = self.composite_around() else {
             return true;
         };
-        let current = aria.current;
-        let is_current = current.is_some_and(|it| it != gpui_kit::accesskit::AriaCurrent::False);
-        let is_picked = aria.selected == Some(true) || is_current;
         let scroller = self.nearest_above(&self.authored_path, self.layer_from);
         let scrolls_itself = scroller.is_some_and(|(at, _)| at.starts_with(&list.at));
-        !list.along_a_line && (is_picked || scrolls_itself)
+        !list.along_a_line && (is_picked(aria) || scrolls_itself)
     }
 }
 

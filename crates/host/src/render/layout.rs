@@ -154,14 +154,16 @@ impl ViewTree {
             }
             if is_claimed {
                 self.owned().claims.insert(path.clone());
+                let list = self.list_of_the_claim();
                 if self.claim_is_shown(&interactivity.aria, window, cx) {
-                    let reveals = self.reveals(&path, cx);
+                    let is_picked = accessibility::is_picked(&interactivity.aria);
+                    let reveals = self.reveals(list, path, is_picked, cx);
                     element = match style.overflow.y == Some(Overflow::Scroll) {
                         true => element.child(over_padding(&style.padding, reveals)),
                         false => element.child(reveals),
                     };
                 } else {
-                    self.revealed.insert(path);
+                    self.revealed.insert(list, path);
                 }
             }
         }
@@ -311,24 +313,32 @@ impl ViewTree {
     }
 
     /// A zero-paint absolute canvas over the node at `path`, which claims
-    /// (`view_aria` put the path in `claiming`): on the first frame of the
-    /// claim it scrolls to the node's bounds ([`Self::reveal`]) and asks for
-    /// the frame that draws it there. Only a node that owns `path` may be
-    /// revealed there (see `container`).
+    /// in `list`: on the first frame of the claim it scrolls to where the
+    /// node rests ([`Self::reveal`]) and asks for the frame that draws it
+    /// there. In a list that is open already the pointer brings a claim to
+    /// a row by going over it, by pressing it or by taking away the one that
+    /// had it, and none of these scrolls: only a picked row that the pointer
+    /// is not on does. Only a node that owns `path` may be revealed there
+    /// (see `container`).
     fn reveals(
         &self,
-        path: &[wire::ElementIdWire],
+        list: AuthoredPath,
+        path: AuthoredPath,
+        is_picked: bool,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
-        let route = path.to_vec();
         let weak = cx.entity().downgrade();
         canvas(
-            move |bounds, _, cx| {
+            move |bounds, window, cx| {
+                let pointer = (!window.last_input_was_keyboard()).then(|| window.mouse_position());
                 let _ = weak.update(cx, |this, cx| {
-                    if !this.revealed.insert(route.clone()) {
+                    let before = this.revealed.insert(list, path.clone());
+                    let pointer = pointer.filter(|_| before.is_some());
+                    let is_left = pointer.is_some() && !is_picked;
+                    if is_left || before.as_ref() == Some(&path) {
                         return;
                     }
-                    if let Some(scroller) = this.reveal(&route, bounds) {
+                    if let Some(scroller) = this.reveal(&path, bounds, pointer) {
                         this.touch_next(scroller, cx);
                     }
                 });
@@ -341,9 +351,19 @@ impl ViewTree {
 }
 
 impl ViewTree {
-    fn reveal(&self, path: &[wire::ElementIdWire], row: Bounds<Pixels>) -> Option<AuthoredPath> {
+    fn reveal(
+        &self,
+        path: &[wire::ElementIdWire],
+        row: Bounds<Pixels>,
+        pointer: Option<Point<Pixels>>,
+    ) -> Option<AuthoredPath> {
         let (key, _) = self.nearest_above(path, self.layer_from)?;
         let scroller = self.scrolls.get(key)?;
+        let row = row - self.off_its_place(path, key.len());
+        let seen = row.intersect(&self.in_view(key, &scroller.handle));
+        if pointer.is_some_and(|pointer| seen.contains(&pointer)) {
+            return None;
+        }
         self.show_row(key, &scroller.handle, row.top(), row.bottom())
             .then(|| key.to_vec())
     }
@@ -357,14 +377,23 @@ impl ViewTree {
     ) -> bool {
         let stays = (self.scrolls.get(key)).map_or_else(Default::default, |it| it.stays.clone());
         let offset = scroller.offset();
-        let mut view = scroller.viewport_bounds();
-        view.size.height -= self.goes_under(key);
-        let to = stays.shows(view, offset.y, top, bottom);
+        let to = stays.shows(self.in_view(key, scroller), offset.y, top, bottom);
         if to == offset.y {
             return false;
         }
         scroller.set_offset(point(offset.x, to));
         true
+    }
+
+    /// What the scroller at `key` shows of what it holds.
+    fn in_view(
+        &self,
+        key: &[wire::ElementIdWire],
+        scroller: &dyn gpui_base::ScrollbarHandle,
+    ) -> Bounds<Pixels> {
+        let mut view = scroller.viewport_bounds();
+        view.size.height -= self.goes_under(key);
+        view
     }
 
     pub(super) fn nearest_above<'a>(
@@ -452,7 +481,10 @@ impl ViewTree {
             self.touch(path, cx);
             return;
         }
-        let Some((key, handle)) = self.nearest_above(path, layer) else {
+        let scroller = self.nearest_above(path, layer);
+        let from = (scroller.as_ref()).map_or(0, |(key, _)| key.len());
+        let wanted = wanted.raised(f32::from(self.off_its_place(path, from).y));
+        let Some((key, handle)) = scroller else {
             if layer == 0 {
                 cx.emit(wanted);
             }

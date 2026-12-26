@@ -66,9 +66,28 @@ impl Shown {
     }
 
     fn a_pointer(&mut self) {
-        let at = point(px(5.), px(5.));
+        self.a_pointer_at(5.);
+    }
+
+    fn a_pointer_at(&mut self, down: f32) {
+        let at = point(px(5.), px(down));
         self.native
             .simulate_mouse_move(at, None, gpui_kit::Modifiers::none());
+    }
+
+    fn wheel(&mut self, by: f32) {
+        self.native.simulate_event(gpui_kit::ScrollEvent {
+            position: point(px(5.), px(5.)),
+            delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(by))),
+            ..Default::default()
+        });
+        self.draws();
+    }
+
+    fn shows(&mut self, root: wire::Node) {
+        self.tree
+            .update(&mut self.native, |tree, cx| tree.replace(root, &[], cx));
+        self.draws();
     }
 
     fn tabs(&mut self) {
@@ -133,8 +152,8 @@ fn a_press_moves_nothing(cx: &mut gpui_kit::TestAppContext) {
     assert_eq!(shown.scrolled(&["page"]), Some(0.), "a key pressed on it");
 }
 
-fn listed(name: &str, mark: u32, picked: Option<u32>) -> wire::Node {
-    let rows = (0..12).map(|at| {
+fn rows_of(name: &str, rows: &[u32], mark: u32, picked: Option<u32>) -> Vec<wire::Node> {
+    let drawn = rows.iter().map(|&at| {
         let mut row = words(&format!("{name} {at}"), 40.);
         let acts = acts(&mut row);
         acts.role = Some(Role::ListBoxOption);
@@ -144,7 +163,10 @@ fn listed(name: &str, mark: u32, picked: Option<u32>) -> wire::Node {
         acts.aria.active_descendant = at == mark;
         row
     });
-    let mut style = div().w_full().flex().flex_col().flex_none();
+    drawn.collect()
+}
+
+fn list_of(name: &str, mut style: gpui_kit::Div, rows: Vec<wire::Node>) -> wire::Node {
     let mut list = container_with_style(name, style.style().clone(), rows);
     let acts = acts(&mut list);
     acts.role = Some(Role::ListBox);
@@ -152,6 +174,82 @@ fn listed(name: &str, mark: u32, picked: Option<u32>) -> wire::Node {
     acts.focusable = true;
     acts.tab_stop = Some(true);
     list
+}
+
+fn listed(name: &str, mark: u32, picked: Option<u32>) -> wire::Node {
+    let rows: Vec<u32> = (0..12).collect();
+    let style = div().w_full().flex().flex_col().flex_none();
+    list_of(name, style, rows_of(name, &rows, mark, picked))
+}
+
+/// A list that shows three rows and scrolls to the others. Each slides to its place as the rows over
+/// it go.
+fn scrolled_list(rows: &[u32], mark: u32, picked: Option<u32>) -> wire::Node {
+    let mut rows = rows_of("ours", rows, mark, picked);
+    for row in &mut rows {
+        let timing = wire::Timing {
+            duration_ms: 200,
+            ..Default::default()
+        };
+        acts(row).motion = Some(Box::new(wire::Motion {
+            moves: Some(wire::Moves {
+                timing,
+                ..Default::default()
+            }),
+            ..Default::default()
+        }));
+    }
+    let mut style = div().w_full().h(px(120.)).flex().flex_col().flex_none();
+    style.style().overflow.y = Some(gpui_kit::Overflow::Scroll);
+    list_of("ours", style, rows)
+}
+
+fn all_but(gone: &[u32]) -> Vec<u32> {
+    (0..12).filter(|row| !gone.contains(row)).collect()
+}
+
+#[gpui_kit::test]
+fn a_mark_the_pointer_moves_scrolls_no_list_that_is_open(cx: &mut gpui_kit::TestAppContext) {
+    let mut shown = Shown::new(scrolled_list(&all_but(&[]), 0, None), cx);
+    let list = ["ours"];
+    shown.a_pointer();
+    shown.wheel(-100.);
+    assert_eq!(shown.scrolled(&list), Some(-100.));
+    shown.shows(scrolled_list(&all_but(&[]), 5, None));
+    let over_it = "the pointer goes over the row the bottom edge cuts";
+    assert_eq!(shown.scrolled(&list), Some(-100.), "{over_it}");
+    shown.shows(scrolled_list(&all_but(&[5]), 0, None));
+    let taken_away = "the marked row is taken away, so the arrows begin at the first";
+    assert_eq!(shown.scrolled(&list), Some(-100.), "{taken_away}");
+    shown.shows(scrolled_list(&all_but(&[5]), 2, Some(2)));
+    let under_it = "the row under the pointer, which the top edge cuts, is picked";
+    assert_eq!(shown.scrolled(&list), Some(-100.), "{under_it}");
+    shown.shows(scrolled_list(&all_but(&[5]), 1, Some(1)));
+    let elsewhere = "a press elsewhere picked a row out of sight, 40..80";
+    assert_eq!(shown.scrolled(&list), Some(-40.), "{elsewhere}");
+    shown.a_pointer_at(130.);
+    shown.shows(scrolled_list(&all_but(&[5]), 4, Some(4)));
+    let below_it = "a press below the list picked the row it hides there, 160..200";
+    assert_eq!(shown.scrolled(&list), Some(-80.), "{below_it}");
+    shown.a_key("a");
+    shown.shows(scrolled_list(&all_but(&[5]), 6, None));
+    assert_eq!(shown.scrolled(&list), Some(-120.), "the arrow's, 200..240");
+}
+
+#[gpui_kit::test]
+fn a_row_that_slides_into_sight_as_the_keys_come_to_it_scrolls_nothing(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let mut shown = Shown::new(scrolled_list(&all_but(&[]), 4, None), cx);
+    let list = ["ours"];
+    assert_eq!(shown.scrolled(&list), Some(-80.), "it opens at 160..200");
+    shown.a_key("a");
+    for gone in [&[4][..], &[4, 5], &[4, 5, 6]] {
+        let next = gone.len() as u32 + 4;
+        shown.shows(scrolled_list(&all_but(gone), next, None));
+        let stood = "it comes to rest where the one taken away stood";
+        assert_eq!(shown.scrolled(&list), Some(-80.), "{next}: {stood}");
+    }
 }
 
 #[gpui_kit::test]

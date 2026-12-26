@@ -622,16 +622,17 @@ impl ViewTree {
             App::notify(cx, view);
         }
         let mut links = HashSet::new();
-        let mut claims = HashSet::new();
+        let mut lists = HashSet::new();
         let mut coloured = HashSet::new();
         for owned in self.holds() {
             let owned = owned.borrow();
             links.extend(owned.links.iter().cloned());
-            claims.extend(owned.claims.iter().cloned());
+            lists.extend(owned.composites.iter().map(|list| list.at.clone()));
+            lists.extend(owned.claims.iter().cloned());
             coloured.extend(owned.code.iter().copied());
         }
         self.links.retain(|key, _| links.contains(key));
-        self.revealed.retain(|path| claims.contains(path));
+        self.revealed.retain(|list, _| lists.contains(list));
         self.code.keep(&coloured);
     }
 

@@ -81,7 +81,7 @@ impl ViewTree {
             return None;
         }
         if node.children().iter().any(claims) {
-            self.revealed.retain(|claimed| !claimed.starts_with(&path));
+            self.revealed.retain(|list, _| !list.starts_with(&path));
             self.keys_shown = Some(path);
             return None;
         }
