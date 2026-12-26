@@ -106,8 +106,8 @@ pub enum GaveUp {
     Stops,
     /// A font came as a part was drawn.
     Fonts,
-    /// A part has something only the window holds: a deferred element, a tooltip, a node at the root
-    /// of what a reader is told, or what the pointer comes to or leaves outside every part.
+    /// A part has something only the window holds: a deferred element, a tooltip, or a node at the
+    /// root of what a reader is told.
     OfTheWindow,
 }
 

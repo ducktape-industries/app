@@ -3037,6 +3037,55 @@ fn what_the_pointer_leaves_beside_a_view_drawn_alone_is_drawn_after_it_and_nothi
 }
 
 #[gpui_kit::test]
+fn what_lies_in_no_view_that_keeps_its_drawing_stands_as_a_view_drawn_alone_covers_it(
+    cx: &mut TestAppContext,
+) {
+    covers_a_bar(|bar| bar, None, cx);
+}
+
+#[gpui_kit::test]
+fn what_lies_in_no_view_that_keeps_its_drawing_and_goes_by_the_pointer_is_drawn_as_one_covers_it(
+    cx: &mut TestAppContext,
+) {
+    let goes_by_the_pointer = |bar: Stateful<gpui_kit::Div>| bar.hover(|style| style.bg(red()));
+    covers_a_bar(goes_by_the_pointer, Some(Whole::Unkept), cx);
+}
+
+fn covers_a_bar(
+    drawn_as: fn(Stateful<gpui_kit::Div>) -> Stateful<gpui_kit::Div>,
+    whole: Option<Whole>,
+    cx: &mut TestAppContext,
+) {
+    let covers = Rc::new(Cell::new(false));
+    let is_covering = covers.clone();
+    let over = piece(cx, move |_, _| {
+        let cover = is_covering.get().then(|| boxed(50., 50.).occlude());
+        let over = boxed(50., 50.).absolute().top_0().left_0();
+        over.children(cover)
+    });
+    let held = over.clone();
+    let root = piece(cx, move |_, _| {
+        let bar = drawn_as(boxed(50., 50.).id("bar").occlude());
+        div().relative().child(bar).child(held.clone().retained())
+    });
+    let mut native = open(&root, cx);
+    native.update(|_, cx| listen(cx));
+    native.simulate_mouse_move(point(px(20.), px(20.)), None, Default::default());
+    native.run_until_parked();
+    for is_covered in [true, false] {
+        covers.set(is_covered);
+        drawn();
+        change(&over, &mut native);
+        let told = drawn();
+        assert_eq!(told[0].whole, whole);
+        assert!(told.iter().all(|told| told.given_up.is_empty()));
+        let hovered = tops_and_opacities_painted_in(red(), &mut native).len();
+        assert_eq!(hovered, usize::from(whole.is_some() && !is_covered));
+        is_drawn_as_a_whole_window_is(&mut native);
+    }
+}
+
+#[gpui_kit::test]
 fn a_view_that_one_part_uncovers_and_another_covers_is_drawn_by_where_the_pointer_ends(
     cx: &mut TestAppContext,
 ) {

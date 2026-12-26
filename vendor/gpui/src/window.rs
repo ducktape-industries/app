@@ -5311,7 +5311,7 @@ impl Window {
                 }
                 let prepaint_end = self.prepaint_index();
                 if reused {
-                    self.replayed(current_view, &prepaint_start, &prepaint_end);
+                    self.reuse.replayed.push(current_view);
                 }
                 self.next_frame.deferred_draws[deferred_draw_ix].prepaint_range =
                     prepaint_start..prepaint_end;

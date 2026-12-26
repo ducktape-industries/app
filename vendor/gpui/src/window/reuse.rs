@@ -288,8 +288,8 @@ pub(crate) struct ViewReuse {
     pub(super) painting: Vec<PaintIndex>,
     /// The cached views prepainted in this draw.
     pub(super) prepainted: Vec<EntityId>,
-    /// The views whose hitboxes of the last frame were taken in this draw.
-    pub(super) replayed: Vec<(EntityId, Range<usize>)>,
+    /// The views whose last drawing was taken in this draw.
+    pub(super) replayed: Vec<EntityId>,
     pub(super) first_hitbox: HitboxId,
     /// The groups the elements now being prepainted are in, innermost last.
     pub(super) groups: Vec<(SharedString, HitboxId)>,
@@ -672,8 +672,7 @@ impl Window {
     pub(super) fn taken_painted_by(&self, hitboxes: &[HitboxId]) -> Vec<EntityId> {
         let mut views = self.next_frame.painted_by(hitboxes);
         if !views.is_empty() {
-            let taken = self.reuse.replayed.iter().map(|(view, _)| *view);
-            let taken = taken.collect::<FxHashSet<_>>();
+            let taken = (self.reuse.replayed.iter().copied()).collect::<FxHashSet<_>>();
             let is_drawn =
                 |view: &EntityId| self.reuse.prepainted.contains(view) && !taken.contains(view);
             views.retain(|view| !is_drawn(view));
@@ -1098,7 +1097,7 @@ impl Window {
             self.next_frame.moved.insert(view, heard);
         }
         let end = self.prepaint_index();
-        self.replayed(view, &start, &end);
+        self.reuse.replayed.push(view);
         self.takes_in(Reach {
             bounds: here,
             ..last.reach
@@ -1119,16 +1118,6 @@ impl Window {
             scrolled,
         };
         (prepainted, paint)
-    }
-
-    pub(super) fn replayed(
-        &mut self,
-        view: EntityId,
-        start: &PrepaintStateIndex,
-        end: &PrepaintStateIndex,
-    ) {
-        let hitboxes = start.hitboxes_index..end.hitboxes_index;
-        self.reuse.replayed.push((view, hitboxes));
     }
 
     pub(crate) fn begin_drawing(

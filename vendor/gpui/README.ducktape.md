@@ -529,10 +529,11 @@ Published sources and the Apache-2.0 license retained.
     some (`Window::drawn_in`) is drawn along with that one, and one that a reader is told of otherwise
     with the nearest that has the node around it. What the pointer comes to or leaves outside a part, as
     that one changes under it, is drawn in the same draw once every other part is, and nothing is given
-    up: a hover goes by where the pointer is in the frame shown. One that defers an element or asks for a
-    tooltip has the window drawn at once, as the window alone holds those. An element that defers or
-    hands its drawing to another view says so as it is laid out (`Window::will_defer_draw`,
-    `Window::drawn_in`).
+    up: a hover goes by where the pointer is in the frame shown. What lies in no view that keeps its
+    drawing has the window drawn for that only where it goes by the pointer itself. One that defers an
+    element or asks for a tooltip has the window drawn at once, as the window alone holds those. An
+    element that defers or hands its drawing to another view says so as it is laid out
+    (`Window::will_defer_draw`, `Window::drawn_in`).
   - The window is drawn whole when it changed itself (`DrawnBy`: its size, scale, text size, fonts, where
     the keys are, whether it is in front or read aloud), when a font comes as a part is drawn, on `refresh`,
     and when a view that was marked, or what read an entity that was, lies in none that keeps its
@@ -627,6 +628,8 @@ Published sources and the Apache-2.0 license retained.
   `a_stop_that_comes_or_goes_draws_no_more_than_the_scroller_it_is_in`,
   `a_view_that_comes_to_defer_an_element_is_drawn_with_the_window_at_once`,
   `what_the_pointer_leaves_beside_a_view_drawn_alone_is_drawn_after_it_and_nothing_around_them`,
+  `what_lies_in_no_view_that_keeps_its_drawing_stands_as_a_view_drawn_alone_covers_it`,
+  `what_lies_in_no_view_that_keeps_its_drawing_and_goes_by_the_pointer_is_drawn_as_one_covers_it`,
   `a_view_that_one_part_uncovers_and_another_covers_is_drawn_by_where_the_pointer_ends`,
   `what_asks_to_be_seen_draws_no_more_than_the_scroller_it_is_in`,
   `what_a_reader_is_told_anew_draws_no_more_than_the_view_with_the_node_around_it`,

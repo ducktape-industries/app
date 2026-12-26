@@ -456,9 +456,7 @@ impl Window {
         if let Some(why) = self.gave_up_prepainting(&place) {
             return self.take_back(place, why);
         }
-        let Some((hit_test, pointed)) = self.hit_test_around(&place) else {
-            return self.take_back(place, GaveUp::OfTheWindow);
-        };
+        let (hit_test, pointed) = self.hit_test_around(&place);
         let hovered_before = mem::replace(&mut self.mouse_hit_test, hit_test);
 
         self.invalidator.set_phase(DrawPhase::Paint);
@@ -792,27 +790,21 @@ impl Window {
 
     /// The hit test with the part where the last one of it was, and the views painted by the test
     /// before that would look otherwise by it, outside the part or in a view of it whose last drawing
-    /// was taken. None where the pointer comes to what the window alone holds, or leaves it.
-    fn hit_test_around(&self, place: &Place) -> Option<(HitTest, Vec<EntityId>)> {
+    /// was taken. What the window draws in no view that keeps its drawing is painted by it as well,
+    /// and the view it is drawn in says so.
+    fn hit_test_around(&self, place: &Place) -> (HitTest, Vec<EntityId>) {
         let was = place.prepaint.start.hitboxes_index..place.prepaint.end.hitboxes_index;
         let before = &self.rendered_frame.hitboxes[..was.start];
         let after = &self.rendered_frame.hitboxes[was.end..];
         let hitboxes = before.iter().chain(&self.next_frame.hitboxes).chain(after);
         let hit_test = HitTest::of(hitboxes, self.mouse_position);
         let moved = self.hover_moved(&hit_test);
-        let taken = (self.reuse.replayed.iter())
-            .flat_map(|(_, hitboxes)| &self.next_frame.hitboxes[hitboxes.clone()]);
-        let is_of_the_window = (before.iter().chain(after).chain(taken))
-            .any(|hitbox| hitbox.view.is_none() && moved.contains(&hitbox.id));
-        if is_of_the_window {
-            return None;
-        }
         let tree = &self.rendered_frame.dispatch_tree;
         let part = place.view.entity_id();
         let mut pointed = self.rendered_frame.painted_by(&moved);
         pointed.retain(|view| *view != part && !tree.is_within(*view, part));
         pointed.extend(self.taken_painted_by(&moved));
-        Some((hit_test, pointed))
+        (hit_test, pointed)
     }
 
     /// Puts the part in the last frame, in the place of what it was drawn as there.
