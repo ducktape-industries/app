@@ -69,8 +69,9 @@ line costs its row, and one that takes another line costs the list around it
   and an owner too: what its drawing holds is its own (`Owned`) and goes with it,
   and nothing of it is left to the owner around it, which is not drawn again. The
   pixels of a field are one ([Fields](#fields)). What leaves the tree is another:
-  it is drawn over the tree by the root (`ViewTree::ghosts`), and each step of its
-  way draws it and nothing else. A line that rolls through a list on every act of a
+  it is drawn over the tree by the root (`ViewTree::ghosts`), in the layer over the
+  tree where it stood in that layer, so a menu that lies past its pane leaves whole,
+  and each step of its way draws it and nothing else. A line that rolls through a list on every act of a
   network is on its way much of the time, and whatever is drawn in the same frame
   waits for it.
 - What is drawn over the window (`gpui::deferred`) is drawn with all of the

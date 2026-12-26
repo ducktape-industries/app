@@ -73,9 +73,10 @@ impl Portal {
     }
 }
 
-/// The portals whose draws are drawn now: one placed in them is drawn where it is.
+/// The portals whose draws are drawn now, and at which priority: one placed in them is drawn where
+/// it is.
 #[derive(Clone, Default)]
-struct Draining(Vec<Portal>);
+struct Draining(Vec<(Portal, usize)>);
 
 #[derive(Clone)]
 pub(super) struct Lent {
@@ -198,12 +199,29 @@ impl ViewTree {
         };
         self.owned().placed_in_an_outer_layer = true;
         let content = self.over(|this| this.node(content, window, cx));
-        let lent = self.lent.as_ref().map(|lent| lent.portal.clone());
-        let content = match lent.is_some_and(|lent| lent == portal) {
+        self.put_in(&portal, content, *priority, cx)
+    }
+
+    /// Draws `content`, laid out in the box it stands in, in `portal`.
+    pub(super) fn put_in(
+        &self,
+        portal: &Portal,
+        content: AnyElement,
+        priority: usize,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let is_lent = (self.lent.as_ref()).is_some_and(|lent| lent.portal == *portal);
+        let content = match is_lent {
             true => super::pointer::lifted(cx.entity_id(), content),
             false => content,
         };
-        deferred(content, *priority, &portal).into_any_element()
+        deferred(content, priority, portal).into_any_element()
+    }
+
+    /// The layer over the whole tree: what the tree around it lends, else its own.
+    pub(super) fn over_the_tree(&self) -> Option<Portal> {
+        let lent = self.lent.as_ref().map(|lent| &lent.portal);
+        lent.or(self.layer.as_ref()).cloned()
     }
 
     pub(super) fn in_own_portal(
@@ -405,41 +423,29 @@ impl Element for Portaled {
         let mut placed = self.0.take(window);
         placed.sort_by_key(|placed| placed.priority);
         let mut seen = std::collections::HashMap::<u64, u64>::new();
-        draining(&self.0, window, |window| {
-            let mut drawn: Vec<_> = placed
-                .into_iter()
-                .map(|placed| {
-                    let nth = seen.entry(placed.key).or_default();
-                    let mut hasher = std::hash::DefaultHasher::new();
-                    (placed.key, *nth).hash(&mut hasher);
-                    *nth += 1;
-                    let at = placed.bounds.unwrap_or(bounds);
-                    let mut element = div()
-                        .id(ElementId::Integer(hasher.finish()))
-                        .w(at.size.width)
-                        .h(at.size.height)
-                        .child(placed.element)
-                        .into_any_element();
-                    element.prepaint_as_root(
-                        at.origin,
-                        at.size.map(AvailableSpace::Definite),
-                        window,
-                        cx,
-                    );
-                    element
-                })
-                .collect();
-            drawn.extend(tip.map(|mut tip| {
-                tip.prepaint_as_root(
-                    bounds.origin,
-                    bounds.size.map(AvailableSpace::Definite),
-                    window,
-                    cx,
-                );
-                tip
-            }));
-            drawn
-        })
+        let mut draws = |mut element: AnyElement, at: Bounds<Pixels>, priority| {
+            let room = at.size.map(AvailableSpace::Definite);
+            draining((&self.0, priority), window, |window| {
+                element.prepaint_as_root(at.origin, room, window, cx)
+            });
+            element
+        };
+        let mut drawn = Vec::with_capacity(placed.len());
+        for placed in placed {
+            let nth = seen.entry(placed.key).or_default();
+            let mut hasher = std::hash::DefaultHasher::new();
+            (placed.key, *nth).hash(&mut hasher);
+            *nth += 1;
+            let at = placed.bounds.unwrap_or(bounds);
+            let element = div()
+                .id(ElementId::Integer(hasher.finish()))
+                .w(at.size.width)
+                .h(at.size.height)
+                .child(placed.element);
+            drawn.push(draws(element.into_any_element(), at, placed.priority));
+        }
+        drawn.extend(tip.map(|tip| draws(tip, bounds, VIEW_CEILING)));
+        drawn
     }
 
     fn paint(
@@ -664,15 +670,26 @@ impl Element for Layer {
     }
 }
 
-fn draining<R>(portal: &Portal, window: &mut Window, f: impl FnOnce(&mut Window) -> R) -> R {
+fn draining<R>(
+    (portal, priority): (&Portal, usize),
+    window: &mut Window,
+    f: impl FnOnce(&mut Window) -> R,
+) -> R {
     let around = window.provided::<Draining>();
     let mut draining = around.map_or_else(Draining::default, |around| (*around).clone());
-    draining.0.push(portal.clone());
+    draining.0.push((portal.clone(), priority));
     window.provide(draining, f)
 }
 
 fn drains(portal: &Portal, window: &Window) -> bool {
-    (window.provided::<Draining>()).is_some_and(|draining| draining.0.contains(portal))
+    drawn_at(portal, window).is_some()
+}
+
+/// The priority of the draw in `portal` that what is drawn now is part of.
+pub(super) fn drawn_at(portal: &Portal, window: &Window) -> Option<usize> {
+    let draining = window.provided::<Draining>()?;
+    let mut draining = draining.0.iter();
+    draining.find_map(|(drains, priority)| (drains == portal).then_some(*priority))
 }
 
 struct Inside(AnyElement, Scopes);

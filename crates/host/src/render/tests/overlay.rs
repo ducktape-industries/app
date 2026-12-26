@@ -157,6 +157,93 @@ fn opened_beside_a_pane(
     (tree, pressed, native)
 }
 
+const MENU: u32 = 0xff00ff;
+
+/// A menu of a pane 200 wide, half of it past the pane, in the pane or in a dialog there.
+fn leaves(open: bool, in_a_dialog: bool) -> wire::Node {
+    let drawn = div().w(px(100.)).h(px(50.));
+    let menu = wire::Node::Container(view_wire::ContainerNode {
+        id: Some(named_id("menu")),
+        style: crate::render::test_style(drawn.bg(rgb(MENU)).style().clone()),
+        interactivity: Some(Box::new(wire::Interactivity {
+            motion: Some(Box::new(wire::Motion {
+                exit: Some(wire::Exit {
+                    timing: wire::Timing {
+                        duration_ms: 200,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                }),
+                ..Default::default()
+            })),
+            ..Default::default()
+        })),
+        children: Vec::new(),
+    });
+    let menu = wire::Node::Deferred {
+        priority: 1,
+        content: Box::new(wire::Node::Anchored {
+            anchor: wire::Anchor::TopLeft,
+            fit: wire::AnchoredFitMode::SnapToWindow,
+            position: Some([150., 20.]),
+            position_mode: wire::AnchoredPositionMode::Window,
+            offset: None,
+            children: vec![menu],
+        }),
+    };
+    let page = container("page", open.then_some(menu));
+    let page = match in_a_dialog {
+        true => wire::Node::Overlay {
+            id: named_id("form"),
+            label: Some("Form".into()),
+            on_dismiss: Some(DISMISS),
+            children: vec![container("base", []), page],
+            style: crate::render::test_style(div().size_full().style().clone()),
+        },
+        false => page,
+    };
+    sized("root", page, Some(fill()), Some(fill()))
+}
+
+/// How far right the menu is painted.
+fn painted_to(native: &mut gpui_kit::VisualTestContext) -> Option<f32> {
+    native.update(|window, _| {
+        let scale = window.scale_factor();
+        let quads = window.painted_quads();
+        let menu = quads
+            .iter()
+            .find(|quad| quad.background.as_solid() == Some(rgb(MENU).into()))?;
+        let shown = menu.bounds.intersect(&menu.content_mask.bounds);
+        Some((shown.origin.x.0 + shown.size.width.0) / scale)
+    })
+}
+
+#[gpui_kit::test]
+fn a_menu_past_its_pane_leaves_whole(cx: &mut gpui_kit::TestAppContext) {
+    for in_a_dialog in [false, true] {
+        let page = match in_a_dialog {
+            true => |open| leaves(open, true),
+            false => |open| leaves(open, false),
+        };
+        let (tree, _, mut native) = opened_beside_a_pane(page, cx);
+        assert_eq!(painted_to(&mut native), Some(250.), "open, past its pane");
+        tree.update(&mut native, |tree, cx| tree.replace(page(false), &[], cx));
+        native.update(crate::render::draw_frame);
+        assert_eq!(
+            painted_to(&mut native),
+            Some(250.),
+            "in a dialog: {in_a_dialog}; it leaves where it stood"
+        );
+        native
+            .executor()
+            .advance_clock(std::time::Duration::from_millis(400));
+        for _ in 0..2 {
+            native.update(crate::render::refresh_and_draw);
+        }
+        assert_eq!(painted_to(&mut native), None, "and is gone");
+    }
+}
+
 #[gpui_kit::test]
 fn a_press_beside_its_pane_dismisses_a_menu_and_lands_where_it_was_made(
     cx: &mut gpui_kit::TestAppContext,

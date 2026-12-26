@@ -234,6 +234,8 @@ struct Placed {
     laid: Point<Pixels>,
     ground: Bounds<Pixels>,
     within: Bounds<Pixels>,
+    /// The priority in the layer over its tree, where it was drawn there.
+    over: Option<usize>,
     moved: Option<SetOff>,
     painted: Painted,
 }
@@ -278,6 +280,7 @@ struct Place {
     goes: Option<wire::Timing>,
     slides: Option<wire::Timing>,
     ground: Ground,
+    layer: Option<super::deferred::Portal>,
     places: Places,
     folds: super::folding::Folds,
 }
@@ -1337,6 +1340,7 @@ impl ViewTree {
             goes: goes(motion).filter(|_| !plays_on).cloned(),
             slides: slides_there(motion).filter(|_| !plays_on).cloned(),
             ground: self.motions.ground.clone(),
+            layer: self.over_the_tree(),
             places: self.motions.places.clone(),
             folds: self.motions.folds.clone(),
         });
@@ -1441,7 +1445,8 @@ impl ViewTree {
         }
     }
 
-    /// What leaves, each in a part of its own: a drawing of one on its way draws nothing else.
+    /// What leaves, each in a part of its own: a drawing of one on its way draws nothing else. One
+    /// that stood in the layer over the tree, as a menu does, leaves in that layer.
     pub(super) fn ghosts(
         &mut self,
         window: &mut Window,
@@ -1460,14 +1465,18 @@ impl ViewTree {
                 cx,
             );
             let at = ghost.at() - pane;
-            div()
+            let leaving = div()
                 .absolute()
                 .left(at.left())
                 .top(at.top())
                 .w(at.size.width)
                 .h(at.size.height)
                 .child(leaving)
-                .into_any_element()
+                .into_any_element();
+            match self.over_the_tree().zip(ghost.placed.over) {
+                Some((layer, priority)) => self.put_in(&layer, leaving, priority, cx),
+                None => leaving,
+            }
         });
         let leaving = leaving.collect();
         self.motions.ghosts = ghosts;
@@ -1907,6 +1916,8 @@ impl<E: IntoElement + Styled + 'static> Shifted<E> {
                 laid,
                 ground,
                 within,
+                over: (place.layer.as_ref())
+                    .and_then(|layer| super::deferred::drawn_at(layer, window)),
                 moved,
                 painted: Painted::Nowhere,
             },

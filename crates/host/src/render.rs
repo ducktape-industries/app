@@ -990,10 +990,7 @@ impl Render for ViewTree {
         }
         self.sheet_portal.clear();
         self.lent = (self.layer.as_ref()).and_then(|_| deferred::lent(window));
-        self.portal = match &self.lent {
-            Some(lent) => Some(lent.portal.clone()),
-            None => self.layer.clone(),
-        };
+        self.portal = self.over_the_tree();
         let own_screen = match self.lent {
             Some(_) => None,
             None => self.own_screen(),
@@ -1078,7 +1075,7 @@ impl Render for ViewTree {
                 cx.entity_id(),
                 deferred::Layer(node, self.supplies.perf_key).into_any_element(),
             ))
-            // over the whole body, in the view's layer like the rest
+            // over the whole body, or in the view's layer where it stood there
             .children(ghosts)
             .children(lifted)
             .children(in_pane)
