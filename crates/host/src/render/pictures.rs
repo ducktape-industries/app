@@ -260,6 +260,7 @@ impl ViewTree {
             _ => {
                 let fit = raster_fit(element.style(), image_style.object_fit, window);
                 let (key, shown) = self.raster(*hash, data, fit, cx);
+                self.owned().pictures.entry(key).or_default();
                 element = element.child(self.tells_where_it_is(key));
                 match shown {
                     Shown::Drawn(image) | Shown::AtAnotherShare(image) => {
@@ -288,6 +289,37 @@ impl ViewTree {
         self.primitive_interactivity(element, node, window, cx)
     }
 
+    /// Has the pictures in `node` read and decoded for the drawing that comes to it.
+    pub(super) fn reads_pictures(
+        &mut self,
+        node: &wire::Node,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let wire::Node::Image {
+            hash,
+            data,
+            image_style,
+            style,
+            ..
+        } = node
+        {
+            let held = self.pictures.raster.get(hash).cloned();
+            let data = data.as_ref().or(held.as_deref());
+            let is_readable = !matches!(
+                data,
+                Some(wire::ImageData::Refusal(_) | wire::ImageData::Resource(_))
+            );
+            if is_readable {
+                let fit = raster_fit(&self.style(*style), image_style.object_fit, window);
+                self.raster(*hash, data, fit, cx);
+            }
+        }
+        for child in node.children() {
+            self.reads_pictures(child, window, cx);
+        }
+    }
+
     fn raster(
         &mut self,
         hash: u64,
@@ -302,7 +334,6 @@ impl ViewTree {
             _ => rasters.key(("held", origin, hash, fit.drawn_box())),
         };
         let shown = rasters.show(key);
-        self.owned().pictures.entry(key).or_default();
         let until_it_lands = match shown {
             Shown::Undecoded => Shown::Pending,
             Shown::AtAnotherShare(image) => Shown::Drawn(image),

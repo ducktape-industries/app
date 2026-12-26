@@ -14,7 +14,6 @@ const THREAD: f32 = 150.;
 const TAIL: f32 = 400.;
 const REPLY: f32 = 20.;
 const OVER_THE_THREAD: f32 = 120.;
-const PAST_EVERY_ROW: f32 = 2000.;
 
 /// A page, a list in it and a list in one of that list's rows.
 struct Nest {
@@ -71,11 +70,11 @@ struct Opened {
 
 impl Opened {
     fn with(replies: Vec<f32>, follow: FollowMode, cx: &mut gpui_kit::TestAppContext) -> Self {
-        let thread = ListState::new(replies.len(), ListAlignment::Top, px(PAST_EVERY_ROW));
+        let thread = ListState::new(replies.len(), ListAlignment::Top, px(0.)).measure_all();
         thread.set_follow_mode(follow);
         let nest = Nest {
             page: ScrollHandle::new(),
-            room: ListState::new(3, ListAlignment::Top, px(PAST_EVERY_ROW)),
+            room: ListState::new(3, ListAlignment::Top, px(0.)).measure_all(),
             thread,
             replies: replies.into(),
         };

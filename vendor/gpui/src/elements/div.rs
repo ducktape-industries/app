@@ -3665,9 +3665,10 @@ impl Interactivity {
                 line,
             );
             if to != from {
-                match event.keystroke.key == "end" {
-                    true => scrolled.scroll_to_end(to),
-                    false => scrolled.scroll_to(to),
+                match event.keystroke.key.as_str() {
+                    "home" => scrolled.scroll_to_start(to),
+                    "end" => scrolled.scroll_to_end(to),
+                    _ => scrolled.scroll_to(to),
                 }
                 cx.stop_propagation();
                 cx.notify(current_view);
@@ -4020,6 +4021,10 @@ pub trait KeyScrolled {
     /// as it comes into view knows a further one.
     fn scroll_to_end(&self, end: Point<Pixels>) {
         self.scroll_to(end)
+    }
+    /// Moves it to its start, which `reach` may tell too near as well.
+    fn scroll_to_start(&self, start: Point<Pixels>) {
+        self.scroll_to(start)
     }
 }
 

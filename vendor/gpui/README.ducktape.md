@@ -151,35 +151,38 @@ Published sources and the Apache-2.0 license retained.
   Tests: `crates/host/src/render/tests/stays.rs`:
   `a_finger_never_leaves_the_title_between_its_two_places`,
   `a_page_a_little_longer_than_the_screen_takes_its_title_all_the_way`.
-- **A list's reach passes its edge while rows are left.** A `list` knows how far it scrolls only
-  from the rows it has measured, and the published one stops measuring once its rows reach the
-  viewport's bottom plus its overdraw. With no overdraw, rows ending exactly on that edge (where its
-  own clamp leaves it after each wheel turn) keep the next row unmeasured, so its reach says it is at
-  its end with rows still below, and the wheel stops there. Here it measures until its rows pass the
-  edge.
+- **A list builds the items in sight and no others.** The published list measures those within its
+  overdraw on both sides at each layout: it builds each for its height alone, drops it, and builds it
+  again once it is in sight. It scrolls no further than the items it has measured, so what a turn of the
+  wheel had over was lost, and with no overdraw one whose items end on its edge stopped there. Here a
+  scroll that comes to items nobody measured leaves the rest of its way to the next layout (`Left`),
+  which builds them as it goes over them (`settle_scroll`, `walked`) and shows those it built
+  (`ItemBuilder`). `scroll_to_reveal_item` waits for the layout in the same way where a height on its
+  way is not known. A scroll of a view or more leaves nothing in sight of what was, so it goes by the
+  heights the bar takes (`scroll_from`), and no layout has more than a view of items to measure on its
+  way. The overdraw is told to the list's owner instead (`List::on_items_near`), who gets the items
+  within it ready; none is told while no item has a height, as nothing says how far one is. A list as
+  tall as its items (`ListSizingBehavior::Infer`) measures that far still, since its height is theirs.
   Files: `src/elements/list.rs`.
   Tests: `crates/host/src/render/tests/variable_list.rs`:
-  `a_list_drawn_with_no_overdraw_reaches_its_last_row_under_the_wheel`.
+  `a_row_is_built_once_when_it_comes_in_sight_and_none_past_it`,
+  `a_turn_of_the_wheel_goes_its_whole_way_over_rows_nobody_measured`,
+  `a_row_asked_for_by_its_place_is_shown_whole_though_nobody_measured_it`,
+  `a_list_sized_by_its_rows_asks_for_those_near_and_not_for_all`,
+  `a_list_reaches_its_last_row_under_the_wheel`.
 - **A list measures the items it has not laid out a view ahead per frame, while its owner asks.** The
   published list counts an item it has not measured as no height, unless its owner gave every item one
   uniform hint up front, and its `measure_all` gets the whole reach by laying out every item in one
   frame, again at each new width. `ListState::set_measures_ahead` makes each prepaint, after the items
   it lays out, measure the items not measured yet in order (`ListItemSummary::has_unmeasured` finds
   them, never a walk of every item) until those it measured fill the list's height, and ask for another
-  frame while any is left (`StateInner::measure_ahead`); a new width keeps each item's last height as
+  frame while any is left (`StateInner::measure_ahead`), but for the drawing that first shows the list,
+  as somebody waits for that one; a new width keeps each item's last height as
   its hint until it is measured again. The host's List node asks when the view sent every row.
   Files: `src/elements/list.rs`.
   Tests: `crates/host/src/render/tests/variable_list.rs`:
-  `a_list_holding_every_row_measures_a_view_ahead_each_frame_until_it_reaches_its_height`.
-- **A list's first drawing is of what is in sight alone.** The published list lays out its overdraw in
-  the frame that first shows it, so whoever opened it waits for items nobody sees yet, more of them than
-  are in sight where the view is a phone's. Here that frame lays out the items in the view, and asks for
-  another while any is left unmeasured, which goes on past them as every later one does. A list as tall as
-  its items (`ListSizingBehavior::Infer`) takes its height from those past the view too, so it lays them
-  out at once.
-  Files: `src/elements/list.rs`.
-  Tests: `crates/host/src/render/tests/variable_list.rs`:
-  `a_list_draws_first_what_is_in_sight_and_goes_past_it_in_the_next_frame`.
+  `a_list_holding_every_row_measures_a_view_ahead_each_frame_until_it_reaches_its_height`,
+  `a_list_first_draws_what_is_in_sight_and_one_holding_every_row_then_measures_the_others`.
 - **A list's bar counts the items nobody measured, and the list's padding.** The published list counts
   an item it has not measured as no height, so the bar of a long list stands nearly as tall as the
   list, and dragged to its foot it ends at the last item measured; its padding is left out of how far
@@ -188,11 +191,9 @@ Published sources and the Apache-2.0 license retained.
   as tall as those with a known height are on average (`ListItemSummary::unknown_heights`,
   `HeightWith`); a drag keeps the average it began with, so the thumb stays under the pointer, and
   the bar at its end takes the list to its last item. The items measured are then no longer one run
-  from an end of the list, so what moves a list from where it stands (`moved_by`, for the wheel and
-  `scroll_by`) goes over the items next to it, up to the first of no known height, and never by a sum
-  of heights over the whole list; what asks whether a list stands at its end asks the items below it
-  (`known_below`). A list always measures the item right above its view, so the wheel has one to go
-  over with no overdraw too.
+  from an end of the list, so what moves a list from where it stands (`walked`, for the wheel and
+  `scroll_by`) goes over the items next to it and never by a sum of heights over the whole list; what
+  asks whether a list stands at its end asks the items below it (`known_below`).
   Files: `src/elements/list.rs`.
   Tests: `crates/host/src/render/tests/variable_list.rs`:
   `the_bar_of_a_long_list_counts_the_rows_nobody_measured_and_a_drag_to_its_foot_lands_there`,
@@ -740,11 +741,13 @@ Published sources and the Apache-2.0 license retained.
   inside it that leaves those keys alone. Where it holds no Tab stop and there is something to scroll to
   it is one stop itself, and Space moves it too; one that takes focus already stays the stop it is. An
   element that holds what scrolls says how with `scroll_by_keys_of` and a `KeyScrolled`, which a
-  `ListState` is: a list knows no height of a row it has not measured, so by keys it goes a page over the
-  rows it shows, and End goes to its last row.
+  `ListState` is: a list knows no height of a row it has not measured, so by keys it goes a page over
+  such rows as the wheel does, and Home and End go to its first and last row
+  (`KeyScrolled::scroll_to_start`, `scroll_to_end`).
   Files: `src/elements/div.rs`, `src/elements/list.rs`, `src/tab_stop.rs`, `src/window/a11y.rs`.
   Tests: `a_page_with_no_stop_in_it_is_one_and_keys_read_it_to_its_end`, `a_box_moves_what_it_holds_by_keys`;
-  `crates/host/src/render/tests/reached.rs`: `a_list_is_read_by_keys_past_the_rows_it_has_measured`;
+  `crates/host/src/render/tests/reached.rs`: `a_list_is_read_by_keys_past_the_rows_it_has_measured`,
+  `home_and_end_go_over_rows_nobody_measured_and_a_page_is_a_page_between_them`;
   `crates/host/src/a11y/tests.rs`: `text_that_fits_its_page_is_no_stop`.
 - **What the keys come to is brought into sight.** In the published window a Tab onto a control below
   the fold of a scroller leaves it there. A control says `seen_by_keys`, and a scroller around it

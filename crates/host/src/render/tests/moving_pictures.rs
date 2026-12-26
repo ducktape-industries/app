@@ -40,7 +40,7 @@ fn a_recording_of_446_decoded_megabytes() -> Vec<u8> {
     encoder.into_inner().unwrap()
 }
 
-fn picture() -> wire::Node {
+pub(super) fn picture() -> wire::Node {
     picture_of(two_frames(), (30., 6.))
 }
 

@@ -341,15 +341,15 @@ fn a_page_with_nothing_to_press_is_a_stop_and_is_read_by_keys(cx: &mut gpui_kit:
     assert_eq!(shown.scrolled(&["page"]), Some(0.));
 }
 
-fn forty_rows() -> wire::Node {
+fn forty_rows_of(item_count: usize, alignment: wire::ListAlignment) -> wire::Node {
     let rows: Vec<_> = (0..40)
         .map(|row| words(&format!("row {row}"), 50.))
         .collect();
     let list = wire::Node::List {
         id: named_id("talk"),
         path: vec![named_id("page"), named_id("talk")],
-        item_count: rows.len(),
-        alignment: wire::ListAlignment::Top,
+        item_count,
+        alignment,
         overdraw: 0.,
         sizing: wire::ListSizingBehavior::Auto,
         following_tail: false,
@@ -368,7 +368,7 @@ fn forty_rows() -> wire::Node {
 #[gpui_kit::test]
 fn a_list_is_read_by_keys_past_the_rows_it_has_measured(cx: &mut gpui_kit::TestAppContext) {
     let list = ["page", "talk"];
-    let mut shown = Shown::new(forty_rows(), cx);
+    let mut shown = Shown::new(forty_rows_of(40, wire::ListAlignment::Top), cx);
     shown.tabs();
     shown.a_key("pagedown");
     let second = shown.first_row(&list);
@@ -386,6 +386,25 @@ fn a_list_is_read_by_keys_past_the_rows_it_has_measured(cx: &mut gpui_kit::TestA
     assert!((24..32).contains(&up), "a page up from the end: {up}");
     shown.a_key("home");
     assert_eq!(shown.first_row(&list), 0);
+}
+
+#[gpui_kit::test]
+fn home_and_end_go_over_rows_nobody_measured_and_a_page_is_a_page_between_them(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let list = ["page", "talk"];
+    for alignment in [wire::ListAlignment::Top, wire::ListAlignment::Bottom] {
+        let mut shown = Shown::new(forty_rows_of(400, alignment), cx);
+        shown.tabs();
+        shown.a_key("home");
+        assert_eq!(shown.first_row(&list), 0);
+        shown.a_key("end");
+        shown.a_key("pageup");
+        let up = shown.first_row(&list);
+        assert!((375..388).contains(&up), "a page up from the end: {up}");
+        shown.a_key("home");
+        assert_eq!(shown.first_row(&list), 0);
+    }
 }
 
 #[gpui_kit::test]

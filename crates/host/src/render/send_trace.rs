@@ -99,7 +99,7 @@ impl Element for Recorded {
         cx: &mut App,
     ) {
         self.element.paint(window, cx);
-        let visible = window.content_mask().bounds.intersect(&bounds);
+        let visible = window.clipped_by().intersect(&bounds);
         let has_area = visible.size.width > px(0.) && visible.size.height > px(0.);
         if !has_area {
             return;

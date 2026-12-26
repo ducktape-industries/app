@@ -88,7 +88,10 @@ line costs its row, and one that takes another line costs the list around it
   each, and no other, in a plain box as in a list. The last drawing of every
   other row stands and goes with the scroll, in sight, cut by an edge and out of
   sight, with all it holds: its motion, scroll, focus and words, and a press that
-  began there. A row draws again when it changes or claims the scroll, when the
+  began there. A list builds no row it does not show. Those within its overdraw are
+  only got ready (`ViewTree::readied`): the view is asked for the ones it did not
+  send, and the pictures in the others are read.
+  A row draws again when it changes or claims the scroll, when the
   pointer comes to something in it or leaves it, and before it is told of a press
   or a move there. One larger than what shows it draws as an edge cuts it, and so
   does one in which something asks how much of it is in sight

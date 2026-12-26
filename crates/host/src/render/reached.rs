@@ -188,6 +188,11 @@ impl KeyScrolled for Rows {
         self.moved.set(true);
         KeyScrolled::scroll_to_end(&self.list, end);
     }
+
+    fn scroll_to_start(&self, start: Point<Pixels>) {
+        self.moved.set(true);
+        KeyScrolled::scroll_to_start(&self.list, start);
+    }
 }
 
 pub(super) fn claims(node: &wire::Node) -> bool {

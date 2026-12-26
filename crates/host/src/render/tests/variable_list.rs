@@ -77,13 +77,16 @@ fn native_variable_list_measures_different_heights_and_keeps_slot_clip(
     });
 }
 
-/// A bottom-anchored list whose rows the view sent do not reach the top
-/// of the viewport and its overdraw: the list lays the row above them
-/// out, finds it missing and asks for it once, in one bounded request;
-/// the rows it has are the tail, drawn from the bottom.
-#[gpui_kit::test]
-fn missing_far_rows_emit_one_bounded_request_and_bottom_anchor_uses_tail_rows(
+/// Seats `root` in a window of this size, and answers what its lists asked the view for from their
+/// first drawing on.
+fn seated_asking(
+    root: wire::Node,
+    size: gpui_kit::Size<gpui_kit::Pixels>,
     cx: &mut gpui_kit::TestAppContext,
+) -> (
+    Entity<ViewTree>,
+    gpui_kit::VisualTestContext,
+    Vec<wire::ListRequest>,
 ) {
     struct Host {
         tree: Entity<ViewTree>,
@@ -94,19 +97,9 @@ fn missing_far_rows_emit_one_bounded_request_and_bottom_anchor_uses_tail_rows(
             div().size_full().child(self.tree.clone())
         }
     }
-    cx.update(gpui_kit::init);
-    let root = filed_where_it_stands(variable_list_node(
-        2_000,
-        wire::ListAlignment::Bottom,
-        1_998,
-        vec![
-            fixed_row(1998, 48., 0x111111),
-            fixed_row(1999, 96., 0x222222),
-        ],
-    ));
     let events = Rc::new(RefCell::new(Vec::new()));
     let received = events.clone();
-    let window = cx.open_window(size(px(240.), px(120.)), |_, cx| {
+    let window = cx.open_window(size, |_, cx| {
         let tree = cx.new(|_| ViewTree::new(root));
         let subscription = cx.subscribe(&tree, move |_, _, event: &wire::Event, _| {
             received.borrow_mut().push(event.clone());
@@ -134,14 +127,36 @@ fn missing_far_rows_emit_one_bounded_request_and_bottom_anchor_uses_tail_rows(
             wire::Event::ListRequest { request, .. } => Some(*request),
             _ => None,
         })
-        .collect::<Vec<_>>();
+        .collect();
+    (tree, native, requests)
+}
+
+/// A bottom-anchored list whose rows the view sent do not reach as far as
+/// its overdraw past the top of the viewport: it asks for the row missing
+/// there once, in one bounded request; the rows it has are the tail, drawn
+/// from the bottom.
+#[gpui_kit::test]
+fn missing_far_rows_emit_one_bounded_request_and_bottom_anchor_uses_tail_rows(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    let root = filed_where_it_stands(variable_list_node(
+        2_000,
+        wire::ListAlignment::Bottom,
+        1_998,
+        vec![
+            fixed_row(1998, 48., 0x111111),
+            fixed_row(1999, 96., 0x222222),
+        ],
+    ));
+    let (tree, native, requests) = seated_asking(root, size(px(240.), px(120.)), cx);
     assert_eq!(
         requests,
         [wire::ListRequest {
             start: 1_997,
             end: 1_998,
         }],
-        "the row the overdraw lays out and lacks, asked for once"
+        "the row within the overdraw that the view did not send, asked for once"
     );
     tree.read_with(&native, |tree, _| {
         let list = tree.variable_lists.values().next().unwrap();
@@ -560,36 +575,184 @@ fn scroll_top(
     })
 }
 
+fn wheel(up: f32, window: &mut Window, cx: &mut App) {
+    let turn = gpui_kit::ScrollEvent {
+        position: point(px(200.), px(LIST_HEIGHT / 2.)),
+        delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(up))),
+        ..Default::default()
+    };
+    window.dispatch_event(turn.to_platform_input(), cx);
+}
+
 fn wheel_frame(native: &mut gpui_kit::VisualTestContext, up: &[f32]) {
-    native.update(|window, cx| {
-        for up in up {
-            window.dispatch_event(
-                gpui_kit::ScrollEvent {
-                    position: point(px(200.), px(LIST_HEIGHT / 2.)),
-                    delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(*up))),
-                    ..Default::default()
-                }
-                .to_platform_input(),
-                cx,
-            );
-        }
-    });
+    native.update(|window, cx| up.iter().for_each(|up| wheel(*up, window, cx)));
     native.update(crate::render::draw_frame);
     native.run_until_parked();
 }
 
+/// The rows built by the one drawing that follows `act`, each as often as it was.
+fn built_after(
+    tree: &Entity<ViewTree>,
+    native: &mut gpui_kit::VisualTestContext,
+    act: impl FnOnce(&mut Window, &mut App),
+) -> Vec<usize> {
+    let mut built = native.update(|window, cx| {
+        crate::render::draw_frame(window, cx);
+        tree.update(cx, |tree, _| rows_lowered(tree));
+        act(window, cx);
+        crate::render::draw_frame(window, cx);
+        tree.update(cx, |tree, _| rows_lowered(tree))
+    });
+    native.run_until_parked();
+    built.sort_unstable();
+    built
+}
+
 #[gpui_kit::test]
-fn one_frame_of_the_wheel_moves_a_list_as_far_as_its_overdraw(cx: &mut gpui_kit::TestAppContext) {
-    let mut moved = |overdraw: f32| {
+fn a_turn_of_the_wheel_goes_its_whole_way_over_rows_nobody_measured(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let mut moved = |overdraw: f32, turns: &[f32]| {
         let root = chat_list(192, keyed_rows(192..256, 100.), overdraw, 0, vec![]);
         let (tree, mut native) = seated(cx, root);
         let top = 256. - LIST_HEIGHT / 100.;
-        wheel_frame(&mut native, &[2_000.]);
+        wheel_frame(&mut native, turns);
         let after = scroll_top(&tree, &mut native);
         (top - after.item_ix as f32) * 100. - f32::from(after.offset_in_item)
     };
-    assert_eq!(moved(160.), 200., "two rows: the overdraw, to a row");
-    assert_eq!(moved(600.), 600., "chat's overdraw");
+    for overdraw in [0., 160., 600.] {
+        for turns in [&[30.][..], &[250., 320.], &[2_000.], &[400., -150.]] {
+            assert_eq!(
+                moved(overdraw, turns),
+                turns.iter().sum::<f32>(),
+                "{turns:?} before one drawing, {overdraw}px of overdraw"
+            );
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn a_row_is_built_once_when_it_comes_in_sight_and_none_past_it(cx: &mut gpui_kit::TestAppContext) {
+    const SENT: std::ops::Range<u64> = 192..256;
+    let height_of = |row: u64| [20., 50., 80.][row as usize % 3];
+    let rows = || SENT.map(|row| fixed_row(row, height_of(row), 0x111111));
+    let (tree, mut native) = seated(cx, chat_list(192, rows().collect(), 600., 0, vec![]));
+    let in_sight = |native: &mut gpui_kit::VisualTestContext, older: usize| {
+        let top = scroll_top(&tree, native);
+        let mut below = LIST_HEIGHT + f32::from(top.offset_in_item);
+        let down = (top.item_ix..256 + older).take_while(|row| {
+            let is_shown = below > 0.;
+            below -= height_of((*row - older) as u64);
+            is_shown
+        });
+        down.collect::<Vec<_>>()
+    };
+    for up in [30., 130., 590., -240., 480.] {
+        let built = built_after(&tree, &mut native, |window, cx| wheel(up, window, cx));
+        assert_eq!(built, in_sight(&mut native, 0), "a turn of {up}px");
+    }
+
+    let before = in_sight(&mut native, 0);
+    let older = (1_000..1_030).map(|row| fixed_row(row, 50., 0x111111));
+    let mut landed = chat_list(212, older.chain(rows()).collect(), 600., 1, vec![]);
+    if let wire::Node::List {
+        item_count,
+        commands,
+        ..
+    } = &mut landed
+    {
+        *item_count = 306;
+        commands.push(wire::ListCommand::Splice {
+            start: 0,
+            end: 0,
+            count: 50,
+        });
+    }
+    let built = built_after(&tree, &mut native, |_, cx| {
+        tree.update(cx, |tree, cx| tree.replace(landed, &[], cx));
+    });
+    let after = in_sight(&mut native, 50);
+    assert_eq!(built, after, "older rows land above");
+    let stand: Vec<_> = before.iter().map(|row| row + 50).collect();
+    assert_eq!(after, stand, "those in sight stand");
+}
+
+#[gpui_kit::test]
+fn a_row_asked_for_by_its_place_is_shown_whole_though_nobody_measured_it(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let page = |shown: Option<usize>| {
+        let rows = (0..60).map(|row| fixed_row(row, [20., 50., 80.][row as usize % 3], 0x111111));
+        let mut node = variable_list_node(300, wire::ListAlignment::Top, 0, rows.collect());
+        if let wire::Node::List {
+            revision, commands, ..
+        } = &mut node
+        {
+            *revision = shown.map_or(0, |row| row as u64);
+            commands.extend(shown.map(wire::ListCommand::ScrollToRevealItem));
+        }
+        node
+    };
+    let (tree, mut native) = seated(cx, page(None));
+    let mut shows = |row: usize| {
+        sent(&tree, &mut native, page(Some(row)));
+        tree.read_with(&native, |tree, _| {
+            let list = tree.variable_lists.values().next().expect("the list");
+            let shown = list.state.bounds_for_item(row).expect("a row in sight");
+            (list.state.logical_scroll_top(), shown)
+        })
+    };
+    let (at_its_foot, shown) = shows(30);
+    assert_eq!(shown.bottom(), px(LIST_HEIGHT), "no further than its foot");
+    assert_eq!(shows(27).0, at_its_foot, "one in sight moves nothing");
+    let (at_its_head, shown) = shows(5);
+    assert_eq!((at_its_head.item_ix, shown.top()), (5, px(0.)));
+}
+
+#[gpui_kit::test]
+fn a_picture_near_the_rows_in_sight_is_read_before_they_are_scrolled_to(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    for (row, pictures_read) in [(246, 1), (220, 0)] {
+        let mut rows = keyed_rows(192..256, 100.);
+        let wire::Node::Container(view_wire::ContainerNode { children, .. }) = &mut rows[row - 192]
+        else {
+            panic!("a row is a container");
+        };
+        children.push(super::moving_pictures::picture());
+        cx.update(|cx| cx.set_global(Rasters::default()));
+        let (tree, mut native) = seated(cx, chat_list(192, rows, 600., 0, vec![]));
+        native.run_until_parked();
+        let held = native.update(|_, cx| ViewTree::rasters_for_test(cx).len());
+        assert_eq!(held, pictures_read, "row {row}, the six last are in sight");
+        let built = tree.update(&mut native, |tree, _| rows_lowered(tree));
+        assert!(!built.contains(&row), "and nobody built it");
+    }
+}
+
+#[gpui_kit::test]
+fn a_picture_near_the_rows_in_sight_is_read_again_only_as_its_row_changes(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let list = |pictured_row: f32, last_row: f32| {
+        let mut rows = keyed_rows(192..256, 100.);
+        rows[54] = keyed_rows(246..247, pictured_row).remove(0);
+        rows[63] = keyed_rows(255..256, last_row).remove(0);
+        let wire::Node::Container(view_wire::ContainerNode { children, .. }) = &mut rows[54] else {
+            panic!("a row is a container");
+        };
+        children.push(super::moving_pictures::picture());
+        chat_list(192, rows, 600., 0, vec![])
+    };
+    cx.update(|cx| cx.set_global(Rasters::default()));
+    let (tree, mut native) = seated(cx, list(100., 100.));
+    native.update(|_, cx| cx.set_global(Rasters::default()));
+    for (rows, read) in [((100., 90.), 0), ((90., 90.), 1), ((90., 100.), 1)] {
+        sent(&tree, &mut native, list(rows.0, rows.1));
+        native.run_until_parked();
+        let decodes = native.update(|_, cx| cx.global::<Rasters>().decodes());
+        assert_eq!(decodes, read, "{rows:?}, its memory let go of it");
+    }
 }
 
 fn page_list(rows: Vec<wire::Node>) -> wire::Node {
@@ -601,9 +764,7 @@ fn page_list(rows: Vec<wire::Node>) -> wire::Node {
 }
 
 #[gpui_kit::test]
-fn a_list_drawn_with_no_overdraw_reaches_its_last_row_under_the_wheel(
-    cx: &mut gpui_kit::TestAppContext,
-) {
+fn a_list_reaches_its_last_row_under_the_wheel(cx: &mut gpui_kit::TestAppContext) {
     let mut reached = |row_height: f32| {
         let (tree, mut native) = seated(cx, page_list(keyed_rows(0..10, row_height)));
         for _ in 0..6 {
@@ -652,13 +813,13 @@ fn rows_lowered(tree: &mut ViewTree) -> Vec<usize> {
 }
 
 #[gpui_kit::test]
-fn a_list_draws_first_what_is_in_sight_and_goes_past_it_in_the_next_frame(
+fn a_list_first_draws_what_is_in_sight_and_one_holding_every_row_then_measures_the_others(
     cx: &mut gpui_kit::TestAppContext,
 ) {
     let row_height = 70.;
     let talk = chat_list(192, keyed_rows(192..256, row_height), 600., 0, vec![]);
     let page = page_list(keyed_rows(0..64, row_height));
-    for (list, in_sight) in [(talk, 247..256), (page, 0..9)] {
+    for (list, in_sight, holds_every_row) in [(talk, 247..256, false), (page, 0..9, true)] {
         let empty = container_with_style("empty", div().size_full().style().clone(), []);
         let (tree, mut native) = seated(cx, empty);
         let frame = |window: &mut Window, cx: &mut App| {
@@ -676,10 +837,11 @@ fn a_list_draws_first_what_is_in_sight_and_goes_past_it_in_the_next_frame(
         });
         assert_eq!(first, in_sight.clone().collect::<Vec<_>>());
         let past = next.iter().filter(|row| !in_sight.contains(row)).count();
-        assert!(
-            past as f32 * row_height > LIST_HEIGHT - row_height,
-            "past those in sight: {next:?}"
-        );
+        let a_view = (LIST_HEIGHT / row_height) as usize;
+        match holds_every_row {
+            true => assert!(past >= a_view, "past those in sight: {next:?}"),
+            false => assert_eq!(past, 0, "past those in sight: {next:?}"),
+        }
     }
 }
 
@@ -1302,12 +1464,12 @@ fn after_the_bar_takes_a_list_over_rows_nobody_measured_the_wheel_moves_it_from_
             assert!(gone > 2. * ROW, "{case}: six turns went {gone}px");
         }
         let from = stands(&mut native);
-        wheel_frame(&mut native, &[-(end + from)]);
+        let is_long = |window: &mut Window, cx: &mut App| wheel(-(end + from), window, cx);
+        let built = built_after(&tree, &mut native, is_long);
         let to = stands(&mut native);
-        assert!(
-            (from + 1.0..from + LIST_HEIGHT).contains(&to),
-            "{alignment:?}: a turn as long as the list went from {from} to {to} of {end}"
-        );
+        assert_eq!(to, end, "{alignment:?}: a turn as long as the list");
+        let views = built.len() as f32 * ROW / LIST_HEIGHT;
+        assert!(views < 2.5, "it built {views} views of rows");
     }
 }
 
@@ -1461,7 +1623,10 @@ fn filed_where_it_stands(mut root: wire::Node) -> wire::Node {
 }
 
 fn inferred(rows: Vec<wire::Node>, cap: f32) -> wire::Node {
-    let list = inferred_list(rows, cap, "messages");
+    in_a_room(inferred_list(rows, cap, "messages"))
+}
+
+fn in_a_room(list: wire::Node) -> wire::Node {
     let composer = fixed_row(300, 30., 0x808080);
     let thread = div().w_full().flex().flex_col().style().clone();
     let thread = container_with_style("thread", thread, [list, composer]);
@@ -1516,6 +1681,33 @@ fn stands(
 fn a_list_sized_by_its_rows_stands_as_tall_as_its_one_row(cx: &mut gpui_kit::TestAppContext) {
     let (tree, mut native) = opened(inferred(short_rows(1), 400.), 200., cx);
     assert_eq!(stands(&tree, &mut native, "messages").1, px(20.));
+}
+
+#[gpui_kit::test]
+fn a_list_sized_by_its_rows_asks_for_those_near_and_not_for_all(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(gpui_kit::init);
+    let mut list = inferred_list(short_rows(24), 100., "messages");
+    if let wire::Node::List {
+        item_count,
+        overdraw,
+        ..
+    } = &mut list
+    {
+        (*item_count, *overdraw) = (2_000, 600.);
+    }
+    let window = size(px(400.), px(LIST_HEIGHT));
+    let (_, _, requests) = seated_asking(in_a_room(list), window, cx);
+    assert!(
+        !requests.is_empty(),
+        "some within the overdraw are not sent"
+    );
+    for asked in requests {
+        assert_eq!(asked.start, 24);
+        assert!(
+            asked.end <= 36,
+            "{asked:?} reaches past 700 px of rows of 20"
+        );
+    }
 }
 
 #[gpui_kit::test]

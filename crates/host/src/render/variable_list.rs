@@ -24,8 +24,10 @@ pub(super) struct VariableList {
     item_count: usize,
     revision: u64,
     zoom: Option<f32>,
-    requested: Option<std::ops::Range<usize>>,
-    request_scheduled: bool,
+    /// The rows near those in sight as the view was last asked for the ones it did not send.
+    asked_near: std::ops::Range<usize>,
+    /// The rows among them whose pictures were read, each as it is now.
+    pictured: HashSet<usize>,
     alignment: ListAlignment,
     reported: Option<wire::ListScroll>,
     settle_scheduled: bool,
@@ -193,7 +195,7 @@ impl ViewTree {
         let weak = cx.entity().downgrade();
         let render_key = key.clone();
         let standing = self.standing();
-        let request_route = *request_handler;
+        let near = self.readied(&key, *request_handler, cx);
         let native = gpui_kit::list(state.clone(), move |index, window, cx| {
             weak.update(cx, |this, cx| {
                 let list = this.variable_lists.get(&render_key);
@@ -212,11 +214,11 @@ impl ViewTree {
                     }
                     return element;
                 }
-                request_row(this, &render_key, index, request_route, cx);
                 div().w_full().h(unsent_row()).into_any_element()
             })
             .unwrap_or_else(|_| div().w_full().h(unsent_row()).into_any_element())
         })
+        .on_items_near(near)
         .with_sizing_behavior(ListSizingBehavior::Auto);
         let mut own = Arc::unwrap_or_clone(self.style(*style));
         let mut room = super::uniform::room(&mut own);
@@ -298,6 +300,51 @@ impl ViewTree {
         let target = state.scroll_target();
         super::uniform::beside_its_bar(room, drawn, &scope, &state, target, scroll_inset, under)
             .into_any_element()
+    }
+}
+
+impl ViewTree {
+    /// Has the rows near those in sight ready before they are scrolled to: it asks the view for
+    /// the ones it did not send, and has the pictures in the others read.
+    fn readied(
+        &self,
+        key: &AuthoredPath,
+        handler: u32,
+        cx: &Context<Self>,
+    ) -> impl FnMut(std::ops::Range<usize>, &mut Window, &mut App) + use<> {
+        let (weak, listed, key) = (cx.entity().downgrade(), self.listed(), key.clone());
+        move |near, window, cx| {
+            let _ = weak.update(cx, |this, cx| {
+                let Some(list) = this.variable_lists.get_mut(&key) else {
+                    return;
+                };
+                if list.asked_near == near {
+                    return;
+                }
+                list.asked_near = near.clone();
+                list.pictured.retain(|row| near.contains(row));
+                let is_unread = |row: &usize| !list.pictured.contains(row);
+                let unread = near.clone().filter(is_unread).collect::<Vec<_>>();
+                let tree = listed.tree(this);
+                let Some(node) = listed.in_it(&tree) else {
+                    return;
+                };
+                let is_unsent = |index: &usize| row(node, *index).is_none();
+                let unsent = near.clone().find(is_unsent);
+                if let Some((first, last)) = unsent.zip(near.clone().rfind(is_unsent)) {
+                    this.requests_rows(&key, first..last + 1, handler, cx);
+                }
+                for index in unread {
+                    let Some(row) = row(node, index) else {
+                        continue;
+                    };
+                    this.drawn_in(&listed, |this| this.reads_pictures(row, window, cx));
+                    if let Some(list) = this.variable_lists.get_mut(&key) {
+                        list.pictured.insert(index);
+                    }
+                }
+            });
+        }
     }
 }
 
@@ -453,6 +500,10 @@ impl ViewTree {
             }
             wire::Node::List { commands, .. } => {
                 let shifts = self.sync_list(node, given.to_list(path, commands));
+                if let Some(list) = self.variable_lists.get_mut(path) {
+                    let stand = list.pictured.iter().filter_map(|row| shifts.to(*row));
+                    list.pictured = stand.collect();
+                }
                 let was = was.filter(|was| matches!(was, wire::Node::List { .. }));
                 self.lays_out_again(node, changed_rows(was, node, &shifts, changed));
             }
@@ -491,7 +542,9 @@ impl ViewTree {
         if rows_changed {
             list.inferred = None;
         }
+        list.asked_near = 0..0;
         for index in changed {
+            list.pictured.remove(&index);
             list.state.remeasure_items(index..index + 1);
         }
         let holds_every_row = children.len() == list.item_count;
@@ -542,8 +595,8 @@ impl ViewTree {
                 item_count: *item_count,
                 revision: *revision,
                 zoom,
-                requested: None,
-                request_scheduled: false,
+                asked_near: 0..0,
+                pictured: HashSet::new(),
                 alignment: native_alignment,
                 reported: None,
                 settle_scheduled: false,
@@ -618,6 +671,31 @@ impl ViewTree {
             bottom: f32::from(row.bottom()),
         };
         self.reveal_around(key, 0, row, cx);
+    }
+
+    fn requests_rows(
+        &self,
+        key: &AuthoredPath,
+        rows: std::ops::Range<usize>,
+        handler: u32,
+        cx: &mut Context<Self>,
+    ) {
+        let traced = self.perf_key.filter(|_| self.send_trace);
+        if let Some((view, list)) = traced.zip(self.variable_lists.get(key)) {
+            ListTrace {
+                view,
+                path: key,
+                revision: list.revision,
+            }
+            .request(rows.clone());
+        }
+        cx.emit(wire::Event::ListRequest {
+            handler,
+            request: wire::ListRequest {
+                start: rows.start,
+                end: rows.end,
+            },
+        });
     }
 
     fn settle_list(&mut self, key: &AuthoredPath, handler: u32, cx: &mut Context<Self>) {
@@ -735,57 +813,6 @@ fn scroll(list: &mut VariableList, command: &wire::ListCommand) {
         | wire::ListCommand::Splice { .. }
         | wire::ListCommand::Remeasure { .. } => {}
     }
-}
-
-fn request_row(
-    tree: &mut ViewTree,
-    key: &AuthoredPath,
-    index: usize,
-    handler: u32,
-    cx: &mut Context<ViewTree>,
-) {
-    let Some(list) = tree.variable_lists.get_mut(key) else {
-        return;
-    };
-    let start = index.min(list.item_count);
-    let end = start.saturating_add(1).min(list.item_count);
-    list.requested = Some(match list.requested.take() {
-        Some(range) => range.start.min(start)..range.end.max(end),
-        None => start..end,
-    });
-    if list.request_scheduled {
-        return;
-    }
-    list.request_scheduled = true;
-    let weak = cx.entity().downgrade();
-    let key = key.clone();
-    cx.defer(move |cx| {
-        let _ = weak.update(cx, |this, cx| {
-            let trace_view = this.perf_key.filter(|_| this.send_trace);
-            let Some(list) = this.variable_lists.get_mut(&key) else {
-                return;
-            };
-            list.request_scheduled = false;
-            let Some(range) = list.requested.take() else {
-                return;
-            };
-            if let Some(view) = trace_view {
-                ListTrace {
-                    view,
-                    path: &key,
-                    revision: list.revision,
-                }
-                .request(range.clone());
-            }
-            cx.emit(wire::Event::ListRequest {
-                handler,
-                request: wire::ListRequest {
-                    start: range.start,
-                    end: range.end,
-                },
-            });
-        });
-    });
 }
 
 fn apply_commands(
