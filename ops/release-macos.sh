@@ -6,7 +6,7 @@ set -euo pipefail
 out=${1:?the folder the check keeps}
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 cd "$repo"
-tools=$("$repo/ops/cef-tools-macos.sh" "$repo/target/cef-tools")
+tools=$("$repo/ops/cef-tools-macos.sh" "${CARGO_TARGET_DIR:-$repo/target}/cef-tools")
 export PATH="${tools//$'\n'/:}:$PATH"
 source "$repo/ops/neutral-paths.sh"
 CARGO_PROFILE_DIST_DEBUG=line-tables-only CARGO_PROFILE_DIST_SPLIT_DEBUGINFO=packed \

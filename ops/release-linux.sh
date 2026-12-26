@@ -16,7 +16,7 @@ version=$(awk '/^\[workspace.package\]/{ package=1; next } /^\[/{ package=0 } pa
 source "$repo/ops/neutral-paths.sh"
 export CEF_PATH="${CARGO_TARGET_DIR:-$repo/target}/cef"
 "$repo/ops/cef-linux.sh" "$CEF_PATH"
-target-used cargo build --locked --profile dist -p ducktape-app --features web
+CARGO_PROFILE_DIST_LTO=thin target-used cargo build --locked --profile dist -p ducktape-app --features web
 dist="${CARGO_TARGET_DIR:-$repo/target}/dist"
 neutral_paths_check "$dist/ducktape-app"
 files=(ducktape-app libcef.so libvk_swiftshader.so libvulkan.so.1 vk_swiftshader_icd.json
