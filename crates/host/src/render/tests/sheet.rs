@@ -242,6 +242,7 @@ fn a_centred_sheet_under_touch_keeps_the_handle_band(cx: &mut gpui_kit::TestAppC
         "the band is over the rows"
     );
     crate::contract::testing::touch_first_for_test(false);
+    show(&tree, &mut native, false);
     show(&tree, &mut native, true);
     assert!(
         below_centre(&mut native).abs() < 1.,
@@ -273,6 +274,54 @@ fn fitted(rows: f32) -> wire::Node {
         Some(fill()),
         Some(fill()),
     )
+}
+
+/// Where the rows of a modal stand, from their top down.
+fn stands(
+    tree: &Entity<ViewTree>,
+    native: &mut gpui_kit::VisualTestContext,
+    rows: Option<f32>,
+) -> (f32, f32) {
+    let page = rows.map_or_else(|| page(false), fitted);
+    tree.update(native, |tree, cx| tree.replace(page, &[], cx));
+    native.update(crate::render::draw_frame);
+    native.update(|window, _| {
+        let bounds = window
+            .try_find(crate::render::view_id("rows"))
+            .map(|rows| rows.bounds())
+            .unwrap_or_default();
+        (f32::from(bounds.top()), f32::from(bounds.bottom()))
+    })
+}
+
+#[gpui_kit::test]
+fn a_modal_that_gets_shorter_keeps_its_top_and_what_is_over_the_change(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let (tree, mut native, _events, _subscription) = open(cx, 1000., 900.);
+    stands(&tree, &mut native, None);
+    let opened = stands(&tree, &mut native, Some(600.));
+    assert_eq!(opened, (150., 750.), "it opens in the middle");
+    let shorter = stands(&tree, &mut native, Some(100.));
+    assert_eq!(shorter, (150., 250.), "only its foot came up");
+    let taller = stands(&tree, &mut native, Some(400.));
+    assert_eq!(taller, (150., 550.), "and went down again");
+    let tallest = stands(&tree, &mut native, Some(800.));
+    assert_eq!(tallest, (50., 850.), "one its room no longer holds there");
+    stands(&tree, &mut native, None);
+    let again = stands(&tree, &mut native, Some(100.));
+    assert_eq!(again, (400., 500.), "opened anew, in the middle");
+}
+
+#[gpui_kit::test]
+fn a_modal_stands_whole_in_a_window_that_gets_shorter(cx: &mut gpui_kit::TestAppContext) {
+    let (tree, mut native, _events, _subscription) = open(cx, 1000., 900.);
+    stands(&tree, &mut native, None);
+    stands(&tree, &mut native, Some(800.));
+    stands(&tree, &mut native, Some(100.));
+    native.simulate_resize(size(px(1000.), px(400.)));
+    let whole = stands(&tree, &mut native, Some(100.));
+    assert_eq!(whole, (150., 250.), "its top would be over the edge");
 }
 
 #[gpui_kit::test]

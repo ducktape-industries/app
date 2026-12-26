@@ -183,6 +183,8 @@ pub(crate) struct Laid {
     pub(crate) text: String,
     pub(crate) order: Vec<u64>,
     pub(crate) places: Rc<RefCell<HashMap<u64, Bounds<Pixels>>>>,
+    /// Its rows are of more than one network.
+    pub(crate) names_networks: bool,
     at: HashMap<u64, usize>,
     rows: Rc<HashMap<u64, SpotRow>>,
     out: Out,
@@ -583,9 +585,13 @@ impl SpotlightView {
         };
         let mut order = tree.read(cx).spotlight_rows();
         order.retain(|row| fed.rows.contains_key(row));
+        let mut chains = (order.iter()).filter_map(|row| fed.rows.get(row)?.chain());
+        let first = chains.next();
+        let names_networks = chains.any(|chain| Some(chain) != first);
         self.laid = Some(Rc::new(Laid {
             text: fed.text.clone(),
             places: Rc::default(),
+            names_networks,
             at: order
                 .iter()
                 .enumerate()

@@ -4072,6 +4072,7 @@ dependencies = [
  "wasmparser 0.251.0",
  "wasmtime",
  "wat",
+ "words",
  "zeroize",
  "zip",
  "zstd",

@@ -1,11 +1,14 @@
 //! What Spotlight finds in what people wrote: the messages conversations' TextSearch and the pages
-//! pages' Search find for the typed text, a page of each, read as rows with the links that open them.
+//! pages' Search find for the typed text, a page of each, read as rows that begin at the first word
+//! found, with the links that open them.
 
 use super::{NetworkSeat, RpcClient, signed_query};
 use noded_client::wire::Layer;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 
-/// One message or page a search found: what it reads as, what it sits in, and its link.
+/// One message or page a search found: what it reads as, what it sits in and who wrote it, and its
+/// link.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Found {
     pub title: String,
@@ -54,19 +57,35 @@ pub fn text_search(
     }
 }
 
-/// The labels conversations gives the messages found, every one in one page.
-pub fn previews(rows: &[conversations::MsgRow]) -> conversations::Query {
-    let paths: Vec<Vec<String>> = rows.iter().map(preview_path).collect();
-    let limit = Some(paths.len() as u64);
-    conversations::Query::LinkPreviews(store::labels::LinkPreviews {
-        paths,
-        page: conversations::PageRequest { after: None, limit },
-    })
+/// Where a message was said and who said it: what conversations titles its preview by, the same for
+/// every message that shares both.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Origin {
+    root_key: String,
+    author: conversations::Principal,
 }
 
-fn preview_path(row: &conversations::MsgRow) -> Vec<String> {
-    let at = chat::address_of_root_key(&row.root_key);
-    conversations::link::path(&at, Some(row.seq))
+impl Origin {
+    fn of(row: &conversations::MsgRow) -> Self {
+        Self {
+            root_key: row.root_key.clone(),
+            author: row.author.clone(),
+        }
+    }
+}
+
+/// The preview of one message of each origin among `rows`, for its title alone.
+pub fn origins(rows: &[conversations::MsgRow]) -> BTreeMap<Origin, conversations::Query> {
+    let preview = |row: &conversations::MsgRow| {
+        let at = chat::address_of_root_key(&row.root_key);
+        conversations::Query::LinkPreview {
+            path: conversations::link::path(&at, Some(row.seq)),
+            lines: 0,
+        }
+    };
+    (rows.iter())
+        .map(|row| (Origin::of(row), preview(row)))
+        .collect()
 }
 
 /// The link chat's Copy link gives a message: a room's own tail, else its conversation's path.
@@ -79,23 +98,55 @@ pub fn message_link(chain: &str, root_key: &str, seq: u64) -> Option<String> {
     ducklink::mint(chain, chat::PROGRAM, &tail)
 }
 
-/// The messages found as rows: each titled by conversations' label, else its first line.
+/// Each mention `text` writes, as `<@21>`: where it stands and the account it calls.
+fn mentions(text: &str) -> Vec<(Range<usize>, u64)> {
+    const OPENS: &str = "<@";
+    const ENDS: char = '>';
+    let written = |(at, _): (usize, &str)| {
+        let (account, _) = text[at + OPENS.len()..].split_once(ENDS)?;
+        let end = at + OPENS.len() + account.len() + ENDS.len_utf8();
+        Some((at..end, account.parse().ok()?))
+    };
+    text.match_indices(OPENS).filter_map(written).collect()
+}
+
+/// The accounts that what `rows` say mentions.
+pub fn mentioned(rows: &[conversations::MsgRow]) -> BTreeSet<u64> {
+    (rows.iter())
+        .flat_map(|row| mentions(&row.text))
+        .map(|(_, account)| account)
+        .collect()
+}
+
+/// `text` with the accounts it mentions by their `names`.
+fn with_names(text: &str, names: &BTreeMap<u64, String>) -> String {
+    let mut read = String::with_capacity(text.len());
+    let mut from = 0;
+    for (at, account) in mentions(text) {
+        let numbered = || format!("account {account}");
+        let name = names.get(&account).cloned().unwrap_or_else(numbered);
+        read.push_str(&text[from..at.start]);
+        read.push('@');
+        read.push_str(&name);
+        from = at.end;
+    }
+    read.push_str(&text[from..]);
+    read
+}
+
+/// The messages found for `text` as rows, each beside what `origins` calls its own, with the
+/// accounts they mention by their `names`.
 pub fn messages_found(
     chain: &str,
+    text: &str,
     rows: &[conversations::MsgRow],
-    labels: Vec<store::labels::Labelled>,
+    origins: &BTreeMap<Origin, String>,
+    names: &BTreeMap<u64, String>,
 ) -> Vec<Found> {
-    let labels: BTreeMap<Vec<String>, String> = (labels.into_iter())
-        .filter_map(|(path, label)| Some((path, label?)))
-        .collect();
     let found = |row: &conversations::MsgRow| {
-        let title = labels
-            .get(&preview_path(row))
-            .cloned()
-            .unwrap_or_else(|| first_line(&row.text));
         Some(Found {
-            title,
-            meta: String::new(),
+            title: from_the_word_found(&with_names(&row.text, names), text),
+            meta: origins.get(&Origin::of(row)).cloned().unwrap_or_default(),
             link: message_link(chain, &row.root_key, row.seq)?,
         })
     };
@@ -111,14 +162,15 @@ pub fn page_search(place: pages::Place, text: &str, after: Option<Vec<u8>>) -> p
     }
 }
 
-/// A page found as a row: the block that holds the words under its page's title, or the page
-/// itself when its title holds them.
-pub fn page_found(chain: &str, hit: &pages::Hit) -> Option<Found> {
+/// A page found for `text` as a row: the block that holds the words beside its page's title, or the
+/// page itself when its title holds them.
+pub fn page_found(chain: &str, text: &str, hit: &pages::Hit) -> Option<Found> {
     let page = hit.page.id.to_string();
     let (title, meta, link) = match (&hit.block, hit.in_title) {
         (Some(block), false) => {
             let link = ducklink::mint(chain, pages::PROGRAM, &[&page, &block.id.to_string()]);
-            (first_line(&block.text), hit.title.clone(), link)
+            let title = from_the_word_found(&block.text, text);
+            (title, hit.title.clone(), link)
         }
         _ => {
             let link = ducklink::mint(chain, pages::PROGRAM, &[&page]);
@@ -132,12 +184,10 @@ pub fn page_found(chain: &str, hit: &pages::Hit) -> Option<Found> {
     })
 }
 
-fn first_line(text: &str) -> String {
-    text.lines()
-        .map(str::trim)
-        .find(|line| !line.is_empty())
-        .unwrap_or_default()
-        .to_owned()
+/// `body` from the first word of it that `text` found, as long as a line of a preview is.
+fn from_the_word_found(body: &str, text: &str) -> String {
+    let (line, _) = ::words::excerpt(body, &::words::search_terms(text));
+    program::preview::first_lines(&line, 1).concat()
 }
 
 async fn messages(
@@ -159,14 +209,29 @@ async fn messages(
             break rows;
         }
     };
-    if rows.is_empty() {
-        return Ok(Vec::new());
-    }
-    let labels = match asked_of(client, seat, conversations::PROGRAM, &previews(&rows)).await? {
-        conversations::Reply::LinkPreviews(labels) => labels.items,
-        _ => return Err(UNREAD.into()),
+    let asks = origins(&rows)
+        .into_iter()
+        .map(|(origin, asked)| async move {
+            match asked_of(client, seat, conversations::PROGRAM, &asked).await? {
+                conversations::Reply::LinkPreview(preview) => Ok((origin, preview)),
+                _ => Err(UNREAD.to_owned()),
+            }
+        });
+    let signer = seat.query_signer();
+    let signer = &*signer;
+    let ask = |ask| async move {
+        let answer = noded_client::identity::ask(client, seat.network(), ask, signer).await;
+        answer.ok()
     };
-    Ok(messages_found(chain, &rows, labels))
+    let mentioned = mentioned(&rows);
+    let (origins, names) = futures::join!(
+        futures::future::try_join_all(asks),
+        super::identity::names(&mentioned, ask),
+    );
+    let origins = (origins?.into_iter())
+        .filter_map(|(origin, preview)| Some((origin, preview?.title)))
+        .collect();
+    Ok(messages_found(chain, text, &rows, &origins, &names))
 }
 
 async fn pages(
@@ -194,7 +259,7 @@ async fn pages(
     });
     let mut found = Vec::new();
     for hits in futures::future::join_all(asks).await {
-        found.extend(hits?.iter().filter_map(|hit| page_found(chain, hit)));
+        found.extend(hits?.iter().filter_map(|hit| page_found(chain, text, hit)));
     }
     Ok(found)
 }
@@ -304,23 +369,28 @@ mod tests {
     }
 
     #[test]
-    fn every_message_found_asks_its_label_in_one_page() {
-        let rows = [
-            row(&chat::room("design").key(), 7, "a"),
-            row("ducktape-industries/task task 1408", 3, "b"),
-        ];
-        let conversations::Query::LinkPreviews(asked) = previews(&rows) else {
-            panic!("link previews");
+    fn where_messages_stand_is_asked_once_for_all_of_an_author_in_a_conversation() {
+        let design = chat::room("design").key();
+        let task = "ducktape-industries/task task 1408";
+        let by_another = conversations::MsgRow {
+            author: conversations::Principal::Account(18),
+            ..row(&design, 9, "c")
         };
-        assert_eq!(asked.page.limit, Some(2));
-        assert_eq!(
-            asked.paths[0],
-            ["@ducktape-industries", "chat", "room", "design", "7"]
-        );
-        assert_eq!(
-            asked.paths[1],
-            ["@ducktape-industries", "task", "task", "1408", "3"]
-        );
+        let rows = [
+            row(&design, 7, "a"),
+            row(&design, 8, "b"),
+            by_another,
+            row(task, 3, "d"),
+        ];
+        let asked = origins(&rows);
+        assert_eq!(asked.len(), 3);
+        let conversations::Query::LinkPreview { path, lines } = &asked[&Origin::of(&rows[3])]
+        else {
+            panic!("a link preview");
+        };
+        assert_eq!(path, &["@ducktape-industries", "task", "task", "1408", "3"]);
+        assert_eq!(*lines, 0);
+        assert!(origins(&[]).is_empty());
     }
 
     #[test]
@@ -341,20 +411,63 @@ mod tests {
     }
 
     #[test]
-    fn a_message_reads_as_its_label_else_its_first_line() {
+    fn a_message_reads_from_the_word_found_beside_where_it_was_said_and_by_whom() {
         let room = chat::room("design").key();
-        let rows = [row(&room, 7, "\n ship it\nnow"), row(&room, 8, "later")];
-        let labels = vec![
-            (preview_path(&rows[0]), None),
-            (
-                preview_path(&rows[1]),
-                Some("#design · orthory: later".to_owned()),
-            ),
+        let long = "Good morning all, before the call today:\nthe Launch list is ready";
+        let rows = [
+            row(&room, 7, long),
+            row(&chat::room("quiet").key(), 8, "launch"),
         ];
-        let found = messages_found(CHAIN, &rows, labels);
-        assert_eq!(found[0].title, "ship it");
-        assert_eq!(found[1].title, "#design · orthory: later");
-        assert_eq!(found[1].link, message_link(CHAIN, &room, 8).unwrap());
+        let origins = BTreeMap::from([(Origin::of(&rows[0]), "#design · orthory".to_owned())]);
+        let found = messages_found(CHAIN, "launch", &rows, &origins, &BTreeMap::new());
+        assert_eq!(found[0].title, "…Launch list is ready");
+        assert_eq!(found[0].meta, "#design · orthory");
+        assert_eq!(found[0].link, message_link(CHAIN, &room, 7).unwrap());
+        assert_eq!((&*found[1].title, &*found[1].meta), ("launch", ""));
+    }
+
+    #[test]
+    fn whom_a_message_mentions_is_read_by_name() {
+        let room = chat::room("design").key();
+        let quoted = "Quoted message from ada (duck://a/chat/design/3): <@21> ships the launch";
+        let rows = [
+            row(&room, 7, "Ask <@21> about a < b, <@all> and the launch"),
+            row(&room, 8, "Hold it: the launch waits for <@99>"),
+            row(&room, 9, quoted),
+        ];
+        assert_eq!(mentioned(&rows), BTreeSet::from([21, 99]));
+        let names = BTreeMap::from([(21, "tech".to_owned())]);
+        let titles = |text: &str| -> Vec<String> {
+            (messages_found(CHAIN, text, &rows, &BTreeMap::new(), &names).into_iter())
+                .map(|found| found.title)
+                .collect()
+        };
+        let asked = titles("ask");
+        assert_eq!(asked[0], "Ask @tech about a < b, <@all> and the launch");
+        assert_eq!(titles("launch")[1], "…launch waits for @account 99");
+        let ships = titles("ada");
+        let source = "…ada (duck://a/chat/design/3): @tech ships the launch";
+        assert_eq!(ships[2], source);
+    }
+
+    #[test]
+    fn a_voice_found_by_what_it_says_reads_as_that_and_not_as_its_file() {
+        let room = chat::room("design").key();
+        let voice = conversations::MsgRow {
+            blocks: vec![conversations::Block::paragraph("Voice message.ogg")],
+            ..row(&room, 7, "Can you hear the launch, <@21>?")
+        };
+        let names = BTreeMap::from([(21, "tech".to_owned())]);
+        let found = messages_found(CHAIN, "hear", &[voice], &BTreeMap::new(), &names);
+        assert_eq!(found[0].title, "…hear the launch, @tech?");
+    }
+
+    #[test]
+    fn a_long_message_is_read_as_far_as_a_line_goes() {
+        let room = chat::room("design").key();
+        let rows = [row(&room, 7, &"launch day ".repeat(2000))];
+        let found = messages_found(CHAIN, "launch", &rows, &BTreeMap::new(), &BTreeMap::new());
+        assert!(found[0].title.chars().count() < 1000);
     }
 
     #[test]
@@ -371,18 +484,18 @@ mod tests {
 
     #[test]
     fn a_page_found_by_a_block_opens_the_block_and_one_found_by_its_title_opens_the_page() {
-        let in_block = hit(42, "Plans", false, Some(block(7, "ship the\nsearch")));
+        let in_block = hit(42, "Plans", false, Some(block(7, "we ship\nthe search")));
         assert_eq!(
-            page_found(CHAIN, &in_block),
+            page_found(CHAIN, "search", &in_block),
             Some(Found {
-                title: "ship the".into(),
+                title: "…search".into(),
                 meta: "Plans".into(),
                 link: ducklink::mint(CHAIN, pages::PROGRAM, &["42", "7"]).unwrap(),
             })
         );
         let in_title = hit(42, "Search plans", true, None);
         assert_eq!(
-            page_found(CHAIN, &in_title),
+            page_found(CHAIN, "search", &in_title),
             Some(Found {
                 title: "Search plans".into(),
                 meta: String::new(),

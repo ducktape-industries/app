@@ -1,14 +1,19 @@
 //! The Sheet node: a panel over a scrim that covers its view's whole body, docked to the bottom
-//! and dragged between its detents under a body narrower than `docks_below`, a centred modal at a
-//! wider one. The view owns whether it is open: a drag down, a press on the handle or the scrim, and
-//! Escape only ask it. One that comes as another goes takes its place: it goes on from where that one
-//! was, and what is behind the two stays as dark as it is.
+//! and dragged between its detents under a body narrower than `docks_below`, a modal at a wider one,
+//! which opens in the middle and keeps its top there as what it holds changes. The view owns whether
+//! it is open: a drag down, a press on the handle or the scrim, and Escape only ask it. A docked one
+//! that comes as another goes takes its place: it goes on from where that one was, and what is behind
+//! the two stays as dark as it is.
 use super::sensors::Hand;
 use super::*;
 use crate::haptics::Pressed as _;
 use crate::motion::{self, Tween};
 use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{ClickEvent, GestureTuning, PanWay, TouchDragEvent, TouchPhase, TouchThrow};
+use gpui_kit::{
+    ClickEvent, GestureTuning, PanWay, Refineable as _, TouchDragEvent, TouchPhase, TouchThrow,
+};
+use std::cell::Cell;
+use std::rc::Rc;
 use view_wire::methods::Haptic;
 
 #[derive(Default)]
@@ -20,6 +25,84 @@ pub(super) struct SheetState {
     moving: Option<Moving>,
     drawn: Option<Stance>,
     moves: bool,
+    top: Top,
+}
+
+/// How far over the middle of its room a modal's top was drawn last.
+type Top = Rc<Cell<Option<Pixels>>>;
+
+/// How far over the middle of its room a modal `tall` high has its top: where it had it, while the
+/// room still holds it there, else where it stands in the middle.
+fn over_the_middle(had: Option<Pixels>, tall: Pixels, room: Pixels) -> Pixels {
+    let half = room / 2.;
+    let holds = |top: &Pixels| *top <= half && tall - *top <= half;
+    had.filter(holds).unwrap_or(tall / 2.)
+}
+
+/// The room a modal stands in, which draws it with its top where it was.
+struct Standing {
+    modal: AnyElement,
+    laid: Option<LayoutId>,
+    top: Top,
+}
+
+impl Element for Standing {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        let modal = self.modal.request_layout(window, cx);
+        self.laid = Some(modal);
+        let mut room = div().size_full().min_h_0().flex().flex_col();
+        room = room.items_center().justify_center();
+        let mut style = gpui_kit::Style::default();
+        style.refine(room.style());
+        (window.request_layout(style, [modal], cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        room: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let Some(modal) = self.laid.map(|modal| window.layout_bounds(modal)) else {
+            return;
+        };
+        let top = over_the_middle(self.top.get(), modal.size.height, room.size.height);
+        self.top.set(Some(top));
+        let moved = point(px(0.), room.center().y - top - modal.top());
+        window.with_element_offset(moved, |window| self.modal.prepaint(window, cx));
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.modal.paint(window, cx);
+    }
 }
 
 /// How much of a sheet is up from the body's bottom, and how opaque it is.
@@ -775,21 +858,25 @@ impl ViewTree {
                     cx.emit(wire::Event::Message(message))
                 }))
             });
-        let mut layer = div()
+        let layer = div()
             .id(native_id(id))
             .absolute()
             .inset_0()
             .flex()
             .flex_col()
             .child(scrim)
-            .children(on_the_scrim)
-            .child(panel)
-            .children(under_the_home_bar)
-            .children(own);
-        layer = match compact {
-            true => layer.justify_end(),
-            false => layer.justify_center().items_center().p(px(16.)),
+            .children(on_the_scrim);
+        let layer = match compact {
+            true => layer.justify_end().child(panel),
+            false => {
+                let state = self.sheets.get(&path);
+                let top = state.map(|state| state.top.clone()).unwrap_or_default();
+                let modal = panel.into_any_element();
+                let laid = None;
+                layer.p(px(16.)).child(Standing { modal, laid, top })
+            }
         };
+        let mut layer = layer.children(under_the_home_bar).children(own);
         super::screen::go_on_under(layer.style(), home_bar, window.rem_size());
         let layer = match leaving {
             Some(_) => crate::a11y::leaving(layer).into_any_element(),

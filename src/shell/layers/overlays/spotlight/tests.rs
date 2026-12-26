@@ -1,5 +1,5 @@
-//! What Enter runs in Search, over the app's own view.
-use super::{Enter, OverlayLayer, ROW, shows};
+//! What Enter runs in Search and what a row shows, over the app's own view.
+use super::{Enter, META_SHOWS, OverlayLayer, ROW, shows};
 use crate::shell::entities::{Entities, Overlay, SessionState, Spot};
 use crate::shell::layers::WindowRoot;
 use crate::shell::layers::tests::{open_now, show};
@@ -100,8 +100,13 @@ impl Typing {
             meta: String::new(),
             link: link(said),
         };
+        self.finds(text, found.iter().map(message).collect());
+    }
+
+    /// The network answers `text` with `messages`.
+    fn finds(&mut self, text: &str, messages: Vec<Body>) {
         let bodies = Bodies {
-            messages: Ok(found.iter().map(message).collect()),
+            messages: Ok(messages),
             pages: Ok(Vec::new()),
         };
         let spotlight = (self.layer).read_with(&self.native, |layer, _| layer.spotlight.clone());
@@ -248,6 +253,29 @@ fn the_picked_row_stays_picked_as_more_is_found(cx: &mut TestAppContext) {
         (Some(2), before),
         "it stands above the picked row"
     );
+}
+
+#[gpui_kit::test]
+fn where_a_message_was_said_shows_beside_words_longer_than_the_row(cx: &mut TestAppContext) {
+    const TEXT: &str = "launchlist";
+    let mut typing = Typing::open(cx);
+    let mut shown = |title: String| {
+        typing.types(TEXT);
+        let message = Body {
+            title,
+            meta: "#design \u{b7} Mina".into(),
+            link: link("7"),
+        };
+        typing.finds(TEXT, vec![message]);
+        let row = typing.native.debug_bounds("spotlight-row").expect("a row");
+        let meta = typing.native.debug_bounds("spotlight-meta").expect("where");
+        (row, meta)
+    };
+    let (row, meta) = shown(format!("{TEXT} {}", "goes out today ".repeat(30)));
+    assert_eq!(meta.size.width, px(META_SHOWS));
+    assert!(meta.right() < row.right());
+    let (_, beside) = shown(TEXT.to_owned());
+    assert!(beside.left() < meta.left(), "it follows a short one");
 }
 
 #[gpui_kit::test]

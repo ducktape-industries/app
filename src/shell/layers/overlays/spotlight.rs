@@ -34,6 +34,8 @@ const WIDE: f32 = 600.;
 const LIST_TALL: f32 = 380.;
 /// The least of a row's width that shows what it is.
 const ROW_SHOWS: f32 = 160.;
+/// The room what a row sits in keeps beside a title as long as the row.
+const META_SHOWS: f32 = 160.;
 
 fn a_row_shows_over_the_footer(card_tall: f32) -> bool {
     card_tall >= 2. * CARD_EDGE + FIELD + 2. * LIST_EDGE + 2. * ROW
@@ -44,6 +46,13 @@ fn a_row_shows_over_the_footer(card_tall: f32) -> bool {
 pub(super) struct Enter {
     text: String,
     another: bool,
+}
+
+/// What the rows of one list are drawn by.
+struct Rows<'a> {
+    chords: &'a [(Words, String)],
+    /// They are of more than one network, so each says which it is of.
+    names_networks: bool,
 }
 
 /// One row: what a screen reader is told of it, and what is seen and pressed.
@@ -363,8 +372,11 @@ impl OverlayLayer {
         let ink = Ink::of(ducktape_host::theme::chosen(cx), self.dark(cx));
         let t = Tongue::of(cx);
         if let Some(SpotlightList::Filling(row)) = listed {
-            let Line { said, seen } =
-                self.line(0, *row, true, &crate::shell::chords(t, cx), window, cx);
+            let rows = Rows {
+                chords: &crate::shell::chords(t, cx),
+                names_networks: false,
+            };
+            let Line { said, seen } = self.line(0, *row, true, &rows, window, cx);
             return div().relative().child(said).child(seen).into_any_element();
         }
         let view = self.spotlight_view.read(cx);
@@ -427,7 +439,11 @@ impl OverlayLayer {
             let nth = laid.at(number)?;
             let picked = laid.picked(layer.spotlight.read(cx).get().pick) == Some(number);
             let row = laid.row(number)?.clone();
-            let Line { said, seen } = layer.line(nth, row, picked, &chords, window, cx);
+            let rows = Rows {
+                chords: &chords,
+                names_networks: laid.names_networks,
+            };
+            let Line { said, seen } = layer.line(nth, row, picked, &rows, window, cx);
             let note = noting(&laid, number, layer.spotlight_rows.clone());
             Some(DrawnRow {
                 said: said.child(note).into_any_element(),
@@ -516,7 +532,7 @@ impl OverlayLayer {
         nth: usize,
         row: SpotRow,
         picked: bool,
-        chords: &[(Words, String)],
+        rows: &Rows<'_>,
         window: &Window,
         cx: &App,
     ) -> Line {
@@ -529,18 +545,20 @@ impl OverlayLayer {
         let carried = address(&ran, &self.app.session.read(cx).get().chain);
         let name = row.title.to_string();
         let held = row.held;
-        let chord = (chords.iter())
+        let chord = (rows.chords.iter())
             .find(|(name, _)| *name == row.title)
             .map(|(_, chord)| chord.clone());
         let icon = lead(&row.spot);
+        let named = (row.network.as_ref())
+            .filter(|_| rows.names_networks)
+            .map(|network| Words::as_is(network.label.clone()));
+        let has_meta = !narrow & !row.meta.is_empty();
         let held_open = t.says("Open window", "열린 창");
         let about = [
             Some(row.kind.of(t).clone()),
             Some(row.meta.clone()),
             held.then(|| held_open.clone()),
-            row.network
-                .as_ref()
-                .map(|network| Words::as_is(network.label.clone())),
+            named.clone(),
             (row.network.as_ref())
                 .filter(|network| !network.connected)
                 .map(|_| t.says("not connected", "연결되지 않음")),
@@ -563,6 +581,7 @@ impl OverlayLayer {
             .on_a11y_action(AccessibleAction::Click, move |_, _, cx| pressed(cx));
         let line = sans(400, design::type_scale::BODY as f32)
             .id(("spotlight/seen", nth))
+            .debug_selector(|| "spotlight-row".into())
             .flex()
             .items_center()
             .flex_shrink_0()
@@ -598,11 +617,12 @@ impl OverlayLayer {
             )
             .child(
                 sans(400, design::type_scale::SECONDARY as f32)
+                    .debug_selector(|| "spotlight-meta".into())
                     .flex_1()
                     .min_w_0()
                     .truncate()
                     .text_color(ink.muted)
-                    .when(!narrow, |meta| meta.child(row.meta)),
+                    .when(has_meta, |meta| meta.min_w(px(META_SHOWS)).child(row.meta)),
             )
             .when(held, |line| {
                 line.child(
@@ -618,9 +638,7 @@ impl OverlayLayer {
             .when_some(chord.filter(|_| !narrow), |line, chord| {
                 line.child(keycap(&ink, chord))
             })
-            .when_some(row.network, |line, network| {
-                line.child(chip(&ink, Words::as_is(network.label)))
-            })
+            .children(named.map(|network| chip(&ink, network)))
             .when(!narrow, |line| {
                 line.child(
                     sans(400, design::type_scale::CAPTION as f32)

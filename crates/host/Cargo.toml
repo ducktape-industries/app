@@ -144,6 +144,7 @@ conversations.workspace = true
 quickchat.workspace = true
 pages.workspace = true
 store.workspace = true
+words.workspace = true
 attribution.workspace = true
 crosspond-contract.workspace = true
 sessions-contract.workspace = true

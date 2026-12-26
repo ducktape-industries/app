@@ -264,31 +264,8 @@ pub(super) async fn names<'a>(
         .flat_map(consent::Read::accounts)
         .chain(own)
         .collect();
-    let paths: Vec<Vec<String>> = (accounts.iter())
-        .map(|account| vec![account.to_string()])
-        .collect();
-    let limit = paths.len() as u64;
-    let mut names = consent::Names::default();
-    let mut next = None;
-    while names.0.len() < accounts.len() {
-        let ask = identity::Query::LinkPreviews(store::labels::LinkPreviews {
-            paths: paths.clone(),
-            page: store::PageRequest::resume(next, limit),
-        });
-        let Some(identity::Reply::LinkPreviews(page)) = asked(node, identity, &ask).await else {
-            break;
-        };
-        let named = page.items.into_iter().filter_map(|(path, name)| {
-            let account = path.first()?.parse().ok()?;
-            Some((account, name?))
-        });
-        names.0.extend(named);
-        next = page.next;
-        if next.is_none() {
-            break;
-        }
-    }
-    names
+    let ask = |ask| async move { asked(node, identity, &ask).await };
+    consent::Names(backend::identity::names(&accounts, ask).await)
 }
 
 async fn held_keys(node: &Node, target: &str, account: u64) -> Vec<identity::Key> {

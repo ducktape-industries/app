@@ -7,6 +7,7 @@ use crate::backend::{RecentRow, SpotlightRecent};
 use crate::shell::layers::WindowRoot;
 use crate::shell::layers::tests::{native, open_now, show};
 use crate::shell::panes_tests::{console, draw, settle};
+use crate::shell::screens_tests::told::{told, word};
 use ducktape_host::locale::{Phrase, Words};
 use gpui_kit::{TestAppContext, VisualTestContext};
 
@@ -151,7 +152,7 @@ fn row(chain: &str) -> SpotRow {
     }
 }
 
-fn numbered(rows: Vec<SpotRow>, desk: &Desk) -> Vec<SpotlightRow> {
+fn found(rows: Vec<SpotRow>) -> Found {
     let section = Section { title: None, rows };
     let source = Source {
         in_front: false,
@@ -160,10 +161,14 @@ fn numbered(rows: Vec<SpotRow>, desk: &Desk) -> Vec<SpotlightRow> {
         missed: false,
         sections: vec![section],
     };
-    let found = Found {
+    Found {
         text: "chat".into(),
         sources: vec![source],
-    };
+    }
+}
+
+fn numbered(rows: Vec<SpotRow>, desk: &Desk) -> Vec<SpotlightRow> {
+    let found = found(rows);
     desk.view.read_with(&desk.native, |view, cx| {
         let fed = view.numbered(&found, cx);
         fed.found.sources[0].sections[0].rows.clone()
@@ -203,6 +208,25 @@ fn a_row_says_how_often_and_how_lately_it_ran_on_its_own_network(cx: &mut TestAp
     let rows = numbered(vec![row("a"), row("b")], &desk);
     let used: Vec<_> = rows.iter().map(|row| (row.used, row.last_used)).collect();
     assert_eq!(used, [(3, Some(0)), (0, None)]);
+}
+
+#[gpui_kit::test]
+fn a_row_says_its_network_only_beside_a_row_of_another(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    desk.open();
+    let mut said = |rows: Vec<SpotRow>| -> Vec<String> {
+        let found = Rc::new(found(rows));
+        (desk.view).update(&mut desk.native, |view, cx| view.feed(&found, cx));
+        settle(&mut desk.native);
+        let nodes = told(&mut desk.native);
+        let rows = (nodes.iter()).filter(|node| word(node, "role") == "ListBoxOption");
+        rows.map(|row| word(row, "description").to_owned())
+            .collect()
+    };
+    assert_eq!(said(vec![row("a"), row("a")]), ["Program", "Program"]);
+    let both = said(vec![row("a"), row("b")]);
+    assert_eq!(both, ["Program, A", "Program, B"]);
+    assert_eq!(said(vec![row("b")]), ["Program"]);
 }
 
 #[gpui_kit::test]
