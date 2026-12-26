@@ -876,10 +876,28 @@ impl View {
     /// Whether there is something for it to do that waits for nobody to see it: what a person did here, an answer to
     /// what it asked, or a frame it has not ended. Its news, and an animation, wait until it is seen.
     pub fn has_work_unseen(&self) -> bool {
-        let has_heard_an_answer =
-            self.pending.iter().any(kernel::is_an_answer) || self.replies.holds_an_answer();
-        let is_due = self.frame.busy || self.has_input_to_answer() || has_heard_an_answer;
+        let is_due = self.frame.busy || self.has_input_to_answer() || self.has_an_answer_to_hear();
         is_due && self.may_have_been_asked()
+    }
+
+    fn has_an_answer_to_hear(&self) -> bool {
+        self.pending.iter().any(kernel::is_an_answer) || self.replies.holds_an_answer()
+    }
+
+    /// The requests it waits for before it goes on.
+    pub fn awaits(&self) -> std::collections::BTreeSet<u64> {
+        kernel::awaited(&self.tasks).collect()
+    }
+
+    /// Whether it still reads the place it was handed: it waits for more than it did before
+    /// (`asked_before`), or has an answer to hear or a frame it has not ended, which it may ask on from.
+    /// One that hears no places was handed none.
+    pub fn reads_where_it_goes(&self, asked_before: &std::collections::BTreeSet<u64>) -> bool {
+        let hears_places = [super::Topic::Route, super::Topic::Return]
+            .into_iter()
+            .any(|topic| self.subscribers.first(topic).is_some());
+        let waits_for_more = !self.awaits().is_subset(asked_before);
+        hears_places && (waits_for_more || self.has_an_answer_to_hear() || self.frame.busy)
     }
 
     /// Whether what it was asked to do is still under way: it has work to do now, or waits for an answer to go on from.

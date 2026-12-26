@@ -11,7 +11,12 @@ fn page(key: &str, depth: u32) -> wire::Node {
 }
 
 fn page_of(key: &str, depth: u32, children: Vec<wire::Node>) -> wire::Node {
-    let page = wire::Node::Container(view_wire::ContainerNode {
+    let page = page_alone(key, depth, children);
+    sized("view", page, Some(fill()), Some(fill()))
+}
+
+fn page_alone(key: &str, depth: u32, children: Vec<wire::Node>) -> wire::Node {
+    wire::Node::Container(view_wire::ContainerNode {
         id: Some(named_id(key)),
         style: crate::render::test_style(sized_style(Some(fill()), Some(fill()))),
         interactivity: Some(Box::new(wire::Interactivity {
@@ -19,8 +24,7 @@ fn page_of(key: &str, depth: u32, children: Vec<wire::Node>) -> wire::Node {
             ..Default::default()
         })),
         children,
-    });
-    sized("view", page, Some(fill()), Some(fill()))
+    })
 }
 
 fn rows(key: &str) -> wire::Node {
@@ -372,6 +376,45 @@ fn the_pages_fade_for_as_long_as_the_slowest_name_between_them_flies(
             assert!(!moving(&tree, &native), "{page} is still coming");
         }
     }
+    crate::contract::testing::touch_first_for_test(false);
+}
+
+#[gpui_kit::test]
+fn a_page_slides_over_one_its_view_keeps_out_of_sight_and_no_name_goes_there(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    crate::contract::testing::touch_first_for_test(true);
+    let room = || page_alone("room", 0, vec![named_at("face", FLIES, "face", 60., 40.)]);
+    let view = |children| container_with_style("view", div().size_full().style().clone(), children);
+    let shown = || view(vec![room()]);
+    let covered = || {
+        let kept = wire::Node::Container(view_wire::ContainerNode {
+            id: None,
+            style: crate::render::test_style(div().hidden().style().clone()),
+            interactivity: None,
+            children: vec![room()],
+        });
+        view(vec![page_alone("details", 1, Vec::new()), kept])
+    };
+    let slides = |tree: &Entity<ViewTree>, native: &mut gpui_kit::VisualTestContext| {
+        plays(tree, native, 3);
+        let details = left(native, "details");
+        assert!(
+            0. < details && details < WIDTH,
+            "it does not slide: {details}"
+        );
+        assert_eq!(left(native, "face"), left(native, "room"));
+        let top = f32::from(bounds(native, "face").top());
+        near(top, 60., "the name stands where it stood");
+    };
+    let (tree, mut native) = open(cx, shown());
+    show(&tree, &mut native, covered());
+    slides(&tree, &mut native);
+    later(&tree, &mut native, crate::motion::idiom().push.duration);
+    assert!(!moving(&tree, &native));
+
+    show(&tree, &mut native, shown());
+    slides(&tree, &mut native);
     crate::contract::testing::touch_first_for_test(false);
 }
 

@@ -962,7 +962,12 @@ pub(in crate::runtime) fn any_unanswered(tasks: &[(u64, NodeTask)]) -> bool {
 /// much is said on the way there (`op.put`), and what a watch stands at or its turn, which the first word says. A feed of
 /// news alone owes it none.
 pub(in crate::runtime) fn any_awaited(tasks: &[(u64, NodeTask)]) -> bool {
-    (tasks.iter()).any(|(_, task)| {
+    awaited(tasks).next().is_some()
+}
+
+/// The requests [`any_awaited`] is of.
+pub(in crate::runtime) fn awaited(tasks: &[(u64, NodeTask)]) -> impl Iterator<Item = u64> {
+    let waits_for_it = |task: &NodeTask| {
         let is_awaited = match task.follows {
             None | Some(Follow::Write) => !task.claim.is_answered(),
             Some(Follow::Watch(_) | Follow::Turn) => !task.claim.has_said(),
@@ -970,7 +975,8 @@ pub(in crate::runtime) fn any_awaited(tasks: &[(u64, NodeTask)]) -> bool {
             Some(Follow::Session(_) | Follow::Host) => false,
         };
         is_awaited && !task.task.is_finished()
-    })
+    };
+    (tasks.iter()).filter_map(move |(id, task)| waits_for_it(task).then_some(*id))
 }
 
 /// A subscription, as a reconnect opens it again.

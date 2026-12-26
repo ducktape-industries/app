@@ -2036,6 +2036,8 @@ mod report;
 mod standin;
 #[cfg(feature = "ui")]
 mod visits;
+#[cfg(feature = "ui")]
+mod way;
 
 #[cfg(feature = "ui")]
 pub use entity::{Backgrounded, MayEnd, Placed, Seat, Settled, serve_starts};
@@ -2043,6 +2045,8 @@ pub use entity::{Backgrounded, MayEnd, Placed, Seat, Settled, serve_starts};
 pub use frames::{Framed, MOST_NESTED, Opener};
 #[cfg(feature = "ui")]
 pub(crate) use standin::Standin;
+#[cfg(feature = "ui")]
+pub use way::Until;
 
 /// What a Back the shell took came to at the seat in front
 /// ([`Seat::back`]).

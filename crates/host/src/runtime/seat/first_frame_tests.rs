@@ -301,7 +301,7 @@ fn a_view_sent_to_another_place_shows_nothing_of_the_one_it_left(cx: &mut TestAp
     seat.update(&mut native, |seat, cx| {
         let place = "room/one".to_owned();
         crate::runtime::route_to(&network, PROGRAM, seat.instance(), place);
-        seat.goes_elsewhere(cx);
+        seat.goes_elsewhere(Until::ItHeardWhere, cx);
         assert!(seat.standin().is_some_and(|standin| standin.loading));
     });
     assert!(!native.read(hears_back), "the place it left hears no Back");

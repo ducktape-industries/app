@@ -690,6 +690,7 @@ impl Away {
 }
 
 /// The names two pages both hold, and how long the slowest of them takes from the one to the other.
+/// A view may keep the page it covers in its frame, out of sight: a name goes only to the page shown.
 #[derive(Default)]
 pub(super) struct Flight {
     pub(super) names: HashSet<String>,
@@ -697,16 +698,18 @@ pub(super) struct Flight {
 }
 
 impl Flight {
-    pub(super) fn between(was: &wire::Node, now: &wire::Node) -> Self {
+    /// From the page `was` to the one at `page` in the frame `now`.
+    pub(super) fn between(was: &wire::Node, now: &wire::Node, page: &AuthoredPath) -> Self {
         let was = Names::of(was);
         if was.met.is_empty() {
             return Self::default();
         }
         let now_at = Names::of(now);
         let names = was.met.keys().filter(|name| was.path(name).is_some());
-        let names = names.filter(|name| now_at.path(name).is_some()).cloned();
+        let is_shown = |at: &AuthoredPath| at.starts_with(page);
+        let names = names.filter(|name| now_at.path(name).is_some_and(is_shown));
         let mut flight = Self {
-            names: names.collect(),
+            names: names.cloned().collect(),
             lasts: Duration::ZERO,
         };
         super::walk_authored_paths(now, None, &mut Vec::new(), &mut |node, _| {

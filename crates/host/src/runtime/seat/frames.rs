@@ -2,7 +2,7 @@
 //! its box first shows, running the view its link opens, handed its `given`, its asks carried to `on_ask` and its
 //! stop to `on_stopped` once; undrawn on its way to another place, hidden out of sight, closed with its node and let go
 //! once nothing asked of its view is under way.
-use super::{Seat, Settled};
+use super::{Seat, Settled, Until};
 use crate::runtime::{AuthoredPath, Intent, Network, Props, Turn};
 use crate::session::TextSize;
 use futures::future::LocalBoxFuture;
@@ -227,7 +227,8 @@ impl Frames {
                 let network = &parent.network;
                 crate::runtime::route_to(network, program, frame.instance, route.clone());
                 if leaves(&frame.link, &wanted.link) {
-                    (frame.seat).update(cx, |seat, cx| seat.goes_elsewhere(cx));
+                    (frame.seat)
+                        .update(cx, |seat, cx| seat.goes_elsewhere(Until::ItHeardWhere, cx));
                 }
                 frame.link = wanted.link.clone();
                 frame.reframe(&wanted, cx);

@@ -77,7 +77,7 @@ pub(crate) use seat::Standin;
 pub use seat::{Back, Failure};
 #[cfg(feature = "ui")]
 pub use seat::{
-    Backgrounded, Framed, MOST_NESTED, MayEnd, Opener, Placed, Seat, Settled, serve_starts,
+    Backgrounded, Framed, MOST_NESTED, MayEnd, Opener, Placed, Seat, Settled, Until, serve_starts,
 };
 
 pub(crate) use owners::owners as memory_owners;

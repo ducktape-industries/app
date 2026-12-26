@@ -173,9 +173,10 @@ impl ViewTree {
             self.motions.starts_anew();
         }
         let still = led || is_put_in_place || motion::reduced(cx);
+        let (page, _) = self.page.clone()?;
         let flight = match still {
             true => Flight::default(),
-            false => Flight::between(tree.held.root(), self.tree.root()),
+            false => Flight::between(tree.held.root(), self.tree.root(), &page),
         };
         let carries = Rc::new(flight.names);
         let gone_on = Rc::downgrade(&carries);
@@ -213,7 +214,6 @@ impl ViewTree {
             slide,
             carries,
         });
-        let (page, _) = self.page.clone()?;
         Some(Turned {
             page,
             slid_off: from,

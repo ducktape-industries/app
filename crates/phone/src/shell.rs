@@ -69,7 +69,7 @@ use ducktape_host::locale::{Both, Phrase, Tongue, Words, phrase};
 use ducktape_host::motion::{self, Shown, Slide, Tween};
 use ducktape_host::render::{Landing, MarkStands, OpeningMark, RowEnds, Uncovers, ViewTree};
 use ducktape_host::runtime::notify::{self, Entry, Opened as Banner, Permission};
-use ducktape_host::runtime::{self, Back, ItemAsked, Placed, Ships, consent, create};
+use ducktape_host::runtime::{self, Back, ItemAsked, Placed, Ships, Until, consent, create};
 use ducktape_host::session::{
     AccountEvent, AccountState, Derived, Elsewhere, KnownNetwork, Opening, Place, Seats,
     SeatsEvent, Session, SessionEvent, Shared, slot_feed,
@@ -1229,11 +1229,12 @@ impl Root {
 
     /// The seat on the screen now was sent to another place as the person came to it from `from`.
     /// Coming from another screen, that screen's slide is the one movement, and the seat shows
-    /// nothing of the place it left. On its own screen its view moves by itself.
+    /// nothing of the place it left until it stands at the other. On its own screen its view moves
+    /// by itself.
     fn sent_elsewhere(&self, from: Page, cx: &mut Context<Self>) {
         let comes_from_another_screen = from != self.page(cx);
         if let Some(seat) = (self.seat_on_screen(cx)).filter(|_| comes_from_another_screen) {
-            seat.update(cx, |seat, cx| seat.goes_elsewhere(cx));
+            seat.update(cx, |seat, cx| seat.goes_elsewhere(Until::ItStandsThere, cx));
         }
     }
 

@@ -38,6 +38,7 @@ use super::super::faces::Face;
 use super::super::left::Close;
 use super::notice::Notice;
 use super::standin::Standin;
+use super::way::{Until, Way};
 use super::*;
 use futures::FutureExt as _;
 use futures::future::LocalBoxFuture;
@@ -239,8 +240,8 @@ pub struct Seat {
     _tree_revealed: Option<Subscription>,
     /// A tick the tree has not drawn yet: turns wait for that draw.
     holding: bool,
-    /// It was opened at a place, or its embedder sent it to another, and its view has not drawn that yet.
-    on_its_way: bool,
+    /// It was opened at a place, or whoever draws it sent it to another, and its view has not drawn that yet.
+    on_its_way: Option<Way>,
     /// The title and the place its view said of itself on the way.
     said_on_its_way: Vec<Intent>,
     keys_wait: super::keys_wait::KeysWait,
@@ -397,7 +398,7 @@ impl Seat {
             _tree_framed: None,
             _tree_revealed: None,
             holding: false,
-            on_its_way: false,
+            on_its_way: None,
             said_on_its_way: Vec::new(),
             keys_wait: Default::default(),
             owed: false,
@@ -508,7 +509,7 @@ impl Seat {
 
     /// What a frame draws of this seat: nothing of the place it left, while it is on its way to another.
     pub(crate) fn tree_in_its_frame(&self) -> Option<Entity<crate::render::ViewTree>> {
-        self.tree().filter(|_| !self.on_its_way)
+        self.tree().filter(|_| self.on_its_way.is_none())
     }
 
     /// The load a frame of this seat says: none once there is a view to draw, and none where the
@@ -520,9 +521,18 @@ impl Seat {
     }
 
     /// Whoever draws this seat has just sent it to another place, away from the one it shows: nothing
-    /// of that one is drawn from now on, and the new one is put in place as its view has gone there.
-    pub fn goes_elsewhere(&mut self, cx: &mut Context<Self>) {
-        self.on_its_way = true;
+    /// of that one is drawn from now on, and the new one is put in place once its view got there, as
+    /// `until` says.
+    pub fn goes_elsewhere(&mut self, until: Until, cx: &mut Context<Self>) {
+        let goes_there_already = (self.on_its_way.as_ref()).is_some_and(|way| way.is_until(until));
+        if !goes_there_already {
+            let locked = lock(&self.mounted);
+            let view = match &locked.slot {
+                Slot::Ready(view) => Some(&**view),
+                _ => None,
+            };
+            self.on_its_way = Some(Way::to_go(until, view));
+        }
         self.let_go_of_the_draw();
         if let Some(tree) = &self.tree {
             tree.update(cx, |tree, _| tree.goes_out_of_sight());
@@ -870,7 +880,7 @@ impl Seat {
         let kind = std::mem::discriminant::<Intent>;
         let mut said = std::mem::take(&mut self.said_on_its_way);
         said.retain(|held| !intents.iter().any(|now| kind(now) == kind(held)));
-        if !self.on_its_way {
+        if self.on_its_way.is_none() {
             said.extend(intents);
             return said;
         }
@@ -1303,7 +1313,7 @@ impl Seat {
     /// not on its way elsewhere.
     fn back_handler(&self, view: &View) -> Option<u32> {
         let is_drawn = view.fault.is_none() && self.generation == view.seated_generation();
-        let heard = is_drawn && !self.on_its_way;
+        let heard = is_drawn && self.on_its_way.is_none();
         view.root()
             .and_then(wire::Node::interactivity)
             .and_then(|interactivity| interactivity.on_back)
@@ -2137,7 +2147,17 @@ impl Seat {
             .map(|body| crate::render::zoom::body_in_window_pixels(body, zoom));
         let first_tree = ticks == 0 && view.ticks == 1;
         let back_queued = view.back_queued();
-        let is_awaited = view.route_queued() || back_queued;
+        if let Some(way) = &mut self.on_its_way {
+            if !same {
+                way.starts_over();
+            }
+            if let Some(handed) = &handed {
+                way.is_sent(handed);
+            }
+        }
+        let is_on_its_way = view.route_queued()
+            || back_queued
+            || (self.on_its_way.as_ref()).is_some_and(|way| way.goes_on(view, &intents));
         drop(locked);
         let opens = !same || super::visits::Visits::goes_elsewhere(handed.as_ref(), &intents);
         let _asking = gpui_kit::asking(match pressed {
@@ -2154,19 +2174,18 @@ impl Seat {
             self.said_on_its_way.clear();
         }
         let shows_nothing_yet = self.tree.is_none() || self.standin.is_some();
-        if is_awaited && shows_nothing_yet {
-            self.on_its_way = true;
+        if is_on_its_way && shows_nothing_yet {
+            self.on_its_way.get_or_insert_default();
             self.show_standin(Standin::from(&Slot::Loading), cx);
-        } else if self.on_its_way && !is_awaited {
-            self.on_its_way = false;
+        } else if !is_on_its_way && self.on_its_way.take().is_some() {
             cx.notify();
         }
         // a pane draws a placed seat's tree; nothing draws an unplaced or
         // hidden one, and nothing redraws for a tick that gave the tree
         // nothing new
-        let is_drawn = self.window.is_some() && self.in_sight() && !self.on_its_way;
+        let is_drawn = self.window.is_some() && self.in_sight() && self.on_its_way.is_none();
         self.holding = fresh.is_some() && is_drawn;
-        if !self.on_its_way && self.standin.take().is_some() {
+        if self.on_its_way.is_none() && self.standin.take().is_some() {
             self.ticket = None;
             cx.notify();
         }
@@ -2255,7 +2274,7 @@ impl Seat {
         if std::mem::replace(&mut self.turns_again, true) {
             return;
         }
-        let is_drawn = self.on_screen(cx) && !self.on_its_way;
+        let is_drawn = self.on_screen(cx) && self.on_its_way.is_none();
         let drawn_in = self.window.filter(|_| is_drawn);
         cx.spawn(async move |this, cx| {
             let after_the_frame = this.clone();

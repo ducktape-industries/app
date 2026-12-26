@@ -66,7 +66,7 @@ pub mod slot;
 
 use hosted::hosted;
 pub(super) use node::{
-    Carried, Farewell, Joints, NodeTask, any_awaited, any_unanswered, carried, farewells,
+    Carried, Farewell, Joints, NodeTask, any_awaited, any_unanswered, awaited, carried, farewells,
     farewells_under_way, reconnected, say_kept, spawn_host_subscription, spawn_reply, spawn_turn,
 };
 #[cfg(test)]

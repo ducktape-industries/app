@@ -170,7 +170,12 @@ programs and then moves the pin here.
   title and the place the view says of its home, so no row of the sidebar comes for
   a place nobody opened (`Seat::says_where_it_is`). A frame sent to another place, and
   a program the phone opens at one from another screen, draw nothing of the last
-  one meanwhile (`Seat::goes_elsewhere`).
+  one meanwhile (`Seat::goes_elsewhere`). A frame is drawn again once its view heard
+  where to go. A view keeps the page it leaves up until it has read the next, so the
+  phone waits longer, or the screen would slide in with the page left and the next
+  one slide over it: until the view names the place (`host.navigate`), or has ended its
+  frame and waits for nothing it asked on the way, since a place that is gone and an
+  act are never named (`crates/host/src/runtime/seat/way.rs`).
 - **One press, one movement.** What brings a screen moves it, and nothing else
   does. A view's own page change slides where the view was on the screen already.
   Where the shell brings the whole view in, the page it comes to stands in its
@@ -179,7 +184,9 @@ programs and then moves the pin here.
   pages, `Root::moved`). A sheet that comes as another goes takes its place under
   the same scrim (`crates/host/src/render/sheet.rs`). Between two pages that a name
   flies across, the one left is gone before the one entered comes, so no words
-  stand over others (`motion::fades_while_a_name_flies`).
+  stand over others (`motion::fades_while_a_name_flies`). A name flies only to the
+  page shown: where a view keeps the page it covers in its frame, out of sight, the
+  names on that one go nowhere and the page shown slides (`Flight::between`).
 - **Host and view runner.** `crates/view-runner` is the contract between the
   host and whatever runs a view's code (wasmtime, JavaScriptCore, the page's
   WebAssembly); its README holds the rules every runner keeps.
