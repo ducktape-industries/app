@@ -16,6 +16,7 @@ use crate::{
     key_dispatch::Clip,
     numbered::Number,
     px,
+    scene::Placed,
     taffy::{KeptLayout, LaidAt, LaidWithin, LayingAgain, LayingOut, LayoutScopes},
     view::{LaidOutView, ViewElementState},
 };
@@ -169,11 +170,15 @@ pub(crate) struct Prepainted {
     pub(super) scrolled: Point<Pixels>,
     /// It is drawn as if nothing around it clipped it.
     pub(super) is_whole: bool,
+    /// The states of the views that lie right in it.
+    pub(super) holds: Vec<Number>,
 }
 
 #[derive(Clone)]
 pub(crate) struct Painted {
     pub(super) range: Range<PaintIndex>,
+    /// What it painted, where the view around it holds that.
+    pub(super) placed: Placed,
     pub(super) pose: Pose,
     pub(super) clip: Clip,
     pub(super) through: Option<PaintedThrough>,
@@ -220,6 +225,7 @@ pub(crate) struct LastDrawing {
     /// How far from where it was drawn the last frame had it.
     scrolled: Point<Pixels>,
     is_whole: bool,
+    holds: Vec<Number>,
 }
 
 /// What a view that stands painted in the last frame, and how far from there this one has it.
@@ -227,6 +233,8 @@ pub struct LastPaint {
     range: Range<PaintIndex>,
     painted: Painted,
     moved: Point<Pixels>,
+    /// How far it is from where it was drawn.
+    scrolled: Point<Pixels>,
 }
 
 /// Where a view's records began in the last frame, and how far that frame had it from where it was
@@ -241,6 +249,7 @@ pub(super) struct Drawing {
     pub(super) reach: Reach,
     is_whole: bool,
     stood_in: StoodIn,
+    holds: Vec<Number>,
 }
 
 pub(crate) struct PaintBegan {
@@ -262,6 +271,7 @@ pub(super) struct LaidAside {
 pub(crate) struct RollBack {
     prepainted: usize,
     replayed: usize,
+    held: usize,
     a11y: A11yMark,
 }
 
@@ -324,6 +334,7 @@ impl Drawing {
             reach: Reach::default(),
             is_whole: false,
             stood_in: StoodIn::default(),
+            holds: Vec::new(),
         }
     }
 }
@@ -427,7 +438,6 @@ impl PaintIndex {
 
     pub(super) fn since(&self, start: &Self) -> Self {
         Self {
-            scene_index: self.scene_index - start.scene_index,
             #[cfg(any(test, feature = "test-support"))]
             debug_bounds_index: self.debug_bounds_index - start.debug_bounds_index,
             mouse_listeners_index: self.mouse_listeners_index - start.mouse_listeners_index,
@@ -443,7 +453,6 @@ impl PaintIndex {
 
     pub(super) fn after(&self, start: &Self) -> Self {
         Self {
-            scene_index: self.scene_index + start.scene_index,
             #[cfg(any(test, feature = "test-support"))]
             debug_bounds_index: self.debug_bounds_index + start.debug_bounds_index,
             mouse_listeners_index: self.mouse_listeners_index + start.mouse_listeners_index,
@@ -592,7 +601,16 @@ impl Window {
     /// Says that the view now prepainted keeps its drawing in the element state at `id`.
     pub(crate) fn keeps_drawing(&mut self, id: &GlobalElementId) {
         let state = self.number_of_state(id, TypeId::of::<Box<ViewElementState>>());
-        (self.next_frame.dispatch_tree).set_kept(id.clone(), state);
+        (self.next_frame.dispatch_tree).set_kept(id.clone());
+        self.held_here().push(state);
+    }
+
+    /// The states of the views prepainted right in what is prepainted now.
+    fn held_here(&mut self) -> &mut Vec<Number> {
+        match self.reuse.prepainting.last_mut() {
+            Some(drawing) => &mut drawing.holds,
+            None => &mut self.next_frame.holds,
+        }
     }
 
     pub(super) fn begin_reuse(&mut self, cx: &App) {
@@ -655,8 +673,9 @@ impl Window {
         views
     }
 
-    pub(super) fn begin_transaction(&self) -> RollBack {
+    pub(super) fn begin_transaction(&mut self) -> RollBack {
         RollBack {
+            held: self.held_here().len(),
             prepainted: self.reuse.prepainted.len(),
             replayed: self.reuse.replayed.len(),
             a11y: self.a11y.nodes.mark(),
@@ -666,6 +685,7 @@ impl Window {
     /// Takes back what was prepainted since `began`. The views in it moved their records out of the
     /// last frame, or wrote down places in this one, so none of them has a last drawing any more.
     pub(super) fn roll_back(&mut self, began: RollBack) {
+        self.held_here().truncate(began.held);
         self.reuse.replayed.truncate(began.replayed);
         let undone = self.reuse.prepainted.split_off(began.prepainted);
         self.reuse.again.extend(undone);
@@ -1002,6 +1022,7 @@ impl Window {
             reach,
             scrolled: prepainted.scrolled + scrolled,
             is_whole: prepainted.is_whole,
+            holds: prepainted.holds,
             painted,
         })
     }
@@ -1066,12 +1087,14 @@ impl Window {
         let prepainted = Prepainted {
             scrolled,
             is_whole: last.is_whole,
+            holds: last.holds,
             ..self.prepainted(view, records, inputs, last.reach)
         };
         let paint = LastPaint {
             range: last.paint,
             painted: last.painted,
             moved,
+            scrolled,
         };
         (prepainted, paint)
     }
@@ -1123,12 +1146,14 @@ impl Window {
             start,
             reach,
             is_whole,
+            holds,
             ..
         } = drawing.expect("a view ends where it began");
         let end = self.prepaint_index();
         self.takes_in(reach);
         Prepainted {
             is_whole,
+            holds,
             ..self.prepainted(view, start..end, inputs, reach)
         }
     }
@@ -1142,9 +1167,13 @@ impl Window {
         self.begin(Around::Deferred(id), None, Reach::default());
     }
 
-    pub(super) fn end_deferred(&mut self) {
+    /// The states of the views that lie right in the deferred element prepainted.
+    pub(super) fn end_deferred(&mut self) -> Vec<Number> {
         self.takes_in_what_was_asked();
-        self.reuse.prepainting.pop();
+        let drawing = self.reuse.prepainting.pop();
+        drawing
+            .expect("a deferred element ends where it began")
+            .holds
     }
 
     pub(super) fn begin_deferred_paint(&mut self) {
@@ -1172,6 +1201,7 @@ impl Window {
             reach,
             is_whole: false,
             stood_in,
+            holds: Vec::new(),
         });
     }
 
@@ -1239,6 +1269,7 @@ impl Window {
             reach,
             scrolled: Point::default(),
             is_whole: false,
+            holds: Vec::new(),
         }
     }
 
@@ -1250,7 +1281,10 @@ impl Window {
         cx: &mut App,
     ) -> PaintBegan {
         let within = self.clip();
-        self.begin_clip(view);
+        if !self.is_the_part(view) {
+            let clip = self.snapped_content_mask();
+            self.next_frame.scene.begin_painting(Some(clip));
+        }
         self.enter_clip(view, within, is_whole);
         let start = self.paint_index();
         self.reuse.painting.push(start.clone());
@@ -1273,7 +1307,10 @@ impl Window {
         self.reuse.painting.pop();
         let end = self.paint_index();
         self.leave_clip();
-        self.end_clip(view);
+        let placed = match self.is_the_part(view) {
+            true => Placed::default(),
+            false => self.next_frame.scene.end_painting(),
+        };
         let asks_sight = self.reuse.asks_sight.get();
         self.reuse.asks_sight.set(asks_sight | began.asks_around);
         let hears = self.reuse.hears.get();
@@ -1283,6 +1320,7 @@ impl Window {
         let scale_factor = self.scale_factor();
         Painted {
             range: self.in_painting(began.start..end),
+            placed,
             pose: self.pose(),
             clip: self.clips_here(),
             asks_sight,
@@ -1305,28 +1343,31 @@ impl Window {
             range,
             painted,
             moved,
+            scrolled,
         } = last;
-        let operations = range.end.scene_index - range.start.scene_index;
-        self.begin_clip(view);
+        debug_assert!(!self.is_the_part(view), "a part is drawn, never taken");
         let start = self.paint_index();
         self.reuse_paint(range, moved);
         let end = self.paint_index();
-        self.end_clip(view);
+        let clip = self.snapped_content_mask();
+        let placed = (painted.placed).scrolled_to(self.snapped(scrolled), Some(clip));
+        self.next_frame.scene.place(placed.clone());
+        let reaches = (painted.reach + scrolled).scale(self.scale_factor());
+        let reach = &mut self.next_frame.scene.reach;
+        *reach = reach.join(&reaches);
         if painted.asks_sight {
             self.goes_by_what_is_in_sight();
         }
         let hears = self.reuse.hears.get();
         self.reuse.hears.set(hears.and(painted.hears));
         let (pose, clip) = (self.pose(), self.clips_here());
-        if pose != painted.pose
-            || !painted.clip.draws_as(&clip, painted.asks_sight)
-            || end.scene_index - start.scene_index != operations
-        {
+        if pose != painted.pose || !painted.clip.draws_as(&clip, painted.asks_sight) {
             self.draw_again(view);
         }
         GroupHitboxes::read_again(&painted.groups, cx);
         Painted {
             range: self.in_painting(start..end),
+            placed,
             pose,
             clip,
             through: self.element_transform_stack.last().cloned(),
@@ -1419,21 +1460,6 @@ impl Window {
     fn leave_clip(&mut self) {
         self.reuse.clips.pop();
         self.content_mask_stack.pop();
-    }
-
-    /// Clips what is painted from here on as `view` is clipped. What is around a part drawn alone
-    /// stands in the scene it goes to, with the clip of that part.
-    fn begin_clip(&mut self, view: EntityId) {
-        if !self.is_the_part(view) {
-            let clip = self.snapped_content_mask();
-            self.next_frame.scene.push_clip(clip);
-        }
-    }
-
-    fn end_clip(&mut self, view: EntityId) {
-        if !self.is_the_part(view) {
-            self.next_frame.scene.pop_clip();
-        }
     }
 }
 

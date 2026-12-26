@@ -10,7 +10,10 @@ use crate::{
     bounds_tree::BoundsTree, point, radians, size,
 };
 use smallvec::SmallVec;
-use std::{collections::VecDeque, fmt::Debug, iter::Peekable, mem, ops::Range, rc::Rc, slice};
+use std::{
+    cell::RefCell, collections::VecDeque, fmt::Debug, iter::Peekable, mem, ops::Range, rc::Rc,
+    slice,
+};
 
 #[expect(missing_docs)]
 pub type DrawOrder = u32;
@@ -37,6 +40,7 @@ impl PaddedBool32 {
 }
 
 struct Layer {
+    /// Which of what was painted in layers is this one's.
     primitives: SmallVec<[Range<usize>; 1]>,
     bounds: Bounds<ScaledPixels>,
     max_kind: PrimitiveKind,
@@ -46,13 +50,26 @@ struct Layer {
     has_native_view: bool,
 }
 
+/// What a frame shows. It is painted as a tree: each view that keeps its drawing, and each element
+/// that floats, has what it painted in a [`Painting`] of its own, which the one around it holds as
+/// one operation. The lists of primitives are sorted out of that for whoever draws the scene whole.
 #[derive(Default)]
 #[expect(missing_docs)]
 pub struct Scene {
-    pub(crate) paint_operations: Vec<PaintOperation>,
+    /// What is painted now: the window's own, or that of the innermost view being painted.
+    painted: Painting,
+    /// What is painted around that, the outermost first, each with what clips the one in it.
+    around: Vec<(Option<ContentMask<ScaledPixels>>, Painting)>,
+    /// The box around all that was painted since a view last set it, what was clipped away too.
+    pub(crate) reach: Bounds<ScaledPixels>,
+    /// Whether the lists below show what is painted.
+    is_sorted: bool,
     primitive_bounds: BoundsTree,
     layer_stack: Vec<usize>,
     layers: VecDeque<Layer>,
+    layered: Vec<Option<Primitive>>,
+    /// Each native view with its hitbox where it was painted first.
+    first_painted: Vec<(NativeViewId, HitboxId)>,
     pub shadows: Vec<Shadow>,
     pub quads: Vec<Quad>,
     pub paths: Vec<PaintedPath>,
@@ -62,12 +79,43 @@ pub struct Scene {
     pub polychrome_sprites: Vec<PolychromeSprite>,
     pub surfaces: Vec<PaintSurface>,
     pub native_views: Vec<PaintNativeView>,
-    /// Whether a part was put in since the primitives were sorted: what was painted is ahead of them.
-    is_grafted: bool,
-    /// The box around all that was painted since a view last set it, what was clipped away too.
-    pub(crate) reach: Bounds<ScaledPixels>,
-    /// What clips what is painted now from around the view it is in, for each view it is in.
-    clips: Vec<ContentMask<ScaledPixels>>,
+}
+
+/// What was painted, in its order and at the places it was painted at.
+#[derive(Default)]
+struct Painting {
+    operations: Vec<PaintOperation>,
+    /// The box around all that shows of it, but for what clips it from around it.
+    bounds: Bounds<ScaledPixels>,
+    has_native_view: bool,
+    /// How far scrolls had what it stands in, and it along, as it was painted alone.
+    taken: Point<ScaledPixels>,
+}
+
+/// A view's painting where the one around it holds it. Whoever paints that one anew without the
+/// view painting puts it there again, and a new painting of the view alone takes its place in it.
+#[derive(Clone, Default)]
+pub(crate) struct Placed {
+    painting: Rc<RefCell<Painting>>,
+    /// How far scrolls have it from where it was painted.
+    scrolled: Point<ScaledPixels>,
+    /// What clips it from around it. None for what floats.
+    clip: Option<ContentMask<ScaledPixels>>,
+}
+
+/// Where what is in a painting stands, and what clips it.
+#[derive(Clone, Copy, Default)]
+struct Standing {
+    by: Point<ScaledPixels>,
+    clip: Option<ContentMask<ScaledPixels>>,
+}
+
+/// One step of what a painting shows, each primitive where it stands and clipped by all that is
+/// around it, with the box that leaves of it.
+enum Shown {
+    StartLayer,
+    Primitive(Primitive, Bounds<ScaledPixels>),
+    EndLayer,
 }
 
 /// What a scene shows in some boxes, laid one under another as a scene of its own: rendered in one
@@ -96,10 +144,19 @@ pub fn add_apart(boxes: &mut Vec<Bounds<ScaledPixels>>, mut region: Bounds<Scale
 #[expect(missing_docs)]
 impl Scene {
     pub fn clear(&mut self) {
-        self.paint_operations.clear();
+        self.painted = Painting::default();
+        self.around.clear();
+        self.reach = Bounds::default();
+        self.unsort();
+    }
+
+    fn unsort(&mut self) {
+        self.is_sorted = false;
         self.primitive_bounds.clear();
         self.layer_stack.clear();
         self.layers.clear();
+        self.layered.clear();
+        self.first_painted.clear();
         self.paths.clear();
         self.shadows.clear();
         self.quads.clear();
@@ -109,16 +166,67 @@ impl Scene {
         self.polychrome_sprites.clear();
         self.surfaces.clear();
         self.native_views.clear();
-        self.is_grafted = false;
-        self.reach = Bounds::default();
-        self.clips.clear();
     }
 
+    /// How many operations the innermost view being painted has painted.
     pub fn len(&self) -> usize {
-        self.paint_operations.len()
+        self.painted.operations.len()
     }
 
     pub fn push_layer(&mut self) {
+        self.painted.operations.push(PaintOperation::StartLayer);
+    }
+
+    pub fn pop_layer(&mut self) {
+        self.painted.operations.push(PaintOperation::EndLayer);
+    }
+
+    pub fn insert_primitive(&mut self, primitive: impl Into<Primitive>) {
+        let primitive = primitive.into();
+        let painted = primitive.painted_bounds();
+        self.reach = self.reach.join(&painted);
+        let bounds = painted.intersect(&primitive.content_mask().bounds);
+        if bounds.is_empty() {
+            return;
+        }
+        let is_native_view = primitive.kind() == PrimitiveKind::NativeView;
+        self.painted.takes_in(bounds, is_native_view);
+        self.painted
+            .operations
+            .push(PaintOperation::Primitive(primitive));
+    }
+
+    /// Begins what a view paints, up to [`Self::end_painting`]. What clips it is kept apart from the
+    /// clip of each primitive, as a scroll moves the one under the other.
+    pub(crate) fn begin_painting(&mut self, clip: Option<ContentMask<ScaledPixels>>) {
+        self.around.push((clip, mem::take(&mut self.painted)));
+    }
+
+    pub(crate) fn end_painting(&mut self) -> Placed {
+        let (clip, around) = self.around.pop().unwrap_or_default();
+        let painting = mem::replace(&mut self.painted, around);
+        let placed = Placed {
+            painting: Rc::new(RefCell::new(painting)),
+            scrolled: Point::default(),
+            clip,
+        };
+        self.place(placed.clone());
+        placed
+    }
+
+    /// Holds what a view painted before in what is painted now.
+    pub(crate) fn place(&mut self, placed: Placed) {
+        let standing = Standing::default().of(&placed);
+        let painting = placed.painting.borrow();
+        let bounds = standing.shows(painting.bounds);
+        self.painted.takes_in(bounds, painting.has_native_view);
+        drop(painting);
+        self.painted
+            .operations
+            .push(PaintOperation::Painting(placed));
+    }
+
+    fn start_layer(&mut self) {
         self.layer_stack.push(self.layers.len());
         self.layers.push_back(Layer {
             primitives: SmallVec::new(),
@@ -127,17 +235,16 @@ impl Scene {
             max_shared_kind: PrimitiveKind::NativeView,
             has_native_view: false,
         });
-        self.paint_operations.push(PaintOperation::StartLayer);
     }
 
-    pub fn pop_layer(&mut self) {
+    fn end_layer(&mut self) {
         self.layer_stack.pop();
         if self.layer_stack.is_empty() {
             while let Some(layer) = self.layers.pop_front() {
                 self.insert_layer(layer);
             }
+            self.layered.clear();
         }
-        self.paint_operations.push(PaintOperation::EndLayer);
     }
 
     fn insert_layer(&mut self, layer: Layer) {
@@ -152,8 +259,7 @@ impl Scene {
             self.primitive_bounds
                 .insert(layer.bounds, layer.max_kind, layer.max_shared_kind);
         for index in layer.primitives.into_iter().flatten() {
-            if let PaintOperation::Primitive(primitive, shown) = &self.paint_operations[index] {
-                let primitive = primitive.shown_by(shown);
+            if let Some(primitive) = self.layered[index].take() {
                 self.push_primitive(primitive, order);
             }
         }
@@ -168,10 +274,9 @@ impl Scene {
     fn insert_layer_around_native_views(&mut self, layer: Layer) {
         let mut part = Vec::new();
         for index in layer.primitives.into_iter().flatten() {
-            let PaintOperation::Primitive(primitive, shown) = &self.paint_operations[index] else {
+            let Some(primitive) = self.layered[index].take() else {
                 continue;
             };
-            let primitive = primitive.shown_by(shown);
             if primitive.kind() == PrimitiveKind::NativeView {
                 self.insert_layer_part(std::mem::take(&mut part));
                 self.insert_layer_part(vec![primitive]);
@@ -203,79 +308,34 @@ impl Scene {
         }
     }
 
-    pub fn insert_primitive(&mut self, primitive: impl Into<Primitive>) {
-        let primitive = primitive.into();
-        self.reach = self.reach.join(&primitive.painted_bounds());
-        if primitive.clipped_bounds().is_empty() {
-            return;
-        }
-        let clip = match self.clips.last() {
-            Some(around) => primitive.content_mask().intersect(around),
-            None => *primitive.content_mask(),
-        };
-        let clipped_bounds = primitive.painted_bounds().intersect(&clip.bounds);
-        let shown = Shown {
-            clip,
-            bounds: clipped_bounds,
-        };
-        if clipped_bounds.is_empty() {
-            self.paint_operations
-                .push(PaintOperation::Primitive(primitive, shown));
-            return;
-        }
-
+    /// Finds the place of a primitive in the drawing order, `bounds` of which show.
+    fn sort_in(&mut self, primitive: Primitive, bounds: Bounds<ScaledPixels>) {
         let kind = primitive.kind();
+        if let Primitive::NativeView(native_view) = &primitive
+            && !(self.first_painted.iter()).any(|(id, _)| *id == native_view.id)
+        {
+            self.first_painted
+                .push((native_view.id, native_view.hitbox_id));
+        }
         if let Some(&layer) = self.layer_stack.last()
             && let Some(layer) = self.layers.get_mut(layer)
         {
-            layer.bounds = layer.bounds.join(&clipped_bounds);
+            layer.bounds = layer.bounds.join(&bounds);
             layer.max_kind = layer.max_kind.max(kind);
             layer.max_shared_kind = layer.max_shared_kind.min(kind.max_shared_kind());
             layer.has_native_view |= kind == PrimitiveKind::NativeView;
-            let index = self.paint_operations.len();
+            let index = self.layered.len();
             match layer.primitives.last_mut() {
                 Some(range) if range.end == index => range.end += 1,
                 _ => layer.primitives.push(index..index + 1),
             }
+            self.layered.push(Some(primitive));
         } else {
             let order = self
                 .primitive_bounds
-                .insert(clipped_bounds, kind, kind.max_shared_kind());
-            self.push_primitive(primitive.shown_by(&shown), order);
+                .insert(bounds, kind, kind.max_shared_kind());
+            self.push_primitive(primitive, order);
         }
-        self.paint_operations
-            .push(PaintOperation::Primitive(primitive, shown));
-    }
-
-    /// Clips what is painted up to [`Self::pop_clip`] by `clip` too. It is kept apart from the clip
-    /// of each primitive, and so a replay may have one move under the other.
-    pub(crate) fn push_clip(&mut self, clip: ContentMask<ScaledPixels>) {
-        let within = match self.clips.last() {
-            Some(around) => clip.intersect(around),
-            None => clip,
-        };
-        self.clips.push(within);
-        self.paint_operations
-            .push(PaintOperation::StartClip { clip, within });
-    }
-
-    pub(crate) fn pop_clip(&mut self) {
-        self.clips.pop();
-        self.paint_operations.push(PaintOperation::EndClip);
-    }
-
-    /// What clips the operations from `index` on, where a clip starts right before them.
-    pub(crate) fn clipped_from(&self, index: usize) -> Option<ContentMask<ScaledPixels>> {
-        match self.paint_operations.get(index.checked_sub(1)?)? {
-            PaintOperation::StartClip { within, .. } => Some(*within),
-            _ => None,
-        }
-    }
-
-    /// Clips all of a part that is to stand among the operations of another scene, as those around
-    /// it there do.
-    pub(crate) fn clip_part(&mut self, within: Option<ContentMask<ScaledPixels>>) {
-        self.clips = within.into_iter().collect();
     }
 
     fn push_primitive(&mut self, primitive: Primitive, order: DrawOrder) {
@@ -309,59 +369,50 @@ impl Scene {
         }
     }
 
-    /// Paints what `prev_scene` painted in `range`, `by` from where it was.
-    pub fn replay(&mut self, range: Range<usize>, prev_scene: &Scene, by: Point<ScaledPixels>) {
-        for operation in &prev_scene.paint_operations[range] {
-            match operation {
-                PaintOperation::Primitive(primitive, _) => {
-                    self.insert_primitive(primitive.clone().moved(by))
-                }
-                PaintOperation::StartLayer => self.push_layer(),
-                PaintOperation::EndLayer => self.pop_layer(),
-                PaintOperation::StartClip { clip, .. } => {
-                    let mut clip = *clip;
-                    clip.bounds.origin += by;
-                    self.push_clip(clip)
-                }
-                PaintOperation::EndClip => self.pop_clip(),
-            }
-        }
-    }
-
-    /// Puts what `part` painted in the place of the operations at `range`, and answers the box
-    /// that shows other than it did: all that either of them shows. None where a native view is
-    /// among them, which the platform places as the whole window is shown.
+    /// Puts what `part` painted in the place of what the view painted that stands as `placed` in
+    /// `around`, the outermost first. Answers the box that shows other than it did: all that either
+    /// of them shows. None where a native view is among them, which the platform places as the
+    /// whole window is shown.
     pub(crate) fn graft(
         &mut self,
-        range: Range<usize>,
+        around: &[Placed],
+        placed: &Placed,
         part: &mut Scene,
     ) -> Option<Bounds<ScaledPixels>> {
-        let grafted = mem::take(&mut part.paint_operations);
-        let changed = self.paint_operations[range.clone()]
-            .iter()
-            .chain(&grafted)
-            .try_fold(Bounds::default(), |changed, operation| match operation {
-                PaintOperation::Primitive(Primitive::NativeView(_), _) => None,
-                PaintOperation::Primitive(_, shown) => Some(changed.join(&shown.bounds)),
-                PaintOperation::StartLayer
-                | PaintOperation::EndLayer
-                | PaintOperation::StartClip { .. }
-                | PaintOperation::EndClip => Some(changed),
-            });
-
-        self.paint_operations.splice(range, grafted);
-        self.is_grafted = true;
-        changed
+        let within = (around.iter()).fold(Standing::default(), |within, outer| within.of(outer));
+        let shown = || {
+            let painting = placed.painting.borrow();
+            let shown = within.of(placed).shows(painting.bounds);
+            (!painting.has_native_view).then_some(shown)
+        };
+        let was = shown();
+        let mut painting = mem::take(&mut part.painted);
+        painting.taken = within.by + placed.scrolled;
+        let (mut bounds, has_native_view) = (painting.bounds, painting.has_native_view);
+        placed.painting.replace(painting);
+        let mut inner = placed;
+        for outer in around.iter().rev() {
+            bounds = Standing::default().of(inner).shows(bounds);
+            (outer.painting.borrow_mut()).takes_in(bounds, has_native_view);
+            inner = outer;
+        }
+        self.is_sorted = false;
+        was.zip(shown()).map(|(was, is)| was.join(&is))
     }
 
-    /// Sorts what was painted again where a part was put in since it last was, for whoever
-    /// draws the scene whole.
+    /// Sorts what was painted where that was not done since it last was, for whoever draws the
+    /// scene whole.
     pub(crate) fn settle(&mut self) {
-        if self.is_grafted {
-            let painted = mem::take(self);
-            self.replay(0..painted.len(), &painted, Point::default());
+        if !self.is_sorted {
             self.finish();
         }
+    }
+
+    /// The scene with its lists sorted, for a test that looks at them as it paints.
+    #[cfg(test)]
+    pub(crate) fn sorted(&mut self) -> &Self {
+        self.finish();
+        self
     }
 
     /// What the scene shows in each of `regions`, which are of whole pixels.
@@ -375,25 +426,30 @@ impl Scene {
         }
         let mut scene = Scene::default();
         let mut unopened = 0;
-        for operation in &self.paint_operations {
-            match operation {
-                PaintOperation::StartLayer => unopened += 1,
-                PaintOperation::EndLayer if unopened > 0 => unopened -= 1,
-                PaintOperation::EndLayer => scene.pop_layer(),
-                PaintOperation::StartClip { .. } | PaintOperation::EndClip => {}
-                PaintOperation::Primitive(primitive, shown) => {
+        let is_in_one = |bounds: &Bounds<ScaledPixels>| {
+            (regions.iter()).any(|region| bounds.intersects(region))
+        };
+        self.painted
+            .show(Standing::default(), &is_in_one, &mut |shown| match shown {
+                Shown::StartLayer => unopened += 1,
+                Shown::EndLayer if unopened > 0 => unopened -= 1,
+                Shown::EndLayer => scene.end_layer(),
+                Shown::Primitive(primitive, bounds) => {
                     for (region, at) in &laid {
-                        if shown.bounds.intersects(region) {
+                        if bounds.intersects(region) {
                             for _ in 0..mem::take(&mut unopened) {
-                                scene.push_layer();
+                                scene.start_layer();
                             }
-                            scene.insert_primitive(primitive.shown_by(shown).laid(region, *at));
+                            let laid = primitive.laid(region, *at);
+                            let bounds = laid.clipped_bounds();
+                            if !bounds.is_empty() {
+                                scene.sort_in(laid, bounds);
+                            }
                         }
                     }
                 }
-            }
-        }
-        scene.finish();
+            });
+        scene.sort();
         SceneParts {
             scene,
             laid,
@@ -402,7 +458,21 @@ impl Scene {
     }
 
     pub fn finish(&mut self) {
+        debug_assert!(self.around.is_empty(), "a view's painting never ended");
+        self.unsort();
+        let painted = mem::take(&mut self.painted);
+        painted.show(Standing::default(), &|_| true, &mut |shown| match shown {
+            Shown::StartLayer => self.start_layer(),
+            Shown::EndLayer => self.end_layer(),
+            Shown::Primitive(primitive, bounds) => self.sort_in(primitive, bounds),
+        });
+        self.painted = painted;
+        self.sort();
+    }
+
+    fn sort(&mut self) {
         debug_assert!(self.layer_stack.is_empty(), "unbalanced scene layers");
+        self.is_sorted = true;
         let keys = &mut Vec::new();
         sort_in_place(&mut self.shadows, keys, |shadow| (shadow.order, 0));
         sort_in_place(&mut self.quads, keys, |quad| (quad.order, 0));
@@ -430,24 +500,7 @@ impl Scene {
     /// isn't always the first in the drawing order, which depends on what each
     /// occurrence overlaps.
     fn keep_first_painted_native_views(&mut self) {
-        let native_views = &self.native_views;
-        let is_repeated = native_views.iter().enumerate().any(|(index, native_view)| {
-            native_views[..index]
-                .iter()
-                .any(|earlier| earlier.id == native_view.id)
-        });
-        if !is_repeated {
-            return;
-        }
-        let mut first_painted: Vec<(NativeViewId, HitboxId)> = Vec::new();
-        for operation in &self.paint_operations {
-            if let PaintOperation::Primitive(Primitive::NativeView(native_view), shown) = operation
-                && !shown.bounds.is_empty()
-                && !first_painted.iter().any(|(id, _)| *id == native_view.id)
-            {
-                first_painted.push((native_view.id, native_view.hitbox_id));
-            }
-        }
+        let first_painted = &self.first_painted;
         self.native_views
             .retain(|native_view| first_painted.contains(&(native_view.id, native_view.hitbox_id)));
     }
@@ -572,23 +625,97 @@ impl PrimitiveKind {
     }
 }
 
-pub(crate) enum PaintOperation {
-    /// What was painted, as the view it is in clips it.
-    Primitive(Primitive, Shown),
+enum PaintOperation {
+    Primitive(Primitive),
     StartLayer,
     EndLayer,
-    /// What clips a view from around it, and that as clipped by all around it in turn.
-    StartClip {
-        clip: ContentMask<ScaledPixels>,
-        within: ContentMask<ScaledPixels>,
-    },
-    EndClip,
+    /// What a view in it painted.
+    Painting(Placed),
 }
 
-/// What of a primitive all that clips it shows.
-pub(crate) struct Shown {
-    clip: ContentMask<ScaledPixels>,
-    bounds: Bounds<ScaledPixels>,
+impl Painting {
+    fn takes_in(&mut self, bounds: Bounds<ScaledPixels>, has_native_view: bool) {
+        self.bounds = self.bounds.join(&bounds);
+        self.has_native_view |= has_native_view;
+    }
+
+    /// Goes through what shows of the painting that stands as `standing` where `is_seen` holds.
+    fn show(
+        &self,
+        standing: Standing,
+        is_seen: &dyn Fn(&Bounds<ScaledPixels>) -> bool,
+        see: &mut dyn FnMut(Shown),
+    ) {
+        for operation in &self.operations {
+            match operation {
+                PaintOperation::StartLayer => see(Shown::StartLayer),
+                PaintOperation::EndLayer => see(Shown::EndLayer),
+                PaintOperation::Primitive(primitive) => {
+                    let clip = standing.clips(*primitive.content_mask());
+                    let painted = primitive.painted_bounds() + standing.by;
+                    let bounds = painted.intersect(&clip.bounds);
+                    if !bounds.is_empty() && is_seen(&bounds) {
+                        let mut primitive = primitive.clone().moved(standing.by);
+                        *primitive.content_mask_mut() = clip;
+                        see(Shown::Primitive(primitive, bounds));
+                    }
+                }
+                PaintOperation::Painting(placed) => {
+                    let painting = placed.painting.borrow();
+                    let standing = standing.of(placed);
+                    let bounds = standing.shows(painting.bounds);
+                    if !bounds.is_empty() && is_seen(&bounds) {
+                        painting.show(standing, is_seen, see);
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl Placed {
+    /// The painting as it stands once scrolls have the view `scrolled` from where it was drawn,
+    /// in what is painted now.
+    pub(crate) fn scrolled_to(
+        &self,
+        scrolled: Point<ScaledPixels>,
+        clip: Option<ContentMask<ScaledPixels>>,
+    ) -> Self {
+        Self {
+            painting: self.painting.clone(),
+            scrolled: scrolled + self.painting.borrow().taken,
+            clip,
+        }
+    }
+}
+
+impl Standing {
+    /// Where what is in `placed` stands, which itself is in what stands so.
+    fn of(self, placed: &Placed) -> Self {
+        Self {
+            by: self.by + placed.scrolled - placed.painting.borrow().taken,
+            clip: match placed.clip {
+                Some(clip) => Some(self.clips(clip)),
+                None => self.clip,
+            },
+        }
+    }
+
+    /// What clips something in it that `clip` clips there.
+    fn clips(&self, mut clip: ContentMask<ScaledPixels>) -> ContentMask<ScaledPixels> {
+        clip.bounds.origin += self.by;
+        match &self.clip {
+            Some(around) => clip.intersect(around),
+            None => clip,
+        }
+    }
+
+    /// What shows of the box around what is in it.
+    fn shows(&self, bounds: Bounds<ScaledPixels>) -> Bounds<ScaledPixels> {
+        let bounds = bounds + self.by;
+        self.clip
+            .map_or(bounds, |clip| bounds.intersect(&clip.bounds))
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -653,12 +780,6 @@ impl Primitive {
 
     fn clipped_bounds(&self) -> Bounds<ScaledPixels> {
         self.painted_bounds().intersect(&self.content_mask().bounds)
-    }
-
-    fn shown_by(&self, shown: &Shown) -> Self {
-        let mut primitive = self.clone();
-        *primitive.content_mask_mut() = shown.clip;
-        primitive
     }
 
     /// The primitive as it is painted `by` from where it was, with its clip and what it is painted
@@ -1622,6 +1743,113 @@ mod tests {
         for (moved, there) in moved.translation.into_iter().zip(there.translation) {
             assert!((moved - there).abs() < 0.001, "{moved}, not {there}");
         }
+    }
+
+    fn sight() -> ContentMask<ScaledPixels> {
+        let size = size(ScaledPixels(100.), ScaledPixels(10.));
+        let bounds = Bounds::new(Point::default(), size);
+        ContentMask { bounds }
+    }
+
+    fn unclipped(x: f32) -> Quad {
+        let content_mask = ContentMask {
+            bounds: sight().bounds.dilate(ScaledPixels(1000.)),
+        };
+        Quad {
+            content_mask,
+            ..quad(x)
+        }
+    }
+
+    fn view(scene: &mut Scene, paint: impl FnOnce(&mut Scene)) -> Placed {
+        scene.begin_painting(Some(sight()));
+        paint(scene);
+        scene.end_painting()
+    }
+
+    fn scrolled(placed: &Placed, by: f32) -> Placed {
+        placed.scrolled_to(point(ScaledPixels(by), ScaledPixels(0.)), Some(sight()))
+    }
+
+    fn shows(scene: &mut Scene) -> Vec<[f32; 2]> {
+        scene.finish();
+        let mut shown = Vec::new();
+        for quad in &scene.quads {
+            let bounds = quad.bounds.intersect(&quad.content_mask.bounds);
+            shown.push([bounds.left().0, bounds.right().0]);
+        }
+        shown
+    }
+
+    #[test]
+    fn a_part_painted_alone_stands_where_scrolls_have_what_is_around_it() {
+        let mut part = Placed::default();
+        let row = view(&mut Scene::default(), |scene| {
+            scene.insert_primitive(unclipped(50.));
+            part = view(scene, |scene| scene.insert_primitive(unclipped(70.)));
+        });
+        let mut scene = Scene::default();
+        let row = scrolled(&row, -55.);
+        scene.place(row.clone());
+        assert_eq!(shows(&mut scene), [[0., 5.], [15., 25.]]);
+
+        let mut alone = Scene::default();
+        alone.insert_primitive(unclipped(17.));
+        let changed = scene.graft(slice::from_ref(&row), &part, &mut alone);
+        let changed = changed.expect("the box that shows other than it did");
+        assert_eq!([changed.left().0, changed.right().0], [15., 27.]);
+        assert_eq!(shows(&mut scene), [[0., 5.], [17., 27.]]);
+
+        scene.clear();
+        scene.place(scrolled(&row, -40.));
+        assert_eq!(shows(&mut scene), [[10., 20.], [32., 42.]]);
+
+        scene.clear();
+        view(&mut scene, |scene| scene.place(scrolled(&part, 15.)));
+        assert_eq!(shows(&mut scene), [[32., 42.]]);
+    }
+
+    #[test]
+    fn what_a_part_painted_out_of_sight_shows_once_a_scroll_brings_it() {
+        let mut part = Placed::default();
+        let row = view(&mut Scene::default(), |scene| {
+            scene.begin_painting(None);
+            scene.insert_primitive(unclipped(20.));
+            part = scene.end_painting();
+        });
+        let mut scene = Scene::default();
+        scene.place(row.clone());
+        let mut alone = Scene::default();
+        alone.insert_primitive(unclipped(-30.));
+        let changed = scene.graft(slice::from_ref(&row), &part, &mut alone);
+        let changed = changed.expect("the box that shows other than it did");
+        assert_eq!([changed.left().0, changed.right().0], [20., 30.]);
+        assert_eq!(shows(&mut scene), [[0.; 2]; 0]);
+
+        scene.clear();
+        scene.place(scrolled(&row, 50.));
+        let parts = scene.parts(&[square(20.)]);
+        assert_eq!(parts.scene.quads.len(), 1);
+    }
+
+    #[test]
+    fn a_part_with_a_native_view_has_the_whole_window_shown() {
+        let native_view = PaintNativeView {
+            order: 0,
+            id: NativeViewId::for_test(1),
+            hitbox_id: HitboxId::placeholder(),
+            bounds: square(0.),
+            content_mask: sight(),
+            background: Hsla::default(),
+        };
+        let mut scene = Scene::default();
+        let part = view(&mut scene, |scene| scene.insert_primitive(native_view));
+        let mut alone = Scene::default();
+        alone.insert_primitive(unclipped(0.));
+        assert!(scene.graft(&[], &part, &mut alone).is_none());
+        let mut alone = Scene::default();
+        alone.insert_primitive(unclipped(5.));
+        assert!(scene.graft(&[], &part, &mut alone).is_some());
     }
 
     fn batch_labels(scene: &mut Scene) -> Vec<String> {

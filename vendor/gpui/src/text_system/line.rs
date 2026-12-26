@@ -1078,7 +1078,7 @@ mod tests {
                     window.next_frame.scene.clear();
                     line.paint(origin, line_height, align, align_width, window, cx)
                         .unwrap();
-                    let original = window.next_frame.scene.underlines.clone();
+                    let original = window.next_frame.scene.sorted().underlines.clone();
                     window.next_frame.scene.clear();
                     line.layout
                         .paint(
@@ -1091,7 +1091,10 @@ mod tests {
                             cx,
                         )
                         .unwrap();
-                    assert_underline_primitives_eq(&window.next_frame.scene.underlines, &original);
+                    assert_underline_primitives_eq(
+                        &window.next_frame.scene.sorted().underlines,
+                        &original,
+                    );
 
                     window.next_frame.scene.clear();
                     let mut strokes = Vec::new();
@@ -1118,7 +1121,10 @@ mod tests {
                             (5..7, point(start + px(32.), y), px(16.), last_style),
                         ]
                     );
-                    assert_underline_primitives_eq(&window.next_frame.scene.underlines, &original);
+                    assert_underline_primitives_eq(
+                        &window.next_frame.scene.sorted().underlines,
+                        &original,
+                    );
 
                     window.next_frame.scene.clear();
                     let mut captured = Vec::new();
@@ -1135,7 +1141,7 @@ mod tests {
                     )
                     .unwrap();
                     assert_eq!(captured, strokes);
-                    assert_eq!(window.next_frame.scene.underlines.len(), 0);
+                    assert_eq!(window.next_frame.scene.sorted().underlines.len(), 0);
                 }
             }
             for text in ["", "abc"] {
@@ -1204,7 +1210,7 @@ mod tests {
                 window.next_frame.scene.clear();
                 line.paint(origin, line_height, align, Some(px(32.)), window, cx)
                     .unwrap();
-                let original = window.next_frame.scene.underlines.clone();
+                let original = window.next_frame.scene.sorted().underlines.clone();
                 window.next_frame.scene.clear();
                 let mut strokes = Vec::new();
                 line.paint_with_underline_handler(
@@ -1230,7 +1236,10 @@ mod tests {
                         (1..2, start, width, last_style),
                     ]
                 );
-                assert_underline_primitives_eq(&window.next_frame.scene.underlines, &original);
+                assert_underline_primitives_eq(
+                    &window.next_frame.scene.sorted().underlines,
+                    &original,
+                );
             }
         });
     }
@@ -1281,7 +1290,7 @@ mod tests {
                 wrapped
                     .paint(origin, line_height, TextAlign::Left, None, window, cx)
                     .unwrap();
-                let original = window.next_frame.scene.underlines.clone();
+                let original = window.next_frame.scene.sorted().underlines.clone();
                 window.next_frame.scene.clear();
                 let mut strokes = Vec::new();
                 paint_line(
@@ -1312,7 +1321,10 @@ mod tests {
                         (0..4, point(start, y + line_height), width, style),
                     ]
                 );
-                assert_underline_primitives_eq(&window.next_frame.scene.underlines, &original);
+                assert_underline_primitives_eq(
+                    &window.next_frame.scene.sorted().underlines,
+                    &original,
+                );
             }
         });
     }

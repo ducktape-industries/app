@@ -5,7 +5,7 @@
 //! in the end the window, which is always drawn right. That one takes the part as it was laid out.
 
 use super::{
-    DrawPhase, Frame, GaveUp, HitTest, PaintIndex, PrepaintStateIndex, Whole, Window,
+    DrawPhase, GaveUp, HitTest, PaintIndex, PrepaintStateIndex, Whole, Window,
     reuse::{Answer, Around, ClippedView, LaidAside, Painted, Prepainted, Reach},
 };
 use crate::{
@@ -13,6 +13,7 @@ use crate::{
     ScaledPixels, Size, add_apart,
     key_dispatch::{Clip, GraftedNodes},
     numbered::Number,
+    scene::Placed,
     text_system::Graft,
     view::{PrepaintedView, ViewElementState, paint_view, prepaint_again},
 };
@@ -131,6 +132,8 @@ struct Outer {
     nodes: Range<usize>,
     /// How far from where it was drawn the last frame had it.
     taken: Point<Pixels>,
+    /// What it painted, where the last frame holds it.
+    placed: Placed,
 }
 
 /// What came of drawing a part alone.
@@ -183,6 +186,15 @@ impl Resized {
         range.start = range.start.after_prepaint(was, is);
         range.end = range.end.after_prepaint(was, is);
     }
+}
+
+/// Where the records of what `state` is of begin, in what it lies in.
+fn started(state: &mut ViewElementState) -> Option<(usize, usize)> {
+    let (prepainted, painted) = state.prepainted.as_ref().zip(state.painted.as_ref())?;
+    Some((
+        prepainted.range.start.accessed_element_states_index,
+        painted.range.start.accessed_element_states_index,
+    ))
 }
 
 impl Place {
@@ -386,7 +398,7 @@ impl Window {
         if !place.holds_only_its_own() {
             return DrawnAlone::OfTheWindow;
         }
-        self.reuse.along = self.drawn_outside(&place, &self.rendered_frame);
+        self.reuse.along = self.drawn_outside_before(&place);
         if self.reuse.along.is_some() {
             return DrawnAlone::Outgrew;
         }
@@ -430,7 +442,10 @@ impl Window {
             self.reuse.moved = None;
             return self.take_back(place, GaveUp::OfTheWindow);
         }
-        self.reuse.along = self.drawn_outside(&place, &self.next_frame);
+        let answers = self.next_frame.answers.borrow();
+        let along = self.drawn_outside(&place, answers.values());
+        drop(answers);
+        self.reuse.along = along;
         if self.reuse.moved.is_some() {
             self.lay_aside(&place.id, prepainted, states);
             return self.take_back(place, GaveUp::Moved);
@@ -524,19 +539,27 @@ impl Window {
             })
     }
 
-    /// The view that draws some of the part in `frame`, where that one is not in the part.
-    fn drawn_outside(&self, place: &Place, frame: &Frame) -> Option<EntityId> {
-        let tree = &self.rendered_frame.dispatch_tree;
-        let (part, answers) = (place.view.entity_id(), frame.answers.borrow());
-        let is_in = |view: EntityId| view == part || tree.is_within(view, part);
-        let is_of_part = |view: EntityId| std::ptr::eq(frame, &self.next_frame) || is_in(view);
-        (answers.iter())
-            .filter(|(view, _)| is_of_part(**view))
-            .flat_map(|(_, answers)| answers)
-            .find_map(|answer| match answer {
-                Answer::DrawnIn(view) if !is_in(*view) => Some(*view),
-                _ => None,
-            })
+    /// The view that draws some of the part as it was drawn last, where that one is not in the part.
+    fn drawn_outside_before(&self, place: &Place) -> Option<EntityId> {
+        let Range { start, end } = &place.prepaint;
+        let nodes = start.dispatch_tree_index..end.dispatch_tree_index;
+        let answers = self.rendered_frame.answers.borrow();
+        let views = self.rendered_frame.dispatch_tree.views_in(nodes);
+        let views = views.chain([place.view.entity_id()]);
+        self.drawn_outside(place, views.filter_map(|view| answers.get(&view)))
+    }
+
+    /// The view among those that `answers` name that draws some of the part and is not in it.
+    fn drawn_outside<'a>(
+        &self,
+        place: &Place,
+        answers: impl Iterator<Item = &'a FxHashSet<Answer>>,
+    ) -> Option<EntityId> {
+        let (tree, part) = (&self.rendered_frame.dispatch_tree, place.view.entity_id());
+        answers.flatten().find_map(|answer| match answer {
+            Answer::DrawnIn(view) if *view != part && !tree.is_within(*view, part) => Some(*view),
+            _ => None,
+        })
     }
 
     /// Where `view` stands in the last frame, if a scroll that took it from where it was drawn has
@@ -558,6 +581,7 @@ impl Window {
             let state = self.kept_view(&id)?;
             let (prepainted, painted) = (state.prepainted.as_ref()?, state.painted.as_ref()?);
             let taken = prepainted.scrolled;
+            let placed = painted.placed.clone();
             within = prepainted.within;
             records.push((prepainted.range.clone(), painted.range.start.clone()));
             around.push(Outer {
@@ -565,6 +589,7 @@ impl Window {
                 id,
                 nodes: 0..0,
                 taken,
+                placed,
             });
         }
         let from = match within {
@@ -679,8 +704,6 @@ impl Window {
         self.content_mask_stack.push(place.clip.own);
         self.reuse.clips.clear();
         self.reuse.clips.push(ClippedView { view, by });
-        let around = (self.rendered_frame.scene).clipped_from(place.paint.start.scene_index);
-        self.next_frame.scene.clip_part(around);
         self.element_opacity = painted.pose.opacity;
         self.element_transform_stack.clear();
         self.element_transform_stack.extend(painted.through);
@@ -817,6 +840,7 @@ impl Window {
         prepainted.range = place.prepainted.range.clone();
         resized.prepaint(&mut prepainted.range.end);
         painted.range = place.painted.range.clone();
+        painted.placed = place.painted.placed.clone();
         resized.paint(&mut painted.range.end);
 
         let nodes = self.graft_records(&place, prepaint, paint);
@@ -907,10 +931,13 @@ impl Window {
         let paints_images = !images.is_empty() || !next.painted_images.is_empty();
         last.painted_images
             .splice(images, next.painted_images.drain(..));
-        self.changed.add(
-            last.scene
-                .graft(start.scene_index..end.scene_index, &mut next.scene),
-        );
+        let floats = (last.deferred_draws.iter())
+            .find(|deferred| place.root == Around::Deferred(deferred.id))
+            .map(|deferred| deferred.placed.clone());
+        let around = place.around.iter().rev().map(|outer| outer.placed.clone());
+        let around = floats.into_iter().chain(around).collect::<Vec<_>>();
+        let changed = (last.scene).graft(&around, &place.painted.placed, &mut next.scene);
+        self.changed.add(changed);
 
         self.text_system.graft_layouts([
             Graft {
@@ -931,59 +958,49 @@ impl Window {
         nodes
     }
 
-    /// Moves the records after the part, and the ends of those around it, by as much as it grew.
+    /// Moves the records after the part, and the ends of those around it, by as much as it grew. A
+    /// view's records count from where those of what it lies in begin, so only what lies right in
+    /// something around the part goes by them.
     fn make_room(&mut self, place: &Place, resized: &Resized, nodes: &GraftedNodes) {
-        let started = |state: &ViewElementState| {
-            let (prepainted, painted) = state.prepainted.as_ref().zip(state.painted.as_ref())?;
-            let starts = (
-                prepainted.range.start.accessed_element_states_index,
-                painted.range.start.accessed_element_states_index,
-            );
-            Some((prepainted.within, starts))
-        };
-        let mut number =
-            |id: &GlobalElementId| self.number_of_state(id, TypeId::of::<Box<ViewElementState>>());
-        let part = number(&place.id);
-        let around = place.around.iter().map(|outer| number(&outer.id));
-        let holders = [part].into_iter().chain(around).collect::<Vec<_>>();
-        let holders = (holders.into_iter())
-            .filter_map(|number| Some((number, started(self.kept_view_at(number)?)?)))
-            .collect::<Vec<_>>();
-        let kept = (self.rendered_frame.dispatch_tree.kept()).collect::<Vec<_>>();
-        for number in kept {
-            let Some(state) = self.kept_view_at(number) else {
-                continue;
-            };
-            let Some((within, (prepaint_start, paint_start))) = started(state) else {
-                continue;
-            };
-            let (Some(prepainted), Some(painted)) = (&mut state.prepainted, &mut state.painted)
+        for number in self.rendered_frame.holds.clone() {
+            let painted = (self.kept_view_at(number)).and_then(|state| state.painted.as_mut());
+            if let Some(painted) = painted {
+                resized.after_prepaint(&mut painted.range);
+            }
+        }
+        let around = place.around.iter().map(|outer| &outer.id);
+        for (at, holder) in [&place.id].into_iter().chain(around).enumerate() {
+            let holder = self.number_of_state(holder, TypeId::of::<Box<ViewElementState>>());
+            let beside = self.held_beside(place, at);
+            let Some((prepaint_from, paint_from)) = self.kept_view_at(holder).and_then(started)
             else {
                 continue;
             };
-            let (prepaint, paint) = (&mut prepainted.range, &mut painted.range);
-            if within == Around::Window {
-                resized.after_prepaint(paint);
-            }
-            let holder = holders.iter().find(|(_, (around, _))| *around == within);
-            match holder {
-                Some((holder, _)) if *holder == number => {
-                    if number != part {
+            for number in beside {
+                let Some(state) = self.kept_view_at(number) else {
+                    continue;
+                };
+                let starts = started(state);
+                let (Some(prepainted), Some(painted)) = (&mut state.prepainted, &mut state.painted)
+                else {
+                    continue;
+                };
+                let (prepaint, paint) = (&mut prepainted.range, &mut painted.range);
+                if number == holder {
+                    if at > 0 {
                         resized.prepaint(&mut prepaint.end);
                         resized.paint(&mut paint.end);
                     }
+                    continue;
                 }
-                Some((_, (_, (prepaint_from, paint_from)))) => {
-                    if prepaint_start > *prepaint_from {
-                        resized.prepaint(&mut prepaint.start);
-                        resized.prepaint(&mut prepaint.end);
-                    }
-                    if paint_start > *paint_from {
-                        resized.paint(&mut paint.start);
-                        resized.paint(&mut paint.end);
-                    }
+                if starts.is_some_and(|(prepaint, _)| prepaint > prepaint_from) {
+                    resized.prepaint(&mut prepaint.start);
+                    resized.prepaint(&mut prepaint.end);
                 }
-                None => {}
+                if starts.is_some_and(|(_, paint)| paint > paint_from) {
+                    resized.paint(&mut paint.start);
+                    resized.paint(&mut paint.end);
+                }
             }
         }
 
@@ -1019,6 +1036,22 @@ impl Window {
                 resized.paint(&mut paint.end);
             }
         }
+    }
+
+    /// The states of the views that lie right in what the part lies in, or the one `at` places out
+    /// from there.
+    fn held_beside(&mut self, place: &Place, at: usize) -> Vec<Number> {
+        let Some(outer) = place.around.get(at) else {
+            let mut deferred = self.rendered_frame.deferred_draws.iter();
+            let deferred = deferred.find(|deferred| place.root == Around::Deferred(deferred.id));
+            return match deferred {
+                Some(deferred) => deferred.holds.clone(),
+                None => self.rendered_frame.holds.clone(),
+            };
+        };
+        let state = self.kept_view(&outer.id);
+        let prepainted = state.and_then(|state| state.prepainted.as_ref());
+        prepainted.map_or_else(Vec::new, |prepainted| prepainted.holds.clone())
     }
 
     /// Has the views around the part take in what it reaches, reads and is painted by.

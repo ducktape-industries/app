@@ -1259,7 +1259,9 @@ impl StateInner {
                 anchor.pending = None;
             }
         }
-        anchor.position = match anchor.left.take() {
+        let left = anchor.left.take();
+        let has_left = left.is_some();
+        anchor.position = match left {
             None => top,
             Some(Left::By(distance)) => {
                 let height_of = |ix| Some(self.height_of(ix, items, window, cx));
@@ -1270,6 +1272,10 @@ impl StateInner {
                 shown_to_its_foot(count, top, item_ix, room, height_of).unwrap_or(top)
             }
         };
+        if has_left {
+            let offset = anchor.position.offset_in_item;
+            anchor.pending = anchor.pending.map(|_| PendingScroll::Absolute(offset));
+        }
         self.scroll_anchor = Some(anchor);
     }
 
@@ -2604,10 +2610,7 @@ mod test {
             );
             assert_eq!(state.logical_scroll_top(), list_offset(10, 40.));
             assert!(!state.is_following_tail());
-            assert_eq!(
-                first_rendered.get(),
-                Some(if measurement_ready { 9 } else { 10 })
-            );
+            assert_eq!(first_rendered.get(), Some(10));
             if height > 0. {
                 assert_eq!(
                     painted.borrow().as_slice(),
@@ -2685,12 +2688,7 @@ mod test {
                 ),
                 ("end", ListState::scroll_to_end, 19, 150.),
                 ("down", |state| state.scroll_by(px(5000.)), 19, 150.),
-                (
-                    "up",
-                    |state| state.scroll_by(px(-5000.)),
-                    if measured { 0 } else { 6 },
-                    0.,
-                ),
+                ("up", |state| state.scroll_by(px(-5000.)), 0, 0.),
                 (
                     "reveal_below",
                     |state| state.scroll_to_reveal_item(10),
@@ -3122,10 +3120,6 @@ mod test {
             ..Default::default()
         });
 
-        let offset = state.logical_scroll_top();
-        assert_eq!(offset.item_ix, 5);
-        assert_eq!(offset.offset_in_item, px(70.));
-
         cx.draw(point(px(0.), px(0.)), size(px(100.), px(200.)), |_, _| {
             view.into_any_element()
         });
@@ -3140,7 +3134,7 @@ mod test {
     }
 
     #[gpui::test]
-    fn test_scroll_after_remeasure_clamps_to_shrunk_item_height(cx: &mut TestAppContext) {
+    fn test_scroll_after_remeasure_goes_on_past_a_shrunk_item(cx: &mut TestAppContext) {
         let cx = cx.add_empty_window();
         for provisional in [false, true] {
             let state = ListState::new(20, crate::ListAlignment::Top, px(10.));
@@ -3171,17 +3165,17 @@ mod test {
                 delta: ScrollDelta::Pixels(point(px(0.), px(-30.))),
                 ..ScrollEvent::default()
             });
-            assert_eq!(state.logical_scroll_top(), list_offset(5, 70.));
+            // Over an item with no height yet, the scroll goes on past its end once it has one.
             for _ in 0..2 {
                 draw(50., cx);
-                assert_eq!(state.logical_scroll_top(), list_offset(5, 50.));
+                assert_eq!(state.logical_scroll_top(), list_offset(6, 20.));
                 assert_eq!(
                     painted
                         .borrow()
                         .iter()
                         .find(|(index, _, _)| *index == 6)
                         .copied(),
-                    Some((6, px(0.), px(100.)))
+                    Some((6, px(-20.), px(80.)))
                 );
             }
         }

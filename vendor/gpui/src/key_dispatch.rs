@@ -52,7 +52,6 @@
 use crate::{
     Action, ActionRegistry, App, ContentMask, DispatchPhase, EntityId, FocusId, GlobalElementId,
     KeyBinding, KeyContext, Keymap, Keystroke, ModifiersChangedEvent, Pixels, Point, Window,
-    numbered::Number,
 };
 use gpui_util::collections::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
@@ -93,7 +92,7 @@ pub(crate) struct DispatchNode {
     pub focus_id: Option<FocusId>,
     view_id: Option<EntityId>,
     /// Set for a view that keeps its drawing, by which its state is found.
-    kept_as: Option<(GlobalElementId, Number)>,
+    kept_as: Option<GlobalElementId>,
     /// How far scrolls have taken the view since it was drawn.
     scrolled: Point<Pixels>,
     /// Set for a view that keeps its drawing.
@@ -291,10 +290,9 @@ impl DispatchTree {
         }
     }
 
-    /// Says of the view at the active node that it keeps its drawing in the element state at `id`,
-    /// which is kept under `state`.
-    pub fn set_kept(&mut self, id: GlobalElementId, state: Number) {
-        self.active_node().kept_as = Some((id, state));
+    /// Says of the view at the active node that it keeps its drawing in the element state at `id`.
+    pub fn set_kept(&mut self, id: GlobalElementId) {
+        self.active_node().kept_as = Some(id);
     }
 
     /// The view nearest `view`, itself first, that keeps its drawing. None where there is none, or
@@ -340,8 +338,7 @@ impl DispatchTree {
 
     /// What a view that keeps its drawing keeps it as.
     pub fn kept_as(&self, view: EntityId) -> Option<GlobalElementId> {
-        let kept_as = &self.nodes[self.view_node_ids.get(&view)?.0].kept_as;
-        kept_as.as_ref().map(|(id, _)| id.clone())
+        self.nodes[self.view_node_ids.get(&view)?.0].kept_as.clone()
     }
 
     /// Whether the element that `focus` is of is among `nodes`.
@@ -354,12 +351,6 @@ impl DispatchTree {
         let node = self.focusable_node_ids.get(&focus).copied();
         let mut path = successors(node, |node| self.nodes[node.0].parent);
         path.any(|node| self.nodes[node.0].view_id == Some(view))
-    }
-
-    /// The number of the state of every view that keeps its drawing.
-    pub fn kept(&self) -> impl Iterator<Item = Number> {
-        let kept = self.nodes.iter().filter_map(|node| node.kept_as.as_ref());
-        kept.map(|(_, state)| *state)
     }
 
     fn path_up(&self, view: EntityId) -> Option<impl Iterator<Item = DispatchNodeId>> {
@@ -459,8 +450,8 @@ impl DispatchTree {
         if let Some(view_id) = source.view_id {
             self.set_view_id(view_id);
         }
-        if let Some((id, state)) = source.kept_as.take() {
-            self.set_kept(id, state);
+        if let Some(id) = source.kept_as.take() {
+            self.set_kept(id);
         }
 
         let target = self.active_node();

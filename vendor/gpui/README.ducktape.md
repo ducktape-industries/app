@@ -228,14 +228,15 @@ Published sources and the Apache-2.0 license retained.
       nobody asks it again.
     - Its drawing holds all of it (`LastDrawing::holds_all`), so what clips it from outside can clip
       it where it is now as it would one drawn there, wherever an edge cuts it. What it painted, with
-      the clips in it, and its hitboxes are moved by the distance (`Primitive::moved`,
-      `Hitbox::moved`), and what clips the view from around it stands. What clips the view around it
-      in turn may have moved, as it does for a view in a row that scrolls took along: the drawing is
-      clipped by that where it is taken (`Clip::draws_as`). Only a view that goes by what is in sight,
-      or holds something that stays, needs that to have stood too.
+      the clips in it, is held as it was painted and shown that far from there (`Placed`), its
+      hitboxes are moved by the distance (`Hitbox::moved`), and what clips the view from around it
+      stands. What clips the view around it in turn may have moved, as it does for a view in a row
+      that scrolls took along: the drawing is clipped by that where it is taken (`Clip::draws_as`).
+      Only a view that goes by what is in sight, or holds something that stays, needs that to have
+      stood too.
   - What clips a view from around it is kept apart from what clips things in it, and the two meet only
     where something is shown or met. A view that keeps its drawing starts a clip of its own: in the
-    scene that is `PaintOperation::StartClip` around what it paints, on its node in the dispatch tree
+    scene it is held beside what the view painted (`Placed`), on its node in the dispatch tree it is
     a `Clip`, and a `Hitbox` holds its clip in the view and which view that is. A view is drawn whole
     (`Window::draws_whole`), with nothing left out for being out of sight, if it fits in what clips
     it, lies no further from it than that is long, and nothing transforms it. One drawing then does
@@ -519,6 +520,17 @@ Published sources and the Apache-2.0 license retained.
     So what is taken as it was is named again by a count, with no look at its path or its text, and what no
     record names any more goes as the draw ends. The published crate has a map of each for either frame, and
     moves what is used from one to the other, which hashes the key of everything in sight on each draw.
+  - For the same reason the scene is a tree. What a kept view painted, or an element that floats, is a
+    `Painting` of its own, and the one around it holds it as one operation (`Placed`): which painting,
+    how far scrolls have it from where it was painted, and what clips it there. A row that a scroll takes
+    along costs that one operation, whatever it shows, and a part drawn alone puts its painting where the
+    last one was. Only then are primitives moved and clipped, as what shows in the boxes that changed is
+    gathered for the renderer (`Scene::parts`), and the lists of primitives are sorted for whoever draws
+    the scene whole (`Scene::finish`). The published scene is one list, of which each frame copies all
+    that is in sight.
+  - A kept view knows the kept views that lie right in it (`Prepainted::holds`), and so do the window and
+    an element that floats. When a part has more or fewer records than it had, those after it are moved in
+    what lies around the part and nowhere else (`Window::make_room`).
   - An element's state is recorded with the kept view that used it and nowhere else, also what the view used
     as it was laid out (`end_layout_states`). So it goes with an element that leaves a view drawn alone, and
     with a view that was laid out and not shown.

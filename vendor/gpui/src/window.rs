@@ -33,6 +33,7 @@ use crate::gestures::{GestureTuning, RecognizedTouchGesture, TouchGestureRecogni
 use crate::interactive::TouchEvent;
 use crate::numbered::{Number, Numbered};
 use crate::reel;
+use crate::scene::Placed;
 use anyhow::{Context as _, Result, anyhow};
 use derive_more::{Deref, DerefMut};
 use futures::channel::oneshot;
@@ -1190,6 +1191,9 @@ pub(crate) struct DeferredDraw {
     absolute_offset: Point<Pixels>,
     prepaint_range: Range<PrepaintStateIndex>,
     paint_range: Range<PaintIndex>,
+    placed: Placed,
+    /// The states of the views that lie right in it.
+    holds: Vec<Number>,
     /// The entities the deferred element accessed while it was last drawn, in
     /// any phase, restored when its prepaint is reused.
     accessed_entities: FxHashSet<EntityId>,
@@ -1200,6 +1204,8 @@ pub(crate) struct Frame {
     pub(crate) focus: Option<FocusId>,
     pub(crate) window_active: bool,
     accessed_element_states: Vec<Number>,
+    /// The states of the views that lie in no other view that keeps its drawing.
+    holds: Vec<Number>,
     /// What the elements painted in it were painted by, which is theirs once it stands: a drawing
     /// that is given up leaves them what the frame before it showed.
     pub(crate) hovers: Vec<(Rc<Cell<ElementHoverState>>, ElementHoverState)>,
@@ -1242,7 +1248,6 @@ pub(crate) struct PrepaintStateIndex {
 
 #[derive(Clone, Default, PartialEq)]
 pub(crate) struct PaintIndex {
-    scene_index: usize,
     #[cfg(any(test, feature = "test-support"))]
     debug_bounds_index: usize,
     mouse_listeners_index: usize,
@@ -1308,6 +1313,7 @@ impl Frame {
             focus: None,
             window_active: false,
             accessed_element_states: Vec::new(),
+            holds: Vec::new(),
             mouse_listeners: Vec::new(),
             dispatch_tree,
             scene: Scene::default(),
@@ -1347,6 +1353,7 @@ impl Frame {
 
     pub(crate) fn clear(&mut self, element_states: &mut ElementStates) {
         element_states.cut(&mut self.accessed_element_states, 0);
+        self.holds.clear();
         self.hovers.clear();
         self.mouse_listeners.clear();
         self.dispatch_tree.clear();
@@ -4463,6 +4470,11 @@ impl Window {
         edges.map(|e| self.snap_stroke(*e))
     }
 
+    /// How far that is in whole device pixels.
+    fn snapped(&self, by: Point<Pixels>) -> Point<ScaledPixels> {
+        by.map(|by| ScaledPixels(round_to_device_pixel(by.0, self.scale_factor)))
+    }
+
     /// Floors the near edge and ceils the far edge, producing a strict superset of the raw region.
     #[inline]
     fn cover_bounds(&self, bounds: Bounds<Pixels>) -> Bounds<ScaledPixels> {
@@ -5236,7 +5248,8 @@ impl Window {
                         })
                     });
                     let laid_within = self.end_within(around);
-                    self.end_deferred();
+                    let holds = self.end_deferred();
+                    self.next_frame.deferred_draws[deferred_draw_ix].holds = holds;
                     self.next_frame.deferred_draws[deferred_draw_ix].laid_within = laid_within;
                     self.next_frame.deferred_draws[deferred_draw_ix].accessed_entities =
                         accessed_entities;
@@ -5295,6 +5308,7 @@ impl Window {
             let content_mask = deferred_draw.content_mask;
             if let Some(element) = deferred_draw.element.as_mut() {
                 self.begin_deferred_paint();
+                self.next_frame.scene.begin_painting(None);
                 let tree = &self.next_frame.dispatch_tree;
                 let is_kept = tree.is_in_a_kept_view(deferred_draw.parent_node);
                 let ((), accessed_entities) = cx.detect_accessed_entities(is_kept, |cx| {
@@ -5306,10 +5320,13 @@ impl Window {
                         })
                     })
                 });
+                deferred_draw.placed = self.next_frame.scene.end_painting();
                 self.end_deferred_paint();
                 deferred_draw.accessed_entities.extend(accessed_entities);
             } else {
                 self.reuse_paint(deferred_draw.paint_range.clone(), Point::default());
+                let placed = deferred_draw.placed.clone();
+                self.next_frame.scene.place(placed);
             }
             let paint_end = self.paint_index();
             deferred_draw.paint_range = paint_start..paint_end;
@@ -5401,6 +5418,8 @@ impl Window {
                     absolute_offset: deferred_draw.absolute_offset,
                     prepaint_range: deferred_draw.prepaint_range.clone(),
                     paint_range: deferred_draw.paint_range.clone(),
+                    placed: deferred_draw.placed.clone(),
+                    holds: mem::take(&mut deferred_draw.holds),
                     accessed_entities: deferred_draw.accessed_entities.clone(),
                     laid_within: deferred_draw.laid_within.take(),
                 }),
@@ -5409,7 +5428,6 @@ impl Window {
 
     pub(crate) fn paint_index(&self) -> PaintIndex {
         PaintIndex {
-            scene_index: self.next_frame.scene.len(),
             #[cfg(any(test, feature = "test-support"))]
             debug_bounds_index: self.next_frame.debug_bounds_records.len(),
             mouse_listeners_index: self.next_frame.mouse_listeners.len(),
@@ -5422,6 +5440,15 @@ impl Window {
         }
     }
 
+    /// Takes what was painted in `range` but for what shows of it, which its scene holds. It stands
+    /// `scrolled` from where the last frame had it.
+    #[cfg_attr(
+        not(any(test, feature = "test-support")),
+        expect(
+            unused_variables,
+            reason = "a test alone finds what was painted by its place"
+        )
+    )]
     pub(crate) fn reuse_paint(&mut self, range: Range<PaintIndex>, scrolled: Point<Pixels>) {
         // Cached elements still exist in the frame even when their paint methods don't run.
         #[cfg(any(test, feature = "test-support"))]
@@ -5461,11 +5488,6 @@ impl Window {
 
         self.text_system
             .reuse_layouts(range.start.line_layout_index..range.end.line_layout_index);
-        self.next_frame.scene.replay(
-            range.start.scene_index..range.end.scene_index,
-            &self.rendered_frame.scene,
-            scrolled.map(|by| ScaledPixels(round_to_device_pixel(by.0, self.scale_factor))),
-        );
         self.next_frame.painted_images.extend_from_slice(
             &self.rendered_frame.painted_images
                 [range.start.painted_images_index..range.end.painted_images_index],
@@ -5973,6 +5995,8 @@ impl Window {
             absolute_offset,
             prepaint_range: PrepaintStateIndex::default()..PrepaintStateIndex::default(),
             paint_range: PaintIndex::default()..PaintIndex::default(),
+            placed: Placed::default(),
+            holds: Vec::new(),
             accessed_entities: FxHashSet::default(),
             laid_within: None,
         });
@@ -12191,7 +12215,7 @@ mod tests {
                         .inset();
                     window.next_frame.scene.clear();
                     window.paint_inset_shadows(bounds, Default::default(), &[shadow]);
-                    let shadows = &window.next_frame.scene.shadows;
+                    let shadows = &window.next_frame.scene.sorted().shadows;
                     assert_eq!(shadows.len(), 1);
                     let hole = shadows[0].shape_bounds;
                     let message = format!(
@@ -12279,7 +12303,7 @@ mod tests {
     fn paint_test_underlines(window: &mut Window, paint: impl FnOnce(&mut Window)) -> &[Underline] {
         window.next_frame.scene.clear();
         paint(window);
-        &window.next_frame.scene.underlines
+        &window.next_frame.scene.sorted().underlines
     }
 
     fn assert_same_underline_geometry(actual: &Underline, expected: &Underline) {
