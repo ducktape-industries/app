@@ -77,7 +77,7 @@ fn announce(shared: &Shared, cx: &mut App) {
     cx.refresh_windows();
 }
 
-fn running_build(document: &web_sys::Document) -> Option<String> {
+pub(crate) fn running_build(document: &web_sys::Document) -> Option<String> {
     let script = document.query_selector("script[type=module]").ok()??;
     build_in(&script.text_content()?)
 }
