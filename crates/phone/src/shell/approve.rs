@@ -11,6 +11,7 @@ use ducktape_host::haptics::Pressed as _;
 use ducktape_host::locale::{Tongue, Words};
 use ducktape_host::motion::loading_circle;
 use ducktape_host::session::{AccountState, Approving, Shared};
+use ducktape_host::soft_keyboard;
 use ducktape_host::text_input::TextInput;
 use gpui_kit::accesskit::Live;
 use gpui_kit::base::input::InputMode;
@@ -42,8 +43,8 @@ pub fn field(
                 .account
                 .update(cx, |account, cx| account.clear_error(cx)),
             InputEvent::PressEnter { .. } => find(&root.shared, code, cx),
-            InputEvent::Focus => join::keyboard(window, Some(Default::default())),
-            InputEvent::Blur => join::keyboard(window, None),
+            InputEvent::Focus => soft_keyboard::raise(code.entity_id(), Default::default(), window),
+            InputEvent::Blur => soft_keyboard::let_go(code.entity_id(), window, cx),
         },
     );
     (code, keys, heard)

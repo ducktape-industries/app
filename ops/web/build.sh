@@ -22,7 +22,8 @@ command -v brotli > /dev/null || { apt-get update && apt-get install -y --no-ins
 rm -rf "$out"
 mkdir -p "$out"
 
-# packed <crate> <lib> <wasm-bindgen target>: leaves its script and its wasm in $out, each named by its content in $script and $wasm
+# packed <crate> <lib> <wasm-bindgen target>: leaves its script, its wasm and the folder of files its script imports in $out, each
+# named by its content in $script, $wasm and $snippets
 packed() {
   cargo build --locked --profile web --target wasm32-unknown-unknown -p "$1" --lib
   wasm-bindgen --target "$3" --no-typescript --out-dir "$out" "$target/wasm32-unknown-unknown/web/$2.wasm"
@@ -33,12 +34,18 @@ packed() {
   wasm=$2_bg.$(sha256sum "$out/$2_bg.wasm" | cut -c1-16).wasm
   mv "$out/$2_bg.wasm" "$out/$wasm"
   sed -i "s#$2_bg\.wasm#$wasm#g" "$out/$2.js"
+  if [ -d "$out/snippets" ]; then
+    snippets=snippets.$( (cd "$out/snippets" && find . -type f | sort | xargs sha256sum) | sha256sum | cut -c1-16)
+    mv "$out/snippets" "$out/$snippets"
+    sed -i "s#\./snippets/#./$snippets/#g" "$out/$2.js"
+  fi
   script=$2.$(sha256sum "$out/$2.js" | cut -c1-16).js
   mv "$out/$2.js" "$out/$script"
 }
 
 packed ducktape-web-shell ducktape_web_shell web
 grep -q "$wasm" "$out/$script"
+grep -q "\./$snippets/" "$out/$script"
 written() { cargo run --locked --quiet -p ducktape-web-shell --bin ducktape-web-page "$1"; }
 written index.html | sed "s#/ducktape_web_shell\.js#/$script#" > "$out/index.html"
 grep -q "/$script" "$out/index.html"

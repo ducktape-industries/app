@@ -985,21 +985,15 @@ impl Account {
         let was_presumed = self.state.presumed_signed_in;
         self.edit(|state| state.presumed_signed_in = false, cx);
         let presumed_without_account = was_presumed && account.is_none();
-        if presumed_without_account {
+        let awaited = self.screen(cx) == (Screen::Unlock { awaiting: true });
+        if presumed_without_account || awaited {
+            let to_the_desk = account.is_some() || self.known.read(cx).get().without_account(node);
             self.show(
-                Screen::Account {
-                    step: AccountStep::Name,
-                },
-                cx,
-            );
-        }
-        if self.screen(cx) == (Screen::Unlock { awaiting: true }) {
-            self.show(
-                match account {
-                    None => Screen::Account {
+                match to_the_desk {
+                    true => Screen::Desk,
+                    false => Screen::Account {
                         step: AccountStep::Name,
                     },
-                    Some(_) => Screen::Desk,
                 },
                 cx,
             );
@@ -1712,10 +1706,14 @@ impl Account {
         self.clear_error(cx);
     }
 
-    /// "Not now": the desk, without an account.
+    /// "Not now": the desk, without an account, and so from then on.
     pub fn create_later(&mut self, cx: &mut Context<Self>) {
         let _timed = timed();
         if matches!(self.screen(cx), Screen::Account { .. }) {
+            if self.guest.is_none() {
+                let node = self.node().to_owned();
+                (self.known.clone()).update(cx, |known, cx| known.note_without_account(&node, cx));
+            }
             self.drop_call(cx);
             self.show(Screen::Desk, cx);
         }

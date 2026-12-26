@@ -1,7 +1,9 @@
 //! What is asked of which network and when, against a device whose answers the test sets, and what a
 //! network this test plays (`played`) keeps of it.
 use super::*;
-use crate::enroll::{KEY_MOVED, NO_KEY, digest, made_for, signer, stands, unasked, unreached};
+use crate::enroll::{
+    ELSEWHERE, KEY_MOVED, NO_KEY, digest, made_for, signer, stands, unasked, unreached,
+};
 use ducktape_host::backend::RecentEndpoint;
 use ducktape_host::locale::{Both, Tongue};
 use ducktape_host::session::{AccountState, Chain, KnownState, SessionState, known_networks};
@@ -377,7 +379,11 @@ async fn a_network_keeps_one_reader_key_of_this_device_and_none_once_it_is_left(
     let key = os.make_device_key("push-settles").await;
     let asked = Want {
         keyring: "push-settles".into(),
-        ..want(HOME, 15, &hex_encode(&key.unwrap().public_key()))
+        ..want(
+            &played::chain(),
+            15,
+            &hex_encode(&key.unwrap().public_key()),
+        )
     };
     let (url, network) = played::started();
     let device = Handset::default();
@@ -430,7 +436,11 @@ async fn a_device_that_reads_unwoken_keeps_its_reader_key_where_no_push_reaches_
     let key = os.make_device_key("push-unwoken").await;
     let asked = Want {
         keyring: "push-unwoken".into(),
-        ..want(HOME, 15, &hex_encode(&key.unwrap().public_key()))
+        ..want(
+            &played::chain(),
+            15,
+            &hex_encode(&key.unwrap().public_key()),
+        )
     };
     for reads_unwoken in [false, true] {
         let (url, network) = played::started();
@@ -468,7 +478,7 @@ async fn what_is_typed_on_a_notice_is_sent_as_this_account_to_the_program_that_g
     let (url, network) = played::started();
     let device = Handset::default();
     let rows = Rows::new(device.items());
-    let chain = ducktape_host::runtime::chain_of(&played::status());
+    let chain = played::chain();
     let kept = wake::Network {
         url,
         keyring: "push-answers".into(),
@@ -523,7 +533,11 @@ async fn a_store_that_refuses_is_what_failed_and_the_network_hears_of_no_key_it_
     let key = os.make_device_key("push-refused").await;
     let asked = Want {
         keyring: "push-refused".into(),
-        ..want(HOME, 15, &hex_encode(&key.unwrap().public_key()))
+        ..want(
+            &played::chain(),
+            15,
+            &hex_encode(&key.unwrap().public_key()),
+        )
     };
     let (url, network) = played::started();
     let device = Handset::default();

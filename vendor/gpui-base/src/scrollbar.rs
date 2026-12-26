@@ -1437,7 +1437,8 @@ impl Element for Scrollbar {
             window.request_animation_frame();
         }
 
-        if !is_hovered && !is_dragging {
+        let hides_when_idle = !mode.is_always() && !is_hovered && !is_dragging;
+        if hides_when_idle {
             if let Some(last_time) = inner.last_scroll_time {
                 let elapsed = now.saturating_duration_since(last_time);
                 if elapsed < motion.idle() && !inner.idle_timer_scheduled {
@@ -2463,6 +2464,38 @@ mod tests {
         });
         cx.update(|window, cx| window.draw(cx).clear(cx));
         (cx, handle)
+    }
+
+    #[gpui::test]
+    fn a_bar_that_never_hides_asks_for_no_draw_as_the_list_comes_to_rest(cx: &mut TestAppContext) {
+        let draws_asked = |mode: ScrollbarMode, cx: &mut TestAppContext| {
+            let handle = TestHandle::new(size(px(100.), px(400.)));
+            let (view, cx) = cx.add_window_view({
+                let handle = handle.clone();
+                move |_, _| ScrollbarHarness {
+                    handle,
+                    axis: ScrollbarAxis::Vertical,
+                    placement: ScrollbarPlacement::default(),
+                    mode,
+                    scroll_viewport_size: None,
+                }
+            });
+            let asked = Rc::new(Cell::new(0));
+            let idle = cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                let asked = asked.clone();
+                cx.observe(&view, move |_, _| asked.set(asked.get() + 1))
+                    .detach();
+                handle.set_offset(point(px(0.), px(-40.)));
+                window.draw(cx).clear(cx);
+                cx.theme().scrollbar.motion().idle()
+            });
+            cx.executor().advance_clock(idle);
+            cx.run_until_parked();
+            asked.get()
+        };
+        assert!(draws_asked(ScrollbarMode::Scrolling, cx) > 0);
+        assert_eq!(draws_asked(ScrollbarMode::Always, cx), 0);
     }
 
     #[gpui::test]

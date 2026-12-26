@@ -444,7 +444,7 @@ const USAGE: &str = "usage: ducktape-app ax tree [--window W] [--view V] [--comp
        ducktape-app ax wait [--role R] [--name N] [--state S] [--in W[/V]] [--gone] [--deadline-ms MS]
        ducktape-app ax perf [--by instance | --reset]   (docs/perf/README.md; Debug mode on; --reset starts a measurement: counters, gpui histograms and frames from now)
        ducktape-app ax perf frames   (the frames since the read before, inside the measurement --reset started)
-       ducktape-app ax inspect tree [--in W[:V]]   (the views' own trees by authored path, and the shell's own controls by id; no accessibility tree)
+       ducktape-app ax inspect tree [--in W[:V]]   (the views' own trees by authored path, `undrawn` on what a list holds past the edge of the screen, and the shell's own controls by id; no accessibility tree)
        ducktape-app ax inspect find [--id ID] [--role R] [--label L] [--text T] [--in W[:V]]
        ducktape-app ax inspect press <id> [click|aux_click|submit|dismiss]   (scrolled into view first; a view's node: its own handler event; a native control: a pointer's click, refused when covered)
        ducktape-app ax inspect type <id> <text>   (scrolled into view first)

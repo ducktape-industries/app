@@ -91,6 +91,14 @@ class ReleaseNotes(unittest.TestCase):
             "quiet": ["3"],
         })
 
+    def test_a_change_that_holds_others_says_each_of_their_notes(self):
+        offered, _ = self.origin.release()
+        self.origin.change(1, "host: three in one", "Release note: One.", "Release note: none", "Release note: Two.")
+        self.origin.change(2, "ci: two in one", "Release note: none", "Release note: None.")
+        ran, notes = self.origin.notes(self.origin.offer(offered))
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        self.assertEqual((notes["notes"], notes["quiet"]), ([{"change": "1", "note": "One."}, {"change": "1", "note": "Two."}], ["2"]))
+
     def test_releases_tagged_since_the_offered_one_and_never_offered_keep_their_notes(self):
         self.origin.change(1, "host: one", "Release note: One.")
         offered, _ = self.origin.release()

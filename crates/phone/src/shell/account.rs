@@ -19,6 +19,7 @@ use ducktape_host::runtime::{RailRow, intern};
 use ducktape_host::session::{
     DYNAMIC_TYPE_BODY, NetworkAction, Shared, TextSize, networks_of, view_bytes_typed, view_mib,
 };
+use ducktape_host::soft_keyboard;
 use ducktape_host::text_input::TextInput;
 use gpui_kit::base::input::InputMode;
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -110,9 +111,11 @@ pub(super) fn view_memory_field(
                     window.blur(cx);
                 }
             }
-            InputEvent::Focus => join::keyboard(window, Some(Default::default())),
+            InputEvent::Focus => {
+                soft_keyboard::raise(input.entity_id(), Default::default(), window)
+            }
             InputEvent::Blur => {
-                join::keyboard(window, None);
+                soft_keyboard::let_go(input.entity_id(), window, cx);
                 root.keep_view_memory(input, cx);
             }
         },

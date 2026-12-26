@@ -8,12 +8,13 @@ use super::look::{self, Labelled as _, Palette, Spoken as _};
 use super::row::{self, Row};
 use ducktape_host::a11y::{self, Control as _, Patch};
 use ducktape_host::backend::{READS_ACCESS, has_address};
-use ducktape_host::contract::{Keyboard, SoftKeyboard};
+use ducktape_host::contract::Keyboard;
 use ducktape_host::haptics::Pressed as _;
 use ducktape_host::locale::{Both, Phrase, Tongue, Words, phrase};
 use ducktape_host::motion::loading_circle;
 use ducktape_host::render::detent;
 use ducktape_host::session::{AccountStep, Linking, Screen, SessionState, Shared, Typed};
+use ducktape_host::soft_keyboard;
 use ducktape_host::text_input::TextInput;
 use gpui_kit::accesskit::Live;
 use gpui_kit::base::input::InputMode;
@@ -134,30 +135,34 @@ impl Join {
             cx.subscribe_in(
                 &node,
                 window,
-                |this, _, event: &InputEvent, window, cx| match event {
+                |this, node, event: &InputEvent, window, cx| match event {
                     InputEvent::Change => {
-                        let typed = this.node.read(cx).value().to_string();
+                        let typed = node.read(cx).value().to_string();
                         this.refused = None;
                         this.shared
                             .session
                             .update(cx, |session, cx| session.set_endpoint(typed, cx));
                     }
                     InputEvent::PressEnter { .. } => this.go(cx),
-                    InputEvent::Focus => keyboard(window, Some(url_keyboard())),
-                    InputEvent::Blur => keyboard(window, None),
+                    InputEvent::Focus => {
+                        soft_keyboard::raise(node.entity_id(), url_keyboard(), window)
+                    }
+                    InputEvent::Blur => soft_keyboard::let_go(node.entity_id(), window, cx),
                 },
             ),
             cx.subscribe_in(
                 &name,
                 window,
-                |this, _, event: &InputEvent, window, cx| match event {
+                |this, name, event: &InputEvent, window, cx| match event {
                     InputEvent::Change => this
                         .shared
                         .account
                         .update(cx, |account, cx| account.clear_error(cx)),
                     InputEvent::PressEnter { .. } => this.create_entered(cx),
-                    InputEvent::Focus => keyboard(window, Some(Keyboard::default())),
-                    InputEvent::Blur => keyboard(window, None),
+                    InputEvent::Focus => {
+                        soft_keyboard::raise(name.entity_id(), Keyboard::default(), window)
+                    }
+                    InputEvent::Blur => soft_keyboard::let_go(name.entity_id(), window, cx),
                 },
             ),
             cx.observe_in(&shared.screen, window, |this, _, window, cx| {
@@ -356,7 +361,7 @@ impl Join {
         for (field, on) in [(&self.node, Step::Node), (&self.name, Step::Name)] {
             if shown != Some(on) && field.read(cx).focus_handle(cx).is_focused(window) {
                 window.blur(cx);
-                keyboard(window, None);
+                soft_keyboard::lower(window);
             }
         }
         self.recovery_moved(window, cx);
@@ -1294,18 +1299,12 @@ fn name_keyboard() -> TextInputConfiguration {
     }
 }
 
-pub(super) fn keyboard(window: &mut Window, want: Option<Keyboard>) {
-    let want = match want {
-        Some(config) => SoftKeyboard::Show(config),
-        None => SoftKeyboard::Hide,
-    };
-    ducktape_host::contract::os().soft_keyboard(window, want);
-}
-
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
     use crate::shell::tests::phone_window;
+    use ducktape_host::contract::SoftKeyboard;
+    use ducktape_host::contract::testing::keyboards_asked_for_test;
     use ducktape_host::session::tests::joining;
     use gpui_kit::{Modifiers, TestAppContext, VisualTestContext};
     use noded_client::join::Unjoined;
@@ -1377,18 +1376,31 @@ pub(super) mod tests {
         cx.update(gpui_kit::init);
         let shared = cx.update(|cx| Shared::for_test(Default::default(), Default::default(), cx));
         let (join, cx) = phone_window(cx, |window, cx| Join::new(shared.clone(), window, cx));
+        cx.update(|window, _| window.activate_window());
         cx.run_until_parked();
         let focused = cx.update(|window, cx| {
             let node = join.read(cx).node.read(cx);
             node.focus_handle(cx).is_focused(window)
         });
         assert!(focused, "the address is not in hand on the first sign-in");
-        ducktape_host::contract::testing::keyboards_asked_for_test();
+        keyboards_asked_for_test();
         press(cx, "join/node");
-        assert_eq!(
-            ducktape_host::contract::testing::keyboards_asked_for_test(),
-            [SoftKeyboard::Show(url_keyboard())]
-        );
+        let up = [SoftKeyboard::Show(url_keyboard())];
+        assert_eq!(keyboards_asked_for_test(), up);
+
+        cx.update(|window, cx| {
+            window.blur(cx);
+            let views_field = cx.new(|_| ()).entity_id();
+            soft_keyboard::raise(views_field, Keyboard::default(), window);
+        });
+        cx.run_until_parked();
+        keyboards_asked_for_test();
+        cx.update(|window, cx| {
+            let from_the_views_field = join.read(cx).node.clone();
+            from_the_views_field.update(cx, |node, cx| node.focus(window, cx));
+        });
+        cx.run_until_parked();
+        assert_eq!(keyboards_asked_for_test(), up);
     }
 
     pub(in crate::shell) fn paste_over(

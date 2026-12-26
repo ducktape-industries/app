@@ -137,6 +137,8 @@ pub(crate) struct Windows {
     /// The pop-outs' windows, derived (`popped_moved`): the console's
     /// chrome lists them.
     popped: Entity<Slice<Popped>>,
+    /// The front console's window, for what a window derives while this opens it and can't be read.
+    front_console_window: Entity<Slice<Option<WindowKey>>>,
     #[cfg(not(target_arch = "wasm32"))]
     sessions: Entity<super::Sessions>,
     /// The appearance the theme was last synced to.
@@ -349,6 +351,7 @@ impl Windows {
             opens_with_the_mark: None,
             menu_tongue: None,
             popped: cx.new(|_| Slice::new(Popped::default())),
+            front_console_window: cx.new(|_| Slice::new(None)),
             #[cfg(not(target_arch = "wasm32"))]
             sessions: cx.new(|_| super::Sessions::new()),
             appearance,
@@ -375,6 +378,11 @@ impl Windows {
         for net in held {
             this.hear(&net, cx);
         }
+        this.subscriptions.push(cx.observe_self(|this, cx| {
+            let console = this.console();
+            this.front_console_window
+                .update(cx, |slice, cx| _ = slice.set(console, cx));
+        }));
         let settings = this.settings.clone();
         this.subscriptions
             .push(cx.observe(&settings, |this, settings, cx| {
@@ -1977,6 +1985,7 @@ impl Windows {
     ) -> Entity<super::Derived<super::OverlayDrawn>> {
         super::OverlaySources {
             windows: cx.weak_entity(),
+            front_console: self.front_console_window.clone(),
             held_nets: self.nets.read(cx).slice(),
             asked_nets: self.nets.read(cx).asked(),
             spotlight: self.spotlight.clone(),

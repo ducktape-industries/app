@@ -5,13 +5,14 @@ use super::faulted;
 use ducktape_host::contract::KeyRefusal;
 use ducktape_host::locale::{Both, phrase};
 use ducktape_web_store::idb;
-use js_sys::{Array, Object, Reflect, Uint8Array};
+use js_sys::{Array, Object, Promise, Reflect, Uint8Array};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
-use wasm_bindgen::{JsCast as _, JsValue};
+use wasm_bindgen::prelude::wasm_bindgen;
+use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
-use web_sys::{CryptoKey, CryptoKeyPair, SubtleCrypto};
+use web_sys::{Crypto, CryptoKey, CryptoKeyPair, SubtleCrypto};
 
 const ALGORITHM: &str = "Ed25519";
 
@@ -75,8 +76,13 @@ async fn public_half(pair: &CryptoKeyPair) -> Result<[u8; 32], JsValue> {
         .map_err(|raw: Vec<u8>| JsValue::from_str(&format!("{} bytes, not 32", raw.len())))
 }
 
+/// The page's, or in the signing worker its own.
+fn crypto() -> Result<Crypto, JsValue> {
+    Reflect::get(&js_sys::global(), &"crypto".into()).map(JsCast::unchecked_into)
+}
+
 fn subtle() -> Result<SubtleCrypto, JsValue> {
-    Ok(crate::node::page().crypto()?.subtle())
+    Ok(crypto()?.subtle())
 }
 
 /// What did not work, and under it what the browser said of it, in its own words.
@@ -135,7 +141,7 @@ impl noded_client::Signer for BrowserKey {
 
 /// This browser's ML-DSA-65 key for a chain: its seed sealed by an AES-GCM
 /// key WebCrypto made not extractable, both kept in IndexedDB's `keys` store,
-/// the seed opened into memory only to sign.
+/// the seed opened into memory only to sign, in a worker (`signer.js`).
 pub struct MovedKey {
     keyring: String,
     sealed: Vec<u8>,
@@ -155,6 +161,7 @@ pub async fn held(keyring: &str) -> Result<Option<Arc<dyn noded_client::Signer>>
 
 /// This browser's ML-DSA-65 key for `keyring`, made and kept on first ask.
 pub async fn made(keyring: &str) -> Result<Arc<dyn noded_client::Signer>, KeyRefusal> {
+    BINDINGS.with(|bindings| open_signer(bindings, &wasm_bindgen::module()));
     let (seal_name, seed_name) = (format!("{keyring}#mldsa65-seal"), seed_name(keyring));
     let seal: CryptoKey = match idb::get(idb::KEYS, &seal_name)
         .await
@@ -178,8 +185,7 @@ pub async fn made(keyring: &str) -> Result<Arc<dyn noded_client::Signer>, KeyRef
         Some(sealed) => Uint8Array::new(&sealed).to_vec(),
         None => {
             let mut seed = zeroize::Zeroizing::new([0u8; 32]);
-            crate::node::page()
-                .crypto()
+            crypto()
                 .and_then(|crypto| crypto.get_random_values_with_u8_array(seed.as_mut_slice()))
                 .map_err(no_seal)?;
             let sealed = sealed_with(&seal, seed.as_slice()).await.map_err(no_seal)?;
@@ -229,9 +235,7 @@ fn seal_usages() -> Array {
 
 async fn sealed_with(seal: &CryptoKey, seed: &[u8]) -> Result<Vec<u8>, JsValue> {
     let mut iv = [0u8; IV_LEN];
-    crate::node::page()
-        .crypto()?
-        .get_random_values_with_u8_array(&mut iv)?;
+    crypto()?.get_random_values_with_u8_array(&mut iv)?;
     let sealing = subtle()?.encrypt_with_object_and_buffer_source(
         &seal_params(Some(&iv))?,
         seal,
@@ -288,16 +292,56 @@ impl noded_client::Signer for MovedKey {
         let seal = SEALS.with(|seals| seals.borrow().get(&self.keyring).cloned());
         Box::pin(async move {
             let seal = seal.ok_or_else(|| noded_client::SignError(NOT_OPEN.into()))?;
-            let seed = opened_with(&seal, &self.sealed)
-                .await
-                .map_err(sign_refused)?;
-            Ok(mldsa::SigningKey::from_seed(&seed).sign(namespace, message))
+            let signing = BINDINGS.with(|bindings| {
+                sign_apart(
+                    bindings,
+                    &wasm_bindgen::module(),
+                    &seal,
+                    self.sealed.clone(),
+                    namespace.to_vec(),
+                    message.to_vec(),
+                )
+            });
+            let signature = JsFuture::from(signing).await.map_err(sign_refused)?;
+            Ok(Uint8Array::new(&signature).to_vec())
         })
     }
 }
 
+#[wasm_bindgen]
+extern "C" {
+    #[wasm_bindgen(thread_local_v2, js_namespace = ["import", "meta"], js_name = url)]
+    static BINDINGS: String;
+}
+
+#[wasm_bindgen(module = "/src/os/signer.js")]
+extern "C" {
+    #[wasm_bindgen(js_name = openSigner)]
+    fn open_signer(bindings: &str, module: &JsValue);
+    #[wasm_bindgen(js_name = signApart)]
+    fn sign_apart(
+        bindings: &str,
+        module: &JsValue,
+        seal: &CryptoKey,
+        sealed: Vec<u8>,
+        namespace: Vec<u8>,
+        message: Vec<u8>,
+    ) -> Promise;
+}
+
+#[wasm_bindgen(js_name = signSealed)]
+pub async fn sign_sealed(
+    seal: CryptoKey,
+    sealed: Vec<u8>,
+    namespace: Vec<u8>,
+    message: Vec<u8>,
+) -> Result<Vec<u8>, JsValue> {
+    let seed = opened_with(&seal, &sealed).await?;
+    Ok(mldsa::SigningKey::from_seed(&seed).sign(&namespace, &message))
+}
+
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use commonware_codec::{Copying, DecodeExt as _};
     use wasm_bindgen_test::wasm_bindgen_test;
@@ -338,8 +382,52 @@ mod tests {
         assert!(!verifies(b"other"));
     }
 
+    /// Called by every test that opens a key, since one signing worker serves them all: wasm-bindgen's test page puts a
+    /// `Worker` of its own over the page's, whose first message is lost.
+    pub fn on_the_pages_own_workers() {
+        let own = "globalThis.Worker = Worker.prototype.constructor";
+        js_sys::Function::new_no_args(own)
+            .call0(&JsValue::NULL)
+            .expect("the page has workers");
+    }
+
+    #[wasm_bindgen_test]
+    async fn signatures_asked_together_each_answer_for_their_own_message() {
+        on_the_pages_own_workers();
+        idb::open().await.expect("IndexedDB opens");
+        let key = made("together").await.expect("a key is made");
+        let messages: Vec<[u8; 1]> = (0..12).map(|message| [message]).collect();
+        let asked = messages
+            .iter()
+            .map(|message| key.sign(b"ducktape", message));
+        let signed = futures::future::join_all(asked).await;
+        for (message, signature) in messages.iter().zip(signed) {
+            let signature = signature.expect("it signs");
+            let public = key.public_key();
+            assert!(mldsa::verify(&public, b"ducktape", message, &signature));
+        }
+    }
+
+    #[wasm_bindgen_test]
+    async fn a_seed_that_does_not_open_is_refused_and_the_next_signature_is_made() {
+        on_the_pages_own_workers();
+        idb::open().await.expect("IndexedDB opens");
+        let key = made("refused").await.expect("a key is made");
+        let cut_short = MovedKey {
+            keyring: "refused".into(),
+            sealed: vec![0; 4],
+            public: key.public_key(),
+        };
+        let refused = noded_client::Signer::sign(&cut_short, b"ducktape", b"query").await;
+        assert!(refused.is_err());
+        let signature = key.sign(b"ducktape", b"query").await.expect("it signs");
+        let public = key.public_key();
+        assert!(mldsa::verify(&public, b"ducktape", b"query", &signature));
+    }
+
     #[wasm_bindgen_test]
     async fn a_new_browser_makes_one_mldsa_key_and_no_classical_one() {
+        on_the_pages_own_workers();
         idb::open().await.expect("IndexedDB opens");
         let none = held("fresh").await.expect("the store answers");
         assert!(none.is_none(), "a read made a key");

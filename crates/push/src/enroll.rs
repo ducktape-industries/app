@@ -33,7 +33,7 @@ pub(crate) const UNKNOWN: Both<&str> = Both::new(
     "this device no longer knows that network",
     "이 기기가 그 네트워크를 더 이상 알지 못합니다",
 );
-const ELSEWHERE: Both<&str> = Both::new(
+pub(crate) const ELSEWHERE: Both<&str> = Both::new(
     "another network answers at that address now",
     "이제 그 주소에서는 다른 네트워크가 답합니다",
 );
@@ -273,23 +273,18 @@ pub(crate) struct Asking<'a> {
 }
 
 impl<'a> Asking<'a> {
-    async fn at(url: String, want: &'a Want) -> Settled<Self> {
+    pub(crate) async fn at(url: String, want: &'a Want) -> Settled<Self> {
         let client = rpc_client(url);
         let status = client.status().await.map_err(unreached)?;
+        if ducktape_host::runtime::chain_of(&status) != want.chain {
+            return Err(Failed::Stopped(ELSEWHERE.into()));
+        }
         Ok(Asking {
             client,
             status,
             want,
             key: hex_decode(&want.key).map_err(|why| Failed::Stopped(unkeyed(&why)))?,
         })
-    }
-
-    pub(crate) async fn of(row: &Network, want: &'a Want) -> Settled<Self> {
-        let asking = Asking::at(row.url.clone(), want).await?;
-        if ducktape_host::runtime::chain_of(&asking.status) != row.chain {
-            return Err(Failed::Stopped(ELSEWHERE.into()));
-        }
-        Ok(asking)
     }
 
     pub(crate) fn network(&self) -> &str {
@@ -556,7 +551,10 @@ fn sealed(
 
 pub(crate) async fn send(row: &Network, program: &str, op: Vec<u8>) -> Settled<()> {
     let want = Want::of(row);
-    Asking::of(row, &want).await?.submit(program, op).await
+    Asking::at(row.url.clone(), &want)
+        .await?
+        .submit(program, op)
+        .await
 }
 
 /// Brings one network's enrollment to `want`, over `node`, or the node the kept row names. The row is

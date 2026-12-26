@@ -1650,25 +1650,11 @@ mod touch_handles;
 
 mod keyboard {
     use super::*;
-    use crate::contract::SoftKeyboard;
-    use gpui_kit::EntityId;
-    use std::cell::Cell;
-
-    thread_local! {
-        static UP_FOR: Cell<Option<EntityId>> = const { Cell::new(None) };
-    }
-
-    fn taken_from(field: EntityId) -> bool {
-        let still = UP_FOR.get() == Some(field);
-        if still {
-            UP_FOR.set(None);
-        }
-        still
-    }
+    use crate::soft_keyboard;
 
     pub(super) fn raise(field: &Field, window: &Window) {
-        UP_FOR.set(Some(engine!(&field.engine, |state| state.entity_id())));
-        crate::contract::os().soft_keyboard(window, SoftKeyboard::Show(field.keyboard()));
+        let raised_for = engine!(&field.engine, |state| state.entity_id());
+        soft_keyboard::raise(raised_for, field.keyboard(), window);
     }
 
     pub(super) fn follow(
@@ -1685,31 +1671,9 @@ mod keyboard {
             }
         });
         let down = cx.on_blur(&focus, window, move |_, window, cx| {
-            window.defer(cx, move |window, _| {
-                if taken_from(field) {
-                    crate::contract::os().soft_keyboard(window, SoftKeyboard::Hide);
-                }
-            });
+            soft_keyboard::let_go(field, window, cx)
         });
         [up, down]
-    }
-
-    #[cfg(test)]
-    mod tests {
-        use super::*;
-
-        #[gpui_kit::test]
-        fn the_keyboard_goes_down_only_for_the_field_it_is_up_for(
-            cx: &mut gpui_kit::TestAppContext,
-        ) {
-            let [a, b] = [cx.new(|_| ()), cx.new(|_| ())].map(|field| field.entity_id());
-            UP_FOR.set(Some(a));
-            assert!(taken_from(a), "a field let the keys go");
-            assert!(!taken_from(a), "and the keyboard is no one's");
-            UP_FOR.set(Some(b));
-            assert!(!taken_from(a), "the keys moved to b");
-            assert!(taken_from(b));
-        }
     }
 }
 

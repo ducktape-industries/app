@@ -146,6 +146,11 @@ pub(super) fn told(answer: Option<Vec<u8>>) -> notifications::Told {
     }
 }
 
+/// The network this node serves, as a device's asks name it.
+pub(super) fn chain() -> String {
+    ducktape_host::runtime::chain_of(&status())
+}
+
 pub(super) fn status() -> Status {
     Status {
         network: "home".into(),

@@ -164,7 +164,8 @@ sys-locale = "0.3"
 tracing.workspace = true
 # whether app.log still names the file a log writer holds (`backend/app_log.rs`), already in the graph
 same-file = "1"
-tracing-subscriber = { version = "0.3", default-features = false, features = ["env-filter", "fmt", "std"] }
+# `tracing-log`: what gpui and wgpu say goes through `log`, and app.log holds it too
+tracing-subscriber = { version = "0.3", default-features = false, features = ["env-filter", "fmt", "std", "tracing-log"] }
 view-wire = { workspace = true, features = ["manifest"] }
 # a focus element id crosses between the wire's gpui and the app's by its slotmap key
 slotmap = "1.0.6"

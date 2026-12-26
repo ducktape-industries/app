@@ -83,8 +83,8 @@ pub use networks::records_of;
 pub use networks::{
     Face, Holder, NetworkPlace, NetworkRecord, NodeRecord, RecentEndpoint, forget_endpoint,
     has_address, keyring_of, load_verification, move_network, named, networks, networks_in,
-    note_account, note_endpoint, placed, recent_endpoints, recent_of, save_halo_on,
-    save_verification,
+    note_account, note_endpoint, note_without_account, placed, recent_endpoints, recent_of,
+    save_halo_on, save_verification,
 };
 pub(crate) use networks::{load_opened, moves as network_moves, save_notices, save_opened};
 #[cfg(feature = "ui")]

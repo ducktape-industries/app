@@ -347,6 +347,7 @@ mod tests {
 
     #[wasm_bindgen_test]
     async fn two_tabs_binding_one_name_to_two_chains_seat_two_keys() {
+        key::tests::on_the_pages_own_workers();
         idb::open().await.expect("IndexedDB opens");
         let first_tab = WebOs::new(disk::WebDisk::load().await.expect("a mirror"), Shell::Desk);
         let second_tab = WebOs::new(disk::WebDisk::load().await.expect("a mirror"), Shell::Desk);

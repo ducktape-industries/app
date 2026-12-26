@@ -102,6 +102,8 @@ from pathlib import Path
 staged, held_path, folder = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
 handed = json.loads((staged / "handed.json").read_text())
 record = handed["record"]
+PACK = ("pack", "programs", "programs_time", "anchors", "anchors_time", "page", "page_time")
+NODE = ("commit", "time", "app", "app_time", "binaries", "halo", "found", "source")
 held = {}
 if held_path.is_file():
     held = json.loads(held_path.read_text())
@@ -132,18 +134,15 @@ if min(pack + node) < 0:
     if max(pack + node) > 0:
         sys.exit("ducktape-mirror: a release cannot advance one input while rolling back another")
     sys.exit(0)
-merged = dict(held)
+packed, noded = ({key: held[key] for key in part if key in held} for part in (PACK, NODE))
 order = []
 if max(pack) > 0:
-    for key in ("page", "page_time"):
-        merged.pop(key, None)
-    merged.update({key: record[key] for key in ("pack", *made_from, *made_from.values())})
+    packed = {key: record[key] for key in ("pack", *made_from, *made_from.values())}
     order += handed["pack"]
 if max(node) > 0:
-    merged.pop("source", None)
-    merged.update({key: record[key] for key in ("commit", "time", "app", "app_time")})
-    merged.update(handed["listed"])
+    noded = {**{key: record[key] for key in ("commit", "time", "app", "app_time")}, **handed["listed"]}
     order += handed["binaries"]
+merged = {**packed, **noded}
 if order:
     (staged / "release.json").write_text(json.dumps(merged) + "\n")
     (staged / "order").write_text("\n".join(order + ["release.json"]) + "\n")

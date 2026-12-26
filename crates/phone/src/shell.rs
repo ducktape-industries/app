@@ -61,7 +61,7 @@ pub mod swipe;
 
 use ducktape_host::a11y::{self, Control as _};
 use ducktape_host::backend::Appearance;
-use ducktape_host::contract::{Boot, KeyStorage, OsServices, Signal, SoftKeyboard};
+use ducktape_host::contract::{Boot, KeyStorage, OsServices, Signal};
 use ducktape_host::haptics::{self, Pressed as _};
 use ducktape_host::history::Arrival;
 use ducktape_host::kept::Keeper;
@@ -74,6 +74,7 @@ use ducktape_host::session::{
     AccountEvent, AccountState, Derived, Elsewhere, KnownNetwork, Opening, Place, Seats,
     SeatsEvent, Session, SessionEvent, Shared, slot_feed,
 };
+use ducktape_host::soft_keyboard;
 use ducktape_host::text_input::TextInput;
 use futures::StreamExt as _;
 use gpui_kit::BorrowAppContext as _;
@@ -995,14 +996,13 @@ impl Root {
                     cx.notify();
                 }
             }),
-            // the keyboard for the filter (`OsServices::soft_keyboard`)
+            // the keyboard for the filter
             cx.on_focus(&focus, window, |_, window, cx| {
-                let up = SoftKeyboard::Show(Default::default());
-                ducktape_host::contract::os().soft_keyboard(window, up);
+                soft_keyboard::raise(cx.entity_id(), Default::default(), window);
                 cx.notify();
             }),
             cx.on_blur(&focus, window, |_, window, cx| {
-                ducktape_host::contract::os().soft_keyboard(window, SoftKeyboard::Hide);
+                soft_keyboard::let_go(cx.entity_id(), window, cx);
                 cx.notify();
             }),
             cx.on_focus_lost(window, Self::keys_lost),

@@ -552,9 +552,14 @@ impl Updater {
 
     fn fetched(&mut self, file: Option<Result<SignedManifest, ManifestRefusal>>) -> Option<Event> {
         self.switching = false;
+        let answered = file.is_some();
+        let is_news = self.checked.is_none_or(|last| last.answered != answered);
+        if is_news {
+            info!(target: TARGET, event = "app_update_checked", channel = self.channel.name(), answered);
+        }
         self.checked = Some(Checked {
             at: crate::runtime::notify::wall(),
-            answered: file.is_some(),
+            answered,
         });
         let answer = file?;
         let asked = std::mem::take(&mut self.asked);
@@ -620,7 +625,10 @@ impl Updater {
                 Command::Verify(sha) => job = Some(Job::Verify(sha)),
                 Command::Qualify(sha) => job = Some(Job::Qualify(sha)),
                 Command::Banner(banner) => {
-                    note_banner(&banner);
+                    let is_news = self.banner.as_ref() != Some(&banner);
+                    if is_news {
+                        note_banner(&banner);
+                    }
                     if let UpdateBanner::Ready { display, .. } = &banner {
                         self.notice(Said::Ready(display));
                     }
@@ -934,7 +942,7 @@ pub(super) fn note_banner(banner: &UpdateBanner) {
             display: release,
             ..
         } => info!(target: TARGET, event = "app_update_available", %offered, %release),
-        UpdateBanner::UpToDate => debug!(target: TARGET, event = "app_update_up_to_date"),
+        UpdateBanner::UpToDate => info!(target: TARGET, event = "app_update_up_to_date"),
         UpdateBanner::Refused(ManifestRefusal::SequenceNotNewer) => {
             info!(target: TARGET, event = "app_update_behind")
         }

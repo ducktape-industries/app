@@ -290,6 +290,10 @@ fn a_headless_pop_out_carries_the_bell_status_and_account_in_its_header(cx: &mut
         );
     }
     assert!(
+        !ids.iter().any(|id| id.ends_with("/popin")),
+        "an arrow to a desk this layout has none of: {nodes}"
+    );
+    assert!(
         window_count(popped_key, "renders.chrome") > 0,
         "the pop-out's header drew no tools"
     );

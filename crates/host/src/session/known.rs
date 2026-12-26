@@ -137,6 +137,11 @@ impl KnownState {
         self.record_at(url)?.account
     }
 
+    /// Whether the person said "Not now" to an account on the network of the node at `url`.
+    pub(super) fn without_account(&self, url: &str) -> bool {
+        (self.record_at(url)).is_some_and(|record| record.without_account)
+    }
+
     fn record_at(&self, url: &str) -> Option<&backend::NetworkRecord> {
         (self.networks.iter()).find(|record| record.nodes.iter().any(|node| node.url == url))
     }
@@ -308,6 +313,11 @@ impl Known {
         cx: &mut Context<Self>,
     ) {
         backend::note_account(url, account);
+        self.reread(cx);
+    }
+
+    pub fn note_without_account(&mut self, url: &str, cx: &mut Context<Self>) {
+        backend::note_without_account(url);
         self.reread(cx);
     }
 

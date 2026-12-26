@@ -606,6 +606,35 @@ fn each_of_two_lists_side_by_side_drags_its_own_bar(cx: &mut gpui_kit::TestAppCo
 
 #[cfg(feature = "door")]
 #[gpui_kit::test]
+fn the_door_says_which_rows_a_list_holds_past_the_edge_of_the_screen(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use crate::ax::{inspect::Ask, tests::asked};
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::ax::natives::serve(cx);
+    });
+    let mut list = uniform_node("rooms", 40, 0..40);
+    restyle(&mut list, |own| {
+        own.overflow.y = Some(gpui_kit::Overflow::Scroll);
+    });
+    let window = cx.open_window(size(px(240.), px(96.)), |_, _| ViewTree::new(list));
+    let tree = window.root(cx).unwrap();
+    let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+    native.update(crate::render::draw_frame);
+    native.run_until_parked();
+    let (status, body) = asked(Ask::Tree(None), (window.into(), "org/rooms", tree), cx);
+    assert_eq!(status, 200, "{body}");
+    let nodes: Vec<serde_json::Value> = serde_json::from_str(&body).unwrap();
+    let undrawn = |row: &str| {
+        let node = nodes.iter().find(|node| node["text"] == row);
+        node.expect("the list holds it")["undrawn"] == true
+    };
+    assert_eq!((undrawn("Row 0"), undrawn("Row 39")), (false, true));
+}
+
+#[cfg(feature = "door")]
+#[gpui_kit::test]
 fn a_wheel_at_a_list_asks_the_view_for_the_rows_it_brings(cx: &mut gpui_kit::TestAppContext) {
     use crate::ax::shown;
     cx.update(|cx| {

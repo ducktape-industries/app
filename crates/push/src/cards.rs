@@ -130,7 +130,7 @@ async fn put_up(device: &dyn Device, cards: &dyn Cards, of: &CardOf) -> Settled<
     let row = Rows::new(device.items()).of(&of.chain).await?;
     let row = row.ok_or_else(|| Failed::Stopped(UNKNOWN.into()))?;
     let want = Want::of(&row);
-    let asking = Asking::of(&row, &want).await?;
+    let asking = Asking::at(row.url.clone(), &want).await?;
     let no_push = || Notices::Off(Off::NoPush);
     let way = asking.way().await?;
     let way = way.ok_or_else(|| Failed::Stopped(Phrase::each(|tongue| no_push().says(tongue))))?;

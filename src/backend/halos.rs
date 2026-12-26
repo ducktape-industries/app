@@ -279,7 +279,7 @@ impl Runs {
             Ok(end) => end,
             Err(panic) => HaloEnd::Stopped(HaloStop::Crashed(panicked(panic.as_ref()))),
         };
-        self.finished(&folder, |ended| ended.unwrap_or(end));
+        self.finished(&folder, |asked| told_end(asked, end));
     }
 
     fn served(
@@ -370,6 +370,17 @@ fn end_of(ran: Result<(), Ended>) -> HaloEnd {
         Ok(()) => HaloEnd::Stopped(HaloStop::Ended),
         Err(Ended::EndpointLost) => HaloEnd::EndpointLost,
         Err(Ended::Failed(said)) => HaloEnd::Stopped(HaloStop::Failed(said)),
+    }
+}
+
+/// The end a run is told by: the app's own word for it (`asked`), unless the app only gave up on a
+/// halo that had a reason of its own (`own`).
+fn told_end(asked: Option<HaloEnd>, own: HaloEnd) -> HaloEnd {
+    let gave_a_reason = own != HaloEnd::Stopped(HaloStop::Ended);
+    match asked {
+        Some(HaloEnd::Stopped(HaloStop::Unlisted(_))) if gave_a_reason => own,
+        Some(asked) => asked,
+        None => own,
     }
 }
 
@@ -508,6 +519,22 @@ mod tests {
         assert_eq!(told_so_far(&mut hearing), vec![HaloTold::Ended(unlisted)]);
         let run = RUNS.folders().get(&folder).map(|it| it.run.is_some());
         assert_eq!(run, Some(false));
+    }
+
+    #[test]
+    fn a_halo_that_ended_for_a_reason_of_its_own_is_told_by_that_reason() {
+        let stopped = HaloEnd::Stopped;
+        let unlisted = stopped(HaloStop::Unlisted("503: not listed".to_owned()));
+        let failed = stopped(HaloStop::Failed("its network refused it".to_owned()));
+        let told = |asked: &HaloEnd, own: &HaloEnd| told_end(Some(asked.clone()), own.clone());
+        assert_eq!(told(&unlisted, &failed), failed);
+        assert_eq!(
+            told(&unlisted, &HaloEnd::EndpointLost),
+            HaloEnd::EndpointLost
+        );
+        assert_eq!(told(&unlisted, &end_of(Ok(()))), unlisted);
+        assert_eq!(told(&HaloEnd::Asked, &failed), HaloEnd::Asked);
+        assert_eq!(told_end(None, failed.clone()), failed);
     }
 
     #[test]

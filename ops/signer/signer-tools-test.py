@@ -706,6 +706,14 @@ class DucktapeMirror(unittest.TestCase):
         self.assertEqual(ran.returncode, 0, said(ran))
         self.assertNotIn("source", json.loads(Path(self.uploads()[-1]["argv"][2]).read_text()))
 
+    def test_a_part_no_release_has_any_more_leaves_the_record_at_the_next(self):
+        self.rig.ducktape_release()
+        held = {"time": 1792499999, "lab": "older", "lab_time": 1792400000}
+        ran = self.rig.run("ducktape-mirror.sh", STUB_BUCKET_RELEASE=json.dumps(held))
+        self.assertEqual(ran.returncode, 0, said(ran))
+        release = json.loads(Path(self.uploads()[-1]["argv"][2]).read_text())
+        self.assertEqual([key for key in release if key.startswith("lab")], [])
+
     def test_a_source_that_is_not_one_and_whole_is_refused(self):
         self.rig.ducktape_release()
         repository = "duck://net/forge/core"

@@ -71,7 +71,7 @@ struct Played {
 async fn enrolled(keyring: &str, address: &str) -> Played {
     let key = os().make_device_key(keyring).await;
     let (url, network) = played::started();
-    let chain = ducktape_host::runtime::chain_of(&played::status());
+    let chain = played::chain();
     let want = Want {
         keyring: keyring.into(),
         ..want(&chain, 15, &hex_encode(&key.unwrap().public_key()))
@@ -288,6 +288,23 @@ async fn a_network_that_wakes_nothing_or_is_left_has_no_card_up() {
     };
     played.settles(&leaves).await.unwrap();
     assert!(!played.is_up());
+}
+
+#[tokio::test]
+async fn a_node_that_serves_another_network_is_told_nothing_of_this_one() {
+    let played = enrolled("cards-elsewhere", "@org/job/10").await;
+    let away = Want {
+        chain: AWAY.into(),
+        ..played.want.clone()
+    };
+    let elsewhere = Err(Failed::Stopped(ELSEWHERE.into()));
+    assert_eq!(played.settles(&away).await, elsewhere);
+    let leaves = Want {
+        leaves: true,
+        ..away
+    };
+    assert_eq!(played.settles(&leaves).await, elsewhere);
+    assert_eq!(played.took(), [""; 0]);
 }
 
 #[tokio::test]

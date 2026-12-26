@@ -9,7 +9,8 @@
 //! `Account::take_up`'s row in account_tests.rs and the kit's.
 use super::tests::{Heads, heads, notifies, session, session_of, source, status, still};
 use super::{
-    AccountStep, KnownState, Link, Reach, Screen, Session, SessionEvent, SessionState, Typed,
+    Account, AccountStep, KnownState, Link, Reach, Screen, Session, SessionEvent, SessionState,
+    Typed,
 };
 use crate::backend::NodeStatus;
 use ducktape_locale::{Phrase, Tongue, phrase};
@@ -1149,6 +1150,42 @@ fn a_saved_network_whose_node_does_not_answer_stays_on_the_desk(cx: &mut TestApp
     );
 }
 
+#[gpui_kit::test]
+fn another_network_that_is_away_says_nothing_of_the_saved_one_in_hand(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    const SAVED: &str = "http://127.0.0.1:23";
+    saved(SAVED, true, [0; 32]);
+    let session = cx.update(session);
+    let (own, asked) = source(|_| Ok(status(7)));
+    let (away, _) = source(|_| {
+        Err(noded_client::Error::Unreachable(noded_client::words::own(
+            "error sending request",
+        )))
+    });
+    let (fed, heads) = heads();
+    session.update(cx, |session, cx| {
+        session.heads_through(fed);
+        session.connect_through(SAVED.into(), own, cx);
+        session.connect_through(OTHER.into(), away, cx);
+    });
+    cx.run_until_parked();
+    let kept = state(&session, cx);
+    assert_eq!(
+        (&*kept.connected_rpc, &kept.link),
+        (SAVED, &Link::Connected)
+    );
+    assert!(!kept.connecting, "{kept:?}");
+    assert_eq!(asked.get(), 2, "the one in hand was not asked again");
+    assert_eq!(height(&session, cx), 7);
+    heads.send(9);
+    cx.run_until_parked();
+    assert_eq!(
+        height(&session, cx),
+        9,
+        "another node's heads were followed"
+    );
+}
+
 fn one_contract_behind(status: NodeStatus) -> Result<NodeStatus, noded_client::Error> {
     let behind = NodeStatus {
         contract: noded_client::wire::NODE_CONTRACT - 1,
@@ -1342,6 +1379,54 @@ fn a_presumed_desk_whose_key_holds_no_account_goes_to_the_account_step(cx: &mut 
         Screen::Account {
             step: AccountStep::Name
         }
+    );
+}
+
+#[gpui_kit::test]
+fn a_network_told_not_now_opens_on_its_desk_until_it_names_an_account(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    const SAVED: &str = "http://127.0.0.1:52";
+    const NAMING: Screen = Screen::Account {
+        step: AccountStep::Name,
+    };
+    let opened = |cx: &mut TestAppContext| {
+        saved(SAVED, true, [0; 32]);
+        let session = cx.update(session);
+        let (source, _) = source(|_| Ok(status(7)));
+        session.update(cx, |session, cx| {
+            session.connect_through(SAVED.into(), source, cx)
+        });
+        cx.run_until_parked();
+        let (_, account, _) = session.read_with(cx, |session, _| session.parts());
+        (session, account)
+    };
+    let resolved =
+        |account: &Entity<Account>, named: Option<(u64, String)>, cx: &mut TestAppContext| {
+            account.update(cx, |account, cx| {
+                let key = account.get().signer_key().to_owned();
+                account.resolved(SAVED, &key, named, cx)
+            });
+        };
+    let (session, account) = opened(cx);
+    resolved(&account, None, cx);
+    assert_eq!(screen(&session, cx), NAMING);
+    account.update(cx, |account, cx| account.create_later(cx));
+    assert!(on_desk(screen(&session, cx)));
+
+    let (session, account) = opened(cx);
+    resolved(&account, None, cx);
+    assert!(
+        on_desk(screen(&session, cx)),
+        "the network asked again after \"Not now\""
+    );
+
+    resolved(&account, Some((18, "eddy".into())), cx);
+    let (session, account) = opened(cx);
+    resolved(&account, None, cx);
+    assert_eq!(
+        screen(&session, cx),
+        NAMING,
+        "an account was held there since"
     );
 }
 

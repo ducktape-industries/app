@@ -44,19 +44,21 @@ impl Fields {
         let mut subscriptions = vec![cx.subscribe_in(
             &phrase,
             window,
-            |this, _, event: &InputEvent, window, cx| typed(this, event, Join::recover, window, cx),
+            |this, phrase, event: &InputEvent, window, cx| {
+                typed(this, phrase, event, Join::recover, window, cx)
+            },
         )];
         for word in &words {
             subscriptions.push(cx.subscribe_in(
                 word,
                 window,
-                |this, _, event: &InputEvent, window, cx| match event {
+                |this, word, event: &InputEvent, window, cx| match event {
                     InputEvent::Change => {
                         let answers = this.answers(cx);
                         let account = this.shared.account.clone();
                         account.update(cx, |account, cx| account.recovery_words_typed(answers, cx))
                     }
-                    _ => typed(this, event, Join::confirm, window, cx),
+                    _ => typed(this, word, event, Join::confirm, window, cx),
                 },
             ));
         }
@@ -72,6 +74,7 @@ impl Fields {
 
 fn typed(
     join: &mut Join,
+    field: &Entity<InputState>,
     event: &InputEvent,
     entered: fn(&mut Join, &mut Context<Join>),
     window: &mut Window,
@@ -83,8 +86,8 @@ fn typed(
             .account
             .update(cx, |account, cx| account.clear_error(cx)),
         InputEvent::PressEnter { .. } => entered(join, cx),
-        InputEvent::Focus => keyboard(window, Some(words_keyboard())),
-        InputEvent::Blur => keyboard(window, None),
+        InputEvent::Focus => soft_keyboard::raise(field.entity_id(), words_keyboard(), window),
+        InputEvent::Blur => soft_keyboard::let_go(field.entity_id(), window, cx),
     }
 }
 
@@ -134,7 +137,7 @@ impl Join {
         for field in left {
             if field.read(cx).focus_handle(cx).is_focused(window) {
                 window.blur(cx);
-                keyboard(window, None);
+                soft_keyboard::lower(window);
             }
             if !field.read(cx).value().is_empty() {
                 field.update(cx, |field, cx| field.set_value("", window, cx));
@@ -514,6 +517,7 @@ mod tests {
     use super::super::tests::{on_the_account_step, paste_over, press, until};
     use super::*;
     use ducktape_host::backend::recovery::{new_recovery_phrase, not_a_recovery_phrase};
+    use ducktape_host::contract::SoftKeyboard;
     use ducktape_host::contract::testing::{
         keyboards_asked_for_test, os_edits_touched_text_for_test, touch_first_for_test,
     };

@@ -59,7 +59,10 @@ blob is successfully held. no local."
   why, and the gates run. The body also holds a line of its own that starts
   `Release note:` and says in one sentence what changed for the people using
   the app, or `Release note: none` for a change they would not notice (tests,
-  CI, a refactor). A stable release's `notes` job (`ops/release-notes.py`)
+  CI, a refactor). A change that takes in others holds each one's line too, and
+  one merged after the network half of an app feature went live holds that
+  feature's, if its own change said `none` because nobody could use it yet.
+  A stable release's `notes` job (`ops/release-notes.py`)
   gathers these lines from the changes merged since the stable release
   installed apps are offered now, and the signer's `announce` posts them in
   the chat room its env `ROOM` names (`ops/signer/README.md`); a change with

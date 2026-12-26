@@ -175,20 +175,38 @@ fn heading(shared: &Shared, reads: &Reads) -> Heading {
 }
 
 fn account(shared: &Shared, reads: &Reads) -> AccountDrawn {
-    let session = reads.read(&shared.session).get();
+    let SessionState {
+        connected,
+        connected_rpc,
+        verify_everything,
+        network,
+        chain,
+        link,
+        reaching,
+        unreached,
+        direct,
+        connecting: _,
+        join_verify: _,
+        founded: _,
+        genesis: _,
+        endpoint: _,
+        endpoint_error: _,
+        other_chain: _,
+        error: _,
+    } = reads.read(&shared.session).get();
     let account = reads.read(&shared.account);
     let node = reads.read(&shared.chain).node.as_ref();
     AccountDrawn {
         networks: SessionState {
-            connected: session.connected,
-            connected_rpc: session.connected_rpc.clone(),
-            verify_everything: session.verify_everything,
-            network: session.network.clone(),
-            chain: session.chain.clone(),
-            link: session.link.clone(),
-            reaching: session.reaching.clone(),
-            unreached: session.unreached.clone(),
-            direct: session.direct.clone(),
+            connected: *connected,
+            connected_rpc: connected_rpc.clone(),
+            verify_everything: *verify_everything,
+            network: network.clone(),
+            chain: chain.clone(),
+            link: link.clone(),
+            reaching: reaching.clone(),
+            unreached: unreached.clone(),
+            direct: direct.clone(),
             ..SessionState::default()
         },
         known: reads.read(&shared.known).get().clone(),
@@ -196,6 +214,6 @@ fn account(shared: &Shared, reads: &Reads) -> AccountDrawn {
         without_an_account: account.get().standing() == Standing::NoAccount,
         keyring: account.keyring().to_owned(),
         roles: node.map(|node| node.roles.clone()),
-        allowed: allowed_on(reads.read(&shared.common.allowed).get(), &session.chain),
+        allowed: allowed_on(reads.read(&shared.common.allowed).get(), chain),
     }
 }

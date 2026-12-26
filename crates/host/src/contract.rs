@@ -1599,6 +1599,28 @@ pub mod testing {
         PASSKEYS_HERE.set(here);
     }
 
+    thread_local! {
+        static LOGIN_ITEM_HERE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    /// Whether this test thread's computer opens apps at login from now on.
+    pub fn login_item_for_test(here: bool) {
+        LOGIN_ITEM_HERE.set(here);
+    }
+
+    /// The test host's login item, which opens nothing.
+    struct TestLoginItem;
+
+    impl LoginItem for TestLoginItem {
+        fn registered(&self) -> rt::Fut<'static, Result<bool, Phrase>> {
+            Box::pin(std::future::ready(Ok(false)))
+        }
+
+        fn register(&self, _: bool) -> rt::Fut<'static, Result<(), Phrase>> {
+            Box::pin(std::future::ready(Ok(())))
+        }
+    }
+
     /// The test host's passkeys, whose every touch is refused.
     struct TestPasskeys;
 
@@ -2041,6 +2063,12 @@ pub mod testing {
         fn passkeys(&self) -> Option<&dyn Passkeys> {
             let runs_them = PASSKEYS_HERE.with_borrow(Option::is_some);
             runs_them.then_some(&TestPasskeys as &dyn Passkeys)
+        }
+
+        fn login_item(&self) -> Option<&dyn LoginItem> {
+            LOGIN_ITEM_HERE
+                .get()
+                .then_some(&TestLoginItem as &dyn LoginItem)
         }
 
         fn key_storage(&self, _: &str, _: KeyKind) -> Result<KeyStorage, KeyRefusal> {

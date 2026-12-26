@@ -292,6 +292,11 @@ Published sources and the Apache-2.0 license retained.
   still does, for a page of one level.
   Files: `src/text_selection.rs`, `src/lib.rs`.
   Tests: `copied_text_follows_the_levels_of_the_document`.
+- **A scroll bar that never hides asks for no draw once its list rests.** The published bar sets the clock it
+  fades by whatever its mode, so a bar shown always drew its window again two seconds after each scroll, for
+  nothing. The clock is set only for a bar that hides.
+  Files: `src/scrollbar.rs`.
+  Tests: `a_bar_that_never_hides_asks_for_no_draw_as_the_list_comes_to_rest`.
 - **A scroll bar says where its track is.** `Scrollbar::on_track` tells its owner each track that shows as it is
   laid out, with the hitbox a press on it goes by. A bar lies over the end of what it scrolls, so an app whose rows
   a person can drag away needs to know that a drag which begins there is the bar's; the published bar stops the

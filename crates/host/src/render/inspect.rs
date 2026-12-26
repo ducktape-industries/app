@@ -34,6 +34,12 @@ pub struct Inspected {
     /// `dismiss`), and `type` for a field.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub presses: Vec<&'static str>,
+    /// The authored path of the nearest node with an id, itself or above it.
+    #[serde(skip)]
+    pub scope: AuthoredPath,
+    /// Held and not drawn: a row its list keeps past the edge of the screen.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub undrawn: bool,
 }
 
 pub struct Listening {
@@ -168,6 +174,8 @@ fn inspected(node: &wire::Node, address: &str) -> Inspected {
         text: node.text().map(str::to_owned),
         disabled: heard.disabled,
         presses: Vec::new(),
+        scope: Vec::new(),
+        undrawn: false,
     };
     if let Some(interactivity) = node.interactivity() {
         let aria = &interactivity.aria;
@@ -222,6 +230,7 @@ impl ViewTree {
         let mut nodes = Vec::new();
         walk::<()>(self.tree.root(), &mut |address, path, node| {
             let mut seen = inspected(node, address);
+            seen.scope = path.clone();
             if let wire::Node::Field { secure, .. } = node {
                 seen.value = match secure {
                     true => None,

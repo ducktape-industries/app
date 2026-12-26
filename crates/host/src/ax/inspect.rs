@@ -248,7 +248,11 @@ fn every(door: &Door<'_>, cx: &mut App) -> Vec<(Node, Place)> {
     let mut nodes = Vec::new();
     for (view, handle, tree) in views(door, cx) {
         let read = handle.update(cx, |_, window, cx| tree.read(cx).inspect(window, cx));
-        for node in read.unwrap_or_default() {
+        let places_kept = cx.has_global::<shown::Views>();
+        for mut node in read.unwrap_or_default() {
+            node.undrawn = places_kept
+                && !node.scope.is_empty()
+                && shown::view(tree.entity_id(), &node.scope, cx).is_none();
             let id = match node.path.is_empty() {
                 true => view.clone(),
                 false => format!("{view}/{}", node.path),

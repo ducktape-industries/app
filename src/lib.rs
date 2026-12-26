@@ -165,9 +165,10 @@ fn client() -> String {
     } else {
         "nocef"
     };
+    let channel = option_env!("DUCKTAPE_CHANNEL").unwrap_or("local");
     let version = env!("CARGO_PKG_VERSION");
     format!(
-        "ducktape-app/{version}+{build} ({}; {web})",
+        "ducktape-app/{version}+{build} ({}; {web}; {channel})",
         std::env::consts::OS
     )
 }

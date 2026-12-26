@@ -1020,6 +1020,35 @@ fn connect_from_a_console_bound_to_another_network_opens_the_network_at_that_nod
     );
 }
 
+#[gpui_kit::test]
+fn a_console_opens_while_the_one_in_front_asks_about_opening_at_login(cx: &mut TestAppContext) {
+    use ducktape_host::contract::testing::login_item_for_test;
+    use ducktape_host::session::NodeRun;
+    login_item_for_test(true);
+    let (app, first, _) = on_a("org/chat", cx);
+    let running = NodeRun::Running {
+        address: A.into(),
+        refused: None,
+    };
+    app.shared.common.local_nodes.update(cx, |nodes, cx| {
+        nodes.seed("node-a".into(), ("nets-a".into(), 1), running, cx)
+    });
+    cx.run_until_parked();
+    let asks = |key: WindowKey, cx: &TestAppContext| {
+        app.windows.read_with(cx, |windows, cx| {
+            let own = windows.own(key).expect("its window");
+            own.overlay.read(cx).get().login_ask
+        })
+    };
+    assert!(asks(first, cx), "a node runs here and nothing was asked");
+    let second = app.windows.update(cx, |windows, cx| {
+        windows.open(WindowKind::Console, None, None, cx)
+    });
+    cx.run_until_parked();
+    assert_eq!((asks(first, cx), asks(second, cx)), (false, true));
+    login_item_for_test(false);
+}
+
 fn is_open(app: &Entities, chain: &str, cx: &TestAppContext) -> bool {
     app.nets
         .read_with(cx, |nets, _| nets.open_in_front_order())

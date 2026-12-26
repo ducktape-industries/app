@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# A stable release's notes, `ops/release-notes.py <offered> <out>`: what changed since the stable release installed apps are offered now (the channel file at the url <offered>, its release the `release/stable/<sequence>` tag origin lists), each first-parent commit from HEAD back to it (fetched as deep as reaching it takes) giving its `Release note:` line, its title when it has none, `none` left out.
+# A stable release's notes, `ops/release-notes.py <offered> <out>`: what changed since the stable release installed apps are offered now (the channel file at the url <offered>, its release the `release/stable/<sequence>` tag origin lists), each first-parent commit from HEAD back to it (fetched as deep as reaching it takes) giving its `Release note:` lines, its title when it has none, `none` left out.
 # It writes notes.json (that offered release, the notes and the changes left out); the signer's announce tool (ops/signer/announce.sh) posts them under the release the linux job's plan.json names. release-notes-test.py tests it.
 import json
 import re
@@ -58,13 +58,13 @@ def reach(head, commit):
         depth *= 2
 
 
-def note_of(message):
+def notes_of(message):
     subject, *body = message.splitlines() or [""]
     matched = CHANGE.match(subject)
     title, change = (matched.group(1), matched.group(2)) if matched else (subject, None)
-    said = next((line[len(NOTE):].strip() for line in body if line.startswith(NOTE)), "") or title
-    said = JOB_MARK.sub("", said).strip()
-    return change, None if said.rstrip(".").lower() == "none" else said
+    lines = [line[len(NOTE):].strip() for line in body if line.startswith(NOTE)]
+    said = [JOB_MARK.sub("", line).strip() for line in lines if line] or [JOB_MARK.sub("", title).strip()]
+    return change, [note for note in said if note.rstrip(".").lower() != "none"]
 
 
 def main():
@@ -76,9 +76,11 @@ def main():
     if before is not None and before["commit"] != head:
         reach(head, before["commit"])
         for commit in git("rev-list", "--first-parent", f"{before['commit']}..HEAD").splitlines():
-            change, said = note_of(git("show", "-s", "--format=%B", commit))
+            change, said = notes_of(git("show", "-s", "--format=%B", commit))
             named = change or commit[:8]
-            (notes.append({"change": named, "note": said}) if said else quiet.append(named))
+            notes += [{"change": named, "note": note} for note in said]
+            if not said:
+                quiet.append(named)
     out.mkdir(parents=True, exist_ok=True)
     (out / "notes.json").write_text(json.dumps({"previous": before, "notes": notes, "quiet": quiet}, indent=2) + "\n")
     print(f"release-notes: {len(notes)} notes, {len(quiet)} left out, since {before}")

@@ -2,11 +2,11 @@
 //! whole of it is one node, so a screen reader hears its name, what is typed in it, and why what is
 //! typed is refused, and no word around a field is said apart from it.
 
-use super::join::keyboard;
 use super::look::{self, Palette};
 use ducktape_host::a11y::{self, Control as _, Patch};
 use ducktape_host::contract::Keyboard;
 use ducktape_host::locale::Words;
+use ducktape_host::soft_keyboard;
 use gpui_kit::accesskit::Live;
 use gpui_kit::component::RoleOverride;
 use gpui_kit::component::input::{Input, InputMode, InputState};
@@ -65,7 +65,7 @@ impl Under {
 /// The keys go to `input`, and the keyboard comes up again where they are there already.
 fn taken(input: &Entity<InputState>, keys: Keyboard, window: &mut Window, cx: &mut App) {
     match input.read(cx).focus_handle(cx).is_focused(window) {
-        true => keyboard(window, Some(keys)),
+        true => soft_keyboard::raise(input.entity_id(), keys, window),
         false => input.update(cx, |input, cx| input.focus(window, cx)),
     }
 }

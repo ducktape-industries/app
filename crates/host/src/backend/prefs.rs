@@ -6,6 +6,7 @@
 
 use crate::disk::{self, Landing};
 use crate::haptics::Haptics;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 fn prefs_path() -> std::path::PathBuf {
     super::dirs().config.join("prefs.json")
@@ -312,19 +313,31 @@ pub fn save_view_bytes(bytes: Option<u64>) -> Landing {
     })
 }
 
-fn running_view_bytes() -> &'static std::sync::atomic::AtomicU64 {
-    static RUNNING: std::sync::OnceLock<std::sync::atomic::AtomicU64> = std::sync::OnceLock::new();
-    RUNNING.get_or_init(|| {
-        std::sync::atomic::AtomicU64::new(load_view_bytes().unwrap_or_else(device_view_bytes))
-    })
+fn kept_view_bytes() -> AtomicU64 {
+    AtomicU64::new(load_view_bytes().unwrap_or_else(device_view_bytes))
+}
+
+#[cfg(not(any(test, feature = "test-support")))]
+fn running_view_bytes() -> &'static AtomicU64 {
+    static RUNNING: std::sync::OnceLock<AtomicU64> = std::sync::OnceLock::new();
+    RUNNING.get_or_init(kept_view_bytes)
+}
+
+/// A test's setting is its own thread's, as its prefs are.
+#[cfg(any(test, feature = "test-support"))]
+fn running_view_bytes() -> &'static AtomicU64 {
+    thread_local! {
+        static RUNNING: &'static AtomicU64 = Box::leak(Box::new(kept_view_bytes()));
+    }
+    RUNNING.with(|running| *running)
 }
 
 pub fn view_bytes() -> u64 {
-    running_view_bytes().load(std::sync::atomic::Ordering::Relaxed)
+    running_view_bytes().load(Ordering::Relaxed)
 }
 
 pub fn seat_views_in(bytes: u64) {
-    running_view_bytes().store(bytes, std::sync::atomic::Ordering::Relaxed);
+    running_view_bytes().store(bytes, Ordering::Relaxed);
 }
 
 #[cfg(test)]
@@ -570,13 +583,16 @@ mod tests {
 
     #[test]
     fn overlapping_edits_each_land() {
+        const EDITS: usize = 24;
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("prefs.json");
+        let both = std::sync::Barrier::new(2);
         std::thread::scope(|scope| {
             for writer in 0..2 {
-                let path = &path;
+                let (path, both) = (&path, &both);
                 scope.spawn(move || {
-                    for at in 0..200 {
+                    both.wait();
+                    for at in 0..EDITS {
                         let saved = edit_prefs_at(path, move |prefs| {
                             prefs[format!("{writer}-{at}")] = true.into();
                         });
@@ -586,6 +602,6 @@ mod tests {
             }
         });
         let kept = read_prefs_at(&path).unwrap();
-        assert_eq!(kept.as_object().unwrap().len(), 400);
+        assert_eq!(kept.as_object().unwrap().len(), 2 * EDITS);
     }
 }

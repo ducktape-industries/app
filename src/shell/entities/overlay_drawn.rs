@@ -86,6 +86,7 @@ pub(crate) struct OverlayDrawn {
 #[derive(Clone)]
 pub(crate) struct OverlaySources {
     pub(crate) windows: WeakEntity<Windows>,
+    pub(crate) front_console: Entity<Slice<Option<crate::shell::WindowKey>>>,
     pub(crate) held_nets: Entity<Slice<Vec<Net>>>,
     pub(crate) asked_nets: Entity<super::nets::AskedNets>,
     pub(crate) spotlight: Entity<Spotlight>,
@@ -233,9 +234,8 @@ impl OverlaySources {
         }
         let on_desk = *reads.read(&self.screen).get() == Screen::Desk;
         let connected = reads.read(&self.session).get().connected;
-        let console = (self.windows.upgrade())
-            .is_some_and(|windows| reads.read(&windows).console() == Some(self.key));
-        on_desk && connected && console
+        let is_in_front = *reads.read(&self.front_console).get() == Some(self.key);
+        on_desk && connected && is_in_front
     }
 
     fn spotlight_rows(

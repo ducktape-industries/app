@@ -55,6 +55,8 @@ pub struct NetworkRecord {
     /// The key that account was named for, and its name.
     pub holder: Option<Holder>,
     pub face: Option<Face>,
+    /// The person chose to read this network without an account.
+    pub without_account: bool,
     pub halo_off: bool,
     /// The person's word on each program's notices.
     pub notices: BTreeMap<String, String>,
@@ -361,6 +363,7 @@ fn note(records: &mut Vec<NetworkRecord>, entry: RecentEndpoint, verify: Option<
     record.signed_in = entry.signed_in | (record.signed_in & !renamed);
     if renamed {
         (record.account, record.holder, record.face) = (None, None, None);
+        record.without_account = false;
     }
     record.network = entry.network;
     record.founded = entry.founded;
@@ -379,6 +382,16 @@ pub fn note_account(url: &str, account: Option<(u64, Holder)>) {
                 record.face = None;
             }
             (record.account, record.holder) = account.clone().unzip();
+            record.without_account &= account.is_none();
+        }
+    });
+}
+
+pub fn note_without_account(url: &str) {
+    let url = url.to_owned();
+    edit_networks(move |records| {
+        for record in records.iter_mut().filter(|record| record.holds(&url)) {
+            record.without_account = record.account.is_none();
         }
     });
 }

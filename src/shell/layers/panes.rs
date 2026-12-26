@@ -971,7 +971,7 @@ impl Strip {
             .when(console && pops_out, |strip| {
                 strip.child(self.pane_button(index, content, PaneAction::PopOut, ink, window, cx))
             })
-            .when(!console, |strip| {
+            .when(!console && !headless, |strip| {
                 strip.child(self.pane_button(index, content, PaneAction::PopIn, ink, window, cx))
             })
             .when_some(alone, |strip, alone| {

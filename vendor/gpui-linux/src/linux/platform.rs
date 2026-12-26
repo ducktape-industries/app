@@ -1398,9 +1398,6 @@ fn read_fd(
     let mut deadline = now() + timeout;
     loop {
         let left = deadline.saturating_duration_since(now());
-        if left.is_zero() {
-            anyhow::bail!("timed out waiting for data on pipe after {timeout:?}");
-        }
         let slice = match wait {
             Some(_) => left.min(Duration::from_millis(1)),
             None => left,
@@ -1420,6 +1417,9 @@ fn read_fd(
             Err(err) => return Err(err.into()),
         };
         if ready == 0 {
+            if left.is_zero() {
+                anyhow::bail!("timed out waiting for data on pipe after {timeout:?}");
+            }
             if let Some(wait) = wait {
                 wait();
             }
@@ -2074,6 +2074,21 @@ mod tests {
 
             let bytes = read_fd_with_timeout(pipe.read, PIPE_READ_TIMEOUT, None).unwrap();
             assert_eq!(bytes, b"hello clipboard");
+        }
+
+        #[test]
+        fn what_was_written_in_time_is_read_however_late_the_reader_looks() {
+            fn a_clock_past_every_deadline() -> Instant {
+                NOW.set(NOW.get() + PIPE_READ_TIMEOUT * 2);
+                NOW.get()
+            }
+            let mut pipe = filedescriptor::Pipe::new().unwrap();
+            pipe.write.write_all(b"in time").unwrap();
+            drop(pipe.write);
+
+            let late = a_clock_past_every_deadline;
+            let bytes = read_fd(pipe.read, PIPE_READ_TIMEOUT, None, late).unwrap();
+            assert_eq!(bytes, b"in time");
         }
 
         #[test]

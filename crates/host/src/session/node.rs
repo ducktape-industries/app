@@ -1054,6 +1054,10 @@ impl Session {
             .as_ref()
             .filter(|(node, _)| node == origin)
             .map(|(_, verified)| *verified);
+        let asks_the_one_in_hand = !identifies & self.confirms(origin);
+        if !asks_the_one_in_hand {
+            self.follow_unconfirmed(cx);
+        }
         self.let_go(cx);
         self.edit(
             |state| {
@@ -1206,6 +1210,22 @@ impl Session {
         self.look_at_its_node(cx);
     }
 
+    /// Whether an answer from `origin` is the first of the network in hand, taken up as this device
+    /// last knew it.
+    fn confirms(&self, origin: &str) -> bool {
+        self.confirming & (self.state.connected_rpc == origin)
+    }
+
+    /// Follows the network in hand whose own first request is still out, as an attempt elsewhere
+    /// takes that request's place.
+    fn follow_unconfirmed(&mut self, cx: &mut Context<Self>) {
+        let waits = self.confirming & self.follow.is_none();
+        if let Some(tried) = self.tried.take_if(|_| waits) {
+            self.source = Some(tried.source);
+            self.start_follow(true, cx);
+        }
+    }
+
     fn unconfirmed(
         &mut self,
         source: StatusSource,
@@ -1255,26 +1275,35 @@ impl Session {
     ) {
         let _timed = timed();
         self.reached_for(cx);
-        let status = match answer {
-            Ok(status) => status,
-            Err(noded_client::Error::Decode(refusal)) if self.confirming => {
-                return self.unreadable(origin, refusal.sentence, cx);
+        let confirms = self.confirms(&origin);
+        match answer {
+            Ok(status) => {
+                self.let_go(cx);
+                self.reached(origin, source, status, cx)
             }
-            Err(error) if self.confirming => {
-                return self.unconfirmed(source, error, cx);
+            Err(noded_client::Error::Decode(refusal)) if confirms => {
+                self.unreadable(origin, refusal.sentence, cx)
             }
-            Err(error) => return self.unanswered(origin, error, cx),
-        };
-        self.let_go(cx);
+            Err(error) if confirms => self.unconfirmed(source, error, cx),
+            Err(error) => self.unanswered(origin, error, cx),
+        }
+    }
+
+    fn reached(
+        &mut self,
+        origin: String,
+        source: StatusSource,
+        status: backend::NodeStatus,
+        cx: &mut Context<Self>,
+    ) {
         #[cfg(feature = "reach")]
         self.known.update(cx, |known, cx| {
             known.answered(&origin, &status.identity, cx)
         });
         crate::perf::mark("connected");
-        let presumed = std::mem::take(&mut self.confirming);
         let as_presumed =
             (Some(status.genesis) == self.state.genesis) & (status.network == self.state.network);
-        match (presumed, as_presumed) {
+        match (self.confirms(&origin), as_presumed) {
             (true, true) => return self.confirmed(origin, source, &status, cx),
             (true, false) => self.disconnect(cx),
             (false, _) => {}
@@ -1349,6 +1378,7 @@ impl Session {
         let left = self.account.update(cx, |account, cx| {
             account.take_up(keyring, client.clone(), taken, cx)
         });
+        self.confirming = false;
         self.edit(
             |state| {
                 state.connected_rpc = origin.clone();
@@ -1503,8 +1533,15 @@ impl Session {
         match answer {
             Ok(status) if self.confirming => {
                 let origin = self.state.connected_rpc.clone();
+                let tried = self.tried.as_ref();
+                let asked_twice =
+                    tried.is_some_and(|tried| !tried.identifies & (tried.origin == origin));
+                if asked_twice {
+                    self.reached_for(cx);
+                    self.let_go(cx);
+                }
                 if let Some(source) = self.source.clone() {
-                    self.connect_answered(origin, source, Ok(status), cx);
+                    self.reached(origin, source, status, cx);
                 }
             }
             Ok(status) => {
