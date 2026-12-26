@@ -1,6 +1,6 @@
-//! The reader's languages, most wanted first: the one chosen in Settings, else the OS's. Views hear
-//! them as `Event::Locale`, and the shell says its own words in the one of them it speaks
-//! (`ducktape_locale::Tongue::among`).
+//! The reader's languages, most wanted first: the one chosen in Settings, else the OS's, and in a page
+//! the browser's. Views hear them as `Event::Locale`, and the shell says its own words in the one of
+//! them it speaks (`ducktape_locale::Tongue::among`).
 
 pub use ducktape_locale::{Both, Phrase, Text, Tongue, Words, phrase};
 #[cfg(feature = "ui")]

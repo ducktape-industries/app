@@ -161,8 +161,9 @@ tokio = { version = "1", features = ["io-util", "macros", "rt", "sync", "time"] 
 live-wire.workspace = true
 # the node address's host, which the QUIC dial resolves: the node client's own parser, already in the graph
 url = "2"
-# the OS's preferred languages, most wanted first (`locale.rs`): cosmic-text's own, already in the graph
-sys-locale = "0.3"
+# the preferred languages of the OS, or of the browser a page runs in (its `js`), most wanted first (`locale.rs`):
+# cosmic-text's own, already in the graph
+sys-locale = { version = "0.3", features = ["js"] }
 tracing.workspace = true
 # whether app.log still names the file a log writer holds (`backend/app_log.rs`), already in the graph
 same-file = "1"

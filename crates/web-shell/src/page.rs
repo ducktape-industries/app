@@ -121,12 +121,7 @@ fn words() -> &'static crate::document::Words {
 }
 
 fn browser_languages() -> Vec<String> {
-    crate::node::page()
-        .navigator()
-        .languages()
-        .iter()
-        .filter_map(|tag| tag.as_string())
-        .collect()
+    ducktape_host::locale::of_reader(None)
 }
 
 fn loading() -> Option<web_sys::Element> {
@@ -321,8 +316,23 @@ fn opened_by(path: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use wasm_bindgen::JsCast as _;
-    use wasm_bindgen::prelude::Closure;
+    use wasm_bindgen::prelude::{Closure, JsValue};
     use wasm_bindgen_test::wasm_bindgen_test;
+
+    #[wasm_bindgen_test]
+    fn a_reader_who_chose_no_language_is_spoken_to_in_the_browsers() {
+        let navigator = crate::node::page().navigator();
+        let name = JsValue::from("languages");
+        let asked = js_sys::Array::of2(&"ko-KR".into(), &"en".into());
+        let listed = js_sys::Object::new();
+        js_sys::Reflect::set(&listed, &"value".into(), &asked).expect("a plain object");
+        js_sys::Reflect::set(&listed, &"configurable".into(), &JsValue::TRUE)
+            .expect("a plain object");
+        js_sys::Object::define_property(&navigator, &name, &listed);
+        let languages = ducktape_host::locale::of_reader(None);
+        js_sys::Reflect::delete_property(&navigator, &name).expect("the browser's own list again");
+        assert_eq!(languages, ["ko-KR", "en"]);
+    }
 
     #[wasm_bindgen_test]
     fn the_path_after_app_is_the_duck_link_it_opens() {
