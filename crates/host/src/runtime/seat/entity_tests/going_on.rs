@@ -40,9 +40,19 @@ fn sends(title: &str) -> wire::Frame {
 
 impl Page {
     fn open(cx: &mut TestAppContext, program: &'static str, frames: &[wire::Frame]) -> Self {
+        Self::open_in(cx, program, frames, true)
+    }
+
+    fn open_in(
+        cx: &mut TestAppContext,
+        program: &'static str,
+        frames: &[wire::Frame],
+        is_in_front: bool,
+    ) -> Self {
         let network = crate::runtime::Network::new();
         lock(&network.connection).chain = format!("{program}-net");
-        let (seat, _, mut native, pump) = one_more_deferred(&network, cx, program, frames);
+        let pump = answers_in_order(&network, program, frames);
+        let (seat, _, mut native) = in_a_window(&network, cx, program, false, is_in_front);
         draw_now(&mut native);
         let mounted = mounted_of(&seat, &native);
         declares(&mounted, "host.title");
@@ -126,7 +136,15 @@ fn titles(intents: &[Intent]) -> Vec<String> {
 /// file goes up). Its screen goes at `step`: while the press is being taken, or before one of those words. No window is drawn
 /// from there on.
 fn sent_though_its_screen(cx: &mut TestAppContext, how: Goes, step: usize) {
-    let case = format!("going-on-{how:?}-{step}").to_lowercase();
+    for is_in_front in [true, false] {
+        sent_from_its_window(cx, how, step, is_in_front);
+    }
+}
+
+/// The window a person presses in is not always the one in front: with no window manager, none is.
+fn sent_from_its_window(cx: &mut TestAppContext, how: Goes, step: usize, is_in_front: bool) {
+    let stands = if is_in_front { "front" } else { "behind" };
+    let case = format!("going-on-{how:?}-{step}-{stands}").to_lowercase();
     let frames = [
         keyed("page"),
         keyed("reads"),
@@ -136,7 +154,8 @@ fn sent_though_its_screen(cx: &mut TestAppContext, how: Goes, step: usize) {
         sends("a post"),
         keyed("done"),
     ];
-    let mut page = Page::open(cx, crate::runtime::intern(&case), &frames);
+    let program = crate::runtime::intern(&case);
+    let mut page = Page::open_in(cx, program, &frames, is_in_front);
     let asks = [page.asks(90), page.asks(91)];
     let words = (asks.iter()).flat_map(|says| [(says, false), (says, true)]);
     page.pump.hold();

@@ -714,6 +714,7 @@ impl View {
             visible: _,
             visibility_change: _,
             was_on_screen: _,
+            was_drawn: _,
             in_front: _,
             placement: _,
             placement_change: _,
@@ -888,10 +889,10 @@ impl View {
         is_under_way && self.may_have_been_asked()
     }
 
-    /// A person asks nothing of one that was never on screen: it has its first frame drawn before it goes on.
+    /// Nobody asks anything of one no frame of which was drawn: it has its first drawn before it goes on. Which window is
+    /// in front says nothing here, for one behind another is drawn and pressed too.
     fn may_have_been_asked(&self) -> bool {
-        let was_on_screen = *self.was_on_screen.borrow();
-        was_on_screen && self.ticks > 0 && !self.answers_no_more()
+        self.was_drawn && !self.answers_no_more()
     }
 
     /// Whether the view that embeds it holds an ask of its.
@@ -1193,6 +1194,7 @@ impl View {
             visible: false,
             visibility_change: None,
             was_on_screen: tokio::sync::watch::channel(false).0,
+            was_drawn: false,
             in_front: kernel::in_front(),
             placement: Default::default(),
             placement_change: None,

@@ -213,6 +213,8 @@ pub(super) struct View {
     /// Whether it has been `visible`, for the kernel's tasks: on a phone a node
     /// subscription begins once its view was on screen (`kernel::node::Wanted`).
     pub(crate) was_on_screen: tokio::sync::watch::Sender<bool>,
+    /// Whether a frame of it was drawn (`render::Drawn`), in whichever window.
+    pub(crate) was_drawn: bool,
     /// Whether the app is in front (`kernel::set_in_front`), as this
     /// view's tasks read it.
     pub(crate) in_front: tokio::sync::watch::Receiver<bool>,

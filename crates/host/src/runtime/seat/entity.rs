@@ -1680,6 +1680,14 @@ impl Seat {
         }
     }
 
+    fn tell_the_view_it_was_drawn(&self) {
+        if let Slot::Ready(view) = &mut lock(&self.mounted).slot
+            && self.owns(view)
+        {
+            view.was_drawn = true;
+        }
+    }
+
     fn let_go_of_the_draw(&mut self) {
         self.holding = false;
         self.keys_wait.drawn();
@@ -2500,6 +2508,7 @@ impl Seat {
         ));
         self._tree_drawn = Some(
             cx.subscribe(&tree, |this, _, _: &crate::render::Drawn, cx| {
+                this.tell_the_view_it_was_drawn();
                 this.let_go_of_the_draw();
                 if this.owed {
                     this.turn(cx);

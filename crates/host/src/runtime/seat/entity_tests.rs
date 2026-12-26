@@ -106,10 +106,21 @@ fn another(
     program: &'static str,
     selection_layer: bool,
 ) -> (Entity<Seat>, Entity<Root>, VisualTestContext) {
+    in_a_window(network, cx, program, selection_layer, true)
+}
+
+/// [`another`], whose window is the one in front or, from its start on, is not.
+fn in_a_window(
+    network: &std::sync::Arc<crate::runtime::Network>,
+    cx: &mut TestAppContext,
+    program: &'static str,
+    selection_layer: bool,
+    is_in_front: bool,
+) -> (Entity<Seat>, Entity<Root>, VisualTestContext) {
     let window = cx.open_window(size(px(400.), px(300.)), |window, cx| {
         let seat = cx.new(|cx| Seat::on(network.clone(), program, instance(), cx));
         seat.update(cx, |seat, cx| {
-            seat.place(window.window_handle(), Some((400., 300.)), true, cx)
+            seat.place(window.window_handle(), Some((400., 300.)), is_in_front, cx)
         });
         Root {
             seat: seat.clone(),
@@ -2300,25 +2311,24 @@ fn deferred(
     program: &'static str,
     frames: &[wire::Frame],
 ) -> (Entity<Seat>, Entity<Root>, VisualTestContext, Pump) {
-    cx.update(gpui_kit::init);
-    one_more_deferred(network, cx, program, frames)
+    let pump = answers_in_order(network, program, frames);
+    let (seat, root, native) = open(network, cx, program, false);
+    (seat, root, native, pump)
 }
 
-/// [`deferred`] in an app already set up.
-fn one_more_deferred(
+/// `network`'s seat of `program`, whose view answers `frames` in order on a [`DeferredRunner`].
+fn answers_in_order(
     network: &std::sync::Arc<crate::runtime::Network>,
-    cx: &mut TestAppContext,
     program: &'static str,
     frames: &[wire::Frame],
-) -> (Entity<Seat>, Entity<Root>, VisualTestContext, Pump) {
+) -> Pump {
     let runner = DeferredRunner::default();
     let pump = runner.pump.clone();
     let runner: Arc<dyn ViewRunner> = Arc::new(runner);
     let code = super::first_frame_tests::frames_wat(frames);
     let code = crate::runtime::view::prepared_on_for_test(&runner, code);
     crate::runtime::seat_code_on_for_test(&runner, network, program, 320, code);
-    let (seat, root, native) = another(network, cx, program, false);
-    (seat, root, native, pump)
+    pump
 }
 
 /// [`deferred`]'s seat on the installed (wasmtime) runner, in the app

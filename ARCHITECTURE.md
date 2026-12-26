@@ -499,8 +499,11 @@ many turns of its view (a file put, a name, a seal, the write, the record of how
 ended), so the app keeps the view going, not one request of it. A view that is
 out of sight, or in a window nobody is at, takes a turn for what was done in it and
 for each answer to what it asked (`View::has_work_unseen`), and waits for no draw
-to do so. In a frame out of sight its news waits until it shows
-(`Seat::hears_news`), so nothing it hears there has it ask on for ever. News that waits
+to do so. Nobody asked anything of a view that was never drawn, so its first frame is
+drawn before it goes on (`View::was_drawn`); which window is in front has no say, since
+a person presses in one behind another too. In a frame out of sight its news waits
+until it shows (`Seat::hears_news`), so nothing it hears there has it ask on for ever.
+News that waits
 holds back no answer: what the view asks meanwhile of the program it comes from is told
 past it (`Running::is_taken`). A pane that
 closes is gone from its desk at once, and its seat goes on, drawn nowhere and held
