@@ -84,9 +84,18 @@ fn strip_height(on_desk: bool) -> f32 {
     }
 }
 
+/// `label`, the program's name, where the name of what its pane shows would stand. While that name `is_out` the
+/// label is unseen until the wait is one, so of a thing named at once its own name is the only one read there.
+pub(in crate::shell) fn until_it_is_named(label: Div, is_out: bool) -> AnyElement {
+    match is_out {
+        true => ducktape_host::motion::once_it_is_a_wait(label).into_any_element(),
+        false => label.into_any_element(),
+    }
+}
+
 pub(in crate::shell) fn strip_name(
     label: &str,
-    title: Option<&str>,
+    (title, is_out): (Option<&str>, bool),
     within: &[String],
     ink: &super::super::ink::Ink,
 ) -> AnyElement {
@@ -110,7 +119,10 @@ pub(in crate::shell) fn strip_name(
         .items_center()
         .gap(px(8.))
         .min_w_0()
-        .child(label_drawn.flex_shrink_0().child(label.to_owned()))
+        .child(until_it_is_named(
+            label_drawn.flex_shrink_0().child(label.to_owned()),
+            is_out,
+        ))
         .children(title)
         .children(folders_in_the_room_left)
         .into_any_element()
@@ -1099,7 +1111,7 @@ impl Strip {
             title.child(
                 crate::a11y::read_as_known(named, known_as.into(), said).child(strip_name(
                     &shown.label,
-                    shown.title.as_deref(),
+                    (shown.title.as_deref(), shown.name_is_out),
                     &shown.within,
                     ink,
                 )),

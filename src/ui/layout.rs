@@ -132,6 +132,20 @@ impl Seat {
     }
 }
 
+/// Whether the name of what a pane shows is still to come, while the pane goes by its program's.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum Name {
+    /// Its view has said nothing yet.
+    #[default]
+    Unsaid,
+    /// It was handed a route before that, and its view has said neither where it is nor what that is called.
+    OnItsWay,
+    /// Its view names things, and the name of the one it is at has not come.
+    Out,
+    /// Nothing else is coming: its view is at its home, or gives what it shows no name.
+    Settled,
+}
+
 /// A window on the desk. Its `item` and `title` are of one place and change together: while it `awaits_item`,
 /// its view is at a place whose item it has not named, they are the last place's, and `title_said` waits.
 #[derive(Clone, Debug, PartialEq)]
@@ -140,6 +154,7 @@ pub(crate) struct Pane {
     pub(crate) instance: u64,
     pub(crate) title: Option<String>,
     title_said: Option<String>,
+    name: Name,
     pub(crate) showing: Option<String>,
     pub(crate) item: Option<String>,
     awaits_item: bool,
@@ -156,6 +171,7 @@ impl Pane {
             instance: fresh_instance(),
             title: None,
             title_said: None,
+            name: Name::default(),
             showing: None,
             item: None,
             awaits_item: false,
@@ -163,6 +179,11 @@ impl Pane {
             text_size: None,
             least: MIN_WIDTH,
         }
+    }
+
+    /// Whether it goes by its program's name only until its view has said what it shows.
+    pub(crate) fn name_is_out(&self) -> bool {
+        self.title.is_none() && matches!(self.name, Name::OnItsWay | Name::Out)
     }
 
     pub(crate) fn is_empty(&self) -> bool {
@@ -1047,16 +1068,37 @@ impl Layout {
         self.insert(pane, self.panes.len());
     }
 
+    /// `instance` was handed a route. A pane opened for it waits for the name of what its view goes to; one whose
+    /// view has spoken keeps what it goes by until that view says otherwise.
+    pub(crate) fn handed_a_route(&mut self, instance: u64) {
+        let mut opened = self
+            .panes
+            .iter_mut()
+            .filter(|pane| pane.name == Name::Unsaid);
+        if let Some(pane) = opened.find(|pane| pane.instance == instance) {
+            pane.name = Name::OnItsWay;
+        }
+    }
+
     pub(crate) fn say_title(&mut self, instance: u64, title: String) {
         let pane = self.panes.iter_mut().find(|pane| pane.instance == instance);
         if let Some(pane) = pane {
+            let is_at_a_thing = pane.name == Name::OnItsWay || pane.showing.is_some();
+            if pane.title.is_none() && is_at_a_thing {
+                pane.name = Name::Out;
+            }
             let held = pane.title.as_deref().unwrap_or_default();
             pane.title_said = (title != held).then_some(title);
         }
     }
 
     pub(crate) fn turned(&mut self, instance: u64) {
-        let pane = self.panes.iter_mut().find(|pane| pane.instance == instance);
+        let mut pane = self.panes.iter_mut().find(|pane| pane.instance == instance);
+        if let Some(pane) = &mut pane
+            && pane.name == Name::Unsaid
+        {
+            pane.name = Name::Settled;
+        }
         let settled = pane.filter(|pane| !pane.awaits_item);
         if let Some(title) = settled.and_then(|pane| pane.title_said.take()) {
             self.set_title(instance, Some(title));
@@ -1067,6 +1109,10 @@ impl Layout {
         let title = title.filter(|title| !title.is_empty());
         match self.panes.iter_mut().find(|pane| pane.instance == instance) {
             Some(pane) if pane.title != title => {
+                pane.name = match title.is_none() && pane.item().is_some() {
+                    true => Name::Out,
+                    false => Name::Settled,
+                };
                 pane.title = title;
                 true
             }
@@ -1086,7 +1132,13 @@ impl Layout {
 
     pub(crate) fn set_showing(&mut self, instance: u64, showing: Option<String>) -> bool {
         let showing = showing.filter(|showing| !showing.is_empty());
-        match self.panes.iter_mut().find(|pane| pane.instance == instance) {
+        let mut pane = self.panes.iter_mut().find(|pane| pane.instance == instance);
+        if let Some(pane) = &mut pane
+            && (pane.name == Name::OnItsWay || showing.is_none())
+        {
+            pane.name = Name::Settled;
+        }
+        match pane {
             Some(pane) if pane.showing != showing => {
                 let went_elsewhere = pane.showing.is_some();
                 if went_elsewhere {
@@ -1104,6 +1156,9 @@ impl Layout {
         let item = item.filter(|item| !item.is_empty());
         match self.panes.iter_mut().find(|pane| pane.instance == instance) {
             Some(pane) if pane.awaits_item | (pane.item != item) => {
+                if item.is_none() && pane.title.is_none() {
+                    pane.name = Name::Settled;
+                }
                 pane.item = item;
                 pane.awaits_item = false;
                 true

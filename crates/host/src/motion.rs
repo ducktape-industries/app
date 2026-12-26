@@ -34,9 +34,9 @@
 
 #[cfg(feature = "ui")]
 use gpui_kit::{
-    Animation, AnimationExt as _, App, Bounds, Div, Hsla, InteractiveElement as _, IntoElement,
-    PaintPose, ParentElement as _, Pixels, PosedExt as _, Styled as _, Window, div, ease_in_out,
-    part, svg,
+    Animation, AnimationElement, AnimationExt as _, App, Bounds, Div, Hsla,
+    InteractiveElement as _, IntoElement, LOADING_DELAY, PaintPose, ParentElement as _, Pixels,
+    PosedExt as _, Styled as _, Window, div, ease_in_out, part, svg,
 };
 use rt::time::Instant;
 use std::time::Duration;
@@ -159,6 +159,18 @@ pub const FADE: Motion = Motion {
     curve: Curve::EaseInOut,
     slides: false,
 };
+
+/// `drawn` unseen for as long as gpui leaves any load unsaid, then faded in. It is what stands for a thing still on
+/// its way: one that comes sooner takes its place with nothing flashing ahead of it.
+#[cfg(feature = "ui")]
+pub fn once_it_is_a_wait(drawn: Div) -> AnimationElement<Div> {
+    let unseen = Animation::new(LOADING_DELAY).with_steps(1).essential();
+    let comes = Animation::new(FADE.duration).with_easing(ease_in_out);
+    let shown = |leg: usize, at: f32| if leg == 0 { 0. } else { at };
+    drawn.with_animations("wait", vec![unseen, comes], move |drawn, leg, at| {
+        drawn.opacity(shown(leg, at))
+    })
+}
 
 /// How long the answer to a press stands before what it took the place of is back.
 pub const DONE_STANDS: Duration = ms(1500);

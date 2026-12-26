@@ -3459,6 +3459,111 @@ fn folders_that_come_after_a_windows_title_do_not_move_it_and_are_cut_before_it(
 }
 
 #[gpui_kit::test]
+fn a_tab_a_link_opens_is_called_by_its_program_only_once_its_name_is_a_wait(
+    cx: &mut TestAppContext,
+) {
+    use crate::runtime::{Intent, intent_for_test};
+    use std::time::Duration;
+    const ROOMS: &str = "strip-named-once";
+    let (app, console, _, mut native, beside) = floating_console(ROOMS, cx);
+    listed(&app, &[ROOMS], &mut native);
+    turn(&app, &mut native);
+    let desk = desk_of(&app, console, &native);
+    let panes = app.windows.read_with(&native, |windows, _| {
+        windows.own(console).expect("the console").panes.clone()
+    });
+    let strip = panes.update(&mut native, |panes, cx| panes.of(beside, cx).strip);
+    let program = strip.read_with(&native, |strip, _| strip.get().label.to_string());
+    let opens = |room: &str, native: &mut VisualTestContext| {
+        let link = format!("duck://{ROOMS}/{room}");
+        app.windows.update(native, |windows, cx| {
+            let from = Some((ROOMS, beside));
+            windows.open_link_pane(&windows.home().clone(), &link, from, true, cx)
+        });
+        turn(&app, native);
+        crate::runtime::seat_for_test(&app.net.network, ROOMS, 560);
+        turn(&app, native);
+        let opened = desk.read_with(native, |desk, _| {
+            let layout = desk.get();
+            layout.panes[layout.focused()].instance
+        });
+        assert_ne!(opened, beside, "a pane of its own");
+        opened
+    };
+    let says = |words: &str, native: &mut VisualTestContext| {
+        native.update(|window, _| {
+            let painted = window.painted_words().map(|(said, _)| said.to_string());
+            painted.filter(|said| said == words).count()
+        })
+    };
+    let others = says(&program, &mut native);
+    assert!(others > 0, "the tab beside it goes by its program");
+
+    let named = opens("general", &mut native);
+    let tells = |said: Intent, native: &mut VisualTestContext| {
+        intent_for_test(&app.net.network, ROOMS, named, said);
+        turn(&app, native);
+    };
+    assert_eq!(
+        says(&program, &mut native),
+        others,
+        "its name is on its way"
+    );
+    tells(Intent::Title(String::new()), &mut native);
+    tells(Intent::Showing("general".into()), &mut native);
+    assert_eq!(
+        says(&program, &mut native),
+        others,
+        "its name is being read"
+    );
+    tells(Intent::Title("#general".into()), &mut native);
+    assert_eq!(says("#general", &mut native), 1);
+    assert_eq!(says(&program, &mut native), others);
+
+    opens("random", &mut native);
+    ducktape_host::frames::deliver(&mut native, Duration::from_millis(150));
+    turn(&app, &mut native);
+    assert_eq!(says(&program, &mut native), others, "not a wait yet");
+    ducktape_host::frames::deliver(&mut native, Duration::from_millis(400));
+    turn(&app, &mut native);
+    assert_eq!(says(&program, &mut native), others + 1, "a wait, and said");
+}
+
+/// Whichever way a link opens one: on the desk, in a tab in front or behind, in a window of its own.
+#[gpui_kit::test]
+fn every_pane_a_link_opens_waits_for_the_name_of_its_thing(cx: &mut TestAppContext) {
+    const ROOMS: &str = "link-named-once";
+    let (app, console) = console(cx);
+    listed(&app, &[ROOMS], cx);
+    let link = format!("duck://{ROOMS}/general");
+    let waits = |key: WindowKey, cx: &TestAppContext| {
+        desk_of(&app, key, cx).read_with(cx, |desk, _| {
+            let rooms = desk.get().panes.iter();
+            let rooms = rooms.filter(|pane| pane.program() == Some(ROOMS));
+            rooms.map(|pane| pane.name_is_out()).collect::<Vec<_>>()
+        })
+    };
+    app.windows.update(cx, |windows, cx| {
+        windows.open_link(&windows.home().clone(), &link, None, cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(waits(console, cx), [true], "on the desk");
+    for in_front in [true, false] {
+        app.windows.update(cx, |windows, cx| {
+            windows.open_link_pane(&windows.home().clone(), &link, None, in_front, cx)
+        });
+        cx.run_until_parked();
+    }
+    assert_eq!(waits(console, cx), [true; 3], "in tabs of their own");
+    app.windows.update(cx, |windows, cx| {
+        windows.open_link_window(&windows.home().clone(), &link, None, cx)
+    });
+    cx.run_until_parked();
+    let window = popped(&app, console, cx);
+    assert_eq!(waits(window, cx), [true], "in a window of its own");
+}
+
+#[gpui_kit::test]
 fn a_title_sent_before_its_showing_in_one_turn_names_the_new_item_not_the_old(
     cx: &mut TestAppContext,
 ) {

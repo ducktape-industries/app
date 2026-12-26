@@ -34,6 +34,7 @@ pub(crate) struct TabDrawn {
     pub(crate) icon: Option<SharedString>,
     pub(crate) label: Words,
     pub(crate) title: Option<String>,
+    pub(crate) name_is_out: bool,
 }
 
 impl TabDrawn {
@@ -50,9 +51,9 @@ impl TabDrawn {
 
 /// What a pane's title strip shows: never its frame, so a line dragged leaves it still until another tab
 /// fits. `within` is the folders its item sits in, none until the view has said the item's name, which would
-/// push them aside. `alone` is the pane shown alone on a desk that is split, none where nothing else would
-/// show; `tabs` are the windows it can turn to, itself among them, none where it is the only one, `fits` how
-/// many of them stand at once, and `open` which of its menus is.
+/// push them aside, and `name_is_out` while that name is still to come. `alone` is the pane shown alone on a
+/// desk that is split, none where nothing else would show; `tabs` are the windows it can turn to, itself among
+/// them, none where it is the only one, `fits` how many of them stand at once, and `open` which of its menus is.
 #[derive(Clone, Default, PartialEq)]
 pub(crate) struct StripDrawn {
     pub(crate) here: bool,
@@ -66,6 +67,7 @@ pub(crate) struct StripDrawn {
     pub(crate) fits: usize,
     pub(crate) open: Option<Popover>,
     pub(crate) title: Option<String>,
+    pub(crate) name_is_out: bool,
     pub(crate) within: Vec<String>,
     pub(crate) content: Content,
     pub(crate) label: Words,
@@ -213,6 +215,7 @@ impl PaneSources {
                 content: pane.content,
                 icon: panes::icon(reads.read(&self.rail).rows(), pane.content),
                 title: beside(&label, pane.title.as_ref()),
+                name_is_out: pane.name_is_out(),
                 label,
             }
         };
@@ -235,6 +238,7 @@ impl PaneSources {
             fits: 0,
             open,
             title: beside(&label, pane.title.as_ref()),
+            name_is_out: pane.name_is_out(),
             within: match pane.title {
                 Some(_) => within.to_vec(),
                 None => Vec::new(),

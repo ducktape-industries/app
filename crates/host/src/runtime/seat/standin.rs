@@ -3,27 +3,10 @@
 //! is none, with Try again where nothing else brings it.
 use super::*;
 use ducktape_locale::{Both, Phrase, Tongue, Words, phrase};
-use gpui_kit::{
-    Animation, AnimationClock, AnimationExt as _, AnyElement, Div, IntoElement as _, LOADING_DELAY,
-    Styled as _, ease_in_out,
-};
+use gpui_kit::{AnyElement, IntoElement as _, Styled as _};
 
 pub(super) const TRY_AGAIN: Both<&str> = Both::new("Try again", "다시 시도");
 const TRYING_AGAIN: Both<&str> = Both::new("Trying again…", "다시 시도하는 중…");
-
-/// `standin` unseen on `clock` for as long as gpui leaves any load unsaid, so a view that comes
-/// sooner takes its empty pane and no skeleton flashes ahead of it; then faded in.
-fn once_it_is_a_wait(standin: Div, clock: &AnimationClock) -> AnyElement {
-    let unseen = Animation::new(LOADING_DELAY).with_steps(1).essential();
-    let comes = Animation::new(crate::motion::FADE.duration).with_easing(ease_in_out);
-    let shown = |leg: usize, at: f32| if leg == 0 { 0. } else { at };
-    standin
-        .with_animations("wait", vec![unseen, comes], move |standin, leg, at| {
-            standin.opacity(shown(leg, at))
-        })
-        .on_clock(clock)
-        .into_any_element()
-}
 
 /// What a pane draws where its view is not: the load's stage over a skeleton
 /// of a view, or why there is none — named, with Try again where nothing else brings it.
@@ -159,7 +142,9 @@ impl Standin {
             .text_size(px(12.))
             .text_color(cx.theme().muted_foreground)
             .child(self.stage(seat.program(), Tongue::of(cx)));
-        once_it_is_a_wait(line, seat.waits())
+        crate::motion::once_it_is_a_wait(line)
+            .on_clock(seat.waits())
+            .into_any_element()
     }
 
     /// THE ONE STAND-IN every pane draws where its view is not, native, so
@@ -390,7 +375,7 @@ impl Standin {
             .child(bar(0.3, 22.))
             .child(div().text_size(px(12.)).opacity(0.7).child(reason))
             .children([0.9, 0.7, 0.8, 0.55, 0.85, 0.65].map(|width| bar(width, 14.)));
-        pane.child(once_it_is_a_wait(skeleton, seat.waits()))
+        pane.child(crate::motion::once_it_is_a_wait(skeleton).on_clock(seat.waits()))
             .into_any_element()
     }
 }

@@ -1003,6 +1003,117 @@ fn a_title_is_set_once_and_empty_is_none() {
     );
 }
 
+/// A layout with a pane just opened in it, handed a route or not.
+fn just_opened(is_handed_a_route: bool) -> (Layout, u64) {
+    let mut layout = Layout::default();
+    let instance = layout.open_new("chat", None, None, true);
+    if is_handed_a_route {
+        layout.handed_a_route(instance);
+    }
+    (layout, instance)
+}
+
+fn name_is_out(layout: &Layout, instance: u64) -> bool {
+    let pane = layout.panes.iter().find(|pane| pane.instance == instance);
+    pane.expect("its pane").name_is_out()
+}
+
+#[test]
+fn a_pane_sent_to_a_thing_goes_by_its_programs_name_only_once_no_other_is_coming() {
+    let general = || Some("general".to_owned());
+    for names_first in [true, false] {
+        let (mut layout, pane) = just_opened(true);
+        assert!(name_is_out(&layout, pane), "it is on its way");
+        if names_first {
+            layout.say_title(pane, String::new());
+            layout.set_showing(pane, general());
+        } else {
+            layout.set_showing(pane, general());
+            layout.say_title(pane, String::new());
+        }
+        layout.turned(pane);
+        assert!(name_is_out(&layout, pane), "its item is asked for");
+        layout.set_item(pane, general());
+        layout.turned(pane);
+        assert!(
+            name_is_out(&layout, pane),
+            "its view names things, and not this one yet"
+        );
+        layout.say_title(pane, "#general".into());
+        layout.turned(pane);
+        assert!(!name_is_out(&layout, pane), "it has its name");
+        layout.say_title(pane, String::new());
+        layout.set_showing(pane, Some("random".into()));
+        layout.set_item(pane, Some("random".into()));
+        layout.turned(pane);
+        assert!(name_is_out(&layout, pane), "gone to another");
+        layout.say_title(pane, "#random".into());
+        layout.turned(pane);
+        layout.say_title(pane, String::new());
+        layout.set_showing(pane, Some(String::new()));
+        layout.set_item(pane, Some(String::new()));
+        layout.turned(pane);
+        assert!(!name_is_out(&layout, pane), "gone home");
+    }
+}
+
+#[test]
+fn a_pane_at_no_thing_waits_for_no_name() {
+    let (mut layout, home) = just_opened(false);
+    assert!(!name_is_out(&layout, home), "its home has no other name");
+    layout.say_title(home, String::new());
+    layout.set_showing(home, Some(String::new()));
+    layout.turned(home);
+    assert!(!name_is_out(&layout, home));
+    layout.handed_a_route(home);
+    assert!(
+        !name_is_out(&layout, home),
+        "what stands there keeps its name until its view leaves it"
+    );
+
+    let (mut layout, unread) = just_opened(true);
+    layout.say_title(unread, String::new());
+    layout.set_showing(unread, Some("general".into()));
+    layout.set_showing(unread, Some(String::new()));
+    assert!(
+        !name_is_out(&layout, unread),
+        "gone home before it was named"
+    );
+
+    let (mut layout, list) = just_opened(true);
+    layout.say_title(list, String::new());
+    layout.set_showing(list, Some("drafts".into()));
+    layout.set_item(list, Some(String::new()));
+    layout.turned(list);
+    assert!(
+        !name_is_out(&layout, list),
+        "a place of its view that is no item"
+    );
+}
+
+#[test]
+fn a_name_waits_unsaid_for_the_item_it_is_of_and_a_view_that_names_nothing_is_not_waited_for() {
+    let (mut layout, names) = just_opened(true);
+    layout.set_showing(names, Some("7".into()));
+    layout.say_title(names, "Seven".into());
+    layout.turned(names);
+    assert!(
+        name_is_out(&layout, names),
+        "said, and its item is still asked for"
+    );
+    layout.set_item(names, Some("7".into()));
+    layout.turned(names);
+    assert!(!name_is_out(&layout, names));
+
+    let (mut layout, silent) = just_opened(true);
+    layout.set_showing(silent, Some("7".into()));
+    layout.turned(silent);
+    assert!(
+        !name_is_out(&layout, silent),
+        "it is there and says no name"
+    );
+}
+
 #[test]
 fn a_window_keeps_its_text_size_as_another_view_loads_into_it() {
     let mut layout = Layout::default();

@@ -127,6 +127,11 @@ impl Desk {
             |layout| {
                 layout.initialized = true;
                 edit(layout);
+                let front = layout.panes.get(layout.focused());
+                let is_handed_a_route = front.filter(|_| arrival == Arrival::Link);
+                if let Some(instance) = is_handed_a_route.map(|pane| pane.instance) {
+                    layout.handed_a_route(instance);
+                }
                 layout.settle(network);
             },
             cx,
@@ -276,6 +281,7 @@ impl Desk {
         let is_handed_a_route_behind = front_arrival != arrival;
         if is_handed_a_route_behind {
             self.history.hand_behind(opened);
+            self.edit(|layout| layout.handed_a_route(opened), cx);
         }
         opened
     }
@@ -431,10 +437,12 @@ impl Desk {
         self.edit(|layout| _ = layout.set_item(instance, Some(item)), cx);
     }
 
-    pub(crate) fn take_up(&mut self, kept: Layout, cx: &mut Context<Self>) {
+    pub(crate) fn take_up(&mut self, mut kept: Layout, cx: &mut Context<Self>) {
         let handed_a_route = kept.panes.iter().filter(|pane| pane.showing.is_some());
-        for pane in handed_a_route {
-            self.history.hand_behind(pane.instance);
+        let handed_a_route: Vec<u64> = handed_a_route.map(|pane| pane.instance).collect();
+        for instance in handed_a_route {
+            self.history.hand_behind(instance);
+            kept.handed_a_route(instance);
         }
         self.moved(
             |layout| {

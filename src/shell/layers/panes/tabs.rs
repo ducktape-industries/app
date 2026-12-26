@@ -167,7 +167,10 @@ impl Strip {
                 this.pane_message(PaneMessage::Focus(other), window, cx);
             }))
             .children(icon(tab).map(drawn_icon))
-            .child(div().flex_1().min_w_0().truncate().child(tab.said()));
+            .child(super::until_it_is_named(
+                div().flex_1().min_w_0().truncate().child(tab.said()),
+                tab.name_is_out,
+            ));
         let body = crate::a11y::roving_item(body, is_shown.then_some(&self.stop), ink.ink);
         let words = tab.said().to_string();
         let body = lifts(("strip", instance), Load::Own(instance), words, body);
