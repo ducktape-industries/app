@@ -238,7 +238,8 @@ fn apply_mouse<E: StatefulInteractiveElement>(
 /// Escape does not (the web's user-activation rule: a dismissal grants nothing).
 pub(super) fn mark_key(tree: &ViewTree, event: &KeyDownEvent) {
     if event.keystroke.key != "escape" {
-        tree.activate_holding(event.keystroke.modifiers);
+        let gives = super::commands::given_by(&event.keystroke);
+        tree.activated(event.keystroke.modifiers, None, gives);
     }
 }
 

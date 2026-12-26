@@ -27,10 +27,14 @@ use gpui_platform_apple::{
     AppleDispatcher, keychain, main_thread_marker,
     process_info::{self, ProcessInfoObserver},
 };
-use objc2::{MainThreadOnly, rc::Retained, runtime::ProtocolObject};
+use objc2::{
+    MainThreadOnly,
+    rc::Retained,
+    runtime::{AnyObject, ProtocolObject},
+};
 use objc2_foundation::{
-    NSBundle, NSData, NSDictionary, NSNotification, NSNotificationCenter, NSNotificationName,
-    NSObjectProtocol, NSString, NSURL,
+    NSArray, NSBundle, NSData, NSDictionary, NSNotification, NSNotificationCenter,
+    NSNotificationName, NSObjectProtocol, NSString, NSURL,
 };
 use objc2_ui_kit::{
     UIAccessibilityDarkerSystemColorsEnabled,
@@ -49,6 +53,10 @@ use std::{
     rc::Rc,
     sync::Arc,
 };
+
+const TEXT_TYPE: &str = "public.utf8-plain-text";
+/// A copied text's own metadata beside it, by the name the Mac platform gives it.
+const METADATA_TYPE: &str = "zed-metadata";
 
 fn pasteboard_type(format: ImageFormat) -> &'static str {
     match format {
@@ -524,16 +532,40 @@ impl Platform for IosPlatform {
             pasteboard.setData_forPasteboardType(&data, &kind);
             return;
         }
-        if let Some(text) = item.text() {
-            unsafe { pasteboard.setString(Some(&NSString::from_str(&text))) };
-        }
+        let Some(text) = item.text() else {
+            return;
+        };
+        let text = NSString::from_str(&text);
+        let Some(metadata) = item.metadata() else {
+            unsafe { pasteboard.setString(Some(&text)) };
+            return;
+        };
+        let metadata = NSData::with_bytes(metadata.as_bytes());
+        let (kind, metadata_kind) = (
+            NSString::from_str(TEXT_TYPE),
+            NSString::from_str(METADATA_TYPE),
+        );
+        let written = NSDictionary::<NSString, AnyObject>::from_slices(
+            &[&*kind, &*metadata_kind],
+            &[&**text, &**metadata],
+        );
+        unsafe { pasteboard.setItems(&NSArray::from_retained_slice(&[written])) };
     }
 
     fn read_from_clipboard(&self) -> Option<ClipboardItem> {
         let pasteboard = UIPasteboard::generalPasteboard();
-        Some(ClipboardItem::new_string(
-            unsafe { pasteboard.string() }?.to_string(),
-        ))
+        let text = unsafe { pasteboard.string() }?.to_string();
+        let kind = NSString::from_str(METADATA_TYPE);
+        let has_metadata =
+            pasteboard.containsPasteboardTypes(&NSArray::from_retained_slice(&[kind.clone()]));
+        let metadata = has_metadata
+            .then(|| pasteboard.dataForPasteboardType(&kind))
+            .flatten()
+            .and_then(|metadata| String::from_utf8(metadata.to_vec()).ok());
+        Some(match metadata {
+            Some(metadata) => ClipboardItem::new_string_with_metadata(text, metadata),
+            None => ClipboardItem::new_string(text),
+        })
     }
 
     fn write_credentials(&self, url: &str, username: &str, password: &[u8]) -> Task<Result<()>> {

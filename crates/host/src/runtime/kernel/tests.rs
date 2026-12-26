@@ -362,6 +362,7 @@ fn every_view_asks_what_this_host_answers() {
         assert!(hosted.has("link.open"), "what a view built before asks for");
         assert_eq!(hosted.has("host.float"), floats);
         assert_eq!(hosted.has("camera.devices"), cfg!(feature = "av"));
+        assert_eq!(hosted.has("link.page"), cfg!(feature = "page-reader"));
         assert!(hosted.draws(wire::NodeKind::Container));
         assert!(
             !hosted.draws(wire::NodeKind::Video),
@@ -694,6 +695,44 @@ fn link_catch_opens_an_https_page_back_to_a_loopback_port_and_only_at_a_press() 
     view.answer(catch_request(3, "https://example.com/a", back), &None);
     assert_eq!(refusal_code(&mut view).as_deref(), Some("needs_gesture"));
     assert!(view.intents.is_empty(), "a page opened with no press");
+}
+
+#[cfg(feature = "page-reader")]
+fn page_request(id: u64, address: &str) -> wire::Request {
+    wire::Request {
+        id,
+        kind: methods::LinkPage::KIND.into(),
+        payload: methods::LinkPage::encode_request(&address.to_owned()),
+    }
+}
+
+#[cfg(feature = "page-reader")]
+#[test]
+fn link_page_reads_once_an_address_the_person_gave_and_none_the_view_chose() {
+    let mut view = view();
+    let given = "https://127.0.0.1/given";
+    view.by_hand.given(vec![given.into()], false);
+    view.activation = Some(crate::runtime::view::Press::now());
+    view.answer(page_request(1, "http://example.com/"), &None);
+    let malformed = Some(refusal::MALFORMED_REQUEST);
+    assert_eq!(refusal_code(&mut view).as_deref(), malformed);
+    let chosen = "https://example.com/?told=what-the-view-read";
+    view.answer(page_request(2, chosen), &None);
+    let not_theirs = Some(refusal::NEEDS_GESTURE);
+    assert_eq!(refusal_code(&mut view).as_deref(), not_theirs);
+    view.answer(page_request(3, given), &None);
+    let nothing_said = wire::Event::Response {
+        id: 3,
+        result: Ok(wire::encode(&None::<methods::LinkedPage>)),
+        done: true,
+    };
+    assert_eq!(
+        awaited(&mut view),
+        Some(nothing_said),
+        "a page of this computer's own is not read"
+    );
+    view.answer(page_request(4, given), &None);
+    assert_eq!(refusal_code(&mut view).as_deref(), not_theirs);
 }
 
 fn clipboard_read(view: &mut View, id: u64) -> Option<String> {

@@ -240,6 +240,33 @@ fn a_key_pressed_again_by_its_platform_is_read_where_the_answer_puts_the_focus(
     assert_eq!(reads(&seat, &mut native), ["", "é"]);
 }
 
+#[cfg(feature = "page-reader")]
+#[gpui_kit::test]
+fn an_address_typed_in_a_line_is_by_hand_as_enter_is_pressed(cx: &mut TestAppContext) {
+    let drawn = "https://drawn.example/";
+    let (seat, mut native, pump, [old, _]) = page_of("keyboard-addresses", drawn, cx);
+    let spends = |address: &str, native: &VisualTestContext| {
+        let mounted = mounted_of(&seat, native);
+        let mut locked = lock(&mounted);
+        let Slot::Ready(view) = &mut locked.slot else {
+            panic!("not seated")
+        };
+        view.by_hand.spends(address)
+    };
+    let typed = "https://typed.example/";
+    native.simulate_click(old, Default::default());
+    native.simulate_input(typed);
+    everything_lands(&pump, &mut native);
+    assert!(!spends(typed, &native), "typing alone gives nothing");
+    native.simulate_keystrokes("enter");
+    everything_lands(&pump, &mut native);
+    assert!(spends(typed, &native));
+    assert!(!spends(drawn, &native));
+    native.simulate_keystrokes("enter");
+    everything_lands(&pump, &mut native);
+    assert!(!spends(typed, &native), "given at the press before");
+}
+
 #[gpui_kit::test]
 fn a_paste_behind_its_key_is_written_once(cx: &mut TestAppContext) {
     let (seat, mut native, pump, [old, _]) = page_of("keyboard-pastes", "", cx);

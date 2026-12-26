@@ -652,6 +652,7 @@ impl View {
             connection,
             activation: _,
             held: _,
+            by_hand: _,
             undeclared_logged: _,
             unknown_logged: _,
             running,
@@ -1081,6 +1082,7 @@ impl View {
             connection,
             activation: None,
             held: Default::default(),
+            by_hand: Default::default(),
             program,
             instance,
             #[cfg(feature = "ui")]

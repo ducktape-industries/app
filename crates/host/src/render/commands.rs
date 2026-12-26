@@ -98,6 +98,20 @@ pub fn dialog_exit(
     }
 }
 
+fn secondary(held: gpui_kit::Modifiers) -> bool {
+    match crate::render::key_os() {
+        gpui_kit::OperatingSystem::Mac => held.platform,
+        _ => held.control,
+    }
+}
+
+pub(super) fn given_by(keystroke: &gpui_kit::Keystroke) -> crate::runtime::Gives {
+    crate::runtime::Gives {
+        fields: keystroke.key == "enter",
+        clipboard: keystroke.key == "v" && secondary(keystroke.modifiers),
+    }
+}
+
 impl ViewTree {
     /// The host received a real press or key aimed at this tree: a click,
     /// an auxiliary click, a link's press, a key down but Escape, typing in
@@ -116,6 +130,16 @@ impl ViewTree {
         held: gpui_kit::Modifiers,
         at: Option<gpui_kit::Point<gpui_kit::Pixels>>,
     ) {
+        self.activated(held, at, crate::runtime::Gives::THE_FIELDS);
+    }
+
+    pub(super) fn activated(
+        &self,
+        held: gpui_kit::Modifiers,
+        at: Option<gpui_kit::Point<gpui_kit::Pixels>>,
+        gives: crate::runtime::Gives,
+    ) {
+        self.gives.set(self.gives.get().and(gives));
         self.held.set(crate::runtime::Holding {
             at: at.map(|at| {
                 super::zoom::place_in_view_pixels(
@@ -123,11 +147,7 @@ impl ViewTree {
                     self.text_scale,
                 )
             }),
-            secondary: if matches!(crate::render::key_os(), gpui_kit::OperatingSystem::Mac) {
-                held.platform
-            } else {
-                held.control
-            },
+            secondary: secondary(held),
             shift: held.shift,
         });
         self.activation.set(Some(rt::time::Instant::now()));
@@ -143,6 +163,16 @@ impl ViewTree {
 
     pub fn take_held(&self) -> crate::runtime::Holding {
         self.held.take()
+    }
+
+    pub(crate) fn take_gives(&self) -> crate::runtime::Gives {
+        self.gives.take()
+    }
+
+    pub(crate) fn gives_addresses(&mut self) -> Vec<String> {
+        (self.fields.values_mut())
+            .flat_map(super::inputs::Field::gives_addresses)
+            .collect()
     }
 
     /// See `keys_grant`: the seat mirrors its `keys_free` here.

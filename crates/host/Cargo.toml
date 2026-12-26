@@ -78,6 +78,10 @@ browser = []
 # language. The desktop turns it on; a phone or a browser page has no loopback the person's browser
 # comes back to
 catch = ["ui"]
+# `link.page`: what a web page says of itself, read by this device (`crates/page-reader`) off an
+# address the person typed or pasted (`runtime/by_hand.rs`). The desktop and the phone turn it on; a
+# browser hands no page what another site answers
+page-reader = ["dep:ducktape-page-reader"]
 # a passkey makes or joins an account (`backend/passkey.rs`), keyscheme reading its answer and
 # checking the frame it signs: the desktop and the web shell, which offer passkeys. Off by
 # default, so the host stays key-blind (tools/dep-gate.sh row 1)
@@ -93,11 +97,12 @@ recovery = ["dep:keystore", "dep:commonware-cryptography", "dep:commonware-codec
 # the test helpers the desktop shell's tests reach (`*_for_test`,
 # `test_style`, ...): on for every test build, never for a shipped one;
 # `wat` turns the test views' text into the wasm a runner takes
-test-support = ["ui", "door", "catch", "gpui-kit/test-support", "wasmtime", "dep:wat", "dep:libc", "ducktape-a11y-platform/test-support"]
+test-support = ["ui", "door", "catch", "page-reader", "gpui-kit/test-support", "wasmtime", "dep:wat", "dep:libc", "ducktape-a11y-platform/test-support"]
 
 [dependencies]
 ducktape-locale.workspace = true
 publisher = { package = "ducktape-publisher", path = "../publisher" }
+ducktape-page-reader = { workspace = true, optional = true }
 # without gpui-kit's `multithreaded`, which a browser build cannot take on stable; the app and
 # the phone name gpui-kit with it
 gpui-kit = { version = "=1.1.0", optional = true, default-features = false, features = ["gpui-pre"] }

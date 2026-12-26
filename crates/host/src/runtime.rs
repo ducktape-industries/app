@@ -22,6 +22,7 @@
 //! name. Each program's notifier (`notifier`) is a view with no tree, run
 //! off the window thread.
 
+mod by_hand;
 mod clipboard;
 pub mod code;
 pub mod consent;
@@ -40,6 +41,8 @@ mod roster;
 mod seat;
 mod secret;
 mod store;
+#[cfg(feature = "ui")]
+pub(crate) use by_hand::{Gives, addresses};
 #[cfg(feature = "web")]
 pub(crate) use store::carried;
 pub(crate) use store::escaped;

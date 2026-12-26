@@ -113,6 +113,7 @@ pub(super) struct View {
     /// whether it takes something away holds the press meanwhile, and spends it with its card.
     pub activation: Option<Press>,
     pub held: Holding,
+    pub by_hand: super::by_hand::ByHand,
     pub program: &'static str,
     /// The seat entity showing this seat (`Seat.instance`;
     /// 0 for a preloaded seat no tab has claimed): with `program`, the key

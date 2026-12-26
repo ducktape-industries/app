@@ -1,0 +1,22 @@
+# ducktape-page-reader: what a web page says of itself, read by this device as a link preview is.
+[package]
+name = "ducktape-page-reader"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+ducktape-artifact-fence.workspace = true
+# a page's bytes as text, by the charset it or its server names
+encoding_rs = "0.8"
+futures.workspace = true
+# a page's tags as a browser cuts them, its entities read
+html5gum = "0.9"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+reqwest.workspace = true
+tokio = { version = "1", features = ["net", "rt"] }
+url.workspace = true
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros"] }

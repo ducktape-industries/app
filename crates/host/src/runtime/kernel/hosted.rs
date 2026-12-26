@@ -5,6 +5,7 @@ use crate::runtime::wire::methods::{self, Method};
 use crate::runtime::wire::{NodeKind, WebCommandKind};
 
 const CATCHES: bool = cfg!(feature = "catch");
+const READS_PAGES: bool = cfg!(feature = "page-reader");
 
 pub(super) fn hosted(floats: bool, slotted: bool) -> Vec<String> {
     let floating = ["host.float", "host.unfloat", "host.placement"];
@@ -40,6 +41,7 @@ pub(super) fn hosted(floats: bool, slotted: bool) -> Vec<String> {
         })
         .filter(|kind| slotted || !kind.starts_with("slot."))
         .filter(|kind| CATCHES || **kind != methods::LinkCatch::KIND)
+        .filter(|kind| READS_PAGES || **kind != methods::LinkPage::KIND)
         .map(|kind| (*kind).to_owned())
         .chain(
             NodeKind::ALL

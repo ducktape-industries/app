@@ -72,7 +72,7 @@ serde.workspace = true
 # the app's audio session, `crates/av`); the usage strings are
 # `phone/ios/Info.plist`'s
 # and the phone reaches its nodes from anywhere through their coordinators (`reach`)
-ducktape-host = { path = "../host", default-features = false, features = ["av", "live-client", "sockets", "web", "door", "reach"] }
+ducktape-host = { path = "../host", default-features = false, features = ["av", "live-client", "sockets", "web", "door", "reach", "page-reader"] }
 ducktape-host-jsc = { path = "../host-jsc" }
 # the web pieces' pages, in WKWebViews (`os/ios/pages.rs`, `phone/ios/InlinePages.swift`)
 ducktape-web = { path = "../web", features = ["native"] }

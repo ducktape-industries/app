@@ -6,7 +6,13 @@ special-purpose registries mark not globally reachable. The most specific
 entry wins. IPv4-mapped IPv6 and the RFC 6052 well-known prefix use the IPv4
 classification. Other schemes and DNS names are not refused by this check.
 
-The tables in `registry.rs` are shared by the desktop web view and the phone.
+`reachable(ip)` answers by the same tables whether anyone on the internet
+reaches an address already looked up. `crates/page-reader` asks it of every
+address a site's name leads to, so a page is read only where anyone could
+read it, whatever its name says.
+
+The tables in `registry.rs` are shared by the desktop web view, the phone and
+the page reader.
 Their source is IANA's [IPv4 special-purpose registry](https://www.iana.org/assignments/iana-ipv4-special-registry/iana-ipv4-special-registry.xhtml)
 and [IPv6 special-purpose registry](https://www.iana.org/assignments/iana-ipv6-special-registry/iana-ipv6-special-registry.xhtml).
 

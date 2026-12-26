@@ -489,6 +489,8 @@ pub(super) fn answer(
         (Capability::Link, "press") => press_link(view, id, payload),
         #[cfg(feature = "catch")]
         (Capability::Link, "catch") => catch_link(view, id, payload),
+        #[cfg(feature = "page-reader")]
+        (Capability::Link, "page") => read_page(view, id, payload),
         // one of the host's own places, as a link: only the person's press
         // or key brings one up. The reader's account is shown only where
         // there is one (`roster::props`), a refused camera's or
@@ -827,6 +829,42 @@ fn visit_link(view: &mut View, id: u64, payload: &[u8]) {
     };
     view.intents.push(intent);
     view.done(id);
+}
+
+/// Reads a page only where the person's own hand gave this view its address (`by_hand`): a view that
+/// chose one could send off, in the address, what it reads here.
+#[cfg(feature = "page-reader")]
+fn read_page(view: &mut View, id: u64, payload: &[u8]) {
+    let kind = methods::LinkPage::KIND;
+    let address = match methods::LinkPage::decode_request(payload) {
+        Ok(address) => address,
+        Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
+    };
+    if !address.starts_with("https://") {
+        let refused = format!("`{kind}` reads an https:// page");
+        return view.refuse(id, refusal::MALFORMED_REQUEST, refused);
+    }
+    if !view.by_hand.spends(&address) {
+        let refused = format!("`{kind}` reads, once, an address the person typed or pasted here");
+        return view.refuse(id, refusal::NEEDS_GESTURE, refused);
+    }
+    node::spawn_reply(view, id, async move {
+        let page = ducktape_page_reader::read(&address).await;
+        Ok(wire::encode(&page.map(linked_page)))
+    });
+}
+
+#[cfg(feature = "page-reader")]
+fn linked_page(page: ducktape_page_reader::Page) -> methods::LinkedPage {
+    methods::LinkedPage {
+        title: page.title,
+        description: page.description,
+        picture: page.picture.map(|picture| methods::PagePicture {
+            jpeg: picture.jpeg,
+            width: picture.width,
+            height: picture.height,
+        }),
+    }
 }
 
 #[cfg(feature = "catch")]

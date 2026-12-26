@@ -1527,6 +1527,12 @@ impl Seat {
         {
             view.activation = Some(view::Press::at(at));
             view.held = tree.read(cx).take_held();
+            let gives = tree.read(cx).take_gives();
+            let in_fields = match gives.fields {
+                true => tree.update(cx, |tree, _| tree.gives_addresses()),
+                false => Vec::new(),
+            };
+            view.by_hand.given(in_fields, gives.clipboard);
         }
         *props = self.props.clone();
         view.set_key(self.key.clone());

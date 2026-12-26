@@ -122,6 +122,11 @@ into UIKit's frames.
   itself, under the type its format has on Apple's pasteboards; the published crate writes text only.
   Files: `src/ios/platform.rs`.
   Tests: none, it needs a device's pasteboard.
+- **A copied text keeps its metadata.** `write_to_clipboard` puts a text entry's metadata beside the text, as
+  the Mac platform does, and `read_from_clipboard` answers it, so what the app wrote is known from what
+  another app did after a restart too; the published crate drops it.
+  Files: `src/ios/platform.rs`.
+  Tests: none, it needs a device's pasteboard.
 - **A display is not shared between threads.** The published crate declares `IosDisplay` `Send` and `Sync`,
   though it wraps a `UIScreen`, which only the main thread may touch. Nothing needs the declarations, so they
   are gone.

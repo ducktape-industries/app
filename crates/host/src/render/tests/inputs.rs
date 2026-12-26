@@ -2210,6 +2210,119 @@ fn a_field_says_who_made_each_change(cx: &mut gpui_kit::TestAppContext) {
     }
 }
 
+fn gives(tree: &Entity<ViewTree>, native: &mut gpui_kit::VisualTestContext) -> Vec<String> {
+    tree.update(native, |tree, _| tree.gives_addresses())
+}
+
+#[gpui_kit::test]
+fn an_address_typed_is_given_once_and_none_the_view_cut(cx: &mut gpui_kit::TestAppContext) {
+    let (tree, mut native) = document("", cx);
+    let (events, _subscription) = emitted(&tree, &mut native);
+    let (one, two) = ("https://one.example/typed", "https://two.example/typed");
+    native.simulate_input(one);
+    native.run_until_parked();
+    assert_eq!(gives(&tree, &mut native), [one]);
+    assert_eq!(gives(&tree, &mut native), [""; 0]);
+    native.simulate_input(&format!(" {two}"));
+    native.run_until_parked();
+    let read = last_change(&events).revision;
+    let end = one.len() + 1 + two.len();
+    put_in(&tree, &mut native, read, vec![others(end - 5..end, "")]);
+    assert_eq!(
+        text(&tree, &mut native),
+        "https://one.example/typed https://two.example/"
+    );
+    assert_eq!(gives(&tree, &mut native), [""; 0]);
+}
+
+#[gpui_kit::test]
+fn an_address_undo_brings_back_is_not_given(cx: &mut gpui_kit::TestAppContext) {
+    let (tree, mut native) = document("", cx);
+    native.simulate_input("https://a.example/typed");
+    native.run_until_parked();
+    pressed(&mut native, &[UNDO]);
+    assert_eq!(gives(&tree, &mut native), [""; 0]);
+    pressed(&mut native, &[REDO]);
+    assert_eq!(text(&tree, &mut native), "https://a.example/typed");
+    assert_eq!(gives(&tree, &mut native), [""; 0]);
+}
+
+#[gpui_kit::test]
+fn enter_gives_the_fields_the_paste_key_the_clipboard_and_other_keys_nothing(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use crate::runtime::Gives;
+    let paste = if cfg!(target_os = "macos") {
+        "cmd-v"
+    } else {
+        "ctrl-v"
+    };
+    let the_clipboard = Gives {
+        fields: false,
+        clipboard: true,
+    };
+    let (tree, mut native) = document("", cx);
+    let taken = |native: &gpui_kit::VisualTestContext| {
+        tree.read_with(native, |tree, _| {
+            (tree.take_activation(), tree.take_gives())
+        })
+    };
+    taken(&native);
+    for (key, given) in [
+        ("a", Gives::default()),
+        ("backspace", Gives::default()),
+        (paste, the_clipboard),
+        ("enter", Gives::THE_FIELDS),
+    ] {
+        pressed(&mut native, &[key]);
+        let (activation, gives) = taken(&native);
+        assert!(activation.is_some(), "{key}");
+        assert_eq!(gives, given, "{key}");
+    }
+    tree.read_with(&native, |tree, _| tree.activate());
+    assert_eq!(taken(&native).1, Gives::THE_FIELDS, "a click");
+}
+
+#[gpui_kit::test]
+fn a_secret_field_gives_no_address_and_a_field_drawn_anew_keeps_what_it_gave(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let typed = "https://a.example/typed";
+    for (secure, gave) in [(true, false), (false, false), (false, true)] {
+        let told = match secure || gave {
+            true => Vec::new(),
+            false => vec![typed.to_owned()],
+        };
+        let holding = |held: &str| {
+            let mut root = input("Address", secure, false);
+            let wire::Node::Field { value, cursor, .. } = &mut root else {
+                unreachable!()
+            };
+            *value = held.into();
+            *cursor = wire::TextRange::caret(held.len());
+            root
+        };
+        let (tree, mut native) = mounted(holding(""), cx);
+        native.update(|window, cx| {
+            let state = tree.read(cx).first_input_for_test().unwrap();
+            state.update(cx, |state, cx| state.focus(window, cx));
+        });
+        native.simulate_input(typed);
+        native.run_until_parked();
+        if gave {
+            assert_eq!(gives(&tree, &mut native), [typed]);
+        }
+        let saved = native.update(|window, cx| tree.read(cx).presentation(window, cx));
+        let window = cx.open_window(size(px(400.), px(200.)), |_, _| {
+            ViewTree::new(holding(typed)).with_presentation(saved)
+        });
+        let tree = window.root(cx).unwrap();
+        let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        native.update(crate::render::draw_frame);
+        assert_eq!(gives(&tree, &mut native), told);
+    }
+}
+
 #[gpui_kit::test]
 fn a_secret_field_answers_each_caret_after_its_own_mask(cx: &mut gpui_kit::TestAppContext) {
     use gpui_kit::EntityInputHandler as _;

@@ -148,6 +148,7 @@ pub(super) struct Field {
     look: Option<FieldLook>,
     wraps: bool,
     language: Option<std::sync::Arc<str>>,
+    by_hand: by_hand::ByHand,
     colours: Vec<(wire::TextRange, std::sync::Arc<str>)>,
     coloured: Option<(u64, u64, Vec<CodeIn>)>,
     colouring: Option<gpui_kit::Task<()>>,
@@ -290,6 +291,7 @@ impl ViewTree {
                 look: None,
                 wraps,
                 language: None,
+                by_hand: Default::default(),
                 colours: Vec::new(),
                 coloured: None,
                 colouring: None,
@@ -299,14 +301,15 @@ impl ViewTree {
                 _events: events,
                 _keyboard: keyboard,
             };
-            let (selection, focused) = match saved {
-                Some(saved) => (saved.selection, saved.focused),
-                None => (cursor.range(), false),
+            let (selection, focused, by_hand) = match saved {
+                Some(saved) => (saved.selection, saved.focused, saved.by_hand),
+                None => (cursor.range(), false, Default::default()),
             };
             field.install(value, tokens, selection, window, cx);
             field.paint_marks(cx);
             field.conceal_markup(cx);
             field.text = value.clone();
+            field.by_hand = by_hand;
             field.cursor = field.read(window, cx).1;
             if focused {
                 field.focus(window, cx);
@@ -699,7 +702,7 @@ impl ViewTree {
             self.touch(path, cx);
         }
         if typed {
-            self.activate();
+            self.activated(Default::default(), None, Default::default());
         }
         for event in event.into_iter().chain(landed) {
             cx.emit(event);
@@ -758,7 +761,8 @@ impl ViewTree {
             Pressed::Passed => bound_within(keystroke, stack, cx),
         };
         if keystroke.key != "escape" {
-            self.activate();
+            let gives = super::commands::given_by(keystroke);
+            self.activated(Default::default(), None, gives);
         }
         held
     }
@@ -841,8 +845,16 @@ impl Field {
                 secure: self.secure,
                 selection: state.selected_range(),
                 focused: state.focus_handle(cx).is_focused(window),
+                by_hand: self.by_hand.clone(),
             }
         })
+    }
+
+    pub(super) fn gives_addresses(&mut self) -> Vec<String> {
+        match self.secure {
+            true => Vec::new(),
+            false => self.by_hand.gives(&self.text),
+        }
     }
 
     fn composing(&self, window: &mut Window, cx: &mut App) -> bool {
@@ -1026,10 +1038,15 @@ impl Field {
                 self.conceal_markup(cx);
             }
             edit = edits.into_iter().reduce(wire::Edit::then);
-            if edit.is_none() {
-                self.colours.clear();
+            match edit {
+                Some(edit) => self.by_hand.edited(edit, by, &self.text),
+                None => {
+                    self.colours.clear();
+                    self.by_hand = Default::default();
+                }
             }
             self.text.clone_from(&text);
+            self.by_hand.stands_in(&self.text);
         }
         self.cursor = cursor;
         self.preedit = preedit;
@@ -1628,6 +1645,7 @@ fn placed(
     (placed, drawn)
 }
 
+pub(super) mod by_hand;
 mod touch_handles;
 
 mod keyboard {

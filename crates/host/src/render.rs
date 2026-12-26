@@ -240,6 +240,7 @@ struct InputPresentation {
     secure: bool,
     selection: std::ops::Range<usize>,
     focused: bool,
+    by_hand: inputs::by_hand::ByHand,
 }
 
 /// A tree to draw and the table its nodes name their styles in: what a
@@ -497,6 +498,7 @@ pub struct ViewTree {
     /// to its view on the next turn.
     activation: std::cell::Cell<Option<rt::time::Instant>>,
     held: std::cell::Cell<crate::runtime::Holding>,
+    gives: std::cell::Cell<crate::runtime::Gives>,
     /// Whether the view whose tree this is may move the keys
     /// (`Seat::keys_free`, mirrored here): a dialog that opens in it takes
     /// the keyboard only then.
@@ -583,6 +585,7 @@ impl ViewTree {
         let mut tree = Self {
             activation: Default::default(),
             held: Default::default(),
+            gives: Default::default(),
             keys_grant: false,
             tree: held.clone(),
             is_boxed,

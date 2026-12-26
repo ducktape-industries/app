@@ -9,7 +9,7 @@ use super::wire::{
     methods::{self, Capability, refusal},
 };
 #[cfg(feature = "ui")]
-use super::{kernel, picker};
+use super::{by_hand, kernel, picker};
 #[cfg(feature = "ui")]
 use futures::FutureExt as _;
 #[cfg(feature = "ui")]
@@ -71,12 +71,15 @@ pub(super) fn mount(view: &mut View, cx: &mut Context<Seat>) {
             Request::Read => {
                 let mut read = cx.read_from_clipboard_async();
                 match (&mut read).now_or_never() {
-                    Some(read) => view.reply(id, seen(read).map(|entries| words(&entries))),
+                    Some(read) => {
+                        let pasted = view.by_hand.pasted();
+                        view.reply(id, seen(read).map(|entries| words(&entries, &pasted)))
+                    }
                     None => text(view, id, read),
                 }
             }
             Request::Write(text) => {
-                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
+                cx.write_to_clipboard(by_hand::copied(text));
                 view.done(id);
             }
             Request::Files => files(view, id, cx.read_from_clipboard_async()),
@@ -105,10 +108,11 @@ fn seen(read: Read) -> Result<Vec<ClipboardEntry>, wire::Error> {
 }
 
 #[cfg(feature = "ui")]
-fn words(entries: &[ClipboardEntry]) -> Vec<u8> {
+fn words(entries: &[ClipboardEntry], pasted: &by_hand::Pasted) -> Vec<u8> {
     let mut text = String::new();
     for entry in entries {
         if let ClipboardEntry::String(value) = entry {
+            pasted.handed(value);
             text.push_str(value.text());
         }
     }
@@ -117,7 +121,12 @@ fn words(entries: &[ClipboardEntry]) -> Vec<u8> {
 
 #[cfg(feature = "ui")]
 fn text(view: &mut View, id: u64, read: Task<Read>) {
-    kernel::spawn_reply(view, id, async move { Ok(words(&seen(read.await)?)) });
+    let pasted = view.by_hand.pasted();
+    kernel::spawn_reply(
+        view,
+        id,
+        async move { Ok(words(&seen(read.await)?, &pasted)) },
+    );
 }
 
 #[cfg(feature = "ui")]
@@ -169,12 +178,15 @@ fn image(view: &mut View, id: u64, picture: methods::SaveFile, cx: &mut Context<
 
 #[cfg(feature = "ui")]
 fn files(view: &mut View, id: u64, read: Task<Read>) {
-    let held = view.picker.held();
+    let (held, pasted) = (view.picker.held(), view.by_hand.pasted());
     kernel::spawn_reply(view, id, async move {
         let (mut text, mut paths, mut pictures) = (String::new(), Vec::new(), Vec::new());
         for entry in seen(read.await)? {
             match entry {
-                ClipboardEntry::String(value) => text.push_str(value.text()),
+                ClipboardEntry::String(value) => {
+                    pasted.handed(&value);
+                    text.push_str(value.text());
+                }
                 ClipboardEntry::ExternalPaths(external) => {
                     paths.extend_from_slice(external.paths())
                 }
@@ -250,6 +262,28 @@ mod tests {
             cx.run_until_parked();
             let answered = heard(&view).expect("the clipboard was read");
             assert_eq!(words(&answered), "two");
+        }
+    }
+
+    #[cfg(feature = "page-reader")]
+    #[test]
+    fn the_paste_key_gives_the_address_the_clipboard_holds_once() {
+        let address = "https://example.com/copied";
+        for ask in [text, files] {
+            let mut view = view();
+            let mut gives = |pastes: bool, held: ClipboardItem| {
+                view.by_hand.given(Vec::new(), pastes);
+                ask(&mut view, 1, Task::ready(Ok(Some(held))));
+                heard(&view).expect("the clipboard was read");
+                view.by_hand.spends(address)
+            };
+            let theirs = || ClipboardItem::new_string(format!("see {address}"));
+            assert!(!gives(false, theirs()), "read at some other press");
+            assert!(gives(true, theirs()));
+            assert!(!gives(false, theirs()), "read again at the next press");
+            assert!(gives(true, theirs()), "pasted anew");
+            let of_a_view = by_hand::copied(format!("see {address}"));
+            assert!(!gives(true, of_a_view), "a view of this app copied it");
         }
     }
 
