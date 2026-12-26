@@ -65,7 +65,7 @@ impl OverlayLayer {
         let rows = states.networks.iter().map(|network| {
             let key = (network.name.clone(), network.founded);
             let runs_here = states.nodes.of_network.contains_key(&key);
-            listed(network, runs_here, &self.overlays, acts, ink, t)
+            listed(network, runs_here, &self.overlays, ink, t)
         });
         let add = div().pt(px(16.)).child(ink::button(
             "settings/add-network",
@@ -128,30 +128,17 @@ impl OverlayLayer {
                 ink.ink,
             )
         };
-        let buttons = offers.iter().filter_map(|action| {
-            let (id, label, name) = match action {
-                NetworkAction::Switch(url) => (
-                    format!("settings/switch/{url}"),
-                    t.says("Switch", "전환"),
-                    t.says(
-                        format!("Switch to {}", network.name),
-                        format!("{}(으)로 전환", network.name),
-                    ),
-                ),
-                NetworkAction::Apart(url) => (
-                    format!("settings/apart/{url}"),
-                    OpensIn::NewWindow.said(t),
-                    t.says(
-                        format!("Open in a new window: {}", network.name),
-                        format!("{}을(를) 새 창으로 열기", network.name),
-                    ),
-                ),
-                _ => return None,
+        let apart = offers.iter().find_map(|action| {
+            let NetworkAction::Apart(url) = action else {
+                return None;
             };
             Some(ink::button_named(
-                SharedString::from(id),
-                label,
-                name,
+                SharedString::from(format!("settings/apart/{url}")),
+                OpensIn::NewWindow.said(t),
+                t.says(
+                    format!("Open in a new window: {}", network.name),
+                    format!("{}을(를) 새 창으로 열기", network.name),
+                ),
                 ink::Kind::Small,
                 acts.of(action.clone()),
                 ink,
@@ -177,7 +164,7 @@ impl OverlayLayer {
                 )
                 .flex_1(),
             )
-            .children(buttons);
+            .children(apart);
         let settings = network
             .current()
             .then_some(states.page)
@@ -321,7 +308,6 @@ fn listed(
     network: &KnownNetwork,
     runs_here: bool,
     overlays: &Entity<Overlays>,
-    acts: &Acts,
     ink: &Ink,
     t: Tongue,
 ) -> Div {
@@ -338,22 +324,6 @@ fn listed(
         let (overlays, place) = (overlays.clone(), network.place());
         Rc::new(move |cx: &mut App| Overlays::show_network(&overlays, Some(place.clone()), cx))
     };
-    let switch = (network.offers(Surface::Manager, false).into_iter()).find_map(|action| {
-        let NetworkAction::Switch(url) = action else {
-            return None;
-        };
-        Some(ink::button_named(
-            SharedString::from(format!("settings/switch/{url}")),
-            t.says("Switch", "전환"),
-            t.says(
-                format!("Switch to {}", network.name),
-                format!("{}(으)로 전환", network.name),
-            ),
-            ink::Kind::Small,
-            acts.of(NetworkAction::Switch(url)),
-            ink,
-        ))
-    });
     let key = network.node().to_owned();
     let told = match network.current() {
         true => t.says(format!("Current · {through}"), format!("현재 · {through}")),
@@ -409,7 +379,6 @@ fn listed(
             .on_click(move |_, _, cx| open(cx))
             .child(mark(network, ink))
             .child(named)
-            .children(switch)
             .child(crate::a11y::said_otherwise(
                 sans(400, 18.).text_color(ink.muted).child("›"),
             )),

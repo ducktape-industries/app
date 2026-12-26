@@ -47,7 +47,7 @@ pub enum NetworkAction {
 }
 
 /// Where rows are drawn: a switcher only switches, the rail's tile menu switches and opens apart,
-/// the manager does everything.
+/// the manager opens apart and verifies, and moves only to a node (`node_offers`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Surface {
     Switcher,
@@ -192,9 +192,8 @@ impl KnownNetwork {
         match surface {
             Surface::Switcher => switch.into_iter().collect(),
             Surface::Rail => switch.into_iter().chain(apart).collect(),
-            Surface::Manager => switch
+            Surface::Manager => apart
                 .into_iter()
-                .chain(apart)
                 .chain(self.verifying.map(|on| NetworkAction::Verify(!on)))
                 .collect(),
         }
@@ -406,14 +405,15 @@ mod tests {
         );
         assert_eq!(
             away.offers(Surface::Manager, true),
+            [NetworkAction::Apart("http://there".into())]
+        );
+        assert!(away.offers(Surface::Manager, false).is_empty());
+        assert_eq!(
+            away.node_offers(&away.nodes[0]),
             [
                 NetworkAction::Switch("http://there".into()),
-                NetworkAction::Apart("http://there".into()),
+                NetworkAction::Forget("http://there".into()),
             ]
-        );
-        assert_eq!(
-            away.offers(Surface::Manager, false),
-            [NetworkAction::Switch("http://there".into())]
         );
         assert_eq!(
             home.offers(Surface::Manager, true),
@@ -445,10 +445,7 @@ mod tests {
         let networks = networks_of(&known(recent), &state);
         assert_eq!(networks[0].verifying, None);
         assert!(networks[0].offers(Surface::Manager, true).is_empty());
-        assert_eq!(
-            networks[1].offers(Surface::Manager, true),
-            [NetworkAction::Switch("http://there".into())]
-        );
+        assert!(networks[1].offers(Surface::Manager, true).is_empty());
     }
 
     #[test]

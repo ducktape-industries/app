@@ -736,20 +736,14 @@ fn settings_networks_lists_each_network_and_its_page_offers_each_of_its_nodes(
         node("http://127.0.0.1:3", "testkit", 1),
     ]);
     let (_view, mut native) = open((seed, Overlay::Settings(SettingsPage::Networks)), cx);
-    let offered_again = |nodes: &serde_json::Value| {
-        let again = ["Use http://127.0.0.1:1", "Switch to testkit"];
-        (nodes.as_array().unwrap().iter())
-            .any(|node| again.iter().any(|name| node["name"] == *name))
+    let offered = |nodes: &serde_json::Value, begins: &str| {
+        (nodes.as_array().unwrap().iter()).any(|node| told::word(node, "name").starts_with(begins))
     };
+    let used = "Use http://127.0.0.1:1";
     let list = native.update(draw);
     find(&list, "Button", "Open testkit");
     find(&list, "Button", "Open away");
-    find(&list, "Button", "Switch to away");
     find(&list, "Button", "Add a network…");
-    assert!(
-        !offered_again(&list),
-        "the network in hand is offered again"
-    );
     press("Open testkit", &mut native);
     let testkit = native.update(draw);
     find(&testkit, "Button", "Use http://127.0.0.1:3");
@@ -757,14 +751,20 @@ fn settings_networks_lists_each_network_and_its_page_offers_each_of_its_nodes(
         find(&testkit, "Button", &format!("Forget {url}"));
     }
     assert!(
-        !offered_again(&testkit),
-        "the network and node in hand are offered again"
+        !offered(&testkit, used),
+        "the node in hand is offered again"
     );
     press("Back to Networks", &mut native);
     press("Open away", &mut native);
     let away = native.update(draw);
-    find(&away, "Button", "Switch to away");
+    find(&away, "Button", "Use http://127.0.0.1:2");
     find(&away, "Button", "Forget http://127.0.0.1:2");
+    for page in [&list, &testkit, &away] {
+        assert!(
+            !offered(page, "Switch to "),
+            "Settings switches networks, as the rail and Search do"
+        );
+    }
 }
 
 fn testpond_page(url: &str, cx: &mut TestAppContext) -> (Entity<WindowRoot>, VisualTestContext) {

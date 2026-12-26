@@ -367,8 +367,8 @@ fn told_by(why: &Why, t: Tongue) -> Option<Words> {
     let told = match why {
         Why::ConnectedTo(other) => {
             return Some(t.says(
-                format!("The app is connected to {other}. Switch to this network first, so its node can leave."),
-                format!("앱이 지금 {other}에 연결되어 있습니다. 먼저 이 네트워크로 전환해야 노드가 빠질 수 있습니다."),
+                format!("The app is connected to {other}. Pick this network in Search first, so its node can leave."),
+                format!("앱이 지금 {other}에 연결되어 있습니다. 먼저 검색에서 이 네트워크를 골라야 노드가 빠질 수 있습니다."),
             ));
         }
         Why::LeavesFirst => t.says(
