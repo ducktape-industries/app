@@ -94,6 +94,16 @@ impl Screen {
         self.native.run_until_parked();
     }
 
+    fn is_out_of_sight(&mut self, hidden: bool) {
+        let placed = Placed {
+            hidden,
+            ..Placed::default()
+        };
+        self.seat
+            .update(&mut self.native, |seat, cx| seat.set_placed(placed, cx));
+        self.goes_on();
+    }
+
     fn is_on_its_way(&self) -> bool {
         let loads = |seat: &Seat| seat.standin().is_some_and(|standin| standin.loading);
         self.seat.read_with(&self.native, |seat, _| loads(seat))
@@ -134,6 +144,26 @@ fn a_screen_that_comes_in_is_drawn_once_its_view_names_the_place(cx: &mut TestAp
     assert!(!screen.is_on_its_way(), "what the room shows is read there");
     let drawn = screen.ticks_drawn();
     assert!(drawn.starts_with(&[1, 4]), "{drawn:?}");
+}
+
+/// As Chat does: it names the room in the tick it hears of it, which comes before its pane is drawn.
+#[gpui_kit::test]
+fn a_view_that_goes_there_out_of_sight_is_there_once_it_draws(cx: &mut TestAppContext) {
+    let room = Navigation::Visit(b"room".to_vec());
+    let frames = [
+        shows("home", Some(room)),
+        shows("home", None),
+        shows("room", None),
+    ];
+    let mut screen = Screen::at_home(cx, "way-out-of-sight-test", frames);
+    screen.is_out_of_sight(true);
+    screen.is_sent(Until::ItStandsThere, a_room);
+    screen.goes_on();
+    assert!(screen.is_on_its_way(), "what it drew last is its home");
+    drop(screen.asks(9));
+    screen.is_out_of_sight(false);
+    assert!(!screen.is_on_its_way(), "what the room shows is read there");
+    assert_eq!(screen.ticks_drawn(), [1, 4]);
 }
 
 #[gpui_kit::test]

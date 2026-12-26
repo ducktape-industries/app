@@ -2174,7 +2174,7 @@ impl Seat {
         }
         let is_on_its_way = view.route_queued()
             || back_queued
-            || (self.on_its_way.as_ref()).is_some_and(|way| way.goes_on(view, &intents));
+            || (self.on_its_way.as_mut()).is_some_and(|way| way.goes_on(view, &intents));
         drop(locked);
         let opens = !same || super::visits::Visits::goes_elsewhere(handed.as_ref(), &intents);
         let _asking = gpui_kit::asking(match pressed {

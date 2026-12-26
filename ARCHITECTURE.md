@@ -175,7 +175,9 @@ programs and then moves the pin here.
   phone waits longer, or the screen would slide in with the page left and the next
   one slide over it: until the view names the place (`host.navigate`), or has ended its
   frame and waits for nothing it asked on the way, since a place that is gone and an
-  act are never named (`crates/host/src/runtime/seat/way.rs`).
+  act are never named. It hears where to go before the phone draws it, and a view out
+  of sight goes there and names it without drawing it, so what it says there counts
+  only once it is drawn (`crates/host/src/runtime/seat/way.rs`).
 - **One press, one movement.** What brings a screen moves it, and nothing else
   does. A view's own page change slides where the view was on the screen already.
   Where the shell brings the whole view in, the page it comes to stands in its

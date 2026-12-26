@@ -23,6 +23,8 @@ pub(super) struct Way {
     /// The place Back returns it to, which it names by [`Navigation::Replace`]. A route has no name
     /// before its view gives it one, by [`Navigation::Visit`].
     returns_to: Option<Vec<u8>>,
+    /// Its view named the place it was sent to.
+    is_named: bool,
 }
 
 impl Way {
@@ -31,6 +33,7 @@ impl Way {
             until,
             asked_before: view.map(View::awaits).unwrap_or_default(),
             returns_to: None,
+            is_named: false,
         }
     }
 
@@ -41,6 +44,7 @@ impl Way {
     /// Another view was seated here on the way, whose requests are its own.
     pub(super) fn starts_over(&mut self) {
         self.asked_before.clear();
+        self.is_named = false;
     }
 
     pub(super) fn is_sent(&mut self, to: &Destination) {
@@ -48,20 +52,23 @@ impl Way {
             Destination::Route(_) => None,
             Destination::Return(place, _) => Some(place.clone()),
         };
+        self.is_named = false;
     }
 
     /// Whether `view`, which has heard where to go, is not there yet as it asks for `intents`: it has
     /// not named the place, and still reads it. Some places are never named: the one it stands at
-    /// already, one that is gone or refused, and an act.
-    pub(super) fn goes_on(&self, view: &View, intents: &[Intent]) -> bool {
+    /// already, one that is gone or refused, and an act. Nor is it there while it rests, whatever it
+    /// says: a view goes on out of sight and draws nothing of it, so what stands is the place it left
+    /// until it is told that it is drawn and draws again.
+    pub(super) fn goes_on(&mut self, view: &View, intents: &[Intent]) -> bool {
         let names_it = |intent: &Intent| match intent {
             Intent::Navigate(Navigation::Visit(_)) => true,
             Intent::Navigate(Navigation::Replace(place)) => self.returns_to.as_ref() == Some(place),
             _ => false,
         };
-        self.is_until(Until::ItStandsThere)
-            && !intents.iter().any(names_it)
-            && view.reads_where_it_goes(&self.asked_before)
+        self.is_named |= intents.iter().any(names_it);
+        let is_there = self.is_named || !view.reads_where_it_goes(&self.asked_before);
+        self.is_until(Until::ItStandsThere) && !(view.drawn && is_there)
     }
 }
 
