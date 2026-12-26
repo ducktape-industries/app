@@ -283,13 +283,13 @@ impl Window {
                     }
                 }
                 DrawnAlone::Again => parts.push(part),
+                DrawnAlone::OfTheWindow | DrawnAlone::Outgrew if !self.has_the_fonts_drawn_by() => {
+                    self.reuse.laid_aside = None;
+                    return Err(Whole::Fonts);
+                }
                 DrawnAlone::OfTheWindow => return Err(Whole::OfTheWindow),
                 DrawnAlone::Outgrew => {
                     let around = self.holds_what_moved(part);
-                    if !self.has_the_fonts_drawn_by() {
-                        self.reuse.laid_aside = None;
-                        return Err(Whole::Fonts);
-                    }
                     self.add_part(&mut parts, around.ok_or(Whole::Outgrew)?);
                 }
             }
@@ -392,6 +392,10 @@ impl Window {
     }
 
     fn draw_part(&mut self, view: EntityId, cx: &mut App) -> DrawnAlone {
+        self.reuse.moved = None;
+        self.reuse.along = None;
+        self.reuse.defers = false;
+        self.reuse.unfit = None;
         let Some(place) = self.place_of(view) else {
             return DrawnAlone::Outgrew;
         };
@@ -435,21 +439,20 @@ impl Window {
         self.next_frame.dispatch_tree.pop_node();
         let around = self.reuse.prepainting.pop();
         let around = around.expect("a part is prepainted in what it lies in");
+        if let Some(why) = self.reuse.unfit {
+            self.lay_aside(&place.id, prepainted, states);
+            return self.take_back(place, why);
+        }
 
         let is_of_the_window = !self.next_frame.deferred_draws.is_empty()
             || !self.next_frame.tooltip_requests.is_empty();
         if is_of_the_window {
-            self.reuse.moved = None;
             return self.take_back(place, GaveUp::OfTheWindow);
         }
         let answers = self.next_frame.answers.borrow();
-        let along = self.drawn_outside(&place, answers.values());
+        let along = self.drawn_outside(view, answers.values());
         drop(answers);
         self.reuse.along = along;
-        if self.reuse.moved.is_some() {
-            self.lay_aside(&place.id, prepainted, states);
-            return self.take_back(place, GaveUp::Moved);
-        }
         if let Some(why) = self.gave_up_prepainting(&place) {
             return self.take_back(place, why);
         }
@@ -546,16 +549,19 @@ impl Window {
         let answers = self.rendered_frame.answers.borrow();
         let views = self.rendered_frame.dispatch_tree.views_in(nodes);
         let views = views.chain([place.view.entity_id()]);
-        self.drawn_outside(place, views.filter_map(|view| answers.get(&view)))
+        self.drawn_outside(
+            place.view.entity_id(),
+            views.filter_map(|view| answers.get(&view)),
+        )
     }
 
     /// The view among those that `answers` name that draws some of the part and is not in it.
-    fn drawn_outside<'a>(
+    pub(super) fn drawn_outside<'a>(
         &self,
-        place: &Place,
+        part: EntityId,
         answers: impl Iterator<Item = &'a FxHashSet<Answer>>,
     ) -> Option<EntityId> {
-        let (tree, part) = (&self.rendered_frame.dispatch_tree, place.view.entity_id());
+        let tree = &self.rendered_frame.dispatch_tree;
         answers.flatten().find_map(|answer| match answer {
             Answer::DrawnIn(view) if *view != part && !tree.is_within(*view, part) => Some(*view),
             _ => None,

@@ -3014,9 +3014,12 @@ fn a_view_that_one_part_uncovers_and_another_covers_is_drawn_by_where_the_pointe
 fn a_view_that_comes_to_defer_an_element_is_drawn_with_the_window_at_once(cx: &mut TestAppContext) {
     let opens = Rc::new(Cell::new(false));
     let is_open = opens.clone();
+    let beside = piece(cx, |_, _| boxed(10., 10.).bg(red()));
+    let held = beside.clone();
     let row = piece(cx, move |_, _| {
         let menu = is_open.get().then(|| deferred(boxed(5., 5.).absolute()));
-        boxed(40., 20.).relative().children(menu)
+        let row = boxed(40., 20.).relative();
+        row.child(held.clone().retained()).children(menu)
     });
     let held = row.clone();
     let section = piece(cx, move |_, _| column().child(held.clone().retained()));
@@ -3029,6 +3032,8 @@ fn a_view_that_comes_to_defer_an_element_is_drawn_with_the_window_at_once(cx: &m
     opens.set(true);
     let (rendered, given_up) = rendered_for(&row, [&root, &page, &section], &mut native);
     assert_eq!((rendered, given_up), ([1; 3], vec![GaveUp::OfTheWindow]));
+    assert_eq!(renders([&row, &beside], &native), [2, 1]);
+    is_drawn_as_a_whole_window_is(&mut native);
 }
 
 #[gpui_kit::test]
@@ -3067,26 +3072,30 @@ fn a_control_that_had_the_keys_before_it_was_drawn_is_brought_into_sight(cx: &mu
 
 #[gpui_kit::test]
 fn a_font_that_comes_as_a_view_is_drawn_alone_has_the_window_drawn(cx: &mut TestAppContext) {
-    let comes = Rc::new(Cell::new(false));
-    let come = comes.clone();
-    let words = piece(cx, move |_, cx| {
-        if come.take() {
-            cx.text_system().add_fonts(Vec::new()).expect("it is taken");
-        }
-        div().child("words")
-    });
-    let held = words.clone();
-    let root = piece(cx, move |_, _| {
-        column().child("above").child(held.clone().retained())
-    });
-    let mut native = open(&root, cx);
-    let before = renders([&root], &native);
-    change(&words, &mut native);
-    assert_eq!(renders([&root], &native), before, "no font came");
+    for opens_a_menu in [false, true] {
+        let comes = Rc::new(Cell::new(false));
+        let come = comes.clone();
+        let words = piece(cx, move |_, cx| {
+            let comes = come.take();
+            if comes {
+                cx.text_system().add_fonts(Vec::new()).expect("it is taken");
+            }
+            let menu = (comes && opens_a_menu).then(|| deferred(boxed(5., 5.).absolute()));
+            div().child("words").children(menu)
+        });
+        let held = words.clone();
+        let root = piece(cx, move |_, _| {
+            column().child("above").child(held.clone().retained())
+        });
+        let mut native = open(&root, cx);
+        let before = renders([&root], &native);
+        change(&words, &mut native);
+        assert_eq!(renders([&root], &native), before, "no font came");
 
-    comes.set(true);
-    change(&words, &mut native);
-    assert!(renders([&root], &native) > before, "a font came");
-    let unlike = native.update(|window, cx| window.unlike_drawn_whole(cx));
-    assert_eq!(unlike, [""; 0]);
+        comes.set(true);
+        change(&words, &mut native);
+        assert!(renders([&root], &native) > before, "a font came");
+        let unlike = native.update(|window, cx| window.unlike_drawn_whole(cx));
+        assert_eq!(unlike, [""; 0]);
+    }
 }

@@ -235,6 +235,47 @@ fn a_motion_in_one_row_draws_that_row_and_none_beside_it(cx: &mut gpui_kit::Test
     assert_eq!(painted(BLUE, &mut native), 1, "it landed");
 }
 
+#[gpui_kit::test]
+fn a_card_that_opens_or_closes_over_a_pane_leaves_what_is_beside_it_as_it_was_drawn(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    let card = || wire::Node::Deferred {
+        priority: 1,
+        content: Box::new(row("card", BLUE, 1)),
+    };
+    let in_a_row = |is_open: bool| {
+        let held = [row("held", RED, 1)].into_iter();
+        let held = held.chain(is_open.then(card));
+        let holder = container_with_style("holder", column(div().w_full()), held);
+        pane([vec![holder], plain()].concat(), Vec::new())
+    };
+    let in_the_page = |is_open: bool| pane(plain(), is_open.then(card).into_iter().collect());
+    let is_beside = |owner: &String| {
+        let rows = ["head", "held", "ada", "grace", "mary", "jean", "foot"];
+        rows.iter().any(|row| owner.starts_with(row))
+    };
+    let places: [&dyn Fn(bool) -> wire::Node; 2] = [&in_a_row, &in_the_page];
+    for (place, with_a_card) in places.into_iter().enumerate() {
+        for is_over_window in [false, true] {
+            let (tree, mut native) = seated(with_a_card(false), cx);
+            tree.update(&mut native, |tree, cx| {
+                tree.set_over_window(is_over_window, cx)
+            });
+            native.run_until_parked();
+            for is_open in [true, false, true] {
+                let before = renders(&tree, &native);
+                arrives_with_no_input(&tree, &with_a_card(is_open), &mut native);
+                assert_eq!(painted(BLUE, &mut native), is_open as usize);
+                let mut drawn = owners_drawn_since(&before, &tree, &native);
+                drawn.retain(is_beside);
+                let case = (place, is_over_window, is_open);
+                assert!(drawn.is_empty(), "{drawn:?} where {case:?}");
+            }
+        }
+    }
+}
+
 fn tinted(key: &str, row_at: &str) -> wire::Node {
     let mut node = row(key, RED, 1);
     let tints = key == row_at;

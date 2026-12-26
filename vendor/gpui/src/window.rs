@@ -6001,6 +6001,14 @@ impl Window {
         result
     }
 
+    /// Says, as an element is laid out, that it defers a drawing at its prepaint with
+    /// [`Self::defer_draw`]. What floats is drawn with the whole window, and this tells the window
+    /// so before it prepaints a view it draws alone, which costs each view in that one its last
+    /// drawing. An element that never says it is drawn right all the same.
+    pub fn will_defer_draw(&mut self) {
+        self.reuse.defers = true;
+    }
+
     /// Defers the drawing of the given element, scheduling it to be painted on top of the currently-drawn tree
     /// at a later time. The `priority` parameter determines the drawing order relative to other deferred elements,
     /// with higher values being drawn on top.

@@ -6,7 +6,7 @@
 //! painted whole, with that clip kept apart, so its drawing is one for wherever an edge cuts it.
 
 use super::{
-    AnyImageCache, ContentMask, Frame, HitTest, Hitbox, HitboxId, PaintIndex, Pixels,
+    AnyImageCache, ContentMask, Frame, GaveUp, HitTest, Hitbox, HitboxId, PaintIndex, Pixels,
     PrepaintStateIndex, Window, a11y::A11yMark, moves::NextMoves,
 };
 use crate::{
@@ -317,6 +317,10 @@ pub(crate) struct ViewReuse {
     /// The layout nodes around the part drawn alone that no longer lie as they were drawn, where it
     /// does not fit where it stood.
     pub(super) moved: Option<Vec<LayoutId>>,
+    /// Whether something laid out in that part defers its drawing.
+    pub(super) defers: bool,
+    /// Why that part was laid out and not prepainted, where it was found not to fit by then.
+    pub(super) unfit: Option<GaveUp>,
     /// The view the last part drawn is drawn along with.
     pub(super) along: Option<EntityId>,
     pub(super) laid_aside: Option<LaidAside>,
@@ -1234,8 +1238,8 @@ impl Window {
         })
     }
 
-    /// Whether the view drawn alone, whose layout is `kept` now, moves nothing around it. It then
-    /// lies where it stands.
+    /// Whether the view drawn alone, whose layout is `kept` now, moves nothing around it and holds
+    /// nothing that is drawn elsewhere. It then lies where it stands.
     pub(crate) fn fits_where_it_lay(
         &mut self,
         kept: &KeptLayout,
@@ -1248,8 +1252,24 @@ impl Window {
             layout_engine.lay_at(kept, at);
         }
         self.layout_engine = Some(layout_engine);
+        if self.holds_all_it_draws() && moved.is_some() {
+            self.reuse.unfit = Some(GaveUp::Moved);
+        }
         self.reuse.moved = moved;
-        self.reuse.moved.is_none()
+        self.reuse.unfit.is_none()
+    }
+
+    /// Whether nothing that was laid out of the view drawn alone is drawn elsewhere.
+    pub(crate) fn holds_all_it_draws(&mut self) -> bool {
+        let along = (self.reuse.alone)
+            .and_then(|part| self.drawn_outside(part, self.next_frame.answers.borrow().values()));
+        self.reuse.unfit = match along {
+            _ if self.reuse.defers => Some(GaveUp::OfTheWindow),
+            Some(_) => Some(GaveUp::DrawnIn),
+            None => None,
+        };
+        self.reuse.along = along;
+        self.reuse.unfit.is_none()
     }
 
     fn prepainted(
@@ -1602,7 +1622,8 @@ impl Window {
     }
 
     /// Some of what is drawn now is drawn by `view`, in a place of its own: the two are drawn in the
-    /// same frame, whenever this one is, and once more when it hands nothing over any longer.
+    /// same frame, whenever this one is, and once more when it hands nothing over any longer. Said
+    /// as an element is laid out, it costs what is beside that element no last drawing.
     pub fn drawn_in(&self, view: EntityId) {
         self.answer(Answer::DrawnIn(view));
     }

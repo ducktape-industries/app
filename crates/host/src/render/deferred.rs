@@ -22,6 +22,7 @@ pub(super) struct Portal(Rc<RefCell<Waiting>>);
 struct Waiting {
     placed: Vec<Placed>,
     drawn_in: Option<gpui_kit::EntityId>,
+    is_over_window: bool,
 }
 
 impl PartialEq for Portal {
@@ -33,6 +34,21 @@ impl PartialEq for Portal {
 impl Portal {
     pub(super) fn clear(&self) {
         self.0.borrow_mut().placed.clear();
+    }
+
+    pub(super) fn lies_over_window(&self, is_over_window: bool) {
+        self.0.borrow_mut().is_over_window = is_over_window;
+    }
+
+    /// Says as something is laid out that it will be placed here.
+    fn awaits(&self, window: &mut Window) {
+        let waiting = self.0.borrow();
+        if waiting.is_over_window {
+            window.will_defer_draw();
+        }
+        if let Some(view) = waiting.drawn_in {
+            window.drawn_in(view);
+        }
     }
 
     fn place(&self, placed: Placed, window: &Window) {
@@ -121,6 +137,9 @@ impl Element for OverWindow {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, ()) {
+        if self.has_a_tip {
+            window.will_defer_draw();
+        }
         let layer = self.layer.as_mut().expect("a layer is laid out once");
         (layer.request_layout(window, cx), ())
     }
@@ -280,6 +299,7 @@ impl Element for SlotDeferred {
         if drains(self.destination.portal(), window) {
             return (child.request_layout(window, cx), true);
         }
+        self.destination.portal().awaits(window);
         (window.request_layout(filling(), None, cx), false)
     }
 
@@ -539,6 +559,7 @@ impl Element for Clipped {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, ()) {
+        window.will_defer_draw();
         (
             self.child
                 .as_mut()

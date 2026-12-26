@@ -908,7 +908,9 @@ fn prepaint_rendered(
         }
     }
     element.layout_as_root(Size::<AvailableSpace>::from(bounds.size), window, cx);
-    element.prepaint_at(bounds.origin, window, cx);
+    if !window.is_the_part(entity_id) || window.holds_all_it_draws() {
+        element.prepaint_at(bounds.origin, window, cx);
+    }
     (element, None)
 }
 

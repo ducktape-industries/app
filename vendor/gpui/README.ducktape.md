@@ -514,7 +514,9 @@ Published sources and the Apache-2.0 license retained.
     with the nearest that has the node around it. What the pointer comes to or leaves outside a part, as
     that one changes under it, is drawn in the same draw once every other part is, and nothing is given
     up: a hover goes by where the pointer is in the frame shown. One that defers an element or asks for a
-    tooltip has the window drawn at once, as the window alone holds those.
+    tooltip has the window drawn at once, as the window alone holds those. An element that defers or
+    hands its drawing to another view says so as it is laid out (`Window::will_defer_draw`,
+    `Window::drawn_in`).
   - The window is drawn whole when it changed itself (`DrawnBy`: its size, scale, text size, fonts, where
     the keys are, whether it is in front or read aloud), when a font comes as a part is drawn, on `refresh`,
     and when a view that was marked, or what read an entity that was, lies in none that keeps its
@@ -525,12 +527,14 @@ Published sources and the Apache-2.0 license retained.
   - A notify therefore renders no view around the one it is on. A view that shows what another one
     drew or found out has to be told by it, and what stands outside every view hears of each draw,
     also of a part, by `Context::observe_window_draws`.
-  - A part that outgrew its place as it was laid out renders once in that draw: what was laid out of it is
-    laid aside (`LaidAside`) and taken by what is drawn in its stead, unless it was told of a change
-    since. Nothing in it was prepainted by then, so what did not change in it is still taken from the last
-    frame. One found not to fit only later renders again there, with all that was prepainted in it. The
-    measured nodes asked for a size as it was laid out stay marked until the draw ends (`asked_again`), as
-    their elements hold that answer and no longer what the last frame shows of them.
+  - A part that outgrew its place as it was laid out renders once in that draw: what was laid out of it
+    is laid aside (`LaidAside`) and taken by what is drawn in its stead, unless it was told of a change
+    since. So does one that holds what floats or is drawn in another view, but one given its size by what
+    is around it, which renders again there. Nothing in either was prepainted by then, so what did not
+    change in it is still taken from the last frame. One found not to fit only later renders again there,
+    with all that was prepainted in it. The measured nodes asked for a size as it was laid out stay marked
+    until the draw ends (`asked_again`), as their elements hold that answer and no longer what the last
+    frame shows of them.
   - What a part costs goes by what it draws, not by what the window keeps. Each element's state and each
     line of text that was laid out is under a number (`numbered.rs`), and a frame's records name it by that.
     So what is taken as it was is named again by a count, with no look at its path or its text, and what no
@@ -589,6 +593,7 @@ Published sources and the Apache-2.0 license retained.
   Files: `src/window/alone.rs`, `src/window/asks.rs`, `src/window/moves.rs`, `src/window/unlike.rs`,
   `src/numbered.rs`, `src/randomized_element_tree.rs`, `src/window/reuse.rs`, `src/window/a11y.rs`,
   `src/window/a11y/debug.rs`, `src/window.rs`, `src/view.rs`, `src/elements/part.rs`,
+  `src/elements/deferred.rs`,
   `src/elements/mod.rs`, `src/scene.rs`, `src/key_dispatch.rs`, `src/tab_stop.rs`, `src/taffy.rs`,
   `src/taffy/kept.rs`, `src/text_system.rs`, `src/text_system/line_layout.rs`, `src/style.rs`,
   `src/app.rs`, `src/app/context.rs`, `src/platform.rs`, `src/platform/test/window.rs`,

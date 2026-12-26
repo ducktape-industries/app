@@ -982,6 +982,7 @@ impl Render for ViewTree {
         }
         if let Some(layer) = &self.layer {
             layer.clear();
+            layer.lies_over_window(self.over_window);
         }
         self.sheet_portal.clear();
         self.lent = (self.layer.as_ref()).and_then(|_| deferred::lent(window));

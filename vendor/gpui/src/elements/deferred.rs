@@ -47,6 +47,7 @@ impl Element for Deferred {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, ()) {
+        window.will_defer_draw();
         let layout_id = self.child.as_mut().unwrap().request_layout(window, cx);
         (layout_id, ())
     }
