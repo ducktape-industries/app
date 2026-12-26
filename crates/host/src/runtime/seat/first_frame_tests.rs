@@ -56,7 +56,7 @@ pub(super) fn open(
     cx: &mut TestAppContext,
     program: &'static str,
 ) -> (Entity<Seat>, DrawnLog, Arc<Mutex<Mounted>>, Opened) {
-    open_in(network, cx, program, Some(WINDOW))
+    open_in(network, cx, program, Some(WINDOW), None)
 }
 
 fn open_in(
@@ -64,6 +64,7 @@ fn open_in(
     cx: &mut TestAppContext,
     program: &'static str,
     body: Option<(f32, f32)>,
+    route: Option<&str>,
 ) -> (Entity<Seat>, DrawnLog, Arc<Mutex<Mounted>>, Opened) {
     cx.update(gpui_kit::init);
     let drawn: DrawnLog = Default::default();
@@ -72,6 +73,9 @@ fn open_in(
         let seat = cx.new(|cx| Seat::on(network.clone(), program, instance(), cx));
         let key = seat.read(cx);
         let mounted = network.seats.lock().unwrap()[&(key.program(), key.instance())].clone();
+        if let Some(route) = route {
+            crate::runtime::route_to(network, program, key.instance(), route.to_owned());
+        }
         seat.update(cx, |seat, cx| {
             seat.place(window.window_handle(), body, true, cx)
         });
@@ -185,6 +189,58 @@ fn a_views_first_tick_carries_the_hosts_facts(cx: &mut TestAppContext) {
     );
 }
 
+fn hearing_routes(frame: wire::Frame) -> wire::Frame {
+    wire::Frame {
+        requests: vec![wire::Request {
+            id: 1,
+            kind: "host.route".into(),
+            payload: wire::encode(&()),
+        }],
+        ..frame
+    }
+}
+
+#[gpui_kit::test]
+fn a_view_opened_at_a_place_is_first_drawn_there(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
+    const PROGRAM: &str = "first-frame-at-a-place-test";
+    let home = hearing_routes(full(boxed("home")));
+    frames_in_order(&network, PROGRAM, 320, &[home, full(boxed("room"))]);
+    crate::runtime::declare_for_test(&network, PROGRAM, &[wire::methods::Capability::Host]);
+    let opened = open_in(&network, cx, PROGRAM, Some(WINDOW), Some("room/one"));
+    let (_seat, drawn, mounted, Opened { native, .. }) = opened;
+    native.run_until_parked();
+    let place = wire::encode(&"room/one".to_owned());
+    let at_the_place = |event: &wire::Event| match event {
+        wire::Event::Response { id: 1, result, .. } => result.as_ref().ok() == Some(&place),
+        _ => false,
+    };
+    let heard: Vec<bool> = (ticked_with(&mounted).iter())
+        .map(|events| events.iter().any(at_the_place))
+        .collect();
+    assert_eq!(
+        heard,
+        [false, true],
+        "it hears its place once it has asked for it"
+    );
+    assert_eq!(
+        *drawn.borrow(),
+        vec![(2, 2)],
+        "its home was never on the screen"
+    );
+}
+
+#[gpui_kit::test]
+fn a_view_that_hears_no_route_is_drawn_though_one_waits(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
+    const PROGRAM: &str = "first-frame-hears-no-route-test";
+    frames_in_order(&network, PROGRAM, 320, &[full(boxed("home"))]);
+    let opened = open_in(&network, cx, PROGRAM, Some(WINDOW), Some("room/one"));
+    let (_seat, drawn, _mounted, Opened { native, .. }) = opened;
+    native.run_until_parked();
+    assert_eq!(*drawn.borrow(), vec![(1, 1)]);
+}
+
 #[gpui_kit::test]
 fn under_touch_a_view_is_laid_out_at_its_body_under_its_minimum(cx: &mut TestAppContext) {
     let network = crate::runtime::Network::new();
@@ -204,7 +260,7 @@ fn a_view_is_not_ticked_before_its_pane_has_a_body(cx: &mut TestAppContext) {
     let network = crate::runtime::Network::new();
     const PROGRAM: &str = "first-frame-no-body-test";
     frames_in_order(&network, PROGRAM, 320, &[full(boxed("card"))]);
-    let (seat, drawn, mounted, opened) = open_in(&network, cx, PROGRAM, None);
+    let (seat, drawn, mounted, opened) = open_in(&network, cx, PROGRAM, None, None);
     let Opened { mut native, handle } = opened;
     native.run_until_parked();
     assert_eq!(

@@ -3,7 +3,8 @@
 //! Motion draws it at once, a node that leaves is drawn going out, a box entering turned lands
 //! unturned, a press eases into its look, a repeat is drawn without its pane, and
 //! a node drawn under its own name in another row next slides and grows there, with what it holds.
-//! What leaves stands out its delay under Reduce Motion too, and an entrance waits for none.
+//! What leaves stands out its delay under Reduce Motion too, and so does the entrance of a node
+//! that says it is busy; any other entrance waits for none.
 use super::*;
 
 fn red() -> gpui_kit::Hsla {
@@ -1037,6 +1038,92 @@ fn under_reduce_motion_what_left_stands_out_its_delay_and_an_entrance_waits_for_
     clock.advance_clock(std::time::Duration::from_millis(101));
     frames(&mut native, 3);
     assert!(!painted(&mut native, red()), "and then it is gone");
+}
+
+fn reading(is_busy: bool) -> wire::Node {
+    let enter = wire::Enter {
+        pose: posed(div().opacity(0.).style().clone()),
+        timing: wire::Timing {
+            duration_ms: 0,
+            delay_ms: 200,
+            curve: Default::default(),
+        },
+        joining: false,
+    };
+    let bobs = wire::Repeat {
+        pose: wire::Pose {
+            translate: Some([0., 4.]),
+            ..Default::default()
+        },
+        timing: wire::Timing {
+            duration_ms: 1000,
+            delay_ms: 0,
+            curve: Default::default(),
+        },
+        alternate: true,
+        light: None,
+    };
+    let mut shape = card(red());
+    if let wire::Node::Container(shape) = &mut shape {
+        shape.interactivity = Some(Box::new(wire::Interactivity {
+            motion: Some(Box::new(wire::Motion {
+                repeat: Some(bobs),
+                ..Default::default()
+            })),
+            ..Default::default()
+        }));
+    }
+    let mut sign = container("sign", vec![shape]);
+    if let wire::Node::Container(sign) = &mut sign {
+        sign.interactivity = Some(Box::new(wire::Interactivity {
+            aria: wire::Aria {
+                busy: is_busy,
+                ..Default::default()
+            },
+            motion: Some(Box::new(wire::Motion {
+                enter: Some(enter),
+                ..Default::default()
+            })),
+            ..Default::default()
+        }));
+    }
+    container("root", vec![sign])
+}
+
+fn first_drawn(held: wire::Node, cx: &mut gpui_kit::TestAppContext) -> gpui_kit::VisualTestContext {
+    cx.update(gpui_kit::init);
+    let window = cx.open_window(size(px(300.), px(200.)), |_, _| ViewTree::new(held));
+    gpui_kit::VisualTestContext::from_window(window.into(), cx)
+}
+
+#[gpui_kit::test]
+fn what_says_a_view_reads_waits_from_its_first_drawing(cx: &mut gpui_kit::TestAppContext) {
+    let mut native = first_drawn(reading(false), cx);
+    assert!(
+        painted(&mut native, red()),
+        "a view opens with all it holds standing"
+    );
+    for reduces_motion in [false, true] {
+        cx.update(|cx| cx.set_reduce_motion(reduces_motion));
+        let mut native = first_drawn(reading(true), cx);
+        assert!(
+            !painted(&mut native, red()),
+            "a read that is quick says nothing"
+        );
+        let clock = native.executor();
+        clock.advance_clock(std::time::Duration::from_millis(160));
+        frames(&mut native, 3);
+        assert!(
+            !painted(&mut native, red()),
+            "nor does what repeats in it, which is drawn alone"
+        );
+        clock.advance_clock(std::time::Duration::from_millis(16));
+        frames(&mut native, 3);
+        assert!(
+            painted(&mut native, red()),
+            "one that takes longer says it reads"
+        );
+    }
 }
 
 #[gpui_kit::test]

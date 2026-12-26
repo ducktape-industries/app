@@ -216,7 +216,7 @@ pub struct Seat {
     _tree_revealed: Option<Subscription>,
     /// A tick the tree has not drawn yet: turns wait for that draw.
     holding: bool,
-    /// Its embedder sent it to another place, and its view has not drawn that yet.
+    /// It was opened at a place, or its embedder sent it to another, and its view has not drawn that yet.
     on_its_way: bool,
     keys_wait: super::keys_wait::KeysWait,
     /// A turn asked for while holding or while a tick is in flight; it runs
@@ -1855,7 +1855,7 @@ impl Seat {
             .map(|body| crate::render::zoom::body_in_window_pixels(body, zoom));
         let first_tree = ticks == 0 && view.ticks == 1;
         let back_queued = view.back_queued();
-        let arrives = self.on_its_way && !view.route_queued();
+        let is_awaited = view.route_queued() || back_queued;
         drop(locked);
         let opens = !same || super::visits::Visits::goes_elsewhere(handed.as_ref(), &intents);
         let _asking = gpui_kit::asking(match pressed {
@@ -1868,7 +1868,11 @@ impl Seat {
         self.laid_out = laid_out;
         intents.extend(laid_out.filter(|_| lays_out_anew).map(Intent::LaidOut));
 
-        if arrives {
+        let shows_nothing_yet = self.tree.is_none() || self.standin.is_some();
+        if is_awaited && shows_nothing_yet {
+            self.on_its_way = true;
+            self.show_standin(Standin::from(&Slot::Loading), cx);
+        } else if self.on_its_way && !is_awaited {
             self.on_its_way = false;
             cx.notify();
         }
@@ -1877,7 +1881,7 @@ impl Seat {
         // nothing new
         let is_drawn = self.window.is_some() && self.in_sight() && !self.on_its_way;
         self.holding = fresh.is_some() && is_drawn;
-        if self.standin.take().is_some() {
+        if !self.on_its_way && self.standin.take().is_some() {
             self.ticket = None;
             cx.notify();
         }
@@ -1965,7 +1969,8 @@ impl Seat {
         if std::mem::replace(&mut self.turns_again, true) {
             return;
         }
-        let drawn_in = self.window.filter(|_| self.on_screen(cx));
+        let is_drawn = self.on_screen(cx) && !self.on_its_way;
+        let drawn_in = self.window.filter(|_| is_drawn);
         cx.spawn(async move |this, cx| {
             let after_the_frame = this.clone();
             let asked = drawn_in.is_some_and(|window| {

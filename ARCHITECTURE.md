@@ -161,6 +161,11 @@ programs and then moves the pin here.
   screen (`body`) is asked before the view is, so a sheet open in a room's
   messages shuts and the room stays. A frame under a sheet or a dialog of the
   view's is not asked, one inside it is (`Seat::back_goes_to`).
+- **Opening.** A view hears where it was opened once it has asked for its routes,
+  a tick after its first tree, which is of its home. A seat that shows nothing yet
+  draws none of it until the view has gone where it was sent, and says it loads
+  only once that is a wait (`Seat::on_its_way`). A frame sent to another place
+  draws nothing of the last one meanwhile.
 - **Host and view runner.** `crates/view-runner` is the contract between the
   host and whatever runs a view's code (wasmtime, JavaScriptCore, the page's
   WebAssembly); its README holds the rules every runner keeps.

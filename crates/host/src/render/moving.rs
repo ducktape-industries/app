@@ -321,6 +321,8 @@ struct Swing {
     by_to: [f32; 2],
     turn_from: [f32; 2],
     turn_to: [f32; 2],
+    /// Its delay tells the person something, so it stands under Reduce Motion too.
+    waits: bool,
 }
 
 /// Where in the round of a repeat, or how far with a voice, a node stands in this drawing of it. It
@@ -909,13 +911,15 @@ impl Moving {
     }
 
     /// Whether a node plays its enter: the drawing before is told from the tree now by what came
-    /// and left since.
+    /// and left since. In the first drawing of all only what `is_busy` does: it stands for what is
+    /// still being read.
     fn enters(
         &self,
         tree: &wire::Held,
         motion: &wire::Motion,
         path: &AuthoredPath,
         identified: bool,
+        is_busy: bool,
     ) -> bool {
         let holder = match identified {
             true => &path[..path.len().saturating_sub(1)],
@@ -929,7 +933,7 @@ impl Moving {
         let itself_stood = identified && stood(path);
         let joining = motion.enter.as_ref().is_some_and(|enter| enter.joining);
         let joins = !joining || (holder_stood && !itself_stood);
-        self.drawn_before && joins
+        (self.drawn_before || is_busy) && joins
     }
 
     pub(super) fn pane_mark(&self, tree: WeakEntity<ViewTree>) -> AnyElement {
@@ -1332,7 +1336,8 @@ impl ViewTree {
         if (gone_on.zip(name)).is_some_and(|(gone_on, name)| gone_on.contains(name)) {
             element.style().opacity = Some(0.);
         }
-        let enters = (self.motions).enters(&self.tree, motion, &path, identified);
+        let is_busy = interactivity.aria.busy;
+        let enters = (self.motions).enters(&self.tree, motion, &path, identified, is_busy);
         let plays_on = voiced(motion).is_some() || repeats(motion).is_some();
         let place = identified.then(|| Place {
             path: path.clone(),
@@ -1422,6 +1427,7 @@ impl ViewTree {
                 by_to: [0.; 2],
                 turn_from: play.turn,
                 turn_to: UNTURNED,
+                waits: is_busy,
             }
             .play(shifted, id, &play.timing, play.reached.clone(), None, clock),
             None => Swing {
@@ -1431,6 +1437,7 @@ impl ViewTree {
                 by_to: [0.; 2],
                 turn_from: UNTURNED,
                 turn_to: UNTURNED,
+                waits: false,
             }
             .play(shifted, id, &STILL, Rc::default(), None, clock),
         };
@@ -1560,6 +1567,7 @@ impl ViewTree {
             by_to: leaves.by,
             turn_from: UNTURNED,
             turn_to: leaves.turn,
+            waits: true,
         };
         let ends = Some(ghost.done.clone());
         let id = ElementId::Integer(ghost.id);
@@ -1734,7 +1742,7 @@ impl Swing {
         ends: Option<Rc<Cell<bool>>>,
         clock: &AnimationClock,
     ) -> AnimationElement<Shifted<E>> {
-        let legs = legs(timing, ends.is_some());
+        let legs = legs(timing, self.waits);
         let last = legs.len() - 1;
         shifted.ends = ends.clone();
         shifted
@@ -1796,7 +1804,7 @@ fn slides<E: IntoElement + Styled + 'static>(
         .into_any_element()
 }
 
-pub(super) fn legs(timing: &wire::Timing, leaves: bool) -> Vec<Animation> {
+pub(super) fn legs(timing: &wire::Timing, waits: bool) -> Vec<Animation> {
     let animation = Animation::new(Duration::from_millis(u64::from(timing.duration_ms)));
     let animation = match timing.curve.steps.filter(|steps| *steps > 0) {
         Some(steps) => animation.with_steps(steps as usize),
@@ -1809,7 +1817,7 @@ pub(super) fn legs(timing: &wire::Timing, leaves: bool) -> Vec<Animation> {
         0 => vec![animation],
         delay => {
             let stands = Animation::new(Duration::from_millis(u64::from(delay))).with_steps(1);
-            let stands = match leaves {
+            let stands = match waits {
                 true => stands.essential(),
                 false => stands,
             };
